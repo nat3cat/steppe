@@ -121,22 +121,6 @@ Result<Id> envTarget(EngineApp& app, const model::Session& s, const EnvAddArgs& 
     return id;
 }
 
-// The plug-in may refuse automation of a parameter, in the state this instance
-// has.
-Status checkAutomatable(EngineApp& app, const model::Session& s, Id fx, const EnvDomain& domain) {
-    if (!domain.paramId) return {};
-    const auto params = app.fx().stateParams(fx, *s.fx.find(fx));
-    if (!params) return {};
-    for (const host::ParamInfo& p : *params)
-        if (p.id == *domain.paramId && !(p.flags & CLAP_PARAM_IS_AUTOMATABLE))
-            return Error("env.param",
-                         domain.paramName +
-                             " is not automatable: the plug-in does "
-                             "not let a host automate it",
-                         "/param", "set its value with fx.param.set {fx, values}");
-    return {};
-}
-
 // A parameter has one envelope, whatever the spellings of its name.
 Status checkNotAutomated(EngineApp& app, const model::Session& s, const model::EnvTarget& target,
                          const EnvDomain& domain) {
@@ -167,7 +151,7 @@ Result<EnvAddResult> envAdd(const EnvAddArgs& a, Context& ctx) {
     if (!domain) return std::move(domain).error();
     if (plugin) {
         env.target.param = domain->canonical;
-        SUPPLE_TRY(checkAutomatable(app, s, *object, *domain));
+        SUPPLE_TRY(checkAutomatable(app, s, *object, *domain, "/param"));
     }
     SUPPLE_TRY(checkNotAutomated(app, s, env.target, *domain));
     if (clipKindOfFx(s, *object) == model::ClipKind::Audio) env.timebase = model::Timebase::Time;

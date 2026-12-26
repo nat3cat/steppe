@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "supple/model/active_take.h"
 #include "supple/model/freeze.h"
@@ -351,7 +352,6 @@ bool ItemGestures::pointer(const ui::PointerEvent& e) {
     if (e.type == T::Down) {
         if (e.button != 1 && e.button != 3) return false;
         if (!view_.lanesRect().contains(e.pos)) return false;
-        mixed_ = false;
         tool_ = press(e);
         if (tool_ && root_) root_->capture(&view_);
         if (root_) root_->requestAnimationFrame();
@@ -373,6 +373,7 @@ bool ItemGestures::pointer(const ui::PointerEvent& e) {
 }
 
 DragPtr ItemGestures::press(const ui::PointerEvent& e) {
+    const bool mixed = std::exchange(mixed_, false);
     const auto row = view_.rowAt(e.pos.y);
     const TrackRow* at = row ? &view_.trackLayout().rows()[*row] : nullptr;
     if (at && at->lane()) return pressLane(e, *at);
@@ -389,7 +390,12 @@ DragPtr ItemGestures::press(const ui::PointerEvent& e) {
             view_.selection().focusEnvelope(true);
             return pressPoints(*this, e, *env, {});
         }
-        clearPoints();  // a press elsewhere leaves the automation points
+        // A press elsewhere leaves the automation points. On an item selected with them it may
+        // drag them too.
+        if (mixed && isSelected(h->item))
+            mixed_ = true;
+        else
+            clearPoints();
         view_.selection().focusItems();
         return pressItem(e, *h);
     }
@@ -516,6 +522,7 @@ void ItemGestures::clickItem(model::Id id, bool badge, unsigned mods, unsigned p
     } else if (click == "toggle" || click == "extend") {
         if (!isSelected(id)) items.push_back(id);
     } else {
+        clearPoints();
         items = {id};
     }
     select(std::move(items));

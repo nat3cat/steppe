@@ -35,6 +35,7 @@
 #include "supple/ui/popup.h"
 #include "supple/ui/scroll_view.h"
 #include "supple/ui/shortcut.h"
+#include "supple/ui/text_field.h"
 #include "supple/views/launcher.h"
 #include "transport/transport_bar.h"
 
@@ -402,6 +403,60 @@ TEST_CASE("settings changed in the app are there the next time it starts") {
     CHECK(a->gestures().mouse.behaviour("item.drag", ui::kAlt) == "copy");
     CHECK(a->workspace.transportAtBottom());
     CHECK(a->notices.settingsNotice().empty());
+}
+
+TEST_CASE("automation follows items until the Item menu says not to, also after a restart") {
+    WholeApp a;
+    if (!a) return;
+    addItem(a);
+    a.exec(
+        "env.add",
+        R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":0},{"beat":2,"value":-12},{"beat":4,"value":0}]})");
+    const auto points = [&] { return a->app->head().envelopes.begin()->value->points.size(); };
+    const auto duplicate = [&] {
+        a->gestures().select({a->app->head().items.begin()->id});
+        const auto steps = a->app->versions().history(100).size();
+        REQUIRE(a->actions.tryRun("ui.item.duplicate"));
+        a.frame();
+        CHECK(a->app->versions().history(100).size() == steps + 1);
+    };
+    REQUIRE(points() == 3);
+    duplicate();
+    CHECK(points() > 3);
+    a.exec("history.undo");
+    REQUIRE(a->root.click("menu.Item"));
+    a.frame();
+    gui::test::snapshot(a->root, "item-menu-automation.png");
+    a->root.closePopups();
+    // Its start, typed into the inspector, takes the curve to bar 9.
+    a->gestures().select({a->app->head().items.begin()->id});
+    a->side.show("inspector");
+    a.frame();
+    const auto type = [&](const char* start) {
+        REQUIRE(a->root.click("inspector.start"));
+        auto* field = dynamic_cast<ui::TextField*>(a->root.find("inspector.start"));
+        REQUIRE(field);
+        field->setText(start);
+        a.key("Return");
+        a->root.focus(nullptr);
+    };
+    const auto lowest = [&] {
+        const auto& all = a->app->head().envelopes.begin()->value->points;
+        return std::ranges::min_element(all, {}, &model::EnvPoint::value)->pos;
+    };
+    type("9");
+    CHECK(lowest() == 34);
+    a.exec("history.undo");
+    CHECK(points() == 3);
+    REQUIRE(a->actions.tryRun("ui.item.automation_follows"));
+    type("9");
+    CHECK(lowest() == 2);
+    a.exec("history.undo");
+    duplicate();
+    CHECK(points() == 3);
+    a.restart();
+    REQUIRE(a);
+    CHECK_FALSE(a->gestures().automationFollows);
 }
 
 TEST_CASE("the clipboard keys take what was pressed last: clips, automation points or items") {

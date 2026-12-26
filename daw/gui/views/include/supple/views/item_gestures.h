@@ -99,6 +99,10 @@ class ItemGestures {
     // The grid Quantize audio moves hits to, in beats: the one its menu chose last, whatever
     // the zoom. It is kept with the view's layout.
     double audioGrid = kAudioGrids[2].beats;
+    // What an item's track plays over it goes along where the item is moved, copied, cut or
+    // duplicated: its lanes, its sends', its racks' and its plug-ins'. Live, Pro Tools, Studio One
+    // and Bitwig do so unless told otherwise. A delete leaves it.
+    bool automationFollows = true;
     // What each modifier does where the press lands; the ruler reads it too.
     MouseMap mouse;
 
@@ -186,7 +190,8 @@ class ItemGestures {
     void copySelection();
     Status cutSelection();
     Status paste(double atBeat, std::optional<model::Id> track = {});
-    Status duplicateSelection();  // right after the selection, on the same tracks
+    Status duplicateSelection();                    // right after the selection, on the same tracks
+    Status placeItem(model::Id item, double beat);  // moves it, as a drag does
     // Removes the selected items (one undo step): the item menu's Delete.
     Status deleteSelection();
     bool canConsolidate() const;
@@ -238,8 +243,8 @@ class ItemGestures {
     void selectAllPoints(model::Id env);
     void togglePoint(model::Id env, const model::EnvPoint& point);  // in or out
     void clearPoints();
-    // A marquee took items and points: Delete removes both (deleteAll), and
-    // the clipboard keys take the items.
+    // A marquee took items and points: a drag of an item, the clipboard keys and Delete
+    // (deleteAll) take both.
     bool mixedSelection() const { return mixed_ && !selection().empty() && !pointSel_.empty(); }
     Status deletePoints();  // in every envelope, one undo step
     Status deleteAll();     // the selected items and points, one undo step
@@ -258,6 +263,21 @@ class ItemGestures {
     std::optional<json::Value> runSteps(const std::string& label,
                                         const std::vector<EditStep>& steps);
     void runComp(const std::string& label, json::Value args, bool alone);
+    // An item that goes to a beat of a track, or away.
+    struct Goes {
+        model::Id item;
+        std::optional<double> to;
+        model::Id track;
+    };
+    // The steps that take automation along with items: what their tracks play over them
+    // (automationFollows) and the points a marquee selected with them. `points` are those points
+    // afterwards.
+    struct Along {
+        std::vector<EditStep> steps;
+        PointSelection points;
+    };
+    Along automationAlong(const std::vector<Goes>& items, bool copy) const;
+    void keepPoints(PointSelection points);  // selected with the items still
     // A click on an item: its take badge switches the take, else it is
     // selected as the modifiers at the release say.
     void clickItem(model::Id item, bool badge, unsigned mods, unsigned pressMods);
@@ -328,6 +348,14 @@ class ItemGestures {
     EnvEdits pointDeletions(std::size_t* count) const;
     // Lanes in row order, then visible take envelopes: what a marquee covers.
     std::vector<model::Id> shownEnvelopes() const;
+    // A track's automation over items: where it is, and where it goes.
+    struct Stretch {
+        model::Id track, toTrack;
+        double from = 0, to = 0;  // beats
+        std::optional<double> at;
+        bool seconds = false;  // its points keep their seconds, as the items do
+    };
+    std::vector<Stretch> stretchesOver(const std::vector<Goes>& items) const;
     std::optional<model::Id> pointEnv_;
     PointSelection pointSel_;  // none empty
     bool mixed_ = false;
@@ -356,10 +384,25 @@ class ItemGestures {
             bool audio = true;  // a master's lane takes only audio items
         };
         std::vector<Entry> items;
+        // What a track plays over the items on it (env.copy), at beats after the earliest item.
+        struct Automation {
+            model::Id track;
+            std::ptrdiff_t channelOffset = 0;
+            double at = 0;
+            json::Value pieces;
+        };
+        std::vector<Automation> automation;
+        PointClip points;  // selected with the items, where that is not taken along
     } clipboard_;
     Clip clip() const;  // the selection as a clip of the shown version
     // Removes items; those they crossfaded with lose the fade.
     std::vector<EditStep> removals(const std::vector<model::Id>& items) const;
+    void copyAutomation(Clip& clip) const;
+    // The clip's automation from beat `at` on, given the track of each row an item can go to.
+    std::vector<EditStep> automationPaste(
+        const Clip& clip, double at,
+        const std::function<std::optional<model::Id>(std::ptrdiff_t channelOffset)>& target) const;
+    EnvEdits pointPastes(const PointClip& clip, double atBeat, std::optional<model::Id> only) const;
     Status pasteClip(const Clip& clip, double atBeat, std::optional<model::Id> track,
                      const std::string& label);
     ui::Root* root_ = nullptr;

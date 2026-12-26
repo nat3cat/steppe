@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <iterator>
 #include <map>
 #include <set>
 
@@ -72,6 +73,7 @@ ItemGestures::Clip ItemGestures::clip() const {
     if (!c.items.empty()) {
         c.anchorTrack = channels[static_cast<std::size_t>(first)];
         for (auto& item : c.items) item.channelOffset -= first;
+        copyAutomation(c);
     }
     return c;
 }
@@ -84,11 +86,18 @@ void ItemGestures::copySelection() {
 Status ItemGestures::cutSelection() {
     Clip c = clip();
     if (c.items.empty() || !run) return {};
+    std::vector<Goes> away;
     std::vector<model::Id> items;
-    for (const auto& e : c.items) items.push_back(e.item);
-    auto r = run(c.items.size() == 1 ? "Cut item" : "Cut items", removals(items));
+    for (const auto& e : c.items) {
+        away.push_back({e.item, std::nullopt, e.track});
+        items.push_back(e.item);
+    }
+    std::vector<EditStep> steps = removals(items);
+    std::ranges::move(automationAlong(away, false).steps, std::back_inserter(steps));
+    auto r = run(c.items.size() == 1 ? "Cut item" : "Cut items", steps);
     if (!r) return std::move(r).error();
     clipboard_ = std::move(c);
+    clearPoints();
     select({});
     return {};
 }
@@ -164,12 +173,18 @@ Status ItemGestures::pasteClip(const Clip& c, double atBeat, std::optional<model
         }
         args["items"].push_back(std::move(item));
     }
-    // The items they landed on first: the answer read is the last step's.
-    std::vector<EditStep> steps;
+    // The items they landed on and the automation first: the answer read is the last step's.
+    std::vector<EditStep> steps =
+        automationPaste(c, atBeat, [&](std::ptrdiff_t channelOffset) -> std::optional<model::Id> {
+            const auto target = (anchor - channels.begin()) + channelOffset;
+            if (target < 0 || static_cast<std::size_t>(target) >= channels.size()) return {};
+            return channels[static_cast<std::size_t>(target)];
+        });
     setFades(fades, steps);
     steps.push_back({"item.paste", std::move(args)});
     auto r = run(label, steps);
     if (!r) return std::move(r).error();
+    clearPoints();
     select(idsIn(*r, "items"));
     if (dropped && onError)
         onError(Error("gui.clipboard.targets", "paste dropped " + std::to_string(dropped) +
@@ -412,24 +427,33 @@ Status ItemGestures::cutPoints() {
     return deletePoints();
 }
 
-Status ItemGestures::pastePoints(double atBeat, std::optional<model::Id> envId) {
-    const bool one = pointClip_.parts.size() == 1;
+ItemGestures::EnvEdits ItemGestures::pointPastes(const PointClip& clip, double atBeat,
+                                                 std::optional<model::Id> only) const {
     EnvEdits edits;
-    std::size_t count = 0;
-    for (const auto& part : pointClip_.parts) {
-        const std::optional<model::Id> target =
-            one ? (envId ? envId : pointEnv_) : std::optional(part.env);
-        const model::Envelope* env = target ? view_.session().envelopes.find(*target) : nullptr;
-        const auto frame = env ? envFrame(view_, *target, *env) : std::nullopt;
+    for (const auto& part : clip.parts) {
+        const model::Id target = only.value_or(part.env);
+        const model::Envelope* env = view_.session().envelopes.find(target);
+        const auto frame = env ? envFrame(view_, target, *env) : std::nullopt;
         if (!frame) continue;
         // Points are beats from the envelope's start (a take envelope: its item's).
         std::vector<model::EnvPoint> room;
         edits.push_back(
-            {*target, views::pastePoints(beatPoints(view_.session(), *env, room), part.clip,
-                                         atBeat + part.at - frame->offsetBeats, frame->scale,
-                                         envUnit(*env, frame->scale))});
-        count += part.clip.points.size();
+            {target, views::pastePoints(beatPoints(view_.session(), *env, room), part.clip,
+                                        atBeat + part.at - frame->offsetBeats, frame->scale,
+                                        envUnit(*env, frame->scale))});
     }
+    return edits;
+}
+
+Status ItemGestures::pastePoints(double atBeat, std::optional<model::Id> envId) {
+    std::optional<model::Id> only;
+    if (pointClip_.parts.size() == 1) {
+        only = envId ? envId : pointEnv_;
+        if (!only) return {};
+    }
+    const EnvEdits edits = pointPastes(pointClip_, atBeat, only);
+    std::size_t count = 0;
+    for (const auto& edit : edits) count += edit.second.selected.size();
     return setPoints(edits, count == 1 ? "Paste envelope point" : "Paste envelope points");
 }
 

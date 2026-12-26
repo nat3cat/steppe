@@ -139,7 +139,8 @@ class InspectorPage {
     std::string modulationShown_;           // what they were built from
 };
 
-std::unique_ptr<InspectorPage> makeItemPage(ui::Root& root, AppActions& actions);
+std::unique_ptr<InspectorPage> makeItemPage(
+    ui::Root& root, AppActions& actions, std::function<Status(model::Id item, double beat)> place);
 std::unique_ptr<InspectorPage> makeClipPage(ui::Root& root, AppActions& actions);
 std::unique_ptr<InspectorPage> makeTrackPage(ui::Root& root, AppActions& actions);
 

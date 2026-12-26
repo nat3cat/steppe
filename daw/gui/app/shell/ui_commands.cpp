@@ -31,6 +31,8 @@ std::string editNote(const model::Session& before, const model::Session& after,
             if (said.empty()) continue;
             said[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(said[0])));
             say(said + ".");
+        } else if (code == "automation.not_moved") {
+            say(json::text(w, "message") + ".");
         } else if (code == "automation.ignored") {
             const auto id = model::Id::parse(path.substr(path.rfind('/') + 1));
             const auto* env = id ? after.envelopes.find(*id) : nullptr;

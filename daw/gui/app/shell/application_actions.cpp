@@ -216,6 +216,15 @@ void Application::addItemActions() {
 
     actions.addUi("ui.item.duplicate", "Item: duplicate selected after itself",
                   [this] { return gestures().duplicateSelection(); });
+    actions.addUi("ui.item.automation_follows", "Item: automation follows items", [this] {
+        const bool on = !gestures().automationFollows;
+        gestures().automationFollows = on;
+        if (auto kept = preferences.change([&](Preferences& p) { p.automationFollowsItems = on; });
+            !kept)
+            notices.error(kept.error(), "Preferences");
+    });
+    actions.setChecked("ui.item.automation_follows",
+                       [this](const actions::Context&) { return gestures().automationFollows; });
     actions.addUi("ui.item.consolidate", "Item: consolidate selected items",
                   [this] { gestures().consolidateSelection(); });
     // What a take that follows the song sounds as, written into its notes

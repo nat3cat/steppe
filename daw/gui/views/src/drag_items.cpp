@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <map>
 #include <set>
 #include <tuple>
@@ -150,11 +151,13 @@ class MoveItems : public ItemTool {
         const model::Session& s = session();
         std::vector<EditStep> steps;
         std::vector<Placed> placed;
+        std::vector<ItemGestures::Goes> goes;
         for (const auto& [id, it] : held()) {
             if (it->locked && !copy_) continue;
             const double to = startBeat(s, *it) + beats_;
             const auto track = trackFor(*it, rows_);
             if (!track) return;
+            goes.push_back({id, to, *track});
             const bool crosses = *track != it->track;
             if (copy_) {
                 steps.push_back(
@@ -173,8 +176,11 @@ class MoveItems : public ItemTool {
         }
         const bool one = placed.size() == 1;
         if (g_.autoCrossfade) setFades(crossfades(s, placed), steps);
-        g_.runSteps(copy_ ? (one ? "Copy item" : "Copy items") : (one ? "Move item" : "Move items"),
-                    steps);
+        auto along = g_.automationAlong(goes, copy_);
+        std::ranges::move(along.steps, std::back_inserter(steps));
+        const auto done = g_.runSteps(
+            copy_ ? (one ? "Copy item" : "Copy items") : (one ? "Move item" : "Move items"), steps);
+        if (done && !along.points.empty()) g_.keepPoints(std::move(along.points));
     }
 
   private:

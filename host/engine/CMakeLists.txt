@@ -48,6 +48,7 @@ supple_add_library(engine
     src/app/take_placement.cpp
     src/app/transport_control.cpp
     src/automation/automation_item_commands.cpp
+    src/automation/automation_move_commands.cpp
     src/automation/automation_points.cpp
     src/automation/cycle_refusals.cpp
     src/automation/envelope_capture.cpp
@@ -353,6 +354,7 @@ set(_engine_test_sources
   tests/automation/test_automation_effects.cpp
   tests/automation/test_automation_knobs.cpp
   tests/automation/test_automation_levels.cpp
+  tests/automation/test_automation_move.cpp
   tests/automation/test_automation_passes.cpp
   tests/automation/test_automation_write.cpp
   tests/automation/test_modulation_engine.cpp

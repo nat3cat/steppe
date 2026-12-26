@@ -134,6 +134,12 @@ Result<const T*> dangling(const model::Session& s, Id id, std::string path) {
 // a curve plays instead of the value.
 void recordMove(Context& ctx, const model::EnvTarget& target, double value);
 
+// The envelopes on the plug-ins of an item's takes lie in the song: moves those of `takes`, which
+// are its own or, once a command has made them, copies of them, with it to beat `to`. `from` is the
+// session `item` is read in.
+void carryTakeLanes(EngineApp& app, const model::Session& from, const model::Item& item,
+                    const std::vector<Id>& takes, double to);
+
 // A strip as every new one starts: under the main master (a master has no parent),
 // a channel with the user's default monitoring, a channel or buss in the palette
 // colour the fewest tracks have. model::addTrack adds it, and names it if need be.

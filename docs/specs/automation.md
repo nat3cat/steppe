@@ -42,8 +42,8 @@ A strip's pan mode decides which of its pan controls are heard. An envelope on o
 named by a warning of the plan, by `env.add` and by the `track.set` that changed the mode (`automation.ignored`).
 
 `host.wet` (0 to 100 percent) and `host.bypass` (on from 0.5) are what `fx.set` sets as `wet` and `bypass`: the host's
-own controls around a plug-in, so they work for every plug-in and stay when it is replaced. An instrument has no wet level,
-and a plug-in that sends notes no bypass lane, because its notes have no other way to go; `env.add` refuses both.
+own controls around a plug-in, so they work for every plug-in and stay when it is replaced. An instrument has no wet
+level, and a plug-in that sends notes no bypass lane, because its notes have no other way to go; `env.add` refuses both.
 
 Song positions are in the envelope's own timebase. Values are in the unit people read: dB, percent, a ratio, or the
 parameter's own. Between two points the value moves in the parameter's normalized range
@@ -72,6 +72,25 @@ takes and of clips' FX have none.
   curve between them then runs in the envelope's own domain.
 - One envelope may expand to 1,000,000 points (`kMaxEnvelopePoints`): hours of a fader that never rests. More is
   refused with `automation.budget`.
+
+### Going along with items
+
+The lanes of a track, its sends, its racks and its plug-ins lie in the song, not in its items. `env.move` takes what
+they play over a stretch somewhere else, as an item over it goes (`model::AutomationMove`):
+
+- **Everything is read before anything is laid down**, so items that overlap and a move by less than its own length take
+  each point once. Stretches that touch and go the same way are one.
+- **Nothing else changes.** Where a stretch was, the curve goes straight from the value at its one edge to that at the
+  other. Where it is laid, the lane steps into it and back out. A segment that an edge cuts keeps its course.
+- The automation items that lie wholly inside go along. A lane with one point is a level and stays.
+- `keeps: time` holds the points to their seconds where the tempo differs, as an item in seconds is held.
+- On another track the strip's own lanes go, and `automation.not_moved` counts those that have no control there.
+
+`env.copy` and `env.paste` do it by way of a clipboard. The pieces hold what they play, so that a paste replays on a
+branch where the original is gone.
+
+The lanes of a take's plug-ins belong to its item. Every command that moves or copies a whole item takes them along
+(`carryTakeLanes`), and a trim leaves them where they are.
 
 ### In a plan
 
@@ -131,7 +150,8 @@ reads beside the value, so neither starting one nor adding points under it compi
 | latch, write | when the pass ends |
 
 - Held are level, pan, width, the dual positions, compensation, a send's level and pan, a VCA's level, racks'
-  knobs, and plug-ins' parameters, wet levels and bypasses. Mute and the master playrate are not: a move of theirs compiles.
+  knobs, and plug-ins' parameters, wet levels and bypasses. Mute and the master playrate are not: a move of theirs
+  compiles.
 - **Letting go compiles**, and the written curve plays from there. The value glides over the usual smoothing
   time.
 - **Undo, redo or another branch in the middle of a pass starts the pass again** at that point. What was

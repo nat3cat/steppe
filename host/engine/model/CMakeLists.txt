@@ -4,6 +4,7 @@ supple_add_library(model
   SOURCES
     src/audio_warp.cpp
     src/automation.cpp
+    src/automation_move.cpp
     src/comp.cpp
     src/context.cpp
     src/env_curve.cpp
@@ -47,6 +48,7 @@ supple_precompile(model supple/model/session.h)
 if(SUPPLE_BUILD_TESTS)
   supple_add_tests(model SOURCES
     tests/test_audio_warp.cpp
+    tests/test_automation_move.cpp
     tests/test_context.cpp
     tests/test_env_curve.cpp
     tests/test_follow.cpp

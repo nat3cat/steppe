@@ -327,6 +327,11 @@ fade that you set stays.
 **Gain** in the inspector makes an item or a clip louder or softer. On MIDI it changes how hard the notes are played,
 so how much louder that sounds is up to the instrument. The notes in the editor keep their velocities.
 
+**Automation goes along.** When you move, copy, cut or duplicate an item, what the track's lanes play over it goes too:
+the fader, the sends and the plug-ins. On another track there is only a place for volume, pan and mute, and the status
+line says what stayed. To leave the lanes where they are, turn off **Automation follows items** in the **Item** menu;
+points that you selected in one rectangle with the items still go. **Delete** never touches the lanes.
+
 **More in the right-click menu:**
 
 - **Consolidate items** makes one item of several, for each track. Audio is written to a new file with its fades,
@@ -831,7 +836,7 @@ To record moves, set the lane's mode and move the control while the song plays:
 You hear your hand while you write, not the old curve. A knob in a plug-in's own window works the same way. A MIDI
 controller can't tell when you let go: half a second without a move counts.
 
-The lanes of a take's effects are on the item's track. They play only where that take does.
+The lanes of a take's effects are on the item's track. They play only where that take does, and go along with its item.
 
 ## Modulation
 

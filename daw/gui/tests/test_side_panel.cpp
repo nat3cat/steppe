@@ -82,6 +82,11 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
             registry, *commands, selection, actions::Keymap::defaultFile(gui::test::slug()));
         history = std::make_unique<gui::HistoryPanel>(*root, *commands);
         inspector = std::make_unique<gui::Inspector>(*root, *actions);
+        inspector->placeItem = [this](model::Id item, double beat) {
+            const auto moved = commands->tryRun(
+                "item.move", json::Value::object({{"item", item.str()}, {"position", beat}}));
+            return moved ? Status{} : Status{moved.error()};
+        };
         side = std::make_unique<gui::SidePanel>(*root);
         side->addToggleAction(*actions);
         actions->addUi("ui.history", "View: history and command log",

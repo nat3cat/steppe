@@ -546,6 +546,7 @@ Result<ItemResult> takeExtract(const TakeExtractArgs& a, Context& ctx) {
     const double at = a.position.value_or(model::itemSpan(s, from).startBeat);
     SUPPLE_TRY(model::checkedBeat(s, at, "/position"));
     model::EditTxn& t = app(ctx).txn();
+    carryTakeLanes(app(ctx), s, from, {*take}, at);
     if (from.takes.size() == 1) {
         t.modify<model::Item>(*item, [&](model::Item& it) {
             it.group.reset();

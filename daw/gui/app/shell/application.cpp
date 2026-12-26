@@ -431,6 +431,8 @@ void Application::joinArrange() {
         return runEditSteps(commands, label, steps);
     };
     g.pinVersion = [this](std::uint64_t version) { return app->versions().pin(version); };
+    g.automationFollows = preferences.values().automationFollowsItems;
+    inspector.placeItem = [&g](model::Id item, double beat) { return g.placeItem(item, beat); };
     g.keysFor = [this](std::string_view action) { return actions.keysFor(action); };
     g.onSeek = [this](double seconds) {
         // Without an engine there is nothing to move but the shown playhead.

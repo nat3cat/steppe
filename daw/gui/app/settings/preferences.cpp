@@ -11,7 +11,7 @@
 namespace supple::gui {
 namespace {
 
-constexpr std::string_view kSchema = "supple.preferences/1.13";
+constexpr std::string_view kSchema = "supple.preferences/1.14";
 
 template <class T, std::size_t N>
 using Names = std::array<std::pair<T, const char*>, N>;
@@ -127,6 +127,7 @@ void read(const json::Value& doc, Preferences& out, std::vector<Error>& problems
     in.flag("prevent_deep_idle", out.preventDeepIdle);
     in.flag("copy_imported_media", out.copyImports);
     in.flag("stack_recorded_takes", out.stackRecordedTakes);
+    in.flag("automation_follows_items", out.automationFollowsItems);
     in.flag("render_open_folder", out.renderOpenFolder);
     in.name("plugin_isolation", kIsolations, out.pluginIsolation);
     in.part("audio", parseAudioDevice, out.audio);
@@ -201,6 +202,7 @@ Status Preferences::save(const std::filesystem::path& file) const {
                                     {"copy_imported_media", copyImports},
                                     {"stack_recorded_takes", stackRecordedTakes},
                                     {"click_volume_db", clickVolumeDb},
+                                    {"automation_follows_items", automationFollowsItems},
                                     {"plugin_isolation", nameOf(kIsolations, pluginIsolation)},
                                     {"render_open_folder", renderOpenFolder}});
     doc["audio"] = audioDeviceJson(audio);

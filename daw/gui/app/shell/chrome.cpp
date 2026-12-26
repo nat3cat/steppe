@@ -267,7 +267,7 @@ ChromeLayout ChromeLayout::defaults() {
           "ui.track.template.save"}},
         // Its entries come from setMenuSource (ItemGestures::itemBarMenu);
         // ids added here follow them.
-        {"Item", {}},
+        {"Item", {"ui.item.automation_follows"}},
         {"Transport",
          {"transport.toggle", "transport.record", "transport.loop.toggle", "-",
           "transport.seek:start", "transport.seek:end", "-", "ui.sync.settings"}},

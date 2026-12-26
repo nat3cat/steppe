@@ -91,7 +91,9 @@ std::string writtenInText(const model::Session& s, const model::Item& item,
 
 class ItemPage final : public InspectorPage {
   public:
-    ItemPage(ui::Root& root, AppActions& actions) : InspectorPage(root, actions, "item") {}
+    using Place = std::function<Status(model::Id item, double beat)>;
+    ItemPage(ui::Root& root, AppActions& actions, Place place)
+        : InspectorPage(root, actions, "item"), place_(std::move(place)) {}
 
   private:
     void addFields(ui::Node& box) override;
@@ -115,6 +117,7 @@ class ItemPage final : public InspectorPage {
     void hear(std::size_t take);  // a pick in the list
     void bake();
 
+    const Place place_;
     // What is shown, read again on every pass that reads.
     std::vector<const model::Item*> items_;
     const model::Item* one_ = nullptr;    // the only one
@@ -144,7 +147,9 @@ void ItemPage::addFields(ui::Node& box) {
     box.emplace<InspectorSection>("inspector.position.title", "Position");
     text(box, "name", "Name", [this](const std::string& t) { set("name", t); });
     text(box, "start", "Start", [this](const std::string& t) {
-        typed(parseBars(t, *app_.head().timeMap), [this](double beat) { set("position", beat); });
+        typed(parseBars(t, *app_.head().timeMap), [this](double beat) {
+            if (ids_.size() == 1) done(place_(ids_.front(), beat));
+        });
     });
     number(box, "length", "Length", "beats", setter("length", "length"));
     timebase_ = &dropdown(row(box, "timebase", "Timebase"), "timebase",
@@ -445,8 +450,9 @@ void ItemPage::bake() {
 
 }  // namespace
 
-std::unique_ptr<InspectorPage> makeItemPage(ui::Root& root, AppActions& actions) {
-    return std::make_unique<ItemPage>(root, actions);
+std::unique_ptr<InspectorPage> makeItemPage(
+    ui::Root& root, AppActions& actions, std::function<Status(model::Id item, double beat)> place) {
+    return std::make_unique<ItemPage>(root, actions, std::move(place));
 }
 
 }  // namespace supple::gui

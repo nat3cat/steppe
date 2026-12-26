@@ -326,17 +326,21 @@ Result<Empty> itemMove(const ItemMoveArgs& a, Context& ctx) {
         SUPPLE_TRY(checkItemTrack(s, *tr, s.items.find(*id)->takes, "/track"));
         track = *tr;
     }
-    app.txn().modify<model::Item>(*id, [&](model::Item& it) {
-        const double start =
-            a.position || a.bar ? beatsOf(s, a.position, a.bar) : model::itemSpan(s, it).startBeat;
-        model::moveItem(s, it, track.value_or(it.track), start);
-    });
+    const model::Item& item = *s.items.find(*id);
+    const double start =
+        a.position || a.bar ? beatsOf(s, a.position, a.bar) : model::itemSpan(s, item).startBeat;
+    carryTakeLanes(app, s, item, item.takes, start);
+    app.txn().modify<model::Item>(
+        *id, [&](model::Item& it) { model::moveItem(s, it, track.value_or(it.track), start); });
     return Empty{};
 }
 
 void addItemMove(cmd::Registry& registry) {
     Command<ItemMoveArgs, Empty> c("item.move", Kind::Edit);
     c.summary = "Move an item in time (position in beats or bar) and/or to another track.";
+    c.description =
+        "Automation on the item's takes and their plug-ins goes along. What the track, its sends "
+        "and its plug-ins play stays where it is: env.move takes that along too.";
     c.tags = {"item"};
     c.args = schema::object<ItemMoveArgs>("item_move_args")
                  .field("bypass_groups", &ItemMoveArgs::bypassGroups)
@@ -381,6 +385,8 @@ Result<Empty> itemSet(const ItemSetArgs& a, Context& ctx) {
             model::placeItem(s, it, start, *a.length);
         else
             model::moveItem(s, it, it.track, start);
+        // Only an item that moves whole takes them along: a new start with a new length trims it.
+        if (!a.length) carryTakeLanes(app(ctx), s, original, original.takes, start);
     }
     if (a.mute) it.mute = *a.mute;
     if (a.loop) it.loop = *a.loop;
@@ -461,7 +467,8 @@ Result<ItemDuplicateResult> itemDuplicate(const ItemDuplicateArgs& a, Context& c
     if (!id) return std::move(id).error();
     model::Item copy = *s.items.find(*id);
     const double end = model::itemSpan(s, copy).startBeat + model::itemLengthBeats(s, copy);
-    model::moveItem(s, copy, copy.track, a.to.value_or(end));
+    const double to = a.to.value_or(end);
+    model::moveItem(s, copy, copy.track, to);
     copy.takes.clear();
     auto& txn = app(ctx).txn();
     for (Id oldId : s.items.find(*id)->takes) {
@@ -475,6 +482,7 @@ Result<ItemDuplicateResult> itemDuplicate(const ItemDuplicateArgs& a, Context& c
         copy.takes.push_back(fresh);
         if (s.items.find(*id)->activeTake == oldId) copy.activeTake = fresh;
     }
+    carryTakeLanes(app(ctx), s, *s.items.find(*id), copy.takes, to);
     return ItemDuplicateResult{txn.create(std::move(copy)).str(), {}};
 }
 

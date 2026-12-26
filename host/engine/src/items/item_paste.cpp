@@ -247,9 +247,9 @@ Result<std::set<Id>> takeEffects(const model::Session& s,
 // project as it was, `now`.
 class ItemPaster {
   public:
-    ItemPaster(model::EditTxn& txn, const model::Session& source, const model::Session& now,
+    ItemPaster(EngineApp& app, const model::Session& source, const model::Session& now,
                Clipboard* clipboard)
-        : txn_(txn), source_(source), now_(now), clipboard_(clipboard) {}
+        : app_(app), txn_(app.txn()), source_(source), now_(now), clipboard_(clipboard) {}
 
     Result<Id> paste(const PastePlacement& p, const std::string& path) {
         auto item = existing<model::Item>(source_, p.item, path + "/item");
@@ -271,6 +271,7 @@ class ItemPaster {
             copy.takes.push_back(*fresh);
             if (original.activeTake == id) copy.activeTake = *fresh;
         }
+        carryTakeLanes(app_, source_, original, copy.takes, p.position);
         return txn_.create(std::move(copy));
     }
 
@@ -297,6 +298,7 @@ class ItemPaster {
         return copyTake(source_, txn_, id, std::move(take));
     }
 
+    EngineApp& app_;
     model::EditTxn& txn_;
     const model::Session &source_, &now_;
     Clipboard* clipboard_;
@@ -326,7 +328,7 @@ Result<ItemPasteResult> paste(const ItemPasteArgs& a, Context& ctx, bool receipt
         if (!view) return std::move(view).error();
         source = std::move(*view);
     }
-    ItemPaster paster(app.txn(), source, now, clipboard ? &*clipboard : nullptr);
+    ItemPaster paster(app, source, now, clipboard ? &*clipboard : nullptr);
     ItemPasteResult out;
     for (std::size_t i = 0; i < a.items.size(); ++i) {
         auto item = paster.paste(a.items[i], "/items/" + std::to_string(i));

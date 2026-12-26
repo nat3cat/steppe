@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Automation that goes along the song with what lies over it: the curves over a stretch are read,
+// taken away and laid somewhere else, and the curve around either place stays as it was.
+#pragma once
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <vector>
+
+#include "supple/model/env_curve.h"
+#include "supple/model/session.h"
+
+namespace supple::model {
+
+// Where each parameter moves evenly (EvenScale). A function without a target gives none.
+using ScaleOf = std::function<EvenScale(const EnvTarget&)>;
+
+// The track whose items `target`'s automation belongs to: a strip's own, its sends', and that of
+// the plug-ins in its chains and of its racks. None for a take's and its plug-ins', which go with
+// the take, a group's, which many tracks share, and the playrate, which is the song's.
+std::optional<Id> automationTrack(const Session& s, const EnvTarget& target);
+// Whether the track has any that is more than a level (levelEnvelope).
+bool hasAutomation(const Session& s, Id track);
+
+// Beats of the song on one track.
+struct AutomationStretch {
+    Id track;
+    double from = 0.0, to = 0.0;
+    // What the places in it keep where the tempo is another: their beats or their seconds.
+    Timebase keeps = Timebase::Beats;
+};
+
+// What one control plays over a stretch, in beats or, where `keeps` is Time, seconds from its
+// start. (An automation item's length and points are always beats.)
+struct AutomationPiece {
+    EnvTarget target;
+    Timebase keeps = Timebase::Beats;
+    double length = 0.0;
+    std::vector<EnvPoint> points;  // from 0 to `length`; none where automation items alone play
+    std::vector<AutomationItem> items;  // those that lie wholly within the stretch
+    std::vector<Id> itemIds;            // which they are, where they are to move
+};
+std::vector<AutomationPiece> automationOver(const Session& s, const AutomationStretch& stretch,
+                                            const ScaleOf& scaleOf);
+
+// Several places of a session's automation edited as one.
+class AutomationMove {
+  public:
+    AutomationMove(const Session& s, ScaleOf scaleOf) : s_(s), scaleOf_(std::move(scaleOf)) {}
+    // Takes the points and the automation items of `target` over the stretch away. The value at the
+    // stretch's start goes straight to the one at its end.
+    void clear(const EnvTarget& target, double from, double to);
+    // Lays the piece down from beat `at` on, in place of the curve there. A control without an
+    // envelope gets one that is at the control's own value outside.
+    void lay(const AutomationPiece& piece, double at);
+    void commit(EditTxn& txn);
+
+  private:
+    struct Lane {
+        std::optional<Id> id;
+        Envelope envelope;
+        bool changed = false;
+        std::vector<AutomationItem> items;  // new ones
+    };
+    Lane& lane(const EnvTarget& target);
+    double position(const Lane& lane, double beat) const;
+
+    const Session& s_;
+    ScaleOf scaleOf_;
+    std::vector<std::unique_ptr<Lane>> lanes_;
+    // Automation items that go (none) or move, to the lane.
+    std::map<Id, std::optional<std::pair<AutomationItem, Lane*>>> items_;
+};
+
+// The envelopes on the effects of an item's takes lie in the song: carries those of `takes` along,
+// from beat `from` of the song they were in, whose tempo is `was`, to beat `to`. `keeps` is what
+// the item's length is kept in.
+void moveTakeLanes(EditTxn& txn, const Session& s, const std::vector<Id>& takes, double from,
+                   double to, Timebase keeps, const time::TimeMap& was, const ScaleOf& scaleOf);
+
+}  // namespace supple::model

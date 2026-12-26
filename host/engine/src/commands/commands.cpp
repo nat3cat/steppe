@@ -72,6 +72,7 @@ void registerHistoryCommands(cmd::Registry& registry);
 void registerBranchCommands(cmd::Registry& registry);
 void registerEnvelopeCommands(cmd::Registry& registry);
 void registerAutomationItemCommands(cmd::Registry& registry);
+void registerAutomationMoveCommands(cmd::Registry& registry);
 void registerDeviceCommands(cmd::Registry& registry);
 void registerEngineStatusCommand(cmd::Registry& registry);
 void registerTransportCommands(cmd::Registry& registry);
@@ -229,6 +230,7 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerBranchCommands(registry);
     registerEnvelopeCommands(registry);
     registerAutomationItemCommands(registry);
+    registerAutomationMoveCommands(registry);
     registerDeviceCommands(registry);
     registerEngineStatusCommand(registry);
     registerTransportCommands(registry);

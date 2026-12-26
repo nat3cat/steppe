@@ -11,6 +11,7 @@
 #include "commands/owner_args.h"
 #include "supple/commands/dsp.h"
 #include "supple/engine/racks.h"
+#include "supple/model/automation_move.h"
 #include "supple/time/timeline.h"
 
 namespace supple::engine {
@@ -197,6 +198,20 @@ Result<EnvDomain> envDomain(EngineApp& app, const model::Session& s, const model
     return d;
 }
 
+Status checkAutomatable(EngineApp& app, const model::Session& s, Id fx, const EnvDomain& domain,
+                        const std::string& path) {
+    if (!domain.paramId) return {};
+    const auto params = app.fx().stateParams(fx, *s.fx.find(fx));
+    if (!params) return {};
+    for (const host::ParamInfo& p : *params)
+        if (p.id == *domain.paramId && !(p.flags & CLAP_PARAM_IS_AUTOMATABLE))
+            return Error("env.param",
+                         domain.paramName +
+                             " is not automatable: the plug-in does not let a host automate it",
+                         path, "set its value with fx.param.set {fx, values}");
+    return {};
+}
+
 Result<double> envValue(const EnvDomain& d, const json::Value& v, const std::string& path) {
     if (d.playrate) {
         if (!v.isNumber() || !std::isfinite(v.asDouble()) || v.asDouble() < model::kMinPlayrate ||
@@ -299,6 +314,22 @@ void recordMove(Context& ctx, const model::EnvTarget& target, double value) {
                  ", so the value set here is not heard; play in touch mode (env.set) to write the "
                  "move into it, or set it active: false",
              "/envelopes/" + id);
+}
+
+void carryTakeLanes(EngineApp& app, const model::Session& from, const model::Item& item,
+                    const std::vector<Id>& takes, double to) {
+    const bool effects = std::any_of(item.takes.begin(), item.takes.end(), [&](Id id) {
+        const model::Take* take = from.takes.find(id);
+        return take && !take->chain.empty();
+    });
+    if (!effects) return;
+    const model::Session s = app.txn().preview();
+    const auto keeps = model::itemTimebase(from, item) == model::Timebase::Beats
+                           ? model::Timebase::Beats
+                           : model::Timebase::Time;
+    model::moveTakeLanes(app.txn(), s, takes, model::itemSpan(from, item).startBeat, to, keeps,
+                         *from.timeMap,
+                         [&](const model::EnvTarget& target) { return app.evenScale(s, target); });
 }
 
 model::Track newStrip(EngineApp& app, model::StripType type) {

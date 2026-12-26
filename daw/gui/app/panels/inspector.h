@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -50,6 +51,8 @@ class Inspector {
     std::unique_ptr<ui::Node> build();
     void setVisible(bool visible);  // the side panel tells it; it reads nothing while hidden
     void sync();                    // every loop pass
+    // The app sets it: moves an item to a beat with what goes along (ItemGestures::placeItem).
+    std::function<Status(model::Id item, double beat)> placeItem;
 
   private:
     InspectorPage* pageOf(InspectorSubject::Kind kind) const;  // null for nothing

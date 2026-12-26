@@ -317,7 +317,7 @@ TEST_CASE("preferences: hybrid CPU scheduling is saved for the next engine start
     // A current file without the field keeps its settings and gets the default.
     REQUIRE(
         writeFileAtomic(file, std::string(R"({"audio_threads":0,"copy_imported_media":false,)") +
-                                  R"("schema":"supple.preferences/1.12"})"));
+                                  R"("schema":"supple.preferences/1.14"})"));
     const auto stored = loadedPreferences(file);
     CHECK(stored.hybridScheduling);
     CHECK_FALSE(stored.copyImports);
@@ -385,7 +385,7 @@ TEST_CASE("preferences: a newer version's file is kept, and the dialog says so")
     if (!f.ok) return;
     const auto file = f.dir / "config" / "preferences.json";
     const std::string newer =
-        R"({"copy_imported_media":false,"future":{"a":1},"schema":"supple.preferences/1.14"})";
+        R"({"copy_imported_media":false,"future":{"a":1},"schema":"supple.preferences/1.15"})";
     REQUIRE(writeFileAtomic(file, newer));
     const auto loaded = gui::Preferences::load(file);
     REQUIRE_FALSE(loaded);
@@ -403,7 +403,7 @@ TEST_CASE("preferences: a newer version's file is kept, and the dialog says so")
         f.root->frame(false);
         REQUIRE(f.root->find("prefs.file.note"));
         const std::string note = f.node("prefs.file.note")->valueText();
-        CHECK(note.find("newer version (supple.preferences/1.14)") != std::string::npos);
+        CHECK(note.find("newer version (supple.preferences/1.15)") != std::string::npos);
         CHECK(note.find("kept as preferences.json.bak") != std::string::npos);
         CHECK(f.node("prefs.file.note")->bounds().y < f.node("prefs.audio")->bounds().y);
         // A save writes this version's file; the newer one is as it was.
@@ -436,6 +436,7 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
     values.copyImports = false;
     values.stackRecordedTakes = false;
     values.clickVolumeDb = -12.5;
+    values.automationFollowsItems = false;
     values.pluginIsolation = model::Isolation::Dedicated;
     values.renderOpenFolder = true;
     values.audio.backend = "portaudio";
@@ -466,19 +467,20 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
     CHECK_FALSE(loaded.copyImports);
     CHECK_FALSE(loaded.stackRecordedTakes);
     CHECK(loaded.clickVolumeDb == -12.5);
+    CHECK_FALSE(loaded.automationFollowsItems);
     CHECK(loaded.pluginIsolation == model::Isolation::Dedicated);
     CHECK(loaded.renderOpenFolder);
     CHECK(loaded.audio == values.audio);
     CHECK(loaded.sync == values.sync);
     CHECK(loaded.rememberedLoads == values.rememberedLoads);
     const auto bytes = readFile(file).value();
-    CHECK(std::string(bytes.begin(), bytes.end()).find("supple.preferences/1.13") !=
+    CHECK(std::string(bytes.begin(), bytes.end()).find("supple.preferences/1.14") !=
           std::string::npos);
     REQUIRE(loaded.save(file));
     CHECK(readFile(file).value() == bytes);
     // Older schemas load, with defaults for what they lack.
     for (const char* version : {"1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8",
-                                "1.9", "1.10", "1.11", "1.12"}) {
+                                "1.9", "1.10", "1.11", "1.12", "1.13"}) {
         REQUIRE(writeFileAtomic(
             file, std::string("{\"schema\":\"supple.preferences/") + version + "\"}"));
         auto old = loadedPreferences(file);
@@ -489,6 +491,7 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
         CHECK(old.renderDirectory.empty());
         CHECK(old.copyImports);
         CHECK(old.stackRecordedTakes);
+        CHECK(old.automationFollowsItems);
         CHECK(old.pluginIsolation == model::Isolation::InProcess);
         CHECK_FALSE(old.renderOpenFolder);
         CHECK(old.audio == gui::AudioDeviceSettings{});
@@ -505,6 +508,7 @@ TEST_CASE("preferences: canonical round trip, older schemas and rejected values"
                               {"render_directory", "\"relative\""},
                               {"copy_imported_media", "1"},
                               {"stack_recorded_takes", "\"on\""},
+                              {"automation_follows_items", "\"on\""},
                               {"plugin_isolation", "\"inherit\""},
                               {"plugin_isolation", "1"},
                               {"render_open_folder", "\"no\""}}) {

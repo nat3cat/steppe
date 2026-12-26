@@ -166,7 +166,8 @@ std::unique_ptr<ui::Node> Inspector::build() {
     auto& form = fields_->content();
     form.layout.gap = 6;
     form.layout.padding = ui::Insets{1, 2, 1, 6};
-    items_ = makeItemPage(root_, actions_);
+    items_ = makeItemPage(root_, actions_,
+                          [this](model::Id item, double beat) { return placeItem(item, beat); });
     clip_ = makeClipPage(root_, actions_);
     tracks_ = makeTrackPage(root_, actions_);
     for (InspectorPage* page : {items_.get(), clip_.get(), tracks_.get()}) {

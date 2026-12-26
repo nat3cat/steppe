@@ -88,6 +88,7 @@ supple_add_library(gui-views SOURCES
   views/src/envelope_edit.cpp
   views/src/envelope_lane.cpp
   views/src/follow_words.cpp
+  views/src/item_automation.cpp
   views/src/item_body.cpp
   views/src/item_crossfades.cpp
   views/src/item_edits.cpp

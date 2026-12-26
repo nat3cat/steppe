@@ -449,6 +449,8 @@ class EngineApp : public cmd::Host,
     const TransportControl& transport() const { return transport_; }
     // Automation recorded from moves of the controls while the transport plays.
     AutomationWriter& automation() { return automation_; }
+    // Where a target's parameter moves evenly: what a curve between its points follows.
+    model::EvenScale evenScale(const model::Session& s, const model::EnvTarget& target) override;
     // audition.*: a file, or audio made in memory, played outside the project.
     AuditionPlayer& audition() { return audition_; }
     const AuditionPlayer& audition() const { return audition_; }
@@ -599,7 +601,6 @@ class EngineApp : public cmd::Host,
     LaunchCaptures captures_{history_};
     AutomationWriter automation_{env_, history_, *this};
     // AutomationWriter::Client
-    model::EvenScale evenScale(const model::Session& s, const model::EnvTarget& target) override;
     std::optional<double> ownValue(const model::Session& s,
                                    const model::EnvTarget& target) override;
     bool stepped(const model::Session& s, const model::EnvTarget& target) override;

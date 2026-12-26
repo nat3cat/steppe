@@ -40,6 +40,11 @@ Result<EnvDomain> envDomain(EngineApp& app, const model::Session& s, const model
                             const char* path,
                             detail::Ambiguity ambiguity = detail::Ambiguity::First);
 
+// Refuses a parameter that the plug-in, in the state this instance has, does not let a host
+// automate.
+Status checkAutomatable(EngineApp& app, const model::Session& s, model::Id fx,
+                        const EnvDomain& domain, const std::string& path);
+
 Result<double> envValue(const EnvDomain& d, const json::Value& v, const std::string& path);
 
 }  // namespace supple::engine

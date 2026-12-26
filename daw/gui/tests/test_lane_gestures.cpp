@@ -167,6 +167,133 @@ TEST_CASE("automation lanes: a rack's knob has the writing modes") {
     }
 }
 
+namespace {
+// An item with a ride on its track's fader over it, and one on the next track's.
+struct Ride {
+    Fixture f;
+    model::Id item, env, other;
+    double start = 0, length = 0;
+
+    Ride() {
+        if (!f.ok) return;
+        item = f.itemOnRow(0);
+        const model::Id next = f.view->trackLayout().rows()[1].track;
+        start = model::itemSpan(f.app->head(), f.item(item)).startBeat;
+        length = model::itemLengthBeats(f.app->head(), f.item(item));
+        env = ride(f.item(item).track);
+        other = ride(next);
+        f.sync();
+    }
+    model::Id ride(model::Id track) {
+        auto points = json::Value::array();
+        for (const auto& [at, value] : {std::pair{0.0, -20.0}, {0.5, -3.0}, {1.0, -20.0}})
+            points.push_back(
+                json::Value::object({{"beat", start + at * length}, {"value", value}}));
+        const auto added = requireValue(f.dispatcher->execute(
+            {"env.add",
+             json::Value::object(
+                 {{"track", track.str()}, {"param", "volume"}, {"points", std::move(points)}}),
+             kUser}));
+        return *model::Id::parse(added.find("env")->asString());
+    }
+    // Where the lane's peaks are, in beats.
+    std::vector<double> peaks(model::Id lane) {
+        std::vector<double> out;
+        for (const auto& point : f.app->head().envelopes.find(lane)->points)
+            if (point.value == -3) out.push_back(point.pos);
+        return out;
+    }
+    double middle() { return model::itemSpan(f.app->head(), f.item(item)).startBeat + length / 2; }
+    // Drags the item to the right, beyond its own end.
+    void drag(unsigned mods = 0) {
+        const ui::Rect r = f.rectOf(item);
+        const ui::Point at{r.x + r.w / 2, r.y + r.h / 2};
+        const auto beats = static_cast<float>(std::ceil(length));
+        f.drag(at, {at.x + beats * f.beatPx() + 1, at.y}, {.mods = mods});
+    }
+};
+}  // namespace
+
+TEST_CASE("the automation over an item goes along when it is dragged, copied, cut and pasted") {
+    Ride ride;
+    auto& f = ride.f;
+    if (!f.ok) return;
+    auto& g = f.view->gestures();
+    const double was = ride.middle();
+    CHECK(ride.peaks(ride.env) == std::vector{was});
+    auto steps = f.steps();
+    ride.drag();
+    CHECK(f.steps() == steps + 1);
+    const double moved = ride.middle();
+    REQUIRE(moved > was + 1);
+    REQUIRE(ride.peaks(ride.env).size() == 1);
+    CHECK(ride.peaks(ride.env)[0] == doctest::Approx(moved));
+    CHECK(ride.peaks(ride.other) == std::vector{was});  // no item of that track moved
+    ride.drag(ui::kCtrl);
+    CHECK(ride.peaks(ride.env).size() == 2);
+    f.root->frame(false);
+    gui::test::snapshot(*f.root, "item-copied-with-automation.png");
+    // The clipboard: one step each, and back at another place.
+    g.select({ride.item});
+    steps = f.steps();
+    REQUIRE(g.cutSelection());
+    f.sync();
+    CHECK(f.steps() == steps + 1);
+    CHECK(ride.peaks(ride.env).size() == 1);
+    REQUIRE(g.paste(400));
+    f.sync();
+    CHECK(f.steps() == steps + 2);
+    REQUIRE(ride.peaks(ride.env).size() == 2);
+    CHECK(ride.peaks(ride.env)[1] == doctest::Approx(400 + ride.length / 2));
+    REQUIRE(g.duplicateSelection());
+    f.sync();
+    CHECK(ride.peaks(ride.env).size() == 3);
+    // On another track the fader's lane is there too.
+    REQUIRE(g.paste(600, f.view->trackLayout().rows()[2].track));
+    CHECK(ride.peaks(ride.env).size() == 3);
+    // Off, all of it stays.
+    g.automationFollows = false;
+    REQUIRE(g.paste(800));
+    CHECK(ride.peaks(ride.env).size() == 3);
+}
+
+TEST_CASE("points selected in one rectangle with items go where the items go") {
+    Ride ride;
+    auto& f = ride.f;
+    if (!f.ok) return;
+    auto& g = f.view->gestures();
+    const double was = ride.middle();
+    const auto select = [&] {
+        g.select({ride.item});
+        g.selectPoints({{ride.other, f.app->head().envelopes.find(ride.other)->points}},
+                       ride.other);
+        g.finishMarquee();
+        REQUIRE(g.mixedSelection());
+    };
+    for (const bool follows : {false, true}) {
+        CAPTURE(follows);
+        g.automationFollows = follows;
+        select();
+        const auto steps = f.steps();
+        ride.drag();
+        CHECK(f.steps() == steps + 1);
+        REQUIRE(ride.peaks(ride.other).size() == 1);
+        CHECK(ride.peaks(ride.other)[0] == doctest::Approx(ride.middle()));
+        CHECK(ride.peaks(ride.env)[0] == doctest::Approx(follows ? ride.middle() : was));
+        CHECK(g.mixedSelection());  // for the next drag
+        REQUIRE(f.dispatcher->execute({"history.undo", json::Value::object(), kUser}));
+        f.sync();
+    }
+    g.automationFollows = false;
+    select();
+    g.copySelection();
+    REQUIRE(g.paste(400));
+    f.sync();
+    REQUIRE(ride.peaks(ride.other).size() == 2);
+    CHECK(ride.peaks(ride.other)[1] == doctest::Approx(400 + ride.length / 2));
+    CHECK(ride.peaks(ride.env).size() == 1);
+}
+
 TEST_CASE("automation lanes: a point of an envelope kept in seconds is dragged where it is drawn") {
     Fixture f;
     if (!f.ok) return;
@@ -190,9 +317,7 @@ TEST_CASE("automation lanes: a point of an envelope kept in seconds is dragged w
     const ui::Rect area = views::Lanes::envArea(f.view->rowRect(*lane));
     const float y = area.bottom() - static_cast<float>(views::EnvScale{}.toNorm(-12)) * area.h;
     const float x = f.view->xAtBeat(8), to = f.view->xAtBeat(16);
-    f.root->pointer({ui::PointerEvent::Type::Down, {x, y}, 1});
-    f.root->pointer({ui::PointerEvent::Type::Move, {to, y}, 1});
-    f.root->pointer({ui::PointerEvent::Type::Up, {to, y}, 1});
+    f.drag({x, y}, {to, y});
     REQUIRE(sent.size() == 1);
     CHECK(sent[0].command == "env.points.set");
     const auto& points = sent[0].args["points"].asArray();
