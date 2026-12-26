@@ -72,8 +72,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     // Merges into main with a replayer that changes nothing: the history
     // walks (forks, replays held, remaps) are the real ones.
     if (!store.switchBranch("main")) __builtin_trap();
-    const auto replay = [](const model::Session& base, const std::vector<model::Invocation>&,
+    const auto replay = [](const model::Session& base, const model::RecordedTxn& recorded,
                            std::uint64_t version) -> supple::Result<model::Replayed> {
+        for (std::size_t k = 0; k < recorded.size; ++k) (void)recorded.at(k, {});
         model::EditTxn txn(base, version);
         auto session = txn.commit();
         if (!session) return std::move(session).error();
