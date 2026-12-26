@@ -2335,8 +2335,9 @@ struct Deferral {
         f.app->tick();
     }
     void prepareRateSpan() {
+        // Two points: one alone is a level, which a playrate move would move too.
         f.run("env.add", R"({"track":"tr_0","param":"playrate",
-                             "points":[{"seconds":0,"value":1.25}]})");
+                             "points":[{"seconds":0,"value":1.25},{"seconds":1,"value":1.25}]})");
         generation = engine().planGeneration();
     }
     void removeGain() { f.run("fx.remove", "{\"fx\":\"" + fxText + "\"}"); }

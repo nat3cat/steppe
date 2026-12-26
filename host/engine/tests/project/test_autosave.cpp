@@ -629,12 +629,13 @@ TEST_CASE("every edit command a saved branch may replay has been audited") {
         "cable.add", "cable.remove", "cable.set", "chord.remove", "chord.set",
         "clip.add",  // as item.add
         "clip.duplicate", "clip.move", "clip.remove", "clip.set", "context.write", "env.add",
-        "env.points.set", "env.remove", "env.set", "env.write.commit", "fx.add", "fx.chain.load",
-        "fx.copy", "fx.learn.remove", "fx.learn.set", "fx.move", "fx.param.set", "fx.patch.merge",
-        "fx.patch.set", "fx.preset.load", "fx.remove", "fx.set", "fx.state.capture", "group.add",
-        "group.members.set", "group.remove", "group.set", "item.add", "item.apply-fx",
-        "item.consolidate.commit", "item.duplicate", "item.explode-takes", "item.heal",
-        "item.mix-to-track.commit", "item.move", "item.paste", "item.paste.commit", "item.remove",
+        "env.move", "env.paste", "env.points.set", "env.remove", "env.set", "env.write.commit",
+        "fx.add", "fx.chain.load", "fx.copy", "fx.learn.remove", "fx.learn.set", "fx.move",
+        "fx.param.set", "fx.patch.merge", "fx.patch.set", "fx.preset.load", "fx.remove", "fx.set",
+        "fx.state.capture", "group.add", "group.members.set", "group.remove", "group.set",
+        "item.add", "item.apply-fx", "item.consolidate.commit", "item.duplicate",
+        "item.explode-takes", "item.heal", "item.mix-to-track.commit", "item.move", "item.paste",
+        "item.paste.commit", "item.remove",
         "item.render-fx.commit",  // attaches the files its action made (checked by hash)
         "item.set", "item.split", "key.remove", "key.set",
         // its recorded performance: no engine

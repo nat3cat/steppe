@@ -76,12 +76,15 @@ TEST_CASE("app consumes editor gestures as one undo step without echoing to the 
             REQUIRE(app->head().envelopes.size() == 1);
             CHECK(app->head().envelopes.begin()->value->points.size() == 1);
         }
+        std::vector<model::EnvPoint> written;
         if (mode == 35) {
             REQUIRE(app->head().envelopes.size() == 1);
-            const auto& points = app->head().envelopes.begin()->value->points;
-            REQUIRE(points.size() > 1);
-            CHECK(points.back().value == 10);
-            CHECK(points.back().pos == doctest::Approx(128.0 / 24000));
+            written = app->head().envelopes.begin()->value->points;
+            REQUIRE(written.size() > 2);
+            const auto& last = written[written.size() - 2];
+            CHECK(last.value == 10);
+            CHECK(last.pos == doctest::Approx(128.0 / 24000));
+            CHECK(written.back().value == 0);  // let go: the old curve is back
         }
         if (mode == 32) CHECK(app->engineStatus().dropped > 0);
         instance->closeEditor();
@@ -91,7 +94,7 @@ TEST_CASE("app consumes editor gestures as one undo step without echoing to the 
             rig.run("track.set", R"({"track":"tr_1","name":"Concurrent unrelated edit"})");
             rig.run("branch.merge", R"({"from":"editor"})");
             CHECK(app->head().fx.find(fx)->params.at(7) == 10);
-            CHECK(app->head().envelopes.begin()->value->points.back().value == 10);
+            CHECK(app->head().envelopes.begin()->value->points == written);
         }
         if (mode != 32) {
             rig.run("history.undo", "{}");
