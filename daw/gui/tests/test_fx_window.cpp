@@ -1663,6 +1663,20 @@ TEST_CASE("the pins menu gives a key with more channels than two as many of the 
     items = menu(chain[0]);
     CHECK(labelled(items, "Key 7–10")->checked);
     CHECK_FALSE(labelled(items, "Key 7/8")->checked);
+    // A key that has less than all of it says so in the row, whatever keys it.
+    const auto badge = [&] { return f.uiRoot().find("fx.badge." + chain[0].str())->valueText(); };
+    CHECK(badge().find("key channels") == std::string::npos);
+    labelled(items, "Key 7/8")->run();
+    f.frame();
+    CHECK(badge().ends_with(" and 2 of 6 key channels"));
+    labelled(items, "Key: from key routes only")->run();
+    f.frame();
+    CHECK(badge().find("key channels") == std::string::npos);
+    const model::Id bed = f.addTrack("Bed");
+    REQUIRE(f.run("route.add", f.args({{"from", bed.str()}, {"fx", chain[0].str()}})));
+    f.fx->refresh();
+    f.frame();
+    CHECK(badge().ends_with(" and 2 of 6 key channels"));
     // A stereo key has pairs to choose from.
     items = menu(chain[1]);
     CHECK(labelled(items, "Key 7/8") != items.end());

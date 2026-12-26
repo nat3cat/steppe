@@ -25,6 +25,19 @@ std::string wetText(double percent) {
     std::snprintf(text, sizeof text, "wet %3.0f%%", percent);
     return text;
 }
+
+// How many channels of its key, from the first on, the pins and the key routes of `fx` name.
+std::size_t keyed(const model::Session& s, model::Id fx, const model::PinMap& pins) {
+    std::size_t named = pins.key.size();
+    for (const auto& e : s.routes) {
+        if (e.value->to.fx != fx) continue;
+        named = std::max<std::size_t>(named, 2);
+        for (const int channel : e.value->channels.to)
+            named = std::max(named, static_cast<std::size_t>(std::max(channel, 0)));
+    }
+    return named;
+}
+
 }  // namespace
 
 void FxWindow::buildChain(ui::Node& body) {
@@ -254,8 +267,9 @@ void FxWindow::buildRowState(ui::Node& state, const std::string& prefix, model::
         if (mark == FxAttention::Mark::Failed)
             text.push_back({" · failed", ui::Font::Mono, "meter-clip"});
         // A plug-in wider than what its pins connect: it plays, but not all it could.
-        if (const auto some =
-                engine::mainChannels(ports, inst.pins.in.size(), inst.pins.out.size()).shortfall();
+        if (const auto some = engine::mainChannels(ports, inst.pins.in.size(), inst.pins.out.size(),
+                                                   keyed(app_.head(), fx, inst.pins))
+                                  .shortfall();
             !some.empty())
             text.push_back({" · " + some, ui::Font::Mono, "meter-hot"});
         badge = &state.emplace<RunsBadge>(badgeId, std::move(text), [this, fx, badgeId] {
