@@ -35,9 +35,6 @@ delete its line.
 - A take's `pitch` envelope, which only a file can bring, is not played.
 - Projects saved before pan laws could be chosen play about 3.5 dB louder for each
   strip on the way to the master. They say so when they open.
-- Merging `main` into a branch is refused if items were pasted on `main` since
-  the branch left it and the project was opened again since then. Merge the
-  branch into `main` instead.
 - The undo history of the main branch is saved only when a save asks for it.
 
 ## Racks and modulation

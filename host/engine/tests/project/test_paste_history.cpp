@@ -276,6 +276,45 @@ TEST_CASE_FIXTURE(PasteRig, "paste history: a branch still merges when main left
     CHECK(heard(again) == before);
 }
 
+TEST_CASE_FIXTURE(PasteRig, "paste history: main merges into a branch after what it copied left") {
+    const auto track = addTrack("Band");
+    const auto lead = write(track, phrase(false, .125));
+    createBranch();
+    switchBranch("duet");
+    const auto own = write(track, phrase(false, .5), 20);
+    switchBranch("main");
+    play(lead, phrase(false, .25));
+    const auto copied = app->head().version;
+    const auto before = heard(lead);
+    run("history.undo");
+    const auto copy = paste(copied, lead, track, 40);
+    REQUIRE(heard(copy) == before);
+    play(copy, phrase(false, .75));
+    // Saved as the interface saves, day after day.
+    reopen(false);
+    reopen(false);
+    CHECK_FALSE(app->versions().canUndo());
+
+    switchBranch("duet");
+    const auto taken = [&] {
+        auto merged = run("branch.merge", R"({"from":"main","into":"duet"})");
+        CHECK_FALSE(merged["fast_forward"].asBool());
+        return mapped(merged, copy);
+    };
+    CHECK(level(taken()) == .75);
+    CHECK(level(lead) == .125);
+    CHECK(level(own) == .5);
+    run("history.undo");
+    CHECK(level(taken()) == .75);
+
+    // Without a branch that lacks the paste, nothing needs what main left.
+    switchBranch("main");
+    run("branch.delete", R"({"name":"duet"})");
+    reopen(false);
+    CHECK_FALSE(app->versions().version(copied));
+    CHECK(level(copy) == .75);
+}
+
 TEST_CASE_FIXTURE(PasteRig, "paste history: merged copies of an answer keep the branch's lead") {
     auto reads = Reads::Recording;
     SUBCASE("an audio echo") {}

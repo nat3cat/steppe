@@ -1143,18 +1143,18 @@ std::uint64_t paste(VersionStore& vs, std::uint64_t from) {
                                   std::move(made.changes), std::move(made.created)));
 }
 
-bool pasted(const VersionStore& vs) {
-    const auto& tracks = vs.head("main")->tracks;
+bool pasted(const VersionStore& vs, std::string_view branch = "main") {
+    const auto& tracks = vs.head(branch)->tracks;
     return std::any_of(tracks.begin(), tracks.end(),
                        [](const auto& e) { return e.value->name == "Copied"; });
 }
 
-// Merges "idea" into main, which has moved on: the branch's steps run again.
-void replay(VersionStore& vs) {
-    const auto merged = vs.merge("idea", "main", pasting(vs), schemas);
+// Merges "idea" into main, or another two; the target has moved on, and so the steps run again.
+void replay(VersionStore& vs, std::string_view from = "idea", std::string_view into = "main") {
+    const auto merged = vs.merge(from, into, pasting(vs), schemas);
     REQUIRE_MESSAGE(merged.conflicts.empty(), merged.conflicts.front().message);
     CHECK_FALSE(merged.fastForward);
-    CHECK(pasted(vs));
+    CHECK(pasted(vs, into));
 }
 
 }  // namespace
@@ -1202,6 +1202,78 @@ TEST_CASE("a file keeps the version a branch pasted from until the paste is merg
     REQUIRE(vs.undo());
     replay(vs);
     CHECK_FALSE(reopen(vs).version(copied));
+}
+
+TEST_CASE("a file keeps the version main pasted from until no branch lacks the paste") {
+    VersionStore vs(Session::create());
+    run(vs, {inv("track.add", R"({"name": "Copied"})")});
+    const auto rename = [&](const char* name) {
+        return run(vs, {{"track.set", json::Value::object({{"track", "tr_1"}, {"name", name}})}});
+    };
+    const auto idea = [&](const char* name) {
+        REQUIRE(vs.switchBranch("idea"));
+        run(vs, {{"track.add", json::Value::object({{"name", name}})}});
+        REQUIRE(vs.switchBranch("main"));
+    };
+    std::uint64_t copied = 0;
+    std::shared_ptr<const Session> clipboard;
+    SUBCASE("main reached it after the branch left") {
+        REQUIRE(vs.createBranch("idea", "main"));
+        copied = run(vs, {inv("track.set", R"({"track": "tr_1", "mute": true})")});
+        rename("Changed");
+    }
+    SUBCASE("main undid it and went another way") {
+        REQUIRE(vs.createBranch("idea", "main"));
+        copied = run(vs, {inv("track.set", R"({"track": "tr_1", "mute": true})")});
+        clipboard = vs.pin(copied);
+        REQUIRE(vs.undo());
+        rename("Changed");
+    }
+    if (!copied) {  // it is behind where the branch left
+        copied = vs.headVersion("main");
+        rename("Changed");
+        REQUIRE(vs.createBranch("idea", "main"));
+    }
+    idea("Own");
+    paste(vs, copied);
+    clipboard.reset();
+    run(vs, {inv("track.add", R"({"name": "Later"})")});
+
+    for (const bool history : {false, true}) {
+        CAPTURE(history);
+        VersionStore back = reopen(vs, history);
+        REQUIRE(back.version(copied));
+        CHECK(back.canUndo() == history);  // it brings no undo on main back
+        CHECK(serializeProjectFile(back, history) == serializeProjectFile(vs, history));
+        VersionStore again = reopen(back);
+        replay(again, "main", "idea");
+        CHECK_FALSE(reopen(again).version(copied));
+    }
+    SUBCASE("a merge that was undone is made again") {
+        replay(vs, "main", "idea");
+        REQUIRE(vs.switchBranch("idea"));
+        REQUIRE(vs.undo());
+        REQUIRE(vs.undo());
+        replay(vs, "main", "idea");
+        CHECK_FALSE(reopen(vs).version(copied));
+    }
+    SUBCASE("a branch that has no steps of its own yet gets some after the project was opened") {
+        REQUIRE(vs.createBranch("waiting", "main"));
+        const auto later = paste(vs, copied);
+        VersionStore back = reopen(vs);
+        REQUIRE(back.switchBranch("waiting"));
+        run(back, {inv("track.add", R"({"name": "At last"})")});
+        replay(back, "main", "waiting");
+        CHECK(back.version(later));
+    }
+    SUBCASE("the branch is merged into main") {
+        replay(vs);
+        CHECK_FALSE(reopen(vs).version(copied));
+    }
+    SUBCASE("the branch is deleted") {
+        REQUIRE(vs.deleteBranch("idea"));
+        CHECK_FALSE(reopen(vs).version(copied));
+    }
 }
 
 TEST_CASE("what a branch pasted from outlives its clipboard, and no more than that") {

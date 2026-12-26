@@ -19,8 +19,8 @@
   arguments; it writes only inside the project's folder, records nothing live, and installs nothing in
   the user's libraries. Someone else may have made the file.
 - **A paste that names a branch's clipboard keeps its own ids.** The version it copied from is kept, in
-  the project file too, as long as an unmerged branch has that step. A replay without that version is
-  refused.
+  the project file too, as long as a branch has that step and `main` doesn't, or the other way round. A
+  replay without that version is refused.
 
 ## Why
 

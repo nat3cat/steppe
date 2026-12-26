@@ -9,6 +9,7 @@
 #include <iterator>
 #include <optional>
 #include <set>
+#include <utility>
 
 namespace supple::model {
 
@@ -322,16 +323,38 @@ std::set<std::uint64_t> VersionStore::stillRead(bool undo) const {
             if (versions_.contains(id)) read.insert(id);
         }
     };
-    const std::uint64_t main = branches_.at("main").head;
+    const Branch& main = branches_.at("main");
+    const auto ofMain = ancestors(main.head);
+    // Whether main has what a step of a branch did: a merge of main ran main's own step again.
+    const auto fromMain = [&](const Version& step) {
+        for (std::uint64_t of = step.replayOf, last = step.id; of && of < last;) {
+            if (ofMain.contains(of)) return true;
+            const Version* v = version(of);
+            last = std::exchange(of, v ? v->replayOf : 0);
+        }
+        return false;
+    };
+    std::optional<std::uint64_t> lacked;  // from there on some branch lacks main's steps
     for (const auto& [name, b] : branches_) {
         if (name == "main") continue;
         // A branch of a branch may have unmerged steps from before its own base.
-        const std::uint64_t fork = forkPoint(b.head, main);
+        const std::uint64_t fork = forkPoint(b.head, main.head);
         const std::uint64_t last = undo ? std::min(fork, b.base) : fork;
-        for (const Version* v = version(b.head); v && v->id > last; v = previous(*v)) addThose(*v);
+        for (const Version* v = version(b.head); v && v->id > last; v = previous(*v))
+            if (undo || !fromMain(*v)) addThose(*v);
         if (undo)
             for (const std::uint64_t id : b.redo) addThose(versions_.at(id));
+        // Main's steps can be merged into the branch if it left on main's own line. It need not
+        // have steps of its own yet: once it has, they are run again. If main took the branch over
+        // by running its steps again, it no longer does, until that is undone.
+        const std::uint64_t left = undo ? forkPoint(b.base, main.head) : fork;
+        if (descends(main.head, left)) lacked = std::min(left, lacked.value_or(left));
     }
+    if (!lacked) return read;
+    for (const Version* v = version(main.head); v && v->id > *lacked; v = previous(*v))
+        addThose(*v);
+    if (undo)
+        for (const std::uint64_t id : main.redo) addThose(versions_.at(id));
     return read;
 }
 

@@ -252,10 +252,10 @@ class VersionStore {
     const Branch* lookup(std::string_view name) const;
     // The version before `v` on its own line (its first parent), or null.
     const Version* previous(const Version& v) const;
-    // What the pastes on the branches copied from, for a merge into main to read there again; often
-    // nothing else leads to such a version. It is that of every step main does not have. With
-    // `undo` it is also that of the steps in redo and of merged ones, for a merge undone and made
-    // again.
+    // What the pastes on the branches and on main copied from, for a merge to read there again;
+    // often nothing else leads to such a version. It is that of every step that main or a branch
+    // does not have and could still be given. With `undo` it is also that of the steps in redo and
+    // of merged ones, for a merge undone and made again.
     std::set<std::uint64_t> stillRead(bool undo) const;
     bool descends(std::uint64_t from, std::uint64_t ancestor) const;  // by first parents
     std::uint64_t forkPoint(std::uint64_t a, std::uint64_t b) const;
