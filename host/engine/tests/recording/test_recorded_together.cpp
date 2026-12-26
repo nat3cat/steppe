@@ -447,6 +447,12 @@ TEST_CASE("a missing file that has a say is named, and nothing else is refused f
 }
 
 TEST_CASE("the renders of one job stretch what was recorded together once") {
+    // In memory, also where all audio is played from the disk (disk_audio.cpp): converted
+    // files are only found with the recorded ones in place.
+    const struct InMemory {
+        MediaCacheOptions before = std::exchange(MediaCacheTestAccess::defaults(), {});
+        ~InMemory() { MediaCacheTestAccess::defaults() = before; }
+    } inMemory;
     for (const bool warped : {false, true})
         for (const bool played : {false, true}) {
             CAPTURE(warped);
