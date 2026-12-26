@@ -28,10 +28,12 @@ struct Plugin {
     const char *name, *param, *own, *moved;
     const char *other = nullptr, *value = nullptr;  // another parameter, which is not heard
 };
-// A patch, an opaque CLAP state, and a VST3 whose controller doesn't follow automation.
+// A patch, an opaque CLAP state, a VST3 whose controller doesn't follow automation, and one whose
+// processor doesn't follow its controller either.
 constexpr Plugin kPlugins[] = {{"com.suppleaudio.test.gain", "gain", "-12", "-3"},
                                {"com.suppleaudio.test.fixed-gain", "0", "0.6", "0.9"},
-                               {"Test VST3 Gain", "1", "0.3", "0.8"}};
+                               {"Test VST3 Gain", "1", "0.3", "0.8"},
+                               {"Test VST3 Separate Gain", "1", "0.3", "0.8"}};
 // The same whose own value nobody set: it is the plug-in's.
 constexpr Plugin kUnset[] = {{"com.suppleaudio.test.fixed-gain", "0", nullptr, "0.95", "1", "0"},
                              {"Test VST3 Bank", "1", nullptr, "0.95", "5", "0.25"}};
@@ -385,6 +387,43 @@ TEST_CASE("a save while the song moves a plug-in is no edit, and what was undone
             CHECK(double(later.render(later.app->head(), 0.1).audio.channels[0].back()) == own);
         }
     }
+}
+
+TEST_CASE("a bypassed plug-in is given its own values before anything copies them" *
+          doctest::description("rt")) {
+    for (const auto& plugins : {std::span<const Plugin>(kPlugins), std::span<const Plugin>(kUnset)})
+        for (const Plugin& plugin : plugins)
+            for (const char* isolation : {"in_process", "shared_bridge"}) {
+                CAPTURE(std::string(plugin.name));
+                CAPTURE(std::string(isolation));
+                Rig rig(plugin, isolation);
+                const double own = rig.rendered();
+                const auto open = json::Value::object({{"path", rig.saveMoved().string()}});
+                // The envelope goes and the bypass is switched where nothing plays.
+                RackApp later;
+                REQUIRE(later.call("project.open", open));
+                later.run("env.remove", R"({"env":"en_1"})");
+                later.run("fx.set", R"({"fx":"fx_1","bypass":true})");
+                later.run("project.save");
+                rig.stand();
+                REQUIRE(rig.call("project.open", open));
+                rig.cycles(40);
+                rig.run("fx.preset.save", R"({"fx":"fx_1","name":"P"})");
+                const auto copy =
+                    rig.run("fx.copy", R"({"fx":"fx_1","track":"tr_1"})").find("fx")->asString();
+                rig.run("fx.set", R"({"fx":")" + copy + R"(","bypass":false})");
+                rig.cycles(60);
+                CHECK(rig.heard() == own);
+                CHECK(rig.rendered() == own);
+                rig.run("fx.set", R"({"fx":"fx_1","bypass":false})");
+                rig.run("fx.remove", R"({"fx":")" + copy + "\"}");
+                rig.cycles(60);
+                CHECK(rig.heard() == own);
+                rig.run("fx.preset.load", R"({"fx":"fx_1","name":"P"})");
+                rig.cycles(60);
+                CHECK(rig.heard() == own);
+                CHECK(rig.rendered() == own);
+            }
 }
 
 TEST_CASE("an older branch's plug-in state is merged with the plug-in's own value" *

@@ -488,7 +488,7 @@ class Instance {
     std::uint32_t minFrames_ = 0, maxFrames_ = 0;
     std::vector<float> monoIn_;  // a mono main input's downmix, sized on activation
     std::atomic<ProcessFault> processFault_{ProcessFault::None};
-    std::atomic<bool> editsQueued_{false};  // setParam() while active asks to process
+    std::atomic<bool> editsQueued_{false};  // setParam() asks to process
     std::atomic<const void*> owner_{nullptr};
     std::atomic<std::uint32_t> resets_{0}, modulationEpoch_{0};
     std::optional<Error> restartError_;

@@ -351,10 +351,10 @@ Status Instance::setParam(std::uint32_t id, double hostValue) {
     if (faulted()) return faultError(processFault());
     MainEntry entry(cell_.id(), isolated(), Entry::Params);
     SUPPLE_TRY(backend_->setParam(id, hostValue));
-    if (active_) {  // the next block delivers it: a sleeping stage has to run one
-        editsQueued_.store(true, std::memory_order_release);
-        signals_->notifyAudio();
-    }
+    // The next block delivers it: a stage that sleeps or is bypassed has to run one. An inactive
+    // VST3 keeps it until its first.
+    editsQueued_.store(true, std::memory_order_release);
+    if (active_) signals_->notifyAudio();
     return okStatus();
 }
 
