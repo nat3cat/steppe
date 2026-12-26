@@ -110,6 +110,83 @@ std::vector<midi::Control> letGo(const std::vector<midi::Control>& held) {
     return out;
 }
 
+std::vector<midi::Control> onHeldNotes(const midi::Sequence& seq,
+                                       const model::SourceBeatMapping& mapping, bool looping) {
+    using midi::ControlKind;
+    constexpr int kSostenuto = 66;
+    constexpr double kHere = 1e-9;
+    const auto isPedal = [](const midi::Control& c) {
+        return c.kind == ControlKind::CC && c.number == kSostenuto;
+    };
+    if (std::none_of(seq.controls.begin(), seq.controls.end(), [&](const midi::Control& c) {
+            return c.kind == ControlKind::PolyPressure || (isPedal(c) && c.value >= 64);
+        }))
+        return {};
+    // By channel and key the last note begun by the item's start: that is held there, if it began
+    // before it and ends after it. A source that repeats lets a pass's notes ring into the next.
+    struct Note {
+        double on, off;
+        bool held() const { return on < -kHere && off > kHere; }
+    };
+    const auto of = [&](int pass, auto&& events, auto&& tickOf, auto&& f) {
+        for (const auto& e : events)
+            if (!looping || tickOf(e) < seq.length)
+                f(mapping.itemBeat(static_cast<double>(tickOf(e)) / seq.ppq, pass, looping), e);
+    };
+    std::map<std::pair<int, int>, Note> notes;
+    const int first = looping ? -1 : 0;
+    for (int pass = first; pass <= 0; ++pass)
+        of(
+            pass, seq.notes, [](const midi::Note& n) { return n.start; },
+            [&](double on, const midi::Note& n) {
+                if (on > kHere) return;
+                const double off = on + static_cast<double>(n.length) / seq.ppq / mapping.rate;
+                auto& last = notes.try_emplace({n.channel, n.pitch}, Note{on, off}).first->second;
+                if (on >= last.on) last = {on, off};
+            });
+    std::map<std::pair<int, int>, midi::Control> pressures;
+    struct Pedal {
+        midi::Control press;
+        double at;
+    };
+    std::map<int, Pedal> pedals;
+    const int heard = beginsInLaterPass(mapping, looping) ? -1 : 0;
+    for (int pass = first; pass <= 0; ++pass)
+        of(
+            pass, seq.controls, [](const midi::Control& c) { return c.tick; },
+            [&](double at, const midi::Control& c) {
+                if (at > kHere) return;
+                const bool here = at >= -kHere;  // the item plays it itself
+                if (c.kind == ControlKind::PolyPressure) {
+                    const auto note = notes.find({c.channel, c.number});
+                    if (note == notes.end() || !note->second.held() || at < note->second.on - kHere)
+                        return;
+                    if (here)
+                        pressures.erase(note->first);
+                    else
+                        pressures[note->first] = c;
+                } else if (resetsControllers(c)) {
+                    std::erase_if(pressures,
+                                  [&](const auto& p) { return p.first.first == c.channel; });
+                    pedals.erase(c.channel);
+                } else if (isPedal(c) && pass >= heard) {
+                    // Held on, it catches no more notes.
+                    if (here || c.value < 64)
+                        pedals.erase(c.channel);
+                    else
+                        pedals.try_emplace(c.channel, Pedal{c, at});
+                }
+            });
+    std::vector<midi::Control> out;
+    for (const auto& [channel, pedal] : pedals)
+        if (std::any_of(notes.begin(), notes.end(), [&](const auto& n) {
+                return n.first.first == channel && n.second.held() && n.second.on <= pedal.at;
+            }))
+            out.push_back(pedal.press);
+    for (const auto& [key, pressure] : pressures) out.push_back(pressure);
+    return out;
+}
+
 void joinEdges(std::vector<PlayedControl>& played) {
     std::stable_sort(played.begin(), played.end(),
                      [](const PlayedControl& a, const PlayedControl& b) {

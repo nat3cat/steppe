@@ -194,7 +194,7 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
                               if (at <= silenced.to) all.hear(c);
                               if (at >= silenced.from && at < silenced.to) return Placed::Within;
                           }
-                          PlayedControl played{at, c, id.n, moves};
+                          PlayedControl played{at, c, id.n, moves, moves == Moves::OnNotes};
                           if (c.kind == midi::ControlKind::PolyPressure) {
                               if (const auto note = struck.at(c.channel, c.number, beat)) {
                                   played.control.number =

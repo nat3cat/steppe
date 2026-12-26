@@ -34,8 +34,8 @@ are as many slots as notes can sound at once: what the items overlap, every key 
 each send's source. The number of notes in the song doesn't matter.
 
 **At one frame, releases come first,** then controllers, then new notes, so that a repeated note isn't cut by its own
-predecessor. The exception is a note that starts and ends at that frame: it keeps its order. All-notes-off ends what sounded
-before it and not what follows.
+predecessor. A sostenuto pedal that came after a note stays behind it and holds it. The exception is a note that starts
+and ends at that frame: it keeps its order. All-notes-off ends what sounded before it and not what follows.
 
 **A key's pressure belongs to a note:** the last one of its key that has begun by then. One written where a note starts
 is sent after that start, since an instrument has no use for the pressure of a key that isn't down. Where the note
@@ -85,16 +85,15 @@ An item that was cut, moved or put into a comp plays a part of its source, and t
 part as its notes do (`placeControls`):
 
 - **It begins with what its source has moved before it**: each controller's last value, a program with its bank. Notes
-  that are held there are struck.
+  that are held there are struck, and then have the last pressure on their keys and the sostenuto pedal that caught them.
 - **It ends with letting go of what its source would let go of later**, a pedal, a bend or a pressure whose way back was
   cut off, so that it doesn't hold what plays next. What the source itself leaves away from rest stays, since it may be
   meant for the next item.
 - **Where two items meet, only what differs is sent** (`joinEdges`). The pieces of an item that was split play as it did,
   under one pedal and with one program change. An item doesn't let go of what another has moved since.
 
-What writes down an item's MIDI (consolidating, baking, export, notation) has these events too. Not brought to an item's
-start are system exclusive messages and the key pressure of a held note. `host/engine/tests/playback/test_item_edges.cpp`
-compares cut items with whole ones.
+What writes down an item's MIDI (consolidating, baking, export, notation) has these events too. System exclusive messages
+are not brought to an item's start. `host/engine/tests/playback/test_item_edges.cpp` compares cut items with whole ones.
 
 ### Joining
 

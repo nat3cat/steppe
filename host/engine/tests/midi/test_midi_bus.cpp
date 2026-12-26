@@ -62,9 +62,9 @@ void sortMidi(d::MidiOrder& order, std::vector<host::Event>& ev, std::vector<hos
                                          : d::kControllerRank;
         },
         [](const auto& e) {
-            const bool pressure = e.kind == K::Midi && (e.midi[0] & 0xf0) == 0xa0;
-            return d::midiKey(0, e.kind == K::NoteOn, pressure,
-                              pressure ? e.midi[0] & 15 : e.channel, pressure ? e.midi[1] : e.key);
+            return e.kind == K::NoteOn ? d::onsetKey(0, e.channel, e.key)
+                   : e.kind == K::Midi ? d::messageKey(0, e.midi[0], e.midi[1])
+                                       : d::MidiKey{};
         });
 }
 }  // namespace
@@ -180,15 +180,19 @@ TEST_CASE("event sort, fallbacks, MidiOrder and shortMidiLength" * doctest::desc
     sortMidi(order, onsets, sharedScr);
     CHECK((onsets[0].noteId == 7 && onsets[1].noteId == 4 && onsets[2].noteId == 9));
     // A key's pressure follows the onset it came after, and only that one's: what came before is
-    // for the note that ends there.
-    const auto press = [](std::uint32_t t, std::uint8_t key, std::uint8_t value) {
+    // for the note that ends there. The sostenuto pedal follows any of its channel.
+    const auto message = [](std::uint32_t t, std::uint8_t status, std::uint8_t data1,
+                            std::uint8_t value) {
         host::Event e{};
         e.kind = K::Midi;
         e.time = t;
-        e.midi[0] = 0xa0;
-        e.midi[1] = key;
+        e.midi[0] = status;
+        e.midi[1] = data1;
         e.midi[2] = value;
         return e;
+    };
+    const auto press = [&](std::uint32_t t, std::uint8_t key, std::uint8_t value) {
+        return message(t, 0xa0, key, value);
     };
     std::vector<host::Event> pressed = {press(4, 60, 1),
                                         noteEv(K::NoteOff, 4, 0, 60, 1),
@@ -198,11 +202,16 @@ TEST_CASE("event sort, fallbacks, MidiOrder and shortMidiLength" * doctest::desc
                                         noteEv(K::NoteOn, 4, 0, 62, 3),
                                         press(5, 60, 4),
                                         noteEv(K::NoteOn, 5, 1, 60, 4),
-                                        press(5, 60, 5)};
+                                        press(5, 60, 5),
+                                        message(6, 0xb0, 66, 6),
+                                        noteEv(K::NoteOn, 6, 0, 64, 6),
+                                        message(6, 0xb1, 66, 7),
+                                        message(6, 0xb0, 66, 8),
+                                        message(6, 0xb0, 64, 9)};
     sortMidi(order, pressed, sharedScr);
-    std::vector<int> run;  // a note's id, or minus a pressure's value
+    std::vector<int> run;  // a note's id, or minus a message's value
     for (const auto& e : pressed) run.push_back(e.kind == K::Midi ? -e.midi[2] : e.noteId);
-    CHECK(run == std::vector<int>{1, -1, -3, 2, 3, -2, -4, -5, 4});
+    CHECK(run == std::vector<int>{1, -1, -3, 2, 3, -2, -4, -5, 4, -6, -7, -9, 6, -8});
     for (std::uint32_t i = 0; i < 40; ++i)
         over.push_back(noteEv(i % 2 ? K::NoteOff : K::NoteOn, (39 - i) % 6, 0, 60,
                               static_cast<std::int32_t>(i)));

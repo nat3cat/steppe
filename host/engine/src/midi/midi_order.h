@@ -55,25 +55,33 @@ inline bool validNoteEndAddress(std::int16_t port, std::int16_t channel, std::in
 }
 
 // Where an event stands among those of its frame: releases, what a start in the middle sends in
-// that order (chasedMark), controllers, onsets, and a key's pressure that came after the onset of
-// its note: before it the note would never have it.
+// that order (chasedMark), controllers, onsets, and what came after the onset of a note that it
+// concerns: a pressure on its key, or the sostenuto pedal, which holds the notes that are down.
 inline constexpr int kReleaseRank = 0, kPressureRank = std::numeric_limits<int>::max(),
                      kOnsetRank = kPressureRank - 1, kControllerRank = kOnsetRank - 1;
 inline int chasedRank(std::uint32_t mark) SUPPLE_RT {
     return static_cast<int>(std::min<std::uint32_t>(mark, kControllerRank - 1));
 }
 
-// The key a note's onset or a key's pressure is for: its stream, and its channel and key in one.
+// The notes that an event strikes, or concerns once they are struck: the key's of its channel, or
+// all of the channel's.
 struct MidiKey {
     std::uint64_t stream = 0;
-    int key = -1;           // 128 a channel; -1 for any other event
-    bool pressure = false;  // else an onset
+    int key = -1;  // 128 a channel, and behind them one for each channel; -1 for any other event
+    bool onset = false;
 };
 inline constexpr std::size_t kMidiKeys = 16 * 128;
-inline MidiKey midiKey(std::uint64_t stream, bool onset, bool pressure, int channel,
-                       int key) SUPPLE_RT {
-    const bool valid = (onset || pressure) && channel >= 0 && channel < 16 && key >= 0 && key < 128;
-    return {stream, valid ? channel * 128 + key : -1, pressure};
+inline MidiKey onsetKey(std::uint64_t stream, int channel, int key) SUPPLE_RT {
+    const bool valid = channel >= 0 && channel < 16 && key >= 0 && key < 128;
+    return {stream, valid ? channel * 128 + key : -1, true};
+}
+// Of a short message that isn't a note's.
+inline MidiKey messageKey(std::uint64_t stream, std::uint8_t status, std::uint8_t data1) SUPPLE_RT {
+    const int channel = status & 15;
+    if ((status & 0xf0) == 0xa0) return {stream, channel * 128 + (data1 & 127)};
+    if ((status & 0xf0) == 0xb0 && data1 == 66)
+        return {stream, static_cast<int>(kMidiKeys) + channel};
+    return {stream};
 }
 
 // Prepared scratch keeps sorting allocation-free. Releases normally precede
@@ -82,12 +90,12 @@ inline MidiKey midiKey(std::uint64_t stream, bool onset, bool pressure, int chan
 struct MidiOrder {
     std::vector<std::size_t> indices;
     std::vector<std::uint8_t> chronological;
-    std::vector<std::uint8_t> pressed;  // by event: a pressure after its note's onset
-    std::vector<std::size_t> struck;    // by key: the last onset so far
+    std::vector<std::uint8_t> pressed;  // by event: after the onset of a note it concerns
+    std::vector<std::size_t> struck;    // by MidiKey::key: the last onset so far
     void prepare(std::size_t events, std::uint32_t frames) {
         indices.reserve(events);
         pressed.reserve(events);
-        struck.resize(kMidiKeys);
+        struck.resize(kMidiKeys + 16);
         chronological.resize(frames);
     }
     // `keyOf`: an event's MidiKey.
@@ -112,7 +120,7 @@ struct MidiOrder {
         for (const auto& event : events) {
             onsets = onsets || rankOf(event) == kOnsetRank;
             releases = releases || rankOf(event) == kReleaseRank;
-            pressures = pressures || keyOf(event).pressure;
+            pressures = pressures || concernsNotes(keyOf(event));
         }
         pressed.assign(count, 0);
         if (onsets && pressures) markPressed(events, time, rankOf, keyOf);
@@ -160,19 +168,22 @@ struct MidiOrder {
     }
 
   private:
+    static bool concernsNotes(const MidiKey& at) SUPPLE_RT { return at.key >= 0 && !at.onset; }
     template <class T, class Time, class Rank, class KeyOf>
     void markPressed(const std::vector<T>& events, Time time, Rank rankOf, KeyOf keyOf) SUPPLE_RT {
         std::fill(struck.begin(), struck.end(), events.size());
         for (std::size_t i = 0; i < events.size(); ++i) {
             const MidiKey at = keyOf(events[i]);
             if (at.key < 0) continue;
-            auto& onset = struck[static_cast<std::size_t>(at.key)];
-            if (!at.pressure)
-                onset = i;
-            else if (onset < events.size() && rankOf(events[i]) == kControllerRank &&
-                     time(events[onset]) == time(events[i]) &&
-                     keyOf(events[onset]).stream == at.stream)
-                pressed[i] = 1;
+            const auto key = static_cast<std::size_t>(at.key);
+            if (at.onset) {
+                struck[key] = struck[kMidiKeys + key / 128] = i;
+                continue;
+            }
+            const std::size_t onset = struck[key];
+            pressed[i] = onset < events.size() && rankOf(events[i]) == kControllerRank &&
+                         time(events[onset]) == time(events[i]) &&
+                         keyOf(events[onset]).stream == at.stream;
         }
     }
 };

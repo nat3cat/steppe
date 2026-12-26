@@ -54,16 +54,27 @@ inline bool resetsControllers(const midi::Control& c) {
     return c.kind == midi::ControlKind::CC && c.number == 121;
 }
 
+// Whether an item that repeats its source begins in a later pass: it has heard those before.
+inline bool beginsInLaterPass(const model::SourceBeatMapping& mapping, bool looping) {
+    return looping && mapping.offset >= mapping.sourceLength && mapping.sourceOffset(true) > 0;
+}
+
+// What an item brings to the notes that are held where it begins, after they were struck again
+// there: the last pressure on their keys, and a sostenuto pedal that caught some of them.
+std::vector<midi::Control> onHeldNotes(const midi::Sequence& seq,
+                                       const model::SourceBeatMapping& mapping, bool looping);
+
 // Why an item plays a controller: it goes back to rest at the item's end, the source moved it
-// before the item begins, or the source moves it in the item. In the order they have at one place.
-enum class Moves : std::uint8_t { End, Held, Own };
+// before the item begins, the source moves it in the item, or it is one of onHeldNotes. In the
+// order they have at one place.
+enum class Moves : std::uint8_t { End, Held, Own, OnNotes };
 enum class Placed { Within, Past, Enough };  // Enough: no more are wanted
 
 // Calls place(beat, control, Moves) for the controllers of an item of `beats` beats, by the item's
-// beats: at 0 what its source has moved before the item begins, then what it moves in it, whose
-// place `place` tells, then at the item's end those that go back to rest there: what the source
-// would still have moved, had the item gone on. What the source itself leaves away from rest stays
-// there, since it may be meant for what follows.
+// beats: at 0 what its source has moved before the item begins and onHeldNotes, then what it moves
+// in it, whose place `place` tells, then at the item's end those that go back to rest there: what
+// the source would still have moved, had the item gone on. What the source itself leaves away from
+// rest stays there, since it may be meant for what follows.
 template <class Place>
 void placeControls(const midi::Sequence& seq, const model::SourceBeatMapping& mapping, bool looping,
                    double beats, Place&& place) {
@@ -78,16 +89,20 @@ void placeControls(const midi::Sequence& seq, const model::SourceBeatMapping& ma
     const auto hearBefore = [&](double beat, const midi::Control& c) {
         if (beat < 0) before.hear(c);
     };
-    // An item that begins in a later pass of its loop heard those before. Where a pass begins, it
-    // begins as the source does.
-    if (looping && mapping.offset >= mapping.sourceLength && mapping.sourceOffset(true) > 0)
-        each(-1, hearBefore);
+    // Where a later pass begins within the item, it begins as the source does.
+    if (beginsInLaterPass(mapping, looping)) each(-1, hearBefore);
     each(0, hearBefore);
+    const std::vector<midi::Control> onNotes = onHeldNotes(seq, mapping, looping);
     HeardControls played;
     for (const midi::Control& c : before.held()) {
-        if (place(0.0, c, Moves::Held) != Placed::Within) return;
+        const bool later = std::any_of(onNotes.begin(), onNotes.end(), [&](const midi::Control& x) {
+            return sameController(x, c);
+        });
+        if (!later && place(0.0, c, Moves::Held) != Placed::Within) return;
         played.hear(c);
     }
+    for (const midi::Control& c : onNotes)
+        if (place(0.0, c, Moves::OnNotes) != Placed::Within) return;
     // The last pass that begins within the item.
     const double passes =
         looping ? std::ceil((beats - mapping.itemBeat(0, 0, true)) / mapping.period() - 1e-9) : 1;

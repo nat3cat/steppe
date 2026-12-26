@@ -317,8 +317,8 @@ void orderFeed(NotesFeed& feed) SUPPLE_RT {
                                                : kControllerRank;
         },
         [](const auto& e) {
-            return midiKey(e.source, (e.status & 0xf0) == 0x90 && e.data2,
-                           (e.status & 0xf0) == 0xa0, e.status & 15, e.data1);
+            return (e.status & 0xf0) == 0x90 && e.data2 ? onsetKey(e.source, e.status & 15, e.data1)
+                                                        : messageKey(e.source, e.status, e.data1);
         });
 }
 
