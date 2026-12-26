@@ -189,3 +189,50 @@ TEST_CASE("a loop with a late downbeat and a flam goes to the grid in every pass
         CHECK(map.sourceAt(2 * pass + .5) == doctest::Approx(2 * pass + .52));
     }
 }
+
+TEST_CASE("a hit that is on the item's start already stays there, and no other takes its place") {
+    WarpHost h;
+    std::string args = R"({"items":["it_2"],"grid":0.5)";
+    SUBCASE("quantized before") {
+        addClicks(h, {.008, .10, .52});
+        CHECK(h.run("audio.quantize", args + "}").find("left")->size() == 1);
+        const auto before = model::toJson(take(h, 2));
+        const auto again = h.run("audio.quantize", args + "}");
+        CHECK(bool(model::toJson(take(h, 2)) == before));
+        CHECK(take(h, 2).startOffset == .008);
+        CHECK(again.find("left")->size() == 1);
+        CHECK(warned(again));
+    }
+    SUBCASE("trimmed to it, a rounding off") {
+        addClicks(h, {.25, .34, .77});
+        h.run("item.split", R"({"item":"it_2","at":0.5})");
+        h.run("item.set", R"({"item":"it_3","position":0})");
+        h.run("item.remove", R"({"item":"it_2"})");
+        const auto hits =
+            numbers(*h.run("audio.quantize", R"({"items":["it_3"],"grid":0.5})").find("left"));
+        REQUIRE(hits.size() == 1);
+        CHECK(hits[0] == doctest::Approx(.09));
+        CHECK(take(h, 3).startOffset == doctest::Approx(.25).epsilon(1e-9));
+    }
+    SUBCASE("sliced") {
+        addClicks(h, {0, .10, .52});
+        const auto r = h.run("audio.quantize", args + R"(,"mode":"slice"})");
+        CHECK(numbers(*r.find("left")) == std::vector<double>{.10});
+        CHECK(heardClicks(h) == std::vector<std::size_t>{0, 4800, 24000});
+    }
+    SUBCASE("which is off the grid: it stays, and is named") {
+        addClicks(h, {0, .10, .52});
+        h.run("item.set", R"({"item":"it_2","position":0.4})");
+        for (const char* mode : {"", R"(,"mode":"slice")"}) {
+            CAPTURE(mode);
+            const auto r = h.run("audio.quantize", args + mode + "}");
+            CHECK(r.find("left")->at(0) == json::Value(0.0));
+            CHECK(r.find("movements")->size() == 2);
+            h.run("history.undo");
+        }
+    }
+    SUBCASE("alone") {
+        addClicks(h, {0});
+        CHECK(requireError(h.call("audio.quantize", args + "}")).code == "audio.hits_empty");
+    }
+}

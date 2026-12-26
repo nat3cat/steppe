@@ -85,8 +85,8 @@ class HitQuantizer {
         if (!left_.empty())
             ctx_.warn("audio.hits_left",
                       std::to_string(left_.size()) + (left_.size() == 1 ? " hit is" : " hits are") +
-                          " not on the grid: another hit is nearer to the same line, or the line "
-                          "is outside the item",
+                          " not on the grid: another hit is nearer to the same line, the line is "
+                          "outside the item, or the hit is on its start",
                       "/items", "use a finer grid, or remove hits with take.hits.set");
         if (clips_) checkPeriods();
         return json::Value::object({{"items", std::move(changed_)},
@@ -161,10 +161,14 @@ class HitQuantizer {
     }
 
     bool warpsLoop() const { return args_.mode == "warp" && loop_ > 0; }
+    // Nothing but a hit on the start, which stays where it is.
+    bool nothingInside() const {
+        return hits_.empty() || (!warpsLoop() && hits_.size() == 1 && hits_.front() == 0);
+    }
 
     // The stored hits inside the items: the reference's, or every item's with those
     // closer than 5 ms taken as one. Of a loop, those of the pass that is warped, or
-    // of each when it is sliced.
+    // of each when it is sliced. One on the start is there too, or another would take its place.
     Status readHits() {
         const bool merged = args_.hits == "merged";
         const double close = merged ? .005 : 1e-9;
@@ -178,16 +182,17 @@ class HitQuantizer {
             const model::AudioWarpMap map(t, loop_);
             for (double source : t.transients->positions) {
                 double at = map.itemAt(source);
-                if (loop_ == 0) {
-                    if (at > 0 && at < length_) all.push_back(at);
+                if (loop_ > 0) at -= std::floor(at / pass_) * pass_;
+                if (warpsLoop()) {
+                    all.push_back(at);
                     continue;
                 }
-                at -= std::floor(at / pass_) * pass_;
-                if (warpsLoop())
-                    all.push_back(at);
-                else
-                    for (; at < length_; at += pass_)
-                        if (at > 0) all.push_back(at);
+                if (loop_ > 0 && pass_ - at < apart_) at -= pass_;
+                if (std::abs(at) < apart_) at = 0;
+                for (; at < length_; at += pass_) {
+                    if (at >= 0) all.push_back(at);
+                    if (loop_ == 0) break;
+                }
             }
         }
         std::sort(all.begin(), all.end());
@@ -196,7 +201,7 @@ class HitQuantizer {
         // The first hit of the next pass.
         if (warpsLoop() && hits_.size() > 1 && hits_.front() + pass_ - hits_.back() <= close)
             hits_.pop_back();
-        if (hits_.empty())
+        if (nothingInside())
             return Error("audio.hits_empty", "no interior hits to quantize", "/items",
                          "detect hits at higher sensitivity or set candidates with take.hits.set");
         if (hits_.size() + 2 > model::kMaxAudioMarkers)
@@ -260,7 +265,9 @@ class HitQuantizer {
             Move move{hit, clock_->secondsAt(moved) - start_};
             if (bounded) {
                 // One that belongs on the item's start is put there: the audio before it goes.
+                // One that is there can't go on: nothing is left to play before it.
                 if (std::abs(move.to) <= apart_) move.to = 0;
+                if (hit == 0 && move.to != 0) continue;
                 if (move.to < 0 || !fit(move, end)) continue;
             }
             while (!kept.empty() && !fits(move) && move.distance() < kept.back().distance())
@@ -274,7 +281,7 @@ class HitQuantizer {
             targets_.push_back(move.to);
         }
         std::ranges::set_difference(all, hits_, std::back_inserter(left_));
-        if (hits_.empty())
+        if (nothingInside())
             return Error("audio.collision", "no hit has a grid line inside the item", "/grid",
                          "use a finer grid or lower strength");
         return {};
@@ -481,13 +488,13 @@ void registerAudioQuantizeCommand(cmd::Registry& registry) {
         "map of one pass, whose length goes to the grid as well, so that every pass is on it. The "
         "grid counts its steps, and the pairs swing moves, from each bar's start, so every bar "
         "line is on it in any metre; grid_from song counts from beat 0. A hit "
-        "that belongs on the items' start is put there, and the audio before it is cut. Of hits "
-        "nearest to one line the closest goes there; the others, and a hit whose line is at the "
-        "end or outside the items, move with the audio around them: left has their times in "
-        "seconds from the start, with a warning audio.hits_left. Clips are quantized from their "
-        "start at the song's first tempo and metre, and only warped; one that repeats its whole "
-        "audio stays "
-        "as many passes long, and one that repeats something else is warned of if its length is "
+        "that belongs on the items' start is put there, and the audio before it is cut; one that "
+        "is on the start stays. Of hits nearest to one line the closest goes there; the others, "
+        "and a hit whose line is at the end or outside the items, move with the audio around "
+        "them: left has their times in seconds from the start, with a warning audio.hits_left. "
+        "Clips are quantized from their start at the song's first tempo and metre, and only "
+        "warped; one that repeats its whole audio stays as many passes long, and one that repeats "
+        "something else is warned of if its length is "
         "off the grid (audio.quantize_length).";
     c.args = schema::object<QuantizeArgs>("audio_quantize")
                  .field("items", &QuantizeArgs::items,
