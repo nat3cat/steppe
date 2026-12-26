@@ -18,6 +18,7 @@ add_library(supple::fast-float ALIAS tp-fast-float)
 
 add_library(tp-doctest-main STATIC ${CMAKE_CURRENT_SOURCE_DIR}/doctest_main.cpp)
 target_link_libraries(tp-doctest-main PUBLIC tp-doctest)
+target_compile_definitions(tp-doctest-main PRIVATE SUPPLE_TEST_CACHE="${CMAKE_BINARY_DIR}/test-cache")
 target_compile_features(tp-doctest-main PUBLIC cxx_std_20)
 if(_supple_sanitize_flags)
   target_compile_options(tp-doctest-main PRIVATE ${_supple_sanitize_flags})
