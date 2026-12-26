@@ -129,6 +129,8 @@ void visitPooledBuffers(Plan& p, BufferVisitor& v) {
             stereo(st.key);
             for (auto& buffer : st.keyMore) v.floats(buffer);
             stereo(st.pinBuf);
+            v.floats(st.levels.levels);
+            v.floats(st.levels.gates);
             for (Stage::Branch& b : st.branch) v.floats(b.align.buf);
             for (auto* buffers : {&st.groupIn, &st.groupOut})
                 for (auto& buffer : *buffers) v.floats(buffer);
