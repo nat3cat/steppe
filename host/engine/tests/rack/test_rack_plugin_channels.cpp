@@ -104,6 +104,29 @@ TEST_CASE("a surround plug-in in a rack hears and plays every channel" *
         }
 }
 
+TEST_CASE("a surround plug-in in a rack is oversampled on every channel" *
+          doctest::description("rt")) {
+    // As a stereo one is on its pair, with the same filters.
+    const auto oversampled = [](Rig& rig, int times) {
+        const model::Session& s = rig.app->head();
+        model::EditTxn t(s, s.version + 1);
+        t.modify<model::FxInstance>({model::Kind::Fx, 1},
+                                    [&](model::FxInstance& fx) { fx.oversampling = times; });
+        auto r = rig.render(requireValue(t.commit()), 0.3);
+        CHECK(r.warnings.empty());
+        CHECK(r.outputLatency == (times == 1 ? 0 : 80));
+        return Pair{std::move(r.audio.channels[0]), std::move(r.audio.channels[1])};
+    };
+    Rig tremolo(throughPair("com.suppleaudio.test.tremolo"));
+    const Pair wet = oversampled(tremolo, 4);
+    CHECK(wet != oversampled(tremolo, 1));
+    for (const int first : {1, 3}) {
+        CAPTURE(first);
+        Rig wide(throughMore(first));
+        CHECK(off(oversampled(wide, 4), wet, wet, 1) < 1e-6);
+    }
+}
+
 TEST_CASE("a mono cable at in_more is the plug-in's third channel alone") {
     Rig rig(R"("modules":{"a":{"type":"lfo","params":{"rate":37}},"split":{"type":"unpack"},
                "p":{"plugin":"com.suppleaudio.test.surround"}},

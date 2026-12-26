@@ -683,6 +683,15 @@ void carryVoices(Stage& st, const Stage& os) SUPPLE_RT {
     }
 }
 
+// The resamplers of the plug-in's channels that both plans connect.
+void carryResamplers(std::vector<OversampledChannel>& to,
+                     std::vector<OversampledChannel>& from) SUPPLE_RT {
+    for (std::size_t c = 0; c < std::min(to.size(), from.size()); ++c) {
+        std::swap(to[c].filter, from[c].filter);
+        carryDelay(to[c].pad, from[c].pad);
+    }
+}
+
 // Each stage of `chain` from the one that ran its plug-in.
 void carryStages(std::vector<Stage>& chain, std::vector<Stage>& oldChain) SUPPLE_RT {
     for (Stage& st : chain) {
@@ -704,8 +713,11 @@ void carryStages(std::vector<Stage>& chain, std::vector<Stage>& oldChain) SUPPLE
         if (carryDelay(st.dry, os->dry)) {
             st.preserveDryOnLocate = true;
             carryDelay(st.align, os->align);
-            if (st.os == os->os && carryDelay(st.osPad, os->osPad))
-                std::swap(st.osFilters, os->osFilters);
+            if (st.os == os->os && st.osPad == os->osPad) {
+                carryResamplers(st.osIn, os->osIn);
+                carryResamplers(st.osKey, os->osKey);
+                carryResamplers(st.osOut, os->osOut);
+            }
         }
         if (st.chanDelay.size() == os->chanDelay.size() &&
             std::equal(std::begin(st.outPin), std::end(st.outPin), std::begin(os->outPin)))

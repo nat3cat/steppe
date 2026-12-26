@@ -168,8 +168,7 @@ A plugin module runs its plug-in on the rack's grid, with oversampling, bypass a
 - **`in_l`, `in_r`, `out_l` and `out_r` are its pair.** What it has past that goes through `in_more` and `out_more`, a voice
   for each channel, 16 at most: a surround plug-in's third channel and those after it, then the other outputs of an
   instrument. Pack and Unpack join and split them. Without a cable the plug-in hears silence there, and a warning says how
-  many of its main channels are left out. With one it runs without oversampling, as with such [pins in a
-  chain](plugin-hosting.md#ports).
+  many of its main channels are left out.
 - **Each voice of the gate cable is a note.** Its key is read when the gate rises. A gate that rises and falls while the
   plug-in isn't available still ends the old note and starts the new one when it comes back.
 - **Up to 32 cables can go into its parameters;** one more is refused with `rack.limit`. At each grid point the plug-in is

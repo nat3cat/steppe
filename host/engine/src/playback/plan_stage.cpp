@@ -440,8 +440,11 @@ void leaveGroup(std::vector<Stage>& chain, Stage& st, Stereo& sum, std::uint32_t
 void clearStageDelays(Stage& st) SUPPLE_RT {
     st.dry.clear();
     st.align.clear();
-    st.osPad.clear();
-    for (auto& f : st.osFilters) f.reset();
+    for (auto* channels : {&st.osIn, &st.osKey, &st.osOut})
+        for (OversampledChannel& c : *channels) {
+            c.filter->reset();
+            c.pad.clear();
+        }
     for (MonoDelay& d : st.chanDelay) d.clear();
 }
 
@@ -459,22 +462,32 @@ bool silentInput(const Stage& st, const Stereo& sum, std::uint32_t n) SUPPLE_RT 
     return true;
 }
 
-// The input and key at the oversampled rate; false when a resampler made
-// samples invalid (zeroed).
-bool upsampleInputs(Stage& st, const float* const* in, const float* const* key,
-                    std::uint32_t n) SUPPLE_RT {
+// `from`'s channels at the oversampled rate (none where nothing is connected); false when a
+// resampler made samples invalid (zeroed).
+bool upsampleAll(const Stage& st, const float* const* from, std::vector<OversampledChannel>& to,
+                 std::vector<const float*>& high, std::uint32_t n) SUPPLE_RT {
+    bool valid = true;
+    for (std::size_t c = 0; c < to.size(); ++c) {
+        high[c] = from[c] ? to[c].high.data() : nullptr;
+        if (from[c] && upsample(*to[c].filter, from[c], to[c].high.data(), n,
+                                static_cast<std::uint32_t>(st.os)) != 0)
+            valid = false;
+    }
+    return valid;
+}
+
+// What the plug-in put out at the oversampled rate, at the plan's, as upsampleAll. An auxiliary
+// output that no pin takes is left.
+bool downsampleOutputs(Stage& st, std::uint32_t n) SUPPLE_RT {
     const auto os = static_cast<std::uint32_t>(st.os);
     bool valid = true;
-    if (!st.instrument)
-        for (int c = 0; c < 2; ++c)
-            if (upsample(st.osFilters[static_cast<std::size_t>(c)], in[c], st.osIn[c].data(), n,
-                         os))
-                valid = false;
-    if (st.keyed)
-        for (int c = 0; c < 2; ++c)
-            if (upsample(st.osFilters[static_cast<std::size_t>(2 + c)], key[c], st.osKey[c].data(),
-                         n, os))
-                valid = false;
+    for (std::size_t c = 0; c < st.osOut.size(); ++c) {
+        if (c >= 2 && st.auxOutPin[c - 2] < 0) continue;
+        float* to = c == 0 ? st.out.l.data() : c == 1 ? st.out.r.data() : st.auxOut[c - 2].data();
+        OversampledChannel& from = st.osOut[c];
+        from.pad.process(from.high.data(), n * os);
+        if (downsample(*from.filter, from.high.data(), to, n, os) != 0) valid = false;
+    }
     return valid;
 }
 
@@ -638,15 +651,6 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     float* out[2] = {st.out.l.data(), st.out.r.data()};
     const float* key[2] = {st.key.l.data(), st.key.r.data()};
     prepareNoteIds(st);
-    if (os > 1) {
-        if (!upsampleInputs(st, in, key, n)) incident.bad = true;
-        for (int c = 0; c < 2; ++c) {
-            in[c] = st.osIn[c].data();
-            out[c] = st.osOut[c].data();
-            key[c] = st.osKey[c].data();
-        }
-        for (host::Event& e : st.blockEvents) e.time *= os;
-    }
     host::ProcessBlock b;
     b.inputs = st.hears ? in : nullptr;
     b.inputChannels = st.hears ? 2 : 0;
@@ -664,6 +668,15 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     if (!st.auxOutPtr.empty()) {
         b.auxOutputs = st.auxOutPtr.data();
         b.auxOutputChannels = static_cast<std::uint32_t>(st.auxOutPtr.size());
+    }
+    if (os > 1) {  // the same channels, at the high rate
+        if (!upsampleAll(st, b.inputs, st.osIn, st.osInPtr, n)) incident.bad = true;
+        if (!upsampleAll(st, b.sidechain, st.osKey, st.osKeyPtr, n)) incident.bad = true;
+        if (b.inputs) b.inputs = st.osInPtr.data();
+        if (b.sidechain) b.sidechain = st.osKeyPtr.data();
+        b.outputs = st.osOutPtr.data();
+        if (b.auxOutputs) b.auxOutputs = st.osOutPtr.data() + 2;
+        for (host::Event& e : st.blockEvents) e.time *= os;
     }
     b.frames = n * os;
     b.events = st.blockEvents;
@@ -697,13 +710,7 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     const bool valid =
         result == Result::Late || (ok && allFinite(b.outputs, b.outputChannels, b.frames) &&
                                    allFinite(b.auxOutputs, b.auxOutputChannels, b.frames));
-    if (valid && os > 1 && !st.dryThrough) {
-        st.osPad.process(st.osOut[0].data(), st.osOut[1].data(), n * os);
-        for (int c = 0; c < 2; ++c)
-            if (downsample(st.osFilters[static_cast<std::size_t>(c)], st.osOut[c].data(),
-                           c == 0 ? st.out.l.data() : st.out.r.data(), n, os))
-                incident.bad = true;
-    }
+    if (valid && os > 1 && !downsampleOutputs(st, n)) incident.bad = true;
     if (!valid) {
         // Its own failure (what it heard was valid): offline, the render's
         // error; live, quarantined and counted once, its stage passing its

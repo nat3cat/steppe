@@ -41,6 +41,14 @@ struct HostLevels {
     }
 };
 
+// One channel of an oversampled plug-in: its half-band resampler, its samples at the high rate
+// and, on the way out, a delay there.
+struct OversampledChannel {
+    std::unique_ptr<dsp::HalfbandOversampler> filter;
+    std::vector<float> high;
+    MonoDelay pad;
+};
+
 struct Stage {
     int rackMidiBase = -1;  // kRoutedNoteBase on a track's note target
     // The MIDI bus (ADR-0068): a note-output stage's ordinal among them
@@ -175,18 +183,16 @@ struct Stage {
     Delay align;
     Stereo groupIn, groupOut;
     // Oversampling (fx.oversampling): the plug-in runs at `os` times the plan
-    // rate behind half-band resamplers (L/R in and out, then key L/R up); its
-    // latency is padded at the high rate to a whole number of plan samples.
+    // rate behind half-band resamplers, one for each channel it is given: its
+    // input, its key, and the pair it plays with its auxiliary outputs behind.
+    // Its latency is padded by `osPad` samples at the high rate, to a whole
+    // number of plan samples. The pointers are what process() gets.
     int os = 1;
-    std::vector<dsp::HalfbandOversampler> osFilters;
-    std::vector<float> osIn[2], osOut[2], osKey[2];
-    Delay osPad;
+    std::int64_t osPad = 0;
+    std::vector<OversampledChannel> osIn, osKey, osOut;
+    std::vector<const float*> osInPtr, osKeyPtr;
+    std::vector<float*> osOutPtr;
 };
-
-// Why a stage whose plug-in has further channels connected runs at the plan's rate.
-inline constexpr const char* kNoOversampling =
-    ": oversampling is not available with channels past the first two connected; it runs at the "
-    "project rate";
 
 // The latency a stage adds to its chain's compensation.
 inline std::int64_t compLatency(const Stage& st) { return st.pdcIgnore ? 0 : st.latency; }

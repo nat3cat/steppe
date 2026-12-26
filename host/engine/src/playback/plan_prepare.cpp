@@ -142,20 +142,36 @@ void warnOfUnnamedChannels(Plan& p, const Stage& st) {
 // The resamplers' round trip (an instrument's output only its downward half)
 // plus the plug-in's own latency, at the high rate, padded to a whole number
 // of plan samples.
-void prepareOversampling(Stage& st, std::size_t block) {
-    const auto os = static_cast<std::uint32_t>(st.os);
-    st.osFilters.assign(4, {});
-    for (auto& f : st.osFilters) f.prepare(st.os);
-    const std::int64_t trip = st.osFilters[0].latency() * os;
+void oversampledLatency(Stage& st) {
+    const std::int64_t os = st.os;
+    dsp::HalfbandOversampler filter;
+    filter.prepare(st.os);
+    const std::int64_t trip = filter.latency() * os;
     const std::int64_t high = st.instance->latency() + (st.instrument ? trip / 2 : trip);
-    const std::int64_t pad = (os - high % os) % os;
-    st.osPad.init(pad);
-    st.latency = (high + pad) / os;
-    for (int c = 0; c < 2; ++c) {
-        zeroed(st.osIn[c], block * os);
-        zeroed(st.osOut[c], block * os);
-        zeroed(st.osKey[c], st.keyed ? block * os : 0);
-    }
+    st.osPad = (os - high % os) % os;
+    st.latency = (high + st.osPad) / os;
+}
+
+// A resampler and room at the high rate for each channel the plug-in is given.
+void prepareOversampling(Stage& st, std::size_t block) {
+    const bool on = st.instance && st.os > 1;
+    const auto channels = [&](std::vector<OversampledChannel>& of, std::size_t count,
+                              std::int64_t pad) {
+        of.resize(on ? count : 0);
+        for (OversampledChannel& c : of) {
+            c.filter = std::make_unique<dsp::HalfbandOversampler>();
+            c.filter->prepare(st.os);
+            zeroed(c.high, block * static_cast<std::size_t>(st.os));
+            c.pad.init(pad);
+        }
+    };
+    channels(st.osIn, st.hears ? std::max<std::size_t>(2, st.inPtr.size()) : 0, 0);
+    channels(st.osKey, st.keyed ? 2 : 0, 0);
+    channels(st.osOut, st.dryThrough ? 0 : 2 + st.auxOut.size(), st.osPad);
+    st.osInPtr.assign(st.osIn.size(), nullptr);
+    st.osKeyPtr.assign(st.osKey.size(), nullptr);
+    st.osOutPtr.clear();
+    for (OversampledChannel& c : st.osOut) st.osOutPtr.push_back(c.high.data());
 }
 
 // A stage's plug-in: activated at the plan's rate and block.
@@ -195,7 +211,7 @@ Status prepareInstance(Plan& p, Stage& st) {
     if (faulted) {
         st.latency = p.pool->rememberedLatency(st.fx);
     } else if (os > 1) {
-        prepareOversampling(st, p.block);
+        oversampledLatency(st);
     } else {
         st.latency = in.latency();
     }
@@ -235,8 +251,8 @@ void trimPins(Stage& st) {
     while (!st.auxOutPin.empty() && st.auxOutPin.back() < 0) st.auxOutPin.pop_back();
 }
 
-// What those need, and, where a stage has pins or its chain more channels than the pair, a delay
-// for each of the chain's `channels`.
+// What those need, at the oversampled rate too, and, where a stage has pins or its chain more
+// channels than the pair, a delay for each of the chain's `channels`.
 void preparePins(Stage& st, int channels, std::size_t block) {
     trimPins(st);
     st.wetOuts = st.instance && !st.instrument
@@ -257,6 +273,7 @@ void preparePins(Stage& st, int channels, std::size_t block) {
         for (MonoDelay& d : st.chanDelay) d.init(st.latency);
         st.pinBuf.init(block);
     }
+    prepareOversampling(st, block);
 }
 
 // A rack's plug-ins, and buffers for the channels they have past the pair where cables bring or

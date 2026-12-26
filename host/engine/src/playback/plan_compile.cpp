@@ -171,10 +171,6 @@ void pinStage(Plan& p, const model::PinPlace& place, bool more, bool first,
             st.keyed = true;
         }
     }
-    if (st.os > 1 && !(st.auxOutPin.empty() && st.inMore.empty())) {
-        p.warnings.push_back(fx + kNoOversampling);
-        st.os = 1;
-    }
     if (st.parallel && !first && (st.pinned || more))
         p.warnings.push_back(fx +
                              ": parallel is not available with pins or auxiliary "

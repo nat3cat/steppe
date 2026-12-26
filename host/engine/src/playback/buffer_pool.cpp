@@ -131,12 +131,11 @@ void visitPooledBuffers(Plan& p, BufferVisitor& v) {
             delay(st.align);
             stereo(st.groupIn);
             stereo(st.groupOut);
-            delay(st.osPad);
-            for (int c = 0; c < 2; ++c) {
-                v.floats(st.osIn[c]);
-                v.floats(st.osOut[c]);
-                v.floats(st.osKey[c]);
-            }
+            for (auto* channels : {&st.osIn, &st.osKey, &st.osOut})
+                for (OversampledChannel& c : *channels) {
+                    v.floats(c.high);
+                    v.floats(c.pad.buf);
+                }
             for (auto& buffer : st.auxOut) v.floats(buffer);
             for (auto& d : st.chanDelay) v.floats(d.buf);
             v.voices(st.voices);

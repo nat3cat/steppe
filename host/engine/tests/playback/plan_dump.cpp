@@ -236,7 +236,8 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
                                   turns, sourceIds, nextNoteId, ownNoteIds, releases, voiceDropped,
                                   modDeferred, outStorage, outEvents, blocks, openGesture,
                                   openGestures, pdcIgnore, parallel, group, groupEnd, before, align,
-                                  groupIn, groupOut, os, osFilters, osIn, osOut, osKey, osPad] = st;
+                                  groupIn, groupOut, os, osPad, osIn, osKey, osOut, osInPtr,
+                                  osKeyPtr, osOutPtr] = st;
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);
@@ -348,10 +349,15 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     d.size(a, "groupIn", st.groupIn.l);
     d.size(a, "groupOut", st.groupOut.l);
     d.put(a, "os", st.os);
-    d.size(a, "osFilters", st.osFilters);
-    d.put(a, "osBuffers",
-          std::array<std::uint64_t, 3>{st.osIn[0].size(), st.osOut[0].size(), st.osKey[0].size()});
-    d.put(a, "osPad", st.osPad.length);
+    d.put(a, "osPad", st.osPad);
+    for (const auto& [name, channels] :
+         {std::pair{"osIn", &st.osIn}, {"osKey", &st.osKey}, {"osOut", &st.osOut}}) {
+        std::vector<std::int64_t> sizes;
+        for (const OversampledChannel& c : *channels)
+            sizes.insert(sizes.end(), {c.filter->factor(), static_cast<std::int64_t>(c.high.size()),
+                                       c.pad.length});
+        d.put(a, name, sizes);
+    }
 }
 
 void dumpStages(Dump& d, std::string_view a, std::string_view name,

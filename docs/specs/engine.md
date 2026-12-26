@@ -68,7 +68,8 @@ length aren't part of the loop.
 - A mono plug-in hears `(L + R) / 2` and is copied to both sides. Another layout that doesn't fit is passed
   over, with a warning.
 - *Parallel* stages hear the same input and are summed, each delayed to the slowest.
-- Oversampling has its own latency, padded so that the whole stage delays by whole samples.
+- Oversampling runs every channel the plug-in is given through the same filters: its input, its key and all its
+  outputs. It has its own latency, padded so that the whole stage delays by whole samples.
 
 ## Latency compensation
 

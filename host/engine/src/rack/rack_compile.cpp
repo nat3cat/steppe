@@ -240,7 +240,7 @@ void RackCompiler::addCable(Id id, const model::Cable& c) {
 void RackCompiler::pinPlugins() {
     std::vector<int> voices(static_cast<std::size_t>(rack::kChannels));
     std::iota(voices.begin(), voices.end(), 2);
-    for (const auto& [fx, owner] : pluginOfFx_) {
+    for (const auto& [_, owner] : pluginOfFx_) {
         const int module = owner.module;
         const bool in = std::ranges::any_of(patch_.cables, [&](const auto& c) {
             return c.to == module && !c.param && c.index == kMoreInput;
@@ -257,10 +257,6 @@ void RackCompiler::pinPlugins() {
         if (out) {
             st.auxOutPin = voices;
             st.outPins = 2 + voices.size();
-        }
-        if ((in || out) && st.os > 1) {
-            p_.warnings.push_back(fx.str() + kNoOversampling);
-            st.os = 1;
         }
     }
 }

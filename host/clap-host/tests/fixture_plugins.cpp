@@ -31,6 +31,9 @@
 //     meter, remote  — the tremolo on other port widths: mono in/out, mono
 //     in/stereo out, stereo in/mono out, a four-channel output, six channels
 //     both ways, no output, and no audio at all (ADR-0020; see kLayouts).
+//   com.suppleaudio.test.keymix, legacy-keymix, surround-keymix  — out = in + key, and twice in
+//     while nothing keys it: a stereo one with more ports beside, one that cannot be told whether
+//     it is keyed (it hears a silent key), and one with six channels of each (see KeyMix).
 #include <clap/clap.h>
 
 #include "shared_page.h"
@@ -1497,6 +1500,14 @@ const clap_plugin_descriptor_t* legacyKeyMixDescriptor() {
     d.name = "Legacy Key Mix";
     return &d;
 }
+// The same on six channels: a surround input, key and output, and no other port.
+constexpr uint32_t kWideKeyMix = 6;
+const clap_plugin_descriptor_t* wideKeyMixDescriptor() {
+    static clap_plugin_descriptor_t d = *keyMixDescriptor();
+    d.id = "com.suppleaudio.test.surround-keymix";
+    d.name = "Surround Key Mix";
+    return &d;
+}
 
 struct KeyMix {
     clap_plugin_t plugin{};
@@ -1504,17 +1515,22 @@ struct KeyMix {
     bool keyActive = true;
 };
 KeyMix* K(const clap_plugin_t* p) { return static_cast<KeyMix*>(p->plugin_data); }
-uint32_t CLAP_ABI keyMixPortCount(const clap_plugin_t*, bool input) { return input ? 3 : 2; }
-bool CLAP_ABI keyMixPortGet(const clap_plugin_t*, uint32_t index, bool isInput,
+bool wideKeyMix(const clap_plugin_t* p) { return p->desc == wideKeyMixDescriptor(); }
+uint32_t CLAP_ABI keyMixPortCount(const clap_plugin_t* p, bool input) {
+    return (input ? 3 : 2) - (wideKeyMix(p) ? 1 : 0);
+}
+bool CLAP_ABI keyMixPortGet(const clap_plugin_t* p, uint32_t index, bool isInput,
                             clap_audio_port_info_t* info) {
-    if (index >= (isInput ? 3u : 2u)) return false;
+    if (index >= keyMixPortCount(p, isInput)) return false;
     std::memset(info, 0, sizeof(*info));
     info->id = index;
     const char* names[2][3] = {{"Out", "Aux Out", ""}, {"In", "Key", "Extra"}};
     std::snprintf(info->name, sizeof(info->name), "%s", names[isInput ? 1 : 0][index]);
     info->flags = index == 0 ? CLAP_AUDIO_PORT_IS_MAIN : 0;
-    info->channel_count = isInput && index == 2 ? 1 : 2;
-    info->port_type = info->channel_count == 2 ? CLAP_PORT_STEREO : CLAP_PORT_MONO;
+    info->channel_count = wideKeyMix(p) ? kWideKeyMix : isInput && index == 2 ? 1 : 2;
+    info->port_type = info->channel_count == 2   ? CLAP_PORT_STEREO
+                      : info->channel_count == 1 ? CLAP_PORT_MONO
+                                                 : nullptr;
     info->in_place_pair = CLAP_INVALID_ID;
     return true;
 }
@@ -1533,15 +1549,20 @@ const void* CLAP_ABI keyMixExt(const clap_plugin_t* p, const char* id) {
 }
 bool CLAP_ABI keyMixActivate(const clap_plugin_t*, double, uint32_t, uint32_t) { return true; }
 clap_process_status CLAP_ABI keyMixProcess(const clap_plugin_t* plugin, const clap_process_t* p) {
-    if (p->audio_inputs_count != 3 || p->audio_outputs_count != 2 ||
-        p->audio_inputs[0].channel_count != 2 || p->audio_inputs[1].channel_count != 2 ||
-        p->audio_inputs[2].channel_count != 1 || p->audio_outputs[1].channel_count != 2)
+    const bool wide = wideKeyMix(plugin);
+    const uint32_t channels = wide ? kWideKeyMix : 2;
+    if (p->audio_inputs_count != keyMixPortCount(plugin, true) ||
+        p->audio_outputs_count != keyMixPortCount(plugin, false) ||
+        p->audio_inputs[0].channel_count != channels ||
+        p->audio_inputs[1].channel_count != channels ||
+        (!wide &&
+         (p->audio_inputs[2].channel_count != 1 || p->audio_outputs[1].channel_count != 2)))
         return CLAP_PROCESS_ERROR;
     const clap_audio_buffer_t& key = p->audio_inputs[K(plugin)->keyActive ? 1 : 0];
-    for (uint32_t c = 0; c < 2; ++c)
+    for (uint32_t c = 0; c < channels; ++c)
         for (uint32_t i = 0; i < p->frames_count; ++i) {
             p->audio_outputs[0].data32[c][i] = p->audio_inputs[0].data32[c][i] + key.data32[c][i];
-            p->audio_outputs[1].data32[c][i] = 0.0f;
+            if (!wide) p->audio_outputs[1].data32[c][i] = 0.0f;
         }
     return CLAP_PROCESS_CONTINUE;
 }
@@ -2665,7 +2686,7 @@ clap_process_status CLAP_ABI midiStateProcess(const clap_plugin_t* pl, const cla
 }
 
 uint32_t CLAP_ABI factoryCount(const clap_plugin_factory_t*) {
-    return 29 + static_cast<uint32_t>(std::size(kLayouts));
+    return 30 + static_cast<uint32_t>(std::size(kLayouts));
 }
 const clap_plugin_descriptor_t* CLAP_ABI factoryDesc(const clap_plugin_factory_t*, uint32_t i) {
     return i == 0                                    ? gainDescriptor()
@@ -2698,6 +2719,7 @@ const clap_plugin_descriptor_t* CLAP_ABI factoryDesc(const clap_plugin_factory_t
            : i == 26 + std::size(kLayouts)           ? qualityDescriptor()
            : i == 27 + std::size(kLayouts)           ? hardwareDescriptor()
            : i == 28 + std::size(kLayouts)           ? midiStateDescriptor()
+           : i == 29 + std::size(kLayouts)           ? wideKeyMixDescriptor()
                                                      : nullptr;
 }
 const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const clap_host_t* host,
@@ -2859,7 +2881,7 @@ const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const 
             };
             return p;
         }
-    for (const auto* desc : {keyMixDescriptor(), legacyKeyMixDescriptor()})
+    for (const auto* desc : {keyMixDescriptor(), legacyKeyMixDescriptor(), wideKeyMixDescriptor()})
         if (!std::strcmp(id, desc->id))
             return make<KeyMix>(host, desc, keyMixActivate, keyMixProcess, keyMixExt);
     for (const auto* desc : {multiOutDescriptor(), multiOut48Descriptor()})
