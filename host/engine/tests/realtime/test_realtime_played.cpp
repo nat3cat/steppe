@@ -242,7 +242,9 @@ TEST_CASE("played: a second stop ends what still rings, without a step" *
         p.engine.pause();
         p.runTo(52000);  // in the echo
         const auto& out = p.rig.backend.capture().channels[0];
-        while (std::fabs(out[std::size_t(p.at() - 1)]) < 0.1f) p.rig.backend.run(1);
+        const auto sounds = [&] { return std::fabs(out[std::size_t(p.at() - 1)]) >= 0.1f; };
+        while (!sounds() && p.at() < 60000) p.rig.backend.run(1);
+        REQUIRE(sounds());
         const std::int64_t again = p.at();
         p.engine.pause();
         const auto heard = p.finish();
@@ -286,7 +288,9 @@ TEST_CASE("played: a rack starts afresh at a cut without a step" * doctest::desc
             p.engine.play();  // which ends no note
             p.runTo(12000);
             const auto& heard = p.rig.backend.capture().channels[0];
-            while (std::fabs(heard[std::size_t(p.at() - 1)]) < 0.1f) p.runTo(p.at() + kBlock);
+            const auto sounds = [&] { return std::fabs(heard[std::size_t(p.at() - 1)]) >= 0.1f; };
+            while (!sounds() && p.at() < 20000) p.runTo(p.at() + kBlock);
+            REQUIRE(sounds());
             const std::int64_t cut = p.at();
             p.engine.pause();
             const auto x = p.finish();
