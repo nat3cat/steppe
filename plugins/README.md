@@ -38,6 +38,12 @@ A build puts one `.clap` for each plug-in, with its licence and notices, in `bui
 For a new one, also add a `stock_plugin(...)` line to `plugins/stock/CMakeLists.txt` and
 `plugins/stock/response/<name>.py` with a `check(t)` that measures what the plug-in promises.
 
+Put mouse and keyboard checks in `editor(t)` beside `check(t)`. With a GUI build,
+the runner checks the light from the opening view and each `t.preview(...)`.
+It samples [relative luminance](stock/response/light.py) across the window
+and in overlapping squares to catch a bright panel on an otherwise dark desk.
+Inspect the pictures too, including selected, disabled and alternate controls.
+
 [The factory renderer](../tools/factory-samples/render.py) plays Moraine's
 scores through the stock instruments and effects and Shoal's through
 [a percussion synthesizer](../tools/factory-samples/percussion.py).

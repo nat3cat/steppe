@@ -64,6 +64,10 @@ Each processor starts at the project rate. A factory sound must not enable
 oversampling. A display may decimate an analysis copy. This leaves the
 signal path and the conversion of time constants at the project rate.
 
+Stock editors keep the background, graphs and playable surfaces dark.
+Bright marks pick out the signal, a control you can grab or a note in play.
+A keyboard keeps the light and dark keys distinct even at rest.
+
 The display name is the capitalized folder name and the CLAP ID is
 `com.suppleaudio.<folder>`. Both, every saved parameter key and all factory
 asset names are permanent. Hosts read physical ranges, units, value text,

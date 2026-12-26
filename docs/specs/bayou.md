@@ -2,7 +2,7 @@
 
 [Bayou](../../plugins/bayou/script/bayou.cpp) is a two-manual electric
 organ. Type **A** followed by **888000000** and play a low chord.
-Hold the chord, pull the last white bar down and press Space. The high
+Hold the chord, pull the 1-foot drawbar down and press Space. The high
 harmonics spin up first. Lift all the keys and strike again to hear
 the percussive tone come back.
 
