@@ -328,7 +328,7 @@ struct RulerRig : private Gate, ManualRig {
 
 }  // namespace
 
-TEST_CASE("a loop whose end is near, or was, wraps exactly there or not at all" *
+TEST_CASE("a loop whose end is close, or was, wraps exactly there or not at all" *
           doctest::description("rt")) {
     // Distances from what is heard to the new end, or to the old one that is
     // taken away: within a callback, within what is rendered ahead, and at both

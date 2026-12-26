@@ -191,7 +191,7 @@ class TransportControl {
     } loopBeats_, punchBeats_;
     double playStartBeat_ = 0;
     std::shared_ptr<const time::TimeMap> rangesUnder_, playStartUnder_;
-    bool loopMoved_ = false;  // the engine does not have it yet
+    bool loopMoved_ = false;      // the engine does not have it yet
     bool playsToRecord_ = false;  // it was record() that started the transport
     std::vector<std::filesystem::path> recordingFiles_;
     std::set<std::filesystem::path> failuresReported_;

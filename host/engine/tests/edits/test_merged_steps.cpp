@@ -55,13 +55,13 @@ struct Branched : WarpHost {
         run("project.save", R"({"path":"song.json"})");
         std::stringstream text;
         text << std::ifstream(root / "song.json").rdbuf();
-        auto song = requireValue(json::parse(text.str()));
+        auto mixed = requireValue(json::parse(text.str()));
         song["schema"] = "supple.project/2.31";
         if (edit) edit(song);
         json::Value main = song;
         for (const char* apart : {"branches", "autosaved_through"}) main.asObject().erase(apart);
         song["branches"]["main_hash"] = "sha256:" + sha256Hex(json::writeCanonical(main));
-        std::ofstream(root / "older.json") << json::writeCompact(song);
+        std::ofstream(root / "older.json") << json::writeCompact(mixed);
         const auto opened = json::writeCompact(run("project.open", R"({"path":"older.json"})"));
         CAPTURE(opened);
         REQUIRE(app->versions().branches().size() == 2);
@@ -301,9 +301,9 @@ TEST_CASE("a gain that an older branch gave MIDI is merged as it sounds there: n
     h.run("project.save", R"({"path":"mixed.json"})");
     std::stringstream text;
     text << std::ifstream(h.root / "mixed.json").rdbuf();
-    auto song = requireValue(json::parse(text.str()));
-    song["takes"]["tk_5"]["source"] = song["takes"]["tk_2"]["source"];
-    std::ofstream(h.root / "mixed.json") << json::writeCompact(song);
+    auto mixed = requireValue(json::parse(text.str()));
+    mixed["takes"]["tk_5"]["source"] = mixed["takes"]["tk_2"]["source"];
+    std::ofstream(h.root / "mixed.json") << json::writeCompact(mixed);
     h.run("project.open", R"({"path":"mixed.json"})");
     const auto gain = [&](const char* id, const char* branch = "main") {
         const auto head = h.app->versions().head(branch);

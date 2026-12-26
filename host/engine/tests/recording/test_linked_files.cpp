@@ -168,8 +168,8 @@ TEST_CASE_FIXTURE(Files, "microphones imported in one go stay in phase at anothe
     CHECK(text(*made.find("recorded_together")) == R"([["it_1","it_2"]])");
     REQUIRE(linked({1, 2}));
     everyTake(R"({"playrate":0.8})");
-    const Id far{Kind::Track, 2};
-    const Samples both = render(), second = render(far);
+    const Id away{Kind::Track, 2};
+    const Samples both = render(), second = render(away);
     CHECK(peak(second) > .2);
     CHECK(peak(both) < .06);
 
@@ -181,7 +181,7 @@ TEST_CASE_FIXTURE(Files, "microphones imported in one go stay in phase at anothe
           R"({"sources":["md_1","md_2"]})");
     CHECK(furthest(render(), both) < 1e-6);
     run("item.remove", R"({"item":"it_1"})");
-    CHECK(furthest(render(far), second) < 1e-6);
+    CHECK(furthest(render(away), second) < 1e-6);
 
     for (int i = 0; i < 6; ++i) run("history.undo");  // to the empty song
     CHECK(app->head().media.size() == 0);
@@ -493,12 +493,12 @@ TEST_CASE_FIXTURE(Files, "a song from an older project becomes right when its fi
         CHECK(peak(render()) > .1);
     }
     SUBCASE("one file is one from then on") {
-        const Id near{Kind::Track, 1};
+        const Id close{Kind::Track, 1};
         run("audio.recording.join", R"({"items":["it_1","it_3"]})");
         CHECK(source(1).recording.empty());
         CHECK(source(2).recording == model::kRecordingUnknown);
-        const Samples cut = render(near);
+        const Samples cut = render(close);
         run("item.heal", R"({"items":["it_1","it_3"]})");
-        CHECK(furthest(render(near), cut) < 1e-5);
+        CHECK(furthest(render(close), cut) < 1e-5);
     }
 }
