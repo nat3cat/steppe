@@ -54,6 +54,10 @@ Result<std::vector<PreparedFx>> prepareEffects(EngineApp& app,
                                                const std::vector<json::Value>& entries,
                                                const std::string& base);
 
+// The bytes of the state with this hash in any kept version, so that the log need not hold them;
+// null when none has it.
+std::shared_ptr<const model::Blob> keptState(EngineApp& app, const std::string& hash);
+
 // Gives `fx` the settings the running plug-in has now, an editor edit the
 // model has not seen included: a patch, or a state whose bytes go to `blob`,
 // with the own values that automation has displaced in it. Without a running

@@ -206,6 +206,54 @@ TEST_CASE("a program comes from the bank in the plug-in's settings, which stay a
     r.app->stopEngine();
 }
 
+TEST_CASE("a preset that a branch loaded comes with a merge, whatever has become of its file") {
+    for (const bool gone : {true, false}) {
+        CAPTURE(gone);
+        PresetRig r;
+        const auto file = r.vst3 / "Supple Audio" / "Test VST3 Programs" / "Mine.vstpreset";
+        const auto write = [&](double level) {
+            r.write(file, preset_files::vstPreset(kProgramsClass, {{"Comp", bytesOf(level)}}));
+        };
+        const model::Id fx = r.add("Test VST3 Programs"), other = r.add("Test VST3 Programs"),
+                        gain = r.add("com.suppleaudio.test.gain"),
+                        saved = r.add("Test VST3 Programs"),
+                        savedGain = r.add("com.suppleaudio.test.gain");
+        const auto run = [&](const char* command, model::Id on, const std::string& more) {
+            r.run(command, R"({"fx":")" + on.str() + "\"," + more + "}");
+        };
+        const auto savePresets = [&](double own, double low) {
+            write(own / 2);
+            run("fx.param.set", saved, R"("values":{"1":)" + std::to_string(own) + "}");
+            run("fx.preset.save", saved, R"("name":"Own","replace":true)");
+            run("fx.param.set", savedGain, R"("values":{"gain":)" + std::to_string(low) + "}");
+            run("fx.preset.save", savedGain, R"("name":"Low","replace":true)");
+        };
+        savePresets(.625, -7);
+
+        r.run("branch.create", R"({"name":"mine"})");
+        run("fx.preset.load", fx, R"("name":"Mine")");
+        run("fx.preset.load", other, R"("name":"Own")");
+        run("fx.preset.load", gain, R"("name":"Low")");
+        const auto kept = r.app->head().fx;
+        CHECK(r.kept<double>(fx) == .3125);
+        CHECK(r.kept<double>(other) == .625);
+        r.run("branch.switch", R"({"name":"main"})");
+        savePresets(.75, -1);  // which also moves main on
+        if (gone) {
+            fs::remove_all(r.vst3);
+            fs::remove_all(r.root.path / "presets");
+        }
+        r.run("branch.merge", R"({"from":"mine"})");
+        for (const model::Id id : {fx, other}) {
+            CHECK(r.app->head().fx.find(id)->state == kept.find(id)->state);
+            CHECK(r.app->head().fx.find(id)->params == kept.find(id)->params);
+        }
+        CHECK(r.app->head().fx.find(gain)->patch == kept.find(gain)->patch);
+        CHECK(r.kept<double>(fx) == .3125);
+        CHECK(r.kept<double>(other) == .625);
+    }
+}
+
 TEST_CASE("a CLAP's own presets are searched once, again on request, and load by name or id") {
     PresetRig r;
     r.write(r.banks / "Bass" / "Low.bank", "0.25 Deep\n0.375 Same\n");

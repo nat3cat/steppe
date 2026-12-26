@@ -191,6 +191,10 @@ std::string searchInBackground(EngineApp& engine, cmd::Context& ctx, const host:
 struct PresetArgs {
     std::string fx;
     std::optional<std::string> name, source, id;
+    // What the preset gave: the files, the bank and the plug-in may be others by the time a branch
+    // is merged.
+    std::optional<std::string> state;
+    std::optional<json::Value> patch;
 };
 
 struct PresetDeleteArgs {
@@ -347,15 +351,20 @@ void addFxPresetList(cmd::Registry& registry) {
 }
 
 // Keeps `state` as the whole of the plug-in's settings.
-void setState(EngineApp& app, Id id, std::vector<std::uint8_t> state) {
-    const std::string hash = detail::stateHash(state);
+void setState(EngineApp& app, Id id, const std::string& hash,
+              std::shared_ptr<const model::Blob> state) {
     if (app.view().fx.find(id)->state == hash) app.instances().loadAgain(id);
-    app.txn().putBlob(hash, std::make_shared<const model::Blob>(model::Blob{std::move(state)}));
+    app.txn().putBlob(hash, std::move(state));
     app.txn().modify<model::FxInstance>(id, [&](model::FxInstance& f) {
         f.state = hash;
         f.params.clear();  // the state holds every value
         f.displaced.clear();
     });
+}
+
+void setState(EngineApp& app, Id id, std::vector<std::uint8_t> state) {
+    const std::string hash = detail::stateHash(state);
+    setState(app, id, hash, std::make_shared<const model::Blob>(model::Blob{std::move(state)}));
 }
 
 // Loads one of the plug-in's own on a probe, and keeps the state that leaves: the project never
@@ -407,12 +416,27 @@ Result<std::optional<host::NativePreset>> chosenOwn(const std::vector<host::Nati
     return std::optional(*first);
 }
 
-Result<PresetLoadResult> fxPresetLoad(const PresetArgs& a, cmd::Context& ctx) {
-    auto& app = ctx.service<EngineApp>();
-    const auto s = app.view();
-    Id id;
-    const auto* fx = presetFx(s, a.fx, id);
-    if (!fx) return unknownFx(a.fx);
+// Gives the FX what an earlier run of the command took from the preset.
+Status loadRecorded(EngineApp& app, Id id, const model::FxInstance& fx, const PresetArgs& a) {
+    if (a.patch) {
+        auto patch = app.fx().mergedPatch(fx, *a.patch, true);
+        if (!patch) return std::move(patch).error();
+        app.txn().modify<model::FxInstance>(id, [&](model::FxInstance& f) { f.patch = *patch; });
+        return {};
+    }
+    if (fx.patch)
+        return Error("fx.preset_invalid", "a semantic plugin has a patch and no state", "/state",
+                     "give its patch");
+    auto blob = detail::keptState(app, *a.state);
+    if (!blob)
+        return Error("fx.state_missing", "no kept version holds the state " + *a.state, "/state",
+                     "load the preset by its name or id");
+    setState(app, id, *a.state, std::move(blob));
+    return {};
+}
+
+Result<PresetLoadResult> loadPreset(EngineApp& app, Id id, const model::FxInstance& fx,
+                                    const PresetArgs& a, cmd::Context& ctx) {
     if (!a.id && !a.name)
         return Error("fx.unknown_preset", "no preset is named", "/name",
                      "give a name or an id from fx.preset.list");
@@ -422,13 +446,13 @@ Result<PresetLoadResult> fxPresetLoad(const PresetArgs& a, cmd::Context& ctx) {
     };
     std::vector<std::string> factory;
     if (from("factory")) {
-        auto names = factoryNames(app, id, *fx);
+        auto names = factoryNames(app, id, fx);
         if (!names) return std::move(names).error();
         factory = std::move(*names);
     }
     std::vector<UserPreset> user;
     if (from("user")) {
-        auto rows = userPresets(app, *fx, ctx);
+        auto rows = userPresets(app, fx, ctx);
         if (!rows) return std::move(rows).error();
         user = std::move(*rows);
     }
@@ -448,17 +472,17 @@ Result<PresetLoadResult> fxPresetLoad(const PresetArgs& a, cmd::Context& ctx) {
                  : Error("fx.unknown_preset", "no preset named '" + *a.name + "'", "/name",
                          "choose a name from fx.preset.list");
         if (!from("plugin")) return unknown;
-        const auto info = withLibrary(app, *fx);
+        const auto info = withLibrary(app, fx);
         if (!info) return unknown;
-        auto chosen = chosenOwn(ownPresets(app, id, *fx, *info).rows, a);
+        auto chosen = chosenOwn(ownPresets(app, id, fx, *info).rows, a);
         if (auto& search = app.plugins().presetSearch(*info); chosen && !*chosen && !search.found) {
             // An edit is one step to undo and can't wait for a job.
             take(search, host::findPresets(*info, searchOptions(app)));
-            chosen = chosenOwn(ownPresets(app, id, *fx, *info).rows, a);
+            chosen = chosenOwn(ownPresets(app, id, fx, *info).rows, a);
         }
         if (!chosen) return std::move(chosen).error();
         if (!*chosen) return unknown;
-        return loadOwnPreset(app, id, *fx, *info, **chosen);
+        return loadOwnPreset(app, id, fx, *info, **chosen);
     }
     if (inFactory) {
         auto args = json::Value::object({{"fx", a.fx}, {"name", *a.name}});
@@ -468,14 +492,14 @@ Result<PresetLoadResult> fxPresetLoad(const PresetArgs& a, cmd::Context& ctx) {
     }
     const PresetDocument& doc = mine->doc;
     if (doc.patch) {
-        auto patch = app.fx().mergedPatch(*fx, *doc.patch, true);
+        auto patch = app.fx().mergedPatch(fx, *doc.patch, true);
         if (!patch)
             return Error("fx.preset_invalid", mine->path.string() + ": " + patch.error().message,
                          "/name", "the plugin refused this preset; save it again or delete it");
         app.txn().modify<model::FxInstance>(id, [&](model::FxInstance& f) { f.patch = *patch; });
         return PresetLoadResult{*a.name, "user"};
     }
-    auto info = app.plugins().find(fx->plugin.id);
+    auto info = app.plugins().find(fx.plugin.id);
     if (!info) return std::move(info).error();
     if (info->semantic)
         return Error("fx.preset_invalid",
@@ -495,6 +519,50 @@ Result<PresetLoadResult> fxPresetLoad(const PresetArgs& a, cmd::Context& ctx) {
     return PresetLoadResult{*a.name, "user"};
 }
 
+const schema::Schema<PresetArgs>& presetLoadSchema() {
+    static const auto value =
+        schema::object<PresetArgs>("fx_preset_load_args")
+            .field("fx", &PresetArgs::fx, schema::string().pattern("^fx_[0-9]+$", "fx id"))
+            .field("name", &PresetArgs::name, schema::string().minLength(1))
+            .field("source", &PresetArgs::source,
+                   schema::string().pattern("^(factory|user|plugin)$", "factory, user or plugin"))
+            .field("id", &PresetArgs::id,
+                   schema::string().minLength(1).doc("Of a preset of source plugin."))
+            .field("state", &PresetArgs::state,
+                   schema::string()
+                       .pattern("^sha256:[0-9a-f]{64}$", "a state hash")
+                       .doc("Recorded in history: the state that the preset gave, which a merge "
+                            "takes instead of the preset."))
+            .field("patch", &PresetArgs::patch,
+                   schema::any().doc("Recorded in history: the same for a semantic plugin."))
+            .build();
+    return value;
+}
+
+Result<PresetLoadResult> fxPresetLoad(const PresetArgs& a, cmd::Context& ctx) {
+    auto& app = ctx.service<EngineApp>();
+    const auto s = app.view();
+    Id id;
+    const auto* fx = presetFx(s, a.fx, id);
+    if (!fx) return unknownFx(a.fx);
+    if (a.state || a.patch) {
+        SUPPLE_TRY(loadRecorded(app, id, *fx, a));
+        return PresetLoadResult{a.name.value_or(""), a.source.value_or("")};
+    }
+    auto loaded = loadPreset(app, id, *fx, a, ctx);
+    if (!loaded) return loaded;
+    PresetArgs recorded = a;
+    recorded.name = loaded->name;
+    recorded.source = loaded->source;
+    const auto now = app.txn().get<model::FxInstance>(id);
+    if (now->patch)
+        recorded.patch = now->patch;
+    else
+        recorded.state = now->state;
+    ctx.setResolvedArgs(presetLoadSchema().encode(recorded));
+    return loaded;
+}
+
 void addFxPresetLoad(cmd::Registry& registry) {
     cmd::Command<PresetArgs, PresetLoadResult> c("fx.preset.load", cmd::Kind::Edit);
     c.summary = "Apply a factory, user or plugin preset to a plugin instance in one undo step.";
@@ -506,15 +574,7 @@ void addFxPresetLoad(cmd::Registry& registry) {
         "the plugin's whole state, which the project keeps, so the preset may go afterwards. "
         "Options such as wet and bypass are not part of a preset.";
     c.tags = {"fx", "presets"};
-    c.args =
-        schema::object<PresetArgs>("fx_preset_load_args")
-            .field("fx", &PresetArgs::fx, schema::string().pattern("^fx_[0-9]+$", "fx id"))
-            .field("name", &PresetArgs::name, schema::string().minLength(1))
-            .field("source", &PresetArgs::source,
-                   schema::string().pattern("^(factory|user|plugin)$", "factory, user or plugin"))
-            .field("id", &PresetArgs::id,
-                   schema::string().minLength(1).doc("Of a preset of source plugin."))
-            .build();
+    c.args = presetLoadSchema();
     c.result = schema::object<PresetLoadResult>("fx_preset_load_result")
                    .field("name", &PresetLoadResult::name)
                    .field("source", &PresetLoadResult::source)
@@ -523,7 +583,9 @@ void addFxPresetLoad(cmd::Registry& registry) {
         {"fx.unknown_preset", "no preset has that name", "choose a name from fx.preset.list"},
         {"fx.preset_ambiguous", "two presets share the name",
          "add source: factory or source: user, or give the id"},
-        {"fx.preset_invalid", "the preset is not valid for this plugin", "save the preset again"}};
+        {"fx.preset_invalid", "the preset is not valid for this plugin", "save the preset again"},
+        {"fx.state_missing", "no kept version holds the recorded state",
+         "load the preset by its name or id"}};
     c.examples = {{"Load a saved preset", j(R"({"fx":"fx_2","name":"Quiet"})"),
                    j(R"({"name":"Quiet","source":"user"})"), "song_with_preset"}};
     c.run = fxPresetLoad;

@@ -357,7 +357,7 @@ A conflict stops the merge and leaves the target as it was. Merging again contin
 already has, with the same numbers, also through merges of merges.
 
 A command whose result depends on more than the session records what it decided: a random choice records its values, a
-pass of automation its points, a recording its takes and punch range.
+pass of automation its points, a preset the settings it gave, a recording its takes and punch range.
 
 **A step must be safe to run, whoever wrote the file.** `EditHistory::replayable` admits only known edit commands with
 valid arguments. Rendering, saving and everything else that is an action never runs from history. A replayed edit

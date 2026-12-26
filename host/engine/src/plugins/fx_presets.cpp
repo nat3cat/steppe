@@ -14,6 +14,17 @@ using model::Id;
 
 std::string stateHash(std::span<const std::uint8_t> bytes) { return "sha256:" + sha256Hex(bytes); }
 
+std::shared_ptr<const model::Blob> keptState(EngineApp& app, const std::string& hash) {
+    std::shared_ptr<const model::Blob> blob;
+    const auto look = [&](const model::Session& s) {
+        if (const auto found = s.blobs.find(hash); !blob && found != s.blobs.end())
+            blob = found->second;
+    };
+    look(app.view());
+    app.versions().forEachVersion([&](const model::Version& v) { look(*v.session); });
+    return blob;
+}
+
 namespace {
 // Gives `fx` what a running plain plug-in holds now, as a project save takes
 // it: a plug-in may change its state without telling the host (an editor

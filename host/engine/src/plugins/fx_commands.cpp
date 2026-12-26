@@ -510,19 +510,12 @@ void addFxCopy(cmd::Registry& registry) {
     addChecked(registry, std::move(c), {.copies = "fx"});
 }
 
-// The state is found by its hash in any kept version, so the log holds no copy of the bytes.
 Result<Empty> fxStateCapture(const StateArgs& a, Context& ctx) {
     EngineApp& engine = app(ctx);
     const model::Session s = engine.view();
     auto id = existing<model::FxInstance>(s, a.fx, "/fx");
     if (!id) return std::move(id).error();
-    std::shared_ptr<const model::Blob> blob;
-    if (const auto found = s.blobs.find(a.state); found != s.blobs.end()) blob = found->second;
-    engine.versions().forEachVersion([&](const model::Version& v) {
-        if (blob) return;
-        if (const auto found = v.session->blobs.find(a.state); found != v.session->blobs.end())
-            blob = found->second;
-    });
+    auto blob = detail::keptState(engine, a.state);
     if (!blob)
         return Error("fx.state_missing", "no kept version holds the state " + a.state, "/state",
                      "capture the plug-in's state again on this branch");
