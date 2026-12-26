@@ -33,8 +33,9 @@ Result<model::MusicInput> rangeOf(const model::Session& s, Id id, const model::I
     if (media.frames < 1 || !(media.sampleRate >= 8000 && media.sampleRate <= 384000))
         return inputError("invalid input recording");
     const auto span = model::itemSpan(s, item);
-    const auto end = model::audioSourceAt(take, span.endSec - span.startSec) * media.sampleRate;
-    double from = model::audioSourceAt(take, 0) * media.sampleRate;
+    const model::AudioWarpMap warp(take, model::loopSeconds(s, item, take));
+    const auto end = warp.sourceAt(span.endSec - span.startSec) * media.sampleRate;
+    const double from = warp.sourceAt(0) * media.sampleRate;
     const auto size = static_cast<double>(media.frames);
     if (!std::isfinite(end) || !std::isfinite(from) || end <= from)
         return inputError("the input has no playable source interval");

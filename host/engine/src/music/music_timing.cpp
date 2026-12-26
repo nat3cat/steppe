@@ -128,7 +128,7 @@ struct SourceClock {
             timing.preservePitch = take.preservePitch;
             timing.pitchMode = take.pitchMode;
             timing.stretchMarkers = take.stretchMarkers;
-            warp.emplace(timing);
+            warp.emplace(timing, loop && rate > 0 ? static_cast<double>(frames) / rate : 0.);
         }
     }
     SourceClock(const SourceClock&) = delete;
@@ -175,8 +175,9 @@ SourceLocation sourceLocation(const Request& work, const music::Score& score, do
             const auto frame = clock.audioFrame(elapsed);
             return {frame, clock.audioBeat(frame)};
         }
-        const auto frame = frameAt(model::AudioWarpMap(take), elapsed, media->sampleRate,
-                                   clock.loop, media->frames);
+        const model::AudioWarpMap warp(
+            take, clock.loop ? static_cast<double>(media->frames) / media->sampleRate : 0);
+        const auto frame = frameAt(warp, elapsed, media->sampleRate, clock.loop, media->frames);
         if (frame < 0 || frame >= media->frames) return {-1, -1.};
         auto recorded = recordedTempo(recipe);
         if (!recorded) return {-1, -1.};

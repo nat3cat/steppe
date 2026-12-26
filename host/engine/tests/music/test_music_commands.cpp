@@ -1089,6 +1089,44 @@ TEST_CASE(
     CHECK_FALSE(r.run("audition.get").find("score_beat"));
     r.app->stopEngine();
 }
+TEST_CASE("music: the cursor, the check and the input range follow a warped loop as it is heard") {
+    Rig r;
+    r.run("music.write", kBell);  // of a second; its note strikes at .125 s
+    r.run("item.set", R"({"item":"it_1","length":8,"loop":true})");
+    r.run("take.stretch.add", R"({"take":"tk_1","source_pos":0.125,"item_pos":0.3})");
+    auto mix = r.run("render.mix", R"({"name":"loop","end_beat":8})");
+    const auto sound = requireValue(audio::readAudio(mix["path"].asString())).channels[0];
+    const auto loudest = [&](double from, double to) {
+        return *std::max_element(sound.begin() + static_cast<std::ptrdiff_t>(from * 48000),
+                                 sound.begin() + static_cast<std::ptrdiff_t>(to * 48000));
+    };
+    for (const int pass : {0, 1, 2, 3}) {
+        CAPTURE(pass);
+        CHECK(loudest(pass + .3, pass + .4) > 4 * loudest(pass + .15, pass + .27));
+        auto args = Value::object({{"item", "it_1"}, {"at", 2 * (pass + .3) + .001}});
+        auto check = r.run("music.check", json::writeCompact(args));
+        CHECK(check["source_beat"].asDouble() == doctest::Approx(.25).epsilon(.01));
+        CHECK(check["active_count"].asInt() == 1);
+    }
+    engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
+    REQUIRE(r.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
+                               {.anticipative = false}));
+    r.run("music.preview", R"({"item":"it_1","mix":true,"play":true})");
+    backend.run(244);  // 1.3013 s
+    r.app->tick();
+    const auto status = r.app->audition().status();
+    REQUIRE(status.scoreBeat);
+    CHECK(*status.scoreBeat == doctest::Approx(.25).epsilon(.02));
+    r.run("audition.stop");
+    r.app->stopEngine();
+
+    // What a piece of the third pass plays: from .1 to .3 s of a pass.
+    r.run("item.split", R"({"item":"it_1","at":4.2})");
+    r.run("item.set", R"({"item":"it_2","length":0.4})");
+    auto input = r.run("music.check", R"json({"input":"it_2","source":"report('A',{1})"})json");
+    CHECK(input["input"]["first_frame"].asInt() == 2000);
+    CHECK(input["input"]["frames"].asInt() == 4000);
+}
 TEST_CASE("music: preview a single mapped key without a phrase or a library write") {
     Rig r;
     const auto version = r.app->head().version;
