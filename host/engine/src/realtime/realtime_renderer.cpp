@@ -312,7 +312,9 @@ void Engine::Impl::RenderLoop::pass() {
     if (held) rendered.holdSeen_.store(true, std::memory_order_release);
     idleWork_ = !rx_.playing_ && rx_.plan_ && !held && !rx_.plan_->rendererNodes.empty();
     if (idleWork_) runStopped();
-    if (awaitRoom() && !heldForLaunch()) render();
+    if (!awaitRoom() || heldForLaunch()) return;
+    if (const auto& hook = e_.shared_.testHooks.rendererUnheld; hook.call) hook.call(hook.context);
+    render();
 }
 
 void Engine::Impl::RenderLoop::followCallback() {
@@ -336,6 +338,7 @@ void Engine::Impl::RenderLoop::followCallback() {
         // that it has nothing of an applied launch.
         k = e_.shared_.launch.switchesAt(p, NodeClass::Rendered, seen_, rx_.stream_, k,
                                          Side::Renderer);
+        if (k == 0) break;
         moveOn(p.rateEnabled ? rx_.pos_ + k : rx_.loop_.next(rx_.pos_, rx_.pos_ + k), k);
         left -= k;
     }
@@ -549,6 +552,7 @@ void Engine::Impl::RenderLoop::render() {
     // No chunk crosses a loop wrap, or a launch.
     std::uint32_t n = detail::rateUntil(p, rx_.pos_, frames, rx_.loop_, NodeClass::Rendered);
     n = e_.shared_.launch.switchesAt(p, NodeClass::Rendered, seen_, rx_.stream_, n, Side::Renderer);
+    if (n == 0) return;  // the next pass holds
     auto& diskHeld = e_.shared_.rendered.rendererDiskHeld_;
     if (!detail::streamsReady(p, rx_.pos_, n, NodeClass::Rendered, &rx_.loop_)) {
         // The next page the disk brings wakes it (prepareDisk).

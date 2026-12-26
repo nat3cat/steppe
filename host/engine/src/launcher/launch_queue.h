@@ -171,11 +171,9 @@ struct LaunchFaults {
     // found a horizon past it, or an executor passed it undecided or committed.
     enum class PlayStartMiss : std::uint8_t { Publishing, PassedPending, PassedCommitted };
     std::array<std::atomic<std::uint64_t>, 3> playStartMissed{};
-    // A launch of the renderer's epoch passed while its leave was pending: it
-    // rendered past the launch's frame on a target of its own, or switched late
-    // one the callback applied first.
-    enum class PassedPending : std::uint8_t { RenderedPast, SwitchedLate };
-    std::array<std::atomic<std::uint64_t>, 2> passedPending{};
+    // A launch of the renderer's epoch that the callback applied first, and the
+    // renderer passed while its leave was pending: switched late.
+    std::atomic<std::uint64_t> passedPending{0};
 };
 
 class LaunchQueue {
@@ -189,7 +187,8 @@ class LaunchQueue {
     // --- Executors ---
     // Applies the launches due at `stream` to the nodes of `cls` in `p`, marks
     // those already past as missed, and returns the frames until the next one
-    // (at most `k`).
+    // (at most `k`). 0: the renderer must hold (heldByLeave), for a launch that
+    // was published since it looked.
     std::uint32_t switchesAt(Plan& p, NodeClass cls, std::uint64_t epoch, std::int64_t stream,
                              std::uint32_t k, Side side) SUPPLE_RT;
     // An executor (`mine`) leaving epoch `left` for `entered`, heard up to
@@ -258,10 +257,15 @@ class LaunchQueue {
     // block may reach, stored before it reads the queue (sequentially
     // consistent, against the main thread's publish then read).
     struct Horizon {
-        std::atomic<std::uint64_t> epoch{0};
-        std::atomic<std::int64_t> end{0};
+        std::uint64_t epoch = 0;
+        std::int64_t end = 0;
     };
-    const Horizon& horizon(Side s) const { return horizon_[s]; }
+    // `end` belongs to `epoch` if that is the newest there is: the epoch is
+    // read first, and an executor stores it after an end of its own.
+    Horizon horizon(Side s) const {
+        const std::uint64_t epoch = horizon_[s].epoch.load();
+        return {epoch, horizon_[s].end.load()};
+    }
     // Slots the executors still act on (pending, committed, or applied and not
     // yet done): they skip the queue at 0.
     std::uint32_t queued() const { return queued_.load(); }
@@ -294,6 +298,16 @@ class LaunchQueue {
         std::atomic<bool> rendererLeavesLate{false};
         // The renderer's leave is pending: the test driver runs meanwhile.
         std::atomic<bool> leavePending{false};
+        // Called by an executor, if set.
+        struct Hook {
+            std::atomic<void (*)(void*)> call{nullptr};
+            void* context = nullptr;
+            void operator()() const SUPPLE_RT {
+                if (const auto run = call.load(std::memory_order_acquire)) run(context);
+            }
+        };
+        Hook pendingMet;   // it read a launch as undecided at its frame, and marks it missed next
+        Hook epochStored;  // its horizon has gone to a new epoch, and not yet past its first block
     };
     TestHooks testHooks;
 
@@ -321,7 +335,7 @@ class LaunchQueue {
         return static_cast<int>(&s - slots_->data());
     }
     void unsettle() SUPPLE_RT;  // counted, and the main thread told
-    void passedPending(LaunchFaults::PassedPending path) SUPPLE_RT;
+    void passedPending() SUPPLE_RT;
 
     // What `x` does about one slot at its frame; returns the next frame at
     // which the launch concerns it (INT64_MAX: none).
@@ -346,8 +360,11 @@ class LaunchQueue {
     // The pending leave, settled once the callback's end for it is known. False
     // while it is not. `epoch`: the one the renderer renders, at `stream`.
     bool settleLeave(Plan& p, std::uint64_t epoch, std::int64_t stream) SUPPLE_RT;
-    // The renderer renders to `end` of `epoch` all the same.
-    void renderPending(Plan& p, std::uint64_t epoch, std::int64_t end) SUPPLE_RT;
+    // A launch of `epoch` that the renderer has not switched has a frame on a
+    // target of its own before `end`.
+    bool unswitchedBefore(Plan& p, std::uint64_t epoch, std::int64_t end) const SUPPLE_RT;
+    // The renderer renders in `epoch` all the same.
+    void renderPending(std::uint64_t epoch) SUPPLE_RT;
     void noteHeardEnd(std::uint64_t left, std::uint64_t entered, std::int64_t end) SUPPLE_RT;
     // By its verdict once written, else its key against `end`.
     bool slotHeard(const LaunchSlot& s, const Plan* plan, std::int64_t end) const SUPPLE_RT;
@@ -361,7 +378,11 @@ class LaunchQueue {
 
     std::unique_ptr<Slots> slots_ = std::make_unique<Slots>();
     std::atomic<std::uint32_t> queued_{0};
-    PerSide<Horizon> horizon_{};
+    struct StoredHorizon {
+        std::atomic<std::uint64_t> epoch{0};
+        std::atomic<std::int64_t> end{0};
+    };
+    PerSide<StoredHorizon> horizon_{};
     PerSide<std::unique_ptr<SpscRing<LaunchAck, kAcks>>> acks_{
         {std::make_unique<SpscRing<LaunchAck, kAcks>>(),
          std::make_unique<SpscRing<LaunchAck, kAcks>>()}};
@@ -373,12 +394,10 @@ class LaunchQueue {
     std::array<HeardEnd, kHeardEnds> heardEnds_{};
     std::atomic<std::uint64_t> entered_{0};
     PerSide<LastPass> last_{};  // each side's own
-    // The renderer's: the epoch whose leave is pending (UINT64_MAX: none);
-    // whether it left switches of its own behind there; and the epoch in which
-    // it last counted a launch it passed meanwhile.
+    // The renderer's: the epoch whose leave is pending (UINT64_MAX: none), and
+    // whether it left switches of its own behind there.
     std::uint64_t pendingLeave_ = UINT64_MAX;
     bool pendingUndos_ = false;
-    std::uint64_t passedEpoch_ = UINT64_MAX;
     // The renderer's span after a late leave, until its settle: the epoch it
     // went on in and the stream where it settled (INT64_MAX until then, and for
     // good when that epoch ended first).

@@ -71,6 +71,10 @@ struct EngineTestAccess {
     static void beforeLaunchCommit(Engine& e, void (*hook)(void*), void* context) {
         e.impl_->launcher_.slotsPending = {hook, context};
     }
+    // Runs `hook` there with the launch found in time and not yet committed.
+    static void whileLaunchCommits(Engine& e, void (*hook)(void*), void* context) {
+        e.impl_->launcher_.slotsReachable = {hook, context};
+    }
     // Runs `hook` in LaunchControl::publish with each slot written and not yet
     // pending (null: none).
     static void whileLaunchWritten(Engine& e, void (*hook)(void*), void* context) {
@@ -108,6 +112,27 @@ struct EngineTestAccess {
     }
     static void afterEpochTaken(Engine& e, void (*hook)(void*), void* context) {
         e.impl_->shared_.testHooks.epochTaken = {hook, context};
+    }
+    // Runs `hook` in an executor that found a launch undecided at its frame,
+    // before it marks it missed (null: none).
+    static void onPendingLaunchMet(Engine& e, void (*hook)(void*), void* context) {
+        setLaunchHook(e.impl_->shared_.launch.testHooks.pendingMet, hook, context);
+    }
+    // … in one whose launch horizon goes to a new epoch, before it says how far
+    // it has read there.
+    static void onLaunchEpochStored(Engine& e, void (*hook)(void*), void* context) {
+        setLaunchHook(e.impl_->shared_.launch.testHooks.epochStored, hook, context);
+    }
+    template <class Hook>
+    static void setLaunchHook(Hook& to, void (*hook)(void*), void* context) {
+        to.call.store(nullptr);
+        to.context = context;
+        to.call.store(hook);
+    }
+    // Runs `hook` on the renderer before each block, once it knows that it
+    // does not hold for a launch. Set while the renderer is held.
+    static void beforeRenderedBlock(Engine& e, void (*hook)(void*), void* context) {
+        e.impl_->shared_.testHooks.rendererUnheld = {hook, context};
     }
     // Runs `hook` in the callback's cycle right after it has woken the main
     // thread for an edit that waited for a playrate transition (null: none).
@@ -476,9 +501,7 @@ struct EngineTestAccess {
     // path. Launches of the renderer's epoch passed while its leave was
     // pending, on every path.
     static std::uint64_t passedPending(const Engine& e) {
-        std::uint64_t n = 0;
-        for (const auto& c : e.impl_->shared_.launch.faults.passedPending) n += c.load();
-        return n;
+        return e.impl_->shared_.launch.faults.passedPending.load();
     }
     static std::uint64_t playStartMissed(const Engine& e) {
         std::uint64_t n = 0;

@@ -970,6 +970,8 @@ struct Engine::Impl {
             };
             Hook epochTaken;     // the in-callback executor has taken a new epoch
             Hook deferredWoken;  // the main thread was woken for a deferred edit
+            // The renderer is about to render a block it holds for nothing before.
+            Hook rendererUnheld;
             // relocate()'s waits for the callback to enter an epoch end only
             // at a wake or the renderer's quit, never at their timeout, and
             // awaitRendered() does not wake a renderer still relocating: a missed wake

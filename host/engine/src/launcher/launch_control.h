@@ -125,8 +125,8 @@ class LaunchControl {
     std::uint64_t returnsDuplicated() const { return returnsDuplicated_; }
 
     // Tests: run while a launch is being published, as a main thread preempted
-    // there: with each slot written and not yet pending, and with all of them
-    // pending and none decided.
+    // there: with each slot written and not yet pending, with all of them
+    // pending and none decided, and with all found reachable and none committed.
     struct Hook {
         void (*run)(void*) = nullptr;
         void* context = nullptr;
@@ -134,7 +134,7 @@ class LaunchControl {
             if (run) run(context);
         }
     };
-    Hook slotWritten, slotsPending;
+    Hook slotWritten, slotsPending, slotsReachable;
 
   private:
     friend struct ::supple::engine::EngineTestAccess;

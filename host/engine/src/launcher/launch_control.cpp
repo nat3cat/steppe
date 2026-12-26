@@ -262,17 +262,22 @@ Result<bool> LaunchControl::publish(std::span<const LaunchRequest> requests,
         published.push_back({slot, pending});
     }
     slotsPending();
-    // Decided once, for every target: committed if each executor running one
-    // will read the slot before it passes its frame; otherwise missed.
+    // Decided once, for every target of every slot, so that a scene's tracks
+    // stay together: committed if each executor running one will read its slot
+    // before it passes its frame; otherwise missed.
     const Plan* plan = playback_.plan();
+    const bool reachable = std::ranges::all_of(published, [&](const auto& each) {
+        return placer_.reachable(*plan, each.first->request, placed.epoch, placed.stream);
+    });
+    if (reachable) slotsReachable();
+    const auto decided = reachable ? LaunchSlot::kCommitted : LaunchSlot::kMissed;
     bool accepted = published.empty();
     for (auto& [slot, st] : published) {
-        const bool reachable = placer_.reachable(*plan, slot->request, placed.epoch, placed.stream);
-        const auto decided = reachable ? LaunchSlot::kCommitted : LaunchSlot::kMissed;
+        // An executor that met its frame since then has missed it already.
         std::uint64_t expect = st;
         const bool ours =
             slot->state.compare_exchange_strong(expect, LaunchSlot::with(st, decided));
-        accepted = accepted || reachable;
+        accepted = accepted || (reachable && ours);
         if (reachable || !ours) continue;
         queue_.dropQueued();
         if (slot->playStart.load(std::memory_order_relaxed))

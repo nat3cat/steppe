@@ -118,12 +118,18 @@ std::uint32_t LaunchQueue::switchesAt(Plan& p, NodeClass cls, std::uint64_t epoc
     // The horizon before the queue (sequentially consistent): the main thread
     // publishes a slot, then reads this; so either it sees how far this block
     // may go, or this executor sees the slot.
-    horizon_[side].epoch.store(epoch);
-    horizon_[side].end.store(stream + k);
+    StoredHorizon& horizon = horizon_[side];
+    if (horizon.epoch.load(std::memory_order_relaxed) != epoch) {
+        horizon.end.store(stream);  // no end of the epoch before is ever taken for one of this
+        horizon.epoch.store(epoch);
+        testHooks.epochStored();
+    }
+    horizon.end.store(stream + k);
     // While the renderer's leave is pending nothing applies and nothing is
     // taken back, and the block does not count as looked at.
     if (side == Side::Renderer && pending() && !settleLeave(p, epoch, stream)) {
-        renderPending(p, epoch, stream + k);
+        if (unswitchedBefore(p, epoch, stream + k)) return 0;
+        renderPending(epoch);
         return k;
     }
     const Pass pass{
@@ -176,29 +182,35 @@ std::int64_t LaunchQueue::actOn(LaunchSlot& slot, const SlotView& v, const Pass&
     if (v.status == LaunchSlot::kApplied && allPassed && !due) {
         switchTargets(slot, v, x, true, [&](std::int64_t at) { return at < x.stream; });
         done(slot, x.mine);
-        passedPending(LaunchFaults::PassedPending::SwitchedLate);
+        passedPending();
         return INT64_MAX;
     }
     if (v.status != LaunchSlot::kApplied) {
         if (!passed && !due) return first;
         std::uint64_t st = v.state;
-        const auto giveUp = [&](std::uint64_t to, bool late,
-                                LaunchFaults::PlayStartMiss path) SUPPLE_RT {
-            if (!slot.state.compare_exchange_strong(st, LaunchSlot::with(st, to))) return;
-            queued_.fetch_sub(1, std::memory_order_acq_rel);
-            if (late && slot.playStart.load(std::memory_order_relaxed)) playStartMissed(path);
-            notifyMain();
+        const auto giveUp = [&](std::uint64_t to, bool late, LaunchFaults::PlayStartMiss path)
+                                SUPPLE_RT -> std::int64_t {
+            if (slot.state.compare_exchange_strong(st, LaunchSlot::with(st, to))) {
+                queued_.fetch_sub(1, std::memory_order_acq_rel);
+                if (late && slot.playStart.load(std::memory_order_relaxed)) playStartMissed(path);
+                notifyMain();
+                return INT64_MAX;
+            }
+            // Decided while this executor looked at it: the launch counts on its
+            // being taken here.
+            const bool taken = st == LaunchSlot::with(v.state, LaunchSlot::kCommitted) ||
+                               st == LaunchSlot::with(v.state, LaunchSlot::kApplied);
+            return taken ? actOn(slot, SlotView(slot, st), x) : INT64_MAX;
         };
         if (v.status == LaunchSlot::kPending) {  // undecided at a frame of its: never taken there
-            giveUp(LaunchSlot::kMissed, true, LaunchFaults::PlayStartMiss::PassedPending);
-            return INT64_MAX;
+            testHooks.pendingMet();
+            return giveUp(LaunchSlot::kMissed, true, LaunchFaults::PlayStartMiss::PassedPending);
         }
         // Past a frame (the horizons rule it out), or the track's plan lacks the
         // clip: voided before anything switched, placed again.
-        if (passed || lacking) {
-            giveUp(LaunchSlot::kVoided, passed, LaunchFaults::PlayStartMiss::PassedCommitted);
-            return INT64_MAX;
-        }
+        if (passed || lacking)
+            return giveUp(LaunchSlot::kVoided, passed,
+                          LaunchFaults::PlayStartMiss::PassedCommitted);
         // The first target to switch decides for all of them.
         if (!slot.state.compare_exchange_strong(st, LaunchSlot::with(st, LaunchSlot::kApplied)) &&
             LaunchSlot::status(st) != LaunchSlot::kApplied)
@@ -335,8 +347,8 @@ void LaunchQueue::unsettle() SUPPLE_RT {
     notifyMain();
 }
 
-void LaunchQueue::passedPending(LaunchFaults::PassedPending path) SUPPLE_RT {
-    faults.passedPending[std::size_t(path)].fetch_add(1, std::memory_order_relaxed);
+void LaunchQueue::passedPending() SUPPLE_RT {
+    faults.passedPending.fetch_add(1, std::memory_order_relaxed);
     unsettle();
 }
 
@@ -390,42 +402,16 @@ bool LaunchQueue::settleLeave(Plan& p, std::uint64_t epoch, std::int64_t stream)
     return true;
 }
 
-void LaunchQueue::renderPending(Plan& p, std::uint64_t epoch, std::int64_t end) SUPPLE_RT {
-    const auto markLateSpan = [&]() SUPPLE_RT {
-        lateEnd_.store(INT64_MAX, std::memory_order_release);
-        lateEpoch_.store(epoch, std::memory_order_release);
-    };
+void LaunchQueue::renderPending(std::uint64_t epoch) SUPPLE_RT {
     // Rendering with switches the listener may not have heard still in place:
     // these frames are not as heard.
-    if (pendingUndos_ && lateEpoch_.load(std::memory_order_relaxed) != epoch) {
-        markLateSpan();
-        unsettle();
-    }
-    // Nor are frames past a launch of this epoch it has not switched on a target
-    // of its own (heldByLeave holds before one).
-    if (queued_.load() == 0 || passedEpoch_ == epoch) return;
-    for (const LaunchSlot& slot : *slots_) {
-        const std::uint64_t was = LaunchSlot::status(slot.state.load());
-        if ((was != LaunchSlot::kCommitted && was != LaunchSlot::kApplied) ||
-            slot.epoch.load(std::memory_order_relaxed) != epoch ||
-            slot.done.load(std::memory_order_acquire).contains(kRendererBit))
-            continue;
-        const std::int64_t target = slot.target.load(std::memory_order_relaxed);
-        bool passing = false;
-        forEachTarget(p, NodeClass::Rendered, trackOf(slot), [&](Node& n, NotesFeed*) {
-            if (target + n.timelineShift < end) passing = true;
-        });
-        if (!passing) continue;
-        passedEpoch_ = epoch;
-        markLateSpan();
-        passedPending(LaunchFaults::PassedPending::RenderedPast);
-        return;
-    }
+    if (!pendingUndos_ || lateEpoch_.load(std::memory_order_relaxed) == epoch) return;
+    lateEnd_.store(INT64_MAX, std::memory_order_release);
+    lateEpoch_.store(epoch, std::memory_order_release);
+    unsettle();
 }
 
-bool LaunchQueue::heldByLeave(Plan& p, std::uint64_t epoch, std::int64_t stream,
-                              std::int64_t end) SUPPLE_RT {
-    if (!pending() || settleLeave(p, epoch, stream)) return false;
+bool LaunchQueue::unswitchedBefore(Plan& p, std::uint64_t epoch, std::int64_t end) const SUPPLE_RT {
     if (queued_.load() == 0) return false;
     for (const LaunchSlot& slot : *slots_) {
         const std::uint64_t st = slot.state.load();
@@ -436,13 +422,18 @@ bool LaunchQueue::heldByLeave(Plan& p, std::uint64_t epoch, std::int64_t stream,
             slot.done.load(std::memory_order_acquire).contains(kRendererBit))
             continue;
         const SlotView v(slot, st);
-        bool held = false;
+        bool found = false;
         forEachTarget(p, NodeClass::Rendered, v.track, [&](Node& n, NotesFeed* feed) {
-            if (v.frames(n, feed, v.target).first() < end) held = true;
+            if (v.frames(n, feed, v.target).first() < end) found = true;
         });
-        if (held) return true;
+        if (found) return true;
     }
     return false;
+}
+
+bool LaunchQueue::heldByLeave(Plan& p, std::uint64_t epoch, std::int64_t stream,
+                              std::int64_t end) SUPPLE_RT {
+    return pending() && !settleLeave(p, epoch, stream) && unswitchedBefore(p, epoch, end);
 }
 
 bool LaunchQueue::heldForAgain(Plan& p, std::uint64_t epoch, std::int64_t end,

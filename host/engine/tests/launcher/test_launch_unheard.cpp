@@ -8,6 +8,9 @@
 // was applied, and the log lists only what was heard (the frames handed to
 // the device callback).
 #include <supple/test/result.h>
+
+#include <atomic>
+
 #include "launcher/launch_unheard_support.h"
 
 using namespace supple;
@@ -1287,15 +1290,17 @@ TEST_CASE(
 TEST_CASE("a launch is placed again when the renderer passes its frame as it is published" *
           doctest::description("rt")) {
     // Placed just after a seek, before the renderer has rendered any of the new
-    // stretch. The main thread is then preempted, before the slot can be seen or
-    // before it is decided, while the renderer goes as far as it can, past the
-    // frame picked.
+    // stretch. The main thread is then preempted, before the slot can be seen,
+    // before it is decided or while it is, while the renderer goes as far as it
+    // can, past the frame picked.
     Project p;
     twoAudioClips(p);
     const model::Session s = p.app->head();
     for (const auto preempt :
-         {&EngineTestAccess::whileLaunchWritten, &EngineTestAccess::beforeLaunchCommit}) {
+         {&EngineTestAccess::whileLaunchWritten, &EngineTestAccess::beforeLaunchCommit,
+          &EngineTestAccess::whileLaunchCommits}) {
         CAPTURE(preempt == &EngineTestAccess::whileLaunchWritten);
+        CAPTURE(preempt == &EngineTestAccess::whileLaunchCommits);
         Manual e(s, p.app->projectDir(), EngineOptions{.workers = 0}, 32, 48000 * 8);
         e.engine.play();
         e.run(100);
@@ -1335,6 +1340,205 @@ TEST_CASE("a launch is placed again when the renderer passes its frame as it is 
         CHECK(e.engine.anticipationMisses() == 0);
         e.engine.stop();
     }
+}
+
+TEST_CASE("a launch is taken where it was placed when it is decided as the renderer meets it" *
+          doctest::description("rt")) {
+    // Found in time, with the renderer still before its frame. The renderer then comes to that
+    // frame and reads the launch as undecided, and before it can mark it missed the main thread
+    // commits it.
+    Project p;
+    twoAudioClips(p);
+    const model::Session s = p.app->head();
+    Manual e(s, p.app->projectDir(), EngineOptions{.workers = 0}, 32, 48000 * 8);
+    e.engine.play();
+    e.run(100);
+    e.engine.service();
+    e.engine.holdRenderer(true);
+    while (!e.engine.awaitRendererHeld()) {
+    }
+    e.engine.seek(5);
+    struct Meeting {
+        Engine& engine;
+        std::atomic<bool> met{false}, decided{false};
+    } meeting{e.engine};
+    EngineTestAccess::onPendingLaunchMet(
+        e.engine,
+        [](void* c) {
+            auto& m = *static_cast<Meeting*>(c);
+            m.met = true;
+            m.met.notify_all();
+            m.decided.wait(false);
+        },
+        &meeting);
+    EngineTestAccess::whileLaunchCommits(
+        e.engine,
+        [](void* c) {
+            auto& m = *static_cast<Meeting*>(c);
+            m.engine.holdRenderer(false);
+            m.met.wait(false);
+        },
+        &meeting);
+    const auto r = request("tr_1", "cl_1");
+    const auto placed = e.engine.launch(std::span(&r, 1), model::LaunchQuantize::None);
+    EngineTestAccess::whileLaunchCommits(e.engine, nullptr, nullptr);
+    meeting.decided = true;
+    meeting.decided.notify_all();
+    REQUIRE(placed);
+    e.runPast(placed->stream + 48000);
+    e.engine.service();
+    const auto log = e.engine.launchLog();
+    INFO("log:" << describe(log));
+    REQUIRE(log.size() == 1);
+    CHECK(log[0].runningFrame == placed->stream);
+    CHECK(log[0].anchorSample == placed->anchorSample);
+    CHECK(e.engine.anticipationMisses() == 0);
+    e.engine.stop();
+}
+
+TEST_CASE("a launch made as the renderer begins a new stretch is not placed by the one before" *
+          doctest::description("rt")) {
+    // The renderer has read far into the first stretch, further than anything is played of the
+    // second when the launch comes.
+    Project p;
+    twoAudioClips(p);
+    const model::Session s = p.app->head();
+    Manual e(s, p.app->projectDir(), EngineOptions{.workers = 0}, 32, 48000 * 8);
+    e.engine.play();
+    e.run(3000);
+    e.engine.service();
+    struct Beginning {
+        std::atomic<bool> met{false}, placed{false};
+    } beginning;
+    EngineTestAccess::onLaunchEpochStored(
+        e.engine,
+        [](void* c) {
+            auto& b = *static_cast<Beginning*>(c);
+            b.met = true;
+            b.met.notify_all();
+            b.placed.wait(false);
+        },
+        &beginning);
+    e.engine.seek(5);
+    beginning.met.wait(false);
+    const auto r = request("tr_1", "cl_1");
+    const auto placed = e.engine.launch(std::span(&r, 1), model::LaunchQuantize::None);
+    beginning.placed = true;
+    beginning.placed.notify_all();
+    REQUIRE(placed);
+    CHECK(placed->stream == 1024);
+    CHECK(placed->anchorSample == 48000 * 5 + 1024);
+    e.runPast(placed->stream + 48000);
+    e.engine.service();
+    const auto log = e.engine.launchLog();
+    INFO("log:" << describe(log));
+    REQUIRE(log.size() == 1);
+    CHECK(log[0].anchorSample == placed->anchorSample);
+    e.engine.stop();
+}
+
+TEST_CASE("the renderer holds for a launch published as it is about to pass its frame" *
+          doctest::description("rt")) {
+    // After a seek the renderer doesn't know what was heard before it until the callback's next
+    // cycle, and holds before any launch. cl_1 is placed before anything of the new stretch is
+    // rendered, on its frame 1024, and published after the renderer rendered up to there and saw
+    // nothing to hold for.
+    Project p;
+    twoAudioClips(p);
+    const model::Session s = p.app->head();
+    Manual e(s, p.app->projectDir(), EngineOptions{.workers = 0}, 32, 48000 * 12);
+    e.engine.play();
+    e.run(100);
+    e.engine.service();
+    e.engine.holdRenderer(true);
+    while (!e.engine.awaitRendererHeld()) {
+    }
+    EngineTestAccess::rendererLeaveLate(e.engine, true);
+    e.engine.seek(5);
+    struct Renderer {
+        Engine& engine;
+        std::atomic<int> blocks{0};
+        std::atomic<bool> goOn{false};
+    } renderer{e.engine};
+    EngineTestAccess::beforeRenderedBlock(
+        e.engine,
+        [](void* c) {
+            auto& r = *static_cast<Renderer*>(c);
+            if (++r.blocks != 2) return;
+            r.blocks.notify_all();
+            r.goOn.wait(false);
+        },
+        &renderer);
+    EngineTestAccess::whileLaunchWritten(
+        e.engine,
+        [](void* c) {
+            auto& r = *static_cast<Renderer*>(c);
+            r.engine.holdRenderer(false);
+            for (int now = r.blocks; now < 2; now = r.blocks) r.blocks.wait(now);
+        },
+        &renderer);
+    const auto r = request("tr_1", "cl_1");
+    const auto placed = e.engine.launch(std::span(&r, 1), model::LaunchQuantize::None);
+    EngineTestAccess::whileLaunchWritten(e.engine, nullptr, nullptr);
+    CHECK(EngineTestAccess::leavePending(e.engine));
+    renderer.goOn = true;
+    renderer.goOn.notify_all();
+    REQUIRE(placed);
+    CHECK(placed->stream == 1024);
+    e.run(e.done + 1);
+    EngineTestAccess::rendererLeaveLate(e.engine, false);
+    e.runPast(placed->stream + 48000);
+    e.engine.service();
+    const auto log = e.engine.launchLog();
+    INFO("log:" << describe(log));
+    REQUIRE(log.size() == 1);
+    CHECK(log[0].anchorSample == placed->anchorSample);
+    CHECK(e.engine.anticipationMisses() == 0);
+    e.engine.stop();
+}
+
+TEST_CASE("a scene stays together when the renderer passes one track's frame as it is published" *
+          doctest::description("rt")) {
+    // tr_1 is armed, so the callback plays its clip and could take the launch where it was placed.
+    // The renderer, which plays tr_2's, is past that frame by the time the launch is decided.
+    Project p;
+    twoAudioClips(p);
+    p.run("track.add", R"({"name": "Other"})");
+    auto clip = j(R"({"track": "tr_2", "scene": "sc_1"})");
+    clip["audio_file"] = p.ramp("clip-other.wav", 36000).string();
+    p.runArgs("clip.add", clip);
+    p.run("track.set", R"({"track": "tr_1", "armed": true, "record_midi": "*", "monitor": "on"})");
+    const model::Session s = p.app->head();
+    Manual e(s, p.app->projectDir(), EngineOptions{.workers = 0}, 32, 48000 * 8);
+    e.engine.play();
+    e.run(100);
+    e.engine.service();
+    REQUIRE(tr1Live(e.engine));
+    e.engine.holdRenderer(true);
+    while (!e.engine.awaitRendererHeld()) {
+    }
+    e.engine.seek(5);
+    EngineTestAccess::beforeLaunchCommit(
+        e.engine,
+        [](void* c) {
+            auto& m = *static_cast<Manual*>(c);
+            m.engine.holdRenderer(false);
+            m.settle();
+        },
+        &e);
+    const LaunchRequest scene[] = {request("tr_1", "cl_1"), request("tr_2", "cl_3")};
+    const auto placed = e.engine.launch(scene, model::LaunchQuantize::None);
+    EngineTestAccess::beforeLaunchCommit(e.engine, nullptr, nullptr);
+    REQUIRE(placed);
+    e.runPast(placed->stream + 4096);
+    e.engine.service();
+    e.runPast(placed->stream + 48000);
+    e.engine.service();
+    const auto log = e.engine.launchLog();
+    INFO("log:" << describe(log));
+    REQUIRE(log.size() == 2);
+    for (const LaunchLogEntry& entry : log) CHECK(entry.anchorSample == placed->anchorSample);
+    e.engine.stop();
 }
 
 TEST_CASE("a playrate moved before a launch's stretch is heard moves the launch's frame with it" *

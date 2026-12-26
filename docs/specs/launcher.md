@@ -165,9 +165,11 @@ executors. Were each to decide for itself whether a launch is late, they could p
 
 1. The main thread publishes the slot as *pending*, then reads how far each executor may already have read
    (its *horizon*). An executor stores its horizon before it reads the slots. Both sides are sequentially
-   consistent, so at least one of them sees the other.
+   consistent, so at least one of them sees the other. A horizon names its epoch, and an end is never read
+   for another epoch than its own.
 2. If every horizon is at or before the target, the slot becomes *committed*: every executor will read it in
-   time. Otherwise, or when an executor meets a frame of a pending slot, it is *missed*.
+   time. Otherwise, or when an executor meets a frame of a pending slot, it is *missed*. The tracks of a scene
+   are decided together, so that they start together.
 3. The first target to switch turns *committed* into *applied*. The others follow, each on its own frame; an
    executor that relocated before its frame switches at its next block.
 4. A committed slot whose epoch ends before anything switched is *voided*.
@@ -175,7 +177,10 @@ executors. Were each to decide for itself whether a launch is late, they could p
 `service()` places missed and voided launches again, from the current position. Nothing of such a launch has
 switched. It also drops, with a warning, a launch whose track or clip the newest plan can't play, so that an
 edit never leaves one behind to fire later. Every state carries a generation, so an executor's
-compare-and-swap fails when the main thread has rewritten the slot.
+compare-and-swap fails when the main thread has rewritten the slot. When it fails because the slot was
+committed at that moment, the executor takes the launch at its frame: whoever decides first, both act on it.
+`launch()` places a launch that was missed while it published it again at once, and answers the frame it is
+heard at.
 
 `Engine::launchRefusal` answers what a launch would be refused for, from the same checks `launch()` makes, for
 an interface that wants to grey a clip out. It doesn't report what depends on the moment (`engine.stopped`,

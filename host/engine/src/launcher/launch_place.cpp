@@ -188,9 +188,8 @@ std::int64_t LaunchPlacer::floorOf(const Plan& plan, const Node& n, const Launch
                                      std::max(playback_.renderBlock(), playback_.blockSize())
                                : clock.stream + playback_.blockSize();
     // Never before where that executor's block may already reach.
-    const LaunchQueue::Horizon& h = queue_.horizon(rendered ? Side::Renderer : Side::Callback);
-    const std::int64_t end = h.end.load();
-    if (h.epoch.load() == clock.epoch) at = std::max(at, end);
+    const auto h = queue_.horizon(rendered ? Side::Renderer : Side::Callback);
+    if (h.epoch == clock.epoch) at = std::max(at, h.end);
     // Its clip chains' input takes the launch its lead earlier, and an audio
     // clip on a pitch-keeping plan its warm-up.
     const auto kind = launchKind(r.action);
@@ -408,14 +407,11 @@ bool LaunchPlacer::reachable(const Plan& plan, const LaunchRequest& r, std::uint
     forEachPlan(plan, epoch, playback_.playedStream(epoch), [&](const Plan& p, std::int64_t until) {
         for (const Node& n : p.nodes) {
             if (!(n.id == r.track && !n.players.empty()) && !feedFollows(n, r.track)) continue;
-            const LaunchQueue::Horizon& h = queue_.horizon(
-                playback_.anticipative() && !n.live ? Side::Renderer : Side::Callback);
-            // The end, then the epoch: an executor stores them the other way.
-            const std::int64_t end = h.end.load();
-            const std::uint64_t e = h.epoch.load();
-            if (e > epoch) reached = false;  // relocated already
-            if (e == epoch && end < until &&
-                end > earlyFrame(target, launchEarly(n, kind, launchedPlayer(n, r))))
+            const auto h = queue_.horizon(playback_.anticipative() && !n.live ? Side::Renderer
+                                                                              : Side::Callback);
+            if (h.epoch > epoch) reached = false;  // relocated already
+            if (h.epoch == epoch && h.end < until &&
+                h.end > earlyFrame(target, launchEarly(n, kind, launchedPlayer(n, r))))
                 reached = false;  // its early half too
         }
     });
