@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The steps of a branch that an older build made, run again by this one: in a build
-// before 2.32 a loop did not play its stretch markers (warpsLoopsAndCopies).
+// before 2.32 a loop did not play its stretch markers (warpsAsNow).
 #pragma once
 
 #include <map>

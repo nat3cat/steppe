@@ -38,8 +38,9 @@ struct Invocation {
     std::optional<int> minor = {};
 };
 // Whether the build that recorded a step of this Invocation::minor played the stretch
-// markers of a loop, and made a bundle of the copies of a whole warp bundle.
-constexpr bool warpsLoopsAndCopies(std::optional<int> minor) { return !minor || *minor >= 32; }
+// markers of a loop, made a bundle of the copies of a whole warp bundle, and joined and
+// crossfaded the warped takes of a comp.
+constexpr bool warpsAsNow(std::optional<int> minor) { return !minor || *minor >= 32; }
 
 // A step that pastes items as they were in the version its `version` argument names. A merge that
 // replays the step reads them there again.

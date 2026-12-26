@@ -182,8 +182,8 @@ Result<Version> VersionStore::replayStep(const Version& v, const Session& state,
             i.args = remapIds(i.args, *schema, remap);
         return i;
     };
-    const bool older = std::ranges::any_of(
-        recorded, [](const Invocation& i) { return !warpsLoopsAndCopies(i.minor); });
+    const bool older =
+        std::ranges::any_of(recorded, [](const Invocation& i) { return !warpsAsNow(i.minor); });
     const bool idle = older && editedNothing(before, v);
     if (idle) {
         std::ranges::transform(recorded, std::back_inserter(invocations), resolved);

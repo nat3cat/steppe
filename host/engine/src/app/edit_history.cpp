@@ -174,7 +174,7 @@ Result<model::Replayed> EditHistory::replay(const cmd::Registry& registry,
         }
     } aside{*this, std::exchange(open_, nullptr), std::exchange(replaying_, &recorded)};
     open_.reset(new Open{0, model::EditTxn(base, version), {}, {}, {}});
-    if (!model::warpsLoopsAndCopies(recorded.minor)) open_->txn.copiesStandAlone();
+    if (!model::warpsAsNow(recorded.minor)) open_->txn.copiesStandAlone();
     const auto run = [&]() -> Result<model::Replayed> {
         for (std::size_t k = 0; k < recorded.size; ++k) {
             const auto resolved = recorded.at(k, open_->txn.created());

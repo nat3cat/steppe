@@ -515,6 +515,33 @@ TEST_CASE("take.comp crossfades warped takes, which play on where their markers 
         CHECK(joined.stretchMarkers[i].itemPos == doctest::Approx(markers[i].itemPos));
 }
 
+TEST_CASE("take.comp of an older build cuts warped takes where it did when it runs again") {
+    // It made hard cuts, and pieces of one warped take stayed apart.
+    CompFixture f;
+    f.run("take.stretch.add", R"({"take":"tk_2","source_pos":2.3,"item_pos":0.25})");
+    const auto replayed = [&](const model::Session& base, const char* args,
+                              std::optional<int> minor) {
+        const std::vector<model::Invocation> steps{{"take.comp", *json::parse(args), false, minor}};
+        return requireValue(f.app->history().replay(f.registry, base, steps, base.version + 1))
+            .session;
+    };
+    const auto overlaps = [](const model::Session& s) {
+        double seconds = 0;
+        for (const auto& item : s.items)
+            seconds += item.value->fadeIn.length + item.value->fadeOut.length;
+        return seconds;
+    };
+    const char* const one = R"({"item":"it_1","spans":[{"from":0,"to":4,"index":1}]})";
+    const auto older = replayed(f.app->head(), kSpans, 31);
+    CHECK(older.items.size() == 4);
+    CHECK(overlaps(older) == 0);
+    CHECK(replayed(older, one, 31).items.size() == 4);
+    const auto now = replayed(f.app->head(), kSpans, std::nullopt);
+    CHECK(now.items.size() == 4);
+    CHECK(overlaps(now) > 0);
+    CHECK(replayed(now, one, std::nullopt).items.size() == 1);
+}
+
 TEST_CASE("take.comp keeps takes that are stretched together so in every piece") {
     // Two microphones, the second of which heard the inverse.
     CompFixture f(2);
