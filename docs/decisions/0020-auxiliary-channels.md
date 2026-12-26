@@ -5,8 +5,9 @@
 - **A strip has a main pair and up to 126 auxiliary channels.** Fader, pan, console, meters and the parent
   take the pair. Auxiliary channels are plain audio inside the strip. A route can read and write any of
   them.
-- **Pins say which channels a plug-in reads, writes and is keyed by.** Its latency is applied to the
-  strip's other channels, so they stay together.
+- **Pins say which channels a plug-in reads, writes and is keyed by:** those of its strip or, in a take's
+  chain and an input chain, those of the file and of the input. Its latency is applied to the other
+  channels, so they stay together. In a rack cables do this.
 - **A sidechain is a route to a plug-in** (`route.add {fx}`), without channel numbers. It is aligned with
   the audio at that plug-in. It follows the source's mute after the fader, but ignores solo: soloing the
   bass must not stop its compressor from hearing the kick.

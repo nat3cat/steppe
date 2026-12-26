@@ -50,6 +50,17 @@ struct FxChain {
 };
 // The chain `fx` is in; a rack module's plug-in is in none.
 std::optional<FxChain> chainOf(const EditTxn& t, Id fx);
+std::optional<FxChain> chainOf(const Session& s, Id fx);
+// What the pins of a chain's plug-ins can name (ADR-0020): the channels of the strip, of the
+// file a take plays, or of the input a track records; never fewer than two.
+struct PinPlace {
+    enum class Kind : std::uint8_t { Track, Take, Input } kind = Kind::Track;
+    int channels = 2;
+    const char* what() const {
+        return kind == Kind::Track ? "track" : kind == Kind::Take ? "take" : "input";
+    }
+};
+PinPlace pinPlace(const Session& s, const FxChain& chain);
 std::vector<Id> chainFx(const EditTxn& t, const FxChain& chain);
 // Puts `fx`, which is in no chain, at `index` (0-based; by default the end):
 // "fx.index" past the end.

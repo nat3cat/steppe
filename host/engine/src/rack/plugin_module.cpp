@@ -24,8 +24,7 @@ bool quarantined(const Stage& stage) SUPPLE_RT {
 
 void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
     rack::Instance& in = *ctx.instance;
-    in.outputMember(0).setChannels(1);
-    in.outputMember(1).setChannels(1);
+    for (int k = 0; k <= kMoreOutput; ++k) in.outputMember(k).setChannels(1);
     if (!binding || binding->stage < 0 || !plan || !node || failed) {
         writeSilence(ctx);
         return;
@@ -38,6 +37,7 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
                   .gate = in.inputMember(3),
                   .velocity = in.inputMember(4),
                   .pressure = in.inputMember(5),
+                  .more = in.inputMember(kMoreInput),
                   .onGrid = ((ctx.position % rack::kGrid) + rack::kGrid) % rack::kGrid == 0};
     readAudio(b);
     b.stage.blockEvents.clear();
@@ -49,7 +49,7 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
         else
             watchGates(b);
         run(b);
-        writeAudio(ctx);
+        writeAudio(b);
         return;
     }
     const bool fresh = b.stage.instance != heard_ || b.stage.instance->resets() != heardResets_;
@@ -65,10 +65,11 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
         return;
     }
     settle(b.stage);
-    writeAudio(ctx);
+    writeAudio(b);
 }
 
-// Each input's channels summed; R is L while nothing is connected.
+// Each input's channels summed; R is L while nothing is connected. Those of in_more stay apart,
+// silent past what its cable carries.
 void PluginModule::readAudio(const Block& b) SUPPLE_RT {
     Stereo& io = binding->io;
     for (int i = 0; i < b.ctx.frames; ++i) {
@@ -81,21 +82,34 @@ void PluginModule::readAudio(const Block& b) SUPPLE_RT {
         io.l[static_cast<std::size_t>(i)] = static_cast<float>(l);
         io.r[static_cast<std::size_t>(i)] = static_cast<float>(r);
     }
+    for (std::size_t k = 0; k < binding->more.size(); ++k) {
+        const int c = static_cast<int>(k);
+        const bool there = b.more.connected() && c < b.more.channels();
+        for (int i = 0; i < b.ctx.frames; ++i)
+            binding->more[k][static_cast<std::size_t>(i)] =
+                there ? static_cast<float>(b.more[c][i]) : 0.0f;
+    }
 }
 
-void PluginModule::writeAudio(const rack::HostContext& ctx) SUPPLE_RT {
-    script::Output& l = ctx.instance->outputMember(0);
-    script::Output& r = ctx.instance->outputMember(1);
-    for (int i = 0; i < ctx.frames; ++i) {
-        l[0][i] = static_cast<double>(binding->io.l[static_cast<std::size_t>(i)]);
-        r[0][i] = static_cast<double>(binding->io.r[static_cast<std::size_t>(i)]);
+void PluginModule::writeAudio(const Block& b) SUPPLE_RT {
+    script::Output& l = b.ctx.instance->outputMember(0);
+    script::Output& r = b.ctx.instance->outputMember(1);
+    script::Output& more = b.ctx.instance->outputMember(kMoreOutput);
+    const auto further = static_cast<int>(b.stage.auxOutPin.size());
+    more.setChannels(std::max(1, further));
+    for (int i = 0; i < b.ctx.frames; ++i) {
+        const auto at = static_cast<std::size_t>(i);
+        l[0][i] = static_cast<double>(binding->io.l[at]);
+        r[0][i] = static_cast<double>(binding->io.r[at]);
+        if (further == 0) more[0][i] = 0.0;
+        for (int c = 0; c < further; ++c)
+            more[c][i] = static_cast<double>(binding->more[static_cast<std::size_t>(c)][at]);
     }
 }
 
 void PluginModule::writeSilence(const rack::HostContext& ctx) SUPPLE_RT {
-    script::Output& l = ctx.instance->outputMember(0);
-    script::Output& r = ctx.instance->outputMember(1);
-    for (int i = 0; i < ctx.frames; ++i) l[0][i] = r[0][i] = 0.0;
+    for (int k = 0; k <= kMoreOutput; ++k)
+        for (int i = 0; i < ctx.frames; ++i) ctx.instance->outputMember(k)[0][i] = 0.0;
 }
 
 // The module and its plug-in change hands apart: the module may run where the
@@ -301,9 +315,9 @@ void PluginModule::moveLanes(const Block& b) SUPPLE_RT {
 }
 
 bool PluginModule::run(const Block& b) SUPPLE_RT {
-    return runModuleStage(*plan, b.stage, binding->io, static_cast<std::uint32_t>(b.ctx.offset),
-                          static_cast<std::uint32_t>(b.ctx.frames), *transport, pos, self,
-                          &node->midiSortScratch);
+    return runModuleStage(
+        *plan, b.stage, binding->audio(), static_cast<std::uint32_t>(b.ctx.offset),
+        static_cast<std::uint32_t>(b.ctx.frames), *transport, pos, self, &node->midiSortScratch);
 }
 
 // What came of the block's events. A late block's reach the plug-in with its

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -157,6 +158,23 @@ struct Stereo {
     void copyFrom(const Stereo& o, std::uint32_t n) SUPPLE_RT {
         std::copy_n(o.l.begin(), n, l.begin());
         std::copy_n(o.r.begin(), n, r.begin());
+    }
+};
+
+// The channels a chain of plug-ins runs on, in place: its pair, and those beside it, which only
+// pins reach (ADR-0020).
+struct ChainAudio {
+    Stereo& pair;
+    std::span<std::vector<float>> more = {};
+    int channels() const SUPPLE_RT { return 2 + static_cast<int>(more.size()); }
+    float* channel(int c) const SUPPLE_RT {
+        return c == 0   ? pair.l.data()
+               : c == 1 ? pair.r.data()
+                        : more[static_cast<std::size_t>(c - 2)].data();
+    }
+    void clear(std::uint32_t n) const SUPPLE_RT {
+        pair.clear(n);
+        for (auto& x : more) std::fill_n(x.begin(), n, 0.0f);
     }
 };
 

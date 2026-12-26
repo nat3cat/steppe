@@ -35,12 +35,13 @@ ItemLevel levelOf(double gainDb, const model::Take& take, const model::Fade& fad
 
 namespace {
 
-// playClip's frames [from, to) of the block at `pos`, the clip at t + shift.
-void playSpan(Clip& c, Stereo& into, std::int64_t pos, std::int64_t from, std::int64_t to,
-              std::int64_t shift, std::int64_t frames, Miss miss) SUPPLE_RT {
+// Calls part(t, end, f) for each part of the frames [from, to), the clip at t + shift, that is
+// inside the clip and whose audio starts at frame f; it returns how far it got.
+template <class Part>
+void sourceParts(const Clip& c, std::int64_t from, std::int64_t to, std::int64_t shift,
+                 std::int64_t frames, Part&& part) SUPPLE_RT {
     from = std::max(from, c.start - shift);
     to = std::min(to, c.start + c.length - shift);
-    const std::size_t right = c.data->channels() > 1 ? 1 : 0;
     for (std::int64_t t = from; t < to;) {
         std::int64_t f = c.offset + (t + shift - c.start);
         if (c.loop) f = ((f % frames) + frames) % frames;
@@ -49,14 +50,20 @@ void playSpan(Clip& c, Stereo& into, std::int64_t pos, std::int64_t from, std::i
             continue;
         }
         if (f >= frames) return;
+        t = part(t, to, f);
+    }
+}
+
+// playClip's frames [from, to) of the block at `pos`, the clip at t + shift.
+void playSpan(Clip& c, const ChainAudio& into, std::int64_t pos, std::int64_t from, std::int64_t to,
+              std::int64_t shift, std::int64_t frames, Miss miss) SUPPLE_RT {
+    const std::size_t right = c.data->channels() > 1 ? 1 : 0;
+    const auto pair = [&](std::int64_t t, std::int64_t stop, std::int64_t f) SUPPLE_RT {
         // As far as its samples lie together in memory.
         const auto left = c.data->run(0, f, miss);
         const auto other = right ? c.data->run(right, f, miss) : left;
-        const std::int64_t end = std::min(to, t + (left.to - f));
-        if (!left.data || !other.data) {
-            t = end;
-            continue;
-        }
+        const std::int64_t end = std::min(stop, t + (left.to - f));
+        if (!left.data || !other.data) return end;
         const float* const ls = left.data + (f - left.from);
         const float* const rs = other.data + (f - other.from);
         for (std::int64_t n = 0; t < end; ++t, ++n) {
@@ -65,17 +72,31 @@ void playSpan(Clip& c, Stereo& into, std::int64_t pos, std::int64_t from, std::i
             applyChannelMode(c.mode, l, r);
             const double fade = c.level.fadeAt(double(k), double(c.length));
             const auto i = static_cast<std::size_t>(t - pos);
-            into.l[i] += static_cast<float>(static_cast<double>(l) * c.level.gainL * fade);
-            into.r[i] += static_cast<float>(static_cast<double>(r) * c.level.gainR * fade);
+            into.pair.l[i] += static_cast<float>(static_cast<double>(l) * c.level.gainL * fade);
+            into.pair.r[i] += static_cast<float>(static_cast<double>(r) * c.level.gainR * fade);
         }
+        return end;
+    };
+    sourceParts(c, from, to, shift, frames, pair);
+    for (std::size_t ch = 2; ch < std::min(c.data->channels(), into.more.size() + 2); ++ch) {
+        float* const out = into.more[ch - 2].data();
+        sourceParts(c, from, to, shift, frames,
+                    [&](std::int64_t t, std::int64_t stop, std::int64_t f) SUPPLE_RT {
+                        const auto run = c.data->run(ch, f, miss);
+                        const std::int64_t end = std::min(stop, t + (run.to - f));
+                        if (run.data)
+                            for (std::int64_t i = t; i < end; ++i)
+                                out[i - pos] += run.data[f - run.from + (i - t)];
+                        return end;
+                    });
     }
 }
 
 }  // namespace
 
 // An audio item's samples for [pos, pos + n), added into `into`.
-void playClip(Plan& p, Clip& c, Stereo& into, std::int64_t pos, std::uint32_t n, std::int64_t shift,
-              bool live, std::int64_t wrapAt, std::int64_t wrapBy) SUPPLE_RT {
+void playClip(Plan& p, Clip& c, const ChainAudio& into, std::int64_t pos, std::uint32_t n,
+              std::int64_t shift, bool live, std::int64_t wrapAt, std::int64_t wrapBy) SUPPLE_RT {
     if (p.rateEnabled) {
         playRateClip(p, c, into, pos, n, shift, live);
         return;
@@ -106,13 +127,15 @@ void restartTakeChain(TakeChain& tc, const void* self) SUPPLE_RT {
     tc.chasing.moved.fill(0);
 }
 
-// Its stages in place on its buffer, then what its note target holds.
+// Its stages in place on its channels, then what its note target holds.
 bool runTakeChain(Plan& p, TakeChain& tc, std::int64_t pos, std::uint32_t n,
                   const host::Transport& transport, const void* self) SUPPLE_RT {
     for (Stage& st : tc.chain) {
-        enterGroup(tc.chain, st, tc.buf, n);
-        if (runStage(p, st, tc.buf, n, transport, pos, self) == StageRun::Failed) return false;
-        leaveGroup(tc.chain, st, tc.buf, n);
+        if (st.keyed) {
+            st.key.clear(n);
+            addKeyPins(st, tc.audio(), n);
+        }
+        if (!runChainStage(p, tc.chain, st, tc.audio(), n, transport, pos, self)) return false;
     }
     if (tc.noteTarget >= 0)
         trackVoices(tc.chain[static_cast<std::size_t>(tc.noteTarget)], &tc.held);
@@ -167,8 +190,8 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
     const int inputPlayer = in.on ? tc.player : -1;
     const std::int64_t inputAnchor = in.on ? in.anchorSample : INT64_MIN;
     const bool switched = inputPlayer != tc.inputPlayer || inputAnchor != tc.inputAnchor;
-    tc.buf.clear(n);
-    if (!pl.midi) clipChainAudio(p, node, tc, in, pos, lead, loop, n, tc.buf);
+    tc.audio().clear(n);
+    if (!pl.midi) clipChainAudio(p, node, tc, in, pos, lead, loop, n);
     if (tc.noteTarget >= 0 && pl.midi) {
         Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
         if (!stageQuarantined(target)) {
@@ -241,9 +264,9 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
         st.blockEvents.clear();
         st.outEvents.clear();
     }
-    tc.buf.clear(n);
+    tc.audio().clear(n);
     if (p.rateEnabled && transport.playing && tc.clip >= 0)
-        playClip(p, node.clips[static_cast<std::size_t>(tc.clip)], tc.buf, pos, n, tc.latency,
+        playClip(p, node.clips[static_cast<std::size_t>(tc.clip)], tc.audio(), pos, n, tc.latency,
                  node.live);
     // The chain is entered one grid interval before its input reaches the
     // item: the grid point at or before the onset is then in a block it runs,
@@ -295,9 +318,9 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
         return true;
     }
     if (!tc.active) restartTakeChain(tc, self);
-    if (!p.rateEnabled) tc.buf.clear(n);
+    if (!p.rateEnabled) tc.audio().clear(n);
     if (!p.rateEnabled && tc.clip >= 0)
-        playClip(p, node.clips[static_cast<std::size_t>(tc.clip)], tc.buf, pos, n, tc.latency,
+        playClip(p, node.clips[static_cast<std::size_t>(tc.clip)], tc.audio(), pos, n, tc.latency,
                  node.live, wrapAt, loopLength);
     if (tc.noteTarget >= 0) {
         if (tc.releaseHeld) {  // a loop wrap: what is held ends first

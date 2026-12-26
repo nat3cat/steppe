@@ -18,6 +18,7 @@
 #include "rack/rack_compile.h"
 #include "supple/model/freeze.h"
 #include "supple/model/groups.h"
+#include "supple/model/session_edits.h"
 
 namespace supple::engine::detail {
 
@@ -118,11 +119,15 @@ Stage makeStage(Plan& p, const Session& s, InstancePool& pool, Id fxId) {
     return st;
 }
 
-// Pins (ADR-0020): which track channels the plug-in reads, writes and keys
-// from, and what they leave out.
-void pinStage(Plan& p, const Node& n, const model::PinMap& pins, Stage& st) {
+// Pins (ADR-0020): which channels of its place the plug-in reads, writes and
+// keys from, and what they leave out. `more`: the chain runs on those past the
+// pair too; `first`: it leads its chain.
+void pinStage(Plan& p, const model::PinPlace& place, bool more, bool first,
+              const model::PinMap& pins, Stage& st) {
     const std::string fx = st.fx.str();
-    const int channels = 2 + n.auxCount;
+    const int channels = place.channels;
+    const std::string beyond = " is beyond the " + std::string(place.what()) + "'s " +
+                               std::to_string(channels) + " channels; ignored";
     st.inPins = pins.in.size();
     st.outPins = pins.out.size();
     // The first two of a list are the pair; each after them is a channel of its own.
@@ -134,18 +139,14 @@ void pinStage(Plan& p, const Node& n, const model::PinMap& pins, Stage& st) {
         for (std::size_t k = 2; k < list.size(); ++k) {
             const bool there = list[k] >= 0 && list[k] <= channels;
             if (!there)
-                p.warnings.push_back(fx + ": " + what + " pin " + std::to_string(list[k]) +
-                                     " is beyond the track's " + std::to_string(channels) +
-                                     " channels; ignored");
+                p.warnings.push_back(fx + ": " + what + " pin " + std::to_string(list[k]) + beyond);
             to.push_back(there ? list[k] - 1 : -1);
         }
     };
     auto valid = [&](const std::vector<int>& list, const char* what) {
         for (int c : list)
             if (c < 1 || c > channels) {
-                p.warnings.push_back(fx + ": " + what + " pin " + std::to_string(c) +
-                                     " is beyond the track's " + std::to_string(channels) +
-                                     " channels; ignored");
+                p.warnings.push_back(fx + ": " + what + " pin " + std::to_string(c) + beyond);
                 return false;
             }
         return !list.empty();
@@ -171,15 +172,42 @@ void pinStage(Plan& p, const Node& n, const model::PinMap& pins, Stage& st) {
         }
     }
     if (st.os > 1 && !(st.auxOutPin.empty() && st.inMore.empty())) {
-        p.warnings.push_back(fx +
-                             ": oversampling is not available with pins past the first two "
-                             "channels; it runs at the project rate");
+        p.warnings.push_back(fx + kNoOversampling);
         st.os = 1;
     }
-    if (st.parallel && !n.chain.empty() && (st.pinned || n.auxCount > 0))
+    if (st.parallel && !first && (st.pinned || more))
         p.warnings.push_back(fx +
                              ": parallel is not available with pins or auxiliary "
                              "channels; it runs in series");
+}
+
+// The stages of `chain`, on the channels of its place. A strip has its further
+// ones always. A take's and an input's are there for the plug-ins only where a
+// pin names one: `more`, one for each, its buffer sized by prepare.
+std::vector<Stage> makeChain(Plan& p, const Session& s, InstancePool& pool,
+                             const std::vector<Id>& chain, const model::PinPlace& place,
+                             std::vector<std::vector<float>>* more = nullptr) {
+    const auto reaches = [&](const std::vector<int>& pins) {
+        return std::ranges::any_of(pins, [&](int c) { return c > 2 && c <= place.channels; });
+    };
+    const bool further = place.channels > 2 && (!more || std::ranges::any_of(chain, [&](Id fx) {
+                             const model::PinMap& pins = s.fx.find(fx)->pins;
+                             return reaches(pins.in) || reaches(pins.out) || reaches(pins.key);
+                         }));
+    if (more && further) more->resize(static_cast<std::size_t>(place.channels - 2));
+    std::vector<Stage> stages;
+    for (Id fx : chain) {
+        Stage st = makeStage(p, s, pool, fx);
+        pinStage(p, place, further, stages.empty(), s.fx.find(fx)->pins, st);
+        st.unpinnedHint = place.kind == model::PinPlace::Kind::Track
+                              ? "track.set channels and fx.set pins connect the others"
+                          : place.channels > 2 ? "fx.set pins connect the others"
+                          : place.kind == model::PinPlace::Kind::Take
+                              ? "its take has no more channels to give it"
+                              : "its input has no more channels to give it";
+        stages.push_back(std::move(st));
+    }
+    return stages;
 }
 
 // A channel's strip as the model has it.
@@ -232,7 +260,8 @@ void compileTakeChains(Plan& p, Node& n, const Session& s, const SessionIndex& i
         tc.item = owner;
         tc.take = *takeId;
         tc.clipChain = clipChain;
-        for (Id fxId : take->chain) tc.chain.push_back(makeStage(p, s, pool, fxId));
+        tc.chain =
+            makeChain(p, s, pool, take->chain, model::pinPlace(s, {*takeId, false}), &tc.more);
         n.takeChains.push_back(std::move(tc));
     };
     if (!n.dropItems)
@@ -258,14 +287,17 @@ Status compileNodes(Plan& p, const Session& s, InstancePool& pool, const std::ve
         const model::Track& t = *s.tracks.find(n.id);
         compileStrip(p, n, i, *s.project, t, startSeconds, recording);
         if (n.freeze) continue;  // Original objects remain in the model, not this plan.
-        for (Id fxId : t.chain) {
-            Stage st = makeStage(p, s, pool, fxId);
-            pinStage(p, n, s.fx.find(fxId)->pins, st);
-            n.chain.push_back(std::move(st));
+        n.chain = makeChain(p, s, pool, t.chain, model::pinPlace(s, {n.id, false}));
+        // Input FX (channels only): run on the record input, see processNode. Its
+        // channels past the pair are recorded, so they run beside a chain without a pin there.
+        if (t.type == model::StripType::Channel && !t.inputChain.empty()) {
+            const model::PinPlace place = model::pinPlace(s, {n.id, true});
+            n.inputChain = makeChain(p, s, pool, t.inputChain, place, &n.inputMore);
+            if (n.inputMore.empty() && place.channels > 2) {
+                n.inputMore.resize(static_cast<std::size_t>(place.channels - 2));
+                n.inputMoreDelay.resize(n.inputMore.size());
+            }
         }
-        // Input FX (channels only): run on the record input, see processNode.
-        if (t.type == model::StripType::Channel)
-            for (Id fxId : t.inputChain) n.inputChain.push_back(makeStage(p, s, pool, fxId));
         compileTakeChains(p, n, s, index, pool);
     }
     for (const Node& n : p.nodes)

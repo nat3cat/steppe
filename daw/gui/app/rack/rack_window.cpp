@@ -330,7 +330,8 @@ void RackWindow::reload() {
     auto catalog = app_.modules();
     browserStale_ = browserStale_ || catalog != catalog_;
     catalog_ = std::move(catalog);
-    projectGeneration_ = app_.projectGeneration();
+    if (std::exchange(projectGeneration_, app_.projectGeneration()) != app_.projectGeneration())
+        ports_.clear();
     version_ = s.version;
     (void)attention_.poll();
     if (rack_ && !s.racks.find(*rack_)) rack_.reset();
@@ -362,7 +363,12 @@ RackScene RackWindow::makeScene() {
         return list && std::ranges::any_of(
                            *list, [&](const auto& p) { return p.id == ref.id && p.instrument; });
     };
-    RackScene scene = RackScene::build(app_.head(), *rack_, *catalog_, attention_, instrument);
+    const auto wide = [this](model::Id fx) {
+        const host::PluginPorts& ports = ports_.of(fx);
+        return ports.in > 2 || ports.auxChannels() > 0;
+    };
+    RackScene scene =
+        RackScene::build(app_.head(), *rack_, *catalog_, attention_, instrument, wide);
     // Cables that close a loop carry the previous frame; they are drawn so.
     if (!scene.cables.empty())
         if (auto got = commands_.tryRun("rack.get", json::Value::object({{"rack", rack_->str()}})))

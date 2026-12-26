@@ -27,9 +27,13 @@ enum class StageRun : std::uint8_t {
 StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
                   const host::Transport& transport, std::int64_t pos, const void* self,
                   bool badInput = false) SUPPLE_RT;
-// A pinned stage's run (ADR-0020), or one of a strip with auxiliary channels.
-bool runPinned(Plan& p, Node& node, Stage& st, std::uint32_t n, const host::Transport& transport,
-               std::int64_t pos, const void* self) SUPPLE_RT;
+// A stage of `chain` on the chain's channels: in its parallel group, or through its pins
+// (ADR-0020). False: a failure the render reports.
+bool runChainStage(Plan& p, std::vector<Stage>& chain, Stage& st, const ChainAudio& audio,
+                   std::uint32_t n, const host::Transport& transport, std::int64_t pos,
+                   const void* self) SUPPLE_RT;
+// What a keyed stage's key pins hear, added to its key, which is then as wide as the plug-in's.
+void addKeyPins(Stage& st, const ChainAudio& audio, std::uint32_t n) SUPPLE_RT;
 
 void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t origin,
                    const Plan* p = nullptr, const ClipLaneSource* clip = nullptr,

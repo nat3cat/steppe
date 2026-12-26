@@ -123,11 +123,15 @@ std::pair<std::size_t, std::size_t> midiSizing(const ClipPlayer& pl, double beat
 
 }  // namespace
 
-// A reader on the playrate path (PlayerReader): its sources are read as
-// stereo (playerFrame's channels), by the tape converter, or with the pitch
-// preserved by a stretch converter.
-void makeReader(PlayerReader& r, const Plan& p) {
-    if (!r.state) r.state = std::make_unique<RateClipState>(2, p.rate, p.rateStretch);
+// A reader on the playrate path (PlayerReader), by the tape converter, or with
+// the pitch preserved by a stretch converter. The node's own read any of its
+// clips as stereo (playerFrame's channels); a chain's reads all its clip's file has.
+void makeReader(PlayerReader& r, const Plan& p, std::size_t channels) {
+    if (!r.state) {
+        r.state = std::make_unique<RateClipState>(channels, p.rate, p.rateStretch);
+        r.state->later.resize(channels);
+        for (auto& x : r.state->later) r.state->laterPointers.push_back(x.data());
+    }
     // Room for the previous plan's reading across a trajectory change; its
     // state comes from that plan at adoption.
     if (!r.previous) r.previous = std::make_unique<PlayerReader>();
@@ -279,7 +283,7 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
     if (!p.rateEnabled) return;
     if (std::any_of(n.players.begin(), n.players.end(),
                     [](const ClipPlayer& pl) { return !pl.midi; })) {
-        for (PlayerReader& r : n.launchReaders) makeReader(r, p);
+        for (PlayerReader& r : n.launchReaders) makeReader(r, p, 2);
         // A launch reaches it early enough to warm its converter up: one
         // prime per quantum played, over the converter's output lookahead,
         // and a quantum to spare.
@@ -296,8 +300,10 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
     for (TakeChain& tc : n.takeChains)
         if (tc.clipChain && tc.player >= 0 &&
             !n.players[static_cast<std::size_t>(tc.player)].midi) {
-            makeReader(tc.clipReader, p);
-            if (p.rateStretch) makeReader(tc.clipWarm, p);
+            const std::size_t channels =
+                chainChannels(n.players[static_cast<std::size_t>(tc.player)]);
+            makeReader(tc.clipReader, p, channels);
+            if (p.rateStretch) makeReader(tc.clipWarm, p, channels);
         }
 }
 
@@ -397,7 +403,7 @@ void addRetiring(Plan& to, const Plan& from) {
             n.launchBuf.init(to.block);
         }
         if (!n.retiring.empty() && to.rateEnabled)
-            for (PlayerReader& r : n.launchReaders) makeReader(r, to);
+            for (PlayerReader& r : n.launchReaders) makeReader(r, to, 2);
     }
 }
 

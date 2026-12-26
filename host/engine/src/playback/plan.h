@@ -251,11 +251,8 @@ struct Node {
     // parent.
     int auxCount = 0;
     std::vector<std::vector<float>> aux;
-    float* channel(int c) SUPPLE_RT {
-        return c == 0   ? sum.l.data()
-               : c == 1 ? sum.r.data()
-                        : aux[static_cast<std::size_t>(c - 2)].data();
-    }
+    ChainAudio audio() SUPPLE_RT { return {sum, aux}; }
+    float* channel(int c) SUPPLE_RT { return audio().channel(c); }
     std::vector<std::size_t> in;     // incoming edges, in summation order
     std::vector<std::size_t> out;    // source-owned send encoders
     std::vector<std::size_t> modIn;  // incoming modulation edges (Plan::modEdges)
@@ -283,12 +280,16 @@ struct Node {
     // Input FX (a channel's input_chain): they process its record input, which
     // is then monitored and recorded, whenever the track is armed with an
     // audio input, including a rack Out. Live (recording reads it in the callback) and
-    // outside compensation; `inputBuf` holds this block's processed input.
+    // outside compensation; `inputBuf` holds this block's processed input, `inputMore` its
+    // channels past the second, which are recorded. Where no pin reaches those they run beside
+    // the chain, held back by its latency (`inputMoreDelay`).
     std::vector<Stage> inputChain;
     std::vector<int> recordInputs;  // device channels, 0-based (one = mono to both)
     bool recordRack = false;        // an armed channel's rack Out input
     std::int64_t inputLatency = 0;
     Stereo inputBuf;
+    std::vector<std::vector<float>> inputMore;
+    std::vector<MonoDelay> inputMoreDelay;
     std::int64_t latIn = 0, latChain = 0;  // forward arrival (diagnostic), compensated chain
     // Timeline at this node input is processing position - timelineShift.
     // For paths to main: downstream latency = Plan::outputLatency - timelineShift.

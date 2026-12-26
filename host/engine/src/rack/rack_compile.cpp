@@ -6,6 +6,7 @@
 #include <charconv>
 #include <cmath>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <set>
 
@@ -38,6 +39,7 @@ class RackCompiler {
         for (const auto& e : s_.modules)
             if (e.value->rack == r_->rack) addModule(e.id, *e.value);
         for (const auto& e : s_.cables) addCable(e.id, *e.value);
+        pinPlugins();
         for (const auto& e : s_.envelopes) addEnvelope(e.id, *e.value);
         std::string error;
         r_->schedule = rack::Schedule::build(std::move(patch_), &error);
@@ -60,6 +62,7 @@ class RackCompiler {
     void bindPlugin(const model::RackModule& m, PluginModule& module, int index);
     void addCable(Id id, const model::Cable& c);
     void addPluginCable(Id id, const model::Cable& c, int from);
+    void pinPlugins();
     std::optional<int> outputOf(Id cable, const model::Cable& c, int from);
     const json::Value* semanticSchema(host::Instance& plugin);
     void addEnvelope(Id id, const model::Envelope& env);
@@ -175,6 +178,7 @@ void RackCompiler::bindPlugin(const model::RackModule& m, PluginModule& module, 
         st.wet = fx->wet / 100.0;
         st.autoBypassOnSilence = fx->autoBypassOnSilence;
         st.ownNoteIds = true;  // the module numbers its notes
+        st.unpinnedHint = "cables at its in_more and out_more ports connect the others";
         st.os = fx->oversampling == 2 || fx->oversampling == 4 || fx->oversampling == 8
                     ? fx->oversampling
                     : 1;
@@ -229,6 +233,36 @@ void RackCompiler::addCable(Id id, const model::Cable& c) {
                             "; the cable is ignored");
     }
     patch_.cables.push_back(cable);
+}
+
+// Where a cable is at a plugin module's port for further channels, its plug-in's channels past the
+// pair are pinned to that cable's voices, as many as the plug-in has (prepareRackStages).
+void RackCompiler::pinPlugins() {
+    std::vector<int> voices(static_cast<std::size_t>(rack::kChannels));
+    std::iota(voices.begin(), voices.end(), 2);
+    for (const auto& [fx, owner] : pluginOfFx_) {
+        const int module = owner.module;
+        const bool in = std::ranges::any_of(patch_.cables, [&](const auto& c) {
+            return c.to == module && !c.param && c.index == kMoreInput;
+        });
+        const bool out = std::ranges::any_of(patch_.cables, [&](const auto& c) {
+            return c.from == module && c.output == kMoreOutput;
+        });
+        Stage& st = n_.rackStages[static_cast<std::size_t>(r_->plugins[owner.binding].stage)];
+        if (in) {
+            st.inMore = voices;
+            st.inPins = 2 + voices.size();
+            st.pinned = true;
+        }
+        if (out) {
+            st.auxOutPin = voices;
+            st.outPins = 2 + voices.size();
+        }
+        if ((in || out) && st.os > 1) {
+            p_.warnings.push_back(fx.str() + kNoOversampling);
+            st.os = 1;
+        }
+    }
 }
 
 const json::Value* RackCompiler::semanticSchema(host::Instance& plugin) {
@@ -360,7 +394,6 @@ void prepareRack(Plan& p, Node& n, const Session& s) {
         for (ParamLane& lane : st.lanes) lane.curve.shift(st.inputLatency);
         st.blockEvents.reserve(moduleEventRoom(p, st));
     }
-    for (PluginBinding& b : r.plugins) b.io.init(p.block);
     // The Mod Out inputs a modulation route reads (ADR-0096).
     r.modValues.assign(r.modOuts.size() * rack::host::kModOutInputs, {});
     r.modHeld.assign(r.modValues.size(), 0.0);

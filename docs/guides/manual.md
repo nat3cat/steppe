@@ -660,8 +660,10 @@ bypassed one is dimmed and struck through.
 - **Presets** has what came with the plug-in and what you saved. For one from another maker it also has the presets in
   its own library, such as `.vstpreset` files. Type part of a name or a group to find one.
 - A mono plug-in hears both sides mixed and plays on both.
-- A surround plug-in plays left and right only, and its row says so. **All 6 channels**, in the menu of its **pins**
-  button, gives the channel as many as the plug-in has and connects them.
+- A surround plug-in plays left and right only until the others are connected, and its row says so. **All 6 channels**,
+  in the menu of its **pins** button, gives the channel as many as the plug-in has and connects them. On a take or an
+  input it connects those the file or the input has. In a rack they are the voices of its **In 3+** and **Out 3+**; the
+  modules **Pack** and **Unpack** join and split them.
 
 **If a plug-in crashes.** The FX window shows under each one's name where it runs. Click there to choose for that one.
 **Edit > Preferences… > Third-party plug-ins run** chooses for all the others, from the next time they are loaded:

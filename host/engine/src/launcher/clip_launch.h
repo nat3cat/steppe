@@ -198,11 +198,12 @@ bool clipChainHeard(const Node& n, int player, double clock) SUPPLE_RT;
 // the switch's crossfade at its edges, 0 otherwise (as launchAudio weighs it).
 double launchWeight(const Node& n, int player, double clock) SUPPLE_RT;
 // A clip chain's input audio for the block at timeline `pos` (song `pos -
-// timelineShift`), read `lead` ahead and folded over the transport loop as
-// the output will be: the raw clip, its gain and pan applied after the chain.
+// timelineShift`), added on the chain's channels, read `lead` ahead and folded
+// over the transport loop as the output will be: the raw clip, its gain and
+// pan applied after the chain.
 void clipChainAudio(const Plan& p, const Node& n, TakeChain& tc, const ClipChainInput& in,
                     std::int64_t pos, std::int64_t lead, const LoopRange* loop,
-                    std::uint32_t frames, Stereo& into) SUPPLE_RT;
+                    std::uint32_t frames) SUPPLE_RT;
 // Its notes for the block, into `target` (the chain's instrument): the
 // input-side window, split where it folds over the transport loop (what is
 // held ends there, and what the clip holds where the song goes on starts).

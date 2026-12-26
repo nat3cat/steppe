@@ -19,6 +19,7 @@
 
 #include "panels/floating_panel.h"
 #include "plugins/fx_attention.h"
+#include "plugins/plugin_ports.h"
 #include "rack/rack_controls.h"
 #include "rack/rack_plugin_params.h"
 #include "rack/rack_space.h"
@@ -274,6 +275,7 @@ class RackWindow final : private RackSpace::Host {
     bool presetsRead_ = false;
     bool browserStale_ = false;  // the catalogue or the presets changed since it was filled
     racks::PluginParamCache pluginParams_;  // asked once per fx and plug-in
+    PluginPortsCache ports_{app_};
 };
 
 }  // namespace supple::gui

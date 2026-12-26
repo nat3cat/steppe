@@ -3,7 +3,9 @@
 // What the clip player's files share (clip_player*.cpp).
 #pragma once
 
+#include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 
 #include "playback/plan_clips.h"
@@ -16,6 +18,11 @@ struct Plan;
 // Which pass of `pl`'s period song frame `q` from the anchor falls in.
 inline std::int64_t passOf(const ClipPlayer& pl, std::int64_t q) SUPPLE_RT {
     return q >= 0 ? q / pl.periodFrames : -((-q - 1) / pl.periodFrames) - 1;
+}
+
+// The channels the reader of a clip's take chain has: the file's, two of a mono one.
+inline std::size_t chainChannels(const ClipPlayer& pl) {
+    return std::max<std::size_t>(2, pl.audio.data ? pl.audio.data->channels() : 0);
 }
 
 // The input side of output frame `i`: `lead` ahead in the timeline, folded

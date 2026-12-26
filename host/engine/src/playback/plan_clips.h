@@ -33,6 +33,10 @@ struct RateClipState {
     std::unique_ptr<RateClipState> previous;
     std::vector<std::array<float, kRateQuantum>> output;
     std::vector<float*> pointers;
+    // A launched clip's reader: a quantum crossing a period of a ClipPlayer::periodItems clip
+    // takes the later period's reading for its frames (playerQuantum). As `output`.
+    std::vector<std::array<float, kRateQuantum>> later;
+    std::vector<float*> laterPointers;
     std::int64_t quantum = std::numeric_limits<std::int64_t>::min();
     std::int64_t gateFrom = INT64_MIN, gateUntil = INT64_MAX;  // the quantum's (Clip::gateFrom)
     bool primed = false, failed = false;
@@ -45,6 +49,7 @@ struct RateClipState {
           preserve(mode) {
         for (std::size_t c = 0; c < channels; ++c) pointers[c] = output[c].data();
     }
+    std::size_t channels() const SUPPLE_RT { return output.size(); }
 };
 
 // How a take of an item or a clip is heard: the item's (or clip's) gain, the
@@ -77,9 +82,6 @@ struct ClipPlayer;
 struct PlayerReading {
     std::int64_t until = INT64_MAX;  // the reading's (PlayerSource::until)
     std::int64_t hold = INT64_MAX;   // and its PlayerSource::hold
-    // A quantum crossing a period of a ClipPlayer::periodItems clip: the
-    // later period's reading, for its frames (playerQuantum).
-    std::array<std::array<float, kRateQuantum>, 2> later{};
     const ClipPlayer* player = nullptr;
     std::int64_t anchor = 0, pass = 0;
     bool unanchored = false;
@@ -337,6 +339,10 @@ struct TakeChain {
     std::vector<Stage> chain;
     Automation volume, pan, mute;  // the take's envelopes (dB, %, 0/1), output side
     Stereo buf;
+    // The file's channels past the second, where a pin of the chain names one: only its plug-ins
+    // hear them, the pair is what the track gets.
+    std::vector<std::vector<float>> more;
+    ChainAudio audio() SUPPLE_RT { return {buf, more}; }
     bool active = false;  // processed in the last block: the chain is fresh at each entry
     // A clip launcher clip's chain: `item` is the clip, `player` its
     // Node::players entry (-1: none, it never plays). Its input runs the

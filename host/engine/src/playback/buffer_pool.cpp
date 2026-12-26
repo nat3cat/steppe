@@ -143,8 +143,13 @@ void visitPooledBuffers(Plan& p, BufferVisitor& v) {
             v.voices(st.pendingVoices);
             v.outputs(st.outStorage);
         });
-        for (TakeChain& tc : n.takeChains) stereo(tc.buf);
+        for (TakeChain& tc : n.takeChains) {
+            stereo(tc.buf);
+            for (auto& buffer : tc.more) v.floats(buffer);
+        }
         stereo(n.inputBuf);
+        for (auto& buffer : n.inputMore) v.floats(buffer);
+        for (auto& d : n.inputMoreDelay) v.floats(d.buf);
         stereo(n.sum);
         stereo(n.preFx);
         stereo(n.preFader);
@@ -158,7 +163,10 @@ void visitPooledBuffers(Plan& p, BufferVisitor& v) {
         for (Stereo& in : n.rackIns) stereo(in);
         // A rack's plug-in bindings: only when no one else holds the rack.
         if (n.rack && n.rack.use_count() == 1)
-            for (PluginBinding& b : n.rack->plugins) stereo(b.io);
+            for (PluginBinding& b : n.rack->plugins) {
+                stereo(b.io);
+                for (auto& buffer : b.more) v.floats(buffer);
+            }
     }
     for (RecordTap& tap : p.recordTaps) stereo(tap.pulled);
 }

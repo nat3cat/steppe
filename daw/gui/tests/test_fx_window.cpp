@@ -1516,6 +1516,70 @@ TEST_CASE("a plug-in wider than what its strip connects says so in its row") {
     CHECK(f.app->head().fx.find(chain[0])->pins.empty());
 }
 
+TEST_CASE("the pins of take FX and input FX reach the channels their file or input has") {
+    Fixture f(true);
+    if (!f.ok) return;
+    const model::Id track = f.addTrack("Film");
+    const auto item = [&](std::size_t channels) {
+        audio::AudioData a;
+        a.sampleRate = 48000;
+        a.channels.assign(channels, std::vector<float>(4800, 0.1f));
+        const auto path = f.dir / ("wide" + std::to_string(channels) + ".wav");
+        REQUIRE(audio::writeWav(path, a));
+        auto added = requireValue(
+            f.run("item.add", f.args({{"track", track.str()}, {"audio_file", path.string()}})));
+        return *model::Id::parse(added["take"].asString());
+    };
+    const auto addTo = [&](const char* place, const std::string& where, const char* chain) {
+        auto args = f.args({{place, where}, {"plugin", "com.suppleaudio.test.surround"}});
+        if (chain) args["chain"] = chain;
+        return *model::Id::parse(requireValue(f.run("fx.add", args))["fx"].asString());
+    };
+    const auto pinsButton = [&](model::Id fx) {
+        f.fx->refresh();
+        f.frame();
+        const auto* button = f.uiRoot().find("fx.pins." + fx.str());
+        return button ? button : f.uiRoot().find("ifx.pins." + fx.str());
+    };
+    const auto labels = [&](model::Id fx) {
+        const auto* button = pinsButton(fx);
+        REQUIRE(button);
+        REQUIRE(f.click(button->id()));
+        return ui::menuItems(*f.uiRoot().find("fx.pins.menu"));
+    };
+
+    // A take of six channels: all of them, and nothing about the track changes.
+    const model::Id wide = item(6), stereo = item(2);
+    const model::Id onWide = addTo("take", wide.str(), nullptr);
+    REQUIRE(f.fx->openTake(wide));
+    auto items = labels(onWide);
+    REQUIRE(items.front().label == "All 6 channels");
+    const auto run = items.front().run;
+    f.uiRoot().closePopup();
+    run();
+    f.frame();
+    CHECK(f.app->head().fx.find(onWide)->pins.in == std::vector<int>{1, 2, 3, 4, 5, 6});
+    CHECK(f.app->head().fx.find(onWide)->pins.out == std::vector<int>{1, 2, 3, 4, 5, 6});
+    CHECK(f.app->head().tracks.find(track)->channels == 2);
+    CHECK(pinsButton(onWide)->valueText() == "pins 1/2 · +4 ins · +4 outs");
+    f.snapshot("fx-take-surround.png");
+
+    // One of two channels has nothing to choose.
+    const model::Id onStereo = addTo("take", stereo.str(), nullptr);
+    REQUIRE(f.fx->openTake(stereo));
+    CHECK(pinsButton(onStereo) == nullptr);
+
+    // An input has the channels the track records; the plug-in's others stay unconnected.
+    const model::Id onInput = addTo("track", track.str(), "input");
+    REQUIRE(f.fx->open(track));
+    CHECK(pinsButton(onInput) == nullptr);
+    f.exec("track.set", R"({"track":")" + track.str() + R"(","record_input":[1,2,3,4]})");
+    items = labels(onInput);
+    REQUIRE(items.front().label == "The input's 4 channels");
+    items.front().run();
+    CHECK(f.app->head().fx.find(onInput)->pins.in == std::vector<int>{1, 2, 3, 4, 0, 0});
+}
+
 TEST_CASE("the FX chain's MIDI out chooses replace or merge for a plug-in that sends notes") {
     Fixture f(true);
     if (!f.ok) return;

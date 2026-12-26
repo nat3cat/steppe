@@ -26,8 +26,8 @@ inline std::int64_t rateReserve(const Plan& p, std::int64_t pos) SUPPLE_RT {
 void prepareRateWindow(Plan& p, std::int64_t pos, std::uint32_t frames, NodeClass cls,
                        const LoopRange* loop = nullptr) SUPPLE_RT;
 
-void playRateClip(Plan& p, Clip& clip, Stereo& into, std::int64_t pos, std::uint32_t frames,
-                  std::int64_t ahead, bool live) SUPPLE_RT;
+void playRateClip(Plan& p, Clip& clip, const ChainAudio& into, std::int64_t pos,
+                  std::uint32_t frames, std::int64_t ahead, bool live) SUPPLE_RT;
 
 std::uint32_t rateUntil(Plan& p, std::int64_t pos, std::uint32_t frames, const LoopRange& loop,
                         NodeClass cls) SUPPLE_RT;

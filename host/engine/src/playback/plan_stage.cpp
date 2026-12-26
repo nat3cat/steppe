@@ -688,16 +688,17 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
 
 namespace {
 
-// A plug-in's auxiliary outputs replace the track channels they are pinned to, unless it is
-// bypassed or did not run. An effect's main output past the pair mixes with them, at the pair's
-// wet level: they hold what they had, delayed by its latency.
-void writeAuxOutputs(Plan& p, Node& node, Stage& st, std::uint32_t n, const void* self) SUPPLE_RT {
+// A plug-in's auxiliary outputs replace the channels they are pinned to, unless it is bypassed or
+// did not run. An effect's main output past the pair mixes with them, at the pair's wet level: they
+// hold what they had, delayed by its latency.
+void writeAuxOutputs(Plan& p, const ChainAudio& audio, Stage& st, std::uint32_t n,
+                     const void* self) SUPPLE_RT {
     if (!st.auxWritten) return;
     const float target = wetTarget(st);
     const bool mixed = st.blockRampLeft > 0 || target != 1.0f;
     for (std::size_t k = 0; k < st.auxOutPin.size(); ++k) {
         if (st.auxOutPin[k] < 0) continue;
-        float* to = node.channel(st.auxOutPin[k]);
+        float* to = audio.channel(st.auxOutPin[k]);
         if (k >= st.wetOuts || !mixed) {
             if (!st.bypass) std::copy_n(st.auxOut[k].data(), n, to);
             continue;
@@ -711,31 +712,29 @@ void writeAuxOutputs(Plan& p, Node& node, Stage& st, std::uint32_t n, const void
     }
 }
 
-}  // namespace
-
-// A stage of a strip with auxiliary channels, or with pins: the plug-in
-// reads its input pins and writes its output pins (its dry signal is its
-// input's); the channels it does not write are delayed by its latency. A
-// bypassed or idle pinned stage passes every channel through, delayed.
-bool runPinned(Plan& p, Node& node, Stage& st, std::uint32_t n, const host::Transport& transport,
-               std::int64_t pos, const void* self) SUPPLE_RT {
+// A pinned stage, or one of a chain with more channels than the pair: the plug-in reads its input
+// pins and writes its output pins (its dry signal is its input's); the channels it does not write
+// are delayed by its latency. A bypassed or idle pinned stage passes every channel through,
+// delayed.
+bool runPinned(Plan& p, const ChainAudio& audio, Stage& st, std::uint32_t n,
+               const host::Transport& transport, std::int64_t pos, const void* self) SUPPLE_RT {
     st.outEvents.clear();
     st.auxWritten = false;
-    const int channels = 2 + node.auxCount;
+    const int channels = audio.channels();
     // The channels it delays or reads are valid before its delay lines keep
     // any (unpinned, runStage sees to the main pair), counted as its input.
     bool bad = false;
     for (int c = st.pinned ? 0 : 2; c < channels; ++c)
-        if (scrubNonFinite(node.channel(c), n) != 0) bad = true;
+        if (scrubNonFinite(audio.channel(c), n) != 0) bad = true;
     const auto delayChannels = [&](int from) {
         for (int c = from; c < channels; ++c)
-            st.chanDelay[static_cast<std::size_t>(c)].process(node.channel(c), n);
+            st.chanDelay[static_cast<std::size_t>(c)].process(audio.channel(c), n);
     };
-    if (!st.pinned) {  // the main pair as usual; the aux channels keep time
+    if (!st.pinned) {  // the main pair as usual; the others keep time
         delayChannels(2);
-        if (runStage(p, st, node.sum, n, transport, pos, self, bad) == StageRun::Failed)
+        if (runStage(p, st, audio.pair, n, transport, pos, self, bad) == StageRun::Failed)
             return false;
-        writeAuxOutputs(p, node, st, n, self);
+        writeAuxOutputs(p, audio, st, n, self);
         return true;
     }
     const bool unavailable = stageUnavailable(st, self);
@@ -749,10 +748,10 @@ bool runPinned(Plan& p, Node& node, Stage& st, std::uint32_t n, const host::Tran
         st.wetRampLeft = 0;
         return true;
     }
-    std::copy_n(node.channel(st.inPin[0]), n, st.pinBuf.l.begin());
-    std::copy_n(node.channel(st.inPin[1]), n, st.pinBuf.r.begin());
+    std::copy_n(audio.channel(st.inPin[0]), n, st.pinBuf.l.begin());
+    std::copy_n(audio.channel(st.inPin[1]), n, st.pinBuf.r.begin());
     for (std::size_t k = 0; k < st.inMore.size(); ++k)
-        st.inPtr[2 + k] = st.inMore[k] >= 0 ? node.channel(st.inMore[k]) : nullptr;
+        st.inPtr[2 + k] = st.inMore[k] >= 0 ? audio.channel(st.inMore[k]) : nullptr;
     const StageRun run = runStage(p, st, st.pinBuf, n, transport, pos, self, bad);
     if (run == StageRun::Failed) return false;
     // Every channel's delay line keeps time (the output pins' too), so a
@@ -760,15 +759,40 @@ bool runPinned(Plan& p, Node& node, Stage& st, std::uint32_t n, const host::Tran
     // once.
     delayChannels(0);
     if (st.bypass || st.dryThrough || run != StageRun::Ran) return true;
-    std::copy_n(st.pinBuf.l.begin(), n, node.channel(st.outPin[0]));
-    if (st.outPin[1] >= 0) std::copy_n(st.pinBuf.r.begin(), n, node.channel(st.outPin[1]));
-    writeAuxOutputs(p, node, st, n, self);
+    std::copy_n(st.pinBuf.l.begin(), n, audio.channel(st.outPin[0]));
+    if (st.outPin[1] >= 0) std::copy_n(st.pinBuf.r.begin(), n, audio.channel(st.outPin[1]));
+    writeAuxOutputs(p, audio, st, n, self);
     return true;
 }
 
-bool runModuleStage(Plan& p, Stage& st, Stereo& io, std::uint32_t offset, std::uint32_t n,
-                    const host::Transport& transport, std::int64_t block, const void* self,
-                    std::vector<host::Event>* sortScratch) SUPPLE_RT {
+}  // namespace
+
+bool runChainStage(Plan& p, std::vector<Stage>& chain, Stage& st, const ChainAudio& audio,
+                   std::uint32_t n, const host::Transport& transport, std::int64_t pos,
+                   const void* self) SUPPLE_RT {
+    if (!st.chanDelay.empty()) return runPinned(p, audio, st, n, transport, pos, self);
+    enterGroup(chain, st, audio.pair, n);
+    if (runStage(p, st, audio.pair, n, transport, pos, self) == StageRun::Failed) return false;
+    leaveGroup(chain, st, audio.pair, n);
+    return true;
+}
+
+void addKeyPins(Stage& st, const ChainAudio& audio, std::uint32_t n) SUPPLE_RT {
+    if (!st.keyPins.empty()) {
+        const float* kl = audio.channel(st.keyPins[0]);
+        const float* kr = audio.channel(st.keyPins[st.keyPins.size() > 1 ? 1 : 0]);
+        for (std::uint32_t i = 0; i < n; ++i) {
+            st.key.l[i] += kl[i];
+            st.key.r[i] += kr[i];
+        }
+    }
+    if (st.keyChannels == 1)
+        for (std::uint32_t i = 0; i < n; ++i) st.key.l[i] = 0.5f * (st.key.l[i] + st.key.r[i]);
+}
+
+bool runModuleStage(Plan& p, Stage& st, const ChainAudio& audio, std::uint32_t offset,
+                    std::uint32_t n, const host::Transport& transport, std::int64_t block,
+                    const void* self, std::vector<host::Event>* sortScratch) SUPPLE_RT {
     const std::int64_t pos = block + offset;
     // A compensated bypass delivers no events. Keep automation unsent, like
     // PluginModule's gate/modulation history, until the plug-in is available.
@@ -785,7 +809,9 @@ bool runModuleStage(Plan& p, Stage& st, Stereo& io, std::uint32_t offset, std::u
     // behind those of the parts before it. The run sees its own alone.
     const host::OutputEvents before = st.outEvents;
     st.outEvents.storage = before.storage.subspan(before.count);
-    const bool ran = runStage(p, st, io, n, transport, pos, self) != StageRun::Failed;
+    const bool ran = st.chanDelay.empty()
+                         ? runStage(p, st, audio.pair, n, transport, pos, self) != StageRun::Failed
+                         : runPinned(p, audio, st, n, transport, pos, self);
     host::OutputEvents& out = st.outEvents;
     std::size_t kept = before.count;
     for (host::OutputEvent e : out.storage.first(out.count)) {

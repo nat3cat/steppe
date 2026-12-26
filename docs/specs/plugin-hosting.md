@@ -77,6 +77,17 @@ host asks once more for memory of that size.
 - A wider main output (surround) keeps its first two channels as the pair, and the
   others come first in `auxOutputs`. A main input channel the caller gives nothing
   for is silent.
+- What there is to connect them to depends on the plug-in's place:
+
+  | in | channels | the first two are |
+  | --- | --- | --- |
+  | a strip's chain | 2 to 128, set by `track.set channels` | the mix |
+  | a take's chain | those of the take's file | what the track plays |
+  | an input chain | those of the hardware input; all are recorded | what is monitored |
+  | a rack | [two and 16 more](rack.md#plug-ins) | the module's L and R |
+
+  [Pins](../decisions/0020-auxiliary-channels.md) connect them, in a rack cables. A stereo file or input, a MIDI take
+  and a rack recorded as an input have a pair and nothing more to give.
 - A plug-in may have no main output (a meter, a sender) or no audio at all. It is
   called like any other, and the audio is the caller's to pass on.
 - The **key** (sidechain) is the first input past the main one. It is active only

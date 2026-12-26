@@ -21,6 +21,7 @@
 #include "plugins/fx_attention.h"
 #include "plugins/fx_params.h"
 #include "plugins/plugin_browser.h"
+#include "plugins/plugin_ports.h"
 #include "rack/rack_controls.h"
 #include "rack/rack_device.h"
 #include "rack/rack_plugin_params.h"
@@ -134,7 +135,7 @@ class FxWindow {
                                  bool failed);
     // The pins button's text: "pins 1/2", "3/4 → 1/2", "key 3/4".
     static std::string pinsText(const model::PinMap& pins);
-    // The pins menu of a track-chain effect: input pair, output pair, key.
+    // The pins menu of an effect in a chain: input pair, output pair, key.
     void openPinsMenu(model::Id fx, const ui::Rect& anchor);
     void connectAll(model::Id fx, model::Id track, int channels, const model::PinMap& pins);
     // A note-output plug-in's place on the track's MIDI bus.
@@ -181,7 +182,7 @@ class FxWindow {
     void buildRowKeys(ui::Node& keys, const std::string& prefix, model::Id fx,
                       const model::FxInstance& inst, bool input);
     void buildRowState(ui::Node& state, const std::string& prefix, model::Id fx,
-                       const model::FxInstance& inst, bool input);
+                       const model::FxInstance& inst);
     void buildWet(ui::Node& state, const std::string& prefix, model::Id fx, double wet);
     void dragRow(model::Id fx, ui::DragPhase phase, ui::Point p);
     void showPicked();
@@ -198,8 +199,6 @@ class FxWindow {
     // the row is part of a multi-selection, else the row's alone.
     std::vector<model::Id> targets(model::Id fx) const;
     std::string latencyOf(model::Id fx);
-    // What it plays and hears, from the running plug-in or else from a probe, asked once.
-    const host::PluginPorts& portsOf(model::Id fx);
     bool disabledFx(model::Id fx) const;  // its plug-in is one this run has disabled
     // --- edits; a refusal goes to the status line
     bool run(const char* command, json::Value args);
@@ -260,11 +259,7 @@ class FxWindow {
         std::string text;
     };
     std::map<model::Id, Latency> latency_;
-    struct ProbedPorts {
-        std::string plugin;
-        host::PluginPorts ports;
-    };
-    std::map<model::Id, ProbedPorts> ports_;
+    PluginPortsCache ports_{app_};
     FxAttention attention_{app_};
     bool presetInput_ = false;  // Save and Load chain act on the input chain
     bool chainMenuOpen_ = false, trackMenuOpen_ = false, presetMenuOpen_ = false;

@@ -22,6 +22,7 @@
 #include <supple/test/result.h>
 
 #include "../../../../tests/file_platform.h"
+#include "engine_fixture.h"
 #include "engine_test_access.h"
 #include "playback/plan.h"
 #include "plugins/bridge_patience.h"
@@ -565,6 +566,92 @@ TEST_CASE("input FX process the armed input: monitored and recorded, aligned wit
             CHECK(worst < 1e-6);
             CHECK(engine.processErrors() == 0);
             std::filesystem::remove_all(dir);
+        }
+}
+
+TEST_CASE("input FX: an input of four channels is recorded whole, and pins reach all of it" *
+          doctest::description("rt")) {
+    // Two tracks on the same four inputs, a ramp with each channel louder than the last; one of
+    // them has input FX. Its file is compared with the other's.
+    struct Case {
+        const char* plugin;
+        model::PinMap pins;
+        std::array<double, 4> gain;  // what the effect makes of channel k's own sample
+        int from = 0;                // the channels it plays on 1 and 2 come from here on
+    };
+    const double g = std::pow(10.0, -6.0 / 20.0);
+    constexpr const char* kGain = "com.suppleaudio.test.gain";
+    const std::vector<Case> cases{
+        {kGain, {}, {g, g, 1, 1}},  // what no pin reaches runs beside it, in time
+        {kGain, {{3, 4}, {3, 4}, {}}, {1, 1, g, g}},
+        {kGain, {{3, 4}, {1, 2}, {}}, {g, g, 1, 1}, 2},
+    };
+    for (const Case& x : cases)
+        for (const EngineOptions& options : {kInCallback, EngineOptions{}}) {
+            CAPTURE(x.pins.in.size());
+            CAPTURE(x.from);
+            INFO("anticipative " << options.anticipative);
+            const model::Session base = monitoring(synthSession(0.0), model::Monitor::Off);
+            model::EditTxn t(base, 3);
+            Id plain;
+            for (const auto& e : base.tracks)
+                if (e.value->type == model::StripType::Channel) plain = e.id;
+            const Id processed = engine_fixture::addChannel(t, model::StripType::Channel);
+            model::FxInstance fx = engine_fixture::fxOf(x.plugin);
+            fx.patch = requireValue(json::parse(
+                R"({"schema": "supple.test-gain-patch/1.0", "params": {"gain": -6, "latency": "short"}})"));
+            fx.pins = x.pins;
+            const Id effect = t.create(fx);
+            model::Route input;
+            input.from.hwChannels = std::vector<int>{1, 2, 3, 4};
+            input.to.track = processed;
+            const Id route = t.create(input);
+            t.modify<model::Track>(processed, [&](model::Track& track) {
+                track.inputChain = {effect};
+                track.record.input = route;
+                track.record.armed = true;
+                track.record.monitor = model::Monitor::Off;
+            });
+            const model::Session s = requireValue(t.commit());
+            auto [pool, media, backend, engine] =
+                ManualRig(options, {.sampleRate = 48000, .blockSize = 256, .inputs = 4},
+                          {.input = [](float* const* in, std::uint32_t channels, std::uint32_t n,
+                                       std::int64_t frame) {
+                              for (std::uint32_t c = 0; c < channels; ++c)
+                                  for (std::uint32_t i = 0; i < n; ++i)
+                                      in[c][i] = static_cast<float>((frame + i) % 1000) / 4000.0f *
+                                                 static_cast<float>(c + 1);
+                          }});
+            REQUIRE(engine.load(s));
+            const engine_fixture::ProcessTempDir dir("supple-wide-input-");
+            REQUIRE(engine
+                        .startRecording({{plain, {0, 1, 2, 3}, dir.path / "plain.wav", {}},
+                                         {processed, {0, 1, 2, 3}, dir.path / "processed.wav", {}}})
+                        .ok());
+            engine.play();
+            runCycles(engine, backend, options, 100, 256);
+            auto takes = engine.stopRecording();
+            engine.stop();
+            REQUIRE(takes);
+            REQUIRE(takes->size() == 2);
+            const bool first = (*takes)[0].track == plain;
+            const auto raw = requireValue(audio::readAudio((*takes)[first ? 0 : 1].file));
+            const auto played = requireValue(audio::readAudio((*takes)[first ? 1 : 0].file));
+            REQUIRE(played.channels.size() == 4);
+            for (std::size_t c = 0; c < 4; ++c) {
+                CAPTURE(c);
+                const auto& source = raw.channels[c < 2 ? c + static_cast<std::size_t>(x.from) : c];
+                double worst = 0, loudest = 0;
+                // The processed file's last 64 frames are padding.
+                for (std::size_t i = 0; i < 100 * 256 - 64; ++i) {
+                    worst = std::max(worst, std::fabs(double(played.channels[c][i]) -
+                                                      x.gain[c] * double(source[i])));
+                    loudest = std::max(loudest, std::fabs(double(played.channels[c][i])));
+                }
+                CHECK(worst < 1e-6);
+                CHECK(loudest > 0.1);
+            }
+            CHECK(engine.processErrors() == 0);
         }
 }
 

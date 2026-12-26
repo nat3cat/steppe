@@ -355,11 +355,9 @@ class PatchBuilder {
 
     // An end of a new module by its id: a plugin module's knobs are its plug-in's.
     std::string endText(const End& end, bool to) {
-        static const std::set<std::string> pluginPorts = {"in_l",     "in_r",     "pitch", "gate",
-                                                          "velocity", "pressure", "out_l", "out_r"};
         const Module* m = find(end.name);
         if (!m) return end.name + "." + end.key;
-        const bool knob = to && !m->fx.empty() && !pluginPorts.contains(end.key);
+        const bool knob = to && !m->fx.empty() && pluginModuleType()->input(end.key) < 0;
         return (knob ? m->fx : m->id) + "." + end.key;
     }
 

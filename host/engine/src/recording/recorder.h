@@ -39,11 +39,17 @@ class FrameRing {
     // returns how many fitted.
     std::size_t write(const float* const* in, std::uint32_t inChannels, std::span<const int> select,
                       std::uint32_t frames, std::int64_t firstFrame = 0) SUPPLE_RT;
+    // The same from `skip` frames on, each of its channels from the one of `in` with its number.
+    std::size_t write(std::span<const float* const> in, std::uint32_t skip, std::uint32_t frames,
+                      std::int64_t firstFrame) SUPPLE_RT;
     // With firstFrame, read only one contiguous file-time run.
     std::size_t read(float* out, std::size_t maxFrames, std::int64_t* firstFrame = nullptr);
     std::uint32_t channels() const { return channels_; }
 
   private:
+    template <class Sample>
+    std::size_t put(std::uint32_t frames, std::int64_t firstFrame, const Sample& sample) SUPPLE_RT;
+
     std::vector<float> buf_;
     std::vector<std::int64_t> positions_;
     std::size_t capacity_ = 0;  // frames
@@ -53,13 +59,13 @@ class FrameRing {
 };
 
 // A track's input after its input FX: what it records instead of the raw
-// device channels, and the latency of those FX. For a recorded master, its
+// device channels, as many as there are, and the latency of those FX. For a recorded master, its
 // output before its own items; the recorder places it from the target's
 // outputShift and ignores `latency`. A rack Out uses its channel's pre-FX
 // tap, with outputShift including its input FX.
 struct ProcessedInput {
     model::Id track;
-    const float* channels[2] = {nullptr, nullptr};
+    std::vector<const float*> channels;
     std::int64_t latency = 0;
 };
 

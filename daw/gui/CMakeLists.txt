@@ -225,6 +225,7 @@ add_library(gui-app STATIC
   app/plugins/learn_dialog.cpp
   app/plugins/param_menu.cpp
   app/plugins/plugin_browser.cpp
+  app/plugins/plugin_ports.cpp
   app/plugins/plugin_scales.cpp
   app/plugins/plugin_windows.cpp
   app/rack/mod_source.cpp

@@ -10,8 +10,6 @@ delete its line.
   playback.
 - Of all outputs only a master's can be recorded (`record.mode` `output`).
 - A power cut can lose the last 5 s of a take.
-- A surround plug-in on an input, on a take or in a rack plays its first two
-  channels only.
 - On an output that carries live input as well, an instrument on the monitored
   track, and the tail of an effect the input runs through, still click when
   playback stops or seeks.
@@ -31,7 +29,7 @@ delete its line.
 - Imported files, and recordings from before projects noted which files were made
   together, are stretched each on its own. At another speed, microphones among
   them lose their phase; **Quantize audio** keeps it.
-- Take FX have no sidechain.
+- Take FX have no sidechain from another track.
 - There are no FX containers. Use parallel FX or a rack.
 - A take's `pitch` envelope, which only a file can bring, is not played.
 - Projects saved before pan laws could be chosen play about 3.5 dB louder for each

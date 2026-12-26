@@ -209,7 +209,7 @@ void registerFxDescribeCommand(cmd::Registry& registry) {
                             " messages the live instance logged, oldest first"))
             .field("input_channels", &FxDescription::inputChannels,
                    schema::integer().doc("The width of a main input wider than a pair (surround): "
-                                         "fx.set pins.in names a track channel for each"))
+                                         "fx.set pins.in names a channel for each"))
             .field("output_channels", &FxDescription::outputChannels,
                    schema::integer().doc("The same of its main output and pins.out"))
             .field("sidechain_channels", &FxDescription::sidechainChannels,

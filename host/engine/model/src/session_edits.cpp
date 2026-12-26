@@ -130,17 +130,46 @@ void editChain(EditTxn& t, const FxChain& chain, F&& f) {
 }
 }  // namespace
 
-std::optional<FxChain> chainOf(const EditTxn& t, Id fx) {
+namespace {
+template <class Tracks, class Takes>
+std::optional<FxChain> chainIn(const Tracks& tracks, const Takes& takes, Id fx) {
     const auto holds = [&](const std::vector<Id>& chain) {
         return std::find(chain.begin(), chain.end(), fx) != chain.end();
     };
-    for (const auto& e : t.all<Track>()) {
+    for (const auto& e : tracks) {
         if (holds(e.value->chain)) return FxChain{e.id, false};
         if (holds(e.value->inputChain)) return FxChain{e.id, true};
     }
-    for (const auto& e : t.all<Take>())
+    for (const auto& e : takes)
         if (holds(e.value->chain)) return FxChain{e.id, false};
     return {};
+}
+}  // namespace
+
+std::optional<FxChain> chainOf(const EditTxn& t, Id fx) {
+    return chainIn(t.all<Track>(), t.all<Take>(), fx);
+}
+
+std::optional<FxChain> chainOf(const Session& s, Id fx) { return chainIn(s.tracks, s.takes, fx); }
+
+PinPlace pinPlace(const Session& s, const FxChain& chain) {
+    PinPlace place;
+    int channels = 0;
+    if (chain.owner.kind == Kind::Take) {
+        place.kind = PinPlace::Kind::Take;
+        const Take* take = s.takes.find(chain.owner);
+        const MediaSource* media = take && take->source ? s.media.find(*take->source) : nullptr;
+        if (media) channels = media->channels;
+    } else if (const Track* track = s.tracks.find(chain.owner); track && chain.input) {
+        place.kind = PinPlace::Kind::Input;
+        const Route* input = track->record.input ? s.routes.find(*track->record.input) : nullptr;
+        if (input && input->from.hwChannels)
+            channels = static_cast<int>(input->from.hwChannels->size());
+    } else if (track) {
+        channels = track->channels;
+    }
+    place.channels = std::clamp(channels, 2, kMaxTrackChannels);
+    return place;
 }
 
 std::vector<Id> chainFx(const EditTxn& t, const FxChain& chain) {

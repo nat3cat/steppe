@@ -429,14 +429,15 @@ bool stale(const RateClipState& state, const Clip& clip) SUPPLE_RT {
 }
 }  // namespace
 
-void playRateClip(Plan& p, Clip& clip, Stereo& into, std::int64_t pos, std::uint32_t frames,
-                  std::int64_t ahead, bool live) SUPPLE_RT {
+void playRateClip(Plan& p, Clip& clip, const ChainAudio& into, std::int64_t pos,
+                  std::uint32_t frames, std::int64_t ahead, bool live) SUPPLE_RT {
     auto& selected = *clip.rateState;
     auto& clock = *p.timelines[live ? 1 : 0];
     const auto channels = clip.data->channels();
     if (channels == 0 || !frames) return;
     const auto start = double(clip.start - clip.deviceShift) + clock.origin();
     const auto first = pos + ahead - clip.deviceShift;
+    const std::size_t further = std::min(channels, into.more.size() + 2);
     // Tape has no history. A linear pass that misses the item needs no
     // reads at all. Stretch still needs every quantum to stay in phase.
     if (!selected.preserve && !(selected.previous && selected.previous->preserve) &&
@@ -457,21 +458,27 @@ void playRateClip(Plan& p, Clip& clip, Stereo& into, std::int64_t pos, std::uint
             processQuantum(state, clip, trajectory, q, p.diskMiss);
         if (!inside) continue;
         const auto index = static_cast<std::size_t>(device - q);
-        float left = state.output[0][index], right = state.output[channels > 1 ? 1 : 0][index];
+        const RateClipState* old = nullptr;
+        float mix = 1;
         if (!before && selected.previous && device < p.rateSwitchDevice + p.smoothFrames) {
-            auto& old = *selected.previous;
-            if (q != old.quantum || stale(old, clip))
-                processQuantum(old, clip, *p.previousTimelines[live ? 1 : 0], q, p.diskMiss);
-            const float mix =
-                static_cast<float>(double(device - p.rateSwitchDevice) / p.smoothFrames);
-            left = old.output[0][index] + mix * (left - old.output[0][index]);
-            right = old.output[channels > 1 ? 1 : 0][index] +
-                    mix * (right - old.output[channels > 1 ? 1 : 0][index]);
+            old = selected.previous.get();
+            if (q != old->quantum || stale(*old, clip))
+                processQuantum(*selected.previous, clip, *p.previousTimelines[live ? 1 : 0], q,
+                               p.diskMiss);
+            mix = static_cast<float>(double(device - p.rateSwitchDevice) / p.smoothFrames);
         }
+        const auto heard = [&](std::size_t channel) SUPPLE_RT {
+            const float now = state.output[channel][index];
+            if (!old) return now;
+            const float was = old->output[channel][index];
+            return was + mix * (now - was);
+        };
+        float left = heard(0), right = heard(channels > 1 ? 1 : 0);
+        for (std::size_t c = 2; c < further; ++c) into.more[c - 2][i] += heard(c);
         applyChannelMode(clip.mode, left, right);
         const double fade = clip.level.fadeAt(k, double(clip.length));
-        into.l[i] += static_cast<float>(double(left) * clip.level.gainL * fade);
-        into.r[i] += static_cast<float>(double(right) * clip.level.gainR * fade);
+        into.pair.l[i] += static_cast<float>(double(left) * clip.level.gainL * fade);
+        into.pair.r[i] += static_cast<float>(double(right) * clip.level.gainR * fade);
     }
 }
 

@@ -100,9 +100,12 @@ std::string paramText(const sd::ParamModel& p, double v) {
 
 namespace {
 
+constexpr const char *kMoreIn = "in_more", *kMoreOut = "out_more";
+
 // A plugin module's face: its name over its jacks, inputs then outputs on
-// one row (audio), notes above them for an instrument.
-rack::PanelLayout pluginFace(const rack::ModuleType& t, bool instrument) {
+// one row (audio), notes above them for an instrument, and below them the
+// `more` it has past the pair.
+rack::PanelLayout pluginFace(const rack::ModuleType& t, bool instrument, bool more) {
     using rack::kJackPitch, rack::kJackRow, rack::kMargin, rack::kJackSize;
     rack::PanelLayout l;
     const bool notes = instrument && t.inputs().size() > 2;
@@ -118,7 +121,8 @@ rack::PanelLayout pluginFace(const rack::ModuleType& t, bool instrument) {
         l.items.push_back(item);
     };
     if (notes) {
-        for (int k = 2; k < static_cast<int>(t.inputs().size()); ++k) jack(false, k, k - 2);
+        for (int k = 2, col = 0; k < static_cast<int>(t.inputs().size()); ++k)
+            if (k != t.input(kMoreIn)) jack(false, k, col++);
         y += kJackRow;
     }
     jack(false, 0, 0);
@@ -126,6 +130,11 @@ rack::PanelLayout pluginFace(const rack::ModuleType& t, bool instrument) {
     jack(true, 0, 2);
     jack(true, 1, 3);
     y += kJackRow;
+    if (more) {
+        jack(false, t.input(kMoreIn), 0);
+        jack(true, t.output(kMoreOut), 2);
+        y += kJackRow;
+    }
     l.height = y + kMargin / 2;
     l.custom = true;
     return l;
@@ -153,10 +162,18 @@ std::string moduleTitle(const model::Session& s, const rack::Catalog& catalog, m
 
 RackScene RackScene::build(const model::Session& s, model::Id rackId, const rack::Catalog& catalog,
                            const FxAttention& attention,
-                           const std::function<bool(const model::PluginRef&)>& instrument) {
+                           const std::function<bool(const model::PluginRef&)>& instrument,
+                           const std::function<bool(model::Id fx)>& wide) {
     RackScene scene;
     scene.rack = rackId;
     if (!s.racks.find(rackId)) return scene;
+    const auto wired = [&](model::Id module) {
+        return std::ranges::any_of(s.cables, [&](const auto& e) {
+            const model::Cable& c = *e.value;
+            return (c.from.object == module && c.from.key == kMoreOut) ||
+                   (c.to.object == module && c.to.key == kMoreIn);
+        });
+    };
     for (const auto& e : s.modules) {
         const model::RackModule& m = *e.value;
         if (m.rack != rackId) continue;
@@ -199,7 +216,9 @@ RackScene RackScene::build(const model::Session& s, model::Id rackId, const rack
             v.values.reserve(params.size());
             for (const auto& p : params)
                 v.values.push_back(engine::moduleParamValue(p, m.params.find(p.key)));
-            v.face = v.plugin ? pluginFace(*v.type, v.instrument) : v.type->layout();
+            v.face = v.plugin
+                         ? pluginFace(*v.type, v.instrument, (v.fx && wide(*v.fx)) || wired(v.id))
+                         : v.type->layout();
             v.w = v.face.width;
             v.h = v.face.height;
         } else {

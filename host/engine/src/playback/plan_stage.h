@@ -77,13 +77,15 @@ struct Stage {
     bool keyed = false;
     std::uint32_t keyChannels = 0;  // the plug-in's (1: the key is mixed to mono)
     Stereo key;
-    // Pins: the track channels (0-based) the plug-in reads, writes (-1: none)
-    // and keys from. Pinned stages, and every stage of a strip with auxiliary
-    // channels, delay the channels they do not write by their latency
-    // (chanDelay, one per track channel).
+    // Pins: the channels of its chain (0-based) the plug-in reads, writes (-1: none)
+    // and keys from. Pinned stages, and every stage of a chain with more channels
+    // than the pair, delay the channels they do not write by their latency
+    // (chanDelay, one per channel).
     int inPin[2] = {0, 1}, outPin[2] = {0, 1};
     std::size_t inPins = 0, outPins = 0;  // how many the model has (mainChannels)
-    // The track channel (0-based; -1: silence) of each channel its main input has past the pair,
+    // What to do about channels of its main ports that have no pin, for the warning of them.
+    const char* unpinnedHint = "";
+    // The channel (0-based; -1: silence) of each channel its main input has past the pair,
     // as far as the pins go, and the pointers process() gets then: the pair's, then theirs.
     std::vector<int> inMore;
     std::vector<const float*> inPtr;
@@ -91,7 +93,7 @@ struct Stage {
     bool pinned = false;
     std::vector<MonoDelay> chanDelay;
     Stereo pinBuf;
-    // Auxiliary outputs: the track channel (0-based; -1: none) each of the
+    // Auxiliary outputs: the channel (0-based; -1: none) each of the
     // plug-in's auxiliary output channels writes, as far as it has them; their
     // buffers for one block and the pointers process() gets.
     std::vector<int> auxOutPin;
@@ -151,6 +153,11 @@ struct Stage {
     std::vector<float> osIn[2], osOut[2], osKey[2];
     Delay osPad;
 };
+
+// Why a stage whose plug-in has further channels connected runs at the plan's rate.
+inline constexpr const char* kNoOversampling =
+    ": oversampling is not available with channels past the first two connected; it runs at the "
+    "project rate";
 
 // The latency a stage adds to its chain's compensation.
 inline std::int64_t compLatency(const Stage& st) { return st.pdcIgnore ? 0 : st.latency; }

@@ -81,7 +81,7 @@ bool takeSpare(LaunchSpare& s, PlayerReader& r, const ClipPlayer& pl, std::int64
         s.unanchored != unanchored || (!unanchored && s.launchCycle != launchCycle) ||
         s.startQuantum != q || s.looping != timeline.looping() ||
         (s.looping && (s.loopStart != timeline.loopStart() || s.loopEnd != timeline.loopEnd())) ||
-        !r.state || !r.state->preserve)
+        !r.state || !r.state->preserve || r.state->channels() != s.state->channels())
         return false;
     const int latency = r.state->stretch->lookahead();
     if (s.state->stretch->lookahead() != latency ||
@@ -244,7 +244,7 @@ void primeSpare(const Plan& p, const Node& n, std::unique_ptr<LaunchSpare>& spar
     const PlayrateTimeline& timeline = *p.timelines[n.live ? 1 : 0];
     // A converter as the plan's readers have (makeReader), unused.
     PlayerReader r;
-    r.state = std::make_unique<RateClipState>(2, p.rate, true);
+    r.state = std::make_unique<RateClipState>(pl.chain >= 0 ? chainChannels(pl) : 2, p.rate, true);
     const int latency = r.state->stretch->lookahead();
     const int quanta = (latency + kRateQuantum - 1) / kRateQuantum;
     // Its seek's frame and its last prime's: prepared with the plan's sources
@@ -314,7 +314,9 @@ namespace {
 // reading (carryLaunchReaders), its players found there by clip.
 void carryReader(Node& n, PlayerReader& to, PlayerReader& from) SUPPLE_RT {
     // Only a stretch converter has history to carry.
-    if (!to.state || !from.state || !to.state->preserve || !from.state->preserve) return;
+    if (!to.state || !from.state || !to.state->preserve || !from.state->preserve ||
+        to.state->channels() != from.state->channels())
+        return;
     to.state.swap(from.state);
     // A previous plan's reading still heard goes along.
     to.previous.swap(from.previous);

@@ -130,15 +130,12 @@ std::int64_t layoutChain(std::vector<Stage>& chain, bool allowParallel, std::siz
     return total;
 }
 
-// Says which channels of a plug-in's main ports nothing is connected to (ADR-0020). Only a track's
-// chain has pins to connect them with.
-void warnOfUnnamedChannels(Plan& p, const Stage& st, bool hasPins) {
+// Says which channels of a plug-in's main ports nothing is connected to (ADR-0020).
+void warnOfUnnamedChannels(Plan& p, const Stage& st) {
     const auto missing = mainChannels(st.instance->ports(), st.inPins, st.outPins).shortfall();
     if (missing.empty()) return;
     p.warnings.push_back(st.fx.str() + ": engine.layout: " + st.instance->info().name + " uses " +
-                         missing + "; " +
-                         (hasPins ? "track.set channels and fx.set pins connect the others"
-                                  : "only an effect of a track's own chain can use more"));
+                         missing + "; " + st.unpinnedHint);
 }
 
 // The resamplers' round trip (an instrument's output only its downward half)
@@ -161,7 +158,7 @@ void prepareOversampling(Stage& st, std::size_t block) {
 }
 
 // A stage's plug-in: activated at the plan's rate and block.
-Status prepareInstance(Plan& p, Stage& st, bool hasPins) {
+Status prepareInstance(Plan& p, Stage& st) {
     host::Instance& in = *st.instance;
     p.pool->service(st.fx);
     // Without an output there is nothing for oversampling to resample.
@@ -191,7 +188,7 @@ Status prepareInstance(Plan& p, Stage& st, bool hasPins) {
     st.dryThrough = in.audioOutputChannels() == 0;
     st.instrument = !st.hears && !st.dryThrough;
     st.keyChannels = std::min<std::uint32_t>(in.sidechainChannels(), 2);
-    warnOfUnnamedChannels(p, st, hasPins);
+    warnOfUnnamedChannels(p, st);
     // One reading for the latency used and the latency remembered.
     const bool faulted = failed();
     if (faulted) {
@@ -207,8 +204,8 @@ Status prepareInstance(Plan& p, Stage& st, bool hasPins) {
 }
 
 // One stage: its plug-in prepared, buffers sized.
-Status prepareStage(Plan& p, Stage& st, bool hasPins = false) {
-    if (st.instance) SUPPLE_TRY(prepareInstance(p, st, hasPins));
+Status prepareStage(Plan& p, Stage& st) {
+    if (st.instance) SUPPLE_TRY(prepareInstance(p, st));
     if (const auto* failure = p.pool->failure(st.fx))
         p.warnings.push_back(st.fx.str() + ": " + failure->code + ": " + failure->message +
                              "; audio passes through unprocessed; fx.restart starts it again");
@@ -226,17 +223,96 @@ Status prepareStage(Plan& p, Stage& st, bool hasPins = false) {
     return {};
 }
 
+// A stage's pins for its main input's further channels and its auxiliary outputs, as far as the
+// plug-in has them.
+void trimPins(Stage& st) {
+    const std::size_t ins = st.instance ? st.instance->audioInputChannels() : 0;
+    if (st.inMore.size() + 2 > ins) st.inMore.resize(ins > 2 ? ins - 2 : 0);
+    st.inPtr.assign(st.inMore.empty() ? 0 : 2 + st.inMore.size(), nullptr);
+    const std::size_t auxOuts = st.instance ? st.instance->auxOutputChannels() : 0;
+    if (st.auxOutPin.size() > auxOuts) st.auxOutPin.resize(auxOuts);
+    while (!st.auxOutPin.empty() && st.auxOutPin.back() < 0) st.auxOutPin.pop_back();
+}
+
+// What those need, and, where a stage has pins or its chain more channels than the pair, a delay
+// for each of the chain's `channels`.
+void preparePins(Stage& st, int channels, std::size_t block) {
+    trimPins(st);
+    st.wetOuts = st.instance && !st.instrument
+                     ? std::min<std::size_t>(st.instance->ports().outPastPair, st.auxOutPin.size())
+                     : 0;
+    st.auxOut.resize(st.auxOutPin.size());
+    for (auto& buffer : st.auxOut) zeroed(buffer, block);
+    st.auxOutPtr.clear();
+    for (auto& buffer : st.auxOut) st.auxOutPtr.push_back(buffer.data());
+    st.chanDelay.clear();
+    if (st.pinned || channels > 2) {
+        st.chanDelay.resize(static_cast<std::size_t>(channels));
+        for (MonoDelay& d : st.chanDelay) d.init(st.latency);
+        st.pinBuf.init(block);
+    }
+}
+
+// A rack's plug-ins, and buffers for the channels they have past the pair where cables bring or
+// take them.
+Status prepareRackStages(Plan& p, Node& n) {
+    if (!n.rack) return {};
+    for (PluginBinding& b : n.rack->plugins) {
+        b.io.init(p.block);
+        if (b.stage < 0) continue;
+        Stage& st = n.rackStages[static_cast<std::size_t>(b.stage)];
+        SUPPLE_TRY(prepareStage(p, st));
+        const bool in = !st.inMore.empty(), out = !st.auxOutPin.empty();
+        trimPins(st);
+        const auto unheard = [&](const char* what, const char* port) {
+            p.warnings.push_back(st.fx.str() + ": " + st.instance->info().name + " has no " + what +
+                                 " past the first two; the cable at " + port + " carries nothing");
+        };
+        if (in && st.instance && st.inMore.empty()) unheard("inputs", "in_more");
+        if (out && st.instance && st.auxOutPin.empty()) unheard("outputs", "out_more");
+        b.more.resize(std::max(st.inMore.size(), st.auxOutPin.size()));
+        for (auto& buffer : b.more) zeroed(buffer, p.block);
+        preparePins(st, 2 + static_cast<int>(b.more.size()), p.block);
+    }
+    return {};
+}
+
+// A chain beside the strip's own, a take's or an input's: its stages, and `more`, the buffers of
+// the channels its pins reach past the pair. Its latency.
+Result<std::int64_t> prepareSideChain(Plan& p, std::vector<Stage>& chain,
+                                      std::vector<std::vector<float>>& more) {
+    for (Stage& st : chain) {
+        SUPPLE_TRY(prepareStage(p, st));
+        preparePins(st, 2 + static_cast<int>(more.size()), p.block);
+    }
+    for (auto& buffer : more) zeroed(buffer, p.block);
+    return layoutChain(chain, more.empty(), p.block);
+}
+
+// A node's input FX, and the channels that only run beside them.
+Status prepareInputChain(Plan& p, Node& n) {
+    const bool beside = !n.inputMoreDelay.empty();
+    std::vector<std::vector<float>> none;
+    auto latency = prepareSideChain(p, n.inputChain, beside ? none : n.inputMore);
+    if (!latency) return std::move(latency).error();
+    n.inputLatency = *latency;
+    if (beside)
+        for (auto& buffer : n.inputMore) zeroed(buffer, p.block);
+    for (MonoDelay& d : n.inputMoreDelay) d.init(n.inputLatency);
+    n.inputBuf.init(n.inputChain.empty() ? 0 : p.block);
+    return {};
+}
+
 // A node's take chains, and how far ahead its launched clips' run.
 Status prepareTakeChains(Plan& p, Node& n) {
     for (TakeChain& tc : n.takeChains) {
-        int stageIndex = 0;
-        for (Stage& st : tc.chain) {
-            SUPPLE_TRY(prepareStage(p, st));
-            if (tc.noteTarget < 0 && st.instance && st.instance->acceptsNotes())
-                tc.noteTarget = stageIndex;
-            ++stageIndex;
-        }
-        tc.latency = layoutChain(tc.chain, true, p.block);
+        auto latency = prepareSideChain(p, tc.chain, tc.more);
+        if (!latency) return std::move(latency).error();
+        tc.latency = *latency;
+        tc.noteTarget = -1;
+        for (std::size_t k = 0; k < tc.chain.size() && tc.noteTarget < 0; ++k)
+            if (tc.chain[k].instance && tc.chain[k].instance->acceptsNotes())
+                tc.noteTarget = static_cast<int>(k);
         tc.buf.init(p.block);
     }
     // Clip chains run the node's launch lead ahead, each delayed back by
@@ -257,34 +333,14 @@ Status prepareTakeChains(Plan& p, Node& n) {
 Status prepareChain(Plan& p, Node& n) {
     int stageIndex = 0;
     for (Stage& st : n.chain) {
-        SUPPLE_TRY(prepareStage(p, st, true));
+        SUPPLE_TRY(prepareStage(p, st));
         if (n.noteTarget < 0 && st.instance && st.instance->acceptsNotes())
             n.noteTarget = stageIndex;
         if (n.midiBusOn && st.instance && st.instance->outputsNotes()) {
             st.busPart = static_cast<int>(n.midiBusStages.size());
             n.midiBusStages.push_back(stageIndex);
         }
-        // Its main input's further channels, and auxiliary outputs, as far as the plug-in has them.
-        const std::size_t ins = st.instance ? st.instance->audioInputChannels() : 0;
-        if (st.inMore.size() + 2 > ins) st.inMore.resize(ins > 2 ? ins - 2 : 0);
-        st.inPtr.assign(st.inMore.empty() ? 0 : 2 + st.inMore.size(), nullptr);
-        const std::size_t auxOuts = st.instance ? st.instance->auxOutputChannels() : 0;
-        if (st.auxOutPin.size() > auxOuts) st.auxOutPin.resize(auxOuts);
-        while (!st.auxOutPin.empty() && st.auxOutPin.back() < 0) st.auxOutPin.pop_back();
-        st.wetOuts =
-            st.instance && !st.instrument
-                ? std::min<std::size_t>(st.instance->ports().outPastPair, st.auxOutPin.size())
-                : 0;
-        st.auxOut.resize(st.auxOutPin.size());
-        for (auto& buffer : st.auxOut) zeroed(buffer, p.block);
-        st.auxOutPtr.clear();
-        for (auto& buffer : st.auxOut) st.auxOutPtr.push_back(buffer.data());
-        st.chanDelay.clear();
-        if (st.pinned || n.auxCount > 0) {
-            st.chanDelay.resize(static_cast<std::size_t>(2 + n.auxCount));
-            for (MonoDelay& d : st.chanDelay) d.init(st.latency);
-            st.pinBuf.init(p.block);
-        }
+        preparePins(st, 2 + n.auxCount, p.block);
         ++stageIndex;
     }
     return {};
@@ -309,10 +365,8 @@ Status prepareStages(Plan& p, const Session& s) {
     const std::size_t block = p.block;
     p.processedInputs.clear();
     for (Node& n : p.nodes) {
-        for (Stage& st : n.rackStages) SUPPLE_TRY(prepareStage(p, st));
-        for (Stage& st : n.inputChain) SUPPLE_TRY(prepareStage(p, st));
-        n.inputLatency = layoutChain(n.inputChain, true, block);
-        n.inputBuf.init(n.inputChain.empty() ? 0 : block);
+        SUPPLE_TRY(prepareRackStages(p, n));
+        SUPPLE_TRY(prepareInputChain(p, n));
         SUPPLE_TRY(prepareTakeChains(p, n));
         SUPPLE_TRY(prepareChain(p, n));
         n.latChain = n.freeze ? time::samplesAt(
@@ -320,9 +374,11 @@ Status prepareStages(Plan& p, const Session& s) {
                               : layoutChain(n.chain, n.auxCount == 0, block);
         if (n.rack) prepareRackLatencies(n, s);
         sizeNodeBuffers(n, block);
-        if (!n.inputChain.empty() && !n.recordInputs.empty())
-            p.processedInputs.push_back(
-                {n.id, {n.inputBuf.l.data(), n.inputBuf.r.data()}, n.inputLatency});
+        if (!n.inputChain.empty() && !n.recordInputs.empty()) {
+            ProcessedInput in{n.id, {n.inputBuf.l.data(), n.inputBuf.r.data()}, n.inputLatency};
+            for (const auto& buffer : n.inputMore) in.channels.push_back(buffer.data());
+            p.processedInputs.push_back(std::move(in));
+        }
         if (n.recordRack)
             p.processedInputs.push_back(
                 {n.id, {n.preFx.l.data(), n.preFx.r.data()}, n.inputLatency});

@@ -10,6 +10,7 @@
 #include "plugins/fx_chain_rows.h"
 #include "plugins/fx_window.h"
 #include "supple/engine/plugin_layout.h"
+#include "supple/model/session_edits.h"
 #include "supple/views/envelope_lane.h"
 #include "supple/views/object_name.h"
 
@@ -83,8 +84,8 @@ void FxWindow::buildInputChain(ui::Node& body, const model::Track& track) {
 // already set.
 void FxWindow::buildChainHeader(ui::Node& body, const model::Track& track) {
     const bool instrumentOnly = track.chainMidi == model::ChainMidi::Instrument;
-    const auto sends = [this](model::Id fx) { return portsOf(fx).outputsNotes; };
-    const auto takes = [this](model::Id fx) { return portsOf(fx).acceptsNotes; };
+    const auto sends = [this](model::Id fx) { return ports_.of(fx).outputsNotes; };
+    const auto takes = [this](model::Id fx) { return ports_.of(fx).acceptsNotes; };
     const bool matters =
         track.chain.size() >= 2 &&
         (std::ranges::any_of(track.chain, sends) || std::ranges::count_if(track.chain, takes) >= 2);
@@ -113,7 +114,7 @@ void FxWindow::buildRow(ui::Node& body, model::Id fx, std::size_t index, bool in
     row.running =
         !row.disabledMark && mark != FxAttention::Mark::Failed && !inst->bypass && !inst->offline;
     buildRowKeys(line(row, prefix + "line1." + id), prefix, fx, *inst, input);
-    buildRowState(line(row, prefix + "line2." + id), prefix, fx, *inst, input);
+    buildRowState(line(row, prefix + "line2." + id), prefix, fx, *inst);
 }
 
 // The row's first line: the effect's name and its buttons.
@@ -179,11 +180,11 @@ void FxWindow::buildRowKeys(ui::Node& keys, const std::string& prefix, model::Id
 // The row's second line: how the effect runs, how wet, and where its audio
 // and MIDI go.
 void FxWindow::buildRowState(ui::Node& state, const std::string& prefix, model::Id fx,
-                             const model::FxInstance& inst, bool input) {
+                             const model::FxInstance& inst) {
     const std::string id = fx.str(), badgeId = prefix + "badge." + id;
     const auto mark = attention_.markOf(fx, inst);
     const std::string runs = badgeText(inst, app_.effectiveIsolation(fx), false);
-    const host::PluginPorts& ports = portsOf(fx);
+    const host::PluginPorts& ports = ports_.of(fx);
     // A disabled plug-in does not run anywhere: the badge says why instead.
     // A failed one says "failed" in red after the mode in quiet ink, and no more red than that.
     ui::Node* badge = nullptr;
@@ -209,18 +210,20 @@ void FxWindow::buildRowState(ui::Node& state, const std::string& prefix, model::
         ui::SizeRule::fraction(mark == FxAttention::Mark::Disabled ? 1.6f : 1.15f);
     buildWet(state, prefix, fx, inst.wet);
 
-    const auto owner = input ? std::nullopt : model::trackOfFx(app_.head(), fx);
-    const model::Track* track = owner ? app_.head().tracks.find(*owner) : nullptr;
-    if (!track) return;
-    // Pins: shown where there is a choice — a strip with auxiliary channels, a plug-in wider
-    // than its pair, or pins already set.
-    if (track->channels > 2 || !inst.pins.empty() || ports.in > 2 || ports.outPastPair > 0) {
+    const auto chain = model::chainOf(app_.head(), fx);
+    if (!chain) return;
+    const model::PinPlace place = model::pinPlace(app_.head(), *chain);
+    const bool strip = place.kind == model::PinPlace::Kind::Track;
+    // Pins: shown where there is a choice — more channels than the pair, a plug-in wider than it
+    // on a strip, which can be given them, or pins already set.
+    if (place.channels > 2 || !inst.pins.empty() ||
+        (strip && (ports.in > 2 || ports.outPastPair > 0))) {
         auto& pins = state.emplace<ui::Button>(prefix + "pins." + id, pinsText(inst.pins));
         pins.onClick = [this, fx, at = &pins] { openPinsMenu(fx, at->bounds()); };
     }
     // A plug-in that sends notes on a track's chain: what the plug-ins after
     // it, and the post-FX MIDI sends, hear.
-    if (std::ranges::find(track->chain, fx) != track->chain.end() && ports.outputsNotes) {
+    if (strip && ports.outputsNotes) {
         const bool merge = inst.midiOutput == model::MidiOutputMode::Merge;
         auto& midi = state.emplace<ui::Button>(prefix + "midiout." + id,
                                                merge ? "MIDI out: merge" : "MIDI out: replace");
@@ -319,19 +322,6 @@ std::string FxWindow::latencyOf(model::Id fx) {
         cached.text = std::to_string(*measured) + " spl";
     }
     return cached.text;
-}
-
-const host::PluginPorts& FxWindow::portsOf(model::Id fx) {
-    const model::FxInstance* model = app_.head().fx.find(fx);
-    if (const auto* live = model ? app_.instanceOf(fx) : nullptr) return live->ports();
-    ProbedPorts& probed = ports_[fx];
-    if (!model) {
-        probed = {};
-    } else if (probed.plugin != model->plugin.id) {
-        const auto ports = app_.fx().ports(fx, *model);
-        probed = {model->plugin.id, ports ? *ports : host::PluginPorts{}};
-    }
-    return probed.ports;
 }
 
 }  // namespace supple::gui

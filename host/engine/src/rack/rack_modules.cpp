@@ -51,8 +51,15 @@ std::shared_ptr<const rack::ModuleType> pluginModuleType() {
         // music-racks.md#play-a-voice-note-by-note: each voice's finger pressure, 0 to 1.
         port("pressure", "Pressure", Signal::Unipolar, false,
              "Each voice's pressure while its gate is high, 0 to 1.");
+        // detail::kMoreInput and kMoreOutput.
+        port("in_more", "In 3+", Signal::Audio, false,
+             "The channels a surround plug-in hears past the pair, one voice each from the third "
+             "on. Pack joins them.");
         port("out_l", "Out L", Signal::Audio, true, "The plug-in's left output.");
         port("out_r", "Out R", Signal::Audio, true, "Its right output.");
+        port("out_more", "Out 3+", Signal::Audio, true,
+             "Its other channels, one voice each: a surround plug-in's from the third on, then its "
+             "further outputs. Unpack separates them.");
         // Hidden: cables into the plug-in's parameters ride these (rack.md#plug-ins).
         std::vector<sd::ParamModel> params;
         for (int k = 1; k <= detail::kPluginMods; ++k) {

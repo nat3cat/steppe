@@ -229,14 +229,14 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
                                   sleeping, processed, faultCleared, badInput, inputLatency,
                                   rateLive, wet, appliedWet, rampFromWet, rampToWet, wetRampLeft,
                                   blockRampLeft, preserveDryOnLocate, latency, dry, out, keyed,
-                                  keyChannels, key, inPin, outPin, inPins, outPins, inMore, inPtr,
-                                  keyPins, pinned, chanDelay, pinBuf, auxOutPin, wetOuts, auxOut,
-                                  auxOutPtr, auxWritten, blockEvents, voices, pendingVoices,
-                                  noteSources, noteSourceIndex, turns, sourceIds, nextNoteId,
-                                  ownNoteIds, releases, voiceDropped, modDeferred, outStorage,
-                                  outEvents, blocks, openGesture, openGestures, pdcIgnore, parallel,
-                                  group, groupEnd, before, align, groupIn, groupOut, os, osFilters,
-                                  osIn, osOut, osKey, osPad] = st;
+                                  keyChannels, key, inPin, outPin, inPins, outPins, unpinnedHint,
+                                  inMore, inPtr, keyPins, pinned, chanDelay, pinBuf, auxOutPin,
+                                  wetOuts, auxOut, auxOutPtr, auxWritten, blockEvents, voices,
+                                  pendingVoices, noteSources, noteSourceIndex, turns, sourceIds,
+                                  nextNoteId, ownNoteIds, releases, voiceDropped, modDeferred,
+                                  outStorage, outEvents, blocks, openGesture, openGestures,
+                                  pdcIgnore, parallel, group, groupEnd, before, align, groupIn,
+                                  groupOut, os, osFilters, osIn, osOut, osKey, osPad] = st;
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);
@@ -364,9 +364,9 @@ void dumpLevel(Dump& d, std::string_view a, const ItemLevel& level) {
 void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
     [[maybe_unused]] const auto& [item, take, level, start, end, latency, clip, events, nextEvent,
                                   aheadFrom, aheadLoop, chase, chasing, noteTarget, held,
-                                  releaseHeld, chain, volume, pan, mute, buf, active, clipChain,
-                                  player, delay, delayAt, inputPlayer, inputAnchor, clipReader,
-                                  clipWarm] = tc;
+                                  releaseHeld, chain, volume, pan, mute, buf, more, active,
+                                  clipChain, player, delay, delayAt, inputPlayer, inputAnchor,
+                                  clipReader, clipWarm] = tc;
     d.put(a, "item", tc.item);
     d.put(a, "take", tc.take);
     d.put(a, "span", std::array{tc.start, tc.end});
@@ -383,6 +383,7 @@ void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
     dumpAutomation(d, at(a, "pan"), tc.pan);
     dumpAutomation(d, at(a, "mute"), tc.mute);
     d.size(a, "buf", tc.buf.l);
+    d.size(a, "more", tc.more);
     // A clip's chain: its player and its delay back to the switch; what its
     // input last read is state.
     d.put(a, "clipChain", std::array{tc.clipChain ? 1 : 0, tc.player});
@@ -475,10 +476,11 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
     }
     for (std::size_t i = 0; i < r.plugins.size(); ++i) {
         const PluginBinding& b = r.plugins[i];
-        [[maybe_unused]] const auto& [module, stage, io, mods, modCount, cables] = b;
+        [[maybe_unused]] const auto& [module, stage, io, more, mods, modCount, cables] = b;
         const auto ba = at(a, "plugin", i);
         d.put(ba, "stage", b.stage);
         d.size(ba, "io", b.io.l);
+        d.put(ba, "more", static_cast<int>(b.more.size()));
         d.put(ba, "mods", b.modCount);
         d.put(ba, "cables", b.cables);
         for (int m = 0; m < b.modCount; ++m) {
@@ -509,23 +511,23 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   midiSends, hardwareMidiSource, id, inBySource, rack, rackOuts,
                                   rackIns, rackStages, freeze, frozenAudio, auxCount, aux, in, out,
                                   modIn, mixMods, modVolume, modPan, modWidth, chain, inputChain,
-                                  recordInputs, recordRack, inputLatency, inputBuf, latIn, latChain,
-                                  timelineShift, sum, preFx, preFader, post, postKey, events,
-                                  nextEvent, chase, chasing, held, releaseHeld, releaseLive, clips,
-                                  takeChains, players, retiring, launch, launchUndos, launchLead,
-                                  modClipChain, launchReturned, skipLive, launchFadeFrames,
-                                  arrangementGain, arrangementGains, launchBuf, launchReaders,
-                                  launchSpares, launchWarm, clipVoices, clipWindow, postItems,
-                                  itemShift, items, mix, silentFrom, silentTo, dropItems, cutsItems,
-                                  itemTails, noteTarget, volumeDb, pan, staticGain, panSettings,
-                                  panCache, type, mute, master, decodeInput, phaseInvert, mono,
-                                  utility, soloSilenced, postKeyed, stageSlot, decoder, encoder,
-                                  fader, keyEncoder, keyFader, monitorInputs, tapeAuto, midiIn,
-                                  liveHeld, live, autoVolume, autoPan, autoMute, autoWidth,
-                                  autoPanLeft, autoPanRight, autoPanBoost, holdWidth, holdPanLeft,
-                                  holdPanRight, holdPanBoost, holdVolume, holdPan, vcas,
-                                  auxPostGain, meterSlot, meterGeneration, meterPeak, meterSumSq] =
-        n;
+                                  recordInputs, recordRack, inputLatency, inputBuf, inputMore,
+                                  inputMoreDelay, latIn, latChain, timelineShift, sum, preFx,
+                                  preFader, post, postKey, events, nextEvent, chase, chasing, held,
+                                  releaseHeld, releaseLive, clips, takeChains, players, retiring,
+                                  launch, launchUndos, launchLead, modClipChain, launchReturned,
+                                  skipLive, launchFadeFrames, arrangementGain, arrangementGains,
+                                  launchBuf, launchReaders, launchSpares, launchWarm, clipVoices,
+                                  clipWindow, postItems, itemShift, items, mix, silentFrom,
+                                  silentTo, dropItems, cutsItems, itemTails, noteTarget, volumeDb,
+                                  pan, staticGain, panSettings, panCache, type, mute, master,
+                                  decodeInput, phaseInvert, mono, utility, soloSilenced, postKeyed,
+                                  stageSlot, decoder, encoder, fader, keyEncoder, keyFader,
+                                  monitorInputs, tapeAuto, midiIn, liveHeld, live, autoVolume,
+                                  autoPan, autoMute, autoWidth, autoPanLeft, autoPanRight,
+                                  autoPanBoost, holdWidth, holdPanLeft, holdPanRight, holdPanBoost,
+                                  holdVolume, holdPan, vcas, auxPostGain, meterSlot,
+                                  meterGeneration, meterPeak, meterSumSq] = n;
     d.put(a, "id", n.id);
     d.put(a, "type", n.type);
     d.put(a, "master", n.master);
@@ -610,6 +612,8 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
     d.put(a, "recordRack", n.recordRack);
     d.put(a, "inputLatency", n.inputLatency);
     d.size(a, "inputBuf", n.inputBuf.l);
+    d.size(a, "inputMore", n.inputMore);
+    d.put(a, "inputBeside", static_cast<std::uint64_t>(n.inputMoreDelay.size()));
     d.put(a, "latIn", n.latIn);
     d.put(a, "latChain", n.latChain);
     d.put(a, "timelineShift", n.timelineShift);

@@ -459,6 +459,7 @@ set(_engine_test_sources
   tests/plugins/test_plugin_presets.cpp
   tests/plugins/test_preset_store.cpp
   tests/plugins/test_suspects.cpp
+  tests/plugins/test_take_channels.cpp
   tests/project/test_autosave.cpp
   tests/project/test_autosave_jobs.cpp
   tests/project/test_edit_history.cpp
@@ -487,6 +488,7 @@ set(_engine_test_sources
   tests/rack/test_rack_patches.cpp
   tests/rack/test_rack_patches_play.cpp
   tests/rack/test_rack_plugin_cables.cpp
+  tests/rack/test_rack_plugin_channels.cpp
   tests/rack/test_rack_recipes.cpp
   tests/rack/test_rack_start.cpp
   tests/rack/test_rack_voices.cpp

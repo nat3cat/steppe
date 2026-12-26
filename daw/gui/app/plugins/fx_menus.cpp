@@ -10,6 +10,7 @@
 #include "supple/engine/plugin_layout.h"
 #include "supple/host/bridge.h"
 #include "supple/model/schemas.h"
+#include "supple/model/session_edits.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"
 #include "supple/ui/text_field.h"
@@ -148,9 +149,10 @@ std::string FxWindow::pinsText(const model::PinMap& pins) {
 void FxWindow::openPinsMenu(model::Id fx, const ui::Rect& anchor) {
     const model::Session& s = app_.head();
     const model::FxInstance* inst = s.fx.find(fx);
-    const auto owner = model::trackOfFx(s, fx);
-    if (!inst || !owner) return;
-    const int channels = std::max(2, s.tracks.find(*owner)->channels);
+    const auto chain = model::chainOf(s, fx);
+    if (!inst || !chain) return;
+    const model::PinPlace place = model::pinPlace(s, *chain);
+    const int channels = place.channels;
     const model::PinMap& now = inst->pins;
     std::vector<ui::MenuItem> items;
     const auto add = [&](std::string label, bool checked, model::PinMap pins) -> ui::MenuItem& {
@@ -159,22 +161,34 @@ void FxWindow::openPinsMenu(model::Id fx, const ui::Rect& anchor) {
         }));
         return items.back();
     };
-    // A plug-in wider than a pair: every channel of it on the strip's channel of the same number.
-    const auto main = engine::mainChannels(portsOf(fx), now.in.size(), now.out.size());
-    if (const auto wide = static_cast<int>(std::max(main.in, main.out)); wide > 2) {
+    // A plug-in wider than a pair: every channel of it on its place's channel of the same number. A
+    // strip is given what it lacks; a take and an input have what they have.
+    const bool grows = place.kind == model::PinPlace::Kind::Track;
+    const auto main = engine::mainChannels(ports_.of(fx), now.in.size(), now.out.size());
+    if (const auto wide = static_cast<int>(std::max(main.in, main.out));
+        wide > 2 && (grows || channels > 2)) {
+        const int there = grows ? std::max(wide, channels) : channels;
         model::PinMap all = now;
-        const auto connect = [](std::vector<int>& pins, std::size_t count) {
+        const auto connect = [there](std::vector<int>& pins, std::size_t count) {
             if (count <= 2) return;
             pins.resize(std::max(pins.size(), count));  // auxiliary outputs behind them keep theirs
-            for (std::size_t c = 0; c < count; ++c) pins[c] = static_cast<int>(c) + 1;
+            for (std::size_t c = 0; c < count; ++c) {
+                const int channel = static_cast<int>(c) + 1;
+                pins[c] = channel <= there ? channel : 0;
+            }
         };
         connect(all.in, main.in);
         connect(all.out, main.out);
-        items.push_back(choice("All " + std::to_string(wide) + " channels",
-                               now.in == all.in && now.out == all.out,
-                               [this, fx, owner = *owner, wide, channels, all] {
-                                   connectAll(fx, owner, std::max(wide, channels), all);
-                               }));
+        const std::string label = there >= wide ? "All " + std::to_string(wide) + " channels"
+                                                : "The " + std::string(place.what()) + "'s " +
+                                                      std::to_string(there) + " channels";
+        const bool connected = now.in == all.in && now.out == all.out;
+        if (grows)
+            items.push_back(choice(label, connected, [this, fx, owner = chain->owner, there, all] {
+                connectAll(fx, owner, there, all);
+            }));
+        else
+            add(label, connected, all);
         items.push_back(ui::MenuItem::divider());
     }
     for (int first = 1; first + 1 <= channels; first += 2) {

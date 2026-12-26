@@ -636,6 +636,51 @@ TEST_CASE("rack window: a plugin module shows the plug-in's name and a click ope
     f.snapshot("rack-plugin.png");
 }
 
+TEST_CASE("rack window: a plug-in with channels past its pair shows the ports for them") {
+    Fixture f(ui::Theme::dark(), {FIXTURE_CLAP_PATH});
+    if (!f.ok) return;
+    Patch p(f);
+    const auto add = [&](const char* plugin, int x) {
+        return *model::Id::parse(f.addPlugin(p.rack, plugin, x, 520));
+    };
+    const auto gain = add("com.suppleaudio.test.gain", 200),
+               surround = add("com.suppleaudio.test.surround", 440),
+               drums = add("com.suppleaudio.test.multiout", 680);
+    f.open();
+    auto& space = *f.racks->space();
+    const auto shows = [&](model::Id module, const char* key, bool output) {
+        const auto* m = space.scene().module(module);
+        REQUIRE(m);
+        const int port = output ? m->type->output(key) : m->type->input(key);
+        REQUIRE(port >= 0);
+        return std::ranges::any_of(m->face.items, [&](const auto& item) {
+            using Kind = rack::PanelItem::Kind;
+            return item.index == port && item.kind == (output ? Kind::Output : Kind::Input);
+        });
+    };
+    for (const bool output : {false, true}) {
+        const char* key = output ? "out_more" : "in_more";
+        CHECK(shows(surround, key, output));
+        CHECK(shows(drums, key, output));
+        CHECK_FALSE(shows(gain, key, output));
+    }
+    CHECK(shows(drums, "pressure", false));
+
+    // Dropped there, a cable brings the plug-in's third channel and those after it.
+    const auto osc = *model::Id::parse(p.osc);
+    f.drag(*space.jackAt(osc, "sub", true), *space.jackAt(surround, "in_more", false));
+    const auto& cables = f.app->head().cables;
+    CHECK(std::ranges::any_of(cables, [&](const auto& e) {
+        return e.value->from.object == osc && e.value->to == model::CableEnd{surround, "in_more"};
+    }));
+    // A cable that is there has its port, whatever the plug-in.
+    f.exec("cable.add",
+           R"({"from":")" + surround.str() + R"(.out_more","to":")" + gain.str() + R"(.in_more"})");
+    f.frame();
+    CHECK(shows(gain, "in_more", false));
+    f.snapshot("rack-plugin-channels.png");
+}
+
 // music.instrument with target "rack" (docs/specs/gui-editors.md#music-code):
 // the generated voice is a Plugin module whose menu opens it as code.
 TEST_CASE("rack window: a generated voice's module opens it in music code") {

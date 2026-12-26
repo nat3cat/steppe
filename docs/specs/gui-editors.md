@@ -63,7 +63,8 @@ launcher clip and on the timeline in an item.
 - A row says where its plug-in runs, also when the preference decided it ([ADR-0081](../decisions/0081-waiting-for-bridged-plugins.md)).
   A click offers the other places, on a failed one too. Without an installed bridge those that need it are off.
 - A row also says when a surround plug-in has channels that nothing is connected to. "All 6 channels" in its pins
-  menu connects them, and gives the strip the channels for it, in one undo step.
+  menu connects them, and gives the strip the channels for it, in one undo step. On a take or an input, which have
+  the channels they have, it can be "The take's 4 channels", and a stereo one has no menu.
 - **The presets menu** of a plug-in of another maker shows the plug-in's own presets too, by group, with a field
   that filters them. It opens with what the last search found and searches again meanwhile; a line under the list
   says so, or why the plug-in could not be asked.
@@ -310,6 +311,7 @@ module is in the model.
 - **A knob turns along the travel MIDI learn uses** (`rack::knobPosition`), so a
   controller and the mouse agree. A modulated knob shows the range its cables span
   and the value it has now.
+- **A plug-in module** shows In 3+ and Out 3+ where its plug-in has channels past the pair, or a cable is there.
 - **A cable on a plug-in module** picks one of its modulatable parameters, by the
   plug-in's semantic key or its number.
 - A cable that closes a loop reads the previous frame and is drawn dashed.

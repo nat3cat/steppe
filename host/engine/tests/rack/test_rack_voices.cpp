@@ -322,7 +322,7 @@ TEST_CASE_FIXTURE(app_test::AppRig, "rack voices: per_voice is a plugin module's
     auto added = run("module.add", R"({"rack": "rk_1",
         "plugin": "com.suppleaudio.test.voice-sine", "params": {"per_voice": true}})");
     const std::string module = added["module"].asString();
-    CHECK(added["inputs"].asArray().size() == 6);
+    CHECK(added["inputs"].asArray().size() == 7);
     CHECK(added["knobs"].asArray().empty());
     auto paramsOf = [&] {
         auto got = run("rack.get", R"({"rack": "rk_1"})");

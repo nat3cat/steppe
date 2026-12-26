@@ -11,6 +11,7 @@
 #include "plugins/fx_presets.h"
 #include "plugins/plugin_inspect.h"
 #include "supple/model/schemas.h"
+#include "supple/model/session_edits.h"
 #include "supple/model/signal_paths.h"
 #include "supple/model/take_copy.h"
 
@@ -134,7 +135,7 @@ Result<FxAddResult> fxAdd(const FxAddArgs& a, Context& ctx) {
         if (!merged) return patchError(std::move(merged).error());
         fx.patch = std::move(*merged);
     }
-    // A track's main chain is the one that plays notes and can carry more channels. A take's
+    // A track's main chain is the one that plays notes and can be given more channels. A take's
     // chain and the input chain keep the caller's order, and an effect's extra outputs stay
     // unconnected until pinned.
     const bool main = chain->owner.kind == model::Kind::Track && !chain->input;
@@ -222,9 +223,14 @@ void addFxRemove(cmd::Registry& registry) {
     addChecked(registry, std::move(c));
 }
 
-// Pins name channels the track has. `in` and `out` may go on past their pair with a channel for
+// Pins name channels their place has. `in` and `out` may go on past their pair with a channel for
 // each further one of the plug-in, 0 leaving one unconnected.
-Status checkPins(const model::PinMap& pins, int channels) {
+Status checkPins(const model::PinMap& pins, const model::PinPlace& place) {
+    using Place = model::PinPlace::Kind;
+    const char* const more = place.kind == Place::Track  ? "track.set channels adds channels 3-128"
+                             : place.kind == Place::Take ? "a take has the channels of its file"
+                                                         : "an input has the channels that "
+                                                           "track.set record_input names";
     const auto check = [&](const std::vector<int>& list, const std::string& name,
                            std::size_t most) -> Status {
         const std::string path = "/pins/" + name;
@@ -235,10 +241,11 @@ Status checkPins(const model::PinMap& pins, int channels) {
             if (list[k] == 0 && k < 2)
                 return Error("fx.pins", "channels count from 1", path + "/" + std::to_string(k),
                              "0 leaves only a channel past the first two unconnected");
-            if (list[k] > channels)
-                return Error("fx.pins", "the track has " + std::to_string(channels) + " channels",
-                             path + "/" + std::to_string(k),
-                             "track.set channels adds channels 3-128");
+            if (list[k] > place.channels)
+                return Error("fx.pins",
+                             "the " + std::string(place.what()) + " has " +
+                                 std::to_string(place.channels) + " channels",
+                             path + "/" + std::to_string(k), more);
         }
         return {};
     };
@@ -253,11 +260,12 @@ Result<Empty> fxSet(const FxSetArgs& a, Context& ctx) {
     const auto id = existing<model::FxInstance>(s, a.fx, "/fx");
     if (!id) return id.error();
     if (a.pins && !a.pins->empty()) {
-        const auto track = model::trackOfFx(s, *id);
-        if (!track)
-            return Error("fx.pins", "pins are for a track's FX chain", "/pins",
-                         "take FX and input FX are stereo");
-        SUPPLE_TRY(checkPins(*a.pins, std::max(s.tracks.find(*track)->channels, 2)));
+        const auto chain = model::chainOf(s, *id);
+        if (!chain)
+            return Error("fx.pins", "pins are for an FX chain", "/pins",
+                         "in a rack cable.add connects a plug-in's channels: its in_more and "
+                         "out_more ports carry those past the pair");
+        SUPPLE_TRY(checkPins(*a.pins, model::pinPlace(s, *chain)));
     }
     app.txn().modify<model::FxInstance>(*id, [&](model::FxInstance& f) {
         if (a.bypass) f.bypass = *a.bypass;
@@ -277,10 +285,11 @@ void addFxSet(cmd::Registry& registry) {
     c.description =
         "isolation: in_process, dedicated (the plugin runs in a process of its own: a "
         "crash silences only it), shared_bridge (one process for all such plugins), "
-        "inherit (as in Preferences: in_process unless set). pins: which of the track's channels "
-        "(1-based; track.set channels adds 3-128) the plugin reads ({in: [l, r]}), writes "
-        "({out: [l, r]}) and keys from ({key: [3, 4]}: a detector on 3/4, for a plugin "
-        "with a sidechain input); {} restores 1/2 in and out. in and out go on past "
+        "inherit (as in Preferences: in_process unless set). pins: which channels of "
+        "its place (1-based: the track's, which track.set channels gives up to 128; a take's, as "
+        "many as its file has; an input's, as many as record_input names) the plugin reads "
+        "({in: [l, r]}), writes ({out: [l, r]}) and keys from ({key: [3, 4]}: a detector on 3/4, "
+        "for a plugin with a sidechain input); {} restores 1/2 in and out. in and out go on past "
         "two entries for a plugin with more (0: unconnected): its main input's channels 3, 4… "
         "(fx.describe input_channels; without a pin they hear silence), and its main output's "
         "(output_channels), then its auxiliary outputs in order; fx.add sets out for a "
@@ -353,8 +362,8 @@ Result<Empty> fxMove(const FxMoveArgs& a, Context& ctx) {
     }
     model::takeOutFx(txn, *id);
     SUPPLE_TRY(model::insertFx(txn, to, *id, a.index));
-    // The pins name the old track's channels.
-    if (to.owner != from->owner)
+    // The pins name channels of the old place.
+    if (to != *from)
         txn.modify<model::FxInstance>(*id, [](model::FxInstance& fx) { fx.pins = {}; });
     return Empty{};
 }
@@ -436,12 +445,10 @@ Result<FxCopyResult> fxCopy(const FxCopyArgs& a, cmd::Context& ctx) {
     auto target = existing<model::Track>(s, a.track, "/track");
     if (!target) return std::move(target).error();
     detail::PreparedFx copy{*s.fx.find(*source), {}};
-    // The pins name channels of the source's own track.
-    const auto home = model::trackOfFx(s, *source);
-    if (!home || *home != *target) copy.fx.pins = {};
+    const model::FxChain chain{*target, a.chain == "input"};
+    if (model::chainOf(s, *source) != chain) copy.fx.pins = {};  // they name channels of its place
     SUPPLE_TRY(detail::captureLiveState(app, *source, copy.fx, copy.blob));
     const Id id = detail::installEffect(app, copy);
-    const model::FxChain chain{*target, a.chain == "input"};
     SUPPLE_TRY(model::insertFx(app.txn(), chain, id, a.index));
     if (*a.automation) copyAutomation(ctx, s, *source, id, chain);
     return FxCopyResult{id.str(), idStrings(model::chainFx(app.txn(), chain))};
@@ -460,7 +467,7 @@ void addFxCopy(cmd::Registry& registry) {
         "out. What the new place can't have is left out with a warning (fx.not_copied, "
         "modulation.not_copied): a key in an input chain or from a track the copy's track feeds, "
         "and the envelopes of a clip's effect, which count from the clip's start. Channel pins "
-        "come along only on the same track. The source stays where it is; "
+        "come along only within the same chain. The source stays where it is; "
         "use fx.move to move it. One undo step.";
     c.tags = {"fx"};
     c.args =

@@ -24,24 +24,37 @@ void FrameRing::init(std::uint32_t channels, std::size_t frames) {
     read_ = 0;
 }
 
-std::size_t FrameRing::write(const float* const* in, std::uint32_t inChannels,
-                             std::span<const int> select, std::uint32_t frames,
-                             std::int64_t firstFrame) SUPPLE_RT {
+template <class Sample>
+std::size_t FrameRing::put(std::uint32_t frames, std::int64_t firstFrame,
+                           const Sample& sample) SUPPLE_RT {
     const std::size_t w = write_.load(std::memory_order_relaxed);
     const std::size_t room = capacity_ - (w - read_.load(std::memory_order_acquire));
     const std::size_t n = std::min<std::size_t>(frames, room);
     for (std::size_t i = 0; i < n; ++i) {
         float* dst = buf_.data() + ((w + i) % capacity_) * channels_;
         positions_[(w + i) % capacity_] = firstFrame + static_cast<std::int64_t>(i);
-        for (std::uint32_t c = 0; c < channels_; ++c) {
-            const int src = c < select.size() ? select[c] : -1;
-            dst[c] = in && src >= 0 && static_cast<std::uint32_t>(src) < inChannels && in[src]
-                         ? in[src][i]
-                         : 0.0f;
-        }
+        for (std::uint32_t c = 0; c < channels_; ++c) dst[c] = sample(c, i);
     }
     write_.store(w + n, std::memory_order_release);
     return n;
+}
+
+std::size_t FrameRing::write(const float* const* in, std::uint32_t inChannels,
+                             std::span<const int> select, std::uint32_t frames,
+                             std::int64_t firstFrame) SUPPLE_RT {
+    return put(frames, firstFrame, [&](std::uint32_t c, std::size_t i) SUPPLE_RT {
+        const int src = c < select.size() ? select[c] : -1;
+        return in && src >= 0 && static_cast<std::uint32_t>(src) < inChannels && in[src]
+                   ? in[src][i]
+                   : 0.0f;
+    });
+}
+
+std::size_t FrameRing::write(std::span<const float* const> in, std::uint32_t skip,
+                             std::uint32_t frames, std::int64_t firstFrame) SUPPLE_RT {
+    return put(frames, firstFrame, [&](std::uint32_t c, std::size_t i) SUPPLE_RT {
+        return c < in.size() ? in[c][skip + i] : 0.0f;
+    });
 }
 
 std::size_t FrameRing::read(float* out, std::size_t maxFrames, std::int64_t* firstFrame) {
@@ -220,7 +233,6 @@ void Recorder::capture(const float* const* in, std::uint32_t inChannels, std::ui
     followed_ = followed_ || following_;
     if (followed_ && captured_ >= nextAnchor_ && anchorRing_.push({captured_, pos}))
         nextAnchor_ = captured_ + static_cast<std::int64_t>(rate_ / 10);
-    static constexpr int kPair[2] = {0, 1};
     for (auto& t : tracks_) {
         const ProcessedInput* own = nullptr;
         if (!processed.empty()) {
@@ -241,10 +253,9 @@ void Recorder::capture(const float* const* in, std::uint32_t inChannels, std::ui
             const auto from = static_cast<std::uint32_t>(std::min<std::int64_t>(frames, t->skip));
             t->skip -= from;
             if (!own || from == frames) continue;
-            const float* channels[2] = {own->channels[0] + from, own->channels[1] + from};
             const std::uint32_t count = frames - from;
             const std::size_t n =
-                t->ring.write(channels, 2, kPair, count, captured_ + from - t->shift);
+                t->ring.write(own->channels, from, count, captured_ + from - t->shift);
             if (n < count) t->overflow.fetch_add(count - n, std::memory_order_relaxed);
             continue;
         }
@@ -258,11 +269,9 @@ void Recorder::capture(const float* const* in, std::uint32_t inChannels, std::ui
         const auto from = static_cast<std::uint32_t>(std::min<std::int64_t>(frames, t->skip));
         t->skip -= from;
         if (from == frames) continue;
-        const float* channels[2] = {own->channels[0] + from, own->channels[1] + from};
-        const std::span<const int> select(kPair, std::min<std::uint32_t>(t->ring.channels(), 2));
         const std::uint32_t count = frames - from;
         const std::size_t n =
-            t->ring.write(channels, 2, select, count, captured_ + from - t->shift);
+            t->ring.write(own->channels, from, count, captured_ + from - t->shift);
         if (n < count) t->overflow.fetch_add(count - n, std::memory_order_relaxed);
     }
     captured_ += frames;

@@ -423,25 +423,32 @@ bool NodeBlock::runInputFx() SUPPLE_RT {
         skipModulation(node.inputChain);
         return true;
     }
+    const ChainAudio all{node.inputBuf, node.inputMore};
     if (rackFx)
         node.inputBuf.copyFrom(node.sum, n);
     else
-        for (int c = 0; c < 2; ++c) {
+        for (int c = 0; c < all.channels(); ++c) {
             const float* x = deviceChannel(node.recordInputs, static_cast<std::size_t>(c));
-            float* y = c == 0 ? node.inputBuf.l.data() : node.inputBuf.r.data();
             if (x)
-                std::copy_n(x, n, y);
+                std::copy_n(x, n, all.channel(c));
             else
-                std::fill_n(y, n, 0.0f);
+                std::fill_n(all.channel(c), n, 0.0f);
         }
+    // Channels no pin reaches run beside the chain.
+    const bool beside = !node.inputMoreDelay.empty();
+    const ChainAudio audio{node.inputBuf, beside ? decltype(all.more){} : all.more};
     for (Stage& st : node.inputChain) {
         st.blockEvents.clear();
         automate(st);
-        enterGroup(node.inputChain, st, node.inputBuf, n);
-        if (runStage(p, st, node.inputBuf, n, transport, pos, self) == StageRun::Failed)
-            return false;
-        leaveGroup(node.inputChain, st, node.inputBuf, n);
+        if (st.keyed) {
+            st.key.clear(n);
+            addKeyPins(st, audio, n);
+        }
+        if (!runChainStage(p, node.inputChain, st, audio, n, transport, pos, self)) return false;
     }
+    if (beside)
+        for (std::size_t c = 0; c < node.inputMore.size(); ++c)
+            node.inputMoreDelay[c].process(node.inputMore[c].data(), n);
     if (rackFx) node.sum.copyFrom(node.inputBuf, n);
     return true;
 }
@@ -524,7 +531,7 @@ void NodeBlock::playItems() SUPPLE_RT {
         };
         for (Clip& c : node.clips)
             if ((any || converts(c)) && transport.playing && c.takeChain < 0)
-                playClip(p, c, node.launchBuf, pos, n, 0, node.live);
+                playClip(p, c, {node.launchBuf}, pos, n, 0, node.live);
         if (any)
             for (std::uint32_t i = 0; i < n; ++i) {
                 itemsInto.l[i] += node.launchBuf.l[i] * g[i];
@@ -533,7 +540,7 @@ void NodeBlock::playItems() SUPPLE_RT {
     } else {
         for (Clip& c : node.clips)
             if (transport.playing && c.takeChain < 0)
-                playClip(p, c, itemsInto, pos, n, 0, node.live);
+                playClip(p, c, {itemsInto}, pos, n, 0, node.live);
     }
 }
 
@@ -700,17 +707,7 @@ void NodeBlock::keyIn(Stage& st) SUPPLE_RT {
     st.key.clear(n);
     for (std::size_t ei : node.in)
         if (p.edges[ei].stage == stageIndex) addEdge(p, p.edges[ei], st.key, pos, n);
-    // Key pins: track channels into the detector (a key on 3/4).
-    if (!st.keyPins.empty()) {
-        const float* kl = node.channel(st.keyPins[0]);
-        const float* kr = node.channel(st.keyPins[st.keyPins.size() > 1 ? 1 : 0]);
-        for (std::uint32_t i = 0; i < n; ++i) {
-            st.key.l[i] += kl[i];
-            st.key.r[i] += kr[i];
-        }
-    }
-    if (st.keyChannels == 1)
-        for (std::uint32_t i = 0; i < n; ++i) st.key.l[i] = 0.5f * (st.key.l[i] + st.key.r[i]);
+    addKeyPins(st, node.audio(), n);  // track channels into the detector (a key on 3/4)
 }
 
 // The FX chain, in place on `sum`; the MIDI bus through it.
@@ -720,14 +717,7 @@ bool NodeBlock::runChain() SUPPLE_RT {
         // Its key first, every block (the key edges' delay lines and
         // automation keep time even while the stage is bypassed).
         if (st.keyed) keyIn(st);
-        if (st.chanDelay.empty()) {
-            enterGroup(node.chain, st, node.sum, n);
-            if (runStage(p, st, node.sum, n, transport, pos, self) == StageRun::Failed)
-                return false;
-            leaveGroup(node.chain, st, node.sum, n);
-        } else if (!runPinned(p, node, st, n, transport, pos, self)) {
-            return false;
-        }
+        if (!runChainStage(p, node.chain, st, node.audio(), n, transport, pos, self)) return false;
         stageMidiBus(node, st);
     }
     finishMidiBus(node);
