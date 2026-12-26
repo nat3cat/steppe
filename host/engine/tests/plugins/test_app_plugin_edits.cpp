@@ -106,7 +106,7 @@ struct Stepped {
 };
 
 // Blocks between two moves of a hand that rests in between, wherever the renderer is meanwhile:
-// 0.3 s, where 0.1 s is a rest and the renderer is at most 0.085 s ahead.
+// 0.3 s, where 0.1 s is a rest and the renderer is 0.085 s to 0.2 s ahead.
 constexpr int kRest = 30;
 
 // Test VST3 Stepped Echo on a new track, its Level on an envelope (at 0.5) in
@@ -381,7 +381,8 @@ TEST_CASE("a VST3 editor's edit of a parameter no lane is sending is one step, i
                     REQUIRE(instance->setParam(2, 0.3));
                     blocks.cycles(kRest);
                     REQUIRE(instance->setParam(2, 0.5));
-                    blocks.cycles(10);
+                    // Let go in the same block, its last value and the lane's would be one point.
+                    blocks.cycles(kRest);
                     if (hand == Hand::Closed)
                         instance->closeEditor();  // ends the grab
                     else
