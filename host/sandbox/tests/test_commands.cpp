@@ -469,7 +469,7 @@ TEST_CASE("sandbox bus refuses failed invocation snapshots and aborts caught res
     });
     REQUIRE(result);
     CHECK_FALSE(host->session().inTransaction());
-    result = bus.execute({"script.run", j(R"lua({"code":
+    result = bus.execute({"script.run", j(R"lua({"budget_ms":10000,"code":
         "q.batch('restore', function() local ok,err=pcall(q.test.poison,{}); assert(not ok and err.code=='test.partial'); assert(err.details[1].code=='sandbox.rollback_failed') end)"})lua"),
                           kTest});
     REQUIRE_FALSE(result);
