@@ -311,8 +311,15 @@ void AutomationMove::makeRoom(Lane& l, double start, double end) {
     l.items = std::move(kept);
 }
 
-void AutomationMove::lay(const AutomationPiece& piece, double at) {
+bool AutomationMove::lay(const AutomationPiece& piece, double at) {
     Lane& l = lane(piece.target);
+    Points& points = l.envelope.points;
+    std::optional<double> own;
+    // (A lane that has nothing but automation items is held by them, and stays so.)
+    if (points.empty() && (!piece.points.empty() || (!piece.items.empty() && !l.id))) {
+        own = ownOf_(piece.target);
+        if (!own) return false;
+    }
     const time::TimeMap& map = *s_.timeMap;
     const auto beat = [&](double pos) {
         return piece.keeps == Timebase::Time ? map.beatAt(map.secondsAt(at) + pos) : at + pos;
@@ -327,28 +334,26 @@ void AutomationMove::lay(const AutomationPiece& piece, double at) {
         }
         l.items.push_back(std::move(placed));
     }
-    if (piece.points.empty()) return;
-    Points& points = l.envelope.points;
     const double a = position(l, at), b = position(l, beat(piece.length));
+    if (own && flat(piece.points, *own)) {
+        if (l.id || piece.items.empty()) return true;
+        points = {{a, *own}};
+        return l.changed = true;
+    }
+    if (piece.points.empty()) return true;
     Points middle = piece.points;
     for (EnvPoint& p : middle)
         p.pos = l.envelope.timebase == Timebase::Time ? map.secondsAt(beat(p.pos)) : beat(p.pos);
     middle.front().pos = a;
     middle.back().pos = b;
-    const double value = middle.front().value;
     Points before, after;
-    if (points.empty()) {
-        // A plug-in's parameter is known to its plug-in alone.
-        const bool known = mixerEnvelope(piece.target);
-        const double own = known ? mixerValue(s_, piece.target) : value;
-        if (known && flat(middle, own)) return;
-        if (known) {
-            before = {{a, own}};
-            after = {{b, own}};
-        }
+    if (own) {
+        before = {{a, *own}};
+        after = {{b, *own}};
     } else {
+        const double value = middle.front().value;
         const EnvCurve curve(points, map, l.envelope.timebase, scaleFor(scaleOf_, piece.target));
-        if (flat(middle, value) && flat(curve.piece(a, b), value)) return;
+        if (flat(middle, value) && flat(curve.piece(a, b), value)) return true;
         before = upTo(points, curve, a);
         after = from(points, curve, b);
     }
@@ -356,7 +361,7 @@ void AutomationMove::lay(const AutomationPiece& piece, double at) {
     append(before, after);
     smoothEdges(l, before, a, b);
     points = std::move(before);
-    l.changed = true;
+    return l.changed = true;
 }
 
 void AutomationMove::commit(EditTxn& txn) {

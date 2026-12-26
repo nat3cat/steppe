@@ -13,6 +13,10 @@ using namespace supple;
 using namespace supple::model;
 
 namespace {
+OwnValueOf levels(const Session& s) {
+    return [&s](const EnvTarget& target) { return mixerValue(s, target); };
+}
+
 // Two channels and, from beat 12 on, half the tempo.
 struct Song {
     Session session;
@@ -51,7 +55,7 @@ struct Song {
     void move(const AutomationStretch& from, std::optional<double> at, bool copy, Id to) {
         const Session before = session;
         edit([&](EditTxn& txn) {
-            AutomationMove move(before, {});
+            AutomationMove move(before, {}, levels(before));
             auto pieces = automationOver(before, from, {});
             for (auto& piece : pieces) {
                 if (copy)
@@ -61,7 +65,7 @@ struct Song {
             }
             for (auto& piece : pieces) {
                 piece.target.object = to;
-                if (at) move.lay(piece, *at);
+                if (at) REQUIRE(move.lay(piece, *at));
             }
             move.commit(txn);
             return Id{};
@@ -319,14 +323,14 @@ TEST_CASE("automation that comes and goes leaves no points where the curve is as
             const auto before = song.session.envelopes.find(env)->points;
             song.edit([&](EditTxn& txn) {  // a ride over beats 4 to 8
                 const Session was = song.session;
-                AutomationMove move(was, {});
-                move.lay({{song.track, "volume"},
-                          Timebase::Beats,
-                          4,
-                          {{0, -30}, {2, -1}, {4, -30}},
-                          {},
-                          {}},
-                         4);
+                AutomationMove move(was, {}, levels(was));
+                REQUIRE(move.lay({{song.track, "volume"},
+                                  Timebase::Beats,
+                                  4,
+                                  {{0, -30}, {2, -1}, {4, -30}},
+                                  {},
+                                  {}},
+                                 4));
                 move.commit(txn);
                 return Id{};
             });
@@ -351,4 +355,37 @@ TEST_CASE("automation that comes and goes leaves no points where the curve is as
     const Id env = song.envelope({{4, -30}, {4, -20}, {6, -1}, {8, -20}, {8, -30}});
     song.move({song.track, 4, 8}, 20, false, song.other);
     CHECK(levelEnvelope(song.session, env));
+}
+
+TEST_CASE("a control without an envelope plays its own value around what is laid on it") {
+    Song song;
+    const EnvTarget knob{song.track, "pan"};
+    const auto lay = [&](const AutomationPiece& piece, std::optional<double> own) {
+        const Session before = song.session;
+        EditTxn txn(before, before.version + 1);
+        AutomationMove move(before, {}, [&](const EnvTarget&) { return own; });
+        if (!move.lay(piece, 8)) return false;
+        move.commit(txn);
+        song.session = requireValue(txn.commit());
+        return true;
+    };
+    AutomationItem ai;
+    ai.position = 1;
+    ai.length = ai.sourceLength = 2;
+    ai.points = {{0, 50}};
+    AutomationPiece piece{knob, Timebase::Beats, 4, {}, {ai}, {}};
+    SUBCASE("points") { piece.points = {{0, 50}, {1, 50}, {3, 50}, {4, 50}}; }
+    SUBCASE("automation items alone") {}
+    SUBCASE("points at its own value") { piece.points = {{0, -40}, {4, -40}}; }
+    CHECK_FALSE(lay(piece, std::nullopt));
+    CHECK(song.session.envelopes.empty());
+    REQUIRE(lay(piece, -40));
+    REQUIRE(song.session.envelopes.size() == 1);
+    const auto played = playedPiece(song.session, song.session.envelopes.begin()->id, 0, 20);
+    const EnvCurve curve(played, *song.session.timeMap, Timebase::Beats);
+    for (const auto& [beat, value] :
+         {std::pair{0.0, -40.0}, {7.9, -40.0}, {9.5, 50.0}, {12.1, -40.0}, {19.0, -40.0}}) {
+        CAPTURE(beat);
+        CHECK(curve.at(beat, 99) == value);
+    }
 }

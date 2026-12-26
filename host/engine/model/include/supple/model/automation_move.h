@@ -17,6 +17,8 @@ namespace supple::model {
 
 // Where each parameter moves evenly (EvenScale). A function without a target gives none.
 using ScaleOf = std::function<EvenScale(const EnvTarget&)>;
+// The value a control has itself, which plays where nothing is drawn. None where nobody knows it.
+using OwnValueOf = std::function<std::optional<double>(const EnvTarget&)>;
 
 // The track whose items `target`'s automation belongs to: a strip's own, its sends', and that of
 // the plug-ins in its chains and of its racks. None for a take's and its plug-ins', which go with
@@ -49,14 +51,16 @@ std::vector<AutomationPiece> automationOver(const Session& s, const AutomationSt
 // Several places of a session's automation edited as one.
 class AutomationMove {
   public:
-    AutomationMove(const Session& s, ScaleOf scaleOf) : s_(s), scaleOf_(std::move(scaleOf)) {}
+    AutomationMove(const Session& s, ScaleOf scaleOf, OwnValueOf ownOf)
+        : s_(s), scaleOf_(std::move(scaleOf)), ownOf_(std::move(ownOf)) {}
     // Takes the points and the automation items of `target` over the stretch away. The value at the
     // stretch's start goes straight to the one at its end.
     void clear(const EnvTarget& target, double from, double to);
     // Lays the piece down from beat `at` on, in place of the curve and the automation items there.
     // What those play outside it stays. A control without an envelope gets one that is at the
-    // control's own value outside. The items that `piece.itemIds` names were cleared before.
-    void lay(const AutomationPiece& piece, double at);
+    // control's own value outside, and nothing is laid (false) where that is not known. The items
+    // that `piece.itemIds` names were cleared before.
+    [[nodiscard]] bool lay(const AutomationPiece& piece, double at);
     void commit(EditTxn& txn);
 
   private:
@@ -73,14 +77,14 @@ class AutomationMove {
     };
     Lane& lane(const EnvTarget& target);
     double position(const Lane& lane, double beat) const;
-    void smoothEdges(const Lane& lane, std::vector<EnvPoint>& points, double from,
-                     double to) const;
+    void smoothEdges(const Lane& lane, std::vector<EnvPoint>& points, double from, double to) const;
     void makeRoom(Lane& lane, double from, double to);
     std::vector<AutomationItem> behind(const Lane& lane, const AutomationItem& item, double from,
                                        double to) const;
 
     const Session& s_;
     ScaleOf scaleOf_;
+    OwnValueOf ownOf_;
     std::vector<std::unique_ptr<Lane>> lanes_;
     std::set<Id> gone_;  // automation items that were taken away and laid nowhere
 };

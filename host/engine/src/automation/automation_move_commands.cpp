@@ -136,6 +136,20 @@ model::ScaleOf scalesOf(EngineApp& app, const model::Session& s) {
     return [&app, &s](const model::EnvTarget& target) { return app.evenScale(s, target); };
 }
 
+model::AutomationMove moveIn(EngineApp& app, const model::Session& s) {
+    return {s, scalesOf(app, s),
+            [&app, &s](const model::EnvTarget& target) { return app.controlValue(s, target); }};
+}
+
+// A lane is to be made for a control whose own value, which belongs around the piece, nobody knows.
+Error unknownValue(const model::EnvTarget& target, const std::string& path) {
+    return Error("env.unknown_value",
+                 target.object.str() + " " + target.param +
+                     " has no envelope, and its plug-in, which knows the value to play around the "
+                     "automation, is not there",
+                 path, "load the plug-in, or give the control an envelope with env.add first");
+}
+
 Result<model::AutomationStretch> stretchOf(const model::Session& s, const StretchArg& a,
                                            const std::string& path) {
     auto track = existing<model::Track>(s, a.track, path + "/track");
@@ -211,7 +225,7 @@ Result<EnvMoveResult> envMove(const EnvMoveArgs& a, Context& ctx) {
     const auto places = placesOf(s, a.stretches);
     if (!places) return places.error();
     const auto scales = scalesOf(app, s);
-    model::AutomationMove move(s, scales);
+    model::AutomationMove move = moveIn(app, s);
     struct Lays {
         model::AutomationPiece piece;
         double at = 0;
@@ -247,7 +261,8 @@ Result<EnvMoveResult> envMove(const EnvMoveArgs& a, Context& ctx) {
                          goes.stretch.track.str() + "): another track has no such control",
                      "/stretches/" + std::to_string(goes.given) + "/to_track");
     }
-    for (const Lays& lay : lays) move.lay(lay.piece, lay.at);
+    for (const Lays& lay : lays)
+        if (!move.lay(lay.piece, lay.at)) return unknownValue(lay.piece.target, "/stretches");
     move.commit(app.txn());
     return out;
 }
@@ -371,7 +386,7 @@ Result<Id> pieceObject(const model::Session& s, const PieceArg& a, const std::st
 Result<Empty> envPaste(const EnvPieces& a, Context& ctx) {
     EngineApp& app = engine::app(ctx);
     const model::Session s = app.view();
-    model::AutomationMove move(s, scalesOf(app, s));
+    model::AutomationMove move = moveIn(app, s);
     for (std::size_t i = 0; i < a.pieces.size(); ++i) {
         const PieceArg& arg = a.pieces[i];
         const std::string path = "/pieces/" + std::to_string(i);
@@ -436,7 +451,7 @@ Result<Empty> envPaste(const EnvPieces& a, Context& ctx) {
             item.points = std::move(*inside);
             piece.items.push_back(std::move(item));
         }
-        move.lay(piece, *arg.at);
+        if (!move.lay(piece, *arg.at)) return unknownValue(piece.target, path);
     }
     move.commit(app.txn());
     return Empty{};
@@ -452,6 +467,8 @@ void addEnvPaste(cmd::Registry& registry) {
         "that is at the control's own value outside the piece.";
     c.tags = {"automation"};
     c.args = piecesSchema();
+    c.errors = {{"env.unknown_value", "the plug-in of a control without an envelope is not there",
+                 "load the plug-in, or give the control an envelope with env.add first"}};
     c.examples = {
         {"Duck a track over two beats",
          j(R"({"pieces": [{"track": "tr_1", "param": "volume", "at": 4, "length": 2, "points": [{"pos": 0, "value": -12}, {"pos": 2, "value": -12}]}]})"),

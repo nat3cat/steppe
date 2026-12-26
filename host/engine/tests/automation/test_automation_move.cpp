@@ -160,6 +160,25 @@ TEST_CASE_FIXTURE(Song,
     CHECK(laneOf({kFirst, "volume"})->points == ride);
 }
 
+TEST_CASE_FIXTURE(Song, "what is pasted on a control without a lane leaves it as it is around") {
+    run("rack.add", R"({"track":"tr_1"})");
+    run("module.add", R"({"rack":"rk_1","type":"affine"})");
+    run("module.set", R"({"module":"mo_2","params":{"bias_a":0.25}})");
+    run("fx.param.set", R"({"fx":"fx_2","values":{"gain":-7}})");
+    run("env.remove", R"({"env":"en_2"})");
+    run("env.paste",
+        R"({"pieces":[{"fx":"fx_2","param":"gain","at":16,"length":4,"points":[{"pos":0,"value":-40},{"pos":4,"value":-20}]},)"
+        R"({"module":"mo_2","param":"bias_a","at":16,"length":4,"points":[{"pos":0,"value":-1},{"pos":4,"value":-1}]}]})");
+    for (const auto& [env, before, inside] :
+         {std::tuple{"en_4", -7.0, -30.0}, {"en_5", 0.25, -1.0}}) {
+        CAPTURE(env);
+        CHECK(value(env, 0) == doctest::Approx(before));
+        CHECK(value(env, 15.9) == doctest::Approx(before));
+        CHECK(value(env, 18) == doctest::Approx(inside));
+        CHECK(value(env, 20.1) == doctest::Approx(before));
+    }
+}
+
 TEST_CASE_FIXTURE(Song, "a plug-in's list is pasted as it was copied") {
     run("env.add",
         R"({"fx":"fx_2","param":"latency","points":[{"beat":0,"value":"none","shape":"square"},{"beat":5,"value":"short","shape":"square"},{"beat":7,"value":"none"}]})");
