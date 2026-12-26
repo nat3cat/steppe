@@ -814,10 +814,18 @@ bool HardwareMidiRuntime::release(RouteState& state, std::uint32_t at) SUPPLE_RT
                 !write(state, message(at, 0x80, static_cast<int>(key / 128),
                                       static_cast<int>(key % 128), 0)))
                 return false;
-    for (int channel = 0; channel < 16; ++channel)
-        if ((state.channels & (1u << channel)) &&
-            (!device_->roomToWrite() || !write(state, message(at, 0xb0, channel, 64, 0))))
-            return false;
+    const auto& port = controls_[static_cast<std::size_t>(state.key.port)];
+    for (int channel = 0; channel < 16; ++channel) {
+        if (!(state.channels & (1u << channel))) continue;
+        const auto lift = message(at, 0xb0, channel, 64, 0);
+        const auto k = static_cast<std::size_t>(Controllers::place(lift.bytes));
+        const auto c = static_cast<std::size_t>(channel);
+        // Another route's that is down stays down, with the notes it holds.
+        if (port.by[c][k] && port.by[c][k] != state.key.id &&
+            port.at[c][k] != Controllers::kRest[k])
+            continue;
+        if (!device_->roomToWrite() || !write(state, lift)) return false;
+    }
     return true;
 }
 

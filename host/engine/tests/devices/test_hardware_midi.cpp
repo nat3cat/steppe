@@ -2069,3 +2069,36 @@ TEST_CASE("hardware MIDI: a mute, a port switched off and a removed route put co
                 engine.stop();
             }
 }
+
+TEST_CASE("hardware MIDI: a mute leaves the pedal down that another track holds on the channel") {
+    for (const bool anticipative : {false, true})
+        for (const bool holder : {false, true}) {  // mutes the track that holds it
+            CAPTURE(anticipative);
+            CAPTURE(holder);
+            const Session base(model::Tap::PreFx, false, false);
+            const auto session = withSecondTrack(withControls(base.value, movedControls()), {},
+                                                 {{0, 240, 2, 62, 100, 0}});
+            model::Id other;
+            for (const auto& r : session.routes)
+                if (r.id != base.route && r.value->to.midiDevice == "Synth") other = r.id;
+            auto [pool, media, backend, engine] =
+                ManualRig({.anticipative = anticipative,
+                           .renderBlock = 64,
+                           .renderAheadMs = 10,
+                           .workers = 0},
+                          {.blockSize = 64, .midiOutputs = true}, {.midiOutputPorts = {"Synth"}});
+            engine.setMidiPreferences({}, outputSettings(0, true, true));
+            REQUIRE(engine.load(session));
+            engine.play();
+            run(engine, backend, anticipative, 300);
+            CHECK(controllersNow(backend) == kMoved);
+            model::EditTxn edit(session, session.version + 1);
+            edit.modify<model::Route>(holder ? base.route : other, [](auto& r) { r.mute = true; });
+            REQUIRE(engine.load(requireValue(edit.commit())));
+            REQUIRE(engine.awaitPlan(10));
+            run(engine, backend, anticipative, 50);
+            CHECK(controllersNow(backend).at({0xb4, 64}) == (holder ? 0 : 127));
+            engine.stop();
+            CHECK(controllersNow(backend) == kRested);
+        }
+}
