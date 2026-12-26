@@ -170,19 +170,22 @@ executors. Were each to decide for itself whether a launch is late, they could p
    consistent, so at least one of them sees the other. A horizon names its epoch, and an end is never read
    for another epoch than its own.
 2. If every horizon is at or before the target, the slot becomes *committed*: every executor will read it in
-   time. Otherwise, or when an executor meets a frame of a pending slot, it is *missed*. The tracks of a scene
-   are decided together, so that they start together.
+   time. Otherwise, or when an executor meets a frame of an undecided slot, it is *missed*. **The tracks of a
+   scene are decided by one word** (`LaunchQueue::decide`), so that they start together even if the main thread
+   is held up between two of its slots: whoever comes first closes it, the main thread with *taken* or an
+   executor with *refused*. An executor that finds a slot still pending after its launch was taken commits it
+   itself.
 3. The first target to switch turns *committed* into *applied*. The others follow, each on its own frame; an
    executor that relocated before its frame switches at its next block.
 4. A committed slot whose epoch ends before anything switched is *voided*.
 
-`service()` places missed and voided launches again, from the current position. Nothing of such a launch has
-switched. It also drops, with a warning, a launch whose track or clip the newest plan can't play, so that an
-edit never leaves one behind to fire later. Every state carries a generation, so an executor's
-compare-and-swap fails when the main thread has rewritten the slot. When it fails because the slot was
-committed at that moment, the executor takes the launch at its frame: whoever decides first, both act on it.
-`launch()` places a launch that was missed while it published it again at once, and answers the frame it is
-heard at.
+`service()` places missed and voided launches again, from the current position, those that were launched
+together at one frame. Nothing of such a launch has switched. It also drops, with a warning, a launch whose
+track or clip the newest plan can't play, so that an edit never leaves one behind to fire later. Every state
+carries a generation, so an executor's compare-and-swap fails when the main thread has rewritten the slot.
+When it fails because the slot was committed at that moment, the executor takes the launch at its frame:
+whoever decides first, both act on it. `launch()` places a launch that was missed while it published it again
+at once, and answers the frame it is heard at.
 
 `Engine::launchRefusal` answers what a launch would be refused for, from the same checks `launch()` makes, for
 an interface that wants to grey a clip out. It doesn't report what depends on the moment (`engine.stopped`,
@@ -207,9 +210,10 @@ two executors would go on from different states and the log would name launches 
   newest launch always wins. A slot is free for another launch only when every executor is done with it and
   its switch is known to have been heard.
 - **It comes back on the boundary it was queued for** when that still lies ahead. Before a seek is published,
-  the main thread works out each such launch's frame in the new epoch, and the renderer holds before that
-  frame until the launch is placed. The hold ends too when the callback has played everything that was
-  rendered; the launch then lands where the usual rule puts it, and that is counted.
+  the main thread works out each such launch's frame in the new epoch, one for all the tracks of a scene that
+  nobody has heard, and the renderer holds before that frame until the launch is placed. The hold ends too
+  when the callback has played everything that was rendered; the launch then lands where the usual rule puts
+  it, and that is counted.
 
 The conditions that should never happen, or that lose information, are counted in `LaunchFaults` and
 `LaunchControl::placedLater`. Each one marks a running capture as not certain.

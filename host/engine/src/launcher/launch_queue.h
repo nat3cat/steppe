@@ -36,12 +36,15 @@ struct Plan;
 // A launch has several targets: its track's channel and every rack Notes feed
 // whose source is that track, each switched at the target stream plus its own
 // node's timeline shift, by whichever executor runs that node. Whether it is
-// taken is decided once for all of them:
-// - kPending: published, undecided. An executor that reaches one of its frames
-//   (or is past one) marks it kMissed; the main thread places it again.
-// - kCommitted: the main thread found, after publishing, every executor's
-//   horizon at or before the target (LaunchQueue::horizon), so each will read
-//   the slot before it passes its frames.
+// taken is decided once for all of them, and for the slots of all the tracks
+// that are launched together (LaunchQueue::decide):
+// - kPending: published. An executor that reaches one of its frames (or is past
+//   one) refuses the launch if it is undecided, and marks the slot kMissed; the
+//   main thread places it again. One that finds it taken commits the slot
+//   itself.
+// - kCommitted: taken, for the main thread found, after publishing, every
+//   executor's horizon at or before the target (LaunchQueue::horizon), so each
+//   will read the slot before it passes its frames.
 // - kApplied: the first target switched (compare-and-swap from kCommitted,
 //   against kVoided). Every other target follows at its frame, or, if its
 //   executor relocated first, at its next block. `done` gathers the executor
@@ -77,7 +80,8 @@ struct LaunchSlot {
 
     std::atomic<std::uint64_t> state{0};
     std::atomic<std::uint64_t> track{0}, clip{0}, epoch{0};
-    std::atomic<std::uint64_t> scene{0};  // a scene launch's scene id number; 0: none
+    std::atomic<std::uint64_t> scene{0};   // a scene launch's scene id number; 0: none
+    std::atomic<std::uint64_t> launch{0};  // its launch's number (LaunchQueue::openLaunch)
     std::atomic<std::uint8_t> action{0};
     AtomicExecutorMask done, required;
     std::atomic<std::int64_t> target{0}, anchorSample{0}, songFrame{0};
@@ -110,6 +114,9 @@ struct LaunchSlot {
     std::atomic<std::int64_t> againAt{0};
 
     // Main thread only.
+    // The tracks launched together, by the number of their first launch: those
+    // that are placed again are placed at one frame.
+    std::uint64_t together = 0;
     LaunchRequest request;  // what to place again after a miss or a new epoch
     LaunchPlaced again;     // the placement againAt is the stream of
     // Taken back at a relocation that keeps the song going (a seek while
@@ -269,6 +276,31 @@ class LaunchQueue {
     // Slots the executors still act on (pending, committed, or applied and not
     // yet done): they skip the queue at 0.
     std::uint32_t queued() const { return queued_.load(); }
+    // One decision for all the slots of a launch, so that its tracks start
+    // together whatever happens between committing one and the next. The main
+    // thread opens it before the first of them is pending, and has moved each of
+    // them on from kPending before it opens another. In between, whoever is first
+    // closes it: the main thread takes the launch once it found it in time, or an
+    // executor refuses it at a frame of one of its slots.
+    // - Refused first: the main thread learns it here, and no slot is ever
+    //   committed.
+    // - Taken first: an executor at a frame of a slot not committed yet learns it
+    //   here, and commits the slot as the main thread would.
+    // - An executor that held a slot so long that another launch is open closes
+    //   nothing. That slot has moved on, so its compare-and-swap fails and says to
+    //   what. (Had it been written anew meanwhile and the number read is the open
+    //   launch's, that one is refused without need, and placed again whole.)
+    std::uint64_t openLaunch() {
+        decision_.store(++launches_ << 2 | kOpen);
+        return launches_;
+    }
+    // Closes `launch`'s decision unless it is closed; whether it is taken.
+    bool decide(std::uint64_t launch, bool take) SUPPLE_RT {
+        std::uint64_t was = launch << 2 | kOpen;
+        if (decision_.compare_exchange_strong(was, launch << 2 | (take ? kTaken : kRefused)))
+            return take;
+        return was == (launch << 2 | kTaken);
+    }
     void addQueued() { queued_.fetch_add(1); }
     void dropQueued() { queued_.fetch_sub(1); }
     bool popAck(Side side, LaunchAck& out) { return acks_[side]->pop(out); }
@@ -378,6 +410,9 @@ class LaunchQueue {
 
     std::unique_ptr<Slots> slots_ = std::make_unique<Slots>();
     std::atomic<std::uint32_t> queued_{0};
+    enum : std::uint64_t { kOpen = 0, kTaken = 1, kRefused = 2 };
+    std::atomic<std::uint64_t> decision_{kRefused};  // a launch's number << 2 | one of these
+    std::uint64_t launches_ = 0;                     // the main thread's: the number given last
     struct StoredHorizon {
         std::atomic<std::uint64_t> epoch{0};
         std::atomic<std::int64_t> end{0};

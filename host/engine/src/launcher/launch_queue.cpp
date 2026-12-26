@@ -36,7 +36,7 @@ model::Id trackOf(const LaunchSlot& s) SUPPLE_RT {
 // A slot's fields as one reading of its state found them. What an executor
 // decides by them holds only if its compare-and-swap on `state` succeeds.
 struct LaunchQueue::SlotView {
-    std::uint64_t state, status, epoch;
+    std::uint64_t state, status, epoch, launch;
     model::Id track, clip;
     std::uint64_t scene;
     LaunchLogEntry::Action action;
@@ -48,6 +48,7 @@ struct LaunchQueue::SlotView {
         : state(read),
           status(LaunchSlot::status(read)),
           epoch(s.epoch.load(std::memory_order_relaxed)),
+          launch(s.launch.load(std::memory_order_relaxed)),
           track(trackOf(s)),
           clip{model::Kind::Clip,
                static_cast<std::uint32_t>(s.clip.load(std::memory_order_relaxed))},
@@ -188,6 +189,13 @@ std::int64_t LaunchQueue::actOn(LaunchSlot& slot, const SlotView& v, const Pass&
     if (v.status != LaunchSlot::kApplied) {
         if (!passed && !due) return first;
         std::uint64_t st = v.state;
+        // Decided while this executor looked at it: the launch counts on its
+        // being taken here.
+        const auto takeHere = [&]() SUPPLE_RT -> std::int64_t {
+            const bool taken = st == LaunchSlot::with(v.state, LaunchSlot::kCommitted) ||
+                               st == LaunchSlot::with(v.state, LaunchSlot::kApplied);
+            return taken ? actOn(slot, SlotView(slot, st), x) : INT64_MAX;
+        };
         const auto giveUp = [&](std::uint64_t to, bool late, LaunchFaults::PlayStartMiss path)
                                 SUPPLE_RT -> std::int64_t {
             if (slot.state.compare_exchange_strong(st, LaunchSlot::with(st, to))) {
@@ -196,15 +204,18 @@ std::int64_t LaunchQueue::actOn(LaunchSlot& slot, const SlotView& v, const Pass&
                 notifyMain();
                 return INT64_MAX;
             }
-            // Decided while this executor looked at it: the launch counts on its
-            // being taken here.
-            const bool taken = st == LaunchSlot::with(v.state, LaunchSlot::kCommitted) ||
-                               st == LaunchSlot::with(v.state, LaunchSlot::kApplied);
-            return taken ? actOn(slot, SlotView(slot, st), x) : INT64_MAX;
+            return takeHere();
         };
-        if (v.status == LaunchSlot::kPending) {  // undecided at a frame of its: never taken there
+        if (v.status == LaunchSlot::kPending) {
             testHooks.pendingMet();
-            return giveUp(LaunchSlot::kMissed, true, LaunchFaults::PlayStartMiss::PassedPending);
+            // Undecided at a frame of its: never taken there, nor on its other tracks.
+            if (!decide(v.launch, false))
+                return giveUp(LaunchSlot::kMissed, true,
+                              LaunchFaults::PlayStartMiss::PassedPending);
+            // Taken, and the main thread is about to commit it.
+            const std::uint64_t committed = LaunchSlot::with(st, LaunchSlot::kCommitted);
+            if (slot.state.compare_exchange_strong(st, committed)) st = committed;
+            return takeHere();
         }
         // Past a frame (the horizons rule it out), or the track's plan lacks the
         // clip: voided before anything switched, placed again.
@@ -446,9 +457,8 @@ bool LaunchQueue::heldForAgain(Plan& p, std::uint64_t epoch, std::int64_t end,
         // until it is pending in this epoch. A free slot's epoch says nothing:
         // publishing writes the new epoch before the slot turns pending, and a
         // renderer that took that for placed would render past the frame.
-        if (was != LaunchSlot::kApplied && was != LaunchSlot::kVoided && was != LaunchSlot::kFree &&
-            was != LaunchSlot::kPending)
-            continue;
+        // Committed: not switched where another track of its launch was.
+        if (was == LaunchSlot::kMissed) continue;
         if (slot.againEpoch.load(std::memory_order_acquire) != epoch) continue;
         if (was != LaunchSlot::kFree && slot.epoch.load(std::memory_order_relaxed) >= epoch)
             continue;  // placed again already

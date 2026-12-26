@@ -75,6 +75,10 @@ struct EngineTestAccess {
     static void whileLaunchCommits(Engine& e, void (*hook)(void*), void* context) {
         e.impl_->launcher_.slotsReachable = {hook, context};
     }
+    // Runs `hook` there after each of its slots is committed.
+    static void afterLaunchCommit(Engine& e, void (*hook)(void*), void* context) {
+        e.impl_->launcher_.slotCommitted = {hook, context};
+    }
     // Runs `hook` in LaunchControl::publish with each slot written and not yet
     // pending (null: none).
     static void whileLaunchWritten(Engine& e, void (*hook)(void*), void* context) {

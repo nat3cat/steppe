@@ -287,6 +287,24 @@ inline std::string tr1From(const Engine& engine, std::uint64_t from) {
     return out;
 }
 
+// The scene sc_1 with tr_1's audio clip cl_1 and tr_2's cl_3.
+inline model::Session sceneOfTwo(Project& p) {
+    twoAudioClips(p);
+    p.run("track.add", R"({"name": "Other"})");
+    auto clip = j(R"({"track": "tr_2", "scene": "sc_1"})");
+    clip["audio_file"] = p.ramp("clip-other.wav", 36000).string();
+    p.runArgs("clip.add", clip);
+    return p.app->head();
+}
+// The log has one launch of each of its tracks, both at song sample `anchor`.
+inline void startedTogether(const Engine& engine, std::int64_t anchor) {
+    const auto log = engine.launchLog();
+    INFO("log:" << describe(log));
+    REQUIRE(log.size() == 2);
+    CHECK(log[0].track != log[1].track);
+    for (const LaunchLogEntry& entry : log) CHECK(entry.anchorSample == anchor);
+}
+
 // tr_1 (twoAudioClips) armed and monitored with a MIDI input: live,
 // switched by the callback alone in the anticipative engine.
 inline model::Session liveTrack(Project& p) {

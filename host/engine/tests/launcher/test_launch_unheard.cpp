@@ -1506,11 +1506,7 @@ TEST_CASE("a scene stays together when the renderer passes one track's frame as 
     // tr_1 is armed, so the callback plays its clip and could take the launch where it was placed.
     // The renderer, which plays tr_2's, is past that frame by the time the launch is decided.
     Project p;
-    twoAudioClips(p);
-    p.run("track.add", R"({"name": "Other"})");
-    auto clip = j(R"({"track": "tr_2", "scene": "sc_1"})");
-    clip["audio_file"] = p.ramp("clip-other.wav", 36000).string();
-    p.runArgs("clip.add", clip);
+    (void)sceneOfTwo(p);
     p.run("track.set", R"({"track": "tr_1", "armed": true, "record_midi": "*", "monitor": "on"})");
     const model::Session s = p.app->head();
     Manual e(s, p.app->projectDir(), EngineOptions{.workers = 0}, 32, 48000 * 8);
@@ -1538,11 +1534,103 @@ TEST_CASE("a scene stays together when the renderer passes one track's frame as 
     e.engine.service();
     e.runPast(placed->stream + 48000);
     e.engine.service();
-    const auto log = e.engine.launchLog();
-    INFO("log:" << describe(log));
-    REQUIRE(log.size() == 2);
-    for (const LaunchLogEntry& entry : log) CHECK(entry.anchorSample == placed->anchorSample);
+    startedTogether(e.engine, placed->anchorSample);
     e.engine.stop();
+}
+
+TEST_CASE("a scene's tracks start together when an executor passes their frame as they are taken" *
+          doctest::description("rt")) {
+    // Found in time, and the main thread is then held up: before the scene is taken, or with the
+    // first of its tracks committed and the second not. The executor meanwhile goes past the frame.
+    Project p;
+    const model::Session s = sceneOfTwo(p);
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        for (const auto heldUp :
+             {&EngineTestAccess::whileLaunchCommits, &EngineTestAccess::afterLaunchCommit}) {
+            CAPTURE(options.anticipative);
+            CAPTURE(heldUp == &EngineTestAccess::afterLaunchCommit);
+            Manual e(s, p.app->projectDir(), options, 32, 48000 * 8);
+            e.engine.play();
+            e.run(100);
+            e.engine.service();
+            if (options.anticipative) {
+                e.engine.holdRenderer(true);
+                while (!e.engine.awaitRendererHeld()) {
+                }
+                e.engine.seek(5);
+            }
+            struct HeldUp {
+                Manual* m;
+                int calls = 0;
+            } main{&e};
+            heldUp(
+                e.engine,
+                [](void* c) {
+                    auto& h = *static_cast<HeldUp*>(c);
+                    if (++h.calls > 1) return;
+                    if (h.m->anticipative) {
+                        h.m->engine.holdRenderer(false);
+                        h.m->settle();
+                    } else {
+                        h.m->run(h.m->done + 4);
+                    }
+                },
+                &main);
+            const LaunchRequest scene[] = {request("tr_1", "cl_1"), request("tr_2", "cl_3")};
+            const auto placed = e.engine.launch(scene, model::LaunchQuantize::None);
+            heldUp(e.engine, nullptr, nullptr);
+            REQUIRE(placed);
+            CHECK(main.calls >= 1);
+            e.engine.service();
+            e.runPast(placed->stream + 48000);
+            e.engine.service();
+            startedTogether(e.engine, placed->anchorSample);
+            CHECK(EngineTestAccess::launchesQueued(e.engine) == 0);
+            CHECK(EngineTestAccess::passedPending(e.engine) == 0);
+            e.engine.stop();
+        }
+}
+
+TEST_CASE("a scene that a seek takes back before it was heard is placed again together" *
+          doctest::description("rt")) {
+    // Rendered ahead at its frame and not heard yet. The second clip needs a lead of 64 frames for
+    // its effect. With the first track armed, the callback plays that one and had not come to it.
+    for (const bool armed : {false, true}) {
+        CAPTURE(armed);
+        Project p;
+        (void)sceneOfTwo(p);
+        auto fx = j(R"({"plugin": "com.suppleaudio.test.gain"})");
+        fx["take"] = takeOf(p, "cl_3");
+        auto patch = j(R"({"patch": {"params": {"latency": "short"}}})");
+        patch["fx"] = p.runArgs("fx.add", fx)["fx"].asString();
+        p.runArgs("fx.patch.merge", patch);
+        if (armed)
+            p.run("track.set",
+                  R"({"track": "tr_1", "armed": true, "record_midi": "*", "monitor": "on"})");
+        Manual e(p.app->head(), p.app->projectDir(), EngineOptions{.workers = 0}, 32, 48000 * 8);
+        e.engine.play();
+        e.run(100);
+        e.engine.service();
+        CHECK(tr1Live(e.engine) == armed);
+        const LaunchRequest scene[] = {request("tr_1", "cl_1"), request("tr_2", "cl_3")};
+        const auto first = e.engine.launch(scene, model::LaunchQuantize::None);
+        REQUIRE(first);
+        e.settle();
+        CHECK(EngineTestAccess::playedStream(e.engine) < first->stream);
+        e.engine.seek(3);
+        e.run(e.done + 1);
+        e.engine.service();
+        e.run(e.done + 4);
+        e.engine.service();
+        e.run(e.done + 3000);
+        e.engine.service();
+        const auto log = e.engine.launchLog();
+        INFO("log:" << describe(log));
+        REQUIRE(log.size() == 2);
+        CHECK(log[0].anchorSample >= 48000 * 3);
+        startedTogether(e.engine, log[0].anchorSample);
+        e.engine.stop();
+    }
 }
 
 TEST_CASE("a playrate moved before a launch's stretch is heard moves the launch's frame with it" *

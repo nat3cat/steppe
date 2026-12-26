@@ -35,7 +35,7 @@ class LaunchControl {
     // Engine's, documented there.
     Result<LaunchPlaced> launch(std::span<const LaunchRequest> requests,
                                 model::LaunchQuantize quantize) {
-        return queue(requests, quantize, nullptr, nullptr);
+        return queue(requests, quantize, {}, nullptr);
     }
     std::optional<Error> refusal(const LaunchRequest& request) const;
     std::vector<LaunchPending> pending() const;
@@ -132,7 +132,8 @@ class LaunchControl {
 
     // Tests: run while a launch is being published, as a main thread preempted
     // there: with each slot written and not yet pending, with all of them
-    // pending and none decided, and with all found reachable and none committed.
+    // pending and none decided, with all found reachable and none committed, and
+    // after each is committed.
     struct Hook {
         void (*run)(void*) = nullptr;
         void* context = nullptr;
@@ -140,22 +141,24 @@ class LaunchControl {
             if (run) run(context);
         }
     };
-    Hook slotWritten, slotsPending, slotsReachable;
+    Hook slotWritten, slotsPending, slotsReachable, slotCommitted;
 
   private:
     friend struct ::supple::engine::EngineTestAccess;
-    // Places and publishes. `into`: a launch placed again keeps its slot and
-    // order. One pass works from one `clock`, even when publishing a slot lets
-    // the renderer advance.
+    using Slots = std::span<LaunchSlot* const>;
+    // Places and publishes. `into`: launches placed again keep their slots, one
+    // for each request, and their order. One pass works from one `clock`, even
+    // when publishing a launch lets the renderer advance.
     Result<LaunchPlaced> queue(std::span<const LaunchRequest> requests,
-                               model::LaunchQuantize quantize, LaunchSlot* into,
+                               model::LaunchQuantize quantize, Slots into,
                                const LaunchPlacer::Clock* clock);
-    // False when every published slot missed its frame.
+    // False when it missed its frame, on all of its tracks.
     Result<bool> publish(std::span<const LaunchRequest> requests, model::LaunchQuantize quantize,
-                         const LaunchPlaced& placed, LaunchSlot* into);
+                         const LaunchPlaced& placed, Slots into);
     // Takes a slot for a launch of `track`, with a new generation: the track's
-    // waiting one, else a spent one. Null when too many launches wait.
-    LaunchSlot* takeSlot(model::Id track);
+    // waiting one, else a spent one that is not among `taken`. Null when too many
+    // launches wait.
+    LaunchSlot* takeSlot(model::Id track, Slots taken);
     // Takes `s` from state `st` on; false when an executor decided it first.
     bool take(LaunchSlot& s, std::uint64_t st);
     void write(LaunchSlot& s, const LaunchRequest& r, model::LaunchQuantize quantize,
@@ -203,7 +206,8 @@ class LaunchControl {
     void judgeAckDrops();
     void dropUnplayable();
     void placeAgain();
-    void placeAgain(LaunchSlot& s, const LaunchPlacer::Clock* clock);
+    // `together`: those that wait of one launch.
+    void placeAgain(Slots together, const LaunchPlacer::Clock* clock);
 
     // The tracks whose newest entry `plan` cannot play any more (its clip, or
     // all its players, gone), in track order.
