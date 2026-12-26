@@ -765,3 +765,44 @@ TEST_CASE("playrate envelope: main-master menu creates, edits and hides its rati
     CHECK(partial.rgba == a.root->readBack().rgba);
     a.snapshot("playrate-envelope-empty.png");
 }
+
+TEST_CASE("the record key and button punch in and out while the song plays") {
+    engine::DummyBackend backend(
+        {.mode = engine::DummyBackend::Mode::Manual,
+         .input = [](float* const*, std::uint32_t, std::uint32_t, std::int64_t) {}});
+    App a;
+    REQUIRE(a.ok);
+    gui::TransportBar bar(*a.actions, *a.root);
+    a.root->setContent(bar.build());
+    a.exec("track.add", R"({"name": "Voice"})");
+    a.exec("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1]})");
+    REQUIRE(a.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
+                               {.anticipative = false}));
+    auto* record = a.root->find("transport.record");
+    REQUIRE(record);
+    auto state = [&] {
+        bar.sync();
+        a.root->frame(false);
+        return *a.app->transport().state();
+    };
+    state();
+    REQUIRE(a.root->click("transport.play"));
+    backend.run(100);
+    const ui::Hint usual = record->hint;
+    for (const std::size_t takes : {1u, 2u}) {
+        CAPTURE(takes);
+        REQUIRE(a.root->click("transport.record"));
+        backend.run(100);
+        CHECK(state().playing);
+        CHECK(state().recording);
+        CHECK(record->hint.name.find("play on") != std::string::npos);
+        REQUIRE(a.actions->run("transport.record"));  // the key
+        backend.run(20);
+        CHECK(state().playing);
+        CHECK_FALSE(state().recording);
+        CHECK(record->hint == usual);
+        CHECK(a.app->head().items.size() == takes);
+    }
+    a.root->setContent(std::make_unique<ui::Node>("detached"));
+    a.app->stopEngine();
+}

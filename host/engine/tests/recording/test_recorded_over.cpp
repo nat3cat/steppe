@@ -284,3 +284,40 @@ TEST_CASE("the item that a recording comes to is silent, the one it left plays a
     CHECK(f.peak(0, 4 * kSecond + kSecond / 2) == 0);
     CHECK(f.plays(4 * kSecond + kSecond / 2 + 2 * kBlock, 5 * kSecond));
 }
+
+TEST_CASE("a recording that begins and ends while the song plays silences the item meanwhile" *
+          doctest::description("rt")) {
+    bool monitor = false;
+    SUBCASE("heard by itself") {}
+    SUBCASE("with the input") { monitor = true; }
+    for (const auto& options : kExecutors) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        Over f;
+        f.quiet = true;
+        f.track(monitor ? R"("record_input": [1], "monitor": "on")"
+                        : R"("record_input": [1], "monitor": "off")");
+        f.add(0, 8);
+        f.start(options);
+        f.run("transport.play");
+        f.to(kSecond);
+        f.run("transport.record");
+        f.to(3 * kSecond);
+        f.run("transport.record.stop");
+        f.settle();
+        f.to(5 * kSecond);
+        f.run("transport.stop");
+        CHECK(f.app->engine()->processErrors() == 0);
+        f.app->stopEngine();
+        // An edit is heard behind what is rendered already, 200 ms and a few blocks.
+        const std::int64_t late = options.anticipative ? kSecond * 3 / 10 : kFade;
+        CHECK(f.plays(kFade, kSecond));
+        CHECK(f.peak(kSecond + late, 3 * kSecond) == 0);
+        CHECK(f.plays(3 * kSecond + late, 5 * kSecond));
+        // It goes and comes back in 3 ms, not at once.
+        const auto out = f.heard(kFade, 5 * kSecond);
+        float step = 0;
+        for (std::size_t i = 1; i < out.size(); ++i)
+            step = std::max(step, std::fabs(out[i] - out[i - 1]));
+        CHECK(step < 2 * kOld / 144);
+    }
+}

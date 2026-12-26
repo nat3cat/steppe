@@ -71,6 +71,11 @@ void setupFixture(EngineApp& app, cmd::Dispatcher& d, std::string_view fixture) 
         run("music.write", R"json({"track":"tr_1","source":"note(0,60,1)"})json");
         return;
     }
+    if (fixture == "engine_recording") {
+        setupFixture(app, d, "engine_armed");
+        run("transport.record", "{}");
+        return;
+    }
     if (fixture == "engine_armed") {  // + tr_1 armed on inputs 1-2
         run("track.add", R"({"name": "Vocal"})");
         run("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1, 2]})");

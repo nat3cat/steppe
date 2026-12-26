@@ -69,7 +69,14 @@ void nameLoops(std::vector<RecordedSegment>& runs, RecordedLoop loop) {
 
 Error alreadyRecording() {
     return Error("record.running", "already recording", {},
-                 "stop the current recording with transport.stop before starting another");
+                 "end the current recording with transport.record.stop, while the song plays on, "
+                 "or with transport.stop before starting another");
+}
+
+Error notRecording() {
+    return Error(
+        "record.stopped", "not recording", {},
+        "start recording with transport.record after arming a track and assigning its input");
 }
 
 Error segmentOverflowError() {

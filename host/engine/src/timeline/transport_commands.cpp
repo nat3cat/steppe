@@ -93,12 +93,14 @@ void addRecord(cmd::Registry& registry) {
         "Armed channels in midi_overdub or midi_replace also record every incoming "
         "Note Out route, alongside an optional MIDI device input; no instrument is "
         "required. Rack Out audio inputs record stereo after input FX, before items "
-        "and track inserts. While sync.set follows a machine that stands still, the recording "
+        "and track inserts. While the transport plays, the recording begins at once, without the "
+        "metronome's count-in, and transport.record.stop ends it with the song playing on. "
+        "While sync.set follows a machine that stands still, the recording "
         "waits for it (waiting_for_sync) and begins with the song as that machine starts, "
         "with the tracks armed then: transport.play begins it at once, transport.stop gives it "
         "up and leaves nothing.";
     c.errors.push_back({"record.running", "a recording runs, or waits for the followed machine",
-                        "transport.stop ends it"});
+                        "transport.record.stop or transport.stop ends it"});
     c.errors.push_back({"record.rack_input",
                         "the loaded plan has no armed rack input for the target",
                         "select an Out with track.set {record_rack, armed: true} and load "
@@ -109,6 +111,19 @@ void addRecord(cmd::Registry& registry) {
     c.errors.push_back({"record.playrate", "master playrate can leave unity",
                         "set rate to 1 and disable non-unity master playrate automation"});
     addChecked(registry, std::move(c));
+
+    auto stop =
+        playback("transport.record.stop",
+                 "End the recording while the transport plays on: a punch-out by hand.",
+                 cmd::Exposure::McpExec, &TransportControl::punchOut,
+                 R"("playing": true, "recording": false, "recorded": "<any>")", "engine_recording");
+    stop.description =
+        "The takes are committed as transport.stop does it, and transport.record begins the next "
+        "recording. During the count-in before a recording it stops the transport, and a recording "
+        "that waits for a followed machine is given up.";
+    stop.errors.push_back(
+        {"record.stopped", "nothing is being recorded", "transport.record begins a recording"});
+    addChecked(registry, std::move(stop));
 }
 
 // --- positions ---------------------------------------------------------------------------

@@ -102,8 +102,9 @@ class TransportBar {
     ui::Node* rateReadout_ = nullptr;
     std::uint64_t rateGesture_ = 0;
     bool moving_ = false;
-    bool waiting_ = false;  // the record button says that the recording waits
-    bool syncOn_ = false;   // external sync is on: the tempo button refreshes at 4 Hz
+    // What the record button's hint says that it does now.
+    enum class Press { Records, PunchesOut, GivesUp } press_ = Press::Records;
+    bool syncOn_ = false;  // external sync is on: the tempo button refreshes at 4 Hz
     std::optional<std::chrono::steady_clock::time_point> lastStatus_;
 };
 

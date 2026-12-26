@@ -487,12 +487,18 @@ void TransportBar::sync(bool event, std::chrono::steady_clock::time_point now) {
                       : info.countingIn   ? "count"
                                           : "rec",
                       info.recording || info.countingIn ? "armed" : "");
-        if (std::exchange(waiting_, info.waitingForSync) != info.waitingForSync)
+        const Press press = info.waitingForSync                  ? Press::GivesUp
+                            : info.recording && !info.countingIn ? Press::PunchesOut
+                                                                 : Press::Records;
+        if (std::exchange(press_, press) != press)
             record_->hint =
-                waiting_ ? ui::Hint{"Recording starts with the other machine. Play: start now. "
-                                    "Record: cancel",
-                                    {}}
-                         : ui::Hint{{}, "transport.record"};
+                press == Press::GivesUp
+                    ? ui::Hint{"Recording starts with the other machine. Play: start now. "
+                               "Record: cancel",
+                               {}}
+                : press == Press::PunchesOut
+                    ? ui::Hint{"Record: end the recording and play on. Stop: end both", {}}
+                    : ui::Hint{{}, "transport.record"};
     }
     if (count_) {
         const int bars = app_.transport().metronome().countInBars;

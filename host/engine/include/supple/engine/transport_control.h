@@ -102,8 +102,12 @@ class TransportControl {
     Result<TransportInfo> seek(double seconds);
     // Plays and records every armed track's input or master's output. Nothing is created when the
     // recording is refused. While the followed machine stands still the recording waits for it,
-    // with what is armed then; stop() and pause() give it up.
+    // with what is armed then; stop() and pause() give it up. While the song plays it goes on, and
+    // the recording begins at once.
     Result<TransportInfo> record();
+    // Ends a recording, or one that waits, while the song plays on. During the count-in that the
+    // recording began with, that is a stop.
+    Result<TransportInfo> punchOut();
     Result<TransportInfo> state();
 
     // The loop reaches the engine now and on every start. The punch range trims what is recorded;
@@ -188,6 +192,7 @@ class TransportControl {
     double playStartBeat_ = 0;
     std::shared_ptr<const time::TimeMap> rangesUnder_, playStartUnder_;
     bool loopMoved_ = false;  // the engine does not have it yet
+    bool playsToRecord_ = false;  // it was record() that started the transport
     std::vector<std::filesystem::path> recordingFiles_;
     std::set<std::filesystem::path> failuresReported_;
     bool recordingMasters_ = false;  // armed masters record their output (ADR-0056)

@@ -47,7 +47,7 @@ From left to right: the transport keys, then position, time, metre and tempo, th
 |---|---|
 | `Space` | Play, stop |
 | `Shift+Space` | Stop, and end every sound |
-| `R` | Record |
+| `R` | Record, and end the recording while the song plays on |
 | `L` | Loop on, off |
 | `Home` or `W`, `End` | To the start, to the end |
 | `M`, `Shift+R` | Add a marker, a region |
@@ -265,6 +265,9 @@ their faders, and has mute, solo and automation.
 2. Arm it with the ring, and set the speaker to **On** or **Auto**. Auto lets you hear the input while the
    transport is stopped or recording.
 3. Press `R`. Press `Space` to stop. The take is one step you can undo.
+
+**To record part of the song**, press `R` while it plays, and again where the part ends. The song goes on as if nothing
+had happened, so you can do that as often as you like. Each time gives a take of its own.
 
 A note you strike a hair before the count-in ends begins on the first beat, and a pedal you hold by then is in the take.
 

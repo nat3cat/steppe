@@ -135,9 +135,9 @@ Status Engine::Impl::startRecording(std::vector<RecordTarget> targets, RecordedP
                      "record_input: [1, 2]}, or arm a master to record its output");
     SUPPLE_TRY(alignRendered(shared_.handoff.latestPlan_.load(std::memory_order_acquire), targets));
     auto setup = recordingSetup(targets, punch);
-    auto rec = std::make_unique<detail::Recorder>(std::move(targets), start_.config_.sampleRate,
-                                                  setup.latency, setup.loop, punch,
-                                                  !shared_.xport.wantPlaying_.load());
+    auto rec = std::make_unique<detail::Recorder>(
+        std::move(targets), start_.config_.sampleRate, setup.latency, setup.loop, punch,
+        !shared_.xport.wantPlaying_.load() || shared_.count.counting_.load());
     rec->setMainThreadWake(start_.mainWake_);
     SUPPLE_TRY(rec->open());
     control().recordingSetup_ = std::move(setup);
@@ -149,9 +149,7 @@ Status Engine::Impl::startRecording(std::vector<RecordTarget> targets, RecordedP
 Result<std::vector<RecordedTake>> Engine::Impl::stopRecording() {
     if (!control().recorderOwned_) {
         if (!control().stoppedTakes_.empty()) return std::exchange(control().stoppedTakes_, {});
-        return Error(
-            "record.stopped", "not recording", {},
-            "start recording with transport.record after arming a track and assigning its input");
+        return detail::notRecording();
     }
     shared_.recording.recorder_.store(nullptr);
     // A callback that entered before the store may still hold the recorder;

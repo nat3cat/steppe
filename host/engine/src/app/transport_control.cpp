@@ -319,6 +319,7 @@ Status TransportControl::start(int countInBars) {
     if (waiting_) renewWait();  // a batch may have changed it since the last service
     SUPPLE_TRY(engine_->preparePlay());
     returnTo(shown(engine_->transport().seconds));
+    playsToRecord_ = false;
     waiting_ = false;
     beginPass();
     startPlaying(countInBars);
@@ -424,13 +425,29 @@ Result<TransportInfo> TransportControl::record() {
                      "transport.stop");
     if (engine_->recording()) return detail::alreadyRecording();
     SUPPLE_TRY(openRecording());
+    if (engine_->playRequested()) return settled();  // punched in: the song goes on as it does
     returnTo(shown(engine_->transport().seconds));
     const FollowedMaster master = client_.followedMaster();
-    waiting_ = master == FollowedMaster::Standing && !engine_->playRequested();
+    waiting_ = master == FollowedMaster::Standing;
+    playsToRecord_ = !waiting_;
     if (waiting_) return settled();
-    if (!engine_->playRequested()) beginPass();
+    beginPass();
     startPlaying(master == FollowedMaster::None ? metronome_.countInBars : 0);
     return settled();
+}
+
+Result<TransportInfo> TransportControl::punchOut() {
+    SUPPLE_TRY(requireEngine());
+    if (!engine_->recording()) return detail::notRecording();
+    // The song was to play for the recording alone, and hasn't begun.
+    if (playsToRecord_ && engine_->transport().countingIn) return halt(true);
+    // The take ends with what has come in. What was played as the command was given is an input
+    // latency away, which no hand notices, and waiting for it would hold up the callers.
+    auto recorded = endRecording();
+    if (!recorded) return std::move(recorded).error();
+    auto info = settled();
+    if (info) info->recorded = std::move(*recorded);
+    return info;
 }
 
 Status TransportControl::openRecording() {

@@ -78,6 +78,11 @@ start. Each change to what would be recorded, a track armed, a route, a latency,
   position at a captured frame, also once the song is back at its own speed. Of them the take keeps those without which
   the lines between the others would miss one by more than 0.25 ms.
 
+**Punching in and out by hand.** `transport.record` while the song plays opens the recording and leaves the transport
+alone: no count-in, and Stop returns to where playback began. The first frames that come in were played to what was heard
+a round trip before, so the take begins there. `transport.record.stop` ends it without a pause. The commit loads a plan
+as any edit does while playing.
+
 A speed other than 1 would put a take in the wrong place, so recording is refused while the playrate, or what still
 sounds of it, isn't 1 (`record.playrate`).
 
