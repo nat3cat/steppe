@@ -77,7 +77,8 @@ launches gives the same samples:
 
 - A MIDI clip is at `(song beat − anchor beat) mod length`, an audio clip at
   `(song sample − anchor sample) mod length`. Audio counts in samples so that a tempo ramp does not move it.
-  Inside the period, a loop window maps the position into the content as an item's loop does.
+  Inside the period, a loop window maps the position into the content as an item's loop does, wherever its take
+  starts. A note that is held where the take starts is struck there, as in an item.
 - The anchor is the song position of the switch. Before it a clip is silent, until a wrap or a seek takes the
   song there. From then on it plays by its phase wherever the song is.
 - A one-shot sounds only within its length after the anchor. After a wrap it stays silent until it is launched

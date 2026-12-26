@@ -78,11 +78,6 @@ Result<ClipItem> itemFromClip(const model::Session& s, const model::Clip& clip,
 void convertTakeEnvelopes(model::EditTxn& t, const model::Session& s, model::Id take,
                           const std::function<double(double)>& pos);
 
-// The length of one pass of a take's content in played time: beats for
-// MIDI, seconds for audio (the source's length over the take's playrate);
-// 0 when it has none.
-double contentLength(const model::Session& s, const model::Take& take);
-
 // Whether launch.commit lays a stretch of `clip` (its active take `take`) as
 // one looped item: its period is its content's pass, from the start, with no
 // loop window inside it and no fade. Otherwise it lays one item per period, and the

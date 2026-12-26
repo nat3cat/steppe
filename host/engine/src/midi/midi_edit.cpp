@@ -426,7 +426,7 @@ Result<NoteContext> NoteEditor::contextOf(const midi::Note& note, bool key, bool
     const std::string at = path_ + "/notes";
     if (target_.frame.clip) {
         const model::Clip& clip = *s_.clips.find(target_.item);
-        return clipNoteContext(clip, *s_.takes.find(target_.take),
+        return clipNoteContext(s_, clip, *s_.takes.find(target_.take),
                                static_cast<int>(target_.frame.ppq), note.start, key, chord, at);
     }
     if (followingTake(s_, target_.item))

@@ -8,6 +8,7 @@
 #include <functional>
 
 #include "supple/model/active_take.h"
+#include "supple/model/clip_window.h"
 #include "supple/model/context.h"
 #include "supple/model/follow.h"
 #include "supple/model/source_mapping.h"
@@ -134,29 +135,18 @@ std::function<std::string(double)> beatOf(const char* what) {
 
 }  // namespace
 
-std::vector<double> clipSoundingBeats(const model::Clip& clip, const model::Take& take, int ppq,
-                                      std::int64_t tick) {
-    std::vector<double> beats;
-    if (ppq <= 0 || !(clip.length > 0)) return beats;
+std::vector<double> clipSoundingBeats(const model::Session& s, const model::Clip& clip,
+                                      const model::Take& take, int ppq, std::int64_t tick) {
+    if (ppq <= 0 || !(clip.length > 0)) return {};
     const model::SourceBeatMapping mapping{take.startOffset,
                                            take.playrate > 0 ? take.playrate : 1.0, 0};
-    const double on = mapping.itemBeat(static_cast<double>(tick) / ppq);
-    const bool looping = clip.loop.on && clip.loop.length > 0;
-    const double from = looping ? clip.loop.start : 0.0;
-    const double window = looping ? clip.loop.length : clip.length;
-    const int passes = looping ? static_cast<int>(std::ceil(clip.length / window - 1e-9)) : 1;
-    if (on < from || on >= from + window) return beats;
-    for (int pass = 0; pass < passes; ++pass) {
-        const double at = pass * window + on - from;
-        if (at < clip.length) beats.push_back(at);
-    }
-    return beats;
+    return model::clipWindow(s, clip, take).all(mapping.itemBeat(static_cast<double>(tick) / ppq));
 }
 
-Result<NoteContext> clipNoteContext(const model::Clip& clip, const model::Take& take, int ppq,
-                                    std::int64_t tick, bool needKey, bool needChord,
-                                    const std::string& path) {
-    std::vector<double> beats = clipSoundingBeats(clip, take, ppq, tick);
+Result<NoteContext> clipNoteContext(const model::Session& s, const model::Clip& clip,
+                                    const model::Take& take, int ppq, std::int64_t tick,
+                                    bool needKey, bool needChord, const std::string& path) {
+    std::vector<double> beats = clipSoundingBeats(s, clip, take, ppq, tick);
     if (beats.empty()) {  // never played: where its content sits, kept inside the clip
         const double on = ppq > 0 ? (static_cast<double>(tick) / ppq - take.startOffset) /
                                         (take.playrate > 0 ? take.playrate : 1.0)

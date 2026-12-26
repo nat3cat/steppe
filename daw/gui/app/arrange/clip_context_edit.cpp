@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <map>
 
+#include "supple/model/active_take.h"
 #include "supple/model/context.h"
 #include "supple/notation/notation.h"
 
@@ -80,45 +81,41 @@ std::vector<model::ContextPoint> withContextPoint(std::vector<model::ContextPoin
     return points;
 }
 
-ClipContextAxis clipContextAxis(const model::Clip& clip) {
+ClipContextAxis clipContextAxis(const model::Session& s, const model::Clip& clip) {
     ClipContextAxis a;
+    if (const model::Take* take = model::activeTake(s, &clip))
+        a.plays = model::clipWindow(s, clip, *take);
+    else
+        a.plays.period = a.plays.length = clip.length;
     a.length = clip.length > 0 ? clip.length : 0.0;
-    a.looping = clip.loop.on && clip.loop.length > 0;
-    a.from = a.looping ? clip.loop.start : 0.0;
-    a.window = a.looping ? clip.loop.length : a.length;
+    a.looping = a.plays.looping;
+    a.from = a.plays.from;
+    a.window = a.plays.length;
     return a;
 }
 
-std::vector<double> ClipContextAxis::soundingBeats(double content) const {
-    // As the engine's clipSoundingBeats, step for step.
-    std::vector<double> beats;
-    if (!(length > 0)) return beats;
-    const int passes = looping ? static_cast<int>(std::ceil(length / window - 1e-9)) : 1;
-    if (content < from || content >= from + window) return beats;
-    for (int pass = 0; pass < passes; ++pass) {
-        const double at = pass * window + content - from;
-        if (at < length) beats.push_back(at);
-    }
-    return beats;
-}
-
 double ClipContextAxis::contextBeat(double content) const {
-    const std::vector<double> beats = soundingBeats(content);
-    if (!beats.empty()) return beats.front();
-    return std::clamp(content, 0.0, std::max(0.0, length - 1.0 / 960.0));
+    return plays.first(content).value_or(
+        std::clamp(content, 0.0, std::max(0.0, length - 1.0 / 960.0)));
 }
 
-std::vector<std::pair<double, std::optional<harmony::Key>>> clipKeySpans(const model::Clip& clip) {
-    const ClipContextAxis axis = clipContextAxis(clip);
+std::vector<std::pair<double, std::optional<harmony::Key>>> clipKeySpans(const model::Session& s,
+                                                                         const model::Clip& clip) {
+    const ClipContextAxis axis = clipContextAxis(s, clip);
     // contextBeat is piecewise: the key it reads can change only at a key
     // point's beat seen directly (outside the window) or through the window
     // (inside it), and where the mapping jumps: the window's edges and the
     // clip's end.
     std::vector<double> cuts{0.0, axis.from, axis.from + axis.window, axis.length};
+    if (axis.plays.begins) {
+        cuts.push_back(*axis.plays.begins);
+        cuts.push_back(*axis.plays.begins + axis.window);
+    }
     for (const model::ContextPoint& p : clip.context)
         if (p.type == model::ContextType::Key) {
             cuts.push_back(p.beat);
             cuts.push_back(p.beat + axis.from);
+            if (axis.plays.begins) cuts.push_back(p.beat - axis.window);
         }
     std::sort(cuts.begin(), cuts.end());
     std::vector<std::pair<double, std::optional<harmony::Key>>> spans{

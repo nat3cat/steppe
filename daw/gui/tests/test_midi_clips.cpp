@@ -430,7 +430,7 @@ TEST_CASE("MIDI editor: a looped clip's chords and keys drag inside its loop") {
 
 TEST_CASE("clip context axis: the roll reads each note's key where midi.edit does") {
     // Pins the roll's reading (gui::ClipContextAxis, clipKeySpans) against
-    // the engine's (clipSoundingBeats, through midi.edit's
+    // the engine's (model::ClipWindow, through midi.edit's
     // transpose_degrees): a D4 every half beat of eight content beats, in a
     // clip six beats long looping content 2 to 5 twice, keyed C major at
     // clip beats 0 and 3 and Eb major at 1 and 4, so each pass reads alike.
@@ -453,9 +453,9 @@ TEST_CASE("clip context axis: the roll reads each note's key where midi.edit doe
     f.exec("clip.set",
            R"({"clip":")" + clip + R"(","length":6,"loop":{"on":true,"start":2,"length":3}})");
     const model::Clip& c = *f.app->head().clips.find(*model::Id::parse(clip));
-    const gui::ClipContextAxis axis = gui::clipContextAxis(c);
-    CHECK(axis.soundingBeats(3.5) == std::vector<double>{1.5, 4.5});
-    CHECK(axis.soundingBeats(1.5).empty());
+    const gui::ClipContextAxis axis = gui::clipContextAxis(f.app->head(), c);
+    CHECK(axis.plays.all(3.5) == std::vector<double>{1.5, 4.5});
+    CHECK(axis.plays.all(1.5).empty());
     REQUIRE(f.editor->open(clip));
     f.frame();
     const auto& s = f.editor->state();

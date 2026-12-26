@@ -9,6 +9,7 @@
 #include "launcher/clip_checks.h"
 #include "launcher/clip_context.h"
 #include "supple/model/audio_warp.h"
+#include "supple/model/clip_window.h"
 #include "supple/model/context.h"
 #include "supple/model/env_shape.h"
 #include "supple/model/follow.h"
@@ -26,22 +27,9 @@ double firstBarBeats(const model::Session& s) {
     return meter.numerator * 4.0 / meter.denominator;
 }
 
-double contentLength(const model::Session& s, const model::Take& take) {
-    const double rate = take.playrate > 0 ? take.playrate : 1.0;
-    if (!take.source) return 0;
-    if (take.source->kind == model::Kind::Midi) {
-        const model::MidiSource* m = s.midi.find(*take.source);
-        if (!m || m->sequence.ppq <= 0) return 0;
-        return static_cast<double>(m->sequence.length) / m->sequence.ppq / rate;
-    }
-    const model::MediaSource* md = s.media.find(*take.source);
-    if (!md || md->sampleRate <= 0) return 0;
-    return static_cast<double>(md->frames) / md->sampleRate / rate;
-}
-
 bool clipLaysAsOneItem(const model::Session& s, const model::Clip& clip, const model::Take& take) {
     const double P = clip.length;
-    const double content = contentLength(s, take);
+    const double content = model::contentLength(s, take);
     const bool wholeLoop = clip.loop.on && std::abs(clip.loop.start) <= 1e-9 * P &&
                            std::abs(clip.loop.length - content) <= 1e-9 * std::max(1.0, P);
     // A clip's fades shape every pass, and an item's only its outer edges.
@@ -230,7 +218,7 @@ Result<ClipItem> itemFromClip(const model::Session& s, const model::Clip& clip,
     item.fadeIn = clip.fadeIn;
     item.fadeOut = clip.fadeOut;
     if (clip.loop.on) {
-        const double content = contentLength(s, take);
+        const double content = model::contentLength(s, take);
         const double tolerance = 1e-9 * std::max(1.0, content);
         if (std::abs(clip.loop.start) > tolerance ||
             std::abs(clip.loop.length - content) > tolerance)
@@ -323,7 +311,7 @@ Result<model::Clip> clipFromItem(model::EditTxn& t, const model::Session& s, Id 
     if (!clip.activeTake && !clip.takes.empty()) clip.activeTake = clip.takes.front();
     if (it.loop && it.activeTake)
         if (const model::Take* active = s.takes.find(*it.activeTake))
-            if (const double content = contentLength(s, *active); content > 0)
+            if (const double content = model::contentLength(s, *active); content > 0)
                 clip.loop = {true, 0.0, content};
     clip.mute = it.mute;
     clip.gainDb = it.gainDb;
@@ -414,7 +402,7 @@ Result<std::vector<Id>> layClipOnTimeline(model::EditTxn& t, const model::Sessio
         // The clip repeats its period; one looping item reproduces that only when the
         // period is the content (loop off, length = content) or whole repeats of it (loop
         // on over the whole content).
-        const double content = contentLength(s, *active);
+        const double content = model::contentLength(s, *active);
         const double times = content > 0 ? clip.length / content : 0;
         const bool whole = times >= 1 - 1e-9 && std::abs(times - std::round(times)) < 1e-9;
         const bool repeats = item.loop ? whole : std::abs(times - 1) < 1e-9;

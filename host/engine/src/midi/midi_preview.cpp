@@ -16,6 +16,7 @@
 #include "render/render_host.h"
 #include "supple/cmd/inline_audio.h"
 #include "supple/engine/music.h"
+#include "supple/model/clip_window.h"
 #include "supple/model/follow.h"
 #include "supple/model/source_mapping.h"
 #include "supple/time/timeline.h"
@@ -95,25 +96,24 @@ Result<Passage> itemPass(const model::Session& song, Id id, std::size_t count,
     return outside();
 }
 
-Result<Passage> clipPass(const model::Clip& clip, const model::Take& take,
+Result<Passage> clipPass(const model::Session& s, const model::Clip& clip, const model::Take& take,
                          const midi::Sequence& seq) {
-    // As in clip_player.cpp, launch from the loop window's beginning. A
-    // clip has no absolute position, so launch it once at project beat 0.
-    const bool looping = clip.loop.on && clip.loop.length > 0;
-    const double from = looping ? clip.loop.start : 0.;
-    const double window = looping ? std::min(clip.length, clip.loop.length) : clip.length;
+    // A clip has no absolute position, so launch it once at project beat 0.
+    const model::ClipWindow window = model::clipWindow(s, clip, take);
+    const double lasts = std::min(window.length, clip.length);
     const model::SourceBeatMapping mapping{take.startOffset, take.playrate > 0 ? take.playrate : 1.,
                                            0};
     Passage p;
     for (const auto& n : seq.notes) {
         const auto beat = [&](std::int64_t tick) {
-            return mapping.itemBeat(static_cast<double>(tick) / seq.ppq) - from;
+            return mapping.itemBeat(static_cast<double>(tick) / seq.ppq);
         };
-        const auto at = beat(n.start), end = std::min(beat(n.start + n.length), window);
-        if (at < 0 || end - at <= 1e-9) return outside();
-        p.add(at, end);
+        const auto at = window.first(beat(n.start));
+        const double end = at ? std::min(*at + beat(n.start + n.length) - beat(n.start), lasts) : 0;
+        if (!at || end - *at <= 1e-9) return outside();
+        p.add(*at, end);
     }
-    if (window + p.first < clip.length) p.next = window + p.first;
+    if (lasts + p.first < clip.length) p.next = lasts + p.first;
     return p;
 }
 
@@ -224,7 +224,7 @@ Result<Work> prepare(EngineApp& app, const Args& a) {
     auto snapshot = local.commit();
     if (!snapshot) return snapshot.error();
     w.snapshot = std::move(*snapshot);
-    auto span = clip ? clipPass(*clip, take, w.snapshot.midi.find(source)->sequence)
+    auto span = clip ? clipPass(w.snapshot, *clip, take, w.snapshot.midi.find(source)->sequence)
                      : itemPass(w.snapshot, picked.item, count, a.pass);
     if (!span) return span.error();
     SUPPLE_TRY(window(s, a, picked.origin + span->pass * picked.period, *span, cfg));

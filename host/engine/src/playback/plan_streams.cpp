@@ -145,10 +145,10 @@ void playerRuns(const ClipPlayer& pl, std::int64_t pad, std::int64_t from, std::
         // One read by period plays on past its end while it fades out (heldPass).
         if (pl.periodItems && phase + count == pl.periodFrames) count += pad;
         if (!pl.loopOn) return visit(pl.audio.offset + phase, count, ahead + in);
-        eachPass(phase, count, pl.loopFrames,
-                 [&](std::int64_t first, std::int64_t run, std::int64_t into) SUPPLE_RT {
-                     visit(pl.audio.offset + pl.loopStartFrames + first, run, ahead + in + into);
-                 });
+        const std::int64_t base = pl.loopsWhole ? 0 : pl.audio.offset + pl.loopStartFrames;
+        eachPass(pl.loopsWhole ? pl.audio.offset + phase : phase, count, pl.loopFrames,
+                 [&](std::int64_t first, std::int64_t run, std::int64_t into)
+                     SUPPLE_RT { visit(base + first, run, ahead + in + into); });
     };
     eachPass(from, to - from, pl.periodFrames, phases);
 }

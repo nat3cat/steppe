@@ -383,7 +383,8 @@ class NotationReader {
         const double beat = static_cast<double>(tick) / ppq;
         if (heard_) return model::songNamePlace(s_, start_ + beat);
         if (!clip_) return model::writtenNamePlace(s_, take_, start_, beat);
-        const auto sounds = detail::clipSoundingBeats(*clip_, take_, static_cast<int>(ppq), tick);
+        const auto sounds =
+            detail::clipSoundingBeats(s_, *clip_, take_, static_cast<int>(ppq), tick);
         if (!sounds.empty()) return model::clipNamePlace(*clip_, sounds.front());
         const double content = model::notePlace(take_, 0.0, beat).songBeat;
         return model::clipNamePlace(

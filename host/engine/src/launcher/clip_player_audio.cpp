@@ -85,8 +85,7 @@ void playerFrame(const ClipPlayer& pl, std::int64_t anchor, bool unanchored, std
     const std::int64_t phase = held != INT64_MIN
                                    ? q - held * pl.periodFrames
                                    : (q % pl.periodFrames + pl.periodFrames) % pl.periodFrames;
-    const std::int64_t content = pl.loopOn ? pl.loopStartFrames + phase % pl.loopFrames : phase;
-    const std::int64_t f = c.offset + content;
+    const std::int64_t f = pl.frameAt(phase);
     if (c.data->empty() || f < 0 || f >= c.data->frames()) return;
     float l = c.data->sample(0, f, miss);
     float r = c.data->channels() > 1 ? c.data->sample(1, f, miss) : l;
@@ -135,9 +134,8 @@ struct PlayerSource {
         if (period != INT64_MIN && k != period) return 0;
         if (s >= until) return 0;
         const std::int64_t phase = q - k * pl.periodFrames;
-        const std::int64_t content = pl.loopOn ? pl.loopStartFrames + phase % pl.loopFrames : phase;
         const SourceAudio& audio = *pl.audio.data;
-        const std::int64_t frame = pl.audio.offset + content;
+        const std::int64_t frame = pl.frameAt(phase);
         if (frame < 0 || frame >= audio.frames()) return 0;
         return audio.sample(std::min(channel, audio.channels() - 1), frame, miss);
     }

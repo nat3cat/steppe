@@ -19,6 +19,7 @@
 #include "playback/plan_takes.h"
 #include "rack/rack_process.h"
 #include "supple/model/active_take.h"
+#include "supple/model/clip_window.h"
 #include "supple/model/note_gain.h"
 #include "supple/model/source_mapping.h"
 
@@ -30,69 +31,58 @@ int rank(const host::Event& e) {
     return e.kind == host::Event::Kind::NoteOff ? 0 : e.kind == host::Event::Kind::NoteOn ? 2 : 1;
 }
 
-// A MIDI clip's events over its period: each pass of the loop window (or the
-// content from the take's start), notes cut at the window's and the
-// period's end, sorted by beat with offs before controls before ons. `gain` is
-// on their strength (model::noteGain).
-void midiEvents(ClipPlayer& pl, const model::Clip& clip, Id clipId, const model::Take& take,
-                const model::MidiSource& src, double gain, std::int32_t& nextId) {
+// A MIDI clip's events over its period, as model::ClipWindow has them, sorted by
+// beat with offs before controls before ons. `gain` is on their strength
+// (model::noteGain).
+void midiEvents(ClipPlayer& pl, const Session& s, const model::Clip& clip, Id clipId,
+                const model::Take& take, const model::MidiSource& src, double gain,
+                std::int32_t& nextId) {
     const midi::Sequence& seq = src.sequence;
     if (seq.ppq <= 0 || !(clip.length > 0)) return;
     const model::SourceBeatMapping mapping{take.startOffset,
                                            take.playrate > 0 ? take.playrate : 1.0, 0};
-    const double period = clip.length;
-    const bool looping = clip.loop.on && clip.loop.length > 0;
-    const double from = looping ? clip.loop.start : 0.0;
-    const double window = looping ? clip.loop.length : period;
-    const int passes = looping ? static_cast<int>(std::ceil(period / window - 1e-9)) : 1;
-    for (int r = 0; r < passes; ++r) {
-        const double base = r * window;
-        for (const midi::Note& n : seq.notes) {
-            if (gain == 0) break;
-            const double on = mapping.itemBeat(static_cast<double>(n.start) / seq.ppq);
-            if (on < from || on >= from + window) continue;
-            const double at = base + on - from;
-            if (at >= period) continue;
-            const double offContent = std::min(
-                mapping.itemBeat(static_cast<double>(n.start + n.length) / seq.ppq), from + window);
-            const double off = std::min(base + offContent - from, period);
-            if (!(off - at > 1e-9)) continue;
-            ClipEvent a;
-            a.beat = a.start = at;
-            a.origin = {kClipOrigin | clipId.n,
-                        clip.activeTake->n,
-                        take.source->n,
-                        n.start,
-                        r,
-                        false,
-                        static_cast<std::int16_t>(n.pitch)};
-            a.turned = !n.turns.empty();
-            a.sourceRow = static_cast<std::uint32_t>(&n - seq.notes.data()) + 1;
-            a.event.kind = host::Event::Kind::NoteOn;
-            a.event.channel = n.channel;
-            a.event.key = n.pitch;
-            a.event.noteId = nextId++;
-            a.event.velocity = model::noteStrength(n.velocity, gain);
-            pl.events.push_back(a);
-            ClipEvent b = a;
-            b.sourceRow = 0;
-            b.turned = false;
-            b.beat = off;
-            b.event.kind = host::Event::Kind::NoteOff;
-            b.event.velocity = n.offVelocity / 127.0;
-            pl.events.push_back(b);
-        }
-        for (const midi::Control& c : seq.controls) {
-            const double t = mapping.itemBeat(static_cast<double>(c.tick) / seq.ppq);
-            if (t < from || t >= from + window) continue;
-            const double at = base + t - from;
-            if (at >= period) continue;
+    const auto content = [&](std::int64_t tick) {
+        return mapping.itemBeat(static_cast<double>(tick) / seq.ppq);
+    };
+    const model::ClipWindow window = model::clipWindow(s, clip, take);
+    for (const midi::Note& n : seq.notes) {
+        if (gain == 0) break;
+        window.eachNote(content(n.start), content(n.start + n.length),
+                        [&](int pass, double at, double off) {
+                            if (!(off - at > 1e-9)) return;
+                            ClipEvent a;
+                            a.beat = a.start = at;
+                            a.origin = {kClipOrigin | clipId.n,
+                                        clip.activeTake->n,
+                                        take.source->n,
+                                        n.start,
+                                        pass,
+                                        false,
+                                        static_cast<std::int16_t>(n.pitch)};
+                            a.turned = !n.turns.empty();
+                            a.sourceRow = static_cast<std::uint32_t>(&n - seq.notes.data()) + 1;
+                            a.event.kind = host::Event::Kind::NoteOn;
+                            a.event.channel = n.channel;
+                            a.event.key = n.pitch;
+                            a.event.noteId = nextId++;
+                            a.event.velocity = model::noteStrength(n.velocity, gain);
+                            pl.events.push_back(a);
+                            ClipEvent b = a;
+                            b.sourceRow = 0;
+                            b.turned = false;
+                            b.beat = off;
+                            b.event.kind = host::Event::Kind::NoteOff;
+                            b.event.velocity = n.offVelocity / 127.0;
+                            pl.events.push_back(b);
+                        });
+    }
+    for (const midi::Control& c : seq.controls)
+        for (const double at : window.all(content(c.tick))) {
             ClipEvent ev;
             ev.beat = ev.start = at;
             ev.event = controlEvent(c);
             pl.events.push_back(ev);
         }
-    }
     std::stable_sort(
         pl.events.begin(), pl.events.end(), [](const ClipEvent& a, const ClipEvent& b) {
             return a.beat < b.beat || (a.beat == b.beat && rank(a.event) < rank(b.event));
@@ -172,7 +162,7 @@ bool clipPlaysPitched(const Session& s, Id clipId) {
     if (!src) return false;
     ClipPlayer pl;
     std::int32_t nextId = 0;
-    midiEvents(pl, *clip, clipId, *take, *src, 1, nextId);
+    midiEvents(pl, s, *clip, clipId, *take, *src, 1, nextId);
     return std::any_of(pl.events.begin(), pl.events.end(), [](const ClipEvent& e) {
         return e.event.kind == host::Event::Kind::NoteOn && e.event.channel != 9;
     });
@@ -213,8 +203,8 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
                     return tc.clipChain && tc.item == id && tc.noteTarget >= 0;
                 });
             if (src)
-                midiEvents(pl, clip, id, *take, *src, own ? 1 : model::noteGain(clip.gainDb, *take),
-                           nextId);
+                midiEvents(pl, s, clip, id, *take, *src,
+                           own ? 1 : model::noteGain(clip.gainDb, *take), nextId);
             pl.chase = chaseIndexOf(pl.events);
             // Following live: what placement would follow, by tables within the
             // budget, else by its key, else as written.
@@ -237,7 +227,7 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
             pl.periodItems = take && !clipLaysAsOneItem(s, clip, *take);
             pl.loopStartFrames = time::samplesAt(clip.loop.start, p.rate);
             pl.loopFrames = time::samplesAt(clip.loop.length, p.rate);
-            if (pl.loopOn && pl.loopFrames <= 0) pl.loopOn = false;
+            pl.loopsWhole = take && model::clipWindow(s, clip, *take).begins;
             const auto found = prepared && clip.activeTake
                                    ? prepared->takes.find(*clip.activeTake)
                                    : std::map<Id, PreparedSource>::const_iterator{};
@@ -255,10 +245,12 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
                     c.take = *clip.activeTake;
                     c.data = found->second.data;
                     c.offset = time::samplesAt(take->startOffset, p.rate / variant.speed());
+                    if (pl.loopsWhole) pl.loopFrames = c.data->frames();
                     c.mode = take->channelMode;
                     c.level = levelOf(clip.gainDb, *take, clip.fadeIn, clip.fadeOut, p.rate);
                 }
             }
+            if (pl.loopOn && pl.loopFrames <= 0) pl.loopOn = false;
             // A period that is not whole beats drifts from the bar grid.
             const double beats = clip.length * tm.bpmAt(0) / 60.0;
             if (std::abs(beats - std::round(beats)) > 0.01)
@@ -352,7 +344,7 @@ void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
                 ? s.midi.find(*take->source)
                 : nullptr;
         if (src)
-            midiEvents(pl, clip, e.id, *take, *src, model::noteGain(clip.gainDb, *take), nextId);
+            midiEvents(pl, s, clip, e.id, *take, *src, model::noteGain(clip.gainDb, *take), nextId);
         pl.chase = chaseIndexOf(pl.events);
         // The feed takes the notes as the track sounds them: the same tables
         // as its player (compileClipPlayers, which warns of the budget).
@@ -404,6 +396,7 @@ void addRetiring(Plan& to, const Plan& from) {
             r.loopStartFrames = pl.loopStartFrames;
             r.loopFrames = pl.loopFrames;
             r.loopOn = pl.loopOn;
+            r.loopsWhole = pl.loopsWhole;
             n.retiring.push_back(std::move(r));
         }
         // A node left without players has no launch buffers of its own.

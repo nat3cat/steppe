@@ -148,7 +148,8 @@ void loadPlaces(RollModel& m, const std::shared_ptr<const model::Session>& sessi
     if (owner.clip) {
         m.writtenPlace = [session, id](double rollBeat) {
             const model::Clip& clip = *session->clips.find(id);
-            return model::clipNamePlace(clip, clipContextAxis(clip).contextBeat(rollBeat));
+            return model::clipNamePlace(clip,
+                                        clipContextAxis(*session, clip).contextBeat(rollBeat));
         };
         return;
     }
@@ -235,9 +236,9 @@ void loadBars(RollModel& m, std::shared_ptr<const time::TimeMap> timeMap) {
 // A clip has no place in time: it reads its own context (ADR-0098) through
 // its loop window, as midi.edit does, so the shading, the spelling and a
 // degree drag's preview agree with what the engine commits.
-void loadClipContext(RollModel& m, const model::Clip& clip) {
-    const ClipContextAxis axis = clipContextAxis(clip);
-    for (const auto& [beat, key] : clipKeySpans(clip)) m.keys.push_back(keySpan(beat, key));
+void loadClipContext(RollModel& m, const model::Session& s, const model::Clip& clip) {
+    const ClipContextAxis axis = clipContextAxis(s, clip);
+    for (const auto& [beat, key] : clipKeySpans(s, clip)) m.keys.push_back(keySpan(beat, key));
     m.contextShift = axis.from;
     m.contextEnd = axis.from + axis.shownEnd();
     for (const model::ContextPoint& p : clip.context) {
@@ -459,7 +460,7 @@ Result<RollModel> loadRoll(const model::Session& session, const std::string& ite
         loadSounding(m, held, *owner, *id, options.pass);
     loadBars(m, session.timeMap);
     if (m.clip)
-        loadClipContext(m, *owner->clip);
+        loadClipContext(m, session, *owner->clip);
     else
         loadSongContext(m, session);
     if (!m.clip && !owner->take->context.empty()) loadTakeContext(m, *owner->take);

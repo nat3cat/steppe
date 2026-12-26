@@ -64,7 +64,7 @@ std::optional<double> MidiEditor::contextBeatAt(double stripBeat) const {
     if (!owner) return std::nullopt;
     if (state_.audio) return 0.0;  // an audio clip holds one point, a key at its start
     if (owner->clip) {
-        const ClipContextAxis axis = clipContextAxis(*owner->clip);
+        const ClipContextAxis axis = clipContextAxis(app_.head(), *owner->clip);
         const double beat = stripBeat - axis.from;
         if (!axis.looping || (beat >= -1e-9 && beat < axis.shownEnd() - 1e-9))
             return std::max(0.0, beat);

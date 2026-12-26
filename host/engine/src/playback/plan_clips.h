@@ -166,6 +166,16 @@ struct ClipPlayer {
     Clip audio;
     std::int64_t periodFrames = 0, loopStartFrames = 0, loopFrames = 0;
     bool loopOn = false;
+    // The loop is over the whole file, and goes on from its end to its beginning
+    // wherever the take starts (model::ClipWindow).
+    bool loopsWhole = false;
+    // The frame of the file at `phase` samples into the period.
+    std::int64_t frameAt(std::int64_t phase) const SUPPLE_RT {
+        if (!loopOn) return audio.offset + phase;
+        if (!loopsWhole) return audio.offset + loopStartFrames + phase % loopFrames;
+        const std::int64_t frame = (audio.offset + phase) % loopFrames;
+        return frame < 0 ? frame + loopFrames : frame;
+    }
     // launch.commit lays it one item per period (clipLaysAsOneItem false): on
     // a playrate plan each period is read alone, as its item is.
     bool periodItems = false;
