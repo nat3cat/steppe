@@ -594,6 +594,7 @@ TEST_CASE("the reference is the agent's: public commands, pattern labels and typ
     for (const auto& tool : tools.asArray()) {
         if (tool.find("name")->asString() != "toy_peek") continue;
         listed = true;
+        CHECK_FALSE(tool.find("inputSchema")->find("title"));  // the tool has its name
         const auto& input = *tool.find("inputSchema")->find("properties");
         CHECK(input.find("hash")->find("description")->asString() == "the hash from toy.get");
         CHECK_FALSE(input.find("side")->find("description"));

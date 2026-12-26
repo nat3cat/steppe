@@ -287,6 +287,8 @@ json::Value mcpTool(const CommandMetadata& info, json::Value input) {
             field.value["description"] = std::move(updated);
             if (said) field.value.asObject().erase("x-unit-strings");
         }
+    // The schema's own name only repeats the tool's, in a list every client reads whole.
+    if (input.isObject()) input.asObject().erase("title");
     tool["inputSchema"] = std::move(input);
     tool["annotations"] = json::Value::object();
     tool["annotations"]["readOnlyHint"] = info.kind == Kind::Query;
