@@ -151,6 +151,9 @@ one id in several places the first wins, and the others are `shadowed`.
   --scan`), which has 20 s and 1 MiB for its answer. A plug-in that crashes or
   hangs there is an entry in the report, not in the app. Up to four are read at
   once; the list and the report keep the order of the search path.
+- **A scan in the background ends when it is cancelled** (`job.cancel`, another
+  project, quitting), also while a plug-in hangs. What it had read stays in the
+  cache, and what it cut off has not failed.
 - **The outcome is cached, failures included**, until a file of the module
   changes in size or time. A person who asks for a rescan means the failed ones too
   (`Rescan::Failed`): a slow first start is no reason to stay hidden.

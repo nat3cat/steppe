@@ -4,6 +4,7 @@
 #include <supple/product.h>
 #include <supple/test/result.h>
 #include "../../../../tests/file_platform.h"
+#include "../../../clap-host/tests/preset_files.h"
 
 #include <clocale>
 #include <cmath>
@@ -2792,6 +2793,39 @@ TEST_CASE("plugin.scan in the background returns at once and installs the catalo
         REQUIRE_MESSAGE(status == "done", json::writeCompact(last));
     }
     CHECK(run(bus, "plugin.list", "{}")["plugins"].size() == before);
+}
+
+TEST_CASE("a background scan held up by a plug-in that hangs ends when it is cancelled") {
+    namespace fs = std::filesystem;
+    Workdir dir;
+    host::setBridgeExecutable(BRIDGE_PATH);
+    AppOptions options;
+    options.workdir = dir.path;
+    options.pluginPath = {dir.path / "plugins"};
+    fs::create_directories(options.pluginPath.front());
+    fs::copy_file(SCAN_HANG_PATH, options.pluginPath.front() / "hang.clap");
+    const fs::path log = dir.path / "calls";
+    const preset_files::Variable logged("SUPPLE_SCAN_FIXTURE_LOG", log.string());
+    {
+        auto app = createApp(options);
+        EngineRegistry registry;
+        cmd::Dispatcher bus(registry, *app);
+        const auto job = run(bus, "plugin.scan", R"({"wait": false})")["job"].asString();
+        while (!fs::exists(log)) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        run(bus, "job.cancel", R"({"job": ")" + job + R"("})");
+        CHECK(run(bus, "job.status", R"({"job": ")" + job + R"("})")["status"].asString() ==
+              "cancelled");
+        // Quitting ends one that nobody cancelled.
+        const auto next = run(bus, "plugin.scan", R"({"wait": false})")["job"].asString();
+        CHECK(next != job);
+    }
+    // Neither waited for the plug-in's time to be up, which is remembered as its failure.
+    std::error_code ec;
+    for (const auto& record :
+         fs::directory_iterator(paths::cache() / product::kSlug / "plugin-scan", ec)) {
+        const auto text = readTextFile(record.path());
+        CHECK((!text || text->find(dir.path.filename().string()) == std::string::npos));
+    }
 }
 
 namespace {

@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -50,6 +51,9 @@ struct ScanOptions {
     // Supervise every module, stock ones too, and refuse when the bridge is
     // missing: a scan off the main thread must not load a plug-in in process.
     bool superviseAll = false;
+    // Asked while it runs, from its threads. True ends the scan, and what it was still reading is
+    // not remembered as failed.
+    std::function<bool()> cancelled = {};
 };
 struct ScanFailure {
     std::filesystem::path module;

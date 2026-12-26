@@ -238,7 +238,8 @@ ReaderTask scanTask(const fs::path& module, const ScanOptions& options) {
             "scan",
             "rescan to try it again",
             options.timeoutMs,
-            options.maxOutputBytes};
+            options.maxOutputBytes,
+            options.cancelled};
 }
 
 Result<std::vector<PluginInfo>> supervise(const fs::path& executable, const fs::path& module,
@@ -446,13 +447,15 @@ void writeCache(Module& m) {
         m.warning = written.error();
 }
 
+bool cancelled(const ScanOptions& options) { return options.cancelled && options.cancelled(); }
+
 // Reads each module in a bridge of its own, several at once. Most of the time of a first scan is
 // the plug-ins' own start.
 void readInBridges(std::span<Module* const> modules, const fs::path& bridge,
                    const ScanOptions& options) {
     std::atomic<std::size_t> next{0};
     const auto work = [&] {
-        for (std::size_t k = next++; k < modules.size(); k = next++) {
+        for (std::size_t k = next++; k < modules.size() && !cancelled(options); k = next++) {
             modules[k]->outcome = supervise(bridge, modules[k]->path, options);
             writeCache(*modules[k]);
         }
@@ -520,7 +523,7 @@ Result<std::vector<PluginInfo>> scan(std::span<const fs::path> paths, const Scan
     if (appScan && sessions) omitRetiredCopies(files, *stock, *sessions);
     std::vector<Module> all(files.size());
     std::vector<Module*> supervised;
-    for (std::size_t k = 0; k < files.size(); ++k) {
+    for (std::size_t k = 0; k < files.size() && !cancelled(options); ++k) {
         Module& m = all[k];
         m.path = files[k];
         const bool ours = (stock && m.path.parent_path() == *stock) ||
@@ -547,6 +550,7 @@ Result<std::vector<PluginInfo>> scan(std::span<const fs::path> paths, const Scan
             supervised.push_back(&m);
     }
     readInBridges(supervised, bridge, options);
+    if (cancelled(options)) return Error("host.scan.cancelled", "the scan was cancelled");
 
     std::vector<PluginInfo> plugins;
     for (Module& m : all) {

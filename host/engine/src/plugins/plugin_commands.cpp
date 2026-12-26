@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 // Plug-in catalogue commands.
 #include <algorithm>
+
+#include "app/background_job.h"
 #include "commands/command_helpers.h"
 #include "plugins/plugin_inspect.h"
 #include "supple/base/ascii.h"
@@ -123,12 +125,15 @@ std::string scanInBackground(EngineApp& engine, Context& ctx) {
     const auto& configured = engine.options().pluginPath;
     engine.startJob(
         [&engine, &jobs, &dispatcher = ctx.service<cmd::Dispatcher>(), id = running,
-         paths = configured.empty() ? host::defaultSearchPath() : configured](supple::StopToken) {
+         paths = configured.empty() ? host::defaultSearchPath() : configured](StopToken stop) {
+            const JobRun run(jobs, id, std::move(stop));
             host::ScanReport report;
             host::ScanOptions options;
             options.superviseAll = true;  // nothing loads in this thread
             options.retryFailed = true;
+            options.cancelled = [&run] { return run.cancelled(); };
             auto found = host::scan(paths, options, &report);
+            if (run.cancelled()) return;
             if (!found) {
                 (void)jobs.fail(id, std::move(found).error());
                 return;
@@ -136,6 +141,7 @@ std::string scanInBackground(EngineApp& engine, Context& ctx) {
             dispatcher.post("plugin.scan.done",
                             [&engine, &jobs, id, list = std::move(*found),
                              report = std::move(report)]() mutable -> Status {
+                                if (jobs.cancelled(id)) return {};
                                 auto result = json::Value::object(
                                     {{"plugins", static_cast<std::int64_t>(list.size())}});
                                 engine.plugins().install(std::move(list), std::move(report));
@@ -171,8 +177,8 @@ void addPluginScan(cmd::Registry& registry) {
         "Reads new and changed plug-ins, and tries those that failed again. wait: false "
         "scans in the background (every module in its own process) and returns at once "
         "with the current list (empty before the first scan) and the scan's job; the "
-        "catalogue changes when the job is done. A background scan already running is "
-        "returned instead of a second one.";
+        "catalogue changes when the job is done, and stays as it was if the job is cancelled. A "
+        "background scan already running is returned instead of a second one.";
     c.tags = {"plugin"};
     c.args = schema::object<ScanArgs>("plugin_scan_args")
                  .field("wait", &ScanArgs::wait,

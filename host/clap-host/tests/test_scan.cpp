@@ -56,13 +56,15 @@ struct ScanTest {
         fs::copy_file(source, target);
         return target;
     }
-    std::map<int, int> calls() {
+    // How often a scanner ran each mode of a fixture. `ended`: every one of them is over.
+    std::map<int, int> calls(bool ended = true) {
         std::ifstream log(dir / "calls");
         std::map<int, int> counts;
         int mode;
         long pid;
         while (log >> mode >> pid) {
             ++counts[mode];
+            if (!ended) continue;
             int status = 0;
             errno = 0;
             CHECK(::waitpid(static_cast<pid_t>(pid), &status, WNOHANG) == -1);
@@ -91,6 +93,28 @@ std::size_t fdCount() {
     return count;
 }
 }  // namespace
+
+TEST_CASE("a scan that nobody waits for ends at once and remembers nothing of what it cut off") {
+    ScanTest fixture;
+    const std::vector<fs::path> paths{fixture.copy(SCAN_GOOD_PATH, "good.clap"),
+                                      fixture.copy(SCAN_HANG_PATH, "hang.clap")};
+    fixture.options.atOnce = 1;
+    // Cancelled when the hanging one's module runs, long before its time is up.
+    fixture.options.cancelled = [&] { return callsOf(fixture.calls(false), 2) > 0; };
+    ScanReport report;
+    const auto stopped = requireError(scan(paths, fixture.options, &report));
+    CHECK(stopped.code == "host.scan.cancelled");
+    CHECK(callsOf(fixture.calls(), 2) == 1);  // and its process is gone
+    // What it had read stays known. What was cut off has not failed: it is read again.
+    fixture.options.cancelled = {};
+    fixture.options.timeoutMs = kShortScanMs;
+    REQUIRE(scan(paths, fixture.options, &report));
+    CHECK(report.cachedModules == 1);
+    REQUIRE(report.failures.size() == 1);
+    CHECK(report.failures[0].module.filename() == "hang.clap");
+    CHECK_FALSE(report.failures[0].cached);
+    CHECK(callsOf(fixture.calls(), 0) == 1);
+}
 
 TEST_CASE("supervised scan isolates entry crashes/hangs and caches results until touch") {
     ScanTest fixture;
