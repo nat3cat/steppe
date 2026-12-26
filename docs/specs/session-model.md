@@ -57,11 +57,11 @@ beat but lasts in seconds. A beat is a quarter note, whatever the meter.
 
 **Audio in beats is stretched with the tempo**, if the command that changes it is told so (`audio: "stretch"` of
 `tempo.set` and `transport.playrate.apply-to-tempo`; the interface says it). Every beat of the item then plays the audio
-it did, at the same pitch, and its fades are as many beats long: the takes get another `playrate`, and stretch markers
-where the tempo changes inside the item, or inside another that plays a file of the same recording at that time. A loop
-and a take that doesn't keep its pitch have none, so they are stretched evenly, with a warning. Without the argument
-audio keeps its speed, and `tempo.audio` names the items that no longer last as long as their audio did
-(`model::followTempo`, `host/engine/tests/edits/test_tempo_follow.cpp`).
+it did, at the same pitch if the take keeps it, and its fades are as many beats long: the takes get another `playrate`,
+and stretch markers where the tempo changes inside the item, or inside another that plays a file of the same recording
+at that time. A loop has none, nor has a take that is transposed by its speed, so they are stretched evenly, with a
+warning. Without the argument audio keeps its speed, and `tempo.audio` names the items that no longer last as long as
+their audio did (`model::followTempo`, `host/engine/tests/edits/test_tempo_follow.cpp`).
 
 **The transport's places are in the project's timebase.** With `beats` the loop, the punch range, the position and the
 one that stop returns to stay on their beats when the tempo changes, also while the song plays (`TransportControl`,
@@ -432,6 +432,7 @@ What a file older than a version needs is in `migration.cpp` and nowhere else, b
 | 2.19 | envelopes on a clip's effects in song time | in the clip's own time |
 | 2.32 | stretch markers that an item that loops did not play | no markers, with a warning |
 | 2.32 | a warped take that was [stretched](playrate.md#stretched-together) otherwise than its recording is now | `recording: unknown` on its file |
+| 2.33 | stretch markers of a take whose pitch follows its speed, which did not play | no markers, with a warning |
 | 2.33 | a gain on MIDI that the track's instrument plays, which was not heard | no gain, with a warning. A take with an effect that may itself play the notes keeps it, with a warning |
 | 2.33 | a plug-in's state read while an envelope moved a parameter | the same, with the parameter in `displaced` |
 

@@ -36,11 +36,12 @@ void followOrWarn(cmd::Context& ctx, model::EditTxn& t, const model::Session& be
     }
     const auto followed = model::followTempo(t, before);
     if (!followed.evenly.empty())
-        ctx.warn("tempo.audio",
-                 "the tempo changes inside " + named(followed.evenly) +
-                     ", whose audio loops or does not keep its pitch: it is stretched evenly, so "
-                     "that only its ends are in time",
-                 "/audio", "split the items where the tempo changes (item.split)");
+        ctx.warn(
+            "tempo.audio",
+            "the tempo changes inside " + named(followed.evenly) +
+                ", whose audio loops or is transposed by its speed: it is stretched evenly, so "
+                "that only its ends are in time",
+            "/audio", "split the items where the tempo changes (item.split)");
     if (!followed.beyond.empty())
         ctx.warn("tempo.audio",
                  "the audio of " + named(followed.beyond) +

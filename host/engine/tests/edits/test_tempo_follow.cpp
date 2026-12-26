@@ -212,6 +212,10 @@ TEST_CASE("audio stays on the beats where the tempo changes inside its item, and
     std::string points;
     SUBCASE("at once") { points = R"([{"beat":0,"bpm":120},{"beat":1.5,"bpm":90}])"; }
     SUBCASE("by and by") { points = R"([{"beat":0,"bpm":150,"ramp":true},{"beat":3,"bpm":70}])"; }
+    SUBCASE("in one that is played like a tape") {
+        points = R"([{"beat":0,"bpm":120},{"beat":1.5,"bpm":90}])";
+        h.run("take.set", R"({"take":"tk_2","preserve_pitch":false})");
+    }
     SUBCASE("in an item with a marker of its own") {
         points = R"([{"beat":0,"bpm":120},{"beat":1.5,"bpm":90}])";
         h.run("take.stretch.add", R"({"take":"tk_2","source_pos":0.55,"item_pos":0.5})");
@@ -236,8 +240,8 @@ TEST_CASE("audio stays on the beats where the tempo changes inside its item, and
 TEST_CASE("audio that cannot bend is stretched evenly, and the answer says so") {
     Song h;
     SUBCASE("a loop") { h.run("item.set", R"({"item":"it_2","loop":true,"length":8})"); }
-    SUBCASE("one that is played like a tape") {
-        h.run("take.set", R"({"take":"tk_2","preserve_pitch":false})");
+    SUBCASE("one that is transposed by its speed") {
+        h.run("take.set", R"({"take":"tk_2","preserve_pitch":false,"pitch":2})");
     }
     const double end = h.item().length, source = h.sourceAt(end);
     CHECK(warning(h.tempo(R"([{"beat":0,"bpm":120},{"beat":1,"bpm":100}])")).find("it_2") !=

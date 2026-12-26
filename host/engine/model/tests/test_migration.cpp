@@ -324,9 +324,8 @@ TEST_CASE("a 2.31 file: what a loop didn't play of a warp is gone, and it sounds
     const Session old = opened(file("31", sections), &warnings);
     CHECK(markers(old, 1) == 0);
     CHECK(old.takes.find({Kind::Take, 1})->startOffset == .1);
-    CHECK(markers(old, 2) == 1);  // no warp plays without preserved pitch, in any item
     CHECK(markers(old, 3) == 2);
-    REQUIRE(warnings.size() == 1);
+    REQUIRE(warnings.size() == 2);
     CHECK(warnings[0].code == "project.loop_unwarped");
     CHECK(warnings[0].path == "/takes/tk_1/stretch_markers");
     CHECK(warnings[0].message.find("Break") != std::string::npos);
@@ -336,10 +335,19 @@ TEST_CASE("a 2.31 file: what a loop didn't play of a warp is gone, and it sounds
     CHECK(printed.tracks.find({Kind::Track, 1})->freeze);
     CHECK(markers(printed, 1) == 0);
     CHECK(warned(warnings, "project.loop_unwarped"));
-    // Saved by this build, a loop has them because it plays them.
+    // Later a loop has them because it plays them, but a take whose pitch follows its speed didn't.
     warnings.clear();
-    const Session now = opened(file("32", sections), &warnings);
+    const Session loops = opened(file("32", sections), &warnings);
+    CHECK(markers(loops, 1) == 2);
+    CHECK(markers(loops, 2) == 0);
+    CHECK(markers(loops, 3) == 2);
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings[0].code == "project.tape_unwarped");
+    CHECK(warnings[0].path == "/takes/tk_2/stretch_markers");
+    warnings.clear();
+    const Session now = opened(file("33", sections), &warnings);
     CHECK(markers(now, 1) == 2);
+    CHECK(markers(now, 2) == 1);
     CHECK(warnings.empty());
 }
 

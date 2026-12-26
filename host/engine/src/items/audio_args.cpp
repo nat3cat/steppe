@@ -70,10 +70,10 @@ void keepClipLoop(model::EditTxn& t, const model::Session& before, Id id) {
 
 Status checkWarpable(const model::Session& s, Id id) {
     const auto* take = s.takes.find(id);
-    if (!take || !model::takeOwner(s, id) || !take->preservePitch ||
-        take->pitchMode != "signalsmith")
-        return Error("warp.mode", "warping needs pitch-preserving audio", "/take",
-                     "set preserve_pitch true and pitch_mode signalsmith with take.set");
+    if (!take || !model::takeOwner(s, id) || !model::warpable(*take))
+        return Error("warp.mode",
+                     "stretch markers can't move audio whose pitch is shifted by its speed",
+                     "/take", "set pitch 0 or preserve_pitch true with take.set");
     return model::validateWarpMap(*take, "/take");
 }
 

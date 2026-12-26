@@ -125,9 +125,10 @@ converted once at the plan's sample rate (`MediaCache`), in memory or [on the di
 
 ## Warp
 
-Stretch markers map times in the source to times in the item, in straight pieces. A valid map on a take that
-keeps its pitch is rendered into a buffer, which takes that are [stretched together](#stretched-together) share.
-Otherwise the take plays at its scalar speed and the plan warns.
+Stretch markers map times in the source to times in the item, in straight pieces. A valid map is rendered into a
+buffer, which takes that are [stretched together](#stretched-together) share: through the stretcher if the take keeps
+its pitch, else as a tape that runs faster and slower (`renderTape`, 128 taps, exact where it runs at 1). A tape's pitch
+is then its speed's alone. One that is transposed as well plays at its scalar speed, and the plan warns.
 
 - The buffer covers its items, rounded up, so that no last frame is missing between two items that meet.
 - A map that changes nothing, without a pitch shift, copies the samples exactly.

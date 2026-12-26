@@ -359,8 +359,7 @@ TempoFollowed followTempo(EditTxn& t, const Session& before) {
         for (Id takeId : item.takes) {
             if (!isAudio(now, takeId)) continue;
             const Take& take = *now.takes.find(takeId);
-            if (!item.loop && take.preservePitch && take.pitchMode == "signalsmith" &&
-                validateWarpMap(take)) {
+            if (!item.loop && warpable(take) && validateWarpMap(take)) {
                 parts.push_back({id, takeId, &take, &moved.span, activeWarp(take)});
             } else if (moved.changed) {
                 const double rate = speedOf(take, moved.span.faster());

@@ -324,6 +324,26 @@ Result<Session> dropUnheardWarps(Session s, const ProjectWarnings& warn) {
     return migrated.commit(EditTxn::Source::Migration);
 }
 
+// Before 2.33 a take that didn't keep its pitch was played as if it had no stretch markers. It
+// keeps sounding that way without them.
+Result<Session> dropUnheardTapeWarps(Session s, const ProjectWarnings& warn) {
+    EditTxn migrated(s, 0);
+    bool changed = false;
+    for (const auto& e : s.takes) {
+        const Take& take = *e.value;
+        if (keepsPitch(take) || !activeWarp(take)) continue;
+        migrated.modify<Take>(e.id, [](Take& t) { t.stretchMarkers.clear(); });
+        changed = true;
+        warn("project.tape_unwarped",
+             "removed the stretch markers of " + e.id.str() +
+                 (take.name.empty() ? "" : " (" + take.name + ")") +
+                 ", which had no effect because its pitch follows its speed: it sounds as before",
+             "/takes/" + e.id.str() + "/stretch_markers");
+    }
+    if (!changed) return s;
+    return migrated.commit(EditTxn::Source::Migration);
+}
+
 // Before 2.32 a take with stretch markers was stretched from where its item begins, alone or with
 // its warp peers: a cut was heard, and so was a copy of one microphone without the other. Files
 // whose takes would sound different by now keep that sound.
@@ -576,6 +596,8 @@ Result<Session> migrateSession(Session s, int minor, std::vector<schema::Warning
     if (out && minor < 19) out = placeClipEnvelopes(std::move(*out));
     if (out && minor < 9) out = restoreRackInputs(std::move(*out), warn);
     if (out && minor < 32) out = dropUnheardWarps(std::move(*out), warn);
+    // A tape's markers go first: they are none that keepWarpStarts could hear.
+    if (out && minor < 33) out = dropUnheardTapeWarps(std::move(*out), warn);
     if (out && minor < 32) out = keepWarpStarts(std::move(*out));
     if (out && minor < 33) out = dropUnheardGains(std::move(*out), warn);
     if (out && minor < 33) out = markDisplaced(std::move(*out));

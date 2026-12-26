@@ -11,9 +11,15 @@ namespace supple::model {
 // the pitch ratio when pitch is not preserved (what playback does).
 double audioSpeed(const Take& take);
 Status validateWarpMap(const Take& take, std::string path = {});
-bool activeWarp(const Take& take);
-// Whether two takes play at one speed and pitch. Speeds that came out of a calculation, as a new
-// tempo's do, may differ by its rounding, which even a day of audio does not make a frame of.
+// Whether a take of audio keeps its pitch at every speed, through a stretcher. Else it is played as
+// a tape is, whose pitch follows its speed.
+bool keepsPitch(const Take& take);
+// Whether markers can say how a take is played. A tape's pitch is then its speed's alone.
+bool warpable(const Take& take);
+bool activeWarp(const Take& take);  // whether they do
+// Whether two takes play at one speed and pitch, and both keep it or neither does. Speeds that came
+// out of a calculation, as a new tempo's do, may differ by its rounding, which even a day of audio
+// does not make a frame of.
 bool sameSpeed(const Take& a, const Take& b);
 // Whether the markers are the same, wherever the first is in the source and in the item.
 bool sameShape(const std::vector<StretchMarker>& a, const std::vector<StretchMarker>& b);
@@ -23,7 +29,7 @@ inline constexpr double kMostSlip = .1;
 // Whether audio that keeps its pitch at this speed, or is transposed by these
 // semitones, needs a stretcher.
 bool needsStretcher(double playrate, double pitch);
-// Whether a take of audio goes through one: for its markers, speed or pitch.
+// Whether a take of audio keeps its pitch through one, for its markers, speed or pitch.
 bool stretched(const Take& take);
 // How long the audio is that `take` repeats, in source seconds, if its item
 // loops; else 0.
@@ -63,7 +69,8 @@ void rebaseAudioTake(Take& take, double itemSeconds, double loopSeconds = 0);
 void slipAudioTake(Take& take, double sourceDelta);
 void rateAudioTake(Take& take, double rate);
 // Whether two takes can be stretched as one: their items span the same time and
-// they have the same map, from where each starts in its file.
+// they have the same map, from where each starts in its file, and both keep their
+// pitch or neither does.
 bool warpAlike(const Session& session, const Item& itemA, const Take& a, const Item& itemB,
                const Take& b);
 // Whether the take has hits, and they were found in the audio it plays now. Hits set by hand

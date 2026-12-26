@@ -178,6 +178,76 @@ TEST_CASE("short variable warp is deterministic and preserves linked channel pol
     auto identity = requireValue(warpAudio(input, take, 24000));
     CHECK(bool(identity.channels == input.channels));
 }
+TEST_CASE("a warped tape runs at the speeds its markers ask for") {
+    // Tones as functions, so that the answer is known between the samples too.
+    const auto tone = [](double t) {
+        return .3 * std::sin(2 * 3.141592653589793 * 700 * t) +
+               .2 * std::cos(2 * 3.141592653589793 * 2300 * t);
+    };
+    audio::AudioData input;
+    input.sampleRate = 48000;
+    input.channels.assign(2, std::vector<float>(48000));
+    for (std::size_t i = 0; i < input.frames(); ++i) {
+        input.channels[0][i] = static_cast<float>(tone(double(i) / 48000));
+        input.channels[1][i] = -input.channels[0][i];
+    }
+    model::Take take;
+    take.playrate = 2;
+    take.stretchMarkers = {{0, 0, 0}, {.1, .2, 0}, {.3, .3, 0}, {.5, .5, 0}, {.9, .52, 0}};
+    SUBCASE("without its pitch kept") { take.preservePitch = false; }
+    SUBCASE("resampled") { take.pitchMode = "resample"; }
+    const auto out = requireValue(warpAudio(input, take, 25500));
+    CHECK(bool(out.channels == requireValue(warpAudio(input, take, 25500)).channels));
+    const model::AudioWarpMap map(take);
+    double worst = 0, opposite = 0;
+    for (std::size_t n = 200; n < 25500; ++n) {
+        const double at = double(n) / 48000;
+        const auto left = double(out.channels[0][n]), right = double(out.channels[1][n]);
+        opposite = std::max(opposite, std::abs(left + right));
+        // Where 20 times the speed puts the tones out of hearing, and where that begins and ends.
+        if (std::abs(at - .51) < .015) continue;
+        worst = std::max(worst, std::abs(left - tone(map.sourceAt(at))));
+    }
+    CHECK(worst < 2e-5);
+    CHECK(opposite == 0);
+    for (std::size_t n = 14500; n < 23800; ++n)  // at its own speed, its own samples
+        REQUIRE(out.channels[0][n] == input.channels[0][n]);
+    double loudest = 0;  // 46 kHz and more of it would fold back
+    for (std::size_t n = 24300; n < 24700; ++n)
+        loudest = std::max(loudest, std::abs(double(out.channels[0][n])));
+    CHECK(loudest < .31);
+}
+TEST_CASE("a take whose pitch follows its speed plays its stretch markers") {
+    WarpHost h;
+    warpTone(h);
+    h.run("take.set", R"({"take":"tk_1","preserve_pitch":false})");
+    const auto session = h.app->head();
+    InstancePool pool([](const model::PluginRef&) -> Result<host::PluginInfo> {
+        return Error("test.plugin", "no plugin");
+    });
+    const auto rendered = requireValue(
+        renderOffline(session, pool, {.endSeconds = .9, .projectDir = h.app->projectDir()}));
+    CHECK(rendered.warnings.empty());
+    // As many waves as the source has between the two places.
+    const model::Take& take = *session.takes.find({model::Kind::Take, 1});
+    const double loop =
+        model::loopSeconds(session, *session.items.find({model::Kind::Item, 1}), take);
+    const auto waves = [&](double from, double to) {
+        int crossings = 0;
+        const auto& left = rendered.audio.channels[0];
+        for (auto n = static_cast<std::size_t>(from * 48000); double(n) < to * 48000; ++n)
+            crossings += left[n] < 0 && left[n + 1] >= 0;
+        return crossings /
+               (model::audioSourceAt(take, to, loop) - model::audioSourceAt(take, from, loop));
+    };
+    CHECK(waves(.02, .28) == doctest::Approx(waves(.52, .88)).epsilon(.02));
+    // It can't be transposed by that as well.
+    h.run("take.set", R"({"take":"tk_1","pitch":3})");
+    const auto refused =
+        h.call("take.stretch.add", R"({"take":"tk_1","source_pos":0.7,"item_pos":0.6})");
+    REQUIRE(!refused);
+    CHECK(refused.error().code == "warp.mode");
+}
 TEST_CASE("transient detection handles silence antiphase drums and repeatability") {
     audio::AudioData input;
     input.sampleRate = 48000;

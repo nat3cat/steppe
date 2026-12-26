@@ -3,9 +3,11 @@
 #include "playrate/stretch.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <vector>
 
 #include "signalsmith-stretch/signalsmith-stretch.h"
@@ -218,6 +220,100 @@ Status renderStretch(Stretch& stretch, const FrameInput& in, std::int64_t frames
     }
     return okStatus();
 }
+
+// A lowpass for reading between samples: 64 zero crossings a side, flat to .89 of the highest
+// frequency and under -100 dB from there on.
+class Kernel {
+  public:
+    static constexpr int kSide = 64;
+    Kernel() : table_(kSide * kSteps + 2) {
+        constexpr double kCutoff = .945, kBeta = 10.5;
+        for (std::size_t i = 0; i < table_.size(); ++i) {
+            const double x = static_cast<double>(i) / kSteps, a = std::numbers::pi * kCutoff * x;
+            const double edge = std::max(0.0, 1 - (x / kSide) * (x / kSide));
+            table_[i] =
+                (i ? std::sin(a) / a : 1.0) * bessel(kBeta * std::sqrt(edge)) / bessel(kBeta);
+        }
+    }
+    double at(double x) const {
+        x = std::abs(x) * kSteps;
+        const auto i = static_cast<std::size_t>(x);
+        if (i + 1 >= table_.size()) return 0;
+        const double from = table_[i], to = table_[i + 1];
+        return from + (x - static_cast<double>(i)) * (to - from);
+    }
+
+  private:
+    static constexpr int kSteps = 512;
+    static double bessel(double x) {  // the modified one of order 0
+        double sum = 1, term = 1;
+        for (int k = 1; term > sum * 1e-17; ++k) {
+            term *= (x / (2 * k)) * (x / (2 * k));
+            sum += term;
+        }
+        return sum;
+    }
+    std::vector<double> table_;
+};
+
+// `frames` of output, each the input at `sourceAt` of it (in frames, never falling), as a tape
+// that runs at that speed. Where it runs at its own, on whole frames, they are the input's.
+Status renderTape(const FrameInput& in, std::int64_t frames,
+                  const std::function<double(std::int64_t)>& sourceAt, const FrameOutput& out,
+                  const std::function<bool()>& cancelled) {
+    static const Kernel kernel;
+    constexpr std::int64_t kQuantum = 64;
+    InputRuns input(in);
+    std::vector<std::vector<float>> block(in.channels, std::vector<float>(kQuantum));
+    std::vector<const float*> written;
+    for (const auto& channel : block) written.push_back(channel.data());
+    std::array<double, kQuantum + 1> at;
+    std::vector<double> weights, sums(in.channels);
+    for (std::int64_t pos = 0; pos < frames; pos += kQuantum) {
+        if (cancelled && cancelled()) return cancelledError();
+        const auto count = static_cast<std::size_t>(std::min(kQuantum, frames - pos));
+        double fastest = 1;
+        for (std::size_t n = 0; n <= count; ++n) {
+            at[n] = sourceAt(pos + static_cast<std::int64_t>(n));
+            if (n) fastest = std::max(fastest, at[n] - at[n - 1]);
+        }
+        if (!(fastest < 101))
+            return Error("warp.rate", "warp consumption exceeds the supported rate", {},
+                         "use segment rates 0.01..100");
+        const auto reach = static_cast<std::int64_t>(std::ceil(Kernel::kSide * fastest)) + 1;
+        const auto first = static_cast<std::int64_t>(std::floor(at[0])) - reach;
+        const auto last = static_cast<std::int64_t>(std::ceil(at[count])) + reach;
+        auto run = input.at(first, static_cast<std::size_t>(last - first));
+        if (!run) return run.error();
+        for (std::size_t n = 0; n < count; ++n) {
+            // Faster than the audio was recorded, what would fold back goes first.
+            const double speed = at[n + 1] - at[n], wide = std::max(1.0, speed);
+            const double whole = std::round(at[n]);
+            if (std::abs(speed - 1) < 1e-6 && std::abs(at[n] - whole) < 1e-4) {
+                const auto here = static_cast<std::int64_t>(whole) - first;
+                for (std::size_t c = 0; c < in.channels; ++c) block[c][n] = (*run)[c][here];
+                continue;
+            }
+            const auto from = static_cast<std::int64_t>(std::ceil(at[n] - Kernel::kSide * wide));
+            const auto to = static_cast<std::int64_t>(std::floor(at[n] + Kernel::kSide * wide));
+            weights.clear();
+            double total = 0;
+            for (std::int64_t k = from; k <= to; ++k) {
+                weights.push_back(kernel.at((static_cast<double>(k) - at[n]) / wide));
+                total += weights.back();
+            }
+            for (std::size_t c = 0; c < in.channels; ++c) {
+                const float* samples = (*run)[c] + (from - first);
+                double sum = 0;
+                for (std::size_t k = 0; k < weights.size(); ++k)
+                    sum += weights[k] * double(samples[k]);
+                block[c][n] = static_cast<float>(sum / total);
+            }
+        }
+        SUPPLE_TRY(out(written.data(), count));
+    }
+    return okStatus();
+}
 }  // namespace
 
 std::int64_t stretchedFrames(std::int64_t frames, double playrate) {
@@ -263,17 +359,16 @@ Status warpFrames(const FrameInput& in, const model::Take& mapping, std::int64_t
         }
         return okStatus();
     }
+    const model::AudioWarpMap timeMap(
+        mapping, in.loops ? static_cast<double>(in.frames) / in.sampleRate : 0);
+    const auto sourceAt = [&](std::int64_t output) {
+        return timeMap.sourceAt(static_cast<double>(output) / in.sampleRate) * in.sampleRate;
+    };
+    if (!model::keepsPitch(mapping)) return renderTape(in, frames, sourceAt, out, cancelled);
     Stretch stretch(kStretchSeed);
     stretch.presetDefault(static_cast<int>(in.channels), static_cast<float>(in.sampleRate));
     stretch.setTransposeSemitones(static_cast<float>(mapping.pitch));
-    const model::AudioWarpMap timeMap(
-        mapping, in.loops ? static_cast<double>(in.frames) / in.sampleRate : 0);
-    return renderStretch(
-        stretch, in, frames,
-        [&](std::int64_t output) {
-            return timeMap.sourceAt(static_cast<double>(output) / in.sampleRate) * in.sampleRate;
-        },
-        out, cancelled);
+    return renderStretch(stretch, in, frames, sourceAt, out, cancelled);
 }
 
 Result<audio::AudioData> warpAudio(const audio::AudioData& in, const model::Take& mapping,

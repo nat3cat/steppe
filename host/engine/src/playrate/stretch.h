@@ -39,7 +39,8 @@ Status stretchLong(const FrameInput& in, double playrate, double pitchSemitones,
                    const FrameOutput& out, const std::function<bool()>& cancelled = {});
 
 // Offline preparation only. All bundle channels share one synthesis state. A loop
-// is stretched on over its seam, so no pass begins with a phase of its own.
+// is stretched on over its seam, so no pass begins with a phase of its own. A take that
+// doesn't keep its pitch is read as a tape.
 Status warpFrames(const FrameInput& in, const model::Take& mapping, std::int64_t frames,
                   const FrameOutput& out, const std::function<bool()>& cancelled = {});
 // The same with both held.

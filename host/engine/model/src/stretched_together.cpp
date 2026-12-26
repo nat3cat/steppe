@@ -87,7 +87,8 @@ bool StretchedTogether::alikeInClips(Id one, Id other) const {
 
 bool StretchedTogether::alike(Id one, Id other) const {
     const Take &a = *session_.takes.find(one), &b = *session_.takes.find(other);
-    if (!sameSpeed(a, b) || !stretched(b) || activeWarp(a) != activeWarp(b)) return false;
+    if (!sameSpeed(a, b) || !(stretched(b) || activeWarp(b)) || activeWarp(a) != activeWarp(b))
+        return false;
     if (!activeWarp(a)) return true;
     const auto itemOf = [&](Id take) {
         const auto owner = owners_->of(take);

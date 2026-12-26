@@ -36,12 +36,14 @@ Status validateWarpMap(const Take& t, std::string path) {
     }
     return {};
 }
+bool keepsPitch(const Take& t) { return t.preservePitch && t.pitchMode == "signalsmith"; }
+bool warpable(const Take& t) { return keepsPitch(t) || t.pitch == 0; }
 bool activeWarp(const Take& t) {
-    return !t.stretchMarkers.empty() && t.preservePitch && t.pitchMode == "signalsmith" &&
-           static_cast<bool>(validateWarpMap(t));
+    return !t.stretchMarkers.empty() && warpable(t) && static_cast<bool>(validateWarpMap(t));
 }
 bool sameSpeed(const Take& a, const Take& b) {
-    return a.pitch == b.pitch && std::abs(a.playrate - b.playrate) <= 1e-12 * a.playrate;
+    return a.pitch == b.pitch && keepsPitch(a) == keepsPitch(b) &&
+           std::abs(a.playrate - b.playrate) <= 1e-12 * a.playrate;
 }
 bool sameShape(const std::vector<StretchMarker>& a, const std::vector<StretchMarker>& b) {
     const auto same = [](double x, double y) { return std::abs(x - y) < 1e-9; };  // seconds
@@ -59,8 +61,7 @@ bool needsStretcher(double playrate, double pitch) {
     return std::abs(playrate - 1.0) > kUnheardRate || pitch != 0.0;
 }
 bool stretched(const Take& t) {
-    return activeWarp(t) ||
-           (t.preservePitch && t.pitchMode == "signalsmith" && needsStretcher(t.playrate, t.pitch));
+    return keepsPitch(t) && (activeWarp(t) || needsStretcher(t.playrate, t.pitch));
 }
 namespace {
 double map(const Take& t, double x, bool inverse, bool active) {
