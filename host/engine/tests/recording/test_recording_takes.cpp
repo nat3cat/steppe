@@ -584,6 +584,107 @@ TEST_CASE_FIXTURE(AppRig, "a dense MIDI recording goes in, and with it the rest 
     CHECK(app->head().media.size() == 1);
 }
 
+TEST_CASE_FIXTURE(AppRig, "an overdub that a loop would repeat too often is an item beside it") {
+    run("batch", R"({"steps": [
+        {"command": "track.add", "args": {"name": "Keys"}},
+        {"command": "track.add", "args": {"name": "Voice"}},
+        {"command": "item.add", "args": {"track": "tr_1", "bar": 1, "notation": "voice v; 1: C3:w"}},
+        {"command": "item.set", "args": {"item": "it_1", "loop": true, "length": 1200}},
+        {"command": "track.set", "args": {"track": "tr_1", "record_mode": "midi_overdub"}}]})");
+    const model::Session before = app->head();
+    // Ten minutes, at 120 BPM as long as the item: a bar that repeats 300 times.
+    const auto keys = [](int each, int seconds = 600) {
+        RecordedTake r;
+        r.track = {model::Kind::Track, 1};
+        r.isMidi = true;
+        r.sampleRate = 48000;
+        r.frames = std::int64_t{48000} * seconds;
+        r.segments = {{0, 0}};
+        for (std::int64_t at = 0; at < r.frames; at += each)
+            r.midi.push_back({at, 0, {0xd0, static_cast<std::uint8_t>(at / each % 128), 0}});
+        return r;
+    };
+    RecordedTake voice;
+    voice.track = {model::Kind::Track, 2};
+    voice.file = root.path / "voice.wav";
+    voice.sampleRate = 48000;
+    voice.frames = 480;
+    voice.segments = {{0, 0}};
+    audio::AudioData sound;
+    sound.sampleRate = 48000;
+    sound.channels = {std::vector<float>(480)};
+    REQUIRE(audio::writeWav(voice.file, sound));
+
+    // Aftertouch, a hundred a second: 60,000 events, 18 million repeated.
+    const auto done = requireValue(app->commitTakes({keys(480), voice}));
+    REQUIRE(done.size() == 2);
+    REQUIRE(done[0].warnings.size() == 1);
+    CHECK(done[0].warnings[0].code == "record.loop_kept");
+    CHECK(done[1].warnings.empty());
+    const model::Session& s = app->head();
+    CHECK(s.items.size() == 3);
+    CHECK(*s.items.find({model::Kind::Item, 1}) == *before.items.find({model::Kind::Item, 1}));
+    const model::Item& own = *s.items.find(*model::Id::parse(done[0].item));
+    CHECK(own.takes.size() == 1);
+    CHECK_FALSE(own.loop);
+    CHECK(s.midi.find(*s.takes.find(*own.activeTake)->source)->sequence.controls.size() == 60'000);
+    CHECK(s.media.size() == 1);
+    CHECK(s.midi.size() == before.midi.size() + 1);  // nothing is left of the merge
+
+    // With a jump of a second half way, each part is an item.
+    run("history.undo");
+    RecordedTake jumped = keys(480, 598);
+    const std::int64_t half = jumped.frames / 2;
+    jumped.segments.push_back({half, half + 48000});
+    for (auto& event : jumped.midi)
+        if (event.timeline >= half) event.timeline += 48000, event.run = 1;
+    const auto parts = requireValue(app->commitTakes({jumped}));
+    REQUIRE(parts.size() == 2);
+    for (const auto& part : parts) {
+        CHECK(part.warnings.at(0).code == "record.loop_kept");
+        CHECK(part.seconds == 299);
+    }
+    CHECK(app->head().items.size() == 3);
+
+    // Two passes of the transport's loop are one take there too.
+    const auto sequence = [&](const RecordedInfo& info) -> const midi::Sequence& {
+        const model::Take& take = *app->head().takes.find(*model::Id::parse(info.take));
+        return app->head().midi.find(*take.source)->sequence;
+    };
+    run("history.undo");
+    RecordedTake passes = keys(480, 1200);
+    passes.loop = {0, passes.frames / 2};
+    passes.segments = {{0, 0, RecordedLoop{}}, {passes.loop.end, 0, passes.loop}};
+    for (auto& event : passes.midi)
+        if (event.timeline >= passes.loop.end) event.timeline -= passes.loop.end, event.run = 1;
+    const auto layered = requireValue(app->commitTakes({passes}));
+    REQUIRE(layered.size() == 1);
+    CHECK(layered[0].warnings.at(0).code == "record.loop_kept");
+    CHECK(layered[0].takes.size() == 1);
+    CHECK(sequence(layered[0]).controls.size() == 120'000);
+
+    // A note rings on past the end of the looping item.
+    run("history.undo");
+    RecordedTake ringing = keys(480, 599);
+    ringing.frames += 96000;
+    ringing.midi.push_back({std::int64_t{48000} * 599, 0, {0x90, 64, 100}});
+    ringing.midi.push_back({ringing.frames, 0, {0x80, 64, 0}});
+    const auto rung = requireValue(app->commitTakes({ringing}));
+    REQUIRE(rung.size() == 1);
+    CHECK(rung[0].warnings.at(0).code == "record.loop_kept");
+    CHECK(rung[0].seconds == 601);
+    REQUIRE(sequence(rung[0]).notes.size() == 1);
+    CHECK(sequence(rung[0]).notes[0].length == 4 * sequence(rung[0]).ppq);
+
+    // What the loop can repeat goes into it as before.
+    run("history.undo");
+    const auto merged = requireValue(app->commitTakes({keys(48000)}));
+    REQUIRE(merged.size() == 1);
+    CHECK(merged[0].warnings.empty());
+    CHECK(merged[0].item == "it_1");
+    CHECK(app->head().items.size() == 1);
+}
+
 TEST_CASE_FIXTURE(
     AppRig, "midi_overdub never merges into an item whose take follows: the notes are a new item") {
     run("batch", R"({"steps": [

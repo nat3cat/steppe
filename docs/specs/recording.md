@@ -120,7 +120,8 @@ starts). A take starts that much before the position its first frame came in at,
   lies before, between and past them becomes items of its own. A note goes where it began. In an item that loops, each
   repeat plays into the same loop. A piece of a [comp](session-model.md#comps) gets the take together with the other
   pieces. An item that is locked (`record.stack_skipped`) or whose take
-  [follows the harmony](launcher.md#following-the-harmony) (`record.follow_kept`) stays as it is, with the notes beside it.
+  [follows the harmony](launcher.md#following-the-harmony) (`record.follow_kept`) stays as it is, with the notes beside it,
+  and so does one whose loop would repeat more events than [a track may hold](engine.md#notes) (`record.loop_kept`).
 
 ## Recording over an item
 

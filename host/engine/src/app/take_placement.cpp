@@ -961,9 +961,10 @@ MakeTake midiTakes(model::EditTxn& t, const model::Session& s, const RecordedTak
 struct Place {
     ItemPlan plan;
     StackTarget over;
-    std::optional<Merge> into;  // midi_overdub
-    std::optional<Under> kept;  // an item under it the overdub left alone
-    bool layered = false;       // midi_overdub: the passes are one take
+    std::optional<Merge> into;    // midi_overdub
+    std::optional<Under> kept;    // an item under it the overdub left alone
+    bool layered = false;         // midi_overdub: the passes are one take
+    std::vector<ItemPlan> apart;  // the items it makes if it can't go `into` one
 };
 
 // midi_overdub: `ip` cut at the items under it. What lies over one goes into it, and what was
@@ -993,7 +994,7 @@ std::vector<Place> overdubPlaces(const model::Session& s, const std::vector<Run>
             for (const Stretch& h : pass.heard) {
                 Stretch in{std::max(h.from, at), std::min(h.to, to), h.goesOn || h.from < at, 0};
                 if (in.to <= in.from) continue;
-                if (free == under.end()) in.rings = h.to - in.to;
+                in.rings = h.to - in.to;
                 part.heard.push_back(in);
                 for (const auto& note : runs[pass.run].played.notes)
                     if (const auto heard = heardOf(note, in)) notes.push_back(*heard);
@@ -1004,17 +1005,23 @@ std::vector<Place> overdubPlaces(const model::Session& s, const std::vector<Run>
         }
         at = to;
         if (notes.empty() && !(controls && (free != under.end() || !anyNote))) continue;
+        ItemPlan own = std::move(place.plan);
+        for (const Stretch& note : notes) own.end = std::max(own.end, note.to);
         if (free != under.end()) {
             place.into = mergeInto(s, free->item);
+            place.apart = {own};
+            place.plan = std::move(own);
+            place.plan.end = to;
+            for (Pass& pass : place.plan.takes)
+                for (Stretch& h : pass.heard) h.rings = 0;  // the item cuts its notes
         } else {
             place.layered = true;
-            for (const Stretch& note : notes) {
-                place.plan.end = std::max(place.plan.end, note.to);
+            place.plan = std::move(own);
+            for (const Stretch& note : notes)
                 for (const Under& u : under)
                     if (!place.kept && u.kept != Under::Kept::No && u.from <= note.from &&
                         note.from < u.to)
                         place.kept = u;
-            }
         }
         places.push_back(std::move(place));
     }
@@ -1042,6 +1049,7 @@ std::vector<Place> placesOf(const model::Session& s, const RecordedTake& r,
                                     place.into->items.front()) == same->into->items.end())
             same->into->items.push_back(place.into->items.front());
         join(same->plan, std::move(place.plan));
+        std::move(place.apart.begin(), place.apart.end(), std::back_inserter(same->apart));
     };
     for (ItemPlan& ip : items) {
         if (overdub && how.overdubAll) {
@@ -1056,11 +1064,14 @@ std::vector<Place> placesOf(const model::Session& s, const RecordedTake& r,
                                           : runs.front().start;
             if (const auto into = overdubTarget(s, r.track, at, rate, place.kept))
                 place.into = Merge{{*into}, {*into}, activeIndex(s, *into)};
+            if (place.into) place.apart.push_back(plan);
             if (place.into && !names) {
                 // An older step layered every run, whatever the loop and the punch cut.
                 place.plan.takes.clear();
                 for (std::size_t k = 0; k < runs.size(); ++k)
                     place.plan.takes.push_back({k, true, {{INT64_MIN, INT64_MAX}}});
+                // Every plan asks for the same place here, so this is the first of them.
+                place.apart.insert(place.apart.end(), std::next(items.begin()), items.end());
                 places.clear();
                 places.push_back(std::move(place));
                 return places;
@@ -1071,6 +1082,39 @@ std::vector<Place> placesOf(const model::Session& s, const RecordedTake& r,
         add(std::move(place));
     }
     return places;
+}
+
+// `ip` with its passes layered into one take.
+ItemPlan oneTake(const ItemPlan& ip) { return {ip.start, ip.end, {ip.takes.back()}}; }
+
+// midi_overdub into `place.into`. A looping item repeats what is merged into it. Where that is more
+// than a track may hold, the commit would be refused with every other recording of the pass, so
+// the notes are laid as items of their own. `whole`: Placement::overdubAll.
+Result<std::vector<RecordedInfo>> layOverdub(model::EditTxn& t, const model::Session& s,
+                                             const RecordedTake& r, const std::vector<Run>& runs,
+                                             const Place& place, double rate, bool whole) {
+    const std::vector<Id>& items = place.into->items;
+    const bool repeats =
+        std::any_of(items.begin(), items.end(), [&](Id it) { return s.items.find(it)->loop; });
+    const model::EditTxn before = t;
+    auto merged = overdubMidi(t, s, r, runs, place.plan.takes, rate, *place.into, whole);
+    if (!merged || !repeats) return merged;
+    const Status valid = model::checkInvariants(t.preview());
+    if (valid || valid.error().code != "midi.budget") return merged;
+    t = before;
+    std::vector<RecordedInfo> out;
+    for (const ItemPlan& plan : place.apart) {
+        out.push_back(addItem(t, s, r, whole ? oneTake(plan) : plan, rate,
+                              midiTakes(t, s, r, runs, plan, rate, nullptr, whole)));
+        out.back().warnings.push_back(
+            {"record.loop_kept",
+             "the loop of " + items.front().str() +
+                 " would repeat more events than a track may hold, so the played notes are a new "
+                 "item beside it, not merged into it: it sounds as before",
+             "/item", "shorten the item or thin the controllers to overdub into its loop",
+             r.track.str(), r.file.string()});
+    }
+    return out;
 }
 }  // namespace
 
@@ -1105,10 +1149,9 @@ Result<PlacedTakes> placeTakes(model::EditTxn& t, const model::Session& s,
             const ItemPlan& ip = place.plan;
             const StackTarget& target = place.over;
             if (place.into) {
-                auto merged =
-                    overdubMidi(t, s, r, runs, ip.takes, rate, *place.into, how.overdubAll);
-                if (!merged) return std::move(merged).error();
-                std::move(merged->begin(), merged->end(), std::back_inserter(out.infos));
+                auto laid = layOverdub(t, s, r, runs, place, rate, how.overdubAll);
+                if (!laid) return std::move(laid).error();
+                std::move(laid->begin(), laid->end(), std::back_inserter(out.infos));
                 continue;
             }
             const bool stacked = !target.pieces.empty();
@@ -1121,9 +1164,7 @@ Result<PlacedTakes> placeTakes(model::EditTxn& t, const model::Session& s,
                 out.infos.push_back(std::move(*info));
                 continue;
             }
-            RecordedInfo info =
-                addItem(t, s, r, place.layered ? ItemPlan{ip.start, ip.end, {ip.takes.back()}} : ip,
-                        rate, make);
+            RecordedInfo info = addItem(t, s, r, place.layered ? oneTake(ip) : ip, rate, make);
             if (target.skipped) info.warnings.push_back(*target.skipped);
             if (place.kept) info.warnings.push_back(keptBeside(r, *place.kept));
             out.infos.push_back(std::move(info));
