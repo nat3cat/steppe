@@ -4,9 +4,11 @@
 // (ItemGestures::automationFollows), and the points that a marquee selected with them.
 #include <algorithm>
 #include <map>
+#include <set>
 
 #include "item_gestures_internal.h"
 #include "supple/model/automation_move.h"
+#include "supple/model/groups.h"
 #include "supple/model/take_owner.h"
 
 namespace supple::views {
@@ -22,6 +24,24 @@ bool onItem(const model::Session& s, const model::EnvTarget& target,
         owner = fx->owner;
     }
     return owner && std::ranges::any_of(items, [&](const auto& i) { return i.item == *owner; });
+}
+
+// The items with those that their tracks' edit groups take along, each on its own track.
+std::vector<ItemGestures::Goes> withPeers(const model::Session& s,
+                                          std::vector<ItemGestures::Goes> items, bool copy) {
+    if (s.groups.empty()) return items;
+    std::set<model::Id> seen;
+    for (const auto& goes : items) seen.insert(goes.item);
+    for (std::size_t i = 0, named = items.size(); i < named; ++i)
+        for (const model::Id id : model::linkedItems(s, items[i].item)) {
+            const model::Item* peer = itemOf(s, id);
+            if (!peer || (peer->locked && !copy) || !seen.insert(id).second) continue;
+            auto goes = items[i];
+            goes.item = id;
+            goes.track = peer->track;
+            items.push_back(std::move(goes));
+        }
+    return items;
 }
 
 // Whether a piece (env.copy) has more than one value.
@@ -81,10 +101,11 @@ std::vector<ItemGestures::Stretch> ItemGestures::stretchesOver(
     return out;
 }
 
-ItemGestures::Along ItemGestures::automationAlong(const std::vector<Goes>& items, bool copy) const {
+ItemGestures::Along ItemGestures::automationAlong(const std::vector<Goes>& named, bool copy) const {
     Along out;
-    if (items.empty()) return out;
+    if (named.empty()) return out;
     const model::Session& s = view_.session();
+    const std::vector<Goes> items = withPeers(s, named, copy);
     const std::vector<Stretch> stretches = stretchesOver(items);
     const Goes& first = items.front();
     const model::Item* item = itemOf(s, first.item);

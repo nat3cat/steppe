@@ -83,9 +83,9 @@ pass.
   that an edit elsewhere removed simply leave the selection. Those a rectangle
   took together with items go where the items go.
 - **What a track's automation plays over an item goes along** with it
-  ([env.move](automation.md#going-along-with-items)), unless Item > Automation
-  follows items is off (`ItemGestures::automationFollows`, a preference). A delete
-  leaves it.
+  ([env.move](automation.md#going-along-with-items)), and so for each item that
+  an edit group takes along, unless Item > Automation follows items is off
+  (`ItemGestures::automationFollows`, a preference). A delete leaves it.
 
 A strip control used on a selected track acts on every selected track
 (`gui::SelectionEdit`), in both views. Switches set the same value; faders and

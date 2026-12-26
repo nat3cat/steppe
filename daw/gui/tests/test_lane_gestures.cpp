@@ -17,7 +17,9 @@
 #include "supple/audio/audio_file.h"
 #include "supple/engine/app.h"
 #include "supple/gui/window.h"
+#include "supple/json/parse.h"
 #include "supple/json/write.h"
+#include "supple/model/groups.h"
 #include "supple/peaks/peaks.h"
 #include "supple/ui/list.h"
 #include "supple/ui/popup.h"
@@ -255,6 +257,37 @@ TEST_CASE("the automation over an item goes along when it is dragged, copied, cu
     g.automationFollows = false;
     REQUIRE(g.paste(800));
     CHECK(ride.peaks(ride.env).size() == 3);
+}
+
+TEST_CASE("an item of an edit group takes the automation of the whole group along") {
+    Ride ride;
+    auto& f = ride.f;
+    if (!f.ok) return;
+    const auto run = [&](const char* command, const std::string& args) {
+        return requireValue(
+            f.dispatcher->execute({command, requireValue(json::parse(args)), kUser}));
+    };
+    // The same item on the next track, and both in a group.
+    const auto next = f.app->head().envelopes.find(ride.other)->target.object;
+    for (const auto& entry : f.app->head().items)
+        if (entry.value->track == next) run("item.remove", R"({"item":")" + entry.id.str() + "\"}");
+    run("item.paste", R"({"items":[{"item":")" + ride.item.str() + R"(","track":")" + next.str() +
+                          R"(","position":)" + std::to_string(ride.start) + "}]}");
+    const auto group =
+        run("group.add", R"({"name":"Kit","members":[")" + f.item(ride.item).track.str() +
+                             R"(",")" + next.str() + "\"]}");
+    run("group.set", R"({"group":")" + group.find("group")->asString() + R"(","links":["edit"]})");
+    f.sync();
+    REQUIRE(model::linkedItems(f.app->head(), ride.item).size() == 2);
+    f.view->gestures().select({});
+    ride.drag(ui::kCtrl);  // which selects nothing
+    CHECK(ride.peaks(ride.env).size() == 2);
+    CHECK(ride.peaks(ride.other) == ride.peaks(ride.env));
+    // By the position in the item's panel.
+    REQUIRE(f.view->gestures().placeItem(ride.item, ride.start + 100));
+    f.sync();
+    CHECK(ride.peaks(ride.env).size() == 2);
+    CHECK(ride.peaks(ride.other) == ride.peaks(ride.env));
 }
 
 TEST_CASE("points selected in one rectangle with items go where the items go") {
