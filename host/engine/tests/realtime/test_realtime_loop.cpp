@@ -337,14 +337,14 @@ TEST_CASE("a loop whose end is near, or was, wraps exactly there or not at all" 
     for (const bool live : {false, true}) {
         const Ruler ruler(live);
         for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
-            for (const std::int64_t near :
+            for (const std::int64_t away :
                  {1, 255, 256, 257, 1000, 9600, 10879, 10880, 10881, 20000})
                 for (const bool switchedOff : {false, true}) {
-                    INFO(describe(options, kBlock) << ", live " << live << ", the end " << near
+                    INFO(describe(options, kBlock) << ", live " << live << ", the end " << away
                                                    << " away, switched off " << switchedOff);
                     RulerRig rig(ruler, options, kBlock, 200000);
                     Listener& l = rig.listener;
-                    const LoopRange loop{3000, 25600 + near, true};
+                    const LoopRange loop{3000, 25600 + away, true};
                     if (switchedOff) l.set(loop);
                     rig.engine.play();
                     l.run(100);
@@ -353,11 +353,11 @@ TEST_CASE("a loop whose end is near, or was, wraps exactly there or not at all" 
                     l.set(switchedOff ? LoopRange{} : loop);
                     rig.engine.service();
                     l.run(250);
-                    const std::int64_t past = l.moved - 25600 - near;
+                    const std::int64_t past = l.moved - 25600 - away;
                     CHECK(l.wraps == (switchedOff ? 0 : 1 + past / (loop.end - loop.start)));
                     const bool ahead = options.anticipative;
-                    if (near == 20000) CHECK(EngineTestAccess::epoch(rig.engine) == epoch);
-                    if (near < (ahead ? 9600 : 256))
+                    if (away == 20000) CHECK(EngineTestAccess::epoch(rig.engine) == epoch);
+                    if (away < (ahead ? 9600 : 256))
                         CHECK(EngineTestAccess::epoch(rig.engine) == epoch + 1);
                     CHECK(rig.engine.anticipationMisses() == 0);
                 }
@@ -437,7 +437,7 @@ TEST_CASE("any loop, any time: every change is in force from the frame it was ma
             Listener& l = rig.listener;
             // An end between what is heard and what may be rendered needs an epoch
             // of its own; no other change may take one.
-            const auto near = [&](const LoopRange& loop) {
+            const auto closeBy = [&](const LoopRange& loop) {
                 return loop.endsWithin(l.pos - 1, l.pos + (options.anticipative ? 10881 : 257));
             };
             int seamless = 0;
@@ -465,7 +465,7 @@ TEST_CASE("any loop, any time: every change is in force from the frame it was ma
                     default:
                         to = {pick(0, 60000), l.pos + pick(11000, 60000), true};
                 }
-                const bool clear = !near(l.loop) && !near(to);
+                const bool clear = !closeBy(l.loop) && !closeBy(to);
                 const auto epoch = EngineTestAccess::epoch(rig.engine);
                 l.set(to);
                 if (clear) CHECK(EngineTestAccess::epoch(rig.engine) == epoch);
