@@ -143,8 +143,10 @@ class StripCopier {
 
     // What a strip and its racks send, the input it records, and what keys its plug-ins or plays
     // into its racks. Other sends into a strip stay the original's: a second effect return would
-    // double what is sent to the first.
+    // double what is sent to the first. What goes into a frozen track is in its print, which takes
+    // nothing more.
     void copyRoutes() {
+        const model::FrozenObjects frozen(s_);
         for (const auto& r : s_.routes) {
             const model::RouteEnd& from = r.value->from;
             const model::RouteEnd& to = r.value->to;
@@ -162,6 +164,14 @@ class StripCopier {
             const bool sent = copied(from.track) || copied(from.module);
             const bool heard = whole_ && (copied(to.fx) || copied(to.module));
             if (!input && !sent && !heard) continue;
+            const bool within = copied(to.track) || copied(to.fx) || copied(to.module);
+            if (const auto print = within ? std::nullopt : frozen.owner(r.id)) {
+                ctx_.warn("track.not_copied",
+                          "the copy leaves out what " + r.id.str() + " sends into " + print->str() +
+                              ", which is frozen",
+                          "/routes/" + r.id.str());
+                continue;
+            }
             model::Route route = *r.value;
             for (model::RouteEnd* end : {&route.from, &route.to}) {
                 follow(end->track);
@@ -407,8 +417,9 @@ void registerTrackDuplicateCommand(cmd::Registry& registry) {
         "buss brings the tracks in it. Tracks copied together refer to each other's copies: "
         "a send, a key or a rack between them joins the copies. The copy is in the same "
         "groups and VCAs; a group whose tracks are all copied gets a copy of its own. Not copied: "
-        "other sends into the track, what its racks modulate elsewhere, and a rack's Out "
-        "into a track that isn't copied, which has one input (track.not_copied). "
+        "other sends into the track, what its racks modulate elsewhere, and, with a warning "
+        "(track.not_copied), a rack's Out into a track that isn't copied, which has one input, "
+        "and what goes into a frozen one. "
         "whole: false copies the strips alone, without the tracks in a buss, racks, clips, key "
         "inputs and groups. Masters cannot be duplicated. One undo step; the "
         "copies' ids in the order given.";

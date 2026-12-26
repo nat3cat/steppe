@@ -215,6 +215,45 @@ TEST_CASE_FIXTURE(Copies, "track.duplicate: a sidechain keys the copy, from the 
     CHECK(keysInto(id("tr_2")) == std::vector<std::optional<model::Id>>{id("tr_1")});
 }
 
+TEST_CASE_FIXTURE(Copies, "track.duplicate: what goes into a frozen print is left out of a copy") {
+    // tr_1 keys the plug-in of tr_2 and sends it its notes, and tr_3 its level.
+    run("track.add", R"({"name":"Kick"})");
+    run("track.add", R"({"name":"Bass"})");
+    run("track.add", R"({"name":"Room","type":"buss"})");
+    run("fx.add", R"({"track":"tr_2","plugin":"com.suppleaudio.test.keymix"})");
+    run("route.add", R"({"from":"tr_1","fx":"fx_1"})");
+    run("route.add", R"({"from":"tr_1","to":"tr_2","midi":{}})");
+    run("route.add", R"({"from":"tr_1","to":"tr_3","volume_db":-6})");
+    run("item.add", R"({"track":"tr_2","bar":1,"notation":"voice v; 1: C4:w"})");
+    run("track.freeze", R"({"track":"tr_2"})");
+    const std::size_t routes = s().routes.size();
+    const model::Track bass = *s().tracks.find(id("tr_2"));
+
+    const auto r = run("track.duplicate", R"({"tracks":["tr_1"]})");
+    const model::Id copy = id(r.find("tracks")->at(0).asString());
+    CHECK(s().routes.size() == routes + 1);
+    CHECK(which(s().routes, [&](const model::Route& x) {
+              return x.from.track == copy && x.to.track == id("tr_3") && x.volumeDb == -6;
+          }).size() == 1);
+    CHECK(*s().tracks.find(id("tr_2")) == bass);
+    std::vector<std::string> left;
+    REQUIRE(r.find("warnings"));
+    for (const auto& w : r.find("warnings")->asArray()) {
+        CHECK(w.find("code")->asString() == "track.not_copied");
+        CHECK(w.find("message")->asString().find("tr_2") != std::string::npos);
+        left.push_back(w.find("path")->asString());
+    }
+    CHECK(left == std::vector<std::string>{"/routes/sd_1", "/routes/sd_2"});
+
+    // Nothing is left out once it isn't.
+    run("history.undo");
+    run("track.unfreeze", R"({"track":"tr_2"})");
+    const auto whole = duplicate(R"(["tr_1"])");
+    CHECK(which(s().routes, [&](const model::Route& x) {
+              return x.from.track == whole[0];
+          }).size() == 3);
+}
+
 TEST_CASE_FIXTURE(Copies, "track.duplicate: a buss brings its tracks and the sends among them") {
     run("track.add", R"({"name":"Drums","type":"buss"})");                 // tr_1
     run("track.add", R"({"name":"Room","type":"buss","parent":"tr_1"})");  // tr_2

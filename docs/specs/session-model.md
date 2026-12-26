@@ -105,7 +105,8 @@ A track is a mixer strip of one of three types. [ADR-0019](../decisions/0019-con
   their Outs' sends, its key inputs, envelopes and modulation, and below a buss the whole tree. Strips copied together
   refer to each other's copies. The copy joins the same groups; a group whose tracks are all copied is copied itself.
   What others send into the strip, and what its racks modulate elsewhere, is not doubled. A rack's Out that is the one
-  input of a track outside the copy stays with the original, and `track.not_copied` says so.
+  input of a track outside the copy stays with the original, and so does what goes into a frozen track, whose print
+  takes nothing more; `track.not_copied` says so.
 
 ## Groups
 
