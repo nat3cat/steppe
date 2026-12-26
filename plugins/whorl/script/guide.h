@@ -24,8 +24,8 @@ void hints(Canvas& g) const {
             ? "Both speakers get half the signal at the crossover. The blend lines up at the axle."
             : "Drag either mic or rotor. Click a value to type. Shift moves slowly. Double-click "
               "resets.";
-    caption(g, prompt, 42., 640., 12.1, brown, TextAlign::Left);
-    caption(g, "Space   Slow / Fast        P   Park        H   Guide", 1087., 640., 12.1, brown,
+    caption(g, prompt, 42., 640., 12.1, bronze, TextAlign::Left);
+    caption(g, "Space   Slow / Fast        P   Park        H   Guide", 1087., 640., 12.1, bronze,
             TextAlign::Right);
 }
 void instructions(Canvas& g) const {

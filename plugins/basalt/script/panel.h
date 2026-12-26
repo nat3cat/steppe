@@ -4,7 +4,7 @@
 constexpr int charcoal = 0x181b1c, well = 0x101416, ash = 0x262b2d, coat = 0x323739,
               iron = 0x454c4d;
 constexpr int cream = 0xf6e5c1, paper = 0xffedcf, mute = 0xa2afaf, straw = 0xe6c082;
-constexpr int rust = 0xa44524, amber = 0xff995c, aqua = 0x72d9d2, signalRed = 0xff6540;
+constexpr int amber = 0xff995c, aqua = 0x72d9d2, signalRed = 0xff6540;
 constexpr double axisY = 394., scaleY = 65., faceX = 213., scaleX = 372., floorHz = 735.,
                  curveY = 282.;
 void slab(Canvas& g, double x, double y, double w, double h, double r, int color) {

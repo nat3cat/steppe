@@ -35,10 +35,11 @@ void shell(Canvas& g) const {
     panel(g, 13., 79., 1102., 400., 8., face);
     trim(g, 15., 81., 1098., 396., 7., 0x695146);
     line(g, 564., 93., 564., 464., 1., 0x554243);
-    g.linearGradient(0., 489., 0., 652., 0xf6e0bd, 0xcfac81);
+    g.linearGradient(0., 489., 0., 652., 0x463636, 0x271f22);
     g.fillRoundRect(11., 489., 1106., 163., 8.);
-    trim(g, 11., 489., 1106., 163., 8., 0xffdbb1);
-    line(g, 25., 627.5, 1103., 627.5, 1., 0xb69770);
+    trim(g, 11., 489., 1106., 163., 8., 0x917258);
+    line(g, 19., 491.5, 1108., 491.5, .95, 0x69503e);
+    line(g, 25., 627.5, 1103., 627.5, 1., 0x5b4642);
     screw(g, 24., 91., .36);
     screw(g, 1104., 91., -.85);
     screw(g, 24., 640., 1.24);
@@ -72,7 +73,7 @@ void switches(Canvas& g, int id) const {
     const int n = segments(id);
     const double w = sw / n;
     const bool belt = id >= 4;
-    const int color = id == 4 ? red : id == 5 ? blue : signal;
+    const int color = id == 4 ? red : id == 5 ? blue : 0xebbc68;
     panel(g, a - 2., b - 2., sw + 4., h + 5., 6., black);
     if (belt) caption(g, "CLUTCH", a - 48., b + 16., 11.8, bronze, TextAlign::Center);
     const Array<const char*, 4> belts = {"Follow", "Park", "Slow", "Fast"};
@@ -133,12 +134,12 @@ void pot(Canvas& g, int i) const {
     const int id = 18 + i;
     const double a = potX(i), b = 558.;
     const bool hot = hover == id || grab == id || focus == id;
-    const int c = i < 3 ? 0x963d22 : i < 6 ? 0x5d382a : i < 9 ? 0x15635c : 0x863131;
-    if (i > 0 && i % 3 == 0) line(g, a - 46., 505., a - 46., 613., 1., 0xb89873);
+    const int c = i < 3 ? 0xff9d6d : i < 6 ? 0xf0ce90 : i < 9 ? 0x84d5cb : 0xf99e93;
+    if (i > 0 && i % 3 == 0) line(g, a - 46., 505., a - 46., 613., 1., 0x684c45);
     const Array<const char*, 12> names = {"Input width", "Drive",      "Crossover", "Belt play",
                                           "Beam",        "Mic radius", "Mic angle", "Reflection",
                                           "Wall",        "Balance",    "Mix",       "Output"};
-    caption(g, names[i], a, 509., 13., hot ? c : brown, TextAlign::Center);
+    caption(g, names[i], a, 509., 13., hot ? c : cream, TextAlign::Center);
     g.save();
     g.translate(a, b);
     const double n = control(id).normalized();
@@ -147,15 +148,15 @@ void pot(Canvas& g, int i) const {
         const double dx = sin(turn), dy = -cos(turn);
         const bool reached = j / 12. <= n;
         line(g, 30. * dx, 30. * dy, (j % 3 ? 33. : 36.) * dx, (j % 3 ? 33. : 36.) * dy,
-             j % 3 ? 1.2 : 2., reached ? c : 0x997e62);
+             j % 3 ? 1.2 : 2., reached ? c : 0x7e6860);
     }
-    g.radialGradient(1., 4., 20., 32., 0x6c4b32, 0xdabe94);
+    g.radialGradient(1., 4., 20., 32., 0x1d1414, 0x33282a);
     g.fillCircle(1., 5., 31.5);
-    g.linearGradient(0., -29., 0., 26., 0x685348, 0x161318);
+    g.linearGradient(0., -29., 0., 26., 0x957866, 0x161318);
     g.fillCircle(0., 0., 27.5);
     g.fillStyle(black);
     g.fillCircle(0., 0., 24.5);
-    g.linearGradient(0., -25., 0., 25., 0x493b3a, 0x262025);
+    g.linearGradient(0., -25., 0., 25., 0x62504a, 0x2b2426);
     g.fillCircle(0., 0., 21.5);
     g.rotate((n - .5) * pi * 1.5);
     g.fillStyle(hot ? signal : label);
@@ -167,6 +168,6 @@ void pot(Canvas& g, int i) const {
     g.fill();
     line(g, 0., -11., 0., 1., 2.6, hot ? signal : label);
     g.restore();
-    if (hot) panel(g, a - 42., 593., 84., 24., 5., 0xf1d7af);
-    valueAt(g, id, a, 605., 13., hot ? c : brown);
+    if (hot) panel(g, a - 42., 593., 84., 24., 5., 0x1f181b);
+    valueAt(g, id, a, 605., 13., hot ? c : pale);
 }
