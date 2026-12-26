@@ -490,7 +490,7 @@ struct Engine::Impl {
                                                     const std::vector<model::Id>& keepLive,
                                                     bool keepStretch);
     // True when an instance was replaced: the plan is to be built again.
-    bool restartChangedKeys(const detail::Plan& plan);
+    bool restartChanged(const detail::Plan& plan);
     void connectMidiPorts(detail::Plan& plan);
     void giveRings(detail::Plan& plan);  // and what the recorder takes from it
     // A value: its rate sources could only be prepared for a seek there, which

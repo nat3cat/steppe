@@ -86,7 +86,7 @@ Status Engine::Impl::loadNow(const model::Session& session,
         return buildPlan(session, projectDir, keepLive, keepStretch);
     };
     auto built = build();
-    if (built && restartChangedKeys(**built)) built = build();
+    if (built && restartChanged(**built)) built = build();
     if (!built) return std::move(built).error();
     std::unique_ptr<detail::Plan> plan = std::move(*built);
     if (detail::planCheckForTests) SUPPLE_TRY(detail::planCheckForTests(plan, build, plugins_));
@@ -191,16 +191,21 @@ Result<std::unique_ptr<detail::Plan>> Engine::Impl::buildPlan(
     return built;
 }
 
-bool Engine::Impl::restartChangedKeys(const detail::Plan& plan) {
-    // A key connected or disconnected is part of a VST3's activation (its
-    // auxiliary bus) and of a CLAP plug-in's with port activation, which a
-    // processing instance cannot change: it gets a fresh one (ADR-0020). Other
+bool Engine::Impl::restartChanged(const detail::Plan& plan) {
+    // What an instance is activated with it cannot change while it processes:
+    // it gets a fresh one. That is the rate and the block, which oversampling
+    // multiplies, and a key connected or disconnected, for a VST3 (its
+    // auxiliary bus) and a CLAP plug-in with port activation (ADR-0020). Other
     // CLAP plug-ins hear the key or silence as is.
     bool changed = false;
     for (const detail::Node& n : plan.nodes)
         detail::forEachStage(n, [&](const detail::Stage& st) {
-            if (st.instance && st.instance->processing() && st.instance->sidechainChannels() &&
-                st.instance->followsKeyActivation() && st.instance->sidechainActive() != st.keyed) {
+            if (!st.instance || !st.instance->processing()) return;
+            const host::Instance& in = *st.instance;
+            const auto os = static_cast<std::uint32_t>(st.os);
+            if (in.sampleRate() != plan.rate * os || in.maxFrames() < plan.block * os ||
+                (in.sidechainChannels() && in.followsKeyActivation() &&
+                 in.sidechainActive() != st.keyed)) {
                 plugins_.renew(st.fx);
                 changed = true;
             }

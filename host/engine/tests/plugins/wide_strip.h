@@ -141,9 +141,11 @@ inline Channels onSynth(const Chain& chain, int from) {
 }
 
 // `s` in both executors, to the sample what `rendered` is. `edit`, played from the start: `s` takes
-// its place after a quarter of a second, and only what follows a tenth after that is compared.
+// its place after a tenth of a second. What follows once the plug-ins that need it have started
+// again, and what was rendered ahead has been played, is compared. `errors`: how many plug-ins fail
+// meanwhile, before what is compared.
 inline void playsAs(const model::Session& s, const Channels& rendered,
-                    const model::Session* edit = nullptr) {
+                    const model::Session* edit = nullptr, std::uint64_t errors = 0) {
     constexpr std::uint32_t kBlock = 96;
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 2}}) {
         CAPTURE(options.anticipative);
@@ -153,23 +155,29 @@ inline void playsAs(const model::Session& s, const Channels& rendered,
         Engine engine(pool, media, engine::test::patient(options));
         REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock}));
         const auto play = [&](std::int64_t frames) {
-            if (options.anticipative)
-                runAhead(engine, backend, frames / kBlock, kBlock);
-            else
-                backend.run(frames / kBlock);
+            for (std::int64_t left = frames / kBlock; left > 0; --left) {
+                if (options.anticipative) REQUIRE(engine.awaitRendered(kBlock));
+                backend.run(1);
+                if (edit) engine.service();
+            }
         };
         REQUIRE(engine.load(edit ? *edit : s));
         engine.play();
-        const std::int64_t before = edit ? 12000 : 0;
+        const std::int64_t before = edit ? 4800 : 0;
         play(before);
         if (edit) REQUIRE(engine.load(s));
         play(static_cast<std::int64_t>(kFrames) + 4032 - before);
         CHECK(engine.bridgeLateCycles() == 0);
-        CHECK(engine.processErrors() == 0);
-        CHECK(pool.failedErrors().empty());
+        CHECK(engine.processErrors() == errors);
+        CHECK(pool.failedErrors().size() == errors);
+        for (const auto& fx : s.fx) {
+            const host::Instance* in = pool.find(fx.id);
+            REQUIRE(in);
+            CHECK(in->sampleRate() == 48000.0 * fx.value->oversampling);
+        }
         engine.stop();
         const std::size_t latency = engine.outputLatency();
-        const std::size_t from = edit ? 16800 : 0;
+        const std::size_t from = edit || errors ? 19200 : 0;
         for (std::size_t c : {0u, 1u}) {
             const std::vector<float> tail(rendered[c].begin() + static_cast<std::ptrdiff_t>(from),
                                           rendered[c].end());

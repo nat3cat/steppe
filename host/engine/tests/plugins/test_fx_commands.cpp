@@ -64,6 +64,30 @@ TEST_CASE("plain plugin parameter setters validate names ids text and saved stat
     CHECK(readonly.code == "fx.param_readonly");
 }
 
+TEST_CASE_FIXTURE(AppRig, "fx.set oversamples an effect, runs it in parallel or leaves it late") {
+    run("track.add");
+    for (int k = 0; k < 2; ++k)
+        run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
+    const auto fx = [&] { return *app->head().fx.find(*model::Id::parse("fx_2")); };
+    run("fx.set", R"({"fx":"fx_2","oversampling":4,"parallel":true,"pdc":"ignore"})");
+    CHECK(fx().oversampling == 4);
+    CHECK(fx().parallel);
+    CHECK(fx().pdc == model::PdcMode::Ignore);
+    run("fx.set", R"({"fx":"fx_2","wet":50})");  // what is not named stays
+    CHECK(fx().oversampling == 4);
+    run("fx.set", R"({"fx":"fx_2","oversampling":1,"parallel":false,"pdc":"compensate"})");
+    CHECK(fx().oversampling == 1);
+    CHECK_FALSE(fx().parallel);
+    CHECK(fx().pdc == model::PdcMode::Compensate);
+    CHECK(refusal("fx.set", R"({"fx":"fx_2","oversampling":3})").code == "command.invalid_args");
+    // In a rack cables do what a chain's order does.
+    run("rack.add");
+    run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.gain"})");
+    run("fx.set", R"({"fx":"fx_3","oversampling":2})");
+    for (const char* args : {R"({"fx":"fx_3","parallel":true})", R"({"fx":"fx_3","pdc":"ignore"})"})
+        CHECK(refusal("fx.set", args).code == "fx.chain_only");
+}
+
 TEST_CASE_FIXTURE(AppRig, "fx.copy takes the running plugin's state, not the model's") {
     run("track.add", R"({"name":"A"})");
     run("track.add", R"({"name":"B"})");

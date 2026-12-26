@@ -142,7 +142,8 @@ class FxWindow {
     void connectAll(model::Id fx, model::Id track, int channels, const model::PinMap& pins);
     // A note-output plug-in's place on the track's MIDI bus.
     void openMidiOutputMenu(model::Id fx, const ui::Rect& anchor);
-    // Where the effect runs: as the preference says, in the app or on a bridge.
+    // Where an effect runs (as the preference says, in the app or on a bridge), oversampled or not,
+    // and beside the one above it or after it.
     void openIsolationMenu(model::Id fx, const ui::Rect& anchor);
     void openChainMidiMenu(const ui::Rect& anchor);  // the track's chain_midi
     FxAttention& attention() { return attention_; }

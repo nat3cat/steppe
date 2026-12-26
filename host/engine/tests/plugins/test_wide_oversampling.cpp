@@ -77,3 +77,17 @@ TEST_CASE("an oversampled surround effect goes on through an edit elsewhere in t
     const model::Session other = engine_fixture::recompiled(s);
     playsAs(s, offline(s).audio.channels, &other);
 }
+
+TEST_CASE("oversampling switched while effects play starts them at their new rates" *
+          doctest::description("rt")) {
+    const Strip strip;
+    // Together as late before as after, so what plays into them goes on as it was.
+    const auto played = [&](int first, int second) {
+        Chain chain{effect(kSurroundKeyMix, kAll, kAll), effect(kSurroundKeyMix, kAll, kAll)};
+        chain[0].oversampling = first;
+        chain[1].oversampling = second;
+        return strip.with(chain, 1);
+    };
+    const model::Session before = played(4, 1), after = played(1, 4);
+    playsAs(after, offline(after).audio.channels, &before);
+}

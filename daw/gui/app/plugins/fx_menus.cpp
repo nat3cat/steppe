@@ -110,6 +110,27 @@ void FxWindow::openIsolationMenu(model::Id fx, const ui::Rect& anchor) {
         items.back().enabled = bridges;
         if (!bridges) items.back().label += " (the bridge is not installed)";
     }
+    // Beside where it runs, how: these are on or off.
+    items.push_back(ui::MenuItem::divider());
+    for (const int factor : {2, 4, 8}) {
+        const bool on = inst->oversampling == factor;
+        items.push_back(
+            choice("Oversample " + std::to_string(factor) + "×", on, [this, fx, on, factor] {
+                change("fx.set",
+                       json::Value::object(
+                           {{"fx", fx.str()}, {"oversampling", std::int64_t{on ? 1 : factor}}}));
+            }));
+    }
+    const auto leads = [fx](const std::vector<model::Id>& chain) {
+        return !chain.empty() && chain.front() == fx;
+    };
+    if (!leads(chain()) && !leads(inputChain())) {
+        const bool on = inst->parallel;
+        items.push_back(ui::MenuItem::divider());
+        items.push_back(choice("In parallel with the one above", on, [this, fx, on] {
+            change("fx.set", json::Value::object({{"fx", fx.str()}, {"parallel", !on}}));
+        }));
+    }
     menuFx_ = fx;
     root().openMenu("fx.isolation.menu", std::move(items), anchor, ui::Placement::Below,
                     [this] { menuFx_ = {}; });

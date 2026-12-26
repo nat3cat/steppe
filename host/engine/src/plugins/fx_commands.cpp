@@ -40,10 +40,12 @@ struct FxAddResult {
 
 struct FxSetArgs {
     std::string fx;
-    std::optional<bool> bypass, offline;
+    std::optional<bool> bypass, offline, parallel;
     std::optional<double> wet;
     std::optional<std::string> label;
     std::optional<model::Isolation> isolation;
+    std::optional<int> oversampling;
+    std::optional<model::PdcMode> pdc;
     std::optional<model::PinMap> pins;
     std::optional<model::MidiOutputMode> midiOutput;
 };
@@ -272,12 +274,21 @@ Result<Empty> fxSet(const FxSetArgs& a, Context& ctx) {
                          "key, in_more, key_more and out_more those past the pair");
         SUPPLE_TRY(checkPins(*a.pins, model::pinPlace(s, *chain)));
     }
+    if ((a.parallel == true || a.pdc == model::PdcMode::Ignore) && !model::chainOf(s, *id))
+        return Error("fx.chain_only",
+                     std::string(a.parallel == true ? "parallel" : "pdc") + " is for an FX chain",
+                     a.parallel == true ? "/parallel" : "/pdc",
+                     "in a rack cables run plug-ins side by side, and rack.set {align} says "
+                     "whether their latency is made up for");
     app.txn().modify<model::FxInstance>(*id, [&](model::FxInstance& f) {
         if (a.bypass) f.bypass = *a.bypass;
         if (a.offline) f.offline = *a.offline;
         if (a.wet) f.wet = *a.wet;
         if (a.label) f.label = *a.label;
         if (a.isolation) f.isolation = *a.isolation;
+        if (a.parallel) f.parallel = *a.parallel;
+        if (a.oversampling) f.oversampling = *a.oversampling;
+        if (a.pdc) f.pdc = *a.pdc;
         if (a.pins) f.pins = *a.pins;
         if (a.midiOutput) f.midiOutput = *a.midiOutput;
     });
@@ -288,7 +299,7 @@ Result<Empty> fxSet(const FxSetArgs& a, Context& ctx) {
 
 void addFxSet(cmd::Registry& registry) {
     Command<FxSetArgs, Empty> c("fx.set", Kind::Edit);
-    c.summary = "Set instance options: bypass, offline, wet, label, isolation, pins, MIDI.";
+    c.summary = "Set how an effect runs: bypass, wet, isolation, parallel, oversampling, pins.";
     c.description =
         "isolation: in_process, dedicated (the plugin runs in a process of its own: a "
         "crash silences only it), shared_bridge (one process for all such plugins), "
@@ -305,8 +316,17 @@ void addFxSet(cmd::Registry& registry) {
         "for a plug-in with note output (fx.describe outputs_notes): replace (default) "
         "gives the plug-ins after it, and the track's post-FX MIDI sends, only its output; "
         "merge adds its output to the MIDI that reached it. bypass and wet can be automated: "
-        "env.add {fx, param: \"host.bypass\" or \"host.wet\"}.";
+        "env.add {fx, param: \"host.bypass\" or \"host.wet\"}. "
+        "parallel: true runs it beside "
+        "the one before it in the chain: both hear what reached that one, and what each plays "
+        "is summed on the channels it writes. oversampling: 2, 4 or 8 runs it at so many times "
+        "the rate, on every channel, for less aliasing; it adds latency. pdc: ignore leaves its "
+        "latency out of the compensation, so that it sounds late (compensate: the default).";
     c.tags = {"fx"};
+    c.errors = {{"fx.pins", "a pin names a channel that its place does not have",
+                 "track.set channels gives a track more"},
+                {"fx.chain_only", "parallel and pdc are for a chain, not for a rack",
+                 "connect the plug-ins with cable.add; rack.set aligns their latency"}};
     c.args =
         schema::object<FxSetArgs>("fx_set_args")
             .field("fx", &FxSetArgs::fx, idArg("fx", "Plugin instance"))
@@ -316,13 +336,18 @@ void addFxSet(cmd::Registry& registry) {
                    schema::number().range(0, 100).unit(units::Unit::percent))
             .field("label", &FxSetArgs::label)
             .field("isolation", &FxSetArgs::isolation, model::schemaOf<model::Isolation>())
+            .field("parallel", &FxSetArgs::parallel)
+            .field("oversampling", &FxSetArgs::oversampling, model::oversamplingSchema())
+            .field("pdc", &FxSetArgs::pdc, model::schemaOf<model::PdcMode>())
             .field("pins", &FxSetArgs::pins, model::pinMapSchema())
             .field("midi_output", &FxSetArgs::midiOutput, model::schemaOf<model::MidiOutputMode>())
             .build();
     c.examples = {
         {"Half wet", j(R"({"fx": "fx_1", "wet": "50%"})"), j("{}"), "song_with_fx"},
         {"Key the plugin from channels 3/4", j(R"({"fx": "fx_1", "pins": {"key": [3, 4]}})"),
-         j("{}"), "song_with_keymix_4ch"}};
+         j("{}"), "song_with_keymix_4ch"},
+        {"Run it at four times the rate, beside the effect before it",
+         j(R"({"fx": "fx_1", "oversampling": 4, "parallel": true})"), j("{}"), "song_with_fx"}};
     c.run = fxSet;
     addChecked(registry, std::move(c));
 }

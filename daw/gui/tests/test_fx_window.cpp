@@ -1370,6 +1370,52 @@ TEST_CASE("an effect's badge offers where it runs, and what that is by the prefe
     f.snapshot("fx-isolation-menu.png");
 }
 
+TEST_CASE("an effect's badge oversamples it and runs it beside the one above, and says so") {
+    Fixture f(true);
+    if (!f.ok) return;
+    const model::Id track = f.addTrack("Drums");
+    for (int k = 0; k < 2; ++k)
+        REQUIRE(f.run("fx.add", f.args({{"track", track.str()},
+                                        {"plugin", "com.suppleaudio.test.tremolo"}})));
+    REQUIRE(f.fx->open(track));
+    f.frame();
+    const auto chain = f.app->head().tracks.find(track)->chain;
+    const auto row = [&](model::Id fx, std::string_view label) -> std::optional<ui::MenuItem> {
+        REQUIRE(f.click("fx.badge." + fx.str()));
+        std::optional<ui::MenuItem> found;
+        for (const auto& item : ui::menuItems(*f.uiRoot().find("fx.isolation.menu")))
+            if (item.label == label) found = item;
+        f.uiRoot().closePopup();
+        return found;
+    };
+    const auto choose = [&](model::Id fx, std::string_view label) {
+        const auto item = row(fx, label);
+        REQUIRE(item);
+        item->run();
+        f.frame();
+    };
+    const auto badge = [&](model::Id fx) {
+        return f.uiRoot().find("fx.badge." + fx.str())->valueText();
+    };
+    constexpr std::string_view kBeside = "In parallel with the one above";
+    CHECK_FALSE(row(chain[0], kBeside));  // there is none
+    choose(chain[1], kBeside);
+    choose(chain[1], "Oversample 4×");
+    CHECK(f.app->head().fx.find(chain[1])->parallel);
+    CHECK(f.app->head().fx.find(chain[1])->oversampling == 4);
+    CHECK(badge(chain[1]) == "in-process (default) · 4× · parallel");
+    CHECK(row(chain[1], "Oversample 4×")->checked);
+    CHECK_FALSE(row(chain[1], "Oversample 2×")->checked);
+    REQUIRE(f.click("fx.badge." + chain[1].str()));
+    f.snapshot("fx-how-it-runs.png");
+    f.uiRoot().closePopup();
+    // Each again turns it off.
+    choose(chain[1], kBeside);
+    choose(chain[1], "Oversample 4×");
+    CHECK(badge(chain[1]) == "in-process (default)");
+    CHECK(badge(chain[0]) == "in-process (default)");
+}
+
 TEST_CASE("a disabled plug-in is marked in the FX chain, with Enable on its row") {
     Fixture f;
     if (!f.ok) return;

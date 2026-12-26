@@ -685,6 +685,10 @@ bypassed one is dimmed and struck through.
   notes replace the ones it heard or join them.
 - **Presets** has what came with the plug-in and what you saved. For one from another maker it also has the presets in
   its own library, such as `.vstpreset` files. Type part of a name or a group to find one.
+- **In parallel with the one above**, in the menu under a plug-in's name, lets both hear the same sound and adds up what
+  they play.
+- **Oversample 2×**, **4×** or **8×**, in the same menu, runs a plug-in at so many times the song's rate, for cleaner
+  distortion. It takes that much more work and adds a little latency.
 - A mono plug-in hears both sides mixed and plays on both.
 - A surround plug-in plays left and right only until the others are connected, and its row says so. **All 6 channels**,
   in the menu of its **pins** button, gives the channel as many as the plug-in has and connects them. On a take or an

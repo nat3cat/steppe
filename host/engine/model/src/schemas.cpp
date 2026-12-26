@@ -14,25 +14,6 @@ namespace supple::model {
 
 namespace {
 
-Schema<int> oversamplingSchema() {
-    const auto integer = intS();
-    const std::array allowed{1, 2, 4, 8};
-    auto spec = integer.jsonSchema();
-    spec["enum"] = json::Value::array();
-    for (const int factor : allowed) spec["enum"].asArray().push_back(factor);
-    return {"oversampling",
-            [integer, allowed](const json::Value& v, int& out, schema::DecodeCtx& ctx,
-                               const std::string& path) {
-                if (!integer.decodeInto(v, out, ctx, path)) return false;
-                if (std::find(allowed.begin(), allowed.end(), out) == allowed.end()) {
-                    ctx.error("fx.oversampling", "oversampling must be 1, 2, 4 or 8", path,
-                              "set oversampling to one of 1, 2, 4 or 8");
-                    return false;
-                }
-                return true;
-            },
-            [integer](int v) { return integer.encode(v); }, spec};
-}
 Schema<std::vector<Id>> ids() {
     auto array = schema::arrayOf(idSchema());
     return {"ids",
@@ -163,6 +144,13 @@ template <>
 const Schema<MidiOutputMode>& schemaOf<MidiOutputMode>() {
     static const auto choices = schema::enumeration<MidiOutputMode>(
         {{MidiOutputMode::Replace, "replace"}, {MidiOutputMode::Merge, "merge"}});
+    return choices;
+}
+
+template <>
+const Schema<PdcMode>& schemaOf<PdcMode>() {
+    static const auto choices = schema::enumeration<PdcMode>(
+        {{PdcMode::Compensate, "compensate"}, {PdcMode::Ignore, "ignore"}});
     return choices;
 }
 
@@ -803,6 +791,26 @@ const Schema<MediaSource>& schemaOf<MediaSource>() {
     return s;
 }
 
+Schema<int> oversamplingSchema() {
+    const auto integer = intS();
+    const std::array allowed{1, 2, 4, 8};
+    auto spec = integer.jsonSchema();
+    spec["enum"] = json::Value::array();
+    for (const int factor : allowed) spec["enum"].asArray().push_back(factor);
+    return {"oversampling",
+            [integer, allowed](const json::Value& v, int& out, schema::DecodeCtx& ctx,
+                               const std::string& path) {
+                if (!integer.decodeInto(v, out, ctx, path)) return false;
+                if (std::find(allowed.begin(), allowed.end(), out) == allowed.end()) {
+                    ctx.error("fx.oversampling", "oversampling must be 1, 2, 4 or 8", path,
+                              "set oversampling to one of 1, 2, 4 or 8");
+                    return false;
+                }
+                return true;
+            },
+            [integer](int v) { return integer.encode(v); }, spec};
+}
+
 Schema<PinMap> pinMapSchema() {
     const PinMap d;
     auto b = schema::object<PinMap>("pin_map");
@@ -907,9 +915,7 @@ const Schema<FxInstance>& schemaOf<FxInstance>() {
         dflt(b, d.oversampling);
         b.field("parallel", &FxInstance::parallel, boolean());
         dflt(b, d.parallel);
-        b.field("pdc", &FxInstance::pdc,
-                schema::enumeration<PdcMode>(
-                    {{PdcMode::Compensate, "compensate"}, {PdcMode::Ignore, "ignore"}}));
+        b.field("pdc", &FxInstance::pdc, schemaOf<PdcMode>());
         dflt(b, d.pdc);
         b.field("auto_bypass_on_silence", &FxInstance::autoBypassOnSilence, boolean());
         dflt(b, d.autoBypassOnSilence);
