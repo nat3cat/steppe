@@ -381,17 +381,32 @@ TEST_CASE("bypass fades every channel that an effect's pins reach, out and in" *
     };
     constexpr std::uint32_t kBlock = 256;
     constexpr std::size_t kOff = 28 * kBlock, kOn = 40 * kBlock, kEnd = 76 * kBlock;
-    // What is heard while the effect is bypassed at kOff and comes back at kOn.
-    const auto switched = [&](model::Session s) {
+    // What is heard while the effect is bypassed at kOff and comes back at kOn, by its switch or by
+    // an envelope on it.
+    const auto switched = [&](model::Session s, bool drawn = false) {
         auto [pool, media, backend, engine] = ManualRig(
             kInCallback, {.sampleRate = 48000, .blockSize = kBlock}, {.captureFrames = kEnd});
         const auto set = [&](bool bypass) {
+            if (drawn) return;
             model::EditTxn t(s, s.version + 1);
             for (const auto& fx : s.fx)
                 t.modify<model::FxInstance>(fx.id, [&](auto& x) { x.bypass = bypass; });
             s = requireValue(t.commit());
             REQUIRE(engine.load(s, folder.path));
         };
+        if (drawn) {
+            model::EditTxn t(s, s.version + 1);
+            for (const auto& fx : s.fx) {
+                model::Envelope env;
+                env.target = {fx.id, std::string(model::kBypassParam)};
+                env.timebase = model::Timebase::Time;
+                for (const auto& [at, value] :
+                     {std::pair{0., 0.}, {double(kOff) / 48000, 1.}, {double(kOn) / 48000, 0.}})
+                    env.points.push_back({at, value, model::PointShape::Square});
+                t.create(env);
+            }
+            s = requireValue(t.commit());
+        }
         REQUIRE(engine.load(s, folder.path));
         engine.play();
         backend.run(kOff / kBlock);
@@ -427,21 +442,24 @@ TEST_CASE("bypass fades every channel that an effect's pins reach, out and in" *
         for (const int first : {3, 5}) {
             CAPTURE(wet);
             CAPTURE(first);
-            check(switched(build(kWide, pins, wet, first)));
+            for (const bool drawn : {false, true})
+                check(switched(build(kWide, pins, wet, first), drawn));
         }
     // Its pins change sides, so that its dry signal is not what bypass lets through.
     pins.in = {1, 2};
     pins.out = {2, 1};
     for (const double wet : {100., 40., 0.}) {
         CAPTURE(wet);
-        check(switched(build("com.suppleaudio.test.tremolo", pins, wet, 1)));
+        for (const bool drawn : {false, true})
+            check(switched(build("com.suppleaudio.test.tremolo", pins, wet, 1), drawn));
     }
     // An instrument's outputs past its main one take the place of what their channels had.
     pins.in.clear();
     pins.out = all;
     for (const int first : {1, 3}) {
         CAPTURE(first);
-        check(switched(build("com.suppleaudio.test.multiout", pins, 100, first)));
+        for (const bool drawn : {false, true})
+            check(switched(build("com.suppleaudio.test.multiout", pins, 100, first), drawn));
     }
 }
 
