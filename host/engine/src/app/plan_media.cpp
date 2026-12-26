@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "app/plan_media.h"
+#include <utility>
 
 namespace supple::engine {
 namespace fs = std::filesystem;
@@ -40,11 +41,14 @@ bool PlanMedia::ready(const model::Session& s, const fs::path& folder, double ra
 bool PlanMedia::service() {
     auto done = job_ ? job_->take() : std::nullopt;
     if (!done) return false;
-    pending_.clear();
+    const std::string asked = std::exchange(pending_, {});
     if (!done->result) {
         fail(done->result.error());
         return false;
     }
+    // A file without a hash may have changed between the two readings of it. What the worker found
+    // is newer, and to ask again would find the same.
+    if (memo_ && memo_->key == asked) memo_->key = (*done->result)->key;
     cache_.adoptSources(std::move(*done->result));
     error_.clear();
     return true;
