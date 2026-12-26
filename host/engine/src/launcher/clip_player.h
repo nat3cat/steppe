@@ -25,14 +25,12 @@ inline std::size_t chainChannels(const ClipPlayer& pl) {
     return std::max<std::size_t>(2, pl.audio.data ? pl.audio.data->channels() : 0);
 }
 
-// The input side of output frame `i`: `lead` ahead in the timeline, folded
-// over the transport loop the output has yet to wrap (true when it did).
-inline bool foldInput(const LoopRange* loop, std::int64_t pos, std::int64_t lead, std::uint32_t i,
-                      std::int64_t& t) SUPPLE_RT {
-    t = pos + i + lead;
-    if (!loop || !loop->active() || pos + i >= loop->end || t < loop->end) return false;
-    t = loop->start + (t - loop->start) % (loop->end - loop->start);
-    return true;
+// The song position a clip chain's input reads, `lead` ahead of its node, which plays what is at
+// `output` (LoopFold's samples). True where it is in a later pass of the loop than that.
+inline bool foldInput(const LoopFold& fold, std::int64_t output, std::int64_t lead,
+                      std::int64_t& song) SUPPLE_RT {
+    song = fold.song(output + lead);
+    return song - lead != fold.song(output);
 }
 
 // Whether the clip coming in starts on its own fade-in, which stands in for

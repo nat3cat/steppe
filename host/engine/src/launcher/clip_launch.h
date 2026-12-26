@@ -193,8 +193,11 @@ ClipChainInput clipChainInput(const Node& n, int player) SUPPLE_RT;
 // launchFadeFrames song samples, heard as 5 ms divided by the rate, as a
 // committed item's fade is.
 inline double launchClock(const Plan& p, const Node& n, std::int64_t pos) SUPPLE_RT {
-    const std::int64_t device = pos - n.timelineShift;
-    return p.rateEnabled ? p.timelines[n.live ? 1 : 0]->position(device) : double(device);
+    return p.songSample(pos - n.timelineShift, n.live);
+}
+// The same on a unity plan, where a block has whole samples of one loop pass.
+inline std::int64_t songFrame(const Plan& p, const Node& n, std::int64_t pos) SUPPLE_RT {
+    return p.fold(n.live).song(pos - n.timelineShift);
 }
 // Whether `player`'s output is heard anywhere from `clock` (launchClock) on
 // in this block (it plays, or fades out).
@@ -207,14 +210,13 @@ double launchWeight(const Node& n, int player, double clock) SUPPLE_RT;
 // over the transport loop as the output will be: the raw clip, its gain and
 // pan applied after the chain.
 void clipChainAudio(const Plan& p, const Node& n, TakeChain& tc, const ClipChainInput& in,
-                    std::int64_t pos, std::int64_t lead, const LoopRange* loop,
-                    std::uint32_t frames) SUPPLE_RT;
+                    std::int64_t pos, std::int64_t lead, std::uint32_t frames) SUPPLE_RT;
 // Its notes for the block, into `target` (the chain's instrument): the
-// input-side window, split where it folds over the transport loop (what is
-// held ends there, and what the clip holds where the song goes on starts).
+// input-side window (where it folds over the transport loop, what is held
+// ends, and what the clip holds where the song goes on starts).
 void clipChainMidi(const Plan& p, const Node& n, TakeChain& tc, const ClipChainInput& in,
-                   std::int64_t pos, std::int64_t lead, const LoopRange* loop, std::uint32_t frames,
-                   Stage& target, ClipWindow from = ClipWindow::After) SUPPLE_RT;
+                   std::int64_t pos, std::int64_t lead, std::uint32_t frames, Stage& target,
+                   ClipWindow from = ClipWindow::After) SUPPLE_RT;
 // Where in its clip `player` is heard at song position `song` (fractional
 // on a playrate plan), its take envelopes' position: beats (kClipBeatTicks)
 // on a MIDI clip, samples on an audio clip, from the start of the pass;
@@ -245,7 +247,6 @@ struct ClipLaneSource {
     int player = -1;
     ClipChainInput in;
     std::int64_t pos = 0, ahead = 0;
-    const LoopRange* loop = nullptr;
 };
 // The clip position (clipChainTicks' domain) that frame `frame` of the
 // stage's input will be heard at, or false where its input reads nothing.

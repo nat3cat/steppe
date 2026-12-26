@@ -4006,15 +4006,17 @@ TEST_CASE("rack sends: the rack's executor owns its sends' automation cursors") 
     const auto volume = send->autoVolume.cursor, mute = send->autoMute.cursor;
     REQUIRE(volume > 0);
     REQUIRE(mute > 0);
-    supple::engine::detail::wrapTo(plan, 0,
+    const supple::engine::LoopRange loop{0, 48000 / 4, true};
+    supple::engine::detail::passOn(plan, loop, loop.end - 128, 128,
                                    supple::engine::NodeClass::Live);  // the callback's loop wrap
     CHECK(send->autoVolume.cursor == volume);
     CHECK(send->autoMute.cursor == mute);
     supple::engine::detail::locateClass(plan, 0, true);  // the callback's seek
     CHECK(send->autoVolume.cursor == volume);
     CHECK(send->autoMute.cursor == mute);
-    supple::engine::detail::wrapTo(
-        plan, 0, supple::engine::NodeClass::Rendered);  // the renderer's: the owner resets them
+    supple::engine::detail::passOn(plan, loop, loop.end - 128, 128,
+                                   supple::engine::NodeClass::Rendered);  // the renderer's
+    REQUIRE(supple::engine::detail::processBlock(plan, 0, 128));
     CHECK(send->autoVolume.cursor == 0);
     CHECK(send->autoMute.cursor == 0);
 }

@@ -102,6 +102,10 @@ What follows from it:
 - **Arming or monitoring a track changes no shift**, only who runs it.
 - The schedule doesn't depend on how far the renderer is ahead. A latency longer than that needs nothing
   special.
+- **A pass of the loop begins in each node, and in each effect, where it gets there itself.** The transport is
+  back at the loop's start while what stands behind it still plays the end of the pass before (`LoopFold`; under
+  a playrate the song's clock). So every pass is heard to its last frame, however long a track waits for
+  others, even in a loop shorter than that.
 - Around the loop's end, a take that runs ahead reaches the end early. It ends its notes and takes those of
   the loop's start there, so they are heard on time in every pass. This needs a loop longer than the take's
   latency.

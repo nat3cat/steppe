@@ -104,7 +104,8 @@ was launched keeps its beats as well (`Engine::loadOnBeats`).
 A relocated plan is in the state in which an offline render from that position begins: cursors placed, voices
 and delays empty, plug-ins reset, racks restarted. Only the strips and racks someone is heard through
 [play on](#cuts-and-monitoring). A wrap at the loop's end is not a relocation. It ends held notes and moves the
-cursors, and nothing else. After both, each stream of notes begins [in the middle](midi.md#starting-in-the-middle).
+cursors, and nothing else, in each node [where the node gets there](engine.md#latency-compensation). After both, each
+stream of notes begins [in the middle](midi.md#starting-in-the-middle).
 
 **Starting** waits until the renderer has a whole render block of the new epoch, and at least the callback's
 own cycle and the device's period, or until a ring is full. Meanwhile the callback plays silence and time

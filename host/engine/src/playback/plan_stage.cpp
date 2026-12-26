@@ -183,7 +183,7 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
             continue;
         }
         const auto pts = ln.curve.points();
-        const std::int64_t from = pos - ln.curve.deviceShift;  // the block, as the curve is drawn
+        const std::int64_t from = ln.curve.drawnAt(pos);  // the block, as the curve is drawn
         auto pi = static_cast<std::size_t>(
             std::lower_bound(pts.begin(), pts.end(), from,
                              [](const Curve::Pt& pt, std::int64_t x) { return pt.sample < x; }) -

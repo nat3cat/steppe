@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "playback/loop_fold.h"
 #include "playback/plan_signal.h"
 #include "playrate/playrate_timeline.h"
 #include "supple/base/rt.h"
@@ -96,6 +97,7 @@ struct Automation {
     std::shared_ptr<const Curve> curve;  // null without points
     std::size_t cursor = 0;              // playback is monotonic: most lookups stay beside it
     PlayrateTimeline* timeline = nullptr;
+    const LoopFold* fold = nullptr;  // on a unity plan
     std::int64_t deviceShift = 0;
     // Where, as it is drawn, it is first heard: before, it has the value there.
     std::int64_t begins = std::numeric_limits<std::int64_t>::min();
@@ -113,10 +115,14 @@ struct Automation {
     }
     std::int64_t sampleOf(const Curve::Pt& pt) const { return pt.sample + deviceShift; }
     void shift(std::int64_t by) { deviceShift += by; }
+    // Where it is read at device frame `device`, as it is drawn, on a unity plan.
+    std::int64_t drawnAt(std::int64_t device) const SUPPLE_RT {
+        return fold ? fold->song(device - deviceShift) : device - deviceShift;
+    }
     double at(std::int64_t device) SUPPLE_RT {
         const auto pts = points();
         double s = timeline ? timeline->absolutePosition(device - deviceShift) + double(deviceShift)
-                            : double(device);
+                            : double(drawnAt(device) + deviceShift);
         const double origin = timeline ? timeline->origin() : 0;
         if (begins != std::numeric_limits<std::int64_t>::min())
             s = std::max(s, double(begins + deviceShift) + origin);
@@ -184,10 +190,11 @@ struct VcaControls {
             v.volumeDb = 0;
         }
     }
-    void timeline(PlayrateTimeline* clock) {
+    template <class F>
+    void eachCurve(F&& f) SUPPLE_RT {
         for (auto& v : values) {
-            v.volume.timeline = clock;
-            v.gate.timeline = clock;
+            f(v.volume);
+            f(v.gate);
         }
     }
     void reset() SUPPLE_RT {

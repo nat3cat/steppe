@@ -503,14 +503,14 @@ void playerRate(const Plan& p, const Node& n, PlayerReader& reader, const ClipPl
 void launchAudio(Plan& p, Node& n, Stereo& into, std::int64_t pos, std::uint32_t frames) SUPPLE_RT {
     n.arrangementGain = nullptr;
     if (n.launch.switchPending) {  // this block starts at the switch
-        n.launch.switchAt = pos - n.timelineShift;
+        n.launch.switchAt = p.rateEnabled ? pos - n.timelineShift : songFrame(p, n, pos);
         n.launch.switchPhase = p.rateEnabled
                                    ? p.timelines[n.live ? 1 : 0]->absolutePhase(n.launch.switchAt)
                                    : std::numeric_limits<double>::quiet_NaN();
         n.launch.switchPending = false;
     }
     if (p.rateStretch) warmLaunch(p, n, frames);  // the next launch's converter
-    const std::int64_t song0 = pos - n.timelineShift;
+    const std::int64_t song0 = p.rateEnabled ? pos - n.timelineShift : songFrame(p, n, pos);
     const double clock0 = launchClock(p, n, pos);
     using Fade = LaunchState::Fade;
     LaunchState& L = n.launch.now;
@@ -607,7 +607,8 @@ void retiringIntoPrint(const Plan& p, Node& n, std::int64_t pos, std::uint32_t f
     // A playrate plan cuts to the print.
     if (p.rateEnabled || L.fade != LaunchState::Fade::Retiring || L.fadeStart == kFadeAtNext)
         return;
-    const std::int64_t song0 = pos - n.timelineShift;
+    // Where the clip was heard: through the chain the print replaces.
+    const std::int64_t song0 = songFrame(p, n, pos), sent0 = songFrame(p, n, pos - n.latChain);
     const std::int64_t F = n.launchFadeFrames;
     if (F <= 0 || song0 >= L.fadeStart + F) return;
     const ClipPlayer& pl = n.retiring[static_cast<std::size_t>(L.fadePlayer)];
@@ -615,15 +616,13 @@ void retiringIntoPrint(const Plan& p, Node& n, std::int64_t pos, std::uint32_t f
         const double x = std::clamp(double(song0 + i - L.fadeStart) / double(F), 0.0, 1.0);
         n.sum.l[i] = static_cast<float>(double(n.sum.l[i]) * x);
         n.sum.r[i] = static_cast<float>(double(n.sum.r[i]) * x);
-        // Where the clip was heard: through the chain the print replaces.
-        playerFrame(pl, L.fadeAnchorSample, L.fadeUnanchored, song0 + i - n.latChain, 1.0 - x,
-                    {n.sum}, i, p.diskMiss);
+        playerFrame(pl, L.fadeAnchorSample, L.fadeUnanchored, sent0 + i, 1.0 - x, {n.sum}, i,
+                    p.diskMiss);
     }
 }
 
 void clipChainAudio(const Plan& p, const Node& n, TakeChain& tc, const ClipChainInput& in,
-                    std::int64_t pos, std::int64_t lead, const LoopRange* loop,
-                    std::uint32_t frames) SUPPLE_RT {
+                    std::int64_t pos, std::int64_t lead, std::uint32_t frames) SUPPLE_RT {
     if (!in.on || tc.player < 0) return;
     const ClipPlayer& pl = n.players[static_cast<std::size_t>(tc.player)];
     // A launch warmed up on clipWarm (warmLaunch) comes in with its history
@@ -648,11 +647,11 @@ void clipChainAudio(const Plan& p, const Node& n, TakeChain& tc, const ClipChain
     // may still look that far past the end.
     const std::int64_t end = in.until == INT64_MAX ? INT64_MAX : in.until + lead;
     for (std::uint32_t i = 0; i < frames; ++i) {
-        std::int64_t t = 0;
-        const bool folded = foldInput(loop, pos, lead, i, t);
-        if (t - n.timelineShift >= end) continue;
-        playerFrame(pl, in.anchorSample, in.unanchored || folded, t - n.timelineShift, 1.0,
-                    tc.audio(), i, p.diskMiss, true, in.hold);
+        std::int64_t song = 0;
+        const bool folded = foldInput(p.fold(n.live), pos + i - n.timelineShift, lead, song);
+        if (song >= end) continue;
+        playerFrame(pl, in.anchorSample, in.unanchored || folded, song, 1.0, tc.audio(), i,
+                    p.diskMiss, true, in.hold);
     }
 }
 

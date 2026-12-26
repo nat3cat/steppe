@@ -8,6 +8,7 @@
 
 #include "launcher/clip_launch.h"
 #include "playback/plan.h"
+#include "playback/plan_process.h"
 #include "playrate/rate_sources.h"
 #include "supple/dsp/dsp.h"
 #include "supple/model/fade_shape.h"
@@ -164,7 +165,7 @@ std::int64_t quantumAt(const Plan& p, std::int64_t pos) SUPPLE_RT {
 
 void prepareRateWindow(Plan& p, std::int64_t pos, std::uint32_t frames, NodeClass cls,
                        const LoopRange* loop) SUPPLE_RT {
-    if (!p.rateEnabled) return;
+    if (!p.rateEnabled) return loopWithin(p, loop ? *loop : LoopRange{}, pos, cls);
     for (int c = 0; c < 2; ++c) {
         if (!inClass(cls, c == 1)) continue;
         auto& timeline = *p.timelines[static_cast<std::size_t>(c)];
@@ -234,15 +235,15 @@ Status primeRateSources(Plan& p, std::int64_t device) {
 
 std::uint32_t rateUntil(Plan& p, std::int64_t pos, std::uint32_t frames, const LoopRange& loop,
                         NodeClass cls) SUPPLE_RT {
-    if (!p.rateEnabled) return loop.until(pos, frames);
+    if (!p.rateEnabled) return untilPasses(p, loop, pos, frames, cls);
     const auto offset = static_cast<std::uint64_t>(pos - p.rateOrigin) & 63;
     frames = std::min(frames, static_cast<std::uint32_t>(64 - offset));
     prepareRateWindow(p, pos, frames, cls, &loop);
-    return p.timelines[cls == NodeClass::Live ? 1 : 0]->untilWrap(pos, frames);
+    const PlayrateTimeline& timeline = *p.timelines[cls == NodeClass::Live ? 1 : 0];
+    for (const std::int64_t shift : p.passShifts) frames = timeline.untilWrap(pos - shift, frames);
+    return frames;
 }
-bool rateWrapped(const Plan& p, std::int64_t from, std::int64_t to, const LoopRange& loop,
-                 bool live) SUPPLE_RT {
-    if (!p.rateEnabled) return loop.next(from, to) != to;
+bool rateWrapped(const Plan& p, std::int64_t from, std::int64_t to, bool live) SUPPLE_RT {
     const auto& clock = *p.timelines[live ? 1 : 0];
     return clock.cycle(clock.phase(from)) != clock.cycle(clock.phase(to));
 }

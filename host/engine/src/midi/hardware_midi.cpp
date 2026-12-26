@@ -120,6 +120,7 @@ void placeRoute(Plan& plan, HardwareRoute& route, std::int64_t latency) {
     // A node's curves carry the fader's shift already; channel streams come before it.
     route.muteCurve.shift(node.timelineShift + eventLatency);
     route.muteCurve.timeline = plan.rateEnabled ? plan.timelines[node.live ? 1 : 0].get() : nullptr;
+    route.muteCurve.fold = plan.rateEnabled ? nullptr : &plan.fold(node.live);
     route.sourceMute = node.autoMute;
     route.sourceMute.shift(eventLatency - node.latChain);
     route.vcas = node.vcas;

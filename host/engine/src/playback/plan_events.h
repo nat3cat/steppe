@@ -90,9 +90,6 @@ void releaseVoices(Stage& st, bool includeLive, bool onlyPending = false, std::i
 
 // The plan sample heard at device frame `device`, for something `shift` later.
 double mappedAt(const Plan& p, bool live, std::int64_t device, std::int64_t shift) SUPPLE_RT;
-// The first of the block's `frames` at or past the plan sample `event`.
-std::uint32_t eventOffset(const Plan& p, bool live, std::int64_t pos, std::uint32_t frames,
-                          std::int64_t shift, std::int64_t event) SUPPLE_RT;
 void rateEvents(Plan& p, bool live, const TimelineStream& stream, Stage& stage, std::int64_t pos,
                 std::uint32_t frames, std::int64_t shift) SUPPLE_RT;
 void unityTakeEvents(const Plan& p, bool live, TakeChain& tc, Stage& stage, std::int64_t shift,

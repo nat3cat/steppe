@@ -15,6 +15,8 @@
 
 #include "midi/hardware_midi.h"
 #include "midi/track_midi.h"
+#include "playback/plan_events.h"
+#include "playrate/rate_sources.h"
 #include "rack/rack_process.h"
 #include "supple/model/groups.h"
 
@@ -134,12 +136,15 @@ void locateEdge(Edge& edge, bool empties, bool carried) SUPPLE_RT {
 }
 }  // namespace
 
-void locateTake(Node& n, TakeChain& tc, std::int64_t pos, bool wrap, bool keepPlaying) SUPPLE_RT {
+void locateTake(const Plan& p, Node& n, TakeChain& tc, std::int64_t pos, bool wrap,
+                bool keepPlaying) SUPPLE_RT {
+    // Where its input is, one that runs ahead of the transport at the transport.
+    pos = p.clockAt(pos, std::max<std::int64_t>(0, n.inputShift(tc)), n.live);
     // A seek (not a wrap, nor a handoff that keeps playing) also takes
     // the notes between it and the chain's look-ahead (its events run
     // `latency` early): they are due, and play at once, late, as the
     // rate path's first window takes them (rateEvents).
-    const std::int64_t ahead = std::min<std::int64_t>(0, n.itemShift - tc.latency);
+    const std::int64_t ahead = std::min<std::int64_t>(0, n.inputShift(tc));
     const auto it = std::lower_bound(
         tc.events.begin(), tc.events.end(), !wrap && !keepPlaying ? pos + ahead : pos,
         [](const TimedEvent& e, std::int64_t x) { return e.sample < x; });
@@ -174,8 +179,8 @@ void locateTake(Node& n, TakeChain& tc, std::int64_t pos, bool wrap, bool keepPl
 }
 
 namespace {
-void locateTakes(Node& n, std::int64_t pos, bool wrap, bool keepPlaying = false) SUPPLE_RT {
-    for (TakeChain& tc : n.takeChains) locateTake(n, tc, pos, wrap, keepPlaying);
+void locateTakes(const Plan& p, Node& n, std::int64_t pos, bool keepPlaying) SUPPLE_RT {
+    for (TakeChain& tc : n.takeChains) locateTake(p, n, tc, pos, false, keepPlaying);
 }
 // A run starts (ADR-0096): the node's next block sends every modulated
 // slot at its first frame. Not on a handoff or an adoption, which continue
@@ -209,7 +214,7 @@ void resendLanes(std::vector<Stage>& stages, bool endHolds) SUPPLE_RT {
 // A rack's plug-in stages at a locate, as a chain's: what they hold outside
 // the plug-in starts afresh unless a swap just carried it (their notes are
 // their modules', which locateRack and the module restart look after). A
-// loop wrap (wrapTo) keeps it.
+// loop pass (passOn) keeps it.
 void locateRackStages(Node& n, Relocation how) SUPPLE_RT {
     for (Stage& st : n.rackStages) {
         if (how == Relocation::Afresh) st.levels.restart();
@@ -234,15 +239,14 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
     const auto empties = [&](std::size_t from, bool preserve) SUPPLE_RT {
         return afresh || (jumps ? !p.nodes[from].heard : !preserve);
     };
+    locateTakes(p, n, pos, !jumps);  // adoption keeps takes playing
+    const std::int64_t at = p.clockAt(pos, n.timelineShift, n.live);
     if (n.rack)
-        locateRack(n, pos,
+        locateRack(n, at,
                    afresh  ? RackLocate::Seek
                    : jumps ? RackLocate::RingOn
                            : RackLocate::Continue);
-    locateTakes(n, pos, false, !jumps);  // adoption keeps takes playing
-    auto it = std::lower_bound(n.events.begin(), n.events.end(), pos,
-                               [](const TimedEvent& e, std::int64_t x) { return e.sample < x; });
-    n.nextEvent = static_cast<std::size_t>(it - n.events.begin());
+    n.nextEvent = streamOf(n).cursorAt(double(at));
     if (jumps) {
         n.chasing.restart();
         n.silenceTails = {};
@@ -326,7 +330,13 @@ Relocation relocation(bool restartConsole) SUPPLE_RT {
 }
 }  // namespace
 
+void forgetPasses(Plan& p, NodeClass cls) SUPPLE_RT {
+    for (const bool live : {false, true})
+        if (inClass(cls, live)) p.fold(live) = {};
+}
+
 void locateClass(Plan& p, std::int64_t pos, bool live, bool restartConsole) SUPPLE_RT {
+    if (restartConsole) forgetPasses(p, live ? NodeClass::Live : NodeClass::Rendered);
     for (Node& n : p.nodes)
         if (n.live == live) locateNode(p, n, pos, relocation(restartConsole));
 }
@@ -336,6 +346,7 @@ void locate(Plan& p, std::int64_t pos, bool restartConsole) SUPPLE_RT {
     // node's `in`, each modulation edge in one node's `modIn`), and every
     // encoded or rack-send edge, whose controls locateNode leaves to its
     // source, sits in its source's `out`: per node, this is the whole plan.
+    if (restartConsole) forgetPasses(p, NodeClass::All);
     for (Node& n : p.nodes) locateNode(p, n, pos, relocation(restartConsole));
 }
 
@@ -355,41 +366,87 @@ void smoothRestart(Plan& p, Node& n) SUPPLE_RT {
             for (RestartTail& tail : e.restartTails) tail.restart(p.rate);
 }
 
-void wrapTo(Plan& p, std::int64_t pos, NodeClass cls) SUPPLE_RT {
-    const auto restart = [](Automation& a) SUPPLE_RT { a.cursor = 0; };
+namespace {
+
+// A loop pass begins at a node's input, `pos` on its clock there: what it holds ends and what the
+// song holds there starts, on a playrate plan at the pass's own frame (rateEvents). Delay lines
+// and plug-ins play on.
+void beginPass(Plan& p, Node& n, std::int64_t pos) SUPPLE_RT {
+    if (n.rack) locateRack(n, pos, p.rateEnabled ? RackLocate::RateWrap : RackLocate::Wrap);
+    n.nextEvent = streamOf(n).cursorAt(double(pos));
+    launchWrapped(n);  // a once clip is silent until launched again
+    n.encoder.reset();
+    n.keyEncoder.reset();
+    n.decoder.reset();
+    for (std::size_t ei : n.out) p.edges[ei].encoder.reset();
+    if (!p.rateEnabled) n.releaseHeld = n.chasing.due = true;
+}
+
+// A pass begins at a stage's input: its envelopes and its modulation send at the first frame (the
+// sums carry over it: the rack keeps its modules, the routes their delays).
+void beginPass(Stage& st) SUPPLE_RT {
+    for (ParamLane& ln : st.lanes) ln.lastSent = std::numeric_limits<double>::quiet_NaN();
+    st.modRunStart = true;
+    for (ModParam& m : st.mods) m.stale = true;
+}
+
+// `node` in each node of `cls`, and its stages, where a pass begins (`begins`, by how far behind
+// the transport they are).
+template <class Begins, class BeginNode>
+void beginPasses(Plan& p, NodeClass cls, Begins&& begins, BeginNode&& node) SUPPLE_RT {
+    if (std::none_of(p.passShifts.begin(), p.passShifts.end(), begins)) return;
     for (Node& n : p.nodes) {
         if (!inClass(cls, n.live)) continue;
-        // Notes held at the wrap end there.
-        if (n.rack) locateRack(n, pos, p.rateEnabled ? RackLocate::RateWrap : RackLocate::Wrap);
-        if (!p.rateEnabled) locateTakes(n, pos, true);
-        auto it =
-            std::lower_bound(n.events.begin(), n.events.end(), pos,
-                             [](const TimedEvent& e, std::int64_t x) { return e.sample < x; });
-        n.nextEvent = static_cast<std::size_t>(it - n.events.begin());
-        launchWrapped(n);  // a once clip is silent until launched again
-        n.encoder.reset();
-        n.keyEncoder.reset();
-        n.decoder.reset();
-        for (std::size_t ei : n.out) {
-            Edge& e = p.edges[ei];
-            e.encoder.reset();
-            e.eachCurve(restart);
-            e.vcas.reset();
-        }
-        // What it holds ends, and what the song holds there starts: on a
-        // playrate plan at the wrap's own frame (rateEvents).
-        if (!p.rateEnabled) n.releaseHeld = n.chasing.due = true;
-        n.eachCurve(restart);
-        n.vcas.reset();
-        resendLanes(n.chain, false);
-        resendLanes(n.rackStages, false);
-        // Modulation sends at the wrap's first frame too: the sums carried
-        // over it (the rack keeps its modules, the routes their delays).
-        restartModulation(n);
-        for (std::size_t ei : n.in)
-            if (!p.edges[ei].encode && !p.edges[ei].rackSend)  // the rack's
-                p.edges[ei].eachCurve(restart);
+        if (begins(n.timelineShift)) node(n);
+        forEachStage(n, [&](Stage& st) SUPPLE_RT {
+            if (begins(st.inputLatency)) beginPass(st);
+        });
     }
+}
+
+}  // namespace
+
+void loopWithin(Plan& p, const LoopRange& loop, std::int64_t pos, NodeClass cls) SUPPLE_RT {
+    for (const bool live : {false, true})
+        if (inClass(cls, live)) p.fold(live).within(loop, pos);
+}
+
+std::uint32_t untilPasses(Plan& p, const LoopRange& loop, std::int64_t pos, std::uint32_t frames,
+                          NodeClass cls) SUPPLE_RT {
+    loopWithin(p, loop, pos, cls);
+    const LoopFold& fold = p.fold(cls == NodeClass::Live);
+    for (const std::int64_t shift : p.passShifts) frames = fold.until(pos - shift, frames);
+    return frames;
+}
+
+std::int64_t passOn(Plan& p, const LoopRange& loop, std::int64_t pos, std::uint32_t frames,
+                    NodeClass cls) SUPPLE_RT {
+    const std::int64_t end = pos + frames;
+    if (p.rateEnabled) {
+        const auto begins = [&](std::int64_t shift) SUPPLE_RT {
+            return rateWrapped(p, pos - shift, end - shift, cls == NodeClass::Live);
+        };
+        beginPasses(p, cls, begins, [&](Node& n) SUPPLE_RT { beginPass(p, n, end); });
+        return end;
+    }
+    const std::int64_t next = loop.next(pos, end);
+    if (next != end)
+        for (const bool live : {false, true})
+            if (inClass(cls, live)) p.fold(live).wrapped(next, end - next);
+    loopWithin(p, loop, next, cls);
+    const LoopFold& fold = p.fold(cls == NodeClass::Live);
+    const auto begins = [&](std::int64_t shift) SUPPLE_RT { return fold.begins(next - shift); };
+    if (std::none_of(p.passShifts.begin(), p.passShifts.end(), begins)) return next;
+    // (A take's notes look after the passes ahead of the transport, and end them here.)
+    for (Node& n : p.nodes)
+        if (inClass(cls, n.live))
+            for (TakeChain& tc : n.takeChains)
+                if (begins(std::max<std::int64_t>(n.inputShift(tc), 0)))
+                    locateTake(p, n, tc, next, true, false);
+    beginPasses(p, cls, begins, [&](Node& n) SUPPLE_RT {
+        beginPass(p, n, p.clockAt(next, n.timelineShift, n.live));
+    });
+    return next;
 }
 
 void indexForCarry(Plan& p) {
@@ -789,6 +846,13 @@ void carryTakes(Node& n, Plan& from, Node& old, NodeClass fromClass) SUPPLE_RT {
 void carryMix(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT { carryMix(from, to, cls, cls); }
 
 void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
+    // (Where the renderer ran every node of `from`, nobody followed the live ones' passes: what it
+    // has given `to` for them stays.)
+    if (!from.rateEnabled && !to.rateEnabled && (fromClass != NodeClass::Live || from.split))
+        for (const bool live : {false, true})
+            if (inClass(toClass, live))
+                to.fold(live) =
+                    from.fold(toClass == fromClass ? live : fromClass == NodeClass::Live);
     for (Node& n : to.nodes) {
         if (!inClass(toClass, n.live)) continue;
         // Only what this executor processed (the other one writes the rest).

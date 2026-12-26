@@ -300,20 +300,7 @@ void releaseVoices(Stage& st, bool includeLive, bool onlyPending, std::int64_t p
 }
 
 double mappedAt(const Plan& p, bool live, std::int64_t device, std::int64_t shift) SUPPLE_RT {
-    return p.rateSample(device - shift, live) + double(shift);
-}
-
-std::uint32_t eventOffset(const Plan& p, bool live, std::int64_t pos, std::uint32_t frames,
-                          std::int64_t shift, std::int64_t event) SUPPLE_RT {
-    std::uint32_t lo = 0, hi = frames;
-    while (lo < hi) {
-        const auto mid = lo + (hi - lo) / 2;
-        if (mappedAt(p, live, pos + mid, shift) < double(event))
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-    return lo;
+    return p.songSample(device - shift, live) + double(shift);
 }
 
 // Emit timeline events at their first device boundary. Unwrapped phase
@@ -404,16 +391,17 @@ void unityTakeEvents(const Plan& p, bool live, TakeChain& tc, Stage& stage, std:
     InputNotes held(stage, tc.chasing);
     const auto send = [&](const host::Event& e) SUPPLE_RT { held.add(e); };
     const TimelineStream stream = streamOf(tc);
+    const std::int64_t here = p.clockAt(pos, std::max<std::int64_t>(shift, 0), live);
     if (tc.chasing.due) {
         const bool wrapped = tc.aheadFrom != std::numeric_limits<std::int64_t>::min();
         stream.start(wrapped ? stream.cursorAt(double(tc.aheadFrom)) : tc.nextEvent,
-                     double(wrapped ? pos - length : pos), 0, send);
+                     double(wrapped ? pos - length : here), 0, send);
     }
-    const std::int64_t stop = std::min<std::int64_t>(pos + n, wrap);
+    const std::int64_t stop = std::min<std::int64_t>(here + n, wrap);
     while (tc.nextEvent < tc.events.size() && tc.events[tc.nextEvent].sample < stop) {
         const TimedEvent& te = tc.events[tc.nextEvent++];
         host::Event e = te.event;
-        e.time = eventOffset(p, live, pos, n, shift, te.sample);
+        e.time = static_cast<std::uint32_t>(std::max<std::int64_t>(0, te.sample - here));
         held.add(e);
     }
     if (!looping || pos + n <= wrap) return;

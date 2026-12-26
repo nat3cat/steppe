@@ -31,8 +31,8 @@ void playRateClip(Plan& p, Clip& clip, const ChainAudio& into, std::int64_t pos,
 
 std::uint32_t rateUntil(Plan& p, std::int64_t pos, std::uint32_t frames, const LoopRange& loop,
                         NodeClass cls) SUPPLE_RT;
-bool rateWrapped(const Plan& p, std::int64_t from, std::int64_t to, const LoopRange& loop,
-                 bool live) SUPPLE_RT;
+// Whether a playrate plan's song goes back to the loop's start between those device frames.
+bool rateWrapped(const Plan& p, std::int64_t from, std::int64_t to, bool live) SUPPLE_RT;
 enum class RateAdoption { Wait, Ready, Reseek };
 RateAdoption rateAdoption(const Plan& p, const Plan* previous, std::int64_t stream,
                           std::uint64_t epoch, bool playing) SUPPLE_RT;

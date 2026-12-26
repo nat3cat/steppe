@@ -339,7 +339,7 @@ void Engine::Impl::RenderLoop::followCallback() {
         k = e_.shared_.launch.switchesAt(p, NodeClass::Rendered, seen_, rx_.stream_, k,
                                          Side::Renderer);
         if (k == 0) break;
-        moveOn(p.rateEnabled ? rx_.pos_ + k : rx_.loop_.next(rx_.pos_, rx_.pos_ + k), k);
+        moveOn(advance(p, rx_.loop_, rx_.pos_, k, NodeClass::Rendered), k);
         left -= k;
     }
     e_.shared_.rendered.renderedStream_.store(rx_.stream_, std::memory_order_release);

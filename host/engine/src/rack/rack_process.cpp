@@ -41,8 +41,10 @@ script::Transport RackClock::transport(std::int64_t position, std::int64_t late)
     // the plan's start: an offline render from a seek and the real-time plan
     // then agree on every frame's song position to the bit.
     const host::Transport t =
-        plan->rateEnabled ? transportAt(*plan, sample, nullptr, rack->live)
-                          : transportAtSeconds(*plan, double(rack->origin + sample) / plan->rate);
+        plan->rateEnabled
+            ? transportAt(*plan, sample, nullptr, rack->live)
+            : transportAtSeconds(
+                  *plan, double(rack->origin + plan->fold(rack->live).song(sample)) / plan->rate);
     return scriptTransport(*rack, t);
 }
 
@@ -250,6 +252,7 @@ void timelineMidi(Plan& p, Node& n, NotesFeed& feed, std::int64_t pos,
         feedClipMidi(p, n, feed, pos, frames);
         for (const auto& e : feed.clipEvents) append(feed, e, e.time);
     }
+    pos = p.clockAt(pos, n.timelineShift, n.live);
     const std::int64_t end = pos + static_cast<std::int64_t>(frames);
     const auto send = [&](const host::Event& e) SUPPLE_RT {
         append(feed, e, e.time);
@@ -351,9 +354,11 @@ void feedNotes(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames, bool pl
 // Runs the schedule. The rack's grid follows the timeline at its input while
 // playing; while stopped it runs on from where it was, its clock and curves
 // reading where the transport stands.
-void runSchedule(Node& n, std::int64_t pos, std::uint32_t frames, bool playing) SUPPLE_RT {
+void runSchedule(const Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
+                 bool playing) SUPPLE_RT {
     RackNode& r = *n.rack;
-    if (playing || !r.started) r.own = r.origin + pos - n.timelineShift;
+    r.passed = p.clockAt(pos, n.timelineShift, n.live) - pos;
+    if (playing || !r.started) r.own = r.origin + pos + r.passed - n.timelineShift;
     if (!playing) r.stoppedAt = pos - n.timelineShift;
     r.started = true;
     r.playing = playing;
@@ -417,7 +422,7 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
     const SongClock song(pos, transport.playing);
     mixInputs(p, n, song, frames);
     feedNotes(p, n, pos, frames, transport.playing, cut);
-    runSchedule(n, pos, frames, transport.playing);
+    runSchedule(p, n, pos, frames, transport.playing);
     for (const PluginBinding& b : r.plugins)
         if (b.module->failed) return false;
     for (std::size_t ei : n.out) {

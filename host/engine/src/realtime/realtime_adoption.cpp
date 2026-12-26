@@ -209,6 +209,7 @@ Engine::Impl::Cut Engine::Impl::cutFor(const detail::Plan* p, bool want) const S
 
 void Engine::Impl::relocateOwn(ExecutorState& x, NodeClass cls, Cut cut) SUPPLE_RT {
     detail::Plan& p = *x.plan_;
+    detail::forgetPasses(p, cls);
     for (detail::Node& n : p.nodes) {
         if (!inClass(cls, n.live)) continue;
         const bool ringsOn = cut == Cut::RingOn && n.heard;

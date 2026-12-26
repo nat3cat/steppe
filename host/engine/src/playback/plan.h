@@ -384,6 +384,10 @@ struct Node {
     // channels, the input's plus the chain's on masters).
     bool postItems = false;
     std::int64_t itemShift = 0;
+    // How far behind the transport a take chain's input runs, negative: ahead of it.
+    std::int64_t inputShift(const TakeChain& tc) const SUPPLE_RT {
+        return itemShift - (tc.clipChain ? launchLead : tc.latency);
+    }
     Stereo items, mix;
     // While it records, a master's items are silent from `silentFrom` to
     // `silentTo` (plan samples of the timeline: the punch range); silent
@@ -598,6 +602,7 @@ struct Plan {
     // structural preparation can reconstruct the same future trajectory.
     std::vector<ScalarRateEdit> scalarHistory;
     double requestedScalar = 1;
+    // The song at the transport's own frame `device`.
     double rateSample(std::int64_t device, bool live = false) const SUPPLE_RT {
         return rateEnabled ? timelines[live ? 1 : 0]->position(device) : double(device);
     }
@@ -611,6 +616,27 @@ struct Plan {
         return rateEnabled ? timelines[live ? 1 : 0]->absolutePosition(device) / rate
                            : startSeconds + double(device) / rate;
     }
+    // The song for what stands at `device`, some frames behind the transport or ahead of it, which
+    // may be in another pass of the loop.
+    double songSample(std::int64_t device, bool live) const SUPPLE_RT {
+        return rateSample(rateEnabled ? device : fold(live).song(device), live);
+    }
+    double songSeconds(std::int64_t device, bool live) const SUPPLE_RT {
+        return rateSeconds(rateEnabled ? device : fold(live).song(device), live);
+    }
+    // Each executor's loop passes, without a playrate.
+    std::unique_ptr<std::array<LoopFold, 2>> folds = std::make_unique<std::array<LoopFold, 2>>();
+    // How far behind the transport (or, negative, ahead of it) something is that a block reads as a
+    // whole: no block crosses the start of a loop pass there (untilPasses, rateUntil). Sorted.
+    std::vector<std::int64_t> passShifts;
+    // The place at frame `pos` on the clock of what runs `shift` behind the transport, whose events
+    // and spans were compiled that much later. What runs ahead goes on past the loop's end there.
+    // (A playrate plan's clock is the device's.)
+    std::int64_t clockAt(std::int64_t pos, std::int64_t shift, bool live) const SUPPLE_RT {
+        return rateEnabled ? pos : fold(live).behind(pos - shift) + shift;
+    }
+    LoopFold& fold(bool live) SUPPLE_RT { return (*folds)[live ? 1 : 0]; }
+    const LoopFold& fold(bool live) const SUPPLE_RT { return (*folds)[live ? 1 : 0]; }
     double rate = 48000.0;
     std::uint32_t smoothFrames = 480;  // 10 ms: ramps at plan swaps (carryMix)
     std::unique_ptr<MixSlots> mix = std::make_unique<MixSlots>();

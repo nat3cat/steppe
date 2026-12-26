@@ -32,7 +32,7 @@ struct Window {
     bool later;
 };
 struct Windows {
-    std::array<Window, 4> all{};
+    std::array<Window, 8> all{};
     std::size_t count = 0;
     const Window* begin() const SUPPLE_RT { return all.data(); }
     const Window* end() const SUPPLE_RT { return all.data() + count; }
@@ -64,10 +64,38 @@ Windows folded(std::int64_t from, std::int64_t to, std::int64_t here,
 
 // What the playhead and the loop are for a block of the plan.
 struct Place {
+    // On a playrate plan, for every reader.
     Windows near, far;          // what the block may read, and what comes after it
     Windows prints, printsFar;  // a frozen track's, which has a clock of its own
     double perMs = 48;          // song samples per millisecond
+    // On a unity plan, from which the windows of a reader follow (windowsOf).
+    std::int64_t pos = 0;
+    std::uint32_t frames = 0;
 };
+
+// The windows of what reads the song `shift` samples behind the transport.
+struct Reach {
+    Windows near, far;
+};
+Reach windowsOf(const Plan& p, const Place& at, std::int64_t shift, bool print,
+                bool live) SUPPLE_RT {
+    if (p.rateEnabled) return print ? Reach{at.prints, at.printsFar} : Reach{at.near, at.far};
+    const std::int64_t here = at.pos - shift, near = at.frames + p.streams.after;
+    const auto windows = [&](std::int64_t from, std::int64_t n) SUPPLE_RT {
+        Windows out;
+        const bool later = !p.fold(live).together(here, here + from);
+        p.fold(live).eachPass(
+            here + from, n, [&](std::int64_t song, std::int64_t to, std::int64_t after) SUPPLE_RT {
+                const Window* const last = out.end() - 1;
+                // (A short loop is played over and over.)
+                if (out.count == 0 || last->from != song || last->to != to)
+                    out.all[out.count++] = {song, to, from + after, later || after > 0};
+                return out.count == out.all.size();
+            });
+        return out;
+    };
+    return {windows(0, near), windows(near, static_cast<std::int64_t>(kAheadSeconds * p.rate))};
+}
 
 Place placeOf(Plan& p, std::int64_t pos, std::uint32_t n, NodeClass cls,
               const LoopRange* loop) SUPPLE_RT {
@@ -77,16 +105,12 @@ Place placeOf(Plan& p, std::int64_t pos, std::uint32_t n, NodeClass cls,
     const auto seconds = static_cast<std::int64_t>(kAheadSeconds * p.rate);
     Place at;
     at.perMs = p.rate / 1000;
+    prepareRateWindow(p, pos, n, cls, loop);
     if (!p.rateEnabled) {
-        // A block that starts past the loop's end never wraps.
-        const LoopRange& over = loop && pos < loop->end ? *loop : none;
-        at.near = folded(pos, end + streams.after, pos, over);
-        at.far = folded(end + streams.after, end + streams.after + seconds, pos, over);
-        at.prints = at.near;
-        at.printsFar = at.far;
+        at.pos = pos;
+        at.frames = n;
         return at;
     }
-    prepareRateWindow(p, pos, n, cls, loop);
     const PlayrateTimeline& timeline = *p.timelines[cls == NodeClass::Live ? 1 : 0];
     LoopRange over;
     if (timeline.looping())
@@ -128,8 +152,8 @@ const std::shared_ptr<const SourceAudio>& itemAudio(const Clip& clip) SUPPLE_RT 
 }
 
 template <class Visit>
-void itemRuns(const Plan& p, const Clip& clip, const Window& w, Visit&& visit) SUPPLE_RT {
-    const std::int64_t start = p.rateEnabled ? clip.start - clip.deviceShift : clip.start;
+void itemRuns(const Clip& clip, const Window& w, Visit&& visit) SUPPLE_RT {
+    const std::int64_t start = clip.start - clip.deviceShift;
     const std::int64_t from = std::max<std::int64_t>(w.from - start, 0);
     const std::int64_t to = std::min(w.to - start, clip.length);
     if (from >= to) return;
@@ -176,9 +200,8 @@ bool streamed(const ClipPlayer& pl) SUPPLE_RT {
 // the launches that have reached it early.
 template <class Visit>
 void launchedRuns(const Plan& p, const Node& n, const Window& w, Visit&& visit) SUPPLE_RT {
-    // On a unity plan a node is its shift behind the plan, and what fades into a
-    // print its chain's latency more (retiringIntoPrint).
-    const std::int64_t shift = p.rateEnabled ? 0 : n.timelineShift;
+    // On a unity plan what fades into a print is its chain's latency more behind
+    // (retiringIntoPrint).
     const std::int64_t behind = p.rateEnabled ? 0 : n.latChain;
     // One going out is read until the block after its end, by a chain that far
     // ahead: unheard, but in its effects.
@@ -186,8 +209,8 @@ void launchedRuns(const Plan& p, const Node& n, const Window& w, Visit&& visit) 
     const auto play = [&](const ClipPlayer& pl, std::int64_t anchor, bool unanchored,
                           std::int64_t until) SUPPLE_RT {
         if (!streamed(pl) || pl.muted) return;
-        const std::int64_t first = w.from - shift - behind - anchor;
-        std::int64_t from = first, to = w.to - shift - anchor;
+        const std::int64_t first = w.from - behind - anchor;
+        std::int64_t from = first, to = w.to - anchor;
         if (until != INT64_MAX) to = std::min(to, until + past - anchor);
         if (pl.once || !(unanchored || w.later)) from = std::max<std::int64_t>(from, 0);
         if (pl.once) to = std::min(to, pl.periodFrames);
@@ -216,28 +239,36 @@ void launchedRuns(const Plan& p, const Node& n, const Window& w, Visit&& visit) 
                  early->action.anchorSample, false, INT64_MAX);
 }
 
-// Every run of a stream the nodes of `cls` read in these windows.
+// Every run of a stream the nodes of `cls` read in the `part` of their windows.
 template <class Visit>
-void eachRun(const Plan& p, NodeClass cls, const Windows& windows, const Windows& prints,
+void eachRun(const Plan& p, NodeClass cls, const Place& at, Windows Reach::* part,
              Visit&& visit) SUPPLE_RT {
     const PlanStreams& streams = p.streams;
     for (const PlanStreams::Item& item : streams.items) {
-        if (!inClass(cls, p.nodes[item.node].live)) continue;
-        for (const Window& w : windows)
-            itemRuns(p, *item.clip, w,
+        const bool live = p.nodes[item.node].live;
+        if (!inClass(cls, live)) continue;
+        const Reach reach = windowsOf(p, at, item.clip->deviceShift, false, live);
+        for (const Window& w : reach.*part)
+            itemRuns(*item.clip, w,
                      [&](std::int64_t first, std::int64_t count, std::int64_t ahead) SUPPLE_RT {
                          visit(*itemAudio(*item.clip)->stream(), first, count, ahead);
                      });
     }
-    for (const std::size_t i : streams.launched)
-        if (inClass(cls, p.nodes[i].live))
-            for (const Window& w : windows) launchedRuns(p, p.nodes[i], w, visit);
+    for (const std::size_t i : streams.launched) {
+        const Node& n = p.nodes[i];
+        if (!inClass(cls, n.live)) continue;
+        const Reach reach = windowsOf(p, at, n.timelineShift, false, n.live);
+        for (const Window& w : reach.*part) launchedRuns(p, n, w, visit);
+    }
     const std::int64_t origin = time::samplesAt(p.startSeconds, p.rate);
     for (const std::size_t i : streams.prints) {
         const Node& n = p.nodes[i];
         if (!inClass(cls, n.live)) continue;
-        for (const Window& w : prints)
-            visit(*n.frozenAudio->stream(), origin + w.from - n.timelineShift - n.latChain,
+        // (A playrate plan's windows for prints are the device's.)
+        const std::int64_t shift = n.timelineShift + n.latChain;
+        const Reach reach = windowsOf(p, at, shift, true, n.live);
+        for (const Window& w : reach.*part)
+            visit(*n.frozenAudio->stream(), origin + w.from - (p.rateEnabled ? shift : 0),
                   w.to - w.from, w.ahead);
     }
 }
@@ -334,7 +365,7 @@ bool streamsReady(Plan& p, std::int64_t pos, std::uint32_t n, NodeClass cls,
     bool asked = false;
     const auto near = [&]() SUPPLE_RT {
         bool ready = true;
-        eachRun(p, cls, at.near, at.prints,
+        eachRun(p, cls, at, &Reach::near,
                 [&](const DiskStream& stream, std::int64_t first, std::int64_t count, std::int64_t)
                     SUPPLE_RT {
                         asked |= stream.want(first, count, {now, now, 0, keep});
@@ -346,7 +377,7 @@ bool streamsReady(Plan& p, std::int64_t pos, std::uint32_t n, NodeClass cls,
     PlanStreams::Ahead& last = streams.ahead[cls == NodeClass::Live ? 1 : 0];
     if (pos < last.pos || pos - last.pos >= kAskEveryFrames || now - last.at >= kAskEveryMs) {
         last = {pos, now};
-        eachRun(p, cls, at.far, at.printsFar,
+        eachRun(p, cls, at, &Reach::far,
                 [&](const DiskStream& stream, std::int64_t first, std::int64_t count,
                     std::int64_t ahead) SUPPLE_RT {
                     const auto due =

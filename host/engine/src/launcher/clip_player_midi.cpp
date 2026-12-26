@@ -283,7 +283,7 @@ void launchMidi(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames) SUPPLE
         target.push_back(e);
         n.chasing.hear(e);
     };
-    const std::int64_t song = pos - n.timelineShift;
+    const std::int64_t song = songFrame(p, n, pos);
     if (n.chasing.due)
         startClip(p, pl, L, L.unanchored && !(pl && pl->once), double(song), double(song),
                   n.launch.fresh, 0, n.chasing, send);
@@ -456,7 +456,7 @@ void feedClipMidi(Plan& p, const Node& rack, NotesFeed& feed, std::int64_t pos,
         feed.clipEvents.push_back(e);
         feed.chasing.hear(e);
     };
-    const std::int64_t song = pos - rack.timelineShift;
+    const std::int64_t song = songFrame(p, rack, pos);
     if (feed.chasing.due)
         startClip(p, pl, L, L.unanchored && !(pl && pl->once), double(song), double(song),
                   feed.launchFresh, 0, feed.chasing, send);
@@ -522,8 +522,8 @@ double launchWeight(const Node& n, int player, double clock) SUPPLE_RT {
 }
 
 void clipChainMidi(const Plan& p, const Node& n, TakeChain& tc, const ClipChainInput& in,
-                   std::int64_t pos, std::int64_t lead, const LoopRange* loop, std::uint32_t frames,
-                   Stage& target, ClipWindow from) SUPPLE_RT {
+                   std::int64_t pos, std::int64_t lead, std::uint32_t frames, Stage& target,
+                   ClipWindow from) SUPPLE_RT {
     const int player = tc.player;
     if (!in.on || player < 0) return;
     const ClipPlayer& pl = n.players[static_cast<std::size_t>(player)];
@@ -539,34 +539,21 @@ void clipChainMidi(const Plan& p, const Node& n, TakeChain& tc, const ClipChainI
                      tl.cycle(tl.phase(pos - n.timelineShift)), from, target, tc.chasing);
         return;
     }
-    // Where the input folds over the loop within this block (frames: none).
-    std::uint32_t fold = frames;
-    if (loop && loop->active() && pos < loop->end && pos + frames + lead > loop->end)
-        fold = static_cast<std::uint32_t>(std::max<std::int64_t>(0, loop->end - lead - pos));
+    // Its input in the next pass of the loop already: where that begins, what it holds ends (its
+    // compiled ids, resolved by prepareNoteIds against what this block started), as a take
+    // chain's does (unityTakeEvents). No block crosses it (untilPasses).
+    std::int64_t song = 0;
+    const LoopFold& fold = p.fold(n.live);
+    const bool later = foldInput(fold, pos - n.timelineShift, lead, song);
+    const bool begins = later && fold.begins(pos - n.timelineShift + lead);
     InputNotes held(target, tc.chasing);
-    const auto window = [&](std::uint32_t first, std::uint32_t to, bool folded,
-                            bool starts) SUPPLE_RT {
-        if (to <= first) return;
-        std::int64_t t = 0;
-        foldInput(loop, pos, lead, first, t);
-        L.unanchored = in.unanchored || folded;
-        const auto send = [&](const host::Event& e) SUPPLE_RT { held.add(e); };
-        const auto song = double(t - n.timelineShift);
-        if (starts)
-            startClip(p, &pl, L, L.unanchored && !pl.once, song, song,
-                      !folded && from == ClipWindow::Anchor, first, tc.chasing, send);
-        clipMidi(p, pl, L, t - n.timelineShift, to - first, [&](host::Event e) SUPPLE_RT {
-            e.time += first;
-            send(e);
-        });
-    };
-    window(0, fold, false, from != ClipWindow::After);
-    if (fold >= frames) return;
-    // The fold: what the input holds ends there (its compiled ids, resolved
-    // by prepareNoteIds against what this block started), as a chain running
-    // ahead ends it at its early wrap (unityTakeEvents).
-    held.endAll(fold);
-    window(fold, frames, true, true);
+    if (begins) held.endAll(0);
+    L.unanchored = in.unanchored || later;
+    const auto send = [&](const host::Event& e) SUPPLE_RT { held.add(e); };
+    if (begins || from != ClipWindow::After)
+        startClip(p, &pl, L, L.unanchored && !pl.once, double(song), double(song),
+                  !later && from == ClipWindow::Anchor, 0, tc.chasing, send);
+    clipMidi(p, pl, L, song, frames, send);
 }
 
 bool clipChainTicks(const Plan& p, const Node& n, int player, double song,
@@ -632,9 +619,9 @@ bool clipLanePosition(const ClipLaneSource& c, std::uint32_t frame, std::int64_t
         song = tl.position(device);
         folded = tl.cycle(tl.phase(device)) > tl.cycle(tl.phase(c.pos + frame - n.timelineShift));
     } else {
-        std::int64_t t = 0;
-        folded = foldInput(c.loop, c.pos, c.ahead, frame, t);
-        song = double(t - n.timelineShift);
+        std::int64_t input = 0;
+        folded = foldInput(p.fold(n.live), c.pos + frame - n.timelineShift, c.ahead, input);
+        song = double(input);
     }
     const bool before = (c.in.unanchored || folded) && !pl.once;
     if (!pl.midi) {

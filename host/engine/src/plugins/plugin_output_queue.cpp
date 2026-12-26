@@ -62,7 +62,7 @@ bool PluginOutputQueue::publish(Plan& p, Side side, bool split, const Block& at)
                 const std::int64_t place = at.playing ? event.time - st.inputLatency : 0;
                 output.timelineSample = time::samplesAt(p.startSeconds, p.rate) +
                                         static_cast<std::int64_t>(
-                                            std::llround(p.rateSample(at.pos + place, node.live)));
+                                            std::llround(p.songSample(at.pos + place, node.live)));
                 output.streamSample = at.stream + event.time;
                 output.event = event;
                 output.anticipative = renderer;

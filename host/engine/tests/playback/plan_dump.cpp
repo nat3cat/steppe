@@ -137,7 +137,7 @@ struct Names {
 };
 
 void dumpAutomation(Dump& d, std::string_view a, const Automation& x) {
-    [[maybe_unused]] const auto& [curve, cursor, timeline, deviceShift, begins] = x;
+    [[maybe_unused]] const auto& [curve, cursor, timeline, fold, deviceShift, begins] = x;
     if (!x.active() && !x.timeline && x.deviceShift == 0) return;  // unused: one line less
     if (x.begins != std::numeric_limits<std::int64_t>::min()) d.put(a, "begins", x.begins);
     const auto points = x.points();
@@ -436,8 +436,9 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
     [[maybe_unused]] const auto& [rack, modules, instances, schedule, outs, outIds, outLatencies,
                                   ins, inIds, inLate, modOuts, modOutIds, modOutLatencies,
                                   modValues, modHeld, modStale, notes, notesOut, plugins, curves,
-                                  clock, origin, midiEpoch, playing, started, own, stoppedAt, live,
-                                  resetNotes, resetOutputs, resetModules, cut, wrapped] = r;
+                                  clock, origin, midiEpoch, playing, started, own, stoppedAt,
+                                  passed, live, resetNotes, resetOutputs, resetModules, cut,
+                                  wrapped] = r;
     d.put(a, "rack", r.rack);
     d.put(a, "modules", r.modules);
     d.put(a, "instances", static_cast<std::uint64_t>(r.instances.size()));
@@ -839,17 +840,18 @@ std::string dumpPlan(const Plan& p) {
                                   rateDeviceMargin, rateBackendLatency, rateSourceAhead,
                                   rateSourceBehind, rateSwitchDevice, rateSafeDevice, rateHorizon,
                                   rateCrossHorizon, rateControlsChanged, scalarPublication,
-                                  scalarHistory, requestedScalar, rate, smoothFrames, mix,
-                                  startSeconds, silenced, outputLatency, loopReach, block, timeMap,
-                                  warnings, clipPlayers, follow, gestureHolds, projectDir,
-                                  preparedSources, awaitsMedia, media, streams, diskMiss, instances,
-                                  graph, anyLive, heldLive, rendererNodes, liveNodes, rendererGraph,
-                                  liveGraph, rendererInstances, liveInstances, heardInstances,
-                                  modules, rendererModules, liveModules, rendererMeterNodes,
-                                  liveMeterNodes, meterNodes, frontier, rateOutput, frontierRings,
-                                  recordTaps, recordRings, handAt, handEpoch, handContinuable,
-                                  liveCarried, split, deviceIn, deviceInChannels, deviceRecording,
-                                  cutAhead, cut, recordsPlayback, hardwareMidi, midiInputsSettings,
+                                  scalarHistory, requestedScalar, folds, passShifts, rate,
+                                  smoothFrames, mix, startSeconds, silenced, outputLatency,
+                                  loopReach, block, timeMap, warnings, clipPlayers, follow,
+                                  gestureHolds, projectDir, preparedSources, awaitsMedia, media,
+                                  streams, diskMiss, instances, graph, anyLive, heldLive,
+                                  rendererNodes, liveNodes, rendererGraph, liveGraph,
+                                  rendererInstances, liveInstances, heardInstances, modules,
+                                  rendererModules, liveModules, rendererMeterNodes, liveMeterNodes,
+                                  meterNodes, frontier, rateOutput, frontierRings, recordTaps,
+                                  recordRings, handAt, handEpoch, handContinuable, liveCarried,
+                                  split, deviceIn, deviceInChannels, deviceRecording, cutAhead, cut,
+                                  recordsPlayback, hardwareMidi, midiInputsSettings,
                                   midiOutputsSettings, hardwareLead, hardwareLeadBase, deviceMidi,
                                   deviceMidiOffset, processedInputs, processErrors] = p;
     Dump d;
@@ -883,6 +885,7 @@ std::string dumpPlan(const Plan& p) {
     d.put(a, "rateMargins",
           std::array{p.rateDeviceMargin, p.rateBackendLatency, p.rateSourceAhead,
                      p.rateSourceBehind, p.rateHorizon});
+    d.put(a, "passShifts", p.passShifts);
     d.put(a, "timeMap", p.timeMap != nullptr);
     d.put(a, "warnings", p.warnings);
     d.put(a, "clipPlayers", p.clipPlayers);

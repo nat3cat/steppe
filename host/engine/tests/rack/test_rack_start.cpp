@@ -115,9 +115,8 @@ TEST_CASE("racks: each pass of a loop gives Notes the voices held at its start" 
             const auto session = rackSession(rate, true, delayed);
             const auto first = rendered(session, 1.3, 2.2);
             // A start strikes the voices of a delayed rack as its stream begins, before anything is
-            // heard, and so does a wrap at unity, where the channel wraps with the transport. Under
-            // a playrate it wraps where the loop does, and that strike is heard.
-            const auto later = rendered(rackSession(rate, true, delayed && rate == 1.0), 1.3, 2.2);
+            // heard. A pass strikes them where the loop begins, and that is heard.
+            const auto later = rendered(rackSession(rate, true, false), 1.3, 2.2);
             const std::int64_t length = rate == 1.0 ? 43200 : 34560;
             for (const EngineOptions& options : kBothExecutors) {
                 CAPTURE(rate);
@@ -142,16 +141,13 @@ TEST_CASE("racks: each pass of a loop gives Notes the voices held at its start" 
                     cycles * 256 - EngineTestAccess::playedStream(engine) + late;
                 CHECK(engine.processErrors() == 0);
                 engine.stop();
-                // At unity a delayed channel wraps with the transport, that much before its pass
-                // has been heard to the end.
-                const std::int64_t whole = rate == 1.0 ? length - late : length;
                 for (std::int64_t k = 0; k < 3; ++k)
                     for (std::size_t side = 0; side < 2; ++side) {
                         CAPTURE(k);
                         CAPTURE(side);
                         const auto& pass = (k == 0 ? first : later).audio.channels[side];
                         CHECK(firstDifference(backend.capture().channels[side], began + k * length,
-                                              pass, 0, whole) == whole);
+                                              pass, 0, length) == length);
                     }
             }
         }

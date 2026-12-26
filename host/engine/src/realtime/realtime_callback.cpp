@@ -633,10 +633,7 @@ void Engine::Impl::recordMidi(detail::Recorder& recorder, bool first, std::uint3
 
 std::int64_t Engine::Impl::advance(detail::Plan& plan, const LoopRange& loop, std::int64_t pos,
                                    std::uint32_t k, NodeClass cls) SUPPLE_RT {
-    const auto next = plan.rateEnabled ? pos + k : loop.next(pos, pos + k);
-    if (detail::rateWrapped(plan, pos, pos + k, loop, cls == NodeClass::Live))
-        detail::wrapTo(plan, next, cls);
-    return next;
+    return detail::passOn(plan, loop, pos, k, cls);
 }
 
 double Engine::Impl::playedRate(const detail::Plan& plan, std::int64_t pos,

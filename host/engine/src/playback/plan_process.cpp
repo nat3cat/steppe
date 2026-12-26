@@ -41,7 +41,7 @@ host::Transport transportAtSeconds(const Plan& p, double seconds) SUPPLE_RT {
 
 host::Transport transportAt(const Plan& p, std::int64_t sample, const LoopRange* loop,
                             bool live) SUPPLE_RT {
-    const double seconds = p.rateSeconds(sample, live);
+    const double seconds = p.songSeconds(sample, live);
     host::Transport t = transportAtSeconds(p, seconds);
     if (p.rateEnabled) {
         const auto control = sample - static_cast<std::int64_t>(
@@ -698,15 +698,14 @@ void NodeBlock::songMidi() SUPPLE_RT {
         target.push_back(e);
         node.chasing.hear(e);
     };
+    const std::int64_t at = p.clockAt(pos, node.timelineShift, node.live);
     if (arrangementMidi && node.chasing.due)
-        streamOf(node).start(node.nextEvent, double(pos), 0, send);
-    while (node.nextEvent < node.events.size() &&
-           double(node.events[node.nextEvent].sample) <
-               mappedAt(p, node.live, pos + n, node.timelineShift)) {
+        streamOf(node).start(node.nextEvent, double(at), 0, send);
+    while (node.nextEvent < node.events.size() && node.events[node.nextEvent].sample < at + n) {
         const TimedEvent& te = node.events[node.nextEvent++];
         if (!arrangementMidi) continue;
         host::Event e = te.event;
-        e.time = eventOffset(p, node.live, pos, n, node.timelineShift, te.sample);
+        e.time = static_cast<std::uint32_t>(std::max<std::int64_t>(0, te.sample - at));
         send(e);
     }
     launchMidi(p, node, pos, n);
@@ -811,8 +810,9 @@ bool NodeBlock::runChain() SUPPLE_RT {
 // after the freeze.
 void NodeBlock::playPrint() SUPPLE_RT {
     const SourceAudio& print = *node.frozenAudio;
+    const std::int64_t behind = node.timelineShift + node.latChain;
     const std::int64_t first =
-        time::samplesAt(p.startSeconds, p.rate) + pos - node.timelineShift - node.latChain;
+        time::samplesAt(p.startSeconds, p.rate) + p.clockAt(pos, behind, node.live) - behind;
     for (std::size_t c = 0; c < print.channels(); ++c) {
         float* const out = node.channel(static_cast<int>(c));
         std::fill_n(out, n, 0.f);
