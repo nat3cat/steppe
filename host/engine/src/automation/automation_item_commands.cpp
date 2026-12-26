@@ -109,15 +109,16 @@ Status checkTimeline(const model::Session& s, const model::Envelope& env) {
 }
 
 // Fills `ai` with what its envelope plays over its first source period.
-Status capturePlayed(const model::Session& s, model::AutomationItem& ai) {
-    if (model::mixerEnvelope(s.envelopes.find(ai.envelope)->target)) return captureMixer(s, ai);
-    const auto played = model::effectivePoints(s, ai.envelope);
-    const double end = ai.position + ai.sourceLength;
-    ai.points.push_back({0.0, model::pointsValueAt(played, ai.position, 0.0)});
-    for (const auto& p : played)
-        if (p.pos > ai.position && p.pos < end)
-            ai.points.push_back({p.pos - ai.position, p.value, p.shape, p.tension});
-    ai.points.push_back({ai.sourceLength, model::pointsValueAt(played, end, 0.0)});
+Status capturePlayed(EngineApp& app, const model::Session& s, model::AutomationItem& ai) {
+    const model::EnvTarget& target = s.envelopes.find(ai.envelope)->target;
+    if (model::effectivePoints(s, ai.envelope).empty()) {
+        const double own = app.controlValue(s, target).value_or(0.0);
+        ai.points = {{0.0, own}, {ai.sourceLength, own}};
+        return {};
+    }
+    if (model::mixerEnvelope(target)) return captureMixer(s, ai);
+    ai.points = model::playedPiece(s, ai.envelope, ai.position, ai.position + ai.sourceLength,
+                                   app.evenScale(s, target));
     return {};
 }
 
@@ -142,7 +143,7 @@ Result<json::Value> autoItemAdd(const AutoItemAddArgs& a, Context& ctx) {
         if (!points) return std::move(points).error();
         ai.points = std::move(*points);
     } else {
-        SUPPLE_TRY(capturePlayed(s, ai));
+        SUPPLE_TRY(capturePlayed(app, s, ai));
     }
     const Id id = app.txn().create(ai);
     return itemJson(id, ai);

@@ -84,6 +84,64 @@ TEST_CASE("a curve moves evenly in time across a tempo change, and a step has tw
     CHECK(EnvCurve(none, map, Timebase::Beats).piece(0, 4).empty());
 }
 
+TEST_CASE("what an envelope plays with its automation items is one curve again") {
+    for (const auto timebase : {Timebase::Beats, Timebase::Time})
+        for (const auto& scale : {EvenScale{}, kOctaves})
+            for (const auto shape : {PointShape::Linear, PointShape::Square, PointShape::Slow,
+                                     PointShape::FastEnd, PointShape::Bezier}) {
+                CAPTURE(static_cast<int>(timebase));
+                CAPTURE(static_cast<int>(shape));
+                EditTxn txn(Session::create(), 1);
+                txn.create(TempoPointObj{6, 60, false});
+                Envelope env;
+                env.target = {kMaster, "volume"};
+                env.timebase = timebase;
+                env.points = {{0, 5, shape, 0.6}, {14, 320, shape, -0.5}, {20, 2.5}};
+                if (timebase == Timebase::Time)
+                    for (auto& p : env.points) p.pos = p.pos / 2 + std::max(0.0, p.pos - 6) / 2;
+                const Id id = txn.create(env);
+                AutomationItem ai;
+                ai.envelope = id;
+                ai.position = 3;
+                ai.length = 6.5;  // cut in the second pass, and by the next one
+                ai.sourceLength = 4;
+                ai.points = {{0.5, 20, shape, 0.3}, {3, 160, shape}, {4, 10}};
+                txn.create(ai);
+                ai.position = 9;
+                ai.length = 6;
+                ai.loop = false;
+                txn.create(ai);
+                const Session s = requireValue(txn.commit());
+                const auto domain = [&](double v) { return scale.to ? scale.to(v) : v; };
+                const auto played = [&](double beat) {
+                    const EnvCurve under(env.points, *s.timeMap, timebase, scale);
+                    if (beat < 3 || beat >= 15)
+                        return domain(under.at(
+                            timebase == Timebase::Time ? s.timeMap->secondsAt(beat) : beat, 0));
+                    const double start = beat < 9 ? 3 + 4 * std::floor((beat - 3) / 4) : 9;
+                    return automationPassValueAt(
+                        ai.points, 4, 0, beat - start, domain,
+                        [&](double x) { return s.timeMap->secondsAt(start + x); });
+                };
+                for (const auto& [from, to] : {std::pair{0.0, 20.0}, {4.0, 8.2}, {8.0, 12.0}}) {
+                    auto piece = playedPiece(s, id, from, to, scale);
+                    REQUIRE(piece.size() >= 2);
+                    CHECK(piece.front().pos == 0);
+                    CHECK(piece.back().pos == to - from);
+                    CHECK(std::ranges::is_sorted(piece, {}, &EnvPoint::pos));
+                    for (auto& p : piece) p.pos += from;
+                    const EnvCurve again(piece, *s.timeMap, Timebase::Beats, scale);
+                    // A piece of an S-shape is within a thousandth of what the whole one moves.
+                    const double most = scale.to ? 0.007 : 0.35;
+                    for (double beat = from + 0.03; beat < to; beat += 0.1) {
+                        CAPTURE(beat);
+                        CHECK(std::abs(domain(again.at(beat, 0)) - played(beat)) <
+                              (shape == PointShape::Slow ? most : most * 1e-6));
+                    }
+                }
+            }
+}
+
 TEST_CASE("an automation item that doesn't loop holds its last value") {
     EditTxn txn(Session::create(), 1);
     Envelope env;

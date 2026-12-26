@@ -110,6 +110,48 @@ std::vector<EnvPoint> EnvCurve::piece(double from, double to) const {
     return out;
 }
 
+std::vector<EnvPoint> playedPiece(const Session& s, Id envelope, double from, double to,
+                                  const EvenScale& scale) {
+    std::vector<EnvelopeCut> cuts;
+    const auto played = effectivePoints(s, envelope, &cuts);
+    if (played.empty()) return {};
+    const time::TimeMap& map = *s.timeMap;
+    const Timebase timebase = s.envelopes.find(envelope)->timebase;
+    const auto place = [&](double beat) {
+        return timebase == Timebase::Time ? map.secondsAt(beat) : beat;
+    };
+    const double start = place(from), end = place(to);
+    std::vector<EnvPoint> out;
+    const auto append = [&](const std::vector<EnvPoint>& piece) {
+        // Where one ends and the next begins there are two points only for a step, and none for
+        // one that a held value makes by itself.
+        const bool held = out.size() > 1 && std::prev(out.end(), 2)->shape == PointShape::Square;
+        if (!out.empty() && (held || out.back().value == piece.front().value)) out.pop_back();
+        out.insert(out.end(), piece.begin(), piece.end());
+    };
+    // Between two cuts the points are the curve; a cut segment is a piece of its whole one.
+    const auto run = [&](const std::vector<EnvPoint>& points, double lo, double hi) {
+        lo = std::max(lo, start);
+        hi = std::min(hi, end);
+        if (lo < hi) append(EnvCurve(points, map, timebase, scale).piece(lo, hi));
+    };
+    double at = start;
+    for (const EnvelopeCut& cut : cuts) {
+        const double left = played[cut.segment].pos, right = played[cut.segment + 1].pos;
+        run(played, at, left);
+        run({cut.from, cut.to}, left, right);
+        at = std::max(at, right);
+    }
+    run(played, at, end);
+    for (EnvPoint& p : out) {
+        const double beat = timebase == Timebase::Time ? map.beatAt(p.pos) : p.pos;
+        p.pos = std::clamp(beat - from, 0.0, to - from);
+    }
+    out.front().pos = 0;
+    out.back().pos = to - from;
+    return out;
+}
+
 namespace {
 bool hasItems(const Session& s, Id envelope) {
     return std::any_of(s.autoItems.begin(), s.autoItems.end(),

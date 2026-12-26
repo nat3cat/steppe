@@ -68,6 +68,13 @@ std::optional<double> EngineApp::ownValue(const model::Session& s, const model::
     return module ? moduleKnobValue(*modules_, *module, target.param) : std::nullopt;
 }
 
+std::optional<double> EngineApp::controlValue(const model::Session& s,
+                                              const model::EnvTarget& target) {
+    const bool hosted = target.object.kind == model::Kind::Module ||
+                        (target.object.kind == model::Kind::Fx && !model::hostControl(target));
+    return hosted ? ownValue(s, target) : model::mixerValue(s, target);
+}
+
 bool EngineApp::stepped(const model::Session& s, const model::EnvTarget& target) {
     const auto domain = envDomain(*this, s, target, "");
     if (!domain) return false;

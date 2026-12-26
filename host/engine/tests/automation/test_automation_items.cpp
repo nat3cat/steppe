@@ -61,3 +61,31 @@ TEST_CASE_FIXTURE(Lanes, "around an automation item a plug-in's curve goes on as
         run("history.undo");
     }
 }
+
+TEST_CASE_FIXTURE(Lanes, "an automation item made from a plug-in's curve sounds like it") {
+    for (const char* shape : {"linear", "square", "slow", "fast_start", "fast_end"}) {
+        CAPTURE(std::string(shape));
+        const std::string env = "{\"env\":\"" + curve(shape) + "\",";
+        const auto before = render();
+        const auto item = run("autoitem.add", env + R"("position":2.5,"length":3})");
+        // A piece of an S-shape is within a thousandth of what it moves.
+        CHECK(apart(before, render(), 0, 8) < 1e-3);
+        // Shortened it ends within its curve, which it doesn't bend.
+        run("autoitem.set", R"({"item":")" + item.find("id")->asString() + R"(","length":1.7})");
+        CHECK(apart(before, render(), 0, 8) < 1e-3);
+        while (!app->head().envelopes.empty()) run("history.undo");
+    }
+}
+
+TEST_CASE_FIXTURE(Lanes, "a lane that draws nothing is captured at its control's own value") {
+    run("track.set", R"({"track":"tr_1","volume_db":-9})");
+    run("fx.param.set", R"({"fx":"fx_2","values":{"gain":-7}})");
+    run("env.add", R"({"track":"tr_1","param":"volume","points":[]})");
+    run("env.add", R"({"fx":"fx_2","param":"gain","points":[]})");
+    const auto before = render();
+    for (const char* lane : {R"({"env":"en_1","length":4})", R"({"env":"en_2","length":4})"}) {
+        CAPTURE(std::string(lane));
+        run("autoitem.add", lane);
+        CHECK(apart(before, render(), 0, 8) == 0);
+    }
+}

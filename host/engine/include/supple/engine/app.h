@@ -451,6 +451,9 @@ class EngineApp : public cmd::Host,
     AutomationWriter& automation() { return automation_; }
     // Where a target's parameter moves evenly: what a curve between its points follows.
     model::EvenScale evenScale(const model::Session& s, const model::EnvTarget& target) override;
+    // The value the control has itself, which plays where nothing is drawn, in its envelope's unit.
+    // None for a plug-in or a module that is not there.
+    std::optional<double> controlValue(const model::Session& s, const model::EnvTarget& target);
     // audition.*: a file, or audio made in memory, played outside the project.
     AuditionPlayer& audition() { return audition_; }
     const AuditionPlayer& audition() const { return audition_; }

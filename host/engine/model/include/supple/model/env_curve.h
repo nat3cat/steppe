@@ -47,6 +47,11 @@ class EnvCurve {
     EvenScale scale_;
 };
 
+// Points that play from one beat to another what the envelope plays there with its automation
+// items, counted in beats from the first. None where nothing is drawn.
+std::vector<EnvPoint> playedPiece(const Session& s, Id envelope, double from, double to,
+                                  const EvenScale& scale = {});
+
 // The active envelope that plays in place of the value `target` has itself: with points of its own
 // or in an automation item. None where nothing is drawn.
 std::optional<Id> playingEnvelope(const Session& s, const EnvTarget& target);
