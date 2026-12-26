@@ -6,6 +6,7 @@
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 
+#include "engine_fixture.h"
 #include "plugins/bridge_patience.h"
 #include "realtime/realtime_support.h"
 
@@ -329,6 +330,118 @@ TEST_CASE("pins connect a wide plug-in's further channels to the strip's" *
         CHECK(peak(left.audio.channels[1]) == 0);
         const auto unheard = played(build(kWide, all, {1, 2, 0, 0, 5, 6}, isolation));
         CHECK(unheard.audio.channels == dry.audio.channels);
+    }
+}
+
+TEST_CASE("bypass fades every channel that an effect's pins reach, out and in" *
+          doctest::description("rt")) {
+    // What each side of a strip's three pairs gets never changes, so any step in what is heard of
+    // them is the effect's coming or going.
+    const engine_fixture::ProcessTempDir folder("supple-pinned-bypass-", true);
+    const std::array<float, 2> level{.5f, -.25f};
+    audio::AudioData constant;
+    constant.sampleRate = 48000;
+    for (const float x : level) constant.channels.emplace_back(48000, x);
+    REQUIRE(audio::writeWav(folder.path / "media" / "constant.wav", constant));
+    const auto build = [&](const char* plugin, const model::PinMap& pins, double wet, int first) {
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
+        const auto strip = [&](model::StripType type, int channels, bool heard) {
+            const Id track = engine_fixture::addChannel(t, type);
+            t.modify<model::Track>(track, [&](model::Track& x) {
+                x.parentSend.enabled = heard;
+                x.channels = channels;
+            });
+            return track;
+        };
+        const auto send = [&](Id from, Id to, int out, int in) {
+            model::Route r;
+            r.from.track = from;
+            r.to.track = to;
+            r.channels = {{out, out + 1}, {in, in + 1}};
+            t.create(r);
+        };
+        const Id source = strip(model::StripType::Channel, 2, false);
+        model::Take take;
+        take.source = t.create(model::MediaSource{"constant.wav", "", "wav", 48000, 2, 48000});
+        const Id played = t.create(take);
+        model::Item item;
+        item.track = source;
+        item.length = 2;
+        item.takes = {played};
+        item.activeTake = played;
+        t.create(item);
+        const Id wide = strip(model::StripType::Buss, 6, false);
+        for (const int pair : {1, 3, 5}) send(source, wide, 1, pair);
+        model::FxInstance fx = engine_fixture::fxOf(plugin);
+        fx.pins = pins;
+        fx.wet = wet;
+        engine_fixture::addFx(t, wide, fx);
+        send(wide, strip(model::StripType::Buss, 2, true), first, 1);
+        return requireValue(t.commit());
+    };
+    constexpr std::uint32_t kBlock = 256;
+    constexpr std::size_t kOff = 28 * kBlock, kOn = 40 * kBlock, kEnd = 76 * kBlock;
+    // What is heard while the effect is bypassed at kOff and comes back at kOn.
+    const auto switched = [&](model::Session s) {
+        auto [pool, media, backend, engine] = ManualRig(
+            kInCallback, {.sampleRate = 48000, .blockSize = kBlock}, {.captureFrames = kEnd});
+        const auto set = [&](bool bypass) {
+            model::EditTxn t(s, s.version + 1);
+            for (const auto& fx : s.fx)
+                t.modify<model::FxInstance>(fx.id, [&](auto& x) { x.bypass = bypass; });
+            s = requireValue(t.commit());
+            REQUIRE(engine.load(s, folder.path));
+        };
+        REQUIRE(engine.load(s, folder.path));
+        engine.play();
+        backend.run(kOff / kBlock);
+        set(true);
+        backend.run((kOn - kOff) / kBlock);
+        set(false);
+        backend.run((kEnd - kOn) / kBlock);
+        engine.stop();
+        CHECK(pool.failedErrors().empty());
+        return backend.capture().channels;
+    };
+    const auto check = [&](const std::vector<std::vector<float>>& heard) {
+        for (const std::size_t side : {0u, 1u}) {
+            CAPTURE(side);
+            const auto& x = heard[side];
+            float step = 0;
+            for (std::size_t i = kOff - kBlock; i < kEnd; ++i)
+                step = std::max(step, std::fabs(x[i] - x[i - 1]));
+            CHECK(step < .003f);
+            CHECK(x[kOn - 1] == level[side]);
+            CHECK(std::fabs(x[kOff - 1] - level[side]) > .05f);
+            CHECK(std::fabs(x[kEnd - 1] - level[side]) > .05f);
+        }
+    };
+    constexpr const char* kWide = "com.suppleaudio.test.surround";
+    const std::vector<int> all{1, 2, 3, 4, 5, 6};
+    model::PinMap pins;
+    const auto unpinned = switched(build(kWide, pins, 100, 1));
+    check(unpinned);
+    pins.in = pins.out = all;
+    CHECK(switched(build(kWide, pins, 100, 1)) == unpinned);
+    for (const double wet : {100., 40.})
+        for (const int first : {3, 5}) {
+            CAPTURE(wet);
+            CAPTURE(first);
+            check(switched(build(kWide, pins, wet, first)));
+        }
+    // Its pins change sides, so that its dry signal is not what bypass lets through.
+    pins.in = {1, 2};
+    pins.out = {2, 1};
+    for (const double wet : {100., 40., 0.}) {
+        CAPTURE(wet);
+        check(switched(build("com.suppleaudio.test.tremolo", pins, wet, 1)));
+    }
+    // An instrument's outputs past its main one take the place of what their channels had.
+    pins.in.clear();
+    pins.out = all;
+    for (const int first : {1, 3}) {
+        CAPTURE(first);
+        check(switched(build("com.suppleaudio.test.multiout", pins, 100, first)));
     }
 }
 

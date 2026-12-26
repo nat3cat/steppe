@@ -63,7 +63,8 @@ length aren't part of the loop.
 
 **A stage** runs one plug-in with dry and wet, bypass, pins and oversampling.
 
-- Bypass keeps the latency. The plug-in goes on until it has faded out.
+- Bypass keeps the latency. The plug-in goes on until it has faded out, on every channel its pins write to, and
+  each of them has what it had without the plug-in.
 - A mono plug-in hears `(L + R) / 2` and is copied to both sides. Another layout that doesn't fit is passed
   over, with a warning.
 - *Parallel* stages hear the same input and are summed, each delayed to the slowest.

@@ -93,6 +93,11 @@ struct Stage {
     std::uint32_t wetRampLeft = 0;
     std::uint32_t blockRampLeft = 0;  // as this block began
     HostLevels host;
+    // Bypassed, its output pins have what their channels had. Where that is not what the wet level
+    // fades to (`replaces`), another fade leads there: `through` of its Plan::smoothFrames are
+    // done.
+    bool replaces = false;
+    std::uint32_t through = 0;
     bool preserveDryOnLocate = false;
     std::int64_t latency = 0;
     Delay dry;  // bypassed or partly-dry signal, delayed to match the stage

@@ -700,6 +700,7 @@ void carryStages(std::vector<Stage>& chain, std::vector<Stage>& oldChain) SUPPLE
             st.host.level = os->host.level;
             st.host.gate = os->host.gate;
         }
+        st.through = os->through;
         if (carryDelay(st.dry, os->dry)) {
             st.preserveDryOnLocate = true;
             carryDelay(st.align, os->align);

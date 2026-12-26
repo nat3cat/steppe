@@ -242,6 +242,11 @@ void preparePins(Stage& st, int channels, std::size_t block) {
     st.wetOuts = st.instance && !st.instrument
                      ? std::min<std::size_t>(st.instance->ports().outPastPair, st.auxOutPin.size())
                      : 0;
+    // An output pin that is not the same input pin, or an auxiliary output.
+    st.replaces = st.outPin[0] != st.inPin[0] ||
+                  (st.outPin[1] >= 0 && st.outPin[1] != st.inPin[1]) ||
+                  std::any_of(st.auxOutPin.begin() + static_cast<std::ptrdiff_t>(st.wetOuts),
+                              st.auxOutPin.end(), [](int c) { return c >= 0; });
     st.auxOut.resize(st.auxOutPin.size());
     for (auto& buffer : st.auxOut) zeroed(buffer, block);
     st.auxOutPtr.clear();
