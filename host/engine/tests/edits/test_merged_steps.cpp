@@ -376,6 +376,31 @@ TEST_CASE("a gain that an older branch gave MIDI is merged as it sounds there: n
     CHECK(model::checkInvariants(h.app->head()));
 }
 
+TEST_CASE("the automation of a take's plug-in is merged where the branch has it") {
+    const auto older = [](json::Value& song) { song["schema"] = "supple.project/2.32"; };
+    for (const bool then : {true, false}) {
+        CAPTURE(then);
+        Branched h;
+        h.run("fx.add", R"({"take":"tk_1","plugin":"com.suppleaudio.test.gain"})");
+        h.run(
+            "env.add",
+            R"({"fx":"fx_1","param":"gain","points":[{"beat":1,"value":-12},{"beat":3,"value":0}]})");
+        h.branch();
+        h.run("item.move", R"({"item":"it_1","position":8})");
+        h.run("item.duplicate", R"({"item":"it_1","to":20})");
+        h.age(then ? std::function(older) : std::function(thisBuild));
+        h.merge();
+        const auto start = [&](std::uint32_t env) {
+            return h.app->head().envelopes.find({Kind::Envelope, env})->points.front().pos;
+        };
+        REQUIRE(h.app->head().envelopes.size() == 2);
+        CHECK(start(1) == doctest::Approx(then ? 1 : 9));
+        CHECK(start(2) == doctest::Approx(then ? 1 : 21));
+        h.run("item.move", R"({"item":"it_1","position":12})");  // from here on they go along
+        CHECK(start(1) == doctest::Approx(then ? 5 : 13));
+    }
+}
+
 TEST_CASE("a file that a branch rendered is merged with it") {
     enum class Made { OfWhatBothHave, DescribedOtherwise, CalledOtherwise };
     for (const Print& print : kPrints)

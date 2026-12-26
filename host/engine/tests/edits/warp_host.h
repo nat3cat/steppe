@@ -31,7 +31,7 @@ struct WarpHost {
         options.workdir = root;
         options.jobFinishedHook = std::move(finished);
         options.jobStartedHook = std::move(started);
-        options.pluginPath = {root / "plugins"};
+        options.pluginPath = {root / "plugins", FIXTURE_CLAP_PATH};
         app = createApp(options);
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
         app_test::setupFixture(*app, *bus, "song_with_audio");
