@@ -16,6 +16,7 @@
 #include "gui_fixture.h"
 #include "image_checks.h"
 #include "supple/audio/audio_file.h"
+#include "supple/base/files.h"
 #include "supple/engine/app.h"
 #include "supple/gui/window.h"
 #include "supple/model/schemas.h"
