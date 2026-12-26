@@ -31,9 +31,9 @@ std::string_view stateName(sync::ChaseState s) {
 double clampedLocate(double seconds) { return std::clamp(seconds, 0.0, 0.5); }
 
 // How near a playing song may be to the place a clock master starts at, to go on without a cut: as
-// near as the chase takes in by speed and, without one, no further off than is heard.
+// near as the chase counts for arrived and, without one, no further off than is heard.
 double nearEnough(bool followTempo) {
-    return followTempo ? sync::ChaseConfig{}.relocateAboveSeconds : 0.005;
+    return followTempo ? sync::ChaseConfig{}.relocateBelowSeconds : 0.005;
 }
 }  // namespace
 

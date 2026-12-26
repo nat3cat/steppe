@@ -48,9 +48,9 @@ isn't a stop: a clock master may count in before its first clock.
 
 **A clock master's Start or Continue also moves a song that plays already,** by hand or since a Start whose Stop was lost
 with the signal. Stop, a position and Continue often come together, when the master jumps or goes round its loop, and
-what they leave counts. A song that is there already goes on without a cut: within 5 ms, or with *follow tempo* as far as
-the tracker takes in by speed. A song position while the master runs is such a start too, if it is a sixteenth or more
-away.
+what they leave counts. A song that is there already goes on without a cut: within 5 ms, or 50 ms with *follow tempo*,
+which the tracker takes in by speed. A song position while the master runs is such a start too, if it is a sixteenth or
+more away.
 
 **What the master starts begins at once,** without the metronome's count-in, which would leave the song behind by its
 length. One begun by hand ends there.

@@ -1366,6 +1366,28 @@ TEST_CASE("midi clock: Start and Continue take along a song that plays already")
         }
 }
 
+TEST_CASE("midi clock: a start near the song is gone to, not caught up with") {
+    // An eighth of a second is within what the chase takes in by speed, over seconds.
+    for (bool ahead : {false, true})
+        for (double away : {-0.25, 0.25}) {
+            CAPTURE(ahead);
+            CAPTURE(away);
+            Rig rig(ahead);
+            rig.run("sync.set",
+                    R"({"source": "midi_clock", "midi_input": "Clock In", "follow_tempo": true})");
+            rig.run("transport.seek", R"({"beat": 8})");
+            rig.run("transport.play", "{}");
+            rig.seconds(0.5);
+            ClockMaster master;
+            master.startFrame = rig.device;
+            master.fromBeat = 9.0 + away;
+            rig.midi = std::ref(master);
+            rig.seconds(0.25);
+            CHECK(rig.status().running);
+            CHECK(std::abs(rig.beat() - master.beatAt(rig.device)) < 0.01);
+        }
+}
+
 TEST_CASE("midi clock: a master that starts where the song is cuts nothing") {
     // As one that goes round the same loop: Stop, the position and Continue with every pass.
     for (bool ahead : {false, true})
