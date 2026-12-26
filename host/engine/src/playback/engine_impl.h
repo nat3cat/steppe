@@ -503,6 +503,8 @@ struct Engine::Impl {
     // Whether takes could now be read as they were recorded, which the latest
     // plan doesn't.
     bool settledAtRecorded() const;
+    // It should play, and waits for a plan with the project's media.
+    bool heldForMedia() const;
     Result<std::unique_ptr<detail::Plan>> buildPlan(const model::Session& session,
                                                     const std::filesystem::path& projectDir,
                                                     const std::vector<model::Id>& keepLive,

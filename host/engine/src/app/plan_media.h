@@ -23,13 +23,19 @@ class PlanMedia {
     // Whether `session` can be compiled now. If not, its media is on its way, and service() says
     // when to ask again, or it cannot be read, which emits engine.error and sets error().
     bool ready(const model::Session& session, const std::filesystem::path& folder, double rate);
-    // Takes what the worker finished: true when the media asked for last has arrived.
+    // For the first plan of an engine that starts. It asks for the media, waits `mostMs` for them
+    // (negative: as long as it takes), and leaves the cache with sources to compile from: those not
+    // made by then are pending. What could not be read before is looked for again.
+    void begin(const model::Session& session, const std::filesystem::path& folder, double rate,
+               double mostMs);
+    // Takes what the worker finished: true when the media asked for last has arrived, or when it
+    // has to be asked for again (resume()).
     bool service();
     bool preparing() const { return !pending_.empty(); }
     const std::string& error() const { return error_; }
 
     // Around moving files the worker may be reading: pause() returns once it has let go of them and
-    // drops what was asked for, so ready() is asked again after resume().
+    // drops what was asked for, and service() says to ask again after resume().
     void pause();
     void resume();
     // Stops the worker and forgets what was asked for (the engine stopped).
@@ -50,6 +56,9 @@ class PlanMedia {
         Request of;
         std::string key;
     };
+    // The key of `session`'s media in memo_, or false after fail().
+    bool name(const model::Session& session, const std::filesystem::path& folder, double rate);
+    void ask(const model::Session& session, const std::filesystem::path& folder, double rate);
     void fail(const Error& error);
 
     const AppEnv& env_;
@@ -58,5 +67,6 @@ class PlanMedia {
     std::string pending_;       // the key the job works on
     std::string error_;
     std::optional<KeyMemo> memo_;
+    bool dropped_ = false, again_ = false;  // by pause(), and what service() says of it
 };
 }  // namespace supple::engine

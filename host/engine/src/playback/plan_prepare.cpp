@@ -823,6 +823,7 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
             const auto found = prepared ? prepared->takes.find(*it.activeTake)
                                         : std::map<Id, PreparedSource>::const_iterator{};
             if (!prepared || found == prepared->takes.end() || !found->second.data) {
+                if (prepared && prepared->pending) continue;
                 p.warnings.push_back(
                     id.str() + ": " +
                     (prepared && found != prepared->takes.end() && found->second.error

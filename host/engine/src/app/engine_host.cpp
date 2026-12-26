@@ -14,6 +14,8 @@
 namespace supple::engine {
 namespace {
 constexpr std::uint64_t kRestartGiveUpMs = 30'000;
+// What is in the cache is there by then, and nobody has begun to wait for the window.
+constexpr double kMediaWaitMs = 250;
 
 struct Device {
     std::unique_ptr<Backend> backend;
@@ -152,9 +154,10 @@ Status EngineHost::start(std::string_view backend, std::uint32_t block, bool ant
     if (engine_) return alreadyRunning();
     auto device = openDevice(env_.options, backend, block, client_.projectRate(), options);
     if (!device) return std::move(device).error();
-    SUPPLE_TRY(
-        launch(*device->backend, device->config,
-               {.anticipative = anticipative, .hybridScheduling = options.hybridScheduling}));
+    SUPPLE_TRY(launch(*device->backend, device->config,
+                      {.anticipative = anticipative,
+                       .hybridScheduling = options.hybridScheduling,
+                       .mediaWaitMs = kMediaWaitMs}));
     ownedBackend_ = std::move(device->backend);
     // By name: the device may be gone when the engine starts again, and this backend with it.
     recipe_ = OwnedDevice{std::string(backend), block, anticipative, options};

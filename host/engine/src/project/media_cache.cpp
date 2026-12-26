@@ -358,11 +358,14 @@ Result<std::string> MediaCache::keyOf(const File& file, double rate, const Media
 std::shared_ptr<MediaCache> MediaCache::ofJob(std::shared_ptr<const PreparedSources> known) {
     auto cache = std::make_shared<MediaCache>();
     cache->ofJob_ = true;
-    if (known)
-        for (const auto& [take, source] : known->takes)
-            for (const auto& audio : {source.data, source.recorded})
-                if (audio && audio->content() != 0) cache->known_.emplace(audio->content(), audio);
+    if (known) cache->reuse(*known);
     return cache;
+}
+
+void MediaCache::reuse(const PreparedSources& known) {
+    for (const auto& [take, source] : known.takes)
+        for (const auto& audio : {source.data, source.recorded})
+            if (audio && audio->content() != 0) known_.insert_or_assign(audio->content(), audio);
 }
 
 MediaCache::Audio MediaCache::known(const std::string& key) const {
@@ -961,9 +964,9 @@ bool PreparedSources::readable() const {
 }
 
 bool PreparedSources::complete() const {
-    return unheard.empty() && std::none_of(takes.begin(), takes.end(), [](const auto& take) {
-               return take.second.error.has_value();
-           });
+    return !pending && unheard.empty() &&
+           std::none_of(takes.begin(), takes.end(),
+                        [](const auto& take) { return take.second.error.has_value(); });
 }
 
 bool PreparedSources::serve(const std::string& asked, const model::Session& s,
@@ -984,7 +987,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     dsp::DenormalGuard denormals;
     auto key = sourcePreparationKey(s, dir, rate);
     if (!key) return key.error();
-    if (prepared_ && prepared_->serve(*key, s, dir)) return prepared_;
+    if (prepared_ && !prepared_->pending && prepared_->serve(*key, s, dir)) return prepared_;
     const auto stopped = [&] { return cancelled && cancelled(); };
     auto out = std::make_shared<PreparedSources>();
     out->key = *key;
@@ -1286,6 +1289,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::planSources(
         auto key = sourcePreparationKey(s, dir, rate);
         if (!key) return std::move(key).error();
         if (prepared_->key == *key) return prepared_;
+        reuse(*prepared_);
     }
     return prepareSources(s, dir, rate);
 }

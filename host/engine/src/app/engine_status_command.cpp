@@ -232,8 +232,9 @@ void registerEngineStatusCommand(cmd::Registry& registry) {
     Command<NoArgs, EngineStatus> c("engine.status", Kind::Query);
     c.summary = "Engine state: backend, rate, block, device period, latency, xruns.";
     c.description =
-        "During preparing_audio the previous plan stays audible. prepared_version names the "
-        "last compiled version, preparation_version the pending target (0 when idle), "
+        "During preparing_audio the previous plan stays audible; just after a start, playback "
+        "waits for the audio. prepared_version names the last compiled version, "
+        "preparation_version the pending target (0 when idle), "
         "preparation_error any failure. plan_latency includes plug-in delay and "
         "midi_lead_frames. device_latency counts frames to the device. On restart_needed "
         "(rate change or device loss), use engine.stop then engine.start. "

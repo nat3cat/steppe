@@ -205,7 +205,13 @@ immutable set, keyed by take.
   arrives, the project may have moved on, so the key of its sources (`sourcePreparationKey`) is compared again
   before it is used. The key ignores what doesn't change samples, such as gain, mute and effects, and where a file with
   a hash is: an edit after a save into another folder waits for nothing.
-- Starting the engine and rendering wait for it. A cancelled render stops between takes and between chunks of
-  a warp; one decode runs to its end.
+- **An engine starts before its set is there.** What is in the cache arrives within the quarter of a second that a start
+  waits (`EngineOptions::mediaWaitMs`). If something is still to be decoded or stretched then, the first plan awaits it:
+  live input is heard, faders move, and a play begins once the set has come, its time standing still as when [the disk is
+  late](disk-audio.md#when-the-disk-is-late). A start also looks again for files that were missing.
+- Rendering waits for it. A cancelled render stops between takes and between chunks of a warp; one decode runs to its
+  end.
+
+`host/engine/tests/disk/test_plan_media.cpp` starts an engine before its media and compares what is heard then.
 
 `engine.status` shows `preparing_audio` and, after a failure, `preparation_error`.

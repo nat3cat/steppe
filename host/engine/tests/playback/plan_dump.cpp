@@ -839,8 +839,8 @@ std::string dumpPlan(const Plan& p) {
                                   scalarHistory, requestedScalar, rate, smoothFrames, mix,
                                   startSeconds, silenced, outputLatency, loopReach, block, timeMap,
                                   warnings, clipPlayers, follow, gestureHolds, projectDir,
-                                  preparedSources, media, streams, diskMiss, instances, graph,
-                                  anyLive, heldLive, rendererNodes, liveNodes, rendererGraph,
+                                  preparedSources, awaitsMedia, media, streams, diskMiss, instances,
+                                  graph, anyLive, heldLive, rendererNodes, liveNodes, rendererGraph,
                                   liveGraph, rendererInstances, liveInstances, heardInstances,
                                   modules, rendererModules, liveModules, rendererMeterNodes,
                                   liveMeterNodes, meterNodes, frontier, rateOutput, frontierRings,
@@ -891,6 +891,7 @@ std::string dumpPlan(const Plan& p) {
     d.put(a, "gestureHolds", p.gestureHolds);
     d.put(a, "projectDir", p.projectDir.generic_string());
     d.put(a, "preparedSources", p.preparedSources != nullptr);
+    if (p.awaitsMedia) d.put(a, "awaitsMedia", true);
     d.put(a, "mainMaster", static_cast<std::uint64_t>(p.mainMaster));
     d.put(a, "side", std::array{p.side.left, p.side.right});
     for (std::size_t i = 0; i < p.outputs.size(); ++i)

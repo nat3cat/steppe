@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -71,6 +72,17 @@ class LatestJob {
         std::lock_guard lock(mutex_);
         return std::exchange(done_, std::nullopt);
     }
+    // Waits for the answer to the request made last: `mostMs` at the longest, or, when that is
+    // negative, as long as it takes. Whether take() has it.
+    bool wait(double mostMs) {
+        std::unique_lock lock(mutex_);
+        const auto there = [&] { return done_.has_value(); };
+        if (mostMs < 0)
+            idle_.wait(lock, there);
+        else
+            idle_.wait_for(lock, std::chrono::duration<double, std::milli>(mostMs), there);
+        return there();
+    }
     // Requests that were overtaken while the worker was on them.
     std::uint64_t discarded() const { return discarded_.load(std::memory_order_acquire); }
 
@@ -95,13 +107,14 @@ class LatestJob {
             {
                 std::lock_guard lock(mutex_);
                 busy_ = false;
+                const bool overtaken = generation_.load() != generation;
+                if (!overtaken) done_.emplace(Done{generation, std::move(result)});
                 idle_.notify_all();
                 if (stopping_) return;
-                if (generation_.load() != generation) {
+                if (overtaken) {
                     discarded_.fetch_add(1, std::memory_order_release);
                     continue;
                 }
-                done_.emplace(Done{generation, std::move(result)});
             }
             wake_();
         }

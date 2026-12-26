@@ -82,6 +82,8 @@ struct PreparedSources {
     // Files that no take plays, but that takes recorded with them should be stretched
     // with, and that can't be read.
     std::map<model::Id, Error> unheard;
+    // More of them are being made. A plan with these stands still until they have come.
+    bool pending = false;
     // False once reading one of them from the disk has failed.
     bool readable() const;
     // Whether all are there, and every file could be read when they were made.
@@ -131,6 +133,8 @@ class MediaCache {
     // together for one of them is kept for the others, and nothing is made again that
     // `known` has, which is what the project plays from, for as long as it does.
     static std::shared_ptr<MediaCache> ofJob(std::shared_ptr<const PreparedSources> known);
+    // What `known` has is not made again, for as long as something plays from it.
+    void reuse(const PreparedSources& known);
 
     // Gives a private cache decoded audio that has no file yet (a take rendered
     // for a preview): every use whose contentHash is `hash` builds from `data`

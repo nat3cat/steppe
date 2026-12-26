@@ -48,6 +48,60 @@ model::Session song(const fs::path& folder, bool hashed) {
     t.create(item);
     return t.commit().value();
 }
+
+fs::path saved(const fs::path& folder) {
+    const fs::path file = folder / "song.json";
+    REQUIRE(writeFileAtomic(file, model::serializeProject(song(folder, true))));
+    return file;
+}
+
+// The song, or the project `file`, open in an app, with the engine stepped a cycle at a time.
+struct Player {
+    explicit Player(const fs::path& file = {}) : app(makeApp(root.path)) {
+        REQUIRE(app->open(file.empty() ? saved(root.path) : file));
+    }
+    ~Player() {
+        if (app) app->stopEngine();
+    }
+
+    void start(bool anticipative, double mediaWaitMs) {
+        backend = std::make_unique<DummyBackend>(
+            DummyBackend::Options{.mode = DummyBackend::Mode::Manual,
+                                  .captureFrames = static_cast<std::int64_t>(20 * kRate)});
+        REQUIRE(app->startEngine(
+            *backend, {.sampleRate = kRate, .blockSize = kBlock},
+            {.anticipative = anticipative, .workers = 0, .mediaWaitMs = mediaWaitMs}));
+    }
+    void prepared(bool running = false) {
+        while (app->preparingAudio()) {
+            if (running) backend->run(1);
+            app->tick();
+            supple::sleepFor(std::chrono::milliseconds(1));
+        }
+    }
+    void play(double seconds) {
+        for (int i = 0; i < static_cast<int>(seconds * kRate / kBlock); ++i) {
+            backend->run(1);
+            // While the time stands still nothing is rendered that could be waited for.
+            if (app->engine()->options().anticipative && !app->preparingAudio())
+                engine_fixture::settle(*app->engine());
+        }
+    }
+    void edit(const std::function<void(model::EditTxn&)>& change) {
+        const auto step = requireValue(app->beginTransaction(kTest, "Edit"));
+        change(app->txn());
+        REQUIRE(app->commitTransaction(step));
+    }
+    // What was heard, from the first sound on.
+    std::vector<float> heard() const {
+        const auto& out = backend->capture().channels[0];
+        return {std::find_if(out.begin(), out.end(), [](float x) { return x != 0; }), out.end()};
+    }
+
+    Root root;
+    std::unique_ptr<DummyBackend> backend;
+    std::unique_ptr<EngineApp> app;
+};
 }  // namespace
 
 TEST_CASE("an edit after a save to another folder waits for no media that stayed the same") {
@@ -130,4 +184,97 @@ TEST_CASE("a file without a hash that changes while it is asked for is asked for
     REQUIRE(arrived());
     CHECK(media.ready(faster, root.path, kRate));
     CHECK_FALSE(media.preparing());
+}
+
+TEST_CASE("an engine starts before its media is there, and plays all of it once it is") {
+    for (const bool anticipative : {false, true}) {
+        CAPTURE(anticipative);
+        const auto edits = [](Player& p, bool waiting) {
+            const auto version = [&] { return p.app->engine()->latestSession()->version; };
+            CHECK(p.app->preparingAudio() == waiting);
+            // Nothing of the project is told missing that is on its way.
+            CHECK(p.app->engine()->warnings().empty());
+            REQUIRE(p.app->transport().play());
+            // What needs no media is heard to come in, though the time stands still.
+            p.edit([](auto& t) {
+                t.template modify<model::Track>(model::Id{model::Kind::Track, 1},
+                                                [](auto& x) { x.volumeDb = -6; });
+            });
+            CHECK(version() == p.app->head().version);
+            p.edit([](auto& t) { engine_fixture::addChannel(t); });
+            CHECK(version() == p.app->head().version);
+        };
+        Player whole;
+        whole.start(anticipative, -1);
+        edits(whole, false);
+        whole.play(3);
+        CHECK(whole.app->engine()->transport().seconds > 2.5);
+
+        Player late;
+        late.start(anticipative, 0);
+        edits(late, true);
+        late.play(1);
+        CHECK(late.app->engine()->transport().playing);
+        CHECK(late.app->engine()->transport().seconds == 0);
+        CHECK(late.heard().empty());
+        late.prepared();
+        CHECK(late.app->engine()->warnings().empty());
+        late.play(3);
+        CHECK(late.app->engine()->transport().seconds > 2.5);
+
+        const auto a = whole.heard(), b = late.heard();
+        // Once the fader has come to rest, which the one of the late engine had before.
+        const auto from = static_cast<std::ptrdiff_t>(kRate / 2), to = 4 * from;
+        REQUIRE(std::min(a.size(), b.size()) >= static_cast<std::size_t>(to));
+        CHECK(std::equal(a.begin() + from, a.begin() + to, b.begin() + from));
+    }
+}
+
+TEST_CASE("a playrate that changes while the engine waits for its media comes in with it") {
+    for (const bool anticipative : {false, true}) {
+        CAPTURE(anticipative);
+        Player p;
+        p.start(anticipative, 0);
+        REQUIRE(p.app->transport().play());
+        p.play(.1);
+        for (const double rate : {1.25, 1.5}) {
+            p.edit([&](auto& t) {
+                model::Project project = *t.base().project;
+                project.playrate = {rate, false};
+                t.setProject(project);
+            });
+            p.play(.1);
+        }
+        p.prepared(true);  // a plan of another rate is taken over at a block's edge
+        p.play(2);
+        CHECK(p.app->engine()->latestSession()->version == p.app->head().version);
+        CHECK(p.app->engine()->transport().seconds > 1);
+        CHECK(p.app->engine()->warnings().empty());
+    }
+}
+
+TEST_CASE("an engine that starts again looks for the files that were missing") {
+    Player p;
+    const fs::path file = p.root.path / "media" / "a.wav";
+    fs::rename(file, p.root.path / "away.wav");
+    p.start(false, 0);
+    p.prepared();
+    CHECK(p.app->engine()->warnings().size() == 1);
+    REQUIRE(p.app->transport().play());
+    p.play(1);
+    CHECK(p.app->engine()->transport().seconds > .5);  // the rest of the song plays
+    CHECK(p.heard().empty());
+    p.app->stopEngine();
+
+    fs::rename(p.root.path / "away.wav", file);
+    p.start(false, 0);
+    p.prepared();
+    REQUIRE(p.app->transport().play());
+    p.play(1);
+    CHECK_FALSE(p.heard().empty());
+    p.app->stopEngine();
+
+    // And one that has all of it does not wait.
+    p.start(false, 0);
+    CHECK_FALSE(p.app->preparingAudio());
 }

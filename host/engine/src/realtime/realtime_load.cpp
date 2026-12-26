@@ -94,7 +94,7 @@ Status Engine::Impl::loadNow(const model::Session& session,
         applyPendingHolds();
         return {};
     }
-    if (!control().rateSeekTarget_ && rateBusy()) {
+    if (!control().rateSeekTarget_ && rateBusy() && !heldForMedia()) {
         if (!control().rateDeferredFrom_) {
             control().rateDeferredFrom_ = control().latest_;  // what keeps playing meanwhile
             control().rateDeferredScalarPending_ = control().scalarPending_;
@@ -207,6 +207,11 @@ bool Engine::Impl::keepsStretch() const {
     return last && last->rateStretch && last->requestedScalar == 1 && glides();
 }
 
+bool Engine::Impl::heldForMedia() const {
+    return !control().plans_.empty() && control().plans_.back()->awaitsMedia &&
+           shared_.xport.wantPlaying_.load(std::memory_order_acquire);
+}
+
 Result<std::unique_ptr<detail::Plan>> Engine::Impl::buildPlan(
     const model::Session& session, const std::filesystem::path& projectDir,
     const std::vector<model::Id>& keepLive, bool keepStretch) {
@@ -246,6 +251,7 @@ Result<std::unique_ptr<detail::Plan>> Engine::Impl::buildPlan(
     auto sources = media_.planSources(session, projectDir, start_.config_.sampleRate);
     if (!sources) return sources.error();
     built->preparedSources = *sources;
+    built->awaitsMedia = (*sources)->pending;
     SUPPLE_TRY(detail::prepare(*built, session));
     return built;
 }
@@ -337,18 +343,21 @@ Result<std::optional<double>> Engine::Impl::prepareRate(detail::Plan& plan) {
         return Error("playrate.busy", "too many changes are waiting for the audio device", {},
                      "let playback catch up and try again; if the device has stopped, "
                      "restart the engine");
-    auto prepared = prepareRatePlan(plan);
-    if (prepared) return std::optional<double>{};
-    if (control().rateSeekTarget_ || (prepared.error().code != "playrate.history" &&
-                                      prepared.error().code != "playrate.prepare_late"))
-        return std::move(prepared).error();
+    if (control().rateSeekTarget_ || !heldForMedia()) {
+        auto prepared = prepareRatePlan(plan);
+        if (prepared) return std::optional<double>{};
+        if (control().rateSeekTarget_ || (prepared.error().code != "playrate.history" &&
+                                          prepared.error().code != "playrate.prepare_late"))
+            return std::move(prepared).error();
+    }
     // The model edit is valid. Reuse locate's off-callback priming and publish
-    // its epoch only once the new source state is ready.
+    // its epoch only once the new source state is ready. (Such a plan comes in at
+    // a time, and none passes while playback waits for the media it has.)
     const double seconds = transport().seconds;
     control().rateSeekTarget_ =
         double(time::samplesAt(std::max(0., seconds), start_.config_.sampleRate));
     plan.seekSequence = seeks + 1;
-    prepared = prepareRatePlan(plan);
+    auto prepared = prepareRatePlan(plan);
     control().rateSeekTarget_.reset();
     if (!prepared) return std::move(prepared).error();
     return std::optional<double>{seconds};

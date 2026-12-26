@@ -82,6 +82,10 @@ struct EngineOptions {
     // Use the backend's hybrid CPU policy where available. Off keeps the
     // system's CPU placement and the usual audio thread priorities.
     bool hybridScheduling = true;
+    // How long the app holds a start up for the project's media to be decoded and stretched. What
+    // takes longer follows, and playback waits for it. Negative: as long as it takes, for a caller
+    // who steps the backend himself.
+    double mediaWaitMs = -1.0;
 };
 
 // Output values remain in the host event domain (VST3 normalized). Main-thread

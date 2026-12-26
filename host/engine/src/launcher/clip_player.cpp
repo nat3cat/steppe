@@ -234,11 +234,12 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
                                    : std::map<Id, PreparedSource>::const_iterator{};
             if (take && take->source) {
                 if (!prepared || found == prepared->takes.end() || !found->second.data) {
-                    p.warnings.push_back(
-                        id.str() + ": " +
-                        (prepared && found != prepared->takes.end() && found->second.error
-                             ? found->second.error->message
-                             : "its audio is not ready"));
+                    if (!prepared || !prepared->pending)
+                        p.warnings.push_back(
+                            id.str() + ": " +
+                            (prepared && found != prepared->takes.end() && found->second.error
+                                 ? found->second.error->message
+                                 : "its audio is not ready"));
                 } else {
                     const MediaVariant variant = variantOf(*take);
                     Clip& c = pl.audio;

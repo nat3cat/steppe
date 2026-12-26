@@ -207,7 +207,8 @@ bool Engine::Impl::tryLiveEdit(const model::Session& session, const std::filesys
     auto* p = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (!control().backend_ || !control().latest_ || !p || control().rateSeekTarget_ ||
         control().rateLoopTarget_ || control().notificationReload_ || control().rateDeferred_ ||
-        control().rateDeferredFrom_ || dir != p->projectDir)
+        control().rateDeferredFrom_ || dir != p->projectDir ||
+        (p->awaitsMedia && media_.sources() != p->preparedSources))  // it has come
         return false;
     PlanEdit edit;
     if (!classify(*control().latest_, session, *p, control().writeHolds_,

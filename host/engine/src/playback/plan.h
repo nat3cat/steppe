@@ -630,6 +630,9 @@ struct Plan {
     bool gestureHolds = false;
     std::filesystem::path projectDir;
     std::shared_ptr<const PreparedSources> preparedSources;
+    // Some of its media is still being made (PreparedSources::pending). Its executors run, but the
+    // transport's time stands still until another plan has it.
+    bool awaitsMedia = false;
     MediaCache* media = nullptr;
     // Audio read from the disk while it plays, and what a page of it that is not
     // in memory does: silence for the executors, which ask for it first, a wait

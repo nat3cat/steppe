@@ -322,6 +322,7 @@ void prepareStreams(Plan& p) {
 
 bool streamsReady(Plan& p, std::int64_t pos, std::uint32_t n, NodeClass cls,
                   const LoopRange* loop) SUPPLE_RT {
+    if (p.awaitsMedia) return false;
     PlanStreams& streams = p.streams;
     if (!streams.reader) return true;
     DiskReader& reader = *streams.reader;
@@ -375,7 +376,7 @@ void askAgain(Plan& p, NodeClass cls) SUPPLE_RT {
 
 void awaitStreams(Plan& p, std::int64_t pos, std::uint32_t n, const LoopRange* loop,
                   std::chrono::milliseconds most) {
-    if (!p.streams.reader) return;
+    if (!p.streams.reader || p.awaitsMedia) return;
     if (streamsReady(p, pos, n, NodeClass::All, loop)) return;
     p.streams.reader->waitFor([&] { return streamsReady(p, pos, n, NodeClass::All, loop); }, most);
 }

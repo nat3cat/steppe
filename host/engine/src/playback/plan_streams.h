@@ -57,7 +57,8 @@ void prepareStreams(Plan& p);
 // Whether the nodes of `cls` can play the block [pos, pos + n) without a gap. It
 // asks for what is missing, and for what they will play in the next seconds;
 // `loop` as processBlock takes it. The executor of those nodes calls it before
-// each block, and does not play one until it says so.
+// each block, and does not play one until it says so. Never for a plan that awaits
+// its media.
 bool streamsReady(Plan& p, std::int64_t pos, std::uint32_t n, NodeClass cls,
                   const LoopRange* loop) SUPPLE_RT;
 // What the nodes of `cls` play next has changed (the loop): the next streamsReady
