@@ -182,22 +182,23 @@ TEST_CASE("the Item menu inserts a stretch marker at the cursor and skips MIDI")
     CHECK_FALSE(ui::menuItems(*menu)[menuIndex(f, "Add stretch marker at cursor")].enabled);
     f.root->closePopups();
     gestures.select({audio});
-    for (const auto& [command, field, value] :
-         {std::tuple{"item.set", "locked", true}, {"take.set", "preserve_pitch", false}}) {
-        auto args = json::Value::object();
-        args[std::string(command) == "take.set" ? "take" : "item"] =
-            std::string(command) == "take.set" ? take.str() : audio.str();
-        args[field] = value;
-        REQUIRE(f.dispatcher->execute({command, args, kUser}));
+    // One that is played like a tape takes markers, unless it is transposed as well.
+    const auto offers = [&](const char* command, const std::string& args) {
+        REQUIRE(f.dispatcher->execute({command, json::parse(args).value(), kUser}));
         f.sync();
         barMenu(f, audio);
-        CHECK_FALSE(
+        const bool enabled =
             ui::menuItems(*f.root->find("item.menu"))[menuIndex(f, "Add stretch marker at cursor")]
-                .enabled);
+                .enabled;
         f.root->closePopups();
         REQUIRE(f.app->history().undo());
         f.sync();
-    }
+        return enabled;
+    };
+    CHECK_FALSE(offers("item.set", R"({"locked":true,"item":")" + audio.str() + "\"}"));
+    const std::string tape = R"({"preserve_pitch":false,"take":")" + take.str() + "\"";
+    CHECK(offers("take.set", tape + "}"));
+    CHECK_FALSE(offers("take.set", tape + R"(,"pitch":2})"));
     f.view->setPlayhead(span.endSec + 1);
     barMenu(f, audio);
     CHECK_FALSE(
