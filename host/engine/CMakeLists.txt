@@ -400,6 +400,7 @@ set(_engine_test_sources
   tests/launcher/test_launch_unheard.cpp
   tests/launcher/test_launch_unheard_f6.cpp
   tests/launcher/test_launch_unheard_rate.cpp
+  tests/launcher/test_scene_passes.cpp
   tests/launcher/test_scene_section.cpp
   tests/midi/test_learn.cpp
   tests/midi/test_midi_bus.cpp

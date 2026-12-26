@@ -48,16 +48,17 @@ the item's place converts the units, point by point, and there and back at one p
 
 - **Only what both can say converts.** An item's loop repeats the whole content, so a clip whose window is a part of
   it is refused (`clip.unsupported`), as are a warped take and an FX envelope with automation items.
-- An audio clip with fades becomes one item for each pass. A pass that is cut inside its fade-out plays on to its end.
+- A clip that repeats is one looped item where that plays the same: it has no fades, and its period is its whole
+  content. Otherwise it is one item for each pass. A pass that is cut inside its fade-out plays on to its end.
 - A clip's name goes to the item's take, since an item has no name of its own.
 
 ### Sections
 
-`scene.insert` lays a scene into the timeline over whole bars, as one item for each clip and a region with the scene's
+`scene.insert` lays a scene into the timeline over whole bars, as items for its clips and a region with the scene's
 name. `arrangement.build` does that for a list of scenes. `scene.capture` makes a scene from the items of a region.
 
-- **Nothing is guessed.** A track that already has an item in the span, a repeating clip whose period no looped item can
-  reproduce, or a region in which a track has two items or one that crosses an edge is refused.
+- **Nothing is guessed.** A track that already has an item in the span, or a region in which a track has two items or
+  one that crosses an edge is refused.
 - Each is one undo step. Everything is checked before anything changes, and an error points at the entry of the list.
 - `write_context` also writes the keys and chords that the scene's clips were written in, so that a song built from
   scenes has a lead sheet. It leaves out a section where the song already has points, or where two clips disagree, and

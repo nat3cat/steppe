@@ -215,18 +215,27 @@ TEST_CASE("scene.insert takes a clip as long as the span, a clip that repeats, a
         CHECK(lengthBeats(l, item) == 8.0);
         CHECK_FALSE(l.head().items.find(item)->loop);
     }
-    SUBCASE("a period with a gap after the content is refused when it must repeat") {
+    SUBCASE("a period with a gap after the content is an item for each pass") {
         l.run("clip.set", R"({"clip": "cl_1", "length": 8})");
-        const Error e = l.fails("scene.insert", R"({"scene": "sc_1", "bar": 3, "bars": 8})");
-        CHECK(e.code == "scene.insert.period");
-        CHECK(e.path == "/args/scene");
-        // The same clip with its loop on over the whole content repeats exactly.
+        auto r = l.run("scene.insert", R"({"scene": "sc_1", "bar": 3, "bars": 5})");
+        REQUIRE(r["items"].size() == 3);  // 8, 8 and the 4 beats left
+        for (std::size_t k = 0; k < 3; ++k) {
+            const model::Id item = id(at(r["items"], k)["item"].asString().c_str());
+            CHECK(startBeat(l, item) == 8.0 + 8.0 * double(k));
+            CHECK(lengthBeats(l, item) == (k < 2 ? 8.0 : 4.0));
+            CHECK_FALSE(l.head().items.find(item)->loop);
+        }
+        // The same clip with its loop on over the whole content is one item.
         l.run("clip.set", R"({"clip": "cl_1", "loop": {"on": true, "start": 0, "length": 4}})");
-        auto r = l.run("scene.insert", R"({"scene": "sc_1", "bar": 3, "bars": 8})");
-        CHECK(lengthBeats(l, id(at(r["items"], 0)["item"].asString().c_str())) == 32.0);
-        // Within one period it needs no repeat at all.
-        l.run("clip.set", R"({"clip": "cl_1", "loop": {"on": false}})");
-        l.run("scene.insert", R"({"scene": "sc_1", "bar": 41, "bars": 2})");
+        auto one = l.run("scene.insert", R"({"scene": "sc_1", "bar": 41, "bars": 8})");
+        REQUIRE(one["items"].size() == 1);
+        CHECK(lengthBeats(l, id(at(one["items"], 0)["item"].asString().c_str())) == 32.0);
+    }
+    SUBCASE("a clip too short for the bars it would fill") {
+        l.run("clip.set", R"({"clip": "cl_1", "length": 0.01})");
+        const Error e = l.fails("scene.insert", R"({"scene": "sc_1", "bar": 3, "bars": 100})");
+        CHECK(e.code == "scene.bars");
+        CHECK(e.path == "/args/scene");
     }
     SUBCASE("a loop window an item cannot express is refused as item.add {clip} refuses it") {
         l.run("clip.set",

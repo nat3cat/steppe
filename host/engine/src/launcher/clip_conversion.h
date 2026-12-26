@@ -102,14 +102,12 @@ Result<model::Clip> clipFromItem(model::EditTxn& t, const model::Session& s, mod
 // copied take's own.
 void nameItemFromClip(model::EditTxn& t, const model::Clip& clip, const model::Item& item);
 
-// A clip laid on the timeline as an item over [startBeat, endBeat) on the
-// clip's own track (scene.insert): a `once` clip lasts its length or the
-// span if shorter; a `loop` clip the span, as one looping item when it
-// repeats within the span, which only a loop over the whole content with a
-// length of whole repeats allows (scene.insert.period otherwise). An audio
-// clip with a fade that repeats is laid one item per pass instead, each
-// faded as its pass. Takes are copied as for item.add {clip}. The items
-// laid, in order.
+// A clip laid on the timeline over [startBeat, endBeat) on the clip's own track
+// (scene.insert): a `once` clip lasts its length or the span if shorter; a
+// `loop` clip fills the span, as one looping item when that plays the same
+// (its period is its content, or whole repeats of a loop over it, and it has
+// no fade), else as one item per pass, the last cut at the span's end. Takes are
+// copied as for item.add {clip}. The items laid, in order.
 Result<std::vector<model::Id>> layClipOnTimeline(model::EditTxn& t, const model::Session& s,
                                                  const model::Clip& clip, double startBeat,
                                                  double endBeat, bool pooled,

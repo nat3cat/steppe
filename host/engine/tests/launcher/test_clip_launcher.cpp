@@ -2229,6 +2229,7 @@ TEST_CASE("a held-in fragment keeps the pitch of the place where it started") {
     l.run("clip.add", R"({"track": "tr_1", "scene": "sc_1", "follow": "key",
                           "notation": "voice lead; 1: r:w; 2: E3:w",
                           "context": "1: key C major ~:w"})");
+    l.run("clip.set", R"({"clip": "cl_1", "loop": {"on": true, "start": 0, "length": 8}})");
     const model::Id take = l.head().clips.find(id("cl_1"))->takes[0];
     l.runArgs("take.set",
               json::parse(R"({"take": ")" + take.str() + R"(", "start_offset": 6})").value());
