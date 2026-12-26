@@ -885,7 +885,8 @@ TEST_CASE("recording drains past 4096 segments and preserves beyond-4096 placeme
         if ((pass + 1) % kChunk == 0) Access::passes(recorder);
     }
     CHECK(recorder.takeErrors().empty());
-    CHECK_FALSE(wake.drain());
+    CHECK(wake.drain());  // for the passes to show, of which none is left out
+    CHECK(recorder.midiProgress() == RecordedMidiProgress{.notes = 0, .runs = kPasses - 1});
     const auto takes = recorder.finish();
     REQUIRE(takes.size() == 2);
     const auto& midi = takes[0].isMidi ? takes[0] : takes[1];

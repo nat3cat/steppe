@@ -380,7 +380,7 @@ void Recorder::takeRuns() {
     drainInto(anchors_, anchorRing_);
     if (segments_.size() == had) return;
     runsAfterFirst_.store(segments_.size(), std::memory_order_release);
-    if (mainWake_) mainWake_->notify();
+    if (mainWake_ && !midiTracks_.empty()) mainWake_->notify();  // midiSoFar() has a new pass
 }
 
 void Recorder::lose(std::uint32_t frames) SUPPLE_RT {
