@@ -1,10 +1,25 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 
-// Extra degrees of freedom of the suspended gong under a mallet.
-// They belong to Surface so all modes share one energy balance.
+// Extra degrees of freedom of struck metal. They belong to Surface
+// so all modes share one energy balance.
 
 void impact(double weight) {
+    if (kind == 3) {
+        // During the blow, the part in contact with the mallet moves
+        // as a heavier section of the ring. These short-lived modes
+        // disappear before the main pair stop beating.
+        pole(238.97, 0.238, 1.48, .355, .0);
+        pole(1043.2, 0.296, 3.15, .361, .0);
+        pole(962.3, 0.39, 1.08, .333, .0);
+        pole(207.1, .061, 1.88, .37, .0);
+        waves[2].time *= 0.71;
+        waves[4].time *= 0.66;
+        waves[0].projection = 0.21;
+        waves[0].rise = 1.0 - exp(-dt / 0.012);
+        waves[0].offset *= 1.18;
+        waves[9].radiation *= 0.61;
+    }
     if (kind != 1) return;
     // Long waves reach the outer ring first. At large deflections
     // more energy leaves the centre for the higher modes.

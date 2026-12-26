@@ -125,7 +125,7 @@ struct Hand {
         const double stress = body == 3 && tool == 3 ? min(1.0, strain) : tension / (1.0 + tension);
         const double flex =
             body == 1 ? -0.038
-                      : (body == 2 ? 0.135 : (body == 3 ? (tool == 3 ? 0.71 : 0.019) : 0.004));
+                      : (body == 2 ? 0.135 : (body == 3 ? (tool == 3 ? 0.119 : 0.019) : 0.004));
         if (first && tool == 3) {
             material.impact(velocity * a.press);
             const double load = sq(sq(velocity * a.press));
@@ -190,7 +190,7 @@ struct Hand {
             swing.set(step, body == 1 ? 0.69 : 1.24, body == 1 ? 0.426 : 0.87, push);
             twist.set(step, body == 1 ? 0.314 : 0.561, body == 1 ? 0.38 : 0.641,
                       push * (1.36 - a.point));
-            scatterAt = body == 2 ? j * a.drift * 0.062 : 0.0;
+            scatterAt = j * a.drift * (body == 2 ? 0.062 : (body == 3 ? 0.05 : 0.0));
         }
         double sway =
             tool == 3 ? scatterAt : (0.144 * arc + 0.031 * rough + 0.26 * (1.0 - onset)) * a.drift;
@@ -336,8 +336,7 @@ struct Hand {
             tap = bodyGain * white * force * (0.64 * min(white, 1.22) * mark + 0.37 * raw);
             hiss = abrasion * scratch;
         } else if (tool == 3) {
-            sound.scatter(raw, air, tension);
-            hiss = sound.roughness + sound.wash;
+            hiss = sound.scatter(raw, air, tension);
             if (t < width) {
                 const double at = min(1.0, (t + 0.5 * dt) / width);
                 tap = (body == 3 ? 0.295 : (body == 2 ? 0.43 : 0.186)) * initial *

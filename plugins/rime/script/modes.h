@@ -258,13 +258,13 @@ struct Surface {
             }
             if (tool == 3 && kind == 3) {
                 if (i == 0)
-                    colour = 0.88 / (0.32 + 0.68 * abs(u));
+                    colour = 1.06 / (0.32 + 0.68 * abs(u));
                 else if (i == 1)
-                    colour = 1.21;
+                    colour = 1.64 / (0.23 + 0.77 * abs(u));
                 else if (i == 9)
                     colour = 0.29;
                 else
-                    colour = (i == 2 || i == 4) ? 1.53 : 0.579;
+                    colour = (i == 2 || i == 4) ? 1.27 : 0.579;
             }
             if (tool == 3 && kind == 0) {
                 // The short-lived bell modes radiate a bright attack.
