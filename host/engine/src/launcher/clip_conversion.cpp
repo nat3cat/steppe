@@ -7,6 +7,7 @@
 
 #include "commands/command_validation.h"
 #include "launcher/clip_context.h"
+#include "launcher/clip_controls.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/clip_window.h"
 #include "supple/model/context.h"
@@ -34,8 +35,9 @@ bool beginsWithSource(const model::Take& take) {
                                    : take.startOffset == 0;
 }
 
-// Whether a period of a MIDI clip ends no note that an item which loops the content plays on: the
-// clip cuts what its period's end or start lies in, and begins the next period anew.
+// Whether a period of a MIDI clip ends no note, and lets go of no pedal, that an item which loops
+// the content plays on: the clip cuts what its period's end or start lies in, and begins the next
+// period anew.
 bool periodsMeetCleanly(const model::Session& s, const model::Clip& clip, const model::Take& take) {
     const model::MidiSource* m =
         take.source && take.source->kind == model::Kind::Midi ? s.midi.find(*take.source) : nullptr;
@@ -46,6 +48,9 @@ bool periodsMeetCleanly(const model::Session& s, const model::Clip& clip, const 
     const auto beat = [&](std::int64_t tick) {
         return mapping.itemBeat(static_cast<double>(tick) / m->sequence.ppq);
     };
+    for (const detail::ClipControl& c : detail::clipControls(s, clip, take, m->sequence))
+        if (!c.firstPeriod && (c.moves == detail::Moves::End || c.moves == detail::Moves::Held))
+            return false;
     return std::all_of(m->sequence.notes.begin(), m->sequence.notes.end(),
                        [&](const midi::Note& n) {
                            const double on = beat(n.start), off = beat(n.start + n.length);

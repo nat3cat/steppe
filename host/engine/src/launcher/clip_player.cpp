@@ -10,6 +10,7 @@
 #include <cmath>
 #include <tuple>
 
+#include "launcher/clip_controls.h"
 #include "launcher/clip_conversion.h"
 #include "launcher/clip_launch.h"
 #include "launcher/clip_player.h"
@@ -87,24 +88,25 @@ void midiEvents(ClipPlayer& pl, const Session& s, const model::Clip& clip, Id cl
                             pl.events.push_back(b);
                         });
     }
-    for (const midi::Control& c : seq.controls)
-        for (const double at : window.all(content(c.tick))) {
-            ClipEvent ev;
-            ev.beat = at;
-            ev.event = controlEvent(c);
-            if (c.kind == midi::ControlKind::PolyPressure) {
-                if (const auto note = struck.at(c.channel, c.number, at)) {
-                    const ClipEvent& of = pl.events[*note];
-                    ev.begins = of.begins;
-                    ev.context = of.context;
-                    ev.withOnset = at <= of.beat + 1e-9;
-                    if (ev.withOnset) ev.beat = of.beat;
-                } else if (clip.follow != model::ClipFollow::None && c.channel != 9) {
-                    continue;  // as written it would press another note
-                }
+    for (const ClipControl& c : clipControls(s, clip, take, seq)) {
+        ClipEvent ev;
+        ev.beat = c.beat;
+        ev.event = controlEvent(c.control);
+        ev.withOnset = c.moves == Moves::OnNotes;
+        ev.firstPeriod = c.firstPeriod;
+        if (c.control.kind == midi::ControlKind::PolyPressure) {
+            if (const auto note = struck.at(c.control.channel, c.control.number, c.beat)) {
+                const ClipEvent& of = pl.events[*note];
+                ev.begins = of.begins;
+                ev.context = of.context;
+                ev.withOnset = c.beat <= of.beat + 1e-9;
+                if (ev.withOnset) ev.beat = of.beat;
+            } else if (clip.follow != model::ClipFollow::None && c.control.channel != 9) {
+                continue;  // as written it would press another note
             }
-            pl.events.push_back(ev);
         }
+        pl.events.push_back(ev);
+    }
     const auto place = [](const ClipEvent& e) {
         return std::tuple{e.beat, rank(e), e.origin.pass};
     };

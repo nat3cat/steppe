@@ -98,6 +98,9 @@ launches gives the same samples:
 - A MIDI event plays once per pass, in the block that holds the sample its beat rounds to, and never before
   the anchor's sample. A note at the very start of a clip therefore sounds at the anchor even where the
   boundary was rounded up to it.
+- A clip that plays a part of its take has [that part's controllers](midi.md#the-edges-of-an-item), as the item
+  it makes does: a program or a pedal from before the part is set as it is launched, and one whose way back lies
+  behind the part goes back where the part ends (`clipControls`).
 
 **Switching.** What was left ends its held notes on the switch's sample. Audio crossfades over 5 ms of song
 samples, so under a master playrate it is heard as 5 ms divided by the rate. Going back to the arrangement

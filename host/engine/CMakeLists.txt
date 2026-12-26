@@ -93,6 +93,7 @@ supple_add_library(engine
     src/launcher/clip_checks.cpp
     src/launcher/clip_commands.cpp
     src/launcher/clip_context.cpp
+    src/launcher/clip_controls.cpp
     src/launcher/clip_conversion.cpp
     src/launcher/clip_follow.cpp
     src/launcher/clip_player.cpp

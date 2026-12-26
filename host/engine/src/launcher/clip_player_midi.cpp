@@ -139,6 +139,7 @@ void clipMidi(const Plan& p, const ClipPlayer& pl, const LaunchState& L, std::in
         auto it = std::lower_bound(pl.events.begin(), pl.events.end(), b0 - base,
                                    [](const ClipEvent& e, double b) { return e.beat < b; });
         for (; it != pl.events.end() && it->beat <= b1 - base; ++it) {
+            if (it->firstPeriod && k != 0) continue;
             const std::int64_t at = time::samplesAt(tm.secondsAt(base + it->beat), p.rate) - origin;
             if (at < song0 || at >= song1 || (!before && at < L.anchorSample)) continue;
             host::Event e = it->event;
@@ -220,6 +221,7 @@ void rateClipMidi(const Plan& p, const PlayrateTimeline& tl, const ClipPlayer* p
             auto it = std::lower_bound(pl->events.begin(), pl->events.end(), b0 - base,
                                        [](const ClipEvent& e, double x) { return e.beat < x; });
             for (; it != pl->events.end() && it->beat <= b1 - base; ++it) {
+                if (it->firstPeriod && k != 0) continue;
                 const std::int64_t at =
                     time::samplesAt(tm.secondsAt(base + it->beat), p.rate) - origin;
                 const double x = double(at);

@@ -33,8 +33,12 @@ midi::Sequence content() {
                  {2880, 1920, 1, 74, 80, 0},
                  {3360, 240, 0, 55, 70, 0},
                  {4000, 500, 0, 81, 60, 0}};
-    seq.controls = {{480, Kind::CC, 0, 1, 33},
+    seq.controls = {{300, Kind::ProgramChange, 0, 0, 7},
+                    {480, Kind::CC, 0, 1, 33},
+                    {700, Kind::CC, 0, 64, 127},
                     {1500, Kind::PitchBend, 1, 0, 999},
+                    {2000, Kind::PolyPressure, 0, 62, 44},
+                    {2900, Kind::CC, 0, 64, 0},
                     {3000, Kind::CC, 0, 1, 90},
                     {3900, Kind::CC, 0, 7, 50}};
     seq.canonicalize();
@@ -146,11 +150,14 @@ TEST_CASE("each pass of a clip's loop strikes the notes its window begins inside
     midi::Sequence seq = content();
     seq.length = 7680;
     seq.notes.clear();
-    seq.controls.clear();
+    // From before the window, in every pass.
+    seq.controls = {
+        {0, Kind::ProgramChange, 0, 0, 7}, {0, Kind::CC, 0, 1, 33}, {0, Kind::CC, 0, 64, 127}};
     const auto pass = [&](std::int64_t at, std::int64_t length) {
         seq.notes.push_back({at, std::min<std::int64_t>(240, length), 0, 50, 100, 0});
         seq.notes.push_back({at, std::min<std::int64_t>(1200, length), 0, 62, 90, 0});
         seq.controls.push_back({at + 300, Kind::PitchBend, 1, 0, 999});
+        seq.controls.push_back({at + 800, Kind::PolyPressure, 0, 62, 44});
     };
     for (const std::int64_t period : {0, 3840}) {
         pass(period, 1440);
