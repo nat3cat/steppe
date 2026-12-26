@@ -168,7 +168,7 @@ Schema<Metadata> metadataSchema() {
 
 Status typeError(const std::string& path, std::string expected) {
     return Error("schema.type", "expected " + expected, path,
-                 "see the settings of render.settings.set");
+                 "see the render settings of project.set");
 }
 }  // namespace
 

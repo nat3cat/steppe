@@ -962,6 +962,11 @@ TEST_CASE_FIXTURE(
     CHECK(*list["tracks"].at(1).find("hw_output") == j("[3,4]"));
     CHECK(list["tracks"].at(2).find("hw_output") == nullptr);
     rejected("project.set", R"({"render":{"masters":["tr_2"]}})", "render.masters");
+    // The hint names the command that says what they are.
+    const auto words = failure(bus, "project.set", R"({"render":{"tail_ms":"long"}})");
+    CHECK(words.code == "command.invalid_args");
+    CHECK(words.hint.starts_with("/args/render/tail_ms"));
+    CHECK(words.hint.ends_with("see the render settings of project.set"));
     auto both = run(bus, "render.mix", R"({"masters":["tr_0","tr_1"],"end_beat":1,
         "pattern":"both"})");
     REQUIRE(both["files"].size() == 2);
