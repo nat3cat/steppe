@@ -193,6 +193,9 @@ What a plug-in brings besides the [presets a user saves here](session-plugins.md
 - `Instance::loadPreset()` may only take note of the preset: some plug-ins load it when their main thread is
   served, others while they process. `serviceMainThread()` and `settleEdits()` before `saveState()` are for them.
 - A `.vstpreset` file that holds one program and no state is refused, and says so.
+- The programs a VST3 lists are those of its bank, which is part of its state. A program is therefore chosen on an
+  instance with the settings the effect has (`FxQueries::twin()`), and only what the program changes is new. Every
+  other preset is all of the settings, and loads on an instance that has none.
 
 ## Editors
 

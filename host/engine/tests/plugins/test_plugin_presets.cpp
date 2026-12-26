@@ -7,6 +7,7 @@
 #include <supple/host/instance.h>
 #include <supple/test/result.h>
 
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <fstream>
@@ -20,6 +21,7 @@ using preset_files::number;
 namespace {
 
 constexpr const char* kProgramsClass = "11000114220002023300030344000404";
+constexpr const char* kBankClass = "11000115220002023300030344000404";
 
 struct PresetRig {
     Root root;
@@ -72,7 +74,22 @@ struct PresetRig {
         std::memcpy(&value, bytes.data() + bytes.size() - sizeof value, sizeof value);
         return static_cast<double>(value);
     }
+    // The settings of a "Test VST3 Bank" in the project: level, trim, which bank.
+    std::array<double, 3> bank(model::Id fx) const {
+        std::array<double, 3> all{};
+        const auto& bytes = app->head().blobs.at(*app->head().fx.find(fx)->state)->data;
+        REQUIRE(bytes.size() >= sizeof all);
+        std::memcpy(all.data(), bytes.data() + bytes.size() - sizeof all, sizeof all);
+        return all;
+    }
 };
+
+// The bytes of a state that is only numbers.
+template <class... T>
+std::string bytesOf(T... values) {
+    const std::array all{values...};
+    return {reinterpret_cast<const char*>(all.data()), sizeof all};
+}
 
 std::string text(const json::Value& row, const char* key) {
     const auto* value = row.find(key);
@@ -147,6 +164,45 @@ TEST_CASE("a VST3's programs and .vstpreset files are listed, and load in one ed
           Rows{"|Init", "Lead/Bright|Loud", "Pad|Quiet"});
     r.run("fx.preset.load", args + R"(,"name":"Quiet"})");
     CHECK(r.kept<double>(fx) == 0.25);
+    r.app->stopEngine();
+}
+
+TEST_CASE("a program comes from the bank in the plug-in's settings, which stay as they are") {
+    // Another bank and another trim than a new instance of it has.
+    PresetRig r;
+    r.write(r.vst3 / "Supple Audio" / "Test VST3 Bank" / "Second bank.vstpreset",
+            preset_files::vstPreset(kBankClass, {{"Comp", bytesOf(.9, .3, 1.)}}));
+    const model::Id fx = r.add("Test VST3 Bank");
+    const std::string args = R"({"fx":")" + fx.str() + "\"";
+    const auto first = r.run("fx.preset.list", args + "}");
+    CHECK(own(first) == Rows{"|Init", "Lead/Bright|Loud", "Pad|Quiet", "|Second bank"});
+    r.run("fx.preset.load", args + R"(,"name":"Second bank"})");
+    REQUIRE(r.bank(fx) == std::array{.9, .3, 1.});
+
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    for (const bool playing : {false, true}) {
+        CAPTURE(playing);
+        if (playing) {
+            startInCallback(*r.app, backend);
+            for (int i = 0; i < 4 || r.app->preparingAudio(); ++i) {
+                backend.run(1);
+                r.app->tick();
+                if (r.app->preparingAudio()) supple::sleepFor(std::chrono::milliseconds(1));
+            }
+        }
+        const auto listed = r.run("fx.preset.list", args + "}");
+        CHECK(own(listed) == Rows{"|Warm", "Lead/Bright|Cold", "Pad|Wide", "|Second bank"});
+        r.run("fx.preset.load", args + R"(,"name":"Cold"})");
+        CHECK(r.bank(fx) == std::array{.375, .3, 1.});
+        r.run("fx.preset.load", args + R"(,"id":")" + idOf(listed, "Pad", "Wide") + "\"}");
+        CHECK(r.bank(fx) == std::array{.625, .3, 1.});
+        // The one in that place of the other bank is gone.
+        const auto before = r.history();
+        const Error gone = r.refusal(
+            "fx.preset.load", args + R"(,"id":")" + idOf(first, "Lead/Bright", "Loud") + "\"}");
+        CHECK(gone.code == "fx.unknown_preset");
+        CHECK(r.history() == before);
+    }
     r.app->stopEngine();
 }
 

@@ -153,9 +153,31 @@ Result<std::vector<host::NativePreset>> FxQueries::programs(Id id, const model::
         if (auto failed = failure(id, *live)) return std::move(*failed);
         return live->programs();
     }
-    auto in = probe(fx);
-    if (!in) return std::move(in).error();
-    return (*in)->programs();
+    auto made = twin(id, fx);
+    if (!made) return std::move(made).error();
+    return (*made)->programs();
+}
+
+Result<std::unique_ptr<host::Instance>> FxQueries::twin(Id id, const model::FxInstance& fx) {
+    const auto s = client_.view();
+    if (const auto owner = model::frozenOwner(s, id)) return model::frozenError(s, *owner, "/fx");
+    auto info = library_.find(fx.plugin.id);
+    if (!info) return std::move(info).error();
+    auto made = library_.make(*info);
+    if (!made) return std::move(made).error();
+    model::FxInstance now = fx;
+    SUPPLE_TRY(restoreCurrent(**made, id, now));
+    // Some plug-ins take a state over only once their main thread is served, or as they play.
+    (*made)->serviceMainThread();
+    SUPPLE_TRY((*made)->settleEdits(s.project->sampleRate));
+    (*made)->serviceMainThread();
+    return made;
+}
+
+Status FxQueries::restoreCurrent(host::Instance& probe, Id id, model::FxInstance& fx) {
+    // Where the running one cannot say, the project's settings stand.
+    const auto held = client_.instances().currentState(id, fx);
+    return restoreFx(probe, fx, client_.view(), held ? held->get() : nullptr);
 }
 
 Result<std::vector<host::ParamInfo>> FxQueries::params(const model::FxInstance& fx) {
@@ -303,11 +325,9 @@ Result<FxQueries::PlainEdit> FxQueries::withPlainParams(Id id, const json::Value
     auto restored = probeFor(*info, *fx);
     if (!restored) return restored.error();
     auto& instance = *restored->use;
-    // The state this makes replaces the running plug-in's, so it starts from what that holds: a
-    // plug-in need not have said what changed in its editor.
+    // The state this makes replaces the running plug-in's, so it starts from what that holds.
     model::FxInstance now = *fx;
-    const auto held = client_.instances().currentState(id, now);
-    SUPPLE_TRY(restoreFx(instance, now, s, held ? held->get() : nullptr));
+    SUPPLE_TRY(restoreCurrent(instance, id, now));
     const auto params = instance.params();
     std::map<std::uint32_t, double> pending;
     json::Value changed = json::Value::object();

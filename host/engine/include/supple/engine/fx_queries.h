@@ -29,8 +29,12 @@ class FxQueries {
     // The plug-in's semantic schema; null for one without the extension.
     Result<json::Value> schema(const model::FxInstance& fx);
     Result<json::Value> factoryPatches(model::Id id, const model::FxInstance& fx);
-    // The programs a VST3 lists; none for others.
+    // The programs a VST3 lists with the settings the FX has: a bank may be among them. None for
+    // others.
     Result<std::vector<host::NativePreset>> programs(model::Id id, const model::FxInstance& fx);
+    // An instance of its own that has taken over the settings the FX has now, those of the
+    // running one where there is one.
+    Result<std::unique_ptr<host::Instance>> twin(model::Id id, const model::FxInstance& fx);
     // Its CLAP parameters as a new instance has them.
     Result<std::vector<host::ParamInfo>> params(const model::FxInstance& fx);
     // The same with the FX's patch, state and parameters restored: a plug-in's list and flags may
@@ -108,6 +112,9 @@ class FxQueries {
     // a saved state or patch (loading it replaces everything), where the kept one is borrowed so
     // that a call does not start a process of its own.
     Result<Probe> probeFor(const host::PluginInfo& info, const model::FxInstance& fx);
+    // Gives `probe` the settings that the FX has now, and `fx` the same. The running plug-in need
+    // not have said what changed in its editor, so it is asked.
+    Status restoreCurrent(host::Instance& probe, model::Id id, model::FxInstance& fx);
     // Why the instance that plays `id` cannot answer, or none.
     std::optional<Error> failure(model::Id id, const host::Instance& live);
     Result<host::Instance*> validationProbe(const model::FxInstance& fx,

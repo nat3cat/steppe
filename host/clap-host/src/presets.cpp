@@ -82,8 +82,11 @@ PresetListing discovered(const PluginInfo& info, const PresetScanOptions& option
 }  // namespace
 
 std::string NativePreset::id() const {
-    const std::uint64_t hash =
-        Fnv1a().word(static_cast<std::uint64_t>(kind)).text(location).word(0).text(key).value();
+    Fnv1a all;
+    all.word(static_cast<std::uint64_t>(kind)).text(location).word(0).text(key);
+    // In the same place of a list another bank has another program.
+    if (kind == Kind::Vst3Program) all.word(0).text(name);
+    const std::uint64_t hash = all.value();
     char text[17];
     std::snprintf(text, sizeof text, "%016llx", static_cast<unsigned long long>(hash));
     return text;

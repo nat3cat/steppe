@@ -360,15 +360,25 @@ void setState(EngineApp& app, Id id, std::vector<std::uint8_t> state) {
 
 // Loads one of the plug-in's own on a probe, and keeps the state that leaves: the project never
 // needs the preset itself again.
-Result<PresetLoadResult> loadOwnPreset(EngineApp& app, Id id, const host::PluginInfo& info,
+Result<PresetLoadResult> loadOwnPreset(EngineApp& app, Id id, const model::FxInstance& fx,
+                                       const host::PluginInfo& info,
                                        const host::NativePreset& preset) {
-    auto probe = app.plugins().make(info);
-    if (!probe) return std::move(probe).error();
-    host::Instance& instance = **probe;
     const auto invalid = [&](const Error& e) {
         return Error("fx.preset_invalid", e.message, "/name",
                      e.hint.empty() ? "list the presets again with refresh: true" : e.hint);
     };
+    // A file is all of the settings. A program is one parameter of those the plug-in has, whose
+    // bank and other parts stay.
+    const bool program = preset.kind == host::NativePreset::Kind::Vst3Program;
+    auto probe = program ? app.fx().twin(id, fx) : app.plugins().make(info);
+    if (!probe) return program ? invalid(probe.error()) : std::move(probe).error();
+    host::Instance& instance = **probe;
+    if (program) {
+        const auto there = instance.programs();
+        if (!there) return invalid(there.error());
+        if (std::ranges::none_of(*there, [&](const auto& p) { return p.id() == preset.id(); }))
+            return invalid(Error("", "the plug-in has no program \"" + preset.name + "\" now"));
+    }
     if (auto loaded = instance.loadPreset(preset); !loaded) return invalid(loaded.error());
     // Some plug-ins only take note of it, and load it when their main thread is served or while
     // they process.
@@ -448,7 +458,7 @@ Result<PresetLoadResult> fxPresetLoad(const PresetArgs& a, cmd::Context& ctx) {
         }
         if (!chosen) return std::move(chosen).error();
         if (!*chosen) return unknown;
-        return loadOwnPreset(app, id, *info, **chosen);
+        return loadOwnPreset(app, id, *fx, *info, **chosen);
     }
     if (inFactory) {
         auto args = json::Value::object({{"fx", a.fx}, {"name", *a.name}});
