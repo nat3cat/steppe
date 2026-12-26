@@ -478,6 +478,8 @@ void EdgeCompiler::audio(Id id, const model::Route& r) {
         toTrack = m->rack;
     }
     if (!r.from.track || !toTrack) return;
+    // A frozen track's print was keyed; its plan holds no stage to key.
+    if (r.to.fx && p.nodes[index.at(*toTrack)].freeze) return;
     Edge ed;
     ed.rackIn = rackIn;
     ed.from = index.at(*r.from.track);

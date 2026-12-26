@@ -19,7 +19,8 @@ Track printedTrack(Track track);
 std::string freezeDependencyHash(const Session&, Id track);
 std::vector<Id> freezeFxIds(const Session&, Id track);
 // What a print of the track is made from: its chains, items, takes, sources and
-// take FX, and the envelopes, automation items and modulations on them.
+// take FX, what other tracks send it (the routes, not their sources), and the
+// envelopes, automation items and modulations on them.
 std::set<Id> freezeObjects(const Session&, Id track);
 // Includes input/take FX, pooled sources, envelopes and automation items.
 std::optional<Id> frozenOwner(const Session&, Id object);

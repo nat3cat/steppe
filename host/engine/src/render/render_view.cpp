@@ -36,11 +36,14 @@ std::pair<std::optional<Id>, std::optional<Id>> routeNodes(const Session& s,
     return {from, to};
 }
 
-}  // namespace
+// The nodes whose sound or notes reach a target, it included, and the tracks whose MIDI items a
+// Notes module among them plays.
+struct Upstream {
+    std::set<Id> keep, midiSources;
+};
 
-Session upstreamSession(const Session& source, Id target, bool auditionNotes) {
-    if (target == model::kMaster) return source;
-    Session s = source;
+// `modulated`: with what moves any of them too.
+Upstream upstreamOf(const Session& source, Id target, bool auditionNotes, bool modulated) {
     const auto excluded = [&](const model::Route& r) {
         return auditionNotes && r.midi && r.to.track == target;
     };
@@ -64,6 +67,7 @@ Session upstreamSession(const Session& source, Id target, bool auditionNotes) {
         }
         // A modulation's source rack runs before its target (ADR-0096).
         for (const auto& entry : source.modulations) {
+            if (!modulated) break;
             const auto node = model::modulationTargetNode(source, entry.value->target);
             const model::RackModule* module = source.modules.find(entry.value->source.module);
             if (!node || !module || !keep.count(*node)) continue;
@@ -93,6 +97,26 @@ Session upstreamSession(const Session& source, Id target, bool auditionNotes) {
         else if (const model::Rack* rack = source.racks.find(m.rack))
             midiSources.insert(rack->track);
     }
+    return {std::move(keep), std::move(midiSources)};
+}
+
+}  // namespace
+
+std::set<Id> tracksInto(const Session& source, Id target) {
+    const Upstream up = upstreamOf(source, target, false, false);
+    std::set<Id> tracks = up.midiSources;
+    for (Id id : up.keep)
+        if (id.kind == Kind::Track) tracks.insert(id);
+    return tracks;
+}
+
+Session upstreamSession(const Session& source, Id target, bool auditionNotes) {
+    if (target == model::kMaster) return source;
+    Session s = source;
+    const auto excluded = [&](const model::Route& r) {
+        return auditionNotes && r.midi && r.to.track == target;
+    };
+    auto [keep, midiSources] = upstreamOf(source, target, auditionNotes, true);
     const bool masterFeedsTarget = keep.count(model::kMaster) != 0;
     keep.insert(model::kMaster);
     // A target's sends toward the master are irrelevant to its tap. Retain a

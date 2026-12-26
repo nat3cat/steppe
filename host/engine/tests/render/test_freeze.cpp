@@ -464,21 +464,32 @@ TEST_CASE("freeze: cancellation and a branch switch cannot publish a finished jo
     }
 }
 
-TEST_CASE("freeze: external inputs and armed channels refuse; outgoing sends remain live") {
+TEST_CASE("freeze: armed channels and live sources refuse; outgoing sends remain live") {
     Fixture f;
     f.run("track.add");
     f.run("track.set", R"({"track":"tr_2","type":"buss"})");
-    f.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.keymix"})");
-    f.run("route.add", R"({"from":"tr_2","fx":"fx_1"})");
+    f.run("track.set", R"({"track":"tr_1","armed":true})");
     auto refused = f.call("track.freeze", R"({"track":"tr_1"})");
     REQUIRE_FALSE(refused);
     CHECK(refused.error().code == "freeze.unsupported");
-    f.run("route.remove", R"({"route":"sd_1"})");
-    f.run("track.set", R"({"track":"tr_1","armed":true})");
+    f.run("track.set", R"({"track":"tr_1","armed":false})");
+    // A key that a device plays, here through a buss.
+    f.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.keymix"})");
+    f.run("track.add", R"({"name":"Mic"})");
+    f.run("track.set", R"({"track":"tr_3","armed":true,"record_input":[1],"monitor":"auto"})");
+    f.run("route.add", R"({"from":"tr_3","to":"tr_2"})");
+    f.run("route.add", R"({"from":"tr_2","fx":"fx_1"})");
     refused = f.call("track.freeze", R"({"track":"tr_1"})");
     REQUIRE_FALSE(refused);
     CHECK(refused.error().code == "freeze.unsupported");
-    f.run("track.set", R"({"track":"tr_1","armed":false})");
+    CHECK(refused.error().message.find("Mic (tr_3)") != std::string::npos);
+    f.run("track.set", R"({"track":"tr_3","monitor":"off"})");
+    f.run("track.freeze", R"({"track":"tr_1"})");
+    // Afterwards it may be recorded again: the print goes on without it.
+    f.run("track.set", R"({"track":"tr_3","monitor":"auto"})");
+    f.run("track.unfreeze", R"({"track":"tr_1"})");
+    f.run("track.remove", R"({"track":"tr_3"})");
+    f.run("fx.remove", R"({"fx":"fx_1"})");
     f.run("track.freeze", R"({"track":"tr_1"})");
     f.run("route.add", R"({"from":"tr_1","to":"tr_2"})");
     refused = f.call("track.set", R"({"track":"tr_1","armed":true})");
@@ -489,6 +500,158 @@ TEST_CASE("freeze: external inputs and armed channels refuse; outgoing sends rem
     CHECK(refused.error().code == "track.frozen");
     CHECK(refused.error().message.find("tr_1") != std::string::npos);
     CHECK(refused.error().hint.find("Frozen source (tr_1)") != std::string::npos);
+}
+
+namespace {
+// What the test plug-in's state makes its latency.
+void setLatency(Fixture& f, model::Id fx, std::uint8_t frames) {
+    const std::string hash = "sha256:" + std::string(63, '4') + char('0' + fx.n % 10);
+    const auto tx = requireValue(f.app->beginTransaction(origin, "Delay fixture"));
+    f.app->txn().putBlob(hash,
+                         std::make_shared<const model::Blob>(model::Blob{{49, frames, 0, 0}}));
+    f.app->txn().modify<model::FxInstance>(fx, [&](auto& value) {
+        value.patch.reset();
+        value.state = hash;
+    });
+    REQUIRE(f.app->commitTransaction(tx));
+}
+OfflineSettings mix(double seconds) {
+    OfflineSettings settings;
+    settings.endSeconds = seconds;
+    settings.threads = 1;
+    return settings;
+}
+// The song in both executors, as many frames as `reference` has.
+void checkPlays(Fixture& f, const OfflineResult& reference) {
+    for (bool anticipative : {false, true}) {
+        const int blocks = int(reference.audio.frames() / 128) + 4;
+        DummyBackend backend(
+            {.mode = DummyBackend::Mode::Manual, .captureFrames = std::int64_t(blocks) * 128});
+        REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
+                                   {.anticipative = anticipative, .workers = 1}));
+        const auto late = f.app->engine()->outputLatency();
+        REQUIRE(late <= 4 * 128);
+        f.app->engine()->play();
+        for (int i = 0; i < blocks; ++i) {
+            if (anticipative) REQUIRE(f.app->engine()->awaitRendered((i + 1) * 128));
+            backend.run(1);
+        }
+        f.app->stopEngine();
+        CAPTURE(anticipative);
+        for (std::size_t c = 0; c < 2; ++c)
+            CHECK(std::equal(reference.audio.channels[c].begin(), reference.audio.channels[c].end(),
+                             backend.capture().channels[c].begin() + late));
+    }
+}
+}  // namespace
+
+TEST_CASE("freeze: a keyed effect is printed with its key" * doctest::description("rt")) {
+    // Both chains are late, the keyed stage behind a late one: the key meets the sound as it did.
+    Fixture f;
+    f.run("track.add", R"({"name":"Kick"})");
+    const auto kick = json::Value::object(
+        {{"track", "tr_2"}, {"audio_file", (f.dir / "input.wav").string()}, {"position", 0.05}});
+    REQUIRE(f.bus->execute({"item.add", kick, origin}));
+    f.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.edge"})");
+    f.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.keymix"})");
+    f.run("fx.add", R"({"track":"tr_2","plugin":"com.suppleaudio.test.edge"})");
+    setLatency(f, model::Id{model::Kind::Fx, 1}, 37);
+    setLatency(f, model::Id{model::Kind::Fx, 3}, 90);
+    const auto unkeyed = requireValue(f.app->renderSession(f.app->head(), mix(.1)));
+    f.run("route.add", R"({"from":"tr_2","fx":"fx_2","volume_db":-6})");
+    f.run("env.add", R"({"route":"sd_1","param":"volume","points":[{"beat":0,"value":-6}]})");
+    const auto live = requireValue(f.app->renderSession(f.app->head(), mix(.1)));
+    REQUIRE_FALSE(bool(live.audio.channels == unkeyed.audio.channels));
+
+    auto done = f.run("track.freeze", R"({"track":"tr_1"})");
+    REQUIRE(f.app->head().tracks.find(track)->freeze);
+    REQUIRE(done.find("warnings"));
+    auto told = done["warnings"].at(0);
+    CHECK(told["code"].asString() == "freeze.sources");
+    CHECK(told["message"].asString().find("Kick (tr_2)") != std::string::npos);
+    const auto frozen = requireValue(f.app->renderSession(f.app->head(), mix(.1)));
+    CHECK(bool(frozen.audio.channels == live.audio.channels));
+    checkPlays(f, frozen);
+
+    // What keys it is in the print, and locked.
+    for (const auto& [name, args] : std::vector<std::pair<const char*, const char*>>{
+             {"route.set", R"({"route":"sd_1","volume_db":0})"},
+             {"route.remove", R"({"route":"sd_1"})"},
+             {"route.add", R"({"from":"tr_2","to":"tr_1","midi":{}})"},
+             {"env.remove", R"({"env":"en_1"})"}}) {
+        CAPTURE(name);
+        CHECK(requireError(f.call(name, args)).code == "track.frozen");
+    }
+    // Its source isn't: the print goes on as it was, without it too.
+    OfflineSettings print = mix(.1);
+    print.track = track;
+    print.tap = model::Tap::PreFader;
+    const auto before = requireValue(f.app->renderSession(f.app->head(), print));
+    f.run("item.set", R"({"item":"it_2","gain_db":-20})");
+    f.run("track.set", R"({"track":"tr_2","mute":true})");
+    f.run("track.remove", R"({"track":"tr_2"})");
+    CHECK(f.app->head().routes.empty());
+    CHECK(f.app->head().envelopes.empty());
+    REQUIRE(f.app->head().tracks.find(track)->freeze);
+    const auto after = requireValue(f.app->renderSession(f.app->head(), print));
+    CHECK(bool(before.audio.channels == after.audio.channels));
+    for (int i = 0; i < 3; ++i) f.run("history.undo");
+
+    REQUIRE(f.app->save(f.dir / "song.project"));
+    REQUIRE(f.app->open(f.dir / "song.project"));
+    const auto reopened = requireValue(f.app->renderSession(f.app->head(), mix(.1)));
+    CHECK(bool(reopened.audio.channels == live.audio.channels));
+    f.run("track.unfreeze", R"({"track":"tr_1"})");
+    const auto thawed = requireValue(f.app->renderSession(f.app->head(), mix(.1)));
+    CHECK(bool(thawed.audio.channels == live.audio.channels));
+}
+
+TEST_CASE("freeze: an instrument another track plays is printed" * doctest::description("rt")) {
+    // It has no items of its own, and passes the notes on.
+    Fixture f;
+    f.run("track.add", R"({"name":"Part"})");
+    f.run("track.add", R"({"name":"Synth"})");
+    f.run("track.add", R"({"name":"Second synth"})");
+    f.run("fx.add", R"({"track":"tr_3","plugin":"com.suppleaudio.test.sine"})");
+    f.run("fx.add", R"({"track":"tr_4","plugin":"com.suppleaudio.test.sine"})");
+    f.run("item.add", R"({"track":"tr_2","notation":"voice a; 1: C4:q E4:q r:h"})");
+    f.run("route.add", R"({"from":"tr_3","to":"tr_4","midi":{},"tap":"pre_fx"})");
+    CHECK(requireError(f.call("track.freeze", R"({"track":"tr_3"})")).code == "freeze.empty");
+    f.run("route.add", R"({"from":"tr_2","to":"tr_3","midi":{}})");
+    const auto live = requireValue(f.app->renderSession(f.app->head(), mix(1.2)));
+    f.run("track.freeze", R"({"track":"tr_3"})");
+    REQUIRE(f.app->head().tracks.find(model::Id{model::Kind::Track, 3})->freeze);
+    const auto frozen = requireValue(f.app->renderSession(f.app->head(), mix(1.2)));
+    CHECK(bool(frozen.audio.channels == live.audio.channels));
+    checkPlays(f, frozen);
+    OfflineSettings second = mix(1.2);
+    second.track = model::Id{model::Kind::Track, 4};
+    const auto passedOn = requireValue(f.app->renderSession(f.app->head(), second));
+    const auto& heard = passedOn.audio.channels[0];
+    CHECK(std::any_of(heard.begin(), heard.end(), [](float x) { return std::abs(x) > .01f; }));
+    CHECK(requireError(f.call("route.set", R"({"route":"sd_2","mute":true})")).code ==
+          "track.frozen");
+    f.run("track.unfreeze", R"({"track":"tr_3"})");
+    const auto thawed = requireValue(f.app->renderSession(f.app->head(), mix(1.2)));
+    CHECK(bool(thawed.audio.channels == live.audio.channels));
+}
+
+TEST_CASE("freeze: what a source of the print lacks refuses it") {
+    Fixture f;
+    f.run("track.add", R"({"name":"Kick"})");
+    f.run("fx.add", R"({"track":"tr_2","plugin":"com.suppleaudio.test.gain"})");
+    f.run("route.add", R"({"from":"tr_2","to":"tr_1","midi":{}})");
+    REQUIRE(f.app->save(f.dir / "song.project"));
+    AppOptions options;
+    options.workdir = f.dir / "reopen";
+    options.pluginPath = {f.dir / "missing-plugin-folder"};
+    auto missing = requireValue(EngineApp::create(options));
+    REQUIRE(missing->open(f.dir / "song.project"));
+    cmd::Dispatcher bus(f.registry, *missing);
+    const auto refused =
+        requireError(bus.execute({"track.freeze", *json::parse(R"({"track":"tr_1"})"), origin}));
+    CHECK(refused.code == "freeze.render");
+    CHECK(refused.message.find("fx_1") != std::string::npos);
 }
 
 TEST_CASE("freeze: reopen plays without plugins and failed unfreeze keeps the cache") {

@@ -10,6 +10,7 @@
 #include "project/media_files.h"
 #include "project/new_media.h"
 #include "render/made_from.h"
+#include "render/render_view.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 #include "supple/model/active_take.h"
@@ -63,6 +64,7 @@ struct Work {
     MadeFrom from;
     Commit commit;
     OfflineSettings settings;
+    std::set<Id> feeds;  // the tracks heard in the print, itself among them
     std::set<Id> takes;  // the track's
     std::int64_t shift = 0;
     std::uint64_t scheduled = 0;  // the head whose schedule is the print's
@@ -70,6 +72,22 @@ struct Work {
     NewMedia media;
     InputFiles inputs;
 };
+
+// A track that feeds the print may be armed, but not play what a device sends: that is in no print.
+Status checkFeeds(const model::Session& s, Id track, const std::set<Id>& feeds) {
+    for (Id id : feeds) {
+        const model::Track* t = s.tracks.find(id);
+        if (id == track || !t || !t->record.armed || t->record.monitor == model::Monitor::Off)
+            continue;
+        const auto* input = t->record.input ? s.routes.find(*t->record.input) : nullptr;
+        if (!(input && input->from.hwChannels) && !model::midiInputRoute(s, id)) continue;
+        return Error("freeze.unsupported",
+                     model::trackLabel(s, id) + " (" + id.str() +
+                         ") feeds this track and monitors a live input",
+                     "/track", "disarm it, or turn its monitoring off, with track.set");
+    }
+    return {};
+}
 
 Result<Work> prepare(EngineApp& app, Id track) {
     const auto s = app.view();
@@ -88,14 +106,17 @@ Result<Work> prepare(EngineApp& app, Id track) {
     work.settings.tap = model::Tap::PreFader;
     work.settings.freezeTail = true;
     work.settings.threads = 1;
+    work.feeds = tracksInto(s, track);
+    SUPPLE_TRY(checkFeeds(s, track, work.feeds));
     double end = 0;
     for (const auto& e : s.items) {
-        if (e.value->track != track) continue;
+        if (!work.feeds.contains(e.value->track)) continue;
         end = std::max(end, model::itemSpan(s, *e.value).endSec);
-        work.takes.insert(e.value->takes.begin(), e.value->takes.end());
+        if (e.value->track == track)
+            work.takes.insert(e.value->takes.begin(), e.value->takes.end());
     }
     if (end <= 0)
-        return Error("freeze.empty", "track has no items", "/track",
+        return Error("freeze.empty", "no items play on this track or into it", "/track",
                      "add an audio or MIDI item first");
     work.settings.endSeconds = end;
     model::EditTxn capture(s, s.version);
@@ -126,9 +147,12 @@ Result<Work> render(const RenderHost& host, Work work, const JobRun& run) {
     auto rendered = host.render(work.snapshot, work.settings, work.media,
                                 model::trackLabel(work.snapshot, c.track) + " frozen");
     if (!rendered) return rendered.error();
-    // What another track lacks is not in this print.
-    if (const auto lack =
-            warningAbout(rendered->warnings, model::freezeObjects(work.snapshot, c.track)))
+    // What a track that isn't heard here lacks is not in this print, and what a
+    // send leaves out is left out of the live sound too.
+    std::set<Id> heard;
+    for (Id feed : work.feeds) heard.merge(model::freezeObjects(work.snapshot, feed));
+    std::erase_if(heard, [](Id id) { return id.kind == model::Kind::Route; });
+    if (const auto lack = warningAbout(rendered->warnings, heard))
         return Error("freeze.render", *lack, "/track", "resolve render warnings before freezing");
     c.freeze.source = Id{model::Kind::Media, 0};  // assigned atomically by commit
     c.freeze.tailFrames = rendered->freezeTailFrames;
@@ -285,12 +309,32 @@ void addTrackFreezeCommit(cmd::Registry& registry) {
     addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
 }
 
+// Says which tracks the print holds as they were.
+void warnOfSources(const model::Session& s, Id track, cmd::Context& ctx) {
+    std::set<std::string> names;
+    for (Id id : model::freezeObjects(s, track)) {
+        const model::Route* r = id.kind == model::Kind::Route ? s.routes.find(id) : nullptr;
+        if (!r) continue;
+        const Id from = r->from.track.value_or(r->from.module.value_or(id));
+        names.insert(r->from.track ? model::trackLabel(s, from) + " (" + from.str() + ")"
+                                   : from.str());
+    }
+    if (names.empty()) return;
+    std::string list;
+    for (const std::string& name : names) list += (list.empty() ? "" : ", ") + name;
+    ctx.warn("freeze.sources",
+             "the print keeps what " + list +
+                 " sends this track now; for later changes there, unfreeze and freeze again",
+             "/track");
+}
+
 Result<json::Value> trackFreeze(const Args& a, cmd::Context& ctx) {
     auto& app = ctx.service<EngineApp>();
     if (const auto* t = app.view().tracks.find(a.track); t && t->freeze)
         return result(a.track, true);
     auto work = prepare(app, a.track);
     if (!work) return work.error();
+    warnOfSources(work->snapshot, a.track, ctx);
     // Frozen, the chain no longer runs: post-FX MIDI sends carry the
     // timeline's MIDI, not a note-output plug-in's (ADR-0068).
     {
@@ -339,14 +383,15 @@ void addTrackFreeze(cmd::Registry& registry) {
     cmd::Command<Args, json::Value> c("track.freeze", cmd::Kind::Action);
     c.summary = "Freeze a channel's items and FX to pre-fader audio and release its plugins.";
     c.errors = {{"freeze.unsupported", "the channel has unsupported live dependencies",
-                 "disarm it and remove external inputs; use unity master playrate"},
+                 "disarm it and what feeds it; use a master playrate of 1"},
                 {"freeze.stale_target", "sound dependencies changed during rendering",
                  "retry track.freeze with the current sound"},
                 {"freeze.tail_limit", "the tail is infinite or did not settle",
                  "disable continuous sound or infinite feedback before freezing"}};
     c.description =
         "One undo step after rendering; job:true reports progress through job.get. "
-        "Fader, pan and outgoing sends remain live. Unfreeze to edit the captured sound.";
+        "Fader, pan and outgoing sends remain live. Keys and notes that other tracks send it "
+        "are in the print as they are now. Unfreeze to edit the captured sound.";
     c.args = schema::object<Args>("track_freeze_args")
                  .field("track", &Args::track, model::idSchema())
                  .field("job", &Args::job)

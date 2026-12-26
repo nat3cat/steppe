@@ -764,9 +764,12 @@ compensation (boost pans)** raises the sides instead.
 **Freeze** in a track's menu prints its items and effects to a file and releases its plug-ins. The fader, pan, mute
 and sends stay live. **Unfreeze** brings the plug-ins back to change something. Neither changes the timing of the mix.
 
-A track can't be frozen while it is armed, gets sound or notes from outside, or at a playrate other than 1. Tempo
-and metre are locked while a track is frozen. An effect with random behaviour will sound the way it did when it
-was printed.
+A sidechain, and notes that other tracks send in, are printed too. Change the kick afterwards and a frozen
+bass still ducks to the old one, until you unfreeze and freeze it again.
+
+A track can't be frozen while it is armed, while a track that feeds it is armed and monitored, or at a playrate other
+than 1. Tempo and metre are locked while a track is frozen. An effect with random behaviour will sound the way it did
+when it was printed.
 
 ## Routing
 

@@ -165,13 +165,14 @@ since it is meant to be compared.
 ## Freeze
 
 `track.freeze` records what a channel's own part of the plan gives, up to just before its fader, and plays
-that instead. Items, take effects, inserts and auxiliary channels are in it. Fader, pan, sends and routing
-stay live.
+that instead. Items, take effects, inserts and auxiliary channels are in it, and what other tracks and racks send
+in: notes and keys. Fader, pan, outgoing sends and routing stay live.
 
 - **The whole project's schedule is used**, and the latency the chain had is kept as a number, so nothing
   around the track moves. Its automation stays aligned too.
-- **The recording starts at the song's beginning and ends when it is quiet**: after the tail that the plug-ins
-  report, and one more second under −120 dBFS on every channel. A tail that never settles refuses the freeze.
+- **The recording starts at the song's beginning and ends when it is quiet**: after the last item on the track or on
+  one that feeds it (`tracksInto`), the tail that the plug-ins report, and one more second under −120 dBFS on every
+  channel. A tail that never settles refuses the freeze.
 - **The originals stay in the project**, with their settings. The frozen plan contains neither items nor
   plug-ins of the track. The instances go once both executors have left the last plan that used them. A rack
   on the track is not frozen; it is locked.
@@ -181,7 +182,12 @@ stay live.
 - **What would change its content is refused** while it is frozen: the content itself, tempo, meter, the
   project's sample rate and the master playrate. Unfreezing first checks that the original can be built, and
   is refused if a plug-in is missing, rather than leaving a silent track.
-- It accepts only disarmed channels without external inputs, at a master playrate of 1.
+- **A route into the track or its plug-ins is part of the print and locked; the track it comes from is not.** Later
+  edits there change nothing here, and removing it takes the route along. `freeze.sources` names those tracks. In the
+  plan a key into a frozen track has no edge, since there is no stage to key. Notes still come in, for the track's
+  MIDI sends.
+- It accepts only disarmed channels, at a master playrate of 1, that no device plays into: neither directly nor
+  through a track that is armed and monitors its input.
 
 Freeze keeps a performance, not a plug-in's state. A plug-in with random content, or one that reads files of
 its own, can sound different when it runs again.

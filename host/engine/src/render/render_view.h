@@ -17,6 +17,9 @@ namespace supple::engine {
 // heard: the render taps the target.
 model::Session upstreamSession(const model::Session& source, model::Id target,
                                bool auditionNotes = false);
+// The tracks whose sound or notes reach `target` through sends, folders, keys and racks, it
+// included. What only modulates it is not among them.
+std::set<model::Id> tracksInto(const model::Session& session, model::Id target);
 
 // Takes items out of a private view, and nothing of what they own. One whose take has
 // a say in how the takes that are left sound (model::StretchedTogether) stays there,

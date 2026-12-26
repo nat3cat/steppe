@@ -90,8 +90,8 @@ Status checkFrozen(const EditPolicy& policy, const model::Session& before, const
         std::none_of(before.tracks.begin(), before.tracks.end(),
                      [](const auto& entry) { return entry.value->freeze.has_value(); }))
         return {};
-    static const std::vector<std::string_view> objects{"fx",     "item", "take",
-                                                       "source", "env",  "track"};
+    static const std::vector<std::string_view> objects{"fx",  "item",  "take", "source",
+                                                       "env", "track", "route"};
     for (const auto& field : fields().asObject()) {
         if (!field.value.isString() || !contains(objects, field.key)) continue;
         const auto id = model::Id::parse(field.value.asString());

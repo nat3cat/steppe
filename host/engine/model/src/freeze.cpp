@@ -40,9 +40,18 @@ std::vector<Id> frozenTracks(const Session& s) {
     return out;
 }
 
+// Whether a route into the track or its plug-ins is heard in its print: what other tracks and
+// racks send it, notes or a key. A device plays live, and an unarmed track's record input
+// only says what it would record.
+bool sentByProject(const Session& s, Id track, Id id, const Route& r) {
+    const Track* t = s.tracks.find(track);
+    return r.from.track || (r.from.module && t && t->record.input != id);
+}
+
 // What each track's print is made from: its chains, items, takes, sources and
-// take FX, and the envelopes, automation items and modulations on them. The
-// track's own envelopes and modulations act after the print. `tracks` is sorted.
+// take FX, the routes into it, and the envelopes, automation items and
+// modulations on them. The track's own envelopes and modulations act after the
+// print, and what a route comes from lies outside it. `tracks` is sorted.
 std::vector<Holding> printObjects(const Session& s, std::span<const Id> tracks) {
     std::vector<Holding> out;
     for (Id track : tracks) {
@@ -64,6 +73,17 @@ std::vector<Holding> printObjects(const Session& s, std::span<const Id> tracks) 
             for (Id fx : take->chain) out.push_back({fx, track});
         }
     }
+    sortUnique(out);
+    std::vector<Holding> routes;
+    for (const auto& e : s.routes) {
+        const Route& r = *e.value;
+        const auto into = r.to.fx ? r.to.fx : r.to.track;
+        if (!into) continue;
+        const auto [first, last] = held(out, *into);
+        for (auto it = first; it != last; ++it)
+            if (sentByProject(s, it->second, e.id, r)) routes.push_back({e.id, it->second});
+    }
+    out.insert(out.end(), routes.begin(), routes.end());
     sortUnique(out);
     std::vector<Holding> envelopes, rest;
     for (const auto& env : s.envelopes) {
@@ -159,6 +179,7 @@ std::string dependencyHash(const Session& s, Id track, const std::set<Id>& leave
     append(s.fx);
     append(s.media);
     append(s.midi);
+    append(s.routes);
     append(s.envelopes);
     append(s.autoItems);
     // With its learn bindings: a controller turns a module's knobs, which play through its sends.
@@ -258,7 +279,7 @@ Status checkFreezeInput(const Session& s, Id track, Plays&& plays) {
     if (!t) return Error("track.unknown", "track does not exist", "/track", "use track.list");
     auto unsupported = [&](std::string message) -> Status {
         return Error("freeze.unsupported", std::move(message), "/track",
-                     "use an unarmed channel with no external inputs and unity master playrate");
+                     "use an unarmed channel that no device plays into, at a master playrate of 1");
     };
     if (t->type != StripType::Channel) return unsupported("only channels can freeze");
     if (t->record.armed)
@@ -268,9 +289,11 @@ Status checkFreezeInput(const Session& s, Id track, Plays&& plays) {
     for (const auto& e : s.routes) {
         const auto& r = *e.value;
         if (r.to.track != track && !(r.to.fx && plays(*r.to.fx))) continue;
-        // An unarmed hardware record route is configuration, not a signal source.
-        if ((t->record.input == e.id || t->record.midiInput == e.id) && !r.from.track) continue;
-        return unsupported("external audio, MIDI or key input " + e.id.str() + " feeds this track");
+        // An unarmed track's record input is configuration, not a signal source.
+        if (sentByProject(s, track, e.id, r) || t->record.input == e.id ||
+            t->record.midiInput == e.id)
+            continue;
+        return unsupported("a device's input feeds this track through " + e.id.str());
     }
     return {};
 }
@@ -347,11 +370,25 @@ Status validateFrozenEdit(const Session& before, const Session& after) {
         return Error("track.frozen", "timing is locked by frozen tracks: " + labels, "/project",
                      "use track.unfreeze on " + labels + " before changing timing");
     }
-    // A modulation source lies outside the print. Removing it may take
-    // its routes with it, but a direct edit to a route stays locked.
+    // What a route or a modulation comes from lies outside the print. Removing
+    // it takes them along, with what moved them, but a direct edit to a route
+    // stays locked.
     std::set<Id> sourceGone;
+    for (const auto& e : before.routes) {
+        const RouteEnd& from = e.value->from;
+        if (!after.routes.find(e.id) && ((from.track && !after.tracks.find(*from.track)) ||
+                                         (from.module && !after.modules.find(*from.module))))
+            sourceGone.insert(e.id);
+    }
+    for (const auto& e : before.envelopes)
+        if (!after.envelopes.find(e.id) && sourceGone.contains(e.value->target.object))
+            sourceGone.insert(e.id);
+    for (const auto& e : before.autoItems)
+        if (!after.autoItems.find(e.id) && sourceGone.contains(e.value->envelope))
+            sourceGone.insert(e.id);
     for (const auto& m : before.modulations)
-        if (!after.modulations.find(m.id) && !after.modules.find(m.value->source.module))
+        if (!after.modulations.find(m.id) && (!after.modules.find(m.value->source.module) ||
+                                              sourceGone.contains(m.value->target.object)))
             sourceGone.insert(m.id);
     const FrozenObjects was(before);
     for (Id id : touchedTracks(before, after, was, is, changed, frozen))

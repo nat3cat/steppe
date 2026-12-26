@@ -22,8 +22,8 @@ inline std::map<Id, Id> renumbered(const std::set<Id>& ids) {
 
 // An object without what does not sound: where a source's file lies when its hash says what it
 // holds, a module's place and label, a cable's colour, whether a route's lane shows. IDs are
-// written as `numbers` has them; one it lacks (a route's source module, like a side-chain's
-// source, lies outside a print) stays as it is.
+// written as `numbers` has them; one it lacks (what a route or a modulation comes from lies
+// outside a print) stays as it is.
 template <class T>
 json::Value soundJson(const T& object, const std::map<Id, Id>& numbers) {
     auto value = toJson(object);
