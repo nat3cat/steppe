@@ -1633,6 +1633,62 @@ TEST_CASE("a scene that a seek takes back before it was heard is placed again to
     }
 }
 
+TEST_CASE("a launch that no attempt could place says so, and names its frame once it has one" *
+          doctest::description("rt")) {
+    // The main thread stands still before each attempt is decided, for longer than the frame it
+    // picked was away: every one is past when the executor could take it.
+    Project p;
+    twoAudioClips(p);
+    const model::Session s = p.app->head();
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+        CAPTURE(options.anticipative);
+        Manual e(s, p.app->projectDir(), options, 32, 48000 * 8);
+        e.engine.play();
+        e.run(100);
+        e.engine.service();
+        struct Late {
+            Manual* m;
+            int calls = 0;
+        } late{&e};
+        EngineTestAccess::beforeLaunchCommit(
+            e.engine,
+            [](void* c) {
+                auto& w = *static_cast<Late*>(c);
+                ++w.calls;
+                w.m->run(w.m->done + 1000);
+            },
+            &late);
+        const auto r = request("tr_1", "cl_1");
+        const auto placed = e.engine.launch(std::span(&r, 1), model::LaunchQuantize::None);
+        EngineTestAccess::beforeLaunchCommit(e.engine, nullptr, nullptr);
+        REQUIRE(placed);
+        CHECK(late.calls == 3);
+        CHECK(placed->placing);
+        const auto queued = [&]() -> std::optional<LaunchPending> {
+            for (const auto& t : e.engine.launchState())
+                if (t.track == id("tr_1")) return t.queued;
+            return {};
+        };
+        const auto waiting = queued();
+        REQUIRE(waiting);
+        CHECK(waiting->placed.placing);
+
+        e.engine.service();
+        const auto found = queued();
+        REQUIRE(found);
+        CHECK_FALSE(found->placed.placing);
+        CHECK(found->placed.anchorSample > placed->anchorSample);
+        e.runPast(found->placed.stream + 4096);
+        e.engine.service();
+        const auto log = e.engine.launchLog();
+        INFO("log:" << describe(log));
+        REQUIRE(log.size() == 1);
+        CHECK(log[0].anchorSample == found->placed.anchorSample);
+        CHECK(e.node() == "clip cl_1");
+        e.engine.stop();
+    }
+}
+
 TEST_CASE("a playrate moved before a launch's stretch is heard moves the launch's frame with it" *
           doctest::description("rt")) {
     Project p;

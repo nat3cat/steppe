@@ -62,6 +62,8 @@ struct LaunchPlaced {
     std::int64_t stream = 0, anchorSample = 0;
     double anchorBeat = 0;
     std::int64_t songFrame = 0;  // LaunchLogEntry::songFrame
+    // The executors were past each frame that was tried, these too: the next service places it.
+    bool placing = false;
 };
 
 struct LaunchPending {

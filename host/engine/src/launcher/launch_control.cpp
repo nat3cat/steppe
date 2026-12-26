@@ -127,6 +127,7 @@ Result<LaunchPlaced> LaunchControl::queue(std::span<const LaunchRequest> request
         const auto accepted = publish(requests, quantize, *placed, into);
         if (!accepted) return accepted.error();
         if (!*accepted && attempt < 2) continue;
+        placed->placing = !*accepted;
         for (const Wanted& w : wanted)
             if (placed->anchorSample != w.anchor)
                 ++placedLater_[static_cast<std::size_t>(w.ifLater)];
@@ -878,6 +879,8 @@ std::vector<LaunchPending> LaunchControl::pending() const {
         if (replaced(s)) continue;
         LaunchPending p;
         p.request = s.request;
+        const auto status = LaunchSlot::status(s.state.load(std::memory_order_acquire));
+        p.placed.placing = status == LaunchSlot::kMissed || status == LaunchSlot::kVoided;
         p.placed.epoch = s.epoch.load(std::memory_order_relaxed);
         p.placed.stream = s.target.load(std::memory_order_relaxed);
         p.placed.anchorSample = s.anchorSample.load(std::memory_order_relaxed);

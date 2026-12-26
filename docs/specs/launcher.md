@@ -185,7 +185,8 @@ track or clip the newest plan can't play, so that an edit never leaves one behin
 carries a generation, so an executor's compare-and-swap fails when the main thread has rewritten the slot.
 When it fails because the slot was committed at that moment, the executor takes the launch at its frame:
 whoever decides first, both act on it. `launch()` places a launch that was missed while it published it again
-at once, and answers the frame it is heard at.
+at once, and answers the frame it is heard at. After three such misses the next service has to find the frame,
+so the answer names none (`placing`), and `launch.state` has it afterwards.
 
 `Engine::launchRefusal` answers what a launch would be refused for, from the same checks `launch()` makes, for
 an interface that wants to grey a clip out. It doesn't report what depends on the moment (`engine.stopped`,

@@ -25,6 +25,7 @@ struct LaunchDone {
     std::string action;
     std::vector<LaunchTarget> tracks;
     std::optional<double> beat, seconds;
+    std::optional<bool> placing;
     bool started = false;
 };
 struct ClipArg {
@@ -39,7 +40,8 @@ struct TrackArg {
 struct LaunchQueued {
     std::string action;
     std::optional<std::string> clip;
-    double beat = 0, seconds = 0;
+    std::optional<double> beat, seconds;
+    std::optional<bool> placing;
 };
 struct LaunchTrackState {
     std::string track, plays;
@@ -113,6 +115,17 @@ auto onceSettled(Engine& engine, Ask&& ask) {
     return ask();
 }
 
+// Where it applies, or that this is not known yet.
+template <class Answer>
+void say(Answer& out, const LaunchPlaced& placed, double rate) {
+    if (placed.placing) {
+        out.placing = true;
+        return;
+    }
+    out.beat = placed.anchorBeat;
+    out.seconds = double(placed.anchorSample) / rate;
+}
+
 // Places the requests on one target and, for a clip launched while
 // stopped, starts the transport (it applies at the play start).
 Result<LaunchDone> launchNow(EngineApp& app, Action action,
@@ -133,8 +146,8 @@ Result<LaunchDone> launchNow(EngineApp& app, Action action,
         out.tracks.push_back({r.track.str(), r.action == Action::Clip
                                                  ? std::optional<std::string>(r.clip.str())
                                                  : std::nullopt});
-    out.beat = placed->anchorBeat;
-    out.seconds = double(placed->anchorSample) / (*engine)->config().sampleRate;
+    const double rate = (*engine)->config().sampleRate;
+    say(out, *placed, rate);
     if (action == Action::Clip && !(*engine)->transport().playing) {
         auto played = app.transport().play();
         if (!played) return std::move(played).error();
@@ -226,6 +239,7 @@ schema::Schema<LaunchDone> launchDoneSchema() {
         .field("tracks", &LaunchDone::tracks, schema::arrayOf(target))
         .field("beat", &LaunchDone::beat)
         .field("seconds", &LaunchDone::seconds)
+        .field("placing", &LaunchDone::placing)
         .field("started", &LaunchDone::started)
         .build();
 }
@@ -234,7 +248,9 @@ const char* kWhen =
     "It applies at the next quantize boundary (the clip's quantize, else the project's "
     "launch_quantize) at or after the earliest moment every track can still take it: about "
     "one device block ahead for a track the audio callback runs, about the render-ahead "
-    "(0.2 s) for one the renderer runs. beat and seconds give that song position. While the "
+    "(0.2 s) for one the renderer runs. beat and seconds give that song position. A computer "
+    "too busy to reach the boundary takes the next one: until that is found, placing is true "
+    "instead, and launch.state gives beat and seconds afterwards. While the "
     "transport is stopped it applies at the play position when playing starts.";
 
 std::vector<cmd::ErrorSpec> commonErrors() {
@@ -358,8 +374,7 @@ Result<LaunchStateResult> launchState(const NoArgs&, Context& ctx) {
             LaunchQueued q;
             q.action = actionName(t.queued->request.action);
             if (t.queued->request.action == Action::Clip) q.clip = t.queued->request.clip.str();
-            q.beat = t.queued->placed.anchorBeat;
-            q.seconds = double(t.queued->placed.anchorSample) / rate;
+            say(q, t.queued->placed, rate);
             e.queued = q;
         }
         e.followed = t.followed;
@@ -376,7 +391,8 @@ void addLaunchState(cmd::Registry& registry) {
         "plays is arrangement, clip, held (a once clip past its length, silent) or stopped, "
         "as heard. position is the playing clip's place in its period, in beats for a MIDI "
         "clip and seconds for an audio clip. queued is a launch not heard yet, with the "
-        "song position it applies at. followed (none, key or chords) is what the clip it "
+        "song position it applies at, or placing: true while that is being found. followed (none, "
+        "key or chords) is what the clip it "
         "plays, else the one it has queued, follows by in the running plan; "
         "follow_budget: true when the follow budget forced that (a chords clip by its key, "
         "or any as written). Tracks without clips always follow the arrangement and are not "
@@ -398,6 +414,7 @@ void addLaunchState(cmd::Registry& registry) {
                       .field("clip", &LaunchQueued::clip)
                       .field("beat", &LaunchQueued::beat)
                       .field("seconds", &LaunchQueued::seconds)
+                      .field("placing", &LaunchQueued::placing)
                       .build();
     auto track = schema::object<LaunchTrackState>("launch_track_state")
                      .field("track", &LaunchTrackState::track)
