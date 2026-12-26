@@ -4,6 +4,7 @@
 #include <supple/test/result.h>
 #include <algorithm>
 #include <limits>
+#include <map>
 #include "../../../../tests/file_platform.h"
 #include "engine_fixture.h"
 #include "midi/hardware_midi.h"
@@ -1780,4 +1781,291 @@ TEST_CASE("hardware MIDI: active slot cache handles unpublished plans, disable, 
         {130, 0x90, 60}, {256, 0x80, 60}, {388, 0x90, 64}, {512, 0x80, 64},
     };
     CHECK(notes == expected);
+}
+
+namespace {
+// What the port was left at up to event `end` of its capture: the last value of each controller, by
+// status byte and number, all of a stop's all-notes-off left out.
+using Controllers = std::map<std::array<int, 2>, int>;
+Controllers controllersAt(const DummyBackend& backend, std::size_t end) {
+    Controllers out;
+    for (const auto& [frame, event] : backend.midiCapture().first(end)) {
+        const int kind = event.bytes[0] & 0xf0;
+        if (kind < 0xb0 || (kind == 0xb0 && event.bytes[1] == 123)) continue;
+        out[{event.bytes[0], kind == 0xb0 ? event.bytes[1] : 0}] =
+            kind == 0xe0   ? (event.bytes[2] << 7 | event.bytes[1]) - 8192
+            : kind == 0xb0 ? event.bytes[2]
+                           : event.bytes[1];
+    }
+    return out;
+}
+Controllers controllersNow(const DummyBackend& backend) {
+    return controllersAt(backend, backend.midiCapture().size());
+}
+// As the next onset from event `from` on finds them.
+Controllers controllersAtOnset(const DummyBackend& backend, std::size_t from) {
+    const auto capture = backend.midiCapture();
+    const auto onset = std::find_if(
+        capture.begin() + static_cast<std::ptrdiff_t>(from), capture.end(),
+        [](const auto& e) { return (e.event.bytes[0] & 0xf0) == 0x90 && e.event.bytes[2]; });
+    REQUIRE(onset != capture.end());
+    return controllersAt(backend, static_cast<std::size_t>(onset - capture.begin()));
+}
+
+// Each of the controllers with a rest and a volume, half a beat into the note.
+std::vector<midi::Control> movedControls(std::int64_t tick = 480) {
+    using midi::ControlKind;
+    return {
+        {tick, ControlKind::CC, 2, 1, 80},          {tick, ControlKind::CC, 2, 7, 90},
+        {tick, ControlKind::CC, 2, 11, 0},          {tick, ControlKind::CC, 2, 64, 127},
+        {tick, ControlKind::PitchBend, 2, 0, 3000}, {tick, ControlKind::ChannelPressure, 2, 0, 70}};
+}
+const Controllers kMoved{{{0xb4, 1}, 80},   {{0xb4, 7}, 90}, {{0xb4, 11}, 0},
+                         {{0xb4, 64}, 127}, {{0xd4, 0}, 70}, {{0xe4, 0}, 3000}};
+const Controllers kRested{{{0xb4, 1}, 0},  {{0xb4, 7}, 90}, {{0xb4, 11}, 127},
+                          {{0xb4, 64}, 0}, {{0xd4, 0}, 0},  {{0xe4, 0}, 0}};
+
+model::Session withControls(const model::Session& session, std::vector<midi::Control> controls) {
+    model::EditTxn edit(session, session.version + 1);
+    edit.modify<model::MidiSource>(session.midi.begin()->id,
+                                   [&](auto& m) { m.sequence.controls = std::move(controls); });
+    return requireValue(edit.commit());
+}
+
+// A second track with a source of its own, sent to the same port and channel.
+model::Session withSecondTrack(const model::Session& session, std::vector<midi::Control> controls,
+                               std::vector<midi::Note> notes) {
+    model::EditTxn edit(session, session.version + 1);
+    model::Track t;
+    t.parent = model::kMaster;
+    t.name = "Second";
+    const auto track = edit.create(t);
+    edit.modify<model::Track>(model::kMaster, [&](auto& m) { m.children.push_back(track); });
+    model::MidiSource midi;
+    midi.sequence.ppq = 960;
+    midi.sequence.length = 1920;
+    midi.sequence.controls = std::move(controls);
+    midi.sequence.notes = std::move(notes);
+    model::Take take;
+    take.source = edit.create(midi);
+    model::Item item;
+    item.track = track;
+    item.length = 2;
+    item.takes = {edit.create(take)};
+    item.activeTake = item.takes[0];
+    edit.create(item);
+    model::Route send;
+    send.from.track = track;
+    send.to.midiDevice = "Synth";
+    send.midi = model::MidiRouting{3, 5};
+    send.tap = model::Tap::PreFx;
+    edit.create(send);
+    return requireValue(edit.commit());
+}
+}  // namespace
+
+TEST_CASE("hardware MIDI: a stop or a seek puts the song's controllers back at the device") {
+    // As a plug-in on the track has them, which is reset there: a port that resets at once, one
+    // that doesn't as the song starts again, before the first note. A volume has no rest and stays.
+    enum class Way { Stop, Seek, SeekStopped, FromMiddle };
+    for (const bool anticipative : {false, true})
+        for (const bool reset : {false, true})
+            for (const double offset : {0., 100.})
+                for (const Way way : {Way::Stop, Way::Seek, Way::SeekStopped, Way::FromMiddle})
+                    for (const auto tap : {model::Tap::PreFx, model::Tap::PostFader}) {
+                        CAPTURE(anticipative);
+                        CAPTURE(reset);
+                        CAPTURE(offset);
+                        CAPTURE(int(way));
+                        CAPTURE(int(tap));
+                        const auto session = withControls(Session(tap).value, movedControls());
+                        auto [pool, media, backend, engine] = ManualRig(
+                            {.anticipative = anticipative,
+                             .renderBlock = 64,
+                             .renderAheadMs = 10,
+                             .workers = 0},
+                            {.blockSize = 64, .midiOutputs = true}, {.midiOutputPorts = {"Synth"}});
+                        engine.setMidiPreferences({}, outputSettings(offset, true, reset));
+                        REQUIRE(engine.load(session));
+                        // Inside the note too: the start itself brings what was moved before it.
+                        if (way == Way::FromMiddle) engine.seek(0.375);
+                        engine.play();
+                        run(engine, backend, anticipative, 300);
+                        CHECK(controllersNow(backend) == kMoved);
+                        if (way == Way::Stop || way == Way::SeekStopped) {
+                            engine.pause();
+                            run(engine, backend, anticipative, 200);
+                            CHECK(controllersNow(backend) == (reset ? kRested : kMoved));
+                        }
+                        const auto before = backend.midiCapture().size();
+                        engine.seek(0);
+                        if (way == Way::Stop) engine.stop();
+                        if (way != Way::Stop) {
+                            engine.play();
+                            run(engine, backend, anticipative, 180);
+                            CHECK(controllersAtOnset(backend, before) == kRested);
+                            CHECK(controllersNow(backend) == kRested);
+                            engine.stop();
+                        }
+                        CHECK(controllersNow(backend) == kRested);  // the end of the engine
+                    }
+}
+
+TEST_CASE("hardware MIDI: two tracks on one channel: what one puts back leaves the other's alone") {
+    // The first moves everything half a beat in; the second has set the bend before, where the song
+    // goes on after a seek or at a loop's start. Whichever route comes first.
+    for (const bool anticipative : {false, true})
+        for (const bool reset : {false, true})
+            for (const bool loops : {false, true})
+                for (const bool swapped : {false, true}) {
+                    CAPTURE(anticipative);
+                    CAPTURE(reset);
+                    CAPTURE(loops);
+                    CAPTURE(swapped);
+                    using midi::ControlKind;
+                    const std::vector<midi::Control> bend{{0, ControlKind::PitchBend, 2, 0, 1000}};
+                    const std::vector<midi::Note> late{{240, 120, 2, 62, 100, 0}};
+                    const auto base = Session(model::Tap::PreFx, false, false).value;
+                    // Swapped: the first track plays the bend, the second moves everything.
+                    const auto both =
+                        swapped ? withSecondTrack(withControls(base, bend), movedControls(), {})
+                                : withSecondTrack(withControls(base, movedControls()), bend, late);
+                    model::EditTxn edit(both, both.version + 1);
+                    edit.modify<model::MidiSource>(base.midi.begin()->id, [&](auto& m) {
+                        m.sequence.notes = swapped ? late : std::vector<midi::Note>{};
+                    });
+                    const auto session = requireValue(edit.commit());
+                    auto [pool, media, backend, engine] = ManualRig(
+                        {.anticipative = anticipative,
+                         .renderBlock = 64,
+                         .renderAheadMs = 10,
+                         .workers = 0},
+                        {.blockSize = 64, .midiOutputs = true}, {.midiOutputPorts = {"Synth"}});
+                    engine.setMidiPreferences({}, outputSettings(0, true, reset));
+                    REQUIRE(engine.load(session));
+                    if (loops) engine.setLoop(0, 1, true);
+                    engine.play();
+                    auto before = backend.midiCapture().size();
+                    run(engine, backend, anticipative, 300);
+                    CHECK(controllersNow(backend) == kMoved);
+                    if (loops) {  // 48000 frames around
+                        run(engine, backend, anticipative, 460);
+                    } else {
+                        before = backend.midiCapture().size();
+                        engine.seek(0.1);
+                        run(engine, backend, anticipative, 60);
+                        CHECK(controllersAtOnset(backend, before).at({0xe4, 0}) == 1000);
+                    }
+                    auto expected = kRested;
+                    expected[{0xe4, 0}] = 1000;
+                    CHECK(controllersNow(backend) == expected);
+                    engine.stop();
+                }
+}
+
+TEST_CASE("hardware MIDI: a stop puts the song's controllers back where the player has them") {
+    for (const bool anticipative : {false, true})
+        for (const bool reset : {false, true})
+            for (const bool seeks : {false, true})
+                for (const bool another :
+                     {false, true}) {  // another track of the channel moves them
+                    CAPTURE(anticipative);
+                    CAPTURE(reset);
+                    CAPTURE(seeks);
+                    CAPTURE(another);
+                    const auto played = Session(model::Tap::PreFx, false, false);
+                    const auto silent = played.value;
+                    model::EditTxn edit(another ? withSecondTrack(silent, movedControls(), {})
+                                                : withControls(silent, movedControls()),
+                                        3);
+                    model::Route input;
+                    input.from.midiDevice = "Keyboard";
+                    input.to.track = played.track;
+                    input.midi = model::MidiRouting{0, 3};
+                    const auto id = edit.create(input);
+                    edit.modify<model::Track>(played.track, [&](auto& t) {
+                        t.record.armed = true;
+                        t.record.monitor = model::Monitor::On;
+                        t.record.input = t.record.midiInput = id;
+                    });
+                    const auto session = requireValue(edit.commit());
+                    auto [pool, media, backend, engine] =
+                        ManualRig({.anticipative = anticipative,
+                                   .renderBlock = 64,
+                                   .renderAheadMs = 10,
+                                   .workers = 0},
+                                  {.blockSize = 64, .midiInputs = true, .midiOutputs = true},
+                                  {.midiOutputPorts = {"Synth"},
+                                   .midiPorts = {"Keyboard"},
+                                   .midi = [](auto& events, unsigned, std::int64_t frame) {
+                                       if (frame != 640) return;
+                                       events.push_back({0, 0, 3, {0xb0, 1, 50}});
+                                       events.push_back({0, 0, 3, {0xb0, 64, 100}});
+                                   }});
+                    engine.setMidiPreferences({}, outputSettings(0, true, reset));
+                    REQUIRE(engine.load(session));
+                    REQUIRE(engine.awaitPlan());
+                    engine.play();
+                    run(engine, backend, anticipative, 300);
+                    CHECK(controllersNow(backend) == kMoved);
+                    if (seeks)
+                        engine.seek(0);
+                    else
+                        engine.pause();
+                    run(engine, backend, anticipative, 100);
+                    auto expected = kRested;
+                    expected[{0xb4, 1}] = 50;
+                    expected[{0xb4, 64}] = 100;
+                    CHECK(controllersNow(backend) == expected);
+                    engine.stop();
+                    CHECK(controllersNow(backend) == kRested);
+                }
+}
+
+TEST_CASE("hardware MIDI: a mute, a port switched off and a removed route put controllers back") {
+    // Muted: with the loop's wrap or the stop that puts back what came before the mute. A route
+    // that is gone: at the next stop or seek, also on a port that doesn't reset.
+    enum class Way { MutedWrap, MutedStop, Off, Removed };
+    for (const bool anticipative : {false, true})
+        for (const bool reset : {false, true})
+            for (const Way way : {Way::MutedWrap, Way::MutedStop, Way::Off, Way::Removed}) {
+                CAPTURE(anticipative);
+                CAPTURE(reset);
+                CAPTURE(int(way));
+                const Session base(model::Tap::PreFx, false, false);
+                const auto session = withControls(base.value, movedControls());
+                auto [pool, media, backend, engine] = ManualRig(
+                    {.anticipative = anticipative,
+                     .renderBlock = 64,
+                     .renderAheadMs = 10,
+                     .workers = 0},
+                    {.blockSize = 64, .midiOutputs = true}, {.midiOutputPorts = {"Synth"}});
+                engine.setMidiPreferences({}, outputSettings(0, true, reset));
+                REQUIRE(engine.load(session));
+                if (way == Way::MutedWrap) engine.setLoop(0, 1, true);
+                engine.play();
+                run(engine, backend, anticipative, 300);
+                CHECK(controllersNow(backend) == kMoved);
+                model::EditTxn edit(session, session.version + 1);
+                if (way == Way::Removed)
+                    edit.remove<model::Route>(base.route);
+                else
+                    edit.modify<model::Route>(base.route,
+                                              [&](auto& r) { r.mute = way != Way::Off; });
+                if (way == Way::Off) engine.setMidiPreferences({}, outputSettings(0, false, reset));
+                REQUIRE(engine.load(way == Way::Off ? session : requireValue(edit.commit())));
+                REQUIRE(engine.awaitPlan(10));
+                run(engine, backend, anticipative, way == Way::MutedWrap ? 480 : 50);
+                if (way == Way::MutedStop || way == Way::Removed) {
+                    engine.pause();
+                    run(engine, backend, anticipative, 20);
+                    if (way == Way::MutedStop) {
+                        engine.play();
+                        run(engine, backend, anticipative, 20);
+                        // Where the song goes on it has them moved, and the mute keeps that back.
+                    }
+                }
+                CHECK(controllersNow(backend) == kRested);
+                engine.stop();
+            }
 }

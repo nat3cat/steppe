@@ -3,17 +3,22 @@
 #include "midi/midi_output.h"
 #include <algorithm>
 #include <cmath>
+#include "midi/resting_controllers.h"
 #include "supple/base/sleep.h"
 #include "supple/base/thread.h"
 #include "supple/diagctx/table.h"
 namespace supple::engine::detail {
 
+bool endsNotes(const MidiOutputEvent& e) SUPPLE_RT {
+    const auto status = e.bytes[0] & 0xf0;
+    return e.size == 3 &&
+           (status == 0x80 || (status == 0x90 && !e.bytes[2]) ||
+            (status == 0xb0 && (e.bytes[1] == 64 || e.bytes[1] == 123) && !e.bytes[2]));
+}
+
 bool closingMessage(const MidiOutputEvent& e) SUPPLE_RT {
     if (!e.size) return false;
-    const auto status = e.bytes[0] & 0xf0;
-    return (e.size == 3 &&
-            (status == 0x80 || (status == 0x90 && !e.bytes[2]) ||
-             (status == 0xb0 && (e.bytes[1] == 64 || e.bytes[1] == 123) && !e.bytes[2]))) ||
+    return endsNotes(e) || RestingControllers::rests(e.bytes) ||
            (e.size == 1 && e.bytes[0] == 0xfc);
 }
 

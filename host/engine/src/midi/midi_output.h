@@ -18,8 +18,10 @@ inline constexpr std::size_t kMidiOutputQueueSize = 2048;
 // How long a stop waits for messages the system was given ahead of their time.
 inline constexpr double kMidiOutputCloseWaitSeconds = .250;
 
-// Whether shutdown still delivers a message that waits for its time: a note-off, sustain or all
-// notes off at zero, and a clock follower's Stop. The rest is dropped.
+// A note-off, sustain or all notes off at zero.
+bool endsNotes(const MidiOutputEvent& event) SUPPLE_RT;
+// Whether shutdown still delivers a message that waits for its time: what ends notes, a controller
+// that goes back to rest, and a clock follower's Stop. The rest is dropped.
 bool closingMessage(const MidiOutputEvent& event) SUPPLE_RT;
 
 struct TimedMidiOutput {

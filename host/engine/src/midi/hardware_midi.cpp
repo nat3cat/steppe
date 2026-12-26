@@ -6,6 +6,7 @@
 #include <cmath>
 #include "midi/midi_message.h"
 #include "midi/midi_output.h"
+#include "midi/track_midi.h"
 #include "playback/chase.h"
 #include "rack/rack_node.h"
 namespace supple::engine::detail {
@@ -264,9 +265,9 @@ void HardwareMidiRuntime::adopt(Plan& plan, std::uint64_t epoch, bool playing) S
     epoch_ = epoch;
     playing_ = playing;
     if (!changed && !boundary && !routesDirty_) return;
-    // A stop or a seek takes back the timeline's notes that wait, not a player's. Ports that do
-    // not reset still get their note-offs and mutes; the others end their routes below.
-    if (boundary) takeBackOnsets();
+    // A stop or a seek takes back what waits of the song, not of a player. Ports that do not reset
+    // still get their note-offs and mutes; the others end their routes below.
+    if (boundary) takeBack();
     if (changed) {
         lead_.follow(plan.hardwareLead);
         endRoutesNotIn(plan);
@@ -276,16 +277,19 @@ void HardwareMidiRuntime::adopt(Plan& plan, std::uint64_t epoch, bool playing) S
     const bool unfinished = endRoutes(boundary);
     const bool complete = placeRoutes(plan, boundary);
     routesDirty_ = unfinished || !complete;
+    oweControllers(plan, boundary);
     scheduled_.keepIf([this](const Scheduled& s) {
         const auto& state = routes_[s.slot];
         return state.active && !state.ending && state.generation == s.generation;
     });
 }
 
-void HardwareMidiRuntime::takeBackOnsets() SUPPLE_RT {
+// Onsets, and controllers that go back to rest: they would arrive after what puts them back.
+void HardwareMidiRuntime::takeBack() SUPPLE_RT {
     scheduled_.keepIf([this](const Scheduled& s) SUPPLE_RT {
-        if (!s.timeline || !noteOn(s.event)) return true;
-        lostOnset(s);
+        const bool onset = noteOn(s.event);
+        if (!s.timeline || !(onset || Controllers::moves(s.event.bytes))) return true;
+        if (onset) lostOnset(s);
         return false;
     });
 }
@@ -381,25 +385,165 @@ bool HardwareMidiRuntime::placeRoutes(const Plan& plan, bool boundary) SUPPLE_RT
     return complete;
 }
 
+// --- the controllers that go back to rest ---
+//
+// A stop or a seek leaves a device where a plug-in on the track would be: at rest, or where someone
+// who is heard through the port has it. A loop's wrap, which resets no plug-in, puts them back with
+// events in the track's stream (ChaseState::rest).
+
+const HardwareMidiRuntime::PortPlayers& HardwareMidiRuntime::playersOf(const Plan& plan,
+                                                                       std::size_t port) SUPPLE_RT {
+    if (std::exchange(playersKnown_, true)) return players_[port];
+    for (auto& players : players_) {
+        players.channels = 0;
+        for (auto& channel : players.at) channel = Controllers::kRest;
+    }
+    for (std::size_t i = 0; i < placedCount_; ++i) {
+        const auto& state = routes_[placed_[i].slot];
+        if (placed_[i].planIndex >= plan.hardwareMidi.size() || state.muted) continue;
+        const Node& source = plan.nodes[plan.hardwareMidi[placed_[i].planIndex]->source];
+        if (source.rack || !source.heard ||
+            (state.key.tap != model::Tap::PreFx &&
+             !midiBusReaches(source, -1, source.chain.size())))
+            continue;
+        auto& players = players_[static_cast<std::size_t>(state.key.port)];
+        for (int from = 0; from < 16; ++from) {
+            if (filteredOut(from, state.key.from)) continue;
+            const auto to = static_cast<std::size_t>(state.key.to ? state.key.to - 1 : from);
+            players.channels |= static_cast<std::uint16_t>(1u << to);
+            for (std::size_t k = 0; k < Controllers::kCount; ++k)
+                if (const auto value = source.controls.player(static_cast<std::size_t>(from), k);
+                    value != Controllers::kRest[k])
+                    players.at[to][k] = value;
+        }
+    }
+    return players_[port];
+}
+
+// Marks what goes back now: everything on a port that is off or resets at a `boundary`. One that
+// does not reset still sounds the song's notes, so there it is the next start that does it
+// (oweAtStart), but for the channels someone plays on and what no route answers for any more.
+void HardwareMidiRuntime::oweControllers(const Plan& plan, bool boundary) SUPPLE_RT {
+    startOwes_ |= boundary;
+    const auto placed = [&](std::uint32_t route, std::size_t port) SUPPLE_RT {
+        for (std::size_t i = 0; i < placedCount_; ++i)
+            if (const auto& key = routes_[placed_[i].slot].key;
+                key.id == route && key.port == static_cast<int>(port))
+                return true;
+        return false;
+    };
+    for (std::size_t p = 0; p < controls_.size(); ++p) {
+        auto& port = controls_[p];
+        const bool all = !outputs_[p].enabled || (boundary && outputs_[p].resetOnStop);
+        if (!all && !boundary) continue;
+        controlsOwed_ = true;
+        const auto played = all ? std::uint16_t{0xffff} : playersOf(plan, p).channels;
+        for (std::size_t c = 0; c < port.owed.size(); ++c) {
+            if (played >> c & 1) {
+                port.owed[c] = Controllers::kAll;
+                continue;
+            }
+            for (std::size_t k = 0; k < Controllers::kCount; ++k)
+                if (port.by[c][k] && !placed(port.by[c][k], p))
+                    port.owed[c] |= static_cast<std::uint16_t>(1u << k);
+        }
+    }
+}
+
+// The song plays again. What the start itself sets is left to it, so that a note that still rings
+// does not hear it twice.
+void HardwareMidiRuntime::oweAtStart(const Plan& plan) SUPPLE_RT {
+    startOwes_ = false;
+    std::array<Controllers::Marks, BackendMidi::kMaxPorts> sets{};
+    for (std::size_t i = 0; i < placedCount_; ++i) {
+        const auto& state = routes_[placed_[i].slot];
+        if (placed_[i].planIndex >= plan.hardwareMidi.size() || state.muted) continue;
+        const Node& source = plan.nodes[plan.hardwareMidi[placed_[i].planIndex]->source];
+        if (source.rack) continue;
+        for (const auto& e :
+             state.key.tap == model::Tap::PreFx ? source.midiPreFx : source.midiPostFx) {
+            if (e.time != 0) break;
+            if (e.kind != host::Event::Kind::Midi || putsBack(e)) continue;
+            const auto converted = convert(e, state.key.from);
+            const auto event = routed(converted.event, state.key.from, state.key.to);
+            if (converted.kind == ConvertedKind::Valid && event.size)
+                sets[static_cast<std::size_t>(state.key.port)][event.bytes[0] & 15] |=
+                    Controllers::moves(event.bytes);
+        }
+    }
+    for (std::size_t p = 0; p < controls_.size(); ++p) {
+        if (!outputs_[p].enabled || outputs_[p].resetOnStop) continue;
+        for (std::size_t c = 0; c < sets[p].size(); ++c)
+            controls_[p].owed[c] |= static_cast<std::uint16_t>(Controllers::kAll & ~sets[p][c]);
+        controlsOwed_ = true;
+    }
+}
+
+void HardwareMidiRuntime::putControllersBack(const Plan& plan) SUPPLE_RT {
+    controlsOwed_ = false;
+    for (std::size_t p = 0; p < controls_.size(); ++p) {
+        auto& port = controls_[p];
+        Controllers::Marks full{};
+        Controllers::take(port.owed, [&](std::size_t c, std::size_t k) SUPPLE_RT {
+            const auto value =
+                outputs_[p].enabled ? playersOf(plan, p).at[c][k] : Controllers::kRest[k];
+            if (port.at[c][k] == value) return;
+            if (device_->roomToWrite() && putBack(p, c, k, value)) return;
+            full[c] |= static_cast<std::uint16_t>(1u << k);
+            controlsOwed_ = true;
+        });
+        port.owed = full;
+    }
+}
+
+bool HardwareMidiRuntime::putBack(std::size_t port, std::size_t channel, std::size_t k,
+                                  Controllers::Value value) SUPPLE_RT {
+    const auto status = Controllers::status(channel, k);
+    const MidiOutputEvent event{
+        0, static_cast<std::uint16_t>(port), shortMidiLength(status), {status, value[0], value[1]}};
+    if (!device_->write(event)) return false;
+    noteSent(event, 0);
+    return true;
+}
+
+void HardwareMidiRuntime::noteSent(const MidiOutputEvent& event, std::uint32_t route) SUPPLE_RT {
+    const auto moves = Controllers::moves(event.bytes);
+    if (!moves) return;
+    auto& port = controls_[event.port];
+    const auto c = static_cast<std::size_t>(event.bytes[0] & 15);
+    const bool all = Controllers::resetsAll(event.bytes);
+    port.owed[c] &= static_cast<std::uint16_t>(~moves);
+    for (std::size_t k = 0; k < Controllers::kCount; ++k) {
+        if (!(moves >> k & 1)) continue;
+        port.at[c][k] =
+            all ? Controllers::kRest[k] : Controllers::Value{event.bytes[1], event.bytes[2]};
+        port.by[c][k] = route;
+    }
+}
+
 // --- what they play ---
 
 void HardwareMidiRuntime::collect(Plan& plan, std::int64_t pos, std::uint32_t frames,
                                   std::uint32_t offset, bool playing,
                                   std::uint64_t epoch) SUPPLE_RT {
+    playersKnown_ = false;
     adopt(plan, epoch, playing);
     if (!frames) return;
     for (std::size_t i = 0; i < placedCount_; ++i) {
         const auto [index, slot] = placed_[i];
         if (index >= plan.hardwareMidi.size()) continue;
-        auto& route = *plan.hardwareMidi[index];
-        collectRoute(route, plan.nodes[route.source], slot, pos, frames, offset, playing);
+        collectRoute(plan, *plan.hardwareMidi[index], slot, pos, frames, offset, playing);
     }
+    playersKnown_ = false;  // a route may have found its mute only now
+    if (startOwes_ && playing) oweAtStart(plan);
+    if (controlsOwed_) putControllersBack(plan);  // ahead of all that the routes play from here
 }
 
-void HardwareMidiRuntime::collectRoute(HardwareRoute& route, const Node& source, std::size_t slot,
+void HardwareMidiRuntime::collectRoute(const Plan& plan, HardwareRoute& route, std::size_t slot,
                                        std::int64_t pos, std::uint32_t frames, std::uint32_t offset,
                                        bool playing) SUPPLE_RT {
     RouteState& state = routes_[slot];
+    const Node& source = plan.nodes[route.source];
     const auto* rack = source.rack && route.rackNotes >= 0
                            ? &source.rack->notesOut[static_cast<std::size_t>(route.rackNotes)]
                            : nullptr;
@@ -433,14 +577,26 @@ void HardwareMidiRuntime::collectRoute(HardwareRoute& route, const Node& source,
         --left;
         return true;
     };
+    // A controller goes back to where the port's players have it, and through a mute too.
+    const auto putBackInStream = [&](MidiOutputEvent event) SUPPLE_RT {
+        const int k = Controllers::place(event.bytes);
+        if (!event.size || k < 0) return;
+        const auto& value = playersOf(plan, static_cast<std::size_t>(state.key.port))
+                                .at[event.bytes[0] & 15][static_cast<std::size_t>(k)];
+        std::copy(value.begin(), value.end(), event.bytes + 1);
+        schedule(slot, event, route.delay, offset, true, true);
+    };
     const auto play = [&](const ConvertedMidi& converted, bool timeline, int voice,
-                          bool chased = false) SUPPLE_RT {
+                          bool chased = false, bool back = false) SUPPLE_RT {
         if (converted.kind == ConvertedKind::Malformed) dropOutput(state.key.port);
         if (converted.kind != ConvertedKind::Valid) return;
         const auto event = routed(converted.event, state.key.from, state.key.to);
+        if (back) return putBackInStream(event);
         if (cutByStop(event, timeline, voice) || (chased && timeline && goesOn(event))) return;
         sound(state, event, timeline);
-        if (!state.muted && event.size) schedule(slot, event, route.delay, offset, timeline);
+        // Where nobody is heard, a controller that a plug-in or a rack sends is the song's too.
+        const bool song = timeline || (!source.heard && Controllers::moves(event.bytes) != 0);
+        if (!state.muted && event.size) schedule(slot, event, route.delay, offset, song);
     };
 
     std::size_t next = 0;
@@ -469,7 +625,7 @@ void HardwareMidiRuntime::collectRoute(HardwareRoute& route, const Node& source,
         for (; next < stream.size() && stream[next].time == f; ++next) {
             if (streamHolds(stream[next])) continue;
             play(convert(stream[next], state.key.from), next < origins.size() && origins[next] != 0,
-                 stream[next].noteId, chasedMark(stream[next]) != 0);
+                 stream[next].noteId, chasedMark(stream[next]) != 0, putsBack(stream[next]));
         }
     }
 }
@@ -533,11 +689,12 @@ void HardwareMidiRuntime::sound(RouteState& state, const MidiOutputEvent& event,
 }
 
 void HardwareMidiRuntime::schedule(std::size_t slot, const MidiOutputEvent& event,
-                                   std::int64_t delay, std::uint32_t offset,
-                                   bool timeline) SUPPLE_RT {
+                                   std::int64_t delay, std::uint32_t offset, bool timeline,
+                                   bool back) SUPPLE_RT {
     auto& state = routes_[slot];
-    if (!scheduled_.push(frame_ + offset + event.frame + delay,
-                         {event, state.generation, static_cast<std::uint16_t>(slot), timeline}))
+    if (!scheduled_.push(
+            frame_ + offset + event.frame + delay,
+            {event, state.generation, static_cast<std::uint16_t>(slot), timeline, back}))
         return dropOutput(state.key.port);
     if (!event.size) {  // the mute ends them
         state.ringing.fill(0);
@@ -590,8 +747,19 @@ void HardwareMidiRuntime::send(const Scheduled& scheduled, std::uint32_t frame) 
         }
         return;
     }
+    if (scheduled.back) {
+        auto& port = controls_[static_cast<std::size_t>(state.key.port)];
+        const auto c = static_cast<std::size_t>(scheduled.event.bytes[0] & 15);
+        const auto k = static_cast<std::size_t>(Controllers::place(scheduled.event.bytes));
+        if (port.by[c][k] != state.key.id) return;
+        if (!device_->roomToWrite()) {
+            port.owed[c] |= static_cast<std::uint16_t>(1u << k);
+            controlsOwed_ = true;
+            return;
+        }
+    }
     // The period's last places are for what ends notes.
-    if (!closingMessage(scheduled.event) && !device_->roomToWrite()) {
+    if (!endsNotes(scheduled.event) && !device_->roomToWrite()) {
         dropOutput(state.key.port);
         if (noteOn(scheduled.event)) lostOnset(scheduled);
         return;
@@ -611,6 +779,15 @@ void HardwareMidiRuntime::close() SUPPLE_RT {
         used[static_cast<std::size_t>(state.key.port)] |= state.channels;
     }
     resetChannels(used);
+    for (std::size_t p = 0; p < controls_.size(); ++p) {
+        for (std::size_t c = 0; c < 16; ++c)
+            for (std::size_t k = 0; k < Controllers::kCount; ++k)
+                if (controls_[p].at[c][k] != Controllers::kRest[k] &&
+                    !putBack(p, c, k, Controllers::kRest[k]))
+                    dropOutput(static_cast<int>(p));
+        controls_[p] = {};
+    }
+    controlsOwed_ = startOwes_ = false;
 }
 
 // Sustain off and all notes off.
@@ -621,7 +798,10 @@ void HardwareMidiRuntime::resetChannels(const Channels& channels) SUPPLE_RT {
                 for (const int controller : {64, 123}) {
                     auto event = message(0, 0xb0, channel, controller, 0);
                     event.port = static_cast<std::uint16_t>(p);
-                    if (!device_->write(event)) dropOutput(static_cast<int>(p));
+                    if (device_->write(event))
+                        noteSent(event, 0);
+                    else
+                        dropOutput(static_cast<int>(p));
                 }
 }
 
@@ -647,6 +827,7 @@ bool HardwareMidiRuntime::write(RouteState& state, MidiOutputEvent event) SUPPLE
         dropOutput(state.key.port);
         return false;
     }
+    noteSent(event, state.key.id);
     if (event.bytes[0] < 0xf0)
         state.channels |= static_cast<std::uint16_t>(1u << (event.bytes[0] & 15));
     if (noteOn(event)) {

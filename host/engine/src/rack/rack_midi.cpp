@@ -809,7 +809,7 @@ void leaveSends(Plan& p, Node& target, bool cut) SUPPLE_RT {
         const auto& source = p.nodes[edge.from];
         if (!source.heard) controlsOf(target, edge).leave(edge.midiPlayed);
         if (!cut) continue;
-        if (!source.ringsOn()) {
+        if (!source.heard) {
             // Also before its source is reset, which waits for the renderer. Its
             // notes don't start again until then.
             endSend(target, edge, edge.midiEpoch);

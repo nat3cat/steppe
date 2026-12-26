@@ -59,7 +59,8 @@ On the start's first frame, after what ends there and before what plays there:
   the track it follows. A clip that is launched starts at its beginning and leaves the controllers as they are.
 - **Where the instrument plays on** (a wrap, a return, a stopped track), the bend, pressure, modulation, expression and
   pedals that the stream has moved, and that nothing sets before that place, go back to rest. A pedal held at the loop's
-  end is so not held for good. At a play or a seek the plug-ins are reset.
+  end is so not held for good. At a play or a seek the plug-ins are reset, and so are a device's
+  [controllers](#to-a-device).
 - **A track that waits for another's [latency](engine.md#latency-compensation)** begins that much earlier in the song, so
   its instrument has already sounded that long when the start is heard.
 - **Not brought:** system exclusive messages, single steps (increment, decrement, portamento control), notes that only the
@@ -138,11 +139,16 @@ work while no port needs it. Monitoring gets later by as much.
 
 **What waits in the queue** for its time may outlive the block, the plan or the transport:
 
-- On a seek or stop, onsets from the timeline are thrown away. Notes played live stay, and so do releases.
+- On a seek or stop, onsets from the timeline are thrown away, and so are its controllers that have a rest
+  (`RestingControllers`). What was played live stays, and so do releases.
 - Where `reset_on_stop` is on, the route then ends its notes, lets go of the sustain pedal and sends all-notes-off on the
   channels it used. Where it is off, notes of the timeline ring on until their own release; only the end of the
   engine ends them. A start inside such a note goes on with it. A rack's Note Out ends its notes all the same, since a
   rack begins afresh.
+- **The device's bend, pressure, modulation, expression and pedals end where a plug-in's would:** at rest, or where
+  someone who is heard through the port has them. Only what the port was sent away from there is sent back, once for all
+  the tracks on a channel. Where `reset_on_stop` is off, the notes that ring on keep theirs until the song starts again,
+  unless someone plays on that channel. A volume or a program has no rest and stays.
 - Switching a port off ends its notes with the next block, ahead of everything rendered in advance.
 - Muting a route, its track or its VCA works without a new plan, as on every other send.
 

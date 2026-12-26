@@ -323,9 +323,9 @@ void orderFeed(NotesFeed& feed) SUPPLE_RT {
 void feedNotes(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames, bool playing,
                bool cut) SUPPLE_RT {
     RackNode& r = *n.rack;
+    for (NotesFeed& feed : r.notes) feed.block.clear();
     leaveSends(p, n, cut);
     for (NotesFeed& feed : r.notes) {
-        feed.block.clear();
         feed.chasing.player = &feed.controls;
         if (cut) putControlsBack(feed);
         if (p.rateEnabled) ratedTimelineMidi(p, n, feed, pos, frames, playing);

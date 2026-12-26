@@ -210,6 +210,25 @@ TEST_CASE("native output shutdown sends releases now without endpoint flush") {
     CHECK(midi.outputDropped() == 1);
 }
 
+TEST_CASE("native output shutdown still delivers controllers that go back to rest") {
+    Sink sink;
+    BackendMidi midi;
+    auto sender = std::make_unique<detail::MidiOutputSender>(sink, midi);
+    REQUIRE(sender->push({20, {0, 0, 3, {0xe0, 0, 96}}}));  // not sent yet: never sent
+    REQUIRE(sender->push({20, {0, 0, 3, {0xb0, 7, 127}}}));
+    REQUIRE(sender->push({20, {0, 0, 3, {0xe0, 0, 64}}}));
+    REQUIRE(sender->push({20, {0, 0, 3, {0xb0, 11, 127}}}));
+    REQUIRE(sender->push({20, {0, 0, 3, {0xb0, 1, 0}}}));
+    REQUIRE(sender->push({20, {0, 0, 2, {0xd0, 0}}}));
+    sender->stop();
+    std::vector<std::vector<int>> sent;
+    for (const auto& e : sink.sent)
+        sent.push_back({e.event.bytes[0], e.event.bytes[1], e.event.bytes[2]});
+    CHECK(sent == std::vector<std::vector<int>>{
+                      {0xe0, 0, 64}, {0xb0, 11, 127}, {0xb0, 1, 0}, {0xd0, 0, 0}});
+    CHECK(midi.outputDropped() == 2);
+}
+
 TEST_CASE("timestamped closing releases follow accepted events and wait before disposal") {
     Sink sink;
     BackendMidi midi;

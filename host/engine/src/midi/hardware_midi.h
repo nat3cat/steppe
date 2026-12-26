@@ -3,6 +3,7 @@
 // MIDI sent to devices from tracks and racks, and each port's settings applied to what comes in
 // and goes out (ADR-0068).
 #pragma once
+#include "midi/resting_controllers.h"
 #include "playback/plan.h"
 #include "playback/timed_queue.h"
 #include "realtime/audio_lead.h"
@@ -90,6 +91,24 @@ class HardwareMidiRuntime {
         // the last stop or seek left there: a start inside one goes on with it.
         std::array<std::uint16_t, kKeys> ringing{}, left{};
     };
+    using Controllers = RestingControllers;
+    using ControllerValues =
+        std::array<std::array<Controllers::Value, Controllers::kCount>, 16>;  // by channel
+    // What a port's device was last sent of the controllers that go back to rest.
+    struct PortControls {
+        PortControls() {
+            for (auto& channel : at) channel = Controllers::kRest;
+        }
+        ControllerValues at;
+        // The route that moved it there; 0: none, it was put back.
+        std::array<std::array<std::uint32_t, Controllers::kCount>, 16> by{};
+        Controllers::Marks owed{};  // to be put back as soon as the period has room
+    };
+    // Where those who are heard through a port's routes have them.
+    struct PortPlayers {
+        ControllerValues at;
+        std::uint16_t channels = 0;  // that someone plays on, a bit each
+    };
     struct ActiveRoute {
         std::uint16_t planIndex = 0, slot = 0;
     };
@@ -97,7 +116,8 @@ class HardwareMidiRuntime {
         MidiOutputEvent event;  // no bytes: the route is muted from here
         std::uint32_t generation = 0;
         std::uint16_t slot = 0;
-        bool timeline = false;
+        bool timeline = false;  // the song's: a stop or a seek takes it back
+        bool back = false;      // puts a controller back, unless another route has moved it since
     };
     using Channels = std::array<std::uint16_t, BackendMidi::kMaxPorts>;  // a bit each, by port
 
@@ -113,16 +133,24 @@ class HardwareMidiRuntime {
     void freeSlotAt(std::size_t index) SUPPLE_RT;
     void resetChannels(const Channels& channels) SUPPLE_RT;
 
-    void collectRoute(HardwareRoute& route, const Node& source, std::size_t slot, std::int64_t pos,
+    void oweControllers(const Plan& plan, bool boundary) SUPPLE_RT;
+    void oweAtStart(const Plan& plan) SUPPLE_RT;
+    void putControllersBack(const Plan& plan) SUPPLE_RT;
+    bool putBack(std::size_t port, std::size_t channel, std::size_t k,
+                 Controllers::Value value) SUPPLE_RT;
+    const PortPlayers& playersOf(const Plan& plan, std::size_t port) SUPPLE_RT;
+    void noteSent(const MidiOutputEvent& event, std::uint32_t route) SUPPLE_RT;
+
+    void collectRoute(const Plan& plan, HardwareRoute& route, std::size_t slot, std::int64_t pos,
                       std::uint32_t frames, std::uint32_t offset, bool playing) SUPPLE_RT;
     void startSounding(RouteState& state, const HardwareRoute& route, const Node& source,
                        bool playing) SUPPLE_RT;
-    void takeBackOnsets() SUPPLE_RT;
+    void takeBack() SUPPLE_RT;
     void lostOnset(const Scheduled& scheduled) SUPPLE_RT;
     void keepRinging(RouteState& state) SUPPLE_RT;
     void sound(RouteState& state, const MidiOutputEvent& event, bool timeline) SUPPLE_RT;
     void schedule(std::size_t slot, const MidiOutputEvent& event, std::int64_t delay,
-                  std::uint32_t offset, bool timeline = false) SUPPLE_RT;
+                  std::uint32_t offset, bool timeline = false, bool back = false) SUPPLE_RT;
 
     void send(const Scheduled& scheduled, std::uint32_t frame) SUPPLE_RT;
     bool release(RouteState& state, std::uint32_t at = 0) SUPPLE_RT;
@@ -141,6 +169,10 @@ class HardwareMidiRuntime {
     std::array<ActiveRoute, kHardwareMidiRoutes> placed_{};  // the plan's routes that play
     std::size_t placedCount_ = 0;
     bool routesDirty_ = true;  // place them again
+    std::array<PortControls, BackendMidi::kMaxPorts> controls_{};
+    bool controlsOwed_ = false, startOwes_ = false;  // startOwes_: until the song plays again
+    std::array<PortPlayers, BackendMidi::kMaxPorts> players_{};
+    bool playersKnown_ = false;  // players_ is this block's
     // The newest plan's, ahead of the plan that plays: a port switched off is silent at once.
     std::array<MidiPortSettings, BackendMidi::kMaxPorts> outputs_{};
     TimedQueue<Scheduled, kHardwareMidiQueue> scheduled_;
