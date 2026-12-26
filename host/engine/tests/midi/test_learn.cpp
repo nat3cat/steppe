@@ -716,6 +716,56 @@ TEST_CASE("MIDI learn: a controller turns a rack module's knob along its travel"
     CHECK(cutoff() == doctest::Approx(20 * std::pow(1000.0, 64.0 / 127)).epsilon(1e-6));
 }
 
+TEST_CASE("MIDI learn: a control that a frozen track holds stands still, and says nothing") {
+    Rig rig;
+    rig.call("track.add", R"({"name":"Kick"})");
+    rig.call("track.add", R"({"name":"Bass"})");
+    rig.call("fx.add", R"({"track":"tr_2","plugin":"com.suppleaudio.test.keymix"})");
+    rig.call("item.add", R"({"track":"tr_2","bar":1,"notation":"voice v; 1: C4:w"})");
+    rig.call("route.add", R"({"from":"tr_1","fx":"fx_1"})");  // sd_1
+    rig.call("rack.add", R"({"track":"tr_2"})");
+    rig.call("module.add", R"({"rack":"rk_1","type":"filter"})");  // mo_2
+    rig.call("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.gain"})");
+    const auto learn = [&](const char* command, const char* target, int number) {
+        rig.call(command, std::string("{") + target +
+                              R"(,"midi":{"kind":"cc","channel":1,"number":)" +
+                              std::to_string(number) + "}}");
+    };
+    learn("route.learn.set", R"("route":"sd_1","param":"volume")", 1);
+    learn("route.learn.set", R"("route":"sd_1","param":"mute")", 2);
+    learn("module.learn.set", R"("module":"mo_2","param":"cutoff")", 3);
+    learn("fx.learn.set", R"("fx":"fx_2","param":"gain")", 4);
+    learn("fx.learn.set", R"("fx":"fx_1","param":"host.wet")", 5);
+    learn("track.learn.set", R"("track":"tr_2","param":"volume")", 6);
+    const auto errors = [&] {
+        std::size_t n = 0;
+        for (const auto& [topic, payload] : rig.app->takeEvents()) n += topic == "engine.error";
+        return n;
+    };
+    rig.call("track.freeze", R"({"track":"tr_2"})");
+    rig.start();
+    (void)errors();
+    const auto level = [&] {
+        return rig.app->head().tracks.find({model::Kind::Track, 2})->volumeDb;
+    };
+    for (int control = 1; control <= 5; ++control) {
+        CAPTURE(control);
+        const auto version = rig.app->head().version;
+        for (const int value : {20, 90, 127})
+            rig.send(0xb0, std::uint8_t(control), std::uint8_t(value));
+        CHECK(errors() == 0);
+        CHECK(rig.app->head().version == version);
+    }
+    rig.send(0xb0, 6, 20);  // its fader is behind the print
+    CHECK(level() == doctest::Approx(fader::db(20 / 127.0)));
+
+    rig.call("track.unfreeze", R"({"track":"tr_2"})");
+    rig.send(0xb0, 1, 20);
+    CHECK(rig.app->head().routes.find(*model::Id::parse("sd_1"))->volumeDb ==
+          doctest::Approx(fader::db(20 / 127.0)));
+    CHECK(errors() == 0);
+}
+
 TEST_CASE("MIDI learn: all pan controls move, take over and refuse masters") {
     Rig rig;
     rig.call("track.add", R"({"name":"Stereo"})");

@@ -229,7 +229,17 @@ bool MidiLearn::execute(std::string command, json::Value args, std::string gestu
     return done.ok();
 }
 
+namespace {
+// Whether a frozen track has `object` in its print or its racks, so that a controller has nothing
+// to move there. (What still moves on the track itself, frozenAllows says.)
+bool frozen(const model::Session& s, Id object) {
+    return object.kind != Kind::Track &&
+           (model::frozenOwner(s, object) || model::frozenRackHome(s, object));
+}
+}  // namespace
+
 std::optional<MidiLearn::Movable> MidiLearn::find(Id object, const std::string& param) {
+    if (frozen(app_.head(), object)) return std::nullopt;
     if (const StripControl* control = stripControl(object.kind, param))
         return strip(object, *control);
     if (object.kind == Kind::Fx) return plugin(object, param);
@@ -239,7 +249,7 @@ std::optional<MidiLearn::Movable> MidiLearn::find(Id object, const std::string& 
 std::optional<MidiLearn::Movable> MidiLearn::plugin(Id id, const std::string& param) {
     const model::Session s = app_.head();
     const model::FxInstance* fx = s.fx.find(id);
-    if (!fx || model::frozenOwner(s, id)) return std::nullopt;
+    if (!fx) return std::nullopt;
     const auto schema = app_.fx().schema(*fx);
     if (!schema) return std::nullopt;
     if (schema->isObject()) return semantic(id, param, *schema);
@@ -348,7 +358,6 @@ std::optional<MidiLearn::Movable> MidiLearn::strip(Id id, const StripControl& co
     if (!current) return std::nullopt;
     if (id.kind == Kind::Track && s.tracks.find(id)->freeze && !frozenAllows(control.param))
         return std::nullopt;
-    if (id.kind == Kind::Fx && model::frozenOwner(s, id)) return std::nullopt;
     Movable m;
     m.motion = control.motion;
     m.current = *current;
@@ -455,7 +464,7 @@ void MidiLearn::commit(bool all) {
         const auto [fx, param] = it->first;
         const Pending pending = it->second;
         it = pending_.erase(it);
-        if (!app_.head().fx.contains(fx) || model::frozenOwner(app_.head(), fx)) continue;
+        if (!app_.head().fx.contains(fx) || frozen(app_.head(), fx)) continue;
         const host::Instance* live = app_.instances().find(fx);
         if (pending.live && live && !live->failed() && app_.engine()) {
             if (const auto done = app_.pluginEdits().commit(fx, param, pending.value); !done)

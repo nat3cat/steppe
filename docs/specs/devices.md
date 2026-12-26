@@ -154,7 +154,8 @@ through the same command as the mouse, so groups follow, automation records it, 
   mode, follows the value (on above 63).
 - **Soft takeover** lets a knob through once it has reached or passed where the value stands, and until something else
   moves the value.
-- A frozen track moves only its volume, pan, mute and solo.
+- A frozen track moves only its volume, pan, mute and solo. A controller on anything else in it, a send into it or a
+  knob of its racks moves nothing and says nothing.
 - Conditions (`when_selected`, `when_focused`, `when_visible`) ask the interface. Without one, the binding does nothing.
 
 The actions an interface binds are its own business (`controls.json`), and get the same messages from
