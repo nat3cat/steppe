@@ -395,6 +395,13 @@ void ArrangeView::setModulationOffsets(std::map<model::Id, double> offsets) {
     invalidateModulatedLanes();
 }
 
+// Also while the curves hold still: a control let go of shows its curve again.
+void ArrangeView::setAutomatedControls(AutomatedControls now) {
+    if (now.empty() && layout_.automated.empty()) return;
+    std::swap(layout_.automated, now);
+    if (tcp_) tcp_->refreshLevels(now);
+}
+
 // The lanes of modulated targets: their live dot sits at the playhead.
 void ArrangeView::invalidateModulatedLanes() {
     if (!lanes_ || layout_.session().modulations.empty()) return;

@@ -14,6 +14,7 @@
 #include "mixer/strip_learn.h"
 #include "rack/mod_source.h"
 #include "rack/modulation_status.h"
+#include "supple/model/env_curve.h"
 #include "supple/ui/popup.h"
 #include "supple/views/envelope_lane.h"
 #include "supple/views/object_name.h"
@@ -87,7 +88,7 @@ struct Builder {
         json::Value envArgs = json::Value::object();
         envArgs[object.kind == model::Kind::Group ? "group" : "track"] = object.str();
         add((shown ? "Hide lane: " : "Show lane: ") + stripControlLabel(param),
-            [c, target, shown, envArgs, value = envelopeStartValue(s, object, param)] {
+            [c, target, shown, envArgs, value = model::mixerValue(s, {object, param})] {
                 const auto r = setLaneShown(*c, target, !shown, envArgs, value);
                 if (!r) c->notices().error(r.error());
             });
@@ -167,22 +168,6 @@ void panItems(Builder& b, const model::Track& t) {
 }
 
 }  // namespace
-
-double envelopeStartValue(const model::Session& s, const model::Id& object,
-                          std::string_view param) {
-    if (const model::TrackGroup* g = s.groups.find(object); g && g->vca)
-        return param == "volume" ? g->vca->volumeDb : (g->vca->mute ? 1.0 : 0.0);
-    if (param == "playrate") return s.project->playrate.rate;
-    const model::Track* tr = s.tracks.find(object);
-    if (!tr) return 0.0;
-    return param == "volume"      ? tr->volumeDb
-           : param == "pan"       ? tr->pan
-           : param == "width"     ? tr->width
-           : param == "pan_left"  ? tr->panLeft
-           : param == "pan_right" ? tr->panRight
-           : param == "pan_boost" ? (model::panLawOf(*s.project, *tr).boost ? 1.0 : 0.0)
-                                  : (tr->mute ? 1.0 : 0.0);
-}
 
 static void openModulateMenu(ui::Root& root, UiCommands& commands, const json::Value& target,
                              std::optional<model::Id> ownTrack, const ui::Rect& anchor) {

@@ -168,6 +168,7 @@ add_library(gui-app STATIC
   app/midi/midi_event_list.cpp
   app/midi/midi_roll.cpp
   app/mixer/hardware_audio_matrix.cpp
+  app/mixer/live_automation.cpp
   app/mixer/mixer.cpp
   app/mixer/mixer_drag.cpp
   app/mixer/mixer_strips.cpp

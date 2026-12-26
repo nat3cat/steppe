@@ -65,7 +65,7 @@ class TrackSetter {
         app.txn().modify<model::Track>(id, [&](model::Track& t) { setFields(t); });
         if (a.timebase && *a.timebase != was.timebase) keepItemPlaces();
         if (!a.bypassGroups) spreadToGroups();
-        recordTouch();
+        recordMoves();
         nameUnheard();
         return checkGraph();
     }
@@ -88,8 +88,8 @@ class TrackSetter {
     template <class Change>
     void spread(std::string_view attribute, Change change);
     void spreadPan();
-    // Touch, latch and write envelopes record the change while the transport plays.
-    void recordTouch();
+    // Tells the automation of the changed controls.
+    void recordMoves();
     void recordPan(Id track, const model::Track& before, const model::Track& after);
     // Automation that another pan mode leaves without its control.
     void nameUnheard();
@@ -329,8 +329,8 @@ void TrackSetter::spread(std::string_view attribute, Change change) {
         }
         app.txn().modify<model::Track>(member, [&](model::Track& t) { change(t, old); });
         const model::Track now = *app.view().tracks.find(member);
-        if (attribute == "volume") app.automation().record(member, "volume", now.volumeDb);
-        if (attribute == "mute") app.automation().record(member, "mute", now.mute ? 1 : 0);
+        if (attribute == "volume") recordMove(ctx, {member, "volume"}, now.volumeDb);
+        if (attribute == "mute") recordMove(ctx, {member, "mute"}, now.mute ? 1 : 0);
         if (attribute == "pan") recordPan(member, old, now);
     }
 }
@@ -372,21 +372,21 @@ void TrackSetter::spreadPan() {
 }
 
 void TrackSetter::recordPan(Id track, const model::Track& before, const model::Track& after) {
-    if (a.pan) app.automation().record(track, "pan", after.pan);
+    if (a.pan) recordMove(ctx, {track, "pan"}, after.pan);
     if (after.type == model::StripType::Master) return;
-    if (a.width) app.automation().record(track, "width", after.width);
-    if (a.panLeft) app.automation().record(track, "pan_left", after.panLeft);
-    if (a.panRight) app.automation().record(track, "pan_right", after.panRight);
+    if (a.width) recordMove(ctx, {track, "width"}, after.width);
+    if (a.panLeft) recordMove(ctx, {track, "pan_left"}, after.panLeft);
+    if (a.panRight) recordMove(ctx, {track, "pan_right"}, after.panRight);
     if (!a.panLaw) return;
     const bool boost = model::panLawOf(*s.project, after).boost;
     if (boost != model::panLawOf(*s.project, before).boost)
-        app.automation().record(track, "pan_boost", boost ? 1 : 0);
+        recordMove(ctx, {track, "pan_boost"}, boost ? 1 : 0);
 }
 
-void TrackSetter::recordTouch() {
-    if (a.volumeDb) app.automation().record(id, "volume", *a.volumeDb);
+void TrackSetter::recordMoves() {
+    if (a.volumeDb) recordMove(ctx, {id, "volume"}, *a.volumeDb);
     recordPan(id, was, *app.view().tracks.find(id));
-    if (a.mute) app.automation().record(id, "mute", *a.mute ? 1.0 : 0.0);
+    if (a.mute) recordMove(ctx, {id, "mute"}, *a.mute ? 1.0 : 0.0);
 }
 
 void TrackSetter::nameUnheard() {
@@ -464,7 +464,9 @@ void registerTrackSetCommand(cmd::Registry& registry) {
         "its own items) as an item on the master; lane_mute silences a master's items. "
         "chain_midi: bus (every plug-in with a note input hears the chain's MIDI, a "
         "note-output plug-in feeds those after it and the post-FX sends) or instrument "
-        "(only the first such plug-in hears the track's MIDI, as before 2.10).";
+        "(only the first such plug-in hears the track's MIDI, as before 2.10). A level, pan or "
+        "mute whose envelope has one point moves that point. One that a drawn envelope plays is "
+        "kept but not heard, and a warning (automation.overrides) names the envelope.";
     c.tags = {"track", "mixer"};
     c.args =
         schema::object<TrackSetArgs>("track_set_args")

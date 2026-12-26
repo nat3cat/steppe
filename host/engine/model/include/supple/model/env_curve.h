@@ -47,6 +47,12 @@ class EnvCurve {
     EvenScale scale_;
 };
 
+// The active envelope that plays in place of the value `target` has itself: with points of its own
+// or in an automation item. None where nothing is drawn.
+std::optional<Id> playingEnvelope(const Session& s, const EnvTarget& target);
+// Whether the envelope is a level that nobody has drawn on: one point, and no automation items. Its
+// control moves that point, so that a lane that is only shown leaves the control as it was.
+bool levelEnvelope(const Session& s, Id envelope);
 // The value that a strip's, a send's or a VCA's control, or the master's playrate, has itself, in
 // its envelope's unit. A plug-in's parameter and a rack's knob are not a session's to know.
 double mixerValue(const Session& s, const EnvTarget& target);

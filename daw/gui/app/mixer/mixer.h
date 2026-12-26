@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "arrange/selection_edit.h"
+#include "mixer/live_automation.h"
 #include "mixer/meter_feed.h"
 #include "mixer/track_menu.h"
 #include "panels/browser_drag.h"
@@ -245,6 +246,10 @@ class Mixer {
     void showModulation(Strip& st, const model::Track& t);
     std::map<model::Id, double> live_;  // telemetry: each route's target's offset now
     LiveModulation liveModulation_;     // reads live_, inert routes left out
+    // What a strip's fader, pan and mute show: their own values, or a curve's at the playhead.
+    void showLevels(Strip& st);
+    views::AutomatedControls automated_;
+    LiveAutomation liveAutomation_{commands_};
 };
 
 }  // namespace supple::gui

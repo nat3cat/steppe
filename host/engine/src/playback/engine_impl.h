@@ -568,7 +568,10 @@ struct Engine::Impl {
     bool applyMixValues(detail::Plan& plan, const model::Session& session);
     bool applyPatches(const model::Session& session, const std::vector<model::Id>& changed);
     bool releasesStaleCurve() const;  // a load must compile
-    void applyPendingHolds();         // after a shortcut that publishes no plan
+    // Whose controls play instead of their curves: a write pass holds them, or their lanes are a
+    // level that moved.
+    std::vector<model::EnvTarget> playedHolds() const;
+    void applyPendingHolds();  // after a shortcut that publishes no plan
 
     // --- State, by owner ---
     // Every data member sits with the thread that may touch it, or in Shared
@@ -672,6 +675,8 @@ struct Engine::Impl {
         std::uint64_t scalarHeardEpoch_ = UINT64_MAX;
         std::filesystem::path rateDeferredDir_;
         std::vector<model::EnvTarget> writeHolds_, staleCurves_;
+        // Lanes of one point that the newest plan has at a value their controls have left.
+        std::vector<model::EnvTarget> levelHolds_;
         std::uint64_t mixEdits_ = 0;
         // The stream position, in this epoch, by which the renderer has taken the
         // last published edit it reads (applyMixValues).

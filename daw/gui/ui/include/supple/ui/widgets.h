@@ -19,6 +19,7 @@ class Label : public Node {
           std::string colorToken = "ink");
     void setText(std::string text);
     const std::string& text() const { return text_; }
+    void setColor(const std::string& token);
     int align = kLeft | kMiddle;
     // A short mark right after a left-aligned text, in its own theme colour
     // ("" for the text's), in UiBold; "" for none. The text elides in the

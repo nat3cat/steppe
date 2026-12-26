@@ -110,6 +110,27 @@ std::vector<EnvPoint> EnvCurve::piece(double from, double to) const {
     return out;
 }
 
+namespace {
+bool hasItems(const Session& s, Id envelope) {
+    return std::any_of(s.autoItems.begin(), s.autoItems.end(),
+                       [&](const auto& item) { return item.value->envelope == envelope; });
+}
+}  // namespace
+
+std::optional<Id> playingEnvelope(const Session& s, const EnvTarget& target) {
+    std::optional<Id> playing;  // the last one, as in a plan
+    for (const auto& e : s.envelopes)
+        if (e.value->active && e.value->target == target &&
+            (!e.value->points.empty() || hasItems(s, e.id)))
+            playing = e.id;
+    return playing;
+}
+
+bool levelEnvelope(const Session& s, Id envelope) {
+    const Envelope* env = s.envelopes.find(envelope);
+    return env && env->points.size() == 1 && !hasItems(s, envelope);
+}
+
 double mixerValue(const Session& s, const EnvTarget& t) {
     if (t.object == kMaster && t.param == "playrate") return s.project->playrate.rate;
     if (const Track* track = s.tracks.find(t.object))

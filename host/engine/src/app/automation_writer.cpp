@@ -96,36 +96,38 @@ double AutomationWriter::follow(double seconds) {
     return followed_ = seconds;
 }
 
-bool AutomationWriter::writes(Id object, const std::string& param) const {
-    if (!history_.open() || !playing()) return false;
-    const model::Session s = history_.view();
-    if (!model::recordable(s, {object, param})) return false;
-    return std::any_of(s.envelopes.begin(), s.envelopes.end(), [&](const auto& e) {
-        return e.value->target.object == object && e.value->target.param == param &&
-               e.value->active && model::writes(e.value->mode);
-    });
-}
-
-void AutomationWriter::record(Id object, const std::string& param, double value) {
+std::optional<Id> AutomationWriter::record(const model::EnvTarget& target, double value) {
     // A replayed step's writes come from its logged env.write.commit, not
     // from where the live transport is now (nor into the live pass).
-    if (history_.replaying() || !history_.open() || !playing()) return;
-    move({object, param}, value, follow(engine_->transport().seconds), true);
+    if (history_.replaying() || !history_.open()) return std::nullopt;
+    if (playing() && move(target, value, follow(engine_->transport().seconds), true))
+        return std::nullopt;
+    const auto envelope = model::playingEnvelope(history_.view(), target);
+    return envelope && setLevel(*envelope, value) ? std::nullopt : envelope;
 }
 
-void AutomationWriter::recordAt(Id object, const std::string& param, double value, double seconds) {
-    move({object, param}, value, seconds, false);
+void AutomationWriter::recordAt(const model::EnvTarget& target, double value, double seconds) {
+    move(target, value, seconds, false);
 }
 
-void AutomationWriter::move(const model::EnvTarget& target, double value, double seconds,
+bool AutomationWriter::setLevel(Id envelope, double value) {
+    const model::Session s = history_.view();
+    if (!model::levelEnvelope(s, envelope)) return false;
+    model::EnvPoint point = s.envelopes.find(envelope)->points.front();
+    if (std::exchange(point.value, value) != value)
+        writeStep(envelope, point.pos - kSame, point.pos, {point});
+    return true;
+}
+
+bool AutomationWriter::move(const model::EnvTarget& target, double value, double seconds,
                             bool now) {
     const model::Session s = history_.view();
-    if (!model::recordable(s, target)) return;
+    if (!model::recordable(s, target)) return false;
     std::optional<model::Id> envId;
     for (const auto& e : s.envelopes)
         if (e.value->target == target && e.value->active && model::writes(e.value->mode))
             envId = e.id;
-    if (!envId) return;
+    if (!envId) return false;
     const auto [entry, fresh] = pass_.try_emplace(*envId);
     Written& w = entry->second;
     // A move heard a while ago: the wraps counted since then came after it.
@@ -145,6 +147,7 @@ void AutomationWriter::move(const model::EnvTarget& target, double value, double
     w.lastMs = env_.serviceMs();
     w.origin = history_.origin();
     w.hand = w.origin.type == cmd::Origin::Type::Ui && !w.origin.gesture.empty() && hand();
+    return true;
 }
 
 // --- stretches --------------------------------------------------------------------------------

@@ -18,6 +18,7 @@
 #include "arrange/launch_capture.h"
 #include "arrange/launch_views.h"
 #include "arrange/selection_edit.h"
+#include "mixer/live_automation.h"
 #include "mixer/meter_feed.h"
 #include "mixer/strip_menus.h"
 #include "panels/browser_drag.h"
@@ -116,6 +117,7 @@ class Shell {
     views::Selection& selection_;
     SelectionEdit selectionEdit_;    // a strip control on a selected track: all of them
     LiveModulation liveModulation_;  // the live offsets, inert routes left out
+    LiveAutomation liveAutomation_{commands_};
     CaptureControl capture_{app_, commands_.dispatcher()};
     FxAttention attention_{app_};  // the "fx" mark's rule (disabled or failed plug-ins)
     RefusalWatch refusals_;        // the launcher's dimmed clips and scenes

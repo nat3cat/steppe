@@ -581,6 +581,10 @@ Status PluginEdits::commit(const Param& param, const Movement& movement, bool to
     const auto inUnit = [&](double plain) {
         return at.semantic ? params::fromClap(at.semantic->spec, plain) : plain;
     };
+    if (!writes || movement.recording.empty())
+        for (const auto& e : before.envelopes)
+            if (e.value->active && named(e.value->target))
+                automation_.setLevel(e.id, inUnit(*value));
     if (const Engine* engine = host_.engine(); engine && writes) {
         const auto secondsAt = [&](std::int64_t sample) {
             return static_cast<double>(sample) / engine->config().sampleRate;
@@ -592,7 +596,7 @@ Status PluginEdits::commit(const Param& param, const Movement& movement, bool to
             const double physical = inUnit(*recorded);
             for (const auto& e : before.envelopes)
                 if (named(e.value->target))
-                    automation_.recordAt(id, e.value->target.param, physical, seconds);
+                    automation_.recordAt(e.value->target, physical, seconds);
         }
         if (movement.begun && movement.ended && !movement.recording.empty())
             for (const auto& e : before.envelopes)

@@ -5,6 +5,7 @@
 #include <cctype>
 #include <utility>
 
+#include "supple/engine/realtime.h"
 #include "supple/json/get.h"
 #include "supple/views/envelope_lane.h"
 #include "supple/views/modulation_words.h"
@@ -22,7 +23,7 @@ std::string editNote(const model::Session& before, const model::Session& after,
                      const json::Value& result) {
     std::string note = views::modulationNote(before, result);
     const auto say = [&](const std::string& text) { note += (note.empty() ? "" : " ") + text; };
-    int unheard = 0;  // lanes
+    int unheard = 0, playing = 0;  // lanes
     for (const json::Value& w : json::items(result, "warnings")) {
         const std::string code = json::text(w, "code"), path = json::text(w, "path");
         if (code == "fx.not_copied" || code == "track.not_copied" || code == "tempo.audio") {
@@ -36,6 +37,11 @@ std::string editNote(const model::Session& before, const model::Session& after,
             if (env && ++unheard == 1)
                 say("The " + views::envTitle(*env) + " automation of " + env->target.object.str() +
                     " is kept, but isn't heard in this pan mode.");
+        } else if (code == "automation.overrides" && ++playing == 1) {
+            const auto id = model::Id::parse(path.substr(path.rfind('/') + 1));
+            if (const auto* env = id ? after.envelopes.find(*id) : nullptr)
+                say("The " + views::envTitle(*env) + " automation of " + env->target.object.str() +
+                    " plays instead. Set its lane to touch to write moves, or bypass it.");
         }
     }
     if (unheard > 1)
@@ -71,6 +77,14 @@ void Notices::unusedSettings(const std::vector<Error>& problems,
         settingsNotice_ += ", and " + std::to_string(problems.size() - 1) + " more";
     settingsNotice_ += '.';
     if (!copy.empty()) settingsNotice_ += " The file is kept as " + copy.filename().string() + '.';
+}
+
+// Without transport().state(): that services the engine (plug-in timers, failures), and this is
+// read from paint (a toolbar toggle's checked). A plug-in editor drawing there leaves another GL
+// context current mid-frame.
+double UiCommands::playhead() const {
+    if (const engine::Engine* engine = app_.engine()) return engine->transport().seconds;
+    return stoppedPlayhead ? stoppedPlayhead() : 0;
 }
 
 std::optional<json::Value> UiCommands::run(const std::string& command, json::Value args,

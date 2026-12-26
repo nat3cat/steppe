@@ -239,7 +239,9 @@ void addEnvAdd(cmd::Registry& registry) {
         "dual pans use -100..100 "
         "percent; pan_boost uses 0..1 (on at 0.5), overriding the "
         "effective law's "
-        "boost while the envelope is active and nonempty.";
+        "boost while the envelope is active and nonempty. With one "
+        "point the envelope is a level that the control goes on "
+        "setting; from two on it plays instead of the control.";
     c.tags = {"automation"};
     c.args = schema::object<EnvAddArgs>("env_add_args")
                  .field("track", &EnvAddArgs::track, idArg("tr", "Track"))

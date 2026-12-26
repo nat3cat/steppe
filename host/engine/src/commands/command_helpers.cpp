@@ -255,6 +255,17 @@ Result<std::pair<model::MidiSource, double>> compileNotation(const model::Sessio
     return std::pair{std::move(full->source), full->beats};
 }
 
+void recordMove(Context& ctx, const model::EnvTarget& target, double value) {
+    const auto envelope = app(ctx).automation().record(target, value);
+    if (!envelope) return;
+    const std::string id = envelope->str();
+    ctx.warn("automation.overrides",
+             id + " plays the " + target.param + " of " + target.object.str() +
+                 ", so the value set here is not heard; play in touch mode (env.set) to write the "
+                 "move into it, or set it active: false",
+             "/envelopes/" + id);
+}
+
 model::Track newStrip(EngineApp& app, model::StripType type) {
     model::Track strip;
     strip.type = type;

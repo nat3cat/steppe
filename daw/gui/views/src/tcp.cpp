@@ -134,6 +134,8 @@ class TcpPanel::Row : public ui::Node {
     // The fader's and pan bars' modulation (ADR-0096), with the layout's
     // live offsets.
     void showModulation(const model::Session& session);
+    // The fader, the pan and the mute: their own values, or a curve's at the playhead.
+    void showLevels(const model::Session& session);
     void unbind();
 
     bool bound() const { return track_.has_value(); }
@@ -421,7 +423,6 @@ void TcpPanel::Row::refresh(const model::Session& session) {
         relayout();
     }
     if (!renaming_) rename_->setText(name);
-    mute_->setOn(tr->mute);
     laneMute_->setOn(tr->laneMute);
     solo_->setOn(tr->solo != model::Solo::Off);
     polarity_->enabled = mono_->enabled = arm_->enabled = monitor_->enabled = !tr->freeze;
@@ -436,16 +437,7 @@ void TcpPanel::Row::refresh(const model::Session& session) {
                  chainModulationOn(session, *track_) ? "signal-cv" : "ink-faint");
     fx_->setTextColor(
         panel_.cb_.fxNeedsAttention && panel_.cb_.fxNeedsAttention(*track_) ? "meter-hot" : "");
-    fader_->setValue(tr->volumeDb);
-    level_->setText(ui::dbText(tr->volumeDb));
-    // A master's pan is a balance; a channel's or buss's follows its mode.
-    const bool master = tr->type == model::StripType::Master;
-    const auto split = master || tr->panMode == model::PanMode::Pan ? ui::PanControl::Split::None
-                       : tr->panMode == model::PanMode::Dual        ? ui::PanControl::Split::Dual
-                                                                    : ui::PanControl::Split::Width;
-    pan_->setSplit(split);
-    pan_->setValue(split == ui::PanControl::Split::Dual ? tr->panLeft : tr->pan);
-    pan_->setSecond(split == ui::PanControl::Split::Dual ? tr->panRight : tr->width);
+    showLevels(session);
     showModulation(session);
     // The record input: the view knows the channels, the app knows the device's
     // port names (engine.inputs), so the app writes the label.
@@ -458,6 +450,30 @@ void TcpPanel::Row::refresh(const model::Session& session) {
         panel_.cb_.inputText ? panel_.cb_.inputText(*track_, channels)
                              : (channels.empty() ? std::string("in \u2014") : "in " + channels);
     if (input_->valueText() != inputText) input_->setText(inputText);
+}
+
+void TcpPanel::Row::showLevels(const model::Session& session) {
+    const model::Track* own = track_ ? session.tracks.find(*track_) : nullptr;
+    if (!own) return;
+    const AutomatedControls& played = panel_.layout_.automated;
+    model::Track room;
+    const model::Track& t = shownTrack(played, *track_, *own, room);
+    const bool level = automated(played, *track_, "volume");
+    fader_->setValue(t.volumeDb);
+    fader_->hint = level ? names::kVolumeAutomated : names::kVolume;
+    level_->setText(ui::dbText(fader_->value()));
+    level_->setColor(level ? "accent" : "ink-quiet");
+    mute_->setOn(t.mute);
+    mute_->hint = automated(played, *track_, "mute") ? names::kMuteAutomated : names::kMute;
+    // A master's pan is a balance; a channel's or buss's follows its mode.
+    const bool master = t.type == model::StripType::Master;
+    const auto split = master || t.panMode == model::PanMode::Pan ? ui::PanControl::Split::None
+                       : t.panMode == model::PanMode::Dual        ? ui::PanControl::Split::Dual
+                                                                  : ui::PanControl::Split::Width;
+    pan_->setSplit(split);
+    pan_->setValue(split == ui::PanControl::Split::Dual ? t.panLeft : t.pan);
+    pan_->setSecond(split == ui::PanControl::Split::Dual ? t.panRight : t.width);
+    pan_->hint = panAutomated(played, *track_) ? names::kPanAutomated : names::kPan;
 }
 
 void TcpPanel::Row::cancelGestures() {
@@ -1248,6 +1264,13 @@ void TcpPanel::refreshModulation() {
     if (session_.modulations.empty() && layout_.liveOffsets.empty()) return;
     for (Row* row : rows_)
         if (row->bound()) row->showModulation(session_);
+}
+
+void TcpPanel::refreshLevels(const AutomatedControls& before) {
+    for (Row* row : rows_)
+        if (row->bound() &&
+            (before.contains(row->track()) || layout_.automated.contains(row->track())))
+            row->showLevels(session_);
 }
 
 void TcpPanel::refresh() {

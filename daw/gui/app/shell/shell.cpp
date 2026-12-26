@@ -337,6 +337,7 @@ void Shell::sync(bool event) {
     // Live values on the modulated controls and lanes; nothing is redrawn
     // while they hold still.
     arrange_->setModulationOffsets(liveModulation_.read(commands_));
+    arrange_->setAutomatedControls(liveAutomation_.read());
     // What each track with clips plays (ADR-0097): the launcher's playing,
     // queued and held cells, its Arr dots and the held tracks' lanes; and what
     // a press on each clip and scene would be refused for.

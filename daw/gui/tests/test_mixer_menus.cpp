@@ -301,6 +301,42 @@ TEST_CASE("mixer: Show and Hide lane follow whatever holds the lane, a route or 
     CHECK(f.errors.empty());
 }
 
+TEST_CASE("mixer: a fader goes on setting the level of a track whose lane was only looked at") {
+    Fixture f;
+    if (!f.ok) return;
+    const auto a = f.addTrack("channel", "A");
+    f.refresh();
+    const auto pick = [&](const std::string& label) {
+        f.rightClick(f.centre(f.strip(a).fader));
+        f.menuRow("strip.param.menu", label);
+        f.refresh();
+    };
+    const auto point = [&] {
+        const auto& points = f.app->head().envelopes.begin()->value->points;
+        REQUIRE(points.size() == 1);
+        return points[0].value;
+    };
+    const auto pull = [&](float by) {
+        const ui::Point at = f.centre(f.strip(a).fader);
+        const auto before = f.steps();
+        f.drag(at, {at.x, at.y + by});
+        f.refresh();
+        CHECK(f.steps() == before + 1);  // the fader and its lane together
+        CHECK(f.track(a).volumeDb == f.strip(a).fader->value());
+    };
+    pick("Show lane: Volume");
+    REQUIRE(f.app->head().envelopes.size() == 1);
+    pull(30);
+    CHECK(f.track(a).volumeDb < 0);
+    CHECK(point() == f.track(a).volumeDb);
+    pick("Hide lane: Volume");
+    const double level = point();
+    pull(30);
+    CHECK(f.track(a).volumeDb < level);
+    CHECK(point() == f.track(a).volumeDb);
+    CHECK(f.errors.empty());
+}
+
 TEST_CASE("mixer: Modulate… on a fader opens the sources, and one makes the route (modulate)") {
     Fixture f;
     if (!f.ok) return;

@@ -71,12 +71,18 @@ Result<json::Value> SelectionEdit::set(json::Value args, const std::string& gest
     const bool level = args.find("volume_db"), pan = args.find("pan") || args.find("width") ||
                                                      args.find("pan_left") ||
                                                      args.find("pan_right");
+    // A control moves from where it stands on the screen, which a curve may decide.
+    const auto automated = level || pan ? automation_.read() : views::AutomatedControls{};
+    const auto shown = [&](const std::string& id) {
+        model::Track room;
+        return views::shownTrack(automated, *model::Id::parse(id), *trackOf(s, id), room);
+    };
     if (!gesture.empty() && (level || pan) && gesture != gesture_) {
         gesture_ = gesture;
         start_.clear();
         for (const auto& [id, unused] : edits) {
             (void)unused;
-            if (const auto* t = trackOf(s, id)) start_[id] = *t;
+            if (trackOf(s, id)) start_[id] = shown(id);
         }
     }
     const bool drag = !gesture.empty() && gesture == gesture_ && start_.contains(track);
@@ -104,10 +110,10 @@ Result<json::Value> SelectionEdit::set(json::Value args, const std::string& gest
                 // Masters are armed to record their output (ADR-0056); busses never.
                 if (t->type == model::StripType::Buss) each.asObject().erase("armed");
             }
-            const auto start = drag && start_.contains(id) ? start_.at(id) : *t;
+            const auto start = drag && start_.contains(id) ? start_.at(id) : shown(id);
             if (each.find("volume_db") && (drag || relativeLevel.contains(id))) {
                 const auto& driver = drag ? track : relativeLevel.at(id);
-                const double ref = drag ? start_.at(track).volumeDb : trackOf(s, driver)->volumeDb;
+                const double ref = drag ? start_.at(track).volumeDb : shown(driver).volumeDb;
                 const double desired = args["volume_db"].asDouble();
                 each["volume_db"] =
                     desired <= kSilenceDb ? kSilenceDb
@@ -120,8 +126,8 @@ Result<json::Value> SelectionEdit::set(json::Value args, const std::string& gest
                                                 {"pan_left", &model::Track::panLeft},
                                                 {"pan_right", &model::Track::panRight}}) {
                 if (each.find(field) && (drag || relativePan[field].contains(id))) {
-                    const double ref = drag ? start_.at(track).*member
-                                            : trackOf(s, relativePan[field].at(id))->*member;
+                    const double ref =
+                        drag ? start_.at(track).*member : shown(relativePan[field].at(id)).*member;
                     each[field] =
                         std::clamp(start.*member + args[field].asDouble() - ref, -100.0, 100.0);
                 }

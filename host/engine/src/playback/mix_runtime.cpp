@@ -11,6 +11,7 @@
 #include "playback/plan_compile.h"
 #include "playback/plan_mix.h"
 #include "rack/rack_pool.h"
+#include "supple/model/env_curve.h"
 #include "supple/model/freeze.h"
 
 namespace supple::engine {
@@ -48,8 +49,19 @@ struct PlanEdit {
     bool scalar = false;
     bool mix = false;
     std::vector<model::Id> patches;
-    std::vector<model::EnvTarget> stale;
+    std::vector<model::EnvTarget> stale;   // written by a pass that holds them
+    std::vector<model::EnvTarget> levels;  // lanes of one point that moved with their control
 };
+
+// The mixer controls that play their own value while they are held.
+bool holdsValue(const model::EnvTarget& t) {
+    using enum model::Kind;
+    if (t.param == "volume")
+        return t.object.kind == Track || t.object.kind == Route || t.object.kind == Group;
+    if (t.param == "pan") return t.object.kind == Track || t.object.kind == Route;
+    return t.object.kind == Track && (t.param == "width" || t.param == "pan_left" ||
+                                      t.param == "pan_right" || t.param == "pan_boost");
+}
 
 bool classify(const model::Session& a, const model::Session& b, const detail::Plan& plan,
               const std::vector<model::EnvTarget>& holds, PlanEdit& edit) {
@@ -164,26 +176,25 @@ bool classify(const model::Session& a, const model::Session& b, const detail::Pl
     if (!routes) return false;
     return entriesMatch(
         a.envelopes, b.envelopes,
-        [&](model::Id, const model::Envelope& x, const model::Envelope& y) {
+        [&](model::Id id, const model::Envelope& x, const model::Envelope& y) {
             const model::EnvTarget& t = y.target;
-            const auto kind = t.object.kind;
-            const bool mix = (kind == model::Kind::Track || kind == model::Kind::Route)
-                                 ? (t.param == "volume" || t.param == "pan" ||
-                                    (kind == model::Kind::Track &&
-                                     (t.param == "width" || t.param == "pan_left" ||
-                                      t.param == "pan_right" || t.param == "pan_boost")))
-                                 : kind == model::Kind::Group && t.param == "volume";
-            if (!mix || !model::writes(y.mode) || !contains(holds, t)) return false;
+            if (!holdsValue(t)) return false;
             // Only the points may differ, and a lane may hold a million of them: they are not
             // copied. All fields are named, so that a new one has to be decided on here.
             const auto& [target, mode, active, armed, visible, timebase, points] = x;
             if (std::tie(target, mode, active, armed, visible, timebase) !=
                 std::tie(y.target, y.mode, y.active, y.armed, y.visible, y.timebase))
                 return false;
+            const bool written = model::writes(y.mode) && contains(holds, t);
+            if (!written && !(points.size() == 1 && model::levelEnvelope(b, id) &&
+                              y.points.front().value == model::mixerValue(b, t)))
+                return false;
             // A route envelope's presence decides its send's encoding.
-            if (kind == model::Kind::Route && points.empty() != y.points.empty()) return false;
+            if (t.object.kind == model::Kind::Route && points.empty() != y.points.empty())
+                return false;
             edit.mix = true;
-            if (!contains(edit.stale, t)) edit.stale.push_back(t);
+            auto& targets = written ? edit.stale : edit.levels;
+            if (!contains(targets, t)) targets.push_back(t);
             return true;
         });
 }
@@ -208,7 +219,14 @@ bool Engine::Impl::tryLiveEdit(const model::Session& session, const std::filesys
     } else if (!edit.patches.empty()) {
         if (edit.mix || !applyPatches(session, edit.patches)) return false;
     } else if (edit.mix) {
-        if (!applyMixValues(*p, session)) return false;
+        // The control's value is the lane's: it plays until a compile draws the lane anew.
+        const std::size_t levels = control().levelHolds_.size();
+        for (const auto& target : edit.levels)
+            if (!contains(control().levelHolds_, target)) control().levelHolds_.push_back(target);
+        if (!applyMixValues(*p, session)) {
+            control().levelHolds_.resize(levels);
+            return false;
+        }
         for (const auto& target : edit.stale)
             if (!contains(control().staleCurves_, target)) control().staleCurves_.push_back(target);
     } else if (!edit.metadata) {
@@ -289,7 +307,7 @@ bool Engine::Impl::applyMixValues(detail::Plan& plan, const model::Session& sess
     const bool renderedAhead = control().renderedAheadEpoch_ == epoch &&
                                playedStream(epoch) < control().renderedAheadUntil_;
     if (changes.live && (changes.rendered || renderedAhead)) return false;
-    detail::publishMix(plan, session, control().writeHolds_, control().releasedHolds_);
+    detail::publishMix(plan, session, playedHolds(), control().releasedHolds_);
     control().releasedHolds_.clear();
     // The renderer takes it no later than the start of its next block.
     if (changes.rendered) {
@@ -324,10 +342,16 @@ bool Engine::Impl::releasesStaleCurve() const {
                        [&](const auto& t) { return !contains(control().writeHolds_, t); });
 }
 
+std::vector<model::EnvTarget> Engine::Impl::playedHolds() const {
+    auto holds = control().writeHolds_;
+    holds.insert(holds.end(), control().levelHolds_.begin(), control().levelHolds_.end());
+    return holds;
+}
+
 void Engine::Impl::applyPendingHolds() {
     auto* p = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (!control().holdsPending_ || !p || !control().latest_ || control().rateDeferred_) return;
-    detail::publishMix(*p, *control().latest_, control().writeHolds_, control().releasedHolds_);
+    detail::publishMix(*p, *control().latest_, playedHolds(), control().releasedHolds_);
     control().releasedHolds_.clear();
     control().holdsPending_ = false;
 }

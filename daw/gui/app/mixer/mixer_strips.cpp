@@ -14,6 +14,7 @@
 #include "mixer/strip_learn.h"
 #include "plugins/param_menu.h"
 #include "rack/rack_controls.h"
+#include "supple/model/env_curve.h"
 #include "supple/model/groups.h"
 #include "supple/model/schemas.h"
 #include "supple/ui/forms.h"
@@ -592,6 +593,39 @@ void Mixer::showModulation(Strip& st, const model::Track& t) {
         1, !dual && t.type != model::StripType::Master ? view("width") : std::nullopt);
 }
 
+void Mixer::showLevels(Strip& st) {
+    const model::Session& s = app_.head();
+    const auto show = [&](double db, bool mute, const char* quiet) {
+        namespace names = views::names;
+        const bool level = views::automated(automated_, st.id, "volume");
+        if (!st.fader->dragging() && st.fader->value() != db) {
+            st.fader->setValue(db);
+            st.value->setText(ui::dbText(db));
+        }
+        st.fader->hint = level ? names::kVolumeAutomated : names::kVolume;
+        st.value->setColor(level ? "accent" : quiet);
+        st.mute->setOn(mute);
+        st.mute->hint =
+            views::automated(automated_, st.id, "mute") ? names::kMuteAutomated : names::kMute;
+    };
+    if (const model::TrackGroup* group = s.groups.find(st.id); group && group->vca) {
+        const auto value = [&](const char* param) {
+            return views::automated(automated_, st.id, param)
+                       ? automated_.at(st.id).at(param)
+                       : model::mixerValue(s, {st.id, param});
+        };
+        return show(value("volume"), value("mute") >= 0.5, "ink-quiet");
+    }
+    const model::Track* own = s.tracks.find(st.id);
+    if (!own) return;
+    model::Track room;
+    const model::Track& t = views::shownTrack(automated_, st.id, *own, room);
+    show(t.volumeDb, t.mute, "ink");
+    showPan(*st.pan, t);
+    st.pan->hint =
+        views::panAutomated(automated_, st.id) ? views::names::kPanAutomated : views::names::kPan;
+}
+
 void Mixer::update() {
     const model::Session& s = app_.head();
     if (consoleEncode_) consoleEncode_->setValue(consoleId(s.project->consoleEncode));
@@ -605,11 +639,7 @@ void Mixer::update() {
     for (auto& st : vcaStrips_) {
         const auto* g = s.groups.find(st.id);
         if (!g || !g->vca) continue;
-        if (!st.fader->dragging() && st.fader->value() != g->vca->volumeDb) {
-            st.fader->setValue(g->vca->volumeDb);
-            st.value->setText(ui::dbText(g->vca->volumeDb));
-        }
-        st.mute->setOn(g->vca->mute);
+        showLevels(st);
         st.solo->setOn(g->vca->solo);
     }
     const bool sameModulation = displayed_ && s.modulations.sameStorage(displayed_->modulations) &&
@@ -622,15 +652,10 @@ void Mixer::update() {
         if (st.input && inputText) st.input->setText(inputText(id));
         if (t->type == model::StripType::Master && st.out && outputText)
             st.out->setText(outputText(id));
-        if (!st.fader->dragging() && st.fader->value() != t->volumeDb) {
-            st.fader->setValue(t->volumeDb);
-            st.value->setText(ui::dbText(t->volumeDb));
-        }
+        showLevels(st);
         if (sameModulation && t == displayed_->tracks.find(id) && !edited_.contains(st.track))
             continue;
-        showPan(*st.pan, *t);
         showModulation(st, *t);
-        st.mute->setOn(t->mute);
         st.solo->setOn(t->solo != model::Solo::Off);
         st.polarity->enabled = st.mono->enabled = !t->freeze;
         st.addFx->enabled = !t->freeze;

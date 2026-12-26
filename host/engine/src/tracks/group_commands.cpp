@@ -423,8 +423,8 @@ void registerGroupCommands(cmd::Registry& registry) {
                 }
             });
             SUPPLE_TRY(model::validateGroups(app.view()));
-            if (a.volume) app.automation().record(*id, "volume", *a.volume);
-            if (a.mute) app.automation().record(*id, "mute", *a.mute ? 1 : 0);
+            if (a.volume) recordMove(ctx, {*id, "volume"}, *a.volume);
+            if (a.mute) recordMove(ctx, {*id, "mute"}, *a.mute ? 1 : 0);
             return Empty{};
         };
         addChecked(registry, std::move(c));

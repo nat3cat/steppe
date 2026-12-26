@@ -16,6 +16,7 @@
 
 #include "supple/model/session.h"
 #include "supple/model/take_owner.h"
+#include "supple/views/automated_controls.h"
 #include "supple/views/envelope_lane.h"
 #include "supple/views/tcp_geometry.h"
 
@@ -152,6 +153,8 @@ class TrackLayout {
     // (EngineApp::modulationOffsets), given each pass through
     // ArrangeView::setModulationOffsets; empty while nothing plays.
     std::map<model::Id, double> liveOffsets;
+    // The curves that play the strips' controls (ArrangeView::setAutomatedControls).
+    AutomatedControls automated;
     // The tracks a clip, or a launcher stop, holds now (given each pass
     // through ArrangeView::setLaunchState): their items dim, as muted ones,
     // since the arrangement is not what they play.

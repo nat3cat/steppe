@@ -27,6 +27,12 @@ void Label::setText(std::string text) {
     if (layout.width.kind == SizeRule::Kind::Content) relayout();
 }
 
+void Label::setColor(const std::string& token) {
+    if (token == color_) return;
+    color_ = token;
+    invalidate();
+}
+
 void Label::setMark(std::string mark, std::string token) {
     if (mark == mark_ && token == markColor_) return;
     mark_ = std::move(mark);

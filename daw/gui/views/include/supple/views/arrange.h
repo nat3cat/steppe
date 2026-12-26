@@ -181,6 +181,8 @@ class ArrangeView : public ui::Node {
     // Modulation telemetry, each pass: the modulated controls' live values and
     // the lanes' live dot at the playhead follow.
     void setModulationOffsets(std::map<model::Id, double> offsets);
+    // The curves that play the strips' controls, each pass: the controls follow them.
+    void setAutomatedControls(AutomatedControls now);
 
     Lanes& lanes() { return *lanes_; }
     const Lanes& lanes() const { return *lanes_; }

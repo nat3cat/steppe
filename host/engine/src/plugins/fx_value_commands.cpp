@@ -126,10 +126,28 @@ schema::Schema<MergeResult> mergeResultSchema() {
         .build();
 }
 
+// Tells the automation of the parameters just set.
+void recordMoves(Context& ctx, Id id, const json::Value* values) {
+    EngineApp& app = engine::app(ctx);
+    const model::Session s = app.view();
+    if (!values || !values->isObject() ||
+        std::none_of(s.envelopes.begin(), s.envelopes.end(),
+                     [&](const auto& e) { return e.value->target.object == id; }))
+        return;
+    for (const auto& m : values->asObject()) {
+        const auto domain = envDomain(app, s, {id, m.key}, "");
+        if (!domain) continue;
+        if (const auto v = envValue(*domain, m.value, ""))
+            recordMove(ctx, {id, domain->canonical}, *v);
+    }
+}
+
 Result<MergeResult> fxPatchMerge(const FxPatchArgs& a, Context& ctx) {
     const auto id = existing<model::FxInstance>(app(ctx).view(), a.fx, "/fx");
     if (!id) return id.error();
-    return mergePatch(app(ctx), *id, a.patch, "/patch");
+    auto merged = mergePatch(app(ctx), *id, a.patch, "/patch");
+    if (merged) recordMoves(ctx, *id, a.patch.find("params"));
+    return merged;
 }
 
 void addFxPatchMerge(cmd::Registry& registry) {
@@ -166,18 +184,6 @@ Result<MergeResult> setPlain(EngineApp& app, Id id, const json::Value& values, b
     return MergeResult{std::move(*changed), "Plugin parameters updated", std::nullopt};
 }
 
-// Touch, latch and write envelopes of these parameters record the change while the transport
-// plays, in the parameter's unit.
-void recordMoves(EngineApp& app, Id id, const json::Value& values) {
-    for (const auto& m : values.asObject()) {
-        if (!app.automation().writes(id, m.key)) continue;
-        const auto domain = envDomain(app, app.view(), {id, m.key}, "/values");
-        if (!domain) continue;
-        if (const auto v = envValue(*domain, m.value, "/values/" + m.key))
-            app.automation().record(id, m.key, *v);
-    }
-}
-
 Result<MergeResult> fxParamSet(const FxParamSetArgs& a, Context& ctx) {
     EngineApp& app = engine::app(ctx);
     const auto id = existing<model::FxInstance>(app.view(), a.fx, "/fx");
@@ -185,12 +191,16 @@ Result<MergeResult> fxParamSet(const FxParamSetArgs& a, Context& ctx) {
     const auto schema = app.fx().schema(*app.view().fx.find(*id));
     if (!schema) return schema.error();
     const bool touches = ctx.origin().type == cmd::Origin::Type::Ui;
-    if (schema->isNull()) return setPlain(app, *id, a.values, touches);
+    if (schema->isNull()) {
+        auto set = setPlain(app, *id, a.values, touches);
+        if (set) recordMoves(ctx, *id, &a.values);
+        return set;
+    }
     auto merged = mergePatch(app, *id, json::Value::object({{"params", a.values}}), "/values");
     if (!merged || !a.values.isObject()) return merged;
     if (touches)
         for (const auto& m : a.values.asObject()) app.pluginEdits().touch(*id, m.key);
-    recordMoves(app, *id, a.values);
+    recordMoves(ctx, *id, &a.values);
     return merged;
 }
 
@@ -199,7 +209,8 @@ void addFxParamSet(cmd::Registry& registry) {
     c.summary = "Set semantic parameters in units, or plain plugin parameters by name/id.";
     c.description =
         "Plain CLAP/VST3 values use the declared range or plugin text; read-only parameters "
-        "refuse edits.";
+        "refuse edits. One that a drawn envelope plays is kept but not heard (warning "
+        "automation.overrides); an envelope of one point follows the value.";
     c.tags = {"fx", "params"};
     c.args = schema::object<FxParamSetArgs>("fx_param_set_args")
                  .field("fx", &FxParamSetArgs::fx, idArg("fx", "Plugin instance"))

@@ -16,6 +16,10 @@ inline const ui::Hint kPolarity{"Invert polarity", {}};
 inline const ui::Hint kMono{"Mono", {}};
 inline const ui::Hint kVolume{"Volume", {}};
 inline const ui::Hint kPan{"Pan", {}};
+// … where a drawn curve plays them, whose value they show.
+inline const ui::Hint kMuteAutomated{"Mute, played by its automation", {}};
+inline const ui::Hint kVolumeAutomated{"Volume, played by its automation", {}};
+inline const ui::Hint kPanAutomated{"Pan, played by its automation", {}};
 inline const ui::Hint kInput{"Record input", {}};
 inline const ui::Hint kHardwareOutput{"Hardware output", {}};
 inline const ui::Hint kEnvelopes{"Automation lanes", {}};

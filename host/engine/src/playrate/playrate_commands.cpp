@@ -74,7 +74,7 @@ Result<PlayrateInfo> setPlayrate(const PlayrateArgs& a, Context& ctx) {
         if (a.rate) next.playrate.rate = *a.rate;
         if (a.preservePitch) next.playrate.preservePitch = *a.preservePitch;
         if (next.playrate != project->playrate) app.txn().setProject(std::move(next));
-        if (a.rate) app.automation().record(model::kMaster, "playrate", *a.rate);
+        if (a.rate) recordMove(ctx, {model::kMaster, "playrate"}, *a.rate);
     }
     return playrateInfo(app.view(), app.engine());
 }

@@ -130,6 +130,10 @@ Result<const T*> dangling(const model::Session& s, Id id, std::string path) {
                  "the session refers to it; reload the project or fix the file");
 }
 
+// Tells the automation that a command moved a control (AutomationWriter::record), and warns where
+// a curve plays instead of the value.
+void recordMove(Context& ctx, const model::EnvTarget& target, double value);
+
 // A strip as every new one starts: under the main master (a master has no parent),
 // a channel with the user's default monitoring, a channel or buss in the palette
 // colour the fewest tracks have. model::addTrack adds it, and names it if need be.

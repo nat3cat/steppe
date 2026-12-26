@@ -157,8 +157,11 @@ frame is a short step. Trims, fades and point drags do not leave their row.
 
 **Show lane** and **Hide lane** act on whatever holds the lane, the envelope or
 the modulation routes, in one undo step (`gui::setLaneShown`). A parameter with
-neither gets an envelope with one point at its value now, so the lane starts flat
-and nothing changes in the sound.
+neither gets an envelope with one point at its value now, so the lane starts flat,
+nothing changes in the sound, and the control goes on setting it.
+
+**A fader, pan or mute that a [drawn curve](automation.md#envelopes) plays shows the
+curve** at the playhead, in both views (`gui::LiveAutomation`), and a drag starts there.
 
 ## Ruler
 

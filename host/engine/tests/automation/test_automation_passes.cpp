@@ -126,14 +126,15 @@ TEST_CASE_FIXTURE(
     auto points = [&](const char* env) {
         return app->head().envelopes.find(*model::Id::parse(env))->points;
     };
-    // Read mode, or stopped: nothing is written.
-    run("track.set", R"({"track": "tr_1", "volume_db": -3})");
+    // Read mode, or stopped: nothing is written. A lane of one point is a level that follows.
+    run("track.set", R"({"track": "tr_1", "volume_db": -4})");
     CHECK(points("en_1").size() == 1);
     run("env.set", R"({"env": "en_1", "mode": "touch"})");
     run("env.set", R"({"env": "en_2", "mode": "latch"})");
     run("env.set", R"({"env": "en_3", "mode": "latch"})");
     run("track.set", R"({"track": "tr_1", "volume_db": -3})");  // stopped
-    CHECK(points("en_1").size() == 1);
+    REQUIRE(points("en_1").size() == 1);
+    CHECK(points("en_1")[0].value == -3);
 
     run("engine.start", R"({"backend": "dummy"})");
     run("transport.play");
@@ -155,12 +156,12 @@ TEST_CASE_FIXTURE(
     // the curve again where the transport stopped.
     const auto vol = points("en_1");
     REQUIRE(vol.size() == 7);  // the start point, hold, -12, held, -20, held, back
-    CHECK(vol[1].value == doctest::Approx(-6));
+    CHECK(vol[1].value == doctest::Approx(-3));
     CHECK(vol[2].value == doctest::Approx(-12));
     CHECK(vol[3].value == doctest::Approx(-12));
     CHECK(vol[4].value == doctest::Approx(-20));
     CHECK(vol[5].value == doctest::Approx(-20));
-    CHECK(vol[6].value == doctest::Approx(-6));
+    CHECK(vol[6].value == doctest::Approx(-3));
     CHECK(vol[2].pos > 0.4);
     CHECK(vol[4].pos > vol[2].pos + 0.4);
     CHECK(vol[5].pos >= stopBeat - 1e-6);

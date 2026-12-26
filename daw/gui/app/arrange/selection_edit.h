@@ -10,6 +10,7 @@
 #include <string>
 #include <utility>
 
+#include "mixer/live_automation.h"
 #include "shell/ui_commands.h"
 #include "supple/views/selection.h"
 
@@ -31,8 +32,9 @@ class SelectionEdit {
   private:
     UiCommands& commands_;
     const views::Selection& selection_;
+    LiveAutomation automation_{commands_};
     std::string gesture_;                        // the drag start_ belongs to
-    std::map<std::string, model::Track> start_;  // controls at gesture start
+    std::map<std::string, model::Track> start_;  // what the controls showed at its start
 };
 
 }  // namespace supple::gui

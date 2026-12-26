@@ -1047,3 +1047,70 @@ TEST_CASE("a fader held still keeps its touch, and the old curve returns when it
     CHECK(std::prev(back)->value == level);
     CHECK(points.back().value == -20);
 }
+
+TEST_CASE("faders, pans and mutes show what their automation plays at the playhead") {
+    WholeApp a("automated-faders", 1400, 900);
+    if (!a) return;
+    a.exec("track.add", R"({"name":"Vocal"})");
+    a.exec("track.add", R"({"name":"Double"})");
+    a.exec("track.set", R"({"track":"tr_2","volume_db":-6})");
+    a.exec(
+        "env.add",
+        R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":-20},{"beat":8,"value":-4}]})");
+    a.exec(
+        "env.add",
+        R"({"track":"tr_1","param":"pan","points":[{"beat":0,"value":-50},{"beat":8,"value":50}]})");
+    a.exec(
+        "env.add",
+        R"({"track":"tr_1","param":"mute","points":[{"beat":0,"value":0},{"beat":4,"value":1}]})");
+    a->actions.run("ui.mixer");
+    a.frame();
+    const auto fader = [&](const char* id) { return dynamic_cast<ui::Fader&>(a.node(id)).value(); };
+    const auto panel = [&](const char* what) -> ui::Node& {
+        auto* node = a->arrange().tcpPanel().controlNode(*model::Id::parse("tr_1"), what);
+        REQUIRE(node);
+        return *node;
+    };
+    const auto both = [&](double level, double pan, bool mute) {
+        CHECK(fader("mixer.fader.tr_1") == doctest::Approx(level));
+        CHECK(dynamic_cast<ui::Fader&>(panel("fader")).value() == doctest::Approx(level));
+        CHECK(dynamic_cast<ui::PanControl&>(a.node("mixer.pan.tr_1")).value() ==
+              doctest::Approx(pan));
+        CHECK(dynamic_cast<ui::PanControl&>(panel("pan")).value() == doctest::Approx(pan));
+        CHECK(dynamic_cast<ui::Toggle&>(a.node("mixer.mute.tr_1")).on() == mute);
+        CHECK(dynamic_cast<ui::Toggle&>(panel("mute")).on() == mute);
+        CHECK(fader("mixer.fader.tr_2") == -6);
+    };
+    both(-20, -50, false);
+    engine::DummyBackend backend{engine::DummyBackend::Options{}};
+    const gui::test::EngineStop stop{*a->app};
+    REQUIRE(a->app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256}, {.workers = 0}));
+    a.exec("transport.seek", R"({"seconds":2.5})");  // beat 5 at 120 bpm
+    both(-10, 12.5, true);
+
+    // A move is kept, though the curve plays on, and the status line says so.
+    ui::Node& moved = a.node("mixer.fader.tr_1");
+    ui::PointerEvent e;
+    e.button = 1;
+    e.pos = {moved.bounds().x + moved.bounds().w / 2, moved.bounds().y + moved.bounds().h / 2};
+    e.type = ui::PointerEvent::Type::Down;
+    a->root.pointer(e);
+    e.type = ui::PointerEvent::Type::Move;
+    e.pos.y += 20;
+    a->root.pointer(e);
+    a.frame();
+    const double level = a->app->head().tracks.find(*model::Id::parse("tr_1"))->volumeDb;
+    CHECK(level < -10);  // from where the fader stood
+    CHECK(level > -30);
+    e.type = ui::PointerEvent::Type::Up;
+    a->root.pointer(e);
+    a.frame();
+    both(-10, 12.5, true);
+    CHECK(a.note().find("The Volume automation of Vocal plays instead") == 0);
+
+    // A selected neighbour goes the same way from its own level.
+    a->selection.selectTracks(ids({"tr_1", "tr_2"}));
+    gui::SelectionEdit edit(a->commands, a->selection);
+    REQUIRE(edit.set(json::Value::object({{"track", "tr_1"}, {"volume_db", -13.0}}), "drag:1"));
+    CHECK(a->app->head().tracks.find(*model::Id::parse("tr_2"))->volumeDb == doctest::Approx(-9));
+}

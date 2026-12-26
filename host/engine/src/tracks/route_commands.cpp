@@ -473,16 +473,18 @@ Result<Empty> routeSet(const RouteSetArgs& a, Context& ctx) {
     auto route = RouteBuilder(app(ctx), s, a).change(*id, a.from);
     if (!route) return std::move(route).error();
     app(ctx).txn().put<model::Route>(*id, std::move(*route));
-    // Touch/latch/write envelopes record the change while playing.
-    if (a.volumeDb) app(ctx).automation().record(*id, "volume", *a.volumeDb);
-    if (a.pan && a.pan->percent) app(ctx).automation().record(*id, "pan", *a.pan->percent);
-    if (a.mute) app(ctx).automation().record(*id, "mute", *a.mute ? 1.0 : 0.0);
+    if (a.volumeDb) recordMove(ctx, {*id, "volume"}, *a.volumeDb);
+    if (a.pan && a.pan->percent) recordMove(ctx, {*id, "pan"}, *a.pan->percent);
+    if (a.mute) recordMove(ctx, {*id, "mute"}, *a.mute ? 1.0 : 0.0);
     return Empty{};
 }
 
 void addRouteSet(cmd::Registry& registry) {
     Command<RouteSetArgs, Empty> c("route.set", Kind::Edit);
     c.summary = "Change a route's endpoints, tap, level, pan, mute, or channel map.";
+    c.description =
+        "Only the given fields change. A level, pan or mute that a drawn envelope plays is kept "
+        "but not heard (warning automation.overrides); an envelope of one point follows it.";
     c.tags = {"route", "mix"};
     c.args = routeArgsSchema<RouteSetArgs>("route_set_args");
     c.examples = {

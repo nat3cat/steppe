@@ -314,7 +314,13 @@ void Mixer::sync(std::chrono::steady_clock::time_point now) {
     } else {
         edgeClock_.reset();
     }
+    auto automated = liveAutomation_.read();
+    const bool played = automated != automated_;
+    automated_ = std::move(automated);
     follow();
+    if (played)
+        for (auto* strips : {&strips_, &vcaStrips_})
+            for (Strip& st : *strips) showLevels(st);
     // Modulation telemetry (ADR-0096): the modulated controls' live
     // values, redrawn only when they move.
     if (auto live = liveModulation_.read(commands_); live != live_) {

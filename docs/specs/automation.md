@@ -46,6 +46,12 @@ parameter's own. Between two points the value moves in the parameter's normalize
 ([ADR-0010](../decisions/0010-semantic-parameters.md)), so a filter sweep is even to the ear. Where an edit cuts a curve, the
 value there becomes a point and the shapes on both sides stay.
 
+**A curve plays instead of its control's own value**, as soon as it has two points or an automation item. An edit of
+that value is kept and warned about with the envelope's path (`automation.overrides`), or goes into the curve where a
+writing mode records it. **An envelope with one point is a level, not a curve** (`model::levelEnvelope`): its control
+goes on setting it, and an edit moves the point in the same undo step, at the running plan too. A take's level and
+pan have no control beside their envelope, which multiplies with the take's gain.
+
 `read` plays; `touch`, `latch` and `write` also [write](#writing-with-a-hand). A take, a rack's knob and the FX of a
 clip cannot be written.
 

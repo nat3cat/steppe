@@ -38,10 +38,6 @@ namespace supple::gui {
 void openParamMenu(ui::Root& root, AppActions& actions, const model::Id& object,
                    const std::string& param, const ui::Rect& anchor);
 
-// The value a new envelope on a strip's or VCA's parameter starts flat at:
-// the control's value now.
-double envelopeStartValue(const model::Session& s, const model::Id& object, std::string_view param);
-
 // Whether a target's lane is on screen: its envelope is
 // visible, or one of its modulation routes has `lane`.
 bool laneShown(const model::Session& s, const model::EnvTarget& target);

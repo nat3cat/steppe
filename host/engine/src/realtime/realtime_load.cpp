@@ -344,6 +344,7 @@ void Engine::Impl::publishPlan(std::unique_ptr<detail::Plan> plan, const model::
     control().releasedHolds_.clear();
     control().holdsPending_ = false;
     control().staleCurves_.clear();
+    control().levelHolds_.clear();
     if (plan->rateEnabled) {
         // The input can alias the session snapshot replaced above.
         plan->requestedScalar = plan->masterPlayrate.rate;

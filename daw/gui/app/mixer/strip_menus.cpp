@@ -10,6 +10,7 @@
 
 #include "plugins/param_menu.h"
 #include "supple/json/get.h"
+#include "supple/model/env_curve.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"
 #include "supple/views/envelope_lane.h"
@@ -297,7 +298,7 @@ void StripMenus::openEnvelopes(const model::Id& track, const ui::Rect& anchor) {
     for (const char* param : params)
         lane({track, param}, title({track, param}),
              Value::object({{tr ? "track" : "group", track.str()}}),
-             envelopeStartValue(s, track, param));
+             model::mixerValue(s, {track, param}));
     // The strip's effects' automated parameters (created from the FX window).
     bool ruled = false;
     auto rule = [&] {

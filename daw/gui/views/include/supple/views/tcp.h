@@ -110,6 +110,8 @@ class TcpPanel : public ui::Node {
     // The modulated controls only, with the layout's live offsets (each pass
     // while they change).
     void refreshModulation();
+    // The faders, pans and mutes that a curve plays, or did in `before`.
+    void refreshLevels(const AutomatedControls& before);
 
     bool onPointer(const ui::PointerEvent& e) override;
     ui::Rect rowRect(std::size_t row) const;  // same y as the lanes' rows

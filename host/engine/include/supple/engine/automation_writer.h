@@ -52,12 +52,14 @@ class AutomationWriter final : public EditHistory::Companion {
     // A seek in mid-pass: what is written ends at `from` and goes on at `to`.
     Status relocated(double from, double to);
 
-    // Whether a move of the control would be written now.
-    bool writes(model::Id object, const std::string& param) const;
-    // Writes a move into the control's envelope, if writes() says so, in the open transaction.
-    void record(model::Id object, const std::string& param, double value);
-    // The same for a move that happened at `seconds`.
-    void recordAt(model::Id object, const std::string& param, double value, double seconds);
+    // A control was moved: writes it into the envelope that plays the control, in the open
+    // transaction, where the envelope's mode says so and the transport plays. Elsewhere a lane that
+    // is only a level moves with it. The envelope that plays instead of the value, if one does.
+    std::optional<model::Id> record(const model::EnvTarget& target, double value);
+    // Writes a move that happened at `seconds`.
+    void recordAt(const model::EnvTarget& target, double value, double seconds);
+    // Moves the envelope's point if it is only a level (model::levelEnvelope).
+    bool setLevel(model::Id envelope, double value);
     // The control was let go at `seconds`: ends a touch, in the open transaction.
     void letGo(model::Id envelope, double seconds);
     // Whether a mouse button is down on something in the interface. A touch that a drag made is
@@ -104,7 +106,7 @@ class AutomationWriter final : public EditHistory::Companion {
     bool held(const Written& written) const;  // a touch's control
     std::vector<model::Id> written();
 
-    void move(const model::EnvTarget& target, double value, double seconds, bool now);
+    bool move(const model::EnvTarget& target, double value, double seconds, bool now);
     static void begin(Written& written, double seconds);
     void enter(model::Id envelope, Written& written);
     void rest(model::Id envelope, Written& written, double seconds);
