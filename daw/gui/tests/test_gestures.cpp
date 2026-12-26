@@ -217,6 +217,27 @@ TEST_CASE("arrange gestures: an item lands on the bar lines drawn, whatever the 
     }
 }
 
+TEST_CASE("arrange gestures: the snap step follows the tempo in view") {
+    Fixture f;
+    if (!f.ok) return;
+    REQUIRE(f.dispatcher->execute(
+        {"tempo.set",
+         json::parse(R"({"points": [{"beat": 0, "bpm": 60}, {"beat": 40, "bpm": 480}]})").value(),
+         kUser}));
+    f.sync();
+    auto& g = f.view->gestures();
+    views::Viewport v = f.view->viewport();
+    v.pixelsPerSecond = 40;
+    v.startSeconds = 0;
+    f.view->setViewport(v);
+    f.sync();
+    CHECK(g.gridBeats() == 0.25);  // 40 to a beat, 10 to a quarter of it
+    v.startSeconds = 1000;
+    f.view->setViewport(v);
+    f.sync();
+    CHECK(g.gridBeats() == 2);  // 5 to a beat
+}
+
 TEST_CASE("arrange gestures: a marquee selects as it grows, in row order") {
     Fixture f;
     if (!f.ok) return;

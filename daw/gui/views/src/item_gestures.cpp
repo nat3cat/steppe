@@ -199,11 +199,15 @@ void ItemGestures::select(std::vector<model::Id> items) {
 }
 
 double ItemGestures::gridBeats() const {
-    const model::Session& s = view_.session();
-    const double secondsPerBeat = std::max(1e-6, s.timeMap->secondsAt(1) - s.timeMap->secondsAt(0));
-    const double pxPerBeat = view_.viewport().pixelsPerSecond * secondsPerBeat;
+    // At the tempo in the middle of the view: a beat may be much longer elsewhere.
+    const time::TimeMap& map = *view_.session().timeMap;
+    const auto& v = view_.viewport();
+    const double middle = std::floor(map.beatAt(std::max(
+        0.0, v.startSeconds + static_cast<double>(view_.lanesRect().w) / 2 / v.pixelsPerSecond)));
+    const double secondsPerBeat = std::max(1e-6, map.secondsAt(middle + 1) - map.secondsAt(middle));
+    const double pxPerBeat = v.pixelsPerSecond * secondsPerBeat;
     for (double g : {1.0 / 16, 1.0 / 8, 1.0 / 4, 1.0 / 2, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0})
-        if (g * pxPerBeat >= 10) return g;
+        if (g * pxPerBeat >= 10 - 1e-6) return g;
     return 32.0;
 }
 
