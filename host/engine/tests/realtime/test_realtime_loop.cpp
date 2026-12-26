@@ -548,18 +548,22 @@ TEST_CASE("threaded device: a loop changed as the callback runs is taken, or ask
                         if (pick(0, 2)) rig.engine.service();
                     }
                 });
-                // Until the last one is taken, a refusal answered with an epoch.
-                do {
+                // Until the last one is taken, a refusal answered with an epoch. The
+                // renderer refuses before it says that it has seen one, and what it
+                // took reaches the callback in its next cycle.
+                for (bool settled = false; !settled;) {
+                    const bool seen = !options.anticipative ||
+                                      Access::loopSeen(rig.engine) >= Access::loopAsked(rig.engine);
                     if (options.anticipative &&
                         Access::rtEpoch(rig.engine) == Access::epoch(rig.engine))
                         REQUIRE(rig.engine.awaitRendered(kBlock));
                     rig.whileRunning(1, [] {});
                     const auto epoch = Access::epoch(rig.engine);
                     rig.engine.service();
-                    refused += Access::epoch(rig.engine) != epoch;
-                } while (Access::rtEpoch(rig.engine) != Access::epoch(rig.engine) ||
-                         (options.anticipative &&
-                          Access::loopSeen(rig.engine) < Access::loopAsked(rig.engine)));
+                    const bool anew = Access::epoch(rig.engine) != epoch;
+                    refused += anew;
+                    settled = seen && !anew && Access::rtEpoch(rig.engine) == epoch;
+                }
                 const auto end = static_cast<std::size_t>(rig.backend.cycles() * kBlock);
                 const auto wrapTo = [&](const auto& there) {
                     const auto wrapped = std::ranges::find_if(asked, [&](const LoopRange& loop) {
