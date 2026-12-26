@@ -13,6 +13,7 @@
 #include <thread>
 #include <vector>
 
+#include "app/session_lock.h"
 #include "disk/audio_files.h"
 #include "engine_fixture.h"
 
@@ -39,7 +40,7 @@ std::vector<std::string> names(std::initializer_list<const char*> list) {
 }
 std::size_t filesIn(const fs::path& folder) {
     std::size_t count = 0;
-    for ([[maybe_unused]] const auto& entry : fs::directory_iterator(folder)) ++count;
+    for (const auto& entry : fs::directory_iterator(folder)) count += entry.is_regular_file();
     return count;
 }
 void age(const fs::path& file, std::chrono::hours by) {
@@ -56,6 +57,7 @@ TEST_CASE("audio is converted once for each name") {
     REQUIRE(first.size() == 2);
     CHECK(*first[0] != *first[1]);
     CHECK(filesIn(dir.path / "cache") == 2);
+    CHECK(fs::exists(files.pathOf("a")));
     const auto audio = requireValue(audio::readAudio(*first[1]));
     CHECK(audio.frames() == 48000);
     CHECK(audio.channels[0][47999] == .5f);
@@ -83,7 +85,7 @@ TEST_CASE("a conversion that fails leaves nothing behind") {
         });
     REQUIRE_FALSE(failed);
     CHECK(failed.error().code == "test.stopped");
-    CHECK(filesIn(dir.path) == 0);
+    CHECK(fs::is_empty(dir.path));
 }
 
 TEST_CASE("a folder that cannot take the audio says so") {
@@ -106,7 +108,8 @@ TEST_CASE("what was used last stays when the cache is full") {
     const engine_fixture::ProcessTempDir dir("supple-audio-files-prune-");
     AudioFiles files(dir.path, {.bytes = 3 * kBytes + kBytes / 2});
     const auto make = [&](const char* name) {
-        return *requireValue(files.files(names({name}), kBytes, constant(1)))[0];
+        (void)requireValue(files.files(names({name}), kBytes, constant(1)));
+        return files.pathOf(name);
     };
     const fs::path a = make("a"), b = make("b"), c = make("c");
     age(a, std::chrono::hours(5));
@@ -138,15 +141,55 @@ TEST_CASE("what was used last stays when the cache is full") {
 TEST_CASE("two that need the same audio at once get one file") {
     const engine_fixture::ProcessTempDir dir("supple-audio-files-race-");
     std::vector<std::thread> threads;
-    std::vector<fs::path> got(6);
+    std::vector<AudioFile> got(6);
     for (std::size_t i = 0; i < got.size(); ++i)
         threads.emplace_back([&, i] {
             AudioFiles files(dir.path);
-            if (auto made = files.files(names({"a"}), kBytes, constant(.125f)))
-                got[i] = *(*made)[0];
+            if (auto made = files.files(names({"a"}), kBytes, constant(.125f))) got[i] = (*made)[0];
         });
     for (auto& thread : threads) thread.join();
-    for (const fs::path& path : got) CHECK(path == got[0]);
+    for (const AudioFile& file : got) CHECK(file == got[0]);
     CHECK(filesIn(dir.path) == 1);
-    CHECK(requireValue(audio::readAudio(got[0])).frames() == 48000);
+    CHECK(requireValue(audio::readAudio(*got[0])).frames() == 48000);
+}
+
+TEST_CASE("a file another process plays stays, one a crashed process played does not") {
+    const engine_fixture::ProcessTempDir dir("supple-audio-files-shared-");
+    AudioFiles files(dir.path, {.bytes = 2 * kBytes + kBytes / 2});
+    const auto make = [&](const char* name) {
+        (void)requireValue(files.files(names({name}), kBytes, constant(1)));
+        return files.pathOf(name);
+    };
+    const fs::path played = make("played"), crashed = make("crashed");
+    // As the other processes do: a name of their own in a folder they lock.
+    const fs::path one = dir.path / ".pending" / "one", two = dir.path / ".pending" / "two";
+    for (const auto& [folder, file] : {std::pair{one, played}, std::pair{two, crashed}}) {
+        fs::create_directories(folder);
+        fs::create_hard_link(file, folder / "1");
+        age(file, std::chrono::hours(100));
+    }
+    const auto lock = SessionLock::tryAcquire(one);
+    REQUIRE(lock);
+    (void)SessionLock::tryAcquire(two);  // and lets go of it
+
+    const fs::path next = make("next");
+    CHECK(fs::exists(played));
+    CHECK_FALSE(fs::exists(crashed));
+    CHECK_FALSE(fs::exists(two));
+    CHECK(fs::exists(one / "1"));
+    CHECK(fs::exists(next));
+}
+
+TEST_CASE("a file in use is there although its folder was emptied, and leaves no name behind") {
+    const engine_fixture::ProcessTempDir dir("supple-audio-files-own-");
+    AudioFiles files(dir.path);
+    int made = 0;
+    auto lease = requireValue(files.files(names({"a"}), kBytes, constant(.5f, &made)));
+    // Another process prunes, or the user empties the folder.
+    fs::remove(files.pathOf("a"));
+    CHECK(requireValue(audio::readAudio(*lease[0])).frames() == 48000);
+    CHECK(requireValue(files.files(names({"a"}), kBytes, constant(.5f, &made))) == lease);
+    CHECK(made == 1);
+    lease.clear();
+    CHECK(fs::is_empty(dir.path));
 }

@@ -7,7 +7,9 @@
 #include <map>
 #include <mutex>
 #include <system_error>
+#include <utility>
 
+#include "project/pending_folder.h"
 #include "supple/base/files.h"
 #include "supple/base/paths.h"
 #include "supple/base/sha256.h"
@@ -17,15 +19,35 @@ namespace supple::engine::detail {
 namespace fs = std::filesystem;
 
 namespace {
-// What this process has open or may open again. Another process's files are
-// known by their time: it is renewed at every use.
+// What this process has open or may open again. Each such file gets a second name, a
+// hard link in a folder this process has locked. So whoever prunes the cache, here or
+// in another process, sees by its number of names that it is in use, and the names a
+// crash left are known by their free lock. On a volume without links another process's
+// files are known by their time: it is renewed at every use.
 class InUse {
   public:
+    // The file at `path`; null when there is none.
     AudioFile take(const fs::path& path) {
         std::lock_guard lock(mutex_);
+        std::error_code ec;
         auto& known = files_[path];
-        auto file = known.lock();
-        if (!file) known = file = std::make_shared<const fs::path>(path);
+        if (auto file = known.lock(); file && fs::is_regular_file(*file, ec)) return file;
+        if (!fs::is_regular_file(path, ec)) return nullptr;
+        const auto lease = std::make_shared<Lease>();
+        auto& last = names_[path.parent_path()];
+        auto names = last.lock();
+        if (!names) last = names = std::make_shared<PendingFolder>(path.parent_path());
+        if (const auto own = names->add(); own && names->locked()) {
+            fs::create_hard_link(path, *own, ec);
+            if (ec == std::errc::no_such_file_or_directory) return nullptr;  // removed just now
+            if (!ec) {
+                lease->names = std::move(names);
+                lease->path = *own;
+            }
+        }
+        if (!lease->names) lease->path = path;
+        AudioFile file(lease, &lease->path);
+        known = file;
         return file;
     }
     bool has(const fs::path& path) {
@@ -33,10 +55,27 @@ class InUse {
         std::erase_if(files_, [](const auto& entry) { return entry.second.expired(); });
         return files_.contains(path);
     }
+    // Every name this process knows it by.
+    void remove(const AudioFile& file) {
+        std::lock_guard lock(mutex_);
+        std::error_code ec;
+        for (const auto& [path, known] : files_)
+            if (known.lock() == file) fs::remove(path, ec);
+        fs::remove(*file, ec);
+    }
 
   private:
+    struct Lease {
+        std::shared_ptr<PendingFolder> names;  // null: `path` is the file's own
+        fs::path path;
+        ~Lease() {
+            std::error_code ec;
+            if (names) fs::remove(path, ec);
+        }
+    };
     std::mutex mutex_;
     std::map<fs::path, std::weak_ptr<const fs::path>> files_;
+    std::map<fs::path, std::weak_ptr<PendingFolder>> names_;  // by the cache's folder
 };
 InUse& inUse() {
     static InUse files;
@@ -59,20 +98,23 @@ fs::path AudioFiles::userFolder() {
     return root.empty() ? root : root / std::string(product::kSlug) / "audio";
 }
 
-void AudioFiles::discard(const AudioFile& file) {
-    std::error_code ec;
-    fs::remove(*file, ec);
+fs::path AudioFiles::pathOf(const std::string& name) const {
+    return folder_ / (sha256Hex(name).substr(0, 40) + ".wav");
 }
+
+void AudioFiles::discard(const AudioFile& file) { inUse().remove(file); }
 
 Result<std::vector<AudioFile>> AudioFiles::files(std::span<const std::string> names,
                                                  std::uint64_t bytes, const Make& make) {
     if (folder_.empty()) return unwritable("there is no cache folder");
     std::vector<AudioFile> files;
-    for (const std::string& name : names)
-        files.push_back(inUse().take(folder_ / (sha256Hex(name).substr(0, 40) + ".wav")));
+    const auto take = [&] {
+        files.clear();
+        for (const std::string& name : names) files.push_back(inUse().take(pathOf(name)));
+        return std::find(files.begin(), files.end(), nullptr) == files.end();
+    };
     std::error_code ec;
-    if (std::all_of(files.begin(), files.end(),
-                    [&](const AudioFile& file) { return fs::is_regular_file(*file, ec); })) {
+    if (take()) {
         for (const AudioFile& file : files)
             fs::last_write_time(*file, fs::file_time_type::clock::now(), ec);
         return files;
@@ -92,20 +134,21 @@ Result<std::vector<AudioFile>> AudioFiles::files(std::span<const std::string> na
                 fs::remove(output.path, gone);
             }
         }
-    } outputs{std::vector<Output>(files.size())};
+    } outputs{std::vector<Output>(names.size())};
     for (Output& output : outputs.all) output.path = folder_ / (kUnfinished + uniqueFileTag());
     SUPPLE_TRY(make(outputs.all));
-    for (std::size_t i = 0; i < files.size(); ++i) {
+    for (std::size_t i = 0; i < names.size(); ++i) {
         Output& output = outputs.all[i];
         // On the disk before it has its name: a name is taken as a whole file.
         if (auto written = output.writer.sync(); !written)
             return unwritable(written.error().message);
         if (auto closed = output.writer.close(); !closed) return unwritable(closed.error().message);
         // Another process may have been faster with the same samples.
-        if (auto named = moveFileNew(output.path, *files[i]);
+        if (auto named = moveFileNew(output.path, pathOf(names[i]));
             !named && named.error().code != "file.exists")
             return unwritable(named.error().message);
     }
+    if (!take()) return unwritable("the folder was emptied meanwhile");
     return files;
 }
 
@@ -120,6 +163,7 @@ void AudioFiles::prune(std::uint64_t incoming) {
         fs::file_time_type time;
         std::uintmax_t bytes;
     };
+    removeLeftPending(folder_);
     std::vector<Entry> entries;
     std::uint64_t held = 0;
     std::error_code ec;
@@ -146,7 +190,9 @@ void AudioFiles::prune(std::uint64_t incoming) {
               [](const Entry& a, const Entry& b) { return a.time < b.time; });
     for (const Entry& entry : entries) {
         if (held + incoming <= most) break;
-        if (now - entry.time < std::chrono::hours(1) || inUse().has(entry.path)) continue;
+        if (now - entry.time < std::chrono::hours(1) || inUse().has(entry.path) ||
+            fs::hard_link_count(entry.path, ec) > 1)
+            continue;
         if (fs::remove(entry.path, ec)) held -= entry.bytes;
     }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Where the unfinished files of a job wait.
+// Where the unfinished files of a job wait, and where a process has names of its own
+// for the cached audio it plays (disk/audio_files.cpp).
 #pragma once
 
 #include <filesystem>
@@ -26,6 +27,8 @@ class PendingFolder {
     Result<std::filesystem::path> add();
     // Removes the folder with what is still in it.
     void clear();
+    // Whether others can tell that it is in use, once it has been made.
+    bool locked() const { return lock_.has_value(); }
 
   private:
     Status make();

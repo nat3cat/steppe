@@ -41,9 +41,12 @@ WAV, into a folder of the user's cache:
 
 - A file's name is a hash of everything its samples depend on. The next start, and every render, finds it again.
 - It is written beside its final name and renamed when it is complete. Two processes may make the same one.
-- The folder holds 16 GiB at most, and never more than half of what the disk could give it. What was used last stays; a
-  file in use is not removed.
-- It can be deleted at any time. What still plays from it is converted again and goes on once it is there.
+- The folder holds 16 GiB at most, and never more than half of what the disk could give it. What was used last stays.
+- **A file in use is not removed, by no process.** Whoever uses one gives it a second name: a hard link in a folder that
+  its process has locked, as an unsaved project's is. Pruning leaves a file alone that has more than one name, and first
+  removes the names of processes that are gone. On a volume without hard links a file counts as in use for an hour after
+  it was last asked for.
+- The folder can be deleted at any time. What still plays from it is converted again and goes on once it is there.
 - If it can't be written, a source that fits in memory is held, and a longer one is `media.cache`.
 
 **A file that is only listened to** ([an audition](realtime.md#what-the-callback-adds)) is always streamed and never converted:

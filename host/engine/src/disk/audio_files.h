@@ -26,7 +26,7 @@ struct AudioFileLimits {
     std::uint64_t spare = std::uint64_t{1} << 30;
 };
 
-// One converted file in use. While any copy lives, it is not removed.
+// One converted file in use. While any copy lives, no process removes it.
 using AudioFile = std::shared_ptr<const std::filesystem::path>;
 
 class AudioFiles {
@@ -35,6 +35,8 @@ class AudioFiles {
     explicit AudioFiles(std::filesystem::path folder, AudioFileLimits limits = {});
     // The user's.
     static std::filesystem::path userFolder();
+    // Where the file for a name is kept.
+    std::filesystem::path pathOf(const std::string& name) const;
 
     struct Output {
         audio::WavStreamWriter writer;
