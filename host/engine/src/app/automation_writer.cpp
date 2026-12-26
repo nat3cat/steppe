@@ -28,6 +28,8 @@ constexpr double kRestSeconds = 0.1;
 constexpr double kEdgeBeats = 1e-3;
 // Positions this close are the same.
 constexpr double kSame = 1e-9;
+// So are places of the transport, in seconds: a seek or another tempo puts it on a whole frame.
+constexpr double kFrame = 1e-4;
 
 double envelopePosition(const model::Session& s, const model::Envelope& env, double seconds) {
     return env.timebase == model::Timebase::Time ? seconds : s.timeMap->beatAt(seconds);
@@ -116,7 +118,7 @@ void AutomationWriter::beginPass(double seconds) {
 
 // The transport is at `seconds` now. Counts the loop's wraps for what the pass writes.
 double AutomationWriter::follow(double seconds) {
-    if (seconds < followed_ && engine_->transport().loop.active())
+    if (seconds < followed_ - kFrame && engine_->transport().loop.active())
         for (auto& [id, written] : pass_) ++written.wraps;
     return followed_ = seconds;
 }
@@ -156,7 +158,7 @@ bool AutomationWriter::move(const model::EnvTarget& target, double value, double
     const auto [entry, fresh] = pass_.try_emplace(*envId);
     Written& w = entry->second;
     // A move heard a while ago: the wraps counted since then came after it.
-    if (!now) w.wraps = seconds < w.seconds ? 1 : 0;
+    if (!now) w.wraps = seconds < w.seconds - kFrame ? 1 : 0;
     if (fresh) {
         w.beforeValue = controlValue(history_.head(), target).value_or(value);
         w.stepped = stepped(s, target);
@@ -164,7 +166,7 @@ bool AutomationWriter::move(const model::EnvTarget& target, double value, double
         begin(w, seconds);
         enter(*envId, w);
     } else {
-        const bool back = w.wraps || seconds < w.seconds;
+        const bool back = w.wraps || seconds < w.seconds - kFrame;
         const double until = later(s, seconds, -kEdgeBeats);
         if (back || !w.entered || (!w.stepped && seconds - w.seconds > kRestSeconds))
             rest(*envId, w, back ? until : std::max(until, w.seconds));
@@ -256,7 +258,7 @@ void AutomationWriter::rest(Id id, Written& w, double seconds) {
     const double rate = engine_->config().sampleRate;
     const double start = double(loop.start) / rate, end = double(loop.end) / rate;
     const double from = w.seconds;
-    const int wraps = std::max(std::exchange(w.wraps, 0), seconds < from ? 1 : 0);
+    const int wraps = std::max(std::exchange(w.wraps, 0), seconds < from - kFrame ? 1 : 0);
     if (wraps > 0 && loop.active() && from <= end + kSame) {
         fill(id, w, std::max(from, end));
         leave(id, w);
@@ -266,7 +268,7 @@ void AutomationWriter::rest(Id id, Written& w, double seconds) {
             leave(id, w);
             begin(w, start);
         }
-    } else if (seconds < from) {
+    } else if (seconds < from - kFrame) {
         leave(id, w);
         begin(w, seconds);
     }
@@ -301,7 +303,7 @@ void AutomationWriter::letGo(Id envelope, double seconds) {
     const auto entry = pass_.find(envelope);
     if (entry == pass_.end()) return;
     Written& w = entry->second;
-    w.wraps = seconds < w.seconds ? 1 : 0;
+    w.wraps = seconds < w.seconds - kFrame ? 1 : 0;
     rest(envelope, w, seconds);
     leave(envelope, w);
     pass_.erase(entry);

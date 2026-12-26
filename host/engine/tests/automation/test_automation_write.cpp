@@ -282,6 +282,25 @@ TEST_CASE_FIXTURE(Performing, "a seek in a latch pass leaves what it jumps over"
     plays(6.5, 7, -30);
 }
 
+TEST_CASE_FIXTURE(Performing, "a seek between two frames is no round of the loop") {
+    lane120(R"([{"beat":0,"value":-6},{"beat":20,"value":-10}])");
+    run("env.set", R"({"env":"en_1","mode":"latch"})");
+    run("transport.loop", R"({"start_seconds":1,"end_seconds":5})");
+    const auto before = points(lane);
+    run("transport.seek", R"({"seconds":1.5})");
+    play(0.5);
+    run("track.set", R"({"track":"tr_1","volume_db":-20})");
+    play(0.5);
+    run("transport.seek", R"({"seconds":3.000009})");  // the device plays from 3
+    play(0.5);
+    run("transport.stop");
+    playsAs(before, 0, 2 - kEdge);
+    plays(2, 2.5, -20);
+    playsAs(before, 2.52, 3 - kEdge);
+    plays(3.0001, 3.5, -20);
+    playsAs(before, 3.5 + kEdge, 8);
+}
+
 TEST_CASE_FIXTURE(Performing, "behind the stop of a latch or a write pass the old curve plays on") {
     for (const std::string mode : {"latch", "write"})
         for (
