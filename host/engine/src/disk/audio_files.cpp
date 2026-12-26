@@ -35,15 +35,20 @@ class InUse {
         if (!fs::is_regular_file(path, ec)) return nullptr;
         const auto lease = std::make_shared<Lease>();
         auto& last = names_[path.parent_path()];
-        auto names = last.lock();
-        if (!names) last = names = std::make_shared<PendingFolder>(path.parent_path());
-        if (const auto own = names->add(); own && names->locked()) {
+        for (const bool again : {false, true}) {
+            auto names = last.lock();
+            if (!names || again) last = names = std::make_shared<PendingFolder>(path.parent_path());
+            const auto own = names->add();
+            if (!own || !names->locked()) break;
             fs::create_hard_link(path, *own, ec);
-            if (ec == std::errc::no_such_file_or_directory) return nullptr;  // removed just now
             if (!ec) {
                 lease->names = std::move(names);
                 lease->path = *own;
+                break;
             }
+            if (ec != std::errc::no_such_file_or_directory) break;
+            if (!fs::is_regular_file(path, ec)) return nullptr;  // removed just now
+            // The folder of the names is gone: somebody deleted the whole cache.
         }
         if (!lease->names) lease->path = path;
         AudioFile file(lease, &lease->path);

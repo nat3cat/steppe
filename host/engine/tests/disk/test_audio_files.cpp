@@ -193,3 +193,20 @@ TEST_CASE("a file in use is there although its folder was emptied, and leaves no
     lease.clear();
     CHECK(fs::is_empty(dir.path));
 }
+
+TEST_CASE("the whole folder can be deleted while its files are in use") {
+    const engine_fixture::ProcessTempDir dir("supple-audio-files-all-");
+    AudioFiles files(dir.path);
+    int made = 0;
+    const auto a = requireValue(files.files(names({"a"}), kBytes, constant(.5f, &made)));
+    fs::remove_all(dir.path);
+    for (const char* name : {"a", "b"}) {
+        CAPTURE(name);
+        auto lease = requireValue(files.files(names({name}), kBytes, constant(.25f, &made)));
+        CHECK(requireValue(audio::readAudio(*lease[0])).channels[0][0] == .25f);
+        // It has a name that a pruning process respects.
+        CHECK(*lease[0] != files.pathOf(name));
+        CHECK(fs::hard_link_count(files.pathOf(name)) == 2);
+    }
+    CHECK(made == 3);
+}

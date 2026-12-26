@@ -322,6 +322,7 @@ struct PlayingApp {
     PlayingApp(SlowDisk& from, const model::Session& project) : disk(from) {
         // The app makes its media cache itself, with the defaults.
         MediaCacheTestAccess::defaults() = disk.streamed();
+        MediaCacheTestAccess::defaults().holdAtMost = 0;  // from the disk or not at all
         const fs::path& folder = disk.folder.path;
         REQUIRE(writeFileAtomic(folder / "song.json", model::serializeProject(project)));
         AppOptions options;
