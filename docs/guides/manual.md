@@ -366,16 +366,18 @@ Select audio items and choose from the **Item** menu:
 
 - **Detect hits** marks the attacks. Drag a mark to make it a stretch marker, and drag that to move the sound in
   time. The pitch stays.
-- **Quantize audio** moves the attacks to the grid.
+- **Quantize audio…** asks for a grid, from **1/4** to **1/32** with triplets for **1/8** and **1/16**, and moves the
+  attacks to it. It marks the grid you chose last. If two attacks belong on one line, the nearer one goes there. The
+  status line says how many attacks are not on the grid.
 - **Slice at hits** cuts there without moving anything, with short fades.
 - **Add stretch marker at cursor** puts one where you want it.
 - **Remove warping** goes back to the original timing and keeps the marks.
 
 Several microphones of one kit use the same hits and are stretched as one, so they stay in phase. Select them
 all. Tracks that were recorded together also stay in phase when you give their items the same speed or pitch in the
-inspector. Items need pitch preservation on. If hits would cross, use a finer grid.
+inspector. Items need pitch preservation on.
 
-In a looped item the marks and markers are the same in every pass, and you can drag any of them. **Quantize audio**
+In a looped item the marks and markers are the same in every pass, and you can drag any of them. **Quantize audio…**
 also makes the loop as long as a whole number of grid steps, so that it stays in time however often it repeats.
 Several looped items are timed together if their audio is equally long.
 

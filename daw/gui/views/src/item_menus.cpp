@@ -258,15 +258,17 @@ void ItemMenu::addAudioEdits() {
     };
     for (const auto& [label, op] : {std::pair{"Detect hits", "detect"},
                                     {"Add stretch marker at cursor", "marker"},
-                                    {"Quantize audio", "warp"},
+                                    {"Quantize audio…", "warp"},
                                     {"Slice at hits", "slice"},
                                     {"Remove warping", "reset"}}) {
         const bool marker = std::string_view(op) == "marker";
         row(label, [&g = g_, marker, operation = std::string(op)] {
             if (marker)
                 say(g, g.addStretchMarkerAtCursor());
+            else if (operation == "warp")
+                g.openQuantizeMenu();
             else if (g.onAudioEdit)
-                g.onAudioEdit(g.selection(), operation, g.gridBeats());
+                g.onAudioEdit(g.selection(), operation, g.audioGrid);
         }).enabled = std::ranges::any_of(selection(), [&](model::Id id) {
             return isStored(id) && (!marker || takesMarkerAtCursor(id));
         });
@@ -403,6 +405,21 @@ void ItemGestures::openItemMenu(ui::Point at, model::Id item) {
     MenuPlace place = placeAt(at);
     place.item = item;
     root_->openMenu("item.menu", itemMenu(place), {at.x, at.y, 1, 1});
+}
+
+void ItemGestures::openQuantizeMenu() {
+    if (!root_) return;
+    std::vector<ui::MenuItem> rows;
+    for (const GridChoice& grid : kAudioGrids)
+        rows.push_back({.label = grid.name,
+                        .run =
+                            [this, beats = grid.beats] {
+                                audioGrid = beats;
+                                if (onAudioEdit) onAudioEdit(selection(), "warp", beats);
+                            },
+                        .checked = grid.beats == audioGrid});
+    const ui::Point at = root_->lastPointer().value_or(ui::Point{});
+    root_->openMenu("item.quantize.menu", std::move(rows), {at.x, at.y, 1, 1});
 }
 
 std::vector<ui::MenuItem> ItemGestures::itemMenu(const MenuPlace& place) {

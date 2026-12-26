@@ -606,6 +606,7 @@ json::Value ArrangeView::saveLayout() const {
                                   {"row_height", static_cast<double>(trackLayout().globalHeight())},
                                   {"follow", std::string(views::followName(follow()))}});
     if (chordRowChoice_) v["chords"] = *chordRowChoice_;  // View > Chords chose
+    v["audio_grid"] = gestures_->audioGrid;
     // The clip launcher: what View > Clip launcher chose, its
     // dragged width and whether it fills the view.
     if (launcherChoice_ || launcherWidth_ > 0 || launcherFull_ || sceneLaying_ != SceneLaying{}) {
@@ -631,6 +632,7 @@ json::Value ArrangeView::saveLayout() const {
 json::Value ArrangeView::saveScreenLayout() const {
     json::Value v = saveLayout();
     json::Object& saved = v.asObject();
+    saved.erase("audio_grid");
     if (json::Value* clips = saved.find("clips"); clips && clips->isObject()) {
         clips->asObject().erase("follow_song");
         clips->asObject().erase("write_context");
@@ -641,8 +643,10 @@ json::Value ArrangeView::saveScreenLayout() const {
 
 void ArrangeView::loadScreenLayout(const json::Value& v) {
     const SceneLaying kept = sceneLaying_;
+    const double grid = gestures().audioGrid;
     loadLayout(v);
     sceneLaying_ = kept;
+    gestures().audioGrid = grid;
 }
 
 void ArrangeView::loadLayout(const json::Value& v) {
@@ -664,6 +668,9 @@ void ArrangeView::loadLayout(const json::Value& v) {
             if (id && m.value.isNumber())
                 trackLayout().setTrackHeight(*id, static_cast<float>(m.value.asDouble()));
         }
+    if (const json::Value* grid = v.find("audio_grid"); grid && grid->isNumber())
+        for (const GridChoice& each : kAudioGrids)
+            if (std::abs(each.beats - grid->asDouble()) < 1e-6) gestures().audioGrid = each.beats;
     if (const json::Value* f = v.find("follow"); f && f->isString())
         if (const auto mode = views::followFrom(f->asString())) setFollow(*mode);
     {

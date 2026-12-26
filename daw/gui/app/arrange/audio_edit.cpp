@@ -65,6 +65,15 @@ std::string importNote(const json::Value& result) {
     return out;
 }
 
+// What an audio edit warned of: which hits are not on the grid, for one.
+std::string editNote(const json::Value& result) {
+    std::string out = "Audio edit complete";
+    if (const json::Value* warnings = result.find("warnings"); warnings && warnings->isArray())
+        for (const json::Value& w : warnings->asArray())
+            if (textAt(w, "code").starts_with("audio.")) out += ". " + textAt(w, "message");
+    return out;
+}
+
 const char* const kDetecting = "Detecting audio hits…";
 const char* const kChanged = "The items changed while their hits were found: run the edit again";
 
@@ -96,8 +105,8 @@ void AudioEdit::run(const std::vector<model::Id>& items, const std::string& oper
                                      {"mode", operation},
                                      {"strength", operation == "slice" ? 0.0 : 1.0}});
     if (operation != "detect" && !missing) {
-        if (commands_.run("audio.quantize", std::move(args)))
-            commands_.notices().say("Audio edit complete");
+        if (const auto done = commands_.run("audio.quantize", std::move(args)))
+            commands_.notices().say(editNote(*done));
         return;
     }
     const auto job =
@@ -261,7 +270,8 @@ void AudioEdit::detected(const Pending& pending, const Result<json::Value>& job)
     if (textAt(*job, "status") != "done") return notices.say("Audio hit detection cancelled");
     if (pending.args.isNull()) return notices.say("Audio hits detected");
     if (!unchanged(pending)) return notices.error(kChanged);
-    if (commands_.run("audio.quantize", pending.args)) notices.say("Audio edit complete");
+    if (const auto done = commands_.run("audio.quantize", pending.args))
+        notices.say(editNote(*done));
 }
 
 // Whether the edit still means what it did when it was asked for: the same

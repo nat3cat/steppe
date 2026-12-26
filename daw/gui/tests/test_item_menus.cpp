@@ -552,6 +552,80 @@ TEST_CASE("audio slice menu workflow detects missing hits then commits its pure 
     CHECK(f.steps() == steps + 2);
 }
 
+TEST_CASE("Quantize audio asks for its grid, at any zoom, and the layout keeps the choice") {
+    Fixture f;
+    if (!f.ok) return;
+    auto& g = f.view->gestures();
+    const auto item = f.itemOnRow(0);
+    std::vector<double> asked;
+    g.onAudioEdit = [&](const auto& items, const std::string& operation, double grid) {
+        CHECK(items == std::vector<model::Id>{item});
+        CHECK(operation == "warp");
+        asked.push_back(grid);
+    };
+    const auto choose = [&](const char* grid) {
+        barMenu(f, item);
+        pick(f, "Quantize audio…");
+        auto* menu = dynamic_cast<ui::List*>(f.root->find("item.quantize.menu"));
+        REQUIRE(menu);
+        gui::test::snapshot(*f.root, "item-quantize-menu.png");
+        const auto rows = ui::menuItems(*menu);
+        std::string checked;
+        std::optional<std::size_t> row;
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            if (rows[i].checked) checked += rows[i].label;
+            if (rows[i].label == grid) row = i;
+        }
+        REQUIRE(row);
+        const auto activate = menu->onActivate;  // closes (destroys) the menu
+        activate(*row);
+        f.sync();
+        return checked;
+    };
+    auto viewport = f.view->viewport();
+    for (const double zoom : {4.0, 400.0}) {
+        viewport.pixelsPerSecond = zoom;
+        f.view->setViewport(viewport);
+        CHECK(choose("1/16") == "1/16");
+    }
+    CHECK(choose("1/8T") == "1/16");
+    const json::Value layout = f.view->saveLayout();
+    CHECK(choose("1/4") == "1/8T");
+    CHECK(asked == std::vector<double>{.25, .25, 1.0 / 3, 1});
+    // A screenset is a view of the song, not a choice of how to edit it.
+    f.view->loadScreenLayout(f.view->saveScreenLayout());
+    CHECK(g.audioGrid == 1);
+    f.view->loadLayout(layout);
+    CHECK(choose("1/16") == "1/8T");
+}
+
+TEST_CASE("quantized audio says how many hits are not on the grid") {
+    Fixture f;
+    if (!f.ok) return;
+    audio::AudioData silence;
+    silence.sampleRate = 48000;
+    silence.channels.assign(1, std::vector<float>(96000));
+    const auto path = f.dir / "flam.wav";
+    REQUIRE(audio::writeWav(path, silence));
+    auto args = json::Value::object({{"track", f.item(f.itemOnRow(0)).track.str()},
+                                     {"audio_file", path.string()},
+                                     {"position", 0}});
+    auto added = requireValue(f.dispatcher->execute({"item.add", args, kUser}));
+    const auto item = *model::Id::parse(added.find("item")->asString());
+    requireValue(
+        f.dispatcher->execute({"take.hits.set",
+                               json::Value::object({{"take", f.item(item).activeTake->str()},
+                                                    {"positions", json::Array{0.26, 0.28, 0.76}}}),
+                               kUser}));
+    gui::AudioEdit edits(*f.commands);
+    std::string message;
+    f.notices.onSay = f.notices.onError = [&](const auto& text) { message = text; };
+    edits.run({item}, "warp", .5);
+    CHECK(message ==
+          "Audio edit complete. 1 hit is not on the grid: another hit is nearer to the same line, "
+          "or the line is outside the item");
+}
+
 TEST_CASE("imported files are one undo step, and whoever asked hears how it went") {
     Fixture f;
     if (!f.ok) return;

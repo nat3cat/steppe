@@ -40,6 +40,13 @@ struct EditStep {
     json::Value args;
 };
 
+struct GridChoice {
+    const char* name;
+    double beats;
+};
+inline constexpr GridChoice kAudioGrids[] = {{"1/4", 1},     {"1/8", .5},       {"1/16", .25},
+                                             {"1/32", .125}, {"1/8T", 1.0 / 3}, {"1/16T", 1.0 / 6}};
+
 class ItemGestures {
   public:
     // Runs the steps as one transaction (one undo step) labelled `label`; the
@@ -89,6 +96,9 @@ class ItemGestures {
     // REAPER's default: a move, copy or trim that makes two items overlap on a
     // track fades both over the overlap (in the same transaction).
     bool autoCrossfade = true;
+    // The grid Quantize audio moves hits to, in beats: the one its menu chose last, whatever
+    // the zoom. It is kept with the view's layout.
+    double audioGrid = kAudioGrids[2].beats;
     // What each modifier does where the press lands; the ruler reads it too.
     MouseMap mouse;
 
@@ -254,6 +264,7 @@ class ItemGestures {
     void selectPointsIn(const ui::Rect& marquee, PointSelection base);
     void finishMarquee();
     void openItemMenu(ui::Point at, model::Id item);
+    void openQuantizeMenu();  // a grid, then audio.quantize on the selection
     void openSpaceMenu(ui::Point at);
     // A right-click on an automation lane: its points (insert, select, copy,
     // paste, delete, shape), automation items (insert, or edit the one under
