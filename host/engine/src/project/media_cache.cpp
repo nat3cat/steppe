@@ -579,21 +579,16 @@ model::Take runMap(const model::Take& take, const model::StretchedRun& run, std:
 Result<std::string> sourcePreparationKey(const model::Session& s, const std::filesystem::path& dir,
                                          double rate) {
     json::Value key = json::Value::array();
-    key.push_back(dir.generic_string());
     key.push_back(rate);
+    // A save may move the files, or go into another folder, while they play. Without a hash the
+    // file itself says what is in it, which also catches changes from outside.
     const auto fileKey = [&](const model::MediaSource& md) {
+        json::Value known = model::toJson(md);
+        known.asObject().erase("path");
         json::Value file = json::Value::array();
-        file.push_back(model::toJson(md));
-        if (!md.hash.empty()) return file;
-        // Its size and time catch changes from outside.
-        const auto path = detail::mediaFile(s, md, dir);
-        std::error_code ec;
-        const auto size = std::filesystem::file_size(path, ec);
-        file.push_back(ec ? "missing" : std::to_string(size));
-        const auto stamp = std::filesystem::last_write_time(path, ec);
-        file.push_back(
-            ec ? "missing"
-               : std::to_string(static_cast<long long>(stamp.time_since_epoch().count())));
+        file.push_back(std::move(known));
+        if (md.hash.empty())
+            file.push_back(fileIdentity(detail::mediaFile(s, md, dir)).value_or("missing"));
         return file;
     };
     // Whether a take plays them or not, they have a say in how others sound.
@@ -965,13 +960,31 @@ bool PreparedSources::readable() const {
     });
 }
 
+bool PreparedSources::complete() const {
+    return unheard.empty() && std::none_of(takes.begin(), takes.end(), [](const auto& take) {
+               return take.second.error.has_value();
+           });
+}
+
+bool PreparedSources::serve(const std::string& asked, const model::Session& s,
+                            const std::filesystem::path& folder) const {
+    if (key != asked || !readable()) return false;
+    if (complete()) return true;
+    if (directory != folder || session.project->mediaDir != s.project->mediaDir) return false;
+    return session.media.sameStorage(s.media) ||
+           std::all_of(s.media.begin(), s.media.end(), [&](const auto& e) {
+               const auto* was = session.media.find(e.id);
+               return was && was->path == e.value->path;
+           });
+}
+
 Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     const model::Session& s, const std::filesystem::path& dir, double rate,
     const std::function<bool()>& cancelled) {
     dsp::DenormalGuard denormals;
     auto key = sourcePreparationKey(s, dir, rate);
     if (!key) return key.error();
-    if (prepared_ && prepared_->key == *key && prepared_->readable()) return prepared_;
+    if (prepared_ && prepared_->serve(*key, s, dir)) return prepared_;
     const auto stopped = [&] { return cancelled && cancelled(); };
     auto out = std::make_shared<PreparedSources>();
     out->key = *key;
@@ -1268,8 +1281,8 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
 
 Result<std::shared_ptr<const PreparedSources>> MediaCache::planSources(
     const model::Session& s, const std::filesystem::path& dir, double rate) {
-    if (left_ && prepared_ && prepared_->sampleRate == rate && prepared_->directory == dir) {
-        if (playSameMedia(prepared_->session, s)) return prepared_;
+    if (left_ && prepared_ && prepared_->sampleRate == rate) {
+        if (prepared_->directory == dir && playSameMedia(prepared_->session, s)) return prepared_;
         auto key = sourcePreparationKey(s, dir, rate);
         if (!key) return std::move(key).error();
         if (prepared_->key == *key) return prepared_;

@@ -84,7 +84,15 @@ struct PreparedSources {
     std::map<model::Id, Error> unheard;
     // False once reading one of them from the disk has failed.
     bool readable() const;
+    // Whether all are there, and every file could be read when they were made.
+    bool complete() const;
+    // Whether they are the ones of `session`, whose key is `asked`, with its files in `folder`. A
+    // file that could not be read may be there under another path.
+    bool serve(const std::string& asked, const model::Session& session,
+               const std::filesystem::path& folder) const;
 };
+// Names all that the prepared audio depends on: what the takes play and how, and what is in the
+// files. It is the same wherever the files are.
 Result<std::string> sourcePreparationKey(const model::Session& session,
                                          const std::filesystem::path& directory, double rate);
 // Whether the two share everything of a session that its key is made of. Most edits (a fader, a

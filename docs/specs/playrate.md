@@ -203,7 +203,8 @@ immutable set, keyed by take.
   missing or plays unwarped for the moment.
 - There is one pending request. A newer one replaces it and cancels work that is no longer wanted. When a set
   arrives, the project may have moved on, so the key of its sources (`sourcePreparationKey`) is compared again
-  before it is used. The key ignores what doesn't change samples, such as gain, mute and effects.
+  before it is used. The key ignores what doesn't change samples, such as gain, mute and effects, and where a file with
+  a hash is: an edit after a save into another folder waits for nothing.
 - Starting the engine and rendering wait for it. A cancelled render stops between takes and between chunks of
   a warp; one decode runs to its end.
 

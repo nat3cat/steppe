@@ -21,7 +21,7 @@ bool PlanMedia::ready(const model::Session& s, const fs::path& folder, double ra
         memo_ = KeyMemo{{s, folder, rate}, std::move(*key)};
     }
     const auto& sources = cache_.sources();
-    if (!preparing() && sources && sources->key == memo_->key && sources->readable()) return true;
+    if (!preparing() && sources && sources->serve(memo_->key, s, folder)) return true;
     if (pending_ == memo_->key) return false;
     if (!job_)
         job_ = std::make_unique<Job>(

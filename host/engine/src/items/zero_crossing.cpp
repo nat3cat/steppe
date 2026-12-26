@@ -32,8 +32,13 @@ bool sameTake(const PreparedSources& prepared, const model::Session& s, Id id, b
         return false;
     const auto* media = now->source ? s.media.find(*now->source) : nullptr;
     const auto* oldMedia = was->source ? prepared.session.media.find(*was->source) : nullptr;
-    return media && oldMedia && model::toJson(*media) == model::toJson(*oldMedia) &&
-           (!itemLocal || now->startOffset == was->startOffset);
+    if (!media || !oldMedia || (itemLocal && now->startOffset != was->startOffset)) return false;
+    // A file that a save or a search for it moved is the same by its hash.
+    if (media->hash.empty() && prepared.session.project->mediaDir != s.project->mediaDir)
+        return false;
+    model::MediaSource moved = *oldMedia;
+    if (!media->hash.empty()) moved.path = media->path;
+    return model::toJson(moved) == model::toJson(*media);
 }
 
 // Whether a take is stretched with the same files, and from the same place on.
@@ -135,8 +140,7 @@ Result<double> priorZeroCrossing(EngineApp& app, const model::Session& s, const 
                         "start the engine (engine.start with backend dummy is sufficient), "
                         "wait for source preparation and retry");
     const auto& prepared = app.media().sources();
-    if (!prepared || prepared->session.project->mediaDir != s.project->mediaDir ||
-        (app.engine() && prepared->sampleRate != app.engine()->config().sampleRate))
+    if (!prepared || (app.engine() && prepared->sampleRate != app.engine()->config().sampleRate))
         return pending;
     const auto found = prepared->takes.find(*item.activeTake);
     if (found == prepared->takes.end()) return pending;

@@ -371,6 +371,7 @@ set(_engine_test_sources
   tests/disk/test_disk_playback.cpp
   tests/disk/test_disk_reader.cpp
   tests/disk/test_media_streams.cpp
+  tests/disk/test_plan_media.cpp
   tests/edits/test_audio_warp.cpp
   tests/edits/test_context_commands.cpp
   tests/edits/test_groups.cpp
