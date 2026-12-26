@@ -6,6 +6,7 @@
 #include <map>
 #include <random>
 
+#include "midi/heard_midi.h"
 #include "playback/chase.h"
 #include "playback/chase_fixture.h"
 #include "playback/plan.h"
@@ -355,4 +356,34 @@ TEST_CASE("a start anywhere in any song sounds as the song does from there") {
         const double at = double(within(1, 5 * 480)) / 480;
         checkStart(song, at, seed % 2 ? 37 : 512);
     }
+}
+
+TEST_CASE("a looping item plays nothing that lies past its source's length") {
+    // Three beats, and in the source a note, a controller and a message after them.
+    Song song;
+    song.looped = true;
+    song.source = 3 * 960;
+    song.notes = {{0, 960, 0, 60, 100, 0}, {1000, 400, 0, 64, 80, 0}};
+    song.controls = {{500, midi::ControlKind::CC, 0, 1, 20},
+                     {2000, midi::ControlKind::PitchBend, 0, 0, 512}};
+    const auto within = rendered(songSession(song), 0, kEnd);
+    song.notes.push_back({2900, 300, 0, 72, 90, 0});
+    song.controls.push_back({3000, midi::ControlKind::CC, 0, 1, 90});
+    const auto session = songSession(song);
+    const auto played = rendered(session, 0, kEnd);
+    for (std::size_t side = 0; side < 2; ++side)
+        CHECK((played.audio.channels[side] == within.audio.channels[side]));
+
+    // The commands that write down what an item plays write as much.
+    const model::Item& item = *session.items.begin()->value;
+    const model::Take& take = *session.takes.find(*item.activeTake);
+    midi::Sequence source = session.midi.find(*take.source)->sequence, heard;
+    source.sysex = {{700, {0xf0, 1, 0xf7}}, {2950, {0xf0, 2, 0xf7}}};
+    heard.ppq = 960;
+    detail::heardMidi(session, item, take, source, 0, heard);
+    CHECK(heard.notes.size() == 4 * 2);
+    CHECK(heard.controls.size() == 4 * 2);
+    CHECK(heard.sysex.size() == 4);
+    for (const auto& c : heard.controls) CHECK(c.value != 90);
+    for (const auto& x : heard.sysex) CHECK(x.bytes[1] == 1);
 }

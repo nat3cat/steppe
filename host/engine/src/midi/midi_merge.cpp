@@ -48,6 +48,7 @@ void heardMidi(const model::Session& s, const model::Item& it, const model::Take
                 out.notes.push_back(note);
             }
         for (const midi::Control& c : seq.controls) {
+            if (looping && c.tick >= seq.length) continue;
             const double at = beat(c.tick, k);
             if (at < 0 || at >= itemBeats) continue;
             if (controlsOnly && out.controls.size() >= controlsOnly->limit) return;
@@ -56,6 +57,7 @@ void heardMidi(const model::Session& s, const model::Item& it, const model::Take
             out.controls.push_back(control);
         }
         for (const midi::Sysex& x : seq.sysex) {
+            if (looping && x.tick >= seq.length) continue;
             const double at = beat(x.tick, k);
             if (at < 0 || at >= itemBeats) continue;
             if (controlsOnly) {

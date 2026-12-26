@@ -58,7 +58,8 @@ test of strips:
 
 **An item** plays through its take's effects and envelopes, then its fades. A looping take wraps its offset,
 and MIDI notes held across a loop or the item's start are struck there and end where they should
-(`model::SourceBeatMapping`, which the pictures of takes use too).
+(`model::SourceBeatMapping`, which the pictures of takes use too). Notes and controllers past the source's
+length aren't part of the loop.
 
 **A stage** runs one plug-in with dry and wet, bypass, pins and oversampling.
 

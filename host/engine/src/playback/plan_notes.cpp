@@ -153,6 +153,7 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
                 ++noteId;
             }
             for (const midi::Control& c : seq.controls) {
+                if (looping && c.tick >= seq.length) continue;
                 auto at = toSample(static_cast<double>(c.tick) / seq.ppq, k);
                 if (!at || *at >= endSample) continue;
                 TimedEvent ev;
