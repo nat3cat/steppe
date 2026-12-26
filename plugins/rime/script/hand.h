@@ -30,6 +30,7 @@ struct Hand {
     double extension = 0.0;
     double agitate = 0.0, change = 0.0, heat = 0.0;
     double yieldRate = 0.0, crush = 0.0, rock = 0.0;
+    double imprint = 0.0, settle = 0.0;
     double direction = 1.0;
     double t = 0.0, drawn = 0.0, stamp = 0.0, mark = 0.0, track = 0.0;
     double blur = 0.0, current = 0.0;
@@ -72,6 +73,8 @@ struct Hand {
             hairs.set(dt, 3470.0, 0.79);
             whisker.set(dt, 3320.0, 0.36);
         }
+        imprint = 0.0;
+        settle = 0.0;
         crush = 0.0;
         rock = 0.0;
         heat = 0.0;
@@ -195,6 +198,17 @@ struct Hand {
         double sway =
             tool == 3 ? scatterAt : (0.144 * arc + 0.031 * rough + 0.26 * (1.0 - onset)) * a.drift;
         if (hair) sway *= 0.49;
+        if (rubber && body == 2 && !tuned) {
+            // A compliant patch spans a part of the head. Short,
+            // random movements rock the tip in place.
+            sway = 0.42 * sway + (1.0 - onset) * (0.42 - a.point) * 0.89;
+            if (first) {
+                // Setting the tip down pushes the skin inwards
+                // before the full sideways pull.
+                imprint = 0.26 * mass * dose * (0.17 + sq(a.point)) / (0.13 + a.duration);
+                settle = 0.0046 + 0.0082 * a.ribbon;
+            }
+        }
         travel = clamp(a.point + sway + path, 0.0, 1.0);
         const double harder =
             tool == 3 ? a.colour : clamp(a.colour + 0.073 * a.drift * rough, 0.0, 1.0);
@@ -219,7 +233,9 @@ struct Hand {
         material.yaw = 0.563 * shift * size;
         material.location(travel, grade, a.ribbon, 1.0 / kHop, first, tool);
         const double bow = 0.25 + 0.75 * onset;
-        const double shake = clamp(1.0 + a.drift * (0.64 * arc + 0.167 * rough), 0.074, 1.68);
+        const double tremor = rubber && body == 2 && !tuned ? 0.46 : 1.0;
+        const double shake =
+            clamp(1.0 + tremor * a.drift * (0.64 * arc + 0.167 * rough), 0.074, 1.68);
         const double handSpeed = (0.087 + 0.68 * a.speed) * (0.28 + 0.79 * mass);
         // Lifting the rubber slows it before the two patches
         // separate. It still brakes the membrane over the last
@@ -317,8 +333,13 @@ struct Hand {
                 // Slip rubs the raised coating. The resonant band
                 // follows the tip angle. Leaning into the stroke
                 // presses the grain harder into the head.
+                if (t < settle) {
+                    const double at = min(1.0, (t + 0.5 * dt) / settle);
+                    tap += imprint * (1.0 - cos(twoPi * at)) * dt / settle;
+                }
                 const double relief = 1.0 + 5.3 * min(0.23, abs(crush - rock));
-                hiss += 0.013 * effort * sq(dirt) * relief * scrape.rub(air);
+                hiss += (material.anchored ? 0.013 : 0.028) * effort * sq(dirt) * relief *
+                        scrape.rub(air);
             }
         } else if (tool == 2 && force > 0.000001) {
             // Work in distance. Never quantise the next ridge to the
@@ -346,6 +367,9 @@ struct Hand {
         current += blur * (tap - current);
         material.step(current);
         material.flex(bite);
+        // A rubber stroke can transfer energy between the lowest
+        // air-loaded mode and the skin about an octave above it.
+        if (body == 2 && tool == 1 && !material.anchored) material.exchange(1, 0, 1, 7.9 * bite);
         if (bow && force > 0.000001) {
             const double hot = heat / (24.0 + heat);
             const double grip = tool == 1 ? 0.11 : 0.184;

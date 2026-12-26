@@ -222,7 +222,9 @@ struct Surface {
                 light *= 1.0 + (bowed ? 2.03 : 1.52) * catchLight;
             if (kind == 2 && tool == 1 && !anchored) {
                 const double local = sq(w.pitch / 174.0);
-                light *= 0.93 + 0.91 * local / (1.0 + local);
+                light *= 0.93 + 0.74 * local / (1.0 + local);
+                if (i == 1) light *= 1.88;
+                if (i == 0) light *= 1.09;
             }
             double targetA = light * u * (0.026 + 0.974 * overlap);
             double targetB = light * v * (0.026 + 0.974 * heel);
