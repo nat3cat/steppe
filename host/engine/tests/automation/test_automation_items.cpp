@@ -89,3 +89,15 @@ TEST_CASE_FIXTURE(Lanes, "a lane that draws nothing is captured at its control's
         CHECK(apart(before, render(), 0, 8) == 0);
     }
 }
+
+TEST_CASE_FIXTURE(Lanes, "an automation item's points are listed as they are set") {
+    run("env.add", R"({"track":"tr_1","param":"volume","points":[]})");
+    run("autoitem.add",
+        R"({"env":"en_1","length":4,"points":[{"beat":0,"value":-9,"shape":"bezier","tension":0.5},{"beat":1,"value":-3,"shape":"square"},{"beat":3,"value":-6}]})");
+    const model::Id item{model::Kind::AutoItem, 1};
+    const auto points = app->head().autoItems.find(item)->points;
+    REQUIRE(points[0].shape == model::PointShape::Bezier);
+    const auto listed = run("autoitem.list")["items"].asArray()[0]["points"];
+    run("autoitem.set", json::Value::object({{"item", "ai_1"}, {"points", listed}}));
+    CHECK(app->head().autoItems.find(item)->points == points);
+}

@@ -79,8 +79,15 @@ Result<std::vector<model::EnvPoint>> itemPoints(EngineApp& app, const model::Ses
 
 json::Value itemJson(Id id, const model::AutomationItem& ai) {
     json::Value points = json::Value::array();
-    for (const auto& p : ai.points)
-        points.push_back(json::Value::object({{"beat", p.pos}, {"value", p.value}}));
+    for (const auto& p : ai.points) {
+        // As autoitem.set takes them, so that a list that is read, changed and set keeps its
+        // curves.
+        auto point = json::Value::object({{"beat", p.pos}, {"value", p.value}});
+        if (p.shape != model::PointShape::Linear)
+            point["shape"] = model::schemaOf<model::PointShape>().encode(p.shape);
+        if (p.tension != 0) point["tension"] = p.tension;
+        points.push_back(std::move(point));
+    }
     return json::Value::object({{"id", id.str()},
                                 {"env", ai.envelope.str()},
                                 {"position", ai.position},
