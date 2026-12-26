@@ -341,8 +341,8 @@ What takes a while goes on in the background while you work. The status line say
 stops it.
 
 **Item** in the menu bar has the rest: **Export…** saves the raw audio or a MIDI file, **Timebase…** decides
-whether an item follows beats or the clock when the tempo changes (audio in beats is stretched), and **Delete take** and **Keep only the
-selected take** tidy up.
+whether an item follows beats or the clock when the tempo changes (audio in beats is stretched), and **Delete take**
+and **Keep only the selected take** tidy up.
 
 ### Takes
 
