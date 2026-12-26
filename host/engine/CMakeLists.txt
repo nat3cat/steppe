@@ -582,7 +582,7 @@ endforeach()
 # and no page may be missing when it is.
 foreach(_audio audio_warp clip_player clip_player_fade_out clip_player_live clip_player_rate
         clip_player_rate_stretch device_transitions freeze launch_unheard_f6 offline playrate
-        realtime_mix realtime_plans take_comp)
+        realtime_mix realtime_plans recorded_together take_comp warped_loops)
   add_test(NAME engine.disk-audio.${_audio}
     COMMAND engine.tests "-sf=*/test_${_audio}.cpp,*\\test_${_audio}.cpp")
   set_tests_properties(engine.disk-audio.${_audio} PROPERTIES LABELS "engine;rt;gcc-skip" TIMEOUT 1200
