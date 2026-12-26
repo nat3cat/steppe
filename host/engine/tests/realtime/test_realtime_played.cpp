@@ -69,13 +69,13 @@ struct Player {
         REQUIRE(engine.load(s));
         REQUIRE(engine.awaitPlan());
     }
+    // Once the callback has entered the epoch of a move, no further before the
+    // renderer has placed it.
     void runTo(std::int64_t frame) {
-        const auto left = frame - rig.backend.cycles() * kBlock;
-        if (left <= 0) return;
-        if (engine.transport().playing)
-            runFrames(engine, rig.backend, options, left, kBlock);
-        else
-            rig.backend.run((left + kBlock - 1) / kBlock);
+        if (frame <= at()) return;
+        if (EngineTestAccess::rtEpoch(engine) != EngineTestAccess::epoch(engine))
+            rig.backend.run(1);
+        if (frame > at()) runFrames(engine, rig.backend, options, frame - at(), kBlock);
     }
     std::vector<float> finish() {
         runTo(frames);
@@ -360,6 +360,7 @@ TEST_CASE("played: a strip's controllers, the song's told from the player's") {
     PlayerControls controls;
     const auto back = [&] {
         std::vector<Message> out;
+        out.reserve(16 * 11);  // before the audio thread's code fills it
         controls.putBack(
             [&](std::uint8_t a, std::uint8_t b, std::uint8_t c) { out.push_back({a, b, c}); });
         return out;
