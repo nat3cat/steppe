@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <map>
 #include <mutex>
+#include <random>
 
 #include "arrange/audio_edit.h"
 #include "generated_media.h"
@@ -201,6 +202,61 @@ TEST_CASE("the Item menu inserts a stretch marker at the cursor and skips MIDI")
     CHECK_FALSE(
         ui::menuItems(*f.root->find("item.menu"))[menuIndex(f, "Add stretch marker at cursor")]
             .enabled);
+}
+
+TEST_CASE("the Item menu says whether files were recorded together, and changes it") {
+    Fixture f;
+    if (!f.ok) return;
+    std::vector<model::Id> items;
+    for (const float level : {.1f, .2f, .3f}) {
+        audio::AudioData tone;
+        tone.channels.assign(1, std::vector<float>(24000, level));
+        const auto file = f.dir / ("mic" + std::to_string(items.size()) + ".wav");
+        REQUIRE(audio::writeWav(file, tone));
+        const auto args = json::Value::object({{"track", f.item(f.itemOnRow(0)).track.str()},
+                                               {"position", 100 + 4. * double(items.size())},
+                                               {"audio_file", file.string()}});
+        const auto added = requireValue(f.dispatcher->execute({"item.add", args, kUser}));
+        items.push_back(*model::Id::parse(added.find("item")->asString()));
+    }
+    f.sync();
+    auto& gestures = f.view->gestures();
+    // What the row is for a selection, and then what clicking it did to the first file.
+    const auto row = [&](std::vector<model::Id> selection) {
+        gestures.select(selection);
+        barMenu(f, selection.front());
+        const auto rows = ui::menuItems(*f.root->find("item.menu"));
+        const ui::MenuItem found = rows[menuIndex(f, "Recorded together")];
+        f.root->closePopups();
+        return std::pair(found.enabled, found.checked);
+    };
+    const auto click = [&](std::vector<model::Id> selection) {
+        gestures.select(selection);
+        barMenu(f, selection.front());
+        pick(f, "Recorded together");
+    };
+    const std::pair off(true, false), on(true, true), none(false, false);
+    CHECK(row({items[0]}) == none);
+    CHECK(row({items[0], items[1]}) == off);
+    CHECK(row({f.itemOnRow(1, true)}) == none);
+    const auto steps = f.steps();
+    click({items[0], items[1], f.itemOnRow(1, true)});  // MIDI has none
+    CHECK(f.steps() == steps + 1);
+    CHECK(row({items[0], items[1]}) == on);
+    CHECK(row({items[0]}) == on);
+    CHECK(row(items) == off);
+    gestures.select({items[0], items[1]});
+    barMenu(f, items[0]);
+    gui::test::snapshot(*f.root, "recorded-together-menu.png");
+    f.root->closePopups();
+    click(items);
+    CHECK(row(items) == on);
+    click({items[2]});  // it alone leaves
+    CHECK(row({items[2]}) == none);
+    CHECK(row({items[0], items[1]}) == on);
+    click({items[0], items[1]});
+    CHECK(row({items[0], items[1]}) == off);
+    CHECK(f.steps() == steps + 4);
 }
 
 TEST_CASE("arrange menu consolidates audio and heals compatible splits with shared enablement") {
@@ -672,6 +728,20 @@ TEST_CASE("imported files are one undo step, and whoever asked hears how it went
     CHECK(f.app->head().items.size() == items + 2);
     CHECK(f.app->head().tracks.size() == tracks + 1);
     CHECK(f.steps() == steps + 1);
+
+    // Two microphones hear one sound.
+    said.clear();
+    std::minstd_rand random(1);
+    for (const char* name : {"near.wav", "far.wav"}) {
+        tone.channels.assign(1, std::vector<float>(96000));
+        random.seed(1);
+        const float level = name[0] == 'n' ? .5f : .1f;
+        for (float& v : tone.channels[0]) v = level * float(random() % 1000) / 1000;
+        REQUIRE(audio::writeWav(f.dir / name, tone));
+    }
+    edits.import({f.dir / "near.wav", f.dir / "far.wav"}, {}, 2);
+    f.finish(edits);
+    CHECK(said == std::vector<std::string>{"Imported 2 files. 2 files linked as one recording"});
 
     said.clear();
     edits.import({f.dir / "gone.wav"}, {}, 0);

@@ -5,15 +5,52 @@
 #include "drag_tool.h"
 
 #include <algorithm>
+#include <set>
 
 #include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/follow.h"
 #include "supple/model/freeze.h"
+#include "supple/model/recordings.h"
 #include "supple/ui/root.h"
 #include "supple/views/object_name.h"
 
 namespace supple::views {
+
+namespace {
+// Checked where the files that these items or clips play are one recording, so that they are
+// stretched together; it parts them again. One item can only leave the others of its file's.
+ui::MenuItem recordedTogether(ItemGestures& g, const model::Session& s,
+                              const std::vector<model::Id>& owners) {
+    json::Value names = json::Value::array();
+    std::set<model::Id> files;
+    for (const model::Id id : owners) {
+        const model::Clip* clip = s.clips.find(id);
+        const model::Take* take =
+            clip ? model::activeTake(s, clip) : model::activeTake(s, s.items.find(id));
+        if (!take || !take->source || !s.media.contains(*take->source)) continue;
+        files.insert(*take->source);
+        names.push_back(id.str());
+    }
+    const bool one = model::recordedTogether(s, files) &&
+                     (files.size() > 1 || model::recordedWith(s, *files.begin()).size() > 1);
+    const bool open =
+        files.size() == 1 && s.media.find(*files.begin())->recording == model::kRecordingUnknown;
+    EditStep step{one ? "audio.recording.detach" : "audio.recording.join",
+                  json::Value::object({{"items", std::move(names)}})};
+    ui::MenuItem row;
+    row.label = "Recorded together";
+    row.run = [&g, one, step = std::move(step)] {
+        if (!g.run) return;
+        if (auto r = g.run(one ? "Not recorded together" : "Recorded together", {step});
+            !r && g.onError)
+            g.onError(r.error());
+    };
+    row.checked = one;
+    row.enabled = one || open || files.size() > 1;
+    return row;
+}
+}  // namespace
 
 ItemGestures::MenuPlace ItemGestures::placeAt(ui::Point at) const {
     MenuPlace place;
@@ -273,6 +310,7 @@ void ItemMenu::addAudioEdits() {
             return isStored(id) && (!marker || takesMarkerAtCursor(id));
         });
     }
+    rows.push_back(recordedTogether(g_, s_, selection()));
 }
 
 // Whether a stretch marker can go into the item's audio at the playhead.
@@ -441,6 +479,7 @@ std::vector<ui::MenuItem> ItemGestures::clipAudioEdits(const std::vector<model::
     rows.push_back({.label = "Remove warping",
                     .run = [this, audio] { onAudioEdit(audio, "reset", audioGrid); },
                     .enabled = warped});
+    rows.push_back(recordedTogether(*this, s, audio));
     return rows;
 }
 

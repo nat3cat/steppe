@@ -60,7 +60,8 @@ std::string renderNote(const json::Value& result) {
     return more ? first + " (and " + std::to_string(more) + " more)" : first;
 }
 
-// What the files hold and the project does not take over, in the import's own words.
+// What the files hold and the project does not take over, in the import's own words, and how many
+// it linked as microphones of one recording, which Item > Recorded together takes back.
 std::string importNote(const json::Value& result) {
     std::string out;
     if (const json::Value* warnings = result.find("warnings"); warnings && warnings->isArray())
@@ -70,6 +71,13 @@ std::string importNote(const json::Value& result) {
             line[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(line[0])));
             out += (out.empty() ? "" : ". ") + line;
         }
+    if (const json::Value* together = result.find("recorded_together")) {
+        std::size_t files = 0;
+        for (const json::Value& recording : together->asArray()) files += recording.size();
+        out += (out.empty() ? "" : ". ") + std::to_string(files) + " files linked as " +
+               (together->size() == 1 ? "one recording"
+                                      : std::to_string(together->size()) + " recordings");
+    }
     return out;
 }
 

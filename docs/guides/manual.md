@@ -380,8 +380,13 @@ Select audio items and choose from the **Item** menu:
 - **Remove warping** goes back to the original timing and keeps the marks.
 
 Several microphones of one kit use the same hits and are stretched as one, so they stay in phase. Select them
-all. Tracks that were recorded together also stay in phase when you give their items the same speed or pitch in the
-inspector. Items need pitch preservation on.
+all. Items need pitch preservation on.
+
+Tracks that were recorded together also stay in phase when you give their items the same speed or pitch in the
+inspector, and when you delete, mute or print one of them later. Steppe knows this of what it recorded itself. When you
+import files, it links those that are as long as each other and hold the same sound, and the status line says how many.
+For other files, or a project from an older version, select an item of each and choose **Item > Recorded together**. The
+row has a check mark while they are linked. Choose it again to part them.
 
 In a looped item the marks and markers are the same in every pass, and you can drag any of them. **Quantize audio…**
 also makes the loop as long as a whole number of grid steps, so that it stays in time however often it repeats.
@@ -499,8 +504,8 @@ instrument, of its own.
 
 **A loop that isn't on the grid** is fixed as [an item](#timing-audio) is: **Detect hits**, **Quantize audio…** and
 **Remove warping** are in an audio clip's menu, and work on every selected clip, so that microphones of one kit stay in
-phase. Double-click the clip to drag its marks, or right-click its waveform to add a stretch marker. Hold Alt to drag
-off the grid. The grid counts from the start of the clip.
+phase. **Recorded together** is there too. Double-click the clip to drag its marks, or right-click its waveform to add a
+stretch marker. Hold Alt to drag off the grid. The grid counts from the start of the clip.
 
 **A clip carries its key and chords.** Set them in the strip above its notes, or right-click there and take the
 song's at the playhead. With **Follow** on Key or Chords it plays in the harmony of wherever it is started or laid

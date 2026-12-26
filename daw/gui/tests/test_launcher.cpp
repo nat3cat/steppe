@@ -1001,6 +1001,9 @@ TEST_CASE("launcher: an audio clip's menu has the audio edits, of every clip sel
     f.view->gestures().onAudioEdit = [&](const auto& clips, const std::string& operation, double) {
         asked.emplace_back(clips, operation);
     };
+    f.view->gestures().run = [&](const std::string&, const std::vector<views::EditStep>& steps) {
+        return Result<json::Value>(f.exec(steps.at(0).command, *json::write(steps[0].args)));
+    };
     f.view->selectClips(pads);
     f.sync();
     views::LauncherPane& pane = f.view->launcherPane();
@@ -1030,6 +1033,28 @@ TEST_CASE("launcher: an audio clip's menu has the audio edits, of every clip sel
     open("tr_3", 2);
     CHECK(run("launcher.clip.menu", "Detect hits"));
     CHECK(asked.back() == std::pair{std::vector{pads[1]}, std::string("detect")});
+    // Both play one file; with another they can be one recording.
+    f.view->selectClips(pads);
+    open("tr_3", 2);
+    CHECK_FALSE(run("launcher.clip.menu", "Recorded together"));
+    tone.channels[0].assign(96000, .25f);
+    const auto other = f.dir / "other.wav";
+    REQUIRE(audio::writeWav(other, tone));
+    auto add =
+        json::Value::object({{"track", "tr_1"}, {"scene", "sc_3"}, {"audio_file", other.string()}});
+    pads.push_back(*model::Id::parse(f.exec("clip.add", *json::write(add))["clip"].asString()));
+    f.view->selectClips(pads);
+    f.sync();
+    const auto linked = [&] {
+        return std::ranges::count_if(f.app->head().media,
+                                     [](const auto& e) { return !e.value->recording.empty(); });
+    };
+    for (const int files : {2, 0}) {
+        open("tr_3", 2);
+        CHECK(run("launcher.clip.menu", "Recorded together"));
+        f.sync();
+        CHECK(linked() == files);
+    }
     CHECK(f.errors.empty());
 }
 
