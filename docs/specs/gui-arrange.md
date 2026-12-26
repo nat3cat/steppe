@@ -208,8 +208,10 @@ launcher's cells and the audio clip's editor show a take the same way.
   where one of them would pass the start or the minimum length. Every take's
   offset moves by its own play rate. Extending past a take's material leaves
   silence there.
-- A move, copy or trim that makes audio items overlap crossfades both, in the same
-  undo step. Fades set by hand stay.
+- A move, copy, paste or trim that makes audio items overlap crossfades both, and an
+  edit that parts them, or removes one, takes the crossfade back, in the same undo
+  step. A fade is a crossfade's when it is exactly as long as the overlap it lies in;
+  every other was set by hand and stays.
 - A paste keeps the copied items' distances in time and in rows, skips lanes, and
   says how many items found no track. Copying pins the version, so what was copied
   can be pasted after it is changed or undone.

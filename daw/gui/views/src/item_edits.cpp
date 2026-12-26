@@ -3,10 +3,12 @@
 // The edits ItemGestures offers without a drag: the clipboard, splitting,
 // consolidating and deleting items, the selected automation points, and files
 // dropped on the lanes.
+#include "item_crossfades.h"
 #include "item_gestures_internal.h"
 
 #include <algorithm>
 #include <cctype>
+#include <map>
 #include <set>
 
 #include "supple/model/active_take.h"
@@ -35,6 +37,14 @@ Result<model::Id> ItemGestures::newMidiItem(model::Id track, double fromBeat,
     select({*id});
     if (onOpenMidi) onOpenMidi(*id);
     return *id;
+}
+
+std::vector<EditStep> ItemGestures::removals(const std::vector<model::Id>& items) const {
+    std::vector<EditStep> steps;
+    for (const model::Id id : items)
+        steps.push_back({"item.remove", json::Value::object({{"item", id.str()}})});
+    if (autoCrossfade) setFades(takenBack(view_.session(), {items.begin(), items.end()}), steps);
+    return steps;
 }
 
 ItemGestures::Clip ItemGestures::clip() const {
@@ -74,12 +84,9 @@ void ItemGestures::copySelection() {
 Status ItemGestures::cutSelection() {
     Clip c = clip();
     if (c.items.empty() || !run) return {};
-    std::vector<EditStep> steps;
-    for (const auto& e : c.items) {
-        auto args = json::Value::object({{"item", e.item.str()}});
-        steps.push_back({"item.remove", std::move(args)});
-    }
-    auto r = run(c.items.size() == 1 ? "Cut item" : "Cut items", steps);
+    std::vector<model::Id> items;
+    for (const auto& e : c.items) items.push_back(e.item);
+    auto r = run(c.items.size() == 1 ? "Cut item" : "Cut items", removals(items));
     if (!r) return std::move(r).error();
     clipboard_ = std::move(c);
     select({});
@@ -115,7 +122,9 @@ Status ItemGestures::pasteClip(const Clip& c, double atBeat, std::optional<model
                                   track.value_or(c.anchorTrack.value_or(model::Id{})));
     double start = 1e300;
     for (const auto& entry : c.items) start = std::min(start, entry.position);
-    json::Value placements = json::Value::array();
+    const model::Session& s = view_.session();
+    const model::Session& copied = c.pin ? *c.pin : s;
+    std::vector<Placed> placed;
     std::size_t dropped = 0;
     for (const auto& e : c.items) {
         const auto target = (anchor - channels.begin()) + e.channelOffset;
@@ -125,18 +134,41 @@ Status ItemGestures::pasteClip(const Clip& c, double atBeat, std::optional<model
             ++dropped;
             continue;
         }
-        placements.push_back(
-            json::Value::object({{"item", e.item.str()},
-                                 {"track", channels[static_cast<std::size_t>(target)].str()},
-                                 {"position", std::max(0.0, atBeat + (e.position - start))}}));
+        const std::string ref = "copy/" + std::to_string(placed.size());
+        const model::Id to = channels[static_cast<std::size_t>(target)];
+        const double beat = std::max(0.0, atBeat + (e.position - start));
+        if (itemOf(copied, e.item))
+            placed.push_back(placedAt(copied, s, e.item, ref, true, to, beat));
+        else  // removed since, and only the engine still has it
+            placed.push_back({.ref = ref,
+                              .source = e.item,
+                              .copy = true,
+                              .track = to,
+                              .start = beat,
+                              .end = beat,
+                              .fades = false});
     }
     auto args = json::Value::object({{"version", static_cast<std::int64_t>(c.version)}});
-    if (placements.asArray().empty())
+    if (placed.empty())
         return Error("gui.clipboard.targets",
                      "paste dropped " + std::to_string(dropped) + " items: no target track", {},
                      "select a target track with enough tracks below it");
-    args["items"] = std::move(placements);
-    auto r = run(label, {{"item.paste", std::move(args)}});
+    auto fades = autoCrossfade ? crossfades(s, placed) : std::map<std::string, Fades>{};
+    args["items"] = json::Value::array();
+    for (const Placed& p : placed) {
+        auto item = json::Value::object(
+            {{"item", p.source.str()}, {"track", p.track.str()}, {"position", p.start}});
+        if (const auto own = fades.extract(p.ref)) {
+            if (own.mapped().in) item["fade_in"] = *own.mapped().in;
+            if (own.mapped().out) item["fade_out"] = *own.mapped().out;
+        }
+        args["items"].push_back(std::move(item));
+    }
+    // The items they landed on first: the answer read is the last step's.
+    std::vector<EditStep> steps;
+    setFades(fades, steps);
+    steps.push_back({"item.paste", std::move(args)});
+    auto r = run(label, steps);
     if (!r) return std::move(r).error();
     select(idsIn(*r, "items"));
     if (dropped && onError)
@@ -147,12 +179,7 @@ Status ItemGestures::pasteClip(const Clip& c, double atBeat, std::optional<model
 
 Status ItemGestures::deleteSelection() {
     if (selection().empty() || !run) return {};
-    std::vector<EditStep> steps;
-    for (model::Id item : selection()) {
-        auto args = json::Value::object({{"item", item.str()}});
-        steps.push_back({"item.remove", std::move(args)});
-    }
-    auto r = run(selection().size() == 1 ? "Delete item" : "Delete items", steps);
+    auto r = run(selection().size() == 1 ? "Delete item" : "Delete items", removals(selection()));
     if (!r) return r.error();
     select({});
     return {};
@@ -347,10 +374,7 @@ Status ItemGestures::deleteAll() {
     const EnvEdits edits = pointDeletions(&count);
     // The points first: a take envelope goes with its item.
     std::vector<EditStep> steps = pointSteps(edits);
-    for (model::Id item : selection()) {
-        auto args = json::Value::object({{"item", item.str()}});
-        steps.push_back({"item.remove", std::move(args)});
-    }
+    std::ranges::move(removals(selection()), std::back_inserter(steps));
     if (steps.empty()) return {};
     if (auto r = run("Delete items and envelope points", steps); !r) return r.error();
     adoptPoints(edits);

@@ -10,9 +10,9 @@
 #include <tuple>
 
 #include "drag_tool.h"
+#include "item_crossfades.h"
 #include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
-#include "supple/model/note_gain.h"
 #include "supple/ui/canvas.h"
 #include "supple/ui/root.h"
 #include "supple/views/launcher.h"
@@ -61,109 +61,6 @@ LauncherDrop launcherDropItems(const model::Session& s, const TrackLayout& layou
             {id, {static_cast<std::ptrdiff_t>(row) - static_cast<std::ptrdiff_t>(*from), place}});
     }
     return out;
-}
-
-// A finished section has its own attack and release. A split through
-// a note needs an ordinary crossfade, even if both pieces still have code.
-// Use the source interval *after* the gesture, in the old take's clock.
-struct ScoreEdges {
-    bool attack = false, release = false;
-};
-ScoreEdges scoreEdges(const model::Session& s, const model::Item& item, double from, double to) {
-    const auto* take = model::activeTake(s, &item);
-    if (!take || !take->music || !take->source) return {};
-    const auto* media = s.media.find(*take->source);
-    if (!media || media->frames <= 0 || media->sampleRate <= 0 ||
-        media->hash != take->music->outputHash)
-        return {};
-    const model::AudioWarpMap warp(*take, model::loopSeconds(s, item, *take));
-    const double first = warp.sourceAt(from) * media->sampleRate;
-    const double last = warp.sourceAt(to) * media->sampleRate;
-    const double frames = static_cast<double>(media->frames);
-    // A render rounds the requested duration up to a complete frame.
-    if (item.loop)
-        return {std::abs(std::remainder(first, frames)) < 1,
-                std::abs(std::remainder(last, frames)) < 1};
-    return {first<1, last> frames - 1};
-}
-ScoreEdges scoreEdges(const model::Session& s, const model::Item& item) {
-    const auto span = model::itemSpan(s, item);
-    return scoreEdges(s, item, 0, span.endSec - span.startSec);
-}
-
-// Where a gesture puts an item: its reference in the steps (an id, or
-// "$stepN.id" for a copy made by an earlier step), its track and beats.
-struct Placed {
-    std::string ref;
-    std::optional<model::Id> id;
-    model::Id track;
-    double start = 0, end = 0;
-    ScoreEdges edges;
-    bool fades = true;  // MIDI has none
-};
-bool fades(const model::Session& s, const model::Item& item) {
-    return model::playsFades(model::activeTake(s, &item));
-}
-
-Placed moved(const model::Session& s, const model::Item& source, std::string ref,
-             std::optional<model::Id> id, model::Id track, double beat) {
-    auto item = source;
-    model::moveItem(s, item, track, beat);
-    const auto span = model::itemSpan(s, item);
-    return {std::move(ref),
-            id,
-            track,
-            span.startBeat,
-            s.timeMap->beatAt(span.endSec),
-            scoreEdges(s, item, 0, span.endSec - span.startSec),
-            fades(s, item)};
-}
-
-// Crossfades for the overlaps the placed items make with the items they do
-// not move: the earlier item fades out and the later fades in over the
-// overlap (seconds). An item inside another is left alone.
-void addCrossfades(const model::Session& s, const std::vector<Placed>& placed,
-                   std::vector<EditStep>& steps) {
-    if (placed.empty()) return;
-    std::map<model::Id, std::vector<const Placed*>> byTrack;
-    std::set<model::Id> moving;
-    for (const auto& p : placed) {
-        byTrack[p.track].push_back(&p);
-        if (p.id) moving.insert(*p.id);  // a copy can crossfade with its original
-    }
-    std::map<std::string, std::pair<std::optional<double>, std::optional<double>>> made;
-    auto seconds = [&](double a, double b) {
-        return s.timeMap->secondsAt(b) - s.timeMap->secondsAt(a);
-    };
-    // A stationary edge sees placements in gesture order. A placed edge
-    // sees stationary items in id order. The last overlap on each edge wins.
-    for (const auto& e : s.items) {
-        const auto track = byTrack.find(e.value->track);
-        if (track == byTrack.end() || moving.contains(e.id) || !fades(s, *e.value)) continue;
-        const double os = startBeat(s, *e.value), oe = os + lengthBeats(s, *e.value);
-        const auto edges = scoreEdges(s, *e.value);
-        for (const Placed* placement : track->second) {
-            const auto& p = *placement;
-            if (!p.fades) continue;
-            if (os < p.start && p.start < oe && oe < p.end) {  // o, then p
-                if (edges.release && p.edges.attack) continue;
-                const double len = seconds(p.start, oe);
-                made[e.id.str()].second = len;
-                made[p.ref].first = len;
-            } else if (p.start < os && os < p.end && p.end < oe) {  // p, then o
-                if (p.edges.release && edges.attack) continue;
-                const double len = seconds(os, p.end);
-                made[p.ref].second = len;
-                made[e.id.str()].first = len;
-            }
-        }
-    }
-    for (const auto& [ref, fade] : made) {
-        auto args = json::Value::object({{"item", ref}});
-        if (fade.first) args["fade_in"] = *fade.first;
-        if (fade.second) args["fade_out"] = *fade.second;
-        steps.push_back({"item.set", std::move(args)});
-    }
 }
 
 // A drag that holds an item. A click on it selects it.
@@ -262,7 +159,7 @@ class MoveItems : public ItemTool {
                 steps.push_back(
                     {"item.duplicate", json::Value::object({{"item", id.str()}, {"to", to}})});
                 const std::string made = "$step" + std::to_string(steps.size() - 1) + ".id";
-                placed.push_back(moved(s, *it, made, std::nullopt, *track, to));
+                placed.push_back(placedAt(s, s, id, made, true, *track, to));
                 if (crosses)
                     steps.push_back({"item.move", json::Value::object(
                                                       {{"item", made}, {"track", track->str()}})});
@@ -271,10 +168,10 @@ class MoveItems : public ItemTool {
             auto args = json::Value::object({{"item", id.str()}, {"position", to}});
             if (crosses) args["track"] = track->str();
             steps.push_back({"item.move", std::move(args)});
-            placed.push_back(moved(s, *it, id.str(), id, *track, to));
+            placed.push_back(placedAt(s, s, id, id.str(), false, *track, to));
         }
         const bool one = placed.size() == 1;
-        if (g_.autoCrossfade) addCrossfades(s, placed, steps);
+        if (g_.autoCrossfade) setFades(crossfades(s, placed), steps);
         g_.runSteps(copy_ ? (one ? "Copy item" : "Copy items") : (one ? "Move item" : "Move items"),
                     steps);
     }
@@ -444,9 +341,8 @@ class TrimItems : public ItemTool {
                     s.timeMap->secondsAt(start + beats_) - s.timeMap->secondsAt(start);
                 addTakeStarts(*it, shift, steps);
                 const auto span = model::itemSpan(s, *it);
-                placed.push_back({id.str(), id, it->track, start + beats_, start + length,
-                                  scoreEdges(s, *it, shift, span.endSec - span.startSec),
-                                  fades(s, *it)});
+                placed.push_back(trimmed(s, id, start + beats_, start + length, shift,
+                                         span.endSec - span.startSec));
                 continue;
             }
             steps.push_back({"item.set", json::Value::object(
@@ -462,14 +358,13 @@ class TrimItems : public ItemTool {
                 seconds *= rate / take->playrate;
                 stretched = true;
             }
-            placed.push_back({id.str(), id, it->track, start, end, scoreEdges(s, *it, 0, seconds),
-                              fades(s, *it)});
+            placed.push_back(trimmed(s, id, start, end, 0, seconds));
         }
         const std::string what = start_      ? "Trim item start"
                                  : stretched ? "Stretch item"
                                              : "Trim item end";
         const bool one = placed.size() == 1;
-        if (g_.autoCrossfade) addCrossfades(s, placed, steps);
+        if (g_.autoCrossfade) setFades(crossfades(s, placed), steps);
         g_.runSteps(one ? what : what + "s", steps);
     }
 

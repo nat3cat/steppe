@@ -438,6 +438,14 @@ TEST_CASE_FIXTURE(AppRig, "item.paste copies items as they were in a version, ev
     const model::Take& take = *s.takes.find(*item.activeTake);
     REQUIRE(take.source);
     CHECK(s.midi.find(*take.source)->sequence.notes.size() == 3);
+    // Fades given for the place it lands in are in place of its own.
+    auto faded = run("item.paste", std::string(R"({"version": )") + std::to_string(copied) +
+                                       R"(, "items": [{"item": "it_1", "track": "tr_2",
+                                           "position": 16, "fade_in": 0, "fade_out": 0.5}]})");
+    const model::Item& there =
+        *app->head().items.find(*model::Id::parse(faded["items"].at(0).asString()));
+    CHECK(there.fadeIn.length == 0);
+    CHECK(there.fadeOut.length == 0.5);
     // Errors: a version that does not exist, a buss, an item not in that version.
     CHECK_FALSE(d.execute({"item.paste", j(R"({"version": 999999, "items": []})"), kTest}));
     run("track.add", R"({"name": "Bus", "type": "buss"})");

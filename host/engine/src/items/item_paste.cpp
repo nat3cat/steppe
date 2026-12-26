@@ -20,6 +20,7 @@ namespace {
 struct PastePlacement {
     std::string item, track;
     double position = 0;
+    std::optional<double> fadeIn, fadeOut;
 };
 
 struct Binding {
@@ -46,6 +47,10 @@ schema::Schema<ItemPasteArgs> pasteSchema(bool receipt) {
             .field("item", &PastePlacement::item, receipt ? schema::string() : timelineItemArg())
             .field("track", &PastePlacement::track, idArg("tr", "Track"))
             .field("position", &PastePlacement::position, schema::number().min(0))
+            .field("fade_in", &PastePlacement::fadeIn,
+                   schema::number().min(0).doc("Seconds, in place of the item's own."))
+            .field("fade_out", &PastePlacement::fadeOut,
+                   schema::number().min(0).doc("Seconds, in place of the item's own."))
             .build();
     auto args = schema::object<ItemPasteArgs>("item_paste_args");
     args.field("version", &ItemPasteArgs::version, schema::integer().min(1));
@@ -256,6 +261,8 @@ class ItemPaster {
         model::Item copy = original;
         copy.track = *track;
         model::placeItem(now_, copy, p.position, lengthAt(original, p.position));
+        if (p.fadeIn) copy.fadeIn.length = *p.fadeIn;
+        if (p.fadeOut) copy.fadeOut.length = *p.fadeOut;
         copy.takes.clear();
         copy.activeTake.reset();
         for (Id id : original.takes) {
@@ -345,8 +352,9 @@ void registerItemPaste(cmd::Registry& registry) {
     c.description =
         "version: where the items are read (default: now) — a GUI copy or cut remembers the "
         "version, so a paste reproduces the items as copied even after they were removed or "
-        "edited. items: [{item, track, position}] (beats; channels only). Takes, fades, "
-        "take FX and MIDI are copied; missing audio sources are restored. A paste across branches "
+        "edited. items: [{item, track, position, fade_in?, fade_out?}] (beats; channels only). "
+        "Takes, fades, take FX and MIDI are copied; missing audio sources are restored. A paste "
+        "across branches "
         "keeps score inputs by value. Only a matching origin can be refreshed. A changed or "
         "unrelated MIDI pool becomes an independent copy.";
     c.tags = {"item"};

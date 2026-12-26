@@ -344,6 +344,8 @@ class ItemGestures {
         std::vector<Entry> items;
     } clipboard_;
     Clip clip() const;  // the selection as a clip of the shown version
+    // Removes items; those they crossfaded with lose the fade.
+    std::vector<EditStep> removals(const std::vector<model::Id>& items) const;
     Status pasteClip(const Clip& clip, double atBeat, std::optional<model::Id> track,
                      const std::string& label);
     ui::Root* root_ = nullptr;

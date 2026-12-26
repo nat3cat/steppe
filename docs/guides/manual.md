@@ -320,7 +320,8 @@ let go.
 | `Ctrl+D` | Duplicate behind itself |
 | `Ctrl+A` | Select all |
 
-Audio items that overlap crossfade by themselves. Drag the two corners to change it.
+Audio items that overlap crossfade by themselves, and stop when you part them. Drag the two corners to change it; a
+fade that you set stays.
 
 **Gain** in the inspector makes an item or a clip louder or softer. On MIDI it changes how hard the notes are played,
 so how much louder that sounds is up to the instrument. The notes in the editor keep their velocities.

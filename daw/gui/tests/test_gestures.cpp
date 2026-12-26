@@ -418,6 +418,150 @@ TEST_CASE("arrange gestures: a move that overlaps another item crossfades both o
     CHECK(f.item(a).fadeOut.length == doctest::Approx(overlap));  // unchanged
 }
 
+namespace {
+// Two audio items on the first row, `b` dragged over the end of `a`.
+struct Overlap {
+    Fixture& f;
+    model::Id a, b;
+    double apart = 0, together = 0, seconds = 0;  // where b was, is, and how long both sound
+
+    explicit Overlap(Fixture& fixture) : f(fixture), a(f.itemOnRow(0)), b(copyBehind(f, a, 4)) {
+        set(a, "fade_out", 0);
+        set(b, "fade_in", 0);
+        apart = f.item(b).position;
+        const double end = f.item(a).position + f.item(a).length;
+        together = end - 4;
+        moveTo(f, b, together);
+        const auto& map = *f.app->head().timeMap;
+        seconds = map.secondsAt(end) - map.secondsAt(together);
+        check(seconds, seconds);
+    }
+    void set(model::Id item, const char* member, double value) {
+        REQUIRE(f.dispatcher->execute(
+            {"item.set", json::Value::object({{"item", item.str()}, {member, value}}), kUser}));
+        f.sync();
+    }
+    void check(double out, double in) {
+        CHECK(f.item(a).fadeOut.length == doctest::Approx(out));
+        if (f.app->head().items.contains(b)) CHECK(f.item(b).fadeIn.length == doctest::Approx(in));
+    }
+};
+}  // namespace
+
+TEST_CASE("arrange gestures: a crossfade is taken back when its items part") {
+    Fixture f;
+    if (!f.ok) return;
+    auto& g = f.view->gestures();
+    REQUIRE(f.dispatcher->execute(
+        {"track.add", json::Value::object({{"name", "Empty"}, {"index", 1}}), kUser}));
+    f.sync();
+    Overlap o(f);
+    const auto steps = f.steps();
+    const ui::Rect r = f.rectOf(o.b);
+    const float y = r.y + r.h / 2, beat = f.beatPx();
+    SUBCASE("moved away") { moveTo(f, o.b, o.apart); }
+    SUBCASE("moved to another track") {
+        const float x = r.x + 24;
+        f.drag({x, y}, {x, f.view->rowRect(1).y + r.h / 2});
+        REQUIRE(f.item(o.b).track != f.item(o.a).track);
+    }
+    SUBCASE("trimmed off") {
+        f.drag({r.x + 2, y}, {r.x + 2 + 5 * beat, y});
+        REQUIRE(f.item(o.b).position >= o.together + 4);
+    }
+    SUBCASE("deleted") {
+        g.select({o.b});
+        REQUIRE(g.deleteSelection());
+    }
+    SUBCASE("deleted with the selected points") {
+        g.select({o.b});
+        REQUIRE(g.deleteAll());
+    }
+    SUBCASE("cut") {
+        g.select({o.b});
+        REQUIRE(g.cutSelection());
+    }
+    f.sync();
+    o.check(0, 0);
+    CHECK(f.steps() == steps + 1);
+    REQUIRE(f.dispatcher->execute({"history.undo", json::Value::object(), kUser}));
+    f.sync();
+    o.check(o.seconds, o.seconds);
+}
+
+TEST_CASE("arrange gestures: what is no crossfade of the program's stays when items part") {
+    Fixture f;
+    if (!f.ok) return;
+    auto& g = f.view->gestures();
+    Overlap o(f);
+    SUBCASE("a fade set by hand") {
+        o.set(o.a, "fade_out", o.seconds / 3);
+        moveTo(f, o.b, o.apart);
+        o.check(o.seconds / 3, 0);
+    }
+    SUBCASE("a crossfade whose items move together") {
+        const double at = f.item(o.a).position;
+        g.select({o.a, o.b});
+        const ui::Rect r = f.rectOf(o.a);
+        f.drag({r.x + 24, r.y + r.h / 2}, {r.x + 24 + 4 * f.beatPx(), r.y + r.h / 2});
+        REQUIRE(f.item(o.a).position > at);
+        o.check(o.seconds, o.seconds);
+    }
+    SUBCASE("with automatic crossfades off") {
+        g.autoCrossfade = false;
+        moveTo(f, o.b, o.apart);
+        o.check(o.seconds, o.seconds);
+        g.select({o.b});
+        REQUIRE(g.deleteSelection());
+        o.check(o.seconds, 0);
+    }
+    SUBCASE("the partner of an item that is locked") {
+        REQUIRE(f.dispatcher->execute(
+            {"item.set", json::Value::object({{"item", o.a.str()}, {"locked", true}}), kUser}));
+        f.sync();
+        moveTo(f, o.b, o.apart);
+        o.check(o.seconds, 0);
+    }
+}
+
+TEST_CASE("arrange gestures: a pasted item crossfades with what it lands on, and no other") {
+    Fixture f;
+    if (!f.ok) return;
+    auto& g = f.view->gestures();
+    g.pinVersion = [&](std::uint64_t version) { return f.app->versions().pin(version); };
+    Overlap o(f);
+    const model::Id track = f.item(o.a).track;
+    g.select({o.b});
+    g.copySelection();
+    const auto steps = f.steps();
+    const double end = f.item(o.b).position + f.item(o.b).length;
+    // Where nothing is, the copy has no fade left of its item's crossfade.
+    REQUIRE(g.paste(end + 8, track));
+    f.sync();
+    REQUIRE(g.selection().size() == 1);
+    CHECK(f.item(g.selection().front()).fadeIn.length == 0);
+    o.check(o.seconds, o.seconds);
+    // Over the end of an item, both fade.
+    REQUIRE(g.paste(end - 2, track));
+    f.sync();
+    const auto& map = *f.app->head().timeMap;
+    const double seconds = map.secondsAt(end) - map.secondsAt(end - 2);
+    CHECK(f.item(o.b).fadeOut.length == doctest::Approx(seconds));
+    CHECK(f.item(g.selection().front()).fadeIn.length == doctest::Approx(seconds));
+    CHECK(f.steps() == steps + 2);
+    // Cut and put back where it was, it is as it was.
+    REQUIRE(f.dispatcher->execute({"history.undo", json::Value::object(), kUser}));
+    f.sync();
+    g.select({o.b});
+    REQUIRE(g.cutSelection());
+    f.sync();
+    CHECK(f.item(o.a).fadeOut.length == 0);
+    REQUIRE(g.paste(o.together, track));
+    f.sync();
+    CHECK(f.item(o.a).fadeOut.length == doctest::Approx(o.seconds));
+    CHECK(f.item(g.selection().front()).fadeIn.length == doctest::Approx(o.seconds));
+}
+
 TEST_CASE("arrange gestures: MIDI has no fades, so an overlap with it makes none") {
     Fixture f;
     if (!f.ok) return;
