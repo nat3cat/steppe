@@ -11,6 +11,11 @@
 
 namespace supple::model {
 namespace {
+// Of a sample: what is closer is one place. Whole samples can't be compared, since a place between
+// two of them is one or the other by the rounding of what it was computed from.
+constexpr double kSample = .5;
+constexpr double kBeats = 1e-9;  // a rounding
+
 Error incompatible(std::string reason, std::string code = "item.heal_incompatible") {
     return Error(
         std::move(code), std::move(reason), "/items",
@@ -65,7 +70,7 @@ Status joinEnvelopes(const Session& s, Id first, Id next, double shift, bool rel
         }
         if (left.points.empty() && right.points.empty()) continue;
         if (left.points.empty() || right.points.empty() || right.points.front().pos != 0 ||
-            (left.points.back().pos != shift && left.points.size() != 1) ||
+            (std::abs(left.points.back().pos - shift) > kBeats && left.points.size() != 1) ||
             left.points.back().value != right.points.front().value)
             return incompatible("take envelope seam is not continuous", "item.heal_envelope");
         const auto segment =
@@ -108,7 +113,7 @@ Status joinEnvelopes(const Session& s, Id first, Id next, double shift, bool rel
     return {};
 }
 Status sameTake(const Session& s, const Take& first, const Take& previous, const Take& current,
-                double delta, double rightStart, double loop) {
+                double delta, double loop) {
     if (!first.source || first.source != current.source || first.source->kind != Kind::Media ||
         !s.media.contains(*first.source))
         return incompatible("corresponding takes need the same audio source");
@@ -118,19 +123,19 @@ Status sameTake(const Session& s, const Take& first, const Take& previous, const
     rebaseAudioTake(expected, delta, loop);
     const double speed = audioSpeed(current);
     const double rate = s.project->sampleRate;
-    if (time::samplesAt(expected.startOffset, rate / speed) !=
-            time::samplesAt(current.startOffset, rate / speed) ||
+    if (std::abs(expected.startOffset - current.startOffset) * rate / speed >= kSample ||
         expected.stretchMarkers.size() != current.stretchMarkers.size())
         return incompatible("source offsets or stretch maps are not contiguous");
     for (std::size_t i = 0; i < expected.stretchMarkers.size(); ++i) {
         const auto& a = expected.stretchMarkers[i];
         const auto& b = current.stretchMarkers[i];
-        if (a.sourcePos != b.sourcePos || a.slope != b.slope ||
-            time::samplesAt(a.itemPos + rightStart, rate) !=
-                time::samplesAt(b.itemPos + rightStart, rate))
+        if (std::abs(a.sourcePos - b.sourcePos) * rate / speed >= kSample || a.slope != b.slope ||
+            std::abs(a.itemPos - b.itemPos) * rate >= kSample)
             return incompatible("stretch maps differ across the seam");
     }
-    auto a = toJson(first), b = toJson(current);
+    Take same = current;
+    if (sameSpeed(first, current)) same.playrate = first.playrate;
+    auto a = toJson(first), b = toJson(same);
     for (const char* key : {"start_offset", "stretch_markers", "warp_peers", "chain"}) {
         a.asObject().erase(key);
         b.asObject().erase(key);
@@ -183,20 +188,20 @@ Result<std::vector<HealGroup>> healingGroups(const Session& s, std::span<const I
             const auto& item = *s.items.find(ids[i]);
             const auto left = itemSpan(s, previous), right = itemSpan(s, item);
             const double rate = s.project->sampleRate;
-            const auto seam = time::samplesAt(left.endSec, rate),
-                       start = time::samplesAt(right.startSec, rate);
-            if (start > seam || right.endSec <= left.endSec)
+            const double overlap = left.endSec - right.startSec;
+            if (overlap * rate <= -kSample || right.endSec <= left.endSec)
                 return incompatible("pieces have a gap, are nested or were moved");
-            if (start < seam) {
-                const double overlap = left.endSec - right.startSec;
+            if (overlap * rate >= kSample) {
                 const double nominalStart =
                     i > 1 ? itemSpan(s, *s.items.find(ids[i - 2])).endSec : left.startSec;
                 const auto fade = [&](const Fade& value) {
                     return value.shape == FadeShape::Linear && value.curve == 0 &&
-                           time::samplesAt(value.length, rate) == seam - start;
+                           std::abs(value.length - overlap) * rate < 1;
                 };
-                if (overlap > .05 + 1 / rate || !fade(previous.fadeOut) || !fade(item.fadeIn) ||
-                    overlap > (left.endSec - nominalStart) / 2 + 1 / rate)
+                // A slower tempo since has made it longer, with the audio.
+                const double speed = std::min(1.0, audioSpeed(*s.takes.find(*first.activeTake)));
+                if (overlap * speed > .05 + 1 / rate || !fade(previous.fadeOut) ||
+                    !fade(item.fadeIn) || overlap > (left.endSec - nominalStart) / 2 + 1 / rate)
                     return incompatible("overlap is not an unchanged Slice-at-hits crossfade");
             } else if (previous.fadeOut.length != 0 || item.fadeIn.length != 0) {
                 return incompatible("touching pieces have authored interior fades");
@@ -207,13 +212,16 @@ Result<std::vector<HealGroup>> healingGroups(const Session& s, std::span<const I
                 !item.activeTake ||
                 item.takes[static_cast<std::size_t>(active)] != *item.activeTake)
                 return incompatible("item lanes, groups, controls or take layouts differ");
-            const double shift = s.timeMap->beatAt(left.endSec) - firstSpan.startBeat;
+            // Curves were cut at the beat of the seam.
+            const double seam =
+                overlap * rate < kSample ? right.startBeat : s.timeMap->beatAt(left.endSec);
+            const double shift = seam - firstSpan.startBeat;
             for (std::size_t t = 0; t < first.takes.size(); ++t) {
                 const auto& base = *s.takes.find(first.takes[t]);
                 const auto& prior = *s.takes.find(previous.takes[t]);
                 const auto& next = *s.takes.find(item.takes[t]);
                 SUPPLE_TRY(sameTake(s, base, prior, next, right.startSec - left.startSec,
-                                    right.startSec, loopSeconds(s, previous, prior)));
+                                    loopSeconds(s, previous, prior)));
                 SUPPLE_TRY(joinEnvelopes(s, first.takes[t], item.takes[t], shift, true, recovered));
                 for (std::size_t f = 0; f < base.chain.size(); ++f)
                     SUPPLE_TRY(joinEnvelopes(s, base.chain[f], next.chain[f], 0, false, recovered));

@@ -12,8 +12,14 @@ namespace supple::model {
 double audioSpeed(const Take& take);
 Status validateWarpMap(const Take& take, std::string path = {});
 bool activeWarp(const Take& take);
+// Whether two takes play at one speed and pitch. Speeds that came out of a calculation, as a new
+// tempo's do, may differ by its rounding, which even a day of audio does not make a frame of.
+bool sameSpeed(const Take& a, const Take& b);
 // Whether the markers are the same, wherever the first is in the source and in the item.
 bool sameShape(const std::vector<StretchMarker>& a, const std::vector<StretchMarker>& b);
+// How far apart two warped files of one recording may be read and still go through one stretcher,
+// in seconds: a slip that puts two microphones in phase.
+inline constexpr double kMostSlip = .1;
 // Whether audio that keeps its pitch at this speed, or is transposed by these
 // semitones, needs a stretcher.
 bool needsStretcher(double playrate, double pitch);

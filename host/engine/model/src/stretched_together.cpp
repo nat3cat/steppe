@@ -13,7 +13,6 @@
 namespace supple::model {
 
 namespace {
-constexpr double kSlip = .1;    // seconds: a slip that puts two microphones in phase
 constexpr double kSame = 1e-6;  // seconds, far less than a frame
 
 const MediaSource* mediaOf(const Session& s, const Take& take) {
@@ -80,17 +79,15 @@ bool StretchedTogether::alikeInClips(Id one, Id other) const {
     const auto same = [](double p, double q) { return std::abs(p - q) < 1e-9; };  // seconds
     return x.mode == y.mode && same(v.period, w.period) && v.looping == w.looping &&
            same(v.from, w.from) && same(v.length, w.length) &&
-           v.begins.has_value() == w.begins.has_value() && a.playrate == b.playrate &&
-           a.pitch == b.pitch && same(loopSeconds(session_, x, a), loopSeconds(session_, y, b)) &&
+           v.begins.has_value() == w.begins.has_value() && sameSpeed(a, b) &&
+           same(loopSeconds(session_, x, a), loopSeconds(session_, y, b)) &&
            same(a.stretchMarkers.front().itemPos, b.stretchMarkers.front().itemPos) &&
            sameShape(a.stretchMarkers, b.stretchMarkers);
 }
 
 bool StretchedTogether::alike(Id one, Id other) const {
     const Take &a = *session_.takes.find(one), &b = *session_.takes.find(other);
-    if (a.playrate != b.playrate || a.pitch != b.pitch || !stretched(b) ||
-        activeWarp(a) != activeWarp(b))
-        return false;
+    if (!sameSpeed(a, b) || !stretched(b) || activeWarp(a) != activeWarp(b)) return false;
     if (!activeWarp(a)) return true;
     const auto itemOf = [&](Id take) {
         const auto owner = owners_->of(take);
@@ -135,8 +132,9 @@ void StretchedTogether::warped(Id asked, StretchedRun& run) const {
             std::lower_bound(places.begin(), places.end(), std::pair(markerOf(id).sourcePos, id));
         if (at == places.end() || at->second != id) continue;  // one before it took them all
         auto first = at, last = std::next(at);
-        while (first != places.begin() && first->first - std::prev(first)->first <= kSlip) --first;
-        while (last != places.end() && last->first - std::prev(last)->first <= kSlip) ++last;
+        while (first != places.begin() && first->first - std::prev(first)->first <= kMostSlip)
+            --first;
+        while (last != places.end() && last->first - std::prev(last)->first <= kMostSlip) ++last;
         for (auto place = first; place != last; ++place) add(place->second);
         places.erase(first, last);
     }

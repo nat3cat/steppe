@@ -213,7 +213,7 @@ bool sameMap(const Take& left, const Take& right, double apart, double rate) {
     return std::equal(left.stretchMarkers.begin(), left.stretchMarkers.end(),
                       right.stretchMarkers.begin(), right.stretchMarkers.end(),
                       [&](const StretchMarker& a, const StretchMarker& b) {
-                          return a.sourcePos == b.sourcePos &&
+                          return std::fabs(a.sourcePos - b.sourcePos) < 1e-9 &&
                                  std::fabs(a.itemPos - apart - b.itemPos) * rate < 0.5;
                       });
 }
@@ -243,7 +243,9 @@ bool joinablePieces(const Session& s, Id left, Id right) {
             x->chain.size() != y->chain.size() || !sameMap(*x, *y, apart, rate) ||
             !samePeerPlaces(s, *x, *y))
             return false;
-        auto a = toJson(*x), b = toJson(*y);
+        Take same = *y;
+        if (audio && sameSpeed(*x, *y)) same.playrate = x->playrate;
+        auto a = toJson(*x), b = toJson(same);
         for (const char* key :
              {"start_offset", "stretch_markers", "warp_peers", "chain", "source"}) {
             a.asObject().erase(key);

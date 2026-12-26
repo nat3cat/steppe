@@ -58,9 +58,10 @@ beat but lasts in seconds. A beat is a quarter note, whatever the meter.
 **Audio in beats is stretched with the tempo**, if the command that changes it is told so (`audio: "stretch"` of
 `tempo.set` and `transport.playrate.apply-to-tempo`; the interface says it). Every beat of the item then plays the audio
 it did, at the same pitch, and its fades are as many beats long: the takes get another `playrate`, and stretch markers
-where the tempo changes inside the item. A loop and a take that doesn't keep its pitch have none, so they are stretched
-evenly, with a warning. Without the argument audio keeps its speed, and `tempo.audio` names the items that no longer
-last as long as their audio did (`model::followTempo`, `host/engine/tests/edits/test_tempo_follow.cpp`).
+where the tempo changes inside the item, or inside another that plays a file of the same recording at that time. A loop
+and a take that doesn't keep its pitch have none, so they are stretched evenly, with a warning. Without the argument
+audio keeps its speed, and `tempo.audio` names the items that no longer last as long as their audio did
+(`model::followTempo`, `host/engine/tests/edits/test_tempo_follow.cpp`).
 
 **The transport's places are in the project's timebase.** With `beats` the loop, the punch range, the position and the
 one that stop returns to stay on their beats when the tempo changes, also while the song plays (`TransportControl`,
@@ -258,8 +259,8 @@ Items can be printed, joined, quantized and written to a file. What the results 
   was made of. The branch's own state from before the print tells that too, since another build may have described the
   same material otherwise.
 - `item.heal` undoes a cut and nothing else. The pieces must read one source continuously, to the sample, and agree in
-  everything but their edges. The exception is the overlap that slicing made, of at most 50 ms. Anything else is
-  refused with the advice to consolidate.
+  everything but their edges. The exception is the overlap that slicing made, of at most 50 ms of the recording.
+  Anything else is refused with the advice to consolidate.
 - **`item.split` can look for a zero crossing**, at most 100 ms back, in the audio as the take plays it. In silence, or
   without a crossing, it cuts where it was asked. History keeps the beat it found, and so a merge need not search.
 - **A split, a trim and a change of rate leave the sound where it was**: they move the source offset and the stretch

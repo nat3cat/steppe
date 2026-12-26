@@ -164,7 +164,9 @@ of more files, the rest go through another. Takes belong together in three ways:
   project, which no edit takes out. So printing, deleting or muting one microphone, or playing it at another speed,
   doesn't change how the others sound, and they still fit the print.
 - **It doesn't matter where their items begin and end**, so trimming, splitting or comping one of them keeps the phase.
-  Whatever renders or compares a part of the project (a stem, a freeze, a print) takes in all of them.
+  Audio that is stretched to a new tempo stays together too: those that sound at once get one map, made for all the
+  beats that they play (`model::followTempo`). Whatever renders or compares a part of the project (a stem, a freeze, a
+  print) takes in all of them.
 - Without markers the files are stretched whole. With markers the buffer begins at the first of them, or with the
   earliest item before it, and each take begins at its own frame of it. It ends with the last item. One of more than
   2^24 samples goes on to the end of the files, so that a long recording is stretched once for every later trim.

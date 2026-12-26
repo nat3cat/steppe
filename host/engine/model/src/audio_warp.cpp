@@ -40,6 +40,9 @@ bool activeWarp(const Take& t) {
     return !t.stretchMarkers.empty() && t.preservePitch && t.pitchMode == "signalsmith" &&
            static_cast<bool>(validateWarpMap(t));
 }
+bool sameSpeed(const Take& a, const Take& b) {
+    return a.pitch == b.pitch && std::abs(a.playrate - b.playrate) <= 1e-12 * a.playrate;
+}
 bool sameShape(const std::vector<StretchMarker>& a, const std::vector<StretchMarker>& b) {
     const auto same = [](double x, double y) { return std::abs(x - y) < 1e-9; };  // seconds
     return std::equal(
@@ -151,7 +154,7 @@ bool warpAlike(const Session& s, const Item& itemA, const Take& a, const Item& i
     const auto same = [](double x, double y) { return std::abs(x - y) < 1e-9; };
     // Those that loop go round together: their audio is equally long.
     if (itemA.loop != itemB.loop || loopSeconds(s, itemA, a) != loopSeconds(s, itemB, b) ||
-        !activeWarp(a) || !activeWarp(b) || a.playrate != b.playrate || a.pitch != b.pitch ||
+        !activeWarp(a) || !activeWarp(b) || !sameSpeed(a, b) ||
         a.stretchMarkers.size() != b.stretchMarkers.size())
         return false;
     const auto x = itemSpan(s, itemA), y = itemSpan(s, itemB);

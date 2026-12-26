@@ -4,6 +4,7 @@
 #include <supple/audio/audio_file.h>
 #include <supple/engine/offline.h>
 #include <supple/model/audio_warp.h>
+#include <supple/model/comp.h>
 #include <supple/model/schemas.h>
 #include <supple/model/tempo_follow.h>
 
@@ -122,6 +123,71 @@ TEST_CASE("the pieces of a split item play on without a gap at another tempo") {
     const auto& right = h.take(3);
     CHECK(std::abs(h.sourceAt(1.3) - right.startOffset) < 1 / 96000.);
     CHECK(h.sourceAt(4, 3) == doctest::Approx(2));
+}
+
+TEST_CASE("the pieces of a split item are still one's after the tempo was another") {
+    std::string split = R"({"item":"it_2","at":3})";
+    std::vector<std::string> tempi = {"100", "97.3", "113.7", "126", "90"};
+    SUBCASE("at one speed") {}
+    SUBCASE("a sixteenth note long") { split = R"({"item":"it_2","at":0.25})"; }
+    SUBCASE("along markers") { split = R"({"item":"it_2","at":1.1})"; }
+    std::string curve;
+    SUBCASE("under a curve") {
+        curve = R"({"take":"tk_2","param":"volume",)"
+                R"("points":[{"beat":0,"value":-4},{"beat":4,"value":0}]})";
+    }
+    for (const std::string& bpm : tempi) {
+        CAPTURE(bpm);
+        Song h;
+        if (!curve.empty()) h.run("env.add", curve);
+        if (split.find("1.1") != std::string::npos)
+            h.run("take.stretch.add", R"({"take":"tk_2","source_pos":0.55,"item_pos":0.5})");
+        const auto whole = model::toJson(h.take());
+        h.run("item.split", split);
+        const auto together = [&] {
+            CHECK(model::sameSpeed(h.take(2), h.take(3)));
+            if (curve.empty())
+                CHECK(model::joinablePieces(h.app->head(), {Kind::Item, 2}, {Kind::Item, 3}));
+            h.run("item.heal", R"({"items":["it_2","it_3"]})");
+            CHECK(h.item().length == doctest::Approx(4));
+            CHECK(h.sourceAt(4) == doctest::Approx(2));
+            for (const auto& e : h.app->head().envelopes) CHECK(e.value->points.size() == 2);
+            REQUIRE(h.app->history().undo());
+        };
+        h.tempo(R"([{"beat":0,"bpm":)" + bpm + "}]");
+        together();
+        // At its own speed again it plays its own samples.
+        h.tempo(R"([{"beat":0,"bpm":120}])");
+        CHECK(h.take(2).playrate == 1);
+        CHECK(h.take(3).playrate == 1);
+        together();
+        h.run("item.heal", R"({"items":["it_2","it_3"]})");
+        if (h.take().stretchMarkers.empty()) CHECK(bool(model::toJson(h.take()) == whole));
+    }
+}
+
+TEST_CASE("the slices of an item are still one's after the tempo was another") {
+    for (const char* bpm : {"97.3", "60", "131"}) {
+        CAPTURE(bpm);
+        Song h;
+        h.run("take.hits.set", R"({"take":"tk_2","positions":[0.5,1]})");
+        h.run("audio.quantize", R"({"items":["it_2"],"grid":0.5,"mode":"slice","crossfade":0.03})");
+        REQUIRE(h.app->head().items.size() == 3);
+        h.tempo(R"([{"beat":0,"bpm":)" + std::string(bpm) + "}]");
+        h.run("item.heal", R"({"items":["it_2","it_3","it_4"]})");
+        CHECK(h.item().length == doctest::Approx(4));
+        CHECK(h.sourceAt(4) == doctest::Approx(2));
+    }
+}
+
+TEST_CASE("the pieces of an item are captured as one clip at another tempo") {
+    Song h;
+    h.run("item.split", R"({"item":"it_2","at":3})");
+    h.tempo(R"([{"beat":0,"bpm":97.3}])");
+    h.run("region.add", R"({"start":0,"end":4})");
+    h.run("scene.capture", R"({"region":"rg_1"})");
+    REQUIRE(h.app->head().clips.size() == 1);
+    CHECK(model::clipWholeBeats(h.app->head(), *h.app->head().clips.begin()->value) == 4);
 }
 
 TEST_CASE("audio that is placed or measured in time is left alone, and a locked item follows") {

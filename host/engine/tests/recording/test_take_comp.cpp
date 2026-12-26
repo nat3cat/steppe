@@ -1067,6 +1067,26 @@ TEST_CASE("take.comp.get says when the seams of a run are not all alike") {
             CHECK(pieces[i + 1].fadeIn == doctest::Approx(.012));
         }
     }
+    SUBCASE("a comp that a new tempo stretched is edited as before: its pieces join again") {
+        for (const char* bpm : {"80", "97.3", "113.7"})
+            for (const char* crossfade : {"0", "0.02"}) {
+                CAPTURE(bpm);
+                CAPTURE(crossfade);
+                CompFixture f;
+                f.run("take.comp",
+                      std::string(R"({"item":"it_1","crossfade":)") + crossfade + R"(,"spans":[
+                          {"from":0.5,"to":1.1111,"index":0},{"from":1.50004,"to":2.5001,"index":1},
+                          {"from":2.7001,"to":3.1001,"index":0}]})");
+                REQUIRE(f.pieces().size() == 7);
+                f.run("tempo.set", std::string(R"({"points":[{"beat":0,"bpm":)") + bpm +
+                                       R"(}],"audio":"stretch"})");
+                CHECK(f.run("take.comp.get", R"({"item":"it_1"})").find("pieces")->size() == 7);
+                f.run("take.comp", R"({"item":"it_1","spans":[{"from":0.2,"to":3,"index":2}]})");
+                CHECK(f.pieces().size() == 3);
+                f.run("take.comp", R"({"item":"it_1","spans":[{"from":0,"to":4,"index":1}]})");
+                CHECK(f.pieces().size() == 1);
+            }
+    }
     SUBCASE("a comp as take.comp made it is uniform, and so is one with a clamped seam") {
         CompFixture f;
         f.run("take.comp", spans);

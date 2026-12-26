@@ -141,7 +141,7 @@ class HitQuantizer {
         const AudioSpan own = audioSpan(s_, id, t);
         SUPPLE_TRY(checkWarpable(s_, *ownerActiveTake(s_, id)));
         if (own.start != span_.start || own.from != span_.from || own.seconds != span_.seconds ||
-            t.playrate != base.playrate || t.pitch != base.pitch)
+            !model::sameSpeed(t, base))
             return Error("audio.alignment",
                          "selected audio must have aligned spans, rates and pitch", "/items",
                          "align or trim the items and match take rates and pitch first");

@@ -213,6 +213,50 @@ TEST_CASE("the inverse of a recording made with it silences it, stretched or not
     CHECK(peak(m.render(), .351) < 1e-6);
 }
 
+TEST_CASE("microphones stay in phase at another tempo, wherever their items begin and end") {
+    Mics m;  // at 120 BPM
+    double speed = 1;
+    SUBCASE("as recorded") { m.record(); }
+    SUBCASE("at a speed") {
+        m.record();
+        speed = .9;
+        m.slowDown(speed);
+    }
+    SUBCASE("along markers") { m.record(kChased); }
+    // The distant one's beats 0.7 to 2.6 and 4.1 to 5, in two pieces each.
+    for (const char* at : {R"({"item":"it_2","at":0.7})", R"({"item":"it_3","at":1.9})",
+                           R"({"item":"it_4","at":2.6})", R"({"item":"it_5","at":4.1})",
+                           R"({"item":"it_6","at":5})"})
+        m.run("item.split", at);
+    for (const char* gone : {"it_2", "it_5", "it_7"})
+        m.run("item.remove", R"({"item":")" + std::string(gone) + "\"}");
+    for (const char* points :
+         {R"([{"beat":0,"bpm":97.3}])", R"([{"beat":0,"bpm":113.7}])",
+          // A change where only the close one plays, one where both do, and one all the way.
+          R"([{"beat":0,"bpm":120},{"beat":3.2,"bpm":90}])",
+          R"([{"beat":0,"bpm":120},{"beat":1.5,"bpm":80},{"beat":4.5,"bpm":131}])",
+          R"([{"beat":0,"bpm":90,"ramp":true},{"beat":8,"bpm":140}])"}) {
+        CAPTURE(points);
+        m.run("tempo.set", R"({"audio":"stretch","points":)" + std::string(points) + "}");
+        const auto& map = *m.app->head().timeMap;
+        const auto apart = m.render(kFar, 5), both = m.render({}, 5);
+        for (const auto& [from, to] : {std::pair(.7, 2.6), std::pair(4.1, 5.)}) {
+            const double first = map.secondsAt(from) + .001, last = map.secondsAt(to) - .001;
+            CHECK(peak(apart, first, last) > .05);
+            CHECK(peak(both, first, last) < 1e-6);
+        }
+        // Each beat plays what it did.
+        const auto playsAt = [&](unsigned item, double beat) {
+            const auto& s = m.app->head();
+            const auto& it = *s.items.find({Kind::Item, item});
+            return model::audioSourceAt(*s.takes.find(*it.activeTake),
+                                        map.secondsAt(beat) - model::itemSpan(s, it).startSec);
+        };
+        CHECK(std::abs(playsAt(1, 2) - playsAt(4, 2)) < .001);
+        REQUIRE(m.app->history().undo());
+    }
+}
+
 TEST_CASE("files recorded together stay so in every render and in both executors") {
     Mics m;
     SUBCASE("at a speed") {
