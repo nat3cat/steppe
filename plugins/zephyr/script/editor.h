@@ -51,7 +51,7 @@ void tabs(Canvas& g) {
         const double x = 221.0 + 110.0 * j;
         const bool current = instrument.index() == j;
         if (current) {
-            g.linearGradient(0, 17, 0, 51, 0xF9DDAB, 0xDCB57C);
+            g.linearGradient(0, 17, 0, 51, 0xe6c388, 0xc59b5d);
             g.fillRoundRect(x + 5.0, 16.0, 100.0, 35.0, 6.5);
             g.setStroke(0xFFEDC9, 0.65);
             g.stroke();
@@ -160,11 +160,11 @@ void keyboard(Canvas& g) {
                 const int lit = power > 0.015 ? kGold : kSea;
                 g.linearGradient(x, y, x, y + h, blend(0x1D3531, lit, 0.38), lit);
             } else if (black) {
-                g.linearGradient(x, y, x, y + h, 0x080E0D, native ? 0x303835 : 0x1E2726);
+                g.linearGradient(x, y, x, y + h, 0x080E0D, native ? 0x212a26 : 0x141b1a);
             } else if (native) {
-                g.linearGradient(x, y, x, y + h, 0xA3A497, kPaper);
+                g.linearGradient(x, y, x, y + h, 0x53645d, 0x70766a);
             } else {
-                g.linearGradient(x, y, x, y + h, 0x5A6560, 0x98A199);
+                g.linearGradient(x, y, x, y + h, 0x374843, 0x495750);
             }
             g.fillRoundRect(x, y - 2, w, h + 2.0, black ? 2.0 : 1.6);
             if (black) {
@@ -172,7 +172,7 @@ void keyboard(Canvas& g) {
                 g.stroke();
                 hairline(g, x + 1.6, x + w - 1.6, y + h - 3.5, kPaper, 0.32);
             } else if (key % 12 == 0) {
-                g.fillStyle(0x343B35);
+                g.fillStyle(power > 0.015 || hoverKey == key ? 0x16221d : kPaper);
                 fillNote(g, key, x + w * 0.5, y + h - 11.3);
             }
         }

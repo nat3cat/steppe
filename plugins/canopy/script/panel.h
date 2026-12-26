@@ -163,7 +163,7 @@ void tabs(Canvas& g, int id, int value, int over, bool focus) {
         const double l = x + w * i;
         const double cx = l + 0.5 * w;
         if (selected) {
-            g.linearGradient(0, y, 0, y + h, 0xFDE0A3, 0xDBA962);
+            g.linearGradient(0, y, 0, y + h, 0xe6b76f, 0xc98c46);
             g.fillRoundRect(l + 0.8, y + 0.8, w - 1.6, h - 1.6, 4.6);
         } else if (over == i) {
             g.fillStyle(0x2D453E);

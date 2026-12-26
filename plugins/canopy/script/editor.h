@@ -238,11 +238,11 @@ void keyboard(Canvas& g) {
             if (hit)
                 g.linearGradient(0, y, 0, y + h, 0x9D5B2B, gold);
             else if (hoverKey == i)
-                g.fillStyle(black ? 0x735137 : straw);
+                g.fillStyle(black ? 0x996342 : 0xb5b590);
             else if (black)
-                g.linearGradient(0, y, 0, y + h, 0x09100E, 0x28332F);
+                g.linearGradient(0, y, 0, y + h, 0x09100E, 0x1e2624);
             else
-                g.linearGradient(0, y, 0, y + h, 0xABA895, 0xF6EEDB);
+                g.linearGradient(0, y, 0, y + h, 0x495c51, 0x707265);
             g.fillRoundRect(l, y, w, h, 1.6);
             if (black) {
                 g.setStroke(hit ? straw : 0x435248, 0.9);
@@ -250,7 +250,7 @@ void keyboard(Canvas& g) {
             } else if (i % 12 == 0) {
                 g.align(TextAlign::Center, TextBaseline::Middle);
                 g.monoFont(10.5);
-                g.fillStyle(0x3D453F);
+                g.fillStyle(hit || hoverKey == i ? 0x101714 : ivory);
                 fillNote(g, lowKey + i, l + 0.5 * w, y + h - 9);
             }
         }
