@@ -107,6 +107,10 @@ class MediaCache {
   public:
     MediaCache() : MediaCache(defaults()) {}
     explicit MediaCache(MediaCacheOptions options) : options_(std::move(options)) {}
+    // For a job that renders parts of one project, one after the other. What it stretches
+    // together for one of them is kept for the others, and nothing is made again that
+    // `known` has, which is what the project plays from, for as long as it does.
+    static std::shared_ptr<MediaCache> ofJob(std::shared_ptr<const PreparedSources> known);
 
     // Gives a private cache decoded audio that has no file yet (a take rendered
     // for a preview): every use whose contentHash is `hash` builds from `data`
@@ -172,6 +176,8 @@ class MediaCache {
     // known by before it had a hash moves to it.
     Result<std::string> keyOf(const File& file, double rate, const MediaVariant& variant);
     Audio live(const std::string& key);
+    // What the project plays under this key.
+    Audio known(const std::string& key) const;
     Result<Audio> open(const File& file, double rate, const MediaVariant& variant,
                        const std::function<bool()>& cancelled);
     // What is live already, else held.
@@ -181,12 +187,14 @@ class MediaCache {
     // Held, or streamed where `streamed` asks for it and the cache folder allows.
     Result<Audio> source(const File& file, double rate, const MediaVariant& variant, bool streamed,
                          double samples, const std::function<bool()>& cancelled);
-    // One for each of its inputs; null for one no take plays, or that can't be read,
+    // One for each of its inputs; null for one that isn't played, or that can't be read,
     // which is noted in the bundle.
     Result<std::vector<Audio>> stretch(Bundle& bundle, double rate, bool streamed,
                                        const std::function<bool()>& cancelled);
 
     MediaCacheOptions options_;
+    bool ofJob_ = false;
+    std::map<std::uint64_t, std::weak_ptr<const detail::SourceAudio>> known_;  // by content
     std::map<std::string, std::shared_ptr<const audio::AudioData>> supplied_;  // by identity
     std::map<std::string, std::weak_ptr<const audio::AudioData>> decoded_;
     std::map<std::string, std::shared_ptr<const audio::AudioData>> entries_;

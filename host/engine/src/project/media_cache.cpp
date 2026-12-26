@@ -131,14 +131,16 @@ struct OpenedFile {
     std::int64_t frames = 0;
     bool truncated = false;
 };
-// The converted files `names`, as sources. One that does not hold what it should
-// is made again, once.
+// The converted files `names`, as sources, or the first `needed` of them. One that does
+// not hold what it should is made again, once.
 Result<std::vector<OpenedFile>> converted(const std::filesystem::path& folder,
                                           const std::vector<std::string>& names, double bytes,
-                                          const detail::AudioFiles::Make& make) {
+                                          const detail::AudioFiles::Make& make,
+                                          std::size_t needed = SIZE_MAX) {
     detail::AudioFiles cache(folder.empty() ? detail::AudioFiles::userFolder() : folder);
     for (int attempt = 0;; ++attempt) {
-        auto files = cache.files(names, static_cast<std::uint64_t>(std::max(bytes, 0.)), make);
+        auto files =
+            cache.files(names, static_cast<std::uint64_t>(std::max(bytes, 0.)), make, needed);
         if (!files) return std::move(files).error();
         std::vector<OpenedFile> opened;
         std::optional<Error> bad;
@@ -334,6 +336,23 @@ Result<std::string> MediaCache::keyOf(const File& file, double rate, const Media
     return key;
 }
 
+std::shared_ptr<MediaCache> MediaCache::ofJob(std::shared_ptr<const PreparedSources> known) {
+    auto cache = std::make_shared<MediaCache>();
+    cache->ofJob_ = true;
+    if (known)
+        for (const auto& [take, source] : known->takes)
+            if (source.data && source.data->content() != 0)
+                cache->known_.emplace(source.data->content(), source.data);
+    return cache;
+}
+
+MediaCache::Audio MediaCache::known(const std::string& key) const {
+    if (known_.empty()) return nullptr;
+    const auto it = known_.find(detail::contentId(key));
+    auto audio = it == known_.end() ? nullptr : it->second.lock();
+    return audio && !(audio->stream() && audio->stream()->failed()) ? audio : nullptr;
+}
+
 MediaCache::Audio MediaCache::live(const std::string& key) {
     const auto it = live_.find(key);
     auto audio = it == live_.end() ? nullptr : it->second.lock();
@@ -348,6 +367,7 @@ Result<MediaCache::Audio> MediaCache::hold(const File& file, double rate,
     const auto key = keyOf(file, rate, variant);
     if (!key) return key.error();
     if (auto audio = live(*key)) return audio;
+    if (auto audio = known(*key)) return audio;
     auto data = get(file.path, rate, variant, file.hash);
     if (!data) return data.error();
     auto audio = std::make_shared<const SourceAudio>(std::move(*data), detail::contentId(*key));
@@ -361,6 +381,7 @@ Result<MediaCache::Audio> MediaCache::stream(const File& file, double rate,
     const auto key = keyOf(file, rate, variant);
     if (!key) return key.error();
     if (auto audio = live(*key); audio && audio->stream()) return audio;
+    if (auto audio = known(*key)) return audio;
     OpenedFile opened;
     double target = 0;
     if (variant.stretch()) {
@@ -655,7 +676,8 @@ class MediaCache::Bundle {
         double startOffset = 0;  // where it is when `map` is at its own
         double samples = 0;      // of its plain variant
         model::Id source{};
-        bool played = true;          // by one of the takes; else it only has a say
+        bool played = true;          // by one of the takes; else it only has a say,
+        bool later = false;          // or another render of the job may play it
         std::optional<Error> error;  // it can't be read, and the others go without it
     };
     struct Play {
@@ -733,6 +755,9 @@ Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, doubl
         auto audio = live(output(p));
         // Recordings get their hashes once they are written, while they already play.
         if (!audio) audio = live(unhashed + "#" + std::to_string(p));
+        if (!audio) audio = known(output(p));
+        if (const auto kept = entries_.find(output(p)); !audio && kept != entries_.end())
+            audio = std::make_shared<const SourceAudio>(kept->second, detail::contentId(output(p)));
         if (audio) live_.insert_or_assign(output(p), audio);
         complete = complete && audio;
         give(p, std::move(audio));
@@ -788,22 +813,30 @@ Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, doubl
     const auto speed = map.playrate;
     if (bundle.whole && !(static_cast<double>(longest) / speed <= kMostStreamedFrames))
         return tooLong();
-    std::vector<std::size_t> played;
-    double samples = 0;
+    // What is played now, then what is later.
+    std::vector<std::size_t> made;
+    std::size_t played = 0;
+    double samples = 0, needed = 0;  // of all of them, and of what is played now
     for (std::size_t p = 0; p < parts.size(); ++p) {
         Part& part = parts[p];
         part.frames = bundle.whole ? stretchedFrames(part.audio->frames(), speed)
                                    : static_cast<std::int64_t>(bundle.frames);
-        if (!part.input->played) continue;
-        played.push_back(p);
-        samples += static_cast<double>(part.frames) * static_cast<double>(part.audio->channels());
+        if (!part.input->played && !part.input->later) continue;
+        made.insert(
+            part.input->played ? made.begin() + static_cast<std::ptrdiff_t>(played++) : made.end(),
+            p);
+        const double gives =
+            static_cast<double>(part.frames) * static_cast<double>(part.audio->channels());
+        samples += gives;
+        if (part.input->played) needed += gives;
     }
+    std::size_t making = made.size();  // of them, from the first on
     // Hands each part its channels, as far as it goes.
     const auto render = [&](const auto& write) -> Status {
         std::int64_t done = 0;
         const FrameOutput each = [&](const float* const* run, std::size_t count) -> Status {
-            for (std::size_t k = 0; k < played.size(); ++k) {
-                const Part& part = parts[played[k]];
+            for (std::size_t k = 0; k < making; ++k) {
+                const Part& part = parts[made[k]];
                 const auto left = std::max<std::int64_t>(0, part.frames - done);
                 const std::size_t here = std::min(count, static_cast<std::size_t>(left));
                 if (here > 0) SUPPLE_TRY(write(k, part, run + part.firstChannel, here));
@@ -825,23 +858,25 @@ Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, doubl
     };
     if (streamed) {
         std::vector<std::string> names;
-        for (const std::size_t p : played) names.push_back(lasting + "#" + std::to_string(p));
-        auto files =
-            converted(options_.folder, names, samples * sizeof(float),
-                      [&](std::span<detail::AudioFiles::Output> outputs) -> Status {
-                          for (std::size_t k = 0; k < played.size(); ++k)
-                              SUPPLE_TRY(outputs[k].open(rate, parts[played[k]].audio->channels()));
-                          std::vector<float> scratch;
-                          return render([&](std::size_t k, const Part& part,
-                                            const float* const* run, std::size_t count) {
-                              return append(outputs[k].writer, run, 0, part.audio->channels(),
-                                            count, scratch);
-                          });
-                      });
+        for (const std::size_t p : made) names.push_back(lasting + "#" + std::to_string(p));
+        auto files = converted(
+            options_.folder, names, samples * sizeof(float),
+            [&](std::span<detail::AudioFiles::Output> outputs) -> Status {
+                making = outputs.size();
+                for (std::size_t k = 0; k < making; ++k)
+                    SUPPLE_TRY(outputs[k].open(rate, parts[made[k]].audio->channels()));
+                std::vector<float> scratch;
+                return render([&](std::size_t k, const Part& part, const float* const* run,
+                                  std::size_t count) {
+                    return append(outputs[k].writer, run, 0, part.audio->channels(), count,
+                                  scratch);
+                });
+            },
+            played);
         if (files) {
-            for (std::size_t k = 0; k < played.size(); ++k) {
+            for (std::size_t k = 0; k < played; ++k) {
                 OpenedFile& file = (*files)[k];
-                const std::size_t p = played[k];
+                const std::size_t p = made[k];
                 keep(p, std::make_shared<const SourceAudio>(
                             std::make_shared<DiskStream>(reader(), std::move(file.pages),
                                                          file.channels, file.frames),
@@ -849,12 +884,12 @@ Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, doubl
             }
             return out;
         }
-        if (files.error().code != "media.cache" ||
-            bundle.samples > static_cast<double>(options_.holdAtMost))
-            return std::move(files).error();
+        const auto most = static_cast<double>(options_.holdAtMost);
+        if (files.error().code != "media.cache" || needed > most) return std::move(files).error();
+        making = samples > most ? played : made.size();
     }
     std::vector<std::shared_ptr<audio::AudioData>> held;
-    for (const std::size_t p : played) {
+    for (const std::size_t p : std::span(made).first(making)) {
         auto data = std::make_shared<audio::AudioData>();
         data->sampleRate = rate;
         data->truncated = truncated(parts[p]);
@@ -868,9 +903,11 @@ Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, doubl
             held[k]->channels[c].insert(held[k]->channels[c].end(), run[c], run[c] + count);
         return okStatus();
     }));
-    for (std::size_t k = 0; k < played.size(); ++k)
-        keep(played[k],
-             std::make_shared<const SourceAudio>(std::move(held[k]), content(played[k])));
+    for (std::size_t k = 0; k < making; ++k) {
+        const std::shared_ptr<const audio::AudioData> data = std::move(held[k]);
+        if (ofJob_) entries_.insert_or_assign(output(made[k]), data);
+        if (k < played) keep(made[k], std::make_shared<const SourceAudio>(data, content(made[k])));
+    }
     return out;
 }
 
@@ -997,16 +1034,20 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
                                           samplesOf(md, 1),
                                           file.source,
                                           false,
+                                          false,
                                           {}});
         }
         for (std::size_t i = 0; i < run.takes.size(); ++i) {
             const auto& [take, file] = run.takes[i];
             planned.insert(take);
-            if (!playing.contains(take)) continue;
+            const bool now = playing.contains(take);
+            if (!now && !ofJob_) continue;
             Bundle& bundle = made[in[file]];
             Bundle::Input& input = bundle.inputs[at[file]];
-            bundle.plays.push_back({take, at[file], spans[i].first - all.first});
-            if (std::exchange(input.played, true)) continue;
+            const bool counted = input.played || input.later;
+            (now ? input.played : input.later) = true;
+            if (now) bundle.plays.push_back({take, at[file], spans[i].first - all.first});
+            if (counted) continue;
             const model::MediaSource& md = *s.media.find(run.files[file].source);
             bundle.samples += warped ? frames * md.channels : samplesOf(md, variantOf(map).speed());
         }
@@ -1052,8 +1093,13 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
                 return Error("warp.peers", "warp peer has no audio source", {},
                              "choose audio takes");
             bundle.plays.push_back({peerId, bundle.inputs.size(), 0});
-            bundle.inputs.push_back(
-                {fileOf(*media), peer->startOffset, samplesOf(*media, 1), *peer->source, true, {}});
+            bundle.inputs.push_back({fileOf(*media),
+                                     peer->startOffset,
+                                     samplesOf(*media, 1),
+                                     *peer->source,
+                                     true,
+                                     false,
+                                     {}});
             bundle.samples += bundle.frames * media->channels;
             planned.insert(peerId);
         }

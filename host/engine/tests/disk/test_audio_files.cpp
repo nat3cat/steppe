@@ -104,6 +104,32 @@ TEST_CASE("a folder that cannot take the audio says so") {
     CHECK(made == 0);
 }
 
+TEST_CASE("audio that is not needed yet is made along if there is room for it") {
+    const engine_fixture::ProcessTempDir dir("supple-audio-files-along-", true);
+    AudioFiles files(dir.path, {.spare = 0});
+    const auto there = [&] {
+        std::string out;
+        for (const char* name : {"a", "b", "c", "d"})
+            if (fs::exists(files.pathOf(name))) out += name;
+        return out;
+    };
+    int made = 0;
+    const auto make = [&](std::initializer_list<const char*> asked, std::uint64_t bytes) {
+        return requireValue(files.files(names(asked), bytes, constant(1, &made), 1)).size();
+    };
+    CHECK(make({"a", "b"}, 2 * kBytes) == 1);
+    CHECK(there() == "ab");
+    CHECK(make({"b", "c"}, 2 * kBytes) == 1);  // c isn't missed
+    CHECK(there() == "ab");
+    CHECK(made == 1);
+    // All four would take more than there is, and the one that is needed doesn't.
+    const auto free = fs::space(dir.path).available;
+    CHECK(make({"c", "d", "a", "b"}, free / 2 * 4) == 1);
+    CHECK(fs::exists(files.pathOf("c")));
+    CHECK_FALSE(fs::exists(files.pathOf("d")));
+    CHECK(made == 2);
+}
+
 TEST_CASE("what was used last stays when the cache is full") {
     const engine_fixture::ProcessTempDir dir("supple-audio-files-prune-");
     AudioFiles files(dir.path, {.bytes = 3 * kBytes + kBytes / 2});

@@ -25,6 +25,8 @@ struct RenderHost {
     LoadOverrides overrides;
     std::shared_ptr<const rack::Catalog> modules;
     std::filesystem::path projectDir;
+    // What the renders of one job have in common, one after the other.
+    std::shared_ptr<MediaCache> media;
 
     // `plugins`: whether there are any in what it will render. The first look at the
     // catalogue is a scan, which a render without them doesn't wait for.

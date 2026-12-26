@@ -43,13 +43,14 @@ class AudioFiles {
         std::filesystem::path path;
         Status open(double sampleRate, std::size_t channels);
     };
-    // Opens and writes every output.
+    // Opens and writes every output, one for each name from the first on.
     using Make = std::function<Status(std::span<Output> outputs)>;
     // The files for these names, made if one is missing; they hold about `bytes`
     // together. A name says everything the samples depend on. "media.cache" when
-    // they cannot be written, else `make`'s own error.
+    // they cannot be written, else `make`'s own error. Those after the first `needed` are
+    // made along with these if there is room, and are not returned.
     Result<std::vector<AudioFile>> files(std::span<const std::string> names, std::uint64_t bytes,
-                                         const Make& make);
+                                         const Make& make, std::size_t needed = SIZE_MAX);
     // `file` turned out not to hold what it was written with.
     void discard(const AudioFile& file);
 

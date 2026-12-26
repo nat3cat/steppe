@@ -14,11 +14,13 @@
 #include <vector>
 
 #include "../../../../tests/file_platform.h"
+#include "disk/disk_audio.h"
 #include "disk/slow_disk.h"
 #include "disk/source_audio.h"
 #include "engine_fixture.h"
 #include "realtime/realtime_common.h"
 #include "recording/recorded_together.h"
+#include "render/render_host.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/sha256.h"
 #include "supple/engine/app.h"
@@ -442,6 +444,63 @@ TEST_CASE("a missing file that has a say is named, and nothing else is refused f
     CHECK(out.warnings[0].find("near.wav") != std::string::npos);
     m.finish(m.run("item.consolidate", R"({"items":["it_2"]})"));
     CHECK(furthest(m.render(), out.audio.channels[0]) < 1e-6);
+}
+
+TEST_CASE("the renders of one job stretch what was recorded together once") {
+    for (const bool warped : {false, true})
+        for (const bool played : {false, true}) {
+            CAPTURE(warped);
+            CAPTURE(played);
+            Mics m(.03);
+            if (warped)
+                m.record(kChased);
+            else
+                m.record();
+            if (!warped) m.slowDown(.8);
+            const auto close = m.render(kNear), distant = m.render(kFar);
+            if (played)
+                REQUIRE(m.app->media().prepareSources(m.app->head(), m.app->projectDir(), kRate));
+            const auto host = requireValue(RenderHost::of(*m.app, false));
+            const auto stem = [&](Id track) {
+                auto out = requireValue(host.render(
+                    m.app->head(), {.startSeconds = 0, .endSeconds = 4, .track = track}));
+                CHECK(out.warnings.empty());
+                return std::move(out.audio.channels[0]);
+            };
+            const auto lose = [&] {  // what isn't there can't be made again
+                for (const char* name : {"near.wav", "far.wav"})
+                    fs::remove(m.app->mediaDir() / "rec" / name);
+            };
+            if (played) lose();  // and what the project plays need not be made
+            CHECK(stem(kNear) == close);
+            lose();
+            CHECK(stem(kFar) == distant);
+            CHECK(stem(kNear) == close);
+        }
+}
+
+TEST_CASE("a stem writes what the next one plays of a long recording") {
+    Mics m(.03);
+    m.record();
+    m.slowDown(.8);
+    const SlowDisk disk("recorded-together-stems-");
+    const auto stem = [&](Id track) {
+        const auto usual = std::exchange(MediaCacheTestAccess::defaults(), disk.streamed());
+        const auto host = requireValue(RenderHost::of(*m.app, false));
+        MediaCacheTestAccess::defaults() = usual;
+        return requireValue(
+                   host.render(m.app->head(), {.startSeconds = 0, .endSeconds = 4, .track = track}))
+            .audio.channels[0];
+    };
+    CHECK(stem(kNear) == m.render(kNear));
+    const auto written = [&] {
+        const fs::directory_iterator files(disk.folder.path / "cache");
+        return std::count_if(begin(files), end(files),
+                             [](const auto& file) { return file.is_regular_file(); });
+    };
+    CHECK(written() == 2);
+    CHECK(stem(kFar) == m.render(kFar));
+    CHECK(written() == 2);
 }
 
 TEST_CASE("clips play files recorded together in phase") {

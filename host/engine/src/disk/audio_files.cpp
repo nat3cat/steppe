@@ -110,12 +110,15 @@ fs::path AudioFiles::pathOf(const std::string& name) const {
 void AudioFiles::discard(const AudioFile& file) { inUse().remove(file); }
 
 Result<std::vector<AudioFile>> AudioFiles::files(std::span<const std::string> names,
-                                                 std::uint64_t bytes, const Make& make) {
+                                                 std::uint64_t bytes, const Make& make,
+                                                 std::size_t needed) {
     if (folder_.empty()) return unwritable("there is no cache folder");
+    needed = std::min(needed, names.size());
     std::vector<AudioFile> files;
     const auto take = [&] {
         files.clear();
-        for (const std::string& name : names) files.push_back(inUse().take(pathOf(name)));
+        for (const std::string& name : names.first(needed))
+            files.push_back(inUse().take(pathOf(name)));
         return std::find(files.begin(), files.end(), nullptr) == files.end();
     };
     std::error_code ec;
@@ -128,7 +131,14 @@ Result<std::vector<AudioFile>> AudioFiles::files(std::span<const std::string> na
     if (ec) return unwritable(ec.message());
     prune(bytes);
     const auto space = fs::space(folder_, ec);
-    if (!ec && space.available < bytes + limits_.spare) return unwritable("the disk is full");
+    const auto fits = [&](std::uint64_t size) {
+        return ec || space.available >= size + limits_.spare;
+    };
+    if (!fits(bytes)) {
+        if (needed == names.size() || !fits(bytes / names.size() * needed))
+            return unwritable("the disk is full");
+        names = names.first(needed);
+    }
 
     struct Outputs {
         std::vector<Output> all;

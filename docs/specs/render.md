@@ -28,6 +28,9 @@ renders can run side by side.
   sound different from what was mixed. One that can only run in real time is never told. Only the files of
   `render.mix`, `render.stems` and `render.regions` can be asked for this. A listening render, a comparison, a
   freeze, an analysis and a capture are always as played.
+- **The renders of one job share their sources** (`RenderHost`). What
+  [goes through one stretcher](playrate.md#stretched-together) is stretched once for all stems, although each of them
+  plays one file of it, and what the project plays at the moment isn't prepared again.
 - A render begins as a seek to its start does: with the notes and controllers that
   [hold there](midi.md#starting-in-the-middle), the notes from their attack. Tails of what sounded before aren't
   heard.

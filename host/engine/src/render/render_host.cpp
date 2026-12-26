@@ -22,6 +22,7 @@ Result<RenderHost> RenderHost::of(EngineApp& app, bool plugins) {
     host.overrides = app.plugins().overrides();
     host.modules = app.modules();
     host.projectDir = app.projectDir();
+    host.media = MediaCache::ofJob(app.media().sources());
     return host;
 }
 
@@ -29,7 +30,10 @@ Result<OfflineResult> RenderHost::render(const model::Session& session,
                                          OfflineSettings settings) const {
     settings.modules = modules;
     settings.projectDir = projectDir;
-    return renderSnapshot(session, std::move(settings), catalogue, identity, overrides);
+    settings.media = media.get();
+    auto rendered = renderSnapshot(session, std::move(settings), catalogue, identity, overrides);
+    media->trimVariants();
+    return rendered;
 }
 
 Result<OfflineResult> RenderHost::render(const model::Session& session, OfflineSettings settings,

@@ -40,6 +40,8 @@ and MP3 can't be read from the middle, and a stretch or a warp needs its whole p
 WAV, into a folder of the user's cache:
 
 - A file's name is a hash of everything its samples depend on. The next start, and every render, finds it again.
+- A render of one track writes all that comes out of the [stretcher it shares](playrate.md#stretched-together), if there
+  is room, since the next track's will ask for it.
 - It is written beside its final name and renamed when it is complete. Two processes may make the same one.
 - The folder holds 16 GiB at most, and never more than half of what the disk could give it. What was used last stays.
 - **A file in use is not removed, by no process.** Whoever uses one gives it a second name: a hard link in a folder that
