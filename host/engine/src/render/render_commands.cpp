@@ -267,6 +267,8 @@ std::vector<cmd::ErrorSpec> renderErrors(std::string_view which) {
         {"engine.process_error", "a plug-in failed", "fx.restart it"},
         {"engine.media_missing", "an audio file is missing", "restore the file"},
         {"engine.media_changed", "an item's audio file changed", "restore the file"},
+        {"freeze.media_missing", "a frozen track's audio is missing or cut short",
+         "restore the file or track.unfreeze it"},
         {"engine.media_too_long", "audio plays too slowly to prepare",
          "use a playrate closer to 1"},
         {"engine.blob_missing", "a plug-in state blob is missing", "re-save"},

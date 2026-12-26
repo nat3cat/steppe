@@ -1281,7 +1281,8 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
             if (!audio)
                 to.error = audio.error();
             else if (print && (*audio)->truncated())
-                to.error = Error("audio.truncated", "its file is cut short");
+                to.error = Error("freeze.media_missing", "its file is cut short", "/track",
+                                 "restore the frozen media or use track.unfreeze");
             else
                 to.data = *audio;
         }

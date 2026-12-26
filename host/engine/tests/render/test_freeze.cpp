@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <latch>
 #include <mutex>
+#include <thread>
 #include "../../../../tests/file_platform.h"
 #include "engine_fixture.h"
 #include "supple/base/files.h"
@@ -342,6 +343,11 @@ TEST_CASE("freeze: bridged plugins retire only after plan adoption and restore" 
         auto frozen = f.run("track.freeze", R"({"track":"tr_1"})");
         auto audio = requireValue(audio::readAudio(frozen["path"].asString()));
         CHECK(audio.channels == reference.audio.channels);
+        // The plan that has the print follows once a worker has prepared it.
+        while (f.app->preparingAudio()) {
+            f.app->tick();
+            std::this_thread::yield();
+        }
         // Service/adoption, not elapsed time, determines when the instance can go.
         f.app->engine()->play();
         for (int i = 0; i < 16; ++i) {

@@ -323,16 +323,24 @@ TEST_CASE("the print of a frozen track is made ready with the rest, and is silen
     const auto all = play(-1), late = play(0);
     CHECK(all.second.empty());
     CHECK((all == late));
-    fs::rename(print, folder / "away.wav");
-    const auto [rest, warnings] = play(0);
-    CHECK((rest != all.first));
-    REQUIRE(warnings.size() == 1);
-    CHECK(warnings[0].find("tr_1") == 0);
-    // A render is not made without it.
-    Player p(file);
-    OfflineSettings settings;
-    settings.endSeconds = 1;
-    CHECK(requireError(p.app->renderSession(p.app->head(), settings)).message.find("tr_1") == 0);
-    p.app.reset();
+    const auto lacks = [&] {
+        const auto [rest, warnings] = play(0);
+        CHECK((rest != all.first));
+        REQUIRE(warnings.size() == 1);
+        CHECK(warnings[0].find("tr_1") == 0);
+        // A render is not made without it.
+        Player p(file);
+        OfflineSettings settings;
+        settings.endSeconds = 1;
+        const Error refused = requireError(p.app->renderSession(p.app->head(), settings));
+        CHECK(refused.message.find("tr_1") == 0);
+        return refused.code;
+    };
+    const fs::path away = folder / "away.wav";
+    fs::rename(print, away);
+    lacks();
+    fs::copy_file(away, print);
+    fs::resize_file(print, fs::file_size(away) / 2);
+    CHECK(lacks() == "freeze.media_missing");
     fs::remove_all(folder);
 }
