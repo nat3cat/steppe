@@ -39,9 +39,9 @@ SyncFollower::SyncFollower(const AppEnv& env, TransportControl& transport, const
 Status SyncFollower::set(const SyncSettings& settings) {
     SUPPLE_TRY(validateSyncSettings(settings));
     settings_ = settings;
-    apply();
     // No other machine will start it any more.
     if (settings_.source == "off" && transport_.waitingForSync()) (void)transport_.pause();
+    apply();
     return okStatus();
 }
 

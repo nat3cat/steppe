@@ -276,6 +276,12 @@ struct Engine::Impl {
                          double rate) SUPPLE_RT;
     // The main thread, if an edit waits for `stream` of `epoch` to be played.
     void wakeDeferredEdit(std::uint64_t epoch, std::int64_t stream) SUPPLE_RT;
+    // An executor cannot take rate plan `plan` over: the main thread prepares a
+    // fresh seek (recoverRate).
+    void askReseek(const detail::Plan& plan) SUPPLE_RT;
+    // It passed rate plan `plan` by, whose epoch has ended. A seek published its
+    // own plan with the new epoch, a pause none: then no other plan has the edit.
+    void missedEpoch(const detail::Plan& plan) SUPPLE_RT;
     // Anticipative: the callback's work — the master ring, or the live nodes.
     void anticipativeCycle(const float* const* in, float* const* out, std::uint32_t frames,
                            std::uint32_t midiBase) SUPPLE_RT;
@@ -554,7 +560,7 @@ struct Engine::Impl {
     // service()'s steps.
     void reclaimSync();          // the sync runtimes the callback has moved past
     void retryScalarRate();      // a playrate move that came too late, or waits
-    void recoverRate();          // the renderer could not adopt a rate plan
+    void recoverRate();          // an executor could not adopt a rate plan
     void seekToRecover();        // from the heard position, with fresh sources
     void compileDeferredEdit();  // once its transition was played
     bool servicePlugins();       // true: what they notified needs a new plan
@@ -917,14 +923,15 @@ struct Engine::Impl {
         // reads it) and the safe stream (the callback reads it). A main thread
         // with an edit waiting for that stream sets rateDeferredWake_; the
         // callback clears it and wakes the main thread once it has stored a
-        // position that far (wakeDeferredEdit). The renderer asks the main
-        // thread for a fresh seek (rateReseekGeneration_).
+        // position that far (wakeDeferredEdit). The renderer and the callback
+        // ask the main thread for a fresh seek (rateReseekGeneration_).
         struct Rate {
             std::atomic<bool> rateScheduling_{false};
             std::atomic<std::int64_t> rateSafeStream_{0};
             std::atomic<std::uint64_t> rateSafeEpoch_{0};
-            // Renderer asks the control thread to prepare a fresh seek for an edit it
-            // cannot adopt continuously. Keep playing the old plan; never spin/retry.
+            // An executor asks the control thread to prepare a fresh seek for an edit
+            // it cannot adopt continuously: the newest such plan (askReseek). Keep
+            // playing the old plan; never spin/retry.
             std::atomic<std::uint64_t> rateReseekGeneration_{0};
             std::atomic<bool> rateDeferredWake_{false};
         };

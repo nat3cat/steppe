@@ -460,6 +460,20 @@ void Engine::Impl::wakeDeferredEdit(std::uint64_t epoch, std::int64_t stream) SU
     actAsMain(shared_.testHooks.deferredWoken);
 }
 
+void Engine::Impl::askReseek(const detail::Plan& plan) SUPPLE_RT {
+    // The renderer and the callback may both ask; the newer plan stands.
+    auto& asked = shared_.rate.rateReseekGeneration_;
+    std::uint64_t seen = asked.load(std::memory_order_relaxed);
+    while (seen < plan.generation &&
+           !asked.compare_exchange_weak(seen, plan.generation, std::memory_order_acq_rel)) {
+    }
+    notifyMain();
+}
+
+void Engine::Impl::missedEpoch(const detail::Plan& plan) SUPPLE_RT {
+    if (&plan == shared_.handoff.latestPlan_.load(std::memory_order_acquire)) askReseek(plan);
+}
+
 bool Engine::Impl::rateBusy() const {
     const auto epoch = shared_.xport.epoch_.load(std::memory_order_acquire);
     return shared_.xport.wantPlaying_.load(std::memory_order_acquire) &&

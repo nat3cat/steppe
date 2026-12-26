@@ -128,6 +128,7 @@ struct Rig {
     // what is rendered); stopped, the device does not wait for the renderer,
     // so the callback has the command's plan before the next cycle.
     json::Value run(const std::string& command, std::string_view args) {
+        INFO(command << " " << args);
         if (anticipative) REQUIRE(app->engine()->awaitRendered(std::int64_t{1} << 40));
         auto r = requireValue(bus->execute({command, json::parse(args).value(), kOrigin}));
         if (anticipative && !app->engine()->transport().playing)

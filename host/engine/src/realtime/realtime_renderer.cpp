@@ -383,10 +383,12 @@ bool Engine::Impl::RenderLoop::pickPlan() {
     queuedRate_ = false;
     if (scheduling()) {
         while (!queuedRate_ && handoff.ratePlanRequests_.peek(plan_)) {
-            if (plan_->handEpoch >= control_.epoch)
+            if (plan_->handEpoch >= control_.epoch) {
                 queuedRate_ = true;
-            else
+            } else {
+                e_.missedEpoch(*plan_);
                 handoff.ratePlanRequests_.consume();
+            }
         }
         if (!queuedRate_) plan_ = rx_.plan_;
     }
@@ -398,8 +400,8 @@ bool Engine::Impl::RenderLoop::pickPlan() {
 bool Engine::Impl::RenderLoop::adoptable() {
     if (plan_ == rx_.plan_ || e_.shared_.handoff.planHandoffs_.free() == 0) return false;
     if (!plan_) return true;
-    auto& reseek = e_.shared_.rate.rateReseekGeneration_;
-    if (plan_->generation == reseek.load(std::memory_order_acquire)) return false;
+    if (plan_->generation == e_.shared_.rate.rateReseekGeneration_.load(std::memory_order_acquire))
+        return false;
     if (plan_->rateSeekSequence != 0) {
         if (control_.seekSeq < plan_->rateSeekSequence || control_.epoch < plan_->handEpoch)
             return false;
@@ -416,10 +418,7 @@ bool Engine::Impl::RenderLoop::adoptable() {
         return false;
     const auto ready =
         detail::rateAdoption(*plan_, rx_.plan_, rx_.stream_, control_.epoch, control_.want);
-    if (ready == detail::RateAdoption::Reseek) {
-        reseek.store(plan_->generation, std::memory_order_release);
-        e_.notifyMain();
-    }
+    if (ready == detail::RateAdoption::Reseek) e_.askReseek(*plan_);
     return ready == detail::RateAdoption::Ready;
 }
 

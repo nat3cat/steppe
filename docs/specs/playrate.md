@@ -97,9 +97,10 @@ that compile then fails, the project keeps the edit, the engine goes on playing 
 `engine.error` says so. What a plug-in asks for meanwhile, such as a new latency, waits as well and is done once, by
 that compile or after it failed.
 
-**When a plan comes too late** or needs a stretch of the timeline that is no longer kept, the main thread
-prepares an ordinary seek to where the listener is. This is audible, needs nothing from the user, and is the
-only answer to every such case.
+**When a plan comes too late**, needs a stretch of the timeline that is no longer kept, or was still waiting
+when a pause ended the [epoch](realtime.md#transport) it was made for, the main thread prepares an ordinary seek to
+where the listener is. This is audible while the song plays, needs nothing from the user, and is the only answer
+to every such case.
 
 While the transport is stopped, a movement doesn't glide. Playing starts at the new rate.
 

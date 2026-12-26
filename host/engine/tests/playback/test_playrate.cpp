@@ -918,6 +918,60 @@ TEST_CASE("master playrate edits: a change right after a seek or a loop change p
         }
 }
 
+TEST_CASE("master playrate edits: one that a pause overtakes is heard while the song stands") {
+    // Its plan was made for the epoch the pause ends. It is passed by where it
+    // waits: before the renderer took it, or on its way to the callback.
+    PlayrateHost h;
+    h.arm();
+    h.run("transport.playrate.set", R"({"rate": 0.5})");
+    const model::Session first = h.app->head();
+    h.run("track.set", R"({"track": "tr_1", "record_input": [2]})");
+    const model::Session second = h.app->head();
+    enum class Overtaken { InCallback, ByRenderer, OnItsWay };
+    for (const auto where : {Overtaken::InCallback, Overtaken::ByRenderer, Overtaken::OnItsWay}) {
+        INFO("where " << static_cast<int>(where));
+        const bool anticipative = where != Overtaken::InCallback;
+        auto pool = makePool();
+        MediaCache media;
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual,
+                              .captureFrames = 65536,
+                              .input = [](float* const* inputs, std::uint32_t channels,
+                                          std::uint32_t frames, std::int64_t) {
+                                  for (std::uint32_t c = 0; c < channels; ++c)
+                                      std::fill_n(inputs[c], frames, c == 0 ? .125f : -.25f);
+                              }});
+        Engine engine(pool, media, {.anticipative = anticipative, .workers = 0});
+        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 2}));
+        const auto run = [&](int cycles) {
+            REQUIRE(engine.awaitPlan());
+            REQUIRE(engine.awaitTransport());
+            backend.run(cycles);
+        };
+        const auto heard = [&] {
+            return backend.capture().channels[0][std::size_t(backend.cycles() * 128 - 1)];
+        };
+        REQUIRE(engine.load(first));
+        run(40);
+        REQUIRE(heard() > .01f);
+        // (Whether the pause comes before the renderer has taken the plan is the
+        // scheduler's to say: several times.)
+        for (int k = 0; k < (where == Overtaken::ByRenderer ? 10 : 1); ++k) {
+            INFO("change " << k);
+            const bool back = k % 2 == 1;
+            REQUIRE(engine.load(back ? first : second));
+            if (where == Overtaken::OnItsWay) REQUIRE(engine.awaitPlan());
+            engine.pause();
+            REQUIRE(engine.awaitTransport());
+            backend.run(1);
+            engine.service();
+            run(40);
+            CHECK(heard() * (back ? 1 : -1) > .01f);
+        }
+        CHECK(engine.processErrors() == 0);
+        engine.stop();
+    }
+}
+
 TEST_CASE("master playrate range: a fresh seek matches a nonzero offline timeline range") {
     for (bool curve : {false, true})
         for (bool preserve : {false, true}) {

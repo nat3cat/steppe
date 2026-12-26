@@ -418,6 +418,7 @@ detail::Plan* Engine::Impl::nextPlan(std::uint32_t frames, std::uint32_t& first)
     const auto epoch = callback().xport_.epoch;
     for (detail::Plan* candidate = nullptr; shared_.handoff.planHandoffs_.peek(candidate);) {
         if (candidate->handEpoch < epoch) {
+            missedEpoch(*candidate);
             shared_.handoff.planHandoffs_.consume();
             continue;
         }
@@ -897,6 +898,7 @@ std::uint32_t Engine::Impl::takeHandoffs(std::uint32_t k) SUPPLE_RT {
             // lost there.
             shared_.launch.ackSkipped(lx.plan_, callback().classBase_, *hand);
             callback().classBase_ = hand;
+            missedEpoch(*hand);
             shared_.handoff.planHandoffs_.consume();
             continue;
         }
