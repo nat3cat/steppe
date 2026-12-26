@@ -26,6 +26,9 @@ delete its line.
 ## Editing
 
 - Audio warp needs matching takes and straight slopes.
+- Files that were quantized together, but not recorded together, sound a little
+  different once one of them is printed or deleted. If they are microphones of one
+  recording, **Item > Recorded together** links them.
 - Take FX have no sidechain from another track.
 - There are no FX containers. Use parallel FX or a rack.
 - A take's `pitch` envelope, which only a file can bring, is not played.

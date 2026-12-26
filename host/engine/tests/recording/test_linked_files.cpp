@@ -189,6 +189,35 @@ TEST_CASE_FIXTURE(Files, "microphones imported in one go stay in phase at anothe
     CHECK(linked({1, 2}));
 }
 
+TEST_CASE_FIXTURE(Files, "quantized microphones sound the same when one of them is gone") {
+    const Samples band = voice(1, 1);
+    import({file("close.wav", band), file("room.wav", heard(band, .3, 700, 3))});
+    REQUIRE(linked({1, 2}));
+    const Id room{Kind::Track, 2};
+    const auto quantize = [&] {
+        for (const char* take : {"tk_1", "tk_2"})
+            run("take.hits.set", Value::object({{"take", take}, {"positions", j("[0.4,1.1]")}}));
+        run("audio.quantize", R"({"items":["it_1","it_2"],"grid":1})");
+        return render(room);
+    };
+    SUBCASE("deleted") {
+        const Samples with = quantize();
+        run("item.remove", R"({"item":"it_1"})");
+        CHECK(furthest(render(room), with) < 1e-6);
+    }
+    SUBCASE("printed") {
+        const Samples with = quantize();
+        run("track.freeze", R"({"track":"tr_1"})");
+        CHECK(furthest(render(room), with) < 1e-6);
+    }
+    SUBCASE("but not if they are strangers") {
+        run("audio.recording.detach", R"({"items":["it_1"]})");
+        const Samples with = quantize();
+        run("item.remove", R"({"item":"it_1"})");
+        CHECK(furthest(render(room), with) > .01);
+    }
+}
+
 TEST_CASE_FIXTURE(Files, "an import links the files that hold the same sound, and says so") {
     const Samples band = voice(1, 1);
     const std::string close = file("close.wav", band);
