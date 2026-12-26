@@ -73,6 +73,9 @@ void ActionControls::hear(const Events& events) {
     }
     const std::uint64_t now = actions_.app().clockMs();
     const std::vector<ActionControl> bindings = map_.bindings();  // actions may rebind
+    engine::ControlPorts among;
+    if (const engine::Engine* engine = actions_.app().engine()) among.ports = engine->midiPorts();
+    for (const ActionControl& b : bindings) among.names.push_back(b.control.device);
     for (const ActionControl& b : bindings) {
         const actions::Action* found = actions_.registry().find(b.action);
         if (!found) continue;
@@ -80,7 +83,7 @@ void ActionControls::hear(const Events& events) {
         int presses = 0;
         actions::ControlValue value;
         for (const auto& e : events) {
-            if (!engine::matches(b.control, e.midi, e.device)) continue;
+            if (!engine::matches(b.control, e.midi, e.device, among)) continue;
             heard = true;
             const engine::ControlReading r = engine::read(e.midi, b.mode);
             if (r.relative) {

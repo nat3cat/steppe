@@ -122,7 +122,7 @@ and its outputs, as long as both are connected; one alone has the plain name.
 - A track or route set to "Keys" reaches both.
 - One set to "Keys (2)" gets the one that is there when it is alone. If several ask for it, it goes to the one that names
   it plainly, or else to the lowest number (`midiInputPorts`), so two tracks set to two devices don't both record the one.
-  By its name nobody can tell which of the two it is.
+  By its name nobody can tell which of the two it is. Learned controllers find theirs in the same way, among each other.
 
 ## Settings of a port
 

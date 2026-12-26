@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "supple/engine/device_midi.h"
 #include "supple/model/objects.h"
@@ -18,9 +19,15 @@ namespace supple::engine {
 // The control a message comes from (a note off names its note too); none
 // for anything else. `device` is the input port's name.
 std::optional<model::MidiControl> controlOf(const ControlMidiEvent& e, std::string_view device);
-// Whether the message comes from `c` (its device a case-insensitive
-// substring of `device`; an empty one matches any).
-bool matches(const model::MidiControl& c, const ControlMidiEvent& e, std::string_view device);
+// The input ports there are, and what the learned controls call their devices.
+struct ControlPorts {
+    std::vector<std::string> ports, names;
+};
+// Whether the message comes from `c`: its device is a case-insensitive
+// substring of `device` (an empty one matches any), or a numbered name for the
+// one device there is of it (midiInputPorts).
+bool matches(const model::MidiControl& c, const ControlMidiEvent& e, std::string_view device,
+             const ControlPorts& among = {});
 
 // One message read in a mode.
 struct ControlReading {

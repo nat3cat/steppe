@@ -426,13 +426,16 @@ void MidiLearn::follow(const std::vector<EngineApp::ControlEvent>& heard, Id obj
     if (set) takeover.set = *set;
 }
 
-void MidiLearn::apply(const std::vector<EngineApp::ControlEvent>& events) {
+void MidiLearn::apply(const std::vector<EngineApp::ControlEvent>& events,
+                      const std::vector<std::string>& ports) {
     const model::Session s = app_.head();
+    ControlPorts among{ports, {}};
+    eachBinding(s, [&](Id, const auto& binding) { among.names.push_back(binding.control.device); });
     std::vector<EngineApp::ControlEvent> heard;
     eachBinding(s, [&](Id object, const auto& binding) {
         heard.clear();
         for (const auto& e : events)
-            if (matches(binding.control, e.midi, e.device)) heard.push_back(e);
+            if (matches(binding.control, e.midi, e.device, among)) heard.push_back(e);
         if (heard.empty()) return;
         if constexpr (requires { binding.whenSelected; })
             if ((binding.whenSelected || binding.whenFocused || binding.whenVisible) &&
@@ -511,7 +514,7 @@ void EngineApp::pollControl() {
     if (onControl) onControl(events);
     // A caller's open transaction is not ours to add to; the messages go.
     if (learning_ || history_.open()) return;
-    learn_->apply(events);
+    learn_->apply(events, ports);
 }
 
 }  // namespace supple::engine

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/engine/midi_control.h"
 #include "supple/base/ascii.h"
+#include "supple/engine/midi_ports.h"
 #include "supple/harmony/harmony.h"
 
 #include <algorithm>
@@ -43,11 +44,13 @@ std::optional<model::MidiControl> controlOf(const ControlMidiEvent& e, std::stri
     }
 }
 
-bool matches(const model::MidiControl& c, const ControlMidiEvent& e, std::string_view device) {
+bool matches(const model::MidiControl& c, const ControlMidiEvent& e, std::string_view device,
+             const ControlPorts& among) {
     const auto heard = controlOf(e, device);
     if (!heard || heard->kind != c.kind || heard->channel != c.channel) return false;
     if (c.kind != model::ControlKind::PitchBend && heard->number != c.number) return false;
-    return ascii::containsIgnoreCase(device, c.device);
+    if (ascii::containsIgnoreCase(device, c.device)) return true;
+    return e.port < 64 && (midiInputPorts(among.ports, c.device, among.names) >> e.port & 1) != 0;
 }
 
 ControlReading read(const ControlMidiEvent& e, model::ControlMode mode) {

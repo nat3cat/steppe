@@ -303,6 +303,32 @@ TEST_CASE("MIDI learn: a controller moves a semantic parameter, one undo step pe
     CHECK(rig.gain("fx_1") == doctest::Approx(12.0));
 }
 
+TEST_CASE("MIDI learn: one of two devices of a name is heard when it is there alone") {
+    Rig rig;
+    rig.call("track.add", "{}");
+    rig.call("track.add", "{}");
+    const auto learn = [&](const std::string& track, const std::string& device) {
+        rig.call("track.learn.set", R"({"track":")" + track +
+                                        R"(","param":"volume","midi":{"kind":"cc","channel":1,)"
+                                        R"("number":21,"device":")" +
+                                        device + "\"}}");
+    };
+    const auto volume = [&](std::uint32_t track) {
+        return rig.app->head().tracks.find({model::Kind::Track, track})->volumeDb;
+    };
+    learn("tr_1", "USB Keyboard (2)");
+    rig.start();
+    rig.send(0xb0, 21, 0);  // the other controller
+    CHECK(volume(1) == 0);
+    rig.send(0xb0, 21, 0, 1);
+    CHECK(volume(1) < -60);
+    // The device's plain name is nearer to it.
+    learn("tr_2", "usb keyboard");
+    rig.send(0xb0, 21, 127, 1);
+    CHECK(volume(1) < -60);
+    CHECK(volume(2) > 0);
+}
+
 TEST_CASE("MIDI learn: a plain parameter moves the running plug-in, then the project at rest") {
     Rig rig;
     rig.call("track.add", "{}");

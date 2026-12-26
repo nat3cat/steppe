@@ -49,7 +49,8 @@ class MidiLearn {
     explicit MidiLearn(EngineApp& app) : app_(app) {}
 
     // Moves everything bound to the controls these messages come from.
-    void apply(const std::vector<EngineApp::ControlEvent>& events);
+    void apply(const std::vector<EngineApp::ControlEvent>& events,
+               const std::vector<std::string>& ports);
     // EngineApp::moveControl.
     std::optional<double> move(model::Id object, const std::string& param, const Next& next);
 
