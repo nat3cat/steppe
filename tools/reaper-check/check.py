@@ -61,6 +61,7 @@ CASES = {
     "com.suppleaudio.undertow": gain_case("Undertow", -24, 24),
     "com.suppleaudio.ibis": Case("Ibis", False, "Threshold", 0, 1, passthrough=True),
     "com.suppleaudio.scree": Case("Scree", False, "Depth", 0, 1),
+    "com.suppleaudio.cornice": gain_case("Cornice", -12, 30, "Drive", passthrough=True),
     "com.suppleaudio.kestrel": gain_case("Kestrel", -24, 36, "Gain", passthrough=True),
     "com.suppleaudio.wren": Case("Wren", False, "Tolerance", 0, 1, "transparent", True),
     "com.suppleaudio.meridian": Case("Meridian", False, "Target", 0, 1, "transparent", True),

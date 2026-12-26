@@ -343,6 +343,7 @@ stock_plugin(Wren "Tolerance" TRANSPARENT)
 stock_plugin(Whorl "Mix")
 stock_plugin(Bayou "Output" INSTRUMENT)
 stock_plugin(Rime "Output" INSTRUMENT)
+stock_plugin(Cornice "Drive")
 stock_plugin(Player "Gain")
 
 if(SUPPLE_BUILD_TESTS)

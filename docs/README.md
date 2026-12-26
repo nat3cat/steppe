@@ -58,6 +58,7 @@ One file per part. Past about 450 lines, cut one in two by subject.
 | [Ibis](specs/ibis.md) | Gate, expander, ducking and transient shaping | `plugins/ibis` |
 | [Scree](specs/scree.md) | Spectral attenuation and de-essing | `plugins/scree` |
 | [Kestrel](specs/kestrel.md) | Limiting | `plugins/kestrel` |
+| [Cornice](specs/cornice.md) | Mastering soft clipper | `plugins/cornice` |
 | [Meridian](specs/meridian.md) | Loudness, spectrum and stereo comparison | `plugins/meridian` |
 | [Wren](specs/wren.md) | Strobe tuner and reference tone | `plugins/wren` |
 | [Silt](specs/silt.md) | Saturation | `plugins/silt` |

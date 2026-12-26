@@ -634,8 +634,16 @@ tries again. If it fails during a render, the render stops, so you never get a f
 For a recording, start with **Rill** to align the microphones, **Cirrus** to balance
 frequencies and **Undertow** to even out levels. Use **Scree** for a sharp sound that moves
 around, **Ibis** to control spill and **Meridian** to compare passes. On a send, try
-**Estuary** for echoes or **Cavern** for a room. **Kestrel** sets a ceiling on the finished mix.
-All start at the song's sample rate. Where a plug-in offers oversampling, you turn it on yourself.
+**Estuary** for echoes or **Cavern** for a room. All start at the song's sample rate.
+Where a plug-in offers oversampling, you turn it on yourself.
+
+On the master, use **Kestrel** to bring the level down around a peak or
+[**Cornice**](../specs/cornice.md) to round the peak itself. Put Cornice last
+and leave the master fader at 0 dB. At the defaults the curve starts to bend at
+−2.8 dBFS and approaches a ceiling of −1 dBFS. Raise **Drive** to hear more
+colour. Widen **Shoulder** for a gentler transition. The amber tips show
+how much of each peak came off. Cornice also checks for peaks between samples.
+Check the final file again after changing the sample rate or encoding it.
 
 For a part, try **Linden** for acoustic pianos or **Firefly** for electric keys.
 **Cairn** puts a drum kit under the fingers, **Strata** a bass. The
