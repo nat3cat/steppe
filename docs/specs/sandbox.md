@@ -80,8 +80,8 @@ without. A command that must answer with a current value and gets none reports
 
 A preset is a `supple.preset/1.0` document in
 `<preset folder>/<plug-in>/<name>.json`, in the same place and form as the DAW's
-([session model](session-model.md)). A newer schema is refused before anything
-changes. A plug-in's own factory patches are listed and loaded with
+([session model](session-model.md)), of up to 256 MiB as there. A newer schema is
+refused before anything changes. A plug-in's own factory patches are listed and loaded with
 `source: "factory"`, in the plug-in's order, and are never written. Loading one
 sets every parameter, those it does not name to their defaults.
 

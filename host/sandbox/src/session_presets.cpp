@@ -11,12 +11,16 @@
 #include "supple/base/files.h"
 #include "supple/base/paths.h"
 #include "supple/clap/semantic_params.h"
+#include "supple/json/parse.h"
 
 namespace supple::sandbox {
 
 namespace fs = std::filesystem;
 
 namespace {
+// Room for a plug-in with its samples in its state: as much as is parsed, and as the DAW's hold.
+constexpr std::size_t kMaxPreset = json::ParseOptions{}.maxBytes;
+
 bool validPresetName(std::string_view n) {
     if (n.empty() || n.size() > 64 || n.front() == '.' || n.front() == ' ') return false;
     return std::all_of(n.begin(), n.end(), [](char c) {
@@ -30,7 +34,7 @@ bool validPresetName(std::string_view n) {
 std::optional<fs::path> legacyPreset(const fs::path& root, const std::string& plugin,
                                      std::string_view name) {
     const fs::path path = root / paths::legacyIdFolder(plugin) / (std::string(name) + ".json");
-    auto text = readTextFile(path, 16u << 20);
+    auto text = readTextFile(path, kMaxPreset);
     auto doc = text ? json::parse(*text) : Result<json::Value>(text.error());
     const json::Value* id = doc && doc->isObject() ? doc->find("plugin") : nullptr;
     if (!id || !id->isString() || id->asString() != plugin) return std::nullopt;
@@ -67,7 +71,13 @@ Result<fs::path> Session::presetSave(std::string_view id, std::string_view name,
     }
     const fs::path path =
         options_.presetDir / paths::idFolder(l.info.id) / (std::string(name) + ".json");
-    SUPPLE_TRY(writeFileAtomic(path, json::writeCanonical(doc) + "\n"));
+    const std::string text = json::writeCanonical(doc) + "\n";
+    if (text.size() > kMaxPreset)
+        return Error("sandbox.preset_size",
+                     l.info.name + "'s settings exceed the " + std::to_string(kMaxPreset >> 20) +
+                         " MiB of a preset",
+                     "/instance", "load less into the plugin");
+    SUPPLE_TRY(writeFileAtomic(path, text));
     // A copy of the same name in the older folder would shadow nothing, but
     // would still be listed.
     if (auto older = legacyPreset(options_.presetDir, l.info.id, name)) {
@@ -104,13 +114,14 @@ Result<std::string> Session::presetLoad(std::string_view id, std::string_view na
         return Error("sandbox.preset_name", "invalid preset name '" + std::string(name) + "'",
                      "/name", "see preset.list");
     fs::path path = options_.presetDir / paths::idFolder(l.info.id) / (std::string(name) + ".json");
-    auto text = readTextFile(path, 16u << 20);
-    if (!text)
+    std::error_code ec;
+    bool found = fs::exists(path, ec);
+    if (!found)
         if (auto older = legacyPreset(options_.presetDir, l.info.id, name)) {
             path = *older;
-            text = readTextFile(path, 16u << 20);
+            found = true;
         }
-    if (!text) {
+    if (!found) {
         auto list = presetList(l.info.id);
         std::vector<std::string> names;
         if (list)
@@ -120,6 +131,8 @@ Result<std::string> Session::presetLoad(std::string_view id, std::string_view na
                      names.empty() ? "no presets saved for this plugin yet"
                                    : closestHint(name, names, "preset.list"));
     }
+    auto text = readTextFile(path, kMaxPreset);
+    if (!text) return std::move(text).error();
     auto doc = json::parse(*text);
     if (!doc || !doc->isObject())
         return Error("sandbox.preset_corrupt", path.string() + " is not a valid preset file");
@@ -192,7 +205,7 @@ Result<std::vector<PresetInfo>> Session::presetList(std::string_view plugin, boo
             continue;
         for (const auto& f : fs::directory_iterator(dir.path(), ec)) {
             if (f.path().extension() != ".json") continue;
-            auto text = readTextFile(f.path(), 16u << 20);
+            auto text = readTextFile(f.path(), kMaxPreset);
             if (!text) continue;
             auto doc = json::parse(*text);
             if (!doc || !doc->isObject()) continue;

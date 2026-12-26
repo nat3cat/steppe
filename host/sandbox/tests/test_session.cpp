@@ -262,6 +262,27 @@ TEST_CASE("presets: save, list, load restores; names and plugins are checked") {
     REQUIRE(s->presetLoad(sine, "x"));
 }
 
+TEST_CASE("presets: a plug-in with its samples in its state keeps them") {
+    TempDir dir("presets-large");
+    auto s = openSession(dir);
+    const std::string m = s->load("com.suppleaudio.test.memory").value();
+    // More than 16 MiB as text.
+    std::vector<std::uint8_t> samples((std::size_t{13} << 20) + 1, 0x5a);
+    samples.back() = 7;
+    auto& sampler = *requireValue(s->instance(m));
+    REQUIRE(sampler.loadState(samples));
+    const auto path = requireValue(s->presetSave(m, "Piano"));
+    CHECK(fs::file_size(path) > 16u << 20);
+    REQUIRE(sampler.loadState(std::vector<std::uint8_t>{1}));
+    REQUIRE(s->presetLoad(m, "Piano"));
+    CHECK(bool(requireValue(sampler.saveState()) == samples));
+    CHECK(requireValue(s->presetList("com.suppleaudio.test.memory")).size() == 1);
+    // One that cannot be read is not said to be missing.
+    fs::remove(path);
+    fs::create_directory(path);
+    CHECK(s->presetLoad(m, "Piano").error().code.starts_with("file."));
+}
+
 TEST_CASE("presets: older folders still load; another plugin's there never does") {
     TempDir dir("presets-legacy");
     auto s = openSession(dir);
