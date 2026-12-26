@@ -3,7 +3,9 @@
 #include "migration.h"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
+#include <numbers>
 #include <set>
 #include <string>
 
@@ -54,15 +56,50 @@ void migrateChainMidi(json::Value& doc) {
             t.value["chain_midi"] = "instrument";
 }
 
+// Before 2.9 a take's pan went by the sin/cos law too, and by none in the middle. It is a balance
+// now, which leaves the near side as it is: each take gets the pan that has the same far side, and
+// the level that the near side had. How many are panned by an envelope, which cannot be told that
+// way.
+std::size_t migrateTakePans(json::Value& doc) {
+    auto* takes = doc.asObject().find("takes");
+    if (!takes || !takes->isObject()) return 0;
+    for (auto& take : takes->asObject()) {
+        const auto* pan = take.value.find("pan");
+        const auto* gain = take.value.find("gain_db");
+        if (!pan || !pan->isNumber() || pan->asDouble() == 0 || (gain && !gain->isNumber()))
+            continue;
+        const double p = std::min(1.0, std::fabs(pan->asDouble()) / 100);
+        const double angle = (1 + p) * std::numbers::pi / 4;
+        const double nearSide = std::sin(angle), farSide = p < 1 ? std::cos(angle) : 0;
+        take.value["gain_db"] = (gain ? gain->asDouble() : 0) + 20 * std::log10(nearSide);
+        take.value["pan"] =
+            std::copysign(200 / std::numbers::pi * std::acos(farSide / nearSide), pan->asDouble());
+    }
+    std::set<std::string> byEnvelope;
+    if (const auto* envelopes = doc.find("envelopes"); envelopes && envelopes->isObject())
+        for (const auto& envelope : envelopes->asObject())
+            if (const auto* target = envelope.value.find("target");
+                target && text(target->find("param")) == "pan" &&
+                takes->find(text(target->find("object"))))
+                byEnvelope.insert(text(target->find("object")));
+    return byEnvelope.size();
+}
+
 // Before 2.9 there was one pan law, sin/cos, and a loss of 3.5 dB at every sum beside it.
 // The balance of a mix is in the law, so the file keeps that one. The loss was the same for
 // every strip; only the user can take it back without rewriting what the faders and their
 // envelopes say.
 void migratePanLaw(json::Value& doc, const ProjectWarnings& warn) {
     auto* project = doc.asObject().find("project");
+    if (!project || !project->isObject() || project->find("pan_law")) return;
+    if (const std::size_t takes = migrateTakePans(doc); takes > 0)
+        warn("project.take_pan",
+             "the project is from before a take's pan was a balance: " + std::to_string(takes) +
+                 (takes == 1 ? " take whose pan has" : " takes whose pans have") +
+                 " an envelope play up to 3 dB louder towards the middle",
+             "/takes");
     const auto* tracks = doc.find("tracks");
-    if (!project || !project->isObject() || project->find("pan_law") || !tracks ||
-        !tracks->isObject() ||
+    if (!tracks || !tracks->isObject() ||
         std::none_of(tracks->asObject().begin(), tracks->asObject().end(), [](const auto& t) {
             return t.value.isObject() && text(t.value.find("type")) != "master";
         }))

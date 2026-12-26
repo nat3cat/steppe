@@ -6,6 +6,8 @@
 #include <supple/test/result.h>
 
 #include <algorithm>
+#include <cmath>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -114,6 +116,45 @@ TEST_CASE(
     CHECK(opened(file("9", mix(R"("pan_law":{"db":-4.5,"boost":true},)", true)), &warnings)
               .project->panLaw == PanLaw{-4.5, true});
     CHECK_FALSE(warned(warnings, "project.levels"));
+}
+
+TEST_CASE("a take panned before pans were a balance plays each side as loud as it did") {
+    const auto song = [](const std::string& take, const std::string& envelopes) {
+        return R"("project":{"name":"Mix","masters":["tr_0"],
+                   "next_ids":{"tp":2,"ts":2,"tr":2,"it":2,"tk":2,"md":2,"en":2}},
+        "tracks":{"tr_0":{"name":"Master","type":"master","children":["tr_1"]},
+                  "tr_1":{"name":"Voice","type":"channel","parent":"tr_0"}},
+        "items":{"it_1":{"track":"tr_1","position":0,"length":4,"takes":["tk_1"],
+                         "active_take":"tk_1"}},
+        "takes":{"tk_1":{"source":"md_1")" +
+               take + R"(}},
+        "sources":{"media":{"md_1":{"path":"a.wav","hash":"","format":"wav","sample_rate":48000,"channels":2,
+                                    "frames":96000}}})" +
+               envelopes;
+    };
+    const Id id{Kind::Take, 1};
+    std::vector<schema::Warning> warnings;
+    for (const double pan : {-100., -50., -1., 30., 50., 100.}) {
+        CAPTURE(pan);
+        const Session s =
+            opened(file("8", song(R"(,"gain_db":-6,"pan":)" + std::to_string(pan), "")), &warnings);
+        const Take& take = *s.takes.find(id);
+        // The sides as they were, and as a balance has them.
+        const double was = (1 + std::abs(pan) / 100) * std::numbers::pi / 4;
+        const double level = std::pow(10, (take.gainDb + 6) / 20);
+        CHECK(level == doctest::Approx(std::sin(was)));
+        CHECK(level * std::cos(std::abs(take.pan) / 100 * std::numbers::pi / 2) ==
+              doctest::Approx(std::cos(was)));
+        CHECK((take.pan < 0) == (pan < 0));
+    }
+    CHECK_FALSE(warned(warnings, "project.take_pan"));
+    CHECK(opened(file("8", song(R"(,"gain_db":-6)", ""))).takes.find(id)->gainDb == -6);
+    CHECK(opened(file("9", song(R"(,"pan":50)", ""))).takes.find(id)->pan == 50);
+    (void)opened(file("8", song("", R"(,"envelopes":{"en_1":{
+        "target":{"object":"tk_1","param":"pan"},
+        "points":[{"pos":0,"value":-50},{"pos":4,"value":50}]}})")),
+                 &warnings);
+    CHECK(warned(warnings, "project.take_pan"));
 }
 
 TEST_CASE("a 2.18 file: a clip effect's envelope moves into the clip's own time") {
