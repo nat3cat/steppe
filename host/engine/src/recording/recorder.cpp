@@ -214,33 +214,36 @@ std::vector<RecordingError> Recorder::takeErrors() {
     return errors;
 }
 
+bool Recorder::goesOn(double from, RecordedLoop& wrapped) const SUPPLE_RT {
+    // One plan ends on a fraction of a sample where the next begins on a whole one.
+    constexpr double kNear = 1;
+    if (std::abs(from - expected_) < kNear) return true;
+    const double over = expected_ - static_cast<double>(played_.end);
+    if (played_.active() && over > -kNear &&
+        std::abs(from - (static_cast<double>(played_.start) + over)) < kNear)
+        wrapped = {played_.start, played_.end};
+    return false;
+}
+
 void Recorder::capture(const float* const* in, std::uint32_t inChannels, std::uint32_t frames,
-                       std::int64_t pos, std::span<const ProcessedInput> processed) SUPPLE_RT {
+                       SongSpan song, std::span<const ProcessedInput> processed) SUPPLE_RT {
     if (frames == 0 || runsFull_.load(std::memory_order_relaxed)) return;
+    const std::int64_t pos = std::llround(song.from);
+    RecordedLoop wrapped;
     if (!started_.load(std::memory_order_relaxed)) {
         // What the performer heard at `pos` reaches us a round trip later.
         start_.store(pos - latency_, std::memory_order_relaxed);
         started_.store(true, std::memory_order_release);
-    } else if (pos != expected_ &&  // a loop wrap: a new run on the timeline
-               !(following_ && std::abs(pos - expected_) < static_cast<std::int64_t>(frames))) {
-        // The positions of a wrap are whole samples only where the song's
-        // clock is on one, and step by the chase's speed while following.
-        const std::int64_t slack = following_ ? static_cast<std::int64_t>(frames) : 1;
-        const bool wrapped = played_.active() && std::abs(expected_ - played_.end) <= slack &&
-                             std::abs(pos - played_.start) <= slack;
-        if (!segmentRing_.push(
-                {captured_, pos,
-                 wrapped ? RecordedLoop{played_.start, played_.end} : RecordedLoop{}})) {
-            runsFull_.store(true, std::memory_order_release);
-            segmentOverflowPending_.store(true, std::memory_order_release);
-            if (mainWake_) mainWake_->notify();
-            return;
-        }
+    } else if (!goesOn(song.from, wrapped) && !segmentRing_.push({captured_, pos, wrapped})) {
+        runsFull_.store(true, std::memory_order_release);
+        segmentOverflowPending_.store(true, std::memory_order_release);
+        if (mainWake_) mainWake_->notify();
+        return;
     }
-    expected_ = pos + frames;
+    expected_ = song.to;
     played_ = playing_;
-    followed_ = followed_ || following_;
-    if (followed_ && captured_ >= nextAnchor_ && anchorRing_.push({captured_, pos}))
+    anchored_ = anchored_ || std::abs(song.to - song.from - frames) > 1e-6;
+    if (anchored_ && captured_ >= nextAnchor_ && anchorRing_.push({captured_, pos}))
         nextAnchor_ = captured_ + static_cast<std::int64_t>(rate_ / 10);
     for (auto& t : tracks_) {
         const ProcessedInput* own = nullptr;

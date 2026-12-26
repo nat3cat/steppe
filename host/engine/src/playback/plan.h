@@ -575,6 +575,12 @@ struct Plan {
     double rateSample(std::int64_t device, bool live = false) const SUPPLE_RT {
         return rateEnabled ? timelines[live ? 1 : 0]->position(device) : double(device);
     }
+    // How many song samples pass while `frames` do, loops counted on.
+    double songFrames(std::int64_t device, std::uint32_t frames, bool live) const SUPPLE_RT {
+        if (!rateEnabled) return frames;
+        const PlayrateTimeline& timeline = *timelines[live ? 1 : 0];
+        return timeline.phase(device + frames) - timeline.phase(device);
+    }
     double rateSeconds(std::int64_t device, bool live = false) const SUPPLE_RT {
         return rateEnabled ? timelines[live ? 1 : 0]->absolutePosition(device) / rate
                            : startSeconds + double(device) / rate;

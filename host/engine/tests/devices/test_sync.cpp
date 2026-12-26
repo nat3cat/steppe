@@ -57,12 +57,14 @@ struct Rig {
     std::size_t otherMidi = 0;
     static constexpr std::size_t kAllButReserve = kMaxMidiOutputEvents - kMidiReleaseReserve;
     bool anticipative;
+    const std::uint32_t block;
 
     // MIDI outputs "Synth" and "Clock Out", with `midiLatency` (audio minus
     // MIDI, frames) each. `locate` is the app's fixed locate time.
     explicit Rig(bool ahead, std::uint32_t outputs = 2, std::int64_t capture = 0,
-                 std::vector<std::int64_t> midiLatency = {0, 0}, double locate = 0.0)
-        : anticipative(ahead) {
+                 std::vector<std::int64_t> midiLatency = {0, 0}, double locate = 0.0,
+                 std::uint32_t blockSize = kBlock)
+        : anticipative(ahead), block(blockSize) {
         fs::remove_all(dir);
         fs::create_directories(dir);
         AppOptions options;
@@ -108,7 +110,7 @@ struct Rig {
         backend = std::make_unique<DummyBackend>(o);
         REQUIRE(app->startEngine(*backend,
                                  {.sampleRate = kRate,
-                                  .blockSize = kBlock,
+                                  .blockSize = block,
                                   .inputs = 1,
                                   .outputs = outputs,
                                   .midiInputs = true,
@@ -139,11 +141,11 @@ struct Rig {
     // One cycle, then the main thread's service, as the app's loop does.
     void cycle() {
         backend->run(1);
-        device += kBlock;
+        device += block;
         app->tick();
         // The renderer relocates and renders ahead on its own thread: a
         // manual device waits for it, as a real one's time would.
-        if (anticipative) REQUIRE(app->engine()->awaitRendered(kBlock));
+        if (anticipative) REQUIRE(app->engine()->awaitRendered(block));
     }
     void seconds(double s) {
         for (double end = double(device) + s * kRate; double(device) < end;) cycle();
@@ -640,7 +642,7 @@ struct Performer {
     std::vector<std::pair<std::int64_t, double>> processed;  // device frame, song seconds
 
     explicit Performer(Rig& r) : rig(r), latency(r.app->engine()->outputLatency()) {
-        REQUIRE(latency >= kBlock);  // what is heard now was processed in an earlier cycle
+        REQUIRE(latency >= rig.block);  // what is heard now was processed in an earlier cycle
         rig.audio = [this](std::int64_t from, std::span<float> out) {
             const double now = rig.transport().seconds;
             if (processed.empty() || processed.back().first != from)
@@ -649,7 +651,7 @@ struct Performer {
                 if (plays(from + static_cast<std::int64_t>(i))) out[i] = 0.9f;
         };
         rig.notes = [this](std::int64_t from, std::vector<MidiInputEvent>& out) {
-            for (std::uint32_t i = 0; i < kBlock; ++i)
+            for (std::uint32_t i = 0; i < rig.block; ++i)
                 if (plays(from + i)) out.push_back({i, 0, 3, {0x90, 60, 100}});
         };
     }
@@ -691,17 +693,20 @@ std::vector<double> playedAt(Rig& rig, model::Id id) {
 
 TEST_CASE("sync: what is recorded while following lies where it was played") {
     // The master's tempo as the recording starts and after four seconds, over a project at 120, and
-    // whether the transport had settled on it before.
+    // whether the transport had settled on it before. A device's block that isn't a multiple of the
+    // 64 frames the chase moves by leaves parts of a cycle that are a frame or two long.
     struct Case {
         double bpm, later;
         bool settled;
+        std::uint32_t block = kBlock;
     };
     const auto c = GENERATE(Case{120, 120, true}, Case{120.03, 120.03, true}, Case{123, 123, true},
-                            Case{123, 118, false});
+                            Case{123, 118, false}, Case{123, 123, true, 441});
     CAPTURE(c.bpm);
     CAPTURE(c.later);
-    Rig rig(false);
-    rig.latency(4);  // 256 frames
+    CAPTURE(c.block);
+    Rig rig(false, 2, 0, {0, 0}, 0.0, c.block);
+    rig.latency(int(c.block + 63) / 64);
     rig.run("track.add", R"({"name": "Guitar"})");
     rig.run("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1]})");
     rig.run("track.add", R"({"name": "Keys"})");
@@ -783,6 +788,51 @@ TEST_CASE("sync: a recording that begins to follow on the way stays where it was
     const auto played = playedAt(rig, *model::Id::parse("it_1"));
     CHECK(played.size() >= 15);
     CHECK(furthest(played) < 0.001);
+}
+
+TEST_CASE("sync: a recording that stops following on the way stays one take") {
+    for (bool ahead : {false, true}) {
+        CAPTURE(ahead);
+        Rig rig(ahead);
+        rig.run("track.add", R"({"name": "Guitar"})");
+        rig.run("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1]})");
+        rig.run("track.add", R"({"name": "Keys"})");
+        rig.run("track.set", R"({"track": "tr_2", "armed": true, "record_midi": "Desk"})");
+        rig.run("sync.set", R"({"source": "midi_clock", "midi_input": "Clock In"})");
+        ClockMaster master;
+        master.bpm = 123;
+        master.startFrame = rig.device + 2400;
+        rig.midi = std::ref(master);
+        rig.seconds(3);
+        rig.run("transport.record", "{}");
+        // A key held from a second before the switch to a second after it.
+        const std::int64_t down = rig.device + 2 * 48000, up = down + 2 * 48000;
+        rig.notes = [&](std::int64_t from, std::vector<MidiInputEvent>& out) {
+            const auto send = [&](std::int64_t at, std::uint8_t status) {
+                if (at >= from && at < from + kBlock)
+                    out.push_back({std::uint32_t(at - from), 0, 3, {status, 60, 100}});
+            };
+            send(down, 0x90);
+            send(up, 0x80);
+        };
+        rig.seconds(3);
+        rig.run("sync.set", R"({"source": "off"})");
+        rig.seconds(3);
+        auto stopped = rig.run("transport.stop", "{}");
+        REQUIRE(stopped["recorded"].size() == 2);
+        const auto s = rig.app->head();
+        REQUIRE(s.items.size() == 2);
+        for (const auto& e : s.items) {
+            REQUIRE(e.value->takes.size() == 1);
+            const model::Take& take = *s.takes.find(e.value->takes.front());
+            if (take.source->kind != model::Kind::Midi) continue;
+            const auto& notes = s.midi.find(*take.source)->sequence;
+            REQUIRE(notes.notes.size() == 1);
+            // A second at 123 bpm and one at 120.
+            const double beats = double(notes.notes.front().length) / notes.ppq;
+            CHECK(beats == doctest::Approx(2.05 + 2.0).epsilon(0.005));
+        }
+    }
 }
 
 // --- a recording that waits for the master --------------------------------------

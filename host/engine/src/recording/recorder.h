@@ -76,6 +76,12 @@ struct RoutedMidiEvent {
     int voice = -1;
 };
 
+// Where the song was over a part of a cycle, in its frames: from the first frame on, and to where
+// it went, which lies past the end of a loop if it wraps there.
+struct SongSpan {
+    double from = 0, to = 0;
+};
+
 class Recorder {
   public:
     // `loop`: the one in effect as recording starts, which the journals'
@@ -98,17 +104,17 @@ class Recorder {
     // Audio thread, before capture(): the loop it plays from here on. A run
     // that begins at a wrap says which loop's.
     void setLoop(LoopRange loop) SUPPLE_RT { playing_ = loop; }
-    // Audio thread, before capture(): whether the transport follows another
-    // machine. The timeline then moves at the chase rate, not one frame per
-    // frame: a position within a block of the expected one is the same run,
-    // and anchors say where it is; only a larger jump (a locate, a loop wrap)
-    // starts a new one.
-    void setFollowing(bool on) SUPPLE_RT { following_ = on; }
-    // Audio thread: `pos` is the timeline sample of this callback's output.
-    // A track listed in `processed` records that signal, its first `latency`
+    // Audio thread: `song` is where this callback's output is in the song. A part
+    // that begins where the last one went to goes on with its run, at whatever
+    // speed the song moves; anchors say where it is once that isn't one frame per
+    // frame. A track listed in `processed` records that signal, its first `latency`
     // frames dropped so the file lines up with what was played.
     void capture(const float* const* in, std::uint32_t inChannels, std::uint32_t frames,
-                 std::int64_t pos, std::span<const ProcessedInput> processed = {}) SUPPLE_RT;
+                 SongSpan song, std::span<const ProcessedInput> processed = {}) SUPPLE_RT;
+    void capture(const float* const* in, std::uint32_t inChannels, std::uint32_t frames,
+                 std::int64_t pos, std::span<const ProcessedInput> processed = {}) SUPPLE_RT {
+        capture(in, inChannels, frames, SongSpan{double(pos), double(pos + frames)}, processed);
+    }
     // Audio thread, after capture() for the same part of the cycle: the
     // device MIDI in frames [offset, offset + frames) of `events`.
     void captureMidi(std::span<const MidiInputEvent> events, std::uint32_t offset,
@@ -179,9 +185,12 @@ class Recorder {
     std::int64_t latency_;
     std::atomic<bool> started_{false};
     std::atomic<std::int64_t> start_{0};
-    // Audio thread: where the next captured frame would continue the run, and
-    // frames captured so far.
-    std::int64_t expected_ = 0, captured_ = 0;
+    // Audio thread: whether the song goes on in `song` from where it was, and the loop that
+    // wrapped if it doesn't.
+    bool goesOn(double from, RecordedLoop& wrapped) const SUPPLE_RT;
+    // Audio thread: where the song goes on, and the frames captured so far.
+    double expected_ = 0;
+    std::int64_t captured_ = 0;
     // captured_ as of the end of the latest capture(), for the journals: a
     // MIDI event the writer has drained was captured no later than this.
     std::atomic<std::int64_t> published_{0};
@@ -202,11 +211,11 @@ class Recorder {
     // changes them, so it reads them without.
     std::mutex drainMutex_;
     std::atomic<std::uint64_t> notesEnded_{0}, runsAfterFirst_{0};
-    // Where the timeline is at a captured frame, ten times a second from when
-    // it first follows. A full ring leaves some out.
+    // Where the song is at a captured frame, ten times a second from when it first
+    // moves at another speed than the recording. A full ring leaves some out.
     SpscRing<RecordedAnchor, 4096> anchorRing_;
-    std::vector<RecordedAnchor> anchors_;        // as segments_
-    bool following_ = false, followed_ = false;  // audio thread, as nextAnchor_
+    std::vector<RecordedAnchor> anchors_;  // as segments_
+    bool anchored_ = false;                // audio thread, as nextAnchor_
     std::int64_t nextAnchor_ = 0;
     std::atomic<bool> runsFull_{false};
     std::atomic<bool> segmentOverflowPending_{false};

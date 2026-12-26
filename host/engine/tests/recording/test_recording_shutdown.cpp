@@ -570,8 +570,8 @@ TEST_CASE("what followed another machine is placed alike by a stop, its journals
     const float* in[]{samples.data()};
     std::vector<double> played;
     for (std::int64_t at = 0; at < 120000; at += 480) {
-        recorder.setFollowing(true);
-        recorder.capture(in, 1, 480, std::llround(song(at)));
+        const double speed = at < 48000 ? 1.025 : 0.99;
+        recorder.capture(in, 1, 480, detail::SongSpan{song(at), song(at) + 480 * speed});
         if (at % 9600 == 4800) {
             const MidiInputEvent note{7, 0, 3, {0x90, 60, 100}};
             recorder.captureMidi({&note, 1}, 0, 480);

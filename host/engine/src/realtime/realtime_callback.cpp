@@ -54,6 +54,12 @@ void pushMeters(MeterBank& bank, const detail::Plan& plan, const std::vector<std
 
 namespace {
 
+detail::SongSpan songSpan(const detail::Plan& plan, std::int64_t pos, std::uint32_t frames,
+                          bool live) SUPPLE_RT {
+    const double from = plan.rateSample(pos, live);
+    return {from, from + plan.songFrames(pos, frames, live)};
+}
+
 // Recorded masters the renderer runs: the frames [stream, stream + frames) of
 // epoch `e` the callback is playing, from their record rings. Called whenever
 // the callback plays, recording or not, so the rings drain.
@@ -584,10 +590,9 @@ void Engine::Impl::record(const detail::Plan& plan, const float* const* in, std:
                           std::uint32_t k, std::int64_t pos, bool live) SUPPLE_RT {
     detail::Recorder* recorder = shared_.recording.recorder_.load();
     if (!recorder) return;
-    const auto timeline = static_cast<std::int64_t>(std::llround(plan.rateSample(pos, live)));
     recorder->setLoop(callback().loopC_);
-    recorder->setFollowing(plan.syncRate);
-    recorder->capture(in, start_.deviceInputs_, k, timeline, plan.processedInputs);
+    recorder->capture(in, start_.deviceInputs_, k, songSpan(plan, pos, k, live),
+                      plan.processedInputs);
     recorder->captureMidi(plan.deviceMidi, midiAt, k);
     captureRoutedMidi(*recorder, plan, k);
 }
@@ -948,15 +953,12 @@ std::uint32_t Engine::Impl::playRendered(const float* const* in, float* const* o
     // Only input that went with played audio is recorded; what came during a
     // dropout had no timeline position and counts as lost.
     if (detail::Recorder* r = shared_.recording.recorder_.load(); r && heard) {
-        const auto timeline =
-            plan ? static_cast<std::int64_t>(std::llround(plan->rateSample(played.first, true)))
-                 : played.first;
-        const std::span<const detail::ProcessedInput> processed =
-            plan ? std::span<const detail::ProcessedInput>(plan->processedInputs)
-                 : std::span<const detail::ProcessedInput>();
         r->setLoop(callback().loopC_);
-        r->setFollowing(plan && plan->syncRate);
-        r->capture(in, start_.deviceInputs_, played.frames, timeline, processed);
+        if (plan)
+            r->capture(in, start_.deviceInputs_, played.frames,
+                       songSpan(*plan, played.first, played.frames, true), plan->processedInputs);
+        else
+            r->capture(in, start_.deviceInputs_, played.frames, played.first);
         r->captureMidi(callback().deviceMidi_, midiAt, played.frames);
         r->lose(k - played.frames);
     } else if (r && playing) {

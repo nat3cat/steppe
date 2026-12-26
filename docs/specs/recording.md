@@ -71,10 +71,11 @@ start. Each change to what would be recorded, a track armed, a route, a latency,
   in `overflow_frames`.
 - **If the ring of runs is full,** recording stops taking input, keeps what it has, and reports
   `recording.loop_runs_full` at once.
-- **While the transport follows another machine** it doesn't move one frame per frame. A position within a block of the
-  expected one continues the run; only a larger jump starts a new one ([sync](sync.md#following)). Ten times a second the
-  callback notes an *anchor*, the song's position at a captured frame. Of them the take keeps those without which the
-  lines between the others would miss one by more than 0.25 ms.
+- **While the transport follows another machine** it doesn't move one frame per frame ([sync](sync.md#following)). The
+  callback says where the song is and where it goes (`SongSpan`), and a block that begins there goes on with the run,
+  whatever its length. From the first block at another speed on it notes an *anchor* ten times a second, the song's
+  position at a captured frame, also once the song is back at its own speed. Of them the take keeps those without which
+  the lines between the others would miss one by more than 0.25 ms.
 
 A speed other than 1 would put a take in the wrong place, so recording is refused while the playrate, or what still
 sounds of it, isn't 1 (`record.playrate`).
