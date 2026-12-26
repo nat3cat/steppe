@@ -84,9 +84,9 @@ locked after 3.5 s.
 
 ### The receivers
 
-- **Clock:** 24 per quarter note. After Start the first one is beat 0, after Continue the song position. Missed clocks
-  are counted on for up to two seconds, so a short dropout doesn't move the song. The tempo comes from a loop
-  that starts wide and narrows.
+- **Clock:** 24 per quarter note. After Start the first one is beat 0, after Continue the song position, wherever it
+  lies between the clocks before it. Missed clocks are counted on for up to two seconds, so a short dropout doesn't move
+  the song. The tempo comes from a loop that starts wide and narrows.
 - **MTC:** eight messages, two frames long, make one position. It assembles forwards and backwards, and a missing piece
   makes the position unknown until the next complete one.
 - **LTC:** decoded by libltc, at any level, speed and direction. Locked after four frames in a row.

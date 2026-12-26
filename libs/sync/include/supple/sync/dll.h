@@ -34,6 +34,12 @@ class PeriodDll {
         count_ = 1;
         t0_ = t;
     }
+    // The events go on from this one, at the period they had.
+    void rephase(double t) SUPPLE_RT {
+        t0_ = t;
+        t1_ = t + period_;
+        if (count_ < 1 << 30) ++count_;
+    }
     // Feeds an event at `t` (frames). Returns the error against the
     // prediction once the period is seeded (from the third event), else 0.
     double feed(double t, double bandwidthHz, double sampleRate) SUPPLE_RT {

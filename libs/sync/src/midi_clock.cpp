@@ -132,7 +132,14 @@ bool ClockReceiver::feed(double frame, std::span<const std::uint8_t> message) SU
             present_ = true;
             const double previous = dll_.period();
             const bool seeded = dll_.count() >= 2;
-            const double error = dll_.feed(frame, config_.bandwidthHz, config_.sampleRate);
+            // The first clock of a start or a new position is where the beats lie from here on,
+            // also between two of the clocks before it. The loop would take it for one that is
+            // late, and come round to it slowly.
+            double error = 0.0;
+            if (seeded && running_ && current_ < 0)
+                dll_.rephase(frame);
+            else
+                error = dll_.feed(frame, config_.bandwidthHz, config_.sampleRate);
             lastClockFrame_ = frame;
             if (seeded && std::abs(error) > 0.5 * previous) {
                 // A tempo jump or a lost clock: seed the loop again from here.

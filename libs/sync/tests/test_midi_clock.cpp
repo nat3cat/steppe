@@ -340,6 +340,30 @@ TEST_CASE("midi clock: tempo steps, Song Position, Stop and dropouts") {
     CHECK_FALSE(rx.feed(t, note));
 }
 
+TEST_CASE("midi clock: the first clock of a start says where the beats lie") {
+    // A master whose clocks run on while it stands, and are not in step with its Start.
+    constexpr double kPeriod = 1000.0;  // 120 bpm
+    const std::uint8_t clock[] = {0xF8}, start[] = {0xFA};
+    for (const double late : {0.0, 0.05, 0.2, 0.45, 0.7, 0.95}) {
+        CAPTURE(late);
+        ClockReceiver rx(ClockReceiverConfig{kRate});
+        double t = 0.0;
+        for (int i = 0; i < 48; ++i, t += kPeriod) rx.feed(t, clock);
+        CHECK(rx.locked());
+        t += late * kPeriod;
+        rx.feed(t, start);
+        const double began = t;
+        for (int i = 0; i < 48; ++i, t += kPeriod) {
+            CHECK(rx.feed(t, clock));
+            CHECK(rx.bpm() == doctest::Approx(120.0).epsilon(0.002));
+            const double at = t + 300.0;
+            const double beats = rx.positionAt(at) - (at - began) / kPeriod / 24.0;
+            CHECK(std::abs(beats) * 0.5 < 0.0011);  // seconds: what a clock may jitter by
+        }
+        CHECK(rx.locked());
+    }
+}
+
 namespace {
 struct RtHarness {
     ClockGenerator generator;
