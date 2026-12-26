@@ -342,7 +342,7 @@ Result<TransportInfo> TransportControl::halt(bool rewind) {
         if (!ended) return std::move(ended).error();
         recorded = std::move(*ended);
     }
-    if (before.playing)
+    if (before.playing && !before.countingIn)
         SUPPLE_TRY(automation_.finishPass(before.seconds));
     else
         automation_.dropPass();
@@ -360,10 +360,8 @@ Result<TransportInfo> TransportControl::seek(double seconds) {
     const TransportState before = engine_->transport();
     const double to = played(seconds);
     SUPPLE_TRY(engine_->prepareSeek(to));
-    if (before.playing)
-        SUPPLE_TRY(automation_.relocated(before.seconds, to));
-    else
-        returnTo(seconds);
+    if (before.playing) SUPPLE_TRY(automation_.relocated(before.seconds, to));
+    if (!before.playing || before.countingIn) returnTo(seconds);  // it hasn't begun
     return settled();
 }
 

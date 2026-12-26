@@ -333,3 +333,27 @@ TEST_CASE_FIXTURE(Performing, "a plug-in's knob gives its curve back where it is
     plays(1.02, 1.78, hand);
     playsAs(before, 1.84, 10);
 }
+
+TEST_CASE("a recording is a pass of a lane in write mode, as playing is") {
+    const char* how = "transport.play";
+    SUBCASE("play") {}
+    SUBCASE("record") { how = "transport.record"; }
+    Playing f;
+    f.run("track.add");
+    f.run("track.set", R"({"track":"tr_1","armed":true,"record_midi":"*","volume_db":-20})");
+    f.run(
+        "env.add",
+        R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":-6},{"beat":8,"value":-6}]})");
+    f.run("env.set", R"({"env":"en_1","mode":"write"})");
+    f.start();
+    f.run(how);
+    f.backend.run(100);  // two beats
+    f.run("transport.stop");
+    // Nobody moved the fader: the pass wrote where it stood over what was there.
+    const auto written = f.points({model::Kind::Envelope, 1});
+    REQUIRE(written.size() == 3);
+    CHECK(written[0].value == -20);
+    CHECK(written[1].pos == doctest::Approx(2));
+    CHECK(written[1].value == -20);
+    CHECK(written[2].value == -6);
+}

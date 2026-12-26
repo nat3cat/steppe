@@ -204,8 +204,15 @@ std::int64_t Engine::Impl::playedStream(std::uint64_t epoch) const {
 
 TransportState Engine::Impl::transport() const {
     TransportState t;
-    t.playing = shared_.played.reportedPlaying_.load();
-    t.countingIn = shared_.count.counting_.load(std::memory_order_relaxed);
+    // Playing begins with the count, whichever thread will render what follows it. One that the
+    // device hasn't taken yet runs already, and one that is paused doesn't.
+    const auto& count = shared_.count;
+    const bool taken = count.countTaken_.load(std::memory_order_acquire) ==
+                       count.countSeq_.load(std::memory_order_relaxed);
+    t.countingIn = shared_.xport.wantPlaying_.load(std::memory_order_acquire) &&
+                   (taken ? count.counting_.load(std::memory_order_relaxed)
+                          : count.countFrames_.load(std::memory_order_relaxed) > 0);
+    t.playing = t.countingIn || shared_.played.reportedPlaying_.load();
     const auto epoch = shared_.xport.epoch_.load(std::memory_order_acquire);
     if (shared_.rate.rateScheduling_.load(std::memory_order_acquire) &&
         shared_.played.timelineEpoch_.load(std::memory_order_acquire) == epoch) {

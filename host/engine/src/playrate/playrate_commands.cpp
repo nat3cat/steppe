@@ -122,7 +122,7 @@ Result<Empty> applyPlayrateToTempo(const ApplyToTempoArgs& a, Context& ctx) {
             return Error("record.playrate", "stop recording before applying playrate",
                          "/project/playrate",
                          "call transport.stop, then apply the playrate to tempo");
-        if (engine->transport().playing || engine->transport().countingIn)
+        if (engine->transport().playing)
             return Error("playrate.playing", "stop playback before applying playrate",
                          "/transport/playing",
                          "call transport.stop, then apply the playrate to tempo");

@@ -294,6 +294,7 @@ void Engine::Impl::cycleTransport(const float* const* in, float* const* out,
         callback().countPos_ = 0;
     }
     shared_.count.counting_.store(callback().countLeft_ > 0, std::memory_order_relaxed);
+    shared_.count.countTaken_.store(callback().countSeen_, std::memory_order_release);
     if (callback().countLeft_ > 0) {
         // The count holds the transport for its part of this cycle (heard as
         // stopped, plus the clicks); the rest of the cycle plays.

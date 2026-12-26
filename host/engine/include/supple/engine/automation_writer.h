@@ -15,11 +15,11 @@
 namespace supple::engine {
 class Engine;
 
-// Automation written while the transport plays (ADR-0061). A pass runs from play to pause or stop:
-// a move of a control whose envelope is in a writing mode goes into that envelope, and the engine
-// plays the control's own value instead of the curve (a hold) for as long as the mode says. Latch
-// and write hold to the end of the pass, touch until the control is let go; then the curve that was
-// there before goes on. A control nobody moves is written where it rests. Model thread.
+// Automation written while the transport plays (ADR-0061). A pass runs from play or record to pause
+// or stop: a move of a control whose envelope is in a writing mode goes into that envelope, and the
+// engine plays the control's own value instead of the curve (a hold) for as long as the mode says.
+// Latch and write hold to the end of the pass, touch until the control is let go; then the curve
+// that was there before goes on. A control nobody moves is written where it rests. Model thread.
 class AutomationWriter final : public EditHistory::Companion {
   public:
     // What the writer asks of the app around it.

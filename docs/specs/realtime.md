@@ -305,8 +305,8 @@ the oldest one it may still read, and older ones are freed.
 **The metronome** and the count-in play on the same outputs as an audition, after the smoothing, so a cut
 doesn't shape a click.
 
-**A count-in** is part of the play request. Playing already begins with it, although the position holds: `play`
-during the count changes nothing, and a pause ends it.
+**A count-in** is part of the play request. Playing already begins with it, although the position holds: the
+transport says `playing` in every executor, `play` during the count changes nothing, and a pause ends it.
 
 ## Waiting for the audio thread
 

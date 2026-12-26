@@ -140,7 +140,7 @@ TEST_CASE("a count-in belongs to its recording: ended meanwhile, nothing plays")
         f.to(kSecond);
         const auto counting = f.run("transport.get");
         CHECK(f.is(counting, "counting_in"));
-
+        CHECK(f.is(counting, "playing"));
         const auto out = f.run("transport.record.stop");
         CHECK_FALSE(f.is(out, "playing"));
         CHECK_FALSE(f.is(out, "recording"));

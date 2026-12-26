@@ -934,7 +934,10 @@ struct Engine::Impl {
             std::atomic<std::int64_t> countFrames_{0}, countBeat_{1};
             std::atomic<int> countBar_{4};
             std::atomic<std::uint64_t> countSeq_{0};
+            // Whether the count of request countTaken_ still runs. The audio thread's, counting_
+            // first.
             std::atomic<bool> counting_{false};
+            std::atomic<std::uint64_t> countTaken_{0};
         };
         CountIn count;
 

@@ -18,9 +18,10 @@ schema::Schema<TransportRange> rangeSchema(const char* name) {
 schema::Schema<TransportInfo> transportSchema() {
     auto recorded = recordedSchema();
     return schema::object<TransportInfo>("transport")
-        .field("playing", &TransportInfo::playing)
+        .field("playing", &TransportInfo::playing, schema::boolean().doc("also during a count-in"))
         .field("recording", &TransportInfo::recording)
-        .field("counting_in", &TransportInfo::countingIn)
+        .field("counting_in", &TransportInfo::countingIn,
+               schema::boolean().doc("the position holds until the count ends"))
         .field("waiting_for_sync", &TransportInfo::waitingForSync,
                schema::boolean().doc("a recording is armed and begins as the machine that is "
                                      "followed (sync.set) starts"))
