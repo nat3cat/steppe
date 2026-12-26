@@ -202,7 +202,13 @@ TEST_CASE("plan dump: a change to any compiled field shows in the dump") {
     };
     const std::vector<std::pair<const char*, std::function<void(d::Plan&)>>> mutations = {
         {" latency ", [&](d::Plan& p) { stage(p).latency += 1; }},
-        {" value ", [&](d::Plan& p) { stage(p).lanes[0].curve.points[0].value += 1; }},
+        {" value ",
+         [&](d::Plan& p) {
+             d::Automation& lane = stage(p).lanes[0].curve;
+             d::Curve moved = *lane.curve;
+             moved.points[0].value += 1;
+             lane.draw(std::move(moved));
+         }},
         {" inPin ", [&](d::Plan& p) { stage(p).inPin[0] = 1; }},
         {" dry ", [&](d::Plan& p) { stage(p).dry.length += 1; }},
         {" delay ", [&](d::Plan& p) { p.edges[0].delay.length += 1; }},

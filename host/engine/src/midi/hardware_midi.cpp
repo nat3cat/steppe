@@ -113,10 +113,7 @@ void placeRoute(Plan& plan, HardwareRoute& route, std::int64_t latency) {
     route.sourceMute.shift(eventLatency - node.latChain);
     route.vcas = node.vcas;
     route.vcas.shift(eventLatency - node.latChain);
-    for (auto& v : route.vcas.values) {  // their mutes count here, their levels do not
-        v.volume.points.clear();
-        v.volumeDb = 0;
-    }
+    route.vcas.dropLevels();
 }
 
 }  // namespace

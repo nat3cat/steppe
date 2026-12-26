@@ -163,7 +163,8 @@ bool classify(const model::Session& a, const model::Session& b, const detail::Pl
         });
     if (!routes) return false;
     return entriesMatch(
-        a.envelopes, b.envelopes, [&](model::Id, model::Envelope x, const model::Envelope& y) {
+        a.envelopes, b.envelopes,
+        [&](model::Id, const model::Envelope& x, const model::Envelope& y) {
             const model::EnvTarget& t = y.target;
             const auto kind = t.object.kind;
             const bool mix = (kind == model::Kind::Track || kind == model::Kind::Route)
@@ -173,10 +174,14 @@ bool classify(const model::Session& a, const model::Session& b, const detail::Pl
                                       t.param == "pan_right" || t.param == "pan_boost")))
                                  : kind == model::Kind::Group && t.param == "volume";
             if (!mix || !model::writes(y.mode) || !contains(holds, t)) return false;
+            // Only the points may differ, and a lane may hold a million of them: they are not
+            // copied. All fields are named, so that a new one has to be decided on here.
+            const auto& [target, mode, active, armed, visible, timebase, points] = x;
+            if (std::tie(target, mode, active, armed, visible, timebase) !=
+                std::tie(y.target, y.mode, y.active, y.armed, y.visible, y.timebase))
+                return false;
             // A route envelope's presence decides its send's encoding.
-            if (kind == model::Kind::Route && x.points.empty() != y.points.empty()) return false;
-            x.points = y.points;
-            if (!(x == y)) return false;
+            if (kind == model::Kind::Route && points.empty() != y.points.empty()) return false;
             edit.mix = true;
             if (!contains(edit.stale, t)) edit.stale.push_back(t);
             return true;

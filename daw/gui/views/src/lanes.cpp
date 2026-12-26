@@ -40,6 +40,34 @@ std::string_view typeToken(model::StripType t) {
 
 double dbToGain(double db) { return std::pow(10.0, db / 20.0); }
 
+// `draw(point, x)` for the points of a sorted curve from one x to another. A curve may hold a
+// million: where more than four share half a pixel, the rest of them stay undrawn.
+template <class Place, class Draw>
+void forShownPoints(const std::vector<model::EnvPoint>& points, float from, float to,
+                    const Place& place, const Draw& draw) {
+    constexpr std::ptrdiff_t kCrowd = 4;
+    const auto past = [&](auto first, float edge) {
+        return std::partition_point(first, points.end(),
+                                    [&](const auto& p) { return place(p) < edge; });
+    };
+    float crowd = from;  // where the present half pixel ends
+    std::ptrdiff_t shared = 0;
+    for (auto p = past(points.begin(), from); p != points.end();) {
+        const float x = place(*p);
+        if (x > to) return;
+        if (x >= crowd) {
+            crowd = x + 0.5f;
+            shared = 0;
+        }
+        if (++shared > kCrowd) {
+            p = past(p, crowd);
+            continue;
+        }
+        draw(*p, x);
+        ++p;
+    }
+}
+
 // An envelope point: hollow over the lane, square in Linen and round elsewhere.
 void drawEnvPoint(ui::Canvas& c, ui::Point at, ui::Color ink) {
     const auto& t = c.theme();
@@ -253,11 +281,10 @@ class LaneLabels : public ui::Node {
                 have = true;
                 if (px >= x1) break;
             }
-            for (const model::EnvPoint& pt : env.points) {
-                const float x = lanes_.xAt(s.timeMap->secondsAt(start + pt.pos));
-                if (x < x0 - 3 || x > x1 + 3) continue;
-                drawEnvPoint(c, {x, yOf(pt.value)}, ink);
-            }
+            forShownPoints(
+                env.points, x0 - 3, x1 + 3,
+                [&](const auto& pt) { return lanes_.xAt(s.timeMap->secondsAt(start + pt.pos)); },
+                [&](const auto& pt, float x) { drawEnvPoint(c, {x, yOf(pt.value)}, ink); });
         }
         c.restore();
     }
@@ -524,7 +551,7 @@ void Lanes::EnvelopePainter::paintEnvelope() {
     // The unity / centre line for orientation.
     c_.fillRect({area_.x, yOf(scale_->reference()), area_.w, 1}, t_.color("rule").withAlpha(0.35f));
     const double fallback = targetValue(s_, env_->target, *scale_);
-    const EnvelopeCurve played(s_, *lane_.env, *scale_);
+    const EnvelopeCurve played(s_, *lane_.env, *scale_, {beatOfX(x0_), beatOfX(x1_)});
     paintBand([&](float x) { return played.valueAt(beatOfX(x), fallback); });
     const float titleRoom = paintItems();
     paintCurve(played, fallback);
@@ -638,11 +665,11 @@ void Lanes::EnvelopePainter::paintPoints() {
                    pos < e.value->position + e.value->length;
         });
     };
-    for (const model::EnvPoint& point : env_->points) {
-        const float x = xOfBeat(point.pos);
-        if (x < x0_ - 4 || x > x1_ + 4 || covered(point.pos)) continue;
-        drawEnvPoint(c_, {x, yOf(point.value)}, ink_);
-    }
+    forShownPoints(
+        env_->points, x0_ - 4, x1_ + 4, [&](const auto& point) { return xOfBeat(point.pos); },
+        [&](const auto& point, float x) {
+            if (!covered(point.pos)) drawEnvPoint(c_, {x, yOf(point.value)}, ink_);
+        });
 }
 
 // An item's take effect plays only over the item, while its take is the active

@@ -180,7 +180,7 @@ Result<std::unique_ptr<detail::Plan>> Engine::Impl::buildPlan(
     built->rateBackendLatency = control().device_.outputLatency;
     built->rateEnabled |= shared_.rate.rateScheduling_.load(std::memory_order_acquire);
     if (keepStretch && built->rateEnabled && built->masterPlayrate.preservePitch &&
-        built->masterPlayrate.rate == 1 && built->rateEnvelope.points.empty())
+        built->masterPlayrate.rate == 1 && !built->rateEnvelope.active())
         built->rateStretch = true;  // a glide's converters (keepStretch)
     built->buffers = control().bufferPool_.get();
     built->gestureHolds = true;  // The hand holds its lanes

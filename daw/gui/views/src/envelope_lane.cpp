@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <span>
 #include <vector>
 
 #include "supple/model/automation_item.h"
@@ -200,7 +201,8 @@ double envValueAt(const model::Envelope& env, double beat, double fallback) {
     return a.value + (b.value - a.value) * model::shapeCurve(a.shape, a.tension, t);
 }
 
-EnvelopeCurve::EnvelopeCurve(const model::Session& session, model::Id envelope, EnvScale scale)
+EnvelopeCurve::EnvelopeCurve(const model::Session& session, model::Id envelope, EnvScale scale,
+                             Span span)
     : scale_(std::move(scale)) {
     // Index source definitions and boundary points, never expanded loop passes.
     normalized_ = scale_.kind == EnvScale::Kind::Plugin && scale_.normalizedInterpolation;
@@ -219,6 +221,20 @@ EnvelopeCurve::EnvelopeCurve(const model::Session& session, model::Id envelope, 
                      [](auto* a, auto* b) { return a->position < b->position; });
     double previousEnd = -1e300;
     auto add = [&](double at, double value) { points_.push_back({at, value}); };
+    // The envelope's own points within the span, and the neighbour on each side that the curve
+    // runs from and to.
+    const auto position = [&](double beat) {
+        return env->timebase == model::Timebase::Time && std::isfinite(beat)
+                   ? session.timeMap->secondsAt(beat)
+                   : beat;
+    };
+    const auto before = [](double pos, const model::EnvPoint& p) { return pos < p.pos; };
+    auto first =
+        std::upper_bound(env->points.begin(), env->points.end(), position(span.from), before);
+    if (first != env->points.begin()) --first;
+    auto last = std::upper_bound(first, env->points.end(), position(span.to), before);
+    if (last != env->points.end()) ++last;
+    const std::span<const model::EnvPoint> shown(first, last);
     for (std::size_t i = 0; i < items.size(); ++i) {
         const auto& item = *items[i];
         const double start = std::max(item.position, previousEnd);
@@ -227,7 +243,7 @@ EnvelopeCurve::EnvelopeCurve(const model::Session& session, model::Id envelope, 
                                : item.position + item.length;
         if (!(end > start) || !(item.sourceLength > 0)) continue;
         if (!original) {
-            for (const auto& point : env->points)
+            for (const auto& point : shown)
                 if (point.pos > previousEnd && point.pos < start) points_.push_back(point);
             if (!env->points.empty()) add(start, model::pointsValueAt(env->points, start, 0));
         }
@@ -239,22 +255,22 @@ EnvelopeCurve::EnvelopeCurve(const model::Session& session, model::Id envelope, 
                                         item.baseline);
         };
         if (!original) add(start, local(0));
-        double last = end - start;
+        double tail = end - start;
         if (item.loop) {
-            const double pass = std::max(0.0, std::ceil(last / item.sourceLength - 1e-9) - 1);
+            const double pass = std::max(0.0, std::ceil(tail / item.sourceLength - 1e-9) - 1);
             if (std::isfinite(pass))
-                last -= pass * item.sourceLength;
+                tail -= pass * item.sourceLength;
             else
-                last = item.sourceLength;
+                tail = item.sourceLength;
         }
         if (!original) {
-            add(end, local(last));
+            add(end, local(tail));
             if (!env->points.empty()) add(end, model::pointsValueAt(env->points, end, 0));
         }
         segments_.push_back(std::move(segment));
         previousEnd = end;
     }
-    for (const auto& point : env->points)
+    for (const auto& point : shown)
         if (original || point.pos > previousEnd) points_.push_back(point);
     if (normalized_)
         for (auto& point : points_) point.value = scale_.toNorm(point.value);

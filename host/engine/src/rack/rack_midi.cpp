@@ -281,9 +281,9 @@ Status prepareSend(const Plan& p, Node& node, Edge& edge, MidiRoom& room) {
         room.pool += voices;
         room.routedVoices += voices;
     }
-    auto points = edge.autoMute.points.size() +
-                  (edge.tap == model::Tap::PostFader ? edge.stripMute.points.size() : 0);
-    for (const auto& vca : edge.vcas.values) points += vca.gate.points.size();
+    auto points = edge.autoMute.points().size() +
+                  (edge.tap == model::Tap::PostFader ? edge.stripMute.points().size() : 0);
+    for (const auto& vca : edge.vcas.values) points += vca.gate.points().size();
     // Each mute transition ends or restarts at most every voice.
     const auto transitions = points ? std::min<std::size_t>(p.block, points + 2) : 1;
     room.capacity += (notesOut ? 2 : 1) * perBlock + (transitions + 2) * voices;

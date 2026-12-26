@@ -8,7 +8,9 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <span>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "playback/plan_signal.h"
@@ -24,10 +26,9 @@ using model::Id;
 
 using model::shapeCurve;  // supple/model/env_shape.h: shared with the GUI
 
-// A compiled envelope: points at samples from the render start (already
-// shifted by the latency at the point of application), values in the
-// target's unit. Playback is monotonic, so a cursor makes lookups O(1).
-struct Automation {
+// What an envelope compiles to: points at samples from the render start, values in the target's
+// unit. Every strip, send and lane it moves reads this one.
+struct Curve {
     struct Pt {
         std::int64_t sample;
         double value;
@@ -37,40 +38,60 @@ struct Automation {
         Pt(std::int64_t at, double v, model::PointShape curve, double amount)
             : sample(at), value(v), shape(curve), tension(amount) {}
     };
-    std::vector<Pt> points;
     // Only segments cut short by a mixer automation item need an original
     // pair. One-based indices fit in the point's padding.
     struct Anchors {
         Pt from, to;
     };
+    std::vector<Pt> points;
     std::vector<Anchors> originals;
-    std::size_t cursor = 0;
+};
+
+// A curve where it is applied: heard `deviceShift` later than drawn, by the latency there.
+struct Automation {
+    std::shared_ptr<const Curve> curve;  // null without points
+    std::size_t cursor = 0;              // playback is monotonic: most lookups stay beside it
     PlayrateTimeline* timeline = nullptr;
     std::int64_t deviceShift = 0;
-    bool active() const { return !points.empty(); }
-    void shift(std::int64_t by) {
-        deviceShift += by;
-        for (auto& pt : points) pt.sample += by;
-        for (auto& a : originals) {
-            a.from.sample += by;
-            a.to.sample += by;
-        }
+    Automation() = default;
+    explicit Automation(Curve made) { draw(std::move(made)); }
+    void draw(Curve made) {
+        curve = made.points.empty() ? nullptr : std::make_shared<const Curve>(std::move(made));
+        cursor = 0;
     }
+    bool active() const { return curve.get() != nullptr; }
+    std::span<const Curve::Pt> points() const {
+        return active() ? std::span<const Curve::Pt>(curve.get()->points)
+                        : std::span<const Curve::Pt>();
+    }
+    std::int64_t sampleOf(const Curve::Pt& pt) const { return pt.sample + deviceShift; }
+    void shift(std::int64_t by) { deviceShift += by; }
     double at(std::int64_t device) SUPPLE_RT {
+        const auto pts = points();
         const double s =
             timeline ? timeline->absolutePosition(device - deviceShift) + double(deviceShift)
                      : double(device);
         const double origin = timeline ? timeline->origin() : 0;
-        if (s < double(points.front().sample) + origin) return points.front().value;
-        if (s < double(points[cursor].sample) + origin) cursor = 0;
-        while (cursor + 1 < points.size() && double(points[cursor + 1].sample) + origin <= s)
+        const auto place = [&](const Curve::Pt& pt) { return double(sampleOf(pt)) + origin; };
+        if (s < place(pts.front())) return pts.front().value;
+        if (s < place(pts[cursor])) cursor = 0;
+        if (cursor + 1 < pts.size() && place(pts[cursor + 1]) <= s) {
             ++cursor;
-        if (cursor + 1 >= points.size()) return points.back().value;
-        const auto index = points[cursor].original;
-        const Pt& a = index ? originals[index - 1].from : points[cursor];
-        const Pt& b = index ? originals[index - 1].to : points[cursor + 1];
-        const double t =
-            (s - (double(a.sample) + origin)) / static_cast<double>(b.sample - a.sample);
+            // Further than the next point (a locate, a new plan) it is looked up: a walk
+            // over a long curve would not fit in a block.
+            if (cursor + 1 < pts.size() && place(pts[cursor + 1]) <= s)
+                cursor = static_cast<std::size_t>(
+                    std::upper_bound(pts.begin() + static_cast<std::ptrdiff_t>(cursor) + 1,
+                                     pts.end(), s,
+                                     [&](double x, const Curve::Pt& pt) { return x < place(pt); }) -
+                    pts.begin() - 1);
+        }
+        if (cursor + 1 >= pts.size()) return pts.back().value;
+        const auto index = pts[cursor].original;
+        const auto& originals = curve.get()->originals;
+        const Curve::Pt& a = index ? originals[index - 1].from : pts[cursor];
+        const Curve::Pt& b = index ? originals[index - 1].to : pts[cursor + 1];
+        const double t = (s - place(a)) / static_cast<double>(b.sample - a.sample);
         return a.value + (b.value - a.value) * shapeCurve(a.shape, a.tension, t);
     }
 };
@@ -106,6 +127,13 @@ struct VcaControls {
         for (auto& v : values) {
             v.volume.shift(at);
             v.gate.shift(at);
+        }
+    }
+    // What follows a strip's mute but not its level.
+    void dropLevels() {
+        for (auto& v : values) {
+            v.volume = {};
+            v.volumeDb = 0;
         }
     }
     void timeline(PlayrateTimeline* clock) {

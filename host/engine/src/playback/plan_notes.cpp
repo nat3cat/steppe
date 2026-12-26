@@ -181,6 +181,20 @@ std::vector<TimedEvent> compileTrackEvents(const Session& s, Id track, double st
     return itemEvents(s, SessionIndex(s).items(track), startSeconds, rate);
 }
 
+std::size_t laneEventRoom(const Plan& p, const ParamLane& lane, std::size_t frames) {
+    const auto pts = lane.curve.points();
+    std::size_t most = pts.size();
+    if (!lane.clipTime) {  // a clip's points pass again at its loop, and may be in beats
+        const auto reach = static_cast<std::int64_t>(frames) * (p.rateEnabled ? 4 : 1);
+        most = 0;
+        for (std::size_t a = 0, b = 0; a < pts.size(); ++a) {
+            while (b < pts.size() && pts[b].sample < pts[a].sample + reach) ++b;
+            most = std::max(most, b - a);
+        }
+    }
+    return frames / kAutomationStep + 2 + std::min(most, frames);
+}
+
 // Events, shifted by each track's solved timeline shift so its own notes stay
 // aligned with what arrives from upstream.
 void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
@@ -210,8 +224,7 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
                 if (static_cast<int>(k) == tc.noteTarget)
                     need +=
                         std::min<std::size_t>(tc.events.size(), 4 * block) + st.voices.capacity();
-                for (const ParamLane& ln : st.lanes)
-                    need += block / kAutomationStep + 2 + ln.curve.points.size();
+                for (const ParamLane& ln : st.lanes) need += laneEventRoom(p, ln, block);
                 need += st.modEvents;  // its modulation (ADR-0096)
                 st.blockEvents.reserve(need);
             }
@@ -254,21 +267,9 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
                 ++b;
             windowMax = std::max(windowMax, b - a);
         }
-        // Automation events: the grid plus the most points in a block window.
         const auto laneEvents = [&](const Stage& st) {
             std::size_t lanes = 0;
-            for (const ParamLane& ln : st.lanes) {
-                std::size_t pts = 0;
-                for (std::size_t a = 0, b = 0; a < ln.curve.points.size(); ++a) {
-                    if (b < a) b = a;
-                    while (b < ln.curve.points.size() &&
-                           ln.curve.points[b].sample <
-                               ln.curve.points[a].sample + static_cast<std::int64_t>(block))
-                        ++b;
-                    pts = std::max(pts, b - a);
-                }
-                lanes += block / kAutomationStep + 2 + pts;
-            }
+            for (const ParamLane& ln : st.lanes) lanes += laneEventRoom(p, ln, block);
             return lanes;
         };
         // Input FX take automation and modulation only (they hear no notes).

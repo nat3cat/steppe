@@ -7,6 +7,7 @@
 #pragma once
 
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -136,7 +137,15 @@ double targetValue(const model::Session& session, const model::EnvTarget& target
 // Samples visible automation directly, without expanding repeated source points.
 class EnvelopeCurve {
   public:
-    EnvelopeCurve(const model::Session& session, model::Id envelope, EnvScale scale);
+    // The beats that will be asked for: a curve may hold a million points, and only those are
+    // taken in.
+    struct Span {
+        double from = -std::numeric_limits<double>::infinity();
+        double to = std::numeric_limits<double>::infinity();
+    };
+    EnvelopeCurve(const model::Session& session, model::Id envelope, EnvScale scale)
+        : EnvelopeCurve(session, envelope, std::move(scale), Span{}) {}
+    EnvelopeCurve(const model::Session& session, model::Id envelope, EnvScale scale, Span span);
     double valueAt(double beat, double fallback) const;
 
   private:

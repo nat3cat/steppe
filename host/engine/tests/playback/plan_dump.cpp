@@ -137,20 +137,21 @@ struct Names {
 };
 
 void dumpAutomation(Dump& d, std::string_view a, const Automation& x) {
-    [[maybe_unused]] const auto& [points, originals, cursor, timeline, deviceShift] = x;
+    [[maybe_unused]] const auto& [curve, cursor, timeline, deviceShift] = x;
     if (!x.active() && !x.timeline && x.deviceShift == 0) return;  // unused: one line less
-    d.put(a, "points", static_cast<std::uint64_t>(x.points.size()));
-    for (std::size_t i = 0; i < x.points.size(); ++i) {
-        const auto& p = x.points[i];
+    const auto points = x.points();
+    d.put(a, "points", static_cast<std::uint64_t>(points.size()));
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const auto& p = points[i];
         const auto pa = at(a, "p", i);
-        d.put(pa, "sample", p.sample);
+        d.put(pa, "sample", x.sampleOf(p));
         d.put(pa, "value", p.value);
         d.put(pa, "shape", p.shape);
         d.put(pa, "tension", p.tension);
         if (p.original) {
-            const auto& pair = x.originals[p.original - 1];
-            d.put(pa, "from", pair.from.sample);
-            d.put(pa, "to", pair.to.sample);
+            const auto& pair = x.curve->originals[p.original - 1];
+            d.put(pa, "from", x.sampleOf(pair.from));
+            d.put(pa, "to", x.sampleOf(pair.to));
             d.put(pa, "fromValue", pair.from.value);
             d.put(pa, "toValue", pair.to.value);
             d.put(pa, "originalShape", pair.from.shape);

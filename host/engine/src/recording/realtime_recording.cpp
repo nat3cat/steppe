@@ -93,9 +93,8 @@ Status Engine::Impl::startRecording(std::vector<RecordTarget> targets, RecordedP
             for (const auto& pending : control().plans_) {
                 if (pending->generation < heard.generation) continue;
                 unsafe |= pending->masterPlayrate.rate != 1 ||
-                          std::any_of(pending->rateEnvelope.points.begin(),
-                                      pending->rateEnvelope.points.end(),
-                                      [](const auto& point) { return point.value != 1; });
+                          std::ranges::any_of(pending->rateEnvelope.points(),
+                                              [](const auto& point) { return point.value != 1; });
                 if (pending->rateEnabled && pending->rateSafeDevice != INT64_MIN) {
                     const auto drained = pending->preparedRateBoundary.stream +
                                          pending->rateSafeDevice - pending->rateHandDevice +

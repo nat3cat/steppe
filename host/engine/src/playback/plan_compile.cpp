@@ -599,14 +599,14 @@ Automation compileEnvelope(const Session& s, Id id, const model::Envelope& env, 
     const auto anchor = [&](const model::EnvPoint& pt) {
         const double sec =
             env.timebase == model::Timebase::Time ? pt.pos : s.timeMap->secondsAt(pt.pos);
-        return Automation::Pt{time::samplesAt(sec, rate) - origin, pt.value, pt.shape, pt.tension};
+        return Curve::Pt{time::samplesAt(sec, rate) - origin, pt.value, pt.shape, pt.tension};
     };
     std::vector<model::EnvelopeCut> cuts;
     const auto played =
         env.target.object.kind == Kind::Take
             ? env.points
             : model::effectivePoints(s, id, model::mixerEnvelope(env.target) ? &cuts : nullptr);
-    Automation curve;
+    Curve curve;
     curve.points.reserve(played.size());
     for (const auto& pt : played) curve.points.push_back(anchor(pt));
     curve.originals.reserve(cuts.size());
@@ -617,7 +617,7 @@ Automation compileEnvelope(const Session& s, Id id, const model::Envelope& env, 
         curve.originals.push_back({a, b});
         curve.points[cut.segment].original = static_cast<std::uint32_t>(curve.originals.size());
     }
-    return curve;
+    return Automation(std::move(curve));
 }
 
 // Whether `take` is what an item or a clip of the plan's tracks plays.
@@ -673,11 +673,12 @@ void compileEnvelopes(Plan& p, const Session& s, const std::map<Id, std::size_t>
                         // (kClipBeatTicks) and seconds on an audio one (samples).
                         const model::Clip* clip = s.clips.find(tc.item);
                         const bool midi = clip && clip->kind == model::ClipKind::Midi;
-                        a.points.clear();
+                        Curve curve;
                         for (const model::EnvPoint& pt : env.points)
-                            a.points.push_back({midi ? std::llround(pt.pos * kClipBeatTicks)
-                                                     : time::samplesAt(pt.pos, p.rate),
-                                                pt.value, pt.shape, pt.tension});
+                            curve.points.push_back({midi ? std::llround(pt.pos * kClipBeatTicks)
+                                                         : time::samplesAt(pt.pos, p.rate),
+                                                    pt.value, pt.shape, pt.tension});
+                        a.draw(std::move(curve));
                         slot = param == "volume" ? &tc.volume
                                : param == "pan"  ? &tc.pan
                                : param == "mute" ? &tc.mute
@@ -687,12 +688,13 @@ void compileEnvelopes(Plan& p, const Session& s, const std::map<Id, std::size_t>
                     const model::Item* item = s.items.find(tc.item);
                     if (!item) continue;
                     const double startBeat = model::itemSpan(s, *item).startBeat;
-                    a.points.clear();
+                    Curve curve;
                     for (const model::EnvPoint& pt : env.points)
-                        a.points.push_back(
+                        curve.points.push_back(
                             {time::samplesAt(s.timeMap->secondsAt(startBeat + pt.pos), p.rate) -
                                  origin,
                              pt.value, pt.shape, pt.tension});
+                    a.draw(std::move(curve));
                     slot = param == "volume" ? &tc.volume
                            : param == "pan"  ? &tc.pan
                            : param == "mute" ? &tc.mute
@@ -855,7 +857,7 @@ void compileLiveRegion(Plan& p, const Session& s, const std::vector<model::Id>* 
     }
 }
 
-// Compile each control once, then copy its curves to independent consumers.
+// Each control's curves are compiled once; every consumer reads them with cursors of its own.
 Status compileControls(Plan& p, const Session& s, std::int64_t origin,
                        std::map<Id, VcaControl>& controls) {
     for (const auto& e : s.groups) {
@@ -872,17 +874,8 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
         }
         controls.emplace(e.id, std::move(v));
     }
-    std::size_t controlPoints = 0;
     for (Node& n : p.nodes)
-        for (Id id : model::vcaControllers(s, n.id)) {
-            const auto& v = controls.at(id);
-            controlPoints += v.volume.points.size() + v.gate.points.size();
-            if (controlPoints > 1000000)
-                return Error("automation.budget",
-                             "the VCAs' envelopes have too many points for the strips they control",
-                             "/groups", "reduce VCA automation points or membership");
-            n.vcas.values.push_back(v);
-        }
+        for (Id id : model::vcaControllers(s, n.id)) n.vcas.values.push_back(controls.at(id));
     for (Edge& e : p.edges) {
         if (e.stage >= 0) {
             e.stripPan = p.nodes[e.from].autoPan;
@@ -897,16 +890,7 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
             e.stripMute = p.nodes[e.from].autoMute;
             if (e.tap == model::Tap::PostFader) {
                 e.vcas = p.nodes[e.from].vcas;
-                for (auto& vca : e.vcas.values) {
-                    vca.volume.points.clear();  // MIDI follows mute, never audio gain
-                    vca.volumeDb = 0;
-                    controlPoints += vca.gate.points.size();
-                }
-                if (controlPoints > 1000000)
-                    return Error(
-                        "automation.budget",
-                        "the VCAs' envelopes have too many points for the MIDI sends they control",
-                        "/groups", "reduce VCA mute automation or MIDI fan-out");
+                e.vcas.dropLevels();  // MIDI follows mute, never audio gain
             }
             continue;
         }
@@ -918,16 +902,7 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
                 e.stripMute = home.autoMute;
                 e.vcas = home.vcas;
             }
-            for (auto& vca : e.vcas.values) {
-                vca.volume.points.clear();  // a rack send follows mute, never the fader
-                vca.volumeDb = 0;
-                controlPoints += vca.gate.points.size();
-            }
-            if (controlPoints > 1000000)
-                return Error(
-                    "automation.budget",
-                    "the VCAs' envelopes have too many points for the rack sends they control",
-                    "/groups", "reduce VCA mute automation or rack sends");
+            e.vcas.dropLevels();  // a rack send follows mute, never the fader
             e.staticGain = sendGain(e.volumeDb, model::Tap::PreFader, 0);
             continue;
         }
@@ -943,15 +918,7 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
         if (!e.encode) continue;
         Node& source = p.nodes[e.from];
         source.out.push_back(static_cast<std::size_t>(&e - p.edges.data()));
-        if (e.tap == model::Tap::PostFader) {
-            for (const auto& v : source.vcas.values)
-                controlPoints += v.volume.points.size() + v.gate.points.size();
-            if (controlPoints > 1000000)
-                return Error("automation.budget",
-                             "the VCAs' envelopes have too many points for the strips they control",
-                             "/groups", "reduce VCA automation points or sends");
-            e.vcas = source.vcas;
-        }
+        if (e.tap == model::Tap::PostFader) e.vcas = source.vcas;
         e.stripVolume = source.autoVolume;
         e.stripPan = source.autoPan;
         e.stripWidth = source.autoWidth;

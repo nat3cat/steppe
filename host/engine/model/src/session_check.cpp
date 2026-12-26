@@ -13,9 +13,11 @@
 #include "supple/model/take_owner.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <set>
+#include <span>
 #include <tuple>
 
 #include "supple/model/freeze.h"
@@ -631,6 +633,35 @@ struct Checker {
 }  // namespace
 
 namespace {
+// The outermost positions and values of a curve. They stand for all of its points: a curve may
+// hold a million and is checked at every edit, whatever the edit changes.
+struct Extent {
+    double first = 0, last = 0;
+    std::array<double, 2> value{};  // the lowest and the highest
+    bool empty = true, finite = true;
+    std::span<const double> values() const { return {value.data(), empty ? 0 : value.size()}; }
+};
+Extent extentOf(const std::vector<EnvPoint>& points) {
+    Extent x;
+    double before = 0;
+    for (const EnvPoint& pt : points) {
+        if (x.empty) {
+            x.first = x.last = pt.pos;
+            x.value = {pt.value, pt.value};
+            before = pt.value;
+            x.empty = false;
+        }
+        // A step between two values can overflow where neither does.
+        x.finite &=
+            std::isfinite(pt.pos) && std::isfinite(pt.tension) && std::isfinite(pt.value - before);
+        x.first = std::min(x.first, pt.pos);
+        x.last = std::max(x.last, pt.pos);
+        x.value = {std::min(x.value[0], pt.value), std::max(x.value[1], pt.value)};
+        before = pt.value;
+    }
+    return x;
+}
+
 Status validateNumbers(const Session& s) {
     const auto validPlayrate = [](double rate, const std::string& path) -> Status {
         if (!std::isfinite(rate) || rate < kMinPlayrate || rate > kMaxPlayrate)
@@ -768,7 +799,10 @@ Status validateNumbers(const Session& s) {
             }
         }
     }
-    auto points = [&](const auto& pts, Timebase tb, const std::string& p) -> Status {
+    auto points = [&](const std::vector<EnvPoint>& pts, const Extent& x, Timebase tb,
+                      const std::string& p) -> Status {
+        if (x.empty || (x.finite && position(x.first, tb, p) && position(x.last, tb, p))) return {};
+        // Something is wrong: the walk names the point.
         for (std::size_t i = 0; i < pts.size(); ++i) {
             const auto at = p + "/" + std::to_string(i);
             SUPPLE_TRY(position(pts[i].pos, tb, at + "/beat"));
@@ -803,17 +837,13 @@ Status validateNumbers(const Session& s) {
     };
     std::map<Id, std::pair<double, double>> curveBounds;
     for (const auto& e : s.envelopes) {
-        SUPPLE_TRY(
-            points(e.value->points, e.value->timebase, "/envelopes/" + e.id.str() + "/points"));
-        auto& bounds = curveBounds[e.id];
-        for (const auto& pt : e.value->points) {
-            SUPPLE_TRY(
-                curveOutput(e.value.get(), pt.value, "/envelopes/" + e.id.str() + "/points"));
-            bounds.first = std::min(bounds.first, pt.value);
-            bounds.second = std::max(bounds.second, pt.value);
-        }
-        if (!std::isfinite(bounds.second - bounds.first))
-            return numericError("/envelopes/" + e.id.str() + "/points");
+        const std::string p = "/envelopes/" + e.id.str() + "/points";
+        const Extent x = extentOf(e.value->points);
+        SUPPLE_TRY(points(e.value->points, x, e.value->timebase, p));
+        for (const double value : x.values()) SUPPLE_TRY(curveOutput(e.value.get(), value, p));
+        const auto [low, high] =
+            curveBounds[e.id] = {std::min(0., x.value[0]), std::max(0., x.value[1])};
+        if (!std::isfinite(high - low)) return numericError(p);
     }
     for (const auto& e : s.autoItems) {
         const auto& ai = *e.value;
@@ -822,15 +852,16 @@ Status validateNumbers(const Session& s) {
         if (!(ai.length > 0) || !(ai.sourceLength > 0)) return numericError(p + "/length");
         SUPPLE_TRY(checkedBeat(s, ai.position + ai.length, p + "/length"));
         SUPPLE_TRY(checkedBeat(s, ai.sourceLength, p + "/source_length"));
-        SUPPLE_TRY(points(ai.points, Timebase::Beats, p + "/points"));
+        const Extent x = extentOf(ai.points);
+        SUPPLE_TRY(points(ai.points, x, Timebase::Beats, p + "/points"));
         const auto* envelope = s.envelopes.find(ai.envelope);
-        if (envelope && envelope->target.object.kind == Kind::Track &&
-            (envelope->target.param == "width" || envelope->target.param == "pan_left" ||
-             envelope->target.param == "pan_right" || envelope->target.param == "pan_boost"))
-            for (const auto& pt : ai.points)
-                SUPPLE_TRY(curveOutput(envelope, pt.value, p + "/points"));
-        if (envelope && envelope->target.object == kMaster && envelope->target.param == "playrate")
-            for (const auto& pt : ai.points) SUPPLE_TRY(validPlayrate(pt.value, p + "/points"));
+        if (envelope &&
+            ((envelope->target.object.kind == Kind::Track &&
+              (envelope->target.param == "width" || envelope->target.param == "pan_left" ||
+               envelope->target.param == "pan_right" || envelope->target.param == "pan_boost")) ||
+             (envelope->target.object == kMaster && envelope->target.param == "playrate")))
+            for (const double value : x.values())
+                SUPPLE_TRY(curveOutput(envelope, value, p + "/points"));
         if (!std::isfinite(ai.baseline) || !std::isfinite(ai.amplitude))
             return numericError(p + "/amplitude");
         auto& bounds = curveBounds[ai.envelope];
@@ -843,8 +874,8 @@ Status validateNumbers(const Session& s) {
             return {};
         };
         if (ai.points.empty()) SUPPLE_TRY(include(ai.baseline));
-        for (const auto& pt : ai.points)
-            SUPPLE_TRY(include(ai.baseline + ai.amplitude * (pt.value - ai.baseline)));
+        for (const double value : x.values())
+            SUPPLE_TRY(include(ai.baseline + ai.amplitude * (value - ai.baseline)));
     }
     for (const auto& e : s.markers)
         SUPPLE_TRY(

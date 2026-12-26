@@ -169,6 +169,46 @@ TEST_CASE("automation drawing samples playback boundaries without expanding loop
     CHECK(std::isfinite(tiny.valueAt(1e8, 0)));
 }
 
+TEST_CASE("a lane's curve taken in for the beats in view is the whole curve there") {
+    for (const bool plugin : {false, true})
+        for (const bool drawn : {false, true})
+            for (const auto timebase : {model::Timebase::Beats, model::Timebase::Time}) {
+                CAPTURE(plugin);
+                CAPTURE(drawn);
+                CAPTURE(timebase == model::Timebase::Time);
+                model::EditTxn txn(model::Session::create(), 1);
+                txn.create(model::TempoPointObj{8, 60, false});
+                model::Envelope env;
+                env.target = {model::kMaster, "volume"};
+                env.timebase = timebase;
+                for (int i = 0; i < 400; ++i)
+                    env.points.push_back({i * 0.1, double(i * 7 % 23), model::PointShape::Slow});
+                const auto id = txn.create(env);
+                if (drawn)
+                    for (const double at : {2.0, 9.0, 30.0}) {
+                        model::AutomationItem item;
+                        item.envelope = id;
+                        item.position = at;
+                        item.length = item.sourceLength = 3;
+                        item.points = {{0, 1}, {1.5, 9}, {3, 2}};
+                        txn.create(item);
+                    }
+                const auto session = txn.preview();
+                views::EnvScale scale;
+                if (plugin) scale.kind = views::EnvScale::Kind::Plugin;
+                const views::EnvelopeCurve whole(session, id, scale);
+                for (const auto [from, to] :
+                     {std::pair{0., 1.}, std::pair{3.3, 14.2}, std::pair{10., 11.}, {25., 60.}}) {
+                    const views::EnvelopeCurve seen(session, id, scale, {from, to});
+                    for (int i = 0; i <= 64; ++i) {
+                        const double beat = from + (to - from) * i / 64;
+                        CAPTURE(beat);
+                        CHECK(seen.valueAt(beat, 0) == whole.valueAt(beat, 0));
+                    }
+                }
+            }
+}
+
 TEST_CASE("plugin automation drawing interpolates logarithmic parameters in normalized units") {
     model::EditTxn txn(model::Session::create(), 1);
     model::Envelope env;

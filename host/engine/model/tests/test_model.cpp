@@ -783,6 +783,45 @@ TEST_CASE("model and project loading reject unsafe numeric ends and interpolatio
     CHECK_FALSE(midiTxn.commit());
 }
 
+TEST_CASE("an envelope holds an evening of fader moves, and no more than a million points") {
+    // A lane written at 60 moves a second.
+    const auto lane = [](std::size_t count) {
+        Envelope env;
+        env.target = {kMaster, "volume"};
+        env.timebase = Timebase::Time;
+        for (std::size_t k = 0; k < count; ++k)
+            env.points.push_back({double(k) / 60, -double(k % 37) / 4, PointShape::Linear});
+        return env;
+    };
+    const Session base = Session::create();
+    EditTxn t(base, 1);
+    const Id id = t.create(lane(150'000));  // 42 minutes
+    const Session s = requireValue(t.commit());
+    const Session again = requireValue(parseProject(serializeProject(s)));
+    CHECK(again.envelopes.find(id)->points == s.envelopes.find(id)->points);
+
+    EditTxn most(base, 1);
+    most.create(lane(kMaxEnvelopePoints));
+    CHECK(most.commit());
+    EditTxn more(base, 1);
+    more.create(lane(kMaxEnvelopePoints + 1));
+    CHECK(requireError(more.commit()).code == "automation.budget");
+
+    // A bad point among many is named.
+    for (const int bad : {0, 1, 2}) {
+        Envelope env = lane(1000);
+        const auto at = [&](std::size_t i) -> EnvPoint& { return env.points[i]; };
+        if (bad == 0) at(700).value = std::numeric_limits<double>::infinity();
+        if (bad == 1) at(700).tension = std::numeric_limits<double>::quiet_NaN();
+        if (bad == 2)
+            for (std::size_t i = 700; i < 1000; ++i) at(i).pos = 1e300;
+        EditTxn wrong(base, 1);
+        const Id made = wrong.create(env);
+        CHECK(requireError(wrong.commit()).path ==
+              "/envelopes/" + made.str() + "/points/700/" + (bad == 2 ? "beat" : "value"));
+    }
+}
+
 TEST_CASE("known nested project fields reject wrong shapes and drop unknowns with paths") {
     auto base = projectToJson(Session::create());
     for (const auto& [section, field] :

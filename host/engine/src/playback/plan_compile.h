@@ -11,6 +11,9 @@
 
 namespace supple::engine::detail {
 
+// The events `lane` can send within `frames`: its grid and the points there, one a frame at most.
+std::size_t laneEventRoom(const Plan& p, const ParamLane& lane, std::size_t frames);
+
 // A track's MIDI items as timed events from `startSeconds` (plan samples,
 // unshifted), as its instrument hears them.
 std::vector<TimedEvent> compileTrackEvents(const Session& s, Id track, double startSeconds,

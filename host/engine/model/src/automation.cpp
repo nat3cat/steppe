@@ -14,11 +14,12 @@
 namespace supple::model {
 
 Status automationExpansionBudget(const Session& s) {
-    constexpr std::size_t limit = 100000;
+    constexpr std::size_t limit = kMaxEnvelopePoints;
+    static const std::string most = std::to_string(limit);
     std::map<Id, std::size_t> totals;
     for (const auto& e : s.envelopes) {
         if (e.value->points.size() > limit)
-            return Error("automation.budget", "envelope exceeds 100000 expanded points",
+            return Error("automation.budget", "envelope exceeds " + most + " expanded points",
                          "/envelopes/" + e.id.str() + "/points", "reduce the envelope points");
         totals[e.id] = e.value->points.size();
     }
@@ -27,13 +28,13 @@ Status automationExpansionBudget(const Session& s) {
         const double reps = ai.loop ? std::ceil(ai.length / ai.sourceLength) : 1;
         if (!std::isfinite(reps) || reps < 1 || reps > limit || ai.points.size() > limit)
             return Error("automation.budget",
-                         "automation expansion exceeds 100000 repetitions/points",
+                         "automation expansion exceeds " + most + " repetitions/points",
                          "/automation_items/" + e.id.str(),
                          "increase source_length or reduce length/points");
         const auto cost = static_cast<std::size_t>(reps) * (ai.points.size() + 2) + 2;
         auto& total = totals[ai.envelope];
         if (cost > limit || total > limit - cost)
-            return Error("automation.budget", "envelope exceeds 100000 expanded points",
+            return Error("automation.budget", "envelope exceeds " + most + " expanded points",
                          "/automation_items/" + e.id.str(),
                          "reduce length/points or increase source_length");
         total += cost;

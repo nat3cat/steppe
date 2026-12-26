@@ -293,12 +293,14 @@ void RackCompiler::addEnvelope(Id id, const model::Envelope& env) {
     if (points.empty()) return;
     auto curve = std::make_unique<RackCurve>();
     curve->rack = r_.get();
+    Curve made;
     for (const model::EnvPoint& pt : points) {
         const double sec =
             env.timebase == model::Timebase::Time ? pt.pos : s_.timeMap->secondsAt(pt.pos);
-        curve->curve.points.push_back(
+        made.points.push_back(
             {time::samplesAt(sec, p_.rate) - r_->origin, pt.value, pt.shape, pt.tension});
     }
+    curve->curve.draw(std::move(made));
     pm.automation.emplace_back(param, curve.get());
     r_->curves.push_back(std::move(curve));
 }
@@ -313,15 +315,14 @@ namespace {
 
 // Room for every grid block's notes and parameter events of a plugin module.
 // Past what is counted here, voices' values wait for the next grid point.
-std::size_t moduleEventRoom(const Stage& stage) {
+std::size_t moduleEventRoom(const Plan& p, const Stage& stage) {
     constexpr std::size_t channels = rack::kChannels, mods = kPluginMods;
     std::size_t need = 4 * channels * rack::kGrid + 1 + 2 * mods;
     // Per voice (music-racks.md#play-a-voice-note-by-note): every voice's tuning, pressure and
     // amounts at a grid point and again at as many note-ons, and the room
     // PluginModule::sendVoice keeps for notes.
     need += 2 * channels * (2 + mods) + 2 * channels + 1;
-    for (const ParamLane& lane : stage.lanes)
-        need += rack::kGrid / kAutomationStep + 2 + lane.curve.points.size();
+    for (const ParamLane& lane : stage.lanes) need += laneEventRoom(p, lane, rack::kGrid);
     return need;
 }
 
@@ -352,7 +353,7 @@ void prepareRack(Plan& p, Node& n, const Session& s) {
     for (Stage& st : n.rackStages) {
         st.inputLatency = n.timelineShift + st.before;
         for (ParamLane& lane : st.lanes) lane.curve.shift(st.inputLatency);
-        st.blockEvents.reserve(moduleEventRoom(st));
+        st.blockEvents.reserve(moduleEventRoom(p, st));
     }
     for (PluginBinding& b : r.plugins) b.io.init(p.block);
     // The Mod Out inputs a modulation route reads (ADR-0096).

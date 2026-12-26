@@ -142,21 +142,22 @@ void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t or
             continue;
         }
         if (ln.curve.timeline) {
-            const auto& pts = ln.curve.points;
+            const auto pts = ln.curve.points();
             const auto& timeline = *ln.curve.timeline;
             const auto shift = ln.curve.deviceShift;
             const double projectOrigin = timeline.origin();
             double previous = timeline.absolutePosition(pos - 1 - shift) + double(shift);
-            auto point = std::upper_bound(pts.begin(), pts.end(), previous,
-                                          [projectOrigin](double sample, const Automation::Pt& pt) {
-                                              return sample < double(pt.sample) + projectOrigin;
-                                          });
+            const auto place = [&](const Curve::Pt& pt) {
+                return double(ln.curve.sampleOf(pt)) + projectOrigin;
+            };
+            auto point = std::upper_bound(
+                pts.begin(), pts.end(), previous,
+                [&](double sample, const Curve::Pt& pt) { return sample < place(pt); });
             for (std::uint32_t i = 0; i < n; ++i) {
                 const double at = timeline.absolutePosition(pos + i - shift) + double(shift);
                 if (at < previous) point = pts.begin();
-                const bool crossed =
-                    point != pts.end() && double(point->sample) + projectOrigin <= at;
-                while (point != pts.end() && double(point->sample) + projectOrigin <= at) ++point;
+                const bool crossed = point != pts.end() && place(*point) <= at;
+                while (point != pts.end() && place(*point) <= at) ++point;
                 if (std::isnan(ln.lastSent) || crossed ||
                     (pos + i + origin) % kAutomationStep == 0) {
                     const double value = valueAt(ln, pos + i, i);
@@ -174,21 +175,20 @@ void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t or
             }
             continue;
         }
-        const auto& pts = ln.curve.points;
-        auto pi =
-            static_cast<std::size_t>(std::lower_bound(pts.begin(), pts.end(), pos,
-                                                      [](const Automation::Pt& pt, std::int64_t x) {
-                                                          return pt.sample < x;
-                                                      }) -
-                                     pts.begin());
+        const auto pts = ln.curve.points();
+        const std::int64_t from = pos - ln.curve.deviceShift;  // the block, as the curve is drawn
+        auto pi = static_cast<std::size_t>(
+            std::lower_bound(pts.begin(), pts.end(), from,
+                             [](const Curve::Pt& pt, std::int64_t x) { return pt.sample < x; }) -
+            pts.begin());
         const auto phase = ((pos % kAutomationStep + origin % kAutomationStep) % kAutomationStep +
                             kAutomationStep) %
                            kAutomationStep;
         auto grid = static_cast<std::uint32_t>((kAutomationStep - phase) % kAutomationStep);
         bool initial = std::isnan(ln.lastSent);
         for (;;) {
-            const std::uint32_t atPoint = pi < pts.size() && pts[pi].sample < pos + n
-                                              ? static_cast<std::uint32_t>(pts[pi].sample - pos)
+            const std::uint32_t atPoint = pi < pts.size() && pts[pi].sample < from + n
+                                              ? static_cast<std::uint32_t>(pts[pi].sample - from)
                                               : n;
             const std::uint32_t at = std::min({initial ? 0u : n, grid, atPoint});
             if (at >= n) break;

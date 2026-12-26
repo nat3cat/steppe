@@ -94,8 +94,10 @@ Status captureMixer(const model::Session& s, model::AutomationItem& item) {
             fit(fit, left, right, from, 0);
             append({to, value(at(right))});
         }
-        if (out.size() > 100000)
-            return Error("automation.budget", "the captured curve exceeds 100000 points",
+        if (out.size() > model::kMaxEnvelopePoints)
+            return Error("automation.budget",
+                         "the captured curve exceeds " + std::to_string(model::kMaxEnvelopePoints) +
+                             " points",
                          "/source_length", "capture a shorter interval");
     }
     if (out.empty()) {

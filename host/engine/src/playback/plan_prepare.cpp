@@ -45,9 +45,9 @@ struct ResolvedLane {
 // envelope points move into the plugin's normalized domain, so the events the
 // audio thread sends need no conversion there. An edit controller is called
 // here, on the compile (main) thread, never on the audio thread.
-bool toNormalizedDomain(host::Instance& in, ParamLane& lane) {
-    for (auto& pt : lane.curve.points) {
-        auto n = in.normalizedParam(lane.clapId, pt.value);
+bool toNormalizedDomain(host::Instance& in, std::uint32_t param, Curve& curve) {
+    for (auto& pt : curve.points) {
+        auto n = in.normalizedParam(param, pt.value);
         if (!n) return false;
         pt.value = *n;
     }
@@ -371,6 +371,8 @@ void prepareLanes(Plan& p, const Session& s) {
                                          "plug-in lists its parameters anew");
                     continue;
                 }
+                Curve curve;
+                curve.points.reserve(points.size());
                 for (const auto& pt : points) {
                     const double sec = env.timebase == model::Timebase::Time
                                            ? pt.pos
@@ -383,16 +385,17 @@ void prepareLanes(Plan& p, const Session& s) {
                                           kClipBeatTicks);
                     else if (clipOf)
                         at = time::samplesAt(sec, p.rate);
-                    resolved->lane.curve.points.push_back(
+                    curve.points.push_back(
                         {at, resolved->toLaneDomain(pt.value), pt.shape, pt.tension});
                 }
                 resolved->lane.clipTime = clipOf != nullptr;
                 if (!resolved->lane.spec && st.instance->paramsNormalized() &&
-                    !toNormalizedDomain(*st.instance, resolved->lane)) {
+                    !toNormalizedDomain(*st.instance, resolved->lane.clapId, curve)) {
                     p.warnings.push_back(st.fx.str() + ": " + env.target.param +
                                          " cannot be automated by this plugin");
                     continue;
                 }
+                resolved->lane.curve.draw(std::move(curve));
                 p.pool->noteAutomation(st.fx, resolved->lane.clapId, env.target.param,
                                        *s.fx.find(st.fx));
                 resolved->lane.envelope = entry.id;
@@ -785,7 +788,7 @@ void buildGraphs(Plan& p, const std::vector<const host::Instance*>& restartingNo
 // timelines keep, and every lane and clip reading them.
 Status prepareRate(Plan& p) {
     std::vector<RatePoint> points;
-    for (const auto& pt : p.rateEnvelope.points)
+    for (const auto& pt : p.rateEnvelope.points())
         points.push_back({double(pt.sample), pt.value, pt.shape, pt.tension});
     // Timeline items read through stretch converters (the pitch preserved),
     // as launched audio does: Plan::rateStretch, which a plan compiled at 1.0

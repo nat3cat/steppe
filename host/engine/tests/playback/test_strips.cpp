@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -9,6 +10,8 @@
 #include <numbers>
 #include <optional>
 #include <random>
+#include <string>
+#include <vector>
 #include "playback/plan.h"
 #include "playback/plan_carry.h"
 #include "playback/plan_compile.h"
@@ -671,6 +674,38 @@ TEST_CASE("pan controls: sample accurate matrices, following sends and write hol
             }
 }
 
+TEST_CASE("a VCA's long curve moves all of its strips, and is found again after a jump") {
+    auto base = monitored(false, 3);
+    model::EditTxn edit(base, 2);
+    model::TrackGroup group;
+    for (const auto& t : base.tracks)
+        if (t.id != kMaster) group.members.push_back(t.id);
+    group.vca = model::Vca{};
+    model::Envelope ride;
+    ride.target = {edit.create(group), "volume"};
+    ride.timebase = model::Timebase::Time;
+    constexpr int kPoints = 600'000;  // one in each frame of 12.5 s
+    const auto level = [](std::int64_t i) { return -0.01 * double(i * 37 % 1201); };
+    for (int i = 0; i < kPoints; ++i) ride.points.push_back({i / 48000., level(i)});
+    edit.create(ride);
+    auto pool = emptyPool();
+    auto p = plan(requireValue(edit.commit()), pool, 64);
+    std::vector<float> source(64, .1f);
+    const float* inputs[] = {source.data()};
+    p.deviceIn = inputs;
+    p.deviceInChannels = 1;
+    for (const std::int64_t pos : {0, 64, 590'000, 128, 300'000, 300'064, 599'990, 700'000, 32}) {
+        CAPTURE(pos);
+        REQUIRE(processBlock(p, pos, 64));
+        for (int i = 0; i < 64; ++i) {
+            const double db = level(std::min<std::int64_t>(pos + i, kPoints - 1));
+            CHECK(p.nodes[p.mainMaster].post.l[i] ==
+                  doctest::Approx(3 * .1 * std::pow(10., db / 20)).epsilon(1e-5));
+        }
+    }
+    p.deviceIn = nullptr;
+}
+
 namespace {
 using Console = model::ConsoleAlgorithm;
 constexpr std::array kConsoles{Console::None,    Console::Console9,   Console::Original,
@@ -946,8 +981,9 @@ TEST_CASE("edges sum through their delay; static key sends match per-frame contr
         e.map[0][1] = .25f;
         e.delay.init(5);
         if (curves) {
-            e.autoVolume.points = {{0, -7.3, model::PointShape::Square, 0}};
-            e.autoPan.points = {{0, 31., model::PointShape::Square, 0}};
+            e.autoVolume.draw(
+                {.points = {{0, -7.3, model::PointShape::Square, 0}}, .originals = {}});
+            e.autoPan.draw({.points = {{0, 31., model::PointShape::Square, 0}}, .originals = {}});
         }
         return e;
     };

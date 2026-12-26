@@ -57,13 +57,15 @@ takes and of clips' FX have none.
 - Items of one `pool` share their points and source length: an edit of one changes them all.
 - **Its positions are beats**, also on an envelope in seconds. The points are placed through the tempo map, and the
   curve between them then runs in the envelope's own domain.
-- One envelope may expand to 100,000 points. More is refused with `automation.budget`.
+- One envelope may expand to 1,000,000 points (`kMaxEnvelopePoints`): hours of a fader that never rests. More is
+  refused with `automation.budget`.
 
 ### In a plan
 
-Points are converted to samples when the plan is compiled: beats go through the tempo map. Each reader keeps
-its own cursor, because a strip, its sends and a rack may run in different executors and at different
-[shifts](engine.md#latency-compensation).
+Points are converted to samples when the plan is compiled: beats go through the tempo map. All readers of an envelope
+share the one compiled curve. Each keeps its own cursor and its own [shift](engine.md#latency-compensation), because a
+strip, its sends and a rack may run in different executors and at different places. A cursor that is far from the
+position, as after a locate, finds its place by bisection.
 
 - **Mixer values** (level, pan, width and the other pan controls, mute, a send's level and pan) are evaluated
   for every sample and applied where the static value is, before a console encodes. Compensation counts as
@@ -263,4 +265,3 @@ members' faders and envelopes never move.
   solo, `model::soloSilencedTracks`, for the sound and for every display.
 - A stem of a member keeps its VCAs. A stem through the master drops solos first, so that a solo elsewhere
   cannot silence it.
-- A plan with more than a million copied curve points for VCAs and sends is refused.

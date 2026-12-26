@@ -20,13 +20,16 @@ double envelopePosition(const model::Session& s, const model::Envelope& env, dou
     return env.timebase == model::Timebase::Time ? seconds : s.timeMap->beatAt(seconds);
 }
 
+auto firstAfter(std::vector<model::EnvPoint>& pts, double position) {
+    return std::upper_bound(pts.begin(), pts.end(), position,
+                            [](double b, const model::EnvPoint& q) { return b < q.pos; });
+}
+
 void insertPoint(std::vector<model::EnvPoint>& pts, double position, double value) {
     model::EnvPoint p;
     p.pos = position;
     p.value = value;
-    const auto at = std::upper_bound(pts.begin(), pts.end(), position,
-                                     [](double b, const model::EnvPoint& q) { return b < q.pos; });
-    pts.insert(at, p);
+    pts.insert(firstAfter(pts, position), p);
 }
 
 // A strip's static value for an envelope's parameter (a write pass that never
@@ -189,8 +192,9 @@ Status AutomationWriter::finishPass(double stopSeconds) {
 void AutomationWriter::write(Id env, double after, double through,
                              const std::vector<model::EnvPoint>& points) {
     history_.txn().modify<model::Envelope>(env, [&](model::Envelope& e) {
-        std::erase_if(e.points,
-                      [&](const model::EnvPoint& p) { return p.pos > after && p.pos <= through; });
+        // Only what follows the write moves: a lane may hold a million points.
+        if (after < through)
+            e.points.erase(firstAfter(e.points, after), firstAfter(e.points, through));
         for (const auto& p : points) insertPoint(e.points, p.pos, p.value);
     });
 }

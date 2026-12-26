@@ -591,6 +591,8 @@ enum class EnvMode : std::uint8_t { Read, Touch, Latch, Write };
 constexpr bool writes(EnvMode mode) { return mode != EnvMode::Read; }
 enum class PointShape : std::uint8_t { Linear, Square, Slow, FastStart, FastEnd, Bezier };
 
+// The points one envelope may come to, the repeats of its automation items written out.
+inline constexpr std::size_t kMaxEnvelopePoints = 1'000'000;
 struct EnvPoint {
     double pos = 0.0, value = 0.0;
     PointShape shape = PointShape::Linear;
