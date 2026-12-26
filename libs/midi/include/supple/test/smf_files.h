@@ -40,6 +40,22 @@ struct Track {
         put(bytes, {after * kPpq, 0x8f + channel, pitch, 100, kPpq, 0x7f + channel, pitch, 0});
         return *this;
     }
+    Track& control(int after, int channel, int number, int value) {
+        put(bytes, {after * kPpq, 0xaf + channel, number, value});
+        return *this;
+    }
+    Track& program(int after, int channel, int program) {
+        put(bytes, {after * kPpq, 0xbf + channel, program});
+        return *this;
+    }
+    Track& reset() {  // General MIDI on, a system exclusive message
+        put(bytes, {0, 0xf0, 5, 0x7e, 0x7f, 9, 1, 0xf7});
+        return *this;
+    }
+    Track& marker() {  // which nothing here can hold
+        put(bytes, {0, 0xff, 6, 1, 'A'});
+        return *this;
+    }
 };
 
 inline Bytes file(std::vector<Track> tracks) {

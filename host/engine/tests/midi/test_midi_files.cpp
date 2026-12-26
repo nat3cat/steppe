@@ -237,3 +237,40 @@ TEST_CASE_FIXTURE(Rig, "a MIDI file that repeats its metres in every track gives
     CHECK(s.timeMap->meterAt(2) == time::MeterChange{1, 4, 4});
     CHECK(s.timeMap->meterAt(3) == time::MeterChange{3, 3, 4});
 }
+
+TEST_CASE_FIXTURE(Rig, "a part has what a track without notes sets up for its channel") {
+    using smf_files::Track;
+    const fs::path file = root.path / "setup.mid";
+    REQUIRE(
+        writeFileAtomic(file, smf_files::file({Track("Setup")
+                                                   .program(0, 2, 33)
+                                                   .control(0, 2, 7, 90)
+                                                   .control(0, 10, 7, 80)
+                                                   .control(0, 5, 7, 1)
+                                                   .reset(),
+                                               Track("Bass").control(0, 2, 10, 20).note(0, 2, 40),
+                                               Track("Drums").note(0, 10, 36)})));
+    const auto controls = [&](const json::Value& item) {
+        const model::Session s = app->view();
+        const auto* take = s.takes.find(*model::Id::parse(item.find("take")->asString()));
+        std::string out;
+        for (const auto& c : s.midi.find(*take->source)->sequence.controls)
+            out += (c.kind == midi::ControlKind::ProgramChange ? "program "
+                                                               : std::to_string(c.number) + " ") +
+                   std::to_string(c.value) + "; ";
+        return out;
+    };
+    const auto parts = imported(file, R"({"midi_parts": true})");
+    REQUIRE(parts.find("items")->size() == 2);
+    CHECK(controls(parts.find("items")->at(0)) == "7 90; 10 20; program 33; ");
+    CHECK(controls(parts.find("items")->at(1)) == "7 80; ");
+    // The reset and the volume of a channel nobody plays on.
+    REQUIRE(parts.find("warnings"));
+    CHECK(
+        text(*parts.find("warnings")) ==
+        text(j(
+            R"(["2 controllers or system exclusive messages in the file are for none of its parts, and were left out. As one item it keeps them"])")));
+    const auto whole = imported(file, "{}");
+    CHECK(controls(whole.find("items")->at(0)) == "7 90; 10 20; 7 1; 7 80; program 33; ");
+    CHECK_FALSE(whole.find("warnings"));
+}

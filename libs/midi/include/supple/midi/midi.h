@@ -98,6 +98,9 @@ struct Sequence {
 struct SmfTrack {
     std::string name;                      // its first name event, in the file's own encoding
     std::array<std::int64_t, 16> notes{};  // how many begin, by channel
+    // Its other channel messages by channel, and its system exclusive messages.
+    std::array<std::int64_t, 16> controls{};
+    std::int64_t sysex = 0;
     std::int64_t noteCount() const;
 };
 
@@ -113,7 +116,9 @@ struct SmfInfo {
 };
 
 // What of a file to read: one track (0-based), one channel (0-based), or both. System exclusive
-// messages are of no channel, so a channel comes without them.
+// messages are of no channel, so a channel comes without them. A track comes with what the tracks
+// that have no notes say to the channels it plays on: some programs set up all sounds in a track
+// of their own.
 struct SmfReadOptions {
     std::optional<int> track = {}, channel = {};
 };
@@ -127,6 +132,8 @@ struct SmfPart {
 // The tracks of a file that have notes. A file with one such track, as every one of format 0, has
 // its channels instead, unless they are those of one MPE instrument.
 std::vector<SmfPart> smfParts(const SmfInfo& info);
+// How many controllers and system exclusive messages of a file with several parts none of them has.
+std::int64_t outsideParts(const SmfInfo& info);
 Result<Sequence> readSmf(std::span<const std::uint8_t> bytes, SmfInfo* info = nullptr,
                          const SmfReadOptions& options = {});
 // Encoded files are limited to 16 MiB (including headers and padding meta

@@ -237,7 +237,8 @@ midi::SmfReadOptions midiPart(std::optional<int> track, std::optional<int> chann
 
 schema::Schema<int> midiTrackArg() {
     return schema::integerOf<int>().min(0).doc(
-        "One track of midi_file (midi.file numbers them), not all merged");
+        "One track of midi_file (midi.file numbers them), not all merged, with the controllers "
+        "that tracks without notes send to its channels");
 }
 
 schema::Schema<int> midiChannelArg() {

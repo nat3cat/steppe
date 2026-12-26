@@ -116,6 +116,12 @@ struct NoteAction {
     bool on;
 };
 
+// Whether what `track` says to a channel belongs to `part`, which plays on it: it has no notes of
+// its own.
+bool setsUp(const SmfTrack& track, const SmfTrack& part, std::size_t channel) {
+    return track.noteCount() == 0 && part.notes[channel] > 0;
+}
+
 // The changes of all tracks as one list in order, without those that change nothing. Of several at
 // one time the last counts.
 template <class T>
@@ -162,6 +168,7 @@ Result<Sequence> readSmf(std::span<const std::uint8_t> bytes, SmfInfo* info,
     metadata.trackCount = tracks;
     std::map<std::pair<int, int>, std::deque<std::size_t>> active;
     std::vector<NoteAction> noteActions;
+    std::vector<std::pair<int, Control>> controls;  // each with its track
     std::int64_t lastTick = 0;
     std::int64_t selectedLastTick = 0;
     for (int tr = 0; tr < tracks; ++tr) {
@@ -224,6 +231,7 @@ Result<Sequence> readSmf(std::span<const std::uint8_t> bytes, SmfInfo* info,
                     pendingSysex->bytes.insert(pendingSysex->bytes.end(), payload.begin(),
                                                payload.end());
                     if (!pendingSysex->bytes.empty() && pendingSysex->bytes.back() == 0xf7) {
+                        ++read.sysex;
                         if ((!options.track || *options.track == tr) && !options.channel)
                             out.sysex.push_back(std::move(*pendingSysex));
                         pendingSysex.reset();
@@ -251,6 +259,7 @@ Result<Sequence> readSmf(std::span<const std::uint8_t> bytes, SmfInfo* info,
                 return badSmf("A channel event has an invalid data byte.");
             const std::uint8_t ch = status & 0x0f;
             if (kind == 0x9 && data2 != 0) ++read.notes[ch];
+            if (kind != 0x8 && kind != 0x9) ++read.controls[ch];
             if (kind == 0xb) {
                 if (data1 == 101) rpn[ch][0] = data2;
                 if (data1 == 100) rpn[ch][1] = data2;
@@ -258,31 +267,35 @@ Result<Sequence> readSmf(std::span<const std::uint8_t> bytes, SmfInfo* info,
                 metadata.mpe = metadata.mpe || (data1 == 6 && data2 > 0 && (ch == 0 || ch == 15) &&
                                                 rpn[ch] == std::array{0, 6});
             }
-            if ((options.track && *options.track != tr) ||
-                (options.channel && *options.channel != ch))
-                continue;
-            if (kind == 0x9 && data2 != 0) {
-                noteActions.push_back({tick, tr, noteActions.size(), ch, data1, data2, true});
-            } else if (kind == 0x8 || kind == 0x9) {
-                noteActions.push_back({tick, tr, noteActions.size(), ch, data1,
-                                       static_cast<std::uint8_t>(kind == 0x8 ? data2 : 0), false});
+            if (options.channel && *options.channel != ch) continue;
+            if (kind == 0x8 || kind == 0x9) {
+                if (options.track && *options.track != tr) continue;
+                const bool on = kind == 0x9 && data2 != 0;
+                const auto velocity = static_cast<std::uint8_t>(on || kind == 0x8 ? data2 : 0);
+                noteActions.push_back({tick, tr, noteActions.size(), ch, data1, velocity, on});
             } else if (kind == 0xa) {
-                out.controls.push_back({tick, ControlKind::PolyPressure, ch, data1, data2});
+                controls.push_back({tr, {tick, ControlKind::PolyPressure, ch, data1, data2}});
             } else if (kind == 0xb) {
-                out.controls.push_back({tick, ControlKind::CC, ch, data1, data2});
+                controls.push_back({tr, {tick, ControlKind::CC, ch, data1, data2}});
             } else if (kind == 0xc) {
-                out.controls.push_back({tick, ControlKind::ProgramChange, ch, 0, data1});
+                controls.push_back({tr, {tick, ControlKind::ProgramChange, ch, 0, data1}});
             } else if (kind == 0xd) {
-                out.controls.push_back({tick, ControlKind::ChannelPressure, ch, 0, data1});
+                controls.push_back({tr, {tick, ControlKind::ChannelPressure, ch, 0, data1}});
             } else if (kind == 0xe) {
-                out.controls.push_back({tick, ControlKind::PitchBend, ch, 0,
-                                        static_cast<std::int32_t>((data2 << 7) | data1) - 8192});
+                controls.push_back({tr,
+                                    {tick, ControlKind::PitchBend, ch, 0,
+                                     static_cast<std::int32_t>((data2 << 7) | data1) - 8192}});
             }
         }
         if (pendingSysex) ++metadata.skippedEvents;
         if (options.track && *options.track == tr) selectedLastTick = tick;
     }
     if (options.track) lastTick = selectedLastTick;
+    for (const auto& [tr, control] : controls)
+        if (!options.track || *options.track == tr ||
+            setsUp(metadata.tracks[static_cast<std::size_t>(tr)],
+                   metadata.tracks[static_cast<std::size_t>(*options.track)], control.channel))
+            out.controls.push_back(control);
     inOrder(metadata.meters);
     inOrder(metadata.tempos);
     std::stable_sort(
@@ -333,6 +346,23 @@ std::vector<SmfPart> smfParts(const SmfInfo& info) {
             out.push_back(
                 {{.track = whole.where.track, .channel = static_cast<int>(c)}, {}, notes[c]});
     return out;
+}
+
+std::int64_t outsideParts(const SmfInfo& info) {
+    const auto parts = smfParts(info);
+    if (parts.size() < 2) return 0;
+    const bool byChannel = parts.front().where.channel.has_value();
+    std::int64_t left = 0;
+    for (const SmfTrack& track : info.tracks) {
+        const bool part = track.noteCount() > 0;
+        if (part && !byChannel) continue;
+        left += track.sysex;
+        for (std::size_t c = 0; c < track.controls.size(); ++c)
+            if (std::ranges::none_of(info.tracks,
+                                     [&](const SmfTrack& other) { return other.notes[c] > 0; }))
+                left += track.controls[c];
+    }
+    return left;
 }
 
 Result<std::vector<std::uint8_t>> writeSmf(

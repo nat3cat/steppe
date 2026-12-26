@@ -178,6 +178,11 @@ struct Placing {
                 if (!track) return std::move(track).error();
                 SUPPLE_TRY(add(i, *track, &part));
             }
+            if (const auto left = midi::outsideParts(held->second.info); left > 0)
+                warn(std::to_string(left) +
+                     " controllers or system exclusive messages in the file are for none of its "
+                     "parts, and were left out. As one " +
+                     (import.scenes.empty() ? "item" : "clip") + " it keeps them");
             return {};
         }
         if (import.track && (i == 0 || !import.scenes.empty()))
