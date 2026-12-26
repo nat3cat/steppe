@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The loop changed while it plays (docs/specs/realtime.md#transport): in the
-// epoch that runs where every executor can still take it, else in a new one.
+// The loop changed while it plays: in the epoch that runs where every executor
+// can still take it, else in a new one
+// (docs/specs/realtime.md#a-loop-changed-while-the-song-plays).
 #include "playback/engine_impl.h"
 
 #include <algorithm>
