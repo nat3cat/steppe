@@ -304,6 +304,11 @@ TEST_CASE_FIXTURE(AppRig, "two armed tracks with one name record to two files") 
         CHECK(audio.channels[0][500] == value);  // each file holds its own input
         CHECK(fs::exists(fs::path(file).replace_extension(".rec.json")));
     }
+    // They were recorded together, and the project says so.
+    std::set<std::string> recordings;
+    for (const auto& e : app->head().media) recordings.insert(e.value->recording);
+    CHECK(recordings.size() == 1);
+    CHECK_FALSE(recordings.contains(""));
 }
 
 TEST_CASE_FIXTURE(AppRig,
