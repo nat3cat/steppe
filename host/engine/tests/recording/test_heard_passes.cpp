@@ -207,3 +207,15 @@ TEST_CASE("only midi_overdub passes that the song can come back to are heard whi
     }
     f.run("transport.stop");
 }
+
+TEST_CASE("midi_overdub: the passes are heard on when a MIDI port's settings change") {
+    Passes f;
+    f.played = {{12000, 0x90, 72}, {24000, 0x80, 72}};
+    f.start({.anticipative = false, .workers = 0}, "midi_overdub");
+    f.to(kLoop + 480);
+    f.seen({.notes = 1, .runs = 1});
+    CHECK(f.heard() == Passes::Notes{{72, 480, 480}});
+    f.run("midi.inputs.set", R"({"port": "Keyboard", "offset_ms": 5})");
+    CHECK(f.heard() == Passes::Notes{{72, 480, 480}});
+    f.run("transport.stop");
+}
