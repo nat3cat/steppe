@@ -50,29 +50,25 @@ void PressureLane::refresh(bool reload) {
     ticksPerBeat_ = rate * sequence.ppq;
     length_ = original.length;
     channel_ = note.channel;
-    pitch_ = s_.soundingPitch(*note_, note).value_or(note.pitch);
+    pitch_ = note.pitch;
     const auto place = s_.following && *note_ < s_.sounds.size()
                            ? s_.heardPlace(note.start, s_.sounds[*note_].shift)
                            : s_.namePlace(*note_, note);
-    key_ = harmony::spell(pitch_, place);
-    if (length_ < 2) {
+    key_ = harmony::spell(s_.soundingPitch(*note_, note).value_or(note.pitch), place);
+    if (length_ < 1) {
         caption_ = "Lengthen this note to leave a tick for pressure.";
         return;
     }
     caption_ = "Shared by unisons";
     if (owner->source->pooled) caption_ += " · Shared MIDI";
-    if (s_.following) caption_ += " · " + key_ + " on every pass";
-    if (owner->clip && owner->clip->follow != model::ClipFollow::None)
-        caption_ += " · Fixed to the written key";
-    // Like the note bars, read source ticks directly. The first message a
-    // new voice receives comes strictly after its attack. Simultaneous
-    // pressure has already reached any older voice on that key.
+    // Like the note bars, read source ticks directly. One at the attack is this
+    // note's, one at the release a next note's.
     for (const auto& control : sequence.controls) {
         if (control.kind != midi::ControlKind::PolyPressure || control.channel + 1 != channel_ ||
             control.number != pitch_)
             continue;
         const Tick t = control.tick - original.start;
-        if (t > 0 && t < length_) points_[t] = control.value;
+        if (t >= 0 && t < length_) points_[t] = control.value;
     }
 }
 
@@ -84,22 +80,21 @@ std::pair<PressureLane::Tick, int> PressureLane::point(ui::Point p) const {
     const auto a = area();
     const Geometry g = geometry();
     const auto at = std::llround((g.beatOf(p.x) - attack_) * ticksPerBeat_);
-    return {std::clamp<Tick>(at, 1, length_ - 1),
+    return {std::clamp<Tick>(at, 0, length_ - 1),
             static_cast<int>(std::lround(std::clamp((a.bottom() - p.y) / a.h, 0.f, 1.f) * 127))};
 }
 
 bool PressureLane::inside(ui::Point p) const {
-    if (!note_ || length_ < 2 || p.x < area().x || p.y < bounds().y + kHeading) return false;
+    if (!note_ || length_ < 1 || p.x < area().x || p.y < bounds().y + kHeading) return false;
     const Geometry g = geometry();
     const float start = g.xOf(attack_);
     return p.x >= start && p.x <= std::max(start + 3, g.xOf(beat(length_)));
 }
 
 ui::Hint PressureLane::hintAt(ui::Point p) const {
-    if (!note_ || length_ < 2) return {caption_, {}};
+    if (!note_ || length_ < 1) return {caption_, {}};
     if (!stroke_ && !inside(p))
-        return {"Draw under the selected note. Moving the note leaves the pressure on its key.",
-                {}};
+        return {"Draw under the selected note. The pressure goes with the note.", {}};
     return {key_ + "    Channel " + std::to_string(channel_) + "    Pressure " +
                 std::to_string(point(p).second) +
                 " / 127    Drag to draw    Right-drag to erase    Escape to cancel",
@@ -131,7 +126,7 @@ void PressureLane::paint(ui::Canvas& c) {
            ui::kCenter | ui::kMiddle);
     c.text({b.x, a.y + a.h / 2, kKeysWidth, a.h / 2}, "Ch " + std::to_string(channel_),
            ui::Font::Ui, size, faint, ui::kCenter | ui::kMiddle);
-    if (length_ < 2) return;
+    if (length_ < 1) return;
     const Geometry g = geometry();
     const auto x = [&](Tick tick) { return g.xOf(beat(tick)); };
     const auto y = [&](int value) { return a.bottom() - a.h * static_cast<float>(value) / 127.f; };

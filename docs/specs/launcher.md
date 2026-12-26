@@ -292,7 +292,8 @@ also for a note that began before the item's edge.
 
 - `key` maps from key to key, and `chords` from chord to chord, by key where a chord is missing. Without a key on both
   sides the note sounds as written.
-- Channel 10, controllers, bend and pressure are never mapped.
+- Channel 10, controllers, bend and channel pressure are never mapped.
+  [A key's pressure](midi.md#a-tracks-stream) goes to the key its note sounds.
 - **The context belongs to the source, not to the place.** Moving, trimming, splitting, looping, slipping, copying or
   changing the playrate of an item leaves every note's context beat as it was (`context_phase` makes that so). A moved
   item therefore follows its new place, and a split one sounds as before.

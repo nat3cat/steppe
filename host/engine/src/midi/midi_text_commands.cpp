@@ -364,6 +364,8 @@ class NotationReader {
             std::erase_if(out.sysex, [&](const midi::Sysex& x) { return x.tick >= end; });
             out.length = std::min(out.length, end);
         }
+        if (take_.follow != model::ClipFollow::None)
+            model::followPressures(out.controls, everySounding(), start_, out.ppq);
         for (const auto& h : notes) {
             midi::Note note = written_.notes[h.note];
             if (note.channel != 9) note.pitch = static_cast<std::uint8_t>(h.sounds.pitch);

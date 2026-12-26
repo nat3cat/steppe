@@ -15,13 +15,13 @@
 #include "playback/plan_compile.h"
 #include "playback/plan_events.h"
 #include "playback/plan_internal.h"
-#include "playback/struck_keys.h"
 #include "rack/rack_compile.h"
 #include "supple/clap/semantic_params.h"
 #include "supple/engine/music.h"
 #include "supple/model/follow.h"
 #include "supple/model/note_gain.h"
 #include "supple/model/source_mapping.h"
+#include "supple/model/struck_keys.h"
 
 namespace supple::engine::detail {
 
@@ -114,7 +114,7 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
         const int reps = looping ? 1 + static_cast<int>(std::floor(
                                            (lengthBeats * rateScale + sourceOffset) / loopBeats))
                                  : 1;
-        StruckKeys struck(seq);
+        model::StruckKeys struck(seq.controls);
         // Include the previous cycle so a note-off that spans the source
         // boundary can end the voice retriggered at the item's start.
         for (int k = looping ? -1 : 0; k < reps; ++k) {
@@ -196,8 +196,13 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
                           }
                           PlayedControl played{at, c, id.n, moves};
                           if (c.kind == midi::ControlKind::PolyPressure) {
-                              const auto note = struck.at(c.channel, c.number, beat);
-                              played.withOnset = note && at == out[*note].sample;
+                              if (const auto note = struck.at(c.channel, c.number, beat)) {
+                                  played.control.number =
+                                      static_cast<std::uint8_t>(out[*note].event.key);
+                                  played.withOnset = at == out[*note].sample;
+                              } else if (follows && c.channel != 9) {
+                                  return Placed::Within;  // as written it would press another note
+                              }
                           }
                           controls.push_back(played);
                           return Placed::Within;

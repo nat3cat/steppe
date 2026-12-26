@@ -179,7 +179,7 @@ struct Clip {
 // and timeline samples for an audio clip.
 struct ClipEvent {
     double beat = 0;  // within the period, [0, period]; note-offs may sit at the period
-    // Of a note-on and its note-off. Where the note is struck: for
+    // Of a note-on, its note-off and its pressures. Where the note is struck: for
     // one its pass begins inside, the pass's start.
     double strike = 0;
     // Where it begins, maybe before the strike and the clip. A following clip

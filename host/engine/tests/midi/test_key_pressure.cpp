@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // A key's pressure belongs to a note (docs/specs/midi.md, "A key's pressure"): it reaches the note
-// that begins with it, not one that begins when its own ends. The fixture's state instrument sounds
-// each note by its key, velocity and pressure.
+// that begins with it, not one that begins when its own ends, and goes to the key that its note
+// sounds. The fixture's state instrument sounds each note by its key, velocity and pressure.
+#include <map>
 #include <span>
+#include <string>
 
+#include "launcher/clip_player_support.h"
 #include "playback/chase_fixture.h"
+#include "supple/base/files.h"
+#include "supple/model/follow.h"
 
 namespace {
 
@@ -115,4 +120,209 @@ TEST_CASE("a played key's pressure stays with its note within a frame") {
             if (heard.empty() || heard.back() != x) heard.push_back(x);
         CHECK(heard == std::vector<float>{0, level(60, 100, 70), level(60, 90, 0), 0});
     }
+}
+
+namespace {
+
+// A melody in C major on a song that goes from C minor to E minor, every note pressed as it begins
+// and within it. `written` false: the notes and pressures as they sound there, not following.
+model::Session followingSession(Where where, bool written, double rate) {
+    struct Struck {
+        std::int64_t at;
+        int key, sounds;
+    };
+    std::vector<Struck> melody;
+    for (const auto& [at, key] : {std::pair{0, 64}, {960, 69}, {1920, 71}, {4800, 64}, {5760, 69}})
+        melody.push_back({at, key, key});
+    const auto build = [&](bool sounding) {
+        Song song{.where = where};
+        for (const Struck& n : melody) {
+            const int key = sounding ? n.sounds : n.key;
+            song.notes.push_back({n.at, 900, 0, static_cast<std::uint8_t>(key), 100, 0});
+            for (const int later : {0, 300})
+                song.controls.push_back({n.at + later, Kind::PolyPressure, 0,
+                                         static_cast<std::uint8_t>(key), 40 + later / 10});
+        }
+        song.rate = rate;
+        model::EditTxn t(songSession(song), 2);
+        const auto point = [](double beat, const char* tonic, const char* scale) {
+            return model::ContextPoint{beat, model::ContextType::Key, tonic, scale, {}};
+        };
+        t.create(point(0, "C", "minor"));
+        t.create(point(5, "E", "minor"));
+        if (!sounding)
+            for (const auto& e : t.preview().takes)
+                t.modify<model::Take>(e.id, [&](model::Take& take) {
+                    take.context = {point(0, "C", "major")};
+                    take.follow = model::ClipFollow::Key;
+                });
+        return requireValue(t.commit());
+    };
+    const auto following = build(false);
+    if (written) return following;
+    const Id item = following.items.begin()->id;
+    int moved = 0;
+    for (const auto& h : model::soundingNotes(following, item, -1e18, 1e18)) {
+        melody[h.note].sounds = h.sounds.pitch;
+        moved += h.sounds.pitch != melody[h.note].key;
+    }
+    REQUIRE(moved > 2);
+    return build(true);
+}
+
+}  // namespace
+
+TEST_CASE("a following note's pressure goes to the key it sounds") {
+    for (const Where where : {Where::Track, Where::Take, Where::Sent})
+        for (const double rate : {1.0, 1.25}) {
+            CAPTURE(int(where));
+            CAPTURE(rate);
+            const auto follows = rendered(followingSession(where, true, rate), 0, 4);
+            const auto plain = rendered(followingSession(where, false, rate), 0, 4);
+            CHECK(follows.audio.channels == plain.audio.channels);
+        }
+}
+
+TEST_CASE("a launched following clip's pressures go where its notes do") {
+    using namespace clip_player_test;
+    Project p;
+    p.run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.midi-state"})");
+    p.runArgs("context.write", json::Value::object({{"text",
+                                                     "1: key C minor ~:w\n2: ~:w\n"
+                                                     "3: key E minor ~:w\n4: ~:w"}}));
+    p.run("clip.add", R"({"track": "tr_1", "scene": "sc_1",
+        "notation": "voice bass; 1: E3:q A3:q B3:h", "context": "1: key C major ~:w",
+        "follow": "key"})");
+    json::Value ops = json::Value::array();
+    for (const auto& [key, beat] : {std::pair{52, 0.0}, {57, 1.0}, {59, 2.0}, {59, 3.0}}) {
+        json::Value points = json::Value::array();
+        points.push_back(json::Value::object({{"beat", beat}, {"value", 40 + int(beat)}}));
+        ops.push_back(
+            json::Value::object({{"op", "poly_pressure.set"}, {"pitch", key}, {"points", points}}));
+    }
+    p.runArgs("midi.edit", json::Value::object({{"item", "cl_1"}, {"ops", ops}}));
+    const auto launched =
+        p.render(7.0, {launch(4 * kBeat, "cl_1"), back(12 * kBeat, LaunchLogEntry::Action::Stop)});
+    // Each note as the song's key has it, with its pressure from its start: E flat, A flat and B
+    // flat in C minor, then G, C and D in E minor.
+    const auto sounds = [&](double beat) { return launched[std::size_t(beat * double(kBeat))]; };
+    const int written[] = {52, 57, 59}, first[] = {51, 56, 58}, later[] = {55, 60, 62};
+    std::map<int, int> velocities;
+    for (const auto& n : p.app->head().midi.begin()->value->sequence.notes)
+        velocities[n.pitch] = n.velocity;
+    for (int k = 0; k < 3; ++k) {
+        const int velocity = velocities.at(written[k]);
+        CHECK(sounds(4.5 + k) == level(first[k], velocity, 40 + k));
+        CHECK(sounds(8.5 + k) == level(later[k], velocity, 40 + k));
+    }
+    CHECK(sounds(7.5) == level(58, velocities.at(59), 43));
+    CHECK(sounds(11.5) == level(62, velocities.at(59), 43));
+}
+
+namespace {
+
+using clip_player_test::Project;
+
+// An item on the song of the clip above, at beat 4 from the second quarter of its clip. With
+// `loop` it goes on into the next key, where the same notes sound elsewhere.
+void addFollowingItem(Project& p, bool loop) {
+    p.run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.midi-state"})");
+    p.runArgs("context.write", json::Value::object({{"text",
+                                                     "1: key C minor ~:w\n2: ~:w\n"
+                                                     "3: key E minor ~:w\n4: ~:w"}}));
+    p.run("clip.add", R"({"track": "tr_1", "scene": "sc_1",
+        "notation": "voice bass; 1: E3:q E3:q A3:q B3:q", "context": "1: key C major ~:w"})");
+    p.run("midi.edit", R"({"item": "cl_1", "ops": [
+        {"op": "poly_pressure.set", "pitch": 52, "points": [
+            {"beat": 0, "value": 10}, {"beat": 1, "value": 20}, {"beat": 1.5, "value": 30}]},
+        {"op": "poly_pressure.set", "pitch": 57, "points": [{"beat": 2, "value": 40}]},
+        {"op": "poly_pressure.set", "pitch": 59, "points": [{"beat": 3.25, "value": 50}]},
+        {"op": "poly_pressure.set", "pitch": 60, "points": [{"beat": 2.5, "value": 99}]}]})");
+    p.run("item.add", R"({"track": "tr_1", "clip": "cl_1", "position": 4, "follow": "key"})");
+    if (loop) p.run("item.set", R"({"item": "it_1", "length": 10, "loop": true})");
+}
+
+std::vector<midi::Control> pressures(const midi::Sequence& seq) {
+    std::vector<midi::Control> out;
+    for (const auto& c : seq.controls)
+        if (c.kind == Kind::PolyPressure) out.push_back(c);
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("a following take writes its pressures out as they sound") {
+    for (const bool loop : {false, true}) {
+        CAPTURE(loop);
+        Project p;
+        addFollowingItem(p, loop);
+        const auto before = p.render(9, {});
+        // In C minor E flat, A flat and B flat. The C that nothing strikes is left out.
+        const auto file = p.root / "bass.mid";
+        p.runArgs("item.export", json::Value::object({{"item", "it_1"}, {"path", file.string()}}));
+        const auto exported = requireValue(midi::readSmf(requireValue(readFile(file))));
+        auto touches = pressures(exported);
+        REQUIRE(touches.size() >= 5);
+        touches.resize(5);
+        const auto at = [&](double beat, int key, int value) {
+            return midi::Control{std::llround(beat * exported.ppq), Kind::PolyPressure, 0,
+                                 static_cast<std::uint8_t>(key), value};
+        };
+        CHECK(touches == std::vector{at(0, 51, 10), at(1, 51, 20), at(1.5, 51, 30), at(2, 56, 40),
+                                     at(3.25, 58, 50)});
+        auto sounding = p.run("midi.get", R"({"item": "it_1", "sounding": true})");
+        CHECK(sounding["text"].asString().find("poly Eb3") != std::string::npos);
+        CHECK(sounding["text"].asString().find("poly E3") == std::string::npos);
+        p.run("take.bake", R"({"take": "tk_2"})");
+        CHECK(p.app->head().items.begin()->value->loop == false);
+        CHECK(p.render(9, {}) == before);
+    }
+}
+
+TEST_CASE("midi.edit takes a key's pressure along with its note") {
+    Project p;
+    p.run("item.add", R"({"track": "tr_1", "bar": 1, "notation": "voice v; 1: C4:q C4:q E4:h"})");
+    p.run("midi.edit", R"({"item": "it_1", "ops": [
+        {"op": "poly_pressure.set", "pitch": 60, "points": [
+            {"beat": 0, "value": 1}, {"beat": 0.5, "value": 2}, {"beat": 1, "value": 3},
+            {"beat": 1.25, "value": 4}]},
+        {"op": "poly_pressure.set", "pitch": 64, "points": [
+            {"beat": 2, "value": 5}, {"beat": 3, "value": 6}]}]})");
+    const auto touches = [&] {
+        std::map<std::pair<double, int>, int> out;  // by beat and key
+        const auto& seq = p.app->head().midi.begin()->value->sequence;
+        for (const auto& c : pressures(seq))
+            CHECK(out.emplace(std::pair{double(c.tick) / seq.ppq, int(c.number)}, c.value).second);
+        return out;
+    };
+    using Touches = std::map<std::pair<double, int>, int>;
+    const auto edit = [&](const std::string& ops) {
+        p.run("midi.edit", R"({"item": "it_1", "ops": [)" + ops + "]}");
+    };
+    // The first goes up and later, over the third, whose touch at that place gives way.
+    edit(R"({"op": "move", "notes": [0], "beats": 2, "semitones": 4})");
+    CHECK(touches() ==
+          Touches{{{1, 60}, 3}, {{1.25, 60}, 4}, {{2, 64}, 1}, {{2.5, 64}, 2}, {{3, 64}, 6}});
+    p.run("history.undo", "{}");
+    // What a later operation draws or clears lies where the note is by then.
+    edit(R"({"op": "move", "notes": [1], "semitones": 2},
+            {"op": "poly_pressure.clear", "pitch": 62, "from": 1.25, "to": 2},
+            {"op": "poly_pressure.set", "pitch": 62, "points": [{"beat": 1.5, "value": 7}]},
+            {"op": "move", "notes": [1], "beats": 0.25})");
+    CHECK(touches() == Touches{{{0, 60}, 1},
+                               {{0.5, 60}, 2},
+                               {{1.25, 62}, 3},
+                               {{1.75, 62}, 7},
+                               {{2, 64}, 5},
+                               {{3, 64}, 6}});
+    p.run("history.undo", "{}");
+    edit(R"({"op": "transpose_degrees", "notes": [0, 2], "degrees": 1, "key": "C major"},
+            {"op": "resize", "notes": [2], "start_delta": -0.5},
+            {"op": "quantize", "notes": [1], "grid": 4})");
+    CHECK(touches() == Touches{{{0, 60}, 3},
+                               {{0.25, 60}, 4},
+                               {{0, 62}, 1},
+                               {{0.5, 62}, 2},
+                               {{2, 65}, 5},
+                               {{3, 65}, 6}});
 }

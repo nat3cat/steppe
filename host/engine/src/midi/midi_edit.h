@@ -129,6 +129,9 @@ class NoteEditor {
     Status quantizeNote(midi::Note& note) const;
     Status repitch();
     Status checkRepitch() const;
+    // A key's pressure goes with its note where an operation moves that. Before anything else
+    // that reads or writes pressures.
+    void carryPressures();
     Status setLane();
     Status clearLane();
     Status checkPressure() const;
@@ -145,6 +148,14 @@ class NoteEditor {
     MidiTarget target_;
     midi::Sequence sequence_;  // its controllers are edited in place
     std::vector<Note> notes_;
+    // Where each note was when the pressures in sequence_ were last moved with it.
+    struct Place {
+        std::int64_t start, end;
+        std::uint8_t pitch;
+    };
+    static Place placeOf(const midi::Note& n) { return {n.start, n.start + n.length, n.pitch}; }
+    std::vector<Place> places_;
+    bool moved_ = false;  // some note has moved since then
     std::size_t original_;
     std::int64_t minLength_;
     const MidiOp* op_ = nullptr;  // the operation being applied

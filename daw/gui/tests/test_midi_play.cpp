@@ -1207,20 +1207,20 @@ TEST_CASE("finger pressure: a sweep is one exact curve inside one note with the 
     std::vector<std::pair<int, int>> curve;
     for (const auto& p : after.asArray()) {
         const auto t = static_cast<int>(std::lround(p.find("beat")->asDouble() * 960));
-        if (p.find("pitch")->asInt() == 60 && !p.find("channel") && t > 0 && t < 960)
+        if (p.find("pitch")->asInt() == 60 && !p.find("channel") && t >= 0 && t < 960)
             curve.emplace_back(t, static_cast<int>(p.find("value")->asInt()));
         else
             outside.push_back(p);
     }
     f.snapshot("midi-finger-pressure.png");
     REQUIRE(curve.size() >= 48);
-    CHECK(curve.front() == std::pair{1, 0});
+    CHECK(curve.front() == std::pair{0, 0});
     CHECK(curve.back() == std::pair{959, 12});
     for (auto [t, v] : curve) {
-        const double expected = t < 480 ? (t - 1) * 127. / 479. : 127. - (t - 480) * 115. / 479.;
+        const double expected = t < 480 ? t * 127. / 480. : 127. - (t - 480) * 115. / 479.;
         CHECK(std::abs(v - expected) <= .501);
     }
-    CHECK(outside.size() == 4);
+    CHECK(outside.size() == 3);
     for (const auto& p : outside.asArray())
         CHECK(std::find(before.asArray().begin(), before.asArray().end(), p) !=
               before.asArray().end());
@@ -1279,8 +1279,7 @@ TEST_CASE("finger pressure: retrace a stroke, then erase the middle only, even w
 }
 
 TEST_CASE(
-    "finger pressure: select one finger, follow the sounding key across a wrapped offset and "
-    "rate") {
+    "finger pressure: select one finger, on the written key across a wrapped offset and rate") {
     FingerFixture f({}, 820, 480);
     if (!f.ok) return;
     f.exec("item.set", R"({"item":")" + f.item + R"(","length":12,"loop":true})");
@@ -1297,20 +1296,21 @@ TEST_CASE(
     auto points = f.pressure();
     REQUIRE(points.size() == 1);
     CHECK(points.asArray().front()["beat"].asDouble() == near(-1.875));
-    CHECK(points.asArray().front()["pitch"].asInt() == 64);
-    // The written C still sounds E. Use the same pressure lane in both views.
+    CHECK(points.asArray().front()["pitch"].asInt() == 60);
+    // The written C sounds E, and its pressure goes there. Use the same pressure lane in both
+    // views.
     f.editor->loadLayout(json::parse(R"({"written":true})").value());
     f.frame();
     f.click(f.touch(.25, 118));
     points = f.pressure();
     REQUIRE(points.size() == 2);
     CHECK(points.asArray().back()["beat"].asDouble() == near(-1.75));
-    CHECK(points.asArray().back()["pitch"].asInt() == 64);
+    CHECK(points.asArray().back()["pitch"].asInt() == 60);
     f.select(1);
     f.click(f.touch(.625, 18));
     points = f.pressure();
     REQUIRE(points.size() == 3);
-    CHECK(points.asArray().back()["pitch"].asInt() == 67);
+    CHECK(points.asArray().back()["pitch"].asInt() == 64);
     CHECK(points.asArray().back()["beat"].asDouble() == near(-1.375));
     f.snapshot("midi-finger-pressure-small.png");
 }

@@ -71,6 +71,9 @@ Result<Part> capture(const model::Session& s, Id id) {
         return partError("the MIDI part contains more than 4096 controller events",
                          "shorten the item or thin the controller changes");
     result.ignoredSysex = controls.ignoredSysex;
+    if (source.take->follow != model::ClipFollow::None)
+        model::followPressures(seq.controls, model::soundingNotes(s, id, -1e18, 1e18),
+                               model::itemSpan(s, *source.item).startBeat, seq.ppq);
     // An event strictly inside the item can round onto its right edge.
     // Keep a one-tick attack, as the engine keeps a one-sample attack.
     result.ignoredTurns = static_cast<int>(seq.clearTurns());

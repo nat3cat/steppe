@@ -17,13 +17,18 @@ namespace supple::engine::detail {
 namespace {
 
 // A following clip's note: its key as the tables map it where it begins in the
-// clip and in the song (`base` the pass's song beat), a note-off as its note-on.
+// clip and in the song (`base` the pass's song beat), a note-off and a pressure as
+// its note-on.
 void followEvent(const Plan& p, const ClipPlayer& pl, const ClipEvent& ce, double base,
                  host::Event& e) SUPPLE_RT {
     if (!pl.follow || !p.follow) return;
-    if (e.kind != host::Event::Kind::NoteOn && e.kind != host::Event::Kind::NoteOff) return;
-    e.key = static_cast<std::int16_t>(
-        followedKey(*pl.follow, *p.follow, ce.context, base + ce.begins, e.channel, e.key));
+    const auto sounds = [&](int channel, int key) SUPPLE_RT {
+        return followedKey(*pl.follow, *p.follow, ce.context, base + ce.begins, channel, key);
+    };
+    if (e.kind == host::Event::Kind::NoteOn || e.kind == host::Event::Kind::NoteOff)
+        e.key = static_cast<std::int16_t>(sounds(e.channel, e.key));
+    else if (e.kind == host::Event::Kind::Midi && (e.midi[0] & 0xf0) == 0xa0)
+        e.midi[1] = static_cast<std::uint8_t>(sounds(e.midi[0] & 15, e.midi[1]));
 }
 
 bool playsNotes(const ClipPlayer* pl) SUPPLE_RT {

@@ -9,6 +9,7 @@
 
 #include "supple/json/write.h"
 #include "supple/model/source_mapping.h"
+#include "supple/model/struck_keys.h"
 
 namespace supple::model {
 namespace {
@@ -480,6 +481,24 @@ std::vector<midi::Note> soundingNoteList(const Session& s, Id itemId, int ppq,
         out.push_back(note);
     }
     return out;
+}
+
+void followPressures(std::vector<midi::Control>& controls, const std::vector<SoundingNote>& heard,
+                     double itemStart, int ppq, const std::vector<std::int64_t>* sounded) {
+    StruckKeys struck(controls);
+    if (!struck) return;
+    for (std::size_t k = 0; k < heard.size(); ++k)
+        struck.add(heard[k].channel, heard[k].written, heard[k].songBeat, k);
+    std::erase_if(controls, [&](midi::Control& c) {
+        if (c.kind != midi::ControlKind::PolyPressure || c.channel == 9) return false;
+        // A tick was rounded from a beat, and so may lie half of one before its note.
+        const double beat = itemStart + (static_cast<double>(c.tick) + 0.5) / ppq;
+        const auto note = struck.at(c.channel, c.number, beat);
+        if (!note) return true;
+        c.number = static_cast<std::uint8_t>(
+            sounded && *note < sounded->size() ? (*sounded)[*note] : heard[*note].sounds.pitch);
+        return false;
+    });
 }
 
 // --- contextOver ----------------------------------------------------------------------------

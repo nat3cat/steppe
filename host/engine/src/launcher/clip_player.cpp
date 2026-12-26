@@ -18,13 +18,13 @@
 #include "playback/plan.h"
 #include "playback/plan_internal.h"
 #include "playback/plan_takes.h"
-#include "playback/struck_keys.h"
 #include "rack/rack_process.h"
 #include "supple/model/active_take.h"
 #include "supple/model/clip_window.h"
 #include "supple/model/follow.h"
 #include "supple/model/note_gain.h"
 #include "supple/model/source_mapping.h"
+#include "supple/model/struck_keys.h"
 #include "supple/model/tempo_follow.h"
 
 namespace supple::engine::detail {
@@ -53,7 +53,7 @@ void midiEvents(ClipPlayer& pl, const Session& s, const model::Clip& clip, Id cl
         return mapping.itemBeat(static_cast<double>(tick) / seq.ppq);
     };
     const model::ClipWindow window = model::clipWindow(s, clip, take);
-    StruckKeys struck(seq);
+    model::StruckKeys struck(seq.controls);
     for (const midi::Note& n : seq.notes) {
         if (gain == 0) break;
         window.eachNote(content(n.start), content(n.start + n.length),
@@ -95,8 +95,12 @@ void midiEvents(ClipPlayer& pl, const Session& s, const model::Clip& clip, Id cl
             if (c.kind == midi::ControlKind::PolyPressure) {
                 if (const auto note = struck.at(c.channel, c.number, at)) {
                     const ClipEvent& of = pl.events[*note];
+                    ev.begins = of.begins;
+                    ev.context = of.context;
                     ev.withOnset = at <= of.beat + 1e-9;
                     if (ev.withOnset) ev.beat = of.beat;
+                } else if (clip.follow != model::ClipFollow::None && c.channel != 9) {
+                    continue;  // as written it would press another note
                 }
             }
             pl.events.push_back(ev);

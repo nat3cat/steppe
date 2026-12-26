@@ -265,11 +265,14 @@ Result<ExportResult> exportMidi(const EngineApp& app, const model::Session& s,
     midi::Sequence out;
     out.ppq = seq.ppq > 0 ? seq.ppq : 960;
     detail::heardMidi(s, it, take, seq, 0, out);
+    const model::ItemSpan span = model::itemSpan(s, it);
     // What a following take sounds as, not the pitches it stores (ADR-0098): the heard notes of
     // `soundingNotes`, each at its place, so the file plays as the item does.
-    if (itemId && take.follow != model::ClipFollow::None)
+    if (itemId && take.follow != model::ClipFollow::None) {
         out.notes = model::soundingNoteList(s, *itemId, out.ppq);
-    const model::ItemSpan span = model::itemSpan(s, it);
+        model::followPressures(out.controls, model::soundingNotes(s, *itemId, -1e18, 1e18),
+                               span.startBeat, out.ppq);
+    }
     const double beats = s.timeMap->beatAt(span.endSec) - span.startBeat;
     out.length = std::max<std::int64_t>(0, std::llround(beats * out.ppq));
     const auto ignored = out.clearTurns();

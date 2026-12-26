@@ -199,6 +199,13 @@ std::vector<midi::Note> soundingNoteList(const Session& s, Id item, int ppq,
                                          const std::vector<std::int64_t>* sounded = nullptr,
                                          std::size_t maxNotes = SIZE_MAX);
 
+// Key pressures as they sound, for the same list: `controls`, placed in item time at `ppq`, each
+// moved to the key that its note sounds as (struck_keys.h). One whose key has no note by then goes.
+// `heard` are the item's `soundingNotes`, `sounded` as above.
+void followPressures(std::vector<midi::Control>& controls, const std::vector<SoundingNote>& heard,
+                     double itemStartBeat, int ppq,
+                     const std::vector<std::int64_t>* sounded = nullptr);
+
 // What a note written as `key` on `channel` sounds as at a place: the per-note step of the
 // helper above, for the engine's live tables for launched clips and for tests. Channel 10
 // (stored 9) and a `none` follow give the note as written. `contextBeat` is already wrapped

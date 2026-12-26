@@ -38,7 +38,9 @@ predecessor. The exception is a note that starts and ends at that frame: it keep
 before it and not what follows.
 
 **A key's pressure belongs to a note:** the last one of its key that has begun by then. One written where a note starts
-is sent after that start, since an instrument has no use for the pressure of a key that isn't down. What is played live
+is sent after that start, since an instrument has no use for the pressure of a key that isn't down. Where the note
+sounds another key than written, because its take [follows](launcher.md#following-the-harmony), the pressure goes there
+too, and one without a note is left out. `midi.edit` takes it along with a note it moves. What is played live
 goes by its order, and where a recording or a MIDI file has a pressure, the end of its note and the next note of the key
 within one tick, the pressure moves a tick ahead of that note.
 
