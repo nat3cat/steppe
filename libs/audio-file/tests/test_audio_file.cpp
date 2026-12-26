@@ -872,8 +872,8 @@ TEST_CASE("WAV and FLAC metadata: INFO, bext v2, cue points and Vorbis comments"
     CHECK(readAudio(bytes)->channels == readAudio(*encodeWav(d, wav))->channels);
     // inspect() tells when it began, if it does.
     const auto path = fs::temp_directory_path() / "supple-bext.wav";
-    const auto began = [&](std::uint64_t reference) {
-        extras.metadata.bext->timeReference = reference;
+    const auto began = [&](std::uint64_t frames) {
+        extras.metadata.bext->timeReference = frames;
         REQUIRE(writeWav(path, d, wav, extras));
         const auto info = requireValue(inspect(path));
         fs::remove(path);

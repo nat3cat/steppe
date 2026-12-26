@@ -344,8 +344,8 @@ TEST_CASE("a 2.31 file: what a loop didn't play of a warp is gone, and it sounds
 }
 
 TEST_CASE("a 2.31 file: a warped take that was cut is stretched as it was") {
-    // Two takes: from the start of the map, and the part from `cut` seconds on.
-    const auto cut = [](const char* second, const char* cut, const char* peers = "") {
+    // Two takes: from the start of the map, and the part from `at` seconds on.
+    const auto cut = [](const char* second, const char* at, const char* peers = "") {
         const auto take = [&](const char* source, const std::string& from) {
             return R"({"source":")" + std::string(source) + R"(","start_offset":)" + from +
                    R"(,"stretch_markers":[{"source_pos":0,"item_pos":-)" + from +
@@ -367,7 +367,7 @@ TEST_CASE("a 2.31 file: a warped take that was cut is stretched as it was") {
             std::string(*peers ? "0" : "2") + R"(,"length":2,"takes":["tk_2"],
                              "active_take":"tk_2"}},
             "takes":{"tk_1":)" +
-            take("md_1", "0") + R"(,"tk_2":)" + take(second, cut) +
+            take("md_1", "0") + R"(,"tk_2":)" + take(second, at) +
             R"(},"sources":{"media":{"md_1":)" + media("a.wav") + R"(,"md_2":)" + media("b.wav") +
             "}}";
         return sections;
