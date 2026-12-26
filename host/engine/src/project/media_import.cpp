@@ -7,6 +7,7 @@
 #include <cstdio>
 
 #include "project/media_files.h"
+#include "project/same_sound.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
@@ -107,8 +108,38 @@ Status MediaImport::add(const fs::path& file, const std::function<bool(double)>&
     if (!before || FileStamp::of(file) != before)
         return Error("media.changed", file.string() + " changed while it was read", {},
                      "import it again when it is finished");
-    files_.push_back({file, *before, *info, std::move(hash)});
+    files_.push_back({file, *before, *info, std::move(hash), there});
     return {};
+}
+
+Result<std::vector<std::pair<std::string, std::string>>> MediaImport::ofOneSound(
+    const std::function<bool(double)>& step) const {
+    std::vector<SoundFile> files;
+    std::vector<std::string> hashes;
+    const auto add = [&](const fs::path& path, const audio::FileInfo& info, const std::string& hash,
+                         bool known) {
+        if (std::find(hashes.begin(), hashes.end(), hash) != hashes.end()) return;
+        files.push_back({path, info.sampleRate, info.frames, info.timeReference, known});
+        hashes.push_back(hash);
+    };
+    for (const File& file : files_) add(file.path, file.info, file.hash, file.known);
+    const std::vector<SoundFile> added = files;
+    for (const auto& e : session_.media) {
+        const model::MediaSource& md = *e.value;
+        const auto alike = [&](const SoundFile& file) {
+            return !file.known && file.sampleRate == md.sampleRate &&
+                   (file.frames == md.frames || file.timeReference);
+        };
+        // Its hash is its name in the answer.
+        if (md.hash.empty() || std::none_of(added.begin(), added.end(), alike)) continue;
+        const fs::path path = detail::mediaFile(session_, md, projectDir_);
+        if (const auto info = audio::inspect(path)) add(path, *info, md.hash, true);
+    }
+    auto pairs = filesOfOneSound(files, step);
+    if (!pairs) return std::move(pairs).error();
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const auto& [a, b] : *pairs) out.emplace_back(hashes[a], hashes[b]);
+    return out;
 }
 
 bool MediaImport::has(const fs::path& file) const {

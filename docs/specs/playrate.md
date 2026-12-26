@@ -151,9 +151,9 @@ of more files, the rest go through another. Takes belong together in three ways:
   copies alike, as a split does, they are a bundle too.
 - **One recording.** Files that were recorded together say so in their media source (`recording`). Their takes are
   stretched together wherever they play at one speed and pitch and, if they have markers, through a map of one shape. A
-  take that gets another speed goes its own way. Steppe names what it [recorded](recording.md#placing-a-take), and
-  `audio.recording.join` and `audio.recording.detach` say it of other files. A file without a name is a recording of its
-  own, so the parts of a warped take that was cut are one still.
+  take that gets another speed goes its own way. Steppe names what it [recorded](recording.md#placing-a-take) and what an
+  [import](session-model.md#media) finds alike. `audio.recording.join` and `audio.recording.detach` say it of other
+  files. A file without a name is a recording of its own, so the parts of a warped take that was cut are one still.
 - **One scene.** Its clips that are warped alike, over one period and loop, are stretched together. They have no
   `warp_peers`: nothing keeps two clips equal. The rest of their recordings has its say as well. Laid on the timeline
   together, their items are a bundle.
@@ -177,7 +177,7 @@ of more files, the rest go through another. Takes belong together in three ways:
   the recording `unknown`, which keeps it so until `audio.recording.join` or `audio.recording.detach` says what they are.
 
 `host/engine/tests/recording/test_recorded_together.cpp` plays two microphones, one of which heard the inverse, and hears
-silence. `test_linked_files.cpp` beside it does the same with files that were imported, and cuts one that is alone.
+silence. `test_linked_files.cpp` beside it imports them, and cuts a file that is alone.
 
 ## Preparing in the background
 

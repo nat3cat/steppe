@@ -49,10 +49,13 @@ struct Riff {
     std::uint32_t formatTag = 0;
     std::uint16_t channels = 0, bitsPerSample = 0;
     std::uint32_t sampleRate = 0, blockAlign = 0;
-    std::uint64_t dataOffset = 0, dataBytes = 0, rf64Frames = 0;
+    std::uint64_t dataOffset = 0, dataBytes = 0, rf64Frames = 0, timeReference = 0;
     bool rf64 = false, haveFmt = false, haveData = false;
     std::uint64_t need = 0;  // bytes of header the walk still needs (0: done)
 };
+
+// After the description, the originator and its reference, the date and the time (EBU Tech 3285).
+constexpr std::uint64_t kBextTime = 256 + 32 + 32 + 10 + 8;
 
 Riff parseRiff(std::span<const std::uint8_t> head) {
     Riff out;
@@ -79,6 +82,9 @@ Riff parseRiff(std::span<const std::uint8_t> head) {
                 at + 8 + 40 <= head.size())  // WAVE_FORMAT_EXTENSIBLE
                 out.formatTag = get16(p + 8 + 24);
             out.haveFmt = true;
+        } else if (std::memcmp(p, "bext", 4) == 0 && size >= kBextTime + 8 &&
+                   at + 8 + kBextTime + 8 <= head.size()) {
+            out.timeReference = get64(p + 8 + kBextTime);
         } else if (std::memcmp(p, "data", 4) == 0) {
             out.dataOffset = at + 8;
             // All ones: the writer did not know (a pipe), and the data runs to
@@ -134,6 +140,7 @@ Result<FileInfo> inspectWav(std::ifstream& in, std::span<const std::uint8_t> hea
     info.channels = riff.channels;
     info.bitsPerSample = riff.bitsPerSample;
     info.floatSamples = riff.formatTag == 3;
+    if (riff.timeReference != 0) info.timeReference = riff.timeReference;
     std::uint64_t bytes = riff.haveData ? riff.dataBytes : 0;
     if (riff.haveData) {
         const std::uint64_t present = fileBytes > riff.dataOffset ? fileBytes - riff.dataOffset : 0;

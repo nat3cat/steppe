@@ -7,9 +7,14 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "app/background_job.h"
 #include "commands/command_helpers.h"
+#include "items/import_links.h"
 #include "launcher/clip_checks.h"
 #include "launcher/launcher_args.h"
 #include "project/media_import.h"
@@ -45,10 +50,12 @@ struct Import {
     cmd::Origin origin;
 };
 
-// What the worker brings back: the audio files, and what each MIDI file holds where that was asked.
+// What the worker brings back: the audio files, what each MIDI file holds where that was asked, and
+// which audio files hold the same sound.
 struct Read {
     MediaImport media;
     std::map<std::size_t, MidiFileParts> midi;
+    std::vector<std::pair<std::string, std::string>> alike = {};  // MediaImport::ofOneSound
 };
 
 bool isMidi(const std::string& file) {
@@ -97,7 +104,7 @@ struct Placing {
     cmd::Dispatcher& bus;
     const EngineApp& app;
     const Import& import;
-    const std::map<std::size_t, MidiFileParts>& midi;
+    const Read& read;
     json::Value made = json::Value::array(), warnings = json::Value::array();
 
     Result<json::Value> edit(const char* command, json::Value args) {
@@ -164,8 +171,8 @@ struct Placing {
         return {};
     }
     Status addFile(std::size_t i) {
-        const auto held = midi.find(i);
-        if (import.midiParts && held != midi.end() && held->second.parts.size() > 1) {
+        const auto held = read.midi.find(i);
+        if (import.midiParts && held != read.midi.end() && held->second.parts.size() > 1) {
             for (const midi::SmfPart& part : held->second.parts) {
                 auto track = newTrack(part.name);
                 if (!track) return std::move(track).error();
@@ -179,22 +186,42 @@ struct Placing {
         if (!track) return std::move(track).error();
         return add(i, *track, nullptr);
     }
+    // Links the files that hold the same sound. The items or clips of each recording.
+    Result<json::Value> link() {
+        const char* kind = import.scenes.empty() ? "item" : "clip";
+        std::set<Id> own;
+        for (const json::Value& entry : made.asArray())
+            own.insert(*Id::parse(entry.find(kind)->asString()));
+        json::Value out = json::Value::array();
+        for (const auto& recording : recordingsToLink(app.view(), read.alike, own)) {
+            json::Value items = json::Value::array();
+            for (const Id one : recording) items.push_back(one.str());
+            SUPPLE_TRY(edit("audio.recording.join", json::Value::object({{"items", items}})));
+            out.push_back(std::move(items));
+        }
+        return out;
+    }
     Result<json::Value> all() {
-        if (import.tempoFrom) SUPPLE_TRY(takeTempo(midi.at(*import.tempoFrom).info));
+        if (import.tempoFrom) SUPPLE_TRY(takeTempo(read.midi.at(*import.tempoFrom).info));
         for (std::size_t i = 0; i < import.files.size(); ++i) SUPPLE_TRY(addFile(i));
+        auto together = link();
+        if (!together) return std::move(together).error();
         auto out =
             json::Value::object({{import.scenes.empty() ? "items" : "clips", std::move(made)}});
+        if (together->size()) out["recorded_together"] = std::move(*together);
         if (warnings.size()) out["warnings"] = std::move(warnings);
         return out;
     }
 };
+
+constexpr double kReading = .9;  // of the work; the rest is to compare the files
 
 void begin(const Job& job, const std::shared_ptr<const Import>& import) {
     std::vector<std::filesystem::path> files;
     for (const std::string& file : import->files) files.push_back(job.app.resolve(file));
     auto work = [to = MediaImport(job.app), files = std::move(files),
                  import](const JobRun& run) mutable -> Result<Read> {
-        Read read{std::move(to), {}};  // an import that fails has dropped its files by then
+        Read read{std::move(to), {}, {}};  // an import that fails has dropped its files by then
         std::vector<double> sizes;
         double all = 0, done = 0;
         for (const auto& file : files) {
@@ -213,13 +240,19 @@ void begin(const Job& job, const std::shared_ptr<const Import>& import) {
             }
             const std::string message = "Importing " + files[i].filename().string();
             const auto step = [&](double fraction) {
-                run.progress(all > 0 ? (done + fraction * sizes[i]) / all : 0, message);
+                run.progress(all > 0 ? kReading * (done + fraction * sizes[i]) / all : 0, message);
                 return !run.cancelled();
             };
             if (auto added = read.media.add(files[i], step); !added)
                 return std::move(added).error().at("/files/" + std::to_string(i));
             done += sizes[i];
         }
+        auto alike = read.media.ofOneSound([&](double fraction) {
+            run.progress(kReading + (1 - kReading) * fraction, "Comparing the files");
+            return !run.cancelled();
+        });
+        if (!alike) return std::move(alike).error();
+        read.alike = std::move(*alike);
         return read;
     };
     auto publish = [job, import](Read read) -> Result<std::optional<json::Value>> {
@@ -234,7 +267,7 @@ void begin(const Job& job, const std::shared_ptr<const Import>& import) {
                 : "Import files";
         auto placed = media.attach(job.app, [&] {
             return job.dispatcher.transact(label, import->origin, [&] {
-                return Placing{job.dispatcher, job.app, *import, read.midi}.all();
+                return Placing{job.dispatcher, job.app, *import, read}.all();
             });
         });
         if (!placed) return std::move(placed).error();
@@ -315,7 +348,8 @@ void registerClipImport(cmd::Registry& registry) {
         "(midi.file lists them) makes a new track for each instead, with its clip in that scene. "
         "The clips appear together as one undo step; job.get then has clips [{file, track, scene, "
         "clip, source, length, part?}] and the warnings of the MIDI files. One file that cannot "
-        "be imported, or a cell that is taken, stops them all.";
+        "be imported, or a cell that is taken, stops them all. A file that holds the same sound as "
+        "one that another track plays is linked to it, as item.import does.";
     c.tags = {"clip launcher", "clip", "media", "midi"};
     c.args = schema::object<ClipArgs>("clip_import_args")
                  .field("files", &ClipArgs::files, filesArg())
@@ -357,7 +391,12 @@ void registerItemImport(cmd::Registry& registry) {
         "MIDI file, which has to start at beat 0. When everything is read the items appear "
         "together as one undo step; job.get then has items [{file, track, item, take, source, "
         "position, length, part?}] and the warnings of the MIDI files. One file that cannot be "
-        "imported stops them all, and nothing is left behind.";
+        "imported stops them all, and nothing is left behind. Microphones of one recording are "
+        "found by their sound and linked, so that they stay in phase at another speed: files of "
+        "one sample rate that are as long to the frame, or say in a broadcast WAV's time reference "
+        "that they began together, and that hold the same sound at the same time. One of them may "
+        "be in the project already. recorded_together lists the items of each such recording; "
+        "audio.recording.detach parts them again, and audio.recording.join links others.";
     c.tags = {"item", "media", "midi"};
     c.args = schema::object<Args>("item_import_args")
                  .field("files", &Args::files, filesArg())

@@ -470,6 +470,15 @@ again.
 - **Files that were recorded together** have the same `recording`, which decides
   [how they are stretched](playrate.md#stretched-together), also by those that no take plays any more. It means nothing
   else, and a file without one is a recording of its own.
+- **An import finds them by their sound** (`host/engine/src/project/same_sound.cpp`). Files that are as long as each
+  other are more often the parts of a song than microphones, and linking those is heard: the loudest file of a recording
+  leads the phase of all, so a quiet chord beside loud drums gets rough. So files of one sample rate that are as long to
+  the frame, or hold the same `bext` time reference, are only compared. They are linked if the levels and phases of the
+  one follow from those of the other (a coherence over .5, where a drum kit has .7 and separate parts have less than .1).
+- **It is careful with what is there.** A new file can be linked to one of the project's, but not if that is stretched,
+  locked or printed already, and two that were there are not compared again. Files that only one track plays are left
+  alone, since they aren't heard together. The import's answer names what it linked (`recorded_together`), and undoing it
+  undoes that too. `audio.recording.join` and `audio.recording.detach` correct it.
 
 Sending a project to someone else is in [project transfer](project-transfer.md).
 

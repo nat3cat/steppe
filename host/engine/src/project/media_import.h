@@ -7,6 +7,7 @@
 #include <functional>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "project/new_media.h"
@@ -43,6 +44,10 @@ class MediaImport {
     // returning false. "media.changed" for a file that is still written to.
     Status add(const std::filesystem::path& file, const std::function<bool(double)>& step);
     bool has(const std::filesystem::path& file) const;  // it was added
+    // The hashes of files that hold the same sound, two by two: of those that were added, and one
+    // of these with one of the project's (filesOfOneSound, with its `step`).
+    Result<std::vector<std::pair<std::string, std::string>>> ofOneSound(
+        const std::function<bool(double)>& step) const;
 
     // Model thread. Whether imports still go where they did: a save may have moved
     // the media folder, and then the files have to be added again.
@@ -60,6 +65,7 @@ class MediaImport {
         FileStamp stamp;
         audio::FileInfo info;
         std::string hash;
+        bool known;  // the project has it
     };
     Status remember(EngineApp& app) const;
 

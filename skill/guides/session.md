@@ -65,6 +65,9 @@ A linked rack capture is a separate kind of snapshot.
 - `audio.quantize` uses stored hits. Slice mode at zero strength cuts unwarped
   material at the hits without shifting them. Warp mode can process aligned
   channels together. Warp links and ordinary edit groups have different scope.
+- Microphones of one recording stay in phase at another speed only if the
+  project knows them. `item.import` finds them by their sound, `item.add` does
+  not look, and `audio.recording.join` links the files of given items.
 
 ## What a measurement includes
 

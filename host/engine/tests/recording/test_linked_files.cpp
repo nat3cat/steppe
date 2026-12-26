@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Files that Steppe didn't record are linked to a recording by audio.recording.join. And a file
-// that is linked to none is one by itself.
+// Files that Steppe didn't record are linked to a recording by an import that finds the same sound
+// in them, or by audio.recording.join. And a file that is linked to none is one by itself.
 #include <supple/audio/audio_file.h>
 #include <supple/base/files.h>
 #include <supple/engine/media_cache.h>
@@ -51,6 +51,16 @@ Samples voice(double level, unsigned seed, double seconds = 3) {
 Samples sum(Samples a, const Samples& b) {
     for (std::size_t n = 0; n < a.size(); ++n) a[n] += b[n];
     return a;
+}
+// What another microphone makes of a sound: later, duller, and with a little that only it hears.
+Samples heard(const Samples& sound, double level, std::size_t later, unsigned own) {
+    Samples out = voice(.03, own, static_cast<double>(sound.size()) / kRate);
+    float dull = 0;
+    for (std::size_t n = later; n < out.size(); ++n) {
+        dull += .4f * (static_cast<float>(level) * sound[n - later] - dull);
+        out[n] += dull;
+    }
+    return out;
 }
 double peak(const Samples& a, double from = 0) {
     double most = 0;
@@ -150,14 +160,12 @@ struct Files : AppRig {
 std::string text(const Value& value) { return json::writeCompact(value); }
 }  // namespace
 
-TEST_CASE_FIXTURE(Files, "microphones that are joined stay in phase at another speed") {
+TEST_CASE_FIXTURE(Files, "microphones imported in one go stay in phase at another speed") {
     // The distant one heard the inverse, and each a little that the other didn't.
     const Samples close = sum(voice(1, 1), voice(.03, 2)),
                   distant = sum(voice(-1, 1), voice(.03, 3));
-    import({file("close.wav", close)});
-    import({file("distant.wav", distant)});
-    REQUIRE(apart());
-    run("audio.recording.join", R"({"items":["it_1","it_2"]})");
+    const auto made = import({file("close.wav", close), file("distant.wav", distant)});
+    CHECK(text(*made.find("recorded_together")) == R"([["it_1","it_2"]])");
     REQUIRE(linked({1, 2}));
     everyTake(R"({"playrate":0.8})");
     const Id far{Kind::Track, 2};
@@ -174,6 +182,138 @@ TEST_CASE_FIXTURE(Files, "microphones that are joined stay in phase at another s
     CHECK(furthest(render(), both) < 1e-6);
     run("item.remove", R"({"item":"it_1"})");
     CHECK(furthest(render(far), second) < 1e-6);
+
+    for (int i = 0; i < 6; ++i) run("history.undo");  // to the empty song
+    CHECK(app->head().media.size() == 0);
+    run("history.redo");
+    CHECK(linked({1, 2}));
+}
+
+TEST_CASE_FIXTURE(Files, "an import links the files that hold the same sound, and says so") {
+    const Samples band = voice(1, 1);
+    const std::string close = file("close.wav", band);
+    const auto together = [](const Value& made) {
+        const Value* found = made.find("recorded_together");
+        return found ? text(*found) : std::string();
+    };
+    SUBCASE("microphones near and far") {
+        CHECK(together(import({close, file("near.wav", heard(band, .5, 60, 2)),
+                               file("room.wav", heard(band, -.1, 700, 3))})) ==
+              R"([["it_1","it_2","it_3"]])");
+        CHECK(linked({1, 2, 3}));
+    }
+    SUBCASE("in any format") {
+        const fs::path flac = root.path / "in" / "room.flac";
+        REQUIRE(audio::writeFlac(flac, {kRate, {heard(band, .3, 700, 3)}}));
+        import({close, flac.string()});
+        CHECK(linked({1, 2}));
+    }
+    SUBCASE("not the parts of a song, which are as long as each other") {
+        CHECK(together(import({close, file("bass.wav", voice(1, 5)), file("keys.wav", voice(.2, 6)),
+                               file("silent.wav", Samples(band.size()))})) == "");
+        CHECK(apart());
+    }
+    SUBCASE("two recordings at once") {
+        const Samples other = voice(1, 7);
+        CHECK(together(
+                  import({close, file("other.wav", other),
+                          file("room.wav", heard(band, .3, 700, 3)), file("alone.wav", voice(1, 8)),
+                          file("other room.wav", heard(other, .3, 500, 4))})) ==
+              R"([["it_1","it_3"],["it_2","it_5"]])");
+        CHECK(linked({1, 3}));
+        CHECK(linked({2, 5}));
+        CHECK_FALSE(linked({1, 2}));
+        CHECK(source(4).recording.empty());
+    }
+    SUBCASE("not a file that is hardly longer than one hit") {
+        const Samples hit(band.begin(), band.begin() + 12000);
+        import({file("hit.wav", hit), file("hit room.wav", heard(hit, .5, 60, 2))});
+        CHECK(apart());
+    }
+    SUBCASE("the same bytes are one file") {
+        CHECK(together(import({close, file("again.wav", band)})) == "");
+        CHECK(app->head().media.size() == 1);
+        CHECK(apart());
+    }
+    SUBCASE("another length") {
+        Samples room = heard(band, .3, 700, 3);
+        room.resize(room.size() - 20000);
+        SUBCASE("says that they began apart") {
+            import({close, file("room.wav", room)});
+            CHECK(apart());
+        }
+        SUBCASE("says nothing if both files tell when they began") {
+            import({file("a.wav", band, 48000), file("b.wav", room, 48000)});
+            CHECK(linked({1, 2}));
+        }
+        SUBCASE("and a time of 0 is none") {
+            import({file("a.wav", band, 0), file("b.wav", room, 0)});
+            CHECK(apart());
+        }
+    }
+    SUBCASE("not files that began at two times") {
+        import({file("a.wav", band, 48000), file("b.wav", heard(band, .5, 60, 2), 96000)});
+        CHECK(apart());
+    }
+    SUBCASE("not at another rate") {
+        import({close, file("b.wav", band, {}, 44100)});
+        CHECK(apart());
+    }
+}
+
+TEST_CASE_FIXTURE(Files, "an import links a file to one that the project has") {
+    const Samples band = voice(1, 1);
+    const std::string close = file("close.wav", band),
+                      room = file("room.wav", heard(band, .3, 700, 3));
+    import({close});
+    const auto later = [&](const char* where = "{}") {
+        const Value made = import({room}, where);
+        const Value* found = made.find("recorded_together");
+        CHECK((found ? text(*found) : "") == (linked({1, 2}) ? R"([["it_1","it_2"]])" : ""));
+        return linked({1, 2});
+    };
+    SUBCASE("on another track") { CHECK(later()); }
+    SUBCASE("not on the same one, where they are not heard together") {
+        CHECK_FALSE(later(R"({"track":"tr_1","position":8})"));
+    }
+    SUBCASE("not if that changed how it sounds") {
+        everyTake(R"({"playrate":0.8})");
+        CHECK_FALSE(later());
+    }
+    SUBCASE("not if it is locked") {
+        run("item.set", R"({"item":"it_1","locked":true})");
+        CHECK_FALSE(later());
+    }
+    SUBCASE("not if it is printed") {
+        run("track.freeze", R"({"track":"tr_1"})");
+        CHECK_FALSE(later());
+    }
+    SUBCASE("not if its file is gone") {
+        fs::remove(close);
+        CHECK_FALSE(later());
+    }
+    SUBCASE("and not again once they were parted") {
+        CHECK(later());
+        run("audio.recording.detach", R"({"items":["it_1"]})");
+        import({close, room});
+        CHECK(apart());
+    }
+}
+
+TEST_CASE_FIXTURE(Files, "clips are linked across tracks, and not down one") {
+    run("track.add");
+    run("track.add");
+    run("scene.add");
+    run("scene.add");
+    const Samples band = voice(1, 1);
+    const std::string a = file("a.wav", band), b = file("b.wav", heard(band, .5, 60, 2)),
+                      c = file("c.wav", heard(band, .3, 700, 3));
+    const auto down = import({a, b}, R"({"track":"tr_1","scene":"sc_1"})", "clip.import");
+    CHECK_FALSE(down.find("recorded_together"));
+    CHECK(apart());
+    const auto beside = import({c}, R"({"track":"tr_2","scene":"sc_1"})", "clip.import");
+    CHECK(text(*beside.find("recorded_together")) == R"([["cl_1","cl_2","cl_3"]])");
+    CHECK(linked({1, 2, 3}));
 }
 
 TEST_CASE_FIXTURE(Files, "files are joined and parted by hand") {
@@ -230,30 +370,36 @@ TEST_CASE_FIXTURE(Files, "files are joined and parted by hand") {
 }
 
 TEST_CASE_FIXTURE(Files, "a merge links what the branch linked") {
-    const Names files{level("a.wav", .1f), level("b.wav", .2f), level("c.wav", .3f)};
+    const Samples band = voice(1, 1);
+    const Names files{file("a.wav", voice(1, 2)), file("b.wav", band),
+                      file("c.wav", heard(band, .3, 700, 3))};
     import({files[0]});
     run("branch.create", R"({"name":"idea","switch":true})");
-    std::string name;  // of the recording, which a merge gives it again
+    import({files[1], files[2]});
+    REQUIRE(linked({2, 3}));
+    const std::string name = source(2).recording;  // which a merge gives it again
     const auto merge = [&] {
-        name = source(2).recording;
         run("branch.switch", R"({"name":"main"})");
         run("track.set", R"({"track":"tr_1","name":"Main went on"})");
+        run("track.add");  // so that the branch's tracks get other ids
         CHECK_FALSE(run("branch.merge", R"({"from":"idea"})")["fast_forward"].asBool());
     };
-    import({files[1], files[2]});
-    run("audio.recording.join", R"({"items":["it_1","it_2"]})");
-    SUBCASE("") {
-        merge();
-        CHECK(linked({1, 2}));
-    }
-    SUBCASE("and parts what it parted") {
-        run("audio.recording.join", R"({"items":["it_1","it_3"]})");
-        run("audio.recording.detach", R"({"items":["it_1"]})");
+    SUBCASE("in an import") {
         merge();
         CHECK(linked({2, 3}));
         CHECK(source(1).recording.empty());
+        CHECK(source(2).recording == name);
     }
-    CHECK(source(2).recording == name);
+    SUBCASE("by hand") {
+        run("audio.recording.join", R"({"items":["it_1","it_2"]})");
+        merge();
+        CHECK(linked({1, 2, 3}));
+    }
+    SUBCASE("and parts what it parted") {
+        run("audio.recording.detach", R"({"items":["it_2"]})");
+        merge();
+        CHECK(apart());
+    }
 }
 
 TEST_CASE_FIXTURE(Files, "a warped take of an imported file plays on where it is cut") {
@@ -297,6 +443,7 @@ TEST_CASE_FIXTURE(Files, "a song from an older project becomes right when its fi
     for (const auto& [name, samples] : {std::pair{"close.wav", sum(voice(1, 1), voice(.03, 2))},
                                         std::pair{"distant.wav", sum(voice(-1, 1), voice(.03, 3))}})
         import({file(name, samples)});
+    run("audio.recording.detach", R"({"items":["it_1"]})");
     for (const char* take : {"tk_1", "tk_2"}) {
         run("take.stretch.add", Value::object({{"take", take}, {"item_pos", 1}}));
         run("take.stretch.move", Value::object({{"take", take}, {"index", 1}, {"item_pos", 1.3}}));

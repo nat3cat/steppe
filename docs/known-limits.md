@@ -26,10 +26,6 @@ delete its line.
 ## Editing
 
 - Audio warp needs matching takes and straight slopes.
-- Imported files, and recordings from before projects noted which files were made
-  together, are stretched each on its own. At another speed, microphones among
-  them lose their phase. **Quantize audio** keeps it, but once one of them is
-  printed or deleted, the others sound different. Print them all at once.
 - Take FX have no sidechain from another track.
 - There are no FX containers. Use parallel FX or a rack.
 - A take's `pitch` envelope, which only a file can bring, is not played.

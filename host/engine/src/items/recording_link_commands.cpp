@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// audio.recording.*: says which files were recorded together, of those that Steppe didn't record.
+// audio.recording.*: says which files were recorded together, where a recording or an import
+// didn't tell or was wrong.
 #include <set>
 #include <string>
 #include <vector>
@@ -76,8 +77,8 @@ void addRecordingCommand(cmd::Registry& registry, Command<TakesArgs, Sources> c)
         return schema::arrayOf(std::move(one)).maxItems(1000);
     };
     c.args = schema::object<TakesArgs>("recording_takes")
-                 .field("items", &TakesArgs::items, names(ownerIdArg()))
-                 .doc("Their active takes.")
+                 .field("items", &TakesArgs::items,
+                        names(ownerIdArg()).doc("Items or clips, for their active takes."))
                  .defaultValue(std::vector<std::string>{})
                  .field("takes", &TakesArgs::takes, names(idArg("tk", "Take")))
                  .defaultValue(std::vector<std::string>{})
@@ -94,8 +95,9 @@ void registerRecordingLinkCommands(cmd::Registry& registry) {
     c.summary = "Say that the files of these takes were recorded together.";
     c.description =
         "Microphones of one recording are stretched together, at another speed and along stretch "
-        "markers, so they stay in phase. Steppe knows what it recorded together. This links other "
-        "files: imported ones, or those of an older project. It is a property of the files, so it "
+        "markers, so they stay in phase. Steppe knows what it recorded together, and an import "
+        "finds it out by the sound. This links other files, such as those of an older project. It "
+        "is a property of the files, so it "
         "counts wherever else they are played, and files that one of them is linked to already "
         "are linked too. sources: all files of the recording. One file alone is taken only where "
         "an older project left it open whether the parts of a take that was cut are stretched as "

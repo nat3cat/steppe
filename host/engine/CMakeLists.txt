@@ -79,6 +79,7 @@ supple_add_library(engine
     src/items/comp_commands.cpp
     src/items/comp_run.cpp
     src/items/heal_commands.cpp
+    src/items/import_links.cpp
     src/items/item_commands.cpp
     src/items/item_import_command.cpp
     src/items/item_paste.cpp
@@ -216,6 +217,7 @@ supple_add_library(engine
     src/project/project_recover_commands.cpp
     src/project/project_set_command.cpp
     src/project/project_template_commands.cpp
+    src/project/same_sound.cpp
     src/project/staged_file.cpp
     src/project/track_template_commands.cpp
     src/rack/cable_commands.cpp

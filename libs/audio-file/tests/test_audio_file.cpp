@@ -870,6 +870,17 @@ TEST_CASE("WAV and FLAC metadata: INFO, bext v2, cue points and Vorbis comments"
     CHECK(loudness == -1400);
     // The audio reads back exactly as without metadata.
     CHECK(readAudio(bytes)->channels == readAudio(*encodeWav(d, wav))->channels);
+    // inspect() tells when it began, if it does.
+    const auto path = fs::temp_directory_path() / "supple-bext.wav";
+    const auto began = [&](std::uint64_t reference) {
+        extras.metadata.bext->timeReference = reference;
+        REQUIRE(writeWav(path, d, wav, extras));
+        const auto info = requireValue(inspect(path));
+        fs::remove(path);
+        return info.timeReference;
+    };
+    CHECK(began(1ull << 33) == 1ull << 33);
+    CHECK_FALSE(began(0));
     auto flac = requireValue(encodeFlac(d, FlacOptions{}, extras));
     CHECK(contains(flac, "TITLE=Song"));
     CHECK(contains(flac, "ISRC=USRC17607839"));

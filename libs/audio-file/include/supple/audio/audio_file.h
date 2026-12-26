@@ -76,6 +76,9 @@ struct FileInfo {
     // the samples are IEEE float rather than integer PCM.
     int bitsPerSample = 0;
     bool floatSamples = false;
+    // When a broadcast WAV was recorded, if its bext chunk says so: the frames from midnight to
+    // its first. Recorders and other programs write 0 where they don't know, which is none here.
+    std::optional<std::uint64_t> timeReference = {};
 };
 Result<FileInfo> inspect(const std::filesystem::path& path);
 

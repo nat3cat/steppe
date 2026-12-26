@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Which files were recorded together (MediaSource::recording), as Steppe knows it from
-// recording or importing them, or as somebody says it.
+// recording or importing them, or as somebody says it (audio.recording.*).
 #pragma once
 
 #include <set>
