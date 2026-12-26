@@ -374,10 +374,9 @@ crossfades. These are the exceptions:
 - Under a playrate, audio within 128 song samples of the capture's two ends differs, because the converter
   there read past the end.
 - A MIDI note already sounding when the capture began is struck again at its start.
-- A piece that begins in the middle of a take, after a return or a wrap, strikes the notes held there but has no
-  events for controllers set earlier in the take. While playing they were
-  [brought along](midi.md#starting-in-the-middle). A pedal or a bend that a clip left on stays on after it, where
-  playing put it back to rest at a stop, a return or a wrap.
+- A pedal or a bend that is on where a clip was left. Playing put it back to rest at a stop, a return or a wrap, and
+  kept it for a clip that was launched next. The item lets go of it if
+  [the clip would have done so later](midi.md#the-edges-of-an-item), and leaves it on otherwise.
 
 `host/engine/tests/launcher/test_clip_launcher.cpp` covers the layout, `test_clip_player_rate_commit.cpp` and
 `test_clip_player_rate_fades.cpp` the equality with what was played.
