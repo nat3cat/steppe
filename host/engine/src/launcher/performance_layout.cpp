@@ -20,6 +20,7 @@
 #include "launcher/follow_tables.h"
 #include "playback/plan.h"
 #include "supple/model/active_take.h"
+#include "supple/model/audio_warp.h"
 #include "supple/model/clip_window.h"
 #include "supple/model/follow.h"
 #include "supple/time/timeline.h"
@@ -438,9 +439,13 @@ class ClipLayer {
                    : FxEnvelopeMap{});
         if (!copied) return std::move(copied).error();
         const double shift = p.phase * (take_.playrate > 0 ? take_.playrate : 1.0);
+        const double audio = model::loopSeconds(now, clip_, take_);
         for (const Id id : *copied)
             app_.txn().modify<model::Take>(id, [&](model::Take& take) {
-                take.startOffset += shift;
+                if (model::activeWarp(take))
+                    model::rebaseAudioTake(take, p.phase, audio);
+                else
+                    take.startOffset += shift;
                 // The notes are laid as written; the take carries the clip's context
                 // and the follow the plan used, so the timeline sounds as the
                 // performance did.

@@ -10,8 +10,11 @@
 #include "commands/grid_args.h"
 #include "commands/owner_args.h"
 #include "items/audio_args.h"
+#include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
+#include "supple/model/clip_window.h"
 #include "supple/model/env_shape.h"
+#include "supple/model/take_owner.h"
 
 namespace supple::engine {
 namespace {
@@ -40,10 +43,30 @@ double nearestSongLine(double beat, double grid, double swing) {
     return best;
 }
 
+// A clip that plays its whole audio again and again does so by its length or by its loop. With the
+// loop it is one pass that can go to the grid, and sounds the same.
+void loopWhole(EngineApp& app, const std::vector<std::string>& names) {
+    const model::Session s = app.view();
+    for (const std::string& name : names) {
+        const auto id = Id::parse(name);
+        const model::Clip* clip = id ? s.clips.find(*id) : nullptr;
+        const model::Take* take = model::activeTake(s, clip);
+        if (!take || clip->kind != model::ClipKind::Audio || clip->loop.on ||
+            clip->mode == model::ClipMode::Once)
+            continue;
+        const double audio = model::contentLength(s, *take);
+        if (std::abs(model::audioSourceAt(*take, 0)) > 1e-9 ||
+            std::abs(clip->length - audio) > 1e-9 * std::max(1.0, audio))
+            continue;
+        app.txn().modify<model::Clip>(*id, [&](model::Clip& c) { c.loop = {true, 0, audio}; });
+    }
+}
+
 // Moves the hits of aligned items to the grid together, by one map from where a hit is
-// to where it goes, both in seconds from the items' start. Warped items that loop share
-// the map of one pass, which ends on the grid as its hits do: the passes after it are
-// then on the grid as well.
+// to where it goes, both in seconds from the items' start. A clip is as an item that starts
+// with the song and stays at its first tempo and metre, which is what its length is measured by.
+// Warped items that loop share the map of one pass, which ends on the grid as its hits do:
+// the passes after it are then on the grid as well.
 class HitQuantizer {
   public:
     HitQuantizer(const QuantizeArgs& args, Context& ctx)
@@ -65,17 +88,17 @@ class HitQuantizer {
                           " not on the grid: another hit is nearer to the same line, or the line "
                           "is outside the item",
                       "/items", "use a finer grid, or remove hits with take.hits.set");
+        if (clips_) checkPeriods();
         return json::Value::object({{"items", std::move(changed_)},
                                     {"movements", std::move(movements)},
                                     {"left", std::move(left)}});
     }
 
   private:
-    const model::Item& item(Id id) const { return *s_.items.find(id); }
-    const model::Take& take(Id item) const { return *s_.takes.find(*this->item(item).activeTake); }
+    const model::Take& take(Id item) const { return *s_.takes.find(*ownerActiveTake(s_, item)); }
     bool selected(Id take) const {
         return std::any_of(items_.begin(), items_.end(),
-                           [&](Id id) { return item(id).activeTake == take; });
+                           [&](Id id) { return ownerActiveTake(s_, id) == take; });
     }
 
     Status readItems() {
@@ -90,36 +113,43 @@ class HitQuantizer {
                              "choose an item from items");
             reference_ = *id;
         }
-        const auto span = model::itemSpan(s_, item(reference_));
-        start_ = span.startSec;
-        spanEnd_ = span.endSec;
-        length_ = spanEnd_ - start_;
+        clips_ = reference_.kind == model::Kind::Clip;
+        if (std::ranges::any_of(items_, [&](Id id) { return id.kind != reference_.kind; }))
+            return Error("audio.alignment", "clips and items have no common grid", "/items",
+                         "quantize the clips and the items in calls of their own");
+        if (clips_ && args_.mode == "slice")
+            return Error("audio.slice_clip", "a clip cannot be sliced: it is one piece", "/mode",
+                         "use mode warp, or lay the clip on the timeline first (item.add {clip})");
+        if (const auto meter = s_.timeMap->meterAt(1); clips_)
+            clock_ = std::make_shared<const time::TimeMap>(
+                time::TimeMap::constant(s_.timeMap->bpmAt(0), meter.numerator, meter.denominator));
         const auto& base = take(reference_);
-        loop_ = model::loopSeconds(s_, item(reference_), base);
+        span_ = audioSpan(s_, reference_, base);
+        start_ = span_.start;
+        length_ = span_.seconds;
+        loop_ = span_.loop;
         pass_ = model::AudioWarpMap(base, loop_).passSeconds();
-        for (Id id : items_) SUPPLE_TRY(checkItem(id, span));
+        for (Id id : items_) SUPPLE_TRY(checkItem(id));
         return {};
     }
 
-    Status checkItem(Id id, const model::ItemSpan& span) const {
+    Status checkItem(Id id) const {
         const auto& t = take(id);
         const auto& base = take(reference_);
-        const auto own = model::itemSpan(s_, item(id));
-        SUPPLE_TRY(checkWarpable(s_, *item(id).activeTake));
-        if (own.startSec != span.startSec || own.endSec != span.endSec ||
+        const AudioSpan own = audioSpan(s_, id, t);
+        SUPPLE_TRY(checkWarpable(s_, *ownerActiveTake(s_, id)));
+        if (own.start != span_.start || own.seconds != span_.seconds ||
             t.playrate != base.playrate || t.pitch != base.pitch)
             return Error("audio.alignment",
                          "selected audio must have aligned spans, rates and pitch", "/items",
                          "align or trim the items and match take rates and pitch first");
-        const double loop = model::loopSeconds(s_, item(id), t);
-        const double pass = model::AudioWarpMap(t, loop).passSeconds();
-        if (item(id).loop != item(reference_).loop || loop != loop_ ||
-            std::abs(pass - pass_) > 1e-9)
+        const double pass = model::AudioWarpMap(t, own.loop).passSeconds();
+        if (own.loop != loop_ || std::abs(pass - pass_) > 1e-9)
             return Error("audio.alignment", "selected audio loops at different times", "/items",
                          "quantize items that loop with others that loop audio of the same length; "
                          "audio.warp.reset removes warping that differs");
         if (args_.mode == "slice")
-            for (Id each : item(id).takes)
+            for (Id each : *model::ownerTakes(s_, id))
                 if (!s_.takes.find(each)->stretchMarkers.empty())
                     return Error("audio.slice_warp", "slice requires unwarped takes", "/items",
                                  "remove warping before slicing");
@@ -179,7 +209,7 @@ class HitQuantizer {
 
     double nearestLine(double beat) const {
         if (fromSong()) return nearestSongLine(beat, args_.grid, args_.swing);
-        return time::BarGrid(*s_.timeMap, args_.grid, args_.swing).nearestLine(beat);
+        return time::BarGrid(*clock_, args_.grid, args_.swing).nearestLine(beat);
     }
 
     // The length nearest to a pass of `beats` from beat `at` that puts the next pass's hits
@@ -190,7 +220,7 @@ class HitQuantizer {
         const double steps = std::round(beats / step) * step;
         if (fromSong()) return steps;
         // Whole bars do too, where the step does not divide one.
-        const double bar = s_.timeMap->barLength(s_.timeMap->barBeat(at).bar);
+        const double bar = clock_->barLength(clock_->barBeat(at).bar);
         const double bars = std::max(1.0, std::round(beats / bar)) * bar;
         return std::abs(bars - beats) <= std::abs(steps - beats) ? bars : steps;
     }
@@ -225,9 +255,9 @@ class HitQuantizer {
             return !bounded || move.to == 0 || fit(start, move);
         };
         for (double hit : hits_) {
-            const double beat = s_.timeMap->beatAt(start_ + hit);
+            const double beat = clock_->beatAt(start_ + hit);
             const double moved = beat + args_.strength * (nearestLine(beat) - beat);
-            Move move{hit, s_.timeMap->secondsAt(moved) - start_};
+            Move move{hit, clock_->secondsAt(moved) - start_};
             if (bounded) {
                 // One that belongs on the item's start is put there: the audio before it goes.
                 if (std::abs(move.to) <= apart_) move.to = 0;
@@ -250,12 +280,28 @@ class HitQuantizer {
         return {};
     }
 
+    // A clip that repeats something else than its whole audio is as long as it was made.
+    void checkPeriods() {
+        const model::Session now = app_.view();
+        for (Id id : items_) {
+            const model::Clip& clip = *now.clips.find(id);
+            const double beats = clock_->beatAt(clip.length);
+            if (clip.mode == model::ClipMode::Loop && args_.strength == 1 &&
+                std::abs(passOnGrid(0, beats) - beats) > 1e-6)
+                ctx_.warn("audio.quantize_length",
+                          id.str() + " is " + json::formatDouble(clip.length) +
+                              " s long, which is no whole number of bars or grid steps: only its "
+                              "first pass is on the grid",
+                          "/items", "make it as long as a number of steps (clip.set)");
+        }
+    }
+
     // The quantized pass of a loop, whose first hit follows its last.
     void findPass(std::vector<Move>& kept) {
-        const double first = s_.timeMap->beatAt(start_);
-        const double beats = s_.timeMap->beatAt(start_ + pass_) - first;
+        const double first = clock_->beatAt(start_);
+        const double beats = clock_->beatAt(start_ + pass_) - first;
         const double moved = beats + args_.strength * (passOnGrid(first, beats) - beats);
-        newPass_ = s_.timeMap->secondsAt(first + moved) - start_;
+        newPass_ = clock_->secondsAt(first + moved) - start_;
         while (!kept.empty()) {
             const Move next{kept.front().from + pass_, kept.front().to + newPass_};
             if (fit(kept.back(), next)) break;
@@ -265,8 +311,7 @@ class HitQuantizer {
                 kept.pop_back();
         }
         if (!kept.empty() && args_.strength == 1 && length_ > newPass_ &&
-            std::abs(s_.timeMap->beatAt(start_ + length_) - first - moved * length_ / newPass_) >
-                1e-6)
+            std::abs(clock_->beatAt(start_ + length_) - first - moved * length_ / newPass_) > 1e-6)
             ctx_.warn("audio.quantize_tempo",
                       "the tempo changes inside the item: only the first pass of the loop is on "
                       "the grid; mode slice quantizes every pass",
@@ -294,12 +339,14 @@ class HitQuantizer {
             warped.startOffset = markers.front().sourcePos;
         }
         warped.warpPeers.clear();
-        if (items_.size() > 1) {
-            for (Id each : items_) warped.warpPeers.push_back(*item(each).activeTake);
+        // Clips that are warped alike are stretched as one without it.
+        if (items_.size() > 1 && !clips_) {
+            for (Id each : items_) warped.warpPeers.push_back(*ownerActiveTake(s_, each));
             std::sort(warped.warpPeers.begin(), warped.warpPeers.end());
         }
         SUPPLE_TRY(model::validateWarpMap(warped, "/items"));
-        app_.txn().put(*item(id).activeTake, std::move(warped));
+        app_.txn().put(*ownerActiveTake(s_, id), std::move(warped));
+        if (clips_) keepClipLoop(app_.txn(), s_, id);
         changed_.push_back(id.str());
         return {};
     }
@@ -318,7 +365,7 @@ class HitQuantizer {
             auto split =
                 invokeCommand("item.split",
                               json::Value::object({{"item", pieces.back().str()},
-                                                   {"at", s_.timeMap->beatAt(start_ + hits_[i])}}),
+                                                   {"at", clock_->beatAt(start_ + hits_[i])}}),
                               ctx_);
             if (!split) return std::move(split).error();
             pieces.push_back(*Id::parse(split->find("right")->asString()));
@@ -335,7 +382,7 @@ class HitQuantizer {
     Status cutStart(Id piece, double seconds) {
         const auto now = app_.view();
         const auto& item = *now.items.find(piece);
-        const double beats = s_.timeMap->beatAt(start_ + seconds) - s_.timeMap->beatAt(start_);
+        const double beats = clock_->beatAt(start_ + seconds) - clock_->beatAt(start_);
         for (Id id : item.takes) {
             app_.txn().modify<model::Take>(id, [&](model::Take& t) {
                 if (t.source && t.source->kind == model::Kind::Midi)
@@ -372,15 +419,16 @@ class HitQuantizer {
         const double lead = leadIn(i, from, to);
         const double start = start_ + to[i] - lead;
         const double end =
-            last ? spanEnd_ : std::min(start_ + to[i] + from[i + 1] - from[i], start_ + to[i + 1]);
+            last ? start_ + length_
+                 : std::min(start_ + to[i] + from[i + 1] - from[i], start_ + to[i + 1]);
         if (!(end > start))
             return Error("audio.slice_range", "slice movement removes its duration", "/strength",
                          "lower quantization strength");
         for (Id take : item.takes)
             app_.txn().modify<model::Take>(take, [&](model::Take& t) {
                 if (t.source && t.source->kind == model::Kind::Midi)
-                    t.startOffset += (s_.timeMap->beatAt(start_ + from[i] - lead) -
-                                      s_.timeMap->beatAt(start_ + from[i])) *
+                    t.startOffset += (clock_->beatAt(start_ + from[i] - lead) -
+                                      clock_->beatAt(start_ + from[i])) *
                                      t.playrate;
                 else
                     model::rebaseAudioTake(t, -lead, model::loopSeconds(now, item, t));
@@ -408,7 +456,10 @@ class HitQuantizer {
     const model::Session s_;
     std::vector<Id> items_;
     Id reference_;
-    double start_ = 0, spanEnd_ = 0, length_ = 0;  // the items' span, in seconds
+    bool clips_ = false;
+    std::shared_ptr<const time::TimeMap> clock_ = s_.timeMap;
+    AudioSpan span_;                 // the reference's, and every other's
+    double start_ = 0, length_ = 0;  // of it
     // Of items that loop: their audio, a pass of it, and that pass quantized, in seconds.
     double loop_ = 0, pass_ = 0, newPass_ = 0;
     std::vector<double> hits_, targets_;  // those that move, and where to
@@ -433,10 +484,14 @@ void registerAudioQuantizeCommand(cmd::Registry& registry) {
         "that belongs on the items' start is put there, and the audio before it is cut. Of hits "
         "nearest to one line the closest goes there; the others, and a hit whose line is at the "
         "end or outside the items, move with the audio around them: left has their times in "
-        "seconds from the start, with a warning audio.hits_left.";
+        "seconds from the start, with a warning audio.hits_left. Clips are quantized from their "
+        "start at the song's first tempo and metre, and only warped; one that repeats its whole "
+        "audio stays "
+        "as many passes long, and one that repeats something else is warned of if its length is "
+        "off the grid (audio.quantize_length).";
     c.args = schema::object<QuantizeArgs>("audio_quantize")
                  .field("items", &QuantizeArgs::items,
-                        schema::arrayOf(timelineItemArg()).minItems(1).maxItems(128))
+                        schema::arrayOf(ownerIdArg()).minItems(1).maxItems(128))
                  .field("grid", &QuantizeArgs::grid, schema::number().range(1. / 1024, 1024))
                  .field("grid_from", &QuantizeArgs::gridFrom, gridFromArg())
                  .field("strength", &QuantizeArgs::strength, schema::number().range(0, 1))
@@ -464,7 +519,10 @@ void registerAudioQuantizeCommand(cmd::Registry& registry) {
         resolveGridFrom(a.gridFrom, ctx);
         return {};
     };
-    c.run = [](const QuantizeArgs& a, Context& ctx) { return HitQuantizer(a, ctx).run(); };
+    c.run = [](const QuantizeArgs& a, Context& ctx) {
+        loopWhole(app(ctx), a.items);
+        return HitQuantizer(a, ctx).run();
+    };
     addAudioCommand(registry, std::move(c));
 }
 

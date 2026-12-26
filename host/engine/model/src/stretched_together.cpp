@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "supple/model/audio_warp.h"
+#include "supple/model/clip_window.h"
 
 namespace supple::model {
 
@@ -50,17 +51,37 @@ StretchedTogether::StretchedTogether(const Session& session) : session_(session)
         else
             same_[e.id] = first.first->second;
     }
-    if (recordings_.empty()) return;
     for (const auto& e : session.takes)
         if (const auto* media = mediaOf(session, *e.value); media && !media->recording.empty())
             recordings_[media->recording].takes.push_back(e.id);
-    owners_.emplace(session);
+    if (!recordings_.empty()) owners_.emplace(session);
+    for (const auto& e : session.clips)
+        for (const Id id : e.value->takes) {
+            const Take* take = session.takes.find(id);
+            if (!take || !mediaOf(session, *take) || !activeWarp(*take)) continue;
+            clipOf_.emplace(id, e.id);
+            if (id == e.value->activeTake) scenes_[e.value->scene].push_back(id);
+        }
 }
 
 const StretchedTogether::Recording* StretchedTogether::recordingOf(const Take& take) const {
     const auto* media = mediaOf(session_, take);
     const auto found = media ? recordings_.find(media->recording) : recordings_.end();
     return found == recordings_.end() ? nullptr : &found->second;
+}
+
+bool StretchedTogether::alikeInClips(Id one, Id other) const {
+    const Take &a = *session_.takes.find(one), &b = *session_.takes.find(other);
+    const Clip &x = *session_.clips.find(clipOf_.at(one)),
+               &y = *session_.clips.find(clipOf_.at(other));
+    const ClipWindow v = clipWindow(session_, x, a), w = clipWindow(session_, y, b);
+    const auto same = [](double p, double q) { return std::abs(p - q) < 1e-9; };  // seconds
+    return x.mode == y.mode && same(v.period, w.period) && v.looping == w.looping &&
+           same(v.from, w.from) && same(v.length, w.length) &&
+           v.begins.has_value() == w.begins.has_value() && a.playrate == b.playrate &&
+           a.pitch == b.pitch && same(loopSeconds(session_, x, a), loopSeconds(session_, y, b)) &&
+           same(a.stretchMarkers.front().itemPos, b.stretchMarkers.front().itemPos) &&
+           sameShape(a.stretchMarkers, b.stretchMarkers);
 }
 
 bool StretchedTogether::alike(Id one, Id other) const {
@@ -131,6 +152,28 @@ void StretchedTogether::warped(Id asked, StretchedRun& run) const {
         }
         return;
     }
+    const Item* item = nullptr;
+    if (const auto owner = owners_->of(asked)) item = session_.items.find(*owner);
+    readFiles(asked, item ? loopSeconds(session_, *item, own) : 0, run);
+}
+
+void StretchedTogether::warpedInScene(Id asked, StretchedRun& run) const {
+    const Clip& clip = *session_.clips.find(clipOf_.at(asked));
+    if (const auto scene = scenes_.find(clip.scene); scene != scenes_.end())
+        for (const Id other : scene->second)
+            if (other != asked && alikeInClips(asked, other)) run.takes.push_back({other});
+    std::sort(run.takes.begin(), run.takes.end(),
+              [](const auto& a, const auto& b) { return a.take < b.take; });
+    run.recording = std::any_of(run.takes.begin(), run.takes.end(), [&](const auto& heard) {
+        return recordingOf(*session_.takes.find(heard.take));
+    });
+    readFiles(asked, loopSeconds(session_, clip, *session_.takes.find(asked)), run);
+}
+
+// The files that the takes of `run` play, with the rest of their recordings, and where they
+// are read while `asked` is where it is. If a loop repeats, only files as long as it fit.
+void StretchedTogether::readFiles(Id asked, double loop, StretchedRun& run) const {
+    const Take& own = *session_.takes.find(asked);
     // From the first marker on, or an earlier start: so it doesn't matter to the others
     // where one of the items begins.
     std::vector<StretchedRun::File> files;
@@ -150,9 +193,6 @@ void StretchedTogether::warped(Id asked, StretchedRun& run) const {
         }
     }
     const auto taken = files;
-    const Item* item = nullptr;
-    if (const auto owner = owners_->of(asked)) item = session_.items.find(*owner);
-    const double loop = item ? loopSeconds(session_, *item, own) : 0;
     for (const auto& [recording, place] : usual)
         for (const Id id : recording->files) {
             const bool has = std::any_of(taken.begin(), taken.end(),
@@ -162,12 +202,15 @@ void StretchedTogether::warped(Id asked, StretchedRun& run) const {
                                             static_cast<double>(md.frames) / md.sampleRate == loop);
             if (!has && fits) files.push_back({id, place.offset});
         }
-    std::sort(files.begin(), files.end(), before);
+    if (run.recording) std::sort(files.begin(), files.end(), before);
     const auto same = [](const StretchedRun::File& a, const StretchedRun::File& b) {
         return a.source == b.source && std::abs(a.offset - b.offset) < kSame;
     };
-    files.erase(std::unique(files.begin(), files.end(), same), files.end());
-    run.files = std::move(files);
+    run.files.clear();
+    for (const auto& file : files)
+        if (std::none_of(run.files.begin(), run.files.end(),
+                         [&](const auto& known) { return same(known, file); }))
+            run.files.push_back(file);
     for (std::size_t i = 0; i < run.takes.size(); ++i)
         run.takes[i].file = static_cast<std::size_t>(
             std::find_if(run.files.begin(), run.files.end(),
@@ -182,7 +225,7 @@ StretchedRun StretchedTogether::of(Id id) const {
     if (!take || !take->source) return run;
     run.files = {{*take->source}};
     if (activeWarp(*take)) {
-        warped(id, run);
+        clipOf_.contains(id) ? warpedInScene(id, run) : warped(id, run);
         return run;
     }
     const Recording* recording = recordingOf(*take);

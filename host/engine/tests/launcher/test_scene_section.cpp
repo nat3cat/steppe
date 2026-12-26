@@ -431,31 +431,18 @@ TEST_CASE("scene.capture refuses a section that holds nothing, and one that is n
     }
 }
 
-TEST_CASE("scene.capture skips a master's items with a warning, and refuses a warped take") {
+TEST_CASE("scene.capture skips a master's items with a warning") {
     Song l;
-    SUBCASE("master") {
-        auto add = j(R"({"track": "tr_0", "bar": 1})");
-        add["audio_file"] = l.wav("print.wav", 2.0).string();
-        l.runArgs("item.add", add);  // it_2 on the master, over bars 1..2
-        l.run("region.add", R"({"start": 0, "end": 4})");
-        auto r = l.run("scene.capture", R"({"region": "rg_1"})");
-        CHECK(r["clips"].size() == 1);
-        bool warned = false;
-        for (auto w : r["warnings"].asArray())
-            warned |= w["code"].asString() == "scene.capture.skipped";
-        CHECK(warned);
-    }
-    SUBCASE("warped") {
-        auto add = j(R"({"track": "tr_2", "bar": 3})");
-        add["audio_file"] = l.wav("hits.wav", 2.0).string();
-        l.runArgs("item.add", add);  // it_2 over beats 8..12
-        l.run("take.set",
-              R"({"take": "tk_2", "preserve_pitch": true, "pitch_mode": "signalsmith"})");
-        l.run("take.stretch.add", R"({"take": "tk_2", "item_pos": 0.5})");
-        l.run("region.add", R"({"start": 8, "end": 12})");
-        CHECK(l.fails("scene.capture", R"({"region": "rg_1"})").code == "clip.unsupported");
-        CHECK(l.head().scenes.size() == 2);
-    }
+    auto add = j(R"({"track": "tr_0", "bar": 1})");
+    add["audio_file"] = l.wav("print.wav", 2.0).string();
+    l.runArgs("item.add", add);  // it_2 on the master, over bars 1..2
+    l.run("region.add", R"({"start": 0, "end": 4})");
+    auto r = l.run("scene.capture", R"({"region": "rg_1"})");
+    CHECK(r["clips"].size() == 1);
+    bool warned = false;
+    for (auto w : r["warnings"].asArray())
+        warned |= w["code"].asString() == "scene.capture.skipped";
+    CHECK(warned);
 }
 
 TEST_CASE("scene.capture of an audio item makes an audio clip in seconds") {

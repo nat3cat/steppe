@@ -40,8 +40,9 @@ freeze.
 `clip.import` makes clips of files as `item.import` makes items: in the background, one undo step, the files down the
 scenes from the one it names. All of its cells have to be free, and it adds no scenes (`import.scenes`).
 
-Commands that edit content (`midi.*`, `take.*`, `item.export`) take a clip in place of an item. Those that edit the
-timeline refuse one with `item.kind` and name the clip's command. Clips do not warp.
+Commands that edit content (`midi.*`, `take.*`, `audio.quantize`, `audio.warp.reset`, `item.export`) take a clip in
+place of an item. Those that edit the timeline refuse one with `item.kind` and name the clip's command.
+`audio.quantize` counts its grid from the clip's start at the song's first tempo and metre.
 
 ### Between clips and items
 
@@ -49,7 +50,7 @@ Material that moves between the launcher and the timeline is copied, with its FX
 the item's place converts the units, point by point, and there and back at one place changes nothing.
 
 - **Only what both can say converts.** An item's loop repeats the whole content, so a clip whose window is a part of
-  it is refused (`clip.unsupported`), as are a warped take and an FX envelope with automation items.
+  it is refused (`clip.unsupported`), as is an FX envelope with automation items.
 - A clip that repeats is one looped item where that plays the same: it has no fades, and its period is its whole
   content. Otherwise it is one item for each pass. A pass that is cut inside its fade-out plays on to its end.
 - A clip's name goes to the item's take, since an item has no name of its own.
@@ -110,6 +111,11 @@ as an item's take does. The channel's `launchLead` is the greatest latency among
 reads its clip that far ahead and is delayed back by what it doesn't need, so a clip is heard on its switch
 and not later. A chain is reset when its clip starts, and runs on through the clip's passes and through a
 relaunch of the same clip. Envelopes on it count from the start of each pass.
+
+**A warped clip that repeats goes round without a seam.** Its [buffer](playrate.md#warp) is one period of the clip, with
+the loop inside it, stretched as one with what comes before and after. A looped item is stretched from its own start and
+never repeats a phase, so it does not equal the clip bit for bit, and `launch.commit` says so
+(`launch.commit.stretched`). A clip that plays once equals its item.
 
 **A rack's Notes module follows the track it listens to**, clip by clip: it switches with the same launch, on
 the frame of its own node.

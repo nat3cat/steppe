@@ -455,7 +455,8 @@ void addClipAdd(cmd::Registry& registry) {
           "give one of notation, audio_file, "
           "midi_file or item"},
          {"clip.mixed", "the item holds MIDI and audio takes", "copy one kind"},
-         {"clip.unsupported", "a warped take", "reset its warp first"},
+         {"clip.unsupported", "a take's or its effect's envelope has automation items",
+          "remove its automation items (autoitem.remove) first"},
          {"clip.limit", "the project has 16384 clips", "remove clips first"},
          {"clip.context_args", "context and context_at together",
           "give one: the text, or a place to read"},

@@ -11,12 +11,14 @@
 #include "disk/audio_files.h"
 #include "disk/page_sources.h"
 #include "disk/source_audio.h"
+#include "playrate/clip_pass.h"
 #include "playrate/stretch.h"
 #include "project/media_files.h"
 #include "supple/base/files.h"
 #include "supple/dsp/dsp.h"
 #include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
+#include "supple/model/clip_window.h"
 #include "supple/model/schemas.h"
 #include "supple/model/stretched_together.h"
 #include "supple/model/take_owner.h"
@@ -613,6 +615,14 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         entry.push_back(clip.activeTake->str());
         entry.push_back(model::toJson(soundOf(*t)));
         entry.push_back(fileKey(*md));
+        if (model::activeWarp(*t)) {  // made for the clip's period
+            entry.push_back(clip.scene.str());
+            entry.push_back(clip.mode == model::ClipMode::Once);
+            entry.push_back(clip.length);
+            entry.push_back(clip.loop.on);
+            entry.push_back(clip.loop.start);
+            entry.push_back(clip.loop.length);
+        }
         key.push_back(std::move(entry));
     }
     return json::writeCanonical(key);
@@ -689,9 +699,10 @@ class MediaCache::Bundle {
     std::vector<Play> plays;
     model::Take map;     // how they are read
     bool whole = false;  // each file from end to end at the take's speed, as a variant is
-    double loop = 0;     // model::loopSeconds
-    double duration = 0, frames = 0;  // of the map that is rendered
-    double samples = 0;               // of what they give
+    std::optional<model::ClipWindow> repeats;  // a clip's period, which is played again and again
+    double loop = 0;                           // model::loopSeconds
+    double duration = 0, frames = 0;           // of the map that is rendered
+    double samples = 0;                        // of what they give
 };
 
 Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, double rate,
@@ -699,7 +710,7 @@ Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, doubl
                                                            const std::function<bool()>& cancelled) {
     // The stretch of the source that is read; a loop reads all of it, round and round.
     const bool loops = bundle.loop > 0;
-    const double from = loops || bundle.whole
+    const double from = loops || bundle.whole || bundle.repeats
                             ? 0
                             : std::floor((model::audioSourceAt(bundle.map, -1) - .5) * rate) / rate;
     model::Take map = soundOf(bundle.map);
@@ -718,6 +729,9 @@ Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, doubl
         name = "warp-1|" + json::formatDouble(rate) + "|" + json::formatDouble(inputFrames) + "|" +
                json::formatDouble(bundle.frames) + "|" + json::writeCanonical(model::toJson(map)) +
                (loops ? "|loop" : "");
+        if (bundle.repeats)
+            name += "|round|" + json::formatDouble(bundle.repeats->from) + "|" +
+                    json::formatDouble(bundle.repeats->looping ? bundle.repeats->length : 0);
     }
 
     std::string lasting = name, unhashed = name;
@@ -810,6 +824,12 @@ Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, doubl
         loops};
     if (loops) input.frames = round;
     if (bundle.whole) input.frames = longest;
+    std::optional<ClipPass> pass;
+    if (bundle.repeats) {
+        auto made = clipPass(map, *bundle.repeats, loops ? static_cast<double>(round) / rate : 0);
+        if (!made) return std::move(made).error();
+        pass = std::move(*made);
+    }
     const auto speed = map.playrate;
     if (bundle.whole && !(static_cast<double>(longest) / speed <= kMostStreamedFrames))
         return tooLong();
@@ -844,6 +864,9 @@ Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, doubl
             done += static_cast<std::int64_t>(count);
             return okStatus();
         };
+        if (pass)
+            return playRound(*pass, input, static_cast<std::int64_t>(bundle.frames), each,
+                             cancelled);
         return bundle.whole ? stretchLong(input, speed, map.pitch, each, cancelled)
                             : warpFrames(input, map, static_cast<std::int64_t>(bundle.frames), each,
                                          cancelled);
@@ -938,10 +961,10 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         if (const auto* t = s.takes.find(id))
             needed.insert(t->warpPeers.begin(), t->warpPeers.end());
 
-    // What the clips play. Theirs is never warped (clip.add refuses it).
-    std::vector<model::Id> launched;
+    std::vector<std::pair<model::Id, const model::Clip*>> launched;  // what the clips play
     for (const model::Id id : clipsInLaunchOrder(s))
-        if (const auto& take = s.clips.find(id)->activeTake) launched.push_back(*take);
+        if (const auto* clip = s.clips.find(id); clip->activeTake)
+            launched.emplace_back(*clip->activeTake, clip);
 
     // Everything the session plays, once each, by what it sounds like: a source
     // that several takes play is shared by them.
@@ -978,59 +1001,31 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         variants[at->second].takes.push_back(id);
     };
     std::set<model::Id> playing = needed;
-    playing.insert(launched.begin(), launched.end());
+    for (const auto& [take, clip] : launched) playing.insert(take);
     std::set<model::Id> planned;
 
-    // Files of a recording go through one stretcher, whichever of them are played
-    // (docs/specs/playrate.md#stretched-together).
-    const model::StretchedTogether together(s);
-    const auto addRun = [&](model::Id id, double loop) {
-        // As the first of its takes sees it: so it is the same run in every render.
-        const model::StretchedRun run = together.of(together.with(id).front());
-        const model::Take& asked = *s.takes.find(run.takes.front().take);
-        const bool warped = model::activeWarp(asked);
-        std::vector<WarpedSpan> spans(run.takes.size());
-        WarpedSpan all{0, 0};  // from the first marker on, wherever the items begin
-        for (std::size_t i = 0; warped && i < run.takes.size(); ++i) {
-            const model::Id take = run.takes[i].take;
-            spans[i] = warpedSpan(model::itemSpan(s, *ownerOf(s, owners, take)),
-                                  *s.takes.find(take), rate);
-            all = {std::min(all.first, spans[i].first), std::max(all.end, spans[i].end)};
-        }
-        const model::Take map = runMap(asked, run, all.first, rate);
-        const auto ahead = [&](const model::StretchedRun::File& file) {
-            return rounded(file.offset - run.files.front().offset);
-        };
-        double frames = static_cast<double>(all.end - all.first);
-        double samples = 0, end = 0;  // of all the files; seconds
-        for (const auto& file : run.files) {
-            const model::MediaSource& md = *s.media.find(file.source);
-            samples += frames * md.channels;
-            if (md.sampleRate > 0)
-                end = std::max(end, static_cast<double>(md.frames) / md.sampleRate - ahead(file));
-        }
-        if (warped && loop == 0 && samples > static_cast<double>(options_.trimAtMost))
-            frames = std::max(frames, std::ceil(model::audioItemAt(map, end) * rate));
+    // How far a file is read ahead of the first one of its run, in seconds.
+    const auto ahead = [](const model::StretchedRun& run, const model::StretchedRun::File& file) {
+        return rounded(file.offset - run.files.front().offset);
+    };
+    // The bundles of a run, each made as `shape` is, whose map reads the first file. The takes
+    // begin at the frames `begins` of them.
+    const auto addBundles = [&](const model::StretchedRun& run, const Bundle& shape,
+                                const std::vector<std::int64_t>& begins) {
         std::vector<Bundle> made;
         std::vector<std::size_t> in, at;  // the bundle and the input of each file
         int channels = 0;
         for (const auto& file : run.files) {
             const model::MediaSource& md = *s.media.find(file.source);
             if (made.empty() || channels + md.channels > kMostTogether) {
-                Bundle bundle;
-                bundle.map = map;
-                bundle.whole = !warped;
-                bundle.loop = loop;
-                bundle.frames = frames;
-                bundle.duration = frames / rate;
-                made.push_back(std::move(bundle));
+                made.push_back(shape);
                 channels = 0;
             }
             channels += md.channels;
             in.push_back(made.size() - 1);
             at.push_back(made.back().inputs.size());
             made.back().inputs.push_back({fileOf(md),
-                                          map.startOffset + ahead(file),
+                                          shape.map.startOffset + ahead(run, file),
                                           samplesOf(md, 1),
                                           file.source,
                                           false,
@@ -1046,13 +1041,57 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
             Bundle::Input& input = bundle.inputs[at[file]];
             const bool counted = input.played || input.later;
             (now ? input.played : input.later) = true;
-            if (now) bundle.plays.push_back({take, at[file], spans[i].first - all.first});
+            if (now) bundle.plays.push_back({take, at[file], begins[i]});
             if (counted) continue;
             const model::MediaSource& md = *s.media.find(run.files[file].source);
-            bundle.samples += warped ? frames * md.channels : samplesOf(md, variantOf(map).speed());
+            bundle.samples += shape.whole ? samplesOf(md, variantOf(shape.map).speed())
+                                          : shape.frames * md.channels;
         }
         for (Bundle& bundle : made)
             if (!bundle.plays.empty()) bundles.push_back(std::move(bundle));
+    };
+
+    // Files of a recording go through one stretcher, whichever of them are played
+    // (docs/specs/playrate.md#stretched-together).
+    const model::StretchedTogether together(s);
+    const auto spanOf = [&](model::Id take) {  // in the song, or of a clip from its start
+        const auto* item = ownerOf(s, owners, take);
+        if (item) return model::itemSpan(s, *item);
+        return model::ItemSpan{0, 0, s.clips.find(*owners.of(take))->length};
+    };
+    const auto addRun = [&](model::Id id, double loop) {
+        // As the first of its takes sees it: so it is the same run in every render.
+        const model::StretchedRun run = together.of(together.with(id).front());
+        const model::Take& asked = *s.takes.find(run.takes.front().take);
+        const bool warped = model::activeWarp(asked);
+        std::vector<WarpedSpan> spans(run.takes.size());
+        WarpedSpan all{0, 0};  // from the first marker on, wherever the items begin
+        for (std::size_t i = 0; warped && i < run.takes.size(); ++i) {
+            const model::Id take = run.takes[i].take;
+            spans[i] = warpedSpan(spanOf(take), *s.takes.find(take), rate);
+            all = {std::min(all.first, spans[i].first), std::max(all.end, spans[i].end)};
+        }
+        const model::Take map = runMap(asked, run, all.first, rate);
+        double frames = static_cast<double>(all.end - all.first);
+        double samples = 0, end = 0;  // of all the files; seconds
+        for (const auto& file : run.files) {
+            const model::MediaSource& md = *s.media.find(file.source);
+            samples += frames * md.channels;
+            if (md.sampleRate > 0)
+                end = std::max(end,
+                               static_cast<double>(md.frames) / md.sampleRate - ahead(run, file));
+        }
+        if (warped && loop == 0 && samples > static_cast<double>(options_.trimAtMost))
+            frames = std::max(frames, std::ceil(model::audioItemAt(map, end) * rate));
+        Bundle shape;
+        shape.map = map;
+        shape.whole = !warped;
+        shape.loop = loop;
+        shape.frames = frames;
+        shape.duration = frames / rate;
+        std::vector<std::int64_t> begins;
+        for (const WarpedSpan& span : spans) begins.push_back(span.first - all.first);
+        addBundles(run, shape, begins);
     };
 
     for (auto id : needed) {
@@ -1105,12 +1144,35 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         }
         bundles.push_back(std::move(bundle));
     }
-    for (const model::Id id : launched) {
+    // One period of the clips that play alike. A clip that plays once is as long as the item it
+    // would be, and equals it; one that repeats goes round whole frames, as its player does.
+    const auto addClips = [&](const model::Clip& clip, model::Id id) {
+        const model::StretchedRun run = together.of(together.with(id).front());
+        const model::Take& base = *s.takes.find(run.takes.front().take);
+        const model::ClipWindow window = model::clipWindow(s, clip, base);
+        const double loop = model::loopSeconds(s, clip, base);
+        const bool once = clip.mode == model::ClipMode::Once && (!window.looping || window.begins);
+        if (once && run.recording) return addRun(id, loop);
+        Bundle shape;
+        shape.map = run.recording ? runMap(base, run, 0, rate) : base;
+        if (run.recording)  // from the clip's start, not from its first marker
+            model::rebaseAudioTake(shape.map, -rounded(base.stretchMarkers.front().itemPos), loop);
+        shape.loop = loop;
+        shape.duration = clip.length;
+        shape.frames = once ? std::ceil(clip.length * rate)
+                            : static_cast<double>(time::samplesAt(clip.length, rate));
+        if (!once) shape.repeats = window;
+        addBundles(run, shape, std::vector<std::int64_t>(run.takes.size()));
+    };
+    for (const auto& [id, clip] : launched) {
         if (planned.contains(id)) continue;
         const auto* t = s.takes.find(id);
         const auto* md = t && t->source ? s.media.find(*t->source) : nullptr;
         if (!md) continue;
-        if (together.of(id).recording && !model::activeWarp(*t))
+        const bool warped = model::activeWarp(*t);
+        if (warped && clip->length > 0)
+            addClips(*clip, id);
+        else if (!warped && together.of(id).recording)
             addRun(id, 0);
         else
             add(id, *t, *md);

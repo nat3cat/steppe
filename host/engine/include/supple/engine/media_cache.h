@@ -60,7 +60,7 @@ MediaVariant variantOf(const model::Take& take);
 // What one take plays (model/decode thread only).
 struct PreparedSource {
     std::shared_ptr<const detail::SourceAudio> data;
-    bool itemLocal = false;  // made for the time of the take's item,
+    bool itemLocal = false;  // made for the time of the take's item or clip,
     std::int64_t first = 0;  // which begins at this frame of it
     std::optional<Error> error;
 };

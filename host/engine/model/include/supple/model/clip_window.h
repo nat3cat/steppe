@@ -8,6 +8,7 @@
 #include <optional>
 #include <vector>
 
+#include "supple/model/audio_warp.h"
 #include "supple/model/session.h"
 
 namespace supple::model {
@@ -22,6 +23,14 @@ struct ClipWindow {
     bool looping = false;
     std::optional<double> begins;  // the whole content repeats, and begins here
 
+    // What plays at a time of the clip.
+    double contentAt(double time) const {
+        return looping && !begins ? from + time - std::floor(time / length) * length : time;
+    }
+    // The same content in the pass that `first` counts from, if the whole content repeats.
+    double wrapped(double at) const {
+        return begins ? at - std::floor((at - *begins) / length) * length : at;
+    }
     // The first time in the clip that content `at` plays; none if it never does.
     std::optional<double> first(double at) const {
         double in = at - from;
@@ -67,8 +76,16 @@ struct ClipWindow {
     }
 };
 
+// How long a take's audio is, in seconds of the source; 0 when it has none.
+inline double sourceSeconds(const Session& s, const Take& take) {
+    const MediaSource* media =
+        take.source && take.source->kind == Kind::Media ? s.media.find(*take.source) : nullptr;
+    return media && media->sampleRate > 0 ? static_cast<double>(media->frames) / media->sampleRate
+                                          : 0;
+}
+
 // The length of one pass of a take's content in played time: beats for MIDI, seconds for audio (the
-// source's length over the take's playrate); 0 when it has none.
+// source's length over the take's playrate, or by its stretch markers); 0 when it has none.
 inline double contentLength(const Session& s, const Take& take) {
     const double rate = take.playrate > 0 ? take.playrate : 1.0;
     if (!take.source) return 0;
@@ -78,10 +95,9 @@ inline double contentLength(const Session& s, const Take& take) {
                    ? static_cast<double>(m->sequence.length) / m->sequence.ppq / rate
                    : 0;
     }
-    const MediaSource* media = s.media.find(*take.source);
-    return media && media->sampleRate > 0
-               ? static_cast<double>(media->frames) / media->sampleRate / rate
-               : 0;
+    const double source = sourceSeconds(s, take);
+    return source > 0 && activeWarp(take) ? AudioWarpMap(take, source).passSeconds()
+                                          : source / rate;
 }
 
 inline ClipWindow clipWindow(const Session& s, const Clip& clip, const Take& take) {
@@ -93,8 +109,19 @@ inline ClipWindow clipWindow(const Session& s, const Clip& clip, const Take& tak
     const double content = contentLength(s, take), tolerance = 1e-9 * std::max(1.0, content);
     if (std::abs(w.from) > tolerance || std::abs(w.length - content) > tolerance) return w;
     w.from = 0;
-    w.begins = -take.startOffset / (take.playrate > 0 ? take.playrate : 1.0);
+    w.begins = activeWarp(take) ? audioItemAt(take, 0)
+                                : -take.startOffset / (take.playrate > 0 ? take.playrate : 1.0);
     return w;
+}
+
+// loopSeconds of a clip's take: how long the audio is that repeats, if the clip repeats all of it.
+inline double loopSeconds(const Session& s, const Clip& clip, const Take& take) {
+    return clipWindow(s, clip, take).begins ? sourceSeconds(s, take) : 0;
+}
+// How much of its content a clip plays, in its unit from where the take starts.
+inline double contentPlayed(const Session& s, const Clip& clip, const Take& take) {
+    const ClipWindow w = clipWindow(s, clip, take);
+    return w.looping && !w.begins ? w.from + std::min(w.length, w.period) : w.period;
 }
 
 }  // namespace supple::model

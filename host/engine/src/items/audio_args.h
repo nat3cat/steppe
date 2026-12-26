@@ -15,12 +15,20 @@ namespace supple::engine {
 
 // An unlocked take with an audio source.
 Result<model::Id> audioTake(const model::Session& s, const std::string& text);
-// Unlocked items, each once, whose active takes are audio.
+// Unlocked items or clips, each once, whose active takes are audio.
 Result<std::vector<model::Id>> audioItems(const model::Session& s,
                                           const std::vector<std::string>& names);
-// The item that plays `take`; null for a clip's.
-const model::Item* itemOfTake(const model::Session& s, model::Id take);
-// Only an item's take warps, and only with its pitch kept.
+// What an item or a clip plays of a take, in seconds from where the take starts.
+struct AudioSpan {
+    double start = 0;    // in the song; a clip has no place there and counts from 0
+    double seconds = 0;  // how much of its content is played
+    double loop = 0;     // model::loopSeconds
+};
+AudioSpan audioSpan(const model::Session& s, model::Id owner, const model::Take& take);
+// After the active take of `clip` was warped since `before`: a clip that repeated all of its audio
+// still does, as often as it did.
+void keepClipLoop(model::EditTxn& t, const model::Session& before, model::Id clip);
+// Only audio that keeps its pitch warps.
 Status checkWarpable(const model::Session& s, model::Id take);
 // Takes `take` out of its warp bundle, which needs two members to stay one.
 void leaveWarpBundle(model::EditTxn& t, const model::Session& s, model::Id take);

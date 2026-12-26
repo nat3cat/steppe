@@ -271,19 +271,6 @@ TEST_CASE("clip.add refuses a buss, a master, an occupied cell, a missing scene,
           "clip.source");
 }
 
-TEST_CASE("clip.add {item} refuses a warped take") {
-    Launcher l;
-    auto args = j(R"({"track": "tr_1", "bar": 3})");
-    args["audio_file"] = l.wav("hits.wav", 2.0).string();
-    l.runArgs("item.add", args);  // it_2, tk_2
-    l.run("take.set", R"({"take": "tk_2", "preserve_pitch": true, "pitch_mode": "signalsmith"})");
-    l.run("take.stretch.add", R"({"take": "tk_2", "item_pos": 0.5})");
-    const Error warped =
-        l.fails("clip.add", R"({"track": "tr_1", "scene": "sc_1", "item": "it_2"})");
-    CHECK(warped.code == "clip.unsupported");
-    CHECK(l.head().clips.empty());
-}
-
 // --- clip.set, move, duplicate, remove ------------------------------------------------
 
 TEST_CASE("clip.set edits fields; a null quantize returns to the project's") {
@@ -1120,19 +1107,16 @@ TEST_CASE("env.add on a clip's take measures in the clip's unit; fx.add works") 
                                   R"(", "param": "pan", "points": [{"beat": 1, "value": 0}]})")
                           .value()))
               .code == "clip.unsupported");
-    // take.hits work on any take; stretch markers are refused on a clip's.
+    // Hits and stretch markers too.
     l.runArgs(
         "take.hits.set",
         json::parse(R"({"take": ")" + audioTake.str() + R"(", "positions": [0.25]})").value());
     l.runArgs("take.set", json::parse(R"({"take": ")" + audioTake.str() +
                                       R"(", "preserve_pitch": true, "pitch_mode": "signalsmith"})")
                               .value());
-    CHECK(
-        l.fails(
-             "take.stretch.add",
-             json::writeCompact(
-                 json::parse(R"({"take": ")" + audioTake.str() + R"(", "item_pos": 0.5})").value()))
-            .code == "clip.unsupported");
+    l.runArgs("take.stretch.add",
+              json::Value::object({{"take", audioTake.str()}, {"item_pos", 0.5}}));
+    CHECK(l.head().takes.find(audioTake)->stretchMarkers.size() == 3);
 }
 
 TEST_CASE("item.export writes a clip's MIDI") {
@@ -1181,8 +1165,6 @@ TEST_CASE("timeline commands refuse a clip with item.kind") {
         {"item.consolidate", R"({"items": ["cl_1"]})"},
         {"item.heal", R"({"items": ["cl_1", "it_1"]})"},
         {"item.mix-to-track", R"({"items": ["cl_1"]})"},
-        {"audio.quantize", R"({"items": ["cl_1"], "grid": 1})"},
-        {"audio.warp.reset", R"({"items": ["cl_1"]})"},
         {"audio.warp.detach", R"({"items": ["cl_1"]})"},
         {"group.targets", R"({"item": "cl_1", "attribute": "edit"})"},
         {"item.explode-takes", R"({"item": "cl_1"})"},

@@ -6,7 +6,6 @@
 #include <vector>
 
 #include "commands/command_helpers.h"
-#include "launcher/clip_checks.h"
 #include "launcher/clip_context.h"
 #include "launcher/clip_conversion.h"
 #include "launcher/section_bars.h"
@@ -135,7 +134,7 @@ void registerSceneCaptureCommand(cmd::Registry& registry) {
         "item.consolidate makes one item of either. Muted items beside others and items on a "
         "master are left out with a warning; a region holding no item is scene.capture.empty. "
         "Clips are otherwise as clip.add {item} makes them (MIDI copied unless pooled, merged "
-        "MIDI always new; a warped take is clip.unsupported): "
+        "MIDI always new): "
         "loop mode for an item that lasts to the region's end, once for one that ends before, "
         "named as the item is (its active take's name). source_item is a channel's first item. "
         "The scene is added "
@@ -164,7 +163,8 @@ void registerSceneCaptureCommand(cmd::Registry& registry) {
                  "consolidate them (item.consolidate) or capture a smaller region"},
                 {"item.follow_merge", "merging following MIDI takes would change how a note sounds",
                  "take.bake the following takes first"},
-                {"clip.unsupported", "a warped take", "reset its warp first"},
+                {"clip.unsupported", "a take's or its effect's envelope has automation items",
+                 "remove its automation items (autoitem.remove) first"},
                 {"scene.limit", "the project has 1024 scenes", "remove a scene first"},
                 {"clip.limit", "the project has 16384 clips", "remove clips first"}};
     c.examples = {{"Capture the verse", j(R"({"region": "rg_1"})"),

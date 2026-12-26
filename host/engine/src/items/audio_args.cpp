@@ -3,10 +3,13 @@
 #include "items/audio_args.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "commands/command_helpers.h"
 #include "commands/owner_args.h"
+#include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
+#include "supple/model/clip_window.h"
 #include "supple/model/take_owner.h"
 
 namespace supple::engine {
@@ -23,19 +26,15 @@ Result<Id> audioTake(const model::Session& s, const std::string& text) {
 
 Result<std::vector<Id>> audioItems(const model::Session& s, const std::vector<std::string>& names) {
     std::vector<Id> ids;
-    for (std::size_t k = 0; k < names.size(); ++k)
-        SUPPLE_TRY(refuseClip(names[k], "/items/" + std::to_string(k),
-                              "lay the clip on the timeline first (item.add {clip}); clips do "
-                              "not warp"));
     for (const auto& name : names) {
-        auto id = existing<model::Item>(s, name, "/items");
+        auto id = existingOwner(s, name, "/items");
         if (!id) return std::move(id).error();
-        SUPPLE_TRY(checkUnlocked(s, *id, "/items"));
-        const auto& item = *s.items.find(*id);
-        if (!item.activeTake)
-            return Error("audio.source", "item has no active take", "/items",
+        if (id->kind == model::Kind::Item) SUPPLE_TRY(checkUnlocked(s, *id, "/items"));
+        const auto active = ownerActiveTake(s, *id);
+        if (!active)
+            return Error("audio.source", name + " has no active take", "/items",
                          "activate an audio take");
-        SUPPLE_TRY(audioTake(s, item.activeTake->str()));
+        SUPPLE_TRY(audioTake(s, active->str()));
         if (std::find(ids.begin(), ids.end(), *id) != ids.end())
             return Error("audio.items", "duplicate item", "/items", "include each item once");
         ids.push_back(*id);
@@ -46,20 +45,32 @@ Result<std::vector<Id>> audioItems(const model::Session& s, const std::vector<st
     return ids;
 }
 
-const model::Item* itemOfTake(const model::Session& s, Id take) {
-    const auto owner = model::takeOwner(s, take);
-    return owner ? s.items.find(*owner) : nullptr;
+AudioSpan audioSpan(const model::Session& s, Id owner, const model::Take& take) {
+    if (const model::Clip* clip = s.clips.find(owner))
+        return {0, model::contentPlayed(s, *clip, take), model::loopSeconds(s, *clip, take)};
+    const model::Item& item = *s.items.find(owner);
+    const auto span = model::itemSpan(s, item);
+    return {span.startSec, span.endSec - span.startSec, model::loopSeconds(s, item, take)};
+}
+
+void keepClipLoop(model::EditTxn& t, const model::Session& before, Id id) {
+    const model::Clip& was = *before.clips.find(id);
+    const model::Take* take = model::activeTake(before, &was);
+    if (!take || model::loopSeconds(before, was, *take) == 0) return;
+    const model::Session now = t.preview();
+    const double pass = model::contentLength(now, *model::activeTake(now, now.clips.find(id)));
+    if (pass == was.loop.length) return;
+    const double times = was.length / was.loop.length;
+    t.modify<model::Clip>(id, [&](model::Clip& clip) {
+        clip.loop.length = pass;
+        if (std::abs(times - std::round(times)) < 1e-6) clip.length = std::round(times) * pass;
+    });
 }
 
 Status checkWarpable(const model::Session& s, Id id) {
-    if (clipKindOfTake(s, id))
-        return Error("clip.unsupported", id.str() + " belongs to a clip, and clips do not warp",
-                     "/take",
-                     "lay the clip on the timeline first (item.add {clip}), then warp "
-                     "the item's take");
     const auto* take = s.takes.find(id);
-    const auto* item = itemOfTake(s, id);
-    if (!take || !item || !take->preservePitch || take->pitchMode != "signalsmith")
+    if (!take || !model::takeOwner(s, id) || !take->preservePitch ||
+        take->pitchMode != "signalsmith")
         return Error("warp.mode", "warping needs pitch-preserving audio", "/take",
                      "set preserve_pitch true and pitch_mode signalsmith with take.set");
     return model::validateWarpMap(*take, "/take");

@@ -135,6 +135,8 @@ plan warns.
   as long as the map says the whole audio does, so a hit is heard at the same place in every pass. The audio goes
   through one stretcher from end to end, and no seam is heard that the loop itself doesn't have. Everything that asks
   where in its source a take is, asks `model::AudioWarpMap` with `model::loopSeconds`.
+- **A clip has a buffer of one period** ([launcher](launcher.md#what-a-track-plays)). If it repeats, the last 10 ms fade
+  into what leads up to its start, so that the end meets the beginning (`playrate/clip_pass.h`).
 - Fades, gain, take effects, the console and the master playrate come after it.
 
 ## Stretched together
@@ -142,7 +144,7 @@ plan warns.
 What a stretcher does to the phase depends on all that it hears. Two microphones that each go through their own no
 longer fit, and their sum is hollow. Takes that belong together therefore share one: their channels go through side by
 side, in a fixed order, and those that are equal or inverted at the input are so at the output. At most 128 channels;
-of more files, the rest go through another. Takes belong together in two ways:
+of more files, the rest go through another. Takes belong together in three ways:
 
 - **A warp bundle** (`warp_peers`), as `audio.quantize` makes them. Its items span the same time through one map, and are
   edited together. Peers that loop have audio of the same length. When an edit copies a whole bundle and leaves the
@@ -150,6 +152,9 @@ of more files, the rest go through another. Takes belong together in two ways:
 - **One recording.** Files that were [recorded together](recording.md#placing-a-take) say so in their media source
   (`recording`). Their takes are stretched together wherever they play at one speed and pitch and, if they have markers,
   through a map of one shape. Nobody has to link anything, and a take that gets another speed goes its own way.
+- **One scene.** Its clips that are warped alike, over one period and loop, are stretched together. They have no
+  `warp_peers`: nothing keeps two clips equal. The rest of their recordings has its say as well. Laid on the timeline
+  together, their items are a bundle.
 
 `model::StretchedTogether` tells what a take is stretched with. For those of one recording:
 

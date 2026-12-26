@@ -183,6 +183,7 @@ supple_add_library(engine
     src/playrate/playrate_timeline.cpp
     src/playrate/rate_runtime.cpp
     src/playrate/rate_sources.cpp
+    src/playrate/clip_pass.cpp
     src/playrate/stretch.cpp
     src/plugins/fx_chain_commands.cpp
     src/plugins/fx_commands.cpp
@@ -405,6 +406,7 @@ set(_engine_test_sources
   tests/launcher/test_launch_unheard_f6.cpp
   tests/launcher/test_launch_unheard_rate.cpp
   tests/launcher/test_scene_capture.cpp
+  tests/launcher/test_warped_clips.cpp
   tests/launcher/test_scene_passes.cpp
   tests/launcher/test_scene_section.cpp
   tests/midi/test_learn.cpp

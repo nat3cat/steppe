@@ -6,7 +6,6 @@
 #include <cmath>
 
 #include "commands/command_validation.h"
-#include "launcher/clip_checks.h"
 #include "launcher/clip_context.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/clip_window.h"
@@ -27,6 +26,14 @@ double firstBarBeats(const model::Session& s) {
     return meter.numerator * 4.0 / meter.denominator;
 }
 
+namespace {
+// Whether `take` begins with the audio, so that what follows its end is its beginning.
+bool beginsWithSource(const model::Take& take) {
+    return model::activeWarp(take) ? std::abs(model::audioSourceAt(take, 0)) < 1e-9
+                                   : take.startOffset == 0;
+}
+}  // namespace
+
 bool clipLaysAsOneItem(const model::Session& s, const model::Clip& clip, const model::Take& take) {
     const double P = clip.length;
     const double content = model::contentLength(s, take);
@@ -34,7 +41,7 @@ bool clipLaysAsOneItem(const model::Session& s, const model::Clip& clip, const m
                            std::abs(clip.loop.length - content) <= 1e-9 * std::max(1.0, P);
     // A clip's fades shape every pass, and an item's only its outer edges.
     const bool fades = clip.fadeIn.length > 0 || clip.fadeOut.length > 0;
-    return clip.mode != model::ClipMode::Once && take.startOffset == 0 && !fades &&
+    return clip.mode != model::ClipMode::Once && beginsWithSource(take) && !fades &&
            std::abs(P - content) <= 1e-9 * std::max(1.0, P) && (!clip.loop.on || wholeLoop);
 }
 
@@ -239,7 +246,6 @@ Result<model::Clip> clipFromItem(model::EditTxn& t, const model::Session& s, Id 
     model::Clip clip;
     std::optional<model::ClipKind> kind;
     for (Id tk : it.takes) {
-        SUPPLE_TRY(checkClipTakeUnwarped(s, tk, path));
         const model::Take* take = s.takes.find(tk);
         const auto k = take ? model::clipKindOf(*take) : std::nullopt;
         if (k && kind && *k != *kind)
@@ -319,7 +325,7 @@ bool repeatsAsOneItem(const model::Session& s, const model::Clip& clip, const mo
     if (clip.fadeIn.length > 0 || clip.fadeOut.length > 0) return false;
     const double content = model::contentLength(s, take);
     const double times = content > 0 ? clip.length / content : 0;
-    if (!clip.loop.on) return take.startOffset == 0 && std::abs(times - 1) < 1e-9;
+    if (!clip.loop.on) return beginsWithSource(take) && std::abs(times - 1) < 1e-9;
     return times >= 1 - 1e-9 && std::abs(times - std::round(times)) < 1e-9;
 }
 

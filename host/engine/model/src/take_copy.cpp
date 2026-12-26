@@ -4,9 +4,29 @@
 
 #include <algorithm>
 
+#include "supple/model/audio_warp.h"
 #include "supple/model/env_shape.h"
+#include "supple/model/stretched_together.h"
+#include "supple/model/take_owner.h"
 
 namespace supple::model {
+namespace {
+// The takes that are copied with `take` if the copies are to be stretched as one again: its warp
+// peers, or what a clip's take is stretched with. Files of one recording find each other.
+std::vector<Id> bundleOf(const Session& s, Id id, const Take& take) {
+    if (!take.warpPeers.empty() || !activeWarp(take) || s.clips.size() < 2) return take.warpPeers;
+    const auto owner = takeOwner(s, id);
+    if (!owner || owner->kind != Kind::Clip) return {};
+    std::vector<Id> together = StretchedTogether(s).with(id);
+    const auto recording = [&](Id each) {
+        return s.media.find(*s.takes.find(each)->source)->recording;
+    };
+    const bool one = !recording(id).empty() && std::ranges::all_of(together, [&](Id each) {
+        return recording(each) == recording(id);
+    });
+    return together.size() > 1 && !one ? together : std::vector<Id>{};
+}
+}  // namespace
 
 void unpoolCopiedSource(Take& take, const Session& s, EditTxn& txn) {
     if (!take.source || take.source->kind != Kind::Midi) return;
@@ -39,7 +59,7 @@ Result<Id> copyTake(const Session& source, EditTxn& txn, Id original, Take copy,
         copy.chain.push_back(fresh);
     }
     const auto fresh = txn.create(std::move(copy));
-    txn.copiedPeer(fresh, original, old->warpPeers);
+    txn.copiedPeer(fresh, original, bundleOf(source, original, *old));
     ids[original] = fresh;
     for (const auto& e : source.envelopes) {
         const auto to = ids.find(e.value->target.object);

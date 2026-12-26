@@ -8,7 +8,6 @@
 #include "commands/command_helpers.h"
 #include "commands/owner_args.h"
 #include "items/audio_args.h"
-#include "launcher/clip_checks.h"
 #include "launcher/clip_context.h"
 #include "launcher/clip_conversion.h"
 #include "launcher/clip_follow.h"
@@ -290,8 +289,8 @@ Result<Empty> takeSet(const TakeSetArgs& a, Context& ctx) {
         context = std::move(*made);
     }
     const auto before = app(ctx).view();
-    const model::Item* item = itemOfTake(before, *id);
-    const double loop = item ? model::loopSeconds(before, *item, *original) : 0;
+    const auto owner = model::takeOwner(before, *id);
+    const double loop = owner ? audioSpan(before, *owner, *original).loop : 0;
     const bool validWarp =
         !original->stretchMarkers.empty() && static_cast<bool>(model::validateWarpMap(*original));
     app(ctx).txn().modify<model::Take>(*id, [&](model::Take& tk) {

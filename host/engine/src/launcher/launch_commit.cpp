@@ -8,6 +8,7 @@
 
 #include "commands/command_helpers.h"
 #include "launcher/performance_layout.h"
+#include "supple/model/audio_warp.h"
 
 namespace supple::engine {
 
@@ -178,6 +179,16 @@ std::vector<CommittedSection> writeSections(model::EditTxn& t, const CapturedPer
     return sections;
 }
 
+// Whether a track launched a warped clip that repeats.
+bool repeatsWarped(const model::Session& s, const std::vector<const CapturedLaunch*>& launches) {
+    return std::ranges::any_of(launches, [&](const CapturedLaunch* launch) {
+        if (launch->action != "clip") return false;
+        const model::Clip& clip = *s.clips.find(*Id::parse(*launch->clip));
+        return clip.mode == model::ClipMode::Loop &&
+               model::activeWarp(*s.takes.find(*clip.activeTake));
+    });
+}
+
 }  // namespace
 
 Result<CommitDone> commitPerformance(Context& ctx, const CapturedPerformance& perf, bool pooled,
@@ -203,19 +214,24 @@ Result<CommitDone> commitPerformance(Context& ctx, const CapturedPerformance& pe
     const std::int64_t reach = stretched ? converterReach(app.view(), perf.sampleRate) : 0;
     std::vector<std::string> audioTracks;
     for (const auto& [track, launches] : byTrack) {
+        const bool warps = repeatsWarped(app.view(), launches);
         auto audio = layPerformanceTrack(ctx, {perf, clock, track, launches, pooled, reach}, done);
         if (!audio) return std::move(audio).error();
-        if (*audio) audioTracks.push_back(track.str());
+        if (stretched ? *audio : warps) audioTracks.push_back(track.str());
     }
-    if (!stretched || audioTracks.empty()) return done;
+    if (audioTracks.empty()) return done;
     std::string names;
     for (const std::string& track : audioTracks) names += (names.empty() ? "" : ", ") + track;
     ctx.warn(
         "launch.commit.stretched",
-        "the master playrate kept the pitch during the performance: the audio laid or cut on " +
-            names +
-            " was read through stretch converters live, so the committed items do not play it "
-            "back bit for bit (render the capture with as_heard for that)",
+        (stretched ? "the master playrate kept the pitch during the performance: the audio laid or "
+                     "cut on " +
+                         names + " was read through stretch converters live"
+                   : "a warped clip goes round without a break when it is launched, and an item is "
+                     "stretched from its own start: so it is on " +
+                         names) +
+            ", so the committed items do not play it back bit for bit (render the capture with "
+            "as_heard for that)",
         "/performance");
     done.stretched = std::move(audioTracks);
     return done;

@@ -40,8 +40,10 @@ class StretchedTogether {
     // How `take` is stretched. With its warp peers, and with whatever plays a file of its
     // recording in the same way: at one speed and pitch and, if it is warped, through a
     // map of the same shape. Every other file of the recording has its say as well, so
-    // that a take sounds the same whether the others are played or not. The take alone if
-    // nothing stretches it.
+    // that a take sounds the same whether the others are played or not. A warped take of a
+    // clip goes with those that the clips of its scene play alike, from the same place for
+    // the same time, whatever they are recordings of: clips hold no warp peers. The take
+    // alone if nothing stretches it.
     StretchedRun of(Id take) const;
     // The takes of that run, in id order.
     std::vector<Id> with(Id take) const;
@@ -57,12 +59,17 @@ class StretchedTogether {
     };
     const Recording* recordingOf(const Take& take) const;
     bool alike(Id a, Id b) const;
+    bool alikeInClips(Id a, Id b) const;
     void warped(Id take, StretchedRun& run) const;
+    void warpedInScene(Id take, StretchedRun& run) const;
+    void readFiles(Id asked, double loop, StretchedRun& run) const;
 
     const Session& session_;
     std::map<std::string_view, Recording> recordings_;
-    std::map<Id, Id> same_;             // a file that is another's again, to the first
-    std::optional<TakeOwners> owners_;  // if there are any
+    std::map<Id, Id> same_;                 // a file that is another's again, to the first
+    std::map<Id, std::vector<Id>> scenes_;  // the warped takes that the clips of a scene play
+    std::map<Id, Id> clipOf_;               // the clip of each warped take
+    std::optional<TakeOwners> owners_;      // if there are recordings
 };
 
 }  // namespace supple::model

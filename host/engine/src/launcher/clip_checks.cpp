@@ -2,7 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include "launcher/clip_checks.h"
 
-#include "supple/model/audio_warp.h"
 #include "supple/model/launcher.h"
 #include "supple/model/schemas.h"
 
@@ -25,14 +24,6 @@ Status checkCellFree(const model::Session& s, Id track, Id scene, const std::str
         return Error("clip.occupied",
                      there->str() + " is already in " + track.str() + "'s " + scene.str(), path,
                      "choose an empty cell, or remove " + there->str() + " first (clip.remove)");
-    return {};
-}
-
-Status checkClipTakeUnwarped(const model::Session& s, Id take, const std::string& path) {
-    const model::Take* tk = s.takes.find(take);
-    if (tk && (!tk->stretchMarkers.empty() || !tk->warpPeers.empty() || model::activeWarp(*tk)))
-        return Error("clip.unsupported", take.str() + " is warped, and clips do not warp", path,
-                     "reset its warp first (audio.warp.reset), or keep it on the timeline");
     return {};
 }
 

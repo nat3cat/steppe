@@ -247,6 +247,14 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
                     c.data = found->second.data;
                     c.offset = time::samplesAt(take->startOffset, p.rate / variant.speed());
                     if (pl.loopsWhole) pl.loopFrames = c.data->frames();
+                    if (found->second.itemLocal) {  // a period as it plays, its loops in it
+                        c.offset = found->second.first;
+                        pl.loopOn = pl.loopsWhole = false;
+                        if (!pl.once) pl.periodItems = false;  // it goes round without a seam
+                    } else if (!take->stretchMarkers.empty()) {
+                        p.warnings.push_back(
+                            id.str() + ": unsupported or invalid warp; scalar playback is active");
+                    }
                     c.mode = take->channelMode;
                     c.level = levelOf(clip.gainDb, *take, clip.fadeIn, clip.fadeOut, p.rate);
                 }

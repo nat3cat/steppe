@@ -14,6 +14,7 @@
 #include "items/audio_args.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/schemas.h"
+#include "supple/model/take_owner.h"
 
 namespace supple::engine {
 namespace {
@@ -36,16 +37,16 @@ Status checkInterior(const model::Take& take, std::uint64_t index) {
 }
 
 struct Warped {
-    double duration = 0, loop = 0;  // the item's length and model::loopSeconds
-    // Where in the map a time of the item is: an edit in one pass of a loop is one
-    // of them all.
+    AudioSpan span;
+    // Where in the map a time of the item or clip is: an edit in one pass of a loop is
+    // one of them all.
     double placeOf(const model::Take& take, double itemPos) const {
-        return model::AudioWarpMap(take, loop).inMarkedPass(itemPos);
+        return model::AudioWarpMap(take, span.loop).inMarkedPass(itemPos);
     }
 };
 
 // Edits the map of a take and of its warp peers alike: `edit` gets each take, with a map,
-// the take that was named, and the item's times.
+// the take that was named, and the times of its item or clip.
 template <class Edit>
 Result<json::Value> editMarkers(const std::string& text, Context& ctx, Edit edit) {
     EngineApp& app = engine::app(ctx);
@@ -58,13 +59,13 @@ Result<json::Value> editMarkers(const std::string& text, Context& ctx, Edit edit
         SUPPLE_TRY(checkUnlockedTake(s, peer, "/take"));
         SUPPLE_TRY(checkWarpable(s, peer));
         auto take = *s.takes.find(peer);
-        const model::Item& item = *itemOfTake(s, peer);
-        const auto span = model::itemSpan(s, item);
-        const Warped where{span.endSec - span.startSec, model::loopSeconds(s, item, take)};
-        model::anchorWarp(take, where.duration, where.loop);
+        const Id owner = *model::takeOwner(s, peer);
+        const Warped where{audioSpan(s, owner, take)};
+        model::anchorWarp(take, where.span.seconds, where.span.loop);
         SUPPLE_TRY(edit(take, *s.takes.find(*id), where));
         SUPPLE_TRY(model::validateWarpMap(take, "/take"));
         app.txn().put(peer, std::move(take));
+        if (owner.kind == model::Kind::Clip) keepClipLoop(app.txn(), s, owner);
     }
     return json::Value::object(
         {{"markers", *model::toJson(*app.view().takes.find(*id)).find("stretch_markers")}});
@@ -74,16 +75,16 @@ Result<json::Value> takeStretchAdd(const MarkerArgs& a, Context& ctx) {
     return editMarkers(
         a.take, ctx,
         [&](model::Take& take, const model::Take& named, const Warped& where) -> Status {
-            if (!(a.itemPos > 0 && a.itemPos < where.duration))
-                return Error("warp.boundary", "anchor must be inside the item", "/item_pos",
-                             "choose a position between item boundaries");
+            if (!(a.itemPos > 0 && a.itemPos < where.span.seconds))
+                return Error("warp.boundary", "anchor must be inside the item or the clip",
+                             "/item_pos", "choose a position between its boundaries");
             auto& markers = take.stretchMarkers;
             const double at = where.placeOf(take, a.itemPos);
             double source = a.sourcePos.value_or(model::audioSourceAt(named, at)) +
                             (take.startOffset - named.startOffset);
-            if (a.sourcePos && where.loop > 0)  // the pass of the map may begin inside the audio
-                source -=
-                    std::floor((source - markers.front().sourcePos) / where.loop) * where.loop;
+            const double loop = where.span.loop;
+            if (a.sourcePos && loop > 0)  // the pass of the map may begin inside the audio
+                source -= std::floor((source - markers.front().sourcePos) / loop) * loop;
             // To the rounding of the pass the position is taken from.
             const auto same = [](double x, double y) { return std::abs(x - y) < 1e-9; };
             const bool there = std::any_of(markers.begin(), markers.end(), [&](const auto& m) {
@@ -110,7 +111,8 @@ void addTakeStretchAdd(cmd::Registry& registry) {
         "without changing its timing. An identical existing point is not duplicated. "
         "Warp peers receive the same source-relative point; ordinary edit groups stay "
         "local, as with other take edits. In an item that loops, item_pos may lie in any pass: the "
-        "marker is one of them all. Requires pitch-preserving audio.";
+        "marker is one of them all. In a clip item_pos counts from where the take starts, as the "
+        "clip's loop does. Requires pitch-preserving audio.";
     c.args = markerArgs()
                  .field("source_pos", &MarkerArgs::sourcePos)
                  .field("item_pos", &MarkerArgs::itemPos, schema::number().min(0))
@@ -161,19 +163,26 @@ void addTakeStretchRemove(cmd::Registry& registry) {
     addAudioCommand(registry, std::move(c));
 }
 
-// Takes the items' takes out of their warp bundles, and removes their maps to `reset`.
+// Takes the items' or clips' takes out of their warp bundles, and removes their maps to `reset`.
 Result<json::Value> unwarp(const ItemsArgs& a, Context& ctx, bool reset) {
     EngineApp& app = engine::app(ctx);
     const auto s = app.view();
+    if (!reset)
+        for (std::size_t k = 0; k < a.items.size(); ++k)
+            SUPPLE_TRY(refuseClip(a.items[k], "/items/" + std::to_string(k),
+                                  "a clip is in no bundle: the clips of a scene that are warped "
+                                  "alike are stretched together, and one that is edited no "
+                                  "longer is"));
     auto items = audioItems(s, a.items);
     if (!items) return std::move(items).error();
-    for (Id item : *items) {
-        const Id take = *s.items.find(item)->activeTake;
+    for (Id owner : *items) {
+        const Id take = *ownerActiveTake(s, owner);
         for (Id peer : s.takes.find(take)->warpPeers)
             SUPPLE_TRY(checkUnlockedTake(s, peer, "/items"));
         leaveWarpBundle(app.txn(), app.view(), take);
         if (reset)
             app.txn().modify<model::Take>(take, [](model::Take& t) { t.stretchMarkers.clear(); });
+        if (owner.kind == model::Kind::Clip) keepClipLoop(app.txn(), s, owner);
     }
     return json::Value::object();
 }
@@ -181,10 +190,12 @@ Result<json::Value> unwarp(const ItemsArgs& a, Context& ctx, bool reset) {
 void addWarpCommand(cmd::Registry& registry, const char* name, const char* summary, bool reset) {
     Command<ItemsArgs, json::Value> c(name, Kind::Edit);
     c.summary = summary;
-    c.args = schema::object<ItemsArgs>("audio_items")
-                 .field("items", &ItemsArgs::items,
-                        schema::arrayOf(timelineItemArg()).minItems(1).maxItems(128))
-                 .build();
+    c.args =
+        schema::object<ItemsArgs>("audio_items")
+            .field(
+                "items", &ItemsArgs::items,
+                schema::arrayOf(reset ? ownerIdArg() : timelineItemArg()).minItems(1).maxItems(128))
+            .build();
     c.examples = {{"Clear warp", j(R"({"items":["it_1"]})"), j("{}"), "song_with_audio"}};
     c.run = [reset](const ItemsArgs& a, Context& ctx) { return unwarp(a, ctx, reset); };
     addAudioCommand(registry, std::move(c));
@@ -199,7 +210,7 @@ void registerTakeStretchCommands(cmd::Registry& registry) {
     addWarpCommand(registry, "audio.warp.detach",
                    "Detach selected items from jointly processed warp bundles.", false);
     addWarpCommand(registry, "audio.warp.reset",
-                   "Remove selected items' warping while keeping detected hits.", true);
+                   "Remove the warping of items or clips while keeping detected hits.", true);
 }
 
 }  // namespace supple::engine
