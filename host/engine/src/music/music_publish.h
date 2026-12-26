@@ -65,6 +65,10 @@ std::string recipeHash(const model::MusicRecipe& recipe, json::Value* encoded = 
 std::shared_ptr<InputCache> makeInputCache();
 Status bindInput(Request& work, const std::optional<std::string>& selector);
 bool inputCurrent(const Request& work, const model::Session& now);
+// A recording has no hash until a worker has read it. A score that reads it before then finds it
+// out itself (on its own worker), and the project gets it from the first of the two (model thread).
+Status nameInput(Request& work, const std::function<bool()>& cancelled);
+void keepInputHash(EngineApp& host, const Request& work);
 std::string rangeHash(const model::MusicInput& range);
 json::Value describeInput(const model::Session& s, const model::MusicInput& saved);
 Result<std::shared_ptr<const audio::AudioData>> loadInput(const Request& work,

@@ -234,7 +234,8 @@ again after its source changed or went. The item they came from is kept only as 
 - Leaving `input` or `part` out keeps the copy. Naming the item again reads it anew. `saved:tk_1` and `saved:ai_1`
   borrow another recipe's copy.
 - The recording is the signal the take reads, before its speed, gain and effects, within the item's edges and at most
-  once around a loop.
+  once around a loop. One that was only just made has no hash yet. The score's own job finds it out then, and gives it to
+  the project, which is no step.
 - The part is what the item plays: trimmed, unrolled, with harmony applied, before track effects. Turns are left
   out and counted. A pedal pressed before the item is not known.
 

@@ -449,6 +449,7 @@ Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Or
     SUPPLE_TRY(rackCurrent(host.view(), work));
     if (!work.newTrack)
         SUPPLE_TRY(destination(host.view(), result.track, result.item, result.previous));
+    keepInputHash(host, work);
     const bool sampling = work.recording != nullptr;
     if ((result.audio || sampling) && !work.projectDir.empty())
         SUPPLE_TRY(host.mediaInsideProject());

@@ -8,6 +8,7 @@
 #include "supple/base/sha256.h"
 #include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
+#include "supple/model/schemas.h"
 
 #include <algorithm>
 #include <cmath>
@@ -24,12 +25,10 @@ Error inputError(
 }
 
 // Item edits locate the source range. Play rate, pitch, FX and repetitions
-// are deliberately not baked into the samples.
+// are deliberately not baked into the samples. The range has no hash while
+// its recording has none.
 Result<model::MusicInput> rangeOf(const model::Session& s, Id id, const model::Item& item,
                                   const model::Take& take, const model::MediaSource& media) {
-    if (media.hash.empty())
-        return inputError("the original recording has no hash",
-                          "reimport or consolidate the source item");
     if (media.frames < 1 || !(media.sampleRate >= 8000 && media.sampleRate <= 384000))
         return inputError("invalid input recording");
     const auto span = model::itemSpan(s, item);
@@ -104,7 +103,7 @@ json::Value describeInput(const model::Session& s, const model::MusicInput& save
         out["status"] = "missing";
     } else if (auto now = selectRecording(s, id)) {
         out["status"] = saved == now->range ? "current" : "changed";
-        out["current_hash"] = rangeHash(now->range);
+        if (!now->range.hash.empty()) out["current_hash"] = rangeHash(now->range);
         if (now->timing)
             out["notice"] =
                 "Material uses the original recording's timing. To include playback "
@@ -171,10 +170,19 @@ Status bindInput(Request& work, const std::optional<std::string>& selector) {
     return {};
 }
 
+namespace {
+// `now`, which may have been given its hash meanwhile, or has still to get it.
+bool sameRecording(const model::MediaSource& now, model::MediaSource then) {
+    if (now.hash.empty()) then.hash.clear();
+    return model::toJson(now) == model::toJson(then);
+}
+}  // namespace
+
 bool inputCurrent(const Request& work, const model::Session& now) {
     if (!work.inputMedia) return true;
     const auto& then = work.snapshot;
-    if (now.media.find(*work.inputMedia) != then.media.find(*work.inputMedia)) return false;
+    const auto* media = now.media.find(*work.inputMedia);
+    if (!media || !sameRecording(*media, *then.media.find(*work.inputMedia))) return false;
     if (!work.inputRef) return true;
     const auto ref = *work.inputRef;
     if (ref.kind == model::Kind::AutoItem) {
@@ -189,8 +197,27 @@ bool inputCurrent(const Request& work, const model::Session& now) {
     if (!item || item->activeTake != then.items.find(ref)->activeTake) return false;
     const auto* take = now.takes.find(*item->activeTake);
     if (!take || take->source != work.inputMedia) return false;
-    const auto range = rangeOf(now, ref, *item, *take, *now.media.find(*work.inputMedia));
+    auto range = rangeOf(now, ref, *item, *take, *media);
+    if (range && range->hash.empty()) range->hash = work.recipe.input->hash;
     return range && *range == *work.recipe.input;
+}
+
+void keepInputHash(EngineApp& host, const Request& work) {
+    if (!work.inputMedia || !work.recipe.input) return;
+    const auto now = host.view();
+    const auto* media = now.media.find(*work.inputMedia);
+    if (!media || !media->hash.empty()) return;
+    const auto& hash = work.recipe.input->hash;
+    if (host.history().open()) {
+        host.txn().modify<model::MediaSource>(*work.inputMedia,
+                                              [&](model::MediaSource& m) { m.hash = hash; });
+        return;
+    }
+    const std::string branch(host.versions().branch());
+    if (host.history().store().updateMediaHash(*work.inputMedia, *media, hash, branch))
+        host.emit("session.changed",
+                  json::Value::object(
+                      {{"version", host.versions().headVersion(branch)}, {"branch", branch}}));
 }
 
 // A single verified interval per registry keeps knob moves on a long
@@ -208,16 +235,14 @@ struct InputCache {
         }
     };
     std::mutex mutex;
-    Key key{};
-    Sound audio;
+    Key key{};    // a file whose hash is known to be the binding's; none has no path
+    Sound audio;  // null until it is read
 };
 
 std::shared_ptr<InputCache> makeInputCache() { return std::make_shared<InputCache>(); }
 
-Result<Sound> loadInput(const Request& work, const std::function<bool()>& cancelled) {
-    if (!work.recipe.input) return Sound{};
-    if (work.recording) return work.recording->sound;
-    const auto& binding = *work.recipe.input;
+namespace {
+Result<InputCache::Key> inputFile(const Request& work) {
     const auto& media = *work.snapshot.media.find(*work.inputMedia);
     std::error_code ec;
     fs::path path = media.path;
@@ -232,14 +257,56 @@ Result<Sound> loadInput(const Request& work, const std::function<bool()>& cancel
     if (!fs::is_regular_file(path, ec)) return inputError("the input recording is missing");
     const auto size = fs::file_size(path, ec);
     if (ec) return inputError("cannot read the input recording");
-    const InputCache::Key key{path, binding, size, fs::last_write_time(path, ec)};
+    InputCache::Key key{path, *work.recipe.input, size, fs::last_write_time(path, ec)};
     if (ec) return inputError("cannot check the input recording");
+    return key;
+}
+}  // namespace
+
+Status nameInput(Request& work, const std::function<bool()>& cancelled) {
+    auto& binding = work.recipe.input;
+    if (!binding || !binding->hash.empty() || work.recording) return {};
+    auto key = inputFile(work);
+    if (!key) return std::move(key).error();
+    auto& cache = *work.inputCache;
+    {
+        std::lock_guard lock(cache.mutex);
+        key->binding.hash = cache.key.binding.hash;
+        if (cache.key.sameFile(*key)) binding->hash = key->binding.hash;
+    }
+    if (binding->hash.empty()) {
+        auto hash = sha256File(key->path, cancelled);
+        if (!hash) return std::move(hash).error();
+        binding->hash = key->binding.hash = std::move(*hash);
+        std::lock_guard lock(cache.mutex);
+        cache.key = std::move(*key);
+        cache.audio.reset();
+    }
+    // What describes this input finds the recording as the project will have it.
+    auto& all = work.snapshot.media;
+    const auto* entry = all.entry(*work.inputMedia);
+    auto named = std::make_shared<model::MediaSource>(*entry->value);
+    named->hash = binding->hash;
+    all = all.with(*work.inputMedia, entry->rev, std::move(named));
+    return {};
+}
+
+Result<Sound> loadInput(const Request& work, const std::function<bool()>& cancelled) {
+    if (!work.recipe.input) return Sound{};
+    if (work.recording) return work.recording->sound;
+    const auto& binding = *work.recipe.input;
+    const auto& media = *work.snapshot.media.find(*work.inputMedia);
+    const auto file = inputFile(work);
+    if (!file) return file.error();
+    const InputCache::Key& key = *file;
+    const fs::path& path = key.path;
+    std::error_code ec;
     auto& cache = *work.inputCache;
     bool verified = false;
     {
         std::lock_guard lock(cache.mutex);
-        verified = cache.audio && cache.key.sameFile(key);
-        if (verified && cache.key.binding == binding &&
+        verified = cache.key.sameFile(key);
+        if (verified && cache.audio && cache.key.binding == binding &&
             cache.audio->sampleRate == media.sampleRate &&
             cache.audio->channelCount() == static_cast<std::size_t>(media.channels))
             return cache.audio;

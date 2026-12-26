@@ -554,6 +554,7 @@ Result<music::Program> compileScore(Request& work, const ScoreSpec& args, Operat
         const auto& media = work.recording->media;
         work.recipe.input = model::MusicInput{media.hash, 0, static_cast<int>(media.frames)};
     }
+    SUPPLE_TRY(nameInput(work, cancelled));
     if (args.expectInputHash) {
         if (!work.recipe.input)
             return Error("music.input", "there is no recording to check", "/expect_input_hash",

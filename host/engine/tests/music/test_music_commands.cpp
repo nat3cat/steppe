@@ -570,6 +570,85 @@ TEST_CASE("music material: a background write cannot adopt an input trimmed unde
     CHECK(r.app->head().items.size() == 1);
 }
 
+namespace {
+// An item with audio that nobody has read yet, as recording leaves one.
+model::Id recordedItem(engine::EngineApp& app, const char* name, float level) {
+    const fs::path file = app.mediaDir() / name;
+    audio::AudioData sound;
+    sound.sampleRate = 48000;
+    sound.channels = {std::vector<float>(96000, level)};
+    REQUIRE(audio::writeWav(file, sound));
+    const auto step = requireValue(app.beginTransaction(origin, "Record"));
+    model::EditTxn& t = app.txn();
+    model::Take take;
+    take.source = t.create(model::MediaSource{name, "", "wav", 48000, 1, 96000});
+    model::Item item;
+    item.track = {model::Kind::Track, 1};
+    item.length = 4;  // beats, which is all of it
+    item.takes = {t.create(take)};
+    item.activeTake = item.takes[0];
+    const auto id = t.create(item);
+    REQUIRE(app.commitTransaction(step));
+    return id;
+}
+}  // namespace
+
+TEST_CASE("music material: a recording is material as soon as it is there") {
+    // In a job, which its hash may overtake, or in a direct call.
+    for (const bool job : {false, true})
+        for (const bool arrives : {false, true}) {
+            if (arrives && !job) continue;
+            CAPTURE(job);
+            CAPTURE(arrives);
+            music_fixture::PendingJobs queued;
+            Rig r(queued.options());
+            music_fixture::PendingJobs::Hold hold{queued};
+            const auto item = recordedItem(*r.app, "Take 1.wav", .25f);
+            const auto version = r.app->head().version;
+            const auto recording = *r.app->head().media.begin();
+            const auto hash = requireValue(sha256File(r.app->mediaDir() / recording.value->path));
+            auto args = Value::object(
+                {{"input", item.str()}, {"source", "emit(sample(t),0,2)"}, {"new_track", true}});
+            if (job) args["job"] = true;
+            auto result = r.run("music.write", json::writeCompact(args));
+            if (job) {
+                if (arrives)
+                    REQUIRE(r.app->history().store().updateMediaHash(recording.id, *recording.value,
+                                                                     hash, "main"));
+                hold.finish();
+                result = r.run("job.wait", json::writeCompact(result));
+                REQUIRE(result["status"] == "done");
+                result = result["result"];
+            }
+            CHECK(result["input"]["hash"] == hash);
+            CHECK(result["input"]["status"] == "current");
+            // The project has it now, in the step that recorded too, and that is no edit.
+            CHECK(r.app->head().media.find(recording.id)->hash == hash);
+            CHECK(r.app->versions().version(version)->session->media.find(recording.id)->hash ==
+                  hash);
+            CHECK(r.app->head().version == version + 1);
+            // A saved input is found by it.
+            r.run("music.check", R"({"item":")" + result["item"].asString() + R"("})");
+        }
+}
+
+TEST_CASE("music material: a check reads a recording without a hash, and an edit waits for none") {
+    Rig r;
+    const auto item = recordedItem(*r.app, "Take 1.wav", .25f);
+    const auto source = R"json(","source":"emit(sample(t),0,2)"})json";
+    auto checked = r.run("music.check", R"({"input":")" + item.str() + source);
+    CHECK(checked["input"]["status"] == "current");
+    CHECK(checked["input"]["range_hash"] == checked["input"]["current_hash"]);
+    // The range it names is the one that a guarded write reads.
+    auto args = json::parse(R"({"track":"tr_1","input":")" + item.str() + source).value();
+    args["expect_input_hash"] = checked["input"]["range_hash"];
+    r.run("music.write", json::writeCompact(args));
+    // Another take under the item is another recording.
+    const auto other = recordedItem(*r.app, "Take 2.wav", .5f);
+    args["input"] = other.str();
+    CHECK(requireError(r.call("music.write", json::writeCompact(args))).code == "music.stale");
+}
+
 TEST_CASE("music automation: the mix dips inside a gesture and undo recovers every sample") {
     Rig r;
     r.run("music.write",
