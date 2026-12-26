@@ -202,14 +202,14 @@ Result<std::unique_ptr<detail::Plan>> Engine::Impl::buildPlan(
     // path is on when a chase can change the rate.
     const detail::SyncOverrides overrides{control().syncScale_, start_.options_.anticipative,
                                           control().syncConfig_.chases()};
-    auto compiled =
-        detail::compile(session, plugins_, 0.0,
-                        start_.options_.anticipative
-                            ? std::max(start_.options_.renderBlock, start_.config_.blockSize)
-                            : start_.config_.blockSize,
-                        start_.config_.sampleRate,  // the device's rate, whatever the project's
-                        &keepLive, control().recordingMasters_,
-                        control().syncConfig_.listens() ? &overrides : nullptr);
+    auto compiled = detail::compile(
+        session, plugins_, 0.0,
+        start_.options_.anticipative
+            ? std::max(start_.options_.renderBlock, start_.config_.blockSize)
+            : start_.config_.blockSize,
+        start_.config_.sampleRate,  // the device's rate, whatever the project's
+        &keepLive, control().recordingMasters_,
+        control().syncConfig_.listens() ? &overrides : nullptr, control().replacedItems_);
     if (!compiled) return std::move(compiled).error();
     auto built = std::make_unique<detail::Plan>(std::move(*compiled));
     built->projectDir = projectDir;

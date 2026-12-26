@@ -11,6 +11,7 @@
 
 #include "launcher/clip_launch.h"
 #include "midi/midi_turns.h"
+#include "midi/player_controls.h"
 #include "playback/plan_compile.h"
 #include "playback/plan_events.h"
 #include "playback/plan_internal.h"
@@ -58,8 +59,42 @@ host::Event controlEvent(const midi::Control& c) {
     return ev;
 }
 
+namespace {
+// The controllers an item moves, where a recording silences part of it. The part before leaves them
+// at rest, since what plays there now would go on under its pedal, and the part after finds them as
+// they would be.
+class SilencedControls {
+  public:
+    void hear(const TimedEvent& e) {
+        const int kind = e.event.midi[0] & 0xf0;
+        if (e.event.kind != host::Event::Kind::Midi || kind == 0xa0) return;
+        const int number = kind == 0xb0 ? e.event.midi[1] : 0;
+        if (kind != 0xb0 || number < 120) left_.insert_or_assign({e.event.midi[0], number}, e);
+    }
+    void restAt(std::int64_t sample, std::vector<TimedEvent>& out) const {
+        for (auto [address, e] : left_) {
+            if (!PlayerControls::hasRest(e.event.midi) || PlayerControls::atRest(e.event.midi))
+                continue;
+            PlayerControls::toRest(e.event.midi);
+            e.sample = sample;
+            out.push_back(e);
+        }
+    }
+    void returnAt(std::int64_t sample, std::vector<TimedEvent>& out) const {
+        for (auto [address, e] : left_) {
+            if (PlayerControls::atRest(e.event.midi)) continue;
+            e.sample = sample;
+            out.push_back(e);
+        }
+    }
+
+  private:
+    std::map<std::pair<int, int>, TimedEvent> left_;
+};
+}  // namespace
+
 std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, double startSeconds,
-                                   double rate, bool ownInstrument) {
+                                   double rate, const Silenced& silenced, bool ownInstrument) {
     std::vector<TimedEvent> out;
     const time::TimeMap& tm = *s.timeMap;
     const std::int64_t origin = time::samplesAt(startSeconds, rate);
@@ -98,6 +133,8 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
             const double sec = tm.secondsAt(startBeat + itemBeat);
             return time::samplesAt(std::min(sec, endSec), rate) - origin;
         };
+        const bool cut = silenced.cuts(id);
+        SilencedControls before, all;
         const int reps = looping ? 1 + static_cast<int>(std::floor(
                                            (lengthBeats * rateScale + sourceOffset) / loopBeats))
                                  : 1;
@@ -121,7 +158,6 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
                 auto off = toSample(static_cast<double>(n.start + n.length) / seq.ppq, k);
                 const std::int64_t offS = std::max(*on + 1, off ? *off : *on + 1);
                 TimedEvent a;
-                a.sample = *on;
                 a.origin = {id.n,
                             it.activeTake->n,
                             take->source->n,
@@ -143,17 +179,26 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
                             .pitch);
                     a.origin.followed = true;
                 }
-                a.event.noteId = noteId;
                 a.event.velocity = model::noteStrength(n.velocity, gain);
-                out.push_back(a);
-                TimedEvent b = a;
-                b.sourceRow = 0;
-                b.turned = false;
-                b.sample = offS;
-                b.event.kind = host::Event::Kind::NoteOff;
-                b.event.velocity = n.offVelocity / 127.0;
-                out.push_back(b);
-                ++noteId;
+                const auto strike = [&](std::int64_t first, std::int64_t last) {
+                    a.sample = first;
+                    a.event.noteId = noteId++;
+                    out.push_back(a);
+                    TimedEvent b = a;
+                    b.sourceRow = 0;
+                    b.turned = false;
+                    b.sample = last;
+                    b.event.kind = host::Event::Kind::NoteOff;
+                    b.event.velocity = n.offVelocity / 127.0;
+                    out.push_back(b);
+                };
+                if (!cut) {
+                    strike(*on, offS);
+                    continue;
+                }
+                // As the two parts of the item that are left would play it.
+                if (*on < silenced.from) strike(*on, std::min(offS, silenced.from));
+                if (offS > silenced.to) strike(std::max(*on, silenced.to), offS);
             }
             for (const midi::Control& c : seq.controls) {
                 if (looping && c.tick >= seq.length) continue;
@@ -162,8 +207,17 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
                 TimedEvent ev;
                 ev.sample = *at;
                 ev.event = controlEvent(c);
+                if (cut) {
+                    if (*at < silenced.from) before.hear(ev);
+                    if (*at < silenced.to) all.hear(ev);
+                    if (*at >= silenced.from && *at < silenced.to) continue;
+                }
                 out.push_back(ev);
             }
+        }
+        if (cut) {
+            before.restAt(silenced.from, out);
+            if (silenced.to < endSample) all.returnAt(silenced.to, out);
         }
     }
     // At one sample, releases come first and strikes last.
@@ -180,8 +234,8 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
 }
 
 std::vector<TimedEvent> compileTrackEvents(const Session& s, Id track, double startSeconds,
-                                           double rate) {
-    return itemEvents(s, SessionIndex(s).items(track), startSeconds, rate);
+                                           double rate, const Silenced& silenced) {
+    return itemEvents(s, SessionIndex(s, silenced).items(track), startSeconds, rate, silenced);
 }
 
 std::size_t laneEventRoom(const Plan& p, const ParamLane& lane, std::size_t frames) {
@@ -226,7 +280,8 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
                 ownInstrument.push_back(tc.item);
                 // A clip's chain takes its player's notes (compileClipPlayers).
                 if (!tc.clipChain)
-                    tc.events = itemEvents(s, {&tc.item, 1}, p.startSeconds, p.rate, true);
+                    tc.events =
+                        itemEvents(s, {&tc.item, 1}, p.startSeconds, p.rate, p.silenced, true);
                 // Its input runs the chain's latency ahead. (Notes before the
                 // song's start are due at once at the first frame: the locate
                 // there takes them, locateTakes and rateEvents.)
@@ -248,7 +303,7 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
                 st.blockEvents.reserve(need);
             }
         }
-        n.events = itemEvents(s, index.items(n.id), p.startSeconds, p.rate);
+        n.events = itemEvents(s, index.items(n.id), p.startSeconds, p.rate, p.silenced);
         // Sends hear every MIDI item, including takes with instruments. Those
         // takes still play only their own instruments on this strip.
         for (auto& timed : n.events) {

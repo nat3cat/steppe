@@ -53,21 +53,24 @@ struct CutTail {
 // One channel of what someone is heard through and that starts afresh: a rack,
 // or a strip whose plug-ins are reset. The step from what it last played to
 // what it plays next is taken off over a fade, added to the signal, which
-// itself neither waits nor fades. After silence what comes is an onset.
+// itself neither waits nor fades. After silence what comes is an onset, unless
+// it is said to have played on unheard (`midway`).
 struct RestartTail {
     float last = 0, step = 0;
     std::uint32_t left = 0, length = 0;
     bool restarts = false;  // with the next frame
+    bool midway = false;
 
-    void restart(double rate) noexcept SUPPLE_RT {
+    void restart(double rate, bool playedOn = false) noexcept SUPPLE_RT {
         length = static_cast<std::uint32_t>(rate * kSeconds);
         restarts = true;
+        midway = playedOn;
     }
     float at(float x) noexcept SUPPLE_RT {
         if (restarts) {
             restarts = false;
             step = last - x;
-            left = last == 0 || nonFinite(step) ? 0 : length;
+            left = (last == 0 && !midway) || nonFinite(step) ? 0 : length;
         }
         if (left > 0) {
             const float g = static_cast<float>(left--) / static_cast<float>(length);
@@ -75,12 +78,14 @@ struct RestartTail {
         }
         return last = x;
     }
-    void run(float* x, std::uint32_t frames) noexcept SUPPLE_RT {
+    // `under`: what `x` was before the signal was added to it.
+    void run(float* x, std::uint32_t frames, const float* under = nullptr) noexcept SUPPLE_RT {
+        const auto below = [under](std::uint32_t i) SUPPLE_RT { return under ? under[i] : 0.0f; };
         if (!restarts && left == 0) {
-            if (frames > 0) last = x[frames - 1];
+            if (frames > 0) last = x[frames - 1] - below(frames - 1);
             return;
         }
-        for (std::uint32_t i = 0; i < frames; ++i) x[i] = at(x[i]);
+        for (std::uint32_t i = 0; i < frames; ++i) x[i] = below(i) + at(x[i] - below(i));
     }
 
   private:

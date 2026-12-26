@@ -746,6 +746,32 @@ void alignAutomation(Plan& p) {
     }
 }
 
+// The part of an item, which starts at `start`, that a recording replaces. The fades lie outside
+// of it: within it nobody hears the item.
+void silence(const Plan& p, Id item, std::int64_t start, ItemLevel& level) {
+    if (!p.silenced.cuts(item)) return;
+    level.silentFrom = double(p.silenced.from - start);
+    level.silentTo = double(p.silenced.to - start);
+    level.silentFade = std::max(1., std::round(0.005 * p.rate));
+}
+
+// Node::silence.
+void numberSilences(Plan& p, const Session& s) {
+    const auto add = [](std::uint64_t& hash, std::uint64_t value) {
+        hash = (hash ^ value) * 1099511628211u;  // FNV-1a's prime
+    };
+    for (const Id id : p.silenced.items) {
+        const model::Item* it = s.items.find(id);
+        const auto n = std::find_if(p.nodes.begin(), p.nodes.end(),
+                                    [&](const Node& node) { return it && node.id == it->track; });
+        if (n == p.nodes.end()) continue;
+        add(n->silence, id.n);
+        if (p.silenced.everywhere) continue;
+        add(n->silence, static_cast<std::uint64_t>(p.silenced.from));
+        add(n->silence, static_cast<std::uint64_t>(p.silenced.to));
+    }
+}
+
 // Take chains: the item's span, gain, pan and fades (applied after the chain).
 void prepareTakeSpans(Plan& p, const Session& s) {
     for (Node& n : p.nodes)
@@ -758,6 +784,7 @@ void prepareTakeSpans(Plan& p, const Session& s) {
             tc.start = time::samplesAt(span.startSec, p.rate) - origin + n.itemShift;
             tc.end = time::samplesAt(span.endSec, p.rate) - origin + n.itemShift;
             tc.level = levelOf(it.gainDb, take, it.fadeIn, it.fadeOut, p.rate);
+            silence(p, tc.item, tc.start - n.itemShift, tc.level);
         }
 }
 
@@ -832,6 +859,7 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
             c.loop = it.loop && !data.itemLocal;  // else the passes are in it
             c.mode = take->channelMode;
             c.level = levelOf(it.gainDb, *take, it.fadeIn, it.fadeOut, p.rate);
+            silence(p, id, c.start - n.itemShift, c.level);
             for (std::size_t k = 0; k < n.takeChains.size(); ++k) {
                 if (n.takeChains[k].item != id) continue;
                 // Through its take chain: the raw source; gain, pan and fades after it.
@@ -1097,7 +1125,8 @@ Status prepare(Plan& p, const Session& s) {
     solveLatencies(p);
     alignAutomation(p);
     prepareTakeSpans(p, s);
-    const SessionIndex index(s);
+    numberSilences(p, s);
+    const SessionIndex index(s, p.silenced);
     SUPPLE_TRY(prepareItemAudio(p, s, index));
     prepareEvents(p, s, index);
     prepareNoteSources(p, s);

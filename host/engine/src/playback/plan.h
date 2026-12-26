@@ -390,6 +390,11 @@ struct Node {
     // (Edge::cutsHere).
     bool cutsItems = false;
     std::array<CutTail, 2> itemTails{};
+    // Which of a channel's items a recording silences, and where (Plan::silenced), as a number that
+    // changes with them. A plan with another one begins with a step in what the items add, which is
+    // taken off here.
+    std::uint64_t silence = 0;
+    std::array<RestartTail, 2> silenceTails{};
     int noteTarget = -1;  // chain index receiving note events
     double volumeDb = 0.0, pan = 0.0;
     double staticGain = 1;
@@ -589,6 +594,7 @@ struct Plan {
     std::uint32_t smoothFrames = 480;  // 10 ms: ramps at plan swaps (carryMix)
     std::unique_ptr<MixSlots> mix = std::make_unique<MixSlots>();
     double startSeconds = 0.0;
+    Silenced silenced;
     std::int64_t outputLatency = 0;
     // At unity: how far past the frames it has processed an executor may already
     // have followed the loop, for the chains that run ahead of the song.

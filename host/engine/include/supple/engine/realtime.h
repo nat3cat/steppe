@@ -318,6 +318,8 @@ class Engine {
     // Main thread: masters recording their output, for the plans the next
     // load() builds. Their record taps stay while they are listed.
     void setRecordingMasters(std::vector<RecordingMaster> masters);
+    // The next load() leaves these silent, until none are given.
+    void setReplacedItems(ReplacedItems items);
     Status startRecording(std::vector<RecordTarget> targets, RecordedPunch punch = {});
     Status setRecordingPunch(RecordedPunch punch);  // model thread only, never the callback
     // Whether the recording that runs is what one started now with `targets`
@@ -332,6 +334,8 @@ class Engine {
     // now, but for the notes that still sound.
     RecordedMidiProgress recordedMidi() const;
     std::vector<RecordedTake> midiSoFar();
+    // And where in the song it has been, as the runs of a take. None before it began.
+    std::vector<RecordedSegment> recordedRuns();
     bool recording() const;
     // Tests: while held, the renderer renders nothing. Wait for its
     // acknowledgement before driving a manual backend into an underrun.

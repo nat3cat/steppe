@@ -183,6 +183,11 @@ RecordedMidiProgress Engine::Impl::recordedMidi() const {
                                     : RecordedMidiProgress{};
 }
 
+std::vector<RecordedSegment> Engine::Impl::recordedRuns() {
+    return control().recorderOwned_ ? control().recorderOwned_->runsSoFar()
+                                    : std::vector<RecordedSegment>{};
+}
+
 std::vector<RecordedTake> Engine::Impl::midiSoFar() {
     return control().recorderOwned_ ? control().recorderOwned_->midiSoFar()
                                     : std::vector<RecordedTake>{};

@@ -94,6 +94,7 @@ DeadlineReport Engine::deadlines() const { return impl_->deadlines(); }
 void Engine::setRecordingMasters(std::vector<RecordingMaster> masters) {
     impl_->setRecordingMasters(std::move(masters));
 }
+void Engine::setReplacedItems(ReplacedItems items) { impl_->setReplacedItems(std::move(items)); }
 Status Engine::startRecording(std::vector<RecordTarget> targets, RecordedPunch punch) {
     return impl_->startRecording(std::move(targets), punch);
 }
@@ -105,6 +106,7 @@ Result<std::vector<RecordedTake>> Engine::stopRecording() { return impl_->stopRe
 std::vector<RecordingError> Engine::takeRecordingErrors() { return impl_->takeRecordingErrors(); }
 RecordedMidiProgress Engine::recordedMidi() const { return impl_->recordedMidi(); }
 std::vector<RecordedTake> Engine::midiSoFar() { return impl_->midiSoFar(); }
+std::vector<RecordedSegment> Engine::recordedRuns() { return impl_->recordedRuns(); }
 bool Engine::recording() const { return impl_->recording(); }
 void Engine::holdRenderer(bool hold) { impl_->holdRenderer(hold); }
 bool Engine::awaitRendererHeld(double timeoutSeconds) {

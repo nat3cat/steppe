@@ -247,7 +247,10 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
     auto it = std::lower_bound(n.events.begin(), n.events.end(), pos,
                                [](const TimedEvent& e, std::int64_t x) { return e.sample < x; });
     n.nextEvent = static_cast<std::size_t>(it - n.events.begin());
-    if (jumps) n.chasing.restart();
+    if (jumps) {
+        n.chasing.restart();
+        n.silenceTails = {};
+    }
     // A seek relocates a launched clip (not a handoff, which continues in
     // place): a loop clip then plays by its phase before its anchor
     // (render.md). The in-callback executor's seek, once a copy of this
@@ -806,6 +809,9 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         carryInEdges(to, n, from, old);
         n.itemTails = old.itemTails;
         n.restartTails = old.restartTails;
+        n.silenceTails = old.silenceTails;
+        if (n.silence != old.silence)
+            for (RestartTail& tail : n.silenceTails) tail.restart(to.rate, true);
         carryStrip(to, n, from, old);
         carryHeldNotes(n, old);
         // A rack's plug-in stages have no voices: their notes are their

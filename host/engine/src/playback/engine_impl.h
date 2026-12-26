@@ -173,6 +173,7 @@ struct Engine::Impl {
                 shared_.counters.longestBridgedCycle_.load()};
     }
     DeadlineReport deadlines() const;
+    void setReplacedItems(ReplacedItems items) { control().replacedItems_ = std::move(items); }
     void setRecordingMasters(std::vector<RecordingMaster> masters) {
         control().recordingMasters_ = std::move(masters);
     }
@@ -183,6 +184,7 @@ struct Engine::Impl {
     std::vector<RecordingError> takeRecordingErrors();
     RecordedMidiProgress recordedMidi() const;
     std::vector<RecordedTake> midiSoFar();
+    std::vector<RecordedSegment> recordedRuns();
     bool recording() const { return control().recorderOwned_ != nullptr; }
     void holdRenderer(bool hold) {
         shared_.rendered.holdSeen_.store(false, std::memory_order_release);
@@ -702,6 +704,7 @@ struct Engine::Impl {
         RecordingSetup recordingSetup_;                    // what it was started with
         std::vector<RecordedTake> stoppedTakes_;  // main thread; retained until stopRecording()
         std::vector<RecordingMaster> recordingMasters_;  // main thread
+        ReplacedItems replacedItems_;                    // main thread
         // The song's running count since the loop moved in `epoch`, where the
         // executors count on from its start: theirs is `behind` more (what
         // earlier wraps took back), and folds by `loop` from `from` on.

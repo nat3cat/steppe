@@ -1324,6 +1324,18 @@ Result<PlacedTakes> placeTakes(model::EditTxn& t, const model::Session& s,
     return out;
 }
 
+std::vector<Id> itemsReplacedBy(const model::Session& s, const RecordedTake& r,
+                                const TransportRange& punch) {
+    std::vector<Id> out;
+    const model::Track* track = s.tracks.find(r.track);
+    if (!track || track->freeze) return out;
+    for (const ItemPlan& ip : itemsOf(r, runsOf(r, r.sampleRate), punch, r.sampleRate)) {
+        const StackTarget over = stackTarget(s, r, ip, r.sampleRate, r.isMidi);
+        out.insert(out.end(), over.pieces.begin(), over.pieces.end());
+    }
+    return out;
+}
+
 Status passBounds(const model::Session& s, const RecordedTake& r) {
     if (r.frames <= 0) return okStatus();
     auto side = detail::recordingInfo(r);

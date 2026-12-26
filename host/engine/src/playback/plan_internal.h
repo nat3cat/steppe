@@ -18,8 +18,8 @@ namespace supple::engine::detail {
 // once for a pass over the plan's nodes.
 class SessionIndex {
   public:
-    explicit SessionIndex(const Session& s);
-    // In id order.
+    explicit SessionIndex(const Session& s, const Silenced& silenced = {});
+    // In id order, without those the plan leaves out.
     std::span<const Id> items(Id track) const { return on(items_, track); }
     std::span<const Id> clips(Id track) const { return on(clips_, track); }
     // Whether an active envelope with points moves `object`.
@@ -35,7 +35,8 @@ class SessionIndex {
 // in samples from the render start (before PDC shifting). `ownInstrument`: for
 // the instruments in their takes' chains, whose audio takes the items' gain.
 std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, double startSeconds,
-                                   double rate, bool ownInstrument = false);
+                                   double rate, const Silenced& silenced,
+                                   bool ownInstrument = false);
 
 // Room in `chasing` for a start of the timeline's stream or of one of its
 // launched clips', and in a block for two: a seek or a switch at its start and

@@ -30,8 +30,9 @@ PanSettings stripPan(const model::Project& project, const model::Track& t) {
 }
 }  // namespace
 
-SessionIndex::SessionIndex(const Session& s) {
-    for (const auto& e : s.items) items_[e.value->track].push_back(e.id);
+SessionIndex::SessionIndex(const Session& s, const Silenced& silenced) {
+    for (const auto& e : s.items)
+        if (!silenced.leavesOut(e.id)) items_[e.value->track].push_back(e.id);
     for (const auto& e : s.clips) clips_[e.value->track].push_back(e.id);
     for (const auto& e : s.envelopes)
         if (e.value->active && !e.value->points.empty()) enveloped_.insert(e.value->target.object);
@@ -267,7 +268,7 @@ void compileTakeChains(Plan& p, Node& n, const Session& s, const SessionIndex& i
 // instances and modules the plan holds, sorted.
 Status compileNodes(Plan& p, const Session& s, InstancePool& pool, const std::vector<Id>& order,
                     double startSeconds, std::span<const RecordingMaster> recording) {
-    const SessionIndex index(s);
+    const SessionIndex index(s, p.silenced);
     p.nodes.resize(order.size());
     for (std::size_t i = 0; i < order.size(); ++i) {
         Node& n = p.nodes[i];
@@ -1038,7 +1039,8 @@ void fillMixSlots(Plan& p, const std::map<Id, VcaControl>& controls) {
 
 Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, std::uint32_t block,
                      double rate, const std::vector<model::Id>* keepLive,
-                     std::span<const RecordingMaster> recording, const SyncOverrides* sync) {
+                     std::span<const RecordingMaster> recording, const SyncOverrides* sync,
+                     const ReplacedItems& replaced) {
     SUPPLE_TRY(model::validateFrozenState(s));
     Plan p;
     p.sessionVersion = s.version;
@@ -1050,6 +1052,10 @@ Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, 
     p.block = block;
     p.startSeconds = startSeconds;
     p.timeMap = s.timeMap;
+    p.silenced = {
+        replaced.items, replaced.everywhere,
+        time::samplesAt(replaced.startSeconds, p.rate) - time::samplesAt(startSeconds, p.rate),
+        time::samplesAt(replaced.endSeconds, p.rate) - time::samplesAt(startSeconds, p.rate)};
     auto order = topoOrder(s);
     if (!order) return std::move(order).error();
     std::map<Id, std::size_t> index;

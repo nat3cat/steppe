@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -52,6 +53,19 @@ struct RateClipState {
     std::size_t channels() const SUPPLE_RT { return output.size(); }
 };
 
+// The items a recording will be heard instead of (Engine::setReplacedItems):
+// left out of the plan, or silent within [from, to), samples from its start.
+struct Silenced {
+    std::vector<Id> items;  // in id order
+    bool everywhere = false;
+    std::int64_t from = 0, to = 0;
+    bool leavesOut(Id item) const { return everywhere && has(item); }
+    bool cuts(Id item) const { return !everywhere && to > from && has(item); }
+
+  private:
+    bool has(Id item) const { return std::binary_search(items.begin(), items.end(), item); }
+};
+
 // How a take of an item or a clip is heard: the item's (or clip's) gain, the
 // take's gain, polarity and pan, and its fades.
 struct ItemLevel {
@@ -60,6 +74,8 @@ struct ItemLevel {
     model::FadeShape fadeInShape = model::FadeShape::Linear,
                      fadeOutShape = model::FadeShape::Linear;
     double fadeInCurve = 0, fadeOutCurve = 0;
+    // Where a recording silences it, in samples of its span, with a fade before and after.
+    double silentFrom = HUGE_VAL, silentTo = HUGE_VAL, silentFade = 1;
 
     // The fades' gain `k` samples into a span of `length`.
     double fadeAt(double k, double length) const SUPPLE_RT {
@@ -68,6 +84,8 @@ struct ItemLevel {
             fade *= model::fadeGain(fadeInShape, fadeInCurve, k / double(fadeIn));
         if (fadeOut > 0 && k >= length - double(fadeOut))
             fade *= model::fadeGain(fadeOutShape, fadeOutCurve, (length - k) / double(fadeOut));
+        if (k > silentFrom - silentFade && k < silentTo + silentFade)
+            fade *= std::max({0., silentFrom - k, k - silentTo}) / silentFade;
         return fade;
     }
 };

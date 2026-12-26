@@ -86,6 +86,8 @@ class TransportControl {
         // What plays has changed though the head has not: give the engine a plan of it.
         virtual void reloadPlan() = 0;
         virtual FollowedMaster followedMaster() const = 0;
+        // Whether a pass over an item becomes a take of it (record.set).
+        virtual bool stacksTakes() const = 0;
     };
 
     TransportControl(const AppEnv& env, AutomationWriter& automation, Client& client);
@@ -132,7 +134,8 @@ class TransportControl {
     // the position, the loop and the punch range along with the beats.
     Status load(const model::Session& session, const std::filesystem::path& folder);
     void service();  // reports recordings that fail while they run, and has their passes heard
-    // What the engine plays instead of the head, if anything: while a recording repeats the song,
+    // Before the engine gets a plan of the head. Tells it what a recording under way silences, and
+    // returns what it plays instead of the head, if anything: while a recording repeats the song,
     // its midi_overdub tracks play what they took so far, placed as the recording will leave it.
     // The project itself changes when the recording ends.
     std::optional<model::Session> heardSession();
@@ -152,6 +155,11 @@ class TransportControl {
     Status openRecording();
     Result<std::vector<RecordedInfo>> endRecording();
     void renewWait();
+    // The items the recording under way will be heard instead of, as far as it has got.
+    ReplacedItems replacedItems(const model::Session& session);
+    void replaceAnew();  // has the engine silence them if they are others than before
+    // What a recording silenced, once it is over: whether the plan has to be made anew for it.
+    bool playAllAgain();
     Status start(int countInBars);
     void beginPass();  // of automation, at playStart_
     void startPlaying(int countInBars);
@@ -183,7 +191,13 @@ class TransportControl {
     std::vector<std::filesystem::path> recordingFiles_;
     std::set<std::filesystem::path> failuresReported_;
     bool recordingMasters_ = false;  // armed masters record their output (ADR-0056)
-    bool waiting_ = false;           // a recording is open and the followed machine starts it
+    // The recording under way: takes of its tracks that may go over items, the items the engine
+    // silences for them, and from how many of its runs and which setting that followed.
+    std::vector<RecordedTake> laying_;
+    ReplacedItems replaced_;
+    std::size_t replacedRuns_ = 0;
+    bool replacedStacks_ = false;
+    bool waiting_ = false;  // a recording is open and the followed machine starts it
     // heardSession(): how much of the recording it was last made from, when, and whether it was
     // more than the head.
     RecordedMidiProgress heard_;

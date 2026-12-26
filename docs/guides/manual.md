@@ -274,10 +274,11 @@ effects on other tracks don't.
 On a track where you hear yourself, the notes you hold and the echoes of its effects go on when the song stops,
 starts or jumps. `Shift+Space` ends them.
 
-**Recording over an item adds a take to it.** You hear the new take where you recorded, and the old one before
-and after, with a short crossfade. The older takes are still there: see [Takes](#takes). To put new items on
-top instead, choose **Edit > Preferences… > Record over an item > Layer on top**. A recording that starts before
-the item, or over a locked or looped one, always makes an item of its own.
+**Recording over an item adds a take to it.** The old take is silent while you record over it. Then you hear the
+new one where you recorded, and the old one before and after, with a short crossfade. The older takes are still
+there: see [Takes](#takes). To put new items on top instead, choose
+**Edit > Preferences… > Record over an item > Layer on top**. A recording that starts before the item, or over a
+locked or looped one, always makes an item of its own.
 
 **In a loop**, each pass is a take. You can move the loop or switch it off while recording: each place gets an
 item with its own passes. **Punch in and out** records only within the punch range on the ruler.

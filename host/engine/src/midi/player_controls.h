@@ -81,6 +81,12 @@ class PlayerControls {
         const int k = index(midi);
         return k >= 0 && kRest[std::size_t(k)] == Value{midi[1], midi[2]};
     }
+    static void toRest(std::uint8_t (&midi)[3]) SUPPLE_RT {
+        if (const int k = index(midi); k >= 0) {
+            midi[1] = kRest[std::size_t(k)][0];
+            midi[2] = kRest[std::size_t(k)][1];
+        }
+    }
 
   private:
     using Value = std::array<std::uint8_t, 2>;  // the message's data bytes

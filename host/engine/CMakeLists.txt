@@ -545,6 +545,7 @@ set(_engine_test_sources
   tests/recording/test_realtime_recording.cpp
   tests/recording/test_record_start.cpp
   tests/recording/test_record_targets.cpp
+  tests/recording/test_recorded_over.cpp
   tests/recording/test_recorded_together.cpp
   tests/recording/test_recording_commit.cpp
   tests/recording/test_recording_edits.cpp

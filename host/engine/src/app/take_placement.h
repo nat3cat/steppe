@@ -42,6 +42,10 @@ struct PlacedTakes {
 // is gone or frozen is left out with a warning.
 Result<PlacedTakes> placeTakes(model::EditTxn& txn, const model::Session& session,
                                const std::vector<RecordedTake>& takes, const Placement& how);
+// The items `take` would be heard instead of where it lies over them, if placeTakes made takes of
+// what it is recorded over.
+std::vector<model::Id> itemsReplacedBy(const model::Session& session, const RecordedTake& take,
+                                       const TransportRange& punch);
 // What the recorder said about a take, naming its track and file.
 std::vector<RecordingWarning> recordingWarnings(const RecordedTake& take);
 // Whether a take's own positions lie on the timeline.

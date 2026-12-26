@@ -17,7 +17,7 @@ std::size_t laneEventRoom(const Plan& p, const ParamLane& lane, std::size_t fram
 // A track's MIDI items as timed events from `startSeconds` (plan samples,
 // unshifted), as its instrument hears them.
 std::vector<TimedEvent> compileTrackEvents(const Session& s, Id track, double startSeconds,
-                                           double rate);
+                                           double rate, const Silenced& silenced = {});
 // Structural invariant checker, also exposed to the randomized plan tests.
 Status checkStrips(const Plan& p);
 // Builds the plan's structure (nodes in topological order, edges, plugin
@@ -28,6 +28,7 @@ Status checkStrips(const Plan& p);
 // `keepLive`: tracks that stay in the live region even unmonitored (sorted).
 // `recording`: masters recording their output (ADR-0056): each gets a record
 // tap (as every armed master does) and its items are silent where it records.
+// `replaced`: the items a recording is heard instead of, silent where it says.
 // `sync`: compile the plan external sync runs (ADR-0070): with `allLive`,
 // every node in the live region; with `rate` (a chase can change the rate),
 // the master rate path on with pitch preserved and stretch converters even at
@@ -40,7 +41,7 @@ struct SyncOverrides {
 Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, std::uint32_t block,
                      double rate = 0, const std::vector<model::Id>* keepLive = nullptr,
                      std::span<const RecordingMaster> recording = {},
-                     const SyncOverrides* sync = nullptr);
+                     const SyncOverrides* sync = nullptr, const ReplacedItems& replaced = {});
 // Main thread: activates new instances, measures latencies, sizes buffers
 // and delays, compiles events and clips.
 Status prepare(Plan& p, const Session& s);

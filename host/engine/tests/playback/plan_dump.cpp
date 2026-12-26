@@ -371,11 +371,12 @@ void dumpStages(Dump& d, std::string_view a, std::string_view name,
 
 void dumpLevel(Dump& d, std::string_view a, const ItemLevel& level) {
     const auto& [gainL, gainR, fadeIn, fadeOut, fadeInShape, fadeOutShape, fadeInCurve,
-                 fadeOutCurve] = level;
+                 fadeOutCurve, silentFrom, silentTo, silentFade] = level;
     d.put(a, "gain", std::array{gainL, gainR});
     d.put(a, "fades", std::array{fadeIn, fadeOut});
     d.put(a, "fadeShapes", std::array{fadeInShape, fadeOutShape});
     d.put(a, "fadeCurves", std::array{fadeInCurve, fadeOutCurve});
+    if (silentFrom < silentTo) d.put(a, "silent", std::array{silentFrom, silentTo, silentFade});
 }
 
 void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
@@ -537,14 +538,14 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   arrangementGain, arrangementGains, launchBuf, launchReaders,
                                   launchSpares, launchWarm, clipVoices, clipWindow, postItems,
                                   itemShift, items, mix, silentFrom, silentTo, dropItems, heard,
-                                  restartTails, cutsItems, itemTails, noteTarget, volumeDb, pan,
-                                  staticGain, panSettings, panCache, type, mute, master,
-                                  decodeInput, phaseInvert, mono, utility, soloSilenced, postKeyed,
-                                  stageSlot, decoder, encoder, fader, keyEncoder, keyFader,
-                                  monitorInputs, tapeAuto, midiIn, liveHeld, live, autoVolume,
-                                  autoPan, autoMute, autoWidth, autoPanLeft, autoPanRight,
-                                  autoPanBoost, holdWidth, holdPanLeft, holdPanRight, holdPanBoost,
-                                  holdVolume, holdPan, vcas, auxPostGain, meterSlot,
+                                  restartTails, cutsItems, itemTails, silence, silenceTails,
+                                  noteTarget, volumeDb, pan, staticGain, panSettings, panCache,
+                                  type, mute, master, decodeInput, phaseInvert, mono, utility,
+                                  soloSilenced, postKeyed, stageSlot, decoder, encoder, fader,
+                                  keyEncoder, keyFader, monitorInputs, tapeAuto, midiIn, liveHeld,
+                                  live, autoVolume, autoPan, autoMute, autoWidth, autoPanLeft,
+                                  autoPanRight, autoPanBoost, holdWidth, holdPanLeft, holdPanRight,
+                                  holdPanBoost, holdVolume, holdPan, vcas, auxPostGain, meterSlot,
                                   meterGeneration, meterPeak, meterSumSq] = n;
     d.put(a, "id", n.id);
     d.put(a, "type", n.type);
@@ -650,6 +651,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
     d.put(a, "dropItems", n.dropItems);
     d.put(a, "heard", n.heard);
     d.put(a, "cutsItems", n.cutsItems);
+    if (n.silence) d.put(a, "silence", n.silence);
     d.put(a, "noteTarget", n.noteTarget);
     d.put(a, "volumeDb", n.volumeDb);
     d.put(a, "pan", n.pan);
@@ -832,7 +834,7 @@ std::string dumpPlan(const Plan& p) {
                                   rateSourceAhead, rateSourceBehind, rateSwitchDevice,
                                   rateSafeDevice, rateHorizon, rateCrossHorizon,
                                   rateControlsChanged, scalarPublication, scalarHistory,
-                                  requestedScalar, rate, smoothFrames, mix, startSeconds,
+                                  requestedScalar, rate, smoothFrames, mix, startSeconds, silenced,
                                   outputLatency, loopReach, block, timeMap, warnings, clipPlayers,
                                   follow, gestureHolds, projectDir, preparedSources, media, streams,
                                   diskMiss, instances, graph, anyLive, heldLive, rendererNodes,

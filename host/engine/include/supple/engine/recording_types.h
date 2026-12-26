@@ -51,6 +51,16 @@ struct RecordingMaster {
     double startSeconds = 0, endSeconds = 0;
 };
 
+// The items a recording under way will be heard instead of. They are silent
+// within [startSeconds, endSeconds) (the punch range), or anywhere when
+// `everywhere`, so that whoever plays doesn't hear what is being replaced.
+struct ReplacedItems {
+    std::vector<model::Id> items;  // in id order
+    bool everywhere = true;
+    double startSeconds = 0, endSeconds = 0;
+    bool operator==(const ReplacedItems&) const = default;
+};
+
 // A recorded MIDI message, where it was heard, and in which run (loop pass).
 struct RecordedMidiEvent {
     std::int64_t timeline = 0;

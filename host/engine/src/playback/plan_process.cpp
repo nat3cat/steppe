@@ -373,6 +373,7 @@ class NodeBlock {
     void playItems() SUPPLE_RT;
     void silencePunch() SUPPLE_RT;
     void cutItems() SUPPLE_RT;
+    void smoothSilence() SUPPLE_RT;
     void trackMidi() SUPPLE_RT;
     void timelineMidi() SUPPLE_RT;
     void songMidi() SUPPLE_RT;
@@ -592,6 +593,13 @@ void NodeBlock::cutItems() SUPPLE_RT {
     Stereo& into = postItems ? node.items : node.sum;
     fade(into.l, postItems ? nullptr : &node.preFx.l, node.itemTails[0]);
     fade(into.r, postItems ? nullptr : &node.preFx.r, node.itemTails[1]);
+}
+
+// The items play on where a recording begins or ends to silence them.
+void NodeBlock::smoothSilence() SUPPLE_RT {
+    if (node.postItems) return;
+    node.silenceTails[0].run(node.sum.l.data(), n, node.preFx.l.data());
+    node.silenceTails[1].run(node.sum.r.data(), n, node.preFx.r.data());
 }
 
 // This block's events in the track's MIDI stream and on its bus. Notes still
@@ -840,6 +848,7 @@ bool NodeBlock::run() SUPPLE_RT {
     for (TakeChain& tc : node.takeChains)
         if (!processTake(p, node, tc, pos, n, transport, self, loop)) return false;
     silencePunch();
+    smoothSilence();
     cutItems();
     trackMidi();
     for (Stage& st : node.chain) automate(st);

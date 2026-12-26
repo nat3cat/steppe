@@ -413,7 +413,7 @@ void Recorder::takeRuns() {
     drainInto(anchors_, anchorRing_);
     if (segments_.size() == had) return;
     runsAfterFirst_.store(segments_.size(), std::memory_order_release);
-    if (mainWake_ && !midiTracks_.empty()) mainWake_->notify();  // midiSoFar() has a new pass
+    if (mainWake_) mainWake_->notify();  // midiSoFar() and runsSoFar() have a new pass
 }
 
 void Recorder::lose(std::uint32_t frames) SUPPLE_RT {
@@ -464,6 +464,7 @@ void Recorder::drain(Track& t, std::vector<float>& scratch) {
 void Recorder::writeSidecars() {
     if (sidecars_ || !started_.load(std::memory_order_acquire)) return;
     sidecars_ = true;
+    if (mainWake_) mainWake_->notify();  // runsSoFar() has the first
     const std::int64_t start = start_.load(std::memory_order_relaxed);
     for (auto& t : tracks_) {
         // Without one the take is fine but a crash would leave it unplaced.
@@ -573,6 +574,15 @@ MidiCapture Recorder::captureOf(const MidiTrack& t, std::int64_t captured,
     c.runsFull = runsFull_.load(std::memory_order_acquire);
     c.punch = punch;
     return c;
+}
+
+std::vector<RecordedSegment> Recorder::runsSoFar() {
+    if (!started()) return {};
+    const std::int64_t start = start_.load(std::memory_order_relaxed);
+    std::vector<RecordedSegment> runs{{0, stood_ ? start + latency_ : start}};
+    std::scoped_lock lock(drainMutex_);
+    runs.insert(runs.end(), segments_.begin(), segments_.end());
+    return runs;
 }
 
 std::vector<RecordedTake> Recorder::midiSoFar() {

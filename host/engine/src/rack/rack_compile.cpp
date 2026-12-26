@@ -381,7 +381,8 @@ std::size_t moduleEventRoom(const Plan& p, const Stage& stage) {
 // A Notes module plays its source track's MIDI, as that track's instrument
 // would hear it, and room is kept for all of a block's.
 void prepareFeed(const Plan& p, const Node& n, NotesFeed& feed, const Session& s) {
-    if (feed.source) feed.events = compileTrackEvents(s, *feed.source, p.startSeconds, p.rate);
+    if (feed.source)
+        feed.events = compileTrackEvents(s, *feed.source, p.startSeconds, p.rate, p.silenced);
     for (auto& ev : feed.events) ev.sample += n.timelineShift;
     feed.chase = chaseIndexOf(feed.events);
     feed.next = streamOf(feed).cursorAt(0);

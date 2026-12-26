@@ -103,6 +103,9 @@ class Recorder {
                 runsAfterFirst_.load(std::memory_order_acquire)};
     }
     std::vector<RecordedTake> midiSoFar();
+    // Where it is recording, as the runs of a take whose device is no way off. Empty until it has
+    // captured something.
+    std::vector<RecordedSegment> runsSoFar();
     // Audio thread, before capture(): the loop it plays from here on. A run
     // that begins at a wrap says which loop's.
     void setLoop(LoopRange loop) SUPPLE_RT { playing_ = loop; }
@@ -122,7 +125,7 @@ class Recorder {
     void await(std::int64_t device) SUPPLE_RT {
         if (asked_ < 0) asked_ = device;
     }
-    bool started() const SUPPLE_RT { return started_.load(std::memory_order_relaxed); }
+    bool started() const SUPPLE_RT { return started_.load(std::memory_order_acquire); }
     // Audio thread, after the first capture(), which began at the device's frame `device`: what
     // the player held by then.
     void takeOver(const HeldMidi& held, std::int64_t device) SUPPLE_RT;
