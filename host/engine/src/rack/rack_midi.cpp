@@ -740,7 +740,7 @@ void playQueue(Node& target, Edge& edge, const Node& source, std::int64_t pos,
                std::uint32_t frames) SUPPLE_RT {
     for (std::uint32_t frame = 0; frame < frames; ++frame) {
         const bool muted = sendMuted(source, edge, pos + frame);
-        while (edge.midiCount && edge.midiQueue[edge.midiHead].sample <= pos + frame) {
+        while (edge.midiCount && edge.midiQueue[edge.midiHead].sample <= edge.midiClock + frame) {
             const auto pending = edge.midiQueue[edge.midiHead];
             edge.midiHead = (edge.midiHead + 1) % edge.midiQueue.size();
             --edge.midiCount;
@@ -767,6 +767,7 @@ void playQueue(Node& target, Edge& edge, const Node& source, std::int64_t pos,
                 emit(target, edge, static_cast<int>(c), frame, !muted);
         }
     }
+    edge.midiClock += frames;
 }
 
 }  // namespace
@@ -787,7 +788,7 @@ void addRackMidi(Plan& p, Node& target, std::int64_t pos, std::uint32_t frames,
         const bool idle = source.rack && !playing;  // a stopped rack sends nothing
         if (edge.midiRelease || edge.midiEpoch != epoch || idle) endSend(target, edge, epoch);
         if (idle) continue;
-        const std::int64_t at = pos + edge.delay.length;
+        const std::int64_t at = edge.midiClock + edge.delay.length;
         if (source.rack)
             queueNotesOut(target, edge,
                           source.rack->notesOut[static_cast<std::size_t>(edge.rackNotes)], at);
@@ -937,6 +938,7 @@ void carryEdge(Plan& to, Edge& edge, const Plan& from, const Edge& old) SUPPLE_R
         return v < 0 || source.rack ? v : post ? remapBus(source, v) : remapSlot(source, v);
     };
     edge.midiNextVoice = old.midiNextVoice;
+    edge.midiClock = old.midiClock;
     edge.midiAddresses.clear();
     for (std::size_t i = 0; i < old.midiVoices.size(); ++i) {
         const auto& v = old.midiVoices[i];

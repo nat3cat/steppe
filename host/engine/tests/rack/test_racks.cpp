@@ -3381,6 +3381,48 @@ TEST_CASE("MIDI bus: post-FX sends carry the bus after the chain, compensated" *
             }
 }
 
+TEST_CASE("MIDI sends: a delayed send plays on after a loop wrap" * doctest::description("rt")) {
+    // Behind a plug-in with latency the send holds events for 64 frames. One
+    // of the loop's last frames is still in it when the song goes back.
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
+    const Id source = addChannel(t), target = addChannel(t);
+    addFx(t, source, kGain, true);
+    addNotes(t, source, {{17, 263, 0, 60, 96, 0}, {479, 300, 0, 67, 96, 0}});
+    addFx(t, target, kSine);
+    model::Route route;
+    route.from.track = source;
+    route.to.track = target;
+    route.midi = model::MidiRouting{};
+    t.create(route);
+    const auto s = commit(t);
+    constexpr std::uint32_t kBlock = 128;
+    constexpr std::int64_t kLoop = 12000;  // ticks 0 to 480
+    for (const bool anticipative : {false, true}) {
+        CAPTURE(anticipative);
+        InstancePool pool = makePool();
+        MediaCache media;
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 5 * kLoop});
+        Engine engine(pool, media, EngineOptions{.anticipative = anticipative, .workers = 0});
+        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = kBlock}));
+        REQUIRE(engine.load(s));
+        engine.setLoop(0, double(kLoop) / 48000, true);
+        engine.play();
+        for (std::int64_t done = 0; done < 4 * kLoop;) {
+            if (anticipative) REQUIRE(engine.awaitRendered(4096));
+            const auto cycles = std::max<std::int64_t>(1, 4096 / kBlock);
+            backend.run(cycles);
+            done += cycles * kBlock;
+        }
+        const auto& heard = backend.capture().channels[0];
+        for (const std::size_t pass : {0, 1, 2}) {
+            const std::size_t from = engine.outputLatency() + pass * kLoop + 425;
+            CHECK(engine_fixture::peakOf(heard, from, from + 6000) > 0.05);  // its first note
+        }
+        CHECK(engine.processErrors() == 0);
+        engine.stop();
+    }
+}
+
 TEST_CASE(
     "carries pair what the pairwise scans paired: MIDI sends, a live region, reordered nodes") {
     // The soak's sequences (test_plan_soak.cpp) have no MIDI send and no live

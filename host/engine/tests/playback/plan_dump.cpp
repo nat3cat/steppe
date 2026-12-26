@@ -706,9 +706,9 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
                                   rackIn, rackOut, rackLatency, rackPadding, rackSend, homeMute,
                                   homeSilenced, rackHome, modVolume, midi, rackNotes, midiNotes,
                                   midiFrom, midiTo, midiSourceBase, midiQueue, midiHead, midiCount,
-                                  midiVoices, midiAddresses, midiReconcile, midiNextVoice,
-                                  midiEpoch, midiStarted, midiRelease, midiMuted, frontier, ring,
-                                  frontierBuf] = e;
+                                  midiClock, midiVoices, midiAddresses, midiReconcile,
+                                  midiNextVoice, midiEpoch, midiStarted, midiRelease, midiMuted,
+                                  frontier, ring, frontierBuf] = e;
     d.put(a, "from", static_cast<std::uint64_t>(e.from));
     d.put(a, "to", static_cast<std::uint64_t>(e.to));
     d.put(a, "fromId", e.fromId);

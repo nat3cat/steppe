@@ -165,6 +165,8 @@ struct Edge {
     // (Node::midiInput).
     bool midi = false;
     int rackNotes = -1, midiNotes = -1, midiFrom = 0, midiTo = 0, midiSourceBase = 0;
+    // `sample` counts by `midiClock`, not by the song, which a loop or a seek
+    // takes back while an event is still on its way.
     struct MidiPending {
         std::int64_t sample = 0;
         host::Event event;
@@ -177,6 +179,7 @@ struct Edge {
     };
     std::vector<MidiPending> midiQueue;
     std::size_t midiHead = 0, midiCount = 0;
+    std::int64_t midiClock = 0;  // the frames it has played: what waits is due by this count
     std::vector<MidiVoice> midiVoices;
     std::vector<int> midiAddresses;  // adoption: the delivered ones, for a Notes destination
     bool midiReconcile = false;
