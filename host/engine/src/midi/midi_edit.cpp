@@ -288,10 +288,14 @@ Status NoteEditor::quantizeNote(midi::Note& note) const {
     const double strength = std::clamp(op_->strength.value_or(1.0), 0.0, 1.0);
     // The project's grid: project beats snap, not item beats, at the note's place in
     // the roll (a looped item's roll wraps start_offset: the frame's shift).
+    const bool fromSong = op_->gridFrom.value_or(GridFrom::Song) == GridFrom::Song;
+    const time::BarGrid bars(*s_.timeMap, grid);
     const auto snapped = [&](std::int64_t tick) {
         const double beat = f.beatOf(tick);
         const double project = f.itemPosition + beat + f.shift;
-        return tickAt(beat + (std::round(project / grid) * grid - project) * strength);
+        const double line =
+            fromSong ? std::round(project / grid) * grid : bars.nearestLine(project);
+        return tickAt(beat + (line - project) * strength);
     };
     const std::int64_t start = std::max<std::int64_t>(0, snapped(note.start));
     if (op_->ends.value_or(false)) note.length = snapped(note.start + note.length) - start;

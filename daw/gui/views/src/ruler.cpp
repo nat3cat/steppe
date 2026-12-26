@@ -551,10 +551,7 @@ const Ruler::Marker* Ruler::markerAt(float x) const {
     return hit;
 }
 
-double Ruler::snapBeat(double beat) const {
-    const double grid = view_.gestures().gridBeats();
-    return std::round(beat / grid) * grid;
-}
+double Ruler::snapBeat(double beat) const { return view_.gestures().snap(beat, false); }
 
 double Ruler::gridBeat(float x) const {
     return snapBeat(view_.session().timeMap->beatAt(std::max(0.0, view_.timeAt(x))));

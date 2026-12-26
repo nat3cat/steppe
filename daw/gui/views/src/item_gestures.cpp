@@ -8,6 +8,7 @@
 #include "supple/model/active_take.h"
 #include "supple/model/freeze.h"
 #include "supple/model/groups.h"
+#include "supple/time/bar_grid.h"
 #include "supple/ui/canvas.h"
 #include "supple/ui/root.h"
 #include "supple/views/arrange.h"
@@ -212,8 +213,18 @@ double ItemGestures::beatAtX(float x) const {
 
 double ItemGestures::snap(double beat, bool free) const {
     if (free) return beat;
-    const double g = gridBeats();
-    return std::round(beat / g) * g;
+    const time::TimeMap& map = *view_.session().timeMap;
+    const double step = gridBeats();
+    const int bar = map.barBeat(beat).bar;
+    const double length = map.barLength(bar);
+    if (step <= 1 || (step < length && std::fmod(length, step) == 0))
+        return time::BarGrid(map, step).nearestLine(beat);
+    // Zoomed out: the bar lines that are drawn. Steps that would stop inside a bar of an odd
+    // length are none.
+    const int bars = view_.lanes().grid().stride;
+    const int first = bar - ((bar - 1) % bars + bars) % bars;
+    const double before = map.beatOfBar(first), after = map.beatOfBar(first + bars);
+    return beat - before < after - beat ? before : after;
 }
 
 std::optional<ItemGestures::Hit> ItemGestures::hit(ui::Point p) const {

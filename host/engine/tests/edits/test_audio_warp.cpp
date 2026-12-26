@@ -388,6 +388,34 @@ TEST_CASE("audio warp split keeps the source map and source offset aligned") {
     CHECK(model::audioSourceAt(*h.app->head().takes.find({model::Kind::Take, 2}), 0) ==
           doctest::Approx(.9));
 }
+TEST_CASE("audio quantization counts the grid from each bar") {
+    WarpHost h;
+    // At 120 BPM bar 2 of 7/16 starts at beat 1.75, 0.875 s in.
+    h.run("timesig.set", R"({"bar":1,"meter":"7/16"})");
+    h.run("take.hits.set", R"({"take":"tk_1","positions":[0.3,0.86]})");
+    const auto start = h.app->head();
+    const auto places = [](const model::Session& s) {
+        std::vector<double> out;
+        const auto& markers = s.takes.find({model::Kind::Take, 1})->stretchMarkers;
+        for (std::size_t i = 1; i + 1 < markers.size(); ++i) out.push_back(markers[i].itemPos);
+        return out;
+    };
+    h.run("audio.quantize", R"({"items":["it_1"],"grid":0.5})");
+    CHECK(places(h.app->head()) == std::vector<double>{.25, .875});
+    // A step recorded before the grid counted from the bars does what it did.
+    const auto* made = h.app->versions().version(h.app->head().version);
+    auto steps = made->txn.invocations;
+    REQUIRE(steps.size() == 1);
+    REQUIRE(steps[0].args.find("grid_from"));
+    CHECK(steps[0].args.find("grid_from")->asString() == "bar");
+    steps[0].args.asObject().erase("grid_from");
+    const auto old =
+        requireValue(h.app->history().replay(h.registry, start, steps, made->id + 1)).session;
+    CHECK(places(old) == std::vector<double>{.25, .75});
+    REQUIRE(h.app->history().undo());
+    h.run("audio.quantize", R"({"items":["it_1"],"grid":0.5,"grid_from":"song"})");
+    CHECK(places(h.app->head()) == std::vector<double>{.25, .75});
+}
 TEST_CASE("audio quantization swings beat targets and preserves failed edits") {
     WarpHost h;
     h.run("take.hits.set", R"({"take":"tk_1","positions":[0.15,0.28]})");

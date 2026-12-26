@@ -99,9 +99,14 @@ void MidiEditor::duplicate() {
         first = std::min(first, state_.notes[i].start);
         end = std::max(end, state_.notes[i].start + state_.notes[i].length);
     }
-    // After the selection, on the grid.
-    const double span =
-        std::max(state_.grid, std::ceil((end - first) / state_.grid - 1e-9) * state_.grid);
+    // After the selection, on the grid: by the steps it takes, or whole bars where these
+    // are less, as a full bar is in a metre the step does not divide.
+    const auto rounded = [&](double step) {
+        return std::max(1.0, std::ceil((end - first) / step - 1e-9)) * step;
+    };
+    const time::TimeMap& map = *state_.timeMap;
+    const double bar = map.barLength(map.barBeat(state_.itemPosition + first).bar);
+    const double span = std::min(rounded(state_.grid), rounded(bar));
     json::Value ops = json::Value::array();
     for (std::size_t i : state_.selected) {
         const RollNote& n = state_.notes[i];

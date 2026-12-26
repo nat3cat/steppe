@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "commands/grid_args.h"
 #include "midi/midi_context.h"
 #include "midi/midi_target.h"
 #include "midi/midi_words.h"
@@ -65,6 +66,7 @@ struct MidiOp {
     std::optional<std::int64_t> velocityDelta;
     // quantize
     std::optional<double> grid, strength;
+    std::optional<GridFrom> gridFrom;
     std::optional<bool> ends;
     // cc.set / cc.clear and poly_pressure.set / poly_pressure.clear
     std::optional<std::int64_t> number;

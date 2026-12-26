@@ -136,7 +136,7 @@ bool BarStrip::dragPoint(const ui::PointerEvent& e) {
     if (e.type == T::Move) {
         const Geometry g = geometry();
         double to = std::max(0.0, from_ + g.beatOf(e.pos.x) - g.beatOf(pressX_));
-        if (s_.snap && s_.grid > 0) to = std::round(to / s_.grid) * s_.grid;
+        if (s_.snap && s_.grid > 0) to = s_.lines(s_.grid).nearestLine(to);
         moved_ = moved_ || std::abs(e.pos.x - pressX_) >= 3;
         if (to != draft_ || moved_) invalidate();
         draft_ = to;
@@ -172,7 +172,7 @@ bool BarStrip::pressRows(const ui::PointerEvent& e) {
         return beat;
     };
     const double at = std::max(0.0, s_.itemPosition + geometry().beatOf(e.pos.x));
-    const double gridBeat = s_.grid > 0 ? std::round(at / s_.grid) * s_.grid : at;
+    const double gridBeat = s_.grid > 0 ? s_.lines(s_.grid).nearestLine(at) : at;
     // A timeline item's take: its own row's chords are dragged,
     // double-clicked and right-clicked as a clip's, each edit one take.set
     // {context}.

@@ -236,6 +236,18 @@ TEST_CASE("peers that loop keep their phase over every pass") {
     CHECK(peak(song.played(both, 4)) < 1e-5);
 }
 
+TEST_CASE("a loop of a bar in an odd metre is quantized to the bar") {
+    // Bars of 7/16 last 0.875 s, and the audio a little less.
+    auto sound = drums({.012, .26, .51});
+    sound.channels[0].resize(41500);
+    Loop song(sound, 7);
+    song.run("timesig.set", R"({"bar":1,"meter":"7/16"})");
+    song.run("take.hits.set",
+             R"({"take":")" + song.take.str() + R"(","positions":[0.012,0.26,0.51]})");
+    song.run("audio.quantize", R"({"grid":0.5,"items":[")" + song.item.str() + R"("]})");
+    CHECK(model::AudioWarpMap(song.taken(), song.loop()).passSeconds() == doctest::Approx(.875));
+}
+
 TEST_CASE("quantizing a loop puts the hits of every pass on the grid") {
     // A second and a bit: a pass is 2.06 beats.
     auto sound = drums({.012, .27, .52, .77});

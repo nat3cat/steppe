@@ -6,6 +6,7 @@
 #include <limits>
 
 #include "commands/command_helpers.h"
+#include "commands/grid_args.h"
 #include "commands/owner_args.h"
 #include "items/audio_args.h"
 #include "supple/model/audio_warp.h"
@@ -17,11 +18,12 @@ struct QuantizeArgs {
     std::vector<std::string> items;
     double grid = .25, strength = 1, swing = 0, crossfade = .005;
     std::string mode = "warp", reference, hits = "reference";
+    std::optional<GridFrom> gridFrom;
 };
 
-// The grid line nearest to `beat`, the earlier of two; swing moves every second line
-// late.
-double nearestLine(double beat, double grid, double swing) {
+// The line nearest to `beat` of a grid counted from the song's start, the earlier of two;
+// swing moves every second line late.
+double nearestSongLine(double beat, double grid, double swing) {
     const auto base = std::floor(beat / (2 * grid)) * 2;
     double best = base * grid, distance = std::abs(beat - best);
     for (int i = -2; i <= 3; ++i) {
@@ -162,6 +164,26 @@ class HitQuantizer {
         return {};
     }
 
+    bool fromSong() const { return args_.gridFrom.value_or(GridFrom::Song) == GridFrom::Song; }
+
+    double nearestLine(double beat) const {
+        if (fromSong()) return nearestSongLine(beat, args_.grid, args_.swing);
+        return time::BarGrid(*s_.timeMap, args_.grid, args_.swing).nearestLine(beat);
+    }
+
+    // The length nearest to a pass of `beats` from beat `at` that puts the next pass's hits
+    // on the lines as well.
+    double passOnGrid(double at, double beats) const {
+        // Swing moves every second line: a pass of an odd number would swing the others.
+        const double step = args_.swing > 0 ? 2 * args_.grid : args_.grid;
+        const double steps = std::round(beats / step) * step;
+        if (fromSong()) return steps;
+        // Whole bars do too, where the step does not divide one.
+        const double bar = s_.timeMap->barLength(s_.timeMap->barBeat(at).bar);
+        const double bars = std::max(1.0, std::round(beats / bar)) * bar;
+        return std::abs(bars - beats) <= std::abs(steps - beats) ? bars : steps;
+    }
+
     Error collision() const {
         return Error("audio.collision", "quantized hits collide or reach the item boundary",
                      "/grid", "use a finer grid or lower strength");
@@ -173,8 +195,7 @@ class HitQuantizer {
         double previous = warpsLoop() ? -std::numeric_limits<double>::infinity() : 0;
         for (double hit : hits_) {
             const double beat = s_.timeMap->beatAt(start_ + hit);
-            const double moved =
-                beat + args_.strength * (nearestLine(beat, args_.grid, args_.swing) - beat);
+            const double moved = beat + args_.strength * (nearestLine(beat) - beat);
             const double target = s_.timeMap->secondsAt(moved) - start_;
             if (target <= previous + apart || (!warpsLoop() && target >= length_))
                 return collision();
@@ -184,9 +205,7 @@ class HitQuantizer {
         if (!warpsLoop()) return {};
         const double first = s_.timeMap->beatAt(start_);
         const double beats = s_.timeMap->beatAt(start_ + pass_) - first;
-        // Swing moves every second line: a pass of an odd number would swing the others.
-        const double step = args_.swing > 0 ? 2 * args_.grid : args_.grid;
-        const double moved = beats + args_.strength * (std::round(beats / step) * step - beats);
+        const double moved = beats + args_.strength * (passOnGrid(first, beats) - beats);
         newPass_ = s_.timeMap->secondsAt(first + moved) - start_;
         if (targets_.front() + newPass_ <= targets_.back() + apart) return collision();
         if (args_.strength == 1 && length_ > newPass_ &&
@@ -316,11 +335,15 @@ void registerAudioQuantizeCommand(cmd::Registry& registry) {
         "Consumes stored source hits. Detect absent/stale hits with take.hits.detect. Aligned "
         "items share one timing map; warp mode jointly processes their channels. Slice mode "
         "requires unwarped input; strength 0 splits without moving hits. Items that loop share the "
-        "map of one pass, whose length goes to the grid as well, so that every pass is on it.";
+        "map of one pass, whose length goes to the grid as well, so that every pass is on it. The "
+        "grid counts its steps, and the pairs swing moves, from each bar's start, so every bar "
+        "line "
+        "is on it in any metre; grid_from song counts from beat 0.";
     c.args = schema::object<QuantizeArgs>("audio_quantize")
                  .field("items", &QuantizeArgs::items,
                         schema::arrayOf(timelineItemArg()).minItems(1).maxItems(128))
                  .field("grid", &QuantizeArgs::grid, schema::number().range(1. / 1024, 1024))
+                 .field("grid_from", &QuantizeArgs::gridFrom, gridFromArg())
                  .field("strength", &QuantizeArgs::strength, schema::number().range(0, 1))
                  .defaultValue(1.)
                  .field("swing", &QuantizeArgs::swing, schema::number().range(0, 1))
@@ -342,6 +365,10 @@ void registerAudioQuantizeCommand(cmd::Registry& registry) {
          "song_with_hits"},
         {"Split without moving", j(R"({"items":["it_1"],"grid":0.25,"mode":"slice","strength":0})"),
          j(R"("<any>")"), "song_with_hits"}};
+    c.resolve = [](QuantizeArgs& a, Context& ctx) -> Status {
+        resolveGridFrom(a.gridFrom, ctx);
+        return {};
+    };
     c.run = [](const QuantizeArgs& a, Context& ctx) { return HitQuantizer(a, ctx).run(); };
     addAudioCommand(registry, std::move(c));
 }

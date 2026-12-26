@@ -96,6 +96,44 @@ TEST_CASE_FIXTURE(AppRig,
     CHECK(r->find("cc")->size() == 2);
 }
 
+TEST_CASE_FIXTURE(AppRig, "midi.edit quantize counts the grid from each bar") {
+    setupFixture(*app, d, "song_with_item");
+    run("timesig.set", R"({"bar":1,"meter":"7/8"})");
+    run("item.set", R"({"item":"it_1","position":0})");
+    // The downbeat of bar 2 is at 3.5; the note at 2.9 is a little early.
+    run("midi.write",
+        R"({"item":"it_1","notation":"meter 7/8; voice v; 1: C4:q D4:q E4:q F4:e | 2: G4:q r:*"})");
+    run("midi.edit", R"({"item":"it_1","ops":[{"op":"resize","notes":[3],"start_delta":-0.1}]})");
+    const model::Session start = app->head();
+    const auto starts = [&](const model::Session& s) {
+        std::vector<double> out;
+        const auto& take = *s.takes.find(*s.items.find({model::Kind::Item, 1})->activeTake);
+        const midi::Sequence& sequence = s.midi.find(*take.source)->sequence;
+        for (const midi::Note& n : sequence.notes)
+            out.push_back(static_cast<double>(n.start) / static_cast<double>(sequence.ppq));
+        return out;
+    };
+    using Starts = std::vector<double>;
+    REQUIRE(starts(start) == Starts{0, 1, 2, 2.9, 3.5});
+    run("midi.edit", R"({"item":"it_1","ops":[{"op":"quantize","grid":1}]})");
+    CHECK(starts(app->head()) == Starts{0, 1, 2, 3, 3.5});
+    // A step recorded before the grid counted from the bars does what it did.
+    const auto* made = app->versions().version(app->head().version);
+    auto steps = made->txn.invocations;
+    REQUIRE(steps.size() == 1);
+    json::Value& op = steps[0].args["ops"].asArray()[0];
+    REQUIRE(op.find("grid_from"));
+    CHECK(op.find("grid_from")->asString() == "bar");
+    op.asObject().erase("grid_from");
+    const auto old = [&] {
+        return requireValue(app->history().replay(registry, start, steps, made->id + 1)).session;
+    };
+    CHECK(starts(old()) == Starts{0, 1, 2, 3, 4});
+    REQUIRE(app->history().undo());
+    run("midi.edit", R"({"item":"it_1","ops":[{"op":"quantize","grid":1,"grid_from":"song"}]})");
+    CHECK(starts(app->head()) == Starts{0, 1, 2, 3, 4});
+}
+
 TEST_CASE_FIXTURE(AppRig, "track.add: numbered names by type and the app's default monitoring") {
     auto add = [&](const char* args) {
         auto r = requireValue(d.execute({"track.add", j(args), kTest}));

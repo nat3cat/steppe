@@ -22,6 +22,7 @@
 #include "supple/harmony/harmony.h"
 #include "supple/midi/midi.h"
 #include "supple/model/session.h"
+#include "supple/time/bar_grid.h"
 #include "supple/ui/geometry.h"
 #include "supple/ui/theme.h"
 #include "supple/views/envelope_edit.h"
@@ -182,6 +183,8 @@ struct RollModel {
     };
     std::optional<Wave> wave;
 
+    // The song's bars, which a clip counts from its own start.
+    std::shared_ptr<const time::TimeMap> timeMap = std::make_shared<const time::TimeMap>();
     std::vector<double> barLines;  // project beats of the bars around the item
     int firstBar = 1;              // the project bar they start with
 
@@ -344,7 +347,7 @@ struct RollState : RollModel {
     struct CcStroke {
         Stroke stroke;  // on the project's grid lines, or in 1/960 beats off the grid
         bool erasing = false, snapped = true;
-        double step = 0.25;  // beats between the grid lines
+        double step = 0.25;  // the grid's, in beats
     };
     std::optional<CcStroke> ccStroke;
     std::uint64_t gestureVersion = 0;  // the session's when it began
@@ -357,6 +360,8 @@ struct RollState : RollModel {
     }
 
     double snapBeat(double itemBeat) const;  // to the project grid when snapping
+    // The grid's lines in project beats, every `step` from each bar's start.
+    time::BarGrid lines(double step) const { return {*timeMap, step}; }
     // An audio clip's snap grid in seconds: the finest of 0.01, 0.02, 0.05,
     // 0.1, 0.2, 0.5, 1 s... at least 20 px wide at the zoom.
     double audioGrid() const;

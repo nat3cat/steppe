@@ -105,10 +105,12 @@ void Roll::paint(ui::Canvas& c) {
     // Grid: project grid lines, beats, bars.
     const double first = g.beatOf(b.x), last = g.beatOf(b.right());
     if (s_.grid > 0 && s_.grid * s_.pixelsPerBeat >= 6) {
-        const double p0 = std::floor((s_.itemPosition + first) / s_.grid) * s_.grid;
-        for (double p = p0; p - s_.itemPosition <= last; p += s_.grid) {
+        const time::BarGrid lines = s_.lines(s_.grid);
+        for (double p = lines.lineBefore(s_.itemPosition + first); p - s_.itemPosition <= last;
+             p = lines.lineAfter(p)) {
             const float x = g.xOf(p - s_.itemPosition);
-            const bool beat = std::abs(p - std::round(p)) < 1e-9;
+            const double inBar = s_.timeMap->barBeat(p).quarters;
+            const bool beat = std::abs(inBar - std::round(inBar)) < 1e-9;
             c.fillRect({x, b.y, 1, b.h}, t.color("rule").withAlpha(beat ? 0.9f : 0.4f));
         }
     }
@@ -443,7 +445,7 @@ bool Roll::press(const ui::PointerEvent& e) {
 
 // A new note in the row pressed, from the grid line before.
 void Roll::pencil(double beat, int pitch) {
-    const double line = std::floor((s_.itemPosition + beat) / s_.grid) * s_.grid - s_.itemPosition;
+    const double line = s_.lines(s_.grid).lineBefore(s_.itemPosition + beat) - s_.itemPosition;
     const double at = std::max(0.0, s_.snap ? line : beat);
     // The sounding view draws where notes sound: the note written is the one
     // that sounds as the row clicked there.

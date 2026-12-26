@@ -1267,6 +1267,53 @@ TEST_CASE("MIDI notation follows project meters at the item's placement") {
     CHECK(f.notes().size() == 4);
 }
 
+TEST_CASE("MIDI editor: in 7/8 notes are drawn, dragged, quantized and copied by the bar lines") {
+    Fixture f;
+    REQUIRE(f.ok);
+    f.exec("timesig.set", R"({"bar":1,"meter":"7/8"})");
+    // Bar 3 starts at beat 7, bar 4 at 10.5: the item is bars 3 and 4.
+    f.exec("item.set", R"({"item":")" + f.item + R"(","position":7,"length":7})");
+    f.exec("midi.edit", R"({"item":")" + f.item + R"(","ops":[{"op":"remove","notes":[1,2,3]}]})");
+    REQUIRE(f.editor->open(f.item));
+    f.frame();
+    auto& s = f.editor->state();
+    s.grid = 1;
+    s.lastLength = 0.5;
+    const auto starts = [&] {
+        std::vector<double> out;
+        const json::Value notes = f.notes();
+        for (const auto& n : notes.asArray()) out.push_back(n.find("start")->asDouble());
+        return out;
+    };
+    using Starts = std::vector<double>;
+    REQUIRE(starts() == Starts{0});
+    f.click(f.at(3.9, 65), {.clicks = 2});
+    CHECK(starts() == Starts{0, 3.5});
+    f.drag(f.at(3.75, 65), f.at(4.6, 65));
+    CHECK(starts() == Starts{0, 4.5});
+    f.drag(f.at(4.75, 65), f.at(3.8, 65));
+    CHECK(starts() == Starts{0, 3.5});
+    // Quantizing keeps the downbeat of bar 4.
+    s.selected.clear();
+    f.editor->quantize();
+    CHECK(starts() == Starts{0, 3.5});
+    // A bar of notes is copied to the next bar.
+    f.exec("midi.edit", R"({"item":")" + f.item +
+                            R"(","ops":[{"op":"remove","notes":[1]},{"op":"add","pitch":64,)" +
+                            R"("start":3,"length":0.5}]})");
+    f.frame();
+    f.editor->selectAll();
+    f.editor->duplicate();
+    CHECK(starts() == Starts{0, 3, 3.5, 6.5});
+    // A controller stroke has a point on every line it goes over.
+    const ui::Rect lane = f.root->find("midi.cc")->bounds();
+    f.drag({f.at(2.1, 60).x, lane.y + 10}, {f.at(4.6, 60).x, lane.y + 10});
+    Starts points;
+    const json::Value cc = f.exec("midi.notes", R"({"item":")" + f.item + R"("})")["cc"];
+    for (const auto& c : cc.asArray()) points.push_back(c.find("beat")->asDouble());
+    CHECK(points == Starts{2, 3, 3.5, 4.5});
+}
+
 TEST_CASE("MIDI editor: a snapped drag on a fast take reaches its exact source tick") {
     Fixture f;
     REQUIRE(f.ok);

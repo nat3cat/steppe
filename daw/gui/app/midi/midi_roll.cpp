@@ -221,7 +221,9 @@ void loadSounding(RollModel& m, const std::shared_ptr<const model::Session>& ses
     };
 }
 
-void loadBars(RollModel& m, const time::TimeMap& map) {
+void loadBars(RollModel& m, std::shared_ptr<const time::TimeMap> timeMap) {
+    const time::TimeMap& map = *timeMap;
+    m.timeMap = std::move(timeMap);
     m.firstBar = std::max(1, map.barBeat(std::max(0.0, m.itemPosition - kAround)).bar);
     for (int bar = m.firstBar; bar < m.firstBar + kMostBars; ++bar) {
         const double at = map.beatOfBar(bar);
@@ -455,7 +457,7 @@ Result<RollModel> loadRoll(const model::Session& session, const std::string& ite
     loadPlaces(m, held, *owner, *id);
     if (!m.clip && owner->take->follow != model::ClipFollow::None)
         loadSounding(m, held, *owner, *id, options.pass);
-    loadBars(m, *session.timeMap);
+    loadBars(m, session.timeMap);
     if (m.clip)
         loadClipContext(m, *owner->clip);
     else
@@ -603,8 +605,7 @@ double RollState::snapBeat(double itemBeat) const {
     // zoom (audioGrid), not the project's beats.
     if (snap && audio) return std::round(itemBeat / audioGrid()) * audioGrid();
     if (!snap || grid <= 0) return itemBeat;
-    const double project = itemPosition + itemBeat;
-    return std::round(project / grid) * grid - itemPosition;
+    return lines(grid).nearestLine(itemPosition + itemBeat) - itemPosition;
 }
 
 }  // namespace supple::gui

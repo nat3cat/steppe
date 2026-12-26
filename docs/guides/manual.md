@@ -289,7 +289,7 @@ let go.
 | Drag an upper corner | Fade; Ctrl-click the fade for another shape |
 | Alt-drag it | Move the sound inside it |
 | Alt-drag its right end | Stretch audio to fit |
-| Hold Shift | Ignore the grid, which gets finer as you zoom in |
+| Hold Shift | Ignore the grid, which starts at each bar and gets finer as you zoom in |
 | Drag past the edge of the window | Scroll |
 
 | Key | |

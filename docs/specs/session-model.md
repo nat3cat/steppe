@@ -59,6 +59,11 @@ beat but lasts in seconds. A beat is a quarter note, whatever the meter.
 have a closed form. Positions become samples only when a plan is made, by `round_half_even(seconds × rate)`. Before
 that nothing is rounded, so a session at another sample rate is the same session.
 
+**A grid counts from each bar's start** (`supple::time::BarGrid`), for snapping, for quantizing and for the lines drawn, so
+every bar line is on it whatever the meter. A step that does not divide the bar leaves a short one at its end: quarters in
+7/8 are at 0, 1, 2, 3 and 3.5. `midi.edit` and `audio.quantize` can count from beat 0 of the song instead (`grid_from`), as
+a step recorded without the argument did.
+
 Every edit checks that positions, ends and lengths stay finite and countable: as bars, and as samples at the project's
 rate and the device's, with room for blocks, render-ahead and compensation (`model::validateNumeric`).
 

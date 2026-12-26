@@ -367,8 +367,10 @@ void addMidiEdit(cmd::Registry& registry) {
         "remove {notes}; move {notes, beats?, semitones?}; "
         "resize {notes, length? | length_delta? | start_delta?}; velocity {notes, velocity? "
         "and/or velocity_delta?}; quantize {notes? (all), grid (beats, on the project's grid, "
-        "at "
-        "the note's place in the item's roll), strength? 0-1, ends?}; cc.set {number, points "
+        "at the note's place in the item's roll), grid_from? (bar: lines count from each bar's "
+        "start, so every bar line is one in any metre; song: from beat 0. A clip counts the "
+        "song's bars from its own start), "
+        "strength? 0-1, ends?}; cc.set {number, points "
         "[{beat, "
         "value}], channel?}; cc.clear "
         "{number, from?, to?, channel?}. poly_pressure.set {pitch, channel?, points:[{beat, "
@@ -446,6 +448,7 @@ void addMidiEdit(cmd::Registry& registry) {
             .field("keep_others", &MidiOp::keepOthers)
             .field("settings", &MidiOp::settings, schema::arrayOf(turn).maxItems(64))
             .field("grid", &MidiOp::grid, schema::number().exclusiveMin(0))
+            .field("grid_from", &MidiOp::gridFrom, gridFromArg())
             .field("strength", &MidiOp::strength, schema::number().range(0, 1))
             .field("ends", &MidiOp::ends)
             .field("number", &MidiOp::number, schema::integer().range(0, 127))
@@ -471,6 +474,11 @@ void addMidiEdit(cmd::Registry& registry) {
         {"Move the first note up two degrees of C major",
          j(R"({"item": "it_1", "ops": [{"op": "transpose_degrees", "notes": [0], "degrees": 2, "key": "C major"}]})"),
          j(R"({"notes": "<any>"})"), "song_with_item"}};
+    c.resolve = [](EditArgs& a, Context& ctx) -> Status {
+        for (MidiOp& op : a.ops)
+            if (op.op == OpKind::Quantize) resolveGridFrom(op.gridFrom, ctx);
+        return {};
+    };
     c.run = [args = c.args](const EditArgs& request, Context& ctx) -> Result<json::Value> {
         const model::Session s = app(ctx).view();
         auto t = midiTarget(s, request.item);

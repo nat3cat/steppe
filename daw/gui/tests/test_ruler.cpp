@@ -279,6 +279,24 @@ TEST_CASE("ruler: enabled reversed selection, tiny drag and grid at different zo
     CHECK(f.history() == n);
 }
 
+TEST_CASE("ruler: a loop drawn in 3/4 is the bars it is drawn over, zoomed out too") {
+    RulerFixture f;
+    f.exec("timesig.set", json::Value::object({{"bar", 1}, {"meter", "3/4"}}));
+    for (const double zoom : {24., 12., 6.}) {  // a step of 1, of 2 and of 4 beats
+        auto v = f.view->viewport();
+        v.pixelsPerSecond = zoom;
+        f.view->setViewport(v);
+        f.sync();
+        CAPTURE(f.view->gestures().gridBeats());
+        for (const int bar : {2, 3, 4}) {
+            f.loop(90, 93, false);  // out of the way
+            f.drag(f.at(3 * (bar - 1)), f.at(3 * (bar + 1)));
+            CHECK(f.app->transport().loop().start == doctest::Approx(1.5 * (bar - 1)));
+            CHECK(f.app->transport().loop().end == doctest::Approx(1.5 * (bar + 1)));
+        }
+    }
+}
+
 TEST_CASE("ruler: marker key, snapped and free drags, rename, cancel and removal") {
     RulerFixture f;
     CHECK(f.actions->keymap().conflicts().empty());

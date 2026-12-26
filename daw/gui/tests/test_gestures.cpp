@@ -182,6 +182,41 @@ TEST_CASE("arrange gestures: select, move (snapped, free, across tracks), trim, 
     CHECK(f.item(b).position == posB);
 }
 
+TEST_CASE("arrange gestures: an item lands on the bar lines drawn, whatever the metre") {
+    Fixture f;
+    if (!f.ok) return;
+    const auto meter = [&](int bar, const char* value) {
+        REQUIRE(f.dispatcher->execute(
+            {"timesig.set", json::Value::object({{"bar", bar}, {"meter", value}}), kUser}));
+    };
+    SUBCASE("in 3/4") { meter(1, "3/4"); }
+    SUBCASE("in 7/8") { meter(1, "7/8"); }
+    SUBCASE("after one bar of 2/4") {
+        meter(2, "2/4");
+        meter(3, "4/4");
+    }
+    f.sync();
+    auto& g = f.view->gestures();
+    const model::Id a = f.itemOnRow(0);
+    const auto map = f.app->head().timeMap;
+    for (const float beat : {12.f, 6.f, 4.f}) {  // a step of 1, of 2 and of 4 beats
+        views::Viewport v = f.view->viewport();
+        v.pixelsPerSecond *= static_cast<double>(beat / f.beatPx());
+        f.view->setViewport(v);
+        f.sync();
+        CAPTURE(g.gridBeats());
+        for (int bar = 6; bar >= 1; --bar) {
+            CAPTURE(bar);
+            const ui::Rect r = f.rectOf(a);
+            const ui::Point press{r.x + r.w / 2, r.y + r.h / 2};
+            const double to = map->beatOfBar(bar);
+            f.drag(press,
+                   {press.x + f.view->xAtBeat(to) - f.view->xAtBeat(f.item(a).position), press.y});
+            CHECK(f.item(a).position == doctest::Approx(to));
+        }
+    }
+}
+
 TEST_CASE("arrange gestures: a marquee selects as it grows, in row order") {
     Fixture f;
     if (!f.ok) return;
@@ -640,15 +675,22 @@ TEST_CASE("a drag held at the lanes' edge scrolls the view and takes the item wi
     // under the pointer, is further along the timeline each time.
     const ui::Point edge{lanes.right() - 4, body.y};
     // How far (beats) the item in hand is from where the pointer holds it:
-    // no more than the snap to the grid allows.
+    // no more than half of what is between two lines of the grid, which is a
+    // whole bar where the step doesn't divide the bar (3/4 from bar 35 on).
     const auto beatAt = [&](float x) { return f.app->head().timeMap->beatAt(f.view->timeAt(x)); };
     const double grab = beatAt(body.x) - position;
     const auto pinned = [&](ui::Point pointer) {
         return position + g.dragInfo().beats - (beatAt(pointer.x) - grab);
     };
+    const auto snapped = [&](ui::Point pointer) {
+        const auto& map = *f.app->head().timeMap;
+        const double bar = map.barLength(map.barBeat(beatAt(pointer.x) - grab).bar);
+        const double step = g.gridBeats();
+        return (step > 1 && std::fmod(bar, step) != 0 ? bar : step) / 2;
+    };
     f.pointer(T::Move, edge);
     REQUIRE(f.view->autoScrolling());
-    CHECK(std::abs(pinned(edge)) <= g.gridBeats() / 2);
+    CHECK(std::abs(pinned(edge)) <= snapped(edge));
     const double before = g.dragInfo().beats;
     CHECK(f.view->autoScroll(0.5));
     const double once = f.view->viewport().startSeconds;
@@ -657,7 +699,7 @@ TEST_CASE("a drag held at the lanes' edge scrolls the view and takes the item wi
     // The item stayed under the pointer: it moved by what the view scrolled,
     // many grid steps.
     CHECK(g.dragInfo().beats - before > 10 * g.gridBeats());
-    CHECK(std::abs(pinned(edge)) <= g.gridBeats() / 2);
+    CHECK(std::abs(pinned(edge)) <= snapped(edge));
     CHECK(f.view->autoScroll(0.5));
     CHECK(f.view->viewport().startSeconds > once);
     // Further out is faster: the same time scrolls more.
@@ -665,7 +707,7 @@ TEST_CASE("a drag held at the lanes' edge scrolls the view and takes the item wi
     f.pointer(T::Move, {lanes.right() + 60, body.y});
     CHECK(f.view->autoScroll(0.5));
     CHECK(f.view->viewport().startSeconds - near > near - once);
-    CHECK(std::abs(pinned({lanes.right() + 60, body.y})) <= g.gridBeats() / 2);
+    CHECK(std::abs(pinned({lanes.right() + 60, body.y})) <= snapped({lanes.right() + 60, body.y}));
     // The loop's pass steps it by the time since the pass before, and by no
     // more than the cap: a frame that stalled for two seconds is a short
     // step, not a jump. The first pass of a scroll only starts the clock.

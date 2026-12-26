@@ -128,7 +128,9 @@ class ItemGestures {
                        std::optional<model::Id> track, double beat, ImportEnded ended)>
         onImport;
 
-    // The snap grid at the current zoom, in beats (1/16 .. 32).
+    // The snap grid at the current zoom, in beats (1/16 .. 32), and the line of it nearest
+    // to a beat: counted from each bar's start, so every bar line drawn can be hit whatever
+    // the metre.
     double gridBeats() const;
     double snap(double beat, bool free) const;
     double beatAtX(float x) const;

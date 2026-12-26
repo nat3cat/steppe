@@ -115,7 +115,7 @@ shared.
 - Rows outside the key are darker. A note outside the key is outlined and counted in
   the title.
 - A clip has no place in the song: its roll starts at beat 0 and reads the clip's
-  own key and chords, never the project's.
+  own key and chords, never the project's. Its bars are the song's from bar 1.
 
 **The selection stays** through any edit that leaves the take and its notes as they
 were, also one made elsewhere, and is cleared by any other.

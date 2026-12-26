@@ -21,15 +21,13 @@ Stroke::Place CcLane::placeAt(float x) const {
     const RollState::CcStroke& c = *s_.ccStroke;
     if (!c.snapped)
         return static_cast<Stroke::Place>(std::llround(std::max(0.0, beat) * kFreePerBeat));
-    const auto line = [&](double at) {  // the grid line at or before it
-        return static_cast<Stroke::Place>(std::floor((s_.itemPosition + at) / c.step + 1e-9));
-    };
-    return std::max(line(0), line(beat));
+    const time::BarGrid lines = s_.lines(c.step);
+    return lines.numberBefore(s_.itemPosition + std::max(0.0, beat));
 }
 
 double CcLane::beatOf(Stroke::Place at) const {
     const RollState::CcStroke& c = *s_.ccStroke;
-    return std::max(0.0, c.snapped ? static_cast<double>(at) * c.step - s_.itemPosition
+    return std::max(0.0, c.snapped ? s_.lines(c.step).beatOf(at) - s_.itemPosition
                                    : static_cast<double>(at) / kFreePerBeat);
 }
 
