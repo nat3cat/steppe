@@ -511,25 +511,77 @@ TEST_CASE("a stem writes what the next one plays of a long recording") {
 
 TEST_CASE("clips play files recorded together in phase") {
     Mics m(.03);
-    m.record();
-    m.slowDown(.8);
-    m.run("scene.add");
-    m.run("clip.add", R"({"track":"tr_1","scene":"sc_1","item":"it_1"})");
-    m.run("clip.add", R"({"track":"tr_2","scene":"sc_1","item":"it_2"})");
-    m.run("item.remove", R"({"item":"it_1"})");
-    m.run("item.remove", R"({"item":"it_2"})");
-    MediaCache cache;
-    const auto sources =
-        requireValue(cache.prepareSources(m.app->head(), m.app->projectDir(), kRate));
-    REQUIRE(sources->takes.size() == 2);
-    const auto& close = *sources->takes.begin()->second.data;
-    const auto& distant = *sources->takes.rbegin()->second.data;
-    Samples sum;
-    for (std::int64_t n = 0; n < close.frames(); ++n)
-        sum.push_back(close.sample(0, n, engine::detail::Miss::Wait) +
-                      distant.sample(0, n, engine::detail::Miss::Wait));
-    CHECK(sum.size() == 180000);
-    CHECK(peak(sum) < .06);
+    double seconds = 3.75;
+    // The items it_`first` and the one after it.
+    const auto intoClips = [&](unsigned first, const char* mode) {
+        m.run("scene.add");
+        for (unsigned n = 1; n < 3; ++n) {
+            const std::string at = std::to_string(n), item = std::to_string(first + n - 1);
+            m.run("clip.add",
+                  R"({"track":"tr_)" + at + R"(","scene":"sc_1","item":"it_)" + item + R"("})");
+            m.run("clip.set", R"({"clip":"cl_)" + at + R"(","mode":")" + mode + R"("})");
+        }
+    };
+    const auto takeOf = [&](unsigned clip) {
+        return m.app->head().clips.find({Kind::Clip, clip})->activeTake->n;
+    };
+    const auto prepared = [&](unsigned take) {
+        MediaCache cache;
+        const auto sources =
+            requireValue(cache.prepareSources(m.app->head(), m.app->projectDir(), kRate));
+        const PreparedSource& source = sources->takes.at({Kind::Take, take});
+        REQUIRE(source.data);
+        Samples out;
+        for (std::int64_t n = 0; n < static_cast<std::int64_t>(seconds * kRate); ++n)
+            out.push_back(source.data->sample(0, source.first + n, engine::detail::Miss::Wait));
+        return out;
+    };
+    const auto checkPhase = [&] {
+        Samples sum = prepared(takeOf(1));
+        const Samples distant = prepared(takeOf(2));
+        CHECK(peak(distant) > .05);
+        for (std::size_t n = 0; n < sum.size(); ++n) sum[n] += distant[n];
+        CHECK(peak(sum) < .06);
+        // As it sounds when the other microphone isn't played.
+        m.run("clip.remove", R"({"clip":"cl_1"})");
+        CHECK(furthest(prepared(takeOf(2)), distant) < 1e-6);
+    };
+    SUBCASE("at a speed") {
+        m.record();
+        m.slowDown(.8);
+        intoClips(1, "loop");
+        m.run("item.remove", R"({"item":"it_1"})");
+        m.run("item.remove", R"({"item":"it_2"})");
+        checkPhase();
+    }
+    SUBCASE("along markers, again and again") {
+        m.record(kChased);
+        seconds = 3.4;
+        intoClips(1, "loop");
+        checkPhase();
+    }
+    SUBCASE("along markers, once") {
+        m.record(kChased);
+        seconds = 3.4;
+        unsigned first = 1;
+        SUBCASE("") {}
+        SUBCASE("from inside the audio") {
+            seconds = 2.7;
+            first = 3;
+            m.run("item.split", R"({"item":"it_1","at":1.4})");
+            m.run("item.split", R"({"item":"it_2","at":1.4})");
+            m.run("item.remove", R"({"item":"it_1"})");
+            m.run("item.remove", R"({"item":"it_2"})");
+            m.run("item.set", R"({"item":"it_3","position":0})");
+            m.run("item.set", R"({"item":"it_4","position":0})");
+        }
+        const Samples close = prepared(first), distant = prepared(first + 1);
+        intoClips(first, "once");
+        CHECK(prepared(takeOf(1)) == close);
+        CHECK(prepared(takeOf(2)) == distant);
+        m.run("clip.remove", R"({"clip":"cl_1"})");
+        CHECK(furthest(prepared(takeOf(2)), distant) < 1e-6);
+    }
 }
 
 TEST_CASE("a long warped recording is stretched once for every trim") {
