@@ -109,6 +109,22 @@ TEST_CASE("UI commands: modulation routes that go with an edit are said when it 
     }
 }
 
+TEST_CASE("UI commands: what a copied track had to leave with the original is said") {
+    Fixture f;
+    const std::string synth = f.addTrack("Synth"), print = f.addTrack("Print");
+    const auto rack = requireValue(f.commands->tryRun("rack.add", Fixture::of(synth)));
+    const auto out = requireValue(f.commands->tryRun(
+        "module.add", json::Value::object({{"rack", *rack.find("rack")}, {"type", "out"}})));
+    const std::string module = out.find("module")->asString();
+    REQUIRE(f.commands->tryRun("track.set",
+                               json::Value::object({{"track", print}, {"record_rack", module}})));
+    REQUIRE(f.said.empty());
+    REQUIRE(f.commands->tryRun("track.duplicate",
+                               json::Value::object({{"tracks", json::Array{synth}}})));
+    CHECK(f.said == std::vector<std::string>{"The copy of " + module + " plays into no track: " +
+                                             print + " has one input, and keeps the original."});
+}
+
 TEST_CASE("notices: settings that could not be used are logged, and said in one line") {
     gui::Notices notices;
     std::vector<std::string> logged;

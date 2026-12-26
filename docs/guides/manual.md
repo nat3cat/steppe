@@ -217,6 +217,10 @@ or pan to reset it. Drag a row's lower edge to change its height; low rows hide 
 
 New tracks get the colour the fewest others have. Right-click a track and choose **Color…** to change it.
 
+**Duplicate** in the same menu copies the selected tracks with all that belongs to them: plug-ins, items, clips, racks,
+automation, sends and side chains, and with a buss the tracks in it. Tracks copied together play into each other's
+copies as the originals do.
+
 **Meters.** Read a level where the bar crosses a line: 0 is full scale. The number under the fader is the
 fader's setting, the number under the meter the highest peak so far. It turns red over 0 dB. Click it to clear.
 

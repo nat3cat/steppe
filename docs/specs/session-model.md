@@ -82,6 +82,11 @@ A track is a mixer strip of one of three types. [ADR-0019](../decisions/0019-con
 - **A rack send** goes from a rack's Out to a buss or a master. It has a level and a mute and nothing else, is never
   encoded, and follows the mute and solo of the rack's channel.
 - Colours, hidden and folded strips are in the project because the user chose them. Merges ignore them.
+- **A copy of a strip plays by itself what the original does** (`track.duplicate`): its chains, items, clips, racks and
+  their Outs' sends, its key inputs, envelopes and modulation, and below a buss the whole tree. Strips copied together
+  refer to each other's copies. The copy joins the same groups; a group whose tracks are all copied is copied itself.
+  What others send into the strip, and what its racks modulate elsewhere, is not doubled. A rack's Out that is the one
+  input of a track outside the copy stays with the original, and `track.not_copied` says so.
 
 ## Groups
 

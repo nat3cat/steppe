@@ -25,7 +25,7 @@ std::string editNote(const model::Session& before, const model::Session& after,
     int unheard = 0;  // lanes
     for (const json::Value& w : json::items(result, "warnings")) {
         const std::string code = json::text(w, "code"), path = json::text(w, "path");
-        if (code == "fx.not_copied") {
+        if (code == "fx.not_copied" || code == "track.not_copied") {
             std::string said = json::text(w, "message");
             if (said.empty()) continue;
             said[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(said[0])));
