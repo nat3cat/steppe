@@ -712,7 +712,9 @@ void carryStages(std::vector<Stage>& chain, std::vector<Stage>& oldChain) SUPPLE
         st.through = os->through;
         if (carryDelay(st.dry, os->dry)) {
             st.preserveDryOnLocate = true;
-            carryDelay(st.align, os->align);
+            for (std::size_t k = 0; k < std::min(st.branch.size(), os->branch.size()); ++k)
+                if (st.branch[k].channel == os->branch[k].channel)
+                    carryDelay(st.branch[k].align, os->branch[k].align);
             if (st.os == os->os && st.osPad == os->osPad) {
                 carryResamplers(st.osIn, os->osIn);
                 carryResamplers(st.osKey, os->osKey);

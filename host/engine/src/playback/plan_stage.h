@@ -126,7 +126,7 @@ struct Stage {
     // Pins: the channels of its chain (0-based) the plug-in reads, writes (-1: none)
     // and keys from (one for both sides of its key; past the pair -1: none). Pinned stages, and
     // every stage of a chain with more channels than the pair, delay the channels they do not write
-    // by their latency (chanDelay, one per channel).
+    // by their latency (chanDelay, one per channel; in a parallel group, layoutGroup).
     int inPin[2] = {0, 1}, outPin[2] = {0, 1};
     std::size_t inPins = 0, outPins = 0;  // how many the model has (mainChannels)
     // What to do about channels of its main ports that have no pin, for the warning of them.
@@ -182,15 +182,23 @@ struct Stage {
     // nothing to its chain's compensation.
     bool pdcIgnore = false;
     // Parallel groups (fx.parallel): a stage marked parallel runs beside the
-    // one before it on the same input; the branches' outputs, each delayed to
-    // the group's latency (align), are summed. `group` is the index of the
-    // group's first stage (-1: serial), whose groupIn/groupOut hold the block.
+    // one before it on the same input. `group` is the index of the group's
+    // first stage (-1: serial), which holds the block's input and sum of each
+    // channel of `groupChannels`: those that any of its stages writes.
+    // `branch`: the channels this one writes, each with its place there and a
+    // delay to the group's latency.
     bool parallel = false;
     int group = -1;
     bool groupEnd = false;
     std::int64_t before = 0;  // compensated latency of its chain ahead of its input
-    Delay align;
-    Stereo groupIn, groupOut;
+    struct Branch {
+        int channel = 0;
+        std::size_t at = 0;
+        MonoDelay align;
+    };
+    std::vector<Branch> branch;
+    std::vector<int> groupChannels;
+    std::vector<std::vector<float>> groupIn, groupOut;
     // Oversampling (fx.oversampling): the plug-in runs at `os` times the plan
     // rate behind half-band resamplers, one for each channel it is given: its
     // input, its key, and the pair it plays with its auxiliary outputs behind.

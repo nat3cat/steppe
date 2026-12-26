@@ -11,6 +11,8 @@
 #include <atomic>
 #include <cassert>
 #include <map>
+#include <set>
+#include <span>
 
 #include "commands/param_ref.h"
 #include "midi/track_midi.h"
@@ -105,14 +107,47 @@ Result<ResolvedLane> paramLane(host::Instance& in, const std::string& param,
 }
 
 namespace {
+// The stages of a parallel group, `latency` its slowest one's. On each channel
+// that a stage writes it adds what it would have left there by itself. One that
+// no stage writes passes once: the last stage delays it, when every other has
+// heard it, and in between each leaves what it does not write as it is.
+void layoutGroup(std::span<Stage> stages, std::int64_t latency, std::size_t block) {
+    const auto writes = [](const Stage& st) {
+        std::set<int> channels{st.outPin[0], st.outPin[1]};
+        channels.insert(st.auxOutPin.begin(), st.auxOutPin.end());
+        channels.erase(-1);
+        return channels;
+    };
+    std::set<int> all;
+    for (const Stage& st : stages) all.merge(writes(st));
+    Stage& first = stages.front();
+    first.groupChannels.assign(all.begin(), all.end());
+    for (auto* buffers : {&first.groupIn, &first.groupOut}) {
+        buffers->resize(all.size());
+        for (auto& buffer : *buffers) zeroed(buffer, block);
+    }
+    for (Stage& st : stages) {
+        const std::set<int> own = writes(st);
+        for (std::size_t k = 0; k < first.groupChannels.size(); ++k) {
+            if (!own.contains(first.groupChannels[k])) continue;
+            st.branch.push_back({first.groupChannels[k], k, {}});
+            st.branch.back().align.init(latency - compLatency(st));
+        }
+        const bool last = &st == &stages.back();
+        for (int c = 0; c < static_cast<int>(st.chanDelay.size()); ++c)
+            if (!own.contains(c))
+                st.chanDelay[static_cast<std::size_t>(c)].init(last && !all.contains(c) ? latency
+                                                                                        : 0);
+    }
+}
+
 // Parallel groups and compensated latency of one chain (stages prepared): a
 // group's latency is its slowest branch's, the others delayed to match.
-std::int64_t layoutChain(std::vector<Stage>& chain, bool allowParallel, std::size_t block) {
+std::int64_t layoutChain(std::vector<Stage>& chain, std::size_t block) {
     std::int64_t total = 0;
     for (std::size_t k = 0; k < chain.size();) {
         std::size_t end = k + 1;
-        if (allowParallel && !chain[k].pinned)
-            while (end < chain.size() && chain[end].parallel && !chain[end].pinned) ++end;
+        while (end < chain.size() && chain[end].parallel) ++end;
         std::int64_t latency = 0;
         for (std::size_t j = k; j < end; ++j) latency = std::max(latency, compLatency(chain[j]));
         const bool grouped = end - k > 1;
@@ -121,10 +156,8 @@ std::int64_t layoutChain(std::vector<Stage>& chain, bool allowParallel, std::siz
             st.before = total;
             st.group = grouped ? static_cast<int>(k) : -1;
             st.groupEnd = grouped && j + 1 == end;
-            st.align.init(grouped ? latency - compLatency(st) : 0);
         }
-        chain[k].groupIn.init(grouped ? block : 0);
-        chain[k].groupOut.init(grouped ? block : 0);
+        if (grouped) layoutGroup(std::span(chain).subspan(k, end - k), latency, block);
         total += latency;
         k = end;
     }
@@ -319,7 +352,7 @@ Result<std::int64_t> prepareSideChain(Plan& p, std::vector<Stage>& chain,
         preparePins(st, 2 + static_cast<int>(more.size()), p.block);
     }
     for (auto& buffer : more) zeroed(buffer, p.block);
-    return layoutChain(chain, more.empty(), p.block);
+    return layoutChain(chain, p.block);
 }
 
 // A node's input FX, and the channels that only run beside them.
@@ -404,7 +437,7 @@ Status prepareStages(Plan& p, const Session& s) {
         SUPPLE_TRY(prepareChain(p, n));
         n.latChain = n.freeze ? time::samplesAt(
                                     double(n.freeze->latencyFrames) / s.project->sampleRate, p.rate)
-                              : layoutChain(n.chain, n.auxCount == 0, block);
+                              : layoutChain(n.chain, block);
         if (n.rack) prepareRackLatencies(n, s);
         sizeNodeBuffers(n, block);
         if (!n.inputChain.empty() && !n.recordInputs.empty()) {

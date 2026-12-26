@@ -65,9 +65,12 @@ length aren't part of the loop.
 
 - Bypass keeps the latency. The plug-in goes on until it has faded out, on every channel its pins write to, and
   each of them has what it had without the plug-in.
-- A mono plug-in hears `(L + R) / 2` and is copied to both sides. Another layout that doesn't fit is passed
-  over, with a warning.
-- *Parallel* stages hear the same input and are summed, each delayed to the slowest.
+- A mono plug-in hears `(L + R) / 2` and is copied to both sides. Of a wider one the first two channels are
+  the pair, and a warning says how many of the others nothing connects.
+- A *parallel* stage forms a group with the one before it. All of a group hear the same input, on every channel
+  of the strip, the take or the input, their key pins too. On each channel that its output pins name a stage
+  adds what it would have left there by itself, so its wet level and its bypass mean what they mean alone. A
+  channel that no stage of the group writes passes once. All channels leave the group at the time of the slowest.
 - Oversampling runs every channel the plug-in is given through the same filters: its input, its key and all its
   outputs. It has its own latency, padded so that the whole stage delays by whole samples.
 

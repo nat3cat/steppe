@@ -120,10 +120,8 @@ Stage makeStage(Plan& p, const Session& s, InstancePool& pool, Id fxId) {
 }
 
 // Pins (ADR-0020): which channels of its place the plug-in reads, writes and
-// keys from, and what they leave out. `more`: the chain runs on those past the
-// pair too; `first`: it leads its chain.
-void pinStage(Plan& p, const model::PinPlace& place, bool more, bool first,
-              const model::PinMap& pins, Stage& st) {
+// keys from, and what they leave out.
+void pinStage(Plan& p, const model::PinPlace& place, const model::PinMap& pins, Stage& st) {
     const std::string fx = st.fx.str();
     const int channels = place.channels;
     const std::string beyond = " is beyond the " + std::string(place.what()) + "'s " +
@@ -173,10 +171,6 @@ void pinStage(Plan& p, const model::PinPlace& place, bool more, bool first,
             st.keyed = true;
         }
     }
-    if (st.parallel && !first && (st.pinned || more))
-        p.warnings.push_back(fx +
-                             ": parallel is not available with pins or auxiliary "
-                             "channels; it runs in series");
 }
 
 // The stages of `chain`, on the channels of its place. A strip has its further
@@ -196,7 +190,7 @@ std::vector<Stage> makeChain(Plan& p, const Session& s, InstancePool& pool,
     std::vector<Stage> stages;
     for (Id fx : chain) {
         Stage st = makeStage(p, s, pool, fx);
-        pinStage(p, place, further, stages.empty(), s.fx.find(fx)->pins, st);
+        pinStage(p, place, s.fx.find(fx)->pins, st);
         st.unpinnedHint = place.kind == model::PinPlace::Kind::Track
                               ? "track.set channels and fx.set pins connect the others"
                           : place.channels > 2 ? "fx.set pins connect the others"

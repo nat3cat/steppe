@@ -27,8 +27,12 @@ enum class StageRun : std::uint8_t {
 StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
                   const host::Transport& transport, std::int64_t pos, const void* self,
                   bool badInput = false) SUPPLE_RT;
-// A stage of `chain` on the chain's channels: in its parallel group, or through its pins
-// (ADR-0020). False: a failure the render reports.
+// Before a stage of `chain`, and before its key: in a parallel group the chain's channels are the
+// group's input again.
+void enterGroup(std::vector<Stage>& chain, Stage& st, const ChainAudio& audio,
+                std::uint32_t n) SUPPLE_RT;
+// Then the stage on the chain's channels, through its pins (ADR-0020), its output added to its
+// group's. False: a failure the render reports.
 bool runChainStage(Plan& p, std::vector<Stage>& chain, Stage& st, const ChainAudio& audio,
                    std::uint32_t n, const host::Transport& transport, std::int64_t pos,
                    const void* self) SUPPLE_RT;
@@ -42,10 +46,5 @@ void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t or
                    const Plan* p = nullptr, const ClipLaneSource* clip = nullptr,
                    std::vector<host::Event>* sortScratch = nullptr) SUPPLE_RT;
 void skipModulation(std::vector<Stage>& chain) SUPPLE_RT;
-
-// Around a stage of a parallel group: its input the group's, its output
-// added to the group's sum.
-void enterGroup(std::vector<Stage>& chain, Stage& st, Stereo& sum, std::uint32_t n) SUPPLE_RT;
-void leaveGroup(std::vector<Stage>& chain, Stage& st, Stereo& sum, std::uint32_t n) SUPPLE_RT;
 
 }  // namespace supple::engine::detail

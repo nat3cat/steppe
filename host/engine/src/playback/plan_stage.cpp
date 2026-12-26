@@ -413,33 +413,47 @@ void dropEchoes(Stage& st) SUPPLE_RT {
 }  // namespace
 
 // Parallel groups: before a stage runs, the group's first stage keeps its
-// input and the later branches start from it; after it, each branch is
-// aligned to the group's latency and summed, the sum leaving the last one.
-void enterGroup(std::vector<Stage>& chain, Stage& st, Stereo& sum, std::uint32_t n) SUPPLE_RT {
+// input and the later branches start from it; after it, each channel it writes
+// is aligned to the group's latency and summed, the sum leaving the last one.
+// The channels that no stage of the group writes stay as they are till then,
+// and the last one delays them (layoutGroup).
+void enterGroup(std::vector<Stage>& chain, Stage& st, const ChainAudio& audio,
+                std::uint32_t n) SUPPLE_RT {
     if (st.group < 0) return;
     Stage& first = chain[static_cast<std::size_t>(st.group)];
-    if (&first == &st) {
-        first.groupIn.copyFrom(sum, n);
-        first.groupOut.clear(n);
-    } else {
-        sum.copyFrom(first.groupIn, n);
+    for (std::size_t k = 0; k < first.groupChannels.size(); ++k) {
+        float* x = audio.channel(first.groupChannels[k]);
+        if (&first == &st) {
+            std::copy_n(x, n, first.groupIn[k].begin());
+            std::fill_n(first.groupOut[k].begin(), n, 0.0f);
+        } else {
+            std::copy_n(first.groupIn[k].begin(), n, x);
+        }
     }
 }
 
-void leaveGroup(std::vector<Stage>& chain, Stage& st, Stereo& sum, std::uint32_t n) SUPPLE_RT {
+namespace {
+
+void leaveGroup(std::vector<Stage>& chain, Stage& st, const ChainAudio& audio,
+                std::uint32_t n) SUPPLE_RT {
     if (st.group < 0) return;
     Stage& first = chain[static_cast<std::size_t>(st.group)];
-    st.align.process(sum.l.data(), sum.r.data(), n);
-    for (std::uint32_t i = 0; i < n; ++i) {
-        first.groupOut.l[i] += sum.l[i];
-        first.groupOut.r[i] += sum.r[i];
+    for (Stage::Branch& b : st.branch) {
+        float* x = audio.channel(b.channel);
+        b.align.process(x, n);
+        float* sum = first.groupOut[b.at].data();
+        for (std::uint32_t i = 0; i < n; ++i) sum[i] += x[i];
     }
-    if (st.groupEnd) sum.copyFrom(first.groupOut, n);
+    if (st.groupEnd)
+        for (std::size_t k = 0; k < first.groupChannels.size(); ++k)
+            std::copy_n(first.groupOut[k].begin(), n, audio.channel(first.groupChannels[k]));
 }
+
+}  // namespace
 
 void clearStageDelays(Stage& st) SUPPLE_RT {
     st.dry.clear();
-    st.align.clear();
+    for (Stage::Branch& b : st.branch) b.align.clear();
     for (auto* channels : {&st.osIn, &st.osKey, &st.osOut})
         for (OversampledChannel& c : *channels) {
             c.filter->reset();
@@ -893,11 +907,11 @@ bool runPinned(Plan& p, const ChainAudio& audio, Stage& st, std::uint32_t n,
 bool runChainStage(Plan& p, std::vector<Stage>& chain, Stage& st, const ChainAudio& audio,
                    std::uint32_t n, const host::Transport& transport, std::int64_t pos,
                    const void* self) SUPPLE_RT {
-    if (!st.chanDelay.empty()) return runPinned(p, audio, st, n, transport, pos, self);
-    enterGroup(chain, st, audio.pair, n);
-    if (runStage(p, st, audio.pair, n, transport, pos, self) == StageRun::Failed) return false;
-    leaveGroup(chain, st, audio.pair, n);
-    return true;
+    const bool ran = st.chanDelay.empty()
+                         ? runStage(p, st, audio.pair, n, transport, pos, self) != StageRun::Failed
+                         : runPinned(p, audio, st, n, transport, pos, self);
+    if (ran) leaveGroup(chain, st, audio, n);
+    return ran;
 }
 
 void clearKey(Stage& st, std::uint32_t n) SUPPLE_RT {

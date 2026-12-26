@@ -236,8 +236,8 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
                                   noteSources, noteSourceIndex, turns, sourceIds, nextNoteId,
                                   ownNoteIds, releases, voiceDropped, modDeferred, outStorage,
                                   outEvents, blocks, openGesture, openGestures, pdcIgnore, parallel,
-                                  group, groupEnd, before, align, groupIn, groupOut, os, osPad,
-                                  osIn, osKey, osOut, osInPtr, osKeyPtr, osOutPtr] = st;
+                                  group, groupEnd, before, branch, groupChannels, groupIn, groupOut,
+                                  os, osPad, osIn, osKey, osOut, osInPtr, osKeyPtr, osOutPtr] = st;
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);
@@ -346,9 +346,12 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     d.put(a, "group", st.group);
     d.put(a, "groupEnd", st.groupEnd);
     d.put(a, "before", st.before);
-    d.put(a, "align", st.align.length);
-    d.size(a, "groupIn", st.groupIn.l);
-    d.size(a, "groupOut", st.groupOut.l);
+    std::vector<std::int64_t> branches;
+    for (const Stage::Branch& b : st.branch)
+        branches.insert(branches.end(), {b.channel, b.align.length});
+    d.put(a, "branch", branches);
+    d.put(a, "groupChannels", st.groupChannels);
+    d.put(a, "groupBuffers", std::array<std::uint64_t, 2>{st.groupIn.size(), st.groupOut.size()});
     d.put(a, "os", st.os);
     d.put(a, "osPad", st.osPad);
     for (const auto& [name, channels] :

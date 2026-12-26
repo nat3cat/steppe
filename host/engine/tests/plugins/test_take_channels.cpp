@@ -4,6 +4,7 @@
 // take's plug-ins reach the others, on the timeline and launched, at any playrate, live as offline.
 #include <array>
 #include <cmath>
+#include <memory>
 
 #include "launcher/clip_player_support.h"
 
@@ -135,6 +136,33 @@ TEST_CASE("take FX: pins reach every channel of the take's file" * doctest::desc
             CHECK(off(wide.offline(live.log).audio.channels, plain.offline(live.log).audio.channels,
                       0.5) <= rate.tolerance + 1e-7);
         }
+}
+
+TEST_CASE("take FX: parallel effects share the channels of the file" * doctest::description("rt")) {
+    for (const bool launched : {false, true}) {
+        CAPTURE(launched);
+        // One works on the pair, the other plays channels 3 and 4 beside it.
+        const auto song = [&](bool pair, bool further) {
+            auto s = std::make_unique<Song>(launched, kInOrder);
+            if (pair) s->add(kTremolo);
+            if (further) s->add(kTremolo, R"({"in": [3, 4], "out": [1, 2]})");
+            if (pair && further) s->p.run("fx.set", R"({"fx": "fx_2", "parallel": true})");
+            return s;
+        };
+        const auto both = song(true, true);
+        for (const EngineOptions& options : {kInCallback, EngineOptions{}}) {
+            CAPTURE(options.anticipative);
+            const Live live = both->live(options, 96000);
+            const auto heard = both->offline(live.log).audio.channels;
+            CHECK(compare(live.left, live.latency, heard[0], 0, 90000).first == 0.0);
+            Channels sum = song(true, false)->offline(live.log).audio.channels;
+            const Channels further = song(false, true)->offline(live.log).audio.channels;
+            CHECK(off(sum, further) > 0.05);
+            for (std::size_t c : {0u, 1u})
+                for (std::size_t i = 0; i < sum[c].size(); ++i) sum[c][i] += further[c][i];
+            CHECK(off(heard, sum) < 1e-6);
+        }
+    }
 }
 
 TEST_CASE("take FX: a key on the file's channels 3 and 4") {

@@ -578,6 +578,7 @@ TEST_CASE("input FX: an input of four channels is recorded whole, and pins reach
         model::PinMap pins;
         std::array<double, 4> gain;  // what the effect makes of channel k's own sample
         int from = 0;                // the channels it plays on 1 and 2 come from here on
+        std::optional<model::PinMap> beside = {};  // a second one in parallel, not late
     };
     const double g = std::pow(10.0, -6.0 / 20.0);
     constexpr const char* kGain = "com.suppleaudio.test.gain";
@@ -585,6 +586,7 @@ TEST_CASE("input FX: an input of four channels is recorded whole, and pins reach
         {kGain, {}, {g, g, 1, 1}},  // what no pin reaches runs beside it, in time
         {kGain, {{3, 4}, {3, 4}, {}}, {1, 1, g, g}},
         {kGain, {{3, 4}, {1, 2}, {}}, {g, g, 1, 1}, 2},
+        {kGain, {{3, 4}, {3, 4}, {}}, {g, g, g, g}, 2, model::PinMap{{3, 4}, {1, 2}, {}}},
     };
     for (const Case& x : cases)
         for (const EngineOptions& options : {kInCallback, EngineOptions{}}) {
@@ -601,13 +603,19 @@ TEST_CASE("input FX: an input of four channels is recorded whole, and pins reach
             fx.patch = requireValue(json::parse(
                 R"({"schema": "supple.test-gain-patch/1.0", "params": {"gain": -6, "latency": "short"}})"));
             fx.pins = x.pins;
-            const Id effect = t.create(fx);
+            std::vector<Id> effects{t.create(fx)};
+            if (x.beside) {
+                (*fx.patch)["params"]["latency"] = "none";
+                fx.pins = *x.beside;
+                fx.parallel = true;
+                effects.push_back(t.create(fx));
+            }
             model::Route input;
             input.from.hwChannels = std::vector<int>{1, 2, 3, 4};
             input.to.track = processed;
             const Id route = t.create(input);
             t.modify<model::Track>(processed, [&](model::Track& track) {
-                track.inputChain = {effect};
+                track.inputChain = effects;
                 track.record.input = route;
                 track.record.armed = true;
                 track.record.monitor = model::Monitor::Off;

@@ -453,6 +453,7 @@ bool NodeBlock::runInputFx() SUPPLE_RT {
     for (Stage& st : node.inputChain) {
         st.blockEvents.clear();
         automate(st);
+        enterGroup(node.inputChain, st, audio, n);
         if (st.keyed) {
             clearKey(st, n);
             addKeyPins(st, audio, n);
@@ -770,6 +771,7 @@ void NodeBlock::keyIn(Stage& st) SUPPLE_RT {
 bool NodeBlock::runChain() SUPPLE_RT {
     for (Stage& st : node.chain) {
         feedMidiBus(node, st, static_cast<std::size_t>(&st - node.chain.data()));
+        enterGroup(node.chain, st, node.audio(), n);
         // Its key first, every block (the key edges' delay lines and
         // automation keep time even while the stage is bypassed).
         if (st.keyed) keyIn(st);
