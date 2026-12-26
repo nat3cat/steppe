@@ -18,5 +18,6 @@
     {"CID": "11000111220002023300030344000404", "Category": "Audio Module Class", "Name": "Test VST3 Live Only", "Vendor": "Supple Audio", "Version": "2.0", "Sub Categories": ["Fx", "OnlyRT",],},
     {"CID": "11000112220002023300030344000404", "Category": "Audio Module Class", "Name": "Test VST3 Surround", "Vendor": "Supple Audio", "Version": "2.0", "Sub Categories": ["Fx",],},
     {"CID": "11000113220002023300030344000404", "Category": "Audio Module Class", "Name": "Test VST3 Meter", "Vendor": "Supple Audio", "Version": "2.0", "Sub Categories": ["Fx",],},
+    {"CID": "11000114220002023300030344000404", "Category": "Audio Module Class", "Name": "Test VST3 Programs", "Vendor": "Supple Audio", "Version": "2.0", "Sub Categories": ["Fx",],},
   ],
 }

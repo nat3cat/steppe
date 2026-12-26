@@ -99,6 +99,10 @@ ClapBackend::~ClapBackend() {
 void ClapBackend::readExtensions() {
     params_ = extension<clap_plugin_params_t>(CLAP_EXT_PARAMS);
     state_ = extension<clap_plugin_state_t>(CLAP_EXT_STATE);
+    presetLoad_ = extension<clap_plugin_preset_load_t>(CLAP_EXT_PRESET_LOAD);
+    if (!presetLoad_)
+        presetLoad_ = extension<clap_plugin_preset_load_t>(CLAP_EXT_PRESET_LOAD_COMPAT);
+    if (presetLoad_ && !presetLoad_->from_location) presetLoad_ = nullptr;
     latency_ = extension<clap_plugin_latency_t>(CLAP_EXT_LATENCY);
     tail_ = extension<clap_plugin_tail_t>(CLAP_EXT_TAIL);
     timer_ = extension<clap_plugin_timer_support_t>(CLAP_EXT_TIMER_SUPPORT);
@@ -427,6 +431,23 @@ Status ClapBackend::loadState(std::span<const std::uint8_t> bytes) {
         return Error("host.state", id_ + " rejected the state", {},
                      "the state may belong to another version");
     return okStatus();
+}
+
+Status ClapBackend::loadPreset(const NativePreset& preset) {
+    const bool file = preset.kind == NativePreset::Kind::ClapFile;
+    if (!file && preset.kind != NativePreset::Kind::ClapInternal) return unsupported();
+    if (!presetLoad_)
+        return Error("host.preset.unsupported", id_ + " loads presets only in its own editor");
+    edits_.barrier();
+    presetError_.clear();
+    if (presetLoad_->from_location(
+            plugin_,
+            file ? CLAP_PRESET_DISCOVERY_LOCATION_FILE : CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN,
+            file ? preset.location.c_str() : nullptr,
+            preset.key.empty() ? nullptr : preset.key.c_str()))
+        return okStatus();
+    return Error("host.preset", id_ + " could not load \"" + preset.name + "\"" +
+                                    (presetError_.empty() ? "" : ": " + presetError_));
 }
 
 // --- servicing ------------------------------------------------------------------------------

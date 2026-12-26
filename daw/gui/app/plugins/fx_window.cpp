@@ -340,6 +340,7 @@ void FxWindow::tick() {
     mainBrowser_->tick();
     sideBrowser_->tick();
     if (browser_) browser_->tick();
+    followPresets();
     const bool marks = attention_.poll();
     if (page_) {
         showTouched();

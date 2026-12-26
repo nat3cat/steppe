@@ -7,14 +7,17 @@ supple_add_library(clap-host
     src/clap_backend.cpp
     src/clap_callbacks.cpp
     src/clap_library.cpp
+    src/clap_presets.cpp
     src/clap_process.cpp
     src/documents.cpp
     src/instance.cpp
     src/platform.cpp
+    src/presets.cpp
     src/scan.cpp
     src/vst3_backend.cpp
     src/vst3_module.cpp
     src/vst3_process.cpp
+    src/vst_preset.cpp
   DEPS supple::core-base supple::core-json supple::clap supple::semantic-params-abi supple::vst3-host
   PRIVATE_DEPS ${CMAKE_DL_LIBS} supple::product-info supple::diagnostics-context supple::diagnostics)
 target_sources(clap-host PRIVATE
@@ -28,7 +31,7 @@ target_sources(clap-host PRIVATE
   src/remote_instance.cpp)
 if(WIN32)
   target_sources(clap-host PRIVATE src/child_process_windows.cpp src/editor_platform_windows.cpp)
-  target_link_libraries(clap-host PRIVATE User32)
+  target_link_libraries(clap-host PRIVATE Ole32 Shell32 User32)
 else()
   target_sources(clap-host PRIVATE src/child_process_posix.cpp)
   if(NOT APPLE)
@@ -92,7 +95,7 @@ if(SUPPLE_BUILD_TESTS)
   else()
     set(_host_tests tests/test_native_host.cpp tests/test_main_thread_wake.cpp)
   endif()
-  supple_add_tests(clap-host SOURCES ${_host_tests} tests/bridge_patience.cpp tests/test_child_process.cpp tests/test_local_host.cpp tests/test_note_output.cpp tests/test_bridge_native.cpp tests/test_bridge_diagnostics.cpp tests/test_editors.cpp tests/test_editor_display.cpp LABELS rt)
+  supple_add_tests(clap-host SOURCES ${_host_tests} tests/bridge_patience.cpp tests/test_child_process.cpp tests/test_local_host.cpp tests/test_note_output.cpp tests/test_presets.cpp tests/test_bridge_native.cpp tests/test_bridge_diagnostics.cpp tests/test_editors.cpp tests/test_editor_display.cpp LABELS rt)
   if(APPLE)
     set_source_files_properties(tests/test_editor_display.cpp PROPERTIES LANGUAGE OBJCXX
                                COMPILE_OPTIONS "${_bridge_objcxx_options};-fobjc-arc")
@@ -125,9 +128,15 @@ if(SUPPLE_BUILD_TESTS)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_test(NAME clap-host.diagnostics-inventory COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/host_inventory.py" "$<TARGET_FILE:clap-host-diagnostics-fixture>" "$<TARGET_FILE:diagnostics-fixture>" "${SUPPLE_SANITIZE}")
   set_tests_properties(clap-host.diagnostics-inventory PROPERTIES LABELS rt)
-  add_dependencies(clap-host.tests clap-host-fixtures ${PRODUCT_SLUG}-bridge)
+  # A CLAP with presets of its own.
+  add_library(clap-host-preset-fixture MODULE tests/fixture_presets.cpp)
+  target_link_libraries(clap-host-preset-fixture PRIVATE supple::clap)
+  set_target_properties(clap-host-preset-fixture PROPERTIES PREFIX "" SUFFIX ".clap" OUTPUT_NAME "test-presets")
+  supple_target_defaults(clap-host-preset-fixture)
+  add_dependencies(clap-host.tests clap-host-fixtures clap-host-preset-fixture ${PRODUCT_SLUG}-bridge)
   target_include_directories(clap-host.tests PRIVATE ${PROJECT_SOURCE_DIR}/plugins/suite/compiler/include)
   target_compile_definitions(clap-host.tests PRIVATE FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>"
+                             FIXTURE_PRESETS_PATH="$<TARGET_FILE:clap-host-preset-fixture>"
                              BRIDGE_PATH="$<TARGET_FILE:${PRODUCT_SLUG}-bridge>")
 
 

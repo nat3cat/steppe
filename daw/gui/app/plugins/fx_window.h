@@ -40,8 +40,9 @@ class Button;
 namespace supple::gui {
 
 namespace fx_detail {
+class PresetPicker;
 class SavePrompt;
-}
+}  // namespace fx_detail
 
 class FxWindow {
   public:
@@ -220,6 +221,7 @@ class FxWindow {
     // A plugin's presets (fx.preset.*): the row's "presets" menu, and the name
     // field its "Save preset…" shows.
     void presetMenu(model::Id fx);
+    void followPresets();
     void promptSavePreset(model::Id fx);
     bool savePreset(const std::string& name);
     // The header's track switch: the arrows step `delta` strips along the
@@ -266,8 +268,10 @@ class FxWindow {
     FxAttention attention_{app_};
     bool presetInput_ = false;  // Save and Load chain act on the input chain
     bool chainMenuOpen_ = false, trackMenuOpen_ = false, presetMenuOpen_ = false;
-    model::Id menuFx_;           // the effect an open menu of a row is for
-    model::Id presetFx_;         // the effect the preset prompt saves
+    model::Id menuFx_;                                 // the effect an open menu of a row is for
+    fx_detail::PresetPicker* presetPicker_ = nullptr;  // while its popup is open
+    std::string presetJob_;                            // the search it waits for
+    model::Id presetFx_;                               // the effect the preset prompt saves
     std::string presetReplace_;  // a name that exists: saving it again replaces it
     // The page's nodes, while it is open.
     ui::Node* page_ = nullptr;

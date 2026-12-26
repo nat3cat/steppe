@@ -141,6 +141,16 @@ Result<json::Value> FxQueries::factoryPatches(Id id, const model::FxInstance& fx
     return (*in)->factoryPatches();
 }
 
+Result<std::vector<host::NativePreset>> FxQueries::programs(Id id, const model::FxInstance& fx) {
+    if (auto* live = client_.instances().find(id)) {
+        if (auto failed = failure(id, *live)) return std::move(*failed);
+        return live->programs();
+    }
+    auto in = probe(fx);
+    if (!in) return std::move(in).error();
+    return (*in)->programs();
+}
+
 Result<std::vector<host::ParamInfo>> FxQueries::params(const model::FxInstance& fx) {
     auto in = probe(fx);
     if (!in) return std::move(in).error();

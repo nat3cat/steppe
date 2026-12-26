@@ -295,6 +295,11 @@ Answer Server::handleInstance(Op op, std::uint32_t to, Payload payload, Attachme
         case Op::LoadState:
             return answer<msg::LoadState>(payload,
                                           [&](const auto& q) { return plugin.loadState(q.state); });
+        case Op::Programs:
+            return answer<msg::Programs>(payload, [&](const auto&) { return plugin.programs(); });
+        case Op::LoadPreset:
+            return answer<msg::LoadPreset>(
+                payload, [&](const auto& q) { return plugin.loadPreset(q.preset); });
         case Op::Service:
             return answer<msg::Service>(payload, [&](const auto&) { return hosted.takeNews(); });
         case Op::TakeIdleOutputs:

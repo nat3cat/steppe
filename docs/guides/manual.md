@@ -627,6 +627,8 @@ bypassed one is dimmed and struck through.
 - **Save chain…** stores the whole chain for the Browser.
 - A plug-in that makes notes, such as an arpeggiator, plays the instrument after it. **MIDI out** chooses whether its
   notes replace the ones it heard or join them.
+- **Presets** has what came with the plug-in and what you saved. For one from another maker it also has the presets in
+  its own library, such as `.vstpreset` files. Type part of a name or a group to find one.
 - A mono plug-in hears both sides mixed and plays on both.
 - A surround plug-in plays left and right only, and its row says so. **All 6 channels**, in the menu of its **pins**
   button, gives the channel as many as the plug-in has and connects them.

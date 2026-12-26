@@ -55,6 +55,14 @@ struct ClapCallbacks {
         self(h).signals_.notifyMain();
     }
 
+    // clap.preset-load: its answer to from_location() says whether it worked, this only why not.
+    static void CLAP_ABI presetError(const clap_host_t* h, std::uint32_t, const char*, const char*,
+                                     std::int32_t, const char* msg) {
+        self(h).presetError_ = msg ? msg : "";
+    }
+    static void CLAP_ABI presetLoaded(const clap_host_t*, std::uint32_t, const char*, const char*) {
+    }
+
     // clap.thread-check
     static bool CLAP_ABI isMainThread(const clap_host_t* h) {
         return std::this_thread::get_id() == self(h).mainThread_ && !tClapAudioThread;
@@ -323,6 +331,7 @@ const void* CLAP_ABI ClapCallbacks::getExtension(const clap_host_t*, const char*
     static constexpr clap_host_thread_check_t kThreadCheck = {isMainThread, isAudioThread};
     static constexpr clap_host_params_t kParams = {paramsRescan, paramsClear, paramsRequestFlush};
     static constexpr clap_host_state_t kState = {stateMarkDirty};
+    static constexpr clap_host_preset_load_t kPresetLoad = {presetError, presetLoaded};
     static constexpr clap_host_latency_t kLatency = {latencyChanged};
     static constexpr clap_host_tail_t kTail = {tailChanged};
     static constexpr clap_host_audio_ports_t kAudioPorts = {audioPortsRescanSupported,
@@ -341,6 +350,8 @@ const void* CLAP_ABI ClapCallbacks::getExtension(const clap_host_t*, const char*
         {CLAP_EXT_THREAD_CHECK, &kThreadCheck},
         {CLAP_EXT_PARAMS, &kParams},
         {CLAP_EXT_STATE, &kState},
+        {CLAP_EXT_PRESET_LOAD, &kPresetLoad},
+        {CLAP_EXT_PRESET_LOAD_COMPAT, &kPresetLoad},
         {CLAP_EXT_LATENCY, &kLatency},
         {CLAP_EXT_TAIL, &kTail},
         {CLAP_EXT_AUDIO_PORTS, &kAudioPorts},

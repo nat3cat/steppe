@@ -15,6 +15,7 @@
 #include "bridge_codec.h"
 #include "supple/base/native_window.h"
 #include "supple/host/instance.h"
+#include "supple/host/presets.h"
 
 namespace supple::host::bridge {
 
@@ -63,6 +64,8 @@ enum class Op : std::uint32_t {
     EditorScale,
     KeepRun,
     NoteNames,
+    Programs,
+    LoadPreset,
 };
 
 // --- the host's own types ---------------------------------------------------------------------
@@ -79,6 +82,12 @@ inline auto fields(Wire, ParamInfo& p) {
 inline auto fields(Wire, NoteNameInfo& n) { return std::tie(n.name, n.port, n.channel, n.key); }
 inline bool acceptable(Wire, const NoteNameInfo& n) {
     return !n.name.empty() && n.key >= -1 && n.key <= 127;
+}
+inline auto fields(Wire, NativePreset& p) {
+    return std::tie(p.kind, p.name, p.group, p.factory, p.location, p.key);
+}
+inline bool acceptable(Wire, const NativePreset& p) {
+    return p.kind <= NativePreset::Kind::ClapInternal;
 }
 inline auto fields(Wire, OutputEvent& e) {
     return std::tie(e.kind, e.time, e.paramId, e.value, e.noteId, e.flags, e.port, e.channel,
@@ -285,6 +294,16 @@ struct LoadState : Changing {
     Bytes state;
 };
 inline auto fields(Wire, LoadState& m) { return std::tie(m.state); }
+struct Programs : Nothing {
+    static constexpr Op kOp = Op::Programs;
+    using Reply = std::vector<NativePreset>;
+};
+struct LoadPreset : Changing {
+    static constexpr Op kOp = Op::LoadPreset;
+    using Reply = Nothing;
+    NativePreset preset;
+};
+inline auto fields(Wire, LoadPreset& m) { return std::tie(m.preset); }
 
 // Runs the instance's main-thread work and answers all that is new since the last answer.
 struct Serviced {

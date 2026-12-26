@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -38,7 +39,9 @@ class ChildProcess {
     ~ChildProcess();
     ChildProcess(const ChildProcess&) = delete;
     ChildProcess& operator=(const ChildProcess&) = delete;
-    Result<Output> collect(std::chrono::steady_clock::time_point deadline, std::size_t maxBytes);
+    // `cancelled`, asked while it waits, ends the wait before the deadline.
+    Result<Output> collect(std::chrono::steady_clock::time_point deadline, std::size_t maxBytes,
+                           const std::function<bool()>& cancelled = {});
     void killTree();
 
   private:

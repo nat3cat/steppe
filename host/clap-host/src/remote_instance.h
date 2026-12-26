@@ -57,6 +57,8 @@ class RemoteInstance final : public Backend {
     Result<std::vector<NoteNameInfo>> noteNames() override;
     Result<std::vector<std::uint8_t>> saveState() override;
     Status loadState(std::span<const std::uint8_t> bytes) override;
+    Result<std::vector<NativePreset>> programs() override;
+    Status loadPreset(const NativePreset& preset) override;
 
     void subscribe(MainThreadWake& wake) override;
     // Takes in what the bridge has told of this plug-in; asks it only without a subscription.

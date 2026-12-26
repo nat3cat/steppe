@@ -100,6 +100,7 @@ class BridgeProcess;  // a bridge process and its control socket
 // process mode).
 enum class RenderMode : std::uint8_t { Realtime, Offline };
 
+struct NativePreset;   // presets.h
 class PluginLog;       // the plug-in's messages, bounded
 class RemoteInstance;  // the backend of a plug-in in a bridge process
 class Signals;         // what wakes the host for a plug-in
@@ -264,6 +265,11 @@ class Instance {
     Result<std::vector<std::uint8_t>> saveState();
     // Restoring state invalidates edits queued before this call.
     Status loadState(std::span<const std::uint8_t> bytes);
+    // The programs a VST3 lists (presets.h); none for others. A project never names a preset: load
+    // one on an instance nobody plays, let it settle (settleEdits(); some take a preset over only
+    // while they process) and keep the state it then saves.
+    Result<std::vector<NativePreset>> programs();
+    Status loadPreset(const NativePreset& preset);
 
     // --- processing (audio thread) ---
     // start_processing; false if inactive or the plugin refused (then
@@ -327,8 +333,8 @@ class Instance {
     // (a rack's plugin module: which notes it sent) sees the plug-in forgot it.
     std::uint32_t resets() const { return resets_.load(std::memory_order_relaxed); }
     // How many times the plug-in may have lost or replaced its parameter
-    // modulation: activate(), reset(), setPatch() and loadState() each count,
-    // whether or not they succeed. A host that sends only changed
+    // modulation: activate(), reset(), setPatch(), loadState() and loadPreset()
+    // each count, whether or not they succeed. A host that sends only changed
     // modulation amounts resends them all once this moves.
     std::uint32_t modulationEpoch() const {
         return modulationEpoch_.load(std::memory_order_relaxed);

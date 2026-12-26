@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // One plugin's settings by name: its factory patches (read-only, from the
-// plugin) and the user's own, a supple.preset/1.0 file each (the sandbox's
-// format, sandbox.md) in <dir>/<plugin id>/<name>.json.
+// plugin), the user's own, a supple.preset/1.0 file each (the sandbox's
+// format, sandbox.md) in <dir>/<plugin id>/<name>.json, and what a plugin of
+// another maker brings in its own formats (supple/host/presets.h).
 #include <algorithm>
 #include <tuple>
 
+#include "app/background_job.h"
 #include "commands/command_helpers.h"
 #include "plugins/fx_presets.h"
 #include "project/preset_store.h"
+#include "supple/base/ascii.h"
 #include "supple/base/files.h"
 #include "supple/base/paths.h"
 
@@ -115,9 +118,79 @@ Result<std::vector<UserPreset>> userPresets(const EngineApp& app, const model::F
     return rows;
 }
 
+// The plug-in of `fx`, if it may have presets of its own. A semantic one's factory patches and the
+// user's presets are all it has.
+std::optional<host::PluginInfo> withLibrary(EngineApp& app, const model::FxInstance& fx) {
+    auto info = app.plugins().find(fx.plugin.id);
+    if (!info || info->semantic) return std::nullopt;
+    return std::move(*info);
+}
+
+struct OwnPresets {
+    std::vector<host::NativePreset> rows;  // the programs of a VST3, then what a search found
+    std::optional<std::string> problem;    // why some are missing
+};
+
+OwnPresets ownPresets(EngineApp& app, Id id, const model::FxInstance& fx,
+                      const host::PluginInfo& info) {
+    OwnPresets own;
+    if (info.format == "vst3") {
+        // One that failed cannot say, and has the presets kept here all the same.
+        auto programs = app.fx().programs(id, fx);
+        if (programs)
+            own.rows = std::move(*programs);
+        else
+            own.problem = programs.error().message;
+    }
+    if (const auto& found = app.plugins().presetSearch(info).found) {
+        own.rows.insert(own.rows.end(), found->presets.begin(), found->presets.end());
+        if (found->problem)
+            own.problem = found->problem->message;
+        else if (found->truncated)
+            own.problem = "there are more than were read; keep fewer files in its preset folders";
+    }
+    return own;
+}
+
+host::PresetScanOptions searchOptions(const EngineApp& app) {
+    return {.folders = app.options().vst3PresetFolders};
+}
+
+// Keeps what a search found. One that failed says so, and leaves what an earlier one did.
+void take(PluginLibrary::PresetSearch& search, host::PresetListing found) {
+    if (found.problem && search.found) found.presets = std::move(search.found->presets);
+    search.found = std::move(found);
+}
+
+// The job of the search for `info`: the one already running, or a new one.
+std::string searchInBackground(EngineApp& engine, cmd::Context& ctx, const host::PluginInfo& info) {
+    auto& jobs = ctx.service<cmd::JobManager>();
+    std::string& running = engine.plugins().presetSearch(info).job;
+    if (!running.empty())
+        if (const auto state = jobs.status(running); state && *state->find("status") == "running")
+            return running;
+    running = jobs.create();
+    engine.startJob([&engine, &jobs, &dispatcher = ctx.service<cmd::Dispatcher>(), id = running,
+                     info, options = searchOptions(engine)](StopToken stop) mutable {
+        const JobRun run(jobs, id, std::move(stop));
+        options.cancelled = [&run] { return run.cancelled(); };
+        auto found = host::findPresets(info, options);
+        if (run.cancelled()) return;
+        dispatcher.post("fx.preset.found",
+                        [&engine, &jobs, id, info, found = std::move(found)]() mutable -> Status {
+                            auto result = json::Value::object(
+                                {{"presets", static_cast<std::int64_t>(found.presets.size())}});
+                            take(engine.plugins().presetSearch(info), std::move(found));
+                            if (jobs.cancelled(id)) return {};
+                            return jobs.complete(id, std::move(result));
+                        });
+    });
+    return running;
+}
+
 struct PresetArgs {
-    std::string fx, name;
-    std::optional<std::string> source;
+    std::string fx;
+    std::optional<std::string> name, source, id;
 };
 
 struct PresetDeleteArgs {
@@ -131,15 +204,20 @@ struct PresetSaveArgs {
 
 struct PresetEntry {
     std::string name, source;
-    std::optional<std::string> path;
+    std::optional<std::string> path, id, group;
+    std::optional<bool> factory;
 };
 
 struct PresetListArgs {
     std::string fx;
+    std::optional<std::string> filter;
+    bool refresh = false;
+    std::optional<bool> wait;
 };
 
 struct PresetListResult {
     std::vector<PresetEntry> presets;
+    std::optional<std::string> problem, job;
 };
 
 struct PresetLoadResult {
@@ -150,8 +228,33 @@ struct PathResult {
     std::string path;
 };
 
-Result<PresetListResult> fxPresetList(const PresetListArgs& a, cmd::Context& ctx) {
-    auto& app = ctx.service<EngineApp>();
+const schema::Schema<PresetListResult>& presetListSchema() {
+    static const auto value = [] {
+        const auto entry =
+            schema::object<PresetEntry>("fx_preset_entry")
+                .field("name", &PresetEntry::name)
+                .field("source", &PresetEntry::source)
+                .field("path", &PresetEntry::path)
+                .field("id", &PresetEntry::id,
+                       schema::string().doc("Names a preset of source plugin for fx.preset.load."))
+                .field("group", &PresetEntry::group,
+                       schema::string().doc("Its folder or category in the plug-in's library."))
+                .field("factory", &PresetEntry::factory,
+                       schema::boolean().doc("Of source plugin: it came with the plug-in."))
+                .build();
+        return schema::object<PresetListResult>("fx_preset_list_result")
+            .field("presets", &PresetListResult::presets, schema::arrayOf(entry))
+            .field("problem", &PresetListResult::problem,
+                   schema::string().doc("Why presets of the plug-in's own are missing."))
+            .field("job", &PresetListResult::job,
+                   schema::string().doc("The search that runs, with wait: false."))
+            .build();
+    }();
+    return value;
+}
+
+// The presets as far as they are known.
+Result<PresetListResult> knownPresets(EngineApp& app, const PresetListArgs& a, cmd::Context& ctx) {
     const auto s = app.view();
     Id id;
     const auto* fx = presetFx(s, a.fx, id);
@@ -160,38 +263,137 @@ Result<PresetListResult> fxPresetList(const PresetListArgs& a, cmd::Context& ctx
     if (!factory) return std::move(factory).error();
     auto user = userPresets(app, *fx, ctx);
     if (!user) return std::move(user).error();
+    OwnPresets own;
+    if (const auto info = withLibrary(app, *fx)) own = ownPresets(app, id, *fx, *info);
+    const auto wanted = [&](const std::string& name, const std::string& group = {}) {
+        return !a.filter || ascii::containsIgnoreCase(name, *a.filter) ||
+               ascii::containsIgnoreCase(group, *a.filter);
+    };
     PresetListResult result;
-    for (auto& name : *factory) result.presets.push_back({std::move(name), "factory", {}});
+    result.problem = std::move(own.problem);
+    auto& rows = result.presets;
+    for (auto& name : *factory)
+        if (wanted(name)) rows.push_back({.name = std::move(name), .source = "factory"});
     for (auto& p : *user)
-        if (result.presets.empty() || result.presets.back().source != "user" ||
-            result.presets.back().name != p.name)
-            result.presets.push_back({p.name, "user", p.path.string()});
+        if (wanted(p.name) &&
+            (rows.empty() || rows.back().source != "user" || rows.back().name != p.name))
+            rows.push_back({.name = p.name, .source = "user", .path = p.path.string()});
+    for (auto& p : own.rows) {
+        if (!wanted(p.name, p.group)) continue;
+        PresetEntry row{.name = p.name, .source = "plugin", .id = p.id(), .factory = p.factory};
+        if (!p.group.empty()) row.group = std::move(p.group);
+        if (p.kind == host::NativePreset::Kind::VstFile ||
+            p.kind == host::NativePreset::Kind::ClapFile)
+            row.path = std::move(p.location);
+        rows.push_back(std::move(row));
+    }
     return result;
+}
+
+Result<PresetListResult> fxPresetList(const PresetListArgs& a, cmd::Context& ctx) {
+    auto& app = ctx.service<EngineApp>();
+    const auto s = app.view();
+    Id id;
+    const auto* fx = presetFx(s, a.fx, id);
+    if (!fx) return unknownFx(a.fx);
+    std::optional<std::string> job;
+    const auto info = withLibrary(app, *fx);
+    if (info && (a.refresh || !app.plugins().presetSearch(*info).found)) {
+        const bool wait = a.wait.value_or(true);
+        if (!wait || ctx.canAnswerLater()) job = searchInBackground(app, ctx, *info);
+        if (wait && job)
+            return ctx.answerLater(
+                {.job = std::move(*job), .finish = [&app, a](json::Value& out, cmd::Context& to) {
+                     auto known = knownPresets(app, a, to);
+                     if (!known) to.warn(known.error().code, known.error().message);
+                     out = presetListSchema().encode(known ? *known : PresetListResult{});
+                 }});
+        if (wait)
+            take(app.plugins().presetSearch(*info), host::findPresets(*info, searchOptions(app)));
+    }
+    auto known = knownPresets(app, a, ctx);
+    if (known) known->job = std::move(job);
+    return known;
 }
 
 void addFxPresetList(cmd::Registry& registry) {
     cmd::Command<PresetListArgs, PresetListResult> c("fx.preset.list", cmd::Kind::Query);
-    c.summary = "List a plugin's presets: its factory ones, then the user's.";
+    c.summary = "List a plugin's presets: its factory ones, the user's, then its own library.";
     c.description =
         "source factory: the plugin's own patches in its order (read-only; the same as "
         "fx.patch.list's names). source user: the user's saved presets for this plugin, "
-        "sorted by name, with their file path. See fx.preset.load and fx.preset.save.";
+        "sorted by name, with their file path. source plugin: what another maker's plugin "
+        "brings: .vstpreset files and programs of a VST3, or what a CLAP's preset discovery "
+        "finds. Read-only, by group, each with an id. The first call in a run searches for "
+        "these, which can take seconds; later ones answer from what was found until refresh: "
+        "true or plugin.scan. wait: false answers at once with what is known and the search's "
+        "job. A synth may have thousands: use filter. See fx.preset.load and fx.preset.save.";
     c.tags = {"fx", "presets"};
     c.args = schema::object<PresetListArgs>("fx_preset_list_args")
                  .field("fx", &PresetListArgs::fx, schema::string().pattern("^fx_[0-9]+$", "fx id"))
+                 .field("filter", &PresetListArgs::filter,
+                        schema::string().minLength(1).doc("Part of a name or group, in any case."))
+                 .field("refresh", &PresetListArgs::refresh,
+                        schema::boolean().doc("Search the plugin's own library again."))
+                 .defaultValue(false)
+                 .field("wait", &PresetListArgs::wait,
+                        schema::boolean().doc("false: search in the background (default true)."))
                  .build();
-    const auto entrySchema = schema::object<PresetEntry>("fx_preset_entry")
-                                 .field("name", &PresetEntry::name)
-                                 .field("source", &PresetEntry::source)
-                                 .field("path", &PresetEntry::path)
-                                 .build();
-    c.result = schema::object<PresetListResult>("fx_preset_list_result")
-                   .field("presets", &PresetListResult::presets, schema::arrayOf(entrySchema))
-                   .build();
+    c.result = presetListSchema();
     c.errors = {{"fx.unknown", "no such plugin instance", "use an fx id from fx.add"}};
     c.examples = {{"List presets", j(R"({"fx":"fx_2"})"), j(R"({"presets":[]})"), "song_with_fx"}};
     c.run = fxPresetList;
     addChecked(registry, std::move(c));
+}
+
+// Keeps `state` as the whole of the plug-in's settings.
+void setState(EngineApp& app, Id id, std::vector<std::uint8_t> state) {
+    const std::string hash = detail::stateHash(state);
+    if (app.view().fx.find(id)->state == hash) app.instances().loadAgain(id);
+    app.txn().putBlob(hash, std::make_shared<const model::Blob>(model::Blob{std::move(state)}));
+    app.txn().modify<model::FxInstance>(id, [&](model::FxInstance& f) {
+        f.state = hash;
+        f.params.clear();  // the state holds every value
+    });
+}
+
+// Loads one of the plug-in's own on a probe, and keeps the state that leaves: the project never
+// needs the preset itself again.
+Result<PresetLoadResult> loadOwnPreset(EngineApp& app, Id id, const host::PluginInfo& info,
+                                       const host::NativePreset& preset) {
+    auto probe = app.plugins().make(info);
+    if (!probe) return std::move(probe).error();
+    host::Instance& instance = **probe;
+    const auto invalid = [&](const Error& e) {
+        return Error("fx.preset_invalid", e.message, "/name",
+                     e.hint.empty() ? "list the presets again with refresh: true" : e.hint);
+    };
+    if (auto loaded = instance.loadPreset(preset); !loaded) return invalid(loaded.error());
+    // Some plug-ins only take note of it, and load it when their main thread is served or while
+    // they process.
+    instance.serviceMainThread();
+    if (auto settled = instance.settleEdits(app.view().project->sampleRate); !settled)
+        return invalid(settled.error());
+    instance.serviceMainThread();
+    auto state = instance.saveState();
+    if (!state) return invalid(state.error());
+    setState(app, id, std::move(*state));
+    return PresetLoadResult{preset.name, "plugin"};
+}
+
+// The one of the plug-in's own presets that `a` names, if any.
+Result<std::optional<host::NativePreset>> chosenOwn(const std::vector<host::NativePreset>& rows,
+                                                    const PresetArgs& a) {
+    const auto named = [&](const host::NativePreset& p) {
+        return a.id ? p.id() == *a.id : p.name == *a.name;
+    };
+    const auto first = std::ranges::find_if(rows, named);
+    if (first == rows.end()) return std::optional<host::NativePreset>{};
+    if (!a.id && std::find_if(first + 1, rows.end(), named) != rows.end())
+        return Error("fx.preset_ambiguous",
+                     "the plug-in has several presets named '" + *a.name + "'", "/name",
+                     "give the id of one, from fx.preset.list");
+    return std::optional(*first);
 }
 
 Result<PresetLoadResult> fxPresetLoad(const PresetArgs& a, cmd::Context& ctx) {
@@ -200,36 +402,58 @@ Result<PresetLoadResult> fxPresetLoad(const PresetArgs& a, cmd::Context& ctx) {
     Id id;
     const auto* fx = presetFx(s, a.fx, id);
     if (!fx) return unknownFx(a.fx);
-    const bool wantFactory = !a.source || *a.source == "factory";
-    const bool wantUser = !a.source || *a.source == "user";
+    if (!a.id && !a.name)
+        return Error("fx.unknown_preset", "no preset is named", "/name",
+                     "give a name or an id from fx.preset.list");
+    const auto from = [&](std::string_view source) {
+        return source == "plugin" ? a.id || !a.source || *a.source == source
+                                  : !a.id && (!a.source || *a.source == source);
+    };
     std::vector<std::string> factory;
-    if (wantFactory) {
+    if (from("factory")) {
         auto names = factoryNames(app, id, *fx);
         if (!names) return std::move(names).error();
         factory = std::move(*names);
     }
     std::vector<UserPreset> user;
-    if (wantUser) {
+    if (from("user")) {
         auto rows = userPresets(app, *fx, ctx);
         if (!rows) return std::move(rows).error();
         user = std::move(*rows);
     }
-    const bool inFactory = std::find(factory.begin(), factory.end(), a.name) != factory.end();
-    const auto mine = std::find_if(user.begin(), user.end(),
-                                   [&](const UserPreset& p) { return p.name == a.name; });
+    const bool inFactory =
+        a.name && std::find(factory.begin(), factory.end(), *a.name) != factory.end();
+    const auto mine =
+        std::find_if(user.begin(), user.end(), [&](const auto& p) { return p.name == *a.name; });
     const bool inUser = mine != user.end();
     if (inFactory && inUser)
         return Error("fx.preset_ambiguous",
-                     "both a factory and a user preset are named '" + a.name + "'", "/source",
+                     "both a factory and a user preset are named '" + *a.name + "'", "/source",
                      "add source: factory or source: user");
-    if (!inFactory && !inUser)
-        return Error("fx.unknown_preset", "no preset named '" + a.name + "'", "/name",
-                     "choose a name from fx.preset.list");
+    if (!inFactory && !inUser) {
+        const Error unknown =
+            a.id ? Error("fx.unknown_preset", "no preset with the id '" + *a.id + "'", "/id",
+                         "choose one from fx.preset.list {refresh: true}")
+                 : Error("fx.unknown_preset", "no preset named '" + *a.name + "'", "/name",
+                         "choose a name from fx.preset.list");
+        if (!from("plugin")) return unknown;
+        const auto info = withLibrary(app, *fx);
+        if (!info) return unknown;
+        auto chosen = chosenOwn(ownPresets(app, id, *fx, *info).rows, a);
+        if (auto& search = app.plugins().presetSearch(*info); chosen && !*chosen && !search.found) {
+            // An edit is one step to undo and can't wait for a job.
+            take(search, host::findPresets(*info, searchOptions(app)));
+            chosen = chosenOwn(ownPresets(app, id, *fx, *info).rows, a);
+        }
+        if (!chosen) return std::move(chosen).error();
+        if (!*chosen) return unknown;
+        return loadOwnPreset(app, id, *info, **chosen);
+    }
     if (inFactory) {
-        auto args = json::Value::object({{"fx", a.fx}, {"name", a.name}});
+        auto args = json::Value::object({{"fx", a.fx}, {"name", *a.name}});
         auto set = invokeCommand("fx.patch.set", std::move(args), ctx);
         if (!set) return std::move(set).error();
-        return PresetLoadResult{a.name, "factory"};
+        return PresetLoadResult{*a.name, "factory"};
     }
     const PresetDocument& doc = mine->doc;
     if (doc.patch) {
@@ -238,7 +462,7 @@ Result<PresetLoadResult> fxPresetLoad(const PresetArgs& a, cmd::Context& ctx) {
             return Error("fx.preset_invalid", mine->path.string() + ": " + patch.error().message,
                          "/name", "the plugin refused this preset; save it again or delete it");
         app.txn().modify<model::FxInstance>(id, [&](model::FxInstance& f) { f.patch = *patch; });
-        return PresetLoadResult{a.name, "user"};
+        return PresetLoadResult{*a.name, "user"};
     }
     auto info = app.plugins().find(fx->plugin.id);
     if (!info) return std::move(info).error();
@@ -256,41 +480,39 @@ Result<PresetLoadResult> fxPresetLoad(const PresetArgs& a, cmd::Context& ctx) {
     if (auto loaded = (*probe)->loadState(*bytes); !loaded)
         return Error("fx.preset_invalid", mine->path.string() + ": " + loaded.error().message,
                      "/name", "the plugin refused this preset; save it again or delete it");
-    const std::string hash = detail::stateHash(*bytes);
-    if (fx->state == hash) app.instances().loadAgain(id);
-    app.txn().putBlob(hash, std::make_shared<const model::Blob>(model::Blob{std::move(*bytes)}));
-    app.txn().modify<model::FxInstance>(id, [&](model::FxInstance& f) {
-        f.state = hash;
-        f.params.clear();  // the state holds every value
-    });
-    return PresetLoadResult{a.name, "user"};
+    setState(app, id, std::move(*bytes));
+    return PresetLoadResult{*a.name, "user"};
 }
 
 void addFxPresetLoad(cmd::Registry& registry) {
     cmd::Command<PresetArgs, PresetLoadResult> c("fx.preset.load", cmd::Kind::Edit);
-    c.summary = "Apply a factory or user preset to a plugin instance in one undo step.";
+    c.summary = "Apply a factory, user or plugin preset to a plugin instance in one undo step.";
     c.description =
-        "name from fx.preset.list. source (factory or user) is needed only when both have "
-        "the name. A factory preset or a semantic plugin's user preset replaces the whole "
-        "patch (omitted parameters take defaults); a plain plugin's user preset is its saved "
-        "state. Options such as wet and bypass are not part of a preset.";
+        "name from fx.preset.list, or id for one of source plugin, whose names may repeat. "
+        "source is needed only when a factory and a user preset have the name; one of source "
+        "plugin is taken when neither has it. A factory preset or a semantic plugin's user "
+        "preset replaces the whole patch (omitted parameters take defaults); any other gives "
+        "the plugin's whole state, which the project keeps, so the preset may go afterwards. "
+        "Options such as wet and bypass are not part of a preset.";
     c.tags = {"fx", "presets"};
-    c.args = schema::object<PresetArgs>("fx_preset_load_args")
-                 .field("fx", &PresetArgs::fx, schema::string().pattern("^fx_[0-9]+$", "fx id"))
-                 .field("name", &PresetArgs::name, schema::string().minLength(1))
-                 .field("source", &PresetArgs::source,
-                        schema::string().pattern("^(factory|user)$", "factory or user"))
-                 .build();
+    c.args =
+        schema::object<PresetArgs>("fx_preset_load_args")
+            .field("fx", &PresetArgs::fx, schema::string().pattern("^fx_[0-9]+$", "fx id"))
+            .field("name", &PresetArgs::name, schema::string().minLength(1))
+            .field("source", &PresetArgs::source,
+                   schema::string().pattern("^(factory|user|plugin)$", "factory, user or plugin"))
+            .field("id", &PresetArgs::id,
+                   schema::string().minLength(1).doc("Of a preset of source plugin."))
+            .build();
     c.result = schema::object<PresetLoadResult>("fx_preset_load_result")
                    .field("name", &PresetLoadResult::name)
                    .field("source", &PresetLoadResult::source)
                    .build();
     c.errors = {
         {"fx.unknown_preset", "no preset has that name", "choose a name from fx.preset.list"},
-        {"fx.preset_ambiguous", "a factory and a user preset share the name",
-         "add source: factory or source: user"},
-        {"fx.preset_invalid", "the preset file is not valid for this plugin",
-         "save the preset again"}};
+        {"fx.preset_ambiguous", "two presets share the name",
+         "add source: factory or source: user, or give the id"},
+        {"fx.preset_invalid", "the preset is not valid for this plugin", "save the preset again"}};
     c.examples = {{"Load a saved preset", j(R"({"fx":"fx_2","name":"Quiet"})"),
                    j(R"({"name":"Quiet","source":"user"})"), "song_with_preset"}};
     c.run = fxPresetLoad;

@@ -430,11 +430,12 @@ if(SUPPLE_BUILD_TESTS)
                              SUPPLE_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/clap"
                              SUPPLE_SESSION_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/sessions"
                              FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>"
+                             FIXTURE_PRESETS_PATH="$<TARGET_FILE:clap-host-preset-fixture>"
                              SUPPLE_GUI_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/golden"
                              SUPPLE_SKILL_DIR="${PROJECT_SOURCE_DIR}/skill")
   # These cases load stock modules and discover the build-tree agent skill.
   # Building the test target alone must stage its runtime prerequisites.
-  add_dependencies(gui-app.tests clap-host-fixtures skill-tree ${PRODUCT_SLUG}-mcp)
+  add_dependencies(gui-app.tests clap-host-fixtures clap-host-preset-fixture skill-tree ${PRODUCT_SLUG}-mcp)
   if(SUPPLE_BUILD_PLUGINS)
     # Public instruments and effects for browser and editor tests, and the
     # archived readers used to exercise saved chains and their editors.

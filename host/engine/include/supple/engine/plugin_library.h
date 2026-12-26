@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include "supple/base/main_thread_wake.h"
 #include "supple/engine/app_env.h"
@@ -16,6 +17,7 @@
 #include "supple/engine/load_overrides.h"
 #include "supple/host/catalogue.h"
 #include "supple/host/instance.h"
+#include "supple/host/presets.h"
 
 namespace supple::engine {
 
@@ -29,6 +31,7 @@ class PluginLibrary {
     // --- catalogue ---------------------------------------------------------------------
     // Scans the search path on the first call, and when `rescan` asks for it.
     Result<std::span<const host::PluginInfo>> catalogue(host::Rescan rescan = host::Rescan::No) {
+        if (rescan != host::Rescan::No) presetSearches_.clear();
         return catalogue_.plugins(rescan);
     }
     // As it stands, never a scan: empty before the first one.
@@ -53,6 +56,17 @@ class PluginLibrary {
     Result<host::PluginInfo> lookup(std::string_view idOrName);
     // Whether `ref` means `info`: by its id, or as the catalogue resolves it.
     bool names(const model::PluginRef& ref, const host::PluginInfo& info) const;
+
+    // --- presets of a plug-in's own ----------------------------------------------------
+    // The last search for them (host::findPresets) that ended in this run, until a scan, and the
+    // job of the one that runs, or "".
+    struct PresetSearch {
+        std::optional<host::PresetListing> found;
+        std::string job;
+    };
+    PresetSearch& presetSearch(const host::PluginInfo& info) {
+        return presetSearches_[{info.format, info.id}];
+    }
 
     // --- load overrides ----------------------------------------------------------------
     // How this run loads a named plug-in, whatever the project says. Not in the project or its
@@ -90,6 +104,7 @@ class PluginLibrary {
     std::string scanJob_;
     std::vector<std::filesystem::path> scriptFolders_;
     bool scriptsChanged_ = false;  // since the background scan started
+    std::map<std::pair<std::string, std::string>, PresetSearch> presetSearches_;  // format, id
     LoadOverrides overrides_;
     std::uint64_t overridesVersion_ = 0;
     model::Isolation isolation_ = model::Isolation::InProcess;

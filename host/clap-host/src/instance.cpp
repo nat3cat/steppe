@@ -16,11 +16,13 @@
 #include "clap_library.h"
 #include "editor_platform.h"
 #include "midi_output.h"
+#include "platform.h"
 #include "plugin_log.h"
 #include "remote_instance.h"
 #include "signals.h"
 #include "supple/diagctx/inventory.h"
 #include "supple/diagctx/scope.h"
+#include "supple/host/presets.h"
 #include "vst3_backend.h"
 
 namespace supple::host {
@@ -448,6 +450,21 @@ Status Instance::loadState(std::span<const std::uint8_t> bytes) {
     MainEntry entry(cell_.id(), isolated(), Entry::State);
     modulationEpoch_.fetch_add(1, std::memory_order_relaxed);
     return backend_->loadState(bytes);
+}
+
+Result<std::vector<NativePreset>> Instance::programs() {
+    MainEntry entry(cell_.id(), isolated(), Entry::State);
+    return backend_->programs();
+}
+
+Status Instance::loadPreset(const NativePreset& preset) {
+    if (preset.kind == NativePreset::Kind::VstFile) {
+        auto state = readVstPreset(platform::pathFromText(preset.location), info_);
+        return state ? loadState(*state) : Status(std::move(state).error());
+    }
+    MainEntry entry(cell_.id(), isolated(), Entry::State);
+    modulationEpoch_.fetch_add(1, std::memory_order_relaxed);
+    return backend_->loadPreset(preset);
 }
 
 // --- the audio thread -----------------------------------------------------------------------

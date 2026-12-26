@@ -54,6 +54,8 @@ class Library {
     Library& operator=(const Library&) = delete;
 
     const clap_plugin_factory_t* factory() const { return factory_; }
+    // Another of its factories; null when it has none of that name.
+    const void* factory(const char* id) const { return entry_->get_factory(id); }
     const std::string& path() const { return path_; }
     // An address in the plug-in's own code, for the crash record (inventory.h).
     std::uint64_t image() const { return image_; }

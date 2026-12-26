@@ -50,7 +50,6 @@ delete its line.
 
 ## Plug-ins
 
-- Third-party preset lists (CLAP preset discovery, VST3 programs) are not shown.
 - What a plug-in changes without telling the host is an undo step once its editor
   closes or loses the keyboard. Outside its editor, or while automation or a
   modulation moves the effect, it is saved but makes no step.

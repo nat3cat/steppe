@@ -90,42 +90,73 @@ class ChainMenu : public ui::PopupRows {
     std::function<bool(const std::string&)> remove_;
 };
 
-// One plugin's presets (fx.preset.list): the factory ones, the user's, then
-// "Save preset…". A click loads a preset; the user's have a delete mark at
-// the right, and a right click on one offers Delete too (the factory ones
-// cannot be deleted).
+// One plugin's presets (fx.preset.list): the factory ones, the user's, those
+// of the plug-in's own library under its groups, then "Save preset…". A click
+// loads a preset; the user's have a delete mark at the right, and a right click
+// on one offers Delete too (the others cannot be deleted).
 class PresetMenu : public ui::PopupRows {
   public:
     struct Hooks {
-        std::function<void(const std::string& name, const std::string& source)> load;
+        // `id` instead of a name for one of the plug-in's own.
+        std::function<void(const std::string& name, const std::string& source,
+                           const std::string& id)>
+            load;
         std::function<bool(const std::string& name)> remove;  // true when it is gone
         std::function<void()> save;
     };
     PresetMenu(ui::Root& root, const json::Value& presets, Hooks hooks);
+    void show(const json::Value& presets);
+    void filter(const std::string& text);  // part of a name or group; empty: all
+    void loadFirst();                      // of those the filter leaves
     bool onPointer(const ui::PointerEvent& e) override;
     void onHover(bool on) override {
         if (!on) hoverDelete_.reset();
     }
 
   private:
-    enum class Kind { Heading, Factory, User, Separator, Save };
+    enum class Kind { Heading, Group, Factory, User, Own, Separator, Save };
     struct Entry {
         Kind kind;
         std::string name;
+        std::string id = {}, group = {};  // of the plug-in's own
+        bool factory = false;
     };
+    static bool preset(Kind kind) {
+        return kind == Kind::Factory || kind == Kind::User || kind == Kind::Own;
+    }
     bool selectable(std::size_t i) const override {
-        return rows_[i].kind != Kind::Heading && rows_[i].kind != Kind::Separator;
+        return preset(rows_[i].kind) || rows_[i].kind == Kind::Save;
     }
     void updateRows();
+    void paintEntry(ui::Canvas& c, std::size_t i, const ui::Rect& r) const;
     static ui::Rect deleteMark(const ui::Rect& row) {
         return {row.right() - 30, row.y + (row.h - 22) / 2, 22, 22};
     }
     void offerDelete(std::size_t i, ui::Point at);
-    void removeRow(std::size_t i);
     ui::Root& root_;
     Hooks hooks_;
-    std::vector<Entry> rows_;
+    std::vector<Entry> all_;   // the presets, in the order of their headings
+    std::vector<Entry> rows_;  // what is shown of them, with headings
+    std::string filter_;
     std::optional<std::size_t> hoverDelete_, pressedDelete_;
+};
+
+// The same for a plug-in with a library of its own, which may be large and is
+// searched while the menu is open: a field that filters the rows, and a line
+// that says what is missing.
+class PresetPicker : public ui::Node {
+  public:
+    PresetPicker(ui::Root& root, const json::Value& listed, PresetMenu::Hooks hooks);
+    void show(const json::Value& listed);  // fx.preset.list's result
+    ui::TextField& search() { return *search_; }
+    void paint(ui::Canvas&) override {}
+    bool onText(std::string_view typed) override;
+
+  private:
+    ui::Root& root_;
+    ui::TextField* search_ = nullptr;
+    PresetMenu* menu_ = nullptr;
+    ui::Label* note_ = nullptr;
 };
 
 }  // namespace supple::gui::fx_detail

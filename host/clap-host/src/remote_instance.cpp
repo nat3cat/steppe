@@ -36,10 +36,9 @@ Result<json::Value> parsed(const Result<std::string>& text) {
 Status checkLayout(const PluginPorts& ports) {
     if (ports.in <= kMaxChannels && ports.out <= kMaxChannels && ports.key <= kMaxChannels)
         return okStatus();
-    return Error("host.layout",
-                 "a port has more than " + std::to_string(kMaxChannels) + " channels", {},
-                 "select a layout with at most " + std::to_string(kMaxChannels) +
-                     " channels per port");
+    return Error(
+        "host.layout", "a port has more than " + std::to_string(kMaxChannels) + " channels", {},
+        "select a layout with at most " + std::to_string(kMaxChannels) + " channels per port");
 }
 
 }  // namespace
@@ -244,6 +243,10 @@ Result<std::vector<NoteNameInfo>> RemoteInstance::noteNames() { return ask(msg::
 Result<std::vector<std::uint8_t>> RemoteInstance::saveState() { return ask(msg::SaveState{}); }
 Status RemoteInstance::loadState(std::span<const std::uint8_t> bytes) {
     return done(ask(msg::LoadState{{}, {bytes.begin(), bytes.end()}}));
+}
+Result<std::vector<NativePreset>> RemoteInstance::programs() { return ask(msg::Programs{}); }
+Status RemoteInstance::loadPreset(const NativePreset& preset) {
+    return done(ask(msg::LoadPreset{{}, preset}));
 }
 
 // --- the editor -----------------------------------------------------------------------------

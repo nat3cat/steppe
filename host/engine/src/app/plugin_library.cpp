@@ -14,6 +14,7 @@ PluginLibrary::PluginLibrary(const AppEnv& env, MainThreadWake& wake)
 
 void PluginLibrary::install(std::vector<host::PluginInfo> list, host::ScanReport report) {
     catalogue_.install(std::move(list), std::move(report));
+    presetSearches_.clear();
     // It listed the scripts of the folders named when it started. The rest is cached now.
     if (std::exchange(scriptsChanged_, false)) (void)catalogue(host::Rescan::Changed);
 }

@@ -19,6 +19,7 @@
 #include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
+#include "pluginterfaces/vst/vstpresetkeys.h"
 #include "public.sdk/source/common/pluginview.h"
 #include "public.sdk/source/vst/vstsinglecomponenteffect.h"
 
@@ -54,6 +55,7 @@ const FUID kLiveOnlyId(0x11000111, 0x22000202, 0x33000303, 0x44000404);
 // Main buses that are not a pair: six channels both ways, and no output at all.
 const FUID kSurroundId(0x11000112, 0x22000202, 0x33000303, 0x44000404);
 const FUID kMeterId(0x11000113, 0x22000202, 0x33000303, 0x44000404);
+const FUID kProgramsId(0x11000114, 0x22000202, 0x33000303, 0x44000404);
 constexpr double kTau = 6.28318530717958647692;
 
 // The host must call the edit controller on the thread that initialized the
@@ -213,7 +215,8 @@ class Fixture final : public SingleComponentEffect {
     // like a preset. Quality: half its input while played, all of it for a file, and an
     // error when a block's process mode is not the one of the setup. Surround: a gain on
     // 5.1 buses that refuses any other layout; channel c comes out at gain / (c + 1). Meter:
-    // no output bus; the peak of its left input is its gain from then on.
+    // no output bus; the peak of its left input is its gain from then on. Programs: a gain with
+    // a list of three programs, whose parameter (id kPrograms) only its processor acts on.
     enum Kind {
         Gain,
         Sine,
@@ -229,8 +232,10 @@ class Fixture final : public SingleComponentEffect {
         Presets,
         Quality,
         Surround,
-        Meter
+        Meter,
+        Programs
     };
+    static constexpr ParamID kPrograms = 7;
     explicit Fixture(Kind kind, bool controller = false)
         : controller_(controller), kind_(kind), value_(kind == Delay ? 0.0 : 0.5) {}
     tresult PLUGIN_API initialize(FUnknown* context) override {
@@ -253,6 +258,17 @@ class Fixture final : public SingleComponentEffect {
             // The one parameter whose plain value is not its normalized one. It does nothing.
             parameters.addParameter(new RangeParameter(STR16("Drive"), 4, STR16("dB"), -24, 24, 6));
             return kResultOk;
+        }
+        if (kind_ == Programs) {
+            addUnit(new Unit(STR16("Root"), kRootUnitId, kNoParentUnitId, kPrograms));
+            auto* list = new ProgramList(STR16("Sounds"), kPrograms, kRootUnitId);
+            list->addProgram(STR16("Init"));
+            list->addProgram(STR16("Loud"));
+            list->addProgram(STR16("Quiet"));
+            list->setProgramInfo(1, PresetAttributes::kInstrument, STR16("Lead|Bright"));
+            list->setProgramInfo(2, PresetAttributes::kInstrument, STR16("Pad"));
+            addProgramList(list);
+            parameters.addParameter(list->getParameter());
         }
         if (kind_ == Presets)
             parameters.addParameter(STR16("Action"), nullptr, 0, 0, ParameterInfo::kIsHidden, 2);
@@ -367,6 +383,7 @@ class Fixture final : public SingleComponentEffect {
             presetEditorActs(value);
             return kResultOk;
         }
+        if (kind_ == Programs && id == kPrograms) return kResultOk;
         value_ = value;
         if (kind_ == Delay && componentHandler) componentHandler->restartComponent(kLatencyChanged);
         return kResultOk;
@@ -405,7 +422,7 @@ class Fixture final : public SingleComponentEffect {
                         int32 offset = 0;
                         double value = 0;
                         changes->getPoint(point, offset, value);
-                        value_ = value;
+                        value_ = levelOf(changes->getParameterId(), value);
                     }
                 }
             }
@@ -469,7 +486,7 @@ class Fixture final : public SingleComponentEffect {
                 int32 offset = 0;
                 double value = 0;
                 if (queue->getPoint(nextPoint, offset, value) != kResultOk || offset > i) break;
-                value_ = value;
+                value_ = levelOf(queue->getParameterId(), value);
                 if (data.outputParameterChanges) {
                     int32 queueIndex = 0, pointIndex = 0;
                     auto* output = data.outputParameterChanges->addParameterData(
@@ -524,6 +541,12 @@ class Fixture final : public SingleComponentEffect {
     }
     OBJ_METHODS(Fixture, SingleComponentEffect)
   private:
+    // What a value the processor is given makes of the gain.
+    double levelOf(ParamID id, double value) const {
+        if (kind_ != Programs || id != kPrograms) return value;
+        const double program = std::round(value * 2);
+        return program == 0 ? 0.5 : program == 1 ? 0.75 : 0.25;
+    }
     // The Stepped Echo's editor acting on Level (id 3) for an Edit value v:
     // below 0.1 it grabs Level, from 0.9 it lets go, else it moves it to v.
     void editorActs(ParamValue value) {
@@ -636,6 +659,7 @@ const Class kClasses[] = {
     {kLiveOnlyId, "Test VST3 Live Only", Fixture::Quality, false, true},
     {kSurroundId, "Test VST3 Surround", Fixture::Surround},
     {kMeterId, "Test VST3 Meter", Fixture::Meter},
+    {kProgramsId, "Test VST3 Programs", Fixture::Programs},
 };
 
 class Factory final

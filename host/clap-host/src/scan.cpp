@@ -64,10 +64,7 @@ bool scriptPlayer(const fs::path& module) {
     return false;
 }
 
-Error invalidOutput() {
-    return Error("host.scan.invalid_output", "the plugin's scan returned invalid output", "/path",
-                 "update the bridge and plugin, then change/reinstall the module to retry");
-}
+Error invalidOutput() { return ReaderTask{.code = "host.scan", .what = "scan"}.invalidOutput(); }
 
 json::Value pluginsJson(const std::vector<PluginInfo>& plugins) {
     auto list = json::Value::array();
@@ -235,29 +232,67 @@ fs::path cacheFile(const fs::path& directory, const fs::path& module) {
     return directory / (std::to_string(hash) + ".json");
 }
 
+ReaderTask scanTask(const fs::path& module, const ScanOptions& options) {
+    return {{"--scan", platform::pathText(module)},
+            "host.scan",
+            "scan",
+            "rescan to try it again",
+            options.timeoutMs,
+            options.maxOutputBytes};
+}
+
 Result<std::vector<PluginInfo>> supervise(const fs::path& executable, const fs::path& module,
                                           const ScanOptions& options) {
-    const std::array<std::string, 2> args{"--scan", platform::pathText(module)};
-    auto child = ChildProcess::spawn(executable, args);
-    if (!child) return Error("host.scan.spawn", child.error().message, "/path", child.error().hint);
+    auto answer = askReader(executable, scanTask(module, options));
+    if (!answer) return std::move(answer).error();
+    auto result = parseScanReply(answer->reply, module);
+    if (result && answer->failed) return invalidOutput();
+    return result;
+}
+
+}  // namespace
+
+fs::path readerExecutable(const fs::path& given) {
+    auto bridge = given.empty() ? bridgeExecutable() : given;
+    if (bridge.empty()) bridge = findBridgeExecutable(std::string(product::kSlug) + "-bridge");
+    std::error_code ec;
+    if (bridge.empty() || !fs::is_regular_file(bridge, ec) || !platform::executable(bridge))
+        return {};
+    return bridge;
+}
+
+Error ReaderTask::invalidOutput() const {
+    return Error(code + ".invalid_output", "the plugin's " + what + " returned invalid output",
+                 "/path",
+                 "update the bridge and plugin, then change/reinstall the module to retry");
+}
+
+Result<ReaderAnswer> askReader(const fs::path& bridge, const ReaderTask& task) {
+    auto child = ChildProcess::spawn(bridge, task.args);
+    if (!child)
+        return Error(task.code + ".spawn", child.error().message, "/path", child.error().hint);
     auto output = (*child)->collect(
-        std::chrono::steady_clock::now() + std::chrono::milliseconds(options.timeoutMs),
-        options.maxOutputBytes);
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(task.timeoutMs),
+        task.maxOutputBytes, task.cancelled);
     if (!output) {
         const auto& error = output.error();
+        if (error.code == "child.cancelled")
+            return Error(task.code + ".cancelled", "the plugin's " + task.what + " was cancelled");
         if (error.code == "child.timeout")
-            return Error(
-                "host.scan.timeout",
-                "the plugin's scan timed out after " + std::to_string(options.timeoutMs) + " ms",
-                "/path", "rescan to try it again, or repair or reinstall it");
+            return Error(task.code + ".timeout",
+                         "the plugin's " + task.what + " timed out after " +
+                             std::to_string(task.timeoutMs) + " ms",
+                         "/path", task.again + ", or repair or reinstall it");
         if (error.code == "child.output_limit")
-            return Error("host.scan.output_limit",
-                         "the plugin's scan output exceeds " +
-                             std::to_string(options.maxOutputBytes) + " bytes",
+            return Error(task.code + ".output_limit",
+                         "the plugin's " + task.what + " output exceeds " +
+                             std::to_string(task.maxOutputBytes) + " bytes",
                          "/path", "update the plugin/bridge");
         if (error.code == "child.wait")
-            return Error("host.scan.wait", "cannot observe the scan's exit", "/path", error.hint);
-        return Error("host.scan.io", "cannot read the scan's output", "/path", error.hint);
+            return Error(task.code + ".wait", "cannot observe the " + task.what + "'s exit",
+                         "/path", error.hint);
+        return Error(task.code + ".io", "cannot read the " + task.what + "'s output", "/path",
+                     error.hint);
     }
     if (output->crashed) {
 #if defined(_WIN32)
@@ -265,19 +300,15 @@ Result<std::vector<PluginInfo>> supervise(const fs::path& executable, const fs::
 #else
         constexpr const char* cause = "signal ";
 #endif
-        return Error("host.scan.crashed",
-                     "the plugin crashed its scan with " + std::string(cause) +
+        return Error(task.code + ".crashed",
+                     "the plugin crashed its " + task.what + " with " + std::string(cause) +
                          std::to_string(output->exitCode),
-                     "/path", "rescan to try it again, or repair or reinstall it");
+                     "/path", task.again + ", or repair or reinstall it");
     }
-    auto parsed = json::parse(output->text, {.maxDepth = 32, .maxBytes = options.maxOutputBytes});
-    if (!parsed) return invalidOutput();
-    auto result = parseScanReply(*parsed, module);
-    if (result && output->exitCode != 0) return invalidOutput();
-    return result;
+    auto parsed = json::parse(output->text, {.maxDepth = 32, .maxBytes = task.maxOutputBytes});
+    if (!parsed) return task.invalidOutput();
+    return ReaderAnswer{std::move(*parsed), output->exitCode != 0};
 }
-
-}  // namespace
 
 json::Value scanReply(const Result<std::vector<PluginInfo>>& result) {
     auto reply = json::Value::object({{"schema", kSchema}});
@@ -464,13 +495,9 @@ Result<std::vector<PluginInfo>> scan(std::span<const fs::path> paths, const Scan
         options.maxOutputBytes > (64u << 20))
         return Error("host.scan.options",
                      "a scan needs a positive timeout and output limit <= 64 MiB");
-    auto bridge = options.bridgeExecutable.empty() ? bridgeExecutable() : options.bridgeExecutable;
-    if (!options.forceInProcess && bridge.empty())
-        bridge = findBridgeExecutable(std::string(product::kSlug) + "-bridge");
-    std::error_code ec;
-    const bool bridgeMissing =
-        !options.forceInProcess &&
-        (bridge.empty() || !fs::is_regular_file(bridge, ec) || !platform::executable(bridge));
+    const auto bridge =
+        options.forceInProcess ? fs::path() : readerExecutable(options.bridgeExecutable);
+    const bool bridgeMissing = !options.forceInProcess && bridge.empty();
     if (bridgeMissing && options.superviseAll)
         return Error("host.scan.unsupervised", "a background scan needs the plugin bridge",
                      "/bridge",

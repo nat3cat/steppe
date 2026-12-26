@@ -447,6 +447,7 @@ set(_engine_test_sources
   tests/plugins/test_plugin_describe.cpp
   tests/plugins/test_plugin_failures.cpp
   tests/plugins/test_plugin_outputs.cpp
+  tests/plugins/test_plugin_presets.cpp
   tests/plugins/test_preset_store.cpp
   tests/plugins/test_suspects.cpp
   tests/project/test_autosave.cpp
@@ -548,11 +549,13 @@ target_include_directories(engine.tests PRIVATE src tests ${PROJECT_SOURCE_DIR}/
 # The crash.* commands' tests write sample reports with the diagnostics library.
 target_link_libraries(engine.tests PRIVATE supple::diagnostics supple::host-commands supple::image-identity)
 supple_precompile(engine.tests doctest/doctest.h supple/engine/app.h)
-add_dependencies(engine.tests clap-host-fixtures clap-host-vst3-fixtures ${PRODUCT_SLUG}-bridge)
+add_dependencies(engine.tests clap-host-fixtures clap-host-preset-fixture clap-host-vst3-fixtures
+                 ${PRODUCT_SLUG}-bridge)
 if(SUPPLE_BUILD_PLUGINS)
   add_dependencies(engine.tests plugin-player plugin-marram plugin-drumlin plugin-yarrow plugin-cirrus plugin-linden plugin-sundog script-export-kit)
 endif()
 target_compile_definitions(engine.tests PRIVATE FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>"
+                           FIXTURE_PRESETS_PATH="$<TARGET_FILE:clap-host-preset-fixture>"
                            FIXTURE_VST3_PATH="${CMAKE_BINARY_DIR}/host/clap-host/test-vst3.vst3"
                            BRIDGE_PATH="$<TARGET_FILE:${PRODUCT_SLUG}-bridge>"
                            STOCK_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/clap"

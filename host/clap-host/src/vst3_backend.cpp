@@ -3,13 +3,18 @@
 #include "vst3_backend.h"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <map>
 
 #include "editor_platform.h"
 #include "main_thread_wake.h"
+#include "pluginterfaces/vst/ivstunits.h"
+#include "pluginterfaces/vst/vstpresetkeys.h"
 #include "pluginterfaces/vst/vstspeaker.h"
+#include "preset_reading.h"
 #include "public.sdk/source/vst/utility/memoryibstream.h"
 #include "unicode.h"
 #include "vst3_module.h"
@@ -17,21 +22,6 @@
 
 namespace supple::host {
 namespace {
-std::vector<std::uint8_t> encodeState(const std::vector<std::uint8_t>& component,
-                                      const std::vector<std::uint8_t>& controller) {
-    std::vector<std::uint8_t> out;
-    out.reserve(16 + component.size() + controller.size());
-    auto u32 = [&](std::uint32_t value) {
-        for (unsigned i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>(value >> (i * 8)));
-    };
-    u32(0x33545356);
-    u32(1);
-    u32(static_cast<std::uint32_t>(component.size()));
-    u32(static_cast<std::uint32_t>(controller.size()));
-    out.insert(out.end(), component.begin(), component.end());
-    out.insert(out.end(), controller.begin(), controller.end());
-    return out;
-}
 std::uint32_t read32(std::span<const std::uint8_t> b, std::size_t at) {
     return std::uint32_t(b[at]) | (std::uint32_t(b[at + 1]) << 8) |
            (std::uint32_t(b[at + 2]) << 16) | (std::uint32_t(b[at + 3]) << 24);
@@ -414,7 +404,7 @@ Result<std::vector<std::uint8_t>> Vst3Backend::saveState() {
         return Error("host.state", "VST3 component could not save state");
     if (state_->separateController && !stateAccepted(state_->controller->getState(&controller)))
         return Error("host.state", "VST3 controller could not save state");
-    return encodeState(component.take(), controller.take());
+    return encodeVst3State(component.take(), controller.take());
 }
 Status Vst3Backend::loadState(std::span<const std::uint8_t> bytes) {
     // Framing first; then the component, the controller's copy of it and the
@@ -471,6 +461,93 @@ Status Vst3Backend::loadState(std::span<const std::uint8_t> bytes) {
         error.message += "; restoring the previous state also failed";
     error.hint = "check that the state was saved by this plug-in and version";
     return error;
+}
+
+namespace {
+// The parameter that selects from a program list, and how many it can.
+struct ProgramList {
+    vst::ParamID param = vst::kNoParamId;
+    Steinberg::int32 steps = 0;
+};
+double normalizedProgram(Steinberg::int32 index, Steinberg::int32 steps) {
+    return steps > 0 ? static_cast<double>(index) / steps : 0;
+}
+}  // namespace
+
+Result<std::vector<NativePreset>> Vst3Backend::programs() {
+    std::vector<NativePreset> out;
+    const FUnknownPtr<vst::IUnitInfo> units(state_->controller);
+    if (!units) return out;
+    // Each list with the first parameter that selects from it: a unit names its list, and a
+    // parameter its unit. The parts of a multi-timbral plug-in may share one.
+    std::map<vst::UnitID, vst::ProgramListID> listOf;
+    for (Steinberg::int32 i = 0, n = units->getUnitCount(); i < n; ++i) {
+        vst::UnitInfo unit{};
+        if (units->getUnitInfo(i, unit) == kResultOk) listOf.emplace(unit.id, unit.programListId);
+    }
+    std::map<vst::ProgramListID, ProgramList> selected;
+    for (Steinberg::int32 i = 0, n = state_->controller->getParameterCount(); i < n; ++i) {
+        vst::ParameterInfo p{};
+        if (state_->controller->getParameterInfo(i, p) != kResultOk ||
+            !(p.flags & vst::ParameterInfo::kIsProgramChange))
+            continue;
+        const auto list = listOf.find(p.unitId);
+        if (list != listOf.end() && list->second != vst::kNoProgramListId)
+            selected.try_emplace(list->second, ProgramList{p.id, p.stepCount});
+    }
+    const Steinberg::int32 lists = units->getProgramListCount();
+    for (Steinberg::int32 l = 0; l < lists; ++l) {
+        vst::ProgramListInfo list{};
+        if (units->getProgramListInfo(l, list) != kResultOk) continue;
+        const auto by = selected.find(list.id);
+        // One program is what the plug-in starts with: there is nothing to choose.
+        if (by == selected.end() || list.programCount < 2) continue;
+        const auto count = std::min(list.programCount, by->second.steps + 1);
+        for (Steinberg::int32 k = 0; k < count && out.size() < kMaxPresets; ++k) {
+            vst::String128 name{}, kind{};
+            if (units->getProgramName(list.id, k, name) != kResultOk) continue;
+            NativePreset preset{.kind = NativePreset::Kind::Vst3Program,
+                                .name = unicode::toUtf8(name),
+                                .factory = true,
+                                .location = std::to_string(by->second.param),
+                                .key = std::to_string(k)};
+            if (preset.name.empty()) continue;
+            if (units->getProgramInfo(list.id, k, vst::PresetAttributes::kInstrument, kind) ==
+                kResultOk)
+                preset.group = unicode::toUtf8(kind);
+            std::ranges::replace(preset.group, '|', '/');
+            if (preset.group.empty() && lists > 1) preset.group = unicode::toUtf8(list.name);
+            out.push_back(std::move(preset));
+        }
+    }
+    return out;
+}
+
+Status Vst3Backend::loadPreset(const NativePreset& preset) {
+    if (preset.kind != NativePreset::Kind::Vst3Program || !state_->controller) return unsupported();
+    vst::ParamID param = vst::kNoParamId;
+    Steinberg::int32 index = -1;
+    const auto number = [](const std::string& text, auto& value) {
+        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+        return error == std::errc() && end == text.data() + text.size();
+    };
+    if (number(preset.location, param) && number(preset.key, index))
+        for (Steinberg::int32 i = 0, n = state_->controller->getParameterCount(); i < n; ++i) {
+            vst::ParameterInfo p{};
+            if (state_->controller->getParameterInfo(i, p) != kResultOk || p.id != param ||
+                !(p.flags & vst::ParameterInfo::kIsProgramChange) || index < 0 ||
+                index > p.stepCount)
+                continue;
+            // Both halves hear of it, as of any parameter; either may be the one that knows the
+            // programs.
+            const double value = normalizedProgram(index, p.stepCount);
+            if (!state_->changes.push(param, value))
+                return Error("host.param_queue", "too many queued parameter changes");
+            state_->controller->setParamNormalized(param, value);
+            return okStatus();
+        }
+    return Error("host.preset", "the plug-in has no program \"" + preset.name + "\" now", {},
+                 "list its presets again");
 }
 
 bool Vst3Backend::service() {

@@ -8,6 +8,7 @@
 #include <supple/test/result.h>
 #include <cstdlib>
 #include <filesystem>
+#include <vector>
 
 #include "gui_fixture.h"
 #include "image_checks.h"
@@ -43,9 +44,10 @@ struct FxFixture : OffscreenWindow, TestEngine {
     std::optional<model::Id> editVoice;
 
     enum class Bundle { Archived, Current };
-    // `fixtures`: the host test plug-ins too (com.suppleaudio.test.*).
+    // `fixtures`: the host test plug-ins too (com.suppleaudio.test.*). `more`: other plug-in files.
     // `scratch`: the unsaved project's folder in `dir`; empty: it has none of its own.
     explicit FxFixture(bool fixtures = false, Bundle bundle = Bundle::Archived,
+                       const std::vector<std::filesystem::path>& more = {},
                        const std::filesystem::path& scratch = {}) {
         dir = std::filesystem::path(__FILE__)
                   .parent_path()
@@ -69,6 +71,7 @@ struct FxFixture : OffscreenWindow, TestEngine {
             options.pluginPath = {std::filesystem::path(SUPPLE_SESSION_CLAP_DIR),
                                   std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap"};
         if (fixtures) options.pluginPath.push_back(FIXTURE_CLAP_PATH);
+        options.pluginPath.insert(options.pluginPath.end(), more.begin(), more.end());
         options.identity = host::HostIdentity{name(), "Supple Audio", "", "0"};
         startEngine(std::move(options), Attach::Yes,
                     [this](cmd::Registry& r) { registerGuiCommands(r, selection); });

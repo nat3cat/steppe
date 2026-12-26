@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Presets that a plug-in of another maker brings: .vstpreset files and programs of a VST3, and
+// what a CLAP's preset discovery finds, listed and loaded by the fx.preset.* commands.
+#include <supple/base/sleep.h>
+#include <supple/host/bridge.h>
+#include <supple/host/instance.h>
+#include <supple/test/result.h>
+
+#include <chrono>
+#include <cstring>
+#include <fstream>
+
+#include "../../../clap-host/tests/preset_files.h"
+#include "app_rig.h"
+
+using namespace app_test;
+using preset_files::number;
+
+namespace {
+
+constexpr const char* kProgramsClass = "11000114220002023300030344000404";
+
+struct PresetRig {
+    Root root;
+    const fs::path banks = root.path / "banks", vst3 = root.path / "vst3";
+    // The search runs in a child of this process.
+    const preset_files::Variable where{"SUPPLE_PRESET_FIXTURE_FOLDER", pathString(banks)};
+    std::unique_ptr<EngineApp> app;
+    engine_fixture::EngineRegistry registry;
+    std::unique_ptr<cmd::Dispatcher> d;
+
+    PresetRig() {
+        host::setBridgeExecutable(BRIDGE_PATH);
+        AppOptions o;
+        o.workdir = root.path;
+        o.presetDir = root.path / "presets";
+        o.pluginPath = {fs::path(FIXTURE_PRESETS_PATH), fs::path(FIXTURE_VST3_PATH), kFixture};
+        o.vst3PresetFolders = {{vst3, false}};
+        app = engine_fixture::createApp(o, model::Project::linear());
+        d = std::make_unique<cmd::Dispatcher>(registry, *app);
+        run("track.add");
+    }
+    static std::string pathString(const fs::path& path) {
+        const auto text = path.u8string();
+        return {text.begin(), text.end()};
+    }
+    json::Value run(std::string name, Args args = "{}") {
+        return requireValue(d->execute({std::move(name), std::move(args.value), kTest}));
+    }
+    Error refusal(std::string name, Args args) {
+        return requireError(d->execute({std::move(name), std::move(args.value), kTest}));
+    }
+    void write(const fs::path& file, const std::string& bytes) const {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary) << bytes;
+    }
+    model::Id add(const std::string& plugin) {
+        const auto added =
+            run("fx.add", json::Value::object({{"track", "tr_1"}, {"plugin", plugin}}));
+        return *model::Id::parse(added.find("fx")->asString());
+    }
+    std::size_t history() const { return app->versions().history(1000).size(); }
+    // The value of type T that the FX's state in the project ends with.
+    template <class T>
+    double kept(model::Id fx) const {
+        const auto& state = app->head().fx.find(fx)->state;
+        if (!state) return -1;
+        const auto& bytes = app->head().blobs.at(*state)->data;
+        T value{};
+        REQUIRE(bytes.size() >= sizeof value);
+        std::memcpy(&value, bytes.data() + bytes.size() - sizeof value, sizeof value);
+        return static_cast<double>(value);
+    }
+};
+
+std::string text(const json::Value& row, const char* key) {
+    const auto* value = row.find(key);
+    return value ? value->asString() : std::string();
+}
+// "group|name" of the plug-in's own presets, in order.
+std::vector<std::string> own(const json::Value& listed) {
+    std::vector<std::string> out;
+    for (const auto& row : listed.find("presets")->asArray())
+        if (text(row, "source") == "plugin")
+            out.push_back(text(row, "group") + "|" + text(row, "name"));
+    return out;
+}
+std::string idOf(const json::Value& listed, const std::string& group, const std::string& name) {
+    for (const auto& row : listed.find("presets")->asArray())
+        if (text(row, "group") == group && text(row, "name") == name) return text(row, "id");
+    FAIL("no preset ", name);
+    return {};
+}
+using Rows = std::vector<std::string>;
+
+}  // namespace
+
+TEST_CASE("a VST3's programs and .vstpreset files are listed, and load in one edit") {
+    PresetRig r;
+    const auto file = r.vst3 / "Supple Audio" / "Test VST3 Programs" / "Lead" / "Mine.vstpreset";
+    double level = 0.625;
+    std::string bytes(sizeof level, '\0');
+    std::memcpy(bytes.data(), &level, sizeof level);
+    r.write(file, preset_files::vstPreset(kProgramsClass, {{"Comp", bytes}}));
+    const model::Id fx = r.add("Test VST3 Programs");
+    const std::string args = R"({"fx":")" + fx.str() + "\"";
+    const auto listed = r.run("fx.preset.list", args + "}");
+    CHECK(own(listed) == Rows{"|Init", "Lead/Bright|Loud", "Pad|Quiet", "Lead|Mine"});
+    CHECK(listed.find("presets")->size() == 4);
+    CHECK_FALSE(listed.find("problem"));
+    CHECK_FALSE(listed.find("job"));
+    CHECK(text(listed.find("presets")->at(3), "path") == PresetRig::pathString(file));
+    CHECK(listed.find("presets")->at(1).find("factory")->asBool());
+    CHECK_FALSE(listed.find("presets")->at(3).find("factory")->asBool());
+    CHECK(own(r.run("fx.preset.list", args + R"(,"filter":"LEAD"})")) ==
+          Rows{"Lead/Bright|Loud", "Lead|Mine"});
+
+    const auto before = r.history();
+    const auto loaded = r.run("fx.preset.load", args + R"(,"name":"Loud"})");
+    CHECK(text(loaded, "source") == "plugin");
+    CHECK(r.history() == before + 1);
+    CHECK(r.kept<double>(fx) == 0.75);
+    r.run("history.undo");
+    CHECK_FALSE(r.app->head().fx.find(fx)->state);
+    r.run("fx.preset.load", args + R"(,"id":")" + idOf(listed, "Lead", "Mine") + "\"}");
+    CHECK(r.kept<double>(fx) == level);
+
+    // The project has what it needs: without the file it opens and plays the same.
+    fs::remove_all(r.vst3);
+    r.run("project.save", R"({"path":"song.json"})");
+    r.run("project.open", R"({"path":"song.json"})");
+    CHECK(r.kept<double>(fx) == level);
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    startInCallback(*r.app, backend);
+    for (int i = 0; i < 4 || r.app->preparingAudio(); ++i) {
+        backend.run(1);
+        r.app->tick();
+        if (r.app->preparingAudio()) supple::sleepFor(std::chrono::milliseconds(1));
+    }
+    host::Instance* instance = r.app->instanceOf(fx);
+    REQUIRE(instance);
+    CHECK(requireValue(instance->saveState()) ==
+          r.app->head().blobs.at(*r.app->head().fx.find(fx)->state)->data);
+    // The instance that plays lists its programs too, and takes one over.
+    CHECK(own(r.run("fx.preset.list", args + R"(,"refresh":true})")) ==
+          Rows{"|Init", "Lead/Bright|Loud", "Pad|Quiet"});
+    r.run("fx.preset.load", args + R"(,"name":"Quiet"})");
+    CHECK(r.kept<double>(fx) == 0.25);
+    r.app->stopEngine();
+}
+
+TEST_CASE("a CLAP's own presets are searched once, again on request, and load by name or id") {
+    PresetRig r;
+    r.write(r.banks / "Bass" / "Low.bank", "0.25 Deep\n0.375 Same\n");
+    r.write(r.banks / "Lead" / "Same.bank", "0.75\n");
+    const model::Id fx = r.add("com.suppleaudio.test.bank");
+    const std::string args = R"({"fx":")" + fx.str() + "\"";
+    const Rows all{"Bass|Deep", "Bass|Same", "Lead|Same", "Loud|Half", "Soft|Eighth"};
+
+    // Without waiting: what is known now, and the job that searches; a second caller shares it.
+    const auto first = r.run("fx.preset.list", args + R"(,"wait":false})");
+    CHECK(own(first).empty());
+    const std::string job = text(first, "job");
+    REQUIRE_FALSE(job.empty());
+    CHECK(text(r.run("fx.preset.list", args + R"(,"wait":false})"), "job") == job);
+    for (json::Value state; text(state, "status") != "done";) {
+        state = r.run("job.wait", R"({"job":")" + job + "\"}");
+        REQUIRE(text(state, "status") != "failed");
+    }
+    const auto known = r.run("fx.preset.list", args + R"(,"wait":false})");
+    CHECK_FALSE(known.find("job"));
+    CHECK(own(known) == all);
+
+    // It is looked for again when asked to. A caller that can wait gets the same answer.
+    r.write(r.banks / "New.bank", "0.5\n");
+    CHECK(own(r.run("fx.preset.list", args + "}")) == all);
+    const auto again = requireValue(
+        r.d->executeWaiting({"fx.preset.list", j(args + R"(,"refresh":true})"), kTest}));
+    CHECK_FALSE(again.find("job"));
+    CHECK(own(again) ==
+          Rows{"|New", "Bass|Deep", "Bass|Same", "Lead|Same", "Loud|Half", "Soft|Eighth"});
+
+    const auto before = r.history();
+    r.run("fx.preset.load", args + R"(,"name":"Deep"})");
+    CHECK(r.kept<float>(fx) == 0.25);
+    const Error two = r.refusal("fx.preset.load", args + R"(,"name":"Same"})");
+    CHECK(two.code == "fx.preset_ambiguous");
+    CHECK(two.hint == "give the id of one, from fx.preset.list");
+    r.run("fx.preset.load", args + R"(,"id":")" + idOf(again, "Lead", "Same") + "\"}");
+    CHECK(r.kept<float>(fx) == 0.75);
+    r.run("fx.preset.load", args + R"(,"name":"Half","source":"plugin"})");
+    CHECK(r.kept<float>(fx) == 0.5);
+    CHECK(r.history() == before + 3);
+    // The user's own preset of a name goes before the plug-in's.
+    r.run("fx.preset.save", args + R"(,"name":"Deep"})");
+    CHECK(text(r.run("fx.preset.load", args + R"(,"name":"Deep"})"), "source") == "user");
+    CHECK(r.kept<float>(fx) == 0.5);
+    CHECK(text(r.run("fx.preset.load", args + R"(,"name":"Deep","source":"plugin"})"), "source") ==
+          "plugin");
+    CHECK(r.kept<float>(fx) == 0.25);
+
+    // One that has gone since says so, and nothing changes.
+    fs::remove(r.banks / "New.bank");
+    const auto then = r.history();
+    CHECK(r.refusal("fx.preset.load", args + R"(,"name":"New"})").code == "fx.preset_invalid");
+    CHECK(r.refusal("fx.preset.load", args + R"(,"name":"Nowhere"})").code == "fx.unknown_preset");
+    const Error gone = r.refusal("fx.preset.load", args + R"(,"id":"0000000000000000"})");
+    CHECK(gone.code == "fx.unknown_preset");
+    CHECK(gone.path == "/args/id");
+    CHECK(r.refusal("fx.preset.load", args + "}").code == "fx.unknown_preset");
+    CHECK(r.history() == then);
+    CHECK(r.kept<float>(fx) == 0.25);
+}
+
+TEST_CASE("an own preset loads by name before anything was listed") {
+    PresetRig r;
+    const model::Id fx = r.add("com.suppleaudio.test.bank");
+    r.run("fx.preset.load", R"({"fx":")" + fx.str() + R"(","name":"Eighth"})");
+    CHECK(r.kept<float>(fx) == 0.125);
+}
+
+TEST_CASE("a preset search that fails is said, and the user's presets are there") {
+    PresetRig r;
+    const model::Id fx = r.add("com.suppleaudio.test.bank");
+    const std::string args = R"({"fx":")" + fx.str() + "\"";
+    r.run("fx.preset.save", args + R"(,"name":"Mine"})");
+    const preset_files::Variable fault("SUPPLE_PRESET_FIXTURE", "crash");
+    const auto listed = r.run("fx.preset.list", args + "}");
+    CHECK(text(listed, "problem").starts_with("the plugin crashed its preset search with "));
+    REQUIRE(listed.find("presets")->size() == 1);
+    CHECK(text(listed.find("presets")->at(0), "source") == "user");
+    fault.set("");
+    const auto again = r.run("fx.preset.list", args + R"(,"refresh":true})");
+    CHECK_FALSE(again.find("problem"));
+    CHECK(again.find("presets")->size() == 3);
+    // Later it fails again: what was found before stays.
+    fault.set("crash");
+    const auto kept = r.run("fx.preset.list", args + R"(,"refresh":true})");
+    CHECK(text(kept, "problem") == text(listed, "problem"));
+    CHECK(kept.find("presets")->size() == 3);
+}
+
+TEST_CASE("a preset search that hangs ends when its job is cancelled, and can start again") {
+    PresetRig r;
+    const model::Id fx = r.add("com.suppleaudio.test.bank");
+    const std::string args = R"({"fx":")" + fx.str() + R"(","wait":false)";
+    const preset_files::Variable fault("SUPPLE_PRESET_FIXTURE", "hang");
+    const std::string job = text(r.run("fx.preset.list", args + "}"), "job");
+    r.run("job.cancel", R"({"job":")" + job + "\"}");
+    fault.set("");
+    const auto next = r.run("fx.preset.list", args + "}");
+    CHECK(own(next).empty());
+    REQUIRE(next.find("job"));
+    CHECK(text(next, "job") != job);
+    r.run("job.wait", R"({"job":")" + text(next, "job") + "\"}");
+    CHECK(own(r.run("fx.preset.list", args + "}")) == Rows{"Loud|Half", "Soft|Eighth"});
+}
+
+TEST_CASE("a plug-in whose settings are a patch is never searched") {
+    PresetRig r;
+    const model::Id fx = r.add("com.suppleaudio.test.gain");
+    const auto listed =
+        r.run("fx.preset.list", R"({"fx":")" + fx.str() + R"(","refresh":true,"wait":false})");
+    CHECK_FALSE(listed.find("job"));
+    CHECK(own(listed).empty());
+}

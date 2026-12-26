@@ -11,6 +11,7 @@
 #include <vector>
 #include "supple/engine/runtime_protection.h"
 #include "supple/host/instance.h"
+#include "supple/host/presets.h"
 
 namespace supple::engine {
 // AppOptions::auditionMaxFrames' default, and prepareAudition's.
@@ -21,7 +22,8 @@ struct AppOptions {
         dummyMidiOutputs;                 // explicitly declared dummy fixtures
     std::filesystem::path midiPortsFile;  // loadMidiPorts; empty: embedding owns persistence
 
-    std::vector<std::filesystem::path> pluginPath;  // empty = host::defaultSearchPath()
+    std::vector<std::filesystem::path> pluginPath;      // empty = host::defaultSearchPath()
+    std::vector<host::PresetFolder> vst3PresetFolders;  // empty = where every VST3 host looks
     host::HostIdentity identity;
     std::filesystem::path workdir;
     std::filesystem::path rendersDir;  // empty = <workdir>/renders; setRendersDir changes it

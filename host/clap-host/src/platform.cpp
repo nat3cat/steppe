@@ -5,6 +5,10 @@
 #include "supple/base/paths.h"
 #if defined(_WIN32)
 #include <windows.h>
+// After it.
+#include <knownfolders.h>
+#include <objbase.h>
+#include <shlobj.h>
 #else
 #include <dlfcn.h>
 #include <unistd.h>
@@ -140,5 +144,30 @@ std::vector<fs::path> pluginPaths(bool vst3) {
     add(vst3 ? "/usr/local/lib/vst3" : "/usr/local/lib/clap");
 #endif
     return result;
+}
+
+std::vector<PresetFolder> presetFolders() {
+    std::vector<PresetFolder> out;
+    const auto add = [&](const fs::path& root, const char* folder, bool factory) {
+        if (!root.empty()) out.push_back({root / folder, factory});
+    };
+#if defined(_WIN32)
+    // The user may have moved it.
+    PWSTR documents = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &documents)))
+        add(documents, "VST3 Presets", false);
+    CoTaskMemFree(documents);
+    add(paths::config(), "VST3 Presets", true);
+    add(pathFromText(environmentText("PROGRAMDATA")), "VST3 Presets", true);
+#elif defined(__APPLE__)
+    add(paths::home(), "Library/Audio/Presets", false);
+    add("/", "Library/Audio/Presets", true);
+    add("/Network", "Library/Audio/Presets", true);
+#else
+    add(paths::home(), ".vst3/presets", false);
+    add("/usr/share", "vst3/presets", true);
+    add("/usr/local/share", "vst3/presets", true);
+#endif
+    return out;
 }
 }  // namespace supple::host::platform

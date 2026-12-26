@@ -65,6 +65,7 @@ class ClapBackend final : public Backend {
 
     Result<std::vector<std::uint8_t>> saveState() override;
     Status loadState(std::span<const std::uint8_t> bytes) override;
+    Status loadPreset(const NativePreset& preset) override;
 
     bool startProcessing() SUPPLE_RT override;
     void stopProcessing() SUPPLE_RT override;
@@ -172,6 +173,7 @@ class ClapBackend final : public Backend {
 
     const clap_plugin_params_t* params_ = nullptr;
     const clap_plugin_state_t* state_ = nullptr;
+    const clap_plugin_preset_load_t* presetLoad_ = nullptr;
     const clap_plugin_latency_t* latency_ = nullptr;
     const clap_plugin_tail_t* tail_ = nullptr;
     const clap_plugin_timer_support_t* timer_ = nullptr;
@@ -197,6 +199,7 @@ class ClapBackend final : public Backend {
     std::atomic<bool> sleeping_{false};      // its last process() said so
     // Main thread only.
     std::vector<Instance::Notifications::ParamClear> paramsClear_;
+    std::string presetError_;  // what it said of the preset it could not load
     std::vector<Timer> timers_;
     clap_id nextTimer_ = 1;
     std::vector<std::pair<int, std::uint32_t>> fds_;

@@ -139,7 +139,8 @@ Result<std::unique_ptr<ChildProcess>> ChildProcess::spawn(const std::filesystem:
     return child;
 }
 Result<ChildProcess::Output> ChildProcess::collect(std::chrono::steady_clock::time_point deadline,
-                                                   std::size_t maxBytes) {
+                                                   std::size_t maxBytes,
+                                                   const std::function<bool()>& cancelled) {
     Output output;
     std::array<char, 8192> bytes;
     bool eof = false;
@@ -149,6 +150,8 @@ Result<ChildProcess::Output> ChildProcess::collect(std::chrono::steady_clock::ti
                                    .count();
         if (remaining <= 0)
             return failure("child.timeout", "child exceeded its deadline", ETIMEDOUT);
+        if (cancelled && cancelled())
+            return Error("child.cancelled", "nobody waits for the child any more");
         if (!eof) {
             const auto n = ::read(impl_->fd, bytes.data(), bytes.size());
             if (n > 0) {

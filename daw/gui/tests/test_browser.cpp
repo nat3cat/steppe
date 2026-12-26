@@ -1135,7 +1135,7 @@ TEST_CASE("the side panel's browser finds a project's own copy of its media") {
 }
 
 TEST_CASE("a recording that plays in the browser goes on when a save moves the project's media") {
-    Fixture f(false, Fixture::Bundle::Archived, "unsaved");
+    Fixture f(false, Fixture::Bundle::Archived, {}, "unsaved");
     if (!f.ok) return;
     audio::AudioData audio;
     audio.sampleRate = 8000;

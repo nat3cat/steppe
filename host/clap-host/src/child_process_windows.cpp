@@ -168,7 +168,8 @@ Result<std::unique_ptr<ChildProcess>> ChildProcess::spawn(const std::filesystem:
     return child;
 }
 Result<ChildProcess::Output> ChildProcess::collect(std::chrono::steady_clock::time_point deadline,
-                                                   std::size_t maxBytes) {
+                                                   std::size_t maxBytes,
+                                                   const std::function<bool()>& cancelled) {
     Output output;
     std::array<char, 8192> bytes;
     bool eof = false, exited = false;
@@ -179,6 +180,8 @@ Result<ChildProcess::Output> ChildProcess::collect(std::chrono::steady_clock::ti
         if (remaining <= 0)
             return Error("child.timeout", "child exceeded its deadline", "/path",
                          "repair the child module before retrying");
+        if (cancelled && cancelled())
+            return Error("child.cancelled", "nobody waits for the child any more");
         if (!eof) {
             DWORD available = 0;
             if (!PeekNamedPipe(impl_->output.value, nullptr, 0, nullptr, &available, nullptr)) {

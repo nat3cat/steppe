@@ -22,6 +22,7 @@
 #include "plugin_log.h"
 #include "signals.h"
 #include "supple/host/instance.h"
+#include "supple/host/presets.h"
 
 namespace supple::host {
 
@@ -82,6 +83,9 @@ class Backend {
     // --- state ---
     virtual Result<std::vector<std::uint8_t>> saveState() = 0;
     virtual Status loadState(std::span<const std::uint8_t> bytes) = 0;
+    virtual Result<std::vector<NativePreset>> programs() { return std::vector<NativePreset>{}; }
+    // One that is no file of states (VstFile): the Instance reads those.
+    virtual Status loadPreset(const NativePreset&) { return unsupported(); }
 
     // --- the audio thread ---
     virtual bool startProcessing() SUPPLE_RT = 0;

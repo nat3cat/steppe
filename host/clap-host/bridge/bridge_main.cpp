@@ -6,7 +6,8 @@
 // commands arrive in per-instance shared memory sent with Activate and run on
 // that instance's audio thread. Exits when the host closes the control socket.
 // `--max-answer BYTES` behind it lowers what an answer may be, for a test of what
-// happens above it. `--scan MODULE` instead reads one plug-in file for the scan (scan_mode.h).
+// happens above it. `--scan MODULE` instead reads one plug-in file for the scan, and
+// `--presets MODULE PLUGIN` the presets one of its plug-ins has (scan_mode.h).
 #if defined(_WIN32)
 #include <crtdbg.h>
 #include <windows.h>
@@ -60,6 +61,8 @@ int main(int argc, char** argv) {
 #endif
     if (argc == 3 && std::string_view(argv[1]) == "--scan")
         return runScan(platform::pathFromText(argv[2]));
+    if (argc == 4 && std::string_view(argv[1]) == "--presets")
+        return runPresets(platform::pathFromText(argv[2]), argv[3]);
     // The bridge describes its own crash. Before any plug-in is loaded and before the first command
     // is read; the file it writes to comes with KeepRun.
     (void)diagctx::registerThread(diagctx::ThreadRole::BridgeControl);

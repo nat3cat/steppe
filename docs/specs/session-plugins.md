@@ -158,3 +158,9 @@ Presets of an fx are its factory patches, which are read-only, and the user's, o
 its id (`AppOptions::presetDir`), in the [sandbox's format](sandbox.md#presets). Loading one is one step to undo;
 saving takes what the running instance has now and makes none. A file that can't be read is left out with a
 warning. Wet, bypass and routing are not part of a preset.
+
+A plug-in of another maker has [presets of its own](plugin-hosting.md#presets) besides, in thousands for some.
+They are searched when someone first asks for them, as a job, and kept until a rescan of the plug-ins or
+`fx.preset.list {refresh}`. One loads on a separate instance, and the state it has then goes into the project,
+which does not need the preset any more. Its name may repeat, so `fx.preset.load` also takes the id from the list.
+An edit is one step and can't wait for a job: `fx.preset.load` before any search searches in place.

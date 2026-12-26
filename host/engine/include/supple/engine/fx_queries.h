@@ -29,6 +29,8 @@ class FxQueries {
     // The plug-in's semantic schema; null for one without the extension.
     Result<json::Value> schema(const model::FxInstance& fx);
     Result<json::Value> factoryPatches(model::Id id, const model::FxInstance& fx);
+    // The programs a VST3 lists; none for others.
+    Result<std::vector<host::NativePreset>> programs(model::Id id, const model::FxInstance& fx);
     // Its CLAP parameters as a new instance has them.
     Result<std::vector<host::ParamInfo>> params(const model::FxInstance& fx);
     // The same with the FX's patch, state and parameters restored: a plug-in's list and flags may

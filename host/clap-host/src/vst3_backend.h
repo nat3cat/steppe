@@ -31,6 +31,8 @@ class Vst3Backend final : public Backend {
 
     Result<std::vector<std::uint8_t>> saveState() override;
     Status loadState(std::span<const std::uint8_t> bytes) override;
+    Result<std::vector<NativePreset>> programs() override;
+    Status loadPreset(const NativePreset& preset) override;
 
     bool startProcessing() SUPPLE_RT override;
     void stopProcessing() SUPPLE_RT override;

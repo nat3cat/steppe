@@ -13,6 +13,7 @@ What the engine does with the plug-ins of a project is in
 |---|---|---|
 | a plug-in | `instance.h`, `process.h` | `src/instance.cpp`; one `Backend` for each kind: `src/clap_backend.h`, `src/vst3_backend.h`, `src/remote_instance.h` |
 | finding plug-ins | `scan.h`; `catalogue.h` keeps the list and its report | `src/scan.cpp`, `src/vst3_module.cpp` |
+| presets of a plug-in's own | `presets.h` | `src/presets.cpp`, `src/clap_presets.cpp`, `src/vst_preset.cpp` |
 | the bridge, host side | `bridge.h`, `bridge_live.h` | `src/bridge_process.h`, `src/remote_audio.cpp` |
 | the bridge, its own side | | `bridge/server.h`, `bridge/hosted_instance.h`, `bridge/audio_thread.h` |
 | what they say to each other | | `src/bridge_messages.h`, `src/bridge_memory.h` |
@@ -160,6 +161,24 @@ one id in several places the first wins, and the others are `shadowed`.
   there.
 
 VST3 modules are never unloaded; CLAP modules go with their last instance.
+
+## Presets
+
+What a plug-in brings besides the [presets a user saves here](session-plugins.md#patches-and-presets):
+
+| kind | found by | loaded by |
+|---|---|---|
+| `.vstpreset` file | `findPresets()`: below `<folder>/<vendor>/<plug-in>` in the preset folders of the VST3 documentation, when the class id in the file's header is the plug-in's | setting the component's and the controller's state |
+| program of a VST3 | `Instance::programs()`: the program lists of its units that have a parameter to select one | that parameter |
+| preset of a CLAP | `findPresets()`: its preset-discovery factory, in a bridge of its own (`<slug>-bridge --presets`) | `clap.preset-load` |
+
+- **A search runs plug-in code, so it never runs in this process.** It has 20 s and 32 MiB for its answer, and
+  what it found by then is a list that says it is `truncated`. A crash or a hang is the list's `problem`.
+- The host walks the folders a CLAP names, not the plug-in, up to 50,000 files and 16 folders deep. A list
+  holds 20,000 presets.
+- `Instance::loadPreset()` may only take note of the preset: some plug-ins load it when their main thread is
+  served, others while they process. `serviceMainThread()` and `settleEdits()` before `saveState()` are for them.
+- A `.vstpreset` file that holds one program and no state is refused, and says so.
 
 ## Editors
 

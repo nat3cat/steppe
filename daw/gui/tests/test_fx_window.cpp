@@ -7,8 +7,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
+#include <fstream>
 #include <thread>
 
+#include "../../../host/clap-host/tests/preset_files.h"
 #include "fx_fixture.h"
 #include "generated_media.h"
 #include "plugins/learn_dialog.h"
@@ -1856,6 +1859,106 @@ TEST_CASE("an effect's presets menu loads factory presets and saves and deletes 
     auto* menu = dynamic_cast<ui::List*>(f.uiRoot().find("fx.preset.menu"));
     REQUIRE(menu);
     CHECK(menu->count() == factoryCount + 3);  // the Saved heading went with it
+}
+
+TEST_CASE("the presets menu shows a plug-in's own library, by group, and a field filters it") {
+    Fixture f(false, Fixture::Bundle::Archived, {FIXTURE_PRESETS_PATH});
+    if (!f.ok) return;
+    struct Bridge {
+        Bridge() { host::setBridgeExecutable(SUPPLE_BRIDGE_PATH); }
+        ~Bridge() { host::setBridgeExecutable({}); }
+    } bridge;
+    const auto banks = f.dir / "banks";
+    const auto write = [&](const char* name, const char* text) {
+        std::filesystem::create_directories((banks / name).parent_path());
+        std::ofstream(banks / name, std::ios::binary) << text;
+    };
+    write("Bass/Low.bank", "0.25 Deep\n0.375 Same\n");
+    write("Lead/Same.bank", "0.75\n");
+    const auto folder = banks.u8string();
+    const preset_files::Variable where("SUPPLE_PRESET_FIXTURE_FOLDER",
+                                       {folder.begin(), folder.end()});
+    const auto track = f.addTrack("Source");
+    const auto fx = f.addFx(track, "Test Bank");
+    REQUIRE(f.run("fx.preset.save", f.args({{"fx", fx.str()}, {"name", "Mine"}})));
+    REQUIRE(f.fx->open(track));
+    const std::string button = "fx.presets." + fx.str();
+    const auto rows = [&] {
+        auto* menu = dynamic_cast<ui::List*>(f.uiRoot().find("fx.preset.menu"));
+        REQUIRE(menu);
+        return menu->count();
+    };
+    const auto note = [&]() -> const ui::Node& {
+        const auto* label = f.uiRoot().find("fx.preset.note");
+        REQUIRE(label);
+        return *label;
+    };
+    // The search that runs ends (a caller who asks for one meanwhile shares it), and the window
+    // sees it.
+    const auto searched = [&] {
+        const auto known = f.call("fx.preset.list",
+                                  f.args({{"fx", fx.str()}, {"refresh", true}, {"wait", false}}));
+        f.call("job.wait", f.args({{"job", *known.find("job")}}));
+        f.fx->tick();
+        f.frame();
+    };
+    const auto level = [&] {
+        const auto& state = f.app->head().fx.find(fx)->state;
+        REQUIRE(state);
+        float value = 0;
+        std::memcpy(&value, f.app->head().blobs.at(*state)->data.data(), sizeof value);
+        return value;
+    };
+
+    // The menu is there at once, with what is known: "Saved", Mine, a rule, "Save preset…".
+    REQUIRE(f.click(button));
+    CHECK(rows() == 4);
+    CHECK(note().visible);
+    CHECK(note().valueText() == "Searching the plug-in’s library…");
+    CHECK(f.uiRoot().focused()->id() == "fx.preset.search");
+    searched();
+    // "Plug-in library", and Bass (Deep, Same), Lead (Same), Loud (Half) and Soft (Eighth).
+    CHECK(rows() == 4 + 1 + 4 + 5);
+    CHECK_FALSE(note().visible);
+    f.snapshot("fx-presets-library.png");
+    f.type("deep");
+    CHECK(rows() == 3);  // its heading, its group and itself
+    const auto before = f.historyCount();
+    f.key("Return");
+    CHECK_FALSE(f.uiRoot().find("fx.preset.menu"));
+    CHECK(f.fxStatus() == "Loaded Deep");
+    CHECK(f.historyCount() == before + 1);
+    CHECK(level() == 0.25f);
+
+    // Opened again it shows them while it searches again. A group is found by its name, and the
+    // one of two of a name that is chosen is the one that loads.
+    REQUIRE(f.click(button));
+    CHECK(rows() == 14);
+    CHECK(note().visible);
+    f.type("LEAD");
+    CHECK(rows() == 3);
+    f.key("Down");
+    f.key("Return");
+    CHECK(f.fxStatus() == "Loaded Same");
+    CHECK(level() == 0.75f);
+    REQUIRE(f.click(button));
+    f.type("nothing like it");
+    CHECK(rows() == 1);
+    f.key("Return");
+    CHECK(f.uiRoot().find("fx.preset.menu"));
+    f.key("Escape");
+    CHECK_FALSE(f.uiRoot().find("fx.preset.menu"));
+    searched();
+
+    // A plug-in that cannot say what it has: the line says why, and what was found stays.
+    const preset_files::Variable fault("SUPPLE_PRESET_FIXTURE", "crash");
+    REQUIRE(f.click(button));
+    searched();
+    CHECK(rows() == 14);
+    CHECK(note().visible);
+    CHECK(note().valueText().starts_with("the plugin crashed its preset search with "));
+    f.snapshot("fx-presets-failed.png");
+    f.key("Escape");
 }
 
 TEST_CASE("double clicking empty FX chain space adds to its main, input or take chain") {

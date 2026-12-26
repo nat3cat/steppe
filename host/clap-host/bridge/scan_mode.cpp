@@ -2,10 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 #include "scan_mode.h"
 
+#include <chrono>
 #include <cstdio>
 #include <string>
 #include <system_error>
 
+#include "../src/preset_reading.h"
 #include "../src/scan.h"
 #include "supple/json/json.h"
 
@@ -61,21 +63,35 @@ FILE* takeStandardOutput() {
 #endif
 }
 
-}  // namespace
-
-int runScan(const std::filesystem::path& module) {
+// Answers with `work` of the module, as JSON; the exit status.
+template <class Work, class Encode>
+int answer(const std::filesystem::path& module, Work work, Encode encode) {
     FILE* output = takeStandardOutput();
     if (!output) return 1;
     std::error_code ec;
     const auto path = std::filesystem::absolute(module, ec).lexically_normal();
-    const Result<std::vector<PluginInfo>> result =
-        ec ? Result<std::vector<PluginInfo>>(Error("host.scan.load", "cannot resolve plugin path",
-                                                   "/path", "check the module path"))
-           : scanModuleInProcess(path);
-    const std::string text = json::writeCanonical(scanReply(result));
+    using Found = decltype(work(path));
+    const Found found = ec ? Found(Error("host.scan.load", "cannot resolve plugin path", "/path",
+                                         "check the module path"))
+                           : work(path);
+    const std::string text = json::writeCanonical(encode(found));
     const bool written = std::fwrite(text.data(), 1, text.size(), output) == text.size();
     const bool closed = std::fclose(output) == 0;
-    return written && closed && result ? 0 : 1;
+    return written && closed && found ? 0 : 1;
+}
+
+}  // namespace
+
+int runScan(const std::filesystem::path& module) {
+    return answer(module, scanModuleInProcess, scanReply);
+}
+
+int runPresets(const std::filesystem::path& module, const std::string& plugin) {
+    // Less than the host waits by default: a long search then gives what it found.
+    constexpr std::chrono::seconds kBudget(12);
+    return answer(
+        module, [&](const auto& path) { return discoverPresets(path, plugin, kBudget); },
+        presetsReply);
 }
 
 }  // namespace supple::host

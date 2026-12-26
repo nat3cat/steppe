@@ -12,6 +12,7 @@
 #include "supple/model/schemas.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"
+#include "supple/ui/text_field.h"
 #include "supple/views/track_layout.h"
 
 namespace supple::gui {
@@ -274,13 +275,20 @@ void FxWindow::loadChainMenu(bool replace) {
 
 void FxWindow::presetMenu(model::Id fx) {
     if (closed(presetMenuOpen_)) return;
-    auto listed = commands_.run("fx.preset.list", json::Value::object({{"fx", fx.str()}}));
+    // What is known now; a plug-in's own library is searched again meanwhile (followPresets()).
+    auto listed =
+        commands_.run("fx.preset.list",
+                      json::Value::object({{"fx", fx.str()}, {"refresh", true}, {"wait", false}}));
     if (!listed) return;
     PresetMenu::Hooks hooks;
-    hooks.load = [this, fx](const std::string& name, const std::string& source) {
-        if (!run("fx.preset.load",
-                 json::Value::object({{"fx", fx.str()}, {"name", name}, {"source", source}})))
-            return;
+    hooks.load = [this, fx](const std::string& name, const std::string& source,
+                            const std::string& id) {
+        auto args = json::Value::object({{"fx", fx.str()}, {"source", source}});
+        if (id.empty())
+            args["name"] = name;
+        else
+            args["id"] = id;
+        if (!run("fx.preset.load", std::move(args))) return;
         setStatus("Loaded " + name);
         refresh();
     };
@@ -292,13 +300,39 @@ void FxWindow::presetMenu(model::Id fx) {
     };
     hooks.save = [this, fx] { promptSavePreset(fx); };
     const auto* button = root().find((isInput(fx) ? "ifx.presets." : "fx.presets.") + fx.str());
+    std::unique_ptr<ui::Node> menu;
+    if (const auto* job = listed->find("job")) {
+        auto picker = std::make_unique<PresetPicker>(root(), *listed, std::move(hooks));
+        presetPicker_ = picker.get();
+        presetJob_ = job->asString();
+        menu = std::move(picker);
+    } else {
+        menu = std::make_unique<PresetMenu>(root(), (*listed)["presets"], std::move(hooks));
+    }
     presetMenuOpen_ = true;
     menuFx_ = fx;
-    root().openPopup(std::make_unique<PresetMenu>(root(), (*listed)["presets"], std::move(hooks)),
-                     button ? button->bounds() : ui::Rect{}, ui::Placement::Below, [this] {
+    root().openPopup(std::move(menu), button ? button->bounds() : ui::Rect{}, ui::Placement::Below,
+                     [this] {
                          presetMenuOpen_ = false;
+                         presetPicker_ = nullptr;
+                         presetJob_.clear();
                          menuFx_ = {};
                      });
+    if (presetPicker_) root().focus(&presetPicker_->search());
+}
+
+void FxWindow::followPresets() {
+    if (presetJob_.empty()) return;
+    const auto state = commands_.tryRun("job.status", json::Value::object({{"job", presetJob_}}));
+    if (state && state->find("status")->asString() == "running") return;
+    presetJob_.clear();
+    auto listed = commands_.tryRun("fx.preset.list",
+                                   json::Value::object({{"fx", menuFx_.str()}, {"wait", false}}));
+    if (!listed) return;
+    if (const auto* job = listed->find("job")) presetJob_ = job->asString();
+    presetPicker_->show(*listed);
+    root().relayout();
+    root().damageAll();
 }
 
 }  // namespace supple::gui
