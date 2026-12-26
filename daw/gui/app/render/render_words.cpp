@@ -143,6 +143,7 @@ constexpr Row kRender[] = {
     // The render itself: what it reads, plays and writes.
     {"engine.media_missing", "", "A file the render plays is missing."},
     {"engine.media_changed", "", "A file the render plays changed on disk."},
+    {"freeze.media_missing", "", "A frozen track's recording is missing. Unfreeze the track."},
     {"engine.media_too_long", "", "A file the render plays is slowed down too far."},
     {"file.read audio.open audio.read audio.decode", "", "A file the render plays cannot be read."},
     {"file.too_large", "", "A file the render reads is too large to load."},
