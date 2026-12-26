@@ -49,8 +49,8 @@ Status captureMixer(const model::Session& s, model::AutomationItem& item) {
         if (right <= left) continue;
         while (cut < cuts.size() && cuts[cut].segment < i) ++cut;
         const bool interrupted = cut < cuts.size() && cuts[cut].segment == i;
-        const auto& a = interrupted ? env.points[cuts[cut].original] : played[i];
-        const auto& b = interrupted ? env.points[cuts[cut].original + 1] : played[i + 1];
+        const auto& a = interrupted ? cuts[cut].from : played[i];
+        const auto& b = interrupted ? cuts[cut].to : played[i + 1];
         const auto start = frame(a), finish = frame(b);
         const auto from = left == first ? 0. : beat(played[i]);
         const auto to = right == last ? item.sourceLength : beat(played[i + 1]);

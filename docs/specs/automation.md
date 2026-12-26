@@ -64,8 +64,8 @@ written: they repeat or move.
 An automation item is a piece of curve that can be moved, repeated and shared. It lies in the song, so the envelopes of
 takes and of clips' FX have none.
 
-- **It replaces the envelope over its span.** Its points repeat every `source_length` while it loops. A later item
-  cuts an earlier one, and the value steps at both edges.
+- **It replaces the envelope over its span.** Its points repeat every `source_length` while it loops; one that doesn't
+  loop holds its last value. A later item cuts an earlier one, and the value steps at both edges.
 - Each value becomes `baseline + amplitude × (value − baseline)`.
 - Items of one `pool` share their points and source length: an edit of one changes them all.
 - **Its positions are beats**, also on an envelope in seconds. The points are placed through the tempo map, and the

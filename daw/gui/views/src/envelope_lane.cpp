@@ -232,19 +232,15 @@ EnvelopeCurve::EnvelopeCurve(const model::Session& session, model::Id envelope, 
     normalized_ = scale_.kind == EnvScale::Kind::Plugin && scale_.normalizedInterpolation;
     const auto* env = session.envelopes.find(envelope);
     if (!env) return;
-    if (model::mixerEnvelope(env->target) && !normalized_) {
-        mixerMap_ = session.timeMap;
-        sampleRate_ = session.project->sampleRate;
-        timebase_ = env->timebase;
-    }
-    const bool original = mixerMap_ && !env->points.empty();
+    map_ = session.timeMap;
+    sampleRate_ = session.project->sampleRate;
+    timebase_ = env->timebase;
     std::vector<const model::AutomationItem*> items;
     for (const auto& entry : session.autoItems)
         if (entry.value->envelope == envelope) items.push_back(entry.value.get());
     std::stable_sort(items.begin(), items.end(),
                      [](auto* a, auto* b) { return a->position < b->position; });
     double previousEnd = -1e300;
-    auto add = [&](double at, double value) { points_.push_back({at, value}); };
     // The envelope's own points within the span, and the neighbour on each side that the curve
     // runs from and to.
     const auto position = [&](double beat) {
@@ -266,45 +262,34 @@ EnvelopeCurve::EnvelopeCurve(const model::Session& session, model::Id envelope, 
                                ? std::min(item.position + item.length, items[i + 1]->position)
                                : item.position + item.length;
         if (!(end > start) || !(item.sourceLength > 0)) continue;
-        if (!original) {
-            for (const auto& point : shown)
-                if (point.pos > previousEnd && point.pos < start) points_.push_back(point);
-            if (!env->points.empty()) add(start, model::pointsValueAt(env->points, start, 0));
-        }
         Segment segment{start, end, item.sourceLength, item.baseline, item.loop, item.points};
         for (auto& point : segment.points)
             point.value = item.baseline + item.amplitude * (point.value - item.baseline);
-        auto local = [&](double at) {
-            return model::pointsValueAt(segment.points, std::min(at, item.sourceLength),
-                                        item.baseline);
-        };
-        if (!original) add(start, local(0));
-        double tail = end - start;
-        if (item.loop) {
-            const double pass = std::max(0.0, std::ceil(tail / item.sourceLength - 1e-9) - 1);
-            if (std::isfinite(pass))
-                tail -= pass * item.sourceLength;
-            else
-                tail = item.sourceLength;
-        }
-        if (!original) {
-            add(end, local(tail));
-            if (!env->points.empty()) add(end, model::pointsValueAt(env->points, end, 0));
+        if (env->points.empty()) {  // around an item, nothing but what it holds plays
+            double tail = end - start;
+            if (item.loop) {
+                const double pass = std::max(0.0, std::ceil(tail / item.sourceLength - 1e-9) - 1);
+                tail = std::isfinite(pass) ? tail - pass * item.sourceLength : item.sourceLength;
+            }
+            for (const auto& [at, source] : {std::pair{start, 0.0}, std::pair{end, tail}})
+                points_.push_back(
+                    {position(at),
+                     model::pointsValueAt(segment.points, std::min(source, item.sourceLength),
+                                          item.baseline)});
         }
         segments_.push_back(std::move(segment));
         previousEnd = end;
     }
-    for (const auto& point : shown)
-        if (original || point.pos > previousEnd) points_.push_back(point);
+    points_.insert(points_.end(), shown.begin(), shown.end());
     if (normalized_)
         for (auto& point : points_) point.value = scale_.toNorm(point.value);
 }
 
 double EnvelopeCurve::valueAt(double beat, double fallback) const {
     auto domain = [&](double value) { return normalized_ ? scale_.toNorm(value) : value; };
+    if (!map_) return fallback;
     double value =
-        mixerMap_ ? model::mixerValueAt(points_, *mixerMap_, timebase_, sampleRate_, beat, fallback)
-                  : model::pointsValueAt(points_, beat, domain(fallback));
+        model::mixerValueAt(points_, *map_, timebase_, sampleRate_, beat, domain(fallback));
     const auto next =
         std::upper_bound(segments_.begin(), segments_.end(), beat,
                          [](double at, const Segment& segment) { return at < segment.start; });
@@ -313,15 +298,12 @@ double EnvelopeCurve::valueAt(double beat, double fallback) const {
         if (beat >= item.start && beat < item.end) {
             const double local = beat - item.start;
             const double at = item.loop ? std::fmod(local, item.sourceLength) : local;
-            const double endLocal = item.loop ? std::min(item.sourceLength, item.end - beat + at)
-                                              : item.end - item.start;
             const auto position = [&](double x) {
-                if (!mixerMap_) return x;
-                const auto sec = mixerMap_->secondsAt(beat - at + x);
+                const auto sec = map_->secondsAt(beat - at + x);
                 return static_cast<double>(time::samplesAt(sec, sampleRate_));
             };
-            value = model::automationPassValueAt(item.points, item.sourceLength, endLocal,
-                                                 item.baseline, at, domain, position);
+            value = model::automationPassValueAt(item.points, item.sourceLength, item.baseline, at,
+                                                 domain, position);
         }
     }
     return normalized_ ? scale_.fromNorm(value) : value;

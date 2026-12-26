@@ -38,13 +38,39 @@ struct Curve {
         Pt(std::int64_t at, double v, model::PointShape curve, double amount)
             : sample(at), value(v), shape(curve), tension(amount) {}
     };
-    // Only segments cut short by a mixer automation item need an original
+    // Only the segments that are a part of a longer one (model::EnvelopeCut) need an original
     // pair. One-based indices fit in the point's padding.
     struct Anchors {
         Pt from, to;
+        double at(double t) const SUPPLE_RT {
+            return from.value + (to.value - from.value) * shapeCurve(from.shape, from.tension, t);
+        }
     };
     std::vector<Pt> points;
     std::vector<Anchors> originals;
+
+    // `anchor` places a point of the envelope as it did those in `points`.
+    template <class Anchor>
+    void cut(const std::vector<model::EnvelopeCut>& cuts, const Anchor& anchor) {
+        originals.reserve(cuts.size());
+        for (const model::EnvelopeCut& c : cuts) {
+            const Anchors whole{anchor(c.from), anchor(c.to)};
+            if (whole.from.sample >= whole.to.sample) continue;
+            originals.push_back(whole);
+            points[c.segment].original = static_cast<std::uint32_t>(originals.size());
+        }
+    }
+    // A cut's right edge has the value the curve comes to there: it holds where nothing follows.
+    void settle() {
+        for (std::size_t i = 0; i + 1 < points.size(); ++i) {
+            if (!points[i].original) continue;
+            const Anchors& whole = originals[points[i].original - 1];
+            const auto length = double(whole.to.sample - whole.from.sample);
+            if (points[i + 1].sample < whole.to.sample)
+                points[i + 1].value =
+                    whole.at(double(points[i + 1].sample - whole.from.sample) / length);
+        }
+    }
 };
 
 // Where the song is in a block: what a curve is read at. While the transport stands the blocks go
@@ -76,6 +102,7 @@ struct Automation {
     Automation() = default;
     explicit Automation(Curve made) { draw(std::move(made)); }
     void draw(Curve made) {
+        made.settle();
         curve = made.points.empty() ? nullptr : std::make_shared<const Curve>(std::move(made));
         cursor = 0;
     }

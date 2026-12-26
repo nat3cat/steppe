@@ -160,7 +160,7 @@ class EnvelopeCurve {
     };
     EnvScale scale_;
     bool normalized_ = false;
-    std::shared_ptr<const model::SessionTimeMap> mixerMap_;
+    std::shared_ptr<const model::SessionTimeMap> map_;
     double sampleRate_ = 0;
     model::Timebase timebase_ = model::Timebase::Beats;
     std::vector<model::EnvPoint> points_;

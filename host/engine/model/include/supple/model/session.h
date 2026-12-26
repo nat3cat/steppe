@@ -504,10 +504,12 @@ std::optional<Id> mediaSourceWithHash(const Session& s, std::string_view hash);
 // an earlier one it overlaps), a step at each edge. Absolute beats.
 // Refuses expansions beyond 100k repetitions/points per envelope.
 Status automationExpansionBudget(const Session& s);
-// At a mask boundary the visible part of the original segment keeps both
-// its anchors. Retiming a whole cubic into the exposed interval changes it.
+// A segment of the expanded points that is only a part of one: where an automation item begins or
+// ends inside a segment of its envelope, or is cut short itself. It plays that part of the whole
+// one, whose ends these are: a curve that is fitted into a part of its length is another curve.
 struct EnvelopeCut {
-    std::size_t segment, original;  // left indices in expanded and authored points
+    std::size_t segment;  // its left point in the expanded points
+    EnvPoint from, to;    // where the envelope's own points are: beats, or seconds
 };
 std::vector<EnvPoint> effectivePoints(const Session& s, Id envelope,
                                       std::vector<EnvelopeCut>* cuts = nullptr);

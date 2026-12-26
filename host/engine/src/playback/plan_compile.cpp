@@ -653,14 +653,7 @@ Automation compileEnvelope(const Session& s, Id id, const model::Envelope& env, 
     Curve curve;
     curve.points.reserve(played.size());
     for (const auto& pt : played) curve.points.push_back(anchor(pt));
-    curve.originals.reserve(cuts.size());
-    for (const auto& cut : cuts) {
-        const auto a = anchor(env.points[cut.original]);
-        const auto b = anchor(env.points[cut.original + 1]);
-        if (a.sample >= b.sample) continue;
-        curve.originals.push_back({a, b});
-        curve.points[cut.segment].original = static_cast<std::uint32_t>(curve.originals.size());
-    }
+    curve.cut(cuts, anchor);
     return Automation(std::move(curve));
 }
 

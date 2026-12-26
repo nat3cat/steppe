@@ -329,8 +329,6 @@ void describeCurve(Value& result, const Request& work, const music::Score& score
                                       [](double b, const auto& p) { return b < p.beat; });
         const auto& start = upper == score.curve.begin() ? score.curve.front() : *std::prev(upper);
         const auto pass = ai && ai->loop ? *at - local : 0.;
-        const auto span = ai ? ai->length - pass : work.recipe.length;
-        const auto end = ai && ai->loop ? std::min(span, work.recipe.length) : span;
         const auto frame = [&](double b) {
             const auto time = work.snapshot.timeMap->secondsAt(work.position + pass + b);
             return static_cast<double>(time::samplesAt(time, work.snapshot.project->sampleRate));
@@ -342,7 +340,7 @@ void describeCurve(Value& result, const Request& work, const music::Score& score
                            model::schemaOf<model::PointShape>().decode(Value(p.shape)).value(),
                            p.tension});
         const auto value = model::automationPassValueAt(
-            pts, work.recipe.length, end, 0., *at - pass, [](double v) { return v; }, frame);
+            pts, work.recipe.length, 0., *at - pass, [](double v) { return v; }, frame);
         result["at"] = Value::object(
             {{"beat", *at},
              {"source_beat", local},

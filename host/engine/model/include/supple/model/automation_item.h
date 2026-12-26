@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Consult one item pass without expanding the whole envelope. A trim
-// introduces a new endpoint before the last segment is interpolated.
-// Match the point expansion in effectivePoints().
+// What one pass of an automation item plays, without expanding the whole envelope: the same as
+// effectivePoints() and its cuts. An item that ends within the pass only leaves the rest out.
 #pragma once
 
 #include <algorithm>
@@ -12,24 +11,22 @@
 
 namespace supple::model {
 
+// `at`, in beats from the pass's start. Its curves run evenly between `position`s, and in `domain`.
 template <class Domain, class Position>
 double automationPassValueAt(const std::vector<EnvPoint>& points, double sourceLength,
-                             double visible, double baseline, double at, const Domain& domain,
+                             double baseline, double at, const Domain& domain,
                              const Position& position) {
-    const auto boundary = [&](double x) {
-        return domain(pointsValueAt(points, std::min(x, sourceLength), baseline));
-    };
-    EnvPoint a{0, boundary(0)}, b{visible, boundary(visible)};
-    const auto upper = std::upper_bound(points.begin(), points.end(), at,
-                                        [](double x, const EnvPoint& p) { return x < p.pos; });
-    auto lower = upper;
-    while (lower != points.begin() && std::prev(lower)->pos >= sourceLength) --lower;
-    if (lower != points.begin()) {
-        a = *std::prev(lower);
+    const auto held = [&](double x) { return domain(pointsValueAt(points, x, baseline)); };
+    if (at >= sourceLength) return held(sourceLength);  // one that doesn't loop
+    EnvPoint a{0, held(0)}, b{sourceLength, held(sourceLength)};
+    const auto next = std::upper_bound(points.begin(), points.end(), at,
+                                       [](double x, const EnvPoint& p) { return x < p.pos; });
+    if (next != points.begin()) {
+        a = *std::prev(next);
         a.value = domain(a.value);
     }
-    if (upper != points.end() && upper->pos < sourceLength && upper->pos < visible) {
-        b = *upper;
+    if (next != points.end() && next->pos <= sourceLength) {
+        b = *next;
         b.value = domain(b.value);
     }
     const double left = position(a.pos), right = position(b.pos);
@@ -37,4 +34,5 @@ double automationPassValueAt(const std::vector<EnvPoint>& points, double sourceL
     const auto t = (position(at) - left) / (right - left);
     return a.value + (b.value - a.value) * shapeCurve(a.shape, a.tension, t);
 }
+
 }  // namespace supple::model

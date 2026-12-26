@@ -180,16 +180,17 @@ TEST_CASE("automation drawing samples playback boundaries without expanding loop
         scale.kind = views::EnvScale::Kind::Plugin;
         scale.param = spec;
     }
-    auto expanded = model::effectivePoints(session, id);
+    auto expanded = model::effectivePoints(session, id), drawn = env.points;
     if (normalized)
-        for (auto& point : expanded) point.value = scale.toNorm(point.value);
+        for (auto* points : {&expanded, &drawn})
+            for (auto& point : *points) point.value = scale.toNorm(point.value);
     views::EnvelopeCurve curve(session, id, scale);
     for (int i = 0; i <= 160; ++i) {
         const double beat = i * 0.125;
         INFO(beat);
-        // The unmasked mixer keeps the original segment's anchors.
-        const bool original = !normalized && !env.points.empty() && (beat < 4 || beat >= 13.5);
-        const double value = model::pointsValueAt(original ? env.points : expanded, beat,
+        // Around the item the original segment goes on.
+        const bool original = !drawn.empty() && (beat < 4 || beat >= 13.5);
+        const double value = model::pointsValueAt(original ? drawn : expanded, beat,
                                                   normalized ? scale.toNorm(0) : 0);
         CHECK(curve.valueAt(beat, 0) ==
               doctest::Approx(normalized ? scale.fromNorm(value) : value));

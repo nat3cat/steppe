@@ -50,12 +50,16 @@ struct ResolvedLane {
 // audio thread sends need no conversion there. An edit controller is called
 // here, on the compile (main) thread, never on the audio thread.
 bool toNormalizedDomain(host::Instance& in, std::uint32_t param, Curve& curve) {
-    for (auto& pt : curve.points) {
-        auto n = in.normalizedParam(param, pt.value);
+    const auto normalize = [&](Curve::Pt& pt) {
+        const auto n = in.normalizedParam(param, pt.value);
         if (!n) return false;
         pt.value = *n;
-    }
-    return true;
+        return true;
+    };
+    return std::ranges::all_of(curve.points, normalize) &&
+           std::ranges::all_of(curve.originals, [&](Curve::Anchors& whole) {
+               return normalize(whole.from) && normalize(whole.to);
+           });
 }
 
 Result<ResolvedLane> paramLane(host::Instance& in, const std::string& param,
@@ -494,7 +498,8 @@ void prepareLanes(Plan& p, const Session& s) {
                     continue;
                 }
                 // (Clip time takes no automation items: they sit on the timeline.)
-                auto points = clipOf ? env.points : model::effectivePoints(s, entry.id);
+                std::vector<model::EnvelopeCut> cuts;
+                auto points = clipOf ? env.points : model::effectivePoints(s, entry.id, &cuts);
                 if (points.empty()) continue;
                 auto resolved = paramLane(*st.instance, env.target.param, schemas);
                 if (!resolved) {
@@ -509,9 +514,7 @@ void prepareLanes(Plan& p, const Session& s) {
                                          "plug-in lists its parameters anew");
                     continue;
                 }
-                Curve curve;
-                curve.points.reserve(points.size());
-                for (const auto& pt : points) {
+                const auto anchor = [&](const model::EnvPoint& pt) {
                     const double sec = env.timebase == model::Timebase::Time
                                            ? pt.pos
                                            : s.timeMap->secondsAt(pt.pos);
@@ -523,9 +526,12 @@ void prepareLanes(Plan& p, const Session& s) {
                                           kClipBeatTicks);
                     else if (clipOf)
                         at = time::samplesAt(sec, p.rate);
-                    curve.points.push_back(
-                        {at, resolved->toLaneDomain(pt.value), pt.shape, pt.tension});
-                }
+                    return Curve::Pt{at, resolved->toLaneDomain(pt.value), pt.shape, pt.tension};
+                };
+                Curve curve;
+                curve.points.reserve(points.size());
+                for (const auto& pt : points) curve.points.push_back(anchor(pt));
+                curve.cut(cuts, anchor);
                 resolved->lane.clipTime = clipOf != nullptr;
                 if (!resolved->lane.spec && st.instance->paramsNormalized() &&
                     !toNormalizedDomain(*st.instance, resolved->lane.clapId, curve)) {

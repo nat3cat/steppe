@@ -142,13 +142,10 @@ std::vector<EnvPoint> effectivePoints(const Session& s, Id envelope,
     };
     auto add = [&](double pos, double value, PointShape shape = PointShape::Linear,
                    double tension = 0.0) { out.push_back({position(pos), value, shape, tension}); };
-    // Index the original anchors of a clipped segment. An item ending
-    // inside a curve and a later one starting in it can expose just its
-    // middle. An exact cut needs both anchors, even for a linear ramp
-    // crossing a tempo change.
-    const bool mixer = mixerEnvelope(env->target);
+    // An item ending inside a curve and a later one starting in it can expose just its middle. An
+    // exact cut needs both ends of the curve, even for a linear ramp crossing a tempo change.
     auto exposed = [&](std::size_t left) {
-        if (!mixer || left + 1 >= out.size() || under.empty()) return;
+        if (left + 1 >= out.size() || under.empty()) return;
         auto& a = out[left];
         const auto& b = out[left + 1];
         if (a.pos >= b.pos) return;
@@ -164,7 +161,7 @@ std::vector<EnvPoint> effectivePoints(const Session& s, Id envelope,
         } else if (first.shape == PointShape::Square) {
             a.shape = PointShape::Square;
         }
-        if (cuts) cuts->push_back({left, static_cast<std::size_t>(next - under.begin() - 1)});
+        if (cuts) cuts->push_back({left, first, *next});
     };
     auto outside = [&](double after, double before) {
         const auto first = std::upper_bound(under.begin(), under.end(), after,
@@ -198,21 +195,34 @@ std::vector<EnvPoint> effectivePoints(const Session& s, Id envelope,
         const double span = end - ai.position;
         const int reps = ai.loop ? std::max(1, static_cast<int>(std::ceil(span / src - 1e-9))) : 1;
         for (int r = 0; r < reps; ++r) {
-            const double base = ai.position + r * src;
-            const double segEnd = ai.loop ? std::min(base + src, end) : end;
-            if (segEnd <= start) continue;
-            const double from = std::max(base, start);
-            add(from, local(from - base));
+            const double base = ai.position + r * src, whole = base + src;
+            const double segEnd = std::min(whole, end);
+            add(base, local(0));
+            // Where the last segment ends that begins before the item does.
+            EnvPoint last{position(whole), local(src)};
             for (const EnvPoint& p : ai.points) {
                 const double at = base + p.pos;
-                if (at > from && at < segEnd && p.pos < src)
+                if (p.pos >= src || at >= segEnd) {
+                    if (p.pos <= src) last = {position(at), mapped(p.value)};
+                    break;
+                }
+                if (at > base)
                     add(at, mapped(p.value), p.shape, p.tension);
-                else if (at == from && p.pos < src) {  // the segment's first point keeps its shape
+                else if (at == base) {  // the pass's first point keeps its shape
                     out.back().shape = p.shape;
                     out.back().tension = p.tension;
                 }
             }
-            add(segEnd, local(segEnd - base));
+            if (last.pos > position(segEnd)) {
+                if (cuts) cuts->push_back({out.size() - 1, out.back(), last});
+                add(segEnd, local(segEnd - base));
+            } else {
+                add(segEnd, last.value);
+            }
+        }
+        if (const double over = ai.position + src; !ai.loop && end > over) {
+            if (out.back().value != local(src)) add(over, local(src));
+            add(end, local(src));
         }
         if (!under.empty()) add(end, pointsValueAt(under, nativeEnd, 0.0));  // back to the envelope
         prevEnd = end;

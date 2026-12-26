@@ -1088,7 +1088,7 @@ TEST_CASE("music automation: a captured span outside the lane holds the nearest 
     }
 }
 
-TEST_CASE("music automation: at sees the clipped endpoint in a short final pass") {
+TEST_CASE("music automation: at reads the drawn curve in a pass that is cut short") {
     Rig r;
     r.run("env.add", R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":0}]})");
     r.run("music.automate",
@@ -1099,12 +1099,10 @@ TEST_CASE("music automation: at sees the clipped endpoint in a short final pass"
         auto trace =
             r.run("music.check",
                   json::writeCompact(Value::object({{"automation_item", "ai_1"}, {"at", beat}})));
-        const auto& s = r.app->head();
-        auto pts = model::effectivePoints(s, *model::Id::parse("en_1"));
         CHECK(trace["at"]["source_beat"].asDouble() == 1.);
-        CHECK(trace["at"]["value"].asDouble() == -3.);
-        CHECK(trace["at"]["scaled"].asDouble() ==
-              model::mixerValueAt(pts, *s.timeMap, model::Timebase::Beats, 48000, beat, 0));
+        // A quarter along the S of four beats, wherever the item ends on it.
+        CHECK(trace["at"]["value"].asDouble() == doctest::Approx(-1.875));
+        CHECK(trace["at"]["scaled"].asDouble() == doctest::Approx(-1.875 / 2));
     }
 }
 

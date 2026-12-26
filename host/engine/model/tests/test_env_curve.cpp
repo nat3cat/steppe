@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "supple/model/automation_item.h"
 #include "supple/model/env_curve.h"
 #include "supple/test/result.h"
 
@@ -81,4 +82,30 @@ TEST_CASE("a curve moves evenly in time across a tempo change, and a step has tw
     const std::vector<EnvPoint> none;
     CHECK(EnvCurve(none, map, Timebase::Beats).at(3, -7) == -7);
     CHECK(EnvCurve(none, map, Timebase::Beats).piece(0, 4).empty());
+}
+
+TEST_CASE("an automation item that doesn't loop holds its last value") {
+    EditTxn txn(Session::create(), 1);
+    Envelope env;
+    env.target = {kMaster, "volume"};
+    const Id id = txn.create(env);
+    AutomationItem ai;
+    ai.envelope = id;
+    ai.position = 2;
+    ai.length = 6;
+    ai.sourceLength = 2;
+    ai.loop = false;
+    ai.points = {{0, -20}, {2, -10}, {2, -4}};
+    txn.create(ai);
+    const auto points = effectivePoints(requireValue(txn.commit()), id);
+    CHECK(pointsValueAt(points, 3, 0) == doctest::Approx(-15));
+    CHECK(pointsValueAt(points, 4.1, 0) == doctest::Approx(-4));
+    CHECK(pointsValueAt(points, 7, 0) == doctest::Approx(-4));
+    const auto pass = [&](double at) {
+        return automationPassValueAt(
+            ai.points, ai.sourceLength, 0, at, [](double v) { return v; },
+            [](double x) { return x; });
+    };
+    CHECK(pass(1) == doctest::Approx(-15));
+    CHECK(pass(5) == doctest::Approx(-4));
 }

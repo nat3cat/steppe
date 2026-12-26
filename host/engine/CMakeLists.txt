@@ -360,6 +360,7 @@ set(_engine_test_sources
   tests/automation/test_automation_effects.cpp
   tests/automation/test_automation_knobs.cpp
   tests/automation/test_automation_levels.cpp
+  tests/automation/test_automation_items.cpp
   tests/automation/test_automation_move.cpp
   tests/automation/test_automation_passes.cpp
   tests/automation/test_automation_write.cpp

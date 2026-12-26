@@ -340,18 +340,21 @@ void RackCompiler::addEnvelope(Id id, const model::Envelope& env) {
     if (param < 0)
         return warn(id, env.target.object.str() + " has no knob " + env.target.param +
                             "; its automation is not heard");
-    const auto points = model::effectivePoints(s_, id);
+    std::vector<model::EnvelopeCut> cuts;
+    const auto points = model::effectivePoints(s_, id, &cuts);
     if (points.empty()) return;
     auto curve = std::make_unique<RackCurve>();
     curve->envelope = id;
     curve->rack = r_.get();
-    Curve made;
-    for (const model::EnvPoint& pt : points) {
+    const auto anchor = [&](const model::EnvPoint& pt) {
         const double sec =
             env.timebase == model::Timebase::Time ? pt.pos : s_.timeMap->secondsAt(pt.pos);
-        made.points.push_back(
-            {time::samplesAt(sec, p_.rate) - r_->origin, pt.value, pt.shape, pt.tension});
-    }
+        return Curve::Pt{time::samplesAt(sec, p_.rate) - r_->origin, pt.value, pt.shape,
+                         pt.tension};
+    };
+    Curve made;
+    for (const model::EnvPoint& pt : points) made.points.push_back(anchor(pt));
+    made.cut(cuts, anchor);
     curve->curve.draw(std::move(made));
     pm.automation.emplace_back(param, curve.get());
     r_->curves.push_back(std::move(curve));
