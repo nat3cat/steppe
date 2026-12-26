@@ -137,9 +137,9 @@ class WavDecoder final : public Decoder {
                 input_.read(size.data(), size.size()) != size.size())
                 return false;
             if (big) std::reverse(size.begin(), size.end());
-            const std::uint32_t bytes = get32(size.data());
-            truncated = bytes != UINT32_MAX && wav_.dataChunkDataPos + bytes > input_.size;
-            endless_ = bytes == UINT32_MAX;
+            const std::uint32_t said = get32(size.data());
+            truncated = said != UINT32_MAX && wav_.dataChunkDataPos + said > input_.size;
+            endless_ = said == UINT32_MAX;
         }
         if (!fixedFrames) return true;
         // A "fact" chunk may name another count than the data holds.
@@ -179,10 +179,10 @@ class WavDecoder final : public Decoder {
             // Samples fill whole bytes, whatever their size in bits, which dr_wav
             // rounds up right only for some.
             if (wav_.bitsPerSample % 8 != 0 && declared > 0) {
-                const std::uint64_t bytes = audio / declared / channels;
-                if (bytes < 1 || bytes > 4) return false;
-                wav_.bitsPerSample = static_cast<drwav_uint16>(8 * bytes);
-                frameBytes_ = bytes * channels;
+                const std::uint64_t each = audio / declared / channels;
+                if (each < 1 || each > 4) return false;
+                wav_.bitsPerSample = static_cast<drwav_uint16>(8 * each);
+                frameBytes_ = each * channels;
             }
         }
         dataFrames_ = held / frameBytes_;
