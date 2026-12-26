@@ -9,6 +9,7 @@
 #include <limits>
 
 #include "launcher/clip_launch.h"
+#include "midi/track_midi.h"
 #include "playback/plan_events.h"
 #include "playback/plan_internal.h"
 #include "playback/plan_process.h"
@@ -114,6 +115,16 @@ void playClip(Plan& p, Clip& c, const ChainAudio& into, std::int64_t pos, std::u
 
 namespace {
 
+// Whether a take chain's instrument begins to hear its notes here: it is new, or was reset,
+// while the chain plays on.
+bool takeJoins(TakeChain& tc, const void* self) SUPPLE_RT {
+    if (tc.noteTarget < 0) return false;
+    Stage& st = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
+    if (stageUnavailable(st, self) || !beginsToHear(st)) return false;
+    tc.held.fill(0);
+    return true;
+}
+
 // A take chain entered (again): its stages start fresh, as if they had never run.
 void restartTakeChain(TakeChain& tc, const void* self) SUPPLE_RT {
     tc.active = true;
@@ -187,6 +198,8 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
         tc.inputAnchor = INT64_MIN;
         tc.releaseHeld = false;
     }
+    const bool joins = takeJoins(tc, self) && !starting;
+    if (joins) tc.chasing.restart();
     const ClipPlayer& pl = node.players[static_cast<std::size_t>(tc.player)];
     const std::int64_t lead = node.launchLead;
     const int inputPlayer = in.on ? tc.player : -1;
@@ -205,9 +218,9 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
                 tc.held.fill(0);
             }
             // On a playrate plan its first frame reaches back to a new anchor.
-            const ClipWindow from = switched              ? ClipWindow::Anchor
-                                    : starting || wrapped ? ClipWindow::Here
-                                                          : ClipWindow::After;
+            const ClipWindow from = switched                       ? ClipWindow::Anchor
+                                    : starting || wrapped || joins ? ClipWindow::Here
+                                                                   : ClipWindow::After;
             clipChainMidi(p, node, tc, in, pos, lead, loop, n, target, from);
         }
     }
@@ -319,7 +332,12 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
         tc.active = false;
         return true;
     }
-    if (!tc.active) restartTakeChain(tc, self);
+    const bool starting = !tc.active;
+    if (starting) restartTakeChain(tc, self);
+    if (takeJoins(tc, self) && !starting) {
+        tc.chasing.joins = !tc.chasing.due;
+        tc.chasing.restart();
+    }
     if (!p.rateEnabled) tc.audio().clear(n);
     if (!p.rateEnabled && tc.clip >= 0)
         playClip(p, node.clips[static_cast<std::size_t>(tc.clip)], tc.audio(), pos, n, tc.latency,

@@ -38,6 +38,8 @@ enum class ClipWindow : std::uint8_t { After, Here, Anchor };
 // and what the track holds ends where the song enters a new loop pass (as
 // rateEvents does for the timeline's).
 void rateLaunchMidi(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames) SUPPLE_RT;
+// What the playing MIDI clip's stream holds at song sample `song`, into `past`.
+void clipPast(const Plan& p, const Node& n, double song, StreamPast& past) SUPPLE_RT;
 // A transport wrap: a `once` clip falls silent until launched again.
 void launchWrapped(Node& n) SUPPLE_RT;
 // A relocation (a seek, a play start, a wrap) reached the node: the song may

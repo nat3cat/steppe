@@ -49,9 +49,9 @@ notes end. What items and sends play goes on.
 
 ## Starting in the middle
 
-Playing, rendering, a seek, a loop's wrap, a launched track that goes back to the arrangement and a strip that leaves its
-freeze all begin somewhere in a stream. **They begin with what the stream's past still holds there**, so a pad that began
-earlier sounds, with the right bend and pedal. Nothing was before a start at the song's beginning, so it brings nothing.
+Playing, rendering, a seek, a loop's wrap and a launched track that goes back to the arrangement all begin somewhere in a
+stream. **They begin with what the stream's past still holds there**, so a pad that began earlier sounds, with the right
+bend and pedal. Nothing was before a start at the song's beginning, so it brings nothing.
 
 On the start's first frame, after what ends there and before what plays there:
 
@@ -96,6 +96,21 @@ What writes down an item's MIDI (consolidating, baking, export, notation) has th
 start are system exclusive messages and the key pressure of a held note. `host/engine/tests/playback/test_item_edges.cpp`
 compares cut items with whole ones.
 
+### Joining
+
+**A plug-in that begins to hear a stream that plays on is told what the stream holds there**, so it sounds as a render from
+there would. The others have heard it and aren't told again. This is:
+
+- one that replaces another, or that failed and was restarted;
+- one that is put on a running track, comes from another track (it is reset first, so the notes it held there end) or is on a
+  strip that leaves its freeze;
+- one that the track's own notes reach again, since the plug-in that made other notes of them is bypassed or gone.
+
+It is told the controllers and the notes of the song or of the launched clip as at a start (while a clip plays from its
+launch, also what the arrangement had set where the clip began), what the tracks that send to it hold, and the notes that a
+note-making plug-in ahead of it holds. Of what a rack's Note Out plays, it is told the notes, and of a keyboard being played
+nothing. `host/engine/tests/playback/test_instrument_joins.cpp` compares it with the render.
+
 ## Sends
 
 A send goes from a track or a rack's Note Out to a track, a rack's Notes module or a device. It taps the stream before or
@@ -109,8 +124,10 @@ after the effects, filters one channel, moves it to another, and arrives as late
   puts it back. Otherwise it would stay down for good.
 - **Sends ignore solo,** since muting what plays an instrument would silence the instrument. Soloing a track keeps the
   tracks audible that its MIDI plays.
-- **A changed send starts over:** what it delivered ends, and what its source holds begins again. An unchanged one goes on
-  across an edit, with its notes' new slots ([the engine](engine.md#from-one-plan-to-the-next)).
+- **A new or changed send starts over:** what it delivered ends, and what its source holds begins again, controllers and
+  notes. An unchanged one goes on across an edit, with its notes' new slots
+  ([the engine](engine.md#from-one-plan-to-the-next)), also when its target gets another instrument, which
+  [joins](#joining).
 - **MIDI doesn't cross between the executors.** Everything that sends MIDI to a live track is live too
   ([realtime](realtime.md#executors)).
 - Sends can form chains but not circles.
@@ -128,8 +145,10 @@ is `instrument` there is no bus: the note target alone hears MIDI.
 
 - **The bus is made of parts:** the stream, and each note-making plug-in's output. A part reaches a plug-in if it comes
   from before it and nothing between replaces it. When that changes (a bypass, a fault, a switch of mode), what a plug-in
-  still holds of a part that no longer reaches it ends at the start of the block.
-- A bypassed or failed plug-in lets the bus pass, as it does with audio.
+  still holds of a part that no longer reaches it ends at the start of the block, and if the stream reaches it now, it
+  [joins](#joining).
+- A bypassed or failed plug-in lets the bus pass, as it does with audio. One that comes back while the song plays is reset
+  and told what is held, so it makes those notes anew.
 - **If a plug-in's output is lost** (a bridged plug-in was late, or it failed), what it held ends at once and the
   controllers it had moved are reset, since the message that would have done it may be the one that was lost.
 - A plug-in can hold 256 notes on the bus and send 1024 events a block.

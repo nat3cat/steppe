@@ -246,6 +246,12 @@ struct Node {
     // frame, and events in any `block` consecutive frames (not block-aligned).
     std::size_t midiEventRate = 0, midiWindow = 0;
     bool midiReleaseTimeline = false, midiSends = false, hardwareMidiSource = false;
+    // For one that begins to hear it, or a stream that it sends to, while it plays on
+    // (Stage::joins; the same of what follows the chain): what it holds there, and the most that
+    // can be, with what those that send to it hold.
+    StreamPast past;
+    std::size_t pastRoom = 0;
+    bool postReached = false, postJoins = false;
 
     Id id;  // a track's, or a rack's (rk_*)
     // `in` by the source node's id, ties in `in` order (indexForCarry): an

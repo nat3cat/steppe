@@ -49,7 +49,7 @@ template <class Send>
 void startClip(const Plan& p, const ClipPlayer* pl, const LaunchState& L, bool anywhere,
                double from, double heard, bool launched, std::uint32_t at, ChaseState& chasing,
                Send&& send) SUPPLE_RT {
-    chasing.due = false;
+    chasing.begin(at);
     launched = launched && L.kind == LaunchState::Kind::Clip;
     std::uint32_t order = kBeforeStart;
     const auto put = [&](host::Event e) SUPPLE_RT {
@@ -286,6 +286,27 @@ void launchMidi(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames) SUPPLE
         startClip(p, pl, L, L.unanchored && !(pl && pl->once), double(song), double(song),
                   n.launch.fresh, 0, n.chasing, send);
     if (pl) clipMidi(p, *pl, L, song, frames, send);
+}
+
+void clipPast(const Plan& p, const Node& n, double song, StreamPast& past) SUPPLE_RT {
+    const LaunchState& L = n.launch.now;
+    if (L.kind != LaunchState::Kind::Clip || L.player < 0) return;
+    const ClipPlayer* const pl = &n.players[static_cast<std::size_t>(L.player)];
+    // Launched, it left the arrangement's controllers as they were there.
+    if (!L.unanchored) {
+        const TimelineStream song0{n.events, n.chase, past.chasing};
+        past.chasing.controllers(n.chase, song0.cursorAt(double(L.anchorSample + n.timelineShift)),
+                                 [&](std::size_t i)
+                                     SUPPLE_RT { past.add(n.events[i].event, false); });
+    }
+    if (pl->chain >= 0 && n.takeChains[static_cast<std::size_t>(pl->chain)].noteTarget >= 0) return;
+    // Notes and what comes among them follow the controllers.
+    bool notes = false;
+    startClip(p, pl, L, L.unanchored && !pl->once, song, song, true, 0, past.chasing,
+              [&](const host::Event& e) SUPPLE_RT {
+                  notes = notes || e.kind == host::Event::Kind::NoteOn;
+                  past.add(e, notes);
+              });
 }
 
 namespace {

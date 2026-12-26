@@ -9,6 +9,7 @@
 
 #include "midi/track_midi.h"
 #include "playback/plan_carry.h"
+#include "playback/plan_events.h"
 #include "playback/plan_internal.h"
 
 namespace supple::engine::detail {
@@ -130,6 +131,17 @@ void emit(Node& target, Edge& edge, int voice, std::uint32_t frame, bool on,
     deliver(target, edge, e, voice);
     v.delivered = on;
 }
+// `e` as a send passes it on: only its channel's, moved to its own. False: not at all.
+bool throughSend(const Edge& edge, host::Event& e) SUPPLE_RT {
+    if (!channelMessage(e)) return true;
+    const bool midi = e.kind == host::Event::Kind::Midi;
+    if (edge.midiFrom && (midi ? e.midi[0] & 15 : e.channel) != edge.midiFrom - 1) return false;
+    if (edge.midiTo) {
+        e.channel = static_cast<std::int16_t>(edge.midiTo - 1);
+        if (midi) e.midi[0] = static_cast<std::uint8_t>((e.midi[0] & 0xf0) | (edge.midiTo - 1));
+    }
+    return true;
+}
 void queue(Node& target, Edge& edge, std::int64_t sample, host::Event e, int voice) SUPPLE_RT {
     if (note(e)) {
         if (voice < 0 || static_cast<std::size_t>(voice) >= edge.midiVoices.size())
@@ -140,18 +152,10 @@ void queue(Node& target, Edge& edge, std::int64_t sample, host::Event e, int voi
     } else if (e.kind == host::Event::Kind::Midi) {
         if (!cleanShortMidi(e.midi)) return;
     }
-    const bool channel = channelMessage(e);
-    if (channel && edge.midiFrom &&
-        (e.kind == host::Event::Kind::Midi ? e.midi[0] & 15 : e.channel) != edge.midiFrom - 1)
-        return;
+    if (!throughSend(edge, e)) return;
     if (edge.midiCount == edge.midiQueue.size()) {  // sized for the worst case in prepareRackMidi
         ++target.midiDropped;
         return;
-    }
-    if (channel && edge.midiTo) {
-        e.channel = static_cast<std::int16_t>(edge.midiTo - 1);
-        if (e.kind == host::Event::Kind::Midi)
-            e.midi[0] = static_cast<std::uint8_t>((e.midi[0] & 0xf0) | (edge.midiTo - 1));
     }
     edge.midiQueue[(edge.midiHead + edge.midiCount++) % edge.midiQueue.size()] = {sample, e, voice};
 }
@@ -220,6 +224,7 @@ struct MidiRoom {
     std::size_t capacity = 0;  // events in a block
     std::size_t rate = 0;      // events in a frame
     std::size_t routedVoices = 0;
+    std::size_t past = 0;  // events that tell what the stream holds (StreamPast)
 };
 
 // A track's own MIDI: item notes by their compiled overlap and every live key;
@@ -244,6 +249,8 @@ Result<MidiRoom> ownRoom(const Plan& p, Node& node) {
                     node.clipWindow + room.pool + 1 + live +
                     reserveStarts(node.chasing, node.chase, node.players);
     room.rate = mostEventsWithin(node.events, rateFrames) + live;
+    for (const ClipPlayer& pl : node.players) room.past = std::max(room.past, pl.chase.most());
+    room.past = node.chase.most() + 2 * room.past;
     return room;
 }
 
@@ -272,7 +279,8 @@ Status prepareSend(const Plan& p, Node& node, Edge& edge, MidiRoom& room) {
     const std::uint64_t queued =
         2 * static_cast<std::uint64_t>(perBlock) +
         static_cast<std::uint64_t>(edge.delay.length + (post ? source.latChain : 0)) * perFrame +
-        voices;
+        voices + source.pastRoom;
+    room.past += source.pastRoom;
     const auto path = "/routes/" + edge.route->str();
     SUPPLE_TRY(withinBudget(static_cast<std::size_t>(queued), path));
     edge.midiQueue.resize(static_cast<std::size_t>(queued));
@@ -293,7 +301,7 @@ Status prepareSend(const Plan& p, Node& node, Edge& edge, MidiRoom& room) {
     for (const auto& vca : edge.vcas.values) points += vca.gate.points().size();
     // Each mute transition ends or restarts at most every voice.
     const auto transitions = points ? std::min<std::size_t>(p.block, points + 2) : 1;
-    room.capacity += (notesOut ? 2 : 1) * perBlock + (transitions + 2) * voices;
+    room.capacity += (notesOut ? 2 : 1) * perBlock + (transitions + 2) * voices + source.pastRoom;
     room.rate += (notesOut ? 2 : 1) * perFrame + (points ? voices : 0);
     return withinBudget(room.capacity, path);
 }
@@ -392,10 +400,13 @@ Status prepareRackMidi(Plan& p) {
         if (!room) return std::move(room).error();
         for (std::size_t index : node.in)
             if (p.edges[index].midi) SUPPLE_TRY(prepareSend(p, node, p.edges[index], *room));
+        node.pastRoom = room->past;
+        node.past.reserve(room->past);
         node.midiEventRate = room->rate;
         // A window of `block` frames may straddle two blocks of live input;
         // releases come once, at the block start it holds.
         node.midiWindow = room->capacity + (node.midiIn ? kMaxMidiInputEvents : 0);
+        room->capacity += room->past + room->routedVoices;  // told to the plug-ins that join
         SUPPLE_TRY(withinBudget(room->capacity, path));
         if (node.rack) {
             reserveFeeds(*node.rack, room->capacity, p.block);
@@ -556,10 +567,11 @@ class StreamWriter {
         if (!validNoteOnAddress(e.port, e.channel, e.key, input) || !std::isfinite(e.velocity))
             return;
         std::int32_t& held = node_.midiInput[static_cast<std::size_t>(input)];
-        if (held >= 0 && chasedMark(e) != 0) {
-            markHeld(e);
+        if (streamHolds(e)) {
+            if (held < 0) return;  // it ended as the block began
+            const auto kind = inputKind(node_, input);
             e.noteId = held;
-            return emit(e, instrumentId(inputKind(node_, input), input, held), {}, true);
+            return emit(e, instrumentId(kind, input, held), {}, kind == MidiSlot::Kind::Timeline);
         }
         // Safety net: an onset on an input still held ends the old note first.
         if (held >= 0) release(held, e.time);
@@ -636,6 +648,94 @@ void finishTrackMidi(Node& node) SUPPLE_RT {
     for (const auto& e : events) writer.add(e);
 }
 
+namespace {
+
+// What `node`'s stream holds as its frame `at` begins, into `past`: what is its own, then what the
+// tracks that send to it held when it left them, each through its send's channels.
+void gatherPast(const Plan& p, const Node& node, std::int64_t at, StreamPast& past) SUPPLE_RT {
+    ownPast(p, node, at, past);
+    for (const std::size_t ei : node.in) {
+        const Edge& e = p.edges[ei];
+        if (!e.midi || e.midiMuted) continue;
+        const Node& source = p.nodes[e.from];
+        const bool post = e.tap != model::Tap::PreFx;
+        if (source.rack || (post && !midiBusReaches(source, -1, source.chain.size()))) continue;
+        const std::size_t first = past.held.size();
+        gatherPast(p, source, at - e.delay.length - (post ? source.latChain : 0), past);
+        std::size_t kept = first;
+        for (std::size_t i = first; i < past.held.size(); ++i) {
+            StreamPast::Held h = past.held[i];
+            if (!throughSend(e, h.event)) continue;
+            h.route = *e.route;
+            past.held[kept++] = h;
+        }
+        past.held.resize(kept);
+    }
+}
+
+// Gives each note of `past` the slot that holds it, by the state of the stream's slots before the
+// block. One that no slot holds is left out: the stream doesn't play it.
+template <class Sounds>
+void bindPast(StreamPast& past, const std::vector<MidiSlot>& slots, Sounds&& sounds) SUPPLE_RT {
+    std::size_t kept = 0;
+    for (std::size_t i = 0; i < past.held.size(); ++i) {
+        StreamPast::Held h = past.held[i];
+        if (h.event.kind == host::Event::Kind::NoteOn) {
+            const auto holds = [&](const MidiSlot& v) SUPPLE_RT {
+                if (!v.high || v.orphan) return false;
+                return h.route == Id{}
+                           ? v.kind == MidiSlot::Kind::Timeline && v.input == h.event.noteId
+                           : v.kind == MidiSlot::Kind::Routed && v.route == h.route &&
+                                 v.channel == h.event.channel && v.key == h.event.key;
+            };
+            for (std::size_t s = 0; s < slots.size() && h.slot < 0; ++s) {
+                const auto slot = static_cast<std::int32_t>(s);
+                if (holds(slots[s]) && sounds(s) &&
+                    std::none_of(past.held.begin(),
+                                 past.held.begin() + static_cast<std::ptrdiff_t>(kept),
+                                 [&](const auto& x) { return x.slot == slot; }))
+                    h.slot = slot;
+            }
+            if (h.slot < 0) continue;
+        }
+        past.held[kept++] = h;
+    }
+    past.held.resize(kept);
+    past.sort();
+}
+
+}  // namespace
+
+void tellJoined(const Plan& p, Node& node, std::int64_t pos) SUPPLE_RT {
+    const bool joins =
+        std::any_of(node.chain.begin(), node.chain.end(), [](const Stage& st) { return st.joins; });
+    if ((!joins && !node.postJoins) || node.chasing.began) return;
+    StreamPast& past = node.past;
+    past.held.clear();
+    gatherPast(p, node, pos, past);
+    bindPast(past, node.midiHeld, [](std::size_t) { return true; });
+    std::uint32_t order = kBeforeStart;
+    const auto tell = [&](host::Event e, std::int32_t slot) SUPPLE_RT {
+        e.time = 0;
+        if (slot >= 0)
+            e.noteId = node.midiHeld[static_cast<std::size_t>(slot)].input;
+        else if (e.noteId != kTakesController)
+            e.noteId = kSongsController;
+        markChased(e, ++order);
+        markHeld(e);
+        put(node.midiStage.blockEvents, e, node.midiDropped);
+    };
+    for (const auto& h : past.held) tell(h.event, h.slot);
+    // A rack's notes have no past to look up.
+    for (std::size_t s = 0; s < node.midiHeld.size(); ++s) {
+        const MidiSlot& v = node.midiHeld[s];
+        const auto slot = static_cast<std::int32_t>(s);
+        if (v.high && !v.orphan && v.kind == MidiSlot::Kind::Routed && !past.holds(slot))
+            tell(message(static_cast<std::uint8_t>(0x90 | v.channel), v.key, v.velocity, slot),
+                 slot);
+    }
+}
+
 void resetTrackMidi(Node& node) SUPPLE_RT {
     ++node.midiEpoch;
     node.midiStage.voices.clear();
@@ -705,7 +805,8 @@ void queueNotesOut(Node& target, Edge& edge, const NotesOutBinding& output,
               message(e.midi.status, e.midi.data1, e.midi.data2, e.voice), e.voice);
 }
 
-void queueTrack(Node& target, Edge& edge, const Node& source, std::int64_t at) SUPPLE_RT {
+void queueTrack(const Plan& p, Node& target, Edge& edge, const Node& source, std::int64_t pos,
+                std::int64_t at) SUPPLE_RT {
     const bool pre = edge.tap == model::Tap::PreFx;
     const auto& stream = pre ? source.midiPreFx : source.midiPostFx;
     const auto& origins = pre ? source.midiPreTimeline : source.midiPostTimeline;
@@ -716,13 +817,29 @@ void queueTrack(Node& target, Edge& edge, const Node& source, std::int64_t at) S
                 return e.noteId == voice && e.time == 0 && !streamHolds(e);
             });
         };
+        // What the source's stream holds here, unless it starts here itself.
+        StreamPast& past = target.past;
+        past.held.clear();
+        if (!source.chasing.began && (pre || midiBusReaches(source, -1, source.chain.size())))
+            gatherPast(p, source, pos, past);
+        bindPast(past, source.midiBefore,
+                 [&](std::size_t s) SUPPLE_RT { return pre || source.midiPostBefore[s].high; });
+        std::uint32_t order = kBeforeStart;
+        for (const auto& h : past.held) {
+            if (h.slot >= 0 && starts(h.slot)) continue;
+            host::Event e = h.event;
+            markChased(e, ++order);
+            queue(target, edge, at, e, h.slot < 0 ? Edge::MidiPending::kSongs : h.slot);
+        }
         // Post-FX: the bus after the chain, its own held notes.
         if (pre)
             queueHeld(target, edge, source.midiBefore, at, [&](int voice) {
-                return source.midiBefore[static_cast<std::size_t>(voice)].orphan || starts(voice);
+                return source.midiBefore[static_cast<std::size_t>(voice)].orphan || starts(voice) ||
+                       past.holds(voice);
             });
         else
-            queueHeld(target, edge, source.midiPostBefore, at, starts);
+            queueHeld(target, edge, source.midiPostBefore, at,
+                      [&](int voice) { return starts(voice) || past.holds(voice); });
     }
     for (std::size_t i = 0; i < stream.size(); ++i) {
         const auto& e = stream[i];
@@ -857,7 +974,7 @@ void addRackMidi(Plan& p, Node& target, std::int64_t pos, std::uint32_t frames,
             queueNotesOut(target, edge,
                           source.rack->notesOut[static_cast<std::size_t>(edge.rackNotes)], at);
         else
-            queueTrack(target, edge, source, at);
+            queueTrack(p, target, edge, source, pos, at);
         playQueue(target, edge, source, pos, frames);
     }
 }
@@ -966,12 +1083,8 @@ bool sameSend(const Plan& to, const Edge& edge, const Plan& from, const Edge& ol
     const auto& before = from.nodes[old.from];
     const auto& target = to.nodes[edge.to];
     const auto& oldTarget = from.nodes[old.to];
-    const auto instrument = [](const Node& n) {
-        return n.noteTarget < 0 ? nullptr
-                                : n.chain[static_cast<std::size_t>(n.noteTarget)].instance;
-    };
     if (source.id != before.id || target.id != oldTarget.id ||
-        instrument(target) != instrument(oldTarget) || bool(source.rack) != bool(before.rack))
+        bool(source.rack) != bool(before.rack))
         return false;
     if (source.rack && (edge.rackNotes < 0 || old.rackNotes < 0 ||
                         source.rack->notesOut[static_cast<std::size_t>(edge.rackNotes)].id !=

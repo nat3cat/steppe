@@ -40,12 +40,18 @@ std::size_t matchSend(const Plan& to, const Edge& edge, const Plan& from,
                       const Node& old) SUPPLE_RT;
 bool sameSend(const Plan& to, const Edge& edge, const Plan& from, const Edge& old) SUPPLE_RT;
 // The FX chain as a MIDI bus, in processNode: beginMidiBus before the note
-// target's releases (which note-output stages run; releases of what no
+// target's releases (which note-output stages run; which plug-ins join the
+// stream, one that `plays` on from before the block; releases of what no
 // longer reaches a stage; false: the pre-FX stream does not reach the note
-// target), fillMidiBus after finishTrackMidi, feedMidiBus before and
-// stageMidiBus after each stage, finishMidiBus (midiPostFx) after the chain.
+// target), tellJoined for those that join and fillMidiBus after
+// finishTrackMidi, feedMidiBus before and stageMidiBus after each stage,
+// finishMidiBus (midiPostFx) after the chain.
+// `beginsToHear`: whether the stage's plug-in, which can run, holds nothing of its notes: it is new
+// here, or was reset. It counts as told from then on.
+bool beginsToHear(Stage& st) SUPPLE_RT;
 bool midiBusReaches(const Node& node, int part, std::size_t at) SUPPLE_RT;
-bool beginMidiBus(Node& node, const void* self) SUPPLE_RT;
+bool beginMidiBus(Node& node, const void* self, bool plays) SUPPLE_RT;
+void tellJoined(const Plan& p, Node& node, std::int64_t pos) SUPPLE_RT;
 void fillMidiBus(Node& node) SUPPLE_RT;
 void feedMidiBus(Node& node, Stage& st, std::size_t k) SUPPLE_RT;
 void stageMidiBus(Node& node, Stage& st) SUPPLE_RT;

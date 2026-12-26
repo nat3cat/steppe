@@ -91,6 +91,13 @@ struct Stage {
     // It puts no audio out: it runs for its notes or for what it shows of its input (a meter, a
     // sender), and the audio passes it, delayed by its latency.
     bool dryThrough = false;
+    // What it knows of its track's notes and controllers: the instance that heard them and its
+    // resets then, and whether the pre-FX stream reached it. Another instance, or one that was
+    // reset, `joins` a stream that plays on, and so does one the stream reaches again (the plug-in
+    // that made its notes is bypassed): it alone is told what the stream holds there.
+    const host::Instance* told = nullptr;
+    std::uint32_t toldResets = 0;
+    bool reached = false, joins = false;
     bool hears = false;  // it has a main input
     std::int32_t busBase = 0;
     std::vector<BusVoice> busHeld;

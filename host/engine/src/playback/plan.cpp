@@ -706,6 +706,10 @@ void carryStages(std::vector<Stage>& chain, std::vector<Stage>& oldChain) SUPPLE
         Stage* const os = samePlugin(oldChain, st);
         if (!os) continue;
         st.nextNoteId = os->nextNoteId;
+        st.told = os->told;
+        st.toldResets = os->toldResets;
+        st.reached = os->reached;
+        st.busLive = os->busLive;
         st.sleeping = os->sleeping;
         carryVoices(st, *os);
         carrySent(st, *os);
@@ -791,9 +795,8 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         Node* const counterpart = carriedNode(from, n, fromClass);
         if (!counterpart) continue;
         Node& old = *counterpart;
-        // A strip that played its print starts its notes and controllers where
-        // it comes back; any other plays on.
-        if (!old.frozenAudio || n.frozenAudio) n.chasing.carry(old.chasing);
+        n.chasing.carry(old.chasing);
+        n.postReached = old.postReached;
         carryLaunch(old, n);  // what the channel plays, by clip (ADR-0097)
         if (to.retimed > from.generation) retimeLaunch(n, to);
         // A switch's crossfade runs on whole song samples or the rate

@@ -610,7 +610,9 @@ void NodeBlock::trackMidi() SUPPLE_RT {
     for (Stage& st : node.chain) st.blockEvents.clear();
     // The MIDI bus (ADR-0068): which note-output plug-ins run, and the
     // releases of what no longer reaches a stage.
-    const bool preFxTarget = beginMidiBus(node, self);
+    const bool plays = transport.playing && !node.chasing.due;
+    node.chasing.began = !plays;
+    const bool preFxTarget = beginMidiBus(node, self, plays);
     const bool endDevice = std::exchange(node.releaseLive, false);
     const bool wrapped = std::exchange(node.releaseHeld, false);
     const bool cut = std::exchange(node.releaseSong, false);
@@ -637,6 +639,7 @@ void NodeBlock::trackMidi() SUPPLE_RT {
     timelineMidi();
     deviceMidi();
     addRackMidi(p, node, pos, n, transport.playing);
+    tellJoined(p, node, pos);
     finishTrackMidi(node);
     fillMidiBus(node);
     if (node.noteTarget >= 0 && preFxTarget) playNoteTarget();
@@ -753,6 +756,7 @@ void NodeBlock::playNoteTarget() SUPPLE_RT {
         const auto id = node.midiInstrument[i];
         if (id == kTakesController || id == kNotTargetNote) continue;  // a take's own
         auto event = node.midiPreFx[i];
+        if (streamHolds(event) && !target.joins) continue;
         event.noteId = id;
         if (target.blockEvents.size() < target.blockEvents.capacity())
             target.blockEvents.push_back(event);

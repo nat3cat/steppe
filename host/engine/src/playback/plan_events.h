@@ -63,7 +63,7 @@ struct TimelineStream {
             send(e);
         };
         const auto putAt = [&](std::size_t i) SUPPLE_RT { put(events[i].event); };
-        chasing.due = false;
+        chasing.begin(at);
         chasing.rest(chase, cursor, back);
         chasing.controllers(chase, cursor, putAt);
         chasing.notes(
@@ -75,6 +75,10 @@ template <class Of>
 TimelineStream streamOf(Of& of) SUPPLE_RT {
     return {of.events, of.chase, of.chasing};
 }
+
+// What `node`'s own notes and controllers, the arrangement's or its clip's, hold as its frame
+// `device` begins, into `past`: an onset under its compiled id.
+void ownPast(const Plan& p, const Node& node, std::int64_t device, StreamPast& past) SUPPLE_RT;
 
 // Updates what `st` holds from the block it processed; `held` and `liveHeld`
 // (the device's) are counted by channel and key.

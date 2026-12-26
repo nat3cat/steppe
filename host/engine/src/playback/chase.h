@@ -4,6 +4,7 @@
 // middle"): what its past still holds at a place in it, found without playing the past again.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +15,7 @@
 #include "midi/player_controls.h"
 #include "supple/base/rt.h"
 #include "supple/host/process.h"
+#include "supple/model/ids.h"
 
 namespace supple::engine::detail {
 
@@ -158,6 +160,12 @@ struct ChaseState {
     // Its next block that plays starts somewhere: a seek, a wrap, a return from the launcher, the
     // first block after a stop.
     bool due = true;
+    // It has started at this block's first frame, or doesn't play: nothing of
+    // it began before the block.
+    bool began = true;
+    // What hears it is new and the stream plays on: what lies ahead of the song
+    // is no gap to catch up with (rateEvents).
+    bool joins = false;
     // The controllers it has left away from rest.
     std::array<std::uint8_t, Resting::kPlaces / Resting::kKinds> moved{};
     std::vector<std::uint32_t> found;  // reserved
@@ -171,8 +179,14 @@ struct ChaseState {
         due = true;
         moved.fill(0);
     }
+    // It starts at frame `at` of the block.
+    void begin(std::uint32_t at) SUPPLE_RT {
+        due = joins = false;
+        began = began || at == 0;
+    }
     void carry(const ChaseState& old) SUPPLE_RT {
         due = old.due;
+        joins = old.joins;
         moved = old.moved;
     }
     // Puts back to rest what it has moved and events [0, cursor) don't set, through `send(event)`.
@@ -205,6 +219,35 @@ struct ChaseState {
     }
 };
 
+// What a stream's past holds at one place, for one that begins to hear it there while it plays on.
+struct StreamPast {
+    struct Held {
+        host::Event event;
+        model::Id route{};        // the send it came by; none: the stream's own
+        std::int32_t slot = -1;   // of a note's onset: where the stream holds it
+        std::uint32_t order = 0;  // the controllers, then the notes with what concerns them
+    };
+    std::vector<Held> held;  // reserved
+    ChaseState chasing;      // room to look things up
+
+    void reserve(std::size_t room) {
+        held.reserve(room);
+        chasing.found.reserve(room);
+    }
+    void add(const host::Event& e, bool amongNotes) SUPPLE_RT {
+        if (held.size() == held.capacity()) return;
+        const auto order = static_cast<std::uint32_t>(held.size());
+        held.push_back({e, {}, -1, order | (amongNotes ? 1u << 31 : 0u)});
+    }
+    void sort() SUPPLE_RT {
+        std::sort(held.begin(), held.end(),
+                  [](const Held& a, const Held& b) { return a.order < b.order; });
+    }
+    bool holds(std::int32_t slot) const SUPPLE_RT {
+        return std::any_of(held.begin(), held.end(), [&](const Held& h) { return h.slot == slot; });
+    }
+};
+
 // A chased event's place among those of its start, from 1, in the field only a parameter's event is
 // read for: a stream keeps the start's events together and in their own order, after what ends at
 // their frame and before what plays there (MidiOrder), and a send passes that on.
@@ -220,11 +263,12 @@ inline constexpr std::uint32_t kBeforeStart = 1;
 inline bool putsBack(const host::Event& e) SUPPLE_RT {
     return e.kind == host::Event::Kind::Midi && chasedMark(e) == kBeforeStart;
 }
-// A chased onset of a note that the track's stream has held all along: it is for the plug-ins of a
-// strip that played its print, not for those the stream was sent to.
+// A chased event that the stream has held all along: it is for the plug-ins that join it here
+// (Stage::joins), not for those that have heard it.
 inline void markHeld(host::Event& e) SUPPLE_RT { e.paramId |= kStreamHolds; }
 inline bool streamHolds(const host::Event& e) SUPPLE_RT {
-    return e.kind == host::Event::Kind::NoteOn && (e.paramId & kStreamHolds) != 0;
+    using Kind = host::Event::Kind;
+    return (e.kind == Kind::Midi || e.kind == Kind::NoteOn) && (e.paramId & kStreamHolds) != 0;
 }
 
 }  // namespace supple::engine::detail

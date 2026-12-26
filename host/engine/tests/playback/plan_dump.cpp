@@ -223,21 +223,22 @@ void dumpEvents(Dump& d, std::string_view a, const std::vector<TimedEvent>& even
 }
 
 void dumpStage(Dump& d, std::string_view a, const Stage& st) {
-    [[maybe_unused]] const auto& [rackMidiBase, busPart, busMerge, busLive, dryThrough, hears,
-                                  busBase, busHeld, busControllers, instance, fx, lanes,
-                                  laneModRoutes, laneSlot, mods, modRoutes, modEvents, modHeard,
-                                  modEpoch, modRunStart, bypass, instrument, autoBypassOnSilence,
-                                  sleeping, processed, faultCleared, badInput, inputLatency,
-                                  rateLive, wet, stageLevels, preserveDryOnLocate, latency, dry,
-                                  out, keyed, keyChannels, key, keyMore, keyPtr, inPin, outPin,
-                                  inPins, outPins, unpinnedHint, inMore, inPtr, keyPins, pinned,
-                                  chanDelay, pinBuf, auxOutPin, wetOuts, auxOut, auxOutPtr,
-                                  auxWritten, blockEvents, voices, pendingVoices, noteSources,
-                                  noteSourceIndex, turns, sourceIds, nextNoteId, ownNoteIds,
-                                  releases, voiceDropped, modDeferred, outStorage, outEvents,
-                                  blocks, openGesture, openGestures, pdcIgnore, parallel, group,
-                                  groupEnd, before, branch, groupChannels, groupIn, groupOut, os,
-                                  osPad, osIn, osKey, osOut, osInPtr, osKeyPtr, osOutPtr] = st;
+    [[maybe_unused]] const auto& [rackMidiBase, busPart, busMerge, busLive, dryThrough, told,
+                                  toldResets, reached, joins, hears, busBase, busHeld,
+                                  busControllers, instance, fx, lanes, laneModRoutes, laneSlot,
+                                  mods, modRoutes, modEvents, modHeard, modEpoch, modRunStart,
+                                  bypass, instrument, autoBypassOnSilence, sleeping, processed,
+                                  faultCleared, badInput, inputLatency, rateLive, wet, stageLevels,
+                                  preserveDryOnLocate, latency, dry, out, keyed, keyChannels, key,
+                                  keyMore, keyPtr, inPin, outPin, inPins, outPins, unpinnedHint,
+                                  inMore, inPtr, keyPins, pinned, chanDelay, pinBuf, auxOutPin,
+                                  wetOuts, auxOut, auxOutPtr, auxWritten, blockEvents, voices,
+                                  pendingVoices, noteSources, noteSourceIndex, turns, sourceIds,
+                                  nextNoteId, ownNoteIds, releases, voiceDropped, modDeferred,
+                                  outStorage, outEvents, blocks, openGesture, openGestures,
+                                  pdcIgnore, parallel, group, groupEnd, before, branch,
+                                  groupChannels, groupIn, groupOut, os, osPad, osIn, osKey, osOut,
+                                  osInPtr, osKeyPtr, osOutPtr] = st;
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);
@@ -528,26 +529,27 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   midiBefore, midiFree, midiInput, midiRouted, midiRemap,
                                   midiLiveBase, midiRoutedBase, midiTakeSources, midiEpoch,
                                   midiDropped, midiEventRate, midiWindow, midiReleaseTimeline,
-                                  midiSends, hardwareMidiSource, id, inBySource, rack, rackOuts,
-                                  rackIns, rackStages, freeze, frozenAudio, auxCount, aux, in, out,
-                                  modIn, mixMods, modVolume, modPan, modWidth, chain, inputChain,
-                                  recordInputs, recordRack, inputLatency, inputBuf, inputMore,
-                                  inputMoreDelay, latIn, latChain, timelineShift, sum, preFx,
-                                  preFader, post, postKey, events, nextEvent, chase, chasing, held,
-                                  releaseHeld, releaseLive, releaseSong, controls, clips,
-                                  takeChains, players, retiring, launch, launchUndos, launchLead,
-                                  modClipChain, launchReturned, skipLive, launchFadeFrames,
-                                  arrangementGain, arrangementGains, launchBuf, launchReaders,
-                                  launchSpares, launchWarm, clipVoices, clipWindow, postItems,
-                                  itemShift, items, mix, silentFrom, silentTo, dropItems, heard,
-                                  restartTails, cutsItems, itemTails, silence, silenceTails,
-                                  noteTarget, volumeDb, pan, staticGain, panSettings, panCache,
-                                  type, mute, master, decodeInput, phaseInvert, mono, utility,
-                                  soloSilenced, postKeyed, stageSlot, decoder, encoder, fader,
-                                  keyEncoder, keyFader, monitorInputs, tapeAuto, midiIn, liveHeld,
-                                  live, autoVolume, autoPan, autoMute, autoWidth, autoPanLeft,
-                                  autoPanRight, autoPanBoost, holdWidth, holdPanLeft, holdPanRight,
-                                  holdPanBoost, holdVolume, holdPan, vcas, auxPostGain, meterSlot,
+                                  midiSends, hardwareMidiSource, past, pastRoom, postReached,
+                                  postJoins, id, inBySource, rack, rackOuts, rackIns, rackStages,
+                                  freeze, frozenAudio, auxCount, aux, in, out, modIn, mixMods,
+                                  modVolume, modPan, modWidth, chain, inputChain, recordInputs,
+                                  recordRack, inputLatency, inputBuf, inputMore, inputMoreDelay,
+                                  latIn, latChain, timelineShift, sum, preFx, preFader, post,
+                                  postKey, events, nextEvent, chase, chasing, held, releaseHeld,
+                                  releaseLive, releaseSong, controls, clips, takeChains, players,
+                                  retiring, launch, launchUndos, launchLead, modClipChain,
+                                  launchReturned, skipLive, launchFadeFrames, arrangementGain,
+                                  arrangementGains, launchBuf, launchReaders, launchSpares,
+                                  launchWarm, clipVoices, clipWindow, postItems, itemShift, items,
+                                  mix, silentFrom, silentTo, dropItems, heard, restartTails,
+                                  cutsItems, itemTails, silence, silenceTails, noteTarget, volumeDb,
+                                  pan, staticGain, panSettings, panCache, type, mute, master,
+                                  decodeInput, phaseInvert, mono, utility, soloSilenced, postKeyed,
+                                  stageSlot, decoder, encoder, fader, keyEncoder, keyFader,
+                                  monitorInputs, tapeAuto, midiIn, liveHeld, live, autoVolume,
+                                  autoPan, autoMute, autoWidth, autoPanLeft, autoPanRight,
+                                  autoPanBoost, holdWidth, holdPanLeft, holdPanRight, holdPanBoost,
+                                  holdVolume, holdPan, vcas, auxPostGain, meterSlot,
                                   meterGeneration, meterPeak, meterSumSq] = n;
     d.put(a, "id", n.id);
     d.put(a, "type", n.type);
@@ -598,6 +600,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                        n.clipWindow});
     d.put(a, "midiTakeSources", n.midiTakeSources);
     d.put(a, "midiRate", std::array<std::uint64_t, 2>{n.midiEventRate, n.midiWindow});
+    d.put(a, "pastRoom", static_cast<std::uint64_t>(n.pastRoom));
     d.put(a, "midiSends", n.midiSends);
     d.put(a, "hardwareMidiSource", n.hardwareMidiSource);
     d.put(a, "inBySource", n.inBySource);

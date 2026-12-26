@@ -110,6 +110,7 @@ struct BusVoice {
     bool high = false;
     std::int16_t port = 0, channel = 0, key = 0;
     std::int32_t noteId = -1;
+    double velocity = 0;
 };
 // A bus event and where it came from: part -1 is the pre-FX stream, else the
 // ordinal of the note-output stage that sent it. `stages`: the chain hears

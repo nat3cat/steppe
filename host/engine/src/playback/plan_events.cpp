@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <limits>
 
+#include "launcher/clip_launch.h"
 #include "midi/track_midi.h"
 #include "playback/plan_internal.h"
 #include "playrate/rate_sources.h"
@@ -333,9 +334,12 @@ void rateEvents(Plan& p, bool live, const TimelineStream& stream, Stage& stage, 
         // which the audio threads' DAZ reads as zero, so a note at sample 0
         // fell outside the window; ADR-0012). A chain running ahead (shift < 0, a
         // compensated take) starts it at the locate itself: its notes between
-        // there and its look-ahead are due, and play at once, late.
+        // there and its look-ahead are due, and play at once, late (unless its
+        // instrument alone is new: what it missed is told by its start).
         const bool inclusive = stream.chasing.due;
-        if (inclusive) before = shift < 0 ? std::min(here, clock.phase(pos + i)) : here;
+        if (inclusive)
+            before =
+                shift < 0 && !stream.chasing.joins ? std::min(here, clock.phase(pos + i)) : here;
         const auto firstCycle = clock.cycle(before), lastCycle = clock.cycle(here);
         for (auto cycle = firstCycle; cycle <= lastCycle; ++cycle) {
             const double offset = double(cycle) * (clock.looping() ? clock.cycleLength() : 0.);
@@ -369,6 +373,21 @@ void rateEvents(Plan& p, bool live, const TimelineStream& stream, Stage& stage, 
     }
 }
 
+void ownPast(const Plan& p, const Node& node, std::int64_t device, StreamPast& past) SUPPLE_RT {
+    const double at = mappedAt(p, node.live, device, node.timelineShift);
+    if (node.launch.now.kind != LaunchState::Kind::Arrangement)
+        return clipPast(p, node, at - double(node.timelineShift), past);
+    const TimelineStream stream{node.events, node.chase, past.chasing};
+    const std::size_t cursor = stream.cursorAt(at);
+    past.chasing.controllers(node.chase, cursor, [&](std::size_t i) SUPPLE_RT {
+        past.add(node.events[i].event, false);
+    });
+    past.chasing.notes(
+        node.chase, cursor,
+        [&](std::size_t end) SUPPLE_RT { return double(node.events[end].sample) <= at; },
+        [&](std::size_t i) SUPPLE_RT { past.add(node.events[i].event, true); });
+}
+
 // The unity path's notes for a take chain's instrument (`stage`) this
 // block, input side at `shift`. A chain running ahead (shift < 0) reaches a
 // loop's end that much early, at `wrap`: there it ends the timeline notes it
@@ -385,7 +404,11 @@ void unityTakeEvents(const Plan& p, bool live, TakeChain& tc, Stage& stage, std:
     InputNotes held(stage, tc.chasing);
     const auto send = [&](const host::Event& e) SUPPLE_RT { held.add(e); };
     const TimelineStream stream = streamOf(tc);
-    if (tc.chasing.due) stream.start(tc.nextEvent, double(pos), 0, send);
+    if (tc.chasing.due) {
+        const bool wrapped = tc.aheadFrom != std::numeric_limits<std::int64_t>::min();
+        stream.start(wrapped ? stream.cursorAt(double(tc.aheadFrom)) : tc.nextEvent,
+                     double(wrapped ? pos - length : pos), 0, send);
+    }
     const std::int64_t stop = std::min<std::int64_t>(pos + n, wrap);
     while (tc.nextEvent < tc.events.size() && tc.events[tc.nextEvent].sample < stop) {
         const TimedEvent& te = tc.events[tc.nextEvent++];

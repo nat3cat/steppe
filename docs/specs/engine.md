@@ -183,7 +183,8 @@ as the effect's plug-in and isolation are the same.
 - converters of the playrate, and what the launcher plays.
 
 So an edit elsewhere in the project is not heard at all. A structural change, such as an effect put into a
-chain, switches at the block without a crossfade.
+chain, switches at the block without a crossfade. A new instrument is told
+[what its track holds there](midi.md#joining).
 
 **An instance is pruned** when no session and no plan needs it any more. An effect whose plug-in was exchanged
 ends its old instance when the project changes, also while the engine is stopped. What a plug-in hasn't

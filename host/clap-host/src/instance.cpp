@@ -495,6 +495,7 @@ void Instance::reset() SUPPLE_RT {
     AudioEntry entry(cell_.id(), isolated(), Entry::Reset);
     resets_.fetch_add(1, std::memory_order_relaxed);
     modulationEpoch_.fetch_add(1, std::memory_order_relaxed);
+    mayHoldNotes_.store(false, std::memory_order_relaxed);
     if (active_) backend_->reset();
 }
 

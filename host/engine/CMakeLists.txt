@@ -465,6 +465,7 @@ set(_engine_test_sources
   tests/music/test_music_word_edit.cpp
   tests/playback/test_chase.cpp
   tests/playback/test_dsp.cpp
+  tests/playback/test_instrument_joins.cpp
   tests/playback/test_item_edges.cpp
   tests/playback/test_meters.cpp
   tests/playback/test_native_engine.cpp
