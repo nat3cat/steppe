@@ -138,6 +138,22 @@ Performance performanceOf(const RecordedTake& r, const Run& run) {
     return out;
 }
 
+// Whether a control lets go of a pedal, the bend or a pressure. Whatever plays later is held or
+// bent for good if that is left out.
+bool letsGo(const midi::Control& c) {
+    switch (c.kind) {
+        case midi::ControlKind::CC:
+            return c.number >= 64 && c.number <= 69 && c.value < 64;
+        case midi::ControlKind::ChannelPressure:
+        case midi::ControlKind::PolyPressure:
+        case midi::ControlKind::PitchBend:
+            return c.value == 0;
+        case midi::ControlKind::ProgramChange:
+            return false;
+    }
+    return false;
+}
+
 // What of a note is heard in `in`, if anything.
 std::optional<Stretch> heardOf(const Performance::Note& note, const Stretch& in) {
     if (note.on >= in.to || (in.goesOn && note.on < in.from)) return std::nullopt;
@@ -447,6 +463,14 @@ struct Under {
     Kept kept;
 };
 
+// Where in the song the material of an item's take begins: after its start if the take begins
+// before its notes (a negative offset).
+std::int64_t materialFrom(const model::Session& s, const model::Item& it, const model::Take& take,
+                          double rate) {
+    const double beat = model::itemSpan(s, it).startBeat - take.startOffset / take.playrate;
+    return time::samplesAt(s.timeMap->secondsAt(beat), rate);
+}
+
 std::vector<Under> itemsUnder(const model::Session& s, Id track, double rate) {
     std::vector<Under> out;
     for (const auto& e : s.items) {
@@ -454,7 +478,11 @@ std::vector<Under> itemsUnder(const model::Session& s, Id track, double rate) {
         if (it.track != track || it.lane) continue;  // a fixed lane's items are not played
         const model::Take* active = model::activeTake(s, &it);
         if (!active || !active->source || active->source->kind != model::Kind::Midi) continue;
-        const auto [from, to] = itemSamples(s, it, rate);
+        auto [from, to] = itemSamples(s, it, rate);
+        // Code that is run again puts its notes where it put them, so nothing goes before those.
+        if (active->startOffset < 0 && !it.loop &&
+            (active->music || s.midi.find(*active->source)->musicBase))
+            from = std::min(to, materialFrom(s, it, *active, rate));
         out.push_back({e.id, from, to,
                        active->follow != model::ClipFollow::None ? Under::Kept::Follows
                        : it.locked                               ? Under::Kept::Locked
@@ -520,6 +548,19 @@ bool together(const model::Session& s, const Merge& a, const Merge& b) {
                notesOf(s, *s.items.find(b.items.front())->activeTake);
 }
 
+// Moves what a sequence has before tick 0 there, and everything else with it. Returns how far.
+std::int64_t startAtZero(midi::Sequence& seq) {
+    std::int64_t by = 0;
+    for (const auto& n : seq.notes) by = std::max(by, -n.start);
+    for (const auto& c : seq.controls) by = std::max(by, -c.tick);
+    if (by == 0) return 0;
+    for (auto& n : seq.notes) n.start += by;
+    for (auto& c : seq.controls) c.tick += by;
+    for (auto& x : seq.sysex) x.tick += by;
+    seq.length += by;
+    return by;
+}
+
 // Layers the passes onto the take the items of `into` play, as one new take (the old one stays for
 // undo and take switching).
 Result<std::vector<RecordedInfo>> overdubMidi(model::EditTxn& t, const model::Session& s,
@@ -546,6 +587,7 @@ Result<std::vector<RecordedInfo>> overdubMidi(model::EditTxn& t, const model::Se
             if (!whole) heard = {std::max(from, heard.from), std::min(to, heard.to)};
             appendRecorded(seq, runs[pass.run].played, heard, tick, loop);
         }
+    const std::int64_t earlier = startAtZero(seq);
     seq.canonicalize();
     std::vector<RecordedInfo> infos;
     for (const Id piece : into.pieces) {
@@ -555,13 +597,19 @@ Result<std::vector<RecordedInfo>> overdubMidi(model::EditTxn& t, const model::Se
         model::MidiSource src;
         src.sequence = seq;
         music_code::preserveMidi(s, *s.takes.find(was), previous, src);
+        const auto read = [&, source = t.create(std::move(src))](model::Take& x) {
+            x.source = source;
+            // Later in the source by as much as that begins earlier in the song.
+            const double beats = static_cast<double>(earlier) / ppq;
+            x.startOffset += beats;
+            if (!x.context.empty()) x.contextPhase -= beats;
+        };
         if (how.playedOnly) {
-            const Id source = t.create(std::move(src));
-            t.modify<model::Take>(was, [&](model::Take& x) { x.source = source; });
+            t.modify<model::Take>(was, read);
             continue;
         }
         model::Take take = *s.takes.find(was);
-        take.source = t.create(std::move(src));
+        read(take);
         take.name = (old->name.empty() ? std::string("MIDI") : old->name) + " overdub";
         auto copied = copyTake(s, t, was, std::move(take));
         if (!copied) return copied.error();
@@ -976,13 +1024,44 @@ struct Place {
     std::vector<ItemPlan> apart;  // the items it makes if it can't go `into` one
 };
 
+// Which controls of a recording count where nothing else was played: those a later note was played
+// with, or all if there is no note, and those that let go of what an earlier part leaves down.
+class LoneControls {
+  public:
+    explicit LoneControls(const std::vector<Run>& runs) : runs_(runs) {
+        for (std::size_t k = 0; k < runs.size(); ++k)
+            for (const Performance::Note& note : runs[k].played.notes)
+                last_ = std::max(last_.value_or(Moment{}), Moment{k, note.on});
+    }
+    // `at`: a control's place among those of run `k`; `from`: where its part begins.
+    bool counts(std::size_t k, std::size_t at, std::int64_t from) const {
+        const Performance::Control& c = runs_[k].played.controls[at];
+        if (!last_ || Moment{k, c.at} <= *last_) return true;
+        if (!letsGo(c.control)) return false;
+        for (std::size_t run = k + 1; run-- > 0;) {
+            const auto& controls = runs_[run].played.controls;
+            for (std::size_t i = run == k ? at : controls.size(); i-- > 0;) {
+                const midi::Control& was = controls[i].control;
+                if (was.kind == c.control.kind && was.channel == c.control.channel &&
+                    was.number == c.control.number)
+                    return !letsGo(was) && (run != k || controls[i].at < from);
+            }
+        }
+        return false;
+    }
+
+  private:
+    using Moment = std::pair<std::size_t, std::int64_t>;  // run, song
+    const std::vector<Run>& runs_;
+    std::optional<Moment> last_;  // where the last note begins
+};
+
 // midi_overdub: `ip` cut at the items under it. What lies over one goes into it, and what was
-// played before, between and past them is an item of its own; a note is where it began. Nothing is
-// made of a part without notes, unless controllers are all that was recorded.
+// played before, between and past them is an item of its own; a note is where it began. Controls
+// alone make one if they count (LoneControls).
 std::vector<Place> overdubPlaces(const model::Session& s, const std::vector<Run>& runs,
                                  const std::vector<Under>& under, const ItemPlan& ip) {
-    const bool anyNote = std::any_of(runs.begin(), runs.end(),
-                                     [](const Run& run) { return !run.played.notes.empty(); });
+    const LoneControls lone(runs);
     std::vector<Place> places;
     for (std::int64_t at = ip.start; at < ip.end;) {
         const auto free = std::find_if(under.begin(), under.end(), [&](const Under& u) {
@@ -1007,13 +1086,15 @@ std::vector<Place> overdubPlaces(const model::Session& s, const std::vector<Run>
                 part.heard.push_back(in);
                 for (const auto& note : runs[pass.run].played.notes)
                     if (const auto heard = heardOf(note, in)) notes.push_back(*heard);
-                for (const auto& c : runs[pass.run].played.controls)
-                    controls = controls || (c.at >= in.from && c.at < in.to);
+                const auto& moved = runs[pass.run].played.controls;
+                for (std::size_t i = 0; i < moved.size() && !controls; ++i)
+                    controls = moved[i].at >= in.from && moved[i].at < in.to &&
+                               (free != under.end() || lone.counts(pass.run, i, in.from));
             }
             if (!part.heard.empty()) place.plan.takes.push_back(std::move(part));
         }
         at = to;
-        if (notes.empty() && !(controls && (free != under.end() || !anyNote))) continue;
+        if (notes.empty() && !controls) continue;
         ItemPlan own = std::move(place.plan);
         for (const Stretch& note : notes) own.end = std::max(own.end, note.to);
         if (free != under.end()) {

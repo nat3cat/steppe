@@ -126,11 +126,13 @@ starts). A take starts that much before the position its first frame came in at,
 - **MIDI** notes are paired from their ons and offs. A note held at the end of a run ends there. Notes sent from other
   tracks keep their route and voice, so equal pitches from two sources stay two notes.
 - **`midi_overdub`** merges into the MIDI items under the pass, as one new take of each for all passes over it, and what
-  lies before, between and past them becomes items of its own. A note goes where it began. In an item that loops, each
-  repeat plays into the same loop. A piece of a [comp](session-model.md#comps) gets the take together with the other
-  pieces. An item that is locked (`record.stack_skipped`) or whose take
-  [follows the harmony](launcher.md#following-the-harmony) (`record.follow_kept`) stays as it is, with the notes beside it,
-  and so does one whose loop would repeat more events than [a track may hold](engine.md#notes) (`record.loop_kept`).
+  lies before, between and past them becomes items of its own. A note goes where it began. Controllers with no note
+  beside them make an item only if a later note of the pass was played with them, or if they let go of what the part
+  before left down, a pedal or a bend. In an item that loops, each repeat plays into the same loop. A piece of a
+  [comp](session-model.md#comps) gets the take together with the other pieces. An item that is locked
+  (`record.stack_skipped`) or whose take [follows the harmony](launcher.md#following-the-harmony) (`record.follow_kept`)
+  stays as it is, with the notes beside it, and so does one whose loop would repeat more events than [a track may
+  hold](engine.md#notes) (`record.loop_kept`).
 
   **Its passes are heard while they are recorded.** Once the song repeats, in a loop or after a seek, the engine plays
   the head with what was played so far placed by this same rule (`TransportControl::heardSession`). The notes go into

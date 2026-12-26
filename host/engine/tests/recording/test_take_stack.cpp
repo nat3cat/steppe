@@ -1456,7 +1456,7 @@ std::vector<Key> sounding(const MidiFixture& f) {
         const model::Take& take = *f.app->head().takes.find(*it.activeTake);
         for (const auto& n : f.notes(*it.activeTake).notes) {
             const auto second = [&](std::int64_t tick) {
-                return span.startSec + (double(tick) / 960 - take.startOffset) / 2;
+                return span.startSec + (double(tick) / 960 - take.startOffset) / take.playrate / 2;
             };
             const double on = std::max(second(n.start), span.startSec);
             const double off = std::min(second(n.start + n.length), span.endSec);
@@ -1519,6 +1519,110 @@ TEST_CASE("midi_overdub makes no item of what the hands did after the last note"
     }
     CHECK(requireValue(f.app->commitTakes({r})).size() == 1);
     CHECK(f.app->head().items.size() == 1);
+}
+
+TEST_CASE("midi_overdub keeps the controllers that a note beside them was played with") {
+    MidiFixture f;
+    f.run("item.set", R"({"item":"it_1","position":4})");                            // [2, 4) s
+    f.run("item.add", R"({"track":"tr_1","bar":4,"notation":"voice v; 1: C3:w"})");  // [6, 8) s
+    f.run("track.set", R"({"track":"tr_1","record_mode":"midi_overdub"})");
+    using Moved = std::array<double, 3>;  // seconds, number, value
+    const auto moved = [&](unsigned item) {
+        const model::Session& s = f.app->head();
+        const model::Item* it = s.items.find(model::Id{model::Kind::Item, item});
+        std::vector<Moved> out;
+        if (!it) return out;
+        for (const auto& c : f.notes(*it->activeTake).controls)
+            out.push_back({model::itemSpan(s, *it).startSec + double(c.tick) / 960 / 2,
+                           double(c.number), double(c.value)});
+        return out;
+    };
+    const auto cc = [&](RecordedTake& r, double on, std::uint8_t number, std::uint8_t value) {
+        r.midi.push_back({at(on), 0, {0xb0, number, value}});
+        std::stable_sort(r.midi.begin(), r.midi.end(),
+                         [](const auto& a, const auto& b) { return a.timeline < b.timeline; });
+    };
+    SUBCASE("before the first item") {
+        RecordedTake r = played(4, {{64, 2.5, 3}});
+        cc(r, 1.5, 1, 90);
+        CHECK(requireValue(f.app->commitTakes({r})).size() == 2);
+        CHECK(moved(1).empty());
+        CHECK(moved(3) == std::vector<Moved>{{1.5, 1, 90}});
+    }
+    SUBCASE("between two items") {
+        RecordedTake r = played(8, {{64, 2.5, 3}, {65, 6.5, 7}});
+        cc(r, 3.5, 64, 127);
+        cc(r, 5, 64, 0);
+        cc(r, 5.5, 7, 80);
+        CHECK(requireValue(f.app->commitTakes({r})).size() == 3);
+        CHECK(moved(1) == std::vector<Moved>{{3.5, 64, 127}});
+        CHECK(moved(3) == std::vector<Moved>{{5, 64, 0}, {5.5, 7, 80}});
+        CHECK(moved(2).empty());
+    }
+    SUBCASE("and the pedal that comes up after the last note") {
+        RecordedTake r = played(5.5, {{64, 2.5, 3}});
+        cc(r, 3.5, 64, 127);
+        cc(r, 4.5, 64, 0);
+        cc(r, 5, 64, 127);  // nothing is played with it
+        cc(r, 5.25, 64, 0);
+        CHECK(requireValue(f.app->commitTakes({r})).size() == 2);
+        REQUIRE(moved(3).size() == 3);
+        CHECK(moved(3).front() == Moved{4.5, 64, 0});
+    }
+    SUBCASE("but not a pedal that was up as the last item ended") {
+        RecordedTake r = played(5.5, {{64, 2.5, 3}});
+        cc(r, 5, 64, 127);
+        cc(r, 5.25, 64, 0);
+        CHECK(requireValue(f.app->commitTakes({r})).size() == 1);
+        CHECK(f.app->head().items.size() == 2);
+    }
+}
+
+TEST_CASE("midi_overdub into an item that begins before its notes") {
+    MidiFixture f;                                                    // C4 for a bar
+    f.run("item.set", R"({"item":"it_1","position":0,"length":8})");  // [0, 4) s
+    f.run("track.set", R"({"track":"tr_1","record_mode":"midi_overdub"})");
+    const bool code = GENERATE(false, true);  // notes that code made, and may make again
+    CAPTURE(code);
+    const double rate = GENERATE(1.0, 2.0);
+    CAPTURE(rate);
+    {
+        // Its left edge dragged a bar and a beat to the left of the notes.
+        auto txn = requireValue(f.app->beginTransaction(origin, "drag"));
+        f.app->txn().modify<model::Take>(model::Id{model::Kind::Take, 1}, [&](model::Take& take) {
+            take.startOffset = -5 * rate;
+            take.playrate = rate;
+            take.context = {{}};
+            if (!code) return;
+            take.music.emplace().source = "x";
+            take.music->outputHash = "sha256:" + std::string(64, '0');
+        });
+        REQUIRE(f.app->commitTransaction(txn));
+    }
+    std::vector<Key> want = sounding(f);
+    want.push_back({62, 0.5, 1});
+    want.push_back({64, 3.5, 3.75});
+    std::sort(want.begin(), want.end(), [](const Key& a, const Key& b) {
+        return std::tie(a.on, a.pitch) < std::tie(b.on, b.pitch);
+    });
+    RecordedTake r = played(4, {{62, 0.5, 1}, {64, 3.5, 3.75}});
+    r.midi.insert(r.midi.begin(), {at(0.25), 0, {0xb0, 1, 90}});
+    const auto done = requireValue(f.app->commitTakes({r}));
+    CHECK(done.size() == (code ? 2 : 1));
+    CHECK(f.app->head().items.size() == (code ? 2 : 1));
+    CHECK(sounding(f) == want);
+    const model::Item& item = *f.app->head().items.find(model::Id{model::Kind::Item, 1});
+    REQUIRE(item.takes.size() == 2);
+    const model::Take& old = *f.app->head().takes.find(item.takes[0]);
+    const model::Take& take = *f.app->head().takes.find(item.takes[1]);
+    // Its notes and its key stay where they were in the song.
+    const auto& notes = f.notes(item.takes[1]).notes;
+    const auto held =
+        std::find_if(notes.begin(), notes.end(), [](const auto& n) { return n.pitch == 60; });
+    REQUIRE(held != notes.end());
+    CHECK(double(held->start) / 960 - take.startOffset == -old.startOffset);
+    CHECK(take.contextPhase + take.startOffset == old.contextPhase + old.startOffset);
+    if (code) CHECK(take.startOffset == old.startOffset);
 }
 
 TEST_CASE("midi_overdub into a looping item adds to its loop, whichever repeat it is played in") {
