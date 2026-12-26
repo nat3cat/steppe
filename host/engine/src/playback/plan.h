@@ -530,6 +530,17 @@ struct Plan {
     bool rateEnabled = false;
     // ... with stretch converters: the pitch is preserved.
     bool rateStretch = false;
+    // The song may still be gliding to the rate where this plan takes over
+    // (Engine::Impl::loadNow), so that no take is read as it was recorded.
+    bool rateGlides = false;
+    // Takes are read as they were recorded, which holds at this rate alone; and the speeds
+    // of those that can be, in order (recordedSpeed).
+    bool readsRecorded = false;
+    std::vector<double> recordedSpeeds;
+    bool couldReadRecorded(double playrate) const {
+        return std::any_of(recordedSpeeds.begin(), recordedSpeeds.end(),
+                           [&](double speed) { return undone(speed, playrate); });
+    }
     // An external sync chase can change the rate: the rate path on with stretch converters
     // even at 1.0, the chase scale composed into masterPlayrate.rate.
     bool syncRate = false;

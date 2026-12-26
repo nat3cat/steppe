@@ -132,7 +132,7 @@ struct Song : AppRig {
                      }
                  }
              }}};
-    std::int64_t off = -1;
+    std::int64_t off = -1, ran = 0;
     bool ahead = false;
     ~Song() { app->stopEngine(); }  // before its backend goes
 
@@ -176,8 +176,18 @@ struct Song : AppRig {
             if (ahead) REQUIRE(app->engine()->awaitRendered(4096));
             const auto count = std::min<std::int64_t>(left, 4096 / kBlock);
             backend.run(count);
+            ran += count * kBlock;
             left -= count;
         }
+    }
+    // Has the engine take what was edited.
+    void settle() {
+        for (int i = 0; i < 20000 && app->engineStatus().preparingAudio; ++i) {
+            app->tick();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        REQUIRE_FALSE(app->engineStatus().preparingAudio);
+        app->tick();
     }
     // Records the song from `from` to `to` (seconds), at `rate`.
     void record(double from, double to, double rate) {
@@ -483,6 +493,84 @@ TEST_CASE("microphones recorded together at a playrate stay in phase") {
             for (std::size_t n = 0; n < both.size(); ++n) both[n] += other[n];
             CHECK(most(both) < 1e-6);
         }
+    }
+}
+
+TEST_CASE("a take sounds as it was played at the playrate it was recorded at" *
+          doctest::description("rt")) {
+    double rate = .5;
+    bool keeps = false;
+    SUBCASE("half") {}
+    SUBCASE("three quarters") { rate = .75; }
+    SUBCASE("one and a half") { rate = 1.5; }
+    SUBCASE("half, at its pitch") { keeps = true; }
+    SUBCASE("one and a half, at its pitch") {
+        rate = 1.5;
+        keeps = true;
+    }
+    for (const auto& options : kExecutors) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        Song f;
+        f.other = [](std::int64_t frame) {  // up to the highest frequency there is
+            const auto noise = static_cast<std::uint32_t>(frame) * 2654435761U;
+            return static_cast<float>(noise >> 8) / 0x1p24F - .5F;
+        };
+        f.arm(R"("record_input": [2])");
+        f.run("track.set", R"({"track": "tr_1", "mute": true})");
+        f.playrate(rate);
+        if (keeps) f.run("transport.playrate.set", R"({"preserve_pitch": true})");
+        f.start(options, 2);
+        f.record(.6, 6.6, rate);
+        const auto& take = f.take(kSecondTrack);
+        CHECK(take.preservePitch == keeps);
+        const auto& source = *f.app->head().media.find(*take.source);
+        const auto came =
+            requireValue(audio::readAudio(f.app->mediaDir() / std::filesystem::path(source.path)));
+        // Where in the file `heard` lies, sample for sample; -1 if it does nowhere.
+        const auto place = [&](const Samples& heard, std::size_t from, std::size_t count) {
+            const auto& file = came.channels[0];
+            for (std::size_t at = 0; at + count <= file.size(); ++at)
+                if (std::equal(file.begin() + std::ptrdiff_t(at),
+                               file.begin() + std::ptrdiff_t(at + count),
+                               heard.begin() + std::ptrdiff_t(from)))
+                    return double(at);
+            return -1.;
+        };
+        const auto belongs = [&](double song) {  // the frame of the file that is played there
+            return (take.startOffset + (song - .6) * take.playrate) * double(kSecond);
+        };
+        const auto rendered = f.render(kSecondTrack, 3);
+        const auto at = std::size_t(1. / rate * double(kSecond));
+        CHECK(std::fabs(place(rendered, at, 40000) - belongs(1)) <= .51);
+
+        // The same as it plays, and again once the knob has come back.
+        const auto own = [&](double seconds) {  // whether the last ones were
+            const auto& out = f.backend.capture().channels[0];
+            const auto count = std::size_t(seconds * kSecond);
+            const auto end = out.begin() + std::ptrdiff_t(f.ran);
+            return place(Samples(end - std::ptrdiff_t(count), end), 0, count) >= 0;
+        };
+        f.settle();
+        f.run("transport.seek", R"({"seconds": 0.6})");
+        f.run("transport.play");
+        f.play(.6);
+        CHECK(own(.4));
+        f.playrate(1);
+        f.settle();
+        f.play(.5);
+        CHECK_FALSE(own(.05));
+        f.playrate(rate);
+        bool back = false;
+        for (int n = 0; n < 60 && !back; ++n) {
+            f.settle();
+            f.play(.05);
+            back = own(.05);
+        }
+        CHECK(back);
+        CHECK(f.app->engine()->transport().seconds < 6.6);
+        f.run("transport.stop");
+        CHECK(f.app->engine()->processErrors() == 0);
+        f.app->stopEngine();
     }
 }
 

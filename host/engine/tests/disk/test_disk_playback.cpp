@@ -192,6 +192,43 @@ TEST_CASE("a disk that is too slow holds time up and loses nothing" * doctest::d
     }
 }
 
+TEST_CASE("a take plays from the disk as it was recorded at the song's playrate" *
+          doctest::description("rt")) {
+    // Its own audio, once and in a loop that begins in the middle of it.
+    SlowDisk disk("supple-recorded-disk-");
+    const auto once = session(disk.folder.path, {{"a.wav", 9, false, 2}, {"b.wav", 4, false, 2}});
+    model::EditTxn t(once, 1);
+    auto project = *once.project;
+    project.playrate.rate = .5;
+    t.setProject(project);
+    t.modify<model::Item>({model::Kind::Item, 2}, [](model::Item& item) {
+        item.loop = true;
+        item.length *= 2;
+    });
+    t.modify<model::Take>({model::Kind::Take, 2}, [](model::Take& take) { take.startOffset = 1; });
+    const auto s = t.commit().value();
+    for (const How& executor : kExecutors) {
+        if (executor.live) continue;
+        INFO(executor.name);
+        Player player(disk.streamed(), executor.options, 12);
+        REQUIRE(player.engine.load(s, disk.folder.path));
+        player.engine.play();
+        player.playTo(8, &disk);
+        CHECK(player.engine.diskMisses() == 0);
+        CHECK(disk.reader->stats().gaps == 0);
+        CHECK(player.engine.processErrors() == 0);
+        const auto a = noise(9, 2, 1), b = noise(4, 2, 2);
+        double most = 0;
+        for (std::size_t n = 4800; n < 8 * 48000; ++n)
+            for (std::size_t c = 0; c < 2; ++c) {
+                const double sum =
+                    double(a.channels[c][n]) + double(b.channels[c][(n + 48000) % b.frames()]);
+                most = std::max(most, std::fabs(double(player.heard[c][n]) - sum));
+            }
+        CHECK(most < 1e-5);
+    }
+}
+
 TEST_CASE("playing reads the next three seconds, each page once") {
     SlowDisk disk("supple-read-ahead-");
     const auto s = session(disk.folder.path, {{"long.wav", 30}});

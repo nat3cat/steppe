@@ -222,6 +222,8 @@ void Engine::Impl::reloadIfNeeded(bool reload) {
         !shared_.xport.wantPlaying_.load(std::memory_order_acquire) &&
         !shared_.played.reportedPlaying_.load(std::memory_order_acquire))
         reload = true;
+    // The knob came to rest at a rate that takes were recorded at.
+    if (!control().rateDeferred_ && settledAtRecorded()) reload = true;
     // The notifications behind `reload` are consumed: while an edit is
     // deferred they are owed (coalesced) to its compile, which carries them
     // (loadNow). One that failed leaves them to one reload here. A device

@@ -650,8 +650,8 @@ TEST_CASE("a long warped recording is stretched once for every trim") {
     // As a short one sounds, which is stretched as far as its items go.
     MediaCache other;
     const auto anew = requireValue(other.prepareSources(m.app->head(), m.app->projectDir(), kRate));
-    const auto& [data, itemLocal, at, error] = anew->takes.at({Kind::Take, 2});
-    CHECK(at == trimmed->takes.at({Kind::Take, 2}).first);
+    const auto& data = anew->takes.at({Kind::Take, 2}).data;
+    CHECK(anew->takes.at({Kind::Take, 2}).first == trimmed->takes.at({Kind::Take, 2}).first);
     CHECK(data->frames() < first->takes.at({Kind::Take, 2}).data->frames());
     double most = 0;
     for (std::int64_t n = 0; n < data->frames(); ++n)

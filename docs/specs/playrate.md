@@ -71,6 +71,18 @@ the callback each advance their own; nodes only read. The promises:
 `host/engine/tests/playback/test_playrate_dsp.cpp` proves the clock, the converters' alignment, and that spreading the
 work changes no sample.
 
+### As it was recorded
+
+**At the rate that undoes a take's speed, its own audio is played**, sample for sample. A take
+[recorded at half speed](recording.md#placing-a-take) plays twice as fast, and at one half it gives back what came in.
+Resampled twice it would have lost the upper half of its frequencies, and stretched twice its attacks. `MediaCache`
+prepares that audio beside the take's variant (`recordedSpeed`, `Clip::recorded`), and each device frame plays the
+nearest frame of it, so all of it is at most half a frame from its place.
+
+This holds in the arrangement, for a take without a warp or a pitch shift that keeps its pitch if the project does, and
+while the rate rests there: not on its way, not with an envelope and not behind a sync master. Moving on from there makes
+a plan, as leaving 1 with the pitch kept does, and so does coming to rest there.
+
 ### Moving it while playing
 
 **A movement of the knob makes no plan.** The main thread puts the value and a frame into a queue for each of

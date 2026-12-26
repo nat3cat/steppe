@@ -126,7 +126,8 @@ still begins where the recording did (`begins`): what came in ahead of that lies
 - **A take recorded at a playrate** goes through its anchors as well, whose song is the project's own (`at_playrate`).
   Audio gets the speed that undoes the playrate, and stretch markers if that changed. So the file holds what came in, and
   the take lies on its beats at every playrate. If the playrate kept the pitch, the take does too. Otherwise it is a
-  tape (`tape`, `preserve_pitch` off): sung at half speed, it is an octave higher at 1, and as it was sung at one half.
+  tape (`tape`, `preserve_pitch` off): sung at half speed, it is an octave higher at 1. At one half it is
+  [what came in](playrate.md#as-it-was-recorded), sample for sample.
 - **Audio files of several tracks that began at one moment** and went through the song alike were recorded together. They
   get a name in common, `recording`, in `record.commit` and in their media sources, so that they are
   [stretched together](playrate.md#stretched-together) and stay in phase. One that a crash cut off sooner is among them

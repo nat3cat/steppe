@@ -239,6 +239,23 @@ MediaVariant variantOf(const model::Take& take) {
             take.pitchMode};
 }
 
+std::optional<double> recordedSpeed(const model::Session& s, const model::Take& take) {
+    const bool keeps = model::keepsPitch(take);
+    const double speed = variantOf(take).speed();
+    if (keeps != s.project->playrate.preservePitch || (keeps && take.pitch != 0) || speed == 1 ||
+        !(speed >= 1 / model::kMaxPlayrate && speed <= 1 / model::kMinPlayrate) ||
+        model::activeWarp(take))
+        return std::nullopt;
+    return speed;
+}
+
+namespace {
+bool playsRecorded(const model::Session& s, const model::Take& take) {
+    const auto speed = recordedSpeed(s, take);
+    return speed && undone(*speed, s.project->playrate.rate) && !model::activePlayrateEnvelope(s);
+}
+}  // namespace
+
 Status MediaCache::supply(std::string hash, std::shared_ptr<const audio::AudioData> data) {
     const auto refuse = [](std::string message, std::string hint) {
         return Error("engine.media_supply", std::move(message), {}, std::move(hint));
@@ -343,8 +360,8 @@ std::shared_ptr<MediaCache> MediaCache::ofJob(std::shared_ptr<const PreparedSour
     cache->ofJob_ = true;
     if (known)
         for (const auto& [take, source] : known->takes)
-            if (source.data && source.data->content() != 0)
-                cache->known_.emplace(source.data->content(), source.data);
+            for (const auto& audio : {source.data, source.recorded})
+                if (audio && audio->content() != 0) cache->known_.emplace(audio->content(), audio);
     return cache;
 }
 
@@ -593,6 +610,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         if (!md || !it) continue;
         key.push_back(e.id.str());
         key.push_back(it->activeTake == e.id);
+        key.push_back(it->activeTake == e.id && playsRecorded(s, t));
         key.push_back(model::toJson(soundOf(t)));
         const auto span = model::itemSpan(s, *it);
         key.push_back(span.endSec - span.startSec);
@@ -978,7 +996,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     struct Variant {
         File file;
         MediaVariant variant;
-        std::vector<model::Id> takes;
+        std::vector<model::Id> takes, recorded;  // that play it, and whose own audio it is
     };
     std::vector<Variant> variants;
     std::vector<Bundle> bundles;
@@ -996,8 +1014,9 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
                    ? static_cast<double>(md.frames) * md.channels * rate / md.sampleRate / speed
                    : 0.;
     };
-    const auto add = [&](model::Id id, const model::Take& take, const model::MediaSource& md) {
-        Variant v{fileOf(md), variantOf(take), {}};
+    const auto variantAt = [&](const model::MediaSource& md,
+                               const MediaVariant& variant) -> Variant& {
+        Variant v{fileOf(md), variant, {}, {}};
         const auto [at, fresh] = known.try_emplace(
             (md.hash.empty() ? pathToUtf8(v.file.path) : md.hash) + variantName(rate, v.variant),
             variants.size());
@@ -1005,7 +1024,10 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
             sizes.push_back({samplesOf(md, v.variant.speed())});
             variants.push_back(std::move(v));
         }
-        variants[at->second].takes.push_back(id);
+        return variants[at->second];
+    };
+    const auto add = [&](model::Id id, const model::Take& take, const model::MediaSource& md) {
+        variantAt(md, variantOf(take)).takes.push_back(id);
     };
     std::set<model::Id> playing = needed;
     for (const auto& [take, clip] : launched) playing.insert(take);
@@ -1102,11 +1124,12 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     };
 
     for (auto id : needed) {
-        if (planned.contains(id)) continue;
         const auto* t = s.takes.find(id);
         const auto* it = ownerOf(s, owners, id);
         const auto* md = t && t->source ? s.media.find(*t->source) : nullptr;
         if (!t || !md || !it) continue;
+        if (it->activeTake == id && playsRecorded(s, *t)) variantAt(*md, {}).recorded.push_back(id);
+        if (planned.contains(id)) continue;
         const double loop = model::loopSeconds(s, *it, *t);
         const bool warped = model::activeWarp(*t);
         if (warped && it->loop && loop == 0) {  // a loop of unknown length
@@ -1217,6 +1240,9 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
             else
                 out->takes[id].error = audio.error();
         }
+        // One that can't be read is an error of what plays without it, or none.
+        for (const model::Id id : v.recorded)
+            if (audio) out->takes[id].recorded = *audio;
     }
     for (std::size_t i = 0; i < bundles.size(); ++i) {
         if (stopped()) return preparationCancelled();
@@ -1226,7 +1252,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
             PreparedSource& take = out->takes[play.take];
             if (audio)
                 take = {(*audio)[play.input], !bundle.whole, play.first,
-                        bundle.inputs[play.input].error};
+                        bundle.inputs[play.input].error, std::move(take.recorded)};
             else
                 take.error = audio.error();
         }

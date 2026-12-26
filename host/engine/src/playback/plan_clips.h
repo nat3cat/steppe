@@ -28,6 +28,15 @@
 
 namespace supple::engine::detail {
 
+// A take that the master playrate gives back as it was recorded: its own audio, read a frame for
+// each of the device's from `offset` (a frame of it) at the item's start on, while the song moves
+// 1 / `speed` as fast.
+struct RecordedReading {
+    std::shared_ptr<const SourceAudio> audio;  // null: it is not
+    double offset = 0, speed = 1;
+    friend bool operator==(const RecordedReading&, const RecordedReading&) = default;
+};
+
 struct RateClipState {
     TapeReader tape;
     std::unique_ptr<StretchReader> stretch;
@@ -42,6 +51,7 @@ struct RateClipState {
     std::int64_t gateFrom = INT64_MIN, gateUntil = INT64_MAX;  // the quantum's (Clip::gateFrom)
     bool primed = false, failed = false;
     bool preserve = false;
+    RecordedReading recorded;  // what it reads instead of the clip's audio
     RateClipState(std::size_t channels, double rate, bool mode)
         : tape(channels),
           stretch(mode ? std::make_unique<StretchReader>(rate, channels) : nullptr),
@@ -160,6 +170,7 @@ struct Clip {
     std::int64_t gateFrom = INT64_MIN, gateUntil = INT64_MAX;
     model::ChannelMode mode = model::ChannelMode::Normal;
     int takeChain = -1;  // >= 0: it plays into that take chain, not the track's sum
+    RecordedReading recorded;
 };
 
 // A clip of the clip launcher (launcher.md), compiled into its channel's

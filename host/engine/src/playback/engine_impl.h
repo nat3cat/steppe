@@ -496,7 +496,13 @@ struct Engine::Impl {
     Status loadNow(const model::Session& session, const std::filesystem::path& projectDir);
     // loadNow()'s steps: a plan compiled and prepared off the audio path...
     std::vector<model::Id> stripsKeptLive() const;
+    // Whether the song may still be on its way to the latest plan's rate where
+    // the next one takes over.
+    bool glides() const;
     bool keepsStretch() const;
+    // Whether takes could now be read as they were recorded, which the latest
+    // plan doesn't.
+    bool settledAtRecorded() const;
     Result<std::unique_ptr<detail::Plan>> buildPlan(const model::Session& session,
                                                     const std::filesystem::path& projectDir,
                                                     const std::vector<model::Id>& keepLive,

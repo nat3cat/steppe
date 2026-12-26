@@ -166,31 +166,45 @@ std::vector<model::Id> Engine::Impl::stripsKeptLive() const {
     return out;
 }
 
-bool Engine::Impl::keepsStretch() const {
-    // A preserve-pitch plan compiled at exactly 1.0 reads tape (exact at
-    // unity: plan_compile.cpp), right only where the rate rests at 1.0.
-    // Playing on from a plan reading by stretch with 1.0 asked of it (a
-    // knob's move: applyScalarRate), it keeps stretch unless the consumed
-    // clock proves that rest: the latest plan's, in this epoch, from its
-    // hand on, none of its scalar edits still ahead, and no ramp, hold or
-    // glide under way. The converters then carry on (configureRateTransition)
-    // and the glide, its launches and later knob moves play on them; a
-    // compile at rest switches to tape.
+bool Engine::Impl::glides() const {
+    // It isn't once the consumed clock proves that it rests: the latest plan's,
+    // in this epoch, from its hand on, none of its scalar edits still ahead, and
+    // no ramp, hold or glide under way.
     const detail::Plan* last = control().plans_.empty() ? nullptr : control().plans_.back().get();
-    if (!last || !last->rateEnabled || !last->rateStretch || last->requestedScalar != 1 ||
-        !last->timelines[0]->points().empty() || control().rateSeekTarget_ ||
-        !shared_.xport.wantPlaying_.load(std::memory_order_acquire))
+    if (!last || !last->rateEnabled || !last->timelines[0]->points().empty() ||
+        control().rateSeekTarget_ || !shared_.xport.wantPlaying_.load(std::memory_order_acquire))
         return false;
     const auto published = readRateClock();
     const auto& clock = published.clock;
     const auto consumed = published.device;
+    const double rate = last->requestedScalar;
     const bool rests = published.generation == last->generation &&
                        published.epoch == shared_.xport.epoch_.load(std::memory_order_acquire) &&
-                       consumed >= last->rateHandDevice && clock.scalar == 1 && clock.target == 1 &&
-                       clock.rampAt >= clock.rampFrames && clock.waitFrames == 0 &&
+                       consumed >= last->rateHandDevice && clock.scalar == rate &&
+                       clock.target == rate && clock.rampAt >= clock.rampFrames &&
+                       clock.waitFrames == 0 &&
                        std::none_of(last->scalarHistory.begin(), last->scalarHistory.end(),
                                     [&](const auto& edit) { return edit.device >= consumed; });
     return !rests;
+}
+
+bool Engine::Impl::settledAtRecorded() const {
+    const detail::Plan* last = control().plans_.empty() ? nullptr : control().plans_.back().get();
+    return last && last->rateEnabled && !last->readsRecorded && !last->syncRate &&
+           last->timelines[0]->points().empty() && last->couldReadRecorded(last->requestedScalar) &&
+           !glides();
+}
+
+bool Engine::Impl::keepsStretch() const {
+    // A preserve-pitch plan compiled at exactly 1.0 reads tape (exact at
+    // unity: plan_compile.cpp), right only where the rate rests at 1.0.
+    // Playing on from a plan reading by stretch with 1.0 asked of it (a
+    // knob's move: applyScalarRate), it keeps stretch until it rests there.
+    // The converters then carry on (configureRateTransition)
+    // and the glide, its launches and later knob moves play on them; a
+    // compile at rest switches to tape.
+    const detail::Plan* last = control().plans_.empty() ? nullptr : control().plans_.back().get();
+    return last && last->rateStretch && last->requestedScalar == 1 && glides();
 }
 
 Result<std::unique_ptr<detail::Plan>> Engine::Impl::buildPlan(
@@ -219,6 +233,14 @@ Result<std::unique_ptr<detail::Plan>> Engine::Impl::buildPlan(
     if (keepStretch && built->rateEnabled && built->masterPlayrate.preservePitch &&
         built->masterPlayrate.rate == 1 && !built->rateEnvelope.active())
         built->rateStretch = true;  // a glide's converters (keepStretch)
+    // Playing on from another rate it glides to its own (configureRateTransition).
+    const detail::Plan* last = control().plans_.empty() ? nullptr : control().plans_.back().get();
+    built->rateGlides =
+        glides() ||
+        (last && !control().rateSeekTarget_ &&
+         shared_.xport.wantPlaying_.load(std::memory_order_acquire) &&
+         (last->rateEnvelope.active() ||
+          (last->rateEnabled ? last->requestedScalar : 1.) != built->masterPlayrate.rate));
     built->buffers = control().bufferPool_.get();
     built->gestureHolds = true;  // The hand holds its lanes
     auto sources = media_.planSources(session, projectDir, start_.config_.sampleRate);

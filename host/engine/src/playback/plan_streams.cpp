@@ -123,6 +123,10 @@ void eachPass(std::int64_t first, std::int64_t count, std::int64_t length,
     if (whole < count) visit(std::int64_t{0}, count - whole, whole);
 }
 
+const std::shared_ptr<const SourceAudio>& itemAudio(const Clip& clip) SUPPLE_RT {
+    return clip.recorded.audio ? clip.recorded.audio : clip.data;
+}
+
 template <class Visit>
 void itemRuns(const Plan& p, const Clip& clip, const Window& w, Visit&& visit) SUPPLE_RT {
     const std::int64_t start = p.rateEnabled ? clip.start - clip.deviceShift : clip.start;
@@ -130,6 +134,16 @@ void itemRuns(const Plan& p, const Clip& clip, const Window& w, Visit&& visit) S
     const std::int64_t to = std::min(w.to - start, clip.length);
     if (from >= to) return;
     const std::int64_t ahead = w.ahead + from - (w.from - start);
+    if (const RecordedReading& own = clip.recorded; own.audio) {
+        // A frame more on either side for the rounding.
+        const auto first = static_cast<std::int64_t>(std::floor(own.offset + from * own.speed)) - 1;
+        const auto count = static_cast<std::int64_t>(std::ceil((to - from) * own.speed)) + 3;
+        if (!clip.loop) return visit(first, count, ahead);
+        return eachPass(first, count, own.audio->frames(),
+                        [&](std::int64_t at, std::int64_t run, std::int64_t in) SUPPLE_RT {
+                            visit(at, run, ahead + static_cast<std::int64_t>(in / own.speed));
+                        });
+    }
     if (!clip.loop) return visit(clip.offset + from, to - from, ahead);
     eachPass(clip.offset + from, to - from, clip.data->frames(),
              [&](std::int64_t first, std::int64_t count, std::int64_t in)
@@ -211,8 +225,9 @@ void eachRun(const Plan& p, NodeClass cls, const Windows& windows, const Windows
         if (!inClass(cls, p.nodes[item.node].live)) continue;
         for (const Window& w : windows)
             itemRuns(p, *item.clip, w,
-                     [&](std::int64_t first, std::int64_t count, std::int64_t ahead)
-                         SUPPLE_RT { visit(*item.clip->data->stream(), first, count, ahead); });
+                     [&](std::int64_t first, std::int64_t count, std::int64_t ahead) SUPPLE_RT {
+                         visit(*itemAudio(*item.clip)->stream(), first, count, ahead);
+                     });
     }
     for (const std::size_t i : streams.launched)
         if (inClass(cls, p.nodes[i].live))
@@ -264,7 +279,7 @@ void prepareStreams(Plan& p) {
     for (std::size_t i = 0; i < p.nodes.size(); ++i) {
         const Node& n = p.nodes[i];
         for (const Clip& clip : n.clips)
-            if (add(clip.data)) streams.items.push_back({i, &clip});
+            if (add(itemAudio(clip))) streams.items.push_back({i, &clip});
         bool launched = false;
         for (const std::vector<ClipPlayer>* players : {&n.players, &n.retiring})
             for (const ClipPlayer& pl : *players)

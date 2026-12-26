@@ -100,6 +100,12 @@ bool Engine::Impl::applyScalarRate(detail::Plan& plan, double saved) {
     // converters (loadNow): leaving 1.0 on tape needs the stretch converter,
     // so that prepares a plan, as leaving the unity bypass does.
     if (value != 1 && plan.masterPlayrate.preservePitch && !plan.rateStretch) return false;
+    // So does leaving the rate that takes are read at as they were recorded, and, standing still,
+    // coming to it. While it plays they are read so once it rests there (reloadIfNeeded).
+    if (value != plan.requestedScalar && !plan.syncRate &&
+        (plan.readsRecorded || (!shared_.xport.wantPlaying_.load(std::memory_order_acquire) &&
+                                plan.couldReadRecorded(value))))
+        return false;
     if (!std::isfinite(value) || value < .25 || value > 4) return false;
     if (value != plan.requestedScalar) {
         // Keep controls newer than the consumed anchor for structural prediction.

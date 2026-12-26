@@ -411,7 +411,7 @@ void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
 void dumpClip(Dump& d, std::string_view a, const Clip& c) {
     // The launcher's gates are block state (launchAudio sets them), not the plan's.
     [[maybe_unused]] const auto& [item, take, level, rateState, data, start, length, deviceShift,
-                                  offset, loop, gateFrom, gateUntil, mode, takeChain] = c;
+                                  offset, loop, gateFrom, gateUntil, mode, takeChain, recorded] = c;
     d.put(a, "item", c.item);
     d.put(a, "take", c.take);
     d.put(a, "rateState", c.rateState != nullptr);
@@ -427,6 +427,8 @@ void dumpClip(Dump& d, std::string_view a, const Clip& c) {
     d.put(a, "mode", c.mode);
     dumpLevel(d, a, c.level);
     d.put(a, "takeChain", c.takeChain);
+    d.put(a, "recorded", c.recorded.audio != nullptr);
+    d.put(a, "recordedFrom", std::array{c.recorded.offset, c.recorded.speed});
 }
 
 void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
@@ -827,26 +829,26 @@ std::string dumpPlan(const Plan& p) {
                                   mainMaster, outputs, side, monitoredOutputs, edges, modEdges,
                                   modOffsets, modOffsetOf, cableOffsetOf, nodeIndex, consoleEncode,
                                   consoleDecode, masterPlayrate, rateEnvelope, rateEnabled,
-                                  rateStretch, syncRate, timelines, previousTimelines, rateControl,
-                                  preparedRateBoundary, rateHandDevice, rateSeekSequence,
-                                  rateFromGeneration, seekSequence, retimed, rateFromUnity,
-                                  ratePrepared, rateOrigin, rateDeviceMargin, rateBackendLatency,
-                                  rateSourceAhead, rateSourceBehind, rateSwitchDevice,
-                                  rateSafeDevice, rateHorizon, rateCrossHorizon,
-                                  rateControlsChanged, scalarPublication, scalarHistory,
-                                  requestedScalar, rate, smoothFrames, mix, startSeconds, silenced,
-                                  outputLatency, loopReach, block, timeMap, warnings, clipPlayers,
-                                  follow, gestureHolds, projectDir, preparedSources, media, streams,
-                                  diskMiss, instances, graph, anyLive, heldLive, rendererNodes,
-                                  liveNodes, rendererGraph, liveGraph, rendererInstances,
-                                  liveInstances, heardInstances, modules, rendererModules,
-                                  liveModules, rendererMeterNodes, liveMeterNodes, meterNodes,
-                                  frontier, rateOutput, frontierRings, recordTaps, recordRings,
-                                  handAt, handEpoch, handContinuable, liveCarried, split, deviceIn,
-                                  deviceInChannels, deviceRecording, cutAhead, cut, recordsPlayback,
-                                  hardwareMidi, midiInputsSettings, midiOutputsSettings,
-                                  hardwareLead, hardwareLeadBase, deviceMidi, deviceMidiOffset,
-                                  processedInputs, processErrors] = p;
+                                  rateStretch, rateGlides, readsRecorded, recordedSpeeds, syncRate,
+                                  timelines, previousTimelines, rateControl, preparedRateBoundary,
+                                  rateHandDevice, rateSeekSequence, rateFromGeneration,
+                                  seekSequence, retimed, rateFromUnity, ratePrepared, rateOrigin,
+                                  rateDeviceMargin, rateBackendLatency, rateSourceAhead,
+                                  rateSourceBehind, rateSwitchDevice, rateSafeDevice, rateHorizon,
+                                  rateCrossHorizon, rateControlsChanged, scalarPublication,
+                                  scalarHistory, requestedScalar, rate, smoothFrames, mix,
+                                  startSeconds, silenced, outputLatency, loopReach, block, timeMap,
+                                  warnings, clipPlayers, follow, gestureHolds, projectDir,
+                                  preparedSources, media, streams, diskMiss, instances, graph,
+                                  anyLive, heldLive, rendererNodes, liveNodes, rendererGraph,
+                                  liveGraph, rendererInstances, liveInstances, heardInstances,
+                                  modules, rendererModules, liveModules, rendererMeterNodes,
+                                  liveMeterNodes, meterNodes, frontier, rateOutput, frontierRings,
+                                  recordTaps, recordRings, handAt, handEpoch, handContinuable,
+                                  liveCarried, split, deviceIn, deviceInChannels, deviceRecording,
+                                  cutAhead, cut, recordsPlayback, hardwareMidi, midiInputsSettings,
+                                  midiOutputsSettings, hardwareLead, hardwareLeadBase, deviceMidi,
+                                  deviceMidiOffset, processedInputs, processErrors] = p;
     Dump d;
     Names names;
     for (const Node& n : p.nodes) {
@@ -872,6 +874,8 @@ std::string dumpPlan(const Plan& p) {
     dumpAutomation(d, "plan rateEnvelope", p.rateEnvelope);
     d.put(a, "rateEnabled", std::array{p.rateEnabled, p.rateStretch});
     d.put(a, "sync", p.syncRate);
+    d.put(a, "recorded", std::array{p.rateGlides, p.readsRecorded});
+    d.put(a, "recordedSpeeds", p.recordedSpeeds);
     d.put(a, "timelines", std::array{p.timelines[0] != nullptr, p.timelines[1] != nullptr});
     d.put(a, "rateMargins",
           std::array{p.rateDeviceMargin, p.rateBackendLatency, p.rateSourceAhead,

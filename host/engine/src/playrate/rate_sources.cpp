@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
+#include <algorithm>
 #include <cassert>
+#include <cmath>
+#include <map>
+#include <utility>
 
 #include "launcher/clip_launch.h"
 #include "playback/plan.h"
@@ -17,9 +21,27 @@ struct Source {
     // stretch converter, whose history must run on.
     std::int64_t gateFrom = INT64_MIN, gateUntil = INT64_MAX;
     Miss miss = Miss::Silence;
+    const RecordedReading* recorded = nullptr;  // read instead of the clip's audio
+    // The same for one read as it was recorded, by `frame` of its own audio. The converter reads
+    // its frames alone, none between them, and a frame may be half a one off (recordedFrame).
+    std::int64_t recordedAt(std::int64_t frame) const SUPPLE_RT {
+        const double project = (double(frame) - recorded->offset) / recorded->speed +
+                               double(clip.start - clip.deviceShift);
+        const double song = timeline.wrapped(project);
+        if (song < double(gateFrom) || song >= double(gateUntil)) return -1;
+        const double k = song - double(clip.start - clip.deviceShift);
+        if (k <= -1 || k >= double(clip.length) + 1) return -1;
+        // A pass is as long as in the audio that is read at any other rate, whose frames are the
+        // song's: to a frame its own length.
+        const double pass = clip.loop ? double(clip.data->frames()) : 0;
+        const double before = pass > 0 ? std::floor((double(clip.offset) + k) / pass) * pass : 0;
+        frame += std::llround((song - project - before) * recorded->speed);
+        return pass > 0 ? std::clamp<std::int64_t>(frame, 0, recorded->audio->frames() - 1)
+                        : std::max<std::int64_t>(frame, -1);
+    }
     const float* fetch(std::size_t channel, std::int64_t first,
                        std::span<float> scratch) const SUPPLE_RT {
-        const SourceAudio& data = *clip.data;
+        const SourceAudio& data = recorded ? *recorded->audio : *clip.data;
         const std::int64_t size = data.frames();
         // A frame of the source, or -1 for silence: outside the item's span
         // the converter reads nothing (its trimmed media is not on the
@@ -27,6 +49,7 @@ struct Source {
         // past the seam it reads the loop end's material, silent here when
         // the item had ended there, as before the item on the first pass.
         auto frameAt = [&](std::int64_t frame) -> std::int64_t {
+            if (recorded) return recordedAt(frame);
             const double project = double(frame - clip.offset + clip.start - clip.deviceShift);
             const double song = timeline.wrapped(project);
             if (song < double(gateFrom) || song >= double(gateUntil)) return -1;
@@ -66,10 +89,20 @@ double sourcePosition(const Clip& clip, const PlayrateTimeline& timeline,
            (double(clip.start - clip.deviceShift) + timeline.origin()) + double(clip.offset);
 }
 
+// The frame of a take's own audio that is played as it was recorded at `device`, and one more with
+// each frame after it: the nearest. Halves go down, and with them what rounds to one, or the frame
+// would hang on the last bits of the clock.
+double recordedFrame(const RecordedReading& recorded, const Clip& clip,
+                     const PlayrateTimeline& timeline, std::int64_t device) SUPPLE_RT {
+    const double k = sourcePosition(clip, timeline, device) - double(clip.offset);
+    return std::ceil(recorded.offset + k * recorded.speed - .5 - 1e-4);
+}
+
 bool processQuantum(RateClipState& state, const Clip& clip, const PlayrateTimeline& timeline,
                     std::int64_t q, Miss miss) SUPPLE_RT {
     Source source{clip, timeline};
     source.miss = miss;
+    if (state.recorded.audio) source.recorded = &state.recorded;
     if (!state.preserve) {
         source.gateFrom = clip.gateFrom;
         source.gateUntil = clip.gateUntil;
@@ -86,8 +119,11 @@ bool processQuantum(RateClipState& state, const Clip& clip, const PlayrateTimeli
         ok = state.primed && state.stretch->process(source.reader(), end, state.pointers);
     } else {
         std::array<double, kRateQuantum + 1> positions;
+        const double from = source.recorded ? recordedFrame(state.recorded, clip, timeline, q) : 0;
         for (std::size_t j = 0; j < positions.size(); ++j)
-            positions[j] = sourcePosition(clip, timeline, q + static_cast<std::int64_t>(j));
+            positions[j] = source.recorded
+                               ? from + double(j)
+                               : sourcePosition(clip, timeline, q + static_cast<std::int64_t>(j));
         ok = state.tape.process(source.reader(), positions, state.pointers);
     }
     state.failed |= !ok;
@@ -246,6 +282,23 @@ bool stretchLeadMoved(const Plan& p, const Plan& previous) {
     return false;
 }
 
+// Whether an item of `previous` plays on in `p` that one of the two reads as it was recorded and
+// the other doesn't.
+bool readsOtherwise(const Plan& p, const Plan& previous) {
+    if (!p.readsRecorded && !previous.readsRecorded) return false;
+    if (p.readsRecorded != previous.readsRecorded) return true;
+    std::map<std::pair<Id, Id>, bool> was;
+    for (const Node& node : previous.nodes)
+        for (const Clip& clip : node.clips)
+            was[{clip.item, clip.take}] = clip.recorded.audio != nullptr;
+    for (const Node& node : p.nodes)
+        for (const Clip& clip : node.clips)
+            if (const auto old = was.find({clip.item, clip.take});
+                old != was.end() && old->second != (clip.recorded.audio != nullptr))
+                return true;
+    return false;
+}
+
 // Launched audio under stretch.
 bool stretchesPlayers(const Plan& plan) {
     if (!plan.rateStretch) return false;
@@ -292,16 +345,17 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
     if (previous && stretchLeadMoved(p, *previous))
         return Error("playrate.history", "a stretched item moved in time with its latency", {},
                      "stop playback and try again");
-    // A changed trajectory, or the same one read by other converters (stretch
-    // or tape, Plan::rateStretch), switches sources: this plan's own take
-    // over at rateSwitchDevice, crossfaded from the previous plan's
+    // A changed trajectory, or the same one read otherwise (by stretch or tape,
+    // Plan::rateStretch, or as it was recorded, Clip::recorded), switches sources:
+    // this plan's own take over at rateSwitchDevice, crossfaded from the previous plan's
     // (carryRateSources). Other converters alone keep the trajectory: its
     // clock and the scalar edits still ahead play on, once.
     const bool controls =
         !previous || !previous->rateEnabled || p.masterPlayrate.rate != previous->requestedScalar ||
         p.masterPlayrate.preservePitch != previous->masterPlayrate.preservePitch ||
         p.timelines[0]->points() != old.points();
-    const bool changed = controls || p.rateStretch != previous->rateStretch;
+    const bool changed =
+        controls || p.rateStretch != previous->rateStretch || readsOtherwise(p, *previous);
     p.rateControlsChanged = changed;
     const auto ahead = std::max(p.rateSourceAhead, previous ? previous->rateSourceAhead : 0);
     // Keeping the pitch, a plan compiled at 1.0 reads tape only where the
@@ -351,12 +405,14 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
         for (const auto& edit : previous->scalarHistory)
             if (edit.device > device) p.scalarHistory.push_back(edit);
     // Leaving 1.0 for a scalar rate in the same mode, from the unity bypass or a
-    // preserve-pitch plan compiled at 1.0 (Engine::Impl::applyScalarRate), is a knob
-    // move: glide as live knob moves do, not in 10 ms. The rate holds 1.0
-    // through the converter crossfade, so both sources agree while both play.
-    const bool knob = previous && p.timelines[0]->points().empty() && old.points().empty() &&
-                      (!previous->rateEnabled || previous->requestedScalar == 1) &&
-                      p.masterPlayrate.preservePitch == previous->masterPlayrate.preservePitch;
+    // preserve-pitch plan compiled at 1.0 (Engine::Impl::applyScalarRate), or
+    // leaving the rate that takes were recorded at, is a knob move: glide as live
+    // knob moves do, not in 10 ms. The rate holds through the converter
+    // crossfade, so both sources agree while both play.
+    const bool knob =
+        previous && p.timelines[0]->points().empty() && old.points().empty() &&
+        (!previous->rateEnabled || previous->requestedScalar == 1 || previous->readsRecorded) &&
+        p.masterPlayrate.preservePitch == previous->masterPlayrate.preservePitch;
     const auto ramp = knob ? scalarRampFrames(p.rate) : p.smoothFrames;
     const auto smoothing = knob ? scalarSmoothingFrames(p.rate) : 0u;
     // A retried preparation (prepareRatePlan) adopts again: the timelines
@@ -405,6 +461,7 @@ void carryRateSources(Plan& from, Plan& to, NodeClass cls, const LoopRange* loop
                     old.start - old.deviceShift != clip.start - clip.deviceShift ||
                     old.loop != clip.loop)
                     continue;
+                if (!to.rateControlsChanged && old.recorded != clip.recorded) continue;
                 if (oldNode.leadOf(old) != node.leadOf(clip)) continue;
                 if (!to.rateControlsChanged)
                     clip.rateState.swap(old.rateState);

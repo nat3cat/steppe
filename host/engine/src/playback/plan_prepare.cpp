@@ -857,6 +857,15 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
                            ? data.first
                            : time::samplesAt(take->startOffset, p.rate / variant.speed());
             c.loop = it.loop && !data.itemLocal;  // else the passes are in it
+            if (const auto speed = recordedSpeed(s, *take)) {
+                p.recordedSpeeds.push_back(*speed);
+                if (p.rateEnabled && !p.rateGlides && !p.syncRate && !p.rateEnvelope.active() &&
+                    undone(*speed, p.masterPlayrate.rate)) {
+                    p.readsRecorded = true;
+                    c.recorded = {data.recorded, take->startOffset * p.rate,
+                                  1 / p.masterPlayrate.rate};
+                }
+            }
             c.mode = take->channelMode;
             c.level = levelOf(it.gainDb, *take, it.fadeIn, it.fadeOut, p.rate);
             silence(p, id, c.start - n.itemShift, c.level);
@@ -870,6 +879,9 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
             n.clips.push_back(std::move(c));
         }
     }
+    auto& speeds = p.recordedSpeeds;
+    std::sort(speeds.begin(), speeds.end());
+    speeds.erase(std::unique(speeds.begin(), speeds.end()), speeds.end());
     if (p.preparedSources)
         for (const auto& [file, error] : p.preparedSources->unheard)
             p.warnings.push_back(file.str() + ": " + error.message +
@@ -1038,8 +1050,9 @@ Status prepareRate(Plan& p) {
         // Use the actual readers. A tape or MIDI-only plan needs no extra
         // lead, and a launch may prime its switch from launchWarm ahead.
         for (auto& clip : node.clips) {
-            clip.rateState =
-                std::make_unique<RateClipState>(clip.data->channels(), p.rate, preserve);
+            clip.rateState = std::make_unique<RateClipState>(clip.data->channels(), p.rate,
+                                                             preserve && !clip.recorded.audio);
+            clip.rateState->recorded = clip.recorded;
             if (auto& reader = clip.rateState->stretch)
                 p.rateHorizon = std::max<std::int64_t>(p.rateHorizon, reader->lookahead());
         }

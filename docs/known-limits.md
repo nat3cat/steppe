@@ -5,6 +5,8 @@ delete its line.
 
 ## Recording and playback
 
+- Audio recorded while the playrate moved below 1 is duller than it was when it is
+  heard at that playrate again.
 - Following an external clock turns off rendering ahead and stops on reverse
   playback.
 - Of all outputs only a master's can be recorded (`record.mode` `output`).

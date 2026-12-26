@@ -56,6 +56,12 @@ struct MediaVariant {
 };
 // The variant a take plays.
 MediaVariant variantOf(const model::Take& take);
+// The speed of a take whose own audio a master playrate can give back as it is, at the rate that
+// undoes that speed: as one recorded at that rate was played. None if nothing would, because it is
+// warped, shifted in pitch, or keeps its pitch where the song doesn't.
+std::optional<double> recordedSpeed(const model::Session& session, const model::Take& take);
+// Whether the two make 1, to where an hour drifts by less than a frame.
+inline bool undone(double speed, double rate) { return std::abs(speed * rate - 1) < 1e-9; }
 
 // What one take plays (model/decode thread only).
 struct PreparedSource {
@@ -63,6 +69,8 @@ struct PreparedSource {
     bool itemLocal = false;  // made for the time of the take's item or clip,
     std::int64_t first = 0;  // which begins at this frame of it
     std::optional<Error> error;
+    // Its own audio, if the project's playrate undoes its speed (recordedSpeed).
+    std::shared_ptr<const detail::SourceAudio> recorded;
 };
 // Complete immutable source snapshot. Preparation never owns plug-in instances.
 struct PreparedSources {
