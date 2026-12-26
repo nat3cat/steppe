@@ -112,7 +112,7 @@ Status sameTake(const Session& s, const Take& first, const Take& previous, const
     if (!first.source || first.source != current.source || first.source->kind != Kind::Media ||
         !s.media.contains(*first.source))
         return incompatible("corresponding takes need the same audio source");
-    if (!current.warpPeers.empty())
+    if (!current.warpPeers.empty() && !samePeerPlaces(s, previous, current))
         return incompatible("right pieces belong to a different warp bundle");
     auto expected = previous;
     rebaseAudioTake(expected, delta, loop);

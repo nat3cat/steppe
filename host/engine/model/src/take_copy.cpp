@@ -39,6 +39,7 @@ Result<Id> copyTake(const Session& source, EditTxn& txn, Id original, Take copy,
         copy.chain.push_back(fresh);
     }
     const auto fresh = txn.create(std::move(copy));
+    txn.copiedPeer(fresh, original, old->warpPeers);
     ids[original] = fresh;
     for (const auto& e : source.envelopes) {
         const auto to = ids.find(e.value->target.object);

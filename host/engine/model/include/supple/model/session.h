@@ -176,6 +176,14 @@ struct Change {
     friend bool operator==(const Change&, const Change&) = default;
 };
 
+// The copies of warp peers an edit made, each with the bundle and the member of it
+// that it comes from.
+struct CopiedPeer {
+    std::vector<Id> bundle;
+    Id member;
+};
+using CopiedPeers = std::map<Id, CopiedPeer>;
+
 // The only way to build a new session version. Reads see the transaction's
 // own edits. IDs come from the session's counters; every touched object is
 // stamped with the new version as its revision. commit() validates the
@@ -279,6 +287,12 @@ class EditTxn {
     // whole edit can tell. In creation order.
     void copiedRoute(Id made, Id original) { copiedRoutes_.emplace_back(made, original); }
     std::vector<std::pair<Id, Id>> takeCopiedRoutes() { return std::exchange(copiedRoutes_, {}); }
+    // A take copied from one of a warp bundle, or from another such copy. If the edit
+    // copied the whole bundle and left the copies alike, commit makes them one too:
+    // both halves of a split stay in phase. One that is taken out of its bundle
+    // meanwhile stands alone.
+    void copiedPeer(Id made, Id original, const std::vector<Id>& bundle);
+    void standsAlone(Id take) { copiedPeers_.erase(take); }
     // A route an edit removes while a twin lives on (a join's right-hand
     // routes): no modulation.removed warning names it.
     void routeLivesOn(Id route) { routesLivingOn_.push_back(route); }
@@ -306,6 +320,7 @@ class EditTxn {
     std::vector<Id> created_;
     std::vector<std::pair<Id, Id>> copiedRoutes_;  // (made, original)
     std::vector<Id> routesLivingOn_;
+    CopiedPeers copiedPeers_;
     bool editValidated_ = false;
     bool committed_ = false;
     bool projectChanged_ = false;

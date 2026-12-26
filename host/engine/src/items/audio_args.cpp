@@ -66,6 +66,7 @@ Status checkWarpable(const model::Session& s, Id id) {
 }
 
 void leaveWarpBundle(model::EditTxn& t, const model::Session& s, Id take) {
+    t.standsAlone(take);
     for (Id peer : s.takes.find(take)->warpPeers)
         if (s.takes.contains(peer))
             t.modify<model::Take>(peer, [&](model::Take& p) {

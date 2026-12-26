@@ -479,11 +479,11 @@ Result<CompResult> takeComp(const CompArgs& a, Context& ctx) {
     CompEdit edit{std::move(*spans), a.crossfade, {}};
     if (a.shape)
         edit.shape = *a.shape == "linear" ? model::FadeShape::Linear : model::FadeShape::Cos;
-    auto lead = comp(ctx, *run, edit, "");
+    auto lead = comp(ctx, s, *run, edit, "");
     if (!lead) return std::move(lead).error();
     CompResult out = describe(app(ctx).view(), *lead);
     for (const Member& m : members) {
-        auto theirs = comp(ctx, m.run, edit, "on " + trackNamed(s, m.track) + ": ");
+        auto theirs = comp(ctx, s, m.run, edit, "on " + trackNamed(s, m.track) + ": ");
         if (!theirs) return std::move(theirs).error();
         out.members.push_back(memberOf(m.track, describe(app(ctx).view(), *theirs)));
     }
@@ -514,7 +514,7 @@ void addTakeComp(cmd::Registry& registry) {
         "beside a new one is rebuilt and clamped. Call it again on any piece (or items: the "
         "pieces) to move seams; "
         "the same call twice changes nothing. Audio only: a seam is a hard cut, with "
-        "the warning comp.crossfade_skipped, when a take is MIDI or empty, warped or has "
+        "the warning comp.crossfade_skipped, when a take is MIDI or empty or has "
         "envelopes. Pieces of one take beside each other are joined (comp.midi_boundary warns "
         "of "
         "MIDI ones that cannot be, where a held note sounds again). "

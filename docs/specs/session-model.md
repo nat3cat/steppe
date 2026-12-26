@@ -164,8 +164,8 @@ be the next piece, it refuses instead of guessing.
 - **The result depends only on the spans and the seams that are kept.** It first takes the crossfades out, joins
   neighbours that are one piece cut in two, cuts where the take changes, and puts crossfades in. Calling it again
   changes no byte, and moving a seam five times leaves no slivers.
-- **A crossfade sits in the middle of its seam** and never uses more than half of the piece on either side. MIDI,
-  warped takes and takes with envelopes get a hard cut, with a warning.
+- **A crossfade sits in the middle of its seam** and never uses more than half of the piece on either side. MIDI and
+  takes with envelopes get a hard cut, with a warning.
 - **Seams the call does not touch stay as they are**, with hand-set lengths and shapes, unless a crossfade is given.
 - **An edit group is comped together** with the same spans and take numbers. A member without items there, or with a
   single take, is skipped and named. A member that has takes but cannot follow refuses the whole call before anything

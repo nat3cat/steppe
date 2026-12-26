@@ -32,7 +32,7 @@ const model::Fade& longerFade(const model::Item& left, const model::Item& right)
 // Why the takes of a run cannot be extended for a crossfade; empty when they can.
 std::string cannotExtend(const model::Session& s, const std::vector<Core>& cores) {
     std::set<Id> owned;
-    bool midi = false, warped = false;
+    bool midi = false;
     for (const Core& core : cores)
         for (Id id : s.items.find(core.item)->takes) {
             const model::Take* take = s.takes.find(id);
@@ -40,10 +40,8 @@ std::string cannotExtend(const model::Session& s, const std::vector<Core>& cores
             owned.insert(id);
             owned.insert(take->chain.begin(), take->chain.end());
             if (!take->source || take->source->kind != model::Kind::Media) midi = true;
-            if (!take->stretchMarkers.empty()) warped = true;
         }
     if (midi) return "a take is MIDI or empty";
-    if (warped) return "a take has stretch markers";
     for (const auto& e : s.envelopes)
         if (owned.contains(e.value->target.object)) return "a take or its FX has envelopes";
     return {};
@@ -51,15 +49,15 @@ std::string cannotExtend(const model::Session& s, const std::vector<Core>& cores
 
 class RunComper {
   public:
-    RunComper(Context& ctx, const std::vector<CompPiece>& run, const CompEdit& edit,
-              const std::string& who)
+    RunComper(Context& ctx, const model::Session& before, const std::vector<CompPiece>& run,
+              const CompEdit& edit, const std::string& who)
         : ctx_(ctx),
           app_(app(ctx)),
           txn_(app_.txn()),
           run_(run),
           edit_(edit),
           who_(who),
-          s_(app_.view()),
+          s_(before),
           rate_(s_.project->sampleRate) {
         for (const CompPiece& p : run_) {
             const model::Item& item = *s_.items.find(p.item);
@@ -397,7 +395,10 @@ class RunComper {
             txn_.put(piece.item, std::move(now));
             for (Id id : was.takes) {
                 model::Take take = *txn_.get<model::Take>(id);
-                keep(take.startOffset, s_.takes.find(id)->startOffset);
+                const model::Take& old = *s_.takes.find(id);
+                keep(take.startOffset, old.startOffset);
+                for (std::size_t i = 0; i < take.stretchMarkers.size(); ++i)
+                    keep(take.stretchMarkers[i].itemPos, old.stretchMarkers[i].itemPos);
                 txn_.put(id, std::move(take));
             }
         }
@@ -422,9 +423,10 @@ class RunComper {
 
 }  // namespace
 
-Result<std::vector<CompPiece>> comp(Context& ctx, const std::vector<CompPiece>& run,
-                                    const CompEdit& edit, const std::string& who) {
-    return RunComper(ctx, run, edit, who).run();
+Result<std::vector<CompPiece>> comp(Context& ctx, const model::Session& before,
+                                    const std::vector<CompPiece>& run, const CompEdit& edit,
+                                    const std::string& who) {
+    return RunComper(ctx, before, run, edit, who).run();
 }
 
 }  // namespace supple::engine

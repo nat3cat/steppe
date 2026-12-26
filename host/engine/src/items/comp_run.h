@@ -27,9 +27,11 @@ struct CompEdit {
     std::optional<model::FadeShape> shape;
 };
 
-// Edits the run in the open transaction; the pieces it is afterwards. `who`
-// begins the warnings: "on tr_2 (Drums): ".
-Result<std::vector<model::CompPiece>> comp(cmd::Context& ctx,
+// Edits the run in the open transaction; the pieces it is afterwards. `before` is
+// the session the runs of a whole group were found in: a member's pieces still have
+// the warp peers there that another's lost as it was edited. `who` begins the
+// warnings: "on tr_2 (Drums): ".
+Result<std::vector<model::CompPiece>> comp(cmd::Context& ctx, const model::Session& before,
                                            const std::vector<model::CompPiece>& run,
                                            const CompEdit& edit, const std::string& who);
 

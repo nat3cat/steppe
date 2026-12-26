@@ -13,6 +13,7 @@
 #include "supple/audio/audio_file.h"
 #include "supple/engine/app.h"
 #include "supple/engine/offline.h"
+#include "supple/model/audio_warp.h"
 #include "supple/model/fade_shape.h"
 #include "supple/model/schemas.h"
 #include "supple/time/timeline.h"
@@ -54,7 +55,8 @@ struct CompFixture {
         record("tr_1", "passes.wav", 300.0, passes);
     }
     // A loop recording of `passes` passes of 2 s on `track`, each a different sine from `hz` up.
-    void record(const std::string& track, const std::string& name, double hz0, std::size_t passes) {
+    void record(const std::string& track, const std::string& name, double hz0, std::size_t passes,
+                double level = 0.5) {
         const double rate = app->head().project->sampleRate;
         audio::AudioData data;
         data.sampleRate = rate;
@@ -64,7 +66,7 @@ struct CompFixture {
                 const double hz = hz0 + 150.0 * static_cast<double>(p);
                 const auto at = static_cast<std::size_t>(p * kPass + n);
                 data.channels[0][at] = data.channels[1][at] = static_cast<float>(
-                    0.5 * std::sin(2 * std::numbers::pi * hz * static_cast<double>(n) / rate));
+                    level * std::sin(2 * std::numbers::pi * hz * static_cast<double>(n) / rate));
             }
         const auto file = app->mediaDir() / name;
         REQUIRE(audio::writeWav(file, data));
@@ -448,65 +450,150 @@ TEST_CASE("take.comp: a comp renders in real time as offline, in both executors"
     }
 }
 
-TEST_CASE("take.comp skips the crossfade for a warped take and for MIDI, and says so") {
-    auto skipped = [](const json::Value& result) {
-        for (const auto& w : result.find("warnings")->asArray())
-            if (w.find("code")->asString() == "comp.crossfade_skipped") return true;
-        return false;
-    };
-    SUBCASE("a take with stretch markers") {
-        CompFixture f;
+namespace {
+bool skippedCrossfade(const json::Value& result) {
+    const auto* warnings = result.find("warnings");
+    if (!warnings) return false;
+    const auto& list = warnings->asArray();
+    return std::any_of(list.begin(), list.end(), [](const json::Value& w) {
+        return w.find("code")->asString() == "comp.crossfade_skipped";
+    });
+}
+}  // namespace
+
+TEST_CASE("take.comp crossfades warped takes, which play on where their markers put them") {
+    CompFixture f;
+    std::vector<std::vector<float>> refs;
+    bool changes = true;
+    SUBCASE("a map that changes the timing") {
         f.run("take.stretch.add", R"({"take":"tk_2","source_pos":2.3,"item_pos":0.25})");
-        const auto result = f.run("take.comp", kSpans);
-        CHECK(skipped(result));
-        const auto pieces = f.pieces();
-        REQUIRE(pieces.size() == 4);
-        for (std::size_t i = 0; i < 3; ++i) {
-            CHECK(pieces[i].end == pieces[i + 1].start);
-            CHECK(pieces[i].fadeOut == 0);
-            CHECK(pieces[i + 1].fadeIn == 0);
-        }
+        f.run("take.stretch.add", R"({"take":"tk_2","source_pos":3.1,"item_pos":1.2})");
     }
-    SUBCASE("MIDI takes") {
-        CompFixture f;
-        f.run("track.add", R"({"name":"Keys"})");
-        f.run("item.add",
-              R"({"track":"tr_2","bar":1,"notation":"voice keys; 1: C3:q D3:q E3:q F3:q"})");
-        f.run("take.add", R"({"item":"it_2","from":"tk_4"})");
-        f.run("take.activate", R"({"item":"it_2","index":1})");
-        f.run("midi.write", R"({"item":"it_2","notation":"voice keys; 1: G3:q A3:q B3:q C4:q"})");
-        const auto result =
-            f.run("take.comp", R"({"item":"it_2","spans":[{"from":1,"to":3,"index":0}]})");
-        CHECK(skipped(result));
-        const auto& list = result.find("pieces")->asArray();
-        REQUIRE(list.size() == 3);
-        const model::Session& s = f.app->head();
-        for (const auto& p : list) {
-            const auto& it = *s.items.find(*model::Id::parse(p.find("item")->asString()));
-            CHECK(it.fadeIn.length == 0);
-            CHECK(it.fadeOut.length == 0);
-        }
-        // The pieces tile exactly: no overlap, no gap.
-        const auto a = model::itemSpan(s, *s.items.find({model::Kind::Item, 2}));
-        CHECK(a.endSec == doctest::Approx(0.5));
-        // What each piece plays: take 1 (G A B C) outside, take 0 (C D E F) from beat 1 to 3.
-        auto plays = [&](const json::Value& piece) {
-            return f
-                .run("midi.get",
-                     R"({"item":")" + piece.find("item")->asString() + R"(","sounding":true})")
-                .find("text")
-                ->asString();
-        };
-        const auto first = plays(list[0]), middle = plays(list[1]), last = plays(list[2]);
-        CHECK(first.find("G3") != std::string::npos);
-        CHECK(first.find("A3") == std::string::npos);
-        CHECK(middle.find("D3") != std::string::npos);
-        CHECK(middle.find("E3") != std::string::npos);
-        CHECK(middle.find("C3") == std::string::npos);
-        CHECK(middle.find("F3") == std::string::npos);
-        CHECK(last.find("C4") != std::string::npos);
-        CHECK(last.find("B3") == std::string::npos);
+    SUBCASE("a map that changes nothing gives the comp of takes without one") {
+        changes = false;
+        for (const char* take : {"tk_1", "tk_2", "tk_3"})
+            f.run("take.stretch.add", std::string(R"({"take":")") + take + R"(","item_pos":0.25})");
+        refs = f.references();
+        f.run("take.activate", R"({"item":"it_1","index":2})");
     }
+    const model::Session whole = f.app->head();
+    const auto played = [](const model::Session& s, const model::Item& item, std::size_t index,
+                           double at) {
+        return model::audioSourceAt(*s.takes.find(item.takes[index]),
+                                    at - model::itemSpan(s, item).startSec);
+    };
+    const auto result = f.run("take.comp", kSpans);
+    CHECK_FALSE(skippedCrossfade(result));
+    const auto pieces = f.pieces();
+    REQUIRE(pieces.size() == 4);
+    for (std::size_t i = 0; i < 3; ++i) {
+        CHECK(pieces[i].end == pieces[i + 1].start + 480);
+        CHECK(pieces[i].fadeOut == doctest::Approx(.01));
+        CHECK(pieces[i + 1].fadeIn == doctest::Approx(.01));
+    }
+    for (const Piece& piece : pieces)
+        for (std::size_t index = 0; index < 3; ++index)
+            for (std::int64_t n = piece.start; n <= piece.end; n += 480) {
+                const double at = double(n) / 48000;
+                CHECK(played(f.app->head(), *f.app->head().items.find(piece.item), index, at) ==
+                      doctest::Approx(played(whole, *whole.items.begin()->value, index, at)));
+            }
+    if (!changes) {
+        const std::vector<Seam> seams = {{12000, 2, 0}, {36000, 0, 1}, {60000, 1, 2}};
+        CHECK(worst(f.render(), expected(refs, seams, 2, 240, model::FadeShape::Cos)) < 1e-5);
+    }
+    // The same call changes nothing, and one take from end to end is one item again.
+    const auto before = model::serializeProject(f.app->head());
+    f.run("take.comp", kSpans);
+    CHECK(model::serializeProject(f.app->head()) == before);
+    f.run("take.comp", R"({"item":"it_1","spans":[{"from":0,"to":4,"index":1}]})");
+    REQUIRE(f.app->head().items.size() == 1);
+    const auto& joined = *f.app->head().takes.find({model::Kind::Take, 2});
+    const auto& markers = whole.takes.find({model::Kind::Take, 2})->stretchMarkers;
+    REQUIRE(joined.stretchMarkers.size() == markers.size());
+    for (std::size_t i = 0; i < markers.size(); ++i)
+        CHECK(joined.stretchMarkers[i].itemPos == doctest::Approx(markers[i].itemPos));
+}
+
+TEST_CASE("take.comp keeps takes that are stretched together so in every piece") {
+    // Two microphones, the second of which heard the inverse.
+    CompFixture f(2);
+    f.run("track.add", R"({"name":"Far"})");
+    f.record("tr_2", "far.wav", 300, 2, -.5);
+    f.run("group.add", R"({"name":"Kit","members":["tr_1","tr_2"],"links":["edit"]})");
+    f.run("take.hits.set", R"({"take":"tk_2","positions":[2.3,2.8,3.6]})");
+    f.run("audio.quantize", R"({"items":["it_1","it_2"],"grid":0.5})");
+    const auto bundles = [&] {
+        std::size_t count = 0;
+        for (const auto& take : f.app->head().takes) {
+            if (take.value->stretchMarkers.empty()) continue;
+            CHECK(take.value->warpPeers.size() == 2);
+            count += take.value->warpPeers.size();
+        }
+        return count / 4;  // each names both
+    };
+    REQUIRE(bundles() == 1);
+    const auto done = f.run("take.comp", R"({"item":"it_1","spans":[
+        {"from":0.5,"to":1.5,"index":0},{"from":2.5,"to":3,"index":0}]})");
+    CHECK_FALSE(skippedCrossfade(done));
+    REQUIRE(f.pieces().size() == 10);
+    CHECK(bundles() == 5);
+    const auto loudest = [&] {
+        float peak = 0;
+        for (const float x : f.render()) peak = std::max(peak, std::abs(x));
+        return peak;
+    };
+    CHECK(loudest() < 1e-5f);
+    f.run("track.set", R"({"track":"tr_2","mute":true})");
+    CHECK(loudest() > .1f);
+    // Together, as one of them alone cannot be.
+    f.run("take.comp", R"({"item":"it_1","spans":[{"from":0,"to":4,"index":1}]})");
+    CHECK(f.pieces().size() == 2);
+    CHECK(bundles() == 1);
+    const auto refused = requireError(f.call("take.comp", R"({"item":"it_1","bypass_groups":true,
+        "spans":[{"from":1,"to":2,"index":0}]})"));
+    CHECK(refused.code == "warp.peers");
+}
+
+TEST_CASE("take.comp skips the crossfade for MIDI, and says so") {
+    CompFixture f;
+    f.run("track.add", R"({"name":"Keys"})");
+    f.run("item.add",
+          R"({"track":"tr_2","bar":1,"notation":"voice keys; 1: C3:q D3:q E3:q F3:q"})");
+    f.run("take.add", R"({"item":"it_2","from":"tk_4"})");
+    f.run("take.activate", R"({"item":"it_2","index":1})");
+    f.run("midi.write", R"({"item":"it_2","notation":"voice keys; 1: G3:q A3:q B3:q C4:q"})");
+    const auto result =
+        f.run("take.comp", R"({"item":"it_2","spans":[{"from":1,"to":3,"index":0}]})");
+    CHECK(skippedCrossfade(result));
+    const auto& list = result.find("pieces")->asArray();
+    REQUIRE(list.size() == 3);
+    const model::Session& s = f.app->head();
+    for (const auto& p : list) {
+        const auto& it = *s.items.find(*model::Id::parse(p.find("item")->asString()));
+        CHECK(it.fadeIn.length == 0);
+        CHECK(it.fadeOut.length == 0);
+    }
+    // The pieces tile exactly: no overlap, no gap.
+    const auto a = model::itemSpan(s, *s.items.find({model::Kind::Item, 2}));
+    CHECK(a.endSec == doctest::Approx(0.5));
+    // What each piece plays: take 1 (G A B C) outside, take 0 (C D E F) from beat 1 to 3.
+    auto plays = [&](const json::Value& piece) {
+        return f
+            .run("midi.get",
+                 R"({"item":")" + piece.find("item")->asString() + R"(","sounding":true})")
+            .find("text")
+            ->asString();
+    };
+    const auto first = plays(list[0]), middle = plays(list[1]), last = plays(list[2]);
+    CHECK(first.find("G3") != std::string::npos);
+    CHECK(first.find("A3") == std::string::npos);
+    CHECK(middle.find("D3") != std::string::npos);
+    CHECK(middle.find("E3") != std::string::npos);
+    CHECK(middle.find("C3") == std::string::npos);
+    CHECK(middle.find("F3") == std::string::npos);
+    CHECK(last.find("C4") != std::string::npos);
+    CHECK(last.find("B3") == std::string::npos);
 }
 
 TEST_CASE("take.comp.get reads a comp, and a saved project reads it alike") {

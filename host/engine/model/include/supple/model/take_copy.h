@@ -16,7 +16,8 @@ namespace supple::model {
 // have a new source/offset; `shift` clips its item-relative envelopes for a split.
 // The modulation routes into its FX are copied onto the copies,
 // after the envelopes, in the originals' id order, and noted on the
-// transaction (EditTxn::copiedRoute) for settleCopiedRoutes.
+// transaction (EditTxn::copiedRoute) for settleCopiedRoutes. The copy has no
+// warp peers yet (EditTxn::copiedPeer).
 Result<Id> copyTake(const Session& source, EditTxn& txn, Id original, Take copy, double shift = 0);
 // Copies the envelopes of `source` on the objects that are keys of `copies`, each with its
 // automation items, onto the object's copy, the value. For objects whose positions are the song's.

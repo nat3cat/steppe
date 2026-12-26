@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/model/session.h"
 #include "session_check.h"
+#include "supple/model/audio_warp.h"
 #include "supple/model/groups.h"
 #include "supple/model/numeric.h"
 
@@ -71,6 +72,13 @@ std::vector<Change> EditTxn::changes() const {
     for (const auto& [id, op] : changes_) out.push_back({op, id});
     if (projectChanged_) out.push_back({Change::Op::Update, kProject});
     return out;
+}
+
+void EditTxn::copiedPeer(Id made, Id original, const std::vector<Id>& bundle) {
+    if (!bundle.empty())
+        copiedPeers_[made] = {bundle, original};
+    else if (const auto from = copiedPeers_.find(original); from != copiedPeers_.end())
+        copiedPeers_[made] = CopiedPeer(from->second);
 }
 
 void EditTxn::removeDependents(Id object) {
@@ -161,6 +169,7 @@ Result<Session> EditTxn::commit(Source source) {
     committed_ = true;
     if (source == Source::Command) SUPPLE_TRY(validateStripRules(draft_));
     SUPPLE_TRY(updateViews());
+    if (!copiedPeers_.empty()) linkCopiedPeers(*this, Session(draft_), copiedPeers_);
     SUPPLE_TRY(checkStructure(draft_, editValidated_, source));
     SUPPLE_TRY(validateFrozenEdit(base_, draft_));
     return draft_;

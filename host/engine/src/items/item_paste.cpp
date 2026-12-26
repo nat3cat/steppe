@@ -267,22 +267,6 @@ class ItemPaster {
         return txn_.create(std::move(copy));
     }
 
-    // A warp bundle pasted whole, once, is a bundle again.
-    void linkPeers() {
-        for (const auto& [original, copies] : copies_) {
-            const auto& bundle = source_.takes.find(original)->warpPeers;
-            std::vector<Id> peers;
-            for (Id peer : bundle)
-                if (const auto found = copies_.find(peer);
-                    found != copies_.end() && found->second.size() == 1)
-                    peers.push_back(found->second.front());
-            if (copies.size() != 1 || peers.empty() || peers.size() != bundle.size()) continue;
-            std::sort(peers.begin(), peers.end());
-            txn_.modify<model::Take>(copies.front(),
-                                     [&](model::Take& take) { take.warpPeers = peers; });
-        }
-    }
-
   private:
     // In beats at `position`: what its timebase keeps, beats or seconds, on the tempo
     // map there is now.
@@ -303,15 +287,12 @@ class ItemPaster {
             SUPPLE_TRY(clipboard_->prepare(take));
         else
             unpoolCopiedSource(take, source_, txn_);
-        auto fresh = copyTake(source_, txn_, id, std::move(take));
-        if (fresh) copies_[id].push_back(*fresh);
-        return fresh;
+        return copyTake(source_, txn_, id, std::move(take));
     }
 
     model::EditTxn& txn_;
     const model::Session &source_, &now_;
     Clipboard* clipboard_;
-    std::map<Id, std::vector<Id>> copies_;
 };
 
 Result<ItemPasteResult> paste(const ItemPasteArgs& a, Context& ctx, bool receipt) {
@@ -345,7 +326,6 @@ Result<ItemPasteResult> paste(const ItemPasteArgs& a, Context& ctx, bool receipt
         if (!item) return std::move(item).error();
         out.items.push_back(item->str());
     }
-    paster.linkPeers();
     if (clipboard && !receipt) {
         auto recorded = a;
         for (const auto& [id, use] : clipboard->bindings)

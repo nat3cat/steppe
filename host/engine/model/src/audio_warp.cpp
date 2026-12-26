@@ -4,7 +4,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <optional>
+#include <utility>
+#include <vector>
 
 #include "supple/model/take_owner.h"
 
@@ -188,5 +191,70 @@ Status validateAudioWarp(const Session& s, bool bundles) {
         }
     }
     return {};
+}
+bool samePeerPlaces(const Session& s, const Take& a, const Take& b) {
+    if (a.warpPeers.size() != b.warpPeers.size()) return false;
+    if (a.warpPeers.empty()) return true;
+    const TakeOwners owners(s);
+    const auto places = [&](const Take& take) {
+        std::vector<std::pair<Id, std::size_t>> out;  // a track, and which of an item's takes
+        for (const Id peer : take.warpPeers) {
+            const auto held = owners.of(peer);
+            const Item* item = held ? s.items.find(*held) : nullptr;
+            if (!item) continue;
+            const auto at = std::find(item->takes.begin(), item->takes.end(), peer);
+            out.emplace_back(item->track, static_cast<std::size_t>(at - item->takes.begin()));
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    return places(a) == places(b);
+}
+void linkCopiedPeers(EditTxn& txn, const Session& s, const CopiedPeers& copied) {
+    struct Copy {
+        Id take;
+        const Item* item;
+        double start;
+        bool linked = false;
+    };
+    const TakeOwners owners(s);
+    // By the bundle they come from, then by which member of it.
+    std::map<std::vector<Id>, std::map<Id, std::vector<Copy>>> bundles;
+    for (const auto& [id, from] : copied) {
+        const Take* take = s.takes.find(id);
+        const auto held = owners.of(id);
+        const Item* item = held ? s.items.find(*held) : nullptr;
+        if (take && item && take->warpPeers.empty())
+            bundles[from.bundle][from.member].push_back({id, item, itemSpan(s, *item).startSec});
+    }
+    for (auto& [bundle, members] : bundles) {
+        if (members.size() != bundle.size()) continue;
+        for (auto& [member, copies] : members)
+            std::stable_sort(copies.begin(), copies.end(),
+                             [](const Copy& a, const Copy& b) { return a.start < b.start; });
+        for (const Copy& first : members.begin()->second) {
+            const Take& take = *s.takes.find(first.take);
+            std::vector<Copy*> found;
+            for (auto& [member, copies] : members) {
+                auto at = std::lower_bound(
+                    copies.begin(), copies.end(), first.start - 1e-9,
+                    [](const Copy& copy, double start) { return copy.start < start; });
+                while (at != copies.end() && at->start < first.start + 1e-9 &&
+                       (at->linked ||
+                        !warpAlike(s, *first.item, take, *at->item, *s.takes.find(at->take))))
+                    ++at;
+                if (at == copies.end() || !(at->start < first.start + 1e-9)) break;
+                found.push_back(&*at);
+            }
+            if (found.size() != bundle.size()) continue;
+            std::vector<Id> peers;
+            for (Copy* copy : found) {
+                copy->linked = true;
+                peers.push_back(copy->take);
+            }
+            std::sort(peers.begin(), peers.end());
+            for (const Id id : peers) txn.modify<Take>(id, [&](Take& t) { t.warpPeers = peers; });
+        }
+    }
 }
 }  // namespace supple::model

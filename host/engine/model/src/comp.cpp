@@ -58,10 +58,13 @@ bool sourceContinues(const Session& s, const Entry& l, const Entry& r) {
         const Take& y = *s.takes.find(r.item->takes[i]);
         if (!x.source) continue;
         if (x.source->kind == Kind::Media) {
-            const double a = audioSourceAt(x, seamSec - ls.startSec);
-            const double b = audioSourceAt(y, seamSec - rs.startSec);
-            const double speed = std::max({1.0, audioSpeed(x), audioSpeed(y)});
-            if (std::fabs(a - b) * rate > speed + 1e-6) return false;
+            const AudioWarpMap p(x), q(y);
+            const double from = seamSec - ls.startSec, to = seamSec - rs.startSec;
+            // How much of the source a sample of the item is, there.
+            const double step =
+                std::max({1.0, (p.sourceAt(from + 1 / rate) - p.sourceAt(from)) * rate,
+                          (q.sourceAt(to) - q.sourceAt(to - 1 / rate)) * rate});
+            if (std::fabs(p.sourceAt(from) - q.sourceAt(to)) * rate > step + 1e-6) return false;
         } else {
             const double a = x.startOffset + (seamBeat - ls.startBeat) * x.playrate;
             const double b = y.startOffset + (seamBeat - rs.startBeat) * y.playrate;
@@ -203,6 +206,19 @@ Result<std::vector<CompPiece>> compRun(const Session& s, std::optional<Id> item,
     return out;
 }
 
+namespace {
+// Whether two takes have the stretch markers of one, cut `apart` seconds from its
+// start, to a sample of the item.
+bool sameMap(const Take& left, const Take& right, double apart, double rate) {
+    return std::equal(left.stretchMarkers.begin(), left.stretchMarkers.end(),
+                      right.stretchMarkers.begin(), right.stretchMarkers.end(),
+                      [&](const StretchMarker& a, const StretchMarker& b) {
+                          return a.sourcePos == b.sourcePos &&
+                                 std::fabs(a.itemPos - apart - b.itemPos) * rate < 0.5;
+                      });
+}
+}  // namespace
+
 bool joinablePieces(const Session& s, Id left, Id right) {
     const Item* l = s.items.find(left);
     const Item* r = s.items.find(right);
@@ -215,18 +231,21 @@ bool joinablePieces(const Session& s, Id left, Id right) {
         return j;
     };
     if (plain(*l) != plain(*r)) return false;
+    const double rate = s.project->sampleRate;
+    const double apart = itemSpan(s, *r).startSec - itemSpan(s, *l).startSec;
     for (std::size_t i = 0; i < l->takes.size(); ++i) {
         const Take* x = s.takes.find(l->takes[i]);
         const Take* y = s.takes.find(r->takes[i]);
         if (!x || !y || !x->source || !y->source || x->source->kind != y->source->kind)
             return false;
         const bool audio = x->source->kind == Kind::Media;
-        if (!x->stretchMarkers.empty() || !y->stretchMarkers.empty() || !x->warpPeers.empty() ||
-            !y->warpPeers.empty() || !x->takeMarkers.empty() || !y->takeMarkers.empty() ||
-            x->chain.size() != y->chain.size())
+        if (!x->takeMarkers.empty() || !y->takeMarkers.empty() ||
+            x->chain.size() != y->chain.size() || !sameMap(*x, *y, apart, rate) ||
+            !samePeerPlaces(s, *x, *y))
             return false;
         auto a = toJson(*x), b = toJson(*y);
-        for (const char* key : {"start_offset", "chain", "source"}) {
+        for (const char* key :
+             {"start_offset", "stretch_markers", "warp_peers", "chain", "source"}) {
             a.asObject().erase(key);
             b.asObject().erase(key);
         }

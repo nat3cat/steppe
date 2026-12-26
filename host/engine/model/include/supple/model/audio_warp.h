@@ -54,4 +54,10 @@ void rateAudioTake(Take& take, double rate);
 bool warpAlike(const Session& session, const Item& itemA, const Take& a, const Item& itemB,
                const Take& b);
 Status validateAudioWarp(const Session& session, bool bundles = true);
+// Whether the takes are peers of takes in the same places: of the same tracks, and
+// each the same one of its item's. Pieces of one bundle, cut in time, are.
+bool samePeerPlaces(const Session& session, const Take& a, const Take& b);
+// Makes bundles of the copies of whole bundles that an edit left alike in `session`,
+// what the transaction holds (EditTxn::commit).
+void linkCopiedPeers(EditTxn& txn, const Session& session, const CopiedPeers& copied);
 }  // namespace supple::model

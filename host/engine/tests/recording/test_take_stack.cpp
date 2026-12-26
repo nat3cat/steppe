@@ -338,7 +338,7 @@ TEST_CASE("a pass recorded at another speed is heard where it was played, in eve
     const model::Session before = f.app->head();
     const auto done = requireValue(f.app->commitTakes({r}));
     CHECK(done[0].stacked);
-    CHECK(StackFixture::warned(done[0], "comp.crossfade_skipped") == (c.markers > 0));
+    CHECK_FALSE(StackFixture::warned(done[0], "comp.crossfade_skipped"));
     const auto map = engine::detail::songMap(r.segments, r.anchors, 0, kRate);
     const double heardTo = map.songAt(24000) / kRate;
     const auto check = [&](const model::Session& s) {
@@ -354,8 +354,8 @@ TEST_CASE("a pass recorded at another speed is heard where it was played, in eve
             const auto span = model::itemSpan(s, item);
             const bool heard = item.activeTake == item.takes[1];
             CHECK(heard == (span.startSec > 0.4 && span.endSec < heardTo + 0.1));
-            if (heard) {  // with half a crossfade, if its pieces can have one
-                const double fade = c.markers ? 0 : 0.005;
+            if (heard) {  // with half a crossfade
+                const double fade = 0.005;
                 CHECK(std::abs(span.startSec - (0.5 - fade)) < 0.0001);
                 CHECK(std::abs(span.endSec - (heardTo + fade)) < 0.0001);
             }
