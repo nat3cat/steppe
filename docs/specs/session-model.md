@@ -353,7 +353,7 @@ commands what [the rules](#what-must-hold) allow only together. A step that an o
 the project version of that build), and where a command does something else by now, the merge keeps what the branch has.
 Before 2.32 a loop didn't play its stretch markers, the copies of a warp bundle were no bundle, each part of a warped take
 that was cut was stretched by itself, and a comp cut warped takes hard. Before 2.33 a gain on MIDI that the track's
-instrument plays wasn't heard
+instrument plays wasn't heard, and a plug-in's state didn't say which of its values an envelope had moved
 (`host/engine/tests/edits/test_merged_steps.cpp`).
 
 A conflict stops the merge and leaves the target as it was. Merging again continues after the steps that the target

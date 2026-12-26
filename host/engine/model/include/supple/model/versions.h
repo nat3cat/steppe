@@ -41,7 +41,8 @@ struct Invocation {
 // markers of a loop, made a bundle of the copies of a whole warp bundle, and joined and
 // crossfaded the warped takes of a comp.
 constexpr bool warpsAsNow(std::optional<int> minor) { return !minor || *minor >= 32; }
-// Whether that build played the gain of MIDI on the track's instrument.
+// Whether that build played the gain of MIDI on the track's instrument, and said which of a
+// plug-in's values its state has as an envelope moved them.
 constexpr bool valuesAsNow(std::optional<int> minor) { return !minor || *minor >= 33; }
 
 // A step that pastes items as they were in the version its `version` argument names. A merge that

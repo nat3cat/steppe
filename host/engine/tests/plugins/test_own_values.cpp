@@ -4,17 +4,20 @@
 // back at its own value: what the project has for it, a render plays and a hand last set
 // (session-plugins.md#state-it-changes-by-itself).
 #include <doctest/doctest.h>
+#include <supple/base/sha256.h>
 #include <supple/base/sleep.h>
 #include <supple/test/result.h>
-
-#include <chrono>
 
 #include "../../../clap-host/tests/gain_control.h"
 #include "plugins/bridge_patience.h"
 #include "rack/rack_app.h"
 
 #include <chrono>
+#include <fstream>
+#include <functional>
+#include <set>
 #include <span>
+#include <sstream>
 
 using namespace app_test;
 
@@ -330,6 +333,51 @@ TEST_CASE("a project saved while an envelope moved a parameter still has its own
                 REQUIRE(later.call("project.open", open));
                 CHECK(rendered() == own);
             }
+}
+
+TEST_CASE("an older branch's plug-in state is merged with the plug-in's own value" *
+          doctest::description("rt")) {
+    Rig rig(kPlugins[1]);
+    const double own = rig.rendered();
+    rig.run("branch.create", R"({"name":"idea","switch":true})");
+    const auto path = json::Value::object({{"path", rig.saveMoved().string()}});
+    // The save read the state while the envelope moved the plug-in.
+    const auto& steps = rig.app->versions().history(9);
+    REQUIRE(std::ranges::any_of(steps, [](const auto& step) {
+        return !step->txn.invocations.empty() &&
+               step->txn.invocations.back().command == "fx.state.capture";
+    }));
+    rig.run("branch.switch", R"({"name":"main"})");
+    rig.run("track.set", R"({"track":"tr_1","name":"Main went on"})");
+    REQUIRE(rig.call("project.save", path));
+    const auto file = path.find("path")->asString();
+    // An older build's: it did not say what the envelope had moved.
+    std::stringstream text;
+    text << std::ifstream(file).rdbuf();
+    auto song = requireValue(json::parse(text.str()));
+    song["schema"] = "supple.project/2.32";
+    const std::function<void(json::Value&)> unsay = [&](json::Value& value) {
+        if (value.isArray())
+            for (json::Value& one : value.asArray()) unsay(one);
+        if (!value.isObject()) return;
+        value.asObject().erase("displaced");
+        for (auto& [key, one] : value.asObject()) unsay(one);
+    };
+    unsay(song);
+    json::Value main = song;
+    for (const char* apart : {"branches", "autosaved_through"}) main.asObject().erase(apart);
+    song["branches"]["main_hash"] = "sha256:" + sha256Hex(json::writeCanonical(main));
+    std::ofstream(file) << json::writeCompact(song);
+    RackApp later;
+    REQUIRE(later.call("project.open", path));
+    later.run("branch.merge", R"({"from":"idea"})");
+    const auto level = [&] {
+        return double(later.render(later.app->head(), 0.1).audio.channels[0].back());
+    };
+    CHECK(level() > 1.2 * own);
+    CHECK(later.app->head().fx.find(kFx)->displaced == std::set<std::uint32_t>{0});
+    later.run("env.remove", R"({"env":"en_1"})");
+    CHECK(level() == own);
 }
 
 TEST_CASE("undo and redo across the end of an envelope only walk through history" *

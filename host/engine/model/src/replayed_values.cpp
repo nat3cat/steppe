@@ -78,11 +78,23 @@ void keepGains(const ReplayedStep& at, const Session& made, EditTxn& txn) {
         if (gain != *now) setGain(txn, here, gain);
     }
 }
+
+void keepOwnValues(const ReplayedStep& at, const Session& made, EditTxn& txn) {
+    for (const auto& e : at.branchAfter.fx) {
+        const FxInstance& there = *e.value;
+        const FxInstance* now = made.fx.find(at.here(e.id));
+        if (now && there.state && now->state == there.state && now->params == there.params &&
+            now->displaced != there.displaced)
+            txn.modify<FxInstance>(at.here(e.id),
+                                   [&](FxInstance& fx) { fx.displaced = there.displaced; });
+    }
+}
 }  // namespace
 
 Status keepValues(const ReplayedStep& at, Replayed& step) {
     EditTxn txn(step.session, step.session.version);
     keepGains(at, step.session, txn);
+    keepOwnValues(at, step.session, txn);
     if (txn.changes().empty()) return okStatus();
     auto changes = coalesce(step.changes, txn.changes());
     auto session = txn.commit();
