@@ -76,9 +76,99 @@ std::pair<double, double> glides(const std::vector<float>& x, const std::vector<
     return {first, last};
 }
 
+// A channel that is armed and hears the device's constant input through `fx`, or without any.
+struct Monitored {
+    model::Session s;
+    Id track, fx;
+    explicit Monitored(const model::FxInstance* effect) {
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
+        track = engine_fixture::addChannel(t);
+        if (effect) fx = engine_fixture::addFx(t, track, *effect);
+        s = monitoring(requireValue(t.commit()));
+    }
+};
+
+// A device that somebody plays into, and a transport that moves meanwhile.
+struct Heard {
+    EngineOptions options;
+    std::uint32_t block;
+    std::int64_t frames;
+    engine_fixture::ManualRig rig{
+        options, {.sampleRate = 48000, .blockSize = block, .inputs = 2}, constantInput(frames)};
+    Engine& engine = rig.engine;
+
+    void load(const model::Session& s) {
+        REQUIRE(engine.load(s));
+        REQUIRE(engine.awaitPlan());
+    }
+    // The first cycle after a move enters its epoch, before the renderer has placed it.
+    void run(std::int64_t more) {
+        const std::int64_t to = rig.backend.cycles() * block + more;
+        if (EngineTestAccess::rtEpoch(engine) != EngineTestAccess::epoch(engine))
+            rig.backend.run(1);
+        if (const auto left = to - rig.backend.cycles() * block; left > 0)
+            runFrames(engine, rig.backend, options, left, block);
+    }
+    Channels finish() {
+        CHECK(engine.processErrors() == 0);
+        engine.stop();
+        return rig.backend.capture().channels;
+    }
+};
+
 const std::array<EngineOptions, 2> kEngines = {kInCallback, EngineOptions{.workers = 1}};
 
 }  // namespace
+
+TEST_CASE("levels: what someone is heard through glides over a seek, a stop and a start" *
+          doctest::description("rt")) {
+    const model::FxInstance effect = gain(-12);
+    const Monitored m(&effect);
+    // Dry in the first second, wet from then on.
+    struct Lane {
+        std::string_view param;
+        double dry, wet;
+    };
+    for (const Lane& lane : {Lane{model::kWetParam, 0, 100}, Lane{model::kBypassParam, 1, 0}})
+        for (const EngineOptions& options : kEngines)
+            for (const std::uint32_t block : {64u, 333u, 512u}) {
+                CAPTURE(lane.param);
+                CAPTURE(options.anticipative);
+                CAPTURE(block);
+                Heard h{options, block, 96000};
+                h.load(with(m.s, [&](model::EditTxn& t) {
+                    draw(t, m.fx, lane.param, {{0, lane.dry, kHold}, {1, lane.wet, kHold}});
+                }));
+                std::vector<std::pair<std::int64_t, double>> settled;
+                const auto runs = [&](double level) {
+                    h.run(9600);
+                    settled.emplace_back(h.rig.backend.cycles() * block - 1, level);
+                };
+                runs(0);
+                h.engine.play();
+                runs(0);
+                h.engine.seek(1.5);
+                runs(1);
+                h.engine.seek(.5);
+                runs(0);
+                h.engine.seek(1.5);
+                runs(1);
+                h.engine.pause();
+                h.engine.seek(0);  // a stop that goes back to the start
+                runs(0);
+                const auto out = h.finish();
+                for (const std::size_t side : {0u, 1u}) {
+                    CAPTURE(side);
+                    const float in = side ? -.25f : .5f;
+                    const auto wet = float(double(in) * std::pow(10, -12 / 20.));
+                    const std::vector<float> a(out[side].size(), in), b(out[side].size(), wet);
+                    glides(out[side], a, b, 4800, std::size_t(settled.back().first));
+                    for (const auto& [at, level] : settled)
+                        CHECK(double(out[side][std::size_t(at)]) ==
+                              doctest::Approx(level > 0 ? double(wet) : double(in)));
+                }
+            }
+}
 
 namespace {
 

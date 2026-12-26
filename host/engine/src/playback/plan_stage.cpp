@@ -615,7 +615,7 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     if (stageUnavailable(st, self)) {
         if (stageQuarantined(st) && !st.faultCleared) clearStageFault(st);
         st.dry.process(sum.l.data(), sum.r.data(), n);  // compensated bypass
-        st.levels.level = st.levels.gate = -1.0;
+        st.levels.restart();
         return StageRun::Dry;
     }
     moveLevels(p, st, pos, n);

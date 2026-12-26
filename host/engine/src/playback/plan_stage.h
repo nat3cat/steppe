@@ -54,6 +54,8 @@ struct StageLevels {
         each(wet);
         each(bypass);
     }
+    // A run starts where the controls and the curves are, as a render does.
+    void restart() SUPPLE_RT { level = gate = -1.0; }
     // Goes on where another plan's left it.
     void carry(const StageLevels& other) SUPPLE_RT {
         level = other.level;

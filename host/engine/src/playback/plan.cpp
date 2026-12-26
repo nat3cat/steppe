@@ -134,12 +134,6 @@ void locateEdge(Edge& edge, bool empties, bool carried) SUPPLE_RT {
 }
 }  // namespace
 
-// A run starts with the wet level and bypass where their envelopes have them, as a render does.
-static void restartLevels(Stage& st) SUPPLE_RT {
-    if (!st.levels.wet.active() && !st.levels.bypass.active()) return;
-    st.levels.level = st.levels.gate = -1.0;
-}
-
 void locateTake(Node& n, TakeChain& tc, std::int64_t pos, bool wrap, bool keepPlaying) SUPPLE_RT {
     // A seek (not a wrap, nor a handoff that keeps playing) also takes
     // the notes between it and the chain's look-ahead (its events run
@@ -156,7 +150,7 @@ void locateTake(Node& n, TakeChain& tc, std::int64_t pos, bool wrap, bool keepPl
         if (!wrap && !keepPlaying) {
             st.voices.clear();
             st.sleeping = false;
-            restartLevels(st);
+            st.levels.restart();
         }
         if (!wrap && !st.preserveDryOnLocate) clearStageDelays(st);
         st.preserveDryOnLocate = false;
@@ -204,14 +198,12 @@ void restartModulation(Node& n) SUPPLE_RT {
 // renderer never ran the stage to see the stop. The main thread's hold (`held`) stands until it
 // lets go.
 void resendLanes(std::vector<Stage>& stages, bool endHolds) SUPPLE_RT {
-    for (Stage& st : stages) {
+    for (Stage& st : stages)
         for (ParamLane& ln : st.lanes) {
             ln.curve.cursor = 0;
             ln.lastSent = std::numeric_limits<double>::quiet_NaN();
             if (endHolds) ln.gesture = ln.latched = false;
         }
-        if (endHolds) restartLevels(st);
-    }
 }
 
 // A rack's plug-in stages at a locate, as a chain's: what they hold outside
@@ -220,6 +212,7 @@ void resendLanes(std::vector<Stage>& stages, bool endHolds) SUPPLE_RT {
 // loop wrap (wrapTo) keeps it.
 void locateRackStages(Node& n, Relocation how) SUPPLE_RT {
     for (Stage& st : n.rackStages) {
+        if (how == Relocation::Afresh) st.levels.restart();
         if (how != Relocation::RingOn && !st.preserveDryOnLocate) clearStageDelays(st);
         st.preserveDryOnLocate = false;
     }
@@ -296,6 +289,7 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
             st.voices.clear();
             st.sleeping = false;
         }
+        if (afresh) st.levels.restart();
         if (how != Relocation::RingOn && !st.preserveDryOnLocate) clearStageDelays(st);
         st.preserveDryOnLocate = false;
     }
