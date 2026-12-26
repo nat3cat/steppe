@@ -15,6 +15,7 @@
 
 #include "../../../../tests/file_platform.h"
 #include "app_rig.h"
+#include "playback/chase_fixture.h"
 #include "recording/recording_files.h"
 #include "supple/audio/audio_file.h"
 
@@ -222,9 +223,66 @@ TEST_CASE("each pass of a loop begins with the pedal that is down, and so does a
     f.to(kStart + 2 * kLoop);
     f.run("transport.stop");
     const std::size_t last = punch ? 0 : 1;
-    if (!punch) CHECK(f.controls(0, 0) == Controls{{64, 480, 127}});
+    if (!punch) CHECK(f.controls(0, 0) == Controls{{64, 480, 127}, {64, 1920, 0}});
     CHECK(f.controls(0, last) == Controls{{64, 0, 127}, {64, 1440, 0}});
     CHECK(f.notes(0, last) == Notes{{62, 480, 480}});
+}
+
+TEST_CASE("what is still held as a recording ends is let go of there") {
+    constexpr std::int64_t kStart = 24000, kBeat = 24000;
+    Rig f;
+    f.played = {{kStart + kBeat / 2, 0xb0, 64, 127},
+                {kStart + kBeat, 0x90, 60},
+                {kStart + 3 * kBeat, 0x80, 60}};
+    SUBCASE("at a punch") {
+        f.start({.anticipative = false, .workers = 0}, kKeys);
+        f.run("transport.punch", R"({"start_beat": 0, "end_beat": 2})");
+        f.to(kStart);
+        f.run("transport.record");
+        f.to(kStart + 4 * kBeat);
+        f.run("transport.stop");
+        CHECK(f.controls() == Controls{{64, 480, 127}, {64, 1920, 0}});
+        CHECK(f.notes() == Notes{{60, 960, 960}});
+    }
+    SUBCASE("in a loop that is added to, before it begins again") {
+        f.start({.anticipative = false, .workers = 0},
+                R"("record_midi": "*", "record_mode": "midi_overdub")");
+        f.run("item.add",
+              R"({"track": "tr_1", "position": 0, "length": 4, "notation": "1: C3:w"})");
+        f.run("item.set", R"({"item": "it_1", "loop": true})");
+        f.to(kStart);
+        f.run("transport.record");
+        f.to(kStart + 4 * kBeat);
+        f.run("transport.stop");
+        CHECK(f.sequence(0, 1).length == 3840);
+        CHECK(f.controls(0, 1) == Controls{{64, 480, 127}, {64, 3839, 0}});
+    }
+}
+
+TEST_CASE("the old take's pedal doesn't hold what is recorded into it, and comes back after it") {
+    constexpr std::int64_t kStart = 24000, kBeat = 24000;
+    Rig f;
+    f.played = {{kStart + kBeat, 0x90, 60}, {kStart + 5 * kBeat / 2, 0x80, 60}};
+    f.start({.anticipative = false, .workers = 0}, kKeys);
+    f.run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.midi-state"})");
+    f.run("item.add", R"({"track": "tr_1", "position": 0, "length": 8,
+        "notation": "voice a; 1: C4:w | r:w\nlane cc sustain ch 1\n1.1 127; 2.2 0"})");
+    f.run("transport.punch", R"({"start_beat": 1, "end_beat": 3})");
+    f.to(kStart);
+    f.run("transport.record");
+    f.to(kStart + 4 * kBeat);
+    f.run("transport.stop");
+    // The instrument sounds its controllers on the right.
+    const auto audio = chase_fixture::rendered(f.app->head(), 0, 4).audio.channels[1];
+    const auto down = [&](double beat) {
+        return audio[static_cast<std::size_t>(beat * double(kBeat))] != 0;
+    };
+    CHECK(down(.5));
+    CHECK_FALSE(down(1.5));
+    CHECK_FALSE(down(2.9));
+    CHECK(down(3.5));
+    CHECK(down(4.5));
+    CHECK_FALSE(down(5.5));
 }
 
 TEST_CASE("a pass that begins with an item is its take, however late the device is" *
@@ -321,7 +379,7 @@ TEST_CASE("a crash keeps what was held as the recording began") {
     f.to(kStart + 36000);
     f.run("transport.stop");
     CHECK(f.notes() == Notes{{60, 0, 960}});
-    CHECK(f.controls() == Controls{{64, 0, 127}});
+    CHECK(f.controls() == Controls{{64, 0, 127}, {64, 1440, 0}});
     // The journal alone, as it is before a save retires it.
     std::vector<std::filesystem::path> journals;
     for (const auto& e : std::filesystem::directory_iterator(f.app->mediaDir() / "rec"))

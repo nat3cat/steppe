@@ -8,6 +8,7 @@
 #include <tuple>
 #include <utility>
 #include "app/recording_check.h"
+#include "midi/item_controls.h"
 #include "midi/player_controls.h"
 #include "music/music_midi.h"
 #include "recording/recorded_together.h"
@@ -162,10 +163,6 @@ bool letsGo(const midi::Control& c) {
     return false;
 }
 
-bool sameControl(const midi::Control& a, const midi::Control& b) {
-    return a.kind == b.kind && a.channel == b.channel && a.number == b.number;
-}
-
 // Where the controllers were at `at` of a run, but for those at rest. What was played after it was
 // played with them: a pedal that was down by then, say.
 std::vector<Performance::Control> leftAt(const Performance& played, std::int64_t at) {
@@ -176,7 +173,7 @@ std::vector<Performance::Control> leftAt(const Performance& played, std::int64_t
         std::erase_if(left, [&](const Performance::Control& was) {
             return cc && c.control.number == 121  // a reset of all of them
                        ? was.hasRest && was.control.channel == c.control.channel
-                       : sameControl(was.control, c.control);
+                       : detail::sameController(was.control, c.control);
         });
         // Steps up and down and modes are no places, and a key's pressure ends with it.
         if ((cc && (c.control.number == 96 || c.control.number == 97 || c.control.number >= 120)) ||
@@ -219,14 +216,30 @@ void appendRecorded(midi::Sequence& seq, const Performance& played, const Stretc
         seq.controls.push_back(of);
         seq.controls.back().tick = fold(tick(at));
     };
+    detail::HeardControls held;
     // What the notes already there move themselves stays theirs.
-    if (!in.goesOn)
-        for (const Performance::Control& p : leftAt(played, in.from))
-            if (std::none_of(seq.controls.begin(), seq.controls.end(),
-                             [&](const midi::Control& c) { return sameControl(c, p.control); }))
-                add(p.control, in.from);
-    for (const Performance::Control& p : played.controls)
-        if (p.at >= in.from && p.at < in.to) add(p.control, p.at);
+    const std::size_t theirs = seq.controls.size();
+    for (const Performance::Control& p : leftAt(played, in.from)) {
+        const auto end = seq.controls.begin() + static_cast<std::ptrdiff_t>(theirs);
+        if (std::any_of(seq.controls.begin(), end, [&](const midi::Control& c) {
+                return detail::sameController(c, p.control);
+            }))
+            continue;
+        held.hear(p.control);
+        if (!in.goesOn) add(p.control, in.from);
+    }
+    for (const Performance::Control& p : played.controls) {
+        if (p.at < in.from || p.at >= in.to) continue;
+        held.hear(p.control);
+        add(p.control, p.at);
+    }
+    // What is still held as it ends is let go of there, as the notes are.
+    if (in.rings > 0 || !played.before) return;
+    for (midi::Control& c : detail::letGo(held.held())) {
+        // (The end of a loop is its beginning.)
+        c.tick = loop > 0 ? fold(tick(in.to) - 1) : tick(in.to);
+        seq.controls.push_back(c);
+    }
 }
 
 // --- take stacking ---------------------------------------------------------------------
@@ -1113,7 +1126,7 @@ class LoneControls {
             const auto& controls = runs_[run].played.controls;
             for (std::size_t i = run == k ? at : controls.size(); i-- > 0;) {
                 const midi::Control& was = controls[i].control;
-                if (sameControl(was, c.control))
+                if (detail::sameController(was, c.control))
                     return !letsGo(was) && (run != k || controls[i].at < from);
             }
         }
