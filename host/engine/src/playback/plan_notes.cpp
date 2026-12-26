@@ -199,6 +199,7 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
         TimedEvent ev;
         ev.sample = c.at;
         ev.event = controlEvent(c.control);
+        ev.origin.item = c.item;
         out.push_back(ev);
     }
     // At one sample, releases come first and strikes last.

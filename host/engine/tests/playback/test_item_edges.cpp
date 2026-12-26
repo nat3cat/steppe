@@ -225,3 +225,16 @@ TEST_CASE("the commands that write down what an item plays write its edges' cont
         checkAlike(v.commit().value(), whole, 0);
     }
 }
+
+TEST_CASE("a take with an instrument of its own keeps its controllers from the track's") {
+    Song song;
+    song.where = Where::Take;
+    song.notes = {{0, 3000, 0, 60, 100, 0}};
+    song.controls = {{0, ControlKind::CC, 0, 64, 127}, {960, ControlKind::PitchBend, 0, 0, 900}};
+    const auto alone = songSession(song);
+    model::EditTxn t(alone, 2);
+    const model::Id track = alone.items.begin()->value->track;
+    engine_fixture::addFx(t, track, engine_fixture::fxOf("com.suppleaudio.test.midi-state"));
+    const auto both = t.commit().value();
+    checkAlike(both, alone, 0);
+}
