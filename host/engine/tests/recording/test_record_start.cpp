@@ -259,6 +259,22 @@ TEST_CASE("what is still held as a recording ends is let go of there") {
     }
 }
 
+TEST_CASE("a parameter that a keyboard sets in one packet is recorded with its number first") {
+    constexpr std::int64_t kStart = 24000;
+    Rig f;
+    f.played = {{kStart + 24000, 0xb0, 101, 0},  // the bend range: an octave
+                {kStart + 24000, 0xb0, 100, 0},
+                {kStart + 24000, 0xb0, 6, 12},
+                {kStart + 24000, 0x90, 60},
+                {kStart + 36000, 0x80, 60}};
+    f.start({.anticipative = false, .workers = 0}, kKeys);
+    f.to(kStart);
+    f.run("transport.record");
+    f.to(kStart + 48000);
+    f.run("transport.stop");
+    CHECK(f.controls() == Controls{{100, 960, 0}, {101, 960, 0}, {6, 961, 12}});
+}
+
 TEST_CASE("the old take's pedal doesn't hold what is recorded into it, and comes back after it") {
     constexpr std::int64_t kStart = 24000, kBeat = 24000;
     Rig f;

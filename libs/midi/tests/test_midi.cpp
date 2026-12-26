@@ -48,6 +48,26 @@ TEST_CASE("running status, zero-velocity off, and unterminated note") {
     CHECK(result.notes[1].length == 32);
 }
 
+TEST_CASE("a parameter that a file sets at one tick keeps its number before its value") {
+    // Bend range 12, then no parameter, all at tick 0; and a parameter of the other kind.
+    const std::vector<std::uint8_t> smf{
+        'M', 'T', 'h', 'd', 0,   0,    0,   6, 0, 0,   0, 1, 3, 0xc0, 'M', 'T',  'r',  'k',
+        0,   0,   0,   32,  0,   0xb0, 101, 0, 0, 100, 0, 0, 6, 12,   0,   38,   0,    0,
+        101, 127, 0,   100, 127, 0,    99,  1, 0, 98,  8, 0, 6, 40,   0,   0xff, 0x2f, 0};
+    const auto read = requireValue(readSmf(smf));
+    const std::vector<Control> want{
+        {0, ControlKind::CC, 0, 100, 0},   {0, ControlKind::CC, 0, 101, 0},
+        {1, ControlKind::CC, 0, 6, 12},    {1, ControlKind::CC, 0, 38, 0},
+        {1, ControlKind::CC, 0, 100, 127}, {1, ControlKind::CC, 0, 101, 127},
+        {2, ControlKind::CC, 0, 98, 8},    {2, ControlKind::CC, 0, 99, 1},
+        {3, ControlKind::CC, 0, 6, 40}};
+    CHECK((read.controls == want));
+    CHECK(read.length == 3);
+    // What is in order stays where it is.
+    const auto again = requireValue(writeSmf(read, {{0, Meter{4, 4}}}, {{0, 120.0}}));
+    CHECK((requireValue(readSmf(again)) == read));
+}
+
 TEST_CASE("format one merges tracks before pairing notes") {
     const std::vector<std::uint8_t> smf{
         'M', 'T', 'h', 'd', 0,   0, 0,    6,  0,   1,  0,    2,    3,  0xc0, 'M',  'T',  'r',

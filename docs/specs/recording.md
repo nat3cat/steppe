@@ -136,7 +136,9 @@ still begins where the recording did (`begins`): what came in ahead of that lies
   so that recovery uses it too, and not whatever the transport says later.
 - **MIDI** notes are paired from their ons and offs. A note held at the end of a run ends there, and so does a pedal, a
   bend or a wheel that is away from its rest. Notes sent from other tracks keep their route and voice, so equal pitches
-  from two sources stay two notes.
+  from two sources stay two notes. A parameter whose number and value came in one packet, a bend range or an MPE zone,
+  has its value a tick later, since a sequence sorts what lies at one tick by the controllers' numbers
+  (`spreadParameters`, for imported files too).
 - **What the player holds as a MIDI take begins is in it.** The callback keeps it at all times (`HeldMidi`). A note that
   sounds at the first position begins there, and so does one that was struck up to 100 ms before it and is over by then.
   Notes that ended earlier were tried out. A pedal, a bend or a wheel away from its rest is set there too, as is a

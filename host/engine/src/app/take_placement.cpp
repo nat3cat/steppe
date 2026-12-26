@@ -14,6 +14,7 @@
 #include "recording/recorded_together.h"
 #include "recording/song_map.h"
 #include "supple/audio/wav_stream.h"
+#include "supple/midi/parameter_order.h"
 #include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/comp.h"
@@ -59,8 +60,8 @@ struct Performance {
     };
     std::vector<Note> notes;
     std::vector<Control> controls;
-    // Where those of the runs before it were left. None in a step of an older history, whose passes
-    // begin without.
+    // Where those of the runs before it were left. None in a step of an older history, which gives
+    // what it gave: its passes begin without, and end with a pedal still down.
     std::optional<std::vector<Control>> before;
 };
 struct Run {
@@ -240,6 +241,11 @@ void appendRecorded(midi::Sequence& seq, const Performance& played, const Stretc
         c.tick = loop > 0 ? fold(tick(in.to) - 1) : tick(in.to);
         seq.controls.push_back(c);
     }
+}
+
+void finish(midi::Sequence& seq, const std::vector<Run>& runs) {
+    if (!runs.empty() && runs.front().played.before) midi::spreadParameters(seq.controls);
+    seq.canonicalize();
 }
 
 // --- take stacking ---------------------------------------------------------------------
@@ -643,7 +649,7 @@ Result<std::vector<RecordedInfo>> overdubMidi(model::EditTxn& t, const model::Se
             appendRecorded(seq, runs[pass.run].played, heard, tick, loop);
         }
     const std::int64_t earlier = startAtZero(seq);
-    seq.canonicalize();
+    finish(seq, runs);
     std::vector<RecordedInfo> infos;
     for (const Id piece : into.pieces) {
         const model::Item& of = *s.items.find(piece);
@@ -1082,7 +1088,7 @@ MakeTake midiTakes(model::EditTxn& t, const model::Session& s, const RecordedTak
         for (const Stretch& heard : pass.heard)
             appendRecorded(played.back(), runs[pass.run].played, heard, tick);
     }
-    for (midi::Sequence& seq : played) seq.canonicalize();
+    for (midi::Sequence& seq : played) finish(seq, runs);
     const std::string& track = s.tracks.find(r.track)->name;
     return [&, played = std::move(played), origin,
             name = (track.empty() ? r.track.str() : track) + " MIDI"](std::size_t k,

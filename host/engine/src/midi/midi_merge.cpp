@@ -9,6 +9,7 @@
 #include "commands/command_helpers.h"
 #include "midi/heard_midi.h"
 #include "supple/json/write.h"
+#include "supple/midi/parameter_order.h"
 #include "supple/model/follow.h"
 #include "supple/model/note_gain.h"
 #include "supple/model/source_mapping.h"
@@ -23,6 +24,7 @@ void writeControls(std::vector<PlayedControl> played, midi::Sequence& out) {
         out.controls.push_back(p.control);
         out.controls.back().tick = p.at;
     }
+    midi::spreadParameters(out.controls);
 }
 }  // namespace
 

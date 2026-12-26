@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <supple/midi/midi.h>
+#include <supple/midi/parameter_order.h>
 
 #include <algorithm>
 #include <array>
@@ -321,7 +322,9 @@ Result<Sequence> readSmf(std::span<const std::uint8_t> bytes, SmfInfo* info,
         (void)key;
         for (const auto index : queue) out.notes[index].length = lastTick - out.notes[index].start;
     }
+    spreadParameters(out.controls);
     out.length = lastTick;
+    for (const auto& control : out.controls) out.length = std::max(out.length, control.tick);
     out.canonicalize();
     if (info != nullptr) *info = std::move(metadata);
     return out;
