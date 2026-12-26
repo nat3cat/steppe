@@ -2,11 +2,11 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/engine/sync_follower.h"
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <iterator>
 #include <utility>
-#include "supple/base/ascii.h"
 #include "supple/sync/chase.h"
 #include "sync/midi_clock_outputs.h"
 
@@ -81,9 +81,9 @@ SyncConfig SyncFollower::config(std::vector<std::string>& warnings) const {
         const std::vector<std::string> ports = engine_->midiPorts();
         for (std::size_t i = 0; i < ports.size() && c.midiPort < 0; ++i)
             if (ports[i] == s.midiInput) c.midiPort = static_cast<int>(i);
-        for (std::size_t i = 0; i < ports.size() && c.midiPort < 0; ++i)
-            if (!s.midiInput.empty() && ascii::containsIgnoreCase(ports[i], s.midiInput))
-                c.midiPort = static_cast<int>(i);
+        if (const auto mask = midiInputPorts(ports, s.midiInput, {});
+            c.midiPort < 0 && !s.midiInput.empty() && mask)
+            c.midiPort = std::countr_zero(mask);
         if (c.midiPort < 0)
             warnings.push_back(s.midiInput.empty()
                                    ? "sync: choose the MIDI input the master is on (sync.set "

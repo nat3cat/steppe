@@ -13,7 +13,8 @@
   audio block by their timestamps, a block late rather than bunched up. Outgoing ones leave when their audio
   does: if a device needs them earlier than they exist, the audio waits.
 - **Ports of one name are numbered** where a system lets two devices share it: "Keys (1)" and "Keys (2)", in the order
-  of what the system knows the devices by. A route to "Keys" reaches both.
+  of what the system knows the devices by. A route to "Keys" reaches both, and the one that is left when the other is
+  unplugged answers to either number.
 - Plugging in a device never interrupts playing; it is picked up at the next start. An input another program
   holds is skipped with a warning.
 - **Ports are set up per computer**, not per project: on or off, an offset, what to reset on stop.

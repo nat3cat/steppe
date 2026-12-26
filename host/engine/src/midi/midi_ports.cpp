@@ -3,12 +3,16 @@
 #include "supple/engine/midi_ports.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <numeric>
 #include <system_error>
+#include "supple/base/ascii.h"
 #include "supple/base/files.h"
 #include "supple/base/paths.h"
+#include "supple/engine/device_midi.h"
 #include "supple/json/config.h"
 #include "supple/json/json.h"
+#include "supple/model/session.h"
 namespace supple::engine {
 std::string_view midiPortFamily(std::string_view name) {
     const auto open = name.rfind(" (");
@@ -17,6 +21,63 @@ std::string_view midiPortFamily(std::string_view name) {
     const bool digits = !number.empty() && std::all_of(number.begin(), number.end(),
                                                        [](char c) { return c >= '0' && c <= '9'; });
     return digits ? name.substr(0, open) : name;
+}
+namespace {
+// 2 for "Keys (2)", 0 for a name without a number.
+long numberOf(std::string_view name) {
+    const auto family = midiPortFamily(name);
+    return family.size() == name.size() ? 0
+                                        : std::strtol(name.data() + family.size() + 2, nullptr, 10);
+}
+bool isFamily(std::string_view port, std::string_view family) {
+    return ascii::equalsIgnoreCase(midiPortFamily(port), family);
+}
+constexpr std::size_t kMaskPorts = 64;
+
+// The one port `name`, a numbered one, may stand for: see midiInputPorts.
+std::uint64_t portAlone(const std::vector<std::string>& ports, std::string_view name,
+                        const std::vector<std::string>& names, bool output) {
+    const auto family = midiPortFamily(name);
+    if (family.size() == name.size()) return 0;
+    std::size_t alone = ports.size();
+    for (std::size_t p = 0; p < std::min(ports.size(), kMaskPorts); ++p) {
+        if (!isFamily(ports[p], family)) continue;
+        if (alone != ports.size() || ports[p].size() != family.size()) return 0;
+        alone = p;
+    }
+    if (alone == ports.size()) return 0;
+    const auto nearer = [&](const std::string& other) {
+        if (other.empty() || other == "*") return false;
+        return (output ? ascii::equalsIgnoreCase(ports[alone], other)
+                       : ascii::containsIgnoreCase(ports[alone], other)) ||
+               (isFamily(other, family) && numberOf(other) < numberOf(name));
+    };
+    return std::any_of(names.begin(), names.end(), nearer) ? 0 : std::uint64_t{1} << alone;
+}
+}  // namespace
+std::vector<std::string> midiPortNames(const model::Session& s, bool output) {
+    std::vector<std::string> names;
+    for (const auto& route : s.routes) {
+        const auto& device = output ? route.value->to.midiDevice : route.value->from.midiDevice;
+        if (device && std::find(names.begin(), names.end(), *device) == names.end())
+            names.push_back(*device);
+    }
+    return names;
+}
+std::uint64_t midiInputPorts(const std::vector<std::string>& ports, std::string_view name,
+                             const std::vector<std::string>& names) {
+    const auto mask = midiPortMask(ports, name);
+    return mask ? mask : portAlone(ports, name, names, false);
+}
+std::uint64_t midiOutputPorts(const std::vector<std::string>& ports, std::string_view name,
+                              const std::vector<std::string>& names) {
+    std::uint64_t exact = 0, shared = 0;
+    for (std::size_t p = 0; p < std::min(ports.size(), kMaskPorts); ++p) {
+        const auto bit = std::uint64_t{1} << p;
+        if (ascii::equalsIgnoreCase(ports[p], name)) exact |= bit;
+        if (isFamily(ports[p], name)) shared |= bit;
+    }
+    return exact ? exact : shared ? shared : portAlone(ports, name, names, true);
 }
 void numberMidiPorts(std::vector<std::string>& names, const std::vector<std::string>& keys) {
     const std::vector<std::string> given = names;
@@ -36,14 +97,23 @@ void numberMidiPorts(std::vector<std::string>& names, const std::vector<std::str
 const json::Value* midiPortRecord(const MidiPortPreferences& preferences, std::string_view name) {
     auto found = preferences.find(name);
     if (found == preferences.end()) found = preferences.find(midiPortFamily(name));
-    return found == preferences.end() ? nullptr : &found->second;
+    if (found != preferences.end()) return &found->second;
+    const json::Value* only = nullptr;
+    for (const auto& [port, record] : preferences) {
+        if (midiPortFamily(port) != name) continue;
+        if (only) return nullptr;
+        only = &record;
+    }
+    return only;
 }
 MidiPortSettings midiPortSettings(const MidiPortPreferences& preferences, std::string_view name) {
     MidiPortSettings result;
     const auto* found = midiPortRecord(preferences, name);
     if (!found) return result;
     const auto& record = *found;
-    if (const auto* value = record.find("enabled")) result.enabled = value->asBool();
+    const bool numbered =
+        !preferences.contains(name) && !preferences.contains(midiPortFamily(name));
+    if (const auto* value = record.find("enabled")) result.enabled = numbered || value->asBool();
     if (const auto* value = record.find("offset_ms")) result.offsetMs = value->asDouble();
     if (const auto* value = record.find("reset_on_stop")) result.resetOnStop = value->asBool();
     auto flag = [&](const char* key, bool& out) {

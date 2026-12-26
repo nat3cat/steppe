@@ -82,11 +82,15 @@ Status EngineApp::setMidiPort(bool output, const std::string& name, const json::
     const auto& canonical = *matches.begin();
     auto inputs = midiInputsPreferences_, outputs = midiOutputsPreferences_;
     auto& preferences = output ? outputs : inputs;
-    const auto shared = preferences.find(midiPortFamily(canonical));
-    const bool sharing = shared != preferences.end() && shared->first != canonical;
+    // What sets it up until it has a record of its own.
+    auto others = preferences;
+    others.erase(canonical);
+    const auto* shared = midiPortRecord(others, canonical);
+    const bool on = midiPortSettings(others, canonical).enabled;
     auto& record = preferences[canonical];
     if (!record.isObject()) {
-        record = sharing ? shared->second : json::Value::object();
+        record = shared ? *shared : json::Value::object();
+        if (record.find("enabled")) record["enabled"] = on;
         // An explicit correction starts from the skipped raw record, so valid
         // peers and future fields survive fixing its invalid member.
         for (const auto& warning : midiPreferencesWarnings_[output ? 1 : 0])
@@ -96,7 +100,7 @@ Status EngineApp::setMidiPort(bool output, const std::string& name, const json::
     for (const auto& entry : edits.asObject()) record[entry.key] = entry.value;
     // Under its canonical name, a record back at every default is dropped, unless one
     // it shares would then set the port up.
-    if (!sharing && midiPortRecordIdle(record)) preferences.erase(canonical);
+    if (!shared && midiPortRecordIdle(record)) preferences.erase(canonical);
     // The edit replaces a skipped record, idle or not: its raw value is not
     // written back and its warning goes once the edit succeeds.
     auto warnings = midiPreferencesWarnings_;
@@ -144,15 +148,14 @@ json::Value EngineApp::midiPortsState(bool output) const {
             std::find(all.begin(), all.end(), warning.device) == all.end())
             all.push_back(warning.device);
     }
-    for (const auto& route : view().routes) {
-        const auto& device = output ? route.value->to.midiDevice : route.value->from.midiDevice;
-        if (!output && device &&
-            (device->empty() || *device == "*" || midiPortMask(names, *device)))
+    const auto named = midiPortNames(view(), output);
+    for (const auto& device : named) {
+        if (output ? midiOutputPorts(names, device, named) != 0
+                   : device.empty() || device == "*" || midiInputPorts(names, device, named))
             continue;
-        if (device && !shared(*device) && std::none_of(all.begin(), all.end(), [&](const auto& n) {
-                return ascii::equalsIgnoreCase(n, *device);
-            }))
-            all.push_back(*device);
+        if (std::none_of(all.begin(), all.end(),
+                         [&](const auto& n) { return ascii::equalsIgnoreCase(n, device); }))
+            all.push_back(device);
     }
     for (const auto& name : all) {
         const auto found = std::find(names.begin(), names.end(), name);

@@ -57,6 +57,7 @@ bool recordsSentNotes(const model::Session& s, model::Id track, model::RecordMod
 std::vector<RecordTarget> armedTargets(const model::Session& s,
                                        const std::vector<std::string>& midiPorts) {
     std::vector<RecordTarget> out;
+    const std::vector<std::string> named = midiPortNames(s, false);
     for (const auto& e : s.tracks) {
         const model::Track& track = *e.value;
         if (!track.record.armed) continue;
@@ -72,7 +73,7 @@ std::vector<RecordTarget> armedTargets(const model::Session& s,
         if (sent || midi) {  // events, with a journal for recovery (ADR-0068, ADR-0014)
             RecordTarget::Midi input;
             input.routed = sent;
-            if (midi) input.ports = midiPortMask(midiPorts, *midi->from.midiDevice);
+            if (midi) input.ports = midiInputPorts(midiPorts, *midi->from.midiDevice, named);
             if (midi && midi->midi) {
                 input.fromChannel = midi->midi->fromChannel;
                 input.toChannel = midi->midi->toChannel;

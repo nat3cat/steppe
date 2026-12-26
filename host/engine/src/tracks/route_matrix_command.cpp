@@ -5,7 +5,6 @@
 #include <functional>
 
 #include "commands/command_helpers.h"
-#include "supple/base/ascii.h"
 #include "supple/model/signal_paths.h"
 
 namespace supple::engine {
@@ -163,6 +162,7 @@ class RouteMatrix {
         for (const auto& port : ports.asArray()) {
             const std::string& name = port.find("name")->asString();
             inputs_.push_back(name);
+            if (port.find("index")->asInt() >= 0) openInputs_.push_back(name);
             sources_.push_back(json::Value::object({{"id", "midi_in:" + name},
                                                     {"name", name},
                                                     {"type", "midi_input"},
@@ -228,7 +228,7 @@ class RouteMatrix {
             bool clock = false;
             if (const auto* sent = port.find("sends"))
                 for (const auto& kind : sent->asArray()) clock |= kind.asString() == "clock";
-            outputs_.push_back(name);
+            if (port.find("index")->asInt() >= 0) openOutputs_.push_back(name);
             destinations_.push_back(json::Value::object({{"id", "midi_out:" + name},
                                                          {"name", name},
                                                          {"kind", "midi_output"},
@@ -243,35 +243,45 @@ class RouteMatrix {
         return r.from.track || (midi_ && r.from.module) || (hardware_ && r.from.midiDevice) ||
                (!midi_ && model::rackSendHome(s_, r));
     }
-    // The connected port a route names, whatever its case; the route's own name while
-    // it is not connected.
-    std::string outputName(const std::string& wanted) const {
-        const auto found = std::find_if(outputs_.begin(), outputs_.end(), [&](const auto& name) {
-            return ascii::equalsIgnoreCase(name, wanted);
-        });
-        return "midi_out:" + (found == outputs_.end() ? wanted : *found);
-    }
     json::Value sends() const {
         json::Value out = json::Value::array();
+        const auto inputNames = midiPortNames(s_, false), outputNames = midiPortNames(s_, true);
         for (const auto& e : s_.routes) {
             const model::Route& r = *e.value;
             if (!shown(r)) continue;
-            const std::string to = r.to.fx           ? r.to.fx->str()
-                                   : r.to.module     ? r.to.module->str()
-                                   : r.to.track      ? r.to.track->str()
-                                   : r.to.midiDevice ? outputName(*r.to.midiDevice)
-                                                     : "";
+            std::vector<std::string> to;
+            if (r.to.midiDevice) {  // a name may stand for several ports, or for none that is there
+                const std::string& wanted = *r.to.midiDevice;
+                const auto ports = midiOutputPorts(openOutputs_, wanted, outputNames);
+                for (std::size_t p = 0; p < openOutputs_.size(); ++p)
+                    if (ports >> p & 1) to.push_back("midi_out:" + openOutputs_[p]);
+                if (to.empty()) to.push_back("midi_out:" + wanted);
+            } else {
+                to.push_back(r.to.fx       ? r.to.fx->str()
+                             : r.to.module ? r.to.module->str()
+                             : r.to.track  ? r.to.track->str()
+                                           : "");
+            }
             const auto add = [&](const std::string& from) {
-                out.push_back(
-                    json::Value::object({{"id", e.id.str()}, {"from", from}, {"to", to}}));
+                for (const std::string& end : to)
+                    out.push_back(
+                        json::Value::object({{"id", e.id.str()}, {"from", from}, {"to", end}}));
             };
             if (r.from.track)
                 add(r.from.track->str());
             else if (r.from.module)
                 add(r.from.module->str());
-            else  // a device input may name several ports
+            else {  // a device input may name several ports
+                const std::string& wanted = *r.from.midiDevice;
+                const auto ports = midiInputPorts(openInputs_, wanted, inputNames);
+                const auto plays = [&](const std::string& name) {
+                    const auto open = std::find(openInputs_.begin(), openInputs_.end(), name);
+                    return open == openInputs_.end() ? midiPortMask({name}, wanted) != 0
+                                                     : (ports >> (open - openInputs_.begin()) & 1);
+                };
                 for (const std::string& name : inputs_)
-                    if (midiPortMask({name}, *r.from.midiDevice)) add("midi_in:" + name);
+                    if (plays(name)) add("midi_in:" + name);
+            }
         }
         return out;
     }
@@ -317,7 +327,8 @@ class RouteMatrix {
     const model::Session& s_;
     const bool hardware_, midi_;
     std::vector<End> rows_, columns_;
-    std::vector<std::string> inputs_, outputs_;  // the hardware ports there are
+    // The hardware inputs in the list, and the ports among them that are open.
+    std::vector<std::string> inputs_, openInputs_, openOutputs_;
     json::Value sources_ = json::Value::array(), destinations_ = json::Value::array();
 };
 

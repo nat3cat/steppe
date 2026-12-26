@@ -99,3 +99,18 @@ TEST_CASE_FIXTURE(TargetRig, "recording targets: the MIDI modes record notes oth
     run("track.set", R"({"track":"tr_2","record_mode":"input"})");
     CHECK(targets().empty());
 }
+
+TEST_CASE_FIXTURE(TargetRig, "recording targets: a numbered device is the one there is") {
+    track("First", R"x("armed":true,"record_midi":"Keys (1)")x");
+    track("Second", R"x("armed":true,"record_midi":"Keys (2)")x");
+    const auto heard = [&](const std::vector<std::string>& ports) {
+        std::vector<std::uint64_t> out;
+        for (const RecordTarget& target : targets(ports)) out.push_back(target.midi->ports);
+        return out;
+    };
+    CHECK(heard({"Keys (1)", "Keys (2)"}) == std::vector<std::uint64_t>{0b01, 0b10});
+    // Alone it has no number, and one of the tracks records it.
+    CHECK(heard({"Keys"}) == std::vector<std::uint64_t>{0b1, 0});
+    run("track.set", R"({"track":"tr_1","record_midi":""})");
+    CHECK(heard({"Pads", "Keys"}).back() == 0b10);
+}

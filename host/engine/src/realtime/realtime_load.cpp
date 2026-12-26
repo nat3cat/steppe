@@ -134,9 +134,9 @@ Status Engine::Impl::loadNow(const model::Session& session,
             "more than " + std::to_string(kMaxInstances) + " plugin instances", {},
             "remove unused FX or render tracks and remove their FX to reduce the number of "
             "live plugin instances");
-    connectMidiPorts(*plan);
+    connectMidiPorts(*plan, session);
     giveRings(*plan);
-    SUPPLE_TRY(detail::prepareHardwareMidi(*plan, *control().backend_,
+    SUPPLE_TRY(detail::prepareHardwareMidi(*plan, session, *control().backend_,
                                            control().midiInputsPreferences_,
                                            control().midiOutputsPreferences_));
     if (plan->hardwareLead) start_.hardwareMidi_->ensureHistory();
@@ -251,17 +251,18 @@ bool Engine::Impl::restartChanged(const detail::Plan& plan) {
     return changed;
 }
 
-void Engine::Impl::connectMidiPorts(detail::Plan& plan) {
+void Engine::Impl::connectMidiPorts(detail::Plan& plan, const model::Session& session) {
     if (std::any_of(plan.nodes.begin(), plan.nodes.end(),
                     [](const detail::Node& n) { return n.midiIn.has_value() || n.rack; })) {
         const std::vector<std::string> ports = control().backend_->midi().inputs().names;
+        const std::vector<std::string> named = midiPortNames(session, false);
         for (detail::Node& n : plan.nodes) {
-            if (n.midiIn) n.midiIn->ports = midiPortMask(ports, n.midiIn->device);
+            if (n.midiIn) n.midiIn->ports = midiInputPorts(ports, n.midiIn->device, named);
             if (n.rack)  // Notes modules playing a device (ADR-0062)
                 for (detail::NotesFeed& feed : n.rack->notes) {
-                    if (feed.device) feed.ports = midiPortMask(ports, *feed.device);
+                    if (feed.device) feed.ports = midiInputPorts(ports, *feed.device, named);
                     if (feed.sourceDevice)
-                        feed.sourcePorts = midiPortMask(ports, *feed.sourceDevice);
+                        feed.sourcePorts = midiInputPorts(ports, *feed.sourceDevice, named);
                 }
         }
     }

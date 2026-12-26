@@ -8,7 +8,6 @@
 #include "midi/midi_output.h"
 #include "playback/chase.h"
 #include "rack/rack_node.h"
-#include "supple/base/ascii.h"
 namespace supple::engine::detail {
 namespace {
 enum class ConvertedKind : std::uint8_t { Valid, Ignored, Malformed };
@@ -82,16 +81,26 @@ void leaveOutInput(Plan& plan, std::size_t port) {
     }
 }
 
-Status findPort(HardwareRoute& route, const std::vector<std::string>& ports) {
-    for (std::size_t p = 0; p < std::min(ports.size(), BackendMidi::kMaxPorts); ++p) {
-        if (!ascii::equalsIgnoreCase(ports[p], route.device)) continue;
-        if (route.port >= 0)
-            return Error("engine.midi_port", "MIDI output name is ambiguous",
-                         "/routes/" + route.id.str() + "/to/midi_device",
-                         "rename duplicate MIDI destinations before starting the engine");
-        route.port = static_cast<int>(p);
+// Finds the routes' ports. One to a name that several share becomes a route to each of them.
+void findPorts(Plan& plan, const std::vector<std::string>& ports,
+               const std::vector<std::string>& named) {
+    static_assert(BackendMidi::kMaxPorts < 64);
+    constexpr std::uint64_t kOurs = (std::uint64_t{1} << BackendMidi::kMaxPorts) - 1;
+    for (std::size_t i = 0; i < plan.hardwareMidi.size(); ++i) {
+        auto mask = midiOutputPorts(ports, plan.hardwareMidi[i]->device, named) & kOurs;
+        if (!mask) continue;
+        plan.hardwareMidi[i]->port = std::countr_zero(mask);
+        while (mask &= mask - 1) {
+            auto copy = std::make_shared<HardwareRoute>(*plan.hardwareMidi[i]);
+            copy->port = std::countr_zero(mask);
+            const auto after = static_cast<std::ptrdiff_t>(++i);
+            plan.hardwareMidi.insert(plan.hardwareMidi.begin() + after, std::move(copy));
+            for (auto& bank : plan.mix->banks) {
+                const auto same = bank.hardware[i - 1];
+                bank.hardware.insert(bank.hardware.begin() + after, same);
+            }
+        }
     }
-    return okStatus();
 }
 
 // The route's delay, and its mutes on the clock of what it taps. `latency`: its port's.
@@ -119,8 +128,8 @@ void placeRoute(Plan& plan, HardwareRoute& route, std::int64_t latency) {
 
 }  // namespace
 
-Status prepareHardwareMidi(Plan& plan, const Backend& backend, const MidiPortPreferences& inputs,
-                           const MidiPortPreferences& outputs) {
+Status prepareHardwareMidi(Plan& plan, const model::Session& session, const Backend& backend,
+                           const MidiPortPreferences& inputs, const MidiPortPreferences& outputs) {
     const auto& sources = backend.midi().inputs().names;
     const auto& ports = backend.midi().outputs().names;
     const auto latencies = backend.midiOutputLatency();
@@ -130,6 +139,7 @@ Status prepareHardwareMidi(Plan& plan, const Backend& backend, const MidiPortPre
         plan.midiOutputsSettings[p] = midiPortSettings(outputs, p < ports.size() ? ports[p] : "");
         if (!plan.midiInputsSettings[p].enabled) leaveOutInput(plan, p);
     }
+    findPorts(plan, ports, midiPortNames(session, true));
     if (plan.hardwareMidi.size() > kHardwareMidiRoutes)
         return Error("engine.midi_budget", "too many hardware MIDI routes", "/routes",
                      "use at most 256 hardware MIDI routes");
@@ -140,7 +150,6 @@ Status prepareHardwareMidi(Plan& plan, const Backend& backend, const MidiPortPre
         route.sourceId = node.id;
         if (route.rackNotes >= 0)
             route.noteOutId = node.rack->notesOut[static_cast<std::size_t>(route.rackNotes)].id;
-        SUPPLE_TRY(findPort(route, ports));
         if (route.port < 0) {
             plan.warnings.push_back(route.id.str() + ": MIDI output " + route.device +
                                     " is absent; connect it and restart the engine");
@@ -349,7 +358,8 @@ bool HardwareMidiRuntime::placeRoutes(const Plan& plan, bool boundary) SUPPLE_RT
         const bool reset = outputs_[static_cast<std::size_t>(route.port)].resetOnStop;
         const auto active = slots_.begin() + static_cast<std::ptrdiff_t>(activeCount_);
         const auto found = std::find_if(slots_.begin(), active, [&](std::uint16_t slot) SUPPLE_RT {
-            return !routes_[slot].ending && routes_[slot].key.id == route.id.n;
+            return !routes_[slot].ending && routes_[slot].key.id == route.id.n &&
+                   routes_[slot].key.port == route.port;
         });
         if (found == active) {
             if (activeCount_ == kHardwareMidiRoutes) {

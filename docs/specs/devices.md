@@ -117,7 +117,12 @@ after those, and closing waits for them, at most 250 ms. Only our own ports are 
 **Two devices of one name** get a number each on macOS and Windows, "Keys (1)" and "Keys (2)" (`numberMidiPorts`); JACK's
 names are unique. The numbers follow what the system knows the devices by: CoreMIDI's unique ids, or the device interface
 WinMM names, which holds the serial number or the socket. So a device has the same number at every start, among its inputs
-and its outputs, as long as both are connected; one alone has the plain name. A route to "Keys" reaches both.
+and its outputs, as long as both are connected; one alone has the plain name.
+
+- A track or route set to "Keys" reaches both.
+- One set to "Keys (2)" gets the one that is there when it is alone. If several ask for it, it goes to the one that names
+  it plainly, or else to the lowest number (`midiInputPorts`), so two tracks set to two devices don't both record the one.
+  By its name nobody can tell which of the two it is.
 
 ## Settings of a port
 
@@ -128,7 +133,8 @@ belong to the computer, so a project moved to another one keeps no trace of them
 - A port is set up by a part of its name while it is there, and by its recorded name when it isn't. A name that fits
   two is refused.
 - One of several ports with one name is set up by the record of that name until it has its own, which begins as
-  a copy.
+  a copy. A port that is alone with its name goes by the only numbered record there is, except that it is on: which of
+  the two devices was switched off, its name doesn't say.
 - A record at its defaults is removed. A field a later version added stays.
 - **A damaged record is skipped, not lost:** it is reported in `midi.inputs.get` or `midi.outputs.get`, and written back as
   it was until someone corrects it.

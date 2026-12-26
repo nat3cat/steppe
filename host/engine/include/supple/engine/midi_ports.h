@@ -9,6 +9,9 @@
 #include <vector>
 #include "supple/base/result.h"
 #include "supple/json/value.h"
+namespace supple::model {
+struct Session;
+}
 namespace supple::engine {
 // Machine preferences, keyed by the backend's immutable port name. The JSON
 // record is retained, so members a later version adds survive edits. One
@@ -31,7 +34,9 @@ struct MidiPortSettings {
 bool midiPortRecordIdle(const json::Value& record);
 using MidiPortPreferences = std::map<std::string, json::Value, std::less<>>;
 // What sets a port up: its own record or, for one of several that share a name, the
-// record of that name. Null: neither.
+// record of that name. Null: neither. A port alone with its name goes by the only record
+// there is of a numbered one, but for whether it's on: the port switched off may be the
+// one that is gone.
 const json::Value* midiPortRecord(const MidiPortPreferences&, std::string_view name);
 MidiPortSettings midiPortSettings(const MidiPortPreferences&, std::string_view name);
 // Makes the names of ports different: those that share one get a number each,
@@ -41,6 +46,17 @@ MidiPortSettings midiPortSettings(const MidiPortPreferences&, std::string_view n
 void numberMidiPorts(std::vector<std::string>& names, const std::vector<std::string>& keys);
 // "Keys" for "Keys (2)", and any other name as it is.
 std::string_view midiPortFamily(std::string_view name);
+// What the routes of a project call the devices they listen to or, with `output`, send to.
+std::vector<std::string> midiPortNames(const model::Session&, bool output);
+// The `ports` that `name` means, as bits. An input is named by a part of its name (""
+// and "*": every one), an output by the whole, and a name that several share means each
+// of them. A numbered name that no port has means the port that is alone with that name
+// and so has no number, unless one of `names`, the project's, is nearer to it: the plain
+// name or a lower number. Two tracks set to two devices don't both play what is one.
+std::uint64_t midiInputPorts(const std::vector<std::string>& ports, std::string_view name,
+                             const std::vector<std::string>& names);
+std::uint64_t midiOutputPorts(const std::vector<std::string>& ports, std::string_view name,
+                              const std::vector<std::string>& names);
 Result<MidiPortPreferences> parseMidiPortPreferences(const json::Value&, bool output);
 struct MidiPortPreferenceWarning {
     std::string port;  // empty: invalid whole input/output section

@@ -23,10 +23,11 @@ struct HardwareRoute {
     Automation muteCurve, sourceMute;
     VcaControls vcas;
 };
-// Before the plan is published: finds the routes' ports, applies the ports' settings and works out
+// Before the plan is published: finds the routes' ports, where one to a name that several share
+// becomes a route to each, applies the ports' settings and works out
 // each route's delay and the lead they all need.
-Status prepareHardwareMidi(Plan& plan, const Backend& backend, const MidiPortPreferences& inputs,
-                           const MidiPortPreferences& outputs);
+Status prepareHardwareMidi(Plan& plan, const model::Session& session, const Backend& backend,
+                           const MidiPortPreferences& inputs, const MidiPortPreferences& outputs);
 // The lead (frames) the plan needs, or would need with output `port`'s offset at `offsetMs` (a port
 // of 16 or more: the plan's offsets).
 std::int64_t hardwareMidiLead(const Plan& plan, std::size_t port = BackendMidi::kMaxPorts,

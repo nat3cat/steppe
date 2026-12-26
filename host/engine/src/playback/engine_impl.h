@@ -495,7 +495,7 @@ struct Engine::Impl {
                                                     bool keepStretch);
     // True when an instance was replaced: the plan is to be built again.
     bool restartChanged(const detail::Plan& plan);
-    void connectMidiPorts(detail::Plan& plan);
+    void connectMidiPorts(detail::Plan& plan, const model::Session& session);
     void giveRings(detail::Plan& plan);  // and what the recorder takes from it
     // A value: its rate sources could only be prepared for a seek there, which
     // is to follow the plan.

@@ -861,6 +861,80 @@ TEST_CASE("hardware MIDI: ports that share a name are numbered by what the syste
     }
 }
 
+TEST_CASE("hardware MIDI: a numbered name means the one device there is of that name") {
+    const std::vector<std::string> alone{"Pads", "Keys"}, both{"Keys (1)", "Keys (2)"};
+    for (const auto ports : {midiInputPorts, midiOutputPorts}) {
+        CHECK(ports(alone, "keys (2)", {"Keys (2)"}) == 0b10u);
+        CHECK(ports(both, "Keys (2)", {"Keys (2)"}) == 0b10u);
+        CHECK(ports(both, "Keys", {"Keys"}) == 0b11u);
+        // Not one of two others, nor a device whose own name ends in a number.
+        CHECK(ports({"Keys (1)", "Keys (3)"}, "Keys (2)", {"Keys (2)"}) == 0u);
+        CHECK(ports({"Keys", "Keys (1)"}, "Keys (2)", {"Keys (2)"}) == 0u);
+        CHECK(ports(alone, "Keys (a)", {"Keys (a)"}) == 0u);
+        // One track has it: the one that names it plainly, or else the lowest number.
+        CHECK(ports(alone, "Keys (2)", {"Keys (2)", "Keys (1)"}) == 0u);
+        CHECK(ports(alone, "Keys (1)", {"Keys (2)", "Keys (1)"}) == 0b10u);
+        CHECK(ports(alone, "Keys (1)", {"KEYS", "Keys (1)"}) == 0u);
+        CHECK(ports(alone, "Keys", {"Keys", "Keys (1)"}) == 0b10u);
+        CHECK(ports(alone, "Keys (1)", {"Pads", "Keys (1)"}) == 0b10u);
+    }
+    // An input is named by a part, and one that listens to all of them claims none.
+    CHECK(midiInputPorts(alone, "Keys (2)", {"key", "Keys (2)"}) == 0u);
+    CHECK(midiInputPorts(alone, "Keys (2)", {"*", "", "Keys (2)"}) == 0b10u);
+    CHECK(midiInputPorts(alone, "*", {"*"}) == 0b11u);
+    CHECK(midiOutputPorts(both, "Key", {"Key"}) == 0u);
+}
+
+TEST_CASE("hardware MIDI: a route plays on every port that shares its name") {
+    for (const bool anticipative : {false, true})
+        for (const char* wanted : {"keys", "Keys (2)"}) {
+            CAPTURE(anticipative);
+            CAPTURE(wanted);
+            Session base;
+            model::EditTxn edit(base.value, 2);
+            edit.modify<model::Route>(base.route, [&](auto& r) { r.to.midiDevice = wanted; });
+            const auto session = requireValue(edit.commit());
+            const bool both = std::string_view(wanted) == "keys";
+            auto [pool, media, backend, engine] =
+                ManualRig({.anticipative = anticipative,
+                           .renderBlock = 64,
+                           .renderAheadMs = 10,
+                           .workers = 0},
+                          {.blockSize = 64, .midiOutputs = true},
+                          {.midiOutputPorts = {"Keys (1)", "Pads", "Keys (2)"}});
+            REQUIRE(engine.load(session));
+            for (const auto& warning : engine.warnings()) {
+                CAPTURE(warning);
+                CHECK(warning.find("absent") == std::string::npos);
+            }
+            engine.play();
+            run(engine, backend, anticipative, 100);
+            std::vector<std::vector<std::int64_t>> on(3), off(3);
+            const auto listen = [&] {
+                for (auto* lists : {&on, &off})
+                    for (auto& list : *lists) list.clear();
+                for (const auto& e : backend.midiCapture()) {
+                    if (e.event.bytes[0] == 0x94) on[e.event.port].push_back(e.frame);
+                    if (e.event.bytes[0] == 0x84) off[e.event.port].push_back(e.frame);
+                }
+            };
+            listen();
+            CHECK(on[0].size() == (both ? 1 : 0));
+            CHECK(on[1].empty());
+            CHECK(on[2].size() == 1);
+            if (both) CHECK(on[0] == on[2]);
+            // Each of them is released, by a mute too.
+            model::EditTxn mute(session, 3);
+            mute.modify<model::Route>(base.route, [&](auto& r) { r.mute = true; });
+            REQUIRE(engine.load(requireValue(mute.commit())));
+            run(engine, backend, anticipative, 100);
+            listen();
+            CHECK(off[0].size() == on[0].size());
+            CHECK(off[2].size() == 1);
+            engine.stop();
+        }
+}
+
 TEST_CASE("hardware MIDI: a numbered port is set up by its name's record until it has its own") {
     const engine_fixture::ProcessTempDir dir("midi-numbered-", true);
     AppOptions options;
@@ -897,6 +971,69 @@ TEST_CASE("hardware MIDI: a numbered port is set up by its name's record until i
     CHECK(settings("Keys (1)").clock);
     CHECK(midiPortSettings(loadMidiPorts(options.midiPortsFile).outputs, "Keys (2)") ==
           MidiPortSettings{});
+    app->stopEngine();
+}
+
+TEST_CASE("hardware MIDI: the routing grid shows a shared name at each of its ports") {
+    const engine_fixture::ProcessTempDir dir("midi-grid-", true);
+    AppOptions options;
+    options.workdir = dir.path;
+    auto app = requireValue(EngineApp::create(options));
+    EngineRegistry registry;
+    cmd::Dispatcher bus(registry, *app);
+    const auto run = [&](const char* command, const char* args) {
+        return requireValue(bus.execute(
+            {command, json::parse(args).value(), {cmd::Origin::Type::Test, "test", {}}}));
+    };
+    run("track.add", R"({"name":"Keys"})");
+    run("route.add", R"({"from":"tr_1","to_midi":"Keys","midi":{}})");
+    run("route.add", R"x({"from":"tr_1","to_midi":"Pads (2)","midi":{}})x");
+    run("track.set", R"x({"track":"tr_1","record_midi":"Pads (2)"})x");
+    DummyBackend backend(
+        {.midiOutputPorts = {"Keys (1)", "Keys (2)", "Pads"}, .midiPorts = {"Pads"}});
+    REQUIRE(app->startEngine(backend, {.midiInputs = true, .midiOutputs = true}));
+    const auto grid = run("route.matrix", R"({"mode":"hardware_midi"})");
+    std::vector<std::string> ends, ports;
+    for (const auto& send : grid.find("sends")->asArray())
+        ends.push_back(send.find("from")->asString() + " > " + send.find("to")->asString());
+    CHECK(ends == std::vector<std::string>{"tr_1 > midi_out:Keys (1)", "tr_1 > midi_out:Keys (2)",
+                                           "tr_1 > midi_out:Pads", "midi_in:Pads > tr_1"});
+    for (const auto& end : grid.find("destinations")->asArray())
+        if (end.find("kind")->asString() == "midi_output")
+            ports.push_back(end.find("name")->asString());
+    // No row for a device that is missing: each name has its ports.
+    CHECK(ports == std::vector<std::string>{"Keys (1)", "Keys (2)", "Pads"});
+    app->stopEngine();
+}
+
+TEST_CASE("hardware MIDI: a port alone with its name goes by the record of the numbered one") {
+    const engine_fixture::ProcessTempDir dir("midi-alone-", true);
+    AppOptions options;
+    options.workdir = dir.path;
+    options.midiPortsFile = dir.path / "midi_ports.json";
+    REQUIRE(writeFileAtomic(options.midiPortsFile,
+                            R"x({"schema":"supple.midi_ports/1.0","midi_outputs":{
+            "Keys (2)":{"offset_ms":4,"clock":true,"enabled":false},
+            "Pads (1)":{"offset_ms":1},"Pads (2)":{"offset_ms":2}}})x"));
+    auto app = requireValue(EngineApp::create(options));
+    const auto settings = [&](const char* name) {
+        return midiPortSettings(app->midiOutputsPreferences(), name);
+    };
+    CHECK(settings("Keys").offsetMs == 4);
+    CHECK(settings("Keys").clock);
+    CHECK(settings("Keys").enabled);  // the one switched off may be the one that is gone
+    CHECK_FALSE(settings("Keys (2)").enabled);
+    CHECK(settings("Pads") == MidiPortSettings{});  // nobody knows which it is
+
+    DummyBackend backend({.midiOutputPorts = {"Keys"}});
+    REQUIRE(app->startEngine(backend, {.midiOutputs = true}));
+    REQUIRE(app->setMidiPort(true, "Keys", json::Value::object({{"offset_ms", 0}})));
+    CHECK(settings("Keys").offsetMs == 0);
+    CHECK(settings("Keys").clock);  // began as a copy
+    CHECK(settings("Keys").enabled);
+    REQUIRE(app->setMidiPort(true, "Keys", json::Value::object({{"clock", false}})));
+    CHECK(settings("Keys") == MidiPortSettings{});  // its own, though at every default
+    CHECK(settings("Keys (2)").offsetMs == 4);
     app->stopEngine();
 }
 
