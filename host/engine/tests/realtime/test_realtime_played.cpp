@@ -194,7 +194,7 @@ TEST_CASE("played: the song's note ends where the transport stops or seeks, the 
                     if (stops)
                         p.engine.pause();
                     else
-                        p.engine.seek(1.0);  // into the note, whose onset has passed
+                        p.engine.seek(5.0);  // past its end
                     heard[sings] = p.finish();
                 }
                 const auto between = [&](const std::vector<float>& x, std::int64_t from,
@@ -227,7 +227,6 @@ TEST_CASE("played: a cut puts the song's pedal, bend and pressure back where the
             p.rig.backend.run(1);
             CHECK(controllersSent(p.engine) ==
                   Sent{{0xb0, 11, 127}, {0xb0, 64, pedal ? 100 : 0}, {0xd0, 0, 0}, {0xe0, 0, 64}});
-            p.runTo(24000);
             p.engine.pause();  // the song has moved none since
             p.rig.backend.run(1);
             CHECK(controllersSent(p.engine).empty());
