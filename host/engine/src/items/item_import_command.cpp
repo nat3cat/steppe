@@ -160,11 +160,16 @@ void registerItemImport(cmd::Registry& registry) {
                             .range(1, std::numeric_limits<int>::max())
                             .doc("Start at this bar (1-based)."))
                  .build();
-    c.errors = {{"track.unknown", "no such track", "see track.list"},
-                {"media.changed", "a file was written to while it was imported",
-                 "import it again when it is finished"},
-                {"import.stale", "another project or branch was opened meanwhile",
-                 "import the files again where they belong"}};
+    c.errors =
+        withImportErrors({{"track.unknown", "no such track", "see track.list"},
+                          {"track.strip_type", "the track is a buss, or MIDI goes to a master",
+                           "name a channel, or leave track out"},
+                          {"media.changed", "a file was written to while it was imported",
+                           "import it again when it is finished"},
+                          {"media.write", "the project's copy of a file cannot be read back",
+                           "check the project's media folder"},
+                          {"import.stale", "another project or branch was opened meanwhile",
+                           "import the files again where they belong"}});
     c.examples = {{"Two stems from the start, on tracks of their own",
                    j(R"({"files": ["stems/drums.wav", "stems/bass.wav"]})"),
                    j(R"({"job": "<any>"})"), "song"}};

@@ -13,15 +13,19 @@
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
+#include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "app_test_support.h"
+#include "declared_errors.h"
 #include "job_gate.h"
 #include "supple/model/schemas.h"
 
 using namespace app_test;
+using namespace engine_fixture;
 
 namespace {
 
@@ -295,6 +299,41 @@ TEST_CASE("MIDI files are imported beside audio, and where they go is checked at
     const auto buss = std::find_if(tracks.begin(), tracks.end(),
                                    [](const auto& e) { return e.value->name == "Sum"; });
     CHECK_FALSE(refused((R"({"track": ")" + (*buss).id.str() + R"("})").c_str()).empty());
+}
+
+TEST_CASE("the commands that import a file declare what reading and copying it answers") {
+    EngineRegistry registry;
+    const std::set<std::string> others = {
+        "file.cancelled",    // a job that is stopped, which has no error
+        "audio.sequential",  // FrameReader's, not a file's description
+        "render.nonfinite",  // new_media.cpp's float WAV, a render's
+        "media.moved",       // a project saved elsewhere meanwhile, where the import begins again
+        "media.conflict",    // media_files.cpp's copy of a whole folder
+        "recover.outside",
+        "recover.not_file",  // its files for a recovery
+        "project.memory",
+        "midi.smf_too_large",  // a file that is written
+        "midi.track_range",    // one track of a file; an import takes them all
+    };
+    std::string undeclared;
+    const auto check = [&](const char* name, const std::map<std::string, std::string>& codes) {
+        const cmd::CommandInfo* info = registry.find(name);
+        REQUIRE(info);
+        for (const auto& [code, file] : codes)
+            if (!others.count(code) && !declares(*info, code))
+                undeclared += std::string(name) + ": " + code + " (" + file + ")\n";
+    };
+    const auto read =
+        codesIn({"libs/audio-file/src/decoder.cpp", "libs/midi/src/smf.cpp",
+                 "host/engine/src/project/media_files.cpp", "libs/core-base/src/sha256.cpp"});
+    CHECK(read.count("audio.format"));
+    CHECK(read.count("midi.smf_invalid"));
+    for (const char* name : {"item.add", "clip.add", "item.import"}) check(name, read);
+    check("item.import", codesIn({"host/engine/src/items/item_import_command.cpp",
+                                  "host/engine/src/project/media_import.cpp",
+                                  "host/engine/src/project/new_media.cpp"}));
+    INFO("undeclared:\n" << undeclared);
+    CHECK(undeclared.empty());
 }
 
 TEST_CASE("what can be imported is told by the extension, in any case") {

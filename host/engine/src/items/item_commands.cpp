@@ -255,10 +255,15 @@ void addItemAdd(cmd::Registry& registry) {
                    .field("warnings", &ItemAddResult::warnings)
                    .field("followed", &ItemAddResult::followed, detail::followedSchema())
                    .build();
-    c.errors = {{"notation.*", "the notation does not compile", "line:col and a hint in the error"},
-                {"item.follow", "follow with a source other than clip",
-                 "follow applies to a clip's copy: give clip, or leave follow out"},
-                {"track.unknown", "no such track", "see track.list"}};
+    c.errors = withImportErrors(
+        {{"notation.*", "the notation does not compile", "line:col and a hint in the error"},
+         {"item.source", "more than one source, or a length with a clip",
+          "give one of notation, audio_file, midi_file or clip"},
+         {"item.follow", "follow with a source other than clip",
+          "follow applies to a clip's copy: give clip, or leave follow out"},
+         {"track.unknown", "no such track", "see track.list"},
+         {"track.strip_type", "the track is a buss, or MIDI goes to a master",
+          "name a channel; a master takes audio only"}});
     c.examples = {
         {"A bass line at bar 1",
          j(R"({"track": "tr_1", "bar": 1, "notation": "voice bass; 1: C2:q r:q C2:q r:q"})"),

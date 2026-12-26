@@ -291,6 +291,7 @@ std::vector<cmd::ErrorSpec> renderErrors(std::string_view which) {
         {"audio.read", "an audio file cannot be read", "check the file"},
         {"audio.decode", "an audio file cannot be decoded", "check the file"},
         {"audio.format", "a format or depth is unsupported", "change outputs"},
+        {"audio.resample", "an audio file has no usable sample rate", "export the file again"},
         {"audio.write", "an audio file cannot be written", "check the disk"},
         {"audio.encode", "an encoder or tag writer failed", "change outputs"},
         {"audio.cancelled", "an encoder was cancelled", "render again"},

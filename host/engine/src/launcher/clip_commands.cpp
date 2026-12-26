@@ -456,26 +456,27 @@ void addClipAdd(cmd::Registry& registry) {
                    .field("length", &ClipAddResult::length)
                    .field("warnings", &ClipAddResult::warnings)
                    .build();
-    c.errors = {{"clip.track", "the track is not a channel", "put clips on a channel"},
-                {"scene.unknown", "no such scene", "see scene.list, or add one with scene.add"},
-                {"clip.occupied", "the cell holds a clip", "choose an empty cell"},
-                {"clip.source", "more than one source",
-                 "give one of notation, audio_file, "
-                 "midi_file or item"},
-                {"clip.mixed", "the item holds MIDI and audio takes", "copy one kind"},
-                {"clip.unsupported", "a warped take", "reset its warp first"},
-                {"clip.limit", "the project has 16384 clips", "remove clips first"},
-                {"clip.context_args", "context and context_at together",
-                 "give one: the text, or a place to read"},
-                {"clip.context_syntax", "the context text does not read",
-                 "write a lead sheet in clip bars: 1: key D minor {Dm}:w"},
-                {"clip.context_range", "a context point at or past the clip's end",
-                 "move it earlier or lengthen the clip"},
-                {"clip.context_audio", "a chord, or a key after the start, on an audio clip",
-                 "an audio clip's context is a key at the start of bar 1"},
-                {"clip.no_key", "follow without a key at the clip's start",
-                 "give the clip a context with a key at its start"},
-                {"clip.follow_audio", "follow on an audio clip", "follow is for MIDI clips"}};
+    c.errors = withImportErrors(
+        {{"clip.track", "the track is not a channel", "put clips on a channel"},
+         {"scene.unknown", "no such scene", "see scene.list, or add one with scene.add"},
+         {"clip.occupied", "the cell holds a clip", "choose an empty cell"},
+         {"clip.source", "more than one source",
+          "give one of notation, audio_file, "
+          "midi_file or item"},
+         {"clip.mixed", "the item holds MIDI and audio takes", "copy one kind"},
+         {"clip.unsupported", "a warped take", "reset its warp first"},
+         {"clip.limit", "the project has 16384 clips", "remove clips first"},
+         {"clip.context_args", "context and context_at together",
+          "give one: the text, or a place to read"},
+         {"clip.context_syntax", "the context text does not read",
+          "write a lead sheet in clip bars: 1: key D minor {Dm}:w"},
+         {"clip.context_range", "a context point at or past the clip's end",
+          "move it earlier or lengthen the clip"},
+         {"clip.context_audio", "a chord, or a key after the start, on an audio clip",
+          "an audio clip's context is a key at the start of bar 1"},
+         {"clip.no_key", "follow without a key at the clip's start",
+          "give the clip a context with a key at its start"},
+         {"clip.follow_audio", "follow on an audio clip", "follow is for MIDI clips"}});
     c.examples = {
         {"A chorus bass line",
          j(R"({"track": "tr_1", "scene": "sc_2", "notation": "voice bass; 1: C2:h G2:h"})"),

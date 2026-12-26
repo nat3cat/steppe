@@ -12,6 +12,7 @@
 #include "project/new_media.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/result.h"
+#include "supple/cmd/bus.h"
 #include "supple/engine/known_hashes.h"
 #include "supple/model/session.h"
 
@@ -75,5 +76,8 @@ struct MidiFileImport {
 };
 Result<MidiFileImport> readMidiFile(EngineApp& app, const model::Session& s,
                                     const std::string& path, double atBeat);
+
+// `own`, a command's errors, and what reading an audio or a MIDI file into the project answers.
+std::vector<cmd::ErrorSpec> withImportErrors(std::vector<cmd::ErrorSpec> own);
 
 }  // namespace supple::engine

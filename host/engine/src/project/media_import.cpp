@@ -192,4 +192,22 @@ Result<MidiFileImport> readMidiFile(EngineApp& app, const model::Session& s,
     return out;
 }
 
+std::vector<cmd::ErrorSpec> withImportErrors(std::vector<cmd::ErrorSpec> own) {
+    const std::vector<cmd::ErrorSpec> shared = {
+        {"audio.open", "an audio file cannot be opened", "check the path"},
+        {"audio.read", "an audio file cannot be read", "check that the file is readable"},
+        {"audio.decode", "an audio file is damaged", "export it again where it was made"},
+        {"audio.format", "a file is in no audio format that can be read",
+         "convert it to WAV, AIFF, FLAC, MP3 or Ogg Vorbis"},
+        {"media.missing", "a file is not there", "check the path"},
+        {"media.copy", "a file cannot be copied into the project's media folder",
+         "check that the folder is writable, with free space"},
+        {"midi.smf_invalid", "a MIDI file is damaged, or of format 2 or SMPTE time",
+         "export it as format 0 or 1 with PPQ timing"},
+        {"file.*", "a file cannot be read, or the project's copy of it written",
+         "check the path, the permissions and the free space"}};
+    own.insert(own.end(), shared.begin(), shared.end());
+    return own;
+}
+
 }  // namespace supple::engine
