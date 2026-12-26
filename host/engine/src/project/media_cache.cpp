@@ -101,13 +101,19 @@ Result<std::shared_ptr<const audio::AudioData>> whole(
     return std::shared_ptr<const audio::AudioData>(std::move(data));
 }
 
-// A file made for this source, kept for as long as it may be read.
+// A file made for this source, kept for as long as it may be read. Somebody else
+// may delete it all the same: then it only has to be made again.
 class ConvertedPages final : public detail::PageSource {
   public:
     ConvertedPages(detail::AudioFile file, std::unique_ptr<FilePages> pages)
         : file_(std::move(file)), pages_(std::move(pages)) {}
     Status read(std::int64_t first, std::size_t count, float* const* out) override {
-        return pages_->read(first, count, out);
+        auto done = pages_->read(first, count, out);
+        std::error_code ec;
+        if (!done && !std::filesystem::exists(*file_, ec))
+            return Error("media.cache", "converted audio was deleted: " + file_->string(), {},
+                         "try again: it is made again from the source");
+        return done;
     }
     void close() override { pages_->close(); }
 
@@ -715,13 +721,20 @@ Result<std::vector<MediaCache::Audio>> MediaCache::warp(const Bundle& bundle, do
     return out;
 }
 
+bool PreparedSources::readable() const {
+    return std::none_of(takes.begin(), takes.end(), [](const auto& take) {
+        const auto& audio = take.second.data;
+        return audio && audio->stream() && audio->stream()->failed();
+    });
+}
+
 Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     const model::Session& s, const std::filesystem::path& dir, double rate,
     const std::function<bool()>& cancelled) {
     dsp::DenormalGuard denormals;
     auto key = sourcePreparationKey(s, dir, rate);
     if (!key) return key.error();
-    if (prepared_ && prepared_->key == *key) return prepared_;
+    if (prepared_ && prepared_->key == *key && prepared_->readable()) return prepared_;
     const auto stopped = [&] { return cancelled && cancelled(); };
     auto out = std::make_shared<PreparedSources>();
     out->key = *key;

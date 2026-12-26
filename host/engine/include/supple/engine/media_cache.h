@@ -71,6 +71,8 @@ struct PreparedSources {
     double sampleRate = 0;
     model::Session session;  // immutable provenance for source-dependent edits
     std::map<model::Id, PreparedSource> takes;
+    // False once reading one of them from the disk has failed.
+    bool readable() const;
 };
 Result<std::string> sourcePreparationKey(const model::Session& session,
                                          const std::filesystem::path& directory, double rate);

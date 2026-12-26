@@ -316,44 +316,100 @@ TEST_CASE("audio that can no longer be read is reported once, silent, and holds 
     }
 }
 
-TEST_CASE("the app says once that audio can no longer be read") {
-    SlowDisk disk("supple-disk-told-");
-    // The app makes its media cache itself, with the defaults.
-    struct Defaults {
-        MediaCacheOptions before = MediaCacheTestAccess::defaults();
-        ~Defaults() { MediaCacheTestAccess::defaults() = before; }
-    } restored;
-    MediaCacheTestAccess::defaults() = disk.streamed();
-    const fs::path& folder = disk.folder.path;
-    REQUIRE(writeFileAtomic(folder / "song.json",
-                            model::serializeProject(session(folder, {{"a.wav", 12}}))));
-    AppOptions options;
-    options.workdir = folder;
-    auto app = engine_fixture::createApp(options);
-    REQUIRE(app->open(folder / "song.json"));
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    REQUIRE(app->startEngine(backend, {.sampleRate = kRate, .blockSize = kBlock},
-                             {.anticipative = false}));
-    const auto play = [&](double seconds) {
+namespace {
+// An app that plays a project from a disk of the test's.
+struct PlayingApp {
+    PlayingApp(SlowDisk& from, const model::Session& project) : disk(from) {
+        // The app makes its media cache itself, with the defaults.
+        MediaCacheTestAccess::defaults() = disk.streamed();
+        const fs::path& folder = disk.folder.path;
+        REQUIRE(writeFileAtomic(folder / "song.json", model::serializeProject(project)));
+        AppOptions options;
+        options.workdir = folder;
+        app = engine_fixture::createApp(options);
+        REQUIRE(app->open(folder / "song.json"));
+        REQUIRE(app->startEngine(backend, {.sampleRate = kRate, .blockSize = kBlock},
+                                 {.anticipative = false}));
+        prepared();
+        REQUIRE(app->transport().play());
+    }
+    ~PlayingApp() {
+        app->stopEngine();
+        app.reset();
+        MediaCacheTestAccess::defaults() = before;
+    }
+    void prepared() {
+        while (app->engineStatus().preparingAudio) app->tick();
+    }
+    // The errors told meanwhile.
+    std::vector<std::string> play(double seconds) {
         std::vector<std::string> errors;
         for (int i = 0; i < static_cast<int>(seconds * kRate / kBlock); ++i) {
             backend.run(1);
             disk.settle();
             app->tick();
+            prepared();
             for (const auto& [topic, payload] : app->takeEvents())
                 if (topic == "engine.error") errors.push_back(json::writeCompact(payload));
         }
         return errors;
-    };
-    while (app->engineStatus().preparingAudio) app->tick();
-    REQUIRE(app->transport().play());
-    CHECK(play(.5).empty());
-    const fs::path file = folder / "media" / "a.wav";
+    }
+    float peak(double from, double to) const {
+        const auto& out = backend.capture().channels[0];
+        const auto at = [](double seconds) {
+            return static_cast<std::ptrdiff_t>(std::llround(seconds * kRate));
+        };
+        REQUIRE(out.size() >= static_cast<std::size_t>(at(to)));
+        float most = 0;
+        for (auto f = at(from); f < at(to); ++f)
+            most = std::max(most, std::abs(out[static_cast<std::size_t>(f)]));
+        return most;
+    }
+
+    MediaCacheOptions before = MediaCacheTestAccess::defaults();
+    SlowDisk& disk;
+    DummyBackend backend{{.mode = DummyBackend::Mode::Manual,
+                          .captureFrames = static_cast<std::int64_t>(20 * kRate)}};
+    std::unique_ptr<EngineApp> app;
+};
+}  // namespace
+
+TEST_CASE("the app says once that audio can no longer be read, and tries again at the next edit") {
+    SlowDisk disk("supple-disk-told-");
+    PlayingApp playing(disk, session(disk.folder.path, {{"a.wav", 12}}));
+    CHECK(playing.play(.5).empty());
+    const fs::path file = disk.folder.path / "media" / "a.wav";
     fs::last_write_time(file, fs::last_write_time(file) + std::chrono::hours(1));
-    const auto errors = play(6);
+    const auto errors = playing.play(6);
     REQUIRE(errors.size() == 1);
     CHECK(errors[0].find("engine.media_changed") != std::string::npos);
-    app->stopEngine();
+    CHECK(playing.peak(5.5, 6.5) == 0);
+
+    const auto edit =
+        playing.app->beginTransaction({cmd::Origin::Type::Test, "unit", ""}, "Rename");
+    REQUIRE(edit);
+    playing.app->txn().modify<model::Track>(model::kMaster, [](auto& x) { x.name = "Out"; });
+    REQUIRE(playing.app->commitTransaction(*edit));
+    CHECK(playing.play(2).empty());
+    CHECK(playing.peak(7.5, 8.5) > .1);
+}
+
+TEST_CASE("converted audio that somebody deletes while it plays is made again") {
+    SlowDisk disk("supple-disk-converted-");
+    model::EditTxn t(session(disk.folder.path, {{"a.wav", 8, false, .5}}), 1);
+    for (const auto& take : t.base().takes)
+        t.modify<model::Take>(take.id, [](model::Take& x) { x.preservePitch = true; });
+    PlayingApp playing(disk, t.commit().value());
+    CHECK(playing.play(.5).empty());
+
+    const fs::path cache = disk.folder.path / "cache";
+    disk.reader->pause();  // it has closed its files
+    REQUIRE_FALSE(fs::is_empty(cache));
+    fs::remove_all(cache);
+    disk.reader->resume({}, {});
+    CHECK(playing.play(8).empty());
+    CHECK_FALSE(fs::is_empty(cache));
+    CHECK(playing.peak(7, 8) > .1);
 }
 
 TEST_CASE("a render whose audio can no longer be read fails instead of being silent") {

@@ -23,7 +23,8 @@ bool PlanMedia::ready(const model::Session& s, const fs::path& folder, double ra
         memo_ =
             KeyMemo{s.items, s.takes, s.media, s.project, s.timeMap, folder, rate, std::move(*key)};
     }
-    if (!preparing() && cache_.sources() && cache_.sources()->key == memo_->key) return true;
+    const auto& sources = cache_.sources();
+    if (!preparing() && sources && sources->key == memo_->key && sources->readable()) return true;
     if (pending_ == memo_->key) return false;
     if (!job_)
         job_ = std::make_unique<Job>(
