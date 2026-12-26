@@ -1845,6 +1845,54 @@ TEST_CASE("a take's instrument counts the notes its block has no room for") {
     instance->stopProcessing();
 }
 
+// A pedal of the take would hold the notes that the track's instrument plays.
+TEST_CASE("a take with its own instrument keeps its controllers from the track's") {
+    auto pool = makePool();
+    model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
+    const auto track = addTrack(edit, "Two takes");
+    const auto shared = addFx(edit, track, "com.suppleaudio.test.edge");
+    model::FxInstance synth;
+    synth.plugin.id = "com.suppleaudio.test.edge";
+    const auto own = edit.create(synth);
+    const auto lay = [&](std::vector<Id> chain, midi::Control control) {
+        model::MidiSource src;
+        src.sequence.ppq = 960;
+        src.sequence.length = 960;
+        src.sequence.controls = {control};
+        model::Take take;
+        take.chain = std::move(chain);
+        take.source = edit.create(src);
+        const auto tk = edit.create(take);
+        model::Item item;
+        item.track = track;
+        item.length = 1.0;
+        item.takes = {tk};
+        item.activeTake = tk;
+        edit.create(item);
+    };
+    lay({own}, {0, midi::ControlKind::CC, 0, 64, 127});
+    lay({}, {0, midi::ControlKind::CC, 0, 1, 80});
+    const auto session = commit(edit);
+    auto plan = detail::compile(session, pool, 0, 64).value();
+    REQUIRE(detail::prepare(plan, session));
+    for (const auto fx : {shared, own}) REQUIRE(pool.find(fx)->startProcessing());
+    REQUIRE(detail::processBlock(plan, 0, 64));
+    const auto& node =
+        *std::find_if(plan.nodes.begin(), plan.nodes.end(), [&](auto& n) { return n.id == track; });
+    const auto controllers = [](const std::vector<host::Event>& events) {
+        std::vector<int> out;
+        for (const auto& e : events)
+            if (e.kind == host::Event::Kind::Midi) out.push_back(e.midi[1]);
+        std::ranges::sort(out);
+        return out;
+    };
+    REQUIRE(node.takeChains.size() == 1);
+    CHECK(controllers(node.takeChains[0].chain[0].blockEvents) == std::vector<int>{64});
+    CHECK(controllers(node.chain[0].blockEvents) == std::vector<int>{1});
+    CHECK(controllers(node.midiPreFx) == std::vector<int>{1, 64});  // its sends carry both
+    for (const auto fx : {shared, own}) pool.find(fx)->stopProcessing();
+}
+
 TEST_CASE("voice tracking overflow drops onsets before DSP and keeps loop releases addressable") {
     auto pool = makePool();
     model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
