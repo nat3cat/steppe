@@ -171,7 +171,7 @@ Result<Session> EditTxn::commit(Source source) {
     SUPPLE_TRY(updateViews());
     if (!copiedPeers_.empty()) linkCopiedPeers(*this, Session(draft_), copiedPeers_);
     SUPPLE_TRY(checkStructure(draft_, editValidated_, source));
-    SUPPLE_TRY(validateFrozenEdit(base_, draft_));
+    if (source != Source::Migration) SUPPLE_TRY(validateFrozenEdit(base_, draft_));
     return draft_;
 }
 

@@ -306,7 +306,9 @@ class EditTxn {
 
     // Commands surface strip errors with the offending argument and a remedy.
     // Direct model callers get invariant errors. Either way the txn is spent.
-    enum class Source { Model, Command };
+    // A migration may change what a frozen track was printed from: it writes the same
+    // sound in another way, or the file would not open.
+    enum class Source { Model, Command, Migration };
     Result<Session> commit(Source source = Source::Model);
 
   private:

@@ -150,11 +150,18 @@ TEST_CASE("a take panned before pans were a balance plays each side as loud as i
     CHECK_FALSE(warned(warnings, "project.take_pan"));
     CHECK(opened(file("8", song(R"(,"gain_db":-6)", ""))).takes.find(id)->gainDb == -6);
     CHECK(opened(file("9", song(R"(,"pan":50)", ""))).takes.find(id)->pan == 50);
+    // Silence is as low as a level goes, and next to the middle is the middle.
+    CHECK(opened(file("8", song(R"(,"gain_db":-150,"pan":50)", ""))).takes.find(id)->gainDb ==
+          kSilenceDb);
+    CHECK(opened(file("8", song(R"(,"pan":1e-15)", ""))).takes.find(id)->pan == doctest::Approx(0));
     (void)opened(file("8", song("", R"(,"envelopes":{"en_1":{
         "target":{"object":"tk_1","param":"pan"},
         "points":[{"pos":0,"value":-50},{"pos":4,"value":50}]}})")),
                  &warnings);
     CHECK(warned(warnings, "project.take_pan"));
+    CHECK(std::any_of(warnings.begin(), warnings.end(), [](const schema::Warning& w) {
+        return w.code == "project.take_pan" && w.message.find("tk_1") != std::string::npos;
+    }));
 }
 
 TEST_CASE("a 2.18 file: a clip effect's envelope moves into the clip's own time") {
@@ -301,6 +308,25 @@ TEST_CASE("a 2.31 file: what a loop didn't play of a warp is gone, and it sounds
     CHECK(warnings[0].code == "project.loop_unwarped");
     CHECK(warnings[0].path == "/takes/tk_1/stretch_markers");
     CHECK(warnings[0].message.find("Break") != std::string::npos);
+    // A frozen track plays its print, which was made without them.
+    std::string frozen = sections;
+    const auto replace = [&](std::string_view from, const std::string& to) {
+        const std::size_t at = frozen.find(from);
+        REQUIRE(at != std::string::npos);
+        frozen.replace(at, from.size(), to);
+    };
+    replace(R"("parent":"tr_0"})", R"("parent":"tr_0","freeze":{"source":"md_2",
+        "content_frames":48000,"tail_frames":0,"latency_frames":0,"dependency_hash":"sha256:)" +
+                                       std::string(64, '1') + R"("}})");
+    replace(R"("md":2)", R"("md":3)");
+    replace(R"("media":{)", R"("media":{"md_2":{"path":"print.wav","hash":"sha256:)" +
+                                std::string(64, '2') + R"(","format":"wav",
+        "sample_rate":48000,"channels":2,"frames":48000},)");
+    warnings.clear();
+    const Session printed = opened(file("31", frozen), &warnings);
+    CHECK(printed.tracks.find({Kind::Track, 1})->freeze);
+    CHECK(markers(printed, 1) == 0);
+    CHECK(warned(warnings, "project.loop_unwarped"));
     // Saved by this build, a loop has them because it plays them.
     warnings.clear();
     const Session now = opened(file("32", sections), &warnings);

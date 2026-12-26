@@ -388,6 +388,8 @@ What a file older than a version needs is in `migration.cpp` and nowhere else:
 | 2.2 | anything under `groups` | kept in `extensions`, inactive |
 | 2.4 | a master's route to hardware channels | the master's `hw_output` |
 | 2.9 | a rack whose Out lost its channel to a keyboard | the Out connected again |
+| 2.9 | one pan law, and a loss at every sum | the -3 dB law, with a warning about the level |
+| 2.9 | a take's pan by that law | the balance and gain that sound the same; a warning for one with an envelope |
 | 2.10 | a chain in which one plug-in heard the notes | `chain_midi: instrument`; Notes modules that ignore sends |
 | 2.12 | an audio and a MIDI input on one track | one of them, with a warning |
 | 2.19 | envelopes on a clip's effects in song time | in the clip's own time |

@@ -59,11 +59,10 @@ void migrateChainMidi(json::Value& doc) {
 
 // Before 2.9 a take's pan went by the sin/cos law too, and by none in the middle. It is a balance
 // now, which leaves the near side as it is: each take gets the pan that has the same far side, and
-// the level that the near side had. How many are panned by an envelope, which cannot be told that
-// way.
-std::size_t migrateTakePans(json::Value& doc) {
+// the level that the near side had. Those that an envelope pans, which cannot be told that way.
+std::set<std::string> migrateTakePans(json::Value& doc) {
     auto* takes = doc.asObject().find("takes");
-    if (!takes || !takes->isObject()) return 0;
+    if (!takes || !takes->isObject()) return {};
     for (auto& take : takes->asObject()) {
         const auto* pan = take.value.find("pan");
         const auto* gain = take.value.find("gain_db");
@@ -72,9 +71,11 @@ std::size_t migrateTakePans(json::Value& doc) {
         const double p = std::min(1.0, std::fabs(pan->asDouble()) / 100);
         const double angle = (1 + p) * std::numbers::pi / 4;
         const double nearSide = std::sin(angle), farSide = p < 1 ? std::cos(angle) : 0;
-        take.value["gain_db"] = (gain ? gain->asDouble() : 0) + 20 * std::log10(nearSide);
-        take.value["pan"] =
-            std::copysign(200 / std::numbers::pi * std::acos(farSide / nearSide), pan->asDouble());
+        take.value["gain_db"] =
+            std::max(kSilenceDb, (gain ? gain->asDouble() : 0) + 20 * std::log10(nearSide));
+        // Next to the middle the sides may round to a far one that is louder.
+        take.value["pan"] = std::copysign(
+            200 / std::numbers::pi * std::acos(std::min(1.0, farSide / nearSide)), pan->asDouble());
     }
     std::set<std::string> byEnvelope;
     if (const auto* envelopes = doc.find("envelopes"); envelopes && envelopes->isObject())
@@ -83,7 +84,7 @@ std::size_t migrateTakePans(json::Value& doc) {
                 target && text(target->find("param")) == "pan" &&
                 takes->find(text(target->find("object"))))
                 byEnvelope.insert(text(target->find("object")));
-    return byEnvelope.size();
+    return byEnvelope;
 }
 
 // Before 2.9 there was one pan law, sin/cos, and a loss of 3.5 dB at every sum beside it.
@@ -93,12 +94,20 @@ std::size_t migrateTakePans(json::Value& doc) {
 void migratePanLaw(json::Value& doc, const ProjectWarnings& warn) {
     auto* project = doc.asObject().find("project");
     if (!project || !project->isObject() || project->find("pan_law")) return;
-    if (const std::size_t takes = migrateTakePans(doc); takes > 0)
+    if (const auto takes = migrateTakePans(doc); !takes.empty()) {
+        std::string names;
+        std::size_t named = 0;
+        for (const std::string& take : takes) {
+            if (++named > 10) break;
+            names += (names.empty() ? "" : ", ") + take;
+        }
+        if (takes.size() > 10) names += " and " + std::to_string(takes.size() - 10) + " more";
         warn("project.take_pan",
-             "the project is from before a take's pan was a balance: " + std::to_string(takes) +
-                 (takes == 1 ? " take whose pan has" : " takes whose pans have") +
-                 " an envelope play up to 3 dB louder towards the middle",
+             "the project is from before a take's pan was a balance: with a pan envelope, " +
+                 names + (takes.size() == 1 ? " plays" : " play") +
+                 " up to 3 dB louder towards the middle",
              "/takes");
+    }
     const auto* tracks = doc.find("tracks");
     if (!tracks || !tracks->isObject() ||
         std::none_of(tracks->asObject().begin(), tracks->asObject().end(), [](const auto& t) {
@@ -254,7 +263,7 @@ Result<Session> keepOneInput(Session s, const ProjectWarnings& warn) {
         changed = true;
     }
     if (!changed) return s;
-    return migrated.commit();
+    return migrated.commit(EditTxn::Source::Migration);
 }
 
 // Before 2.19 the points of an envelope on a clip take's FX were timeline
@@ -284,7 +293,7 @@ Result<Session> placeClipEnvelopes(Session s) {
         }
     }
     if (!changed) return s;
-    return migrated.commit();
+    return migrated.commit(EditTxn::Source::Migration);
 }
 
 // Before 2.32 an item that looped played its takes as if they had no stretch
@@ -307,7 +316,7 @@ Result<Session> dropUnheardWarps(Session s, const ProjectWarnings& warn) {
         }
     }
     if (!changed) return s;
-    return migrated.commit();
+    return migrated.commit(EditTxn::Source::Migration);
 }
 
 // Up to 2.8, selecting a keyboard could replace the rack Out's route. Restores
