@@ -505,10 +505,12 @@ TEST_CASE("a 2.32 file: a gain that MIDI didn't have is gone, and it sounds as i
     CHECK(take(old, 3) == -4);
     CHECK(take(old, 4) == 0);
     CHECK(old.clips.find({Kind::Clip, 1})->gainDb == 0);
-    REQUIRE(warnings.size() == 3);
+    REQUIRE(warnings.size() == 4);
     CHECK(warnings[0].code == "project.midi_gain");
     CHECK(warnings[0].path == "/items/it_1/gain_db");
-    CHECK(warnings[2].path == "/clips/cl_1/gain_db");
+    CHECK(warnings[1].path == "/items/it_2/gain_db");  // unless Synth plays no notes
+    CHECK(warnings[1].message.find("Synth") != std::string::npos);
+    CHECK(warnings[3].path == "/clips/cl_1/gain_db");
     // A frozen track plays its print, which was made without it.
     warnings.clear();
     const Session printed = opened(file("32", frozen(sections)), &warnings);
@@ -519,6 +521,86 @@ TEST_CASE("a 2.32 file: a gain that MIDI didn't have is gone, and it sounds as i
     const Session now = opened(file("33", sections), &warnings);
     CHECK(item(now, 1) == -6);
     CHECK(warnings.empty());
+}
+
+TEST_CASE("a 2.32 file: a gain is heard with a take's own instrument, not with its effects") {
+    struct Gains {
+        double item, midi, audio;
+        std::vector<schema::Warning> warnings;
+    };
+    // An audio take and a MIDI take with these plug-ins on one item.
+    const auto gains = [](const std::string& plugins, double itemGain = -6) {
+        std::string chain, fx;
+        int n = 0;
+        for (std::size_t at = 0; at < plugins.size();) {
+            const auto end = std::min(plugins.find(' ', at), plugins.size());
+            std::string id = plugins.substr(at, end - at), offline;
+            if (id.starts_with('-')) offline = R"(,"offline":true)", id.erase(0, 1);
+            const auto name = "\"fx_" + std::to_string(++n) + '"';
+            chain += (n > 1 ? "," : "") + name;
+            fx += (n > 1 ? "," : "") + name + R"(:{"plugin":{"format":"clap","id":")" + id + "\"}" +
+                  offline + "}";
+            at = end + 1;
+        }
+        Gains out;
+        const Session s = opened(file("32", R"(
+            "project":{"name":"Gain","masters":["tr_0"],
+                       "next_ids":{"tp":2,"ts":2,"tr":2,"tk":3,"md":2,"mi":2,"it":2,"fx":9}},
+            "tracks":{"tr_0":{"name":"Master","type":"master","children":["tr_1"]},
+                      "tr_1":{"name":"Keys","type":"channel","parent":"tr_0"}},
+            "items":{"it_1":{"track":"tr_1","position":0,"length":4,"gain_db":)" +
+                                                std::to_string(itemGain) + R"(,
+                             "takes":["tk_1","tk_2"],"active_take":"tk_1"}},
+            "takes":{"tk_1":{"source":"mi_1","gain_db":2,"chain":[)" +
+                                                chain +
+                                                R"(]},
+                     "tk_2":{"source":"md_1"}},
+            "fx":{)" + fx + R"(},
+            "sources":{"media":{"md_1":{"path":"a.wav","hash":"","format":"wav",
+                                        "sample_rate":48000,"channels":1,"frames":96000}},
+                       "midi":{"mi_1":{"sequence":{"ppq":960,"length":3840,"notes":[]}}}})"),
+                                 &out.warnings);
+        out.item = s.items.find({Kind::Item, 1})->gainDb;
+        out.midi = s.takes.find({Kind::Take, 1})->gainDb;
+        out.audio = s.takes.find({Kind::Take, 2})->gainDb;
+        return out;
+    };
+    // Its own effects take no notes, so the track's instrument played them, without a gain.
+    // An instrument that is offline doesn't play them either.
+    for (const char* chain :
+         {"com.suppleaudio.kestrel", "com.suppleaudio.yarrow com.suppleaudio.gain",
+          "-com.suppleaudio.marram", "-some.plugin com.suppleaudio.wren"}) {
+        INFO(chain);
+        const Gains g = gains(chain);
+        CHECK(g.item == 0);
+        CHECK(g.midi == 0);
+        CHECK(g.audio == -6);
+        REQUIRE(g.warnings.size() == 1);
+        CHECK(g.warnings[0].path == "/items/it_1/gain_db");
+        CHECK(g.warnings[0].message.starts_with("removed"));
+    }
+    // Known instruments: nothing changes, and there is nothing to say.
+    for (const char* chain :
+         {"com.suppleaudio.marram", "com.suppleaudio.kestrel com.suppleaudio.dew",
+          "some.plugin com.suppleaudio.music.0123456789abcdef0123456789abcdef"}) {
+        INFO(chain);
+        const Gains g = gains(chain);
+        CHECK(g.item == -6);
+        CHECK(g.midi == 2);
+        CHECK(g.audio == 0);
+        CHECK(g.warnings.empty());
+    }
+    // Nothing in the file says whether this one plays notes.
+    const Gains unknown = gains("com.suppleaudio.kestrel some.plugin");
+    CHECK(unknown.item == -6);
+    CHECK(unknown.midi == 2);
+    REQUIRE(unknown.warnings.size() == 1);
+    CHECK(unknown.warnings[0].code == "project.midi_gain");
+    CHECK(unknown.warnings[0].path == "/items/it_1/gain_db");
+    CHECK(unknown.warnings[0].message.starts_with("kept"));
+    CHECK(unknown.warnings[0].message.find("some.plugin") != std::string::npos);
+    // A gain that comes to nothing changes nothing.
+    CHECK(gains("some.plugin", -2).warnings.empty());
 }
 
 TEST_CASE("a 2.32 file: an own value is known where an envelope had moved it in a saved state") {

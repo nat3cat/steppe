@@ -8,6 +8,9 @@
 #include <numbers>
 #include <set>
 #include <string>
+#include <string_view>
+
+#include <supple/product.h>
 
 #include "project_warnings.h"
 #include "supple/model/audio_warp.h"
@@ -347,44 +350,110 @@ Result<Session> keepWarpStarts(Session s) {
     return migrated.commit(EditTxn::Source::Migration);
 }
 
+// Whether a plug-in plays the notes of the take it is on.
+enum class PlaysNotes : std::uint8_t { No, Yes, Unknown };
+
+// The program's own plug-ins up to 2.32, by the end of their ids. A project doesn't say which
+// plug-ins take notes. It has to open the same on every computer, so those installed here aren't
+// asked: of a plug-in from elsewhere, a script or the script player nothing is known.
+constexpr std::string_view kEffects[] = {
+    "basalt", "bracken",  "cavern",   "cirrus", "eddy",    "estuary", "gain",     "ghyll",
+    "gorse",  "hickory",  "hornbeam", "ibis",   "kestrel", "lichen",  "meridian", "pollia",
+    "rill",   "scree",    "sedge",    "silt",   "sorrel",  "sundew",  "teasel",   "treeline",
+    "umber",  "undertow", "whorl",    "withy",  "wren",    "yarrow"};
+constexpr std::string_view kInstruments[] = {
+    "aurora", "bayou", "cairn",  "canopy", "coppice", "dew",     "drumlin", "firefly",
+    "flint",  "grove", "larch",  "linden", "marram",  "moraine", "pollard", "rime",
+    "rowan",  "shoal", "spruce", "strata", "sundog",  "zephyr"};
+
+static_assert(std::ranges::is_sorted(kEffects) && std::ranges::is_sorted(kInstruments));
+
+PlaysNotes playsNotes(const FxInstance& fx) {
+    if (fx.offline) return PlaysNotes::No;  // not loaded, it plays nothing
+    std::string_view name = fx.plugin.id;
+    constexpr std::string_view vendor = product::kVendorId;
+    if (fx.plugin.format != "clap" || !name.starts_with(vendor)) return PlaysNotes::Unknown;
+    name.remove_prefix(vendor.size());
+    if (!name.starts_with('.')) return PlaysNotes::Unknown;
+    name.remove_prefix(1);
+    // An instrument written in Music Code.
+    if (name.starts_with("music.") || std::ranges::binary_search(kInstruments, name))
+        return PlaysNotes::Yes;
+    return std::ranges::binary_search(kEffects, name) ? PlaysNotes::No : PlaysNotes::Unknown;
+}
+
+// Whether a take was heard with its gain before 2.33, and if that can't be known, the plug-in that
+// decides it.
+struct GainHeard {
+    PlaysNotes how = PlaysNotes::No;
+    std::string plugin;
+};
+
+GainHeard gainHeard(const Session& s, const Take& take) {
+    GainHeard out;
+    if (!takeIsMidi(take)) return {PlaysNotes::Yes, {}};
+    for (const Id id : take.chain) {
+        const FxInstance* fx = s.fx.find(id);
+        const PlaysNotes plays = fx ? playsNotes(*fx) : PlaysNotes::No;
+        if (plays == PlaysNotes::Yes) return {plays, {}};
+        if (plays == PlaysNotes::Unknown && out.plugin.empty())
+            out = {plays, fx->plugin.name.empty() ? fx->plugin.id : fx->plugin.name};
+    }
+    return out;
+}
+
+double bothGains(double a, double b) {
+    return a <= kSilenceDb || b <= kSilenceDb ? kSilenceDb : std::clamp(a + b, kSilenceDb, 24.0);
+}
+
 // Before 2.33 the gain of a MIDI take, and of its item or clip, was heard only where the take had
 // an instrument of its own. The notes keep the strength they were played with. An owner that also
-// has takes that were heard with its gain gives it to those. A take with effects counts as one,
-// since nothing here says which plug-ins are instruments.
+// has takes that were heard with its gain gives it to those. Where it can't be known the gain
+// stays, since one that was set and is gone would be hard to notice, and the warning says what to
+// do.
 template <class Owner>
 bool dropUnheardGains(const Session& s, const IdMap<Owner>& owners, EditTxn& migrated,
                       const ProjectWarnings& warn, const char* section) {
     bool changed = false;
     for (const auto& owner : owners) {
+        const double gain = owner.value->gainDb;
+        const auto at = std::string("/") + section + "/" + owner.id.str() + "/gain_db";
         std::vector<Id> heard;
-        bool dropped = false, ownerGain = owner.value->gainDb != 0;
+        std::vector<std::pair<Id, std::string>> unknown;
+        bool dropped = false;
         for (const Id id : owner.value->takes) {
             const Take* take = s.takes.find(id);
             if (!take) continue;
-            if (!takeIsMidi(*take) || !take->chain.empty()) {
+            const GainHeard was = gainHeard(s, *take);
+            if (was.how != PlaysNotes::No) {
                 heard.push_back(id);
+                if (was.how == PlaysNotes::Unknown && bothGains(take->gainDb, gain) != 0)
+                    unknown.emplace_back(id, was.plugin);
                 continue;
             }
-            if (take->gainDb == 0 && !ownerGain) continue;
+            if (take->gainDb == 0 && gain == 0) continue;
             migrated.modify<Take>(id, [](Take& t) { t.gainDb = 0; });
             dropped = true;
         }
-        if (!dropped) continue;
-        changed = true;
-        if (ownerGain) {
-            const double gain = owner.value->gainDb;
-            for (const Id id : heard)
-                migrated.modify<Take>(id, [&](Take& t) {
-                    t.gainDb = gain <= kSilenceDb || t.gainDb <= kSilenceDb
-                                   ? kSilenceDb
-                                   : std::clamp(t.gainDb + gain, kSilenceDb, 24.0);
-                });
-            migrated.modify<Owner>(owner.id, [](Owner& o) { o.gainDb = 0; });
+        if (dropped) {
+            changed = true;
+            if (gain != 0) {
+                for (const Id id : heard)
+                    migrated.modify<Take>(id,
+                                          [&](Take& t) { t.gainDb = bothGains(t.gainDb, gain); });
+                migrated.modify<Owner>(owner.id, [](Owner& o) { o.gainDb = 0; });
+            }
+            warn("project.midi_gain",
+                 "removed the gain of " + owner.id.str() +
+                     "'s MIDI, which was not heard: it sounds as before",
+                 at);
         }
-        warn("project.midi_gain",
-             "removed the gain of " + owner.id.str() +
-                 "'s MIDI, which was not heard: it sounds as before",
-             std::string("/") + section + "/" + owner.id.str() + "/gain_db");
+        for (const auto& [id, plugin] : unknown)
+            warn("project.midi_gain",
+                 "kept the gain of " + owner.id.str() + "'s MIDI, which was heard if " + plugin +
+                     " plays its notes. If the track's instrument does, the gain is new to them: "
+                     "set it to 0 dB for the sound it had",
+                 gain != 0 && !dropped ? at : "/takes/" + id.str() + "/gain_db");
     }
     return changed;
 }
