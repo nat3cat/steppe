@@ -13,8 +13,9 @@
 - **An instrument's further outputs get channels of their own** when it is added, and the routing matrix
   shows them by name. Effects stay as they are until someone pins them.
 - **Every plug-in runs, whatever its main ports.** A mono one meets the pair in the host: half the sum in,
-  the same signal out on both sides. Of a wider one the first two channels are the pair, the others count
-  as auxiliary, and a warning says how many are not connected. The audio passes a plug-in without an
+  the same signal out on both sides. Of a wider one (surround) the first two channels are the pair, and
+  the pins go on past two for the others; a warning says how many are not connected. Its wet level mixes
+  every channel of its main output with what that channel had. The audio passes a plug-in without an
   output, delayed by its latency.
 
 ## Alternatives

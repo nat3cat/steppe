@@ -135,6 +135,7 @@ class FxWindow {
     static std::string pinsText(const model::PinMap& pins);
     // The pins menu of a track-chain effect: input pair, output pair, key.
     void openPinsMenu(model::Id fx, const ui::Rect& anchor);
+    void connectAll(model::Id fx, model::Id track, int channels, const model::PinMap& pins);
     // A note-output plug-in's place on the track's MIDI bus.
     void openMidiOutputMenu(model::Id fx, const ui::Rect& anchor);
     // Where the effect runs: as the preference says, in the app or on a bridge.

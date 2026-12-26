@@ -789,13 +789,13 @@ const Schema<MediaSource>& schemaOf<MediaSource>() {
 Schema<PinMap> pinMapSchema() {
     const PinMap d;
     auto b = schema::object<PinMap>("pin_map");
-    auto pins = schema::arrayOf(intS().range(1, kMaxTrackChannels));
+    // Past the main pair, 0 leaves a channel of the plug-in unconnected (ADR-0020).
+    auto pins = schema::arrayOf(intS().range(0, kMaxTrackChannels));
     b.field("in", &PinMap::in, pins);
     dflt(b, d.in);
-    // Past the main pair, 0 leaves an auxiliary output unconnected (ADR-0020).
-    b.field("out", &PinMap::out, schema::arrayOf(intS().range(0, kMaxTrackChannels)));
+    b.field("out", &PinMap::out, pins);
     dflt(b, d.out);
-    b.field("key", &PinMap::key, pins);
+    b.field("key", &PinMap::key, schema::arrayOf(intS().range(1, kMaxTrackChannels)));
     dflt(b, d.key);
     return b.build();
 }

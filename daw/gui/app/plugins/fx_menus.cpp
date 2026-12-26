@@ -7,6 +7,7 @@
 #include "plugins/fx_preset_menus.h"
 #include "plugins/fx_window.h"
 #include "plugins/isolation_words.h"
+#include "supple/engine/plugin_layout.h"
 #include "supple/host/bridge.h"
 #include "supple/model/schemas.h"
 #include "supple/ui/popup.h"
@@ -29,14 +30,21 @@ std::string pairText(const Pair& pair) {
     return text;
 }
 
-// The first pair of a plug-in's outputs; the channels after it are its
-// auxiliary outputs' (ADR-0020).
-Pair mainOut(const model::PinMap& pins) {
-    return {pins.out.begin(), pins.out.begin() + std::min<std::ptrdiff_t>(2, std::ssize(pins.out))};
+// The first pair of a plug-in's inputs or outputs; the channels after it are
+// its further ones' (ADR-0020).
+Pair mainPair(const std::vector<int>& pins) {
+    return {pins.begin(), pins.begin() + std::min<std::ptrdiff_t>(2, std::ssize(pins))};
 }
 
 // A pair as stored: 1/2 is the default (empty).
 Pair stored(const Pair& pair) { return pair == Pair{1, 2} ? Pair{} : pair; }
+
+// `pins` with another first pair; what comes after it stays.
+std::vector<int> withPair(const std::vector<int>& pins, const Pair& pair) {
+    std::vector<int> out = std::ssize(pins) > 2 ? pair : stored(pair);
+    if (std::ssize(pins) > 2) out.insert(out.end(), pins.begin() + 2, pins.end());
+    return out;
+}
 
 json::Value pinsJson(const model::PinMap& pins) {
     auto out = json::Value::object();
@@ -122,13 +130,16 @@ void FxWindow::openChainMidiMenu(const ui::Rect& anchor) {
 }
 
 std::string FxWindow::pinsText(const model::PinMap& pins) {
-    const Pair out = stored(mainOut(pins));
-    std::string text = pins.in.empty() && out.empty()
-                           ? "pins 1/2"
-                           : pairText(pins.in) + " → " + pairText(mainOut(pins));
-    const auto aux = std::ranges::count_if(pins.out.begin() + std::ssize(mainOut(pins)),
-                                           pins.out.end(), [](int c) { return c > 0; });
-    if (aux > 0) text += " · +" + std::to_string(aux) + " outs";
+    const Pair in = stored(mainPair(pins.in)), out = stored(mainPair(pins.out));
+    std::string text =
+        in.empty() && out.empty() ? "pins 1/2" : pairText(in) + " → " + pairText(out);
+    const auto more = [&](const std::vector<int>& list, const char* what) {
+        const auto count = std::ranges::count_if(list.begin() + std::ssize(mainPair(list)),
+                                                 list.end(), [](int c) { return c > 0; });
+        if (count > 0) text += " · +" + std::to_string(count) + what;
+    };
+    more(pins.in, " ins");
+    more(pins.out, " outs");
     if (!pins.key.empty()) text += " · key " + pairText(pins.key);
     return text;
 }
@@ -147,22 +158,36 @@ void FxWindow::openPinsMenu(model::Id fx, const ui::Rect& anchor) {
         }));
         return items.back();
     };
+    // A plug-in wider than a pair: every channel of it on the strip's channel of the same number.
+    const auto main = engine::mainChannels(portsOf(fx), now.in.size(), now.out.size());
+    if (const auto wide = static_cast<int>(std::max(main.in, main.out)); wide > 2) {
+        model::PinMap all = now;
+        const auto connect = [](std::vector<int>& pins, std::size_t count) {
+            if (count <= 2) return;
+            pins.resize(std::max(pins.size(), count));  // auxiliary outputs behind them keep theirs
+            for (std::size_t c = 0; c < count; ++c) pins[c] = static_cast<int>(c) + 1;
+        };
+        connect(all.in, main.in);
+        connect(all.out, main.out);
+        items.push_back(choice("All " + std::to_string(wide) + " channels",
+                               now.in == all.in && now.out == all.out,
+                               [this, fx, owner = *owner, wide, channels, all] {
+                                   connectAll(fx, owner, std::max(wide, channels), all);
+                               }));
+        items.push_back(ui::MenuItem::divider());
+    }
     for (int first = 1; first + 1 <= channels; first += 2) {
         const Pair pair{first, first + 1};
         model::PinMap pins = now;
-        pins.in = stored(pair);
-        const bool checked = stored(now.in) == pins.in;  // before `pins` is moved
-        add("In " + pairText(pair), checked, std::move(pins));
+        pins.in = withPair(now.in, pair);
+        add("In " + pairText(pair), stored(mainPair(now.in)) == stored(pair), std::move(pins));
     }
     items.push_back(ui::MenuItem::divider());
-    // Out sets the main pair; the auxiliary outputs' channels after it stay.
-    const Pair out = mainOut(now), aux(now.out.begin() + std::ssize(out), now.out.end());
     for (int first = 1; first + 1 <= channels; first += 2) {
         const Pair pair{first, first + 1};
         model::PinMap pins = now;
-        pins.out = aux.empty() ? stored(pair) : pair;
-        pins.out.insert(pins.out.end(), aux.begin(), aux.end());
-        add("Out " + pairText(pair), stored(out) == stored(pair), std::move(pins));
+        pins.out = withPair(now.out, pair);
+        add("Out " + pairText(pair), stored(mainPair(now.out)) == stored(pair), std::move(pins));
     }
     items.push_back(ui::MenuItem::divider());
     // Key pins need a sidechain input (when the engine runs it, it knows).
@@ -179,6 +204,19 @@ void FxWindow::openPinsMenu(model::Id fx, const ui::Rect& anchor) {
     menuFx_ = fx;
     root().openMenu("fx.pins.menu", std::move(items), anchor, ui::Placement::Below,
                     [this] { menuFx_ = {}; });
+}
+
+void FxWindow::connectAll(model::Id fx, model::Id track, int channels, const model::PinMap& pins) {
+    if (commands_.transact("Connect every channel", [&]() -> Status {
+            SUPPLE_TRY(commands_.tryRun(
+                "track.set",
+                json::Value::object(
+                    {{"track", track.str()}, {"channels", static_cast<std::int64_t>(channels)}})));
+            SUPPLE_TRY(commands_.tryRun(
+                "fx.set", json::Value::object({{"fx", fx.str()}, {"pins", pinsJson(pins)}})));
+            return {};
+        }))
+        refresh();
 }
 
 bool FxWindow::closed(bool& isOpen) {

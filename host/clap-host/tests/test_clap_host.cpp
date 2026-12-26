@@ -66,7 +66,8 @@ TEST_CASE("a multi-out instrument's auxiliary outputs reach the block, in proces
     }
 }
 
-TEST_CASE("a main port wider than a pair: its other channels are auxiliary, in process and bridged") {
+TEST_CASE(
+    "a main port wider than a pair: its other channels are auxiliary, in process and bridged") {
     // The fixture's tremolo starts at 0.75; channels past the pair come out at half that.
     setBridgeExecutable(BRIDGE_PATH);
     for (bool isolated : {false, true}) {

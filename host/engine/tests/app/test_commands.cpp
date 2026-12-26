@@ -428,6 +428,20 @@ TEST_CASE_FIXTURE(Commands, "a multi-out instrument grows its track and pins its
     auto beyond = requireError(
         bus.execute({"fx.set", j(R"({"fx":"fx_1","pins":{"out":[1,2,3,4,7,8]}})"), kOrigin}));
     CHECK(beyond.path == "/args/pins/out/4");
+    // Its inputs past the pair: by hand, for a plug-in with a wide main input. 0 is silence.
+    run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.surround"})");
+    CHECK(fx("fx_6").pins.empty());
+    run(bus, "fx.set", R"({"fx":"fx_6","pins":{"in":[1,2,3,0,5],"out":[1,2,3,4,5,6]}})");
+    reopened = model::parseProject(model::serializeProject(app->head()));
+    REQUIRE_MESSAGE(reopened, (reopened ? "" : reopened.error().message));
+    CHECK(reopened->fx.find(*model::Id::parse("fx_6"))->pins.in == std::vector<int>{1, 2, 3, 0, 5});
+    CHECK(reopened->fx.find(*model::Id::parse("fx_6"))->pins == fx("fx_6").pins);
+    CHECK(failure(bus, "fx.set", R"({"fx":"fx_6","pins":{"in":[1,0,3]}})").path ==
+          "/args/pins/in/1");
+    CHECK(failure(bus, "fx.set", R"({"fx":"fx_6","pins":{"in":[1,2,7]}})").path ==
+          "/args/pins/in/2");
+    CHECK(failure(bus, "fx.set", R"({"fx":"fx_6","pins":{"key":[1,2,3]}})").path ==
+          "/args/pins/key");
 }
 
 TEST_CASE_FIXTURE(Commands, "tempo and meter edits see previous steps in the same batch") {

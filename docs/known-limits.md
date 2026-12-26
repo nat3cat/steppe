@@ -12,8 +12,8 @@ delete its line.
   phase.
 - Of all outputs only a master's can be recorded (`record.mode` `output`).
 - A power cut can lose the last 5 s of a take.
-- A plug-in with a wider main input than a pair (surround) hears the pair, and
-  silence on its other channels.
+- A surround plug-in on an input, on a take or in a rack plays its first two
+  channels only.
 - On an output that carries live input as well, an instrument on the monitored
   track, and the tail of an effect the input runs through, still click when
   playback stops or seeks.

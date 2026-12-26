@@ -222,15 +222,16 @@ void dumpEvents(Dump& d, std::string_view a, const std::vector<TimedEvent>& even
 }
 
 void dumpStage(Dump& d, std::string_view a, const Stage& st) {
-    [[maybe_unused]] const auto& [rackMidiBase, busPart, busMerge, busLive, dryThrough, hears, busBase,
-                                  busHeld, busControllers, instance, fx, lanes, laneModRoutes,
-                                  laneSlot, mods, modRoutes, modEvents, modHeard, modEpoch,
-                                  modRunStart, bypass, instrument, autoBypassOnSilence, sleeping,
-                                  processed, faultCleared, badInput, inputLatency, rateLive, wet,
-                                  appliedWet, rampFromWet, rampToWet, wetRampLeft,
-                                  preserveDryOnLocate, latency, dry, out, keyed, keyChannels, key,
-                                  inPin, outPin, inPins, outPins, keyPins, pinned, chanDelay, pinBuf, auxOutPin,
-                                  auxOut, auxOutPtr, auxWritten, blockEvents, voices, pendingVoices,
+    [[maybe_unused]] const auto& [rackMidiBase, busPart, busMerge, busLive, dryThrough, hears,
+                                  busBase, busHeld, busControllers, instance, fx, lanes,
+                                  laneModRoutes, laneSlot, mods, modRoutes, modEvents, modHeard,
+                                  modEpoch, modRunStart, bypass, instrument, autoBypassOnSilence,
+                                  sleeping, processed, faultCleared, badInput, inputLatency,
+                                  rateLive, wet, appliedWet, rampFromWet, rampToWet, wetRampLeft,
+                                  blockRampLeft, preserveDryOnLocate, latency, dry, out, keyed,
+                                  keyChannels, key, inPin, outPin, inPins, outPins, inMore, inPtr,
+                                  keyPins, pinned, chanDelay, pinBuf, auxOutPin, wetOuts, auxOut,
+                                  auxOutPtr, auxWritten, blockEvents, voices, pendingVoices,
                                   noteSources, noteSourceIndex, turns, sourceIds, nextNoteId,
                                   ownNoteIds, releases, voiceDropped, modDeferred, outStorage,
                                   outEvents, blocks, openGesture, openGestures, pdcIgnore, parallel,
@@ -293,6 +294,8 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     d.put(a, "inPin", st.inPin);
     d.put(a, "outPin", st.outPin);
     d.put(a, "pins", std::array{st.inPins, st.outPins});
+    d.put(a, "inMore", st.inMore);
+    d.size(a, "inPtr", st.inPtr);
     d.put(a, "keyPins", st.keyPins);
     d.put(a, "pinned", st.pinned);
     std::vector<std::int64_t> chanDelays;
@@ -300,6 +303,7 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     d.put(a, "chanDelay", chanDelays);
     d.size(a, "pinBuf", st.pinBuf.l);
     d.put(a, "auxOutPin", st.auxOutPin);
+    d.put(a, "wetOuts", static_cast<std::uint64_t>(st.wetOuts));
     std::vector<std::uint64_t> auxSizes;
     for (const auto& b : st.auxOut) auxSizes.push_back(b.size());
     d.put(a, "auxOut", auxSizes);

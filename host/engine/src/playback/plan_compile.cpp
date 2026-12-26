@@ -125,6 +125,21 @@ void pinStage(Plan& p, const Node& n, const model::PinMap& pins, Stage& st) {
     const int channels = 2 + n.auxCount;
     st.inPins = pins.in.size();
     st.outPins = pins.out.size();
+    // The first two of a list are the pair; each after them is a channel of its own.
+    const auto pair = [](const std::vector<int>& list) {
+        const auto end = std::min<std::ptrdiff_t>(2, std::ssize(list));
+        return std::vector<int>(list.begin(), list.begin() + end);
+    };
+    const auto further = [&](const std::vector<int>& list, const char* what, std::vector<int>& to) {
+        for (std::size_t k = 2; k < list.size(); ++k) {
+            const bool there = list[k] >= 0 && list[k] <= channels;
+            if (!there)
+                p.warnings.push_back(fx + ": " + what + " pin " + std::to_string(list[k]) +
+                                     " is beyond the track's " + std::to_string(channels) +
+                                     " channels; ignored");
+            to.push_back(there ? list[k] - 1 : -1);
+        }
+    };
     auto valid = [&](const std::vector<int>& list, const char* what) {
         for (int c : list)
             if (c < 1 || c > channels) {
@@ -135,29 +150,18 @@ void pinStage(Plan& p, const Node& n, const model::PinMap& pins, Stage& st) {
             }
         return !list.empty();
     };
-    if (valid(pins.in, "input")) {
-        st.inPin[0] = pins.in[0] - 1;
-        st.inPin[1] = pins.in[pins.in.size() > 1 ? 1 : 0] - 1;
+    if (const auto mainIn = pair(pins.in); valid(mainIn, "input")) {
+        st.inPin[0] = mainIn.front() - 1;
+        st.inPin[1] = mainIn.back() - 1;
     }
-    // out: the main pair, then the auxiliary outputs' channels.
-    const std::vector<int> mainOut(
-        pins.out.begin(),
-        pins.out.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(2, pins.out.size())));
-    if (valid(mainOut, "output")) {
+    further(pins.in, "input", st.inMore);
+    if (const auto mainOut = pair(pins.out); valid(mainOut, "output")) {
         st.outPin[0] = mainOut[0] - 1;
         st.outPin[1] = mainOut.size() > 1 ? mainOut[1] - 1 : -1;
     }
-    for (std::size_t k = 2; k < pins.out.size(); ++k) {
-        int c = pins.out[k];
-        if (c < 0 || c > channels) {
-            p.warnings.push_back(fx + ": output pin " + std::to_string(c) +
-                                 " is beyond the track's " + std::to_string(channels) +
-                                 " channels; ignored");
-            c = 0;
-        }
-        st.auxOutPin.push_back(c - 1);
-    }
-    st.pinned = st.inPin[0] != 0 || st.inPin[1] != 1 || st.outPin[0] != 0 || st.outPin[1] != 1;
+    further(pins.out, "output", st.auxOutPin);  // its main output's, then the auxiliary outputs'
+    st.pinned = st.inPin[0] != 0 || st.inPin[1] != 1 || st.outPin[0] != 0 || st.outPin[1] != 1 ||
+                std::ranges::any_of(st.inMore, [](int c) { return c >= 0; });
     if (valid(pins.key, "key")) {
         if (!st.instance || st.instance->sidechainChannels() == 0) {
             p.warnings.push_back(fx + " has no sidechain input; its key pins are ignored");
@@ -166,10 +170,10 @@ void pinStage(Plan& p, const Node& n, const model::PinMap& pins, Stage& st) {
             st.keyed = true;
         }
     }
-    if (st.os > 1 && !st.auxOutPin.empty()) {
+    if (st.os > 1 && !(st.auxOutPin.empty() && st.inMore.empty())) {
         p.warnings.push_back(fx +
-                             ": oversampling is not available with auxiliary outputs; "
-                             "it runs at the project rate");
+                             ": oversampling is not available with pins past the first two "
+                             "channels; it runs at the project rate");
         st.os = 1;
     }
     if (st.parallel && !n.chain.empty() && (st.pinned || n.auxCount > 0))

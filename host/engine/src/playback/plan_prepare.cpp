@@ -133,8 +133,7 @@ std::int64_t layoutChain(std::vector<Stage>& chain, bool allowParallel, std::siz
 // Says which channels of a plug-in's main ports nothing is connected to (ADR-0020). Only a track's
 // chain has pins to connect them with.
 void warnOfUnnamedChannels(Plan& p, const Stage& st, bool hasPins) {
-    const auto missing =
-        mainChannels(st.instance->ports(), st.inPins, st.outPins).shortfall();
+    const auto missing = mainChannels(st.instance->ports(), st.inPins, st.outPins).shortfall();
     if (missing.empty()) return;
     p.warnings.push_back(st.fx.str() + ": engine.layout: " + st.instance->info().name + " uses " +
                          missing + "; " +
@@ -265,10 +264,17 @@ Status prepareChain(Plan& p, Node& n) {
             st.busPart = static_cast<int>(n.midiBusStages.size());
             n.midiBusStages.push_back(stageIndex);
         }
-        // Auxiliary outputs as far as the plug-in has them.
+        // Its main input's further channels, and auxiliary outputs, as far as the plug-in has them.
+        const std::size_t ins = st.instance ? st.instance->audioInputChannels() : 0;
+        if (st.inMore.size() + 2 > ins) st.inMore.resize(ins > 2 ? ins - 2 : 0);
+        st.inPtr.assign(st.inMore.empty() ? 0 : 2 + st.inMore.size(), nullptr);
         const std::size_t auxOuts = st.instance ? st.instance->auxOutputChannels() : 0;
         if (st.auxOutPin.size() > auxOuts) st.auxOutPin.resize(auxOuts);
         while (!st.auxOutPin.empty() && st.auxOutPin.back() < 0) st.auxOutPin.pop_back();
+        st.wetOuts =
+            st.instance && !st.instrument
+                ? std::min<std::size_t>(st.instance->ports().outPastPair, st.auxOutPin.size())
+                : 0;
         st.auxOut.resize(st.auxOutPin.size());
         for (auto& buffer : st.auxOut) zeroed(buffer, p.block);
         st.auxOutPtr.clear();

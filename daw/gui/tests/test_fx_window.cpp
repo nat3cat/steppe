@@ -1477,6 +1477,40 @@ TEST_CASE("a plug-in wider than what its strip connects says so in its row") {
     CHECK(badge(chain[0]).ends_with(" · 2 of 6 channels"));
     // The meter has all it can use, and no output is nothing to warn of.
     CHECK(badge(chain[1]).find(" of ") == std::string::npos);
+
+    // Its pins menu connects them all, and gives the strip the channels, in one step to undo.
+    const std::string pins = "fx.pins." + chain[0].str();
+    CHECK(f.uiRoot().find("fx.pins." + chain[1].str()) == nullptr);
+    const auto choose = [&](const std::string& label) {
+        REQUIRE(f.click(pins));
+        const auto items = ui::menuItems(*f.uiRoot().find("fx.pins.menu"));
+        const auto item = std::ranges::find(items, label, &ui::MenuItem::label);
+        REQUIRE(item != items.end());
+        const auto run = item->run;
+        f.uiRoot().closePopup();
+        run();
+        f.frame();
+    };
+    const auto before = f.historyCount();
+    choose("All 6 channels");
+    const std::vector<int> all{1, 2, 3, 4, 5, 6};
+    CHECK(f.historyCount() == before + 1);
+    CHECK(f.app->head().tracks.find(track)->channels == 6);
+    CHECK(f.app->head().fx.find(chain[0])->pins.in == all);
+    CHECK(f.app->head().fx.find(chain[0])->pins.out == all);
+    CHECK(badge(chain[0]).find(" of ") == std::string::npos);
+    CHECK(f.uiRoot().find(pins)->valueText() == "pins 1/2 · +4 ins · +4 outs");
+    f.snapshot("fx-surround.png");
+    REQUIRE(f.click(pins));
+    CHECK(ui::menuItems(*f.uiRoot().find("fx.pins.menu")).front().checked);
+    f.key("Escape");
+    choose("In 3/4");  // the first pair alone; the channels after it stay
+    CHECK(f.app->head().fx.find(chain[0])->pins.in == std::vector<int>{3, 4, 3, 4, 5, 6});
+    CHECK(f.app->head().fx.find(chain[0])->pins.out == all);
+    REQUIRE(f.run("history.undo", json::Value::object()));
+    REQUIRE(f.run("history.undo", json::Value::object()));
+    CHECK(f.app->head().tracks.find(track)->channels == 2);
+    CHECK(f.app->head().fx.find(chain[0])->pins.empty());
 }
 
 TEST_CASE("the FX chain's MIDI out chooses replace or merge for a plug-in that sends notes") {

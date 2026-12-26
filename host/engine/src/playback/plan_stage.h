@@ -68,6 +68,7 @@ struct Stage {
     // crossfades over Plan::smoothFrames, the plugin running meanwhile.
     float appliedWet = -1.0f, rampFromWet = 0.0f, rampToWet = 0.0f;
     std::uint32_t wetRampLeft = 0;
+    std::uint32_t blockRampLeft = 0;  // as this block began
     bool preserveDryOnLocate = false;
     std::int64_t latency = 0;
     Delay dry;  // bypassed or partly-dry signal, delayed to match the stage
@@ -82,6 +83,10 @@ struct Stage {
     // (chanDelay, one per track channel).
     int inPin[2] = {0, 1}, outPin[2] = {0, 1};
     std::size_t inPins = 0, outPins = 0;  // how many the model has (mainChannels)
+    // The track channel (0-based; -1: silence) of each channel its main input has past the pair,
+    // as far as the pins go, and the pointers process() gets then: the pair's, then theirs.
+    std::vector<int> inMore;
+    std::vector<const float*> inPtr;
     std::vector<int> keyPins;
     bool pinned = false;
     std::vector<MonoDelay> chanDelay;
@@ -90,6 +95,9 @@ struct Stage {
     // plug-in's auxiliary output channels writes, as far as it has them; their
     // buffers for one block and the pointers process() gets.
     std::vector<int> auxOutPin;
+    // The first of them that are its main output's own: an effect's mix with what their channels
+    // had, as its pair does. An instrument's replace it, as every auxiliary output.
+    std::size_t wetOuts = 0;
     std::vector<std::vector<float>> auxOut;
     std::vector<float*> auxOutPtr;
     bool auxWritten = false;  // the plug-in ran this block: its aux outputs are fresh

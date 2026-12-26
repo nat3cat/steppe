@@ -354,8 +354,8 @@ Instance::ProcessResult Vst3Backend::process(const ProcessBlock& block,
     if (!s.inBuses.empty()) {
         const std::uint32_t have = std::min(block.inputChannels, ports_.in);
         for (std::uint32_t c = 0; c < ports_.in; ++c)
-            s.mainIn[c] = c < have && block.inputs[c] ? const_cast<float*>(block.inputs[c])
-                                                      : s.padIn.data();
+            s.mainIn[c] =
+                c < have && block.inputs[c] ? const_cast<float*>(block.inputs[c]) : s.padIn.data();
         s.inBuses[0].numChannels = static_cast<Steinberg::int32>(ports_.in);
         s.inBuses[0].channelBuffers32 = s.mainIn.data();
         s.inBuses[0].silenceFlags = 0;

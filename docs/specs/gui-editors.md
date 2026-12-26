@@ -62,6 +62,8 @@ launcher clip and on the timeline in an item.
   disabled, since its old failure is still reported.
 - A row says where its plug-in runs, also when the preference decided it ([ADR-0081](../decisions/0081-waiting-for-bridged-plugins.md)).
   A click offers the other places, on a failed one too. Without an installed bridge those that need it are off.
+- A row also says when a surround plug-in has channels that nothing is connected to. "All 6 channels" in its pins
+  menu connects them, and gives the strip the channels for it, in one undo step.
 - **Racks that feed a channel** come first in its chain as devices, with the Macro
   knobs that are cabled, named after what they drive. A Macro without a cable is left
   out; the window does not guess at other controls. The knobs follow the module's

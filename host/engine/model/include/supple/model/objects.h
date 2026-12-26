@@ -511,9 +511,10 @@ struct PluginRef {
 // Which of its track's channels (1-based) a plug-in reads and writes: its
 // main input pair, its main output pair, and its sidechain (key) input — a
 // detector fed from, say, channels 3/4. Empty: 1/2 in and out, the key from
-// key routes only. `out` past its first two entries names a track channel
-// for each of the plug-in's auxiliary output channels in order (a multi-out
-// instrument's "Kick" on 3/4); 0 leaves one unconnected.
+// key routes only. `in` and `out` go on past their first two entries for a
+// plug-in with more: a track channel for each channel its main ports have past
+// the pair, then in `out` for each of its auxiliary output channels, in order
+// (a multi-out instrument's "Kick" on 3/4). 0 leaves one unconnected.
 struct PinMap {
     std::vector<int> in, out, key;
     bool empty() const { return in.empty() && out.empty() && key.empty(); }

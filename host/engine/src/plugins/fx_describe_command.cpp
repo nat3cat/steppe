@@ -29,8 +29,8 @@ struct FxDescription {
     std::optional<std::int64_t> paramsTotal;
     std::optional<std::int64_t> inputChannels, outputChannels;  // of the main ports, past a pair
     std::optional<std::int64_t> sidechainChannels;              // a key input (ADR-0020)
-    std::optional<std::int64_t> latencySamples;     // the instance's reported latency
-    std::optional<bool> outputsNotes;               // note output ports (ADR-0068)
+    std::optional<std::int64_t> latencySamples;                 // the instance's reported latency
+    std::optional<bool> outputsNotes;                           // note output ports (ADR-0068)
     std::optional<json::Value> noteNames;           // CLAP_EXT_NOTE_NAME (live MIDI note map)
     std::optional<std::string> isolationEffective;  // where it runs (ADR-0081)
     std::optional<std::string> loadOverride;        // this run's override: bridge or disable

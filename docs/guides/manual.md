@@ -628,6 +628,8 @@ bypassed one is dimmed and struck through.
 - A plug-in that makes notes, such as an arpeggiator, plays the instrument after it. **MIDI out** chooses whether its
   notes replace the ones it heard or join them.
 - A mono plug-in hears both sides mixed and plays on both.
+- A surround plug-in plays left and right only, and its row says so. **All 6 channels**, in the menu of its **pins**
+  button, gives the channel as many as the plug-in has and connects them.
 
 **If a plug-in crashes.** The FX window shows under each one's name where it runs. Click there to choose for that one.
 **Edit > Preferences… > Third-party plug-ins run** chooses for all the others, from the next time they are loaded:

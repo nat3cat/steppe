@@ -109,8 +109,8 @@ Result<model::FxChain> chainOf(const model::Session& s, const FxAddArgs& a) {
 }
 
 // The output pins of a multi-out instrument (ADR-0020): its main pair on 1/2, each further
-// output channel on a new one after the track's own as far as the track can grow, 0 past that. Empty
-// when it has no auxiliary output or none fits.
+// output channel on a new one after the track's own as far as the track can grow, 0 past that.
+// Empty when it has no auxiliary output or none fits.
 std::vector<int> auxiliaryPins(EngineApp& app, const model::FxInstance& fx, int channels) {
     const auto ports = app.fx().ports({}, fx);
     if (!ports) return {};
@@ -222,19 +222,19 @@ void addFxRemove(cmd::Registry& registry) {
     addChecked(registry, std::move(c));
 }
 
-// Pins name channels the track has. `out` may go on past its pair with a channel for each
-// auxiliary output, 0 leaving one unconnected.
+// Pins name channels the track has. `in` and `out` may go on past their pair with a channel for
+// each further one of the plug-in, 0 leaving one unconnected.
 Status checkPins(const model::PinMap& pins, int channels) {
     const auto check = [&](const std::vector<int>& list, const std::string& name,
                            std::size_t most) -> Status {
         const std::string path = "/pins/" + name;
         if (list.size() > most)
-            return Error("fx.pins", name + " names one or two channels", path, "e.g. [3, 4]");
+            return Error("fx.pins", name + " names at most " + std::to_string(most) + " channels",
+                         path, "e.g. [3, 4]");
         for (std::size_t k = 0; k < list.size(); ++k) {
-            const bool auxiliary = k >= 2;
-            if (list[k] == 0 && !auxiliary)
+            if (list[k] == 0 && k < 2)
                 return Error("fx.pins", "channels count from 1", path + "/" + std::to_string(k),
-                             "0 leaves only an auxiliary output unconnected");
+                             "0 leaves only a channel past the first two unconnected");
             if (list[k] > channels)
                 return Error("fx.pins", "the track has " + std::to_string(channels) + " channels",
                              path + "/" + std::to_string(k),
@@ -242,7 +242,7 @@ Status checkPins(const model::PinMap& pins, int channels) {
         }
         return {};
     };
-    SUPPLE_TRY(check(pins.in, "in", 2));
+    SUPPLE_TRY(check(pins.in, "in", model::kMaxTrackChannels));
     SUPPLE_TRY(check(pins.out, "out", model::kMaxTrackChannels));
     return check(pins.key, "key", 2);
 }
@@ -280,9 +280,11 @@ void addFxSet(cmd::Registry& registry) {
         "inherit (as in Preferences: in_process unless set). pins: which of the track's channels "
         "(1-based; track.set channels adds 3-128) the plugin reads ({in: [l, r]}), writes "
         "({out: [l, r]}) and keys from ({key: [3, 4]}: a detector on 3/4, for a plugin "
-        "with a sidechain input); {} restores 1/2 in and out. out past its first two "
-        "entries: a track channel for each of the plugin's auxiliary output channels in "
-        "order (0: unconnected); fx.add sets them for a multi-out instrument. midi_output, "
+        "with a sidechain input); {} restores 1/2 in and out. in and out go on past "
+        "two entries for a plugin with more (0: unconnected): its main input's channels 3, 4… "
+        "(fx.describe input_channels; without a pin they hear silence), and its main output's "
+        "(output_channels), then its auxiliary outputs in order; fx.add sets out for a "
+        "multi-out instrument. midi_output, "
         "for a plug-in with note output (fx.describe outputs_notes): replace (default) "
         "gives the plug-ins after it, and the track's post-FX MIDI sends, only its output; "
         "merge adds its output to the MIDI that reached it.";

@@ -212,9 +212,9 @@ void FxWindow::buildRowState(ui::Node& state, const std::string& prefix, model::
     const auto owner = input ? std::nullopt : model::trackOfFx(app_.head(), fx);
     const model::Track* track = owner ? app_.head().tracks.find(*owner) : nullptr;
     if (!track) return;
-    // Pins: shown where there is a choice — a strip with auxiliary channels,
-    // or pins already set.
-    if (track->channels > 2 || !inst.pins.empty()) {
+    // Pins: shown where there is a choice — a strip with auxiliary channels, a plug-in wider
+    // than its pair, or pins already set.
+    if (track->channels > 2 || !inst.pins.empty() || ports.in > 2 || ports.outPastPair > 0) {
         auto& pins = state.emplace<ui::Button>(prefix + "pins." + id, pinsText(inst.pins));
         pins.onClick = [this, fx, at = &pins] { openPinsMenu(fx, at->bounds()); };
     }
