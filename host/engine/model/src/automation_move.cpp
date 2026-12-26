@@ -3,6 +3,7 @@
 #include "supple/model/automation_move.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <utility>
 
@@ -165,15 +166,20 @@ AutomationMove::Lane& AutomationMove::lane(const EnvTarget& target) {
             made->id = e.id;
             made->envelope = *e.value;
         }
+    if (made->id)
+        for (const auto& item : s_.autoItems)
+            if (item.value->envelope == *made->id) made->items.push_back({item.id, *item.value});
     lanes_.push_back(std::move(made));
     return *lanes_.back();
 }
 
 void AutomationMove::clear(const EnvTarget& target, double start, double end) {
     Lane& l = lane(target);
-    for (const auto& item : s_.autoItems)
-        if (l.id && item.value->envelope == *l.id && within(*item.value, start, end))
-            items_.try_emplace(item.id);
+    std::erase_if(l.items, [&](const PlacedItem& placed) {
+        if (!within(placed.item, start, end)) return false;
+        if (placed.id) gone_.insert(*placed.id);
+        return true;
+    });
     Points& points = l.envelope.points;
     const double a = position(l, start), b = position(l, end);
     if (firstFrom(points, a) == firstAfter(points, b)) return;  // nothing is drawn there
@@ -189,19 +195,97 @@ void AutomationMove::clear(const EnvTarget& target, double start, double end) {
     l.changed = true;
 }
 
+// What the item plays between two beats, the first of them inside it: the passes that begin there,
+// which are still the item's own, and before them the rest of the one that is under way.
+std::vector<AutomationItem> AutomationMove::behind(const Lane& l, const AutomationItem& item,
+                                                   double start, double end) const {
+    std::vector<AutomationItem> out;
+    double pass = item.position, passEnd = end;
+    if (item.loop) {
+        pass += std::floor((start - pass + kSame) / item.sourceLength) * item.sourceLength;
+        const bool whole = start - pass <= kSame;
+        const double next = whole ? start : pass + item.sourceLength;
+        if (next < end - kSame) {
+            AutomationItem& passes = out.emplace_back(item);
+            passes.position = next;
+            passes.length = end - next;
+        }
+        if (whole) return out;
+        passEnd = std::min(next, end);
+    }
+    const auto played = [&](double value) {
+        return item.baseline + item.amplitude * (value - item.baseline);
+    };
+    Points points;
+    for (EnvPoint p : item.points) {
+        if (p.pos >= item.sourceLength || pass + p.pos >= passEnd) break;
+        p.pos += pass;
+        p.value = played(p.value);
+        points.push_back(p);
+    }
+    points.push_back(
+        {passEnd, played(pointsValueAt(item.points, std::min(passEnd - pass, item.sourceLength),
+                                       item.baseline))});
+    AutomationItem& rest = out.emplace_back(item);
+    rest.position = start;
+    rest.length = rest.sourceLength = passEnd - start;
+    rest.loop = false;
+    rest.pool = 0;
+    rest.amplitude = 1;
+    rest.points = EnvCurve(points, *s_.timeMap, Timebase::Beats,
+                           scaleFor(scaleOf_, l.envelope.target))
+                      .piece(start, passEnd);
+    for (EnvPoint& p : rest.points) p.pos -= start;
+    return out;
+}
+
+// Takes the lane's automation items away between two beats. A later one hides the rest of an
+// earlier one, which must not come out from under it.
+void AutomationMove::makeRoom(Lane& l, double start, double end) {
+    std::vector<PlacedItem> kept;
+    for (auto i = l.items.begin(); i != l.items.end(); ++i) {
+        const AutomationItem& item = i->item;
+        double until = item.position + item.length;
+        if (until <= start + kSame || item.position >= end - kSame) {
+            kept.push_back(*i);
+            continue;
+        }
+        for (auto other = l.items.begin(); other != l.items.end(); ++other)
+            if (const double cut = other->item.position;
+                cut > item.position || (cut == item.position && other > i))
+                until = std::min(until, cut);
+        std::vector<AutomationItem> parts;
+        if (const double edge = std::min(until, start); edge > item.position + kSame) {
+            parts.push_back(item);
+            parts.back().length = edge - item.position;
+        }
+        if (until > end + kSame)
+            for (AutomationItem& part : behind(l, item, end, until))
+                parts.push_back(std::move(part));
+        if (parts.empty() && i->id) gone_.insert(*i->id);
+        for (std::size_t k = 0; k < parts.size(); ++k) {
+            if (k > 0) parts[k].music.reset();  // one of them is what the program made
+            kept.push_back({k == 0 ? i->id : std::nullopt, std::move(parts[k]), true});
+        }
+    }
+    l.items = std::move(kept);
+}
+
 void AutomationMove::lay(const AutomationPiece& piece, double at) {
     Lane& l = lane(piece.target);
     const time::TimeMap& map = *s_.timeMap;
     const auto beat = [&](double pos) {
         return piece.keeps == Timebase::Time ? map.beatAt(map.secondsAt(at) + pos) : at + pos;
     };
+    makeRoom(l, at, beat(piece.length));
     for (std::size_t i = 0; i < piece.items.size(); ++i) {
-        AutomationItem item = piece.items[i];
-        item.position = beat(item.position);
-        if (i < piece.itemIds.size())
-            items_[piece.itemIds[i]] = std::pair{std::move(item), &l};
-        else
-            l.items.push_back(std::move(item));
+        PlacedItem placed{std::nullopt, piece.items[i], true};
+        placed.item.position = beat(placed.item.position);
+        if (i < piece.itemIds.size()) {
+            placed.id = piece.itemIds[i];
+            gone_.erase(*placed.id);
+        }
+        l.items.push_back(std::move(placed));
     }
     if (piece.points.empty()) return;
     Points& points = l.envelope.points;
@@ -235,27 +319,27 @@ void AutomationMove::lay(const AutomationPiece& piece, double at) {
 }
 
 void AutomationMove::commit(EditTxn& txn) {
-    std::map<const Lane*, Id> ids;
     for (const auto& l : lanes_) {
-        if (!l->id && (l->changed || !l->items.empty()))
+        const bool more = std::any_of(l->items.begin(), l->items.end(),
+                                      [](const PlacedItem& placed) { return !placed.id; });
+        if (!l->id && (l->changed || more))
             l->id = txn.create(l->envelope);
         else if (l->changed)
             txn.modify<Envelope>(*l->id, [&](Envelope& e) { e.points = l->envelope.points; });
-        for (AutomationItem& item : l->items) {
-            item.envelope = *l->id;
-            txn.create(std::move(item));
-        }
+        for (PlacedItem& placed : l->items)
+            if (!placed.id) {
+                placed.item.envelope = *l->id;
+                txn.create(std::move(placed.item));
+            }
     }
-    for (auto& [id, moved] : items_) {
-        if (!moved) {
-            txn.remove<AutomationItem>(id);
-            continue;
+    for (const Id id : gone_) txn.remove<AutomationItem>(id);
+    for (const auto& l : lanes_)
+        for (PlacedItem& placed : l->items) {
+            if (!placed.id || !placed.changed) continue;
+            if (!l->id) l->id = txn.create(l->envelope);
+            placed.item.envelope = *l->id;
+            txn.put(*placed.id, std::move(placed.item));
         }
-        auto& [item, to] = *moved;
-        if (!to->id) to->id = txn.create(to->envelope);
-        item.envelope = *to->id;
-        txn.put(id, std::move(item));
-    }
 }
 
 void moveTakeLanes(EditTxn& txn, const Session& s, const std::vector<Id>& takes, double start,

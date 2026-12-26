@@ -5,9 +5,9 @@
 #pragma once
 
 #include <functional>
-#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <vector>
 
 #include "supple/model/env_curve.h"
@@ -53,26 +53,34 @@ class AutomationMove {
     // Takes the points and the automation items of `target` over the stretch away. The value at the
     // stretch's start goes straight to the one at its end.
     void clear(const EnvTarget& target, double from, double to);
-    // Lays the piece down from beat `at` on, in place of the curve there. A control without an
-    // envelope gets one that is at the control's own value outside.
+    // Lays the piece down from beat `at` on, in place of the curve and the automation items there.
+    // What those play outside it stays. A control without an envelope gets one that is at the
+    // control's own value outside. The items that `piece.itemIds` names were cleared before.
     void lay(const AutomationPiece& piece, double at);
     void commit(EditTxn& txn);
 
   private:
+    struct PlacedItem {
+        std::optional<Id> id;  // none: a new one
+        AutomationItem item;
+        bool changed = false;
+    };
     struct Lane {
         std::optional<Id> id;
         Envelope envelope;
         bool changed = false;
-        std::vector<AutomationItem> items;  // new ones
+        std::vector<PlacedItem> items;
     };
     Lane& lane(const EnvTarget& target);
     double position(const Lane& lane, double beat) const;
+    void makeRoom(Lane& lane, double from, double to);
+    std::vector<AutomationItem> behind(const Lane& lane, const AutomationItem& item, double from,
+                                       double to) const;
 
     const Session& s_;
     ScaleOf scaleOf_;
     std::vector<std::unique_ptr<Lane>> lanes_;
-    // Automation items that go (none) or move, to the lane.
-    std::map<Id, std::optional<std::pair<AutomationItem, Lane*>>> items_;
+    std::set<Id> gone_;  // automation items that were taken away and laid nowhere
 };
 
 // The envelopes on the effects of an item's takes lie in the song: carries those of `takes` along,

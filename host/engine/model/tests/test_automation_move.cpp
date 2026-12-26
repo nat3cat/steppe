@@ -195,3 +195,109 @@ TEST_CASE("the automation items that lie wholly in a stretch go along") {
     CHECK(song.session.envelopes.find(song.session.autoItems.find(inside)->envelope)->target ==
           EnvTarget{song.other, "volume"});
 }
+
+TEST_CASE("what is laid down takes the place of the automation items there, and only there") {
+    Song song;
+    const Id env = song.envelope({{0, -10}, {4, 0}, {8, -10}});
+    const auto item = [&](double position, double length, double source, PointShape shape,
+                          int pool = 0) {
+        return song.edit([&](EditTxn& txn) {
+            AutomationItem ai;
+            ai.envelope = env;
+            ai.position = position;
+            ai.length = length;
+            ai.sourceLength = source;
+            ai.points = {{0, -30, shape}, {source / 2, -20, shape}, {source, -40}};
+            ai.pool = pool;
+            return txn.create(ai);
+        });
+    };
+    // The curve between 0 and 8 laid down at 40, and what was heard around it.
+    const auto lay = [&] {
+        const auto played = [&] { return playedPiece(song.session, env, 0, 70); };
+        const auto at = [&](const std::vector<EnvPoint>& points, double beat) {
+            return EnvCurve(points, *song.session.timeMap, Timebase::Beats).at(beat, 99);
+        };
+        const auto before = played();
+        song.move({song.track, 0, 8}, 40, true, song.track);
+        REQUIRE(checkInvariants(song.session));
+        const auto after = played();
+        for (double beat = 20.05; beat < 70; beat += 0.1) {
+            CAPTURE(beat);
+            const double expected =
+                beat > 40 && beat < 48 ? -2.5 * std::abs(beat - 44) : at(before, beat);
+            CHECK(std::abs(at(after, beat) - expected) < 0.02);
+        }
+    };
+    const auto items = [&] { return song.session.autoItems.size(); };
+    SUBCASE("those inside go") {
+        item(40, 8, 8, PointShape::Linear);
+        lay();
+        CHECK(items() == 0);
+    }
+    SUBCASE("one that reaches in ends before it") {
+        const Id reaches = item(37, 6, 8, PointShape::Linear, 1);
+        lay();
+        CHECK(items() == 1);
+        CHECK(song.session.autoItems.find(reaches)->length == doctest::Approx(3));
+        CHECK(song.session.autoItems.find(reaches)->pool == 1);
+    }
+    SUBCASE("one that reaches out begins behind it, in the middle of its curve") {
+        for (const auto shape : {PointShape::Linear, PointShape::Square, PointShape::FastStart}) {
+            item(46, 6, 6, shape);
+            lay();
+        }
+        CHECK(items() == 1);
+    }
+    SUBCASE("a loop goes on behind it, with the passes that were not touched") {
+        const Id loop = item(36, 24, 5, PointShape::Linear, 3);
+        lay();
+        CHECK(items() == 3);
+        CHECK(song.session.autoItems.find(loop)->length == doctest::Approx(4));
+        const auto rest =
+            std::find_if(song.session.autoItems.begin(), song.session.autoItems.end(),
+                         [&](const auto& e) { return e.id != loop && e.value->pool == 3; });
+        REQUIRE(rest != song.session.autoItems.end());
+        CHECK(rest->value->position == doctest::Approx(51));
+        CHECK(rest->value->length == doctest::Approx(9));
+    }
+    SUBCASE("one that another hides stays hidden") {
+        item(36, 20, 20, PointShape::Linear);
+        item(41, 4, 4, PointShape::Linear);
+        lay();
+        CHECK(items() == 1);
+    }
+    SUBCASE("the passes hold what is scaled") {
+        const Id scaled = item(36, 24, 5, PointShape::Slow);
+        song.edit([&](EditTxn& txn) {
+            txn.modify<AutomationItem>(scaled, [](AutomationItem& ai) {
+                ai.baseline = -20;
+                ai.amplitude = 0.5;
+            });
+            return Id{};
+        });
+        lay();
+    }
+}
+
+TEST_CASE("an automation item that moves onto another one takes its place") {
+    Song song;
+    const Id env = song.envelope({});
+    const auto item = [&](double position, double value) {
+        return song.edit([&](EditTxn& txn) {
+            AutomationItem ai;
+            ai.envelope = env;
+            ai.position = position;
+            ai.points = {{0, value}};
+            return txn.create(ai);
+        });
+    };
+    const Id moves = item(0, -5);
+    item(8, -50);
+    song.move({song.track, 0, 4}, 8, false, song.track);
+    CHECK(song.session.autoItems.size() == 1);
+    CHECK(song.session.autoItems.find(moves)->position == 8);
+    song.move({song.track, 8, 12}, 10, true, song.track);  // half onto itself
+    CHECK(song.session.autoItems.size() == 2);
+    CHECK(song.session.autoItems.find(moves)->length == doctest::Approx(2));
+}
