@@ -408,7 +408,7 @@ cannot lose it by saving.
   Everything else that is wrong refuses the file.
 
 What a file older than a version needs is in `migration.cpp` and nowhere else, but for the steps of its branches
-([merging](#merging)):
+([merging](#merging)). What the head of a branch lost by it, and `main` didn't, is said with the branch's name:
 
 | Before | What it had | What it becomes |
 | --- | --- | --- |

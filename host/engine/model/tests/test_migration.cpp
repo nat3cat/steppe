@@ -12,7 +12,10 @@
 #include <string>
 #include <vector>
 
+#include "supple/base/sha256.h"
+#include "supple/model/project_file.h"
 #include "supple/model/schemas.h"
+#include "supple/model/versions.h"
 
 using namespace supple;
 using namespace supple::model;
@@ -333,6 +336,67 @@ TEST_CASE("a 2.31 file: what a loop didn't play of a warp is gone, and it sounds
     const Session now = opened(file("32", sections), &warnings);
     CHECK(markers(now, 1) == 2);
     CHECK(warnings.empty());
+}
+
+TEST_CASE("an older file says what it lost on a branch, and names the branch") {
+    const auto sections = R"(
+        "project":{"name":"Warp","masters":["tr_0"],
+                   "next_ids":{"tp":2,"ts":2,"tr":2,"tk":2,"md":2,"it":2}},
+        "tracks":{"tr_0":{"name":"Master","type":"master","children":["tr_1"]},
+                  "tr_1":{"name":"Drums","type":"channel","parent":"tr_0"}},
+        "items":{"it_1":{"track":"tr_1","position":0,"length":8,"takes":["tk_1"],
+                         "active_take":"tk_1"}},
+        "takes":{"tk_1":{"name":"Break","source":"md_1",
+                         "stretch_markers":[{"source_pos":0,"item_pos":0},
+                                            {"source_pos":0.6,"item_pos":0.4}]}},
+        "sources":{"media":{"md_1":{"path":"a.wav","hash":"","format":"wav",
+                                    "sample_rate":48000,"channels":1,"frames":96000}}})";
+    VersionStore vs(opened(file("31", sections)));
+    const auto edit = [&](const char* label, const auto& change) {
+        EditTxn t(*vs.head(), vs.nextVersion());
+        change(t);
+        auto changes = t.changes();
+        auto session = requireValue(t.commit());
+        requireValue(
+            vs.commit(std::move(session), {label, "test", {}, {}}, std::move(changes), {}));
+    };
+    const auto loop = [](EditTxn& t) {
+        t.modify<Item>({Kind::Item, 1}, [](Item& item) { item.loop = true; });
+    };
+    for (const char* branch : {"idea", "other", "same"}) {
+        REQUIRE(vs.createBranch(branch, "main"));
+        REQUIRE(vs.switchBranch(branch));
+        if (std::string_view(branch) == "same") break;
+        edit("loop", loop);
+        // What a branch went through on its way is nobody's loss.
+        if (std::string_view(branch) == "other")
+            edit("no loop", [](EditTxn& t) {
+                t.modify<Item>({Kind::Item, 1}, [](Item& item) { item.loop = false; });
+            });
+        REQUIRE(vs.switchBranch("main"));
+    }
+    const auto lost = [&] {
+        auto saved = requireValue(json::parse(serializeProjectFile(vs)));
+        saved["schema"] = "supple.project/2.31";
+        json::Value main = saved;
+        main.asObject().erase("branches");
+        saved["branches"]["main_hash"] = "sha256:" + sha256Hex(json::writeCanonical(main));
+        std::vector<schema::Warning> warnings;
+        const auto back = requireValue(projectFileFromJson(saved, &warnings));
+        REQUIRE_FALSE(back.branchesDropped);
+        CHECK(back.store.head("idea")->takes.find({Kind::Take, 1})->stretchMarkers.empty());
+        REQUIRE(warnings.size() == 1);
+        return warnings.front();
+    };
+    const auto one = lost();
+    CHECK(one.code == "project.loop_unwarped");
+    CHECK(one.message.find("\"idea\"") != std::string::npos);
+    CHECK(one.message.find("Break") != std::string::npos);
+    CHECK(one.path.starts_with("/branches/versions/"));
+    // Main lost the same: that is said once.
+    REQUIRE(vs.switchBranch("main"));
+    edit("loop", loop);
+    CHECK(lost().path == "/takes/tk_1/stretch_markers");
 }
 
 TEST_CASE("a 2.32 file: a gain that MIDI didn't have is gone, and it sounds as it did") {

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <iterator>
 #include <map>
 #include <new>
 #include <set>
@@ -439,8 +440,22 @@ Result<Version> versionFrom(const json::Value& e, std::uint64_t id, int minor, c
     return v;
 }
 
+// What opening the head of a branch had to say, and main's, which holds most of the same, had not.
+std::vector<schema::Warning> ownWarnings(const SavedBranch& branch, const std::string& path,
+                                         const std::vector<schema::Warning>& all,
+                                         const std::vector<schema::Warning>& mains) {
+    std::vector<schema::Warning> out;
+    for (const schema::Warning& w : all)
+        if (std::ranges::none_of(mains, [&](const schema::Warning& said) {
+                return said.code == w.code && said.message == w.message && said.path == w.path;
+            }))
+            out.push_back({w.code, "on the branch \"" + branch.name + "\": " + w.message, path});
+    return out;
+}
+
 Result<VersionStore> restoreBranches(const json::Value& mainDoc, const json::Value& section,
                                      const Session& main, const Session& raw,
+                                     std::vector<schema::Warning>* warnings,
                                      const InvocationCheck& check) {
     const Reader r{"/branches"};
     if (!section.isObject()) return r.fail("expected an object");
@@ -531,15 +546,18 @@ Result<VersionStore> restoreBranches(const json::Value& mainDoc, const json::Val
     }
     if (!saved.versions.contains(mainHead))
         return r.fail("main's head is not among the versions", "/refs/main/head");
+    std::map<std::uint64_t, std::vector<schema::Warning>> said;  // by the heads
+    const auto pathOf = [](std::uint64_t id) { return "/branches/versions/" + std::to_string(id); };
     for (auto& [id, v] : saved.versions) {
-        const Reader at{"/branches/versions/" + std::to_string(id)};
+        const Reader at{pathOf(id)};
         Session session;
         if (id == mainHead) {
             session = main;
         } else {
             auto doc = applyDelta(mainDoc, raw, *states.at(id), at.base + "/state");
             if (!doc) return std::move(doc).error();
-            auto decoded = doc->decode();
+            const auto heads = std::ranges::count(saved.branches, id, &SavedBranch::head);
+            auto decoded = doc->decode(warnings && heads ? &said[id] : nullptr);
             if (!decoded) {
                 Error e = std::move(decoded).error();
                 return at.fail("its state does not load: " + e.toString(), "/state");
@@ -555,7 +573,15 @@ Result<VersionStore> restoreBranches(const json::Value& mainDoc, const json::Val
         shareRevisions(session, parent);
         v.session = std::make_shared<const Session>(std::move(session));
     }
-    return VersionStore::restore(std::move(saved));
+    std::vector<schema::Warning> own;
+    for (const SavedBranch& branch : saved.branches)
+        if (const auto of = said.find(branch.head); of != said.end())
+            std::ranges::move(
+                ownWarnings(branch, pathOf(branch.head) + "/state", of->second, *warnings),
+                std::back_inserter(own));
+    auto store = VersionStore::restore(std::move(saved));
+    if (store && warnings) std::ranges::move(own, std::back_inserter(*warnings));
+    return store;
 }
 
 }  // namespace
@@ -651,7 +677,7 @@ Result<OpenedProject> readProjectFile(json::Value doc, std::vector<schema::Warni
     if (!section) return OpenedProject{VersionStore(std::move(*main)), through, std::nullopt};
     Result<VersionStore> restored = Error("history.saved", "not restored");
     try {
-        restored = restoreBranches(doc, *section, *main, raw, check);
+        restored = restoreBranches(doc, *section, *main, raw, warnings, check);
     } catch (const std::bad_alloc&) {
         // Main loaded; the rest does not fit in memory: it is damage too.
         restored = Error("history.saved", "the saved branches do not fit in memory", "/branches",
