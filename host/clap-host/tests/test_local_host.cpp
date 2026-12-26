@@ -423,7 +423,7 @@ TEST_CASE("a VST3 reset ends the notes the host delivered") {
 
 TEST_CASE("scan finds the fixtures with their capabilities") {
     auto list = requireValue(scan(std::span<const std::filesystem::path>(&kFixture, 1)));
-    REQUIRE(list.size() == 36);
+    REQUIRE(list.size() == 37);
     const auto gain = find("com.suppleaudio.test.gain");
     CHECK_FALSE(gain.instrument);
     CHECK(gain.semantic);
