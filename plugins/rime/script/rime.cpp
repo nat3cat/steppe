@@ -261,7 +261,7 @@ struct Rime : Instrument {
         Array<double, kPlot> power;
         for (int i = 0; i < s.count; ++i) {
             const Wave& w = s.waves[i];
-            const double e = (sq(w.x) + sq(w.y)) * sq(w.outgoing * w.projection);
+            const double e = (sq(w.x) + sq(w.y)) * sq(w.outgoing * sq(w.projection));
             power[i % kPlot] += e;
             if (e > best) {
                 best = e;

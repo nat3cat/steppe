@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 
 constexpr int kWaves = 48;
+constexpr int kHop = 32;
 constexpr double kSixtyDb = 6.907755278982137;
 double sq(double v) { return v * v; }
 
@@ -37,11 +38,12 @@ struct Surface {
     double rate = 48000.0, dt = 0.0, base = 1.0;
     double velocity = 0.0, loading = 0.0, middle = 0.0, side = 0.0;
     double scale = 0.0, span = 0.0, strain = 0.0, buckle = 0.0, lastBend = 0.0;
+    double warp = 0.0, twist = 0.0;
     Contact contact, second;
     double catchLight = 0.0, distance = 0.0, yaw = 0.0;
     bool anchored = false;
     double other = 0.0, weight = 0.0, coupling = 0.0;
-    double forceA = 0.0, forceB = 0.0;
+    double forceA = 0.0, forceB = 0.0, blow = 0.0;
     Random radiation;
 
     void pole(double f, double time, double out, double where, double ease) {
@@ -84,21 +86,7 @@ struct Surface {
         waves[which].offset = -imag;
     }
 
-    void impact(double weight) {
-        if (kind != 1) return;
-        // Long waves reach the outer ring first. At large deflections
-        // more energy leaves the centre for the higher modes.
-        waves[0].time = 50.4 / (1.0 + 3.07 * sq(sq(weight)));
-        waves[1].time = 25.4 / (1.0 + 0.95 * sq(weight));
-        for (int i = 0; i < count; ++i) {
-            Wave& w = waves[i];
-            const double f = w.pitch;
-            const double high = sq(f) / (sq(f) + sq(721.0));
-            w.projection = 0.051 / (1.0 + 4.1 * high);
-            w.rise = 1.0 - exp(-dt / (0.016 + 0.003 * weight + 0.292 * high));
-        }
-    }
-
+#include "shell.h"
 #include "surfaces.h"
 
     void open(int body, double sr) {
@@ -127,6 +115,9 @@ struct Surface {
         scale = 0.0;
         strain = 0.0;
         buckle = 0.0;
+        warp = 0.0;
+        twist = 0.0;
+        blow = 0.0;
         lastBend = 0.0;
         forceA = 0.0;
         forceB = 0.0;
@@ -137,15 +128,15 @@ struct Surface {
     }
 
     void retune(double ratio, double decay) {
-        if (ratio == scale && span == decay && buckle == lastBend) return;
+        const bool bent = blow > 0.0 && buckle > 0.0;
+        if (!bent && ratio == scale && span == decay && buckle == lastBend) return;
+        if (bent) deform();
         scale = ratio;
         span = decay;
         lastBend = buckle;
         for (int i = 0; i < count; ++i) {
-            // The centre and its first overtone follow the shallow
-            // bowl as it flexes. The stiff rim moves much less.
-            const double depth = i < 2 ? 1.0 : (i == 6 || i == 7 ? 0.33 : (i == 3 ? 0.14 : 0.0));
-            waves[i].rotate(ratio * (1.0 - buckle * depth), dt, decay);
+            const double tuning = bent ? ratio * deflection(i) : ratio;
+            waves[i].rotate(tuning, dt, decay);
         }
     }
 
@@ -173,6 +164,9 @@ struct Surface {
             const double real = weight * cos(delay), imag = weight * sin(delay);
             w.driftA = (real - w.along) * travel;
             w.driftB = (imag - w.across) * travel;
+            // The head lands once. The struck surface can keep
+            // swinging in front of the microphones for many seconds.
+            if (tool == 3 && !snap) continue;
             const double high = 1.0 / (1.0 + sq(f / tip));
             const double ridge = kind == 2 ? 280.0 : (kind == 3 ? 1700.0 : 3100.0);
             const double upward = sq(w.pitch / ridge) / (1.0 + sq(w.pitch / ridge));
@@ -248,20 +242,7 @@ struct Surface {
                 if (i == 10 || i == 12 || i == 15 || i == 41) colour *= 1.32;
                 if (i == 30) colour *= 0.55;
             }
-            if (tool == 3 && kind == 1) {
-                const double push = clamp(1.0 - waves[0].time / 50.4, 0.0, 1.0);
-                const double rim = clamp(0.57 * hardness + 1.21 * push, 0.0, 1.0);
-                colour = 0.17 + 1.32 * rim;
-                if (i == 0) colour = (1.63 - 1.28 * rim) / (0.45 + 0.55 * abs(u));
-                if (i == 1) colour = 0.97;
-                if (i == 7 || i == 3) colour *= 1.26;
-                if (i == 5 || i == 9 || i == 10) colour *= 1.0 + 0.81 * (1.0 - sq(rim));
-                if (i == 2) colour *= 0.89;
-                if (i == 0) colour *= 1.0 + 0.81 * sq(rim);
-                if (i > 7) colour *= 0.51 + 1.57 * sq(rim);
-                if (i >= 2 && i < 8) colour *= 1.398;
-                if (i >= 8 && i <= 16) colour *= 0.49;
-            }
+            if (tool == 3 && kind == 1) colour = hammer(i, hardness, abs(u));
             double lip = w.normal * colour;
             if (anchored && tool >= 2 && i == 0) lip = passing * (kind == 0 ? 2.19 : 1.78);
             if (snap) {
@@ -294,7 +275,7 @@ struct Surface {
             bb += w.heel * w.heel;
             ab += w.tangent * w.heel;
             w.projection += w.rise * (1.0 - w.projection);
-            const double rad = w.outgoing * w.projection;
+            const double rad = w.outgoing * sq(w.projection);
             w.along += w.driftA;
             w.across += w.driftB;
             const double forward = w.along * y + w.across * x;
@@ -362,7 +343,13 @@ struct Surface {
                 exchange(7, 20, 17, 376.0 * drive);
                 exchange(5, 12, 4, 497.0 * drive);
                 exchange(6, 9, 0, 763.0 * drive);
-                exchange(10, 11, 0, 611.0 * drive);
+                exchange(10, 11, 0, (blow > 0.0 ? 327.0 : 611.0) * drive);
+                if (blow > 0.0) {
+                    exchange(14, 45, 3, 397.0 * drive);
+                    exchange(12, 42, 3, 541.0 * drive);
+                    exchange(44, 14, 0, 691.0 * drive);
+                    exchange(46, 18, 4, 624.0 * drive);
+                }
                 exchange(9, 14, 5, 813.0 * drive);
                 exchange(12, 16, 2, 552.0 * drive);
                 exchange(16, 17, 5, 434.0 * drive);

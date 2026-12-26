@@ -43,11 +43,11 @@ struct Cone {
         ic2 = 0.0;
     }
 
-    double next(double white) {
+    double next(double white, double feed) {
         const double pass = back * ic1 + forward * (white - ic2);
         ic1 = 2.0 * pass - ic1;
         ic2 += 2.0 * g * pass;
-        amplitude += response * (height - amplitude);
+        amplitude += response * (height + feed - amplitude);
         height *= loss;
         return amplitude * pass;
     }
@@ -55,10 +55,11 @@ struct Cone {
 
 struct Radiation {
     Cone click, cloud;
-    double roughness = 0.0, wash = 0.0;
+    double roughness = 0.0, wash = 0.0, scattering = 0.0;
 
     void start(double dt, int body, double strength, double colour, double ratio, double grain,
                double ring) {
+        scattering = 0.0;
         const double edge = 0.4 + 0.6 * sqrt(ratio);
         const double scrape = strength * (0.391 + 1.17 * grain);
         if (body == 0) {
@@ -69,9 +70,14 @@ struct Radiation {
         } else if (body == 1) {
             // Dispersive growth of the gong. The short waves appear
             // after the blow and only radiate strongly under stress.
-            const double crash = sq(strength) * sq(strength) * sq(colour);
-            click.open(dt, 148.0 * edge, 0.63, sq(strength) * scrape * 0.079, 0.0076, 0.063);
-            cloud.open(dt, 1681.0 * edge, 0.82, crash * 0.128, 0.331, 0.974 * ring);
+            const double drive =
+                0.153 * colour * scrape * min(0.831, strength * (1.45 - 0.53 * strength));
+            click.open(dt, 148.0 * edge, 0.63, sq(strength) * scrape * 0.018, 0.0076, 0.062);
+            cloud.open(dt, (715.0 + 1740.0 * colour) * edge, 0.89, drive, 0.19, ring);
+            // Unlike an impact alone, the moving plate continues to
+            // supply the short waves as long as it is under strain.
+            scattering = cloud.height;
+            cloud.height = 0.0;
         } else if (body == 2) {
             click.open(dt, 472.0 * edge, 1.1, scrape * 0.25, 0.00071, 0.0089);
             cloud.open(dt, 315.0 * edge, 0.69, scrape * 0.11, 0.0051, 0.147 * ring);
@@ -81,8 +87,8 @@ struct Radiation {
         }
     }
 
-    void scatter(double along, double across) {
-        roughness = click.next(along);
-        wash = cloud.next(across);
+    void scatter(double along, double across, double tension) {
+        roughness = click.next(along, 0.0);
+        wash = cloud.next(across, scattering * (tension / (0.79 + 0.55 * tension)));
     }
 };

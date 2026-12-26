@@ -3,8 +3,6 @@
 
 // Pressure and speed are distinct. Friction falls as the tip slips, so
 // a sufficiently slow, firm stroke puts energy into the moving plate.
-constexpr int kHop = 32;
-
 struct Touch {
     bool repeat = false;
     double point = 0.47, press = 0.53, speed = 0.51, ribbon = 0.61;
@@ -123,12 +121,14 @@ struct Hand {
                       : (body == 2 ? 0.135 : (body == 3 ? (tool == 3 ? 0.71 : 0.019) : 0.004));
         if (first && tool == 3) {
             material.impact(velocity * a.press);
-            const double load = sq(velocity * a.press);
-            hollow = 0.185 * sq(load) / (0.177 + sq(load));
+            const double load = sq(sq(velocity * a.press));
+            // The shallow bowl gives under the hammer. On a very
+            // hard blow the stretched edge takes some load off it.
+            hollow = 0.263 * load * (1.0 - 0.35 * load) / (0.069 + load);
         }
         if (body == 1 && tool == 3) {
             material.buckle = hollow * bite;
-            hollow *= exp(-step / 1.26);
+            hollow *= exp(-step / 0.78);
         }
         // The hand loads the membrane at the contact. The partial
         // recovery as the rubber slips competes with the rising
@@ -185,7 +185,7 @@ struct Hand {
         // A mallet compresses further on a hard blow. Even at one
         // colour setting the contact gets shorter as velocity rises.
         double grade = rubber ? harder * 0.46 : harder;
-        if (tool == 3) grade *= body == 1 ? 0.25 + 0.75 * sq(velocity) : 0.55 + 0.45 * velocity;
+        if (tool == 3) grade *= body == 1 ? 0.23 + 0.73 * velocity : 0.55 + 0.45 * velocity;
         if (tool == 2 && body == 1) grade *= 0.62 + 0.38 * velocity;
         // Catching the rim at a steep angle favours short waves
         // before the hair settles flat.
@@ -252,7 +252,7 @@ struct Hand {
         }
         catchLoss = exp(-dt * kSixtyDb * sq(a.catchAt) / 0.088);
         if (first) {
-            const double contact = body == 1 ? 0.0026 : (body == 2 ? 0.0041 : 0.00062);
+            const double contact = body == 1 ? 0.00245 : (body == 2 ? 0.0041 : 0.00062);
             width = max(dt * 1.9,
                         0.000047 + contact * (body == 1 ? 1.0 - 0.87 * grade : sq(1.0 - grade)));
             initial = mass * dose;
@@ -306,7 +306,7 @@ struct Hand {
             tap = bodyGain * white * force * (0.64 * min(white, 1.22) * mark + 0.37 * raw);
             hiss = abrasion * scratch;
         } else if (tool == 3) {
-            sound.scatter(raw, air);
+            sound.scatter(raw, air, tension);
             hiss = sound.roughness + sound.wash;
             if (t < width) {
                 const double at = min(1.0, (t + 0.5 * dt) / width);
