@@ -118,6 +118,7 @@ supple_add_library(engine
     src/launcher/section_context.cpp
     src/midi/hardware_midi.cpp
     src/midi/learn_commands.cpp
+    src/midi/item_controls.cpp
     src/midi/midi_bus.cpp
     src/midi/midi_commands.cpp
     src/midi/midi_context.cpp
@@ -460,6 +461,7 @@ set(_engine_test_sources
   tests/music/test_music_word_edit.cpp
   tests/playback/test_chase.cpp
   tests/playback/test_dsp.cpp
+  tests/playback/test_item_edges.cpp
   tests/playback/test_meters.cpp
   tests/playback/test_native_engine.cpp
   tests/playback/test_pdc.cpp

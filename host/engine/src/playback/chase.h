@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 #include "midi/player_controls.h"
@@ -85,6 +86,7 @@ class ChaseIndexBuilder {
     ChaseIndex finish();
 
   private:
+    friend class ControllersInForce;
     static constexpr std::uint32_t kNone = ChaseIndex::kNone;
     struct Value {
         std::uint32_t code, at, need, alsoNeed;
@@ -115,6 +117,18 @@ class ChaseIndexBuilder {
     std::vector<Value> values_;
     std::vector<Open> open_;
     std::array<Channel, 32> channels_{};
+};
+
+// The same for one place that moves on with the stream: which of the controllers so far are in
+// force, with what they were sent under, by index and in playing order. No key's pressure.
+class ControllersInForce {
+  public:
+    void add(const host::Event& e);
+    std::vector<std::uint32_t> list() const;
+
+  private:
+    ChaseIndexBuilder events_;
+    std::unordered_map<std::uint32_t, ChaseIndexBuilder::Value> last_;  // by code
 };
 
 template <class Events>

@@ -193,6 +193,23 @@ ChaseIndex ChaseIndexBuilder::finish() {
     return std::move(x);
 }
 
+void ControllersInForce::add(const host::Event& e) {
+    events_.add(e);
+    for (const auto& value : events_.values_)
+        if (!(value.code & kKeyPressure)) last_[value.code] = value;
+    events_.values_.clear();
+}
+
+std::vector<std::uint32_t> ControllersInForce::list() const {
+    std::vector<std::uint32_t> out;
+    for (const auto& [code, value] : last_)
+        for (const std::uint32_t at : {value.at, value.need, value.alsoNeed})
+            if (at != ChaseIndexBuilder::kNone) out.push_back(at);
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
 const ChaseIndex::Key* ChaseIndex::find(std::uint32_t code) const SUPPLE_RT {
     const auto it = std::lower_bound(keys_.begin(), keys_.end(), code,
                                      [](const Key& k, std::uint32_t c) { return k.code < c; });

@@ -16,9 +16,19 @@
 
 namespace supple::engine::detail {
 
+namespace {
+void writeControls(std::vector<PlayedControl> played, midi::Sequence& out) {
+    joinEdges(played);
+    for (const PlayedControl& p : played) {
+        out.controls.push_back(p.control);
+        out.controls.back().tick = p.at;
+    }
+}
+}  // namespace
+
 void heardMidi(const model::Session& s, const model::Item& it, const model::Take& take,
                const midi::Sequence& seq, double shift, midi::Sequence& out,
-               HeardControlsOnly* controlsOnly) {
+               HeardControlsOnly* controlsOnly, std::vector<PlayedControl>* played) {
     const model::ItemSpan span = model::itemSpan(s, it);
     const double itemBeats = s.timeMap->beatAt(span.endSec) - span.startBeat;
     const double rate = take.playrate > 0 ? take.playrate : 1.0;
@@ -49,15 +59,6 @@ void heardMidi(const model::Session& s, const model::Item& it, const model::Take
                 note.length = std::max<std::int64_t>(0, tick(off) - note.start);
                 out.notes.push_back(note);
             }
-        for (const midi::Control& c : seq.controls) {
-            if (looping && c.tick >= seq.length) continue;
-            const double at = beat(c.tick, k);
-            if (at < 0 || at >= itemBeats) continue;
-            if (controlsOnly && out.controls.size() >= controlsOnly->limit) return;
-            midi::Control control = c;
-            control.tick = tick(at);
-            out.controls.push_back(control);
-        }
         for (const midi::Sysex& x : seq.sysex) {
             if (looping && x.tick >= seq.length) continue;
             const double at = beat(x.tick, k);
@@ -71,6 +72,18 @@ void heardMidi(const model::Session& s, const model::Item& it, const model::Take
             out.sysex.push_back(std::move(sysex));
         }
     }
+    std::vector<PlayedControl> own;
+    std::vector<PlayedControl>& controls = played ? *played : own;
+    const std::size_t others = controls.size();
+    placeControls(seq, mapping, looping, itemBeats,
+                  [&](double at, const midi::Control& c, Moves moves) {
+                      if (at >= itemBeats && moves != Moves::End) return Placed::Past;
+                      if (controlsOnly && controls.size() - others >= controlsOnly->limit)
+                          return Placed::Enough;
+                      controls.push_back({tick(at), c, 0, moves});
+                      return Placed::Within;
+                  });
+    if (!played) writeControls(std::move(own), out);
 }
 
 namespace {
@@ -243,14 +256,17 @@ class MidiMerger {
     midi::Sequence merge() const {
         midi::Sequence out;
         out.ppq = 960;
+        std::vector<PlayedControl> controls;
         for (const Part& p : parts_) {
             const midi::Sequence& source = s_.midi.find(*take(p.take).source)->sequence;
             const double shift = startOf(p.item) - start_ + leadIn_;
-            const std::size_t before = out.notes.size();
+            const std::size_t before = out.notes.size(), others = controls.size();
             if (follows() && p.item == base_ && p.take == heard_)
-                addWithLeadIn(source, shift, out);
+                addWithLeadIn(source, shift, out, controls);
             else
-                heardMidi(s_, item(p.item), take(p.take), source, shift, out);
+                heardMidi(s_, item(p.item), take(p.take), source, shift, out, nullptr, &controls);
+            for (std::size_t i = others; i < controls.size(); ++i)
+                controls[i].item = static_cast<std::uint64_t>(&p - parts_.data());
             if (!writeGain_) continue;
             const double gain = model::noteGain(item(p.item).gainDb, take(p.take));
             if (gain == 0) out.notes.resize(before);
@@ -258,17 +274,18 @@ class MidiMerger {
                 out.notes[i].velocity = static_cast<std::uint8_t>(
                     std::lround(model::noteStrength(out.notes[i].velocity, gain) * 127));
         }
+        writeControls(std::move(controls), out);
         out.length = std::llround((end_ - start_ + leadIn_) * out.ppq);
         out.canonicalize();
         return out;
     }
     // The first source's notes at their true starts; its controls and sysex as
     // heardMidi places them.
-    void addWithLeadIn(const midi::Sequence& source, double shift, midi::Sequence& out) const {
+    void addWithLeadIn(const midi::Sequence& source, double shift, midi::Sequence& out,
+                       std::vector<PlayedControl>& controls) const {
         midi::Sequence placed;
         placed.ppq = out.ppq;
-        heardMidi(s_, item(base_), take(heard_), source, shift, placed);
-        out.controls.insert(out.controls.end(), placed.controls.begin(), placed.controls.end());
+        heardMidi(s_, item(base_), take(heard_), source, shift, placed, nullptr, &controls);
         out.sysex.insert(out.sysex.end(), placed.sysex.begin(), placed.sysex.end());
         for (const auto& h : baseNotes_) {
             midi::Note note = source.notes[h.note];

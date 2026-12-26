@@ -340,6 +340,9 @@ the fader, the sends and the plug-ins. On another track there is only a place fo
 line says what stayed. To leave the lanes where they are, turn off **Automation follows items** in the **Item** menu;
 points that you selected in one rectangle with the items still go. **Delete** never touches the lanes.
 
+**A piece of a MIDI item** plays with the pedal, the bend and the sound that the item had there, wherever you move it.
+A pedal that is down where the piece ends comes up, so it doesn't hold the notes of what comes next.
+
 **More in the right-click menu:**
 
 - **Consolidate items** makes one item of several, for each track. Audio is written to a new file with its fades,

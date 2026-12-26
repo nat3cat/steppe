@@ -10,8 +10,8 @@
 #include <set>
 
 #include "launcher/clip_launch.h"
+#include "midi/item_controls.h"
 #include "midi/midi_turns.h"
-#include "midi/player_controls.h"
 #include "playback/plan_compile.h"
 #include "playback/plan_events.h"
 #include "playback/plan_internal.h"
@@ -59,43 +59,10 @@ host::Event controlEvent(const midi::Control& c) {
     return ev;
 }
 
-namespace {
-// The controllers an item moves, where a recording silences part of it. The part before leaves them
-// at rest, since what plays there now would go on under its pedal, and the part after finds them as
-// they would be.
-class SilencedControls {
-  public:
-    void hear(const TimedEvent& e) {
-        const int kind = e.event.midi[0] & 0xf0;
-        if (e.event.kind != host::Event::Kind::Midi || kind == 0xa0) return;
-        const int number = kind == 0xb0 ? e.event.midi[1] : 0;
-        if (kind != 0xb0 || number < 120) left_.insert_or_assign({e.event.midi[0], number}, e);
-    }
-    void restAt(std::int64_t sample, std::vector<TimedEvent>& out) const {
-        for (auto [address, e] : left_) {
-            if (!PlayerControls::hasRest(e.event.midi) || PlayerControls::atRest(e.event.midi))
-                continue;
-            PlayerControls::toRest(e.event.midi);
-            e.sample = sample;
-            out.push_back(e);
-        }
-    }
-    void returnAt(std::int64_t sample, std::vector<TimedEvent>& out) const {
-        for (auto [address, e] : left_) {
-            if (PlayerControls::atRest(e.event.midi)) continue;
-            e.sample = sample;
-            out.push_back(e);
-        }
-    }
-
-  private:
-    std::map<std::pair<int, int>, TimedEvent> left_;
-};
-}  // namespace
-
 std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, double startSeconds,
                                    double rate, const Silenced& silenced, bool ownInstrument) {
     std::vector<TimedEvent> out;
+    std::vector<PlayedControl> controls;
     const time::TimeMap& tm = *s.timeMap;
     const std::int64_t origin = time::samplesAt(startSeconds, rate);
     std::int32_t noteId = 0;
@@ -124,17 +91,19 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
         const double gain = ownInstrument ? 1 : model::noteGain(it.gainDb, *take);
         const std::int64_t endSample = time::samplesAt(endSec, rate) - origin;
         const double lengthBeats = tm.beatAt(endSec) - startBeat;
-        auto toSample = [&](double contentBeat, double pass) -> std::optional<std::int64_t> {
-            const double itemBeat = mapping.itemBeat(contentBeat, pass, looping);
-            if (itemBeat < 0) return std::nullopt;
+        const auto sampleAt = [&](double itemBeat) {
             // Well past the end, the tempo map isn't asked: each piece of a long
             // recording that was cut up still has all of its events.
             if (itemBeat > lengthBeats + 1) return endSample;
             const double sec = tm.secondsAt(startBeat + itemBeat);
             return time::samplesAt(std::min(sec, endSec), rate) - origin;
         };
+        auto toSample = [&](double contentBeat, double pass) -> std::optional<std::int64_t> {
+            const double itemBeat = mapping.itemBeat(contentBeat, pass, looping);
+            if (itemBeat < 0) return std::nullopt;
+            return sampleAt(itemBeat);
+        };
         const bool cut = silenced.cuts(id);
-        SilencedControls before, all;
         const int reps = looping ? 1 + static_cast<int>(std::floor(
                                            (lengthBeats * rateScale + sourceOffset) / loopBeats))
                                  : 1;
@@ -200,25 +169,37 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
                 if (*on < silenced.from) strike(*on, std::min(offS, silenced.from));
                 if (offS > silenced.to) strike(std::max(*on, silenced.to), offS);
             }
-            for (const midi::Control& c : seq.controls) {
-                if (looping && c.tick >= seq.length) continue;
-                auto at = toSample(static_cast<double>(c.tick) / seq.ppq, k);
-                if (!at || *at >= endSample) continue;
-                TimedEvent ev;
-                ev.sample = *at;
-                ev.event = controlEvent(c);
-                if (cut) {
-                    if (*at < silenced.from) before.hear(ev);
-                    if (*at < silenced.to) all.hear(ev);
-                    if (*at >= silenced.from && *at < silenced.to) continue;
-                }
-                out.push_back(ev);
-            }
         }
+        // Where a recording silences part of the item, the part before leaves its controllers at
+        // rest, since what plays there now would go on under its pedal, and the part after finds
+        // them as they would be.
+        HeardControls before, all;
+        placeControls(seq, mapping, looping, lengthBeats,
+                      [&](double beat, const midi::Control& c, Moves moves) {
+                          const std::int64_t at = sampleAt(beat);
+                          if (at >= endSample && moves != Moves::End) return Placed::Past;
+                          if (cut) {
+                              if (at < silenced.from) before.hear(c);
+                              if (at <= silenced.to) all.hear(c);
+                              if (at >= silenced.from && at < silenced.to) return Placed::Within;
+                          }
+                          controls.push_back({at, c, id.n, moves});
+                          return Placed::Within;
+                      });
         if (cut) {
-            before.restAt(silenced.from, out);
-            if (silenced.to < endSample) all.returnAt(silenced.to, out);
+            for (const midi::Control& c : letGo(before.held()))
+                controls.push_back({silenced.from, c, id.n, Moves::End});
+            if (silenced.to < endSample)
+                for (const midi::Control& c : all.held())
+                    controls.push_back({silenced.to, c, id.n, Moves::Held});
         }
+    }
+    joinEdges(controls);
+    for (const PlayedControl& c : controls) {
+        TimedEvent ev;
+        ev.sample = c.at;
+        ev.event = controlEvent(c.control);
+        out.push_back(ev);
     }
     // At one sample, releases come first and strikes last.
     const auto rank = [](const TimedEvent& ev) {

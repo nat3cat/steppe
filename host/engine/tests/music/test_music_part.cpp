@@ -136,8 +136,9 @@ TEST_CASE("music part: controllers unroll and the phrase answers after the pedal
     auto cut = r.run(
         "music.check",
         R"x({"part":"it_2","source":"for _,n in ipairs(part()) do note(n.beat,n.key,n.ring) end","outline":true})x");
-    CHECK(cut["part"]["controls"] == 3);
-    CHECK(cut["outline"].at(0).find("length")->asDouble() == .125);
+    // The pedal went down before the cut, and still holds the piece's first note.
+    CHECK(cut["part"]["controls"].asInt() == 4);
+    CHECK(cut["outline"].at(0).find("length")->asDouble() == 1.375);
     CHECK(cut["outline"].at(1).find("length")->asDouble() == 1.5);
 }
 

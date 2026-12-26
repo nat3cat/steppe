@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// The controllers that items play (docs/specs/midi.md, "The edges of an item"), for the engine and
+// for the commands that write down what an item plays.
+#pragma once
+
+#include <algorithm>
+#include <bitset>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+#include "playback/chase.h"
+#include "supple/midi/midi.h"
+#include "supple/model/source_mapping.h"
+
+namespace supple::engine::detail {
+
+// Which controllers some events move.
+class MovedControls {
+  public:
+    void add(const midi::Control& c) { moved_.set(place(c)); }
+    bool has(const midi::Control& c) const { return moved_.test(place(c)); }
+    bool any() const { return moved_.any(); }
+
+  private:
+    static std::size_t place(const midi::Control& c) {
+        return (static_cast<std::size_t>(c.kind) * 16 + (c.channel & 15u)) * 128 +
+               (c.kind == midi::ControlKind::CC ? c.number & 127u : 0u);
+    }
+    std::bitset<std::size_t{5} * 16 * 128> moved_;
+};
+
+// The controllers a stream has moved so far, as one has them who heard it all.
+class HeardControls {
+  public:
+    void hear(const midi::Control& c) { heard_.push_back(c); }
+    // The last event of each, with what it was sent under (a program's bank, a data entry's
+    // parameter), in playing order. A key's pressure isn't among them: it belongs to a note.
+    std::vector<midi::Control> held();
+
+  private:
+    std::vector<midi::Control> heard_, counted_;  // those since held() was asked, and before
+    ControllersInForce inForce_;                  // of those counted
+};
+
+// Those of `held` that MIDI names a rest for and that are away from it, there.
+std::vector<midi::Control> letGo(const std::vector<midi::Control>& held);
+
+inline bool sameController(const midi::Control& a, const midi::Control& b) {
+    return a.kind == b.kind && a.channel == b.channel && a.number == b.number;
+}
+inline bool resetsControllers(const midi::Control& c) {
+    return c.kind == midi::ControlKind::CC && c.number == 121;
+}
+
+// Why an item plays a controller: it goes back to rest at the item's end, the source moved it
+// before the item begins, or the source moves it in the item. In the order they have at one place.
+enum class Moves : std::uint8_t { End, Held, Own };
+enum class Placed { Within, Past, Enough };  // Enough: no more are wanted
+
+// Calls place(beat, control, Moves) for the controllers of an item of `beats` beats, by the item's
+// beats: at 0 what its source has moved before the item begins, then what it moves in it, whose
+// place `place` tells, then at the item's end those that go back to rest there: what the source
+// would still have moved, had the item gone on. What the source itself leaves away from rest stays
+// there, since it may be meant for what follows.
+template <class Place>
+void placeControls(const midi::Sequence& seq, const model::SourceBeatMapping& mapping, bool looping,
+                   double beats, Place&& place) {
+    if (seq.controls.empty() || seq.ppq <= 0) return;
+    const auto each = [&](int pass, auto&& f) {
+        for (const midi::Control& c : seq.controls) {
+            if (looping && c.tick >= seq.length) continue;
+            f(mapping.itemBeat(static_cast<double>(c.tick) / seq.ppq, pass, looping), c);
+        }
+    };
+    HeardControls before;
+    const auto hearBefore = [&](double beat, const midi::Control& c) {
+        if (beat < 0) before.hear(c);
+    };
+    // An item that begins in a later pass of its loop heard those before. Where a pass begins, it
+    // begins as the source does.
+    if (looping && mapping.offset >= mapping.sourceLength && mapping.sourceOffset(true) > 0)
+        each(-1, hearBefore);
+    each(0, hearBefore);
+    HeardControls played;
+    for (const midi::Control& c : before.held()) {
+        if (place(0.0, c, Moves::Held) != Placed::Within) return;
+        played.hear(c);
+    }
+    // The last pass that begins within the item.
+    const double passes =
+        looping ? std::ceil((beats - mapping.itemBeat(0, 0, true)) / mapping.period() - 1e-9) : 1;
+    const int last = std::max(0, static_cast<int>(passes) - 1);
+    MovedControls later;
+    for (int pass = 0; pass <= last; ++pass) {
+        bool enough = false;
+        each(pass, [&](double beat, const midi::Control& c) {
+            if (beat < 0 || enough) return;
+            const Placed placed = place(beat, c, Moves::Own);
+            enough = placed == Placed::Enough;
+            if (placed == Placed::Past) later.add(c);
+            // (The last two passes have moved all there is.)
+            if (placed == Placed::Within && pass + 1 >= last) played.hear(c);
+        });
+        if (enough) return;
+    }
+    if (!later.any()) return;
+    for (const midi::Control& c : letGo(played.held()))
+        if (later.has(c) || later.has({0, midi::ControlKind::CC, c.channel, 121, 0}))
+            place(beats, c, Moves::End);
+}
+
+// A controller played on a track, by one of its items.
+struct PlayedControl {
+    std::int64_t at;
+    midi::Control control;
+    std::uint64_t item;
+    Moves moves = Moves::Own;
+};
+// Puts them in order, and leaves out what the edges of items that meet needn't do: letting go of
+// what another item has moved since or moves just there, and setting what is set already. So the
+// pieces of an item that was split play as it did.
+void joinEdges(std::vector<PlayedControl>& played);
+
+}  // namespace supple::engine::detail

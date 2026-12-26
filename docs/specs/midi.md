@@ -9,6 +9,7 @@ module's notes in [rack](rack.md), and how items become events in [the engine](e
 | a track's stream, and the sends | `host/engine/src/rack/rack_midi.cpp` |
 | the effects' MIDI bus | `host/engine/src/midi/midi_bus.cpp` |
 | what a start finds of the notes and controllers before it | `host/engine/src/playback/chase.cpp` |
+| the controllers of an item that is a part of its source | `host/engine/src/midi/item_controls.cpp` |
 | routes to devices, and each port's settings | `host/engine/src/midi/hardware_midi.cpp` |
 | the delay of all audio | `host/engine/src/realtime/audio_lead.cpp` |
 | what a message is, and sorting | `host/engine/src/midi/midi_message.h`, `midi_order.h` |
@@ -69,6 +70,23 @@ On the start's first frame, after what ends there and before what plays there:
 The past isn't played again. An index built with the plan finds each controller's last value and the held notes in about as
 many steps as their number, however long the song before is. A plan holds room for what the fullest place holds.
 `host/engine/tests/playback/test_chase.cpp` compares it with a receiver that heard everything from the start.
+
+## The edges of an item
+
+An item that was cut, moved or put into a comp plays a part of its source, and the source's controllers belong to that
+part as its notes do (`placeControls`):
+
+- **It begins with what its source has moved before it**: each controller's last value, a program with its bank. Notes
+  that are held there are struck.
+- **It ends with letting go of what its source would let go of later**, a pedal, a bend or a pressure whose way back was
+  cut off, so that it doesn't hold what plays next. What the source itself leaves away from rest stays, since it may be
+  meant for the next item.
+- **Where two items meet, only what differs is sent** (`joinEdges`). The pieces of an item that was split play as it did,
+  under one pedal and with one program change. An item doesn't let go of what another has moved since.
+
+What writes down an item's MIDI (consolidating, baking, export, notation) has these events too. Not brought to an item's
+start are system exclusive messages and the key pressure of a held note. `host/engine/tests/playback/test_item_edges.cpp`
+compares cut items with whole ones.
 
 ## Sends
 
