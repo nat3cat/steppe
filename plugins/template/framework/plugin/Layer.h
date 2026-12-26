@@ -146,6 +146,9 @@ class Layer {
     virtual void deactivated() {}
     // After a redefinition took effect.
     virtual void redefined() {}
+    // A key pressed in the open editor that it had no use for, as a host's
+    // extension may want it (gui/EditorHost.h).
+    virtual void unusedKey(uint32_t code, uint32_t mods) { (void)code, (void)mods; }
 
 #if SUPPLE_WITH_GUI
     // The editor for `host` (the plugin), or null for the automatic one.

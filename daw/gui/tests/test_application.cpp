@@ -3,16 +3,20 @@
 // The app as a whole: the command line, the window with every part in it, its
 // frame loop, what the project's UI file keeps, and the actions and edits
 // that need more than one part.
+#include <SDL3/SDL.h>
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -24,6 +28,8 @@
 #include "shell/ui_persistence.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
+#include "supple/host/instance.h"
+#include "supple/host/scan.h"
 #include "supple/json/parse.h"
 #include "supple/json/write.h"
 #include "supple/ui/popup.h"
@@ -197,6 +203,89 @@ TEST_CASE("the whole window looks as it should with a generated session and the 
     a->actions.run("ui.mixer");
     a.frame();
     gui::test::golden(a->root, "whole-window.png", 48, 0.005, 0.1);
+}
+
+TEST_CASE(
+    "a key a plug-in's editor has no use for runs the app's shortcut, and none of the "
+    "arrangement's") {
+    WholeApp a;
+    if (!a) return;
+    addItem(a);
+    a->selection.selectItems(ids({"it_1"}));
+    a.exec("engine.start", R"({"backend":"dummy"})");
+    const std::filesystem::path path = FIXTURE_CLAP_PATH;
+    host::ScanOptions scan;
+    scan.forceInProcess = true;
+    const auto found = requireValue(host::scan(std::span(&path, 1), scan));
+    const auto info = std::ranges::find(found, "com.suppleaudio.test.edge", &host::PluginInfo::id);
+    REQUIRE(info != found.end());
+    const auto instance = requireValue(host::Instance::create(*info, {}));
+    REQUIRE(instance->loadState(std::array<std::uint8_t, 4>{56, 0, 0, 0}));
+    // Offscreen no window can take a plug-in's view; the fixture's editor draws nothing.
+    a->editors.parentOf = [](const gui::Window&) {
+        return NativeWindow{nativeWindowKind(), 0x1234};
+    };
+    REQUIRE(a->editors.open(*instance, "The edge"));
+    const auto playing = [&] { return a.exec("transport.get")["playing"].asBool(); };
+    const auto becomes = [&](bool on) {
+        const auto patience = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+        while (playing() != on && std::chrono::steady_clock::now() < patience)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        return playing() == on;
+    };
+    // Its editor hands over a Space and a key nothing is bound to as it opens.
+    REQUIRE_FALSE(playing());
+    a->editors.service();
+    CHECK(a->editors.keysWaiting());
+    a.frame();
+    CHECK_FALSE(a->editors.keysWaiting());
+    CHECK(becomes(true));
+
+    // Keys that come to its window itself.
+    SDL_WindowID id = 0;
+    int count = 0;
+    SDL_Window** all = SDL_GetWindows(&count);
+    for (int i = 0; i < count; ++i)
+        if (std::string_view(SDL_GetWindowTitle(all[i])) == "The edge")
+            id = SDL_GetWindowID(all[i]);
+    SDL_free(all);
+    REQUIRE(id != 0);
+    const auto press = [&](SDL_Keycode key, SDL_Keymod mods = SDL_KMOD_NONE) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key.windowID = id;
+        e.key.key = key;
+        e.key.mod = mods;
+        CHECK(a->editors.handle(e));  // the main window's focus never sees it
+        a.frame();
+    };
+    press(SDLK_SPACE);
+    CHECK(becomes(false));
+    REQUIRE(texts(a->selection.items()) == std::vector<std::string>{"it_1"});
+    for (const SDL_Keycode key : {SDLK_DELETE, SDLK_S, SDLK_M}) press(key);
+    CHECK(itemIds(a) == std::vector<std::string>{"it_1"});
+    CHECK(a->app->head().markers.empty());
+#if defined(__APPLE__)
+    constexpr SDL_Keymod kShortcut = SDL_KMOD_LGUI;
+#else
+    constexpr SDL_Keymod kShortcut = SDL_KMOD_LCTRL;
+#endif
+    press(SDLK_Z, kShortcut);
+    CHECK(itemIds(a).empty());
+    press(SDLK_Z, static_cast<SDL_Keymod>(kShortcut | SDL_KMOD_LSHIFT));
+    CHECK(itemIds(a) == std::vector<std::string>{"it_1"});
+    // What is typed and clicked there stays there.
+    SDL_Event other{};
+    other.type = SDL_EVENT_TEXT_INPUT;
+    other.text.windowID = id;
+    other.text.text = " ";
+    CHECK(a->editors.handle(other));
+    other = {};
+    other.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    other.button.windowID = id;
+    CHECK(a->editors.handle(other));
+    CHECK_FALSE(a->editors.keysWaiting());
+    a->editors.closeAll();
 }
 
 TEST_CASE("--generate starts with its session, and no question about leaving it") {

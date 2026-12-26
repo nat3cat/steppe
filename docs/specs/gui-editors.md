@@ -85,6 +85,11 @@ bridge owns the window and reports what happens to it.
   the plug-in and takes the size it answers; this is not a resize by the user, so
   the editor keeps its logical size.
 - Showing and hiding keep the editor and its timers. Close wins over both.
+- **Keys the plug-in doesn't use are the app's**, but only the global shortcuts (`Space`,
+  undo, save): `Delete` over a plug-in must not take the items selected behind it.
+  They are the keys that come to our window itself, because no view in it took them,
+  and those an editor [hands over](editor-keys-extension.md), as every stock one does.
+  They run on the next pass of the frame loop, since a shortcut may close the window.
 - When its window loses the keyboard or closes, a state the plug-in changed without
   saying so becomes an undo step ([session plug-ins](session-plugins.md)).
 - On macOS a bridge's window is ordered just above ours when it opens and when our

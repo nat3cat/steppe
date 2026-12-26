@@ -6,7 +6,9 @@
 // patch read, replaced, merged and validated, and a description, all from
 // the instance's Definition and its meaning (supple/suite/semantics.h). And
 // the editor-picture extension (supple/clap/editor_picture.h): the editor
-// drawn without a window, for a host that cannot look at a screen.
+// drawn without a window, for a host that cannot look at a screen. And
+// editor-keys (supple/clap/editor_keys.h): keys the editor has no use for go
+// to the host.
 //
 // The patch also travels in the state, as a chunk ("PTCH", see frame())
 // after the framework's: loading prefers its values by key to the
@@ -42,6 +44,7 @@ class SemanticLayer : public plugin::Layer {
     bool loadChunk(const uint8_t* data, size_t size, state::Snapshot& snapshot,
                    state::Context context) override;
     void redefined() override;
+    void unusedKey(uint32_t code, uint32_t mods) override;
 
     // The extension's calls.
     bool getSchema(const clap_ostream_t* out) const;

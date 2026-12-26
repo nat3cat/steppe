@@ -33,6 +33,9 @@ std::chrono::steady_clock::duration frameInterval(float refreshHz);
 // high-refresh displays at <= 120 fps with even frame times.
 std::chrono::steady_clock::duration minFrameInterval(float refreshHz);
 
+// The Mod bits of SDL's modifiers (SDL_Keymod). kCtrl is the key of shortcuts: Command on a Mac.
+unsigned modsOf(std::uint16_t sdl);
+
 class Root {
   public:
     Root(gui::Window& window, const gui::Fonts& fonts, Theme theme);

@@ -418,12 +418,19 @@ class Instance {
     // The frame a bridge-owned window had when closeEditor() closed it.
     std::optional<EditorFrame> takeClosedEditorFrame() { return std::exchange(closedFrame_, {}); }
     bool editorOpen() const { return editorOpen_; }
+    // A key pressed in the editor that did nothing there, as supple/clap/editor_keys.h has it.
+    struct EditorKey {
+        std::uint32_t key = 0, modifiers = 0;
+        bool operator==(const EditorKey&) const = default;
+    };
     // What the plugin asked for since the last call; the window owner applies show/hide.
     struct EditorRequests {
+        static constexpr std::size_t kMaxKeys = 64;  // more are dropped
         bool resize = false, closed = false, show = false, hide = false;
         std::uint32_t width = 0, height = 0;
         // A bridge-owned window moved or resized, or closed (its final frame).
         std::optional<EditorFrame> frame;
+        std::vector<EditorKey> keys;  // for the host's own shortcuts, in the order pressed
     };
     EditorRequests takeEditorRequests();
     // clap.posix-fd-support: descriptors to watch (fd, CLAP_POSIX_FD_* flags),

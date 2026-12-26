@@ -560,6 +560,7 @@ Result<Instance::EditorSize> ClapBackend::openEditor(NativeWindow parent, double
     // Before show: what the plug-in asks for while it shows stands.
     guiClosed_ = false;
     guiResize_ = false;
+    editorKeys_.clear();
     if (!gui_->show(plugin_)) {
         guiResize_ = false;
         return fail("the plugin could not show its editor");
@@ -616,6 +617,7 @@ Instance::EditorRequests ClapBackend::takeEditorRequests() {
     r.show = guiShow_.exchange(false);
     r.hide = guiHide_.exchange(false);
     r.closed = guiClosed_.exchange(false);
+    r.keys = std::exchange(editorKeys_, {});
     // The plug-in closed the window itself, which leaves its editor to be released.
     if (r.closed && std::exchange(editorOpen_, false)) gui_->destroy(plugin_);
     return r;

@@ -366,6 +366,23 @@ NativeWindow Window::nativeParent() const {
 #endif
 }
 
+bool Window::ownsKeys() const {
+#if defined(__APPLE__)
+    const auto props = SDL_GetWindowProperties(window_);
+    void* window = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+    using Selector = SEL (*)(const char*);
+    using Object = void* (*)(void*, SEL);
+    static const auto selector =
+        reinterpret_cast<Selector>(dlsym(RTLD_DEFAULT, "sel_registerName"));
+    static const auto send = reinterpret_cast<Object>(dlsym(RTLD_DEFAULT, "objc_msgSend"));
+    if (!window || !selector || !send) return false;
+    const void* responder = send(window, selector("firstResponder"));
+    return responder == window || responder == send(window, selector("contentView"));
+#else
+    return true;
+#endif
+}
+
 std::string Window::renderer() const {
     makeCurrent();
     const auto* r = reinterpret_cast<const char*>(glGetString(GL_RENDERER));

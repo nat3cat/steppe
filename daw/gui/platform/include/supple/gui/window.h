@@ -109,6 +109,9 @@ class Window {
     float refreshRate() const;  // of the window's display in Hz; 0 when unknown
     // Borrowed native editor parent; unavailable for Linux offscreen windows.
     NativeWindow nativeParent() const;
+    // Whether a key of this window's was pressed in the window itself and not in a view a plug-in
+    // put into it. Only a Mac reports both.
+    bool ownsKeys() const;
 
     void makeCurrent() const;
     // makeCurrent that always reaches GL: plugin editors (Pugl, …) make their

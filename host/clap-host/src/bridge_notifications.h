@@ -67,10 +67,14 @@ inline void mergeEditorRequests(Instance::EditorRequests& to,
     to.show |= from.show;
     to.hide |= from.hide;
     if (from.frame) to.frame = from.frame;  // the latest frame stands
+    const auto room = Instance::EditorRequests::kMaxKeys - to.keys.size();
+    to.keys.insert(
+        to.keys.end(), from.keys.begin(),
+        from.keys.begin() + static_cast<std::ptrdiff_t>(std::min(room, from.keys.size())));
 }
 
 inline bool hasEditorRequests(const Instance::EditorRequests& q) {
-    return q.resize || q.closed || q.show || q.hide || q.frame.has_value();
+    return q.resize || q.closed || q.show || q.hide || q.frame.has_value() || !q.keys.empty();
 }
 
 inline void mergeIdleOutputs(Instance::IdleOutputs& to, const Instance::IdleOutputs& from) {

@@ -21,6 +21,8 @@
 #include <string>
 #include <thread>
 
+#include <pugl/pugl.h>
+
 #include "Check.h"
 #include "Fixture.h"
 #include "HeadlessCanvas.h"
@@ -1925,6 +1927,50 @@ TEST(drawing_keys_leave_controls_drags_and_overlays_alone) {
     CHECK(editor.keys == 1);
     editor.focusLost();
     CHECK(host.clean());
+}
+
+TEST(a_key_the_editor_has_no_use_for_goes_to_the_host_and_one_it_uses_does_not) {
+    const auto ids = continuousParams(1);
+    if (ids.empty()) return;
+    struct Host : MockHost {
+        std::vector<std::pair<uint32_t, uint32_t>> unused;
+        void unusedKey(uint32_t code, uint32_t mods) override { unused.emplace_back(code, mods); }
+    } host;
+    struct Knob : EditorBase {
+        using EditorBase::ui;
+        Knob(EditorHost& host, uint32_t id) : EditorBase(host, Theme{}, 800, 600) { ui().knob(id, {20, 20, 100, 120}); }
+        void paint(NVGcontext*) override {}
+    } editor(host, ids[0]);
+    Window window(editor, "supple-test");  // never opened: events are handed to it
+    const auto press = [&](uint32_t code, uint32_t mods) {
+        PuglEvent e{};
+        e.type = PUGL_KEY_PRESS;
+        e.key.key = code;
+        e.key.state = mods;
+        const size_t before = host.unused.size();
+        window.handleEvent(&e);
+        return host.unused.size() > before;
+    };
+    CHECK(press(key::kSpace, 0));
+    CHECK(press('z', PUGL_MOD_CTRL));
+    CHECK((host.unused == decltype(host.unused){{key::kSpace, 0}, {'z', mod::kCtrl}}));
+    // The knob with the focus has a use for some keys and not for others.
+    editor.ui().setFocus(0);
+    CHECK(!press(key::kUp, 0));
+    CHECK(press(key::kSpace, 0));
+    // Everything typed in a text field or a menu stays there, a space and Ctrl+S too.
+    editor.ui().openTextEdit(0);
+    for (const uint32_t code : {uint32_t(key::kSpace), uint32_t('r'), uint32_t(key::kDelete)}) CHECK(!press(code, 0));
+    CHECK(!press('s', PUGL_MOD_CTRL));
+    CHECK(!press(key::kEscape, 0));
+    editor.ui().openContextMenu(0, 40, 40);
+    CHECK(!press(key::kSpace, 0));
+    CHECK(!press(key::kEscape, 0));
+    editor.ui().setFocus(-1);
+    editor.pointerDown(60, 60, 0, 0, false);  // and while a knob is held
+    CHECK(!press(key::kSpace, 0));
+    editor.pointerUp(60, 60, 0, 0);
+    CHECK(press(key::kSpace, 0));
 }
 
 TEST(a_press_a_pointer_hook_takes_holds_the_pointer_until_its_release) {

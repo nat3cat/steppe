@@ -86,7 +86,7 @@ One file per part. Past about 450 lines, cut one in two by subject.
 | [legacy fitting](specs/legacy-fitting.md) | how to measure the fitted session readers | `plugins/legacy` |
 | [fitting](specs/fitting.md) | measuring and auditioning the stock instruments against recordings | `plugins/common/fit` |
 | [core-base](specs/core-base.md), [core-json](specs/core-json.md), [core-params](specs/core-params.md), [core-analysis](specs/core-analysis.md) | the MIT libraries | `libs` |
-| [semantic-params](specs/semantic-params-extension.md), [plugin-status](specs/plugin-status-extension.md), [editor-picture](specs/editor-picture-extension.md), [trace](specs/trace-extension.md) | our CLAP extensions, for other hosts and plug-ins | `plugins/suite/semantic` |
+| [semantic-params](specs/semantic-params-extension.md), [plugin-status](specs/plugin-status-extension.md), [editor-picture](specs/editor-picture-extension.md), [editor-keys](specs/editor-keys-extension.md), [trace](specs/trace-extension.md) | our CLAP extensions, for other hosts and plug-ins | `plugins/suite/semantic` |
 | [distribution](specs/distribution.md) | what the packages contain and promise | `tools/package`, `cmake` |
 
 ## How we write docs

@@ -199,7 +199,10 @@ at the end, in points from the top left of the primary display. Other
 applications can cover such a window.
 
 `drawEditor()` pictures an editor without a window, for plug-ins with the
-[editor-picture extension](editor-picture-extension.md).
+[editor-picture extension](editor-picture-extension.md). `EditorRequests::keys` are
+the keys an editor had no use for: what a plug-in with the
+[editor-keys extension](editor-keys-extension.md) hands over, and what comes to a
+bridge's own window on macOS because no view of the plug-in's has taken it.
 
 ## The bridge
 

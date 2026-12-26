@@ -26,8 +26,7 @@ struct Root::Cache {
     int width = 0, height = 0;  // pixels
 };
 
-namespace {
-unsigned modsFrom(SDL_Keymod m) {
+unsigned modsOf(std::uint16_t m) {
     unsigned out = 0;
     if (m & SDL_KMOD_SHIFT) out |= kShift;
 #if defined(__APPLE__)
@@ -41,6 +40,7 @@ unsigned modsFrom(SDL_Keymod m) {
     return out;
 }
 
+namespace {
 int buttonFrom(Uint8 b) {
     return b == SDL_BUTTON_LEFT ? 1 : b == SDL_BUTTON_MIDDLE ? 2 : b == SDL_BUTTON_RIGHT ? 3 : 0;
 }
@@ -613,7 +613,7 @@ void Root::handle(const SDL_Event& e) {
                 {e.motion.x / window_.inputScale(), e.motion.y / window_.inputScale()},
                 0,
                 1,
-                modsFrom(SDL_GetModState())};
+                modsOf(SDL_GetModState())};
             if (attached(captured_) && captured_->coalescesDrag()) {
                 pendingMotion_ = motion;  // one edit per frame, not per motion event
                 animate_ = true;
@@ -630,13 +630,13 @@ void Root::handle(const SDL_Event& e) {
                      {e.button.x / window_.inputScale(), e.button.y / window_.inputScale()},
                      buttonFrom(e.button.button),
                      e.button.clicks,
-                     modsFrom(SDL_GetModState())});
+                     modsOf(SDL_GetModState())});
             break;
         case SDL_EVENT_MOUSE_WHEEL: {
             PointerEvent p{
                 PointerEvent::Type::Wheel,
                 {e.wheel.mouse_x / window_.inputScale(), e.wheel.mouse_y / window_.inputScale()}};
-            p.mods = modsFrom(SDL_GetModState());
+            p.mods = modsOf(SDL_GetModState());
             p.wheelX = e.wheel.x;
             p.wheelY = e.wheel.y;
             pointer(p);
@@ -652,10 +652,10 @@ void Root::handle(const SDL_Event& e) {
             break;
         }
         case SDL_EVENT_KEY_DOWN:
-            key(static_cast<int>(e.key.key), modsFrom(e.key.mod), e.key.repeat);
+            key(static_cast<int>(e.key.key), modsOf(e.key.mod), e.key.repeat);
             break;
         case SDL_EVENT_KEY_UP:
-            keyUp(static_cast<int>(e.key.key), modsFrom(e.key.mod));
+            keyUp(static_cast<int>(e.key.key), modsOf(e.key.mod));
             break;
         case SDL_EVENT_TEXT_INPUT:
             text(e.text.text);

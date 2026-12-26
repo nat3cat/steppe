@@ -22,7 +22,7 @@ namespace supple::host::bridge {
 // Raised with any change to a message, to the shared memory or to what either means. A bridge
 // runs only with the host it was built with; Subscribe, which every version starts with and
 // which never changes, tells the two apart.
-inline constexpr std::uint32_t kVersion = 36;
+inline constexpr std::uint32_t kVersion = 37;
 
 inline constexpr std::uint32_t kMaxChannels = 64;  // of the main input, main output and key
 // A plug-in's further auxiliary output channels go to scratch in the bridge.
@@ -115,8 +115,12 @@ inline auto fields(Wire, EditorFrame& f) { return std::tie(f.x, f.y, f.width, f.
 inline bool acceptable(Wire, const EditorFrame& f) {
     return f.width <= kMaxEditorFrame && f.height <= kMaxEditorFrame;
 }
+inline auto fields(Wire, Instance::EditorKey& k) { return std::tie(k.key, k.modifiers); }
 inline auto fields(Wire, Instance::EditorRequests& q) {
-    return std::tie(q.resize, q.closed, q.show, q.hide, q.width, q.height, q.frame);
+    return std::tie(q.resize, q.closed, q.show, q.hide, q.width, q.height, q.frame, q.keys);
+}
+inline bool acceptable(Wire, const Instance::EditorRequests& q) {
+    return q.keys.size() <= Instance::EditorRequests::kMaxKeys;
 }
 inline auto fields(Wire, NativeWindow& w) { return std::tie(w.kind, w.handle); }
 // A floating editor's parent is the number of the window it stays above, or 0.

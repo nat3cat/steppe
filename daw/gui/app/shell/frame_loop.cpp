@@ -84,6 +84,7 @@ int FrameLoop::pass() {
         WaitItem relay{app_.serviceWaitable(), kWaitRead};
         if (waitFor(std::span(&relay, 1), 0) > 0 && relay.ready) event = true;
         guarded([&] {
+            event = editors_.runKeys() || event;
             next = model_.pump();
             app_.tick();
             if (onPumped) onPumped();
@@ -120,6 +121,7 @@ int FrameLoop::waitMs(int next) {
     const int editors = editors_.service();
     // A bridge-owned editor window moved: no input event told the UI file.
     if (editors_.takeLayoutChanged()) state_.arm();
+    if (editors_.keysWaiting()) next = 0;
     const auto now = Clock::now();
     auto within = [&](int ms) { next = next < 0 ? ms : std::min(next, ms); };
     auto until = [&](std::optional<Clock::time_point> deadline) {

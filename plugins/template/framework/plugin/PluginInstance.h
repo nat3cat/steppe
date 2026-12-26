@@ -387,6 +387,7 @@ struct Plugin final : StateAccess, Instance
     bool hostPopup(uint32_t param, float x, float y) override;
     bool hostMenu(uint32_t param, gui::HostMenu& menu) override;
     bool performHostMenu(uint32_t param, uint32_t action) override;
+    void unusedKey(uint32_t code, uint32_t mods) override;
 
     void log(gui::LogLevel level, std::string_view message) override;
 

@@ -8,6 +8,7 @@
 #include "../src/bridge_messages.h"
 #include "../src/bridge_notifications.h"
 #include "../src/editor_platform.h"
+#include "supple/clap/editor_keys.h"
 #include "supple/host/app_paths.h"
 #include "supple/host/bridge.h"
 #include "supple/host/instance.h"
@@ -68,6 +69,43 @@ TEST_CASE("native CLAP editor parents retain pointer width and clean up partial 
         }
         CHECK_FALSE(instance.openEditor(parent, std::numeric_limits<double>::quiet_NaN()));
     }
+}
+TEST_CASE("the keys an editor has no use for reach the host, in order and no more than it takes") {
+    setBridgeExecutable(BRIDGE_PATH);
+    const NativeWindow parent{nativeWindowKind(), 0x123456789abULL};
+    const auto info = editorFixture(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge");
+    for (bool isolated : {false, true}) {
+        // Cocoa remote windows require a display; covered by the opt-in test.
+        if (isolated && nativeWindowKind() == NativeWindow::Kind::Cocoa) continue;
+        CAPTURE(isolated);
+        auto instance = requireValue(Instance::create(info, {}, isolated));
+        REQUIRE(instance->loadState(std::array<std::uint8_t, 4>{56, 0, 0, 0}));
+        REQUIRE(instance->openEditor(parent, 1));
+        const auto pressed = instance->takeEditorRequests().keys;
+        REQUIRE(pressed.size() == 2);
+        CHECK(pressed[0] == Instance::EditorKey{' ', 0});
+        CHECK(pressed[1] == Instance::EditorKey{CLAP_SUPPLE_KEY_USAGE | 0x3Au,
+                                                CLAP_SUPPLE_KEY_CTRL | CLAP_SUPPLE_KEY_SHIFT});
+        CHECK(instance->takeEditorRequests().keys.empty());
+        instance->closeEditor();
+    }
+    // Nobody takes them: they do not pile up, here or where a bridge's answers are gathered.
+    auto instance = requireValue(Instance::create(info, {}, false));
+    const auto* plugin = instance->raw();
+    const auto* host =
+        static_cast<const clap_host_t*>(plugin->get_extension(plugin, "supple.test.edge-host"));
+    const auto* keys = static_cast<const clap_host_supple_editor_keys_t*>(
+        host->get_extension(host, CLAP_EXT_SUPPLE_EDITOR_KEYS));
+    REQUIRE(keys);
+    constexpr auto kMost = Instance::EditorRequests::kMaxKeys;
+    for (std::uint32_t i = 0; i < 2 * kMost; ++i) keys->unused(host, 'a' + i % 26, 0);
+    const auto first = instance->takeEditorRequests();
+    CHECK(first.keys.size() == kMost);
+    Instance::EditorRequests gathered{.keys = {{'z', 0}}};
+    bridge::mergeEditorRequests(gathered, first);
+    CHECK(gathered.keys.size() == kMost);
+    CHECK(gathered.keys.front().key == 'z');
+    CHECK(gathered.keys[1].key == 'a');
 }
 TEST_CASE("a plug-in that nobody plays takes over what its editor set, and reports it") {
     using Kind = OutputEvent::Kind;

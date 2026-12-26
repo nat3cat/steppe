@@ -95,6 +95,10 @@ class EditorHost {
         return false;
     }
 
+    // A key pressed in the open editor that it had no use for (Ui.h's key
+    // codes and mod:: bits): the host may have a shortcut on it.
+    virtual void unusedKey(uint32_t code, uint32_t mods) { (void)code, (void)mods; }
+
     // A line in the host's log (CLAP log), or on stderr in a debug build of
     // a host that has none. Never from the audio thread.
     virtual void log(LogLevel level, std::string_view message) { (void)level, (void)message; }

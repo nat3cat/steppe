@@ -141,6 +141,13 @@ struct ClapCallbacks {
         raise(h, &ClapBackend::guiClosed_);
     }
 
+    // editor-keys: the owner of the editor's window gives them to its shortcuts.
+    static void CLAP_ABI editorKey(const clap_host_t* h, uint32_t key, uint32_t modifiers) {
+        auto& keys = self(h).editorKeys_;
+        if (keys.size() < Instance::EditorRequests::kMaxKeys) keys.push_back({key, modifiers});
+        self(h).signals_.notifyMain();
+    }
+
     // clap.posix-fd-support (main thread)
     static bool CLAP_ABI registerFd(const clap_host_t* h, int fd, clap_posix_fd_flags_t flags) {
         auto& fds = self(h).fds_;
@@ -341,6 +348,8 @@ const void* CLAP_ABI ClapCallbacks::getExtension(const clap_host_t*, const char*
     static constexpr clap_host_timer_support_t kTimer = {registerTimer, unregisterTimer};
     static constexpr clap_host_gui_t kGui = {guiResizeHintsChanged, guiRequestResize,
                                              guiRequestShow, guiRequestHide, guiClosed};
+    static constexpr clap_host_supple_editor_keys_t kEditorKeys = {
+        sizeof(clap_host_supple_editor_keys_t), editorKey};
     static constexpr clap_host_supple_semantic_params_t kSemantic = {
         sizeof(clap_host_supple_semantic_params_t), semanticChanged};
     [[maybe_unused]] static constexpr clap_host_posix_fd_support_t kFd = {registerFd, modifyFd,
@@ -363,6 +372,7 @@ const void* CLAP_ABI ClapCallbacks::getExtension(const clap_host_t*, const char*
         {CLAP_EXT_POSIX_FD_SUPPORT, &kFd},
 #endif
         {CLAP_EXT_SUPPLE_SEMANTIC_PARAMS, &kSemantic},
+        {CLAP_EXT_SUPPLE_EDITOR_KEYS, &kEditorKeys},
     };
     for (const auto& [name, table] : kOffered)
         if (!std::strcmp(id, name)) return table;

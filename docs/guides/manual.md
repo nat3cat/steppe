@@ -634,6 +634,8 @@ the same id, it uses the first, Steppe's own before others.
 the next track. In the mixer, right-click a plug-in to rename, duplicate or delete it, or Alt-click to delete it. A
 bypassed one is dimmed and struck through.
 
+- `Space`, `R`, undo, save and the other keys for the whole app also work in a plug-in's own window, except those the
+  plug-in uses itself.
 - **MIDI** binds a plug-in's parameter to a [controller](#midi-controllers).
 - **Save chain…** stores the whole chain for the Browser.
 - A plug-in that makes notes, such as an arpeggiator, plays the instrument after it. **MIDI out** chooses whether its

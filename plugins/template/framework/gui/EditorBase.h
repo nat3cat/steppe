@@ -101,7 +101,11 @@ class EditorBase {
     void pointerUp(float x, float y, int button, uint32_t mods);
     void pointerLeave();
     bool wheel(float x, float y, float dx, float dy, uint32_t mods);
-    bool key(uint32_t code, uint32_t mods);
+    bool key(uint32_t code, uint32_t mods);  // false: the editor has no use for it
+    // A key pressed in the window: one the editor has no use for goes to the host.
+    void keyPressed(uint32_t code, uint32_t mods) {
+        if (!key(code, mods)) host_.unusedKey(code, mods);
+    }
     bool text(uint32_t codepoint);
     void focusLost();
     // A drag of files over (x, y): whether it would be taken here. Then

@@ -53,6 +53,8 @@ delete its line.
 - What a plug-in changes without telling the host is an undo step once its editor
   closes or loses the keyboard. Outside its editor, or while automation or a
   modulation moves the effect, it is saved but makes no step.
+- A plug-in by another maker that takes the keyboard for its window keeps every
+  key, `Space` too, until you click outside it.
 - Bridging protects Steppe from a plug-in's crash. It is no sandbox against
   hostile code. A bridged plug-in on a monitored track costs a round trip per
   block.

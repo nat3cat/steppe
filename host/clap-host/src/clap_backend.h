@@ -22,6 +22,7 @@
 #include "clap_library.h"
 #include "pending_edits.h"
 #include "supple/base/spsc.h"
+#include "supple/clap/editor_keys.h"
 #include "supple/clap/semantic_params.h"
 
 namespace supple::host {
@@ -204,6 +205,7 @@ class ClapBackend final : public Backend {
     clap_id nextTimer_ = 1;
     std::vector<std::pair<int, std::uint32_t>> fds_;
     bool editorOpen_ = false;
+    std::vector<Instance::EditorKey> editorKeys_;
 
     SpscRing<LogLine, 256> audioLog_;  // audio thread to main
     PendingEdits edits_;               // main thread to audio

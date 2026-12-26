@@ -69,6 +69,7 @@
 #include "fixture_fault.h"
 #include "gain_control.h"
 #include "lifecycle_gate.h"
+#include "supple/clap/editor_keys.h"
 #include "supple/clap/semantic_params.h"
 #include "supple/json/json.h"
 #include "supple/params/params.h"
@@ -1229,6 +1230,16 @@ bool CLAP_ABI edgeGuiShow(const clap_plugin_t* pl) {
     if (gui) {
         gui->request_resize(E(pl)->host, 320, 240);
         if (E(pl)->config[0] == 47 && E(pl)->guiCreates == 1) gui->closed(E(pl)->host, false);
+        // Mode 56: two keys its editor has no use for, a character's and one without any.
+        if (E(pl)->config[0] == 56) {
+            const auto* keys = static_cast<const clap_host_supple_editor_keys_t*>(
+                E(pl)->host->get_extension(E(pl)->host, CLAP_EXT_SUPPLE_EDITOR_KEYS));
+            if (keys) {
+                keys->unused(E(pl)->host, ' ', 0);
+                keys->unused(E(pl)->host, CLAP_SUPPLE_KEY_USAGE | 0x3Au,
+                             CLAP_SUPPLE_KEY_CTRL | CLAP_SUPPLE_KEY_SHIFT);
+            }
+        }
         if (E(pl)->config[0] == 6) {
             gui->request_show(E(pl)->host);
             gui->request_hide(E(pl)->host);

@@ -4,9 +4,58 @@
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
+#include <iterator>
 #include <map>
+#include <utility>
 #include <vector>
 #include "editor_platform.h"
+#include "supple/clap/editor_keys.h"
+
+namespace {
+// A key press as the editor-keys extension has it. A key with a place and no character by its
+// hardware code, any other by the character it types alone.
+supple::host::Instance::EditorKey editorKey(NSEvent* event) {
+    static const std::map<unsigned short, std::uint32_t> kByCode = {
+        {0x24, 13},   {0x30, 9},    {0x31, 32},   {0x33, 8},    {0x35, 27},   {0x75, 127},
+        {0x7A, 0x3A}, {0x78, 0x3B}, {0x63, 0x3C}, {0x76, 0x3D}, {0x60, 0x3E}, {0x61, 0x3F},
+        {0x62, 0x40}, {0x64, 0x41}, {0x65, 0x42}, {0x6D, 0x43}, {0x67, 0x44}, {0x6F, 0x45},
+        {0x72, 0x49}, {0x73, 0x4A}, {0x74, 0x4B}, {0x77, 0x4D}, {0x79, 0x4E}, {0x7C, 0x4F},
+        {0x7B, 0x50}, {0x7D, 0x51}, {0x7E, 0x52}, {0x4B, 0x54}, {0x43, 0x55}, {0x4E, 0x56},
+        {0x45, 0x57}, {0x4C, 0x58}, {0x53, 0x59}, {0x54, 0x5A}, {0x55, 0x5B}, {0x56, 0x5C},
+        {0x57, 0x5D}, {0x58, 0x5E}, {0x59, 0x5F}, {0x5B, 0x60}, {0x5C, 0x61}, {0x52, 0x62},
+        {0x41, 0x63}};
+    constexpr unsigned short kCharacters[] = {0x24, 0x30, 0x31, 0x33, 0x35, 0x75};
+    supple::host::Instance::EditorKey out;
+    const auto known = kByCode.find(event.keyCode);
+    if (known != kByCode.end()) {
+        const bool character = std::find(std::begin(kCharacters), std::end(kCharacters),
+                                         event.keyCode) != std::end(kCharacters);
+        out.key = known->second | (character ? 0u : std::uint32_t{CLAP_SUPPLE_KEY_USAGE});
+    } else if (NSString* typed = [event charactersByApplyingModifiers:0]; typed.length > 0) {
+        out.key = [typed characterAtIndex:0];
+    }
+    const NSEventModifierFlags held = event.modifierFlags;
+    if (held & NSEventModifierFlagShift) out.modifiers |= CLAP_SUPPLE_KEY_SHIFT;
+    if (held & NSEventModifierFlagControl) out.modifiers |= CLAP_SUPPLE_KEY_CTRL;
+    if (held & NSEventModifierFlagOption) out.modifiers |= CLAP_SUPPLE_KEY_ALT;
+    if (held & NSEventModifierFlagCommand) out.modifiers |= CLAP_SUPPLE_KEY_SUPER;
+    return out;
+}
+}  // namespace
+
+// The last place a key press comes to when no view has taken it; NSWindow's own answer is a
+// beep.
+@interface SuppleEditorWindow : NSWindow {
+  @public
+    std::vector<supple::host::Instance::EditorKey> keys;
+}
+@end
+@implementation SuppleEditorWindow
+- (void)keyDown:(NSEvent*)event {
+    if (keys.size() < supple::host::Instance::EditorRequests::kMaxKeys)
+        keys.push_back(editorKey(event));
+}
+@end
 
 @interface SuppleEditorDelegate : NSObject <NSWindowDelegate>
 @property(nonatomic) BOOL closed;
@@ -106,7 +155,7 @@ int waitEditorEvents(std::span<WaitItem> items, int timeoutMs) {
     }
 }
 struct FloatingEditorWindow::State {
-    NSWindow* window = nil;
+    SuppleEditorWindow* window = nil;
     std::uint32_t ownerWindowNumber = 0;
     SuppleEditorDelegate* delegate = nil;
 };
@@ -120,7 +169,7 @@ Result<std::unique_ptr<FloatingEditorWindow>> FloatingEditorWindow::create(std::
         }
         auto result = std::unique_ptr<FloatingEditorWindow>(new FloatingEditorWindow);
         auto& s = *result->state_;
-        s.window = [[NSWindow alloc]
+        s.window = [[SuppleEditorWindow alloc]
             initWithContentRect:NSMakeRect(0, 0, 640, 400)
                       styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
                         backing:NSBackingStoreBuffered
@@ -166,6 +215,9 @@ bool FloatingEditorWindow::takeResize(unsigned& width, unsigned& height) {
     width = static_cast<unsigned>(size.width);
     height = static_cast<unsigned>(size.height);
     return true;
+}
+std::vector<Instance::EditorKey> FloatingEditorWindow::takeKeys() {
+    return std::exchange(state_->window->keys, {});
 }
 void FloatingEditorWindow::show() {
     // Order within the normal level, without activating the bridge or making

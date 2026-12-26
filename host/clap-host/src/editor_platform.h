@@ -8,10 +8,12 @@
 #include <memory>
 #include <span>
 #include <string_view>
+#include <vector>
 #include "supple/base/native_window.h"
 #include "supple/base/result.h"
 #include "supple/base/waitable.h"
 #include "supple/host/editor_frame.h"
+#include "supple/host/instance.h"
 namespace supple::host {
 inline constexpr const char* editorClapApi() {
 #if defined(__APPLE__)
@@ -74,6 +76,8 @@ class FloatingEditorWindow {
     void moveTo(int x, int y);  // the content's top-left corner, same space
     bool closed() const;
     bool takeResize(unsigned& width, unsigned& height);
+    // Keys pressed in it that no view of the plug-in's took.
+    std::vector<Instance::EditorKey> takeKeys();
 
   private:
     FloatingEditorWindow();

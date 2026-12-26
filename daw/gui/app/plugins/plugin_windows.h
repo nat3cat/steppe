@@ -23,6 +23,7 @@
 #include "supple/engine/app.h"
 #include "supple/gui/window.h"
 #include "supple/json/value.h"
+#include "supple/ui/node.h"
 
 union SDL_Event;
 
@@ -45,6 +46,9 @@ std::optional<host::Instance::EditorFrame> restoredEditorFrame(int x, int y, int
 // Applies coalesced host requests without destroying a hidden editor. Closed
 // editors are removed by the owner; close takes precedence over other flags.
 void applyEditorRequests(Window& window, const host::Instance::EditorRequests& requests);
+
+// A key an editor handed over (supple/clap/editor_keys.h), as the app's keymap has it.
+ui::KeyEvent editorKey(const host::Instance::EditorKey& key);
 
 class PluginWindows {
   public:
@@ -72,6 +76,14 @@ class PluginWindows {
     // input event (a bridge-owned window moved): the UI file should be checked.
     bool takeLayoutChanged() { return std::exchange(layoutChanged_, false); }
     std::function<void(const Error&)> onError;
+    // A key pressed in an editor's window that the plug-in did not take.
+    std::function<void(const ui::KeyEvent&)> onKey;
+    // Gives onKey what was pressed since the last call; false: nothing. Apart from handle() and
+    // service(), because what a key does may close editors.
+    bool runKeys();
+    bool keysWaiting() const { return !keys_.empty(); }
+    // Where an editor goes in its window. A test without a display gives a place of its own.
+    std::function<NativeWindow(const Window&)> parentOf = &Window::nativeParent;
 
     // Where each effect's editor was last: its position and, when the editor
     // is resizable, its size. An editor opens there again; the project's UI
@@ -79,7 +91,8 @@ class PluginWindows {
     json::Value saveLayout() const;
     void loadLayout(const json::Value& layout);
 
-    // Events addressed to editor windows; true when consumed.
+    // Events addressed to editor windows; true when consumed. Of their input only the keys are
+    // the app's, see onKey.
     bool handle(const SDL_Event& e);
     // Applies editor requests and rebuilds the shared watch set. App instance
     // timers run in EngineApp::tick; caller-owned local editors add their own
@@ -140,6 +153,7 @@ class PluginWindows {
     std::optional<Error> watcherError_;
     bool watcherErrorReported_ = false;
     bool layoutChanged_ = false;
+    std::vector<ui::KeyEvent> keys_;
 };
 
 }  // namespace supple::gui

@@ -368,7 +368,7 @@ void Window::handleEvent(const void* eventPointer) {
         case PUGL_POINTER_IN: syncCursor(); break;
         case PUGL_POINTER_OUT: editor_->pointerLeave(); break;
 
-        case PUGL_KEY_PRESS: editor_->key(e->key.key, modsOf(e->key.state)); break;
+        case PUGL_KEY_PRESS: editor_->keyPressed(e->key.key, modsOf(e->key.state)); break;
         case PUGL_TEXT: editor_->text(e->text.character); break;
         case PUGL_FOCUS_OUT: editor_->focusLost(); break;
 

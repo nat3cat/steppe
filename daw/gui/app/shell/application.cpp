@@ -360,6 +360,11 @@ void Application::joinWindows() {
     editors.setModelWake(modelLoop.waitable());
     editors.setOwner(mainWindow.window.get());
     editors.onError = [this](const Error& error) { notices.error(error); };
+    // Never a key of the arrangement's: Delete over a plug-in would take the items selected
+    // behind it.
+    editors.onKey = [this](const ui::KeyEvent& e) {
+        actions.key(e.key, e.mods, false, {"global"});
+    };
     racks.openEditor = [this](model::Id id) { return editors.toggle(id); };
     racks.enableFx = [this](model::Id id) { actions.run("ui.fx.enable", fxArgument(id)); };
     racks.spaceTap = [this] { actions.run("transport.toggle"); };

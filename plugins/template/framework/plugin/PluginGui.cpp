@@ -195,6 +195,10 @@ bool Plugin::performHostMenu(uint32_t param, uint32_t action) {
     return hostContextMenu->perform(host, &target, action);
 }
 
+void Plugin::unusedKey(uint32_t code, uint32_t mods) {
+    if (layer) layer->unusedKey(code, mods);
+}
+
 void Plugin::startTimer() {
     if (timerId != CLAP_INVALID_ID || !hostTimer || !hostTimer->register_timer) return;
     clap_id id = CLAP_INVALID_ID;

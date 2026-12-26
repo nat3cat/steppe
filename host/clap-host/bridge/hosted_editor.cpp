@@ -4,6 +4,8 @@
 
 #include <utility>
 
+#include "../src/bridge_notifications.h"
+
 namespace supple::host::bridge {
 
 #if defined(__APPLE__)
@@ -77,6 +79,8 @@ Instance::EditorRequests HostedEditor::takeRequests() {
     if (asked.show) window_->show();
     if (asked.hide) window_->hide();
     if (const auto now = window_->frame(); now != reported_) news.frame = reported_ = now;
+    news.keys = std::move(asked.keys);
+    mergeEditorRequests(news, {.keys = window_->takeKeys()});
     return news;
 }
 

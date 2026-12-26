@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "core/Files.h"
+#include "supple/clap/editor_keys.h"
 #include "supple/clap/editor_picture.h"
 
 namespace supple::suite {
@@ -73,6 +74,30 @@ const clap_plugin_supple_editor_picture_t kPicture = {
         return l && l->drawEditor(scale, input, count, out, why);
     },
 };
+
+// A framework key code (gui/Ui.h) as the editor-keys extension has it: a character, or a
+// key's USB usage. 0: a key that is nobody's shortcut, as a modifier alone.
+uint32_t hostKey(uint32_t code) {
+    if (code < 0xE000 || code > 0xF8FF) return code;
+    constexpr struct {
+        uint32_t first, last, usage;
+    } kKeys[] = {
+        {0xE000, 0xE00B, 0x3A},                          // F1 to F12
+        {0xE031, 0xE031, 0x4B}, {0xE032, 0xE032, 0x4E},  // Page Up, Page Down
+        {0xE033, 0xE033, 0x4D}, {0xE034, 0xE034, 0x4A},  // End, Home
+        {0xE035, 0xE035, 0x50}, {0xE036, 0xE036, 0x52},  // Left, Up
+        {0xE037, 0xE037, 0x4F}, {0xE038, 0xE038, 0x51},  // Right, Down
+        {0xE042, 0xE042, 0x49},                          // Insert
+        {0xE060, 0xE060, 0x62}, {0xE061, 0xE069, 0x59},  // the keypad's digits
+        {0xE070, 0xE070, 0x58}, {0xE0AA, 0xE0AA, 0x55},  // its Enter, *
+        {0xE0AB, 0xE0AB, 0x57}, {0xE0AD, 0xE0AD, 0x56},  // its +, -
+        {0xE0AE, 0xE0AE, 0x63}, {0xE0AF, 0xE0AF, 0x54},  // its ., /
+    };
+    for (const auto& k : kKeys)
+        if (code >= k.first && code <= k.last)
+            return CLAP_SUPPLE_KEY_USAGE | (k.usage + code - k.first);
+    return 0;
+}
 
 }  // namespace
 
@@ -153,6 +178,14 @@ void SemanticLayer::changed(uint32_t flags) {
         instance_.hostExtension(CLAP_EXT_SUPPLE_SEMANTIC_PARAMS));
     if (host && host->struct_size >= sizeof(clap_host_supple_semantic_params_t) && host->changed)
         host->changed(instance_.clapHost(), flags);
+}
+
+void SemanticLayer::unusedKey(uint32_t code, uint32_t mods) {
+    const auto* host = static_cast<const clap_host_supple_editor_keys_t*>(
+        instance_.hostExtension(CLAP_EXT_SUPPLE_EDITOR_KEYS));
+    const uint32_t key = hostKey(code);
+    if (key && host && host->struct_size >= sizeof(clap_host_supple_editor_keys_t) && host->unused)
+        host->unused(instance_.clapHost(), key, mods);
 }
 
 void SemanticLayer::redefined() {

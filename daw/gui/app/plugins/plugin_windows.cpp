@@ -18,7 +18,9 @@
 #include <system_error>
 #include <tuple>
 
+#include "supple/clap/editor_keys.h"
 #include "supple/model/session.h"
+#include "supple/ui/root.h"
 #include "supple/views/object_name.h"
 
 namespace supple::gui {
@@ -93,6 +95,16 @@ void applyEditorRequests(Window& window, const host::Instance::EditorRequests& r
     if (requests.show) window.show();
     // Both requests can be coalesced by the host; hide wins in that case.
     if (requests.hide) window.hide();
+}
+
+ui::KeyEvent editorKey(const host::Instance::EditorKey& key) {
+    static_assert(CLAP_SUPPLE_KEY_USAGE == SDLK_SCANCODE_MASK && SDLK_F1 == (1u << 30 | 0x3A));
+    SDL_Keymod mods = 0;
+    if (key.modifiers & CLAP_SUPPLE_KEY_SHIFT) mods |= SDL_KMOD_LSHIFT;
+    if (key.modifiers & CLAP_SUPPLE_KEY_CTRL) mods |= SDL_KMOD_LCTRL;
+    if (key.modifiers & CLAP_SUPPLE_KEY_ALT) mods |= SDL_KMOD_LALT;
+    if (key.modifiers & CLAP_SUPPLE_KEY_SUPER) mods |= SDL_KMOD_LGUI;
+    return {static_cast<int>(key.key), ui::modsOf(mods), false};
 }
 
 // --- PluginWindows
@@ -271,7 +283,7 @@ Status PluginWindows::attach(Editor editor, const std::string& title) {
     options.parent = owner_;
     auto window = Window::open(platform_, options);
     if (!window) return std::move(window).error();
-    const auto parent = (*window)->nativeParent();
+    const auto parent = parentOf(**window);
     if (!parent.valid())
         return Error("gui.editor.parent", "no native editor parent is available", "/editor/parent",
                      "run the GUI in an interactive native desktop session");
@@ -344,8 +356,8 @@ bool PluginWindows::reattach(Editor& editor) {
     if (!editor.window && editor.frame)
         frame = restoredEditorFrame(editor.frame->x, editor.frame->y, editor.frame->width,
                                     editor.frame->height);
-    auto size = instance->openEditor(
-        editor.window ? editor.window->nativeParent() : floatingParent(), editor.scale, frame);
+    auto size = instance->openEditor(editor.window ? parentOf(*editor.window) : floatingParent(),
+                                     editor.scale, frame);
     restoreContext();
     if (!size) return false;
     if (watcherError_ && !instance->watchedFds().empty()) {
@@ -411,6 +423,13 @@ void PluginWindows::drop(std::size_t index) {
     restoreContext();
 }
 
+bool PluginWindows::runKeys() {
+    const auto keys = std::exchange(keys_, {});
+    if (onKey)
+        for (const ui::KeyEvent& key : keys) onKey(key);
+    return !keys.empty();
+}
+
 Status PluginWindows::toggle(model::Id fx) {
     if (isOpen(fx)) {
         close(fx);
@@ -430,13 +449,16 @@ void PluginWindows::closeAll() {
 
 bool PluginWindows::handle(const SDL_Event& e) {
     // Every event of an editor window is consumed here: the plug-in gets its
-    // input from X11 directly, and the app's UI must not see it, or a drag in
-    // an editor moves the edit cursor and a click opens what is under it.
+    // input from the system, and the app's UI must not see it, or a drag in
+    // an editor moves the edit cursor and a click opens what is under it. A key
+    // that comes to the window is one no view of the plug-in's has asked for.
     SDL_Window* target = SDL_GetWindowFromEvent(&e);
     if (!target) return false;
     for (std::size_t i = 0; i < editors_.size(); ++i) {
         Editor& ed = editors_[i];
         if (!ed.window || ed.window->sdl() != target) continue;
+        if (e.type == SDL_EVENT_KEY_DOWN && ed.window->ownsKeys())
+            keys_.push_back({static_cast<int>(e.key.key), ui::modsOf(e.key.mod), e.key.repeat});
         if (e.type < SDL_EVENT_WINDOW_FIRST || e.type > SDL_EVENT_WINDOW_LAST) return true;
         if (ed.fx && app_.instanceOf(*ed.fx) != ed.instance) {
             if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) drop(i);  // else service() reopens
@@ -533,6 +555,7 @@ int PluginWindows::service() {
             continue;
         }
         const auto requests = e.instance->takeEditorRequests();
+        for (const auto& key : requests.keys) keys_.push_back(editorKey(key));
         if (requests.frame && !e.window) noteFrame(e, *requests.frame);
         if (requests.closed) {
             if (e.fx) app_.pluginEdits().editorLeft(*e.fx);
