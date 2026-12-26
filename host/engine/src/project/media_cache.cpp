@@ -861,6 +861,46 @@ bool PreparedSources::readable() const {
     });
 }
 
+namespace {
+// A take that plays a file of a recording.
+struct Member {
+    model::Id take;
+    const model::Take* data;
+    const model::MediaSource* media;
+    double source = 0;  // where in the file the first marker is
+    WarpedSpan span{0, 0};
+};
+// The members that one buffer serves: they play about the same of the recording, and
+// their spans meet.
+std::vector<std::vector<Member>> groupsOf(std::vector<Member> members) {
+    const auto split = [](std::vector<Member> from, const auto& before, const auto& apart) {
+        std::stable_sort(from.begin(), from.end(), before);
+        std::vector<std::vector<Member>> parts;
+        for (Member& m : from) {
+            if (parts.empty() || apart(parts.back(), m)) parts.emplace_back();
+            parts.back().push_back(m);
+        }
+        return parts;
+    };
+    constexpr double kSlip = .1;  // seconds: a slip that puts two microphones in phase
+    std::vector<std::vector<Member>> out;
+    for (auto& part : split(
+             std::move(members),
+             [](const Member& a, const Member& b) { return a.source < b.source; },
+             [&](const auto& so, const Member& m) { return m.source - so.back().source > kSlip; }))
+        for (auto& group : split(
+                 std::move(part),
+                 [](const Member& a, const Member& b) { return a.span.first < b.span.first; },
+                 [](const auto& so, const Member& m) {
+                     return std::all_of(so.begin(), so.end(), [&](const Member& other) {
+                         return other.span.end < m.span.first;
+                     });
+                 }))
+            out.push_back(std::move(group));
+    return out;
+}
+}  // namespace
+
 Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     const model::Session& s, const std::filesystem::path& dir, double rate,
     const std::function<bool()>& cancelled) {
@@ -927,13 +967,6 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     // The files of one recording that `company` plays alike go through one stretcher
     // (docs/specs/playrate.md#stretched-together).
     const model::StretchedTogether together(s);
-    struct Member {
-        model::Id take;
-        const model::Take* data;
-        const model::MediaSource* media;
-        double source = 0;  // where in the file the first marker is
-        WarpedSpan span{0, 0};
-    };
     const auto addTogether = [&](std::vector<Member> members, double loop) {
         if (std::none_of(members.begin(), members.end(),
                          [&](const Member& m) { return playing.contains(m.take); }))
@@ -1010,33 +1043,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
             }
             members.push_back(member);
         }
-        // Those that play about the same of the recording, and of these the ones whose
-        // spans meet.
-        const auto split = [](std::vector<Member> from, const auto& before, const auto& apart) {
-            std::stable_sort(from.begin(), from.end(), before);
-            std::vector<std::vector<Member>> parts;
-            for (Member& m : from) {
-                if (parts.empty() || apart(parts.back(), m)) parts.emplace_back();
-                parts.back().push_back(m);
-            }
-            return parts;
-        };
-        constexpr double kNear = .1;  // seconds: a slip that puts two microphones in phase
-        for (auto& near : split(
-                 std::move(members),
-                 [](const Member& a, const Member& b) { return a.source < b.source; },
-                 [&](const auto& part, const Member& m) {
-                     return m.source - part.back().source > kNear;
-                 }))
-            for (auto& part : split(
-                     std::move(near),
-                     [](const Member& a, const Member& b) { return a.span.first < b.span.first; },
-                     [](const auto& sofar, const Member& m) {
-                         return std::all_of(sofar.begin(), sofar.end(), [&](const Member& other) {
-                             return other.span.end < m.span.first;
-                         });
-                     }))
-                addTogether(std::move(part), loop);
+        for (auto& group : groupsOf(std::move(members))) addTogether(std::move(group), loop);
     };
 
     for (auto id : needed) {

@@ -73,7 +73,7 @@ double furthest(const Samples& a, const Samples& b) {
     return most;
 }
 
-// Two tracks, and what two microphones recorded onto them at once: the far one heard
+// Two tracks, and what two microphones recorded onto them at once: the distant one heard
 // the inverse, and each a little that the other didn't.
 struct Mics {
     fs::path folder = test::uniqueTempDir("recorded-together-");
@@ -81,7 +81,7 @@ struct Mics {
     EngineRegistry registry;
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
-    Samples near = voice(1, 1), far = voice(-1, 1);
+    Samples close = voice(1, 1), distant = voice(-1, 1);
 
     explicit Mics(double own = 0) {
         AppOptions options;
@@ -96,9 +96,9 @@ struct Mics {
         run("track.add", R"({"name":"Near"})");
         run("track.add", R"({"name":"Far"})");
         const Samples a = voice(own, 2), b = voice(own, 3);
-        for (std::size_t n = 0; n < near.size(); ++n) {
-            near[n] += a[n];
-            far[n] += b[n];
+        for (std::size_t n = 0; n < close.size(); ++n) {
+            close[n] += a[n];
+            distant[n] += b[n];
         }
     }
     ~Mics() {
@@ -132,7 +132,8 @@ struct Mics {
         return r;
     }
     std::vector<RecordedTake> files(const std::vector<RecordedAnchor>& anchors = {}) {
-        std::vector<RecordedTake> out{file("near.wav", near, kNear), file("far.wav", far, kFar)};
+        std::vector<RecordedTake> out{file("near.wav", close, kNear),
+                                      file("far.wav", distant, kFar)};
         for (RecordedTake& r : out) r.anchors = anchors;
         return out;
     }
@@ -174,12 +175,12 @@ TEST_CASE("microphones recorded together stay in phase at another speed") {
     CHECK_FALSE(m.recordingOf(1).empty());
     CHECK(m.recordingOf(1) == m.recordingOf(2));
     m.slowDown(.8);
-    const auto both = m.render(), near = m.render(kNear), far = m.render(kFar);
-    CHECK(peak(near) > .2);
+    const auto both = m.render(), close = m.render(kNear), distant = m.render(kFar);
+    CHECK(peak(close) > .2);
     CHECK(peak(both) < .06);
     // Each stem is what the mix has of it.
-    Samples sum = near;
-    for (std::size_t n = 0; n < sum.size(); ++n) sum[n] += far[n];
+    Samples sum = close;
+    for (std::size_t n = 0; n < sum.size(); ++n) sum[n] += distant[n];
     CHECK(furthest(sum, both) < 1e-6);
 }
 
@@ -223,8 +224,8 @@ TEST_CASE("files recorded together stay so in every render and in both executors
     }
     const auto session = m.app->head();
     const auto offline = m.render({}, 2);
-    const auto far = m.render(kFar, 2);
-    CHECK(peak(far, .4) > .05);
+    const auto distant = m.render(kFar, 2);
+    CHECK(peak(distant, .4) > .05);
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 2}}) {
         INFO("anticipative " << options.anticipative);
         auto [pool, media, backend, engine] = ManualRig(
@@ -370,12 +371,12 @@ TEST_CASE("clips play files recorded together in phase") {
     const auto sources =
         requireValue(cache.prepareSources(m.app->head(), m.app->projectDir(), kRate));
     REQUIRE(sources->takes.size() == 2);
-    const auto& near = *sources->takes.begin()->second.data;
-    const auto& far = *sources->takes.rbegin()->second.data;
+    const auto& close = *sources->takes.begin()->second.data;
+    const auto& distant = *sources->takes.rbegin()->second.data;
     Samples sum;
-    for (std::int64_t n = 0; n < near.frames(); ++n)
-        sum.push_back(near.sample(0, n, engine::detail::Miss::Wait) +
-                      far.sample(0, n, engine::detail::Miss::Wait));
+    for (std::int64_t n = 0; n < close.frames(); ++n)
+        sum.push_back(close.sample(0, n, engine::detail::Miss::Wait) +
+                      distant.sample(0, n, engine::detail::Miss::Wait));
     CHECK(sum.size() == 180000);
     CHECK(peak(sum) < .06);
 }
