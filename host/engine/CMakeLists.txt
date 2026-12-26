@@ -260,6 +260,7 @@ supple_add_library(engine
     src/realtime/realtime_start.cpp
     src/realtime/realtime_sync.cpp
     src/realtime/realtime_transport.cpp
+    src/recording/held_midi.cpp
     src/recording/realtime_recording.cpp
     src/recording/record_commands.cpp
     src/recording/recorder.cpp
@@ -542,6 +543,7 @@ set(_engine_test_sources
   tests/recording/test_heard_passes.cpp
   tests/recording/test_linked_files.cpp
   tests/recording/test_realtime_recording.cpp
+  tests/recording/test_record_start.cpp
   tests/recording/test_record_targets.cpp
   tests/recording/test_recorded_together.cpp
   tests/recording/test_recording_commit.cpp

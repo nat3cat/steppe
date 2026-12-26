@@ -136,7 +136,8 @@ Status Engine::Impl::startRecording(std::vector<RecordTarget> targets, RecordedP
     SUPPLE_TRY(alignRendered(shared_.handoff.latestPlan_.load(std::memory_order_acquire), targets));
     auto setup = recordingSetup(targets, punch);
     auto rec = std::make_unique<detail::Recorder>(std::move(targets), start_.config_.sampleRate,
-                                                  setup.latency, setup.loop, punch);
+                                                  setup.latency, setup.loop, punch,
+                                                  !shared_.xport.wantPlaying_.load());
     rec->setMainThreadWake(start_.mainWake_);
     SUPPLE_TRY(rec->open());
     control().recordingSetup_ = std::move(setup);

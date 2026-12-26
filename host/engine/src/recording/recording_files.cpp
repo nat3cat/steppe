@@ -6,10 +6,12 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <set>
 #include <tuple>
 #include <utility>
 
 #include "project/media_files.h"
+#include "recording/held_midi.h"
 #include "supple/base/files.h"
 
 namespace supple::engine::detail {
@@ -101,13 +103,14 @@ RecordingInfo recordingInfo(const RecordedTake& take) {
     info.frames = take.frames;
     info.punch = take.punch;
     info.anchors = take.anchors;
+    info.begins = take.begins;
     return info;
 }
 
 Status writeSidecar(const std::filesystem::path& wav, const RecordingInfo& info) {
     json::Value v = json::Value::object();
     const bool loops =
-        !info.anchors.empty() ||
+        info.begins || !info.anchors.empty() ||
         (info.segments.size() > 1 && std::any_of(info.segments.begin(), info.segments.end(),
                                                  [](const auto& run) { return run.loop; }));
     v["schema"] = loops         ? "supple.recording/1.3"
@@ -118,6 +121,7 @@ Status writeSidecar(const std::filesystem::path& wav, const RecordingInfo& info)
     if (info.frames) v["frames"] = static_cast<long long>(*info.frames);
     v["track"] = info.track.str();
     v["start_sample"] = static_cast<long long>(info.startSample);
+    if (info.begins) v["begins"] = static_cast<long long>(*info.begins);
     v["sample_rate"] = info.sampleRate;
     if (!info.hash.empty()) v["hash"] = info.hash;
     if (info.segments.size() > 1) {
@@ -191,6 +195,11 @@ Result<RecordingInfo> readSidecar(const std::filesystem::path& wav,
             return invalid("/frames", "expected a bounded nonnegative frame count");
         info.frames = frames->asInt();
     }
+    if (const auto* begins = v->find("begins"); begins && version >= 3) {
+        if (!begins->isInt() || std::abs(begins->asDouble()) > double(kRecordingClockLimit))
+            return invalid("/begins", "expected a bounded song position");
+        info.begins = begins->asInt();
+    }
     const auto* segs = v->find("segments");
     const auto* loop = v->find("loop");
     if (segs || loop) {
@@ -255,6 +264,64 @@ void dropSounding(RecordedTake& r) {
     std::sort(gone.rbegin(), gone.rend());
     for (const std::size_t at : gone)
         r.midi.erase(r.midi.begin() + static_cast<std::ptrdiff_t>(at));
+}
+}  // namespace
+
+namespace {
+// Gives a take what was played into its start. A key that sounds as it begins is struck there, and
+// so is one struck a little early that was let go again by then: it is meant for the beat. What
+// ended longer ago was only tried out. Controllers stay where they are, before the start, and a
+// take in which nothing else was played has none.
+void beginNotes(RecordedTake& r) {
+    const std::int64_t begins = *r.begins;
+    const auto early = begins - std::llround(HeldMidi::kEarly * r.sampleRate);
+    if (r.midi.empty() || r.midi.front().timeline >= begins) return;
+    struct Note {
+        std::size_t on;
+        std::optional<std::size_t> off;
+    };
+    std::map<std::tuple<model::Id, int, int, int>, std::vector<Note>> keys;
+    for (std::size_t i = 0; i < r.midi.size() && r.midi[i].run == 0; ++i) {
+        const RecordedMidiEvent& e = r.midi[i];
+        const int kind = e.bytes[0] & 0xf0;
+        if (kind != 0x80 && kind != 0x90) continue;
+        auto& notes = keys[{e.route, e.voice, e.bytes[0] & 15, int(e.bytes[1])}];
+        if (kind == 0x90 && e.bytes[2] != 0)
+            notes.push_back({i, {}});
+        else if (!notes.empty() && !notes.back().off)
+            notes.back().off = i;
+    }
+    std::set<std::size_t> gone;
+    for (auto& [key, notes] : keys)
+        for (std::size_t n = 0; n < notes.size(); ++n) {
+            std::int64_t& on = r.midi[notes[n].on].timeline;
+            if (on >= begins) break;
+            std::int64_t* off = notes[n].off ? &r.midi[*notes[n].off].timeline : nullptr;
+            // A key struck again ends its note.
+            const std::int64_t next =
+                n + 1 < notes.size() ? r.midi[notes[n + 1].on].timeline : INT64_MAX;
+            if (std::min(off ? *off : INT64_MAX, next) <= begins) {
+                if (on < early || next <= begins) {
+                    gone.insert(notes[n].on);
+                    if (off) gone.insert(*notes[n].off);
+                    continue;
+                }
+                *off = std::min(begins + *off - on, next);
+            }
+            on = begins;
+        }
+    std::size_t at = 0;
+    bool played = false;
+    std::erase_if(r.midi, [&](const RecordedMidiEvent& e) {
+        if (gone.contains(at++)) return true;
+        const int kind = e.bytes[0] & 0xf0;
+        played = played || e.run != 0 || e.timeline >= begins || kind == 0x90;
+        return false;
+    });
+    if (!played) r.midi.clear();
+    std::stable_sort(r.midi.begin(), r.midi.end(), [](const auto& a, const auto& b) {
+        return std::tuple{a.run, a.timeline} < std::tuple{b.run, b.timeline};
+    });
 }
 }  // namespace
 
@@ -331,6 +398,10 @@ RecordedTake placeMidi(const MidiCapture& c) {
             };
             return std::tuple{a.run, a.timeline, rank(a)} < std::tuple{b.run, b.timeline, rank(b)};
         });
+    }
+    if (c.stood) {
+        r.begins = *c.stood ? c.start + c.latency : r.startSample;
+        beginNotes(r);
     }
     if (c.goesOn) dropSounding(r);
     if (c.runsFull) {
@@ -442,6 +513,7 @@ Status readHeader(const std::filesystem::path& file, const json::Value& v, Journ
         if (!punch) return journalError(file, "/0/punch", "expected a bounded punch range");
         c.punch = *punch;
     }
+    if (bool stood = false; format.loops && flag("stood", stood)) c.stood = stood;
     return okStatus();
 }
 
@@ -449,7 +521,8 @@ Status readHeader(const std::filesystem::path& file, const json::Value& v, Journ
 // from a device only if the take hears one, routed only if routed.
 bool readEvent(const json::Value& v, MidiCapture& c) {
     const auto n = v.size();
-    if (!((n == 4 && c.midi.ports) || (n == 6 && c.midi.routed)) || !clock(v.at(0), 0))
+    if (!((n == 4 && c.midi.ports) || (n == 6 && c.midi.routed)) ||
+        !clock(v.at(0), c.stood ? -kJournalClockLimit : 0))
         return false;
     CapturedMidiEvent e;
     e.at = v.at(0).asInt();
@@ -572,6 +645,7 @@ Result<RecordingInfo> readAudioJournal(const std::filesystem::path& wav,
     auto runs = fileRuns(c.start, c.latency, c.audioFrames, c.rate, c.runs, c.anchors);
     info.segments = std::move(runs.segments);
     info.anchors = std::move(runs.anchors);
+    if (c.stood.value_or(false) && c.latency != 0) info.begins = c.start + c.latency;
     return info;
 }
 
@@ -624,7 +698,8 @@ std::string RecordingJournal::lines(const Take& take, const Progress& now) {
              {"track", target.track.str()},
              {"sample_rate", take.rate},
              {"start_sample", static_cast<long long>(take.start)},
-             {"latency", static_cast<long long>(take.latency)}});
+             {"latency", static_cast<long long>(take.latency)},
+             {"stood", take.stood}});
         if (audio)
             h["channels"] = static_cast<int>(recordedChannels(target));
         else {

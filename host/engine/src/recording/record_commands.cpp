@@ -30,6 +30,7 @@ struct RecTakeArg {
     std::optional<std::string> recording;
     std::int64_t startSample = 0, frames = 0;
     std::vector<RecSegmentArg> segments;
+    std::optional<std::int64_t> begins;
     std::optional<std::vector<RecAnchorArg>> anchors;
     std::int64_t loopStart = 0, loopEnd = 0;
     std::int64_t overflowFrames = 0;
@@ -94,6 +95,9 @@ schema::Schema<RecordCommitArgs> recordCommitSchema() {
                     .field("recording", &RecTakeArg::recording,
                            schema::string().doc("The same for the files recorded together"))
                     .field("start_sample", &RecTakeArg::startSample, clock)
+                    .field("begins", &RecTakeArg::begins,
+                           clock.doc("Where the take begins, if not where its file does; a MIDI "
+                                     "take that says it has the controllers that were held"))
                     .field("frames", &RecTakeArg::frames, length)
                     .field("segments", &RecTakeArg::segments, schema::arrayOf(segment))
                     .field("anchors", &RecTakeArg::anchors,
@@ -146,6 +150,7 @@ Result<json::Value> recordCommit(const RecordCommitArgs& a, Context& ctx) {
         r.hash = t.hash;
         r.recording = t.recording.value_or("");
         r.startSample = t.startSample;
+        r.begins = t.begins;
         r.frames = t.frames;
         // As a journal's: a loop ends after it starts, or is [0, 0] (none).
         const auto loopOf = [](std::int64_t from, std::int64_t to,
@@ -314,6 +319,7 @@ json::Value recordCommitArgs(const std::vector<RecordedTake>& takes, const Trans
         t.hash = r.hash;
         if (!r.recording.empty()) t.recording = r.recording;
         t.startSample = r.startSample;
+        t.begins = r.begins;
         t.frames = r.frames;
         for (const auto& g : r.segments) {
             RecSegmentArg run{g.fileFrame, g.timeline, {}, {}};

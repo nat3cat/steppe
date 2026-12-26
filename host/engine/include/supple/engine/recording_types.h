@@ -119,6 +119,9 @@ struct RecordedTake {
     std::string recording = {};
     std::filesystem::path journal;  // owned audio placement journal, retired after save
     std::int64_t startSample = 0;   // timeline sample of the file's first frame (may be < 0)
+    // Where the take begins, which is after startSample if the song stood until then: what came in
+    // while its first beat was on the way out and back is before it. Absent if nothing says so.
+    std::optional<std::int64_t> begins = {};
     std::int64_t frames = 0;
     // The runs, in file order; the first is {0, startSample}. More than one:
     // loop passes, or runs split by seeks, as each says.

@@ -12,10 +12,12 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <thread>
 #include <vector>
 
+#include "recording/held_midi.h"
 #include "recording/recording_files.h"
 #include "supple/audio/wav_stream.h"
 #include "supple/base/main_thread_wake.h"
@@ -85,9 +87,9 @@ struct SongSpan {
 class Recorder {
   public:
     // `loop`: the one in effect as recording starts, which the journals'
-    // headers name.
+    // headers name. `stood`: the song stands until it begins.
     Recorder(std::vector<RecordTarget> targets, double rate, std::int64_t latency,
-             LoopRange loop = {}, RecordedPunch punch = {});
+             LoopRange loop = {}, RecordedPunch punch = {}, bool stood = false);
     Status setPunch(RecordedPunch punch);  // model thread; writer snapshots off RT
     ~Recorder();
     // Creates the files (WAVs, and the MIDI targets' journals at their
@@ -115,6 +117,15 @@ class Recorder {
                  std::int64_t pos, std::span<const ProcessedInput> processed = {}) SUPPLE_RT {
         capture(in, inChannels, frames, SongSpan{double(pos), double(pos + frames)}, processed);
     }
+    // Audio thread, before each cycle, which begins at the device's frame `device`: the first
+    // is when the recording was asked for.
+    void await(std::int64_t device) SUPPLE_RT {
+        if (asked_ < 0) asked_ = device;
+    }
+    bool started() const SUPPLE_RT { return started_.load(std::memory_order_relaxed); }
+    // Audio thread, after the first capture(), which began at the device's frame `device`: what
+    // the player held by then.
+    void takeOver(const HeldMidi& held, std::int64_t device) SUPPLE_RT;
     // Audio thread, after capture() for the same part of the cycle: the
     // device MIDI in frames [offset, offset + frames) of `events`.
     void captureMidi(std::span<const MidiInputEvent> events, std::uint32_t offset,
@@ -166,6 +177,8 @@ class Recorder {
     void discardFiles();  // those it made, which hold nothing
     void closeFiles();
     void pushMidi(MidiTrack& track, const MidiEvent& event) SUPPLE_RT;
+    // What the player did at the captured frame `at`, into the tracks that hear it.
+    void hearMidi(const MidiInputEvent& event, std::int64_t at) SUPPLE_RT;
     // What was captured since the last call into the journals; `sync`: to the
     // disk too.
     void writeJournals(bool sync);
@@ -175,6 +188,11 @@ class Recorder {
     MidiCapture captureOf(const MidiTrack& t, std::int64_t captured, const RecordedPunch& punch);
     void drain(Track& t, std::vector<float>& scratch);
     void padTo(Track& t, std::int64_t frame);
+    // RecordedTake::begins of the audio files, once started.
+    std::optional<std::int64_t> audioBegins() const {
+        if (!stood_ || latency_ == 0) return {};
+        return start_.load(std::memory_order_relaxed) + latency_;
+    }
     void writeSidecars();
     void updateHeaders();
     void rememberError(Track& track, Status status, bool sidecar = false);
@@ -183,6 +201,8 @@ class Recorder {
     std::vector<std::unique_ptr<MidiTrack>> midiTracks_;
     double rate_;
     std::int64_t latency_;
+    const bool stood_;
+    std::int64_t asked_ = -1;  // audio thread
     std::atomic<bool> started_{false};
     std::atomic<std::int64_t> start_{0};
     // Audio thread: whether the song goes on in `song` from where it was, and the loop that

@@ -85,7 +85,7 @@ sounds of it, isn't 1 (`record.playrate`).
 | file | holds | schema |
 | --- | --- | --- |
 | `<name>.wav` | float samples; header rewritten every 5 s | WAV, or RF64 above 4 GiB |
-| `<name>.rec.json` | track, start, rate, runs, loop, anchors, punch, trusted frames, hash | `supple.recording/1.3` |
+| `<name>.rec.json` | track, start, where it began in the song, rate, runs, loop, anchors, punch, trusted frames, hash | `supple.recording/1.3` |
 | `<name>.audio.jsonl` | the audio take's journal | `supple.audio-recording/1.2` |
 | `<name>.midi.jsonl` | the MIDI take's journal, and all of it there is until the project is saved | `supple.midi-recording/1.2` |
 
@@ -105,7 +105,8 @@ placement inside 64 bits.
 ## Placing a take
 
 What was heard at a position arrives one round trip later (output, plug-in and input latency, fixed when recording
-starts). A take starts that much before the position its first frame came in at, and each later run too.
+starts). A take starts that much before the position its first frame came in at, and each later run too. Its item
+still begins where the recording did (`begins`): what came in ahead of that lies in the file before the item.
 
 - **Loop:** each range that was looped becomes an item, with every run over it as a take, the newest whole one heard. So
   a loop that moves while recording leaves an item for each place, and the pass on which it moved belongs to both. What a
@@ -126,6 +127,12 @@ starts). A take starts that much before the position its first frame came in at,
   so that recovery uses it too, and not whatever the transport says later.
 - **MIDI** notes are paired from their ons and offs. A note held at the end of a run ends there. Notes sent from other
   tracks keep their route and voice, so equal pitches from two sources stay two notes.
+- **What the player holds as a MIDI take begins is in it.** The callback keeps it at all times (`HeldMidi`). A note that
+  sounds at the first position begins there, and so does one that was struck up to 100 ms before it and is over by then.
+  Notes that ended earlier were tried out. A pedal, a bend or a wheel away from its rest is set there too, as is a
+  controller without a rest, a volume or a cutoff, if it moved since the recording was asked for. A pass of a loop, or
+  an item that starts with the punch, begins with what the pass had left before. A take in which no note sounds and no
+  controller moves makes no item of all that.
 - **`midi_overdub`** merges into the MIDI items under the pass, as one new take of each for all passes over it, and what
   lies before, between and past them becomes items of its own. A note goes where it began. Controllers with no note
   beside them make an item only if a later note of the pass was played with them, or if they let go of what the part

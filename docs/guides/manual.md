@@ -266,6 +266,8 @@ their faders, and has mute, solo and automation.
    transport is stopped or recording.
 3. Press `R`. Press `Space` to stop. The take is one step you can undo.
 
+A note you strike a hair before the count-in ends begins on the first beat, and a pedal you hold by then is in the take.
+
 For latency you can play with, use a small buffer. Effects on the way from this input to the master add to it;
 effects on other tracks don't.
 

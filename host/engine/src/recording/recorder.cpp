@@ -74,9 +74,10 @@ std::size_t FrameRing::read(float* out, std::size_t maxFrames, std::int64_t* fir
 }
 
 Recorder::Recorder(std::vector<RecordTarget> targets, double rate, std::int64_t latency,
-                   LoopRange loop, RecordedPunch punch)
+                   LoopRange loop, RecordedPunch punch, bool stood)
     : rate_(rate),
       latency_(latency),
+      stood_(stood),
       startPunch_(punch),
       punch_(punch),
       loop_(loop.active() ? RecordedLoop{loop.start, loop.end} : RecordedLoop{}),
@@ -300,17 +301,28 @@ void Recorder::captureMidi(std::span<const MidiInputEvent> events, std::uint32_t
     for (const MidiInputEvent& ev : events) {
         if (ev.frame < offset) continue;
         if (ev.frame >= offset + frames) break;
-        for (auto& t : midiTracks_) {
-            std::uint8_t m[3];
-            if (!routeMidi(ev, t->target.midi->ports, t->target.midi->fromChannel,
-                           t->target.midi->toChannel, m))
-                continue;
-            MidiEvent slot;
-            slot.at = base + (ev.frame - offset) + midiClock(*t->target.midi, latency_) - latency_;
-            std::copy_n(m, 3, slot.bytes);
-            pushMidi(*t, slot);
-        }
+        hearMidi(ev, base + (ev.frame - offset));
     }
+}
+
+void Recorder::hearMidi(const MidiInputEvent& event, std::int64_t at) SUPPLE_RT {
+    for (auto& t : midiTracks_) {
+        MidiEvent slot;
+        if (!routeMidi(event, t->target.midi->ports, t->target.midi->fromChannel,
+                       t->target.midi->toChannel, slot.bytes))
+            continue;
+        slot.at = at + midiClock(*t->target.midi, latency_) - latency_;
+        pushMidi(*t, slot);
+    }
+}
+
+void Recorder::takeOver(const HeldMidi& held, std::int64_t device) SUPPLE_RT {
+    if (midiTracks_.empty()) return;
+    // The take begins when the first beat has been heard and answered.
+    const auto early = static_cast<std::int64_t>(HeldMidi::kEarly * rate_);
+    held.takeOver(device + (stood_ ? latency_ : 0) - early, asked_, rate_,
+                  [&](const MidiInputEvent& event, std::int64_t at)
+                      SUPPLE_RT { hearMidi(event, at - device); });
 }
 
 void Recorder::writeJournals(bool sync) {
@@ -321,7 +333,7 @@ void Recorder::writeJournals(bool sync) {
     const std::int64_t start = start_.load(std::memory_order_relaxed);
     const auto write = [&](auto& t, std::span<const MidiEvent> events, std::uint64_t frames) {
         t.journal.append(
-            {t.target, rate_, start, latency_, loop_, startPunch_},
+            {t.target, rate_, start, latency_, stood_, loop_, startPunch_},
             {segments_, anchors_, events, captured, static_cast<std::int64_t>(frames), punch},
             sync);
     };
@@ -457,6 +469,7 @@ void Recorder::writeSidecars() {
         // Without one the take is fine but a crash would leave it unplaced.
         RecordingInfo info{t->target.track, start, rate_, {}, 0, 0};
         info.punch = startPunch_;
+        info.begins = audioBegins();
         auto st = writeSidecar(t->target.file, info);
         rememberError(*t, std::move(st), true);
     }
@@ -537,6 +550,7 @@ void Recorder::writerLoop() {
         info.segments = std::move(runs.segments);
         info.anchors = std::move(runs.anchors);
         info.punch = getPunch();
+        info.begins = audioBegins();
         rememberError(*t, writeSidecar(t->target.file, info), true);
     }
 }
@@ -548,6 +562,7 @@ MidiCapture Recorder::captureOf(const MidiTrack& t, std::int64_t captured,
     c.rate = rate_;
     c.start = started_.load(std::memory_order_acquire) ? start_.load(std::memory_order_relaxed) : 0;
     c.latency = latency_;
+    c.stood = stood_;
     c.midi = *t.target.midi;
     c.runs = segments_;
     c.anchors = anchors_;
@@ -605,6 +620,7 @@ std::vector<RecordedTake> Recorder::finish() {
         r.punch = punch;
         if (t->journal.created()) r.journal = t->journal.file();
         r.startSample = start;
+        r.begins = audioBegins();
         r.sampleRate = rate_;
         r.frames = static_cast<std::int64_t>(t->writer.frames());
         // A run captured at output position P from file frame F was heard a

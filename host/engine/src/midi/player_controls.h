@@ -75,6 +75,13 @@ class PlayerControls {
     // The strip's plug-ins were reset, and what the song moved with them.
     void forget() SUPPLE_RT { moved_.fill(0); }
 
+    // Whether MIDI names a rest for what `midi` moves, and whether it leaves it there.
+    static bool hasRest(const std::uint8_t (&midi)[3]) SUPPLE_RT { return index(midi) >= 0; }
+    static bool atRest(const std::uint8_t (&midi)[3]) SUPPLE_RT {
+        const int k = index(midi);
+        return k >= 0 && kRest[std::size_t(k)] == Value{midi[1], midi[2]};
+    }
+
   private:
     using Value = std::array<std::uint8_t, 2>;  // the message's data bytes
     static constexpr std::size_t kCount = 11, kPressure = 9, kBend = 10;

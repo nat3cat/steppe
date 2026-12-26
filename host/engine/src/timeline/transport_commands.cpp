@@ -202,9 +202,9 @@ void addMetronome(cmd::Registry& registry) {
         "accented), on the main master's outputs, or on 1 and 2 if it plays to none. Renders and "
         "recordings never contain it. "
         "count_in_bars: that many bars of clicks (at the meter and tempo where playback "
-        "starts) before transport.record begins — the position holds and nothing is "
-        "recorded until the count ends; count_in_playback counts in before transport.play "
-        "too. The count clicks even with the metronome off. "
+        "starts) before transport.record begins — the position holds, and recording "
+        "begins when the count ends, with the notes held into it; count_in_playback counts "
+        "in before transport.play too. The count clicks even with the metronome off. "
         "Transport state: not an undo step, not saved in the project. No arguments: the "
         "current settings.";
     c.tags = {"transport", "recording"};

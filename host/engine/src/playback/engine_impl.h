@@ -29,6 +29,7 @@
 #include "playback/metronome.h"
 #include "playback/playback_view.h"
 #include "plugins/plugin_output_queue.h"
+#include "recording/held_midi.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/handoff.h"
 #include "supple/base/main_thread_wake.h"
@@ -267,6 +268,11 @@ struct Engine::Impl {
     // where it is for the other threads.
     void giveDeviceInput(detail::Plan& plan, const float* const* in,
                          std::uint32_t midiBase) SUPPLE_RT;
+    // What the player holds, with the cycle's events before its frame `until`.
+    void hearPlayer(std::uint32_t until) SUPPLE_RT;
+    // After a capture(), the first or a later one, of `frames` from the cycle's `midiAt` on.
+    void recordMidi(detail::Recorder& recorder, bool first, std::uint32_t midiAt,
+                    std::uint32_t frames) SUPPLE_RT;
     void record(const detail::Plan& plan, const float* const* in, std::uint32_t midiAt,
                 std::uint32_t k, std::int64_t pos, bool live) SUPPLE_RT;
     // A part of a cycle without the audio it should play: counted by its cause.
@@ -1014,6 +1020,8 @@ struct Engine::Impl {
         std::int64_t countLeft_ = 0, countPos_ = 0;
         bool countHold_ = false;
         std::span<const MidiInputEvent> deviceMidi_;
+        detail::HeldMidi held_;           // of deviceMidi_, up to
+        std::size_t deviceMidiHeld_ = 0;  // this one
         // The callback: the last handoff it skipped since its adoption; kept
         // alive while the callback's own plan is (oldestInUse), reset at the
         // adoption.

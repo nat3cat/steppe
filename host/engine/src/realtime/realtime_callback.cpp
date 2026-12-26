@@ -213,6 +213,9 @@ void Engine::Impl::cycle(const float* const* in, float* const* out,
     callback().deviceMidi_ =
         start_.hardwareMidi_->input(start_.midiSource_->midi().input(),
                                     shared_.handoff.latestPlan_.load(std::memory_order_acquire));
+    callback().deviceMidiHeld_ = 0;
+    if (detail::Recorder* recorder = shared_.recording.recorder_.load())
+        recorder->await(callback().syncDevice_);
     pushControlMidi();
     // External sync: the runtime the main thread published, and the transport
     // as the previous cycle left it.
@@ -238,6 +241,7 @@ void Engine::Impl::cycle(const float* const* in, float* const* out,
                       audible))
         notifyMain();
     runSync(in, out, frames, timelineBefore, epochBefore, callback().syncPlayed_);
+    hearPlayer(frames);
     callback().syncDevice_ += frames;
     // The last line, after the audition and LTC and before the hardware MIDI
     // lead's delay (~InCycle): a NaN or infinity reaches neither the device
@@ -591,10 +595,30 @@ void Engine::Impl::record(const detail::Plan& plan, const float* const* in, std:
     detail::Recorder* recorder = shared_.recording.recorder_.load();
     if (!recorder) return;
     recorder->setLoop(callback().loopC_);
+    const bool first = !recorder->started();
     recorder->capture(in, start_.deviceInputs_, k, songSpan(plan, pos, k, live),
                       plan.processedInputs);
-    recorder->captureMidi(plan.deviceMidi, midiAt, k);
+    recordMidi(*recorder, first, midiAt, k);
     captureRoutedMidi(*recorder, plan, k);
+}
+
+void Engine::Impl::hearPlayer(std::uint32_t until) SUPPLE_RT {
+    auto& c = callback();
+    const double rate = start_.deviceRate_.load(std::memory_order_relaxed);
+    for (; c.deviceMidiHeld_ < c.deviceMidi_.size(); ++c.deviceMidiHeld_) {
+        const MidiInputEvent& e = c.deviceMidi_[c.deviceMidiHeld_];
+        if (e.frame >= until) break;
+        c.held_.hear(e, c.syncDevice_ + e.frame, rate);
+    }
+}
+
+void Engine::Impl::recordMidi(detail::Recorder& recorder, bool first, std::uint32_t midiAt,
+                              std::uint32_t frames) SUPPLE_RT {
+    if (first) {
+        hearPlayer(midiAt);
+        recorder.takeOver(callback().held_, callback().syncDevice_ + midiAt);
+    }
+    recorder.captureMidi(callback().deviceMidi_, midiAt, frames);
 }
 
 std::int64_t Engine::Impl::advance(detail::Plan& plan, const LoopRange& loop, std::int64_t pos,
@@ -954,12 +978,13 @@ std::uint32_t Engine::Impl::playRendered(const float* const* in, float* const* o
     // dropout had no timeline position and counts as lost.
     if (detail::Recorder* r = shared_.recording.recorder_.load(); r && heard) {
         r->setLoop(callback().loopC_);
+        const bool first = !r->started();
         if (plan)
             r->capture(in, start_.deviceInputs_, played.frames,
                        songSpan(*plan, played.first, played.frames, true), plan->processedInputs);
         else
             r->capture(in, start_.deviceInputs_, played.frames, played.first);
-        r->captureMidi(callback().deviceMidi_, midiAt, played.frames);
+        recordMidi(*r, first, midiAt, played.frames);
         r->lose(k - played.frames);
     } else if (r && playing) {
         r->lose(k);

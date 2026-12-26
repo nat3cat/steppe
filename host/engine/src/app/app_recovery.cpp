@@ -474,6 +474,7 @@ Result<std::vector<RecordedInfo>> EngineApp::recover(const std::vector<std::stri
         if (!check.midi) {
             t.frames = static_cast<std::int64_t>(check.wav->fileFrames);
             t.startSample = side->startSample;
+            t.begins = side->begins;
             t.sampleRate = side->sampleRate;
             t.segments = side->segments;  // loop passes, when the recording ended normally
             t.anchors = side->anchors;

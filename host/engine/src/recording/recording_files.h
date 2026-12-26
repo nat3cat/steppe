@@ -38,12 +38,14 @@ struct RecordingInfo {
     std::optional<std::int64_t> frames = {};  // trusted placement prefix, sidecar 1.1
     std::optional<RecordedPunch> punch = {};  // sidecar 1.2; old files default disabled
     std::vector<RecordedAnchor> anchors = {};  // sidecar 1.3
+    std::optional<std::int64_t> begins = {};   // RecordedTake::begins, sidecar 1.3
 };
 // A take's, with its length and punch.
 RecordingInfo recordingInfo(const RecordedTake& take);
 
 // A MIDI message as captured: `at` counts captured frames, as an audio
-// file's frames do; the runs place it on the timeline.
+// file's frames do; the runs place it on the timeline. Before 0 it is what the
+// player held as the recording began, and was struck then.
 struct CapturedMidiEvent {
     std::int64_t at = 0;
     std::uint8_t bytes[3] = {0, 0, 0};
@@ -58,7 +60,9 @@ struct MidiCapture {
     double rate = 0;
     std::int64_t start = 0;    // timeline sample of captured frame 0, less the device round trip
     std::int64_t latency = 0;  // the device round trip
-    RecordTarget::Midi midi;   // ports: only whether there are any
+    // Whether the song stood until it began (RecordedTake::begins). Absent in older journals.
+    std::optional<bool> stood;
+    RecordTarget::Midi midi;              // ports: only whether there are any
     std::vector<RecordedSegment> runs;    // after the first: {captured frame, timeline, loop}
     std::vector<RecordedAnchor> anchors;  // {captured frame, timeline}
     std::int64_t captured = 0;            // frames captured
@@ -110,6 +114,7 @@ class RecordingJournal {
         const RecordTarget& target;
         double rate = 0;
         std::int64_t start = 0, latency = 0;
+        bool stood = false;
         RecordedLoop loop;
         RecordedPunch punch;
     };

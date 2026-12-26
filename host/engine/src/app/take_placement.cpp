@@ -8,6 +8,7 @@
 #include <tuple>
 #include <utility>
 #include "app/recording_check.h"
+#include "midi/player_controls.h"
 #include "music/music_midi.h"
 #include "recording/recorded_together.h"
 #include "recording/song_map.h"
@@ -53,9 +54,13 @@ struct Performance {
     struct Control {
         std::int64_t at;
         midi::Control control;
+        bool hasRest, atRest;  // PlayerControls
     };
     std::vector<Note> notes;
     std::vector<Control> controls;
+    // Where those of the runs before it were left. None in a step of an older history, whose passes
+    // begin without.
+    std::optional<std::vector<Control>> before;
 };
 struct Run {
     std::int64_t from, to;      // file frames
@@ -63,6 +68,7 @@ struct Run {
     RecordedLoop began, ended;  // the loops whose wraps made its two ends, if any
     detail::SongMap map;
     std::int64_t start, end;  // of the timeline
+    std::int64_t begins;      // where it is heard from
     Performance played;
 };
 struct Pass {
@@ -131,7 +137,9 @@ Performance performanceOf(const RecordedTake& r, const Run& run) {
         } else if (status == 0x80 || status == 0x90) {
             close(key, ev.timeline, status == 0x80 ? b2 : 0);
         } else {
-            out.controls.push_back({ev.timeline, controlOf(ev)});
+            out.controls.push_back({ev.timeline, controlOf(ev),
+                                    detail::PlayerControls::hasRest(ev.bytes),
+                                    detail::PlayerControls::atRest(ev.bytes)});
         }
     }
     while (!open.empty()) close(open.begin()->first, run.end, 0);  // still held
@@ -152,6 +160,34 @@ bool letsGo(const midi::Control& c) {
             return false;
     }
     return false;
+}
+
+bool sameControl(const midi::Control& a, const midi::Control& b) {
+    return a.kind == b.kind && a.channel == b.channel && a.number == b.number;
+}
+
+// Where the controllers were at `at` of a run, but for those at rest. What was played after it was
+// played with them: a pedal that was down by then, say.
+std::vector<Performance::Control> leftAt(const Performance& played, std::int64_t at) {
+    std::vector<Performance::Control> left;
+    if (!played.before) return left;
+    const auto move = [&left](const Performance::Control& c) {
+        const bool cc = c.control.kind == midi::ControlKind::CC;
+        std::erase_if(left, [&](const Performance::Control& was) {
+            return cc && c.control.number == 121  // a reset of all of them
+                       ? was.hasRest && was.control.channel == c.control.channel
+                       : sameControl(was.control, c.control);
+        });
+        // Steps up and down and modes are no places, and a key's pressure ends with it.
+        if ((cc && (c.control.number == 96 || c.control.number == 97 || c.control.number >= 120)) ||
+            c.control.kind == midi::ControlKind::PolyPressure || c.atRest)
+            return;
+        left.push_back(c);
+    };
+    for (const Performance::Control& c : *played.before) move(c);
+    for (const Performance::Control& c : played.controls)
+        if (c.at < at) move(c);
+    return left;
 }
 
 // What of a note is heard in `in`, if anything.
@@ -179,12 +215,18 @@ void appendRecorded(midi::Sequence& seq, const Performance& played, const Stretc
         if (loop > 0) n.length = std::min(n.length, loop);
         seq.notes.push_back(std::move(n));
     }
-    for (const Performance::Control& p : played.controls) {
-        if (p.at < in.from || p.at >= in.to) continue;
-        midi::Control c = p.control;
-        c.tick = fold(tick(p.at));
-        seq.controls.push_back(c);
-    }
+    const auto add = [&](const midi::Control& of, std::int64_t at) {
+        seq.controls.push_back(of);
+        seq.controls.back().tick = fold(tick(at));
+    };
+    // What the notes already there move themselves stays theirs.
+    if (!in.goesOn)
+        for (const Performance::Control& p : leftAt(played, in.from))
+            if (std::none_of(seq.controls.begin(), seq.controls.end(),
+                             [&](const midi::Control& c) { return sameControl(c, p.control); }))
+                add(p.control, in.from);
+    for (const Performance::Control& p : played.controls)
+        if (p.at >= in.from && p.at < in.to) add(p.control, p.at);
 }
 
 // --- take stacking ---------------------------------------------------------------------
@@ -754,13 +796,27 @@ std::vector<Run> runsOf(const RecordedTake& r, double rate) {
         const RecordedSegment* next = k + 1 < segs.size() ? &segs[k + 1] : nullptr;
         const std::int64_t to = next ? std::min(r.frames, next->fileFrame) : r.frames;
         if (to <= segs[k].fileFrame) continue;
-        Run run{
-            segs[k].fileFrame, to, k, {}, {}, detail::songMap(segs, r.anchors, k, rate), 0, 0, {}};
+        Run run{segs[k].fileFrame,
+                to,
+                k,
+                {},
+                {},
+                detail::songMap(segs, r.anchors, k, rate),
+                0,
+                0,
+                0,
+                {}};
         run.start = std::llround(run.map.songAt(static_cast<double>(run.from)));
         run.end = std::llround(run.map.songAt(static_cast<double>(run.to)));
+        run.begins = k == 0 ? std::max(run.start, r.begins.value_or(run.start)) : run.start;
         if (segs[k].loop) run.began = *segs[k].loop;
         if (next && next->loop) run.ended = *next->loop;
-        if (r.isMidi) run.played = performanceOf(r, run);
+        if (r.isMidi) {
+            run.played = performanceOf(r, run);
+            if (r.begins)
+                run.played.before = runs.empty() ? std::vector<Performance::Control>()
+                                                 : leftAt(runs.back().played, INT64_MAX);
+        }
         runs.push_back(std::move(run));
     }
     return runs;
@@ -823,8 +879,8 @@ std::vector<ItemPlan> itemsOf(const RecordedTake& r, const std::vector<Run>& run
         ItemPlan ip{range.from, range.to, {}};
         if (!clip(ip)) return;
         for (std::size_t k = 0; k < runs.size(); ++k) {
-            const std::int64_t from = runs[k].start, to = runs[k].end;
-            if (to > ip.start && from < ip.end)
+            const std::int64_t from = runs[k].begins, to = runs[k].end;
+            if (to > std::max(from, ip.start) && from < ip.end)
                 ip.takes.push_back({k,
                                     from <= ip.start + rounded && to >= ip.end - rounded,
                                     {{std::max(from, ip.start), std::min(to, ip.end)}}});
@@ -849,7 +905,7 @@ std::vector<ItemPlan> itemsOf(const RecordedTake& r, const std::vector<Run>& run
     }
     if (!names && !loops.empty()) return items;
     for (std::size_t k = 0; k < runs.size(); ++k) {
-        Stretch played{runs[k].start, runs[k].end};
+        Stretch played{runs[k].begins, runs[k].end};
         if (runs[k].ended.active()) played.to = std::min(played.to, runs[k].ended.end);
         // The way into the loop the recording started with is no pass of it.
         if (k == 0 && r.loop.active() && runs[k].ended == r.loop)
@@ -1042,8 +1098,7 @@ class LoneControls {
             const auto& controls = runs_[run].played.controls;
             for (std::size_t i = run == k ? at : controls.size(); i-- > 0;) {
                 const midi::Control& was = controls[i].control;
-                if (was.kind == c.control.kind && was.channel == c.control.channel &&
-                    was.number == c.control.number)
+                if (sameControl(was, c.control))
                     return !letsGo(was) && (run != k || controls[i].at < from);
             }
         }
@@ -1150,8 +1205,9 @@ std::vector<Place> placesOf(const model::Session& s, const RecordedTake& r,
         place.plan = std::move(ip);
         const ItemPlan& plan = place.plan;
         if (overdub) {
-            const std::int64_t at = names ? std::max(runs[plan.takes.front().run].start, plan.start)
-                                          : runs.front().start;
+            const std::int64_t at = names
+                                        ? std::max(runs[plan.takes.front().run].begins, plan.start)
+                                        : runs.front().start;
             if (const auto into = overdubTarget(s, r.track, at, rate, place.kept))
                 place.into = Merge{{*into}, {*into}, activeIndex(s, *into)};
             if (place.into) place.apart.push_back(plan);
