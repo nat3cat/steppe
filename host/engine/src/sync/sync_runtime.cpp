@@ -109,7 +109,9 @@ void SyncRuntime::feedMidi(const SyncCycle& c) SUPPLE_RT {
         if (config_.source == SyncSource::MidiClock) {
             const bool before = clock_.running();
             observed = clock_.feed(frame, bytes);
-            if (!before && clock_.running()) {
+            // Start or Continue, also of one still taken to run: its signal was lost before it
+            // said Stop.
+            if (bytes[0] == 0xFA || bytes[0] == 0xFB) {
                 ++status_.starts;
                 clocksSinceStart_ = 0;
             }

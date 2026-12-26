@@ -28,6 +28,7 @@ struct RecordTarget {
         // startRecording resolves its shift from the loaded plan.
         bool routed = false;
         std::int64_t shift = 0;
+        bool operator==(const Midi&) const = default;
     };
     std::optional<Midi> midi;
     // A master's output instead of device input: two channels, the master's
@@ -38,6 +39,7 @@ struct RecordTarget {
     // A rack's Out instead of device channels: stereo input, before items
     // and inserts, after input FX. outputShift is its input clock + input FX.
     bool rackInput = false;
+    bool operator==(const RecordTarget&) const = default;
 };
 
 // A master recording its output: its own items do not play within

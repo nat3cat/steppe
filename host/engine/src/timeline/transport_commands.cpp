@@ -21,6 +21,9 @@ schema::Schema<TransportInfo> transportSchema() {
         .field("playing", &TransportInfo::playing)
         .field("recording", &TransportInfo::recording)
         .field("counting_in", &TransportInfo::countingIn)
+        .field("waiting_for_sync", &TransportInfo::waitingForSync,
+               schema::boolean().doc("a recording is armed and begins as the machine that is "
+                                     "followed (sync.set) starts"))
         .field("seconds", &TransportInfo::seconds)
         .field("beat", &TransportInfo::beat)
         .field("sample", &TransportInfo::sample)
@@ -50,7 +53,8 @@ Command<NoArgs, TransportInfo> playback(const char* name, const char* summary,
     c.examples = {{"While the engine runs", j("{}"),
                    j(std::string("{") + after +
                      R"(, "seconds": "<any>", "beat": "<any>", "sample": "<any>",)"
-                     R"( "loop": "<any>", "punch": "<any>", "counting_in": false})"),
+                     R"( "loop": "<any>", "punch": "<any>", "counting_in": false,)"
+                     R"( "waiting_for_sync": false})"),
                    fixture}};
     c.run = [perform](const NoArgs&, Context& ctx) -> Result<TransportInfo> {
         return (app(ctx).transport().*perform)();
@@ -87,7 +91,12 @@ void addRecord(cmd::Registry& registry) {
         "Armed channels in midi_overdub or midi_replace also record every incoming "
         "Note Out route, alongside an optional MIDI device input; no instrument is "
         "required. Rack Out audio inputs record stereo after input FX, before items "
-        "and track inserts.";
+        "and track inserts. While sync.set follows a machine that stands still, the recording "
+        "waits for it (waiting_for_sync) and begins with the song as that machine starts, "
+        "with the tracks armed then: transport.play begins it at once, transport.stop gives it "
+        "up and leaves nothing.";
+    c.errors.push_back({"record.running", "a recording runs, or waits for the followed machine",
+                        "transport.stop ends it"});
     c.errors.push_back({"record.rack_input",
                         "the loaded plan has no armed rack input for the target",
                         "select an Out with track.set {record_rack, armed: true} and load "
@@ -151,7 +160,7 @@ void addSeek(cmd::Registry& registry) {
     c.examples = {
         {"To bar 2 (120 BPM, 4/4)", j(R"({"bar": 2})"),
          j(R"({"playing": false, "recording": false, "seconds": 2.0, "beat": 4.0, "sample": 96000,
-                "loop": "<any>", "punch": "<any>", "counting_in": false})"),
+                "loop": "<any>", "punch": "<any>", "counting_in": false, "waiting_for_sync": false})"),
          "engine_running"}};
     c.run = seek;
     addChecked(registry, std::move(c));
@@ -168,7 +177,7 @@ void addGet(cmd::Registry& registry) {
          j(R"({"playing": false, "recording": false, "seconds": 0.0, "beat": 0.0, "sample": 0,
                 "loop": {"enabled": false, "start_seconds": 0.0, "end_seconds": 0.0},
                 "punch": {"enabled": false, "start_seconds": 0.0, "end_seconds": 0.0},
-                "counting_in": false})"),
+                "counting_in": false, "waiting_for_sync": false})"),
          "engine_running"}};
     c.run = [](const NoArgs&, Context& ctx) -> Result<TransportInfo> {
         return app(ctx).transport().state();

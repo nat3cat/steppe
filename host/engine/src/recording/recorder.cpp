@@ -132,7 +132,10 @@ Status Recorder::open() {
             opened.set_value(std::move(status));
             if (run) {
                 writerLoop();
-                closeFiles();
+                if (started_.load(std::memory_order_acquire))
+                    closeFiles();
+                else
+                    discardFiles();
             }
         });
     } catch (const std::system_error& error) {
@@ -168,14 +171,20 @@ void Recorder::openMidiJournals() {
     }
 }
 
-// After a failed start, whose files hold nothing: their names stay free.
+// After a failed start, or one nothing was captured of: their names stay free.
 void Recorder::discardFiles() {
+    std::error_code ignored;
+    const auto discard = [&](RecordingJournal& journal) {
+        journal.close();
+        if (journal.created()) std::filesystem::remove(journal.file(), ignored);
+    };
     for (auto& t : tracks_) {
+        discard(t->journal);
         if (!t->writer.isOpen()) continue;
         t->writer.abandon();
-        std::error_code ignored;
         std::filesystem::remove(t->target.file, ignored);
     }
+    for (auto& t : midiTracks_) discard(t->journal);
 }
 
 void Recorder::closeFiles() {
@@ -504,6 +513,7 @@ void Recorder::writerLoop() {
             checkpoint - now(), std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                                     std::chrono::milliseconds(20))));
     }
+    if (!started_.load(std::memory_order_acquire)) return;
     writeSidecars();
     drainMidi();
     for (auto& t : tracks_) drain(*t, scratch);  // what arrived before the stop
@@ -512,21 +522,19 @@ void Recorder::writerLoop() {
     updateHeaders();
     // Whatever kept a MIDI journal from being created may be gone. It would hold the whole take,
     // which has no other file if its track can no longer hold it.
-    if (started_.load(std::memory_order_acquire)) openMidiJournals();
+    openMidiJournals();
     writeJournals(true);
     // Persist complete placement before finish returns, so recovery of a
     // stopped-but-unhashed loop take still has every pass. No main-thread I/O.
-    if (started_.load(std::memory_order_acquire)) {
-        const auto start = start_.load(std::memory_order_relaxed);
-        for (auto& t : tracks_) {
-            RecordingInfo info{t->target.track, start, rate_, {}, loop_.start, loop_.end};
-            info.frames = static_cast<std::int64_t>(t->writer.frames());
-            auto runs = fileRuns(start, latency_, *info.frames, rate_, segments_, anchors_);
-            info.segments = std::move(runs.segments);
-            info.anchors = std::move(runs.anchors);
-            info.punch = getPunch();
-            rememberError(*t, writeSidecar(t->target.file, info), true);
-        }
+    const auto start = start_.load(std::memory_order_relaxed);
+    for (auto& t : tracks_) {
+        RecordingInfo info{t->target.track, start, rate_, {}, loop_.start, loop_.end};
+        info.frames = static_cast<std::int64_t>(t->writer.frames());
+        auto runs = fileRuns(start, latency_, *info.frames, rate_, segments_, anchors_);
+        info.segments = std::move(runs.segments);
+        info.anchors = std::move(runs.anchors);
+        info.punch = getPunch();
+        rememberError(*t, writeSidecar(t->target.file, info), true);
     }
 }
 
@@ -570,11 +578,11 @@ std::vector<RecordedTake> Recorder::midiSoFar() {
 std::vector<RecordedTake> Recorder::finish() {
     stop_.store(true, std::memory_order_release);
     if (writer_.joinable()) writer_.join();
+    if (!started_.load(std::memory_order_acquire)) return {};
     drainMidi();
     drainRuns();
     std::vector<RecordedTake> out;
-    const std::int64_t start =
-        started_.load(std::memory_order_acquire) ? start_.load(std::memory_order_relaxed) : 0;
+    const std::int64_t start = start_.load(std::memory_order_relaxed);
     const bool runsFull = runsFull_.load(std::memory_order_acquire);
     const auto punch = getPunch();
     // MIDI (ADR-0068): placed by the rule a journal's recovery uses too.

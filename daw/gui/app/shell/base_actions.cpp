@@ -56,6 +56,15 @@ void addTransport(AppActions& a) {
                  const bool playing = (*now)["playing"].asBool();
                  return a.commands().tryRun(playing ? "transport.stop" : "transport.play");
              })});
+    // The command, but for what a second press means while the recording waits
+    // for the machine that is followed.
+    actions::Action record = *add.find("transport.record");
+    record.description += " A recording that still waits for the followed machine is given up.";
+    record.builtin = doing([&a]() -> Result<Value> {
+        const bool waiting = a.app().transport().waitingForSync();
+        return a.commands().tryRun(waiting ? "transport.stop" : "transport.record");
+    });
+    add.add(std::move(record));
     add.add({.id = "transport.loop.toggle",
              .name = "Transport: toggle loop",
              .builtin = doing([&a]() -> Result<Value> {

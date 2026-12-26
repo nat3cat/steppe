@@ -94,6 +94,9 @@ Status Engine::startRecording(std::vector<RecordTarget> targets, RecordedPunch p
     return impl_->startRecording(std::move(targets), punch);
 }
 Status Engine::setRecordingPunch(RecordedPunch punch) { return impl_->setRecordingPunch(punch); }
+bool Engine::recordsAs(std::vector<RecordTarget> targets, RecordedPunch punch) {
+    return impl_->recordsAs(std::move(targets), punch);
+}
 Result<std::vector<RecordedTake>> Engine::stopRecording() { return impl_->stopRecording(); }
 std::vector<RecordingError> Engine::takeRecordingErrors() { return impl_->takeRecordingErrors(); }
 RecordedMidiProgress Engine::recordedMidi() const { return impl_->recordedMidi(); }

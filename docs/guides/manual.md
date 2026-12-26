@@ -893,8 +893,11 @@ changing the pitch. The tempo reads **EXT**: green when locked, red when nothing
   Picture work often starts at 01:00:00:00.
 - **Offset** plays earlier or later. **When the signal stops** can keep going for a few frames, for bad tapes.
 
-Nothing is rendered in advance while Steppe follows, so a heavy song may need a larger buffer. You can record: a take is
-stretched to the project's own tempo, so it stays with the song. Renders are not affected.
+**Record with it:** press `R` while the other machine stands still. The record button shows **wait**, and song and
+recording begin when the machine starts, without a count-in. `Space` begins at once, `R` again gives it up. The take is
+stretched to the project's own tempo, so it stays with the song.
+
+Nothing is rendered in advance while Steppe follows, so a heavy song may need a larger buffer. Renders are not affected.
 
 ### Lead one
 

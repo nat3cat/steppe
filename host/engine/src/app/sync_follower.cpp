@@ -40,6 +40,8 @@ Status SyncFollower::set(const SyncSettings& settings) {
     SUPPLE_TRY(validateSyncSettings(settings));
     settings_ = settings;
     apply();
+    // No other machine will start it any more.
+    if (settings_.source == "off" && transport_.waitingForSync()) (void)transport_.pause();
     return okStatus();
 }
 
@@ -138,6 +140,16 @@ SyncConfig SyncFollower::config(std::vector<std::string>& warnings) const {
     return c;
 }
 
+FollowedMaster SyncFollower::master() const {
+    if (!engine_) return FollowedMaster::None;
+    const SyncConfig& c = engine_->syncConfig();
+    if (c.source == SyncSource::Off || (c.midiPort < 0 && c.ltcInput < 0))
+        return FollowedMaster::None;
+    // A clock whose signal was lost has not said that it stopped, but does not run either.
+    return seen_.present && seen_.running && seen_.source == c.source ? FollowedMaster::Running
+                                                                      : FollowedMaster::Standing;
+}
+
 SyncReport SyncFollower::report() const {
     SyncReport r;
     r.source = settings_.source;
@@ -206,7 +218,8 @@ void SyncFollower::followClock(const SyncConfig& config, const SyncStatus& now,
     };
     if (now.stops != before.stops && transport.playing) {
         (void)transport_.pause();
-    } else if (now.running && !before.running && !transport.playing) {
+    } else if (now.running && (!before.running || now.starts != before.starts) &&
+               !transport.playing) {
         // The first clock after Start or Continue: play from the beat the master will be at when
         // the audio is heard, ahead by the seek's measured time and the output latency at the
         // master's tempo (the project's until a second clock gives one). Without follow tempo
@@ -242,7 +255,7 @@ void SyncFollower::followTimecode(const SyncConfig& config, const SyncStatus& no
 void SyncFollower::locate(double seconds, bool play) {
     const auto began = std::chrono::steady_clock::now();
     (void)transport_.seek(std::max(0.0, seconds));
-    if (play && !engine_->transport().playing) (void)transport_.play();
+    if (play && !engine_->transport().playing) (void)transport_.startWithMaster();
     if (env_.options.syncLocateSeconds) return;  // fixed: nothing to measure
     const double took =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();

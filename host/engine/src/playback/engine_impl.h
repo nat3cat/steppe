@@ -173,6 +173,7 @@ struct Engine::Impl {
     }
     Status startRecording(std::vector<RecordTarget> targets, RecordedPunch punch = {});
     Status setRecordingPunch(RecordedPunch punch);
+    bool recordsAs(std::vector<RecordTarget> targets, RecordedPunch punch);
     Result<std::vector<RecordedTake>> stopRecording();
     std::vector<RecordingError> takeRecordingErrors();
     RecordedMidiProgress recordedMidi() const;
@@ -355,6 +356,16 @@ struct Engine::Impl {
     // latency is compiled again by service() (deviceLatencyMoved), never
     // changed in place. `starting`: sets the horizon whatever the period.
     void takeDevice(const BackendStatus& device, bool starting = false);
+    // What a recording of `targets` started now is set up with, but for its
+    // files' names.
+    struct RecordingSetup {
+        std::vector<RecordTarget> targets;
+        std::int64_t latency = 0;
+        LoopRange loop;
+        RecordedPunch punch;
+        bool operator==(const RecordingSetup&) const = default;
+    };
+    RecordingSetup recordingSetup(std::vector<RecordTarget> targets, RecordedPunch punch);
     bool deviceLatencyMoved();
     // Anticipative, main thread: the horizon for a device `period`
     // (horizonFor: two render blocks, the period and a block, the
@@ -663,6 +674,7 @@ struct Engine::Impl {
         std::vector<model::EnvTarget> releasedHolds_;
         double ratePreparationSeconds_ = 0;
         std::unique_ptr<detail::Recorder> recorderOwned_;  // recording (Shared::Recording)
+        RecordingSetup recordingSetup_;                    // what it was started with
         std::vector<RecordedTake> stoppedTakes_;  // main thread; retained until stopRecording()
         std::vector<RecordingMaster> recordingMasters_;  // main thread
         // The song's running count since the loop moved in `epoch`, where the

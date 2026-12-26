@@ -737,6 +737,311 @@ TEST_CASE("sync: a recording that begins to follow on the way stays where it was
     CHECK(furthest(played) < 0.001);
 }
 
+// --- a recording that waits for the master --------------------------------------
+
+namespace {
+
+// Another machine of each kind, that stands still until it is started: what
+// sync.set follows it by, and `start`, from where on it plays the song from its
+// beginning (LTC and MTC) or from beat 0 (MIDI clock), at the project's tempo.
+struct Machine {
+    std::string name, settings;
+
+    void start(Rig& rig) const {
+        const std::int64_t from = rig.device + 2400;
+        const sync::LinearMap map(double(from), 0.0, 1.0 / kRate);
+        if (name == "ltc") {
+            sync::LtcEncoderConfig config;
+            config.sampleRate = kRate;
+            config.mapping = {sync::FrameRate::Fps30, {0, 0, 0, 0}};
+            auto encoder =
+                std::make_shared<sync::LtcEncoder>(requireValue(sync::LtcEncoder::create(config)));
+            encoder->start(0.0);
+            rig.audio = [encoder, from, map](std::int64_t at, std::span<float> out) {
+                if (at >= from) encoder->render(double(at), out, map);
+            };
+        } else if (name == "mtc") {
+            auto g = std::make_shared<sync::MtcGenerator>(
+                sync::TimecodeMapping{sync::FrameRate::Fps30, {0, 0, 0, 0}});
+            rig.midi = [g, from, map, started = false](std::int64_t at, std::uint32_t n,
+                                                       sync::EventBuffer& out) mutable {
+                if (from >= at + n) return;
+                if (!started) g->start(double(std::max(from, at)), map, out);
+                started = true;
+                g->run(double(at), double(at + n), map, out);
+            };
+        } else {
+            auto master = std::make_shared<ClockMaster>();
+            master->startFrame = from;
+            rig.midi = [master](std::int64_t at, std::uint32_t n, sync::EventBuffer& out) {
+                (*master)(at, n, out);
+            };
+        }
+    }
+};
+std::vector<Machine> machines() {
+    return {
+        {"midi clock", R"({"source": "midi_clock", "midi_input": "Clock In"})"},
+        {"midi clock, start only",
+         R"({"source": "midi_clock", "midi_input": "Clock In", "follow_tempo": false})"},
+        {"mtc", R"({"source": "mtc", "midi_input": "Clock In"})"},
+        {"ltc", R"({"source": "ltc", "ltc_input": 1})"},
+    };
+}
+
+// Two tracks armed, one for the device's input and one for a keyboard, and a
+// count-in that anything started by hand would get. A note on "Desk" at every
+// tenth of a second.
+void armTwo(Rig& rig) {
+    rig.run("project.set", R"({"timecode": {"rate": "30", "start": "00:00:00:00"}})");
+    rig.run("track.add", R"({"name": "Guitar"})");
+    rig.run("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1]})");
+    rig.run("track.add", R"({"name": "Keys"})");
+    rig.run("track.set", R"({"track": "tr_2", "armed": true, "record_midi": "Desk"})");
+    rig.run("transport.metronome", R"({"count_in_bars": 1, "count_in_playback": true})");
+    rig.notes = [](std::int64_t from, std::vector<MidiInputEvent>& out) {
+        const std::int64_t at = (from + 4799) / 4800 * 4800;
+        if (at < from + kBlock) out.push_back({std::uint32_t(at - from), 0, 3, {0x90, 60, 100}});
+    };
+}
+bool is(const json::Value& state, std::string_view what) { return state.find(what)->asBool(); }
+std::vector<fs::path> recordings(const Rig& rig) {
+    std::vector<fs::path> out;
+    std::error_code ec;
+    for (const auto& e : fs::recursive_directory_iterator(rig.app->recordDir(), ec))
+        if (e.is_regular_file()) out.push_back(e.path());
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("sync: a recording waits for a master that stands still, and begins as it starts") {
+    for (const bool ahead : {false, true})
+        for (const Machine& machine : machines()) {
+            CAPTURE(ahead);
+            CAPTURE(machine.name);
+            Rig rig(ahead);
+            armTwo(rig);
+            rig.run("sync.set", machine.settings);
+            rig.seconds(0.2);
+            const auto asked = rig.run("transport.record", "{}");
+            for (const auto& state : {asked, rig.run("transport.get", "{}")}) {
+                CHECK(is(state, "recording"));
+                CHECK(is(state, "waiting_for_sync"));
+                CHECK_FALSE(is(state, "playing"));
+                CHECK_FALSE(is(state, "counting_in"));
+            }
+            rig.seconds(1);
+            CHECK_FALSE(rig.transport().playing);
+            CHECK(rig.transport().sample == 0);
+            CHECK(rig.bus->execute({"transport.record", json::Value::object(), kOrigin})
+                      .error()
+                      .code == "record.running");
+
+            const auto before = rig.app->head().version;
+            machine.start(rig);
+            const std::int64_t from = rig.device + 2400;
+            for (int i = 0; i < 400 && !rig.transport().playing; ++i) {
+                rig.cycle();
+                CHECK_FALSE(rig.transport().countingIn);
+            }
+            REQUIRE(rig.transport().playing);
+            const std::int64_t began = rig.device;
+            rig.seconds(2);
+            const auto now = rig.run("transport.get", "{}");
+            CHECK(is(now, "recording"));
+            CHECK_FALSE(is(now, "waiting_for_sync"));
+            // The song is where the master is, not a count-in later.
+            const double error = rig.transport().seconds - double(rig.device - from) / kRate;
+            CHECK(std::abs(error) < 0.01);
+
+            const auto stopped = rig.run("transport.stop", "{}");
+            REQUIRE((*stopped.find("recorded")).size() == 2);
+            for (std::size_t i = 0; i < 2; ++i) {
+                const json::Value& take = (*stopped.find("recorded")).at(i);
+                CHECK(take.find("takes")->size() == 1);
+                CHECK(take.find("lost_frames")->asInt() == 0);
+                CHECK(take.find("seconds")->asDouble() ==
+                      doctest::Approx(double(rig.device - began) / kRate).epsilon(0.02));
+            }
+            const auto s = rig.app->head();
+            std::size_t notes = 0;
+            for (const auto& e : s.midi) notes += e.value->sequence.notes.size();
+            CHECK(notes >= 19);
+            rig.run("history.undo", "{}");
+            CHECK(rig.app->head().version == before);
+        }
+}
+
+TEST_CASE("sync: a recording that waits is given up without a trace, or begun by hand") {
+    for (const bool ahead : {false, true})
+        for (const char* how : {"transport.stop", "transport.pause", "sync.set"}) {
+            CAPTURE(ahead);
+            CAPTURE(how);
+            Rig rig(ahead);
+            armTwo(rig);
+            const Machine machine = machines()[0];
+            rig.run("sync.set", machine.settings);
+            const auto before = rig.app->head().version;
+            rig.run("transport.record", "{}");
+            rig.seconds(0.3);
+            CHECK(recordings(rig).size() >= 2);  // open, so that nothing holds the start up
+            rig.run(how, how == std::string("sync.set") ? R"({"source": "off"})" : "{}");
+            const auto now = rig.run("transport.get", "{}");
+            CHECK_FALSE(is(now, "recording"));
+            CHECK_FALSE(is(now, "waiting_for_sync"));
+            CHECK_FALSE(is(now, "playing"));
+            CHECK(recordings(rig).empty());
+            CHECK(rig.app->head().version == before);
+            CHECK(rig.app->head().items.size() == 0);
+            // The master starts the song all the same, if it is still followed.
+            machine.start(rig);
+            rig.seconds(0.5);
+            CHECK(rig.transport().playing == (how != std::string("sync.set")));
+            CHECK_FALSE(rig.app->engine()->recording());
+
+            rig.run("transport.stop", "{}");
+            rig.midi = {};
+            rig.run("sync.set", machine.settings);
+            rig.seconds(3);
+            rig.run("transport.seek", R"({"seconds": 1})");
+            CHECK(is(rig.run("transport.record", "{}"), "waiting_for_sync"));
+            CHECK_FALSE(is(rig.run("transport.play", "{}"), "waiting_for_sync"));
+            rig.cycle();  // which a manual device's command does not wait for
+            const auto played = rig.run("transport.get", "{}");
+            CHECK(is(played, "playing"));
+            CHECK(is(played, "recording"));
+            CHECK_FALSE(is(played, "waiting_for_sync"));
+            CHECK_FALSE(is(played, "counting_in"));
+            rig.seconds(1);
+            CHECK(rig.transport().seconds == doctest::Approx(2).epsilon(0.02));
+            CHECK(rig.run("transport.stop", "{}")["recorded"].size() == 2);
+            CHECK(rig.transport().seconds == 1);
+        }
+}
+
+TEST_CASE(
+    "sync: a clock lost before it said Stop stands still, and its next Start begins the song") {
+    for (const bool ahead : {false, true})
+        for (const bool record : {false, true}) {
+            CAPTURE(ahead);
+            CAPTURE(record);
+            Rig rig(ahead);
+            armTwo(rig);
+            const Machine machine = machines()[0];
+            rig.run("sync.set", machine.settings);
+            machine.start(rig);
+            rig.seconds(0.5);
+            REQUIRE(rig.transport().playing);
+            rig.midi = {};  // the cable is pulled
+            rig.seconds(3);
+            REQUIRE_FALSE(rig.transport().playing);
+            if (record) CHECK(is(rig.run("transport.record", "{}"), "waiting_for_sync"));
+            rig.seconds(0.2);
+            CHECK_FALSE(rig.transport().playing);
+            machine.start(rig);
+            const std::int64_t from = rig.device + 2400;
+            rig.seconds(1);
+            CHECK(rig.transport().playing);
+            const double error = rig.transport().seconds - double(rig.device - from) / kRate;
+            CHECK(std::abs(error) < 0.01);
+            CHECK(rig.app->engine()->recording() == record);
+            CHECK(rig.run("transport.stop", "{}")["recorded"].size() == (record ? 2 : 0));
+        }
+}
+
+TEST_CASE("sync: a recording that waits takes what is armed as the song starts") {
+    for (const bool ahead : {false, true}) {
+        CAPTURE(ahead);
+        Rig rig(ahead);
+        armTwo(rig);
+        const Machine machine = machines()[1];  // the loop goes round, which following it cannot
+        rig.run("sync.set", machine.settings);
+        rig.run("transport.record", "{}");
+        rig.seconds(0.2);
+        // Another track, a loop, and an effect that delays the output.
+        rig.run("track.set", R"({"track": "tr_1", "armed": false})");
+        rig.run("track.add", R"({"name": "Bass"})");
+        rig.run("track.set", R"({"track": "tr_3", "armed": true, "record_input": [1]})");
+        rig.run("transport.loop", R"({"start_seconds": 0, "end_seconds": 1})");
+        rig.latency(4);
+        rig.seconds(0.1);
+        CHECK(is(rig.run("transport.get", "{}"), "waiting_for_sync"));
+        machine.start(rig);
+        rig.seconds(2.6);
+        const auto stopped = rig.run("transport.stop", "{}");
+        INFO(json::writeCompact(stopped));
+        REQUIRE((*stopped.find("recorded")).size() == 2);
+        std::vector<std::string> tracks;
+        for (std::size_t i = 0; i < 2; ++i) {
+            tracks.push_back((*stopped.find("recorded")).at(i).find("track")->asString());
+            CHECK((*stopped.find("recorded")).at(i).find("takes")->size() == 3);  // a pass each
+        }
+        std::ranges::sort(tracks);
+        CHECK(tracks == std::vector<std::string>{"tr_2", "tr_3"});
+        CHECK(recordings(rig).size() >= 2);
+
+        // With nothing armed any more it cannot begin, and says so.
+        rig.midi = {};
+        rig.seconds(3);
+        (void)rig.app->takeEvents();
+        const auto files = recordings(rig);
+        CHECK(is(rig.run("transport.record", "{}"), "waiting_for_sync"));
+        rig.run("track.set", R"({"track": "tr_2", "armed": false})");
+        rig.run("track.set", R"({"track": "tr_3", "armed": false})");
+        rig.seconds(0.1);
+        const auto now = rig.run("transport.get", "{}");
+        CHECK_FALSE(is(now, "waiting_for_sync"));
+        CHECK_FALSE(is(now, "recording"));
+        std::vector<std::string> errors;
+        for (const auto& [topic, payload] : rig.app->takeEvents())
+            if (topic == "record.error") errors.push_back(payload.find("code")->asString());
+        CHECK(errors == std::vector<std::string>{"record.nothing_armed"});
+        CHECK(recordings(rig) == files);
+    }
+}
+
+TEST_CASE("sync: a recording begins at once beside a master that runs, and without its input") {
+    for (const bool ahead : {false, true}) {
+        CAPTURE(ahead);
+        Rig rig(ahead);
+        armTwo(rig);
+        const Machine machine = machines()[1];
+        rig.run("sync.set", machine.settings);
+        machine.start(rig);
+        rig.seconds(0.5);
+        REQUIRE(rig.transport().playing);
+        // Playing with it, and stopped by hand while it runs on.
+        for (const bool playing : {true, false}) {
+            CAPTURE(playing);
+            if (!playing) rig.run("transport.stop", "{}");
+            const auto answer = rig.run("transport.record", "{}");
+            CHECK(is(answer, "recording"));
+            CHECK_FALSE(is(answer, "waiting_for_sync"));
+            rig.cycle();
+            const auto now = rig.run("transport.get", "{}");
+            CHECK(is(now, "playing"));
+            CHECK_FALSE(is(now, "counting_in"));
+            rig.seconds(0.5);
+            CHECK(rig.run("transport.stop", "{}")["recorded"].size() == 2);
+        }
+        // No port of that name: nobody will start it, so it counts in as ever.
+        rig.run("sync.set", R"({"source": "midi_clock", "midi_input": "Elsewhere"})");
+        const auto files = recordings(rig);
+        const auto before = rig.app->head().version;
+        rig.run("transport.record", "{}");
+        rig.cycle();
+        CHECK(recordings(rig).size() > files.size());
+        const auto now = rig.run("transport.get", "{}");
+        CHECK(is(now, "counting_in"));
+        CHECK_FALSE(is(now, "waiting_for_sync"));
+        // Stopped before the song moved: no take, no file, no step to undo.
+        CHECK(rig.run("transport.stop", "{}")["recorded"].size() == 0);
+        CHECK(recordings(rig) == files);
+        CHECK(rig.app->head().version == before);
+    }
+}
+
 TEST_CASE("ltc output: labelled with the audio leaving the device, through a loop wrap") {
     for (bool ahead : {false, true}) {
         CAPTURE(ahead);

@@ -1349,12 +1349,16 @@ TEST_CASE("audio placement journals retire only owned durable save and autosave 
                 app.startEngine(backend, {.sampleRate = 48000, .blockSize = 64, .inputs = 1},
                                 {.anticipative = anticipative, .workers = anticipative ? 2 : 0}));
             REQUIRE(app.transport().record());
+            // Stopped before a block ran, the recording captured nothing, so the stop itself takes
+            // its files away and the save has none to retire.
             const auto emptyJournal = app.recordDir() / "Audio-1.audio.jsonl";
+            REQUIRE(fs::exists(emptyJournal));
             REQUIRE(app.transport().stop());
             app.stopEngine();
-            REQUIRE(fs::exists(emptyJournal));
-            REQUIRE(app.save(next));
             CHECK_FALSE(fs::exists(emptyJournal));
+            CHECK_FALSE(fs::exists(app.recordDir() / "Audio-1.wav"));
+            REQUIRE(app.save(next));
+            CHECK(app.recoverable().empty());
         }
         if (mode == 2) {
             REQUIRE(app.open(first));

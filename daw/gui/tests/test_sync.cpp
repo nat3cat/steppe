@@ -133,6 +133,48 @@ TEST_CASE("sync: the tempo button's menu chooses the source and shows the state"
     CHECK(f.root->find("tempo.field"));
 }
 
+TEST_CASE("sync: the record button shows that a recording waits, and gives it up") {
+    Fixture f;
+    if (!f.ok) return;
+    gui::TransportBar bar(*f.actions, *f.root);
+    f.root->setContent(bar.build());
+    f.exec("track.add", R"({"name": "Rec"})");
+    f.exec("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1]})");
+    f.exec("sync.set", R"({"source": "ltc", "ltc_input": 1})");
+    // A device whose input is silent: the other machine stands still.
+    f.exec("engine.start", R"({"backend": "dummy", "block": 256})");
+    auto state = [&](const char* what) {
+        bar.sync();
+        f.root->frame(false);
+        return f.exec("transport.get", "{}")[what].asBool();
+    };
+    auto* record = f.node("transport.record");
+    CHECK_FALSE(state("waiting_for_sync"));
+    const ui::Hint usual = record->hint;
+    REQUIRE(f.root->click("transport.record"));
+    CHECK(state("waiting_for_sync"));
+    CHECK_FALSE(state("playing"));
+    CHECK(record->valueText() == "wait");
+    CHECK(record->hint.name.find("other machine") != std::string::npos);
+    CHECK(bar.nextDeadline());  // it goes on looking
+    gui::test::snapshot(*f.root, "transport-waiting.png");
+    // Again: given up.
+    REQUIRE(f.root->click("transport.record"));
+    CHECK_FALSE(state("recording"));
+    CHECK(record->valueText() == "rec");
+    CHECK(record->hint == usual);
+    // Play begins it at once.
+    REQUIRE(f.root->click("transport.record"));
+    CHECK(state("waiting_for_sync"));
+    REQUIRE(f.root->click("transport.play"));
+    CHECK(state("playing"));
+    CHECK(state("recording"));
+    CHECK_FALSE(state("waiting_for_sync"));
+    CHECK(record->valueText() == "rec");
+    f.exec("transport.stop", "{}");
+    f.exec("engine.stop", "{}");
+}
+
 TEST_CASE("sync: the smallest transport shows tenths of the external tempo") {
     Fixture f;
     if (!f.ok) return;

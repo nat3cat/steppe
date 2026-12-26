@@ -605,6 +605,7 @@ class EngineApp : public cmd::Host,
         return commitTakes(takes);
     }
     void reloadPlan() override { headChanged(); }
+    FollowedMaster followedMaster() const override { return sync_.master(); }
     // commitTakes without the "recording is kept" note on a refusal.
     Result<std::vector<RecordedInfo>> commitTakesNow(const std::vector<RecordedTake>& takes,
                                                      std::string_view label, bool mayStack);

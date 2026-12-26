@@ -44,7 +44,17 @@ measured on each seek, averaged, and kept below half a second; `syncLocateSecond
 | backwards | – | we pause |
 
 **When the signal stops,** the last speed is kept for the *freewheel* time, then the transport pauses. Losing the signal
-isn't a stop: a clock master may count in before its first clock.
+isn't a stop: a clock master may count in before its first clock. A clock master's next Start begins the song again, also
+when the last Stop was lost with the signal.
+
+**What the master starts begins at once,** without the metronome's count-in, which would leave the song behind by its
+length.
+
+**A recording waits for the master** (`FollowedMaster`). `transport.record` while the master stands still opens the
+recording and leaves the song standing; the start that begins the song begins the take. `waiting_for_sync` in the
+transport's state says so. `transport.play` begins both by hand, `transport.stop` and `transport.pause` give it up, and so
+does turning following off. When the master runs already, or its input isn't there, the recording begins at once. What a
+waiting recording takes down is what is armed when it begins ([recording](recording.md#from-the-callback-to-the-disk)).
 
 **While following, nothing is rendered ahead.** Every node is live, so that a relocation is heard at once. If the
 speed can change, audio goes through the stretcher even at 1.0, because switching it in later would click. It then no

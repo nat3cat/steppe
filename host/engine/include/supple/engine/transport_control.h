@@ -45,9 +45,14 @@ struct MetronomeSettings {
     bool countInPlayback = false;  // and before plain playback
 };
 
+// The machine the transport follows (sync.set). None: following is off, or the
+// input it is to be heard on is not there.
+enum class FollowedMaster { None, Standing, Running };
+
 struct TransportInfo {
     bool playing = false, recording = false;
     bool countingIn = false;
+    bool waitingForSync = false;  // the recording begins as the followed machine starts
     double seconds = 0, beat = 0;
     std::int64_t sample = 0;
     TransportRange loop, punch;
@@ -79,18 +84,22 @@ class TransportControl {
             const std::vector<RecordedTake>& takes) = 0;
         // What plays has changed though the head has not: give the engine a plan of it.
         virtual void reloadPlan() = 0;
+        virtual FollowedMaster followedMaster() const = 0;
     };
 
     TransportControl(const AppEnv& env, AutomationWriter& automation, Client& client);
 
     // With a device, each waits (at most a second) until the audio thread has acted on it, so the
     // answer is the new state. "engine.stopped" without an engine.
-    Result<TransportInfo> play();   // after the metronome's count-in, if one is set for playback
+    // After the metronome's count-in, if one is set for playback. A recording that waits for the
+    // followed machine begins at once.
+    Result<TransportInfo> play();
     Result<TransportInfo> pause();  // ends a recording
     Result<TransportInfo> stop();   // ends a recording and returns to where playing started
     Result<TransportInfo> seek(double seconds);
     // Plays and records every armed track's input or master's output. Nothing is created when the
-    // recording is refused.
+    // recording is refused. While the followed machine stands still the recording waits for it,
+    // with what is armed then; stop() and pause() give it up.
     Result<TransportInfo> record();
     Result<TransportInfo> state();
 
@@ -125,11 +134,20 @@ class TransportControl {
     // When service() will have the engine play more of it, on AppEnv::serviceMs.
     std::optional<std::uint64_t> nextPasses() const;
 
+    // --- called by SyncFollower -------------------------------------------------------
+    // The followed machine runs: the song starts where it stands, never after a count-in, and with
+    // it a recording that waits.
+    Status startWithMaster();
+    bool waitingForSync() const { return waiting_; }
+
   private:
     Status requireEngine() const;
     Result<TransportInfo> settled();  // state(), once the device has acted
     Result<TransportInfo> halt(bool rewind);
+    Status openRecording();
     Result<std::vector<RecordedInfo>> endRecording();
+    void renewWait();
+    Status start(int countInBars);
     void startPlaying(int countInBars);
 
     const AppEnv& env_;
@@ -142,6 +160,7 @@ class TransportControl {
     std::vector<std::filesystem::path> recordingFiles_;
     std::set<std::filesystem::path> failuresReported_;
     bool recordingMasters_ = false;  // armed masters record their output (ADR-0056)
+    bool waiting_ = false;           // a recording is open and the followed machine starts it
     // heardSession(): how much of the recording it was last made from, when, and whether it was
     // more than the head.
     RecordedMidiProgress heard_;

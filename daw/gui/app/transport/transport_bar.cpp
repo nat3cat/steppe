@@ -169,6 +169,7 @@ class TransportButton : public ui::Button {
         Stop,
         Record,
         CountingIn,
+        Waiting,
         Loop,
         Punch,
         Click,
@@ -205,7 +206,8 @@ class TransportButton : public ui::Button {
         const ui::Theme& t = c.theme();
         const ui::Rect b = bounds();
         const bool main = symbol_ == Symbol::Play || symbol_ == Symbol::Stop;
-        const bool rec = symbol_ == Symbol::Record || symbol_ == Symbol::CountingIn;
+        const bool rec = symbol_ == Symbol::Record || symbol_ == Symbol::CountingIn ||
+                         symbol_ == Symbol::Waiting;
         const bool ion = t.design() == ui::Design::Ion;
         const bool paper = t.design() == ui::Design::Linen;
         const bool active = !lit_.empty();
@@ -246,6 +248,13 @@ class TransportButton : public ui::Button {
             case Symbol::CountingIn:
                 c.strokeCircle({b.x + b.w / 2, b.y + b.h / 2}, 6, ink, 2);
                 break;
+            case Symbol::Waiting: {  // the count-in's ring with a clock's hands
+                const ui::Point centre{b.x + b.w / 2, b.y + b.h / 2};
+                c.strokeCircle(centre, 7, ink, 2);
+                c.line({centre.x, centre.y - 4}, centre, ink, 1.5f);
+                c.line(centre, {centre.x + 3, centre.y}, ink, 1.5f);
+                break;
+            }
             case Symbol::Loop:
                 glyph = ui::Icon::Loop;
                 break;
@@ -469,10 +478,21 @@ void TransportBar::sync(bool event, std::chrono::steady_clock::time_point now) {
     if (play_)
         play_->show(info.playing ? Symbol::Stop : Symbol::Play, info.playing ? "stop" : "play",
                     info.playing ? "meter" : "");
-    if (record_)
-        record_->show(info.countingIn ? Symbol::CountingIn : Symbol::Record,
-                      info.countingIn ? "count" : "rec",
+    if (record_) {
+        record_->show(info.waitingForSync ? Symbol::Waiting
+                      : info.countingIn   ? Symbol::CountingIn
+                                          : Symbol::Record,
+                      info.waitingForSync ? "wait"
+                      : info.countingIn   ? "count"
+                                          : "rec",
                       info.recording || info.countingIn ? "armed" : "");
+        if (std::exchange(waiting_, info.waitingForSync) != info.waitingForSync)
+            record_->hint =
+                waiting_ ? ui::Hint{"Recording starts with the other machine. Play: start now. "
+                                    "Record: cancel",
+                                    {}}
+                         : ui::Hint{{}, "transport.record"};
+    }
     if (count_) {
         const int bars = app_.transport().metronome().countInBars;
         count_->show(Symbol::CountIn, countText(bars), bars > 0 ? "accent" : "",

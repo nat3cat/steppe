@@ -120,7 +120,8 @@ class Recorder {
     void drainMidi();
     // Audio thread: input that could not be placed (a playback dropout).
     void lose(std::uint32_t frames) SUPPLE_RT;
-    // Main thread, once capture() can no longer run: drains, closes, reports.
+    // Main thread, once capture() can no longer run: drains, closes, reports. One
+    // that has captured nothing leaves no file and returns no take.
     std::vector<RecordedTake> finish();
 
   private:
@@ -156,7 +157,7 @@ class Recorder {
     void writerLoop();
     Status openFiles();
     void openMidiJournals();
-    void discardFiles();
+    void discardFiles();  // those it made, which hold nothing
     void closeFiles();
     void pushMidi(MidiTrack& track, const MidiEvent& event) SUPPLE_RT;
     // What was captured since the last call into the journals; `sync`: to the

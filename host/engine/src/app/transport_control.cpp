@@ -36,6 +36,13 @@ bool overdubs(const model::Session& s, model::Id track) {
     return tr && tr->record.mode == model::RecordMode::MidiOverdub;
 }
 
+json::Value errorEvent(const Error& error) {
+    return json::Value::object({{"code", error.code},
+                                {"message", error.message},
+                                {"path", error.path},
+                                {"hint", error.hint}});
+}
+
 json::Value failureEvent(const RecordingError& failure) {
     const Error& error = failure.error;
     return json::Value::object(
@@ -72,15 +79,10 @@ Status TransportControl::engineStarted(Engine& engine, const model::Session& atR
 void TransportControl::engineStopped(Result<std::vector<RecordedTake>> takes) {
     engine_ = nullptr;
     recordingFiles_.clear();
-    recordingMasters_ = heardMore_ = false;
-    if (!takes) return;
-    if (auto committed = client_.commitRecording(*takes); !committed) {
-        const Error& error = committed.error();
-        env_.emit("record.error", json::Value::object({{"code", error.code},
-                                                       {"message", error.message},
-                                                       {"path", error.path},
-                                                       {"hint", error.hint}}));
-    }
+    recordingMasters_ = heardMore_ = waiting_ = false;
+    if (!takes || takes->empty()) return;
+    if (auto committed = client_.commitRecording(*takes); !committed)
+        env_.emit("record.error", errorEvent(committed.error()));
 }
 
 void TransportControl::projectReplaced() {
@@ -103,6 +105,7 @@ void TransportControl::headChanged() {
 void TransportControl::service() {
     if (!engine_) return;
     for (const RecordingError& failure : engine_->takeRecordingErrors()) reportFailure(failure);
+    if (waiting_) renewWait();
     if (const auto due = nextPasses(); due && *due <= env_.serviceMs()) {
         // Heard, whatever comes of it: a plan that waits for media is made once they are there.
         heard_ = engine_->recordedMidi();
@@ -164,15 +167,24 @@ Status TransportControl::requireEngine() const {
 }
 
 Result<TransportInfo> TransportControl::play() {
+    SUPPLE_TRY(start(metronome_.countInPlayback && !waiting_ ? metronome_.countInBars : 0));
+    return settled();
+}
+
+Status TransportControl::startWithMaster() {
+    SUPPLE_TRY(start(0));
+    return engine_->awaitTransport();
+}
+
+Status TransportControl::start(int countInBars) {
     SUPPLE_TRY(requireEngine());
     // Already playing: the write pass and the point stop() returns to stay.
-    if (!engine_->playRequested()) {
-        SUPPLE_TRY(engine_->preparePlay());
-        playStart_ = engine_->transport().seconds;
-        automation_.beginPass(playStart_);
-        startPlaying(metronome_.countInPlayback ? metronome_.countInBars : 0);
-    }
-    return settled();
+    if (engine_->playRequested()) return okStatus();
+    SUPPLE_TRY(engine_->preparePlay());
+    playStart_ = engine_->transport().seconds;
+    if (!std::exchange(waiting_, false)) automation_.beginPass(playStart_);
+    startPlaying(countInBars);
+    return okStatus();
 }
 
 Result<TransportInfo> TransportControl::pause() { return halt(false); }
@@ -219,6 +231,7 @@ Result<TransportInfo> TransportControl::state() {
     info.playing = now.playing;
     info.recording = engine_->recording();
     info.countingIn = now.countingIn;
+    info.waitingForSync = waiting_;
     info.seconds = now.seconds;
     info.beat = client_.view().timeMap->beatAt(now.seconds);
     info.sample = now.sample;
@@ -250,7 +263,20 @@ void TransportControl::startPlaying(int countInBars) {
 Result<TransportInfo> TransportControl::record() {
     SUPPLE_TRY(requireEngine());
     // Here already: what follows changes the masters of the recording that runs.
+    if (waiting_)
+        return Error("record.running", "a recording waits for the machine that is followed", {},
+                     "start that machine, begin at once with transport.play, or give it up with "
+                     "transport.stop");
     if (engine_->recording()) return detail::alreadyRecording();
+    SUPPLE_TRY(openRecording());
+    playStart_ = engine_->transport().seconds;
+    const FollowedMaster master = client_.followedMaster();
+    waiting_ = master == FollowedMaster::Standing && !engine_->playRequested();
+    if (!waiting_) startPlaying(master == FollowedMaster::None ? metronome_.countInBars : 0);
+    return settled();
+}
+
+Status TransportControl::openRecording() {
     const model::Session session = client_.view();
     SUPPLE_TRY(model::validateRecordingPlayrate(session));
     auto targets = recordTargets(session, client_.recordDir(), engine_->midiPorts());
@@ -280,20 +306,35 @@ Result<TransportInfo> TransportControl::record() {
     recordingFiles_ = std::move(files);
     failuresReported_.clear();
     heard_ = {};
-    playStart_ = engine_->transport().seconds;
-    startPlaying(metronome_.countInBars);
-    return settled();
+    return okStatus();
+}
+
+// The files of a recording that waits are open, so that nothing holds it up when the song starts,
+// which may be much later: what has changed until then (a track armed, an effect's latency, the
+// loop) opens it anew.
+void TransportControl::renewWait() {
+    const auto punch = punchFrames(punch_, engine_->config().sampleRate);
+    if (punch && engine_->recordsAs(armedTargets(client_.view(), engine_->midiPorts()), *punch))
+        return;
+    if (!endRecording()) return;  // the callback still holds it: at the next service
+    const Status renewed = openRecording();
+    waiting_ = renewed.ok();
+    if (!renewed) env_.emit("record.error", errorEvent(renewed.error()));
 }
 
 Result<std::vector<RecordedInfo>> TransportControl::endRecording() {
+    for (const RecordingError& failure : engine_->takeRecordingErrors()) reportFailure(failure);
     auto takes = engine_->stopRecording();
     if (!takes) return std::move(takes).error();  // record.busy: still recording
     recordingFiles_.clear();
+    waiting_ = false;
     const bool masters = std::exchange(recordingMasters_, false);
     if (masters) engine_->setRecordingMasters({});
     const bool other = std::exchange(heardMore_, false) || masters;
     const auto before = client_.head().version;
-    auto committed = client_.commitRecording(*takes);
+    // Stopped before the song moved, there is nothing to commit.
+    auto committed = takes->empty() ? Result<std::vector<RecordedInfo>>(std::vector<RecordedInfo>())
+                                    : client_.commitRecording(*takes);
     // What plays is the project again: the masters' own items everywhere, and no pass that was not
     // kept. A commit has reloaded the plan already.
     if (other && client_.head().version == before) client_.reloadPlan();

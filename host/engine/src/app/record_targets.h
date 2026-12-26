@@ -14,4 +14,7 @@ namespace supple::engine {
 std::vector<RecordTarget> recordTargets(const model::Session& session,
                                         const std::filesystem::path& folder,
                                         const std::vector<std::string>& midiPorts);
+// The same without the files.
+std::vector<RecordTarget> armedTargets(const model::Session& session,
+                                       const std::vector<std::string>& midiPorts);
 }  // namespace supple::engine

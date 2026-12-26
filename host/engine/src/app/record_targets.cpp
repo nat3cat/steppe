@@ -54,19 +54,16 @@ bool recordsSentNotes(const model::Session& s, model::Id track, model::RecordMod
 }
 }  // namespace
 
-std::vector<RecordTarget> recordTargets(const model::Session& s, const fs::path& folder,
-                                        const std::vector<std::string>& midiPorts) {
+std::vector<RecordTarget> armedTargets(const model::Session& s,
+                                       const std::vector<std::string>& midiPorts) {
     std::vector<RecordTarget> out;
-    FreeNames names(folder);
     for (const auto& e : s.tracks) {
         const model::Track& track = *e.value;
         if (!track.record.armed) continue;
-        const std::string name = track.name.empty() ? e.id.str() : track.name;
         RecordTarget target;
         target.track = e.id;
         if (track.type == model::StripType::Master) {  // its output (ADR-0056)
             target.output = true;
-            target.file = names.take(name, ".wav");
             out.push_back(std::move(target));
             continue;
         }
@@ -81,7 +78,6 @@ std::vector<RecordTarget> recordTargets(const model::Session& s, const fs::path&
                 input.toChannel = midi->midi->toChannel;
             }
             target.midi = input;
-            target.file = names.take(name, ".midi.jsonl");
             out.push_back(std::move(target));
             continue;
         }
@@ -91,8 +87,19 @@ std::vector<RecordTarget> recordTargets(const model::Session& s, const fs::path&
         target.rackInput = audio->from.module.has_value();
         if (audio->from.hwChannels)
             for (const int channel : *audio->from.hwChannels) target.inputs.push_back(channel - 1);
-        target.file = names.take(name, ".wav");
         out.push_back(std::move(target));
+    }
+    return out;
+}
+
+std::vector<RecordTarget> recordTargets(const model::Session& s, const fs::path& folder,
+                                        const std::vector<std::string>& midiPorts) {
+    std::vector<RecordTarget> out = armedTargets(s, midiPorts);
+    FreeNames names(folder);
+    for (RecordTarget& target : out) {
+        const std::string& name = s.tracks.find(target.track)->name;
+        target.file = names.take(name.empty() ? target.track.str() : name,
+                                 target.midi ? ".midi.jsonl" : ".wav");
     }
     return out;
 }

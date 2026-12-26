@@ -62,6 +62,11 @@ Every 20 ms the writer thread empties the rings, writes audio, and then appends 
 journal never claims frames the system doesn't have. Every 5 s, and at stop, it syncs audio and header first, then
 the journal. Creating the files is the writer's work too, and `open()` waits for it.
 
+**A recording that captured nothing leaves nothing:** no file, no take and no step. It is what ends during a count-in, or
+while it [waits for another machine](sync.md#following). Its files are open all that time, so that nothing holds up the
+start. Each change to what would be recorded, a track armed, a route, a latency, the loop or the punch, opens it anew
+(`renewWait`).
+
 - **Frames that didn't fit** become silence of the same length, so what follows stays in place. They are counted
   in `overflow_frames`.
 - **If the ring of runs is full,** recording stops taking input, keeps what it has, and reports

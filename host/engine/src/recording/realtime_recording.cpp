@@ -67,6 +67,25 @@ Status Engine::Impl::setRecordingPunch(RecordedPunch punch) {
     return control().recorderOwned_ ? control().recorderOwned_->setPunch(punch) : okStatus();
 }
 
+Engine::Impl::RecordingSetup Engine::Impl::recordingSetup(std::vector<RecordTarget> targets,
+                                                          RecordedPunch punch) {
+    // The device's latencies now (takeDevice: sync and the horizon take them
+    // too), fixed for the take.
+    takeDevice(control().backend_->status());
+    for (RecordTarget& target : targets) target.file.clear();
+    return {std::move(targets),
+            static_cast<std::int64_t>(outputLatency()) + control().device_.outputLatency +
+                control().device_.inputLatency,
+            readLoop(), punch};
+}
+
+bool Engine::Impl::recordsAs(std::vector<RecordTarget> targets, RecordedPunch punch) {
+    if (!control().recorderOwned_ || !control().backend_) return false;
+    const auto* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
+    if (!alignRendered(plan, targets)) return true;
+    return recordingSetup(std::move(targets), punch) == control().recordingSetup_;
+}
+
 Status Engine::Impl::startRecording(std::vector<RecordTarget> targets, RecordedPunch punch) {
     if (!control().backend_)
         return Error("engine.stopped", "start the engine first", {},
@@ -115,15 +134,12 @@ Status Engine::Impl::startRecording(std::vector<RecordTarget> targets, RecordedP
                      "use track.list for a channel id, then track.set {track, armed: true, "
                      "record_input: [1, 2]}, or arm a master to record its output");
     SUPPLE_TRY(alignRendered(shared_.handoff.latestPlan_.load(std::memory_order_acquire), targets));
-    // The device's latencies now (takeDevice: sync and the horizon take them
-    // too), fixed for this take.
-    takeDevice(control().backend_->status());
-    const std::int64_t latency = static_cast<std::int64_t>(outputLatency()) +
-                                 control().device_.outputLatency + control().device_.inputLatency;
+    auto setup = recordingSetup(targets, punch);
     auto rec = std::make_unique<detail::Recorder>(std::move(targets), start_.config_.sampleRate,
-                                                  latency, readLoop(), punch);
+                                                  setup.latency, setup.loop, punch);
     rec->setMainThreadWake(start_.mainWake_);
     SUPPLE_TRY(rec->open());
+    control().recordingSetup_ = std::move(setup);
     control().recorderOwned_ = std::move(rec);
     shared_.recording.recorder_.store(control().recorderOwned_.get(), std::memory_order_release);
     return okStatus();

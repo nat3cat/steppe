@@ -33,6 +33,8 @@ class SyncFollower {
     SyncReport report() const;
     // The device output LTC is written to, counted from 1; 0 when it is not written.
     int ltcOutputChannel() const;
+    // As the transport has been told: one that has started since is still to start the song.
+    FollowedMaster master() const;
 
     // --- called by the app ------------------------------------------------------------
     // Before the engine's first plan, so that it syncs from the start.

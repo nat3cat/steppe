@@ -310,6 +310,11 @@ class Engine {
     void setRecordingMasters(std::vector<RecordingMaster> masters);
     Status startRecording(std::vector<RecordTarget> targets, RecordedPunch punch = {});
     Status setRecordingPunch(RecordedPunch punch);  // model thread only, never the callback
+    // Whether the recording that runs is what one started now with `targets`
+    // would be, but for the names of its files. (Also yes where the loaded plan
+    // cannot say.)
+    bool recordsAs(std::vector<RecordTarget> targets, RecordedPunch punch);
+    // One that has captured nothing yet leaves no file and no take.
     // Also retrieves takes finalized by stop(), once, after the device stopped.
     Result<std::vector<RecordedTake>> stopRecording();
     std::vector<RecordingError> takeRecordingErrors();
