@@ -188,11 +188,8 @@ std::string MatrixModel::ruleFor(const Source& s, const Destination& d) const {
         if (d.kind == "track" && d.type != "channel") return {};
         return s.rule.empty() ? "a rack's Out sends to busses and masters" : s.rule;
     }
-    if (d.kind == "key") {
-        if (s.pair != 1)
-            return "a key takes a track's main pair; the plug-in's pins can read others";
+    if (d.kind == "key")
         return s.id == d.track ? "a track cannot key a plug-in in its own chain" : "";
-    }
     if (d.kind == "track" && s.id == d.id) return "a track cannot send to itself";
     if (!s.rule.empty()) return s.rule;
     return d.kind == "track" ? d.rule : std::string();

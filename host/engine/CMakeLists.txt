@@ -467,6 +467,7 @@ set(_engine_test_sources
   tests/plugins/test_instance_pool.cpp
   tests/plugins/test_editor_edits.cpp
     tests/plugins/test_kept_settings.cpp
+  tests/plugins/test_key_channels.cpp
     tests/plugins/test_own_values.cpp
   tests/plugins/test_load_overrides.cpp
   tests/plugins/test_mono_plugins.cpp

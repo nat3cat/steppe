@@ -237,6 +237,54 @@ TEST_CASE("routing matrix: a rack's In modules are columns; a cell sends into on
     CHECK(aux->channels.to == std::vector<int>{1, 2});
 }
 
+TEST_CASE("routing matrix: any pair of a track keys a plug-in, on any pair its key has") {
+    Fixture f({FIXTURE_CLAP_PATH});
+    if (!f.ok) return;
+    const std::string bed =
+        f.exec("track.add", R"({"name":"Bed","channels":6})")["track"].asString();
+    const std::string keys = f.exec("track.add", R"({"name":"Film"})")["track"].asString();
+    const auto add = [&](const char* plugin) {
+        return f.exec("fx.add", R"({"track":")" + keys + R"(","plugin":")" + plugin + R"("})")["fx"]
+            .asString();
+    };
+    const std::string wide = add("com.suppleaudio.test.surround-keymix"),
+                      stereo = add("com.suppleaudio.test.keymix");
+    Routing routing(f);
+    auto& matrix = routing.matrix;
+    routing.open();
+    const auto& m = matrix.model();
+    const auto route = [&](std::size_t row, std::size_t col) {
+        REQUIRE(m.sendsAt(row, col).size() == 1);
+        return *f.app->head().routes.find(*model::Id::parse(m.sendsAt(row, col).front()->id));
+    };
+    const std::size_t centre = routing.row(bed, 3);
+    CHECK(m.blocked(centre, routing.col(stereo)).empty());
+    REQUIRE(matrix.doubleClickCell(centre, routing.col(stereo)));
+    CHECK(route(centre, routing.col(stereo)).channels.from == std::vector<int>{3, 4});
+    CHECK(route(centre, routing.col(stereo)).channels.to == std::vector<int>{1, 2});
+    CHECK_FALSE(m.blocked(routing.row(keys, 1), routing.col(stereo)).empty());  // its own track
+
+    // The channels menu names the pairs the plug-in's key has.
+    REQUIRE(matrix.doubleClickCell(centre, routing.col(wide)));
+    const auto choices = [&] {
+        REQUIRE(routing.root().click("routing.channels"));
+        const auto shown = ui::menuItems(*routing.root().find("routing.channels.menu"));
+        std::vector<ui::MenuItem> items(shown.begin(), shown.end());
+        routing.root().closePopup();
+        return items;
+    };
+    auto items = choices();
+    const auto same = std::ranges::find(items, "3/4 → 3/4", &ui::MenuItem::label);
+    REQUIRE(same != items.end());
+    same->run();
+    CHECK(route(centre, routing.col(wide)).channels.to == std::vector<int>{3, 4});
+    CHECK(std::ranges::find(items, "3/4 → 5/6", &ui::MenuItem::label) != items.end());
+    REQUIRE(matrix.clickCell(centre, routing.col(stereo)));
+    items = choices();
+    CHECK(std::ranges::find(items, "3/4 → 1/2", &ui::MenuItem::label) != items.end());
+    CHECK(std::ranges::find(items, "3/4 → 3/4", &ui::MenuItem::label) == items.end());
+}
+
 TEST_CASE("routing matrix: a rack's Out rows send to busses and masters only") {
     Fixture f;
     if (!f.ok) return;

@@ -459,6 +459,9 @@ bool silentInput(const Stage& st, const Stereo& sum, std::uint32_t n) SUPPLE_RT 
     for (std::uint32_t i = 0; i < n; ++i)
         if (sum.l[i] != 0 || sum.r[i] != 0 || (st.keyed && (st.key.l[i] != 0 || st.key.r[i] != 0)))
             return false;
+    for (const auto& channel : st.keyMore)
+        for (std::uint32_t i = 0; i < n; ++i)
+            if (channel[i] != 0) return false;
     return true;
 }
 
@@ -609,6 +612,8 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
         ~Incident() SUPPLE_RT { noteInput(p, st, self, bad); }
     } incident{p, st, self, scrubbed(sum, n) || badInput};
     if (st.keyed && scrubbed(st.key, n)) incident.bad = true;
+    for (auto& channel : st.keyMore)
+        if (scrubNonFinite(channel.data(), n) != 0) incident.bad = true;
     // A stage whose plugin is not processing (start_processing failed) or
     // quarantined passes audio through, delay-compensated, like a bypass.
     if (stageUnavailable(st, self)) {
@@ -649,7 +654,6 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     const auto os = static_cast<std::uint32_t>(st.os);
     const float* in[2] = {sum.l.data(), sum.r.data()};
     float* out[2] = {st.out.l.data(), st.out.r.data()};
-    const float* key[2] = {st.key.l.data(), st.key.r.data()};
     prepareNoteIds(st);
     host::ProcessBlock b;
     b.inputs = st.hears ? in : nullptr;
@@ -662,7 +666,7 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     b.outputs = st.dryThrough ? nullptr : out;
     b.outputChannels = st.dryThrough ? 0 : 2;
     if (st.keyed) {
-        b.sidechain = key;
+        b.sidechain = st.keyPtr.data();
         b.sidechainChannels = st.keyChannels;
     }
     if (!st.auxOutPtr.empty()) {
@@ -896,15 +900,23 @@ bool runChainStage(Plan& p, std::vector<Stage>& chain, Stage& st, const ChainAud
     return true;
 }
 
+void clearKey(Stage& st, std::uint32_t n) SUPPLE_RT {
+    st.key.clear(n);
+    for (auto& channel : st.keyMore) std::fill_n(channel.begin(), n, 0.0f);
+}
+
 void addKeyPins(Stage& st, const ChainAudio& audio, std::uint32_t n) SUPPLE_RT {
+    const auto add = [&](int pin, int to) {
+        const float* from = audio.channel(pin);
+        float* key = st.keyChannel(to);
+        for (std::uint32_t i = 0; i < n; ++i) key[i] += from[i];
+    };
     if (!st.keyPins.empty()) {
-        const float* kl = audio.channel(st.keyPins[0]);
-        const float* kr = audio.channel(st.keyPins[st.keyPins.size() > 1 ? 1 : 0]);
-        for (std::uint32_t i = 0; i < n; ++i) {
-            st.key.l[i] += kl[i];
-            st.key.r[i] += kr[i];
-        }
+        add(st.keyPins.front(), 0);
+        add(st.keyPins[st.keyPins.size() > 1 ? 1 : 0], 1);
     }
+    for (std::size_t k = 2; k < st.keyPins.size(); ++k)
+        if (st.keyPins[k] >= 0) add(st.keyPins[k], static_cast<int>(k));
     if (st.keyChannels == 1)
         for (std::uint32_t i = 0; i < n; ++i) st.key.l[i] = 0.5f * (st.key.l[i] + st.key.r[i]);
 }

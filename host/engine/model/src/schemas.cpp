@@ -812,7 +812,7 @@ Schema<PinMap> pinMapSchema() {
     dflt(b, d.in);
     b.field("out", &PinMap::out, pins);
     dflt(b, d.out);
-    b.field("key", &PinMap::key, schema::arrayOf(intS().range(1, kMaxTrackChannels)));
+    b.field("key", &PinMap::key, pins);
     dflt(b, d.key);
     return b.build();
 }

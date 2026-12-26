@@ -163,11 +163,13 @@ void pinStage(Plan& p, const model::PinPlace& place, bool more, bool first,
     further(pins.out, "output", st.auxOutPin);  // its main output's, then the auxiliary outputs'
     st.pinned = st.inPin[0] != 0 || st.inPin[1] != 1 || st.outPin[0] != 0 || st.outPin[1] != 1 ||
                 std::ranges::any_of(st.inMore, [](int c) { return c >= 0; });
-    if (valid(pins.key, "key")) {
+    if (const auto keyPair = pair(pins.key); valid(keyPair, "key")) {
         if (!st.instance || st.instance->sidechainChannels() == 0) {
             p.warnings.push_back(fx + " has no sidechain input; its key pins are ignored");
         } else {
-            for (int c : pins.key) st.keyPins.push_back(c - 1);
+            for (int c : keyPair) st.keyPins.push_back(c - 1);
+            further(pins.key, "key", st.keyPins);
+            if (pins.key.size() > 2) st.keyMore.resize(pins.key.size() - 2);
             st.keyed = true;
         }
     }
@@ -480,6 +482,7 @@ void EdgeCompiler::audio(Id id, const model::Route& r) {
     ed.rackIn = rackIn;
     ed.from = index.at(*r.from.track);
     ed.route = id;
+    Stage* keyed = nullptr;
     if (r.to.fx) {  // a key route: into that stage's sidechain input
         const model::Track& owner = *s.tracks.find(*toTrack);
         ed.stage = static_cast<int>(std::find(owner.chain.begin(), owner.chain.end(), *r.to.fx) -
@@ -491,6 +494,7 @@ void EdgeCompiler::audio(Id id, const model::Route& r) {
             return;
         }
         st.keyed = true;
+        keyed = &st;
     }
     ed.tap = r.tap;
     ed.volumeDb = r.volumeDb;
@@ -503,7 +507,14 @@ void EdgeCompiler::audio(Id id, const model::Route& r) {
     ed.invert = r.phaseInvert;
     if (!r.channels.from.empty())
         mapChannels(ed, r, id, 2 + p.nodes[ed.from].auxCount,
-                    r.to.fx || r.to.module ? 2 : 2 + p.nodes[index.at(*toTrack)].auxCount);
+                    keyed ? std::max(2, static_cast<int>(keyed->instance->sidechainChannels()))
+                    : r.to.module ? 2
+                                  : 2 + p.nodes[index.at(*toTrack)].auxCount);
+    if (keyed)
+        for (const Edge::AuxLink& link : ed.auxLinks)
+            if (const auto more = static_cast<std::size_t>(std::max(1, link.to) - 1);
+                more > keyed->keyMore.size())
+                keyed->keyMore.resize(more);
     add(std::move(ed), *toTrack, 1 + id.n);
 }
 

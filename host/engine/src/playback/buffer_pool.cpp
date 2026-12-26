@@ -127,6 +127,7 @@ void visitPooledBuffers(Plan& p, BufferVisitor& v) {
             delay(st.dry);
             stereo(st.out);
             stereo(st.key);
+            for (auto& buffer : st.keyMore) v.floats(buffer);
             stereo(st.pinBuf);
             delay(st.align);
             stereo(st.groupIn);

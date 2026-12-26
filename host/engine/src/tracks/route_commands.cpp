@@ -378,10 +378,17 @@ class RouteBuilder {
         if (fields_.mono) route_.mono = *fields_.mono;
         if (fields_.phaseInvert) route_.phaseInvert = *fields_.phaseInvert;
         if (fields_.channels) route_.channels = *fields_.channels;
-        // The main pair, plus a strip's auxiliary channels.
-        if (fields_.channels || newEnds_)
-            return checkChannels(std::max(2, source.channels),
-                                 to.track ? std::max(2, s_.tracks.find(*to.track)->channels) : 2);
+        // The main pair, plus a strip's auxiliary channels, or those of a wide key.
+        if (fields_.channels || newEnds_) {
+            int there = 2;
+            if (to.track) {
+                there = s_.tracks.find(*to.track)->channels;
+            } else if (to.fx) {
+                if (const auto key = app_.fx().sidechainChannels(*s_.fx.find(*to.fx)))
+                    there = static_cast<int>(*key);
+            }
+            return checkChannels(std::max(2, source.channels), std::max(2, there));
+        }
         return {};
     }
 
@@ -399,11 +406,12 @@ class RouteBuilder {
                              "the source has " + std::to_string(sourceChannels) + " channels",
                              "/channels/from/" + std::to_string(k), more);
             if (map.to[k] > targetChannels)
-                return Error(
-                    "route.channels",
-                    "the destination has " + std::to_string(targetChannels) + " channels",
-                    "/channels/to/" + std::to_string(k),
-                    route_.to.fx ? "a key takes 1 and 2; pins choose the plug-in's" : more);
+                return Error("route.channels",
+                             "the destination has " + std::to_string(targetChannels) + " channels",
+                             "/channels/to/" + std::to_string(k),
+                             route_.to.fx ? "a key has the channels that fx.describe gives as "
+                                            "sidechain_channels, two at least"
+                                          : more);
         }
         if (map.from == std::vector<int>{1, 2} && map.to == std::vector<int>{1, 2})
             route_.channels = {};

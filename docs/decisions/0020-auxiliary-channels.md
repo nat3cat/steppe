@@ -8,9 +8,10 @@
 - **Pins say which channels a plug-in reads, writes and is keyed by:** those of its strip or, in a take's
   chain and an input chain, those of the file and of the input. Its latency is applied to the other
   channels, so they stay together. In a rack cables do this.
-- **A sidechain is a route to a plug-in** (`route.add {fx}`), without channel numbers. It is aligned with
-  the audio at that plug-in. It follows the source's mute after the fader, but ignores solo: soloing the
-  bass must not stop its compressor from hearing the kick.
+- **A sidechain is a route to a plug-in** (`route.add {fx}`). It needs no channel numbers: the source's pair
+  keys the plug-in's first two. A source's auxiliary channels, and a key wider than two, are named in the
+  route's `channels`. It is aligned with the audio at that plug-in. It follows the source's mute after the
+  fader, but ignores solo: soloing the bass must not stop its compressor from hearing the kick.
 - **An instrument's further outputs get channels of their own** when it is added, and the routing matrix
   shows them by name. Effects stay as they are until someone pins them.
 - **Every plug-in runs, whatever its main ports.** A mono one meets the pair in the host: half the sum in,

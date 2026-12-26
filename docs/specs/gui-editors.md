@@ -66,7 +66,8 @@ launcher clip and on the timeline in an item.
   A click offers the other places, on a failed one too. Without an installed bridge those that need it are off.
 - A row also says when a surround plug-in has channels that nothing is connected to. "All 6 channels" in its pins
   menu connects them, and gives the strip the channels for it, in one undo step. On a take or an input, which have
-  the channels they have, it can be "The take's 4 channels", and a stereo one has no menu.
+  the channels they have, it can be "The take's 4 channels", and a stereo one has no menu. A key wider than a pair
+  can be given as many channels in a row there ("Key 7–12").
 - **The presets menu** of a plug-in of another maker shows the plug-in's own presets too, by group, with a field
   that filters them. It opens with what the last search found and searches again meanwhile; a line under the list
   says so, or why the plug-in could not be asked.

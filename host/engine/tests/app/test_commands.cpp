@@ -441,8 +441,32 @@ TEST_CASE_FIXTURE(Commands, "a multi-out instrument grows its track and pins its
           "/args/pins/in/1");
     CHECK(failure(bus, "fx.set", R"({"fx":"fx_6","pins":{"in":[1,2,7]}})").path ==
           "/args/pins/in/2");
-    CHECK(failure(bus, "fx.set", R"({"fx":"fx_6","pins":{"key":[1,2,3]}})").path ==
-          "/args/pins/key");
+}
+
+TEST_CASE_FIXTURE(Commands, "over the bus pins and routes reach each channel of a wide key") {
+    run(bus, "track.add", R"({"name":"Bed","channels":6})");
+    run(bus, "track.add", R"({"name":"Film","channels":6})");
+    run(bus, "fx.add", R"({"track":"tr_2","plugin":"com.suppleaudio.test.surround-keymix"})");
+    run(bus, "fx.add", R"({"track":"tr_2","plugin":"com.suppleaudio.test.keymix"})");
+    const auto pins = [&] { return app->head().fx.find(*model::Id::parse("fx_1"))->pins.key; };
+    run(bus, "fx.set", R"({"fx":"fx_1","pins":{"key":[5,6,0,4]}})");
+    CHECK(pins() == std::vector<int>{5, 6, 0, 4});
+    const auto reopened = model::parseProject(model::serializeProject(app->head()));
+    REQUIRE_MESSAGE(reopened, (reopened ? "" : reopened.error().message));
+    CHECK(reopened->fx.find(*model::Id::parse("fx_1"))->pins.key == pins());
+    CHECK(failure(bus, "fx.set", R"({"fx":"fx_1","pins":{"key":[0,1]}})").path ==
+          "/args/pins/key/0");
+    CHECK(failure(bus, "fx.set", R"({"fx":"fx_1","pins":{"key":[1,2,7]}})").path ==
+          "/args/pins/key/2");
+    run(bus, "route.add",
+        R"({"from":"tr_1","fx":"fx_1","channels":{"from":[1,2,3,4,5,6],"to":[1,2,3,4,5,6]}})");
+    // As many as fx.describe says it has.
+    CHECK(run(bus, "fx.describe", R"({"fx":"fx_1"})")["sidechain_channels"].asInt() == 6);
+    const auto beyond = failure(
+        bus, "route.add", R"({"from":"tr_1","fx":"fx_2","channels":{"from":[1,3],"to":[1,3]}})");
+    CHECK(beyond.code == "route.channels");
+    CHECK(beyond.path == "/args/channels/to/1");
+    CHECK(beyond.hint.find("sidechain_channels") != std::string::npos);
 }
 
 TEST_CASE_FIXTURE(Commands, "tempo and meter edits see previous steps in the same batch") {

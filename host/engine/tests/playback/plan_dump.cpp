@@ -229,15 +229,15 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
                                   sleeping, processed, faultCleared, badInput, inputLatency,
                                   rateLive, wet, appliedWet, rampFromWet, rampToWet, wetRampLeft,
                                   blockRampLeft, host, replaces, through, preserveDryOnLocate,
-                                  latency, dry, out, keyed, keyChannels, key, inPin, outPin, inPins,
-                                  outPins, unpinnedHint, inMore, inPtr, keyPins, pinned, chanDelay,
-                                  pinBuf, auxOutPin, wetOuts, auxOut, auxOutPtr, auxWritten,
-                                  blockEvents, voices, pendingVoices, noteSources, noteSourceIndex,
-                                  turns, sourceIds, nextNoteId, ownNoteIds, releases, voiceDropped,
-                                  modDeferred, outStorage, outEvents, blocks, openGesture,
-                                  openGestures, pdcIgnore, parallel, group, groupEnd, before, align,
-                                  groupIn, groupOut, os, osPad, osIn, osKey, osOut, osInPtr,
-                                  osKeyPtr, osOutPtr] = st;
+                                  latency, dry, out, keyed, keyChannels, key, keyMore, keyPtr,
+                                  inPin, outPin, inPins, outPins, unpinnedHint, inMore, inPtr,
+                                  keyPins, pinned, chanDelay, pinBuf, auxOutPin, wetOuts, auxOut,
+                                  auxOutPtr, auxWritten, blockEvents, voices, pendingVoices,
+                                  noteSources, noteSourceIndex, turns, sourceIds, nextNoteId,
+                                  ownNoteIds, releases, voiceDropped, modDeferred, outStorage,
+                                  outEvents, blocks, openGesture, openGestures, pdcIgnore, parallel,
+                                  group, groupEnd, before, align, groupIn, groupOut, os, osPad,
+                                  osIn, osKey, osOut, osInPtr, osKeyPtr, osOutPtr] = st;
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);
@@ -299,6 +299,7 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     d.put(a, "keyed", st.keyed);
     d.put(a, "keyChannels", st.keyChannels);
     d.size(a, "key", st.key.l);
+    d.size(a, "keyMore", st.keyMore);
     d.put(a, "inPin", st.inPin);
     d.put(a, "outPin", st.outPin);
     d.put(a, "pins", std::array{st.inPins, st.outPins});

@@ -1585,6 +1585,44 @@ TEST_CASE("a plug-in wider than what its strip connects says so in its row") {
     CHECK(f.app->head().fx.find(chain[0])->pins.empty());
 }
 
+TEST_CASE("the pins menu gives a key with more channels than two as many of the strip's") {
+    Fixture f(true);
+    if (!f.ok) return;
+    const model::Id track = f.addTrack("Film");
+    for (const char* plugin :
+         {"com.suppleaudio.test.surround-keymix", "com.suppleaudio.test.keymix"})
+        REQUIRE(f.run("fx.add", f.args({{"track", track.str()}, {"plugin", plugin}})));
+    REQUIRE(f.run("track.set", f.args({{"track", track.str()}, {"channels", 10}})));
+    REQUIRE(f.fx->open(track));
+    f.frame();
+    const auto chain = f.app->head().tracks.find(track)->chain;
+    const auto menu = [&](model::Id fx) {
+        REQUIRE(f.click("fx.pins." + fx.str()));
+        const auto shown = ui::menuItems(*f.uiRoot().find("fx.pins.menu"));
+        std::vector<ui::MenuItem> items(shown.begin(), shown.end());
+        f.uiRoot().closePopup();
+        return items;
+    };
+    const auto labelled = [&](const std::vector<ui::MenuItem>& items, const char* label) {
+        return std::ranges::find(items, label, &ui::MenuItem::label);
+    };
+    auto items = menu(chain[0]);
+    CHECK(labelled(items, "Key 1–6") != items.end());
+    const auto rest = labelled(items, "Key 7–10");  // the strip has four of the six
+    REQUIRE(rest != items.end());
+    rest->run();
+    f.frame();
+    CHECK(f.app->head().fx.find(chain[0])->pins.key == std::vector<int>{7, 8, 9, 10, 0, 0});
+    CHECK(f.uiRoot().find("fx.pins." + chain[0].str())->valueText() == "pins 1/2 · key 7/8 +2");
+    items = menu(chain[0]);
+    CHECK(labelled(items, "Key 7–10")->checked);
+    CHECK_FALSE(labelled(items, "Key 7/8")->checked);
+    // A stereo key has pairs to choose from.
+    items = menu(chain[1]);
+    CHECK(labelled(items, "Key 7/8") != items.end());
+    CHECK(labelled(items, "Key 1–6") == items.end());
+}
+
 TEST_CASE("the pins of take FX and input FX reach the channels their file or input has") {
     Fixture f(true);
     if (!f.ok) return;

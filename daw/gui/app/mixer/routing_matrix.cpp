@@ -850,9 +850,12 @@ void RoutingMatrix::channelsMenu() {
     const MatrixModel::Send* send = shown();
     if (!send) return;
     auto channelsOf = [this](const std::string& id) {
-        const auto tid = model::Id::parse(id);
-        const model::Track* t = tid ? app_.head().tracks.find(*tid) : nullptr;
-        return t ? std::max(2, t->channels) : 2;
+        const auto end = model::Id::parse(id);
+        const model::Track* t = end ? app_.head().tracks.find(*end) : nullptr;
+        const model::FxInstance* key = end ? app_.head().fx.find(*end) : nullptr;
+        if (!key) return t ? std::max(2, t->channels) : 2;
+        const auto channels = app_.fx().sidechainChannels(*key);
+        return channels ? std::max(2, static_cast<int>(*channels)) : 2;
     };
     // The pair a send leaves from stays (its row): the stereo choices for the
     // main pair, then the destination's pairs as far as the shown send's has

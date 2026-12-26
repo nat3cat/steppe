@@ -132,7 +132,7 @@ bool runTakeChain(Plan& p, TakeChain& tc, std::int64_t pos, std::uint32_t n,
                   const host::Transport& transport, const void* self) SUPPLE_RT {
     for (Stage& st : tc.chain) {
         if (st.keyed) {
-            st.key.clear(n);
+            clearKey(st, n);
             addKeyPins(st, tc.audio(), n);
         }
         if (!runChainStage(p, tc.chain, st, tc.audio(), n, transport, pos, self)) return false;

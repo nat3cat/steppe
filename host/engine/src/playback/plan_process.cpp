@@ -380,6 +380,8 @@ class NodeBlock {
     void deviceMidi() SUPPLE_RT;
     void playNoteTarget() SUPPLE_RT;
     void automate(Stage& st) SUPPLE_RT;
+    template <class Channel>
+    void addAuxLinks(Edge& e, Channel&& channel) SUPPLE_RT;
     void keyIn(Stage& st) SUPPLE_RT;
     bool runChain() SUPPLE_RT;
     void playPrint() SUPPLE_RT;
@@ -452,7 +454,7 @@ bool NodeBlock::runInputFx() SUPPLE_RT {
         st.blockEvents.clear();
         automate(st);
         if (st.keyed) {
-            st.key.clear(n);
+            clearKey(st, n);
             addKeyPins(st, audio, n);
         }
         if (!runChainStage(p, node.inputChain, st, audio, n, transport, pos, self)) return false;
@@ -475,41 +477,47 @@ void NodeBlock::hearDevice() SUPPLE_RT {
         for (std::uint32_t i = 0; i < n; ++i) node.sum.r[i] += r[i];
 }
 
-// Auxiliary links (ADR-0020), linear, after the decode.
-void NodeBlock::sumAuxLinks() SUPPLE_RT {
-    for (auto& a : node.aux) std::fill_n(a.begin(), n, 0.0f);
-    for (std::size_t ei : node.in) {
-        Edge& e = p.edges[ei];
-        if (e.stage >= 0 || e.auxLinks.empty() || (p.split && e.frontier)) continue;
-        Node& src = p.nodes[e.from];
-        const bool post = e.tap == model::Tap::PostFader;
-        const double routeGain = e.muted ? 0.0 : dbToGain(e.volumeDb);
-        for (Edge::AuxLink& link : e.auxLinks) {
-            const float* from = nullptr;
-            double g = routeGain * (e.invert ? -1.0 : 1.0);
-            if (link.from >= 2) {
-                from = src.aux[static_cast<std::size_t>(link.from - 2)].data();
-            } else {
-                const Stereo& tap = e.tap == model::Tap::PreFx ? src.preFx : src.preFader;
-                from = link.from == 0 ? tap.l.data() : tap.r.data();
-                if (post && src.vcas.empty())
-                    g *= src.mute || src.soloSilenced ? 0.0 : dbToGain(src.volumeDb);
-            }
-            std::copy_n(from, n, e.auxTmp.begin());
-            if (post && link.from < 2 && !src.vcas.empty())
-                for (std::uint32_t i = 0; i < n; ++i) e.auxTmp[i] *= src.auxPostGain[i];
-            link.delay.process(e.auxTmp.data(), n);
-            float* to = node.channel(link.to);
-            const auto gain = static_cast<float>(g);
-            if (e.cutsHere && p.cut)
-                for (std::uint32_t i = 0; i < n; ++i)
-                    to[i] += link.tail.at(*p.cut, i, e.auxTmp[i] * gain);
-            else {
-                for (std::uint32_t i = 0; i < n; ++i) to[i] += e.auxTmp[i] * gain;
-                link.tail.last = e.auxTmp[n - 1] * gain;
-            }
+// The links of `e` that touch auxiliary channels (ADR-0020), linear, each added to
+// `channel(its destination)`.
+template <class Channel>
+void NodeBlock::addAuxLinks(Edge& e, Channel&& channel) SUPPLE_RT {
+    if (e.auxLinks.empty() || (p.split && e.frontier)) return;
+    Node& src = p.nodes[e.from];
+    const bool post = e.tap == model::Tap::PostFader;
+    const double routeGain = e.muted ? 0.0 : dbToGain(e.volumeDb);
+    for (Edge::AuxLink& link : e.auxLinks) {
+        const float* from = nullptr;
+        double g = routeGain * (e.invert ? -1.0 : 1.0);
+        if (link.from >= 2) {
+            from = src.aux[static_cast<std::size_t>(link.from - 2)].data();
+        } else {
+            const Stereo& tap = e.tap == model::Tap::PreFx ? src.preFx : src.preFader;
+            from = link.from == 0 ? tap.l.data() : tap.r.data();
+            if (post && src.vcas.empty())
+                g *= src.mute || src.soloSilenced ? 0.0 : dbToGain(src.volumeDb);
+        }
+        std::copy_n(from, n, e.auxTmp.begin());
+        if (post && link.from < 2 && !src.vcas.empty())
+            for (std::uint32_t i = 0; i < n; ++i) e.auxTmp[i] *= src.auxPostGain[i];
+        link.delay.process(e.auxTmp.data(), n);
+        float* to = channel(link.to);
+        const auto gain = static_cast<float>(g);
+        if (e.cutsHere && p.cut)
+            for (std::uint32_t i = 0; i < n; ++i)
+                to[i] += link.tail.at(*p.cut, i, e.auxTmp[i] * gain);
+        else {
+            for (std::uint32_t i = 0; i < n; ++i) to[i] += e.auxTmp[i] * gain;
+            link.tail.last = e.auxTmp[n - 1] * gain;
         }
     }
+}
+
+// Those into the strip, after the decode.
+void NodeBlock::sumAuxLinks() SUPPLE_RT {
+    for (auto& a : node.aux) std::fill_n(a.begin(), n, 0.0f);
+    for (std::size_t ei : node.in)
+        if (p.edges[ei].stage < 0)
+            addAuxLinks(p.edges[ei], [this](int c) SUPPLE_RT { return node.channel(c); });
 }
 
 // The audio items and launched clips, after the pre-FX tap and before the
@@ -749,9 +757,12 @@ void NodeBlock::automate(Stage& st) SUPPLE_RT {
 // A keyed stage's key.
 void NodeBlock::keyIn(Stage& st) SUPPLE_RT {
     const int stageIndex = static_cast<int>(&st - node.chain.data());
-    st.key.clear(n);
+    clearKey(st, n);
     for (std::size_t ei : node.in)
-        if (p.edges[ei].stage == stageIndex) addEdge(p, p.edges[ei], st.key, pos, n);
+        if (Edge& e = p.edges[ei]; e.stage == stageIndex) {
+            addEdge(p, e, st.key, pos, n);
+            addAuxLinks(e, [&st](int c) SUPPLE_RT { return st.keyChannel(c); });
+        }
     addKeyPins(st, node.audio(), n);  // track channels into the detector (a key on 3/4)
 }
 

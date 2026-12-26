@@ -3,6 +3,7 @@
 // The FX window's menus: an effect's pins and MIDI out, the chain's MIDI, the
 // tracks, the saved chains and an effect's presets.
 #include <algorithm>
+#include <numeric>
 
 #include "plugins/fx_preset_menus.h"
 #include "plugins/fx_window.h"
@@ -135,14 +136,15 @@ std::string FxWindow::pinsText(const model::PinMap& pins) {
     const Pair in = stored(mainPair(pins.in)), out = stored(mainPair(pins.out));
     std::string text =
         in.empty() && out.empty() ? "pins 1/2" : pairText(in) + " → " + pairText(out);
-    const auto more = [&](const std::vector<int>& list, const char* what) {
+    const auto more = [&](const std::vector<int>& list, const char* before, const char* what) {
         const auto count = std::ranges::count_if(list.begin() + std::ssize(mainPair(list)),
                                                  list.end(), [](int c) { return c > 0; });
-        if (count > 0) text += " · +" + std::to_string(count) + what;
+        if (count > 0) text += before + std::to_string(count) + what;
     };
-    more(pins.in, " ins");
-    more(pins.out, " outs");
-    if (!pins.key.empty()) text += " · key " + pairText(pins.key);
+    more(pins.in, " · +", " ins");
+    more(pins.out, " · +", " outs");
+    if (!pins.key.empty()) text += " · key " + pairText(mainPair(pins.key));
+    more(pins.key, " +", "");
     return text;
 }
 
@@ -216,6 +218,16 @@ void FxWindow::openPinsMenu(model::Id fx, const ui::Rect& anchor) {
         pins.key = {first, first + 1};
         add("Key " + pairText(pins.key), now.key == pins.key, pins).enabled = keyable;
     }
+    // A key wider than a pair: as many channels of the place as it has, in a row.
+    if (const int wide = static_cast<int>(ports_.of(fx).key); wide > 2)
+        for (int first = 1; first + 2 <= channels; first += wide) {
+            model::PinMap pins = now;
+            pins.key.assign(static_cast<std::size_t>(wide), 0);
+            const int last = std::min(first + wide - 1, channels);
+            std::iota(pins.key.begin(), pins.key.begin() + (last - first + 1), first);
+            add("Key " + std::to_string(first) + "–" + std::to_string(last), now.key == pins.key,
+                pins);
+        }
     menuFx_ = fx;
     root().openMenu("fx.pins.menu", std::move(items), anchor, ui::Placement::Below,
                     [this] { menuFx_ = {}; });

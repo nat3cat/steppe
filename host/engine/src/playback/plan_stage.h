@@ -110,14 +110,23 @@ struct Stage {
     std::int64_t latency = 0;
     Delay dry;  // bypassed or partly-dry signal, delayed to match the stage
     Stereo out;
-    // The key (ADR-0020): key edges sum here before the stage runs.
+    // The key (ADR-0020): what key edges and key pins bring sums here before the stage runs.
+    // `keyMore`: its channels past the pair, as far as one of those names them and the plug-in has
+    // them. `keyPtr`: what process() gets, the pair's, then theirs.
     bool keyed = false;
-    std::uint32_t keyChannels = 0;  // the plug-in's (1: the key is mixed to mono)
+    std::uint32_t keyChannels = 0;  // of the plug-in's (1: the key is mixed to mono)
     Stereo key;
+    std::vector<std::vector<float>> keyMore;
+    std::vector<const float*> keyPtr;
+    float* keyChannel(int c) SUPPLE_RT {
+        return c == 0   ? key.l.data()
+               : c == 1 ? key.r.data()
+                        : keyMore[static_cast<std::size_t>(c - 2)].data();
+    }
     // Pins: the channels of its chain (0-based) the plug-in reads, writes (-1: none)
-    // and keys from. Pinned stages, and every stage of a chain with more channels
-    // than the pair, delay the channels they do not write by their latency
-    // (chanDelay, one per channel).
+    // and keys from (one for both sides of its key; past the pair -1: none). Pinned stages, and
+    // every stage of a chain with more channels than the pair, delay the channels they do not write
+    // by their latency (chanDelay, one per channel).
     int inPin[2] = {0, 1}, outPin[2] = {0, 1};
     std::size_t inPins = 0, outPins = 0;  // how many the model has (mainChannels)
     // What to do about channels of its main ports that have no pin, for the warning of them.

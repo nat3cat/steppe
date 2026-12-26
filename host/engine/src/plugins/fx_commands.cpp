@@ -236,8 +236,8 @@ Status checkPins(const model::PinMap& pins, const model::PinPlace& place) {
                              : place.kind == Place::Take ? "a take has the channels of its file"
                                                          : "an input has the channels that "
                                                            "track.set record_input names";
-    const auto check = [&](const std::vector<int>& list, const std::string& name,
-                           std::size_t most) -> Status {
+    constexpr std::size_t most = model::kMaxTrackChannels;
+    const auto check = [&](const std::vector<int>& list, const std::string& name) -> Status {
         const std::string path = "/pins/" + name;
         if (list.size() > most)
             return Error("fx.pins", name + " names at most " + std::to_string(most) + " channels",
@@ -254,9 +254,9 @@ Status checkPins(const model::PinMap& pins, const model::PinPlace& place) {
         }
         return {};
     };
-    SUPPLE_TRY(check(pins.in, "in", model::kMaxTrackChannels));
-    SUPPLE_TRY(check(pins.out, "out", model::kMaxTrackChannels));
-    return check(pins.key, "key", 2);
+    SUPPLE_TRY(check(pins.in, "in"));
+    SUPPLE_TRY(check(pins.out, "out"));
+    return check(pins.key, "key");
 }
 
 Result<Empty> fxSet(const FxSetArgs& a, Context& ctx) {
@@ -296,9 +296,10 @@ void addFxSet(cmd::Registry& registry) {
         "its place (1-based: the track's, which track.set channels gives up to 128; a take's, as "
         "many as its file has; an input's, as many as record_input names) the plugin reads "
         "({in: [l, r]}), writes ({out: [l, r]}) and keys from ({key: [3, 4]}: a detector on 3/4, "
-        "for a plugin with a sidechain input); {} restores 1/2 in and out. in and out go on past "
+        "for a plugin with a sidechain input); {} restores 1/2 in and out. Each goes on past "
         "two entries for a plugin with more (0: unconnected): its main input's channels 3, 4… "
-        "(fx.describe input_channels; without a pin they hear silence), and its main output's "
+        "(fx.describe input_channels; without a pin they hear silence), its key's "
+        "(sidechain_channels), and its main output's "
         "(output_channels), then its auxiliary outputs in order; fx.add sets out for a "
         "multi-out instrument. midi_output, "
         "for a plug-in with note output (fx.describe outputs_notes): replace (default) "

@@ -131,9 +131,12 @@ std::int64_t layoutChain(std::vector<Stage>& chain, bool allowParallel, std::siz
     return total;
 }
 
-// Says which channels of a plug-in's main ports nothing is connected to (ADR-0020).
+// Says which channels of a plug-in's main ports, and of its key while it has one, nothing is
+// connected to (ADR-0020).
 void warnOfUnnamedChannels(Plan& p, const Stage& st) {
-    const auto missing = mainChannels(st.instance->ports(), st.inPins, st.outPins).shortfall();
+    const auto missing = mainChannels(st.instance->ports(), st.inPins, st.outPins,
+                                      st.keyed ? 2 + st.keyMore.size() : 0)
+                             .shortfall();
     if (missing.empty()) return;
     p.warnings.push_back(st.fx.str() + ": engine.layout: " + st.instance->info().name + " uses " +
                          missing + "; " + st.unpinnedHint);
@@ -166,7 +169,7 @@ void prepareOversampling(Stage& st, std::size_t block) {
         }
     };
     channels(st.osIn, st.hears ? std::max<std::size_t>(2, st.inPtr.size()) : 0, 0);
-    channels(st.osKey, st.keyed ? 2 : 0, 0);
+    channels(st.osKey, st.keyPtr.size(), 0);
     channels(st.osOut, st.dryThrough ? 0 : 2 + st.auxOut.size(), st.osPad);
     st.osInPtr.assign(st.osIn.size(), nullptr);
     st.osKeyPtr.assign(st.osKey.size(), nullptr);
@@ -204,7 +207,6 @@ Status prepareInstance(Plan& p, Stage& st) {
     st.hears = in.audioInputChannels() > 0;
     st.dryThrough = in.audioOutputChannels() == 0;
     st.instrument = !st.hears && !st.dryThrough;
-    st.keyChannels = std::min<std::uint32_t>(in.sidechainChannels(), 2);
     warnOfUnnamedChannels(p, st);
     // One reading for the latency used and the latency remembered.
     const bool faulted = failed();
@@ -240,12 +242,16 @@ Status prepareStage(Plan& p, Stage& st) {
     return {};
 }
 
-// A stage's pins for its main input's further channels and its auxiliary outputs, as far as the
-// plug-in has them.
+// A stage's channels past the pair, of its main input, its key and its auxiliary outputs, as far
+// as the plug-in has them.
 void trimPins(Stage& st) {
     const std::size_t ins = st.instance ? st.instance->audioInputChannels() : 0;
     if (st.inMore.size() + 2 > ins) st.inMore.resize(ins > 2 ? ins - 2 : 0);
     st.inPtr.assign(st.inMore.empty() ? 0 : 2 + st.inMore.size(), nullptr);
+    const std::size_t keys = st.instance && st.keyed ? st.instance->sidechainChannels() : 0;
+    if (st.keyMore.size() + 2 > keys) st.keyMore.resize(keys > 2 ? keys - 2 : 0);
+    if (st.keyPins.size() > 2 + st.keyMore.size()) st.keyPins.resize(2 + st.keyMore.size());
+    st.keyChannels = static_cast<std::uint32_t>(std::min(keys, 2 + st.keyMore.size()));
     const std::size_t auxOuts = st.instance ? st.instance->auxOutputChannels() : 0;
     if (st.auxOutPin.size() > auxOuts) st.auxOutPin.resize(auxOuts);
     while (!st.auxOutPin.empty() && st.auxOutPin.back() < 0) st.auxOutPin.pop_back();
@@ -267,6 +273,10 @@ void preparePins(Stage& st, int channels, std::size_t block) {
     for (auto& buffer : st.auxOut) zeroed(buffer, block);
     st.auxOutPtr.clear();
     for (auto& buffer : st.auxOut) st.auxOutPtr.push_back(buffer.data());
+    for (auto& buffer : st.keyMore) zeroed(buffer, block);
+    st.keyPtr.assign(st.keyed ? 2 + st.keyMore.size() : 0, nullptr);
+    for (std::size_t c = 0; c < st.keyPtr.size(); ++c)
+        st.keyPtr[c] = st.keyChannel(static_cast<int>(c));
     st.chanDelay.clear();
     if (st.pinned || channels > 2) {
         st.chanDelay.resize(static_cast<std::size_t>(channels));
@@ -548,10 +558,9 @@ void solveLatencies(Plan& p) {
                                 : e.rackIn >= 0 ? n.rack->inLate[static_cast<std::size_t>(e.rackIn)]
                                                 : 0;
             if (!e.auxOnly) visit(e.from, edgeTapOffset(source, e), before, e.delay);
-            if (e.stage < 0)
-                for (auto& link : e.auxLinks)
-                    visit(e.from, tapOffset(source, link.from >= 2 ? model::Tap::PostFader : e.tap),
-                          0, link.delay);
+            for (auto& link : e.auxLinks)
+                visit(e.from, tapOffset(source, link.from >= 2 ? model::Tap::PostFader : e.tap),
+                      before, link.delay);
         }
         // A modulation edge, as a sidechain into its target stage (ADR-0096):
         // a chain stage's latency ahead of it; the input chain is outside
