@@ -228,11 +228,16 @@ Result<std::vector<HealGroup>> healingGroups(const Session& s, std::span<const I
     }
     Session candidate = s;
     IdMap<Item>::Builder items(s.items);
+    IdMap<Take>::Builder takes(s.takes);
     for (const auto& group : out) {
         items.put(group.items.front(), 0, std::make_shared<const Item>(group.item));
-        for (std::size_t i = 1; i < group.items.size(); ++i) items.erase(group.items[i]);
+        for (std::size_t i = 1; i < group.items.size(); ++i) {
+            for (const Id take : s.items.find(group.items[i])->takes) takes.erase(take);
+            items.erase(group.items[i]);
+        }
     }
     candidate.items = items.build();
+    candidate.takes = takes.build();
     SUPPLE_TRY(validateAudioWarp(candidate));
     SUPPLE_TRY(validateGroups(candidate));
     return out;

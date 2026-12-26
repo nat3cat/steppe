@@ -416,6 +416,28 @@ TEST_CASE("audio quantization counts the grid from each bar") {
     h.run("audio.quantize", R"({"items":["it_1"],"grid":0.5,"grid_from":"song"})");
     CHECK(places(h.app->head()) == std::vector<double>{.25, .75});
 }
+
+TEST_CASE("takes that are warped together heal where they were split together") {
+    WarpHost h;
+    h.run("take.hits.set", R"({"take":"tk_1","positions":[0.3,0.8]})");
+    h.run("track.add");
+    h.run("item.paste", R"({"items":[{"item":"it_1","track":"tr_2","position":0}]})");
+    h.run("audio.quantize", R"({"items":["it_1","it_2"],"grid":0.25})");
+    const auto whole = h.app->head();
+    h.run("batch", R"({"steps":[{"command":"item.split","args":{"item":"it_1","at":0.75}},
+                                {"command":"item.split","args":{"item":"it_2","at":0.75}},
+                                {"command":"item.split","args":{"item":"it_3","at":1.25}},
+                                {"command":"item.split","args":{"item":"it_4","at":1.25}}]})");
+    for (const auto& take : h.app->head().takes) CHECK(take.value->warpPeers.size() == 2);
+    const auto refused = requireError(h.call("item.heal", R"({"items":["it_1","it_3","it_5"]})"));
+    CHECK(refused.code == "warp.peers");
+    const auto healed =
+        h.run("item.heal", R"({"items":["it_1","it_2","it_3","it_4","it_5","it_6"]})");
+    CHECK(healed.find("items")->size() == 2);
+    auto again = h.app->head();
+    again.next = whole.next;
+    CHECK(model::serializeProject(again) == model::serializeProject(whole));
+}
 TEST_CASE("audio quantization swings beat targets and preserves failed edits") {
     WarpHost h;
     h.run("take.hits.set", R"({"take":"tk_1","positions":[0.15,0.28]})");
