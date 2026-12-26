@@ -581,9 +581,14 @@ TEST_CASE("coalescing retains leased old versions without adding an undo step") 
     VersionStore vs(Session::create());
     run(vs, {inv("track.add", R"({"name":"A"})")});
     const auto old = run(vs, {inv("track.set", R"({"track":"tr_1","volume_db":-3})")}, "gesture");
+    const auto* first = vs.version(old)->txn.invocations.at(0).args.find("track");
     auto lease = vs.pin(old);
     run(vs, {inv("track.set", R"({"track":"tr_1","volume_db":-6})")}, "gesture");
     REQUIRE(vs.version(old));
+    // The earlier moves are handed on in place, or a long gesture would copy them at every move.
+    const auto& moves = vs.version(vs.headVersion("main"))->txn.invocations;
+    REQUIRE(moves.size() == 2);
+    CHECK(moves[0].args.find("track") == first);
     CHECK(vs.history().size() == 3);
     REQUIRE(vs.undo());
     CHECK(track(vs, "main", "tr_1")->volumeDb == 0);

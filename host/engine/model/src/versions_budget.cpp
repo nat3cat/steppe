@@ -115,6 +115,14 @@ std::uint64_t objectBytes(const Project& v) {
 }
 }  // namespace
 
+std::uint64_t VersionStore::invocationBytes(const Version& version) {
+    if (version.invocationBytes) return version.invocationBytes;
+    std::uint64_t bytes = 0;
+    for (const auto& invocation : version.txn.invocations)
+        bytes += sizeof(invocation) + invocation.command.size() + jsonBytes(invocation.args);
+    return bytes;
+}
+
 // Pointer identity counts persistent containers and immutable payloads once.
 // No MIDI events/blob bytes are traversed or serialized to estimate them.
 struct VersionStore::RetainedSize {
@@ -152,8 +160,7 @@ struct VersionStore::RetainedSize {
         std::uint64_t metadata = sizeof(v) + sizeof(s) + v.changes.size() * sizeof(Change) +
                                  v.created.size() * sizeof(Id) + v.txn.label.size() +
                                  v.txn.origin.size() + v.txn.coalesceKey.size();
-        for (const auto& invocation : v.txn.invocations)
-            metadata += sizeof(invocation) + invocation.command.size() + jsonBytes(invocation.args);
+        metadata += invocationBytes(v);
         for (const auto& [id, fields] : v.squashedFields) {
             metadata += sizeof(id) + sizeof(fields);
             for (const auto& field : fields) metadata += sizeof(field) + field.size();
@@ -250,6 +257,7 @@ void squashSteps(std::map<std::uint64_t, Version>& versions,
                 auto inv = std::move(v.txn.invocations);
                 inv.insert(inv.end(), child.txn.invocations.begin(), child.txn.invocations.end());
                 child.txn.invocations = std::move(inv);
+                child.invocationBytes = 0;
                 child.changes = coalesce(v.changes, child.changes);
                 auto created = std::move(v.created);
                 created.insert(created.end(), child.created.begin(), child.created.end());

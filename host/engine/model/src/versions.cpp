@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <set>
 
@@ -124,7 +125,7 @@ Result<std::uint64_t> VersionStore::commit(Session session, TxnRecord txn,
         b.allocated.next[k] = std::max(b.allocated.next[k], session.next.next[k]);
         session.next.next[k] = b.allocated.next[k];
     }
-    const Version& head = versions_.at(b.head);
+    Version& head = versions_.at(b.head);
     // A transaction may have opened before a metadata completion. Retain
     // that completion when committing its still-unhashed copy of the source.
     // Rebuild only when something needs it: unchanged maps keep their shared
@@ -146,6 +147,7 @@ Result<std::uint64_t> VersionStore::commit(Session session, TxnRecord txn,
     Version v;
     v.id = next_++;
     v.txn = std::move(txn);
+    v.invocationBytes = invocationBytes(v);
     v.timeMs = timeMs;
     v.session = std::make_shared<const Session>(std::move(session));
     // The head may only be replaced when nothing else points at it: another
@@ -172,8 +174,14 @@ Result<std::uint64_t> VersionStore::commit(Session session, TxnRecord txn,
         v.changes = coalesce(head.changes, changes);
         v.created = head.created;
         v.created.insert(v.created.end(), created.begin(), created.end());
-        std::vector<Invocation> inv = head.txn.invocations;
-        inv.insert(inv.end(), v.txn.invocations.begin(), v.txn.invocations.end());
+        // The combined step takes the invocations over: no branch leads to the old head any
+        // more, so whoever still holds it reads its session alone. A copy at every move would
+        // make a fader held through a long pass slower and slower.
+        v.invocationBytes += invocationBytes(head);
+        head.invocationBytes = 0;
+        std::vector<Invocation> inv = std::move(head.txn.invocations);
+        inv.insert(inv.end(), std::make_move_iterator(v.txn.invocations.begin()),
+                   std::make_move_iterator(v.txn.invocations.end()));
         v.txn.invocations = std::move(inv);
         b.head = v.id;
         versions_.emplace(v.id, std::move(v));

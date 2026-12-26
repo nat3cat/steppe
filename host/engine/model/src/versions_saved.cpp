@@ -123,6 +123,7 @@ SavedHistory VersionStore::saved(bool fullHistory) const {
             child.changes.clear();
             child.created.clear();
             child.txn.invocations.clear();
+            child.invocationBytes = 0;
             child.squashedFields.clear();
             out.versions.erase(it);
             cut = true;

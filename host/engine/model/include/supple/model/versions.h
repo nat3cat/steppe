@@ -51,8 +51,9 @@ struct Version {
     std::vector<std::uint64_t> parents;  // none (root), one, or two (the last step of a merge)
     std::shared_ptr<const Session> session;
     TxnRecord txn;
-    std::vector<Change> changes;  // relative to parents[0]
-    std::vector<Id> created;      // IDs this version added, in creation order
+    std::uint64_t invocationBytes = 0;  // txn.invocations' share of retainedBytes(); 0: not summed
+    std::vector<Change> changes;        // relative to parents[0]
+    std::vector<Id> created;            // IDs this version added, in creation order
     std::uint64_t timeMs = 0;
     std::uint64_t squashedSteps = 0;  // represented by one earlier-history step
     // Fields touched by the combined steps, including edits later reverted.
@@ -245,6 +246,7 @@ class VersionStore {
     mutable std::uint64_t accountingVisits_ = 0;
     struct RetainedSize;
     RetainedSize& retainedSize() const;
+    static std::uint64_t invocationBytes(const Version& version);
     void account(const Version& version);
     void unaccount(std::uint64_t id);
     mutable std::shared_ptr<RetainedSize> retainedSize_;
