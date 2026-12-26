@@ -99,10 +99,10 @@ TEST(a_stationary_ribbon_removes_energy_even_when_both_edges_share_a_contact) {
 }
 
 namespace {
-std::vector<double> stroke(int tool, int block) {
+std::vector<double> stroke(int body, int tool, int block) {
     supple::test::StockEngine engine;
     engine.set("Tool", tool);
-    engine.set("Surface", tool);
+    engine.set("Surface", body);
     engine.set("Pitch", 1.);
     engine.set("Return", 1.);
     engine.set("Stroke", 155.);
@@ -135,7 +135,9 @@ std::vector<double> stroke(int tool, int block) {
 }  // namespace
 
 TEST(contact_motion_and_reversals_run_on_note_time_across_a_parameter_edit) {
-    for (int tool = 0; tool < 4; ++tool) CHECK(stroke(tool, 31) == stroke(tool, 509));
+    for (int body = 0; body < 4; ++body)
+        for (int tool = 0; tool < 4; ++tool)
+            CHECK(stroke(body, tool, 31) == stroke(body, tool, 509));
 }
 
 SUPPLE_TEST_MAIN

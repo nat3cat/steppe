@@ -29,6 +29,7 @@ struct Hand {
     double dt = 0.0, white = 0.0, velocity = 0.0, initial = 1.0;
     double biteRate = 0.0, biteLow = 0.0, squeak = 0.0, contactBias = 0.0;
     double agitate = 0.0, change = 0.0, heat = 0.0;
+    double yieldRate = 0.0, crush = 0.0, rock = 0.0;
     double direction = 1.0;
     double t = 0.0, drawn = 0.0, stamp = 0.0, mark = 0.0, track = 0.0;
     double blur = 0.0, current = 0.0;
@@ -49,6 +50,7 @@ struct Hand {
         edge.prepare(rate);
         change = 1.0 - exp(-kHop * dt / 0.053);
         blur = 1.0 - exp(-twoPi * min(0.44, 9750.0 * dt));
+        yieldRate = 1.0 - exp(-twoPi * 24.0 * dt);
         agitate = 1.0 - exp(-dt / 0.018);
         biteRate = 1.0 - exp(-twoPi * min(0.434, 6400.0 * dt));
     }
@@ -65,6 +67,8 @@ struct Hand {
         dust.seed(seed + 77);
         ridges.seed(seed + 307);
         scrape.reset();
+        crush = 0.0;
+        rock = 0.0;
         heat = 0.0;
         squeak = 0.0;
         contactBias = 0.0;
@@ -134,7 +138,7 @@ struct Hand {
         contactBias += change * (sink - contactBias);
         const bool tuned = material.anchored && tool < 2;
         const double frequency = material.base * ratio;
-        const double bend = a.bend * (flex * stress - 3.71 * contactBias);
+        const double bend = a.bend * (flex * stress - 3.03 * contactBias);
         const double tune = ratio * (tuned ? anchor.follow(material.waves[0], frequency, step,
                                                            bend * 0.039, !lifted)
                                            : 1.0 + bend);
@@ -156,7 +160,16 @@ struct Hand {
         // changing direction. The plate continues ringing underneath.
         const double returnAt = a.repeat ? clamp(8.0 * (1.0 - gesture), 0.0, 1.0) : 1.0;
         const double release = 1.0 - sq(1.0 - returnAt);
-        const double path = tool == 2 ? direction * (gesture - 0.5) * a.ribbon * 0.78 : 0.0;
+        double path = tool == 2 ? direction * (gesture - 0.5) * a.ribbon * 0.78 : 0.0;
+        if (rubber && body == 2) {
+            // Across a long rub the tip follows an arc. Its speed
+            // sets the distance travelled, its starting point the
+            // radius. The tip crosses new nodal lines as it turns.
+            track += 1.84 * step * pace * pull;
+            if (track > pi) track -= twoPi;
+            if (track < -pi) track += twoPi;
+            path = (0.93 - a.point) * a.drift * (1.0 - cos(track)) * (tuned ? 0.14 : 0.59);
+        }
         if (first) {
             const double push = tool == 3 ? velocity * dose : 0.0;
             swing.set(step, body == 1 ? 0.69 : 1.24, body == 1 ? 0.426 : 0.87, push);
@@ -191,7 +204,12 @@ struct Hand {
         const double bow = 0.25 + 0.75 * onset;
         const double shake = clamp(1.0 + a.drift * (0.64 * arc + 0.167 * rough), 0.074, 1.68);
         const double handSpeed = (0.087 + 0.68 * a.speed) * (0.28 + 0.79 * mass);
-        const double velocityTarget = direction * handSpeed * shake * bow * release;
+        // Lifting the rubber slows it before the two patches
+        // separate. It still brakes the membrane over the last
+        // few periods of a rub.
+        const bool brake = lifted && rubber && body == 2;
+        const double velocityTarget =
+            direction * handSpeed * shake * bow * release * (brake ? sqrt(pull) : 1.0);
         // The bow acts for longer per cycle in the low register. Scale
         // the force and compliance together to retain the same grip.
         const double centre = rubber ? (body == 2 ? 103.0 : 149.0) : (body == 2 ? 295.0 : 475.0);
@@ -201,7 +219,7 @@ struct Hand {
         pad = (rubber ? 0.00161 : 0.00058) / reach;
         shape = rubber ? 0.273 : 0.158;
         const double fade = lifted ? 0.0 : 1.0;
-        pull += min(1.0, step / (lifted ? 0.009 : 0.013)) * (fade - pull);
+        pull += min(1.0, step / (brake ? 0.047 : (lifted ? 0.009 : 0.013))) * (fade - pull);
         if (pull < 0.000001) pull = 0.0;
         double pressureTarget = normal * onset * pull * resist;
         const double glint = clamp((a.colour - 0.46) * 1.89, 0.0, 1.0);
@@ -218,6 +236,7 @@ struct Hand {
             rasp = dt * (2940.0 + 9860.0 * a.speed) * min(1.21, 0.55 + 1.8 * rub);
             scrape.set(dt, 1820.0 + 12280.0 * sq(grade));
         }
+        if (rubber && body == 2) scrape.set(dt, 1560.0 + 3350.0 * sq(harder));
         const double balance = clamp(0.393 + 0.23 * a.drift * nod, 0.136, 0.71);
         stepTilt = (balance - tilt) / kHop;
         stepPace = (velocityTarget - pace) / kHop;
@@ -264,6 +283,13 @@ struct Hand {
             biteLow += biteRate * (raw - biteLow);
             hiss = (body == 2 ? 0.0146 : 0.00439) * (0.72 * biteLow + 0.28 * air) * effort * dirt *
                    squeak;
+            if (body == 2 && tool == 1) {
+                // Slip rubs the raised coating. The resonant band
+                // follows the tip angle. Leaning into the stroke
+                // presses the grain harder into the head.
+                const double relief = 1.0 + 5.3 * min(0.23, abs(crush - rock));
+                hiss += 0.013 * effort * sq(dirt) * relief * scrape.rub(air);
+            }
         } else if (tool == 2 && force > 0.000001) {
             // Work in distance. Never quantise the next ridge to the
             // sample on which we happened to reach the previous one.
@@ -296,7 +322,20 @@ struct Hand {
             const double grip = tool == 1 ? 0.11 : 0.184;
             const double drift = 0.083 * air * sq(dirt) * squeak;
             const double local = pace * (1.0 + drift);
-            material.slide(local, pace * (0.943 - drift), force * (1.0 - tilt), force * tilt,
+            double nose = 1.0 - tilt, heel = tilt;
+            if (body == 2 && tool == 1) {
+                // The tip rides a moving head. Integrate the local
+                // velocities with a leak for the yield of the rubber.
+                // Each end can take more pressure as the other rolls away.
+                crush += yieldRate * (material.velocity - crush);
+                rock += yieldRate * (material.other - rock);
+                const double tip = 14.0 * (crush - 0.61 * rock);
+                const double back = 14.0 * (rock - 0.61 * crush);
+                const double hard = material.anchored ? 0.23 : 0.89;
+                nose *= 1.0 + hard * tip / sqrt(1.0 + sq(tip));
+                heel *= 1.0 + hard * back / sqrt(1.0 + sq(back));
+            }
+            material.slide(local, pace * (0.943 - drift), force * nose, force * heel,
                            grip + 0.123 * hot, shape, pad);
         } else {
             material.contact.power = 0.0;

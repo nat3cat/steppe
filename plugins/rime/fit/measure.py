@@ -31,18 +31,18 @@ class Take:
 def takes(library):
     folder = library / "Percussion"
 
-    # point, span, pressure, speed, motion, grain, colour, flex, stroke, catch, lift
+    # point, span, pressure, speed, motion, grain, colour, flex, stroke, ring, catch, lift
     bows = [
-        (42, 65, 40, 51, 57, 77, 66, 78, 2154, 2.4, 5.82),
-        (14, 51, 52, 48, 47, 88, 44, 32, 820, 22, 1.26),
-        (76.7, 86, 55, 64, 81, 100, 67, 25, 2252, 1.5, 5.8),
-        (53, 78, 59, 63, 37, 100, 96, 21, 1403, 16, 4.61),
+        (42, 65, 40, 51, 57, 77, 66, 78, 2154, 100, 2.4, 5.82),
+        (14, 51, 52, 48, 47, 88, 44, 32, 820, 100, 22, 1.26),
+        (76.7, 86, 55, 64, 81, 100, 67, 25, 2252, 100, 1.5, 5.8),
+        (53, 78, 59, 63, 37, 100, 96, 21, 1403, 100, 16, 4.61),
     ]
     rubs = [
-        (28, 58, 72, 41, 75, 93, 60, 42, 1280, 8, 1.52),
-        (87, 45, 55, 65, 37, 53, 75, 23, 1893, 13, 1.93),
-        (35, 52, 64, 62, 67, 94, 84, 19, 2070, 5.8, 6.52),
-        (39, 32, 50, 76, 43, 75, 65, 61, 273, 6.3, 4.75),
+        (29.6, 53.1, 61.2, 63.6, 71.1, 58.9, 63.4, 44.4, 1193, 106, 6.4, 1.38),
+        (86.6, 51.8, 35.5, 74.7, 68, 49.2, 79.5, 4, 1543, 110.4, 8.1, 1.80),
+        (29, 86.2, 53.9, 38.7, 83.9, 43.3, 67.4, 19.6, 2081, 86.6, 5.8, 6.52),
+        (42.5, 26.3, 42, 69.4, 36.5, 68.9, 48.7, 46.6, 251, 119.4, 11.8, 4.03),
     ]
     for gesture, rows, surface, tool, file, decay in (
         ("bow", bows, "cymbal", "bow", "susCymb1-bow-{}.wav",
@@ -50,10 +50,11 @@ def takes(library):
         ("rub", rubs, "skin", "rubber", "bassdrum_rub{}_v1.wav",
          [(1.66, 3.5), (2.22, 5.8), (7.42, 9.4), (4.82, 6.6)]),
     ):
-        for i, (point, span, load, speed, motion, grain, colour, flex, stroke, catch, hold) in enumerate(rows):
+        for i, row in enumerate(rows):
+            point, span, load, speed, motion, grain, colour, flex, stroke, ring, catch, hold = row
             patch = dict(surface=surface, tool=tool, pitch="natural", point=point, ribbon=span,
                          pressure=load, speed=speed, motion=motion, grain=grain, colour=colour,
-                         flex=flex, stroke=stroke, damping=catch)
+                         flex=flex, stroke=stroke, ring=ring, damping=catch)
             yield Take(f"{gesture}-{i+1}", folder / file.format(i+1), .91, patch, hold, *decay[i])
 
     def patch(surface, tool, point, pressure, grain, colour, flex, ring, damping, **other):

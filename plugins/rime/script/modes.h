@@ -193,6 +193,10 @@ struct Surface {
                 light *= 0.63 + 3.91 * catchLight;
             else if (i >= 20 && kind == 0 && tool == 0)
                 light *= 1.0 + 1.52 * catchLight;
+            if (kind == 2 && tool == 1 && !anchored) {
+                const double local = sq(w.pitch / 174.0);
+                light *= 0.93 + 0.91 * local / (1.0 + local);
+            }
             double targetA = light * u * (0.026 + 0.974 * overlap);
             double targetB = light * v * (0.026 + 0.974 * heel);
             if (anchored && tool < 2) {
@@ -373,7 +377,14 @@ struct Surface {
             exchange(0, 10, 0, 12.4 * stress);
             exchange(3, 8, 3, 13.7 * stress);
             exchange(7, 15, 7, 7.9 * stress);
-            exchange(5, 12, 5, 4.7 * stress);
+            exchange(5, 12, 5, 35.0 * stress);
+            exchange(2, 6, 2, 23.6 * stress);
+            exchange(4, 11, 4, 29.1 * stress);
+            exchange(3, 10, 4, 35.0 * stress);
+            exchange(3, 13, 8, 38.0 * stress);
+            exchange(10, 16, 7, 42.0 * stress);
+            exchange(5, 25, 12, 61.0 * stress);
+            exchange(12, 24, 25, 82.0 * stress);
         } else {
             exchange(0, 1, 0, 8.3 * stress);
         }

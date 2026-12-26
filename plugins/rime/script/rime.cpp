@@ -110,8 +110,8 @@ struct Rime : Instrument {
                        .in("Hand")
                        .polyModulated()
                        .help(
-                           "Vary the hand position and the freedom of a metal surface to swing and "
-                           "twist on its support.");
+                           "Vary the hand position, the reach of a rub and how freely a metal "
+                           "surface swings on its support.");
     Param colour = percent("Colour", 62)
                        .in("Contact")
                        .polyModulated()
