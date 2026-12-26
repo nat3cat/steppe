@@ -18,9 +18,15 @@ Status EngineApp::applyMidiPreferences(
     SUPPLE_TRY(parseMidiPortPreferences(midiPortPreferencesJson(inputs), false));
     SUPPLE_TRY(parseMidiPortPreferences(midiPortPreferencesJson(outputs), true));
     const auto oldInputs = midiInputsPreferences_, oldOutputs = midiOutputsPreferences_;
+    // The ports belong to the plan, so what plays is compiled again. An edit whose audio is still
+    // being made is loaded once that is there.
+    const auto reload = [&] {
+        const auto playing = engine()->latestSession();  // load() replaces it
+        return engine()->load(playing ? *playing : head(), projectDir());
+    };
     if (engine()) {
         engine()->setMidiPreferences(inputs, outputs);
-        auto loaded = engine()->load(head(), projectDir());
+        auto loaded = reload();
         if (!loaded) {
             engine()->setMidiPreferences(oldInputs, oldOutputs);
             return loaded;
@@ -31,7 +37,7 @@ Status EngineApp::applyMidiPreferences(
         if (!written) {
             if (engine()) {
                 engine()->setMidiPreferences(oldInputs, oldOutputs);
-                (void)engine()->load(head(), projectDir());
+                (void)reload();
             }
             return written;
         }

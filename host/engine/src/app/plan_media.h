@@ -44,19 +44,11 @@ class PlanMedia {
         double rate = 0;
     };
     using Job = LatestJob<Request, Result<std::shared_ptr<const PreparedSources>>>;
-    // The last key and what it was computed from: most edits (a fader, a
-    // plug-in parameter) share these collections, so the key is reused. An
-    // unhashed file changed on disk is noticed at the next edit to them.
+    // The last key and what it was computed from (playSameMedia()). An unhashed file changed on
+    // disk is noticed at the next edit to the media.
     struct KeyMemo {
-        model::IdMap<model::Item> items;
-        model::IdMap<model::Take> takes;
-        model::IdMap<model::MediaSource> media;
-        std::shared_ptr<const model::Project> project;
-        std::shared_ptr<const time::TimeMap> timeMap;
-        std::filesystem::path folder;
-        double rate = 0;
+        Request of;
         std::string key;
-        bool describes(const model::Session& s, const std::filesystem::path& in, double at) const;
     };
     void fail(const Error& error);
 

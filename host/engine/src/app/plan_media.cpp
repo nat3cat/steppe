@@ -5,23 +5,20 @@
 namespace supple::engine {
 namespace fs = std::filesystem;
 
-PlanMedia::PlanMedia(const AppEnv& env, MediaCache& cache) : env_(env), cache_(cache) {}
+PlanMedia::PlanMedia(const AppEnv& env, MediaCache& cache) : env_(env), cache_(cache) {
+    cache_.leaveToWorker();
+}
 PlanMedia::~PlanMedia() = default;
 
-bool PlanMedia::KeyMemo::describes(const model::Session& s, const fs::path& in, double at) const {
-    return items.sameStorage(s.items) && takes.sameStorage(s.takes) && media.sameStorage(s.media) &&
-           project == s.project && timeMap == s.timeMap && folder == in && rate == at;
-}
-
 bool PlanMedia::ready(const model::Session& s, const fs::path& folder, double rate) {
-    if (!memo_ || !memo_->describes(s, folder, rate)) {
+    if (!memo_ || memo_->of.folder != folder || memo_->of.rate != rate ||
+        !playSameMedia(memo_->of.session, s)) {
         auto key = sourcePreparationKey(s, folder, rate);
         if (!key) {
             fail(key.error());
             return false;
         }
-        memo_ =
-            KeyMemo{s.items, s.takes, s.media, s.project, s.timeMap, folder, rate, std::move(*key)};
+        memo_ = KeyMemo{{s, folder, rate}, std::move(*key)};
     }
     const auto& sources = cache_.sources();
     if (!preparing() && sources && sources->key == memo_->key && sources->readable()) return true;

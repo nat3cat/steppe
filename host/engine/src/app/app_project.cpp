@@ -97,7 +97,7 @@ Status EngineApp::replaceProject(model::VersionStore store, FileOnDisk file,
     const bool first = history_.empty();
     if (!first && file_->path.empty()) clearScratch();
     loadedHead_.reset();
-    media_ = MediaCache{};
+    media_.clear();
     plugins_.dropProbes();
     failures_.clear();
     renders_.clear();

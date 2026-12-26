@@ -451,6 +451,101 @@ TEST_CASE("converted audio that somebody deletes while it plays is made again") 
     CHECK(playing.peak(7, 8) > .1);
 }
 
+TEST_CASE("nothing but the worker makes converted audio again that somebody deletes") {
+    SlowDisk disk("supple-disk-unhurried-");
+    model::EditTxn t(session(disk.folder.path, {{"a.wav", 8, false, .5}}), 1);
+    for (const auto& take : t.base().takes)
+        t.modify<model::Take>(take.id, [](model::Take& x) { x.preservePitch = true; });
+    model::Project project = *t.base().project;
+    project.playrate = {1.25, false};  // with which every seek compiles the project again
+    t.setProject(project);
+    PlayingApp playing(disk, t.commit().value());
+    EngineApp& app = *playing.app;
+    CHECK(playing.play(.5).empty());
+
+    const fs::path cache = disk.folder.path / "cache";
+    disk.reader->pause();  // it has closed its files
+    REQUIRE_FALSE(fs::is_empty(cache));
+    fs::remove_all(cache);
+    disk.reader->resume({}, {});
+    // Without a tick the app has not asked the worker yet.
+    for (int i = 0; app.media().sources()->readable(); ++i) {
+        REQUIRE(i < static_cast<int>(8 * kRate / kBlock));
+        playing.backend.run(1);
+        disk.settle();
+    }
+    REQUIRE(app.transport().seek(2));
+    CHECK_FALSE(fs::exists(cache));
+    app.transport().setLoop({.enabled = true, .start = 1, .end = 9});
+    CHECK_FALSE(fs::exists(cache));
+    REQUIRE(app.setMidiPreferences({}, {}, false));
+    CHECK_FALSE(fs::exists(cache));
+    REQUIRE(app.transport().stop());
+    REQUIRE(app.transport().play());
+    CHECK_FALSE(fs::exists(cache));
+
+    const double from = static_cast<double>(playing.backend.cycles()) * kBlock / kRate;
+    CHECK(playing.play(4).empty());
+    CHECK_FALSE(fs::is_empty(cache));
+    CHECK(playing.peak(from + 3, from + 4) > .1);
+}
+
+TEST_CASE("a plan waits for the audio of an edit, and keeps what an edit leaves alone") {
+    SlowDisk disk("supple-disk-edits-");
+    model::EditTxn t(session(disk.folder.path, {{"a.wav", 4, false, .5}, {"b.wav", 4, false, .5}}),
+                     1);
+    // A clip on each track, on the first one with another take.
+    model::Clip clip;
+    clip.scene = t.create(model::Scene{"A", "", 0});
+    clip.kind = model::ClipKind::Audio;
+    clip.length = 4;
+    std::vector<model::Take> takes;
+    for (const auto& e : t.base().takes) takes.push_back(*e.value);
+    std::vector<Id> clips;
+    for (const auto& e : t.base().items) {
+        clip.track = e.value->track;
+        clip.takes.clear();
+        for (model::Take take : takes) {
+            take.playrate = .75;
+            take.preservePitch = true;
+            clip.takes.push_back(t.create(take));
+        }
+        clip.activeTake = clip.takes[0];
+        clips.push_back(t.create(clip));
+    }
+    PlayingApp playing(disk, t.commit().value());
+    EngineApp& app = *playing.app;
+    const auto edit = [&](const auto& change) {
+        const auto step = app.beginTransaction({cmd::Origin::Type::Test, "unit", ""}, "Edit");
+        REQUIRE(step);
+        change(app.txn());
+        REQUIRE(app.commitTransaction(*step));
+    };
+    // The clips are launched in another order now.
+    const auto sources = app.media().sources();
+    edit([](auto& txn) {
+        txn.template modify<model::Track>(
+            model::kMaster, [](auto& x) { std::reverse(x.children.begin(), x.children.end()); });
+    });
+    CHECK_FALSE(app.preparingAudio());
+    CHECK(app.engine()->latestSession()->version == app.head().version);
+    CHECK(app.media().sources() == sources);
+
+    const auto plays = app.head().version;
+    edit([&](auto& txn) {
+        txn.template modify<model::Clip>(clips[0], [](auto& x) { x.activeTake = x.takes[1]; });
+    });
+    CHECK(app.preparingAudio());
+    CHECK(app.engine()->latestSession()->version == plays);
+    // The ports are given to what plays meanwhile.
+    REQUIRE(app.setMidiPreferences({}, {}, false));
+    CHECK(app.engine()->latestSession()->version == plays);
+    CHECK(app.media().sources() == sources);
+    playing.prepared();
+    CHECK(app.engine()->latestSession()->version == app.head().version);
+    CHECK(app.media().sources() != sources);
+}
+
 TEST_CASE("a render whose audio can no longer be read fails instead of being silent") {
     SlowDisk disk("supple-disk-render-");
     const auto s = session(disk.folder.path, {{"a.wav", 12}});

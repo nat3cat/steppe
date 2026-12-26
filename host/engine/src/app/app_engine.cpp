@@ -41,6 +41,10 @@ Status EngineApp::engineStarted(Engine& engine) {
     captures_.engineStarted(engine);
     audition_.engineStarted(engine);
     sync_.engineStarted(engine);
+    // Nothing plays yet that could wait for a worker, and what can't be read is opened again.
+    if (auto media = media_.prepareSources(head(), projectDir(), engine.config().sampleRate);
+        !media)
+        return std::move(media).error();
     SUPPLE_TRY(engine.load(head(), projectDir()));
     loadedHead_ = versions().head();
     return okStatus();

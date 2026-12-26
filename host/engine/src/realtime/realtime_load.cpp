@@ -184,7 +184,7 @@ Result<std::unique_ptr<detail::Plan>> Engine::Impl::buildPlan(
         built->rateStretch = true;  // a glide's converters (keepStretch)
     built->buffers = control().bufferPool_.get();
     built->gestureHolds = true;  // The hand holds its lanes
-    auto sources = media_.prepareSources(session, projectDir, start_.config_.sampleRate);
+    auto sources = media_.planSources(session, projectDir, start_.config_.sampleRate);
     if (!sources) return sources.error();
     built->preparedSources = *sources;
     SUPPLE_TRY(detail::prepare(*built, session));

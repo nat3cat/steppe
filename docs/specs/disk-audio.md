@@ -49,6 +49,8 @@ WAV, into a folder of the user's cache:
   removes the names of processes that are gone. On a volume without hard links a file counts as in use for an hour after
   it was last asked for.
 - The folder can be deleted at any time. What still plays from it is converted again and goes on once it is there.
+  A job does that, as after every edit. A plan built meanwhile (a seek, a loop, a MIDI port) takes over the audio the
+  last one had (`MediaCache::planSources()`).
 - If it can't be written, a source that fits in memory is held, and a longer one is `media.cache`.
 
 **A file that is only listened to** ([an audition](realtime.md#what-the-callback-adds)) is always streamed and never converted:

@@ -69,6 +69,7 @@ struct PreparedSources {
     std::string key;
     double sampleRate = 0;
     model::Session session;  // immutable provenance for source-dependent edits
+    std::filesystem::path directory;
     std::map<model::Id, PreparedSource> takes;
     // Files that no take plays, but that takes recorded with them should be stretched
     // with, and that can't be read.
@@ -78,6 +79,9 @@ struct PreparedSources {
 };
 Result<std::string> sourcePreparationKey(const model::Session& session,
                                          const std::filesystem::path& directory, double rate);
+// Whether the two share everything of a session that its key is made of. Most edits (a fader, a
+// plug-in's parameter) leave that alone, and then neither key needs to be computed.
+bool playSameMedia(const model::Session& a, const model::Session& b);
 // The clips in launch order: scene order, then the track tree's display
 // order (the masters, each followed depth-first by its children), then id.
 std::vector<model::Id> clipsInLaunchOrder(const model::Session& session);
@@ -155,6 +159,20 @@ class MediaCache {
     void adoptSources(std::shared_ptr<const PreparedSources> sources) {
         prepared_ = std::move(sources);
     }
+    // From then on somebody makes them for this cache on a thread that may wait, and has it adopt
+    // them.
+    void leaveToWorker() { left_ = true; }
+    // Lets go of everything, for another project. The worker stays.
+    void clear() {
+        const bool left = left_;
+        *this = MediaCache{};
+        left_ = left;
+    }
+    // The sources of a plan that is built on the main thread. Where a worker makes them, those
+    // there are for the same media are taken over as they are, unreadable ones too: it is asked
+    // for them again. Otherwise as prepareSources().
+    Result<std::shared_ptr<const PreparedSources>> planSources(
+        const model::Session& session, const std::filesystem::path& directory, double rate);
     const std::shared_ptr<const PreparedSources>& sources() const { return prepared_; }
     // Closes every file that plays from the disk, in this cache and any other, so
     // that those under `from` can move to `to`. They are read from there once the
@@ -200,6 +218,7 @@ class MediaCache {
     std::map<std::string, std::shared_ptr<const audio::AudioData>> entries_;
     std::map<std::string, std::weak_ptr<const detail::SourceAudio>> live_;  // what plans play
     std::shared_ptr<const PreparedSources> prepared_;
+    bool left_ = false;  // leaveToWorker()
 };
 
 }  // namespace supple::engine

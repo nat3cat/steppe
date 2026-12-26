@@ -604,14 +604,15 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         }
         key.push_back(fileKey(*md));
     }
-    // Clips' active takes.
-    for (const model::Id id : clipsInLaunchOrder(s)) {
-        const model::Clip& clip = *s.clips.find(id);
+    // Clips' active takes. Their order only has a say in what is held and what is read from the
+    // disk, so a track that moves needs nothing made again.
+    for (const auto& e : s.clips) {
+        const model::Clip& clip = *e.value;
         const auto* t = model::activeTake(s, &clip);
         const auto* md = t && t->source ? s.media.find(*t->source) : nullptr;
         if (!md) continue;
         json::Value entry = json::Value::array();
-        entry.push_back(id.str());
+        entry.push_back(e.id.str());
         entry.push_back(clip.activeTake->str());
         entry.push_back(model::toJson(soundOf(*t)));
         entry.push_back(fileKey(*md));
@@ -626,6 +627,11 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         key.push_back(std::move(entry));
     }
     return json::writeCanonical(key);
+}
+bool playSameMedia(const model::Session& a, const model::Session& b) {
+    return a.items.sameStorage(b.items) && a.takes.sameStorage(b.takes) &&
+           a.media.sameStorage(b.media) && a.clips.sameStorage(b.clips) && a.project == b.project &&
+           a.timeMap == b.timeMap;
 }
 std::vector<model::Id> clipsInLaunchOrder(const model::Session& s) {
     std::map<model::Id, std::size_t> trackAt;
@@ -953,6 +959,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     out->key = *key;
     out->sampleRate = rate;
     out->session = s;
+    out->directory = dir;
     const model::TakeOwners owners(s);
     std::set<model::Id> needed;
     for (const auto& e : s.items)
@@ -1230,6 +1237,17 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     if (stopped()) return preparationCancelled();
     prepared_ = out;
     return prepared_;
+}
+
+Result<std::shared_ptr<const PreparedSources>> MediaCache::planSources(
+    const model::Session& s, const std::filesystem::path& dir, double rate) {
+    if (left_ && prepared_ && prepared_->sampleRate == rate && prepared_->directory == dir) {
+        if (playSameMedia(prepared_->session, s)) return prepared_;
+        auto key = sourcePreparationKey(s, dir, rate);
+        if (!key) return std::move(key).error();
+        if (prepared_->key == *key) return prepared_;
+    }
+    return prepareSources(s, dir, rate);
 }
 
 }  // namespace supple::engine
