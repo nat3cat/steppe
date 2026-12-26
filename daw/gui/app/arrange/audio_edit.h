@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "arrange/import_question.h"
 #include "shell/ui_commands.h"
 #include "supple/model/ids.h"
 #include "supple/model/session.h"
@@ -32,10 +33,11 @@ class AudioEdit {
                   const std::string& mode, bool deleteFx);
     void exportItem(model::Id item, const std::filesystem::path& to);
     // The first of `files` onto `track`, every other one onto a new track, at `beat`.
-    // `ended` hears how it went, once; without it the status line says so.
+    // `ended` hears how it went, once; without it the status line says so. What a
+    // file's import warns of is in the status line either way.
     using Ended = std::function<void(const Status&)>;
     void import(const std::vector<std::filesystem::path>& files, std::optional<model::Id> track,
-                double beat, Ended ended = {});
+                double beat, Ended ended = {}, ImportChoice choice = {});
     void poll();  // each pass of the app
     // What is under way, for the status line: "Exporting… 42%". Empty: nothing.
     std::string underway() const;

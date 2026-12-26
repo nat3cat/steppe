@@ -22,6 +22,7 @@ void registerContextCommands(cmd::Registry& registry);
 void registerPluginCommands(cmd::Registry& registry);
 void registerGroupCommands(cmd::Registry& registry);
 void registerMidiCommands(cmd::Registry& registry);
+void registerMidiFileQuery(cmd::Registry& registry);
 void registerMusicCommands(cmd::Registry& registry);
 void registerFxPresetCommands(cmd::Registry& registry);
 void registerFxChainCommands(cmd::Registry& registry);
@@ -167,6 +168,7 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerPluginCommands(registry);
     registerGroupCommands(registry);
     registerMidiCommands(registry);
+    registerMidiFileQuery(registry);
     registerMusicCommands(registry);
     registerFxPresetCommands(registry);
     registerFxChainCommands(registry);

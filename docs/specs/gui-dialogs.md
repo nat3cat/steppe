@@ -67,6 +67,11 @@ the rest.
   a drop says where. Files are read in the background. A long one is in the status line
   until its item appears, and can be cancelled there. What can be imported is one list
   (`engine::importTypes`), which the dialog and the browser show.
+- **A MIDI file asks only what it leaves open** (`import_question.h`), once for all files.
+  One with several parts: a new track for each, named after it, or everything on one
+  track. One at the start of an empty project, at another tempo or metre than the
+  project's: whether to use the file's, on unless someone has set the project's.
+  Otherwise nothing is asked, and the status line says that the file's tempo was left.
 - **Collect recordings** checks first ([project transfer](project-transfer.md)), then asks:
   how many files, how large and where to, and by name what stays behind and why. If
   something changed since, it checks and asks once more. A project without a file is saved

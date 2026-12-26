@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // item.import: files of any length become items without holding up the model thread.
+#include <algorithm>
+#include <cmath>
 #include <limits>
+#include <map>
 #include <memory>
 
 #include "app/background_job.h"
@@ -19,6 +22,7 @@ struct Args {
     std::optional<std::string> track;
     std::optional<double> position;
     std::optional<std::int64_t> bar;
+    bool midiParts = false, midiTempo = false;
 };
 
 // What was asked for, for as long as the job lasts.
@@ -26,7 +30,15 @@ struct Import {
     std::vector<std::string> files;
     std::optional<std::string> track;
     double position = 0;
+    bool midiParts = false;
+    std::optional<std::size_t> tempoFrom;  // the file whose tempo and metre the project takes
     cmd::Origin origin;
+};
+
+// What the worker brings back: the audio files, and what each MIDI file holds where that was asked.
+struct Read {
+    MediaImport media;
+    std::map<std::size_t, MidiFileParts> midi;
 };
 
 bool isMidi(const std::string& file) {
@@ -34,53 +46,134 @@ bool isMidi(const std::string& file) {
     return type && type->midi;
 }
 
+std::string nameOf(const std::string& file) { return std::filesystem::path(file).stem().string(); }
+
 Error stale() {
     return Error("import.stale", "another project or branch is open now", {},
                  "import the files again where they belong");
 }
 
-// The recorded edits: those a person or script would have made without the job.
-Result<json::Value> place(cmd::Dispatcher& bus, const Import& import) {
-    json::Value items = json::Value::array(), warnings = json::Value::array();
-    for (std::size_t i = 0; i < import.files.size(); ++i) {
+// A file's tempo points for tempo.set: from beat 0 (120 BPM until its first), one per beat.
+json::Value tempoPoints(const midi::SmfInfo& info) {
+    std::map<double, double> at{{0.0, 120.0}};
+    for (const auto& [tick, bpm] : info.tempos)
+        at[static_cast<double>(tick) / info.ppq] = std::clamp(bpm, 1.0, 1000.0);
+    json::Value points = json::Value::array();
+    for (const auto& [beat, bpm] : at)
+        points.push_back(json::Value::object({{"beat", beat}, {"bpm", bpm}}));
+    return points;
+}
+
+// The metre from each bar on. A change inside a bar counts from that bar's start.
+std::map<int, midi::Meter> metersByBar(const midi::SmfInfo& info) {
+    std::map<int, midi::Meter> out{{1, midi::Meter{}}};
+    int bar = 1;       // the last change's,
+    double start = 0;  // and its beat
+    for (const auto& [tick, meter] : info.meters) {
+        if (meter.numerator < 1 || meter.numerator > 64 || meter.denominator > 64) continue;
+        const midi::Meter& now = out.at(bar);
+        const double bars = std::floor((static_cast<double>(tick) / info.ppq - start) *
+                                           now.denominator / (4.0 * now.numerator) +
+                                       1e-9);
+        start += bars * 4.0 * now.numerator / now.denominator;
+        bar += static_cast<int>(bars);
+        out[bar] = meter;
+    }
+    return out;
+}
+
+// Places what was read with the recorded edits a person or script would have made without the job.
+struct Placing {
+    cmd::Dispatcher& bus;
+    const EngineApp& app;
+    const Import& import;
+    const std::map<std::size_t, MidiFileParts>& midi;
+    json::Value made = json::Value::array(), warnings = json::Value::array();
+
+    Result<json::Value> edit(const char* command, json::Value args) {
+        return bus.execute({command, std::move(args), import.origin});
+    }
+    Result<json::Value> newTrack(const std::string& name) {
+        auto track = edit("track.add", json::Value::object({{"name", name}}));
+        if (!track) return track;
+        return (*track)["track"];
+    }
+    // The tempo map and the metres become the file's.
+    Status takeTempo(const midi::SmfInfo& info) {
+        SUPPLE_TRY(edit("tempo.set", json::Value::object({{"points", tempoPoints(info)}})));
+        const auto meters = metersByBar(info);
+        std::vector<int> gone;
+        for (const auto& change : app.view().meters)
+            if (!meters.contains(change.value->bar)) gone.push_back(change.value->bar);
+        for (const int bar : gone)
+            SUPPLE_TRY(edit("timesig.remove", json::Value::object({{"bar", bar}})));
+        for (const auto& [bar, meter] : meters)
+            SUPPLE_TRY(
+                edit("timesig.set",
+                     json::Value::object({{"bar", bar},
+                                          {"meter", std::to_string(meter.numerator) + "/" +
+                                                        std::to_string(meter.denominator)}})));
+        return {};
+    }
+    void warn(const json::Value& warning) {
+        for (const json::Value& said : warnings.asArray())
+            if (said == warning) return;  // of another part of the file
+        warnings.push_back(warning);
+    }
+    // File `i`, or a part of it, on `track`.
+    Status add(std::size_t i, const json::Value& track, const midi::SmfPart* part) {
         const std::string& file = import.files[i];
-        json::Value track;
-        if (i == 0 && import.track) {
-            track = *import.track;
-        } else {
-            auto made = bus.execute(
-                {"track.add",
-                 json::Value::object({{"name", std::filesystem::path(file).stem().string()}}),
-                 import.origin});
-            if (!made) return made;
-            track = (*made)["track"];
+        auto args = json::Value::object({{"track", track}, {"position", import.position}});
+        args[isMidi(file) ? "midi_file" : "audio_file"] = file;
+        if (part) {
+            args["midi_track"] = *part->where.track;
+            if (part->where.channel) args["midi_channel"] = *part->where.channel + 1;
         }
-        auto item = json::Value::object({{"track", track}, {"position", import.position}});
-        item[isMidi(file) ? "midi_file" : "audio_file"] = file;
-        auto added = bus.execute({"item.add", std::move(item), import.origin});
+        auto added = edit("item.add", std::move(args));
         if (!added) {
             auto error = std::move(added).error();
-            const bool onTrack = import.track && i == 0 && error.path.ends_with("/track");
+            const bool onTrack = import.track && i == 0 && !part && error.path.ends_with("/track");
             return error.at(onTrack ? "/track" : "/files/" + std::to_string(i));
         }
-        for (const json::Value& warning : json::items(*added, "warnings"))
-            warnings.push_back(warning);
+        if (const json::Value* said = added->find("warnings"); said && import.tempoFrom != i)
+            for (const json::Value& warning : said->asArray()) warn(warning);
         auto entry = json::Value::object({{"file", file}, {"track", track}});
         for (const char* key : {"item", "take", "source", "position", "length"})
             entry[key] = (*added)[key];
-        items.push_back(std::move(entry));
+        if (part) entry["part"] = part->name;
+        made.push_back(std::move(entry));
+        return {};
     }
-    auto out = json::Value::object({{"items", std::move(items)}});
-    if (warnings.size()) out["warnings"] = std::move(warnings);
-    return out;
-}
+    Status addFile(std::size_t i) {
+        const auto held = midi.find(i);
+        if (import.midiParts && held != midi.end() && held->second.parts.size() > 1) {
+            for (const midi::SmfPart& part : held->second.parts) {
+                auto track = newTrack(part.name);
+                if (!track) return std::move(track).error();
+                SUPPLE_TRY(add(i, *track, &part));
+            }
+            return {};
+        }
+        if (import.track && i == 0) return add(i, *import.track, nullptr);
+        auto track = newTrack(nameOf(import.files[i]));
+        if (!track) return std::move(track).error();
+        return add(i, *track, nullptr);
+    }
+    Result<json::Value> all() {
+        if (import.tempoFrom) SUPPLE_TRY(takeTempo(midi.at(*import.tempoFrom).info));
+        for (std::size_t i = 0; i < import.files.size(); ++i) SUPPLE_TRY(addFile(i));
+        auto out = json::Value::object({{"items", std::move(made)}});
+        if (warnings.size()) out["warnings"] = std::move(warnings);
+        return out;
+    }
+};
 
 void begin(const Job& job, const std::shared_ptr<const Import>& import) {
     std::vector<std::filesystem::path> files;
     for (const std::string& file : import->files) files.push_back(job.app.resolve(file));
-    auto work = [to = MediaImport(job.app),
-                 files = std::move(files)](const JobRun& run) mutable -> Result<MediaImport> {
-        MediaImport media = std::move(to);  // an import that fails has dropped its files by then
+    auto work = [to = MediaImport(job.app), files = std::move(files),
+                 import](const JobRun& run) mutable -> Result<Read> {
+        Read read{std::move(to), {}};  // an import that fails has dropped its files by then
         std::vector<double> sizes;
         double all = 0, done = 0;
         for (const auto& file : files) {
@@ -90,19 +183,26 @@ void begin(const Job& job, const std::shared_ptr<const Import>& import) {
             all += sizes.back();
         }
         for (std::size_t i = 0; i < files.size(); ++i) {
-            if (isMidi(files[i].string())) continue;  // short, and item.add reads it
+            if (isMidi(files[i].string())) {  // short, and item.add reads its notes
+                if (!import->midiParts && import->tempoFrom != i) continue;
+                auto parts = midiFileParts(files[i]);
+                if (!parts) return std::move(parts).error().at("/files/" + std::to_string(i));
+                read.midi.emplace(i, std::move(*parts));
+                continue;
+            }
             const std::string message = "Importing " + files[i].filename().string();
             const auto step = [&](double fraction) {
                 run.progress(all > 0 ? (done + fraction * sizes[i]) / all : 0, message);
                 return !run.cancelled();
             };
-            if (auto added = media.add(files[i], step); !added)
+            if (auto added = read.media.add(files[i], step); !added)
                 return std::move(added).error().at("/files/" + std::to_string(i));
             done += sizes[i];
         }
-        return media;
+        return read;
     };
-    auto publish = [job, import](MediaImport media) -> Result<std::optional<json::Value>> {
+    auto publish = [job, import](Read read) -> Result<std::optional<json::Value>> {
+        MediaImport& media = read.media;
         if (!media.current(job.app)) {  // the project was saved elsewhere: its files belong there
             begin(job, import);
             return std::optional<json::Value>();
@@ -112,8 +212,9 @@ void begin(const Job& job, const std::shared_ptr<const Import>& import) {
                 ? "Import " + std::filesystem::path(import->files.front()).filename().string()
                 : "Import files";
         auto placed = media.attach(job.app, [&] {
-            return job.dispatcher.transact(label, import->origin,
-                                           [&] { return place(job.dispatcher, *import); });
+            return job.dispatcher.transact(label, import->origin, [&] {
+                return Placing{job.dispatcher, job.app, *import, read.midi}.all();
+            });
         });
         if (!placed) return std::move(placed).error();
         return std::optional(std::move(*placed));
@@ -131,9 +232,23 @@ Result<json::Value> itemImport(const Args& a, Context& ctx) {
     }
     const double position = beatsOf(s, a.position, a.bar);
     SUPPLE_TRY(model::checkedBeat(s, position, a.bar ? "/bar" : "/position"));
+    Import import{a.files, a.track, position, a.midiParts, {}, ctx.origin()};
+    if (a.midiTempo) {
+        const auto first = std::find_if(a.files.begin(), a.files.end(), isMidi);
+        if (first == a.files.end() || position != 0)
+            return Error("import.tempo",
+                         position != 0 ? "a file's tempo and metre are taken from beat 0 on"
+                                       : "none of the files is a MIDI file",
+                         "/midi_tempo", "import a MIDI file at the start, or leave midi_tempo out");
+        import.tempoFrom = static_cast<std::size_t>(first - a.files.begin());
+    }
     const Job job = Job::create(ctx);
-    begin(job, std::make_shared<const Import>(Import{a.files, a.track, position, ctx.origin()}));
+    begin(job, std::make_shared<const Import>(std::move(import)));
     return json::Value::object({{"job", job.id}});
+}
+
+auto filesArg() {
+    return schema::arrayOf(schema::string().minLength(1)).minItems(1).maxItems(1000);
 }
 
 }  // namespace
@@ -145,20 +260,26 @@ void registerItemImport(cmd::Registry& registry) {
         "As item.add with audio_file or midi_file for each of `files`, but a worker reads the "
         "files, and copies them when the app copies imports. The project can be used and played "
         "meanwhile. The first file goes on `track`; every other one, or all without a track, on "
-        "a new track named after the file. All start at position (beats) or bar. When everything "
-        "is read the items appear together as one undo step; job.get then has items [{file, "
-        "track, item, take, source, position, length}] and the warnings of the MIDI files. One "
-        "file that cannot be imported stops them all, and nothing is left behind.";
+        "a new track named after the file. All start at position (beats) or bar. midi_parts: a "
+        "MIDI file with several parts (midi.file lists them) makes a new track for each instead, "
+        "named as in the file. midi_tempo: the project takes the tempos and metres of the first "
+        "MIDI file, which has to start at beat 0. When everything is read the items appear "
+        "together as one undo step; job.get then has items [{file, track, item, take, source, "
+        "position, length, part?}] and the warnings of the MIDI files. One file that cannot be "
+        "imported stops them all, and nothing is left behind.";
     c.tags = {"item", "media", "midi"};
     c.args = schema::object<Args>("item_import_args")
-                 .field("files", &Args::files,
-                        schema::arrayOf(schema::string().minLength(1)).minItems(1).maxItems(1000))
+                 .field("files", &Args::files, filesArg())
                  .field("track", &Args::track, idArg("tr", "Track"))
                  .field("position", &Args::position, schema::number().min(0).doc("Beats."))
                  .field("bar", &Args::bar,
                         schema::integer()
                             .range(1, std::numeric_limits<int>::max())
                             .doc("Start at this bar (1-based)."))
+                 .field("midi_parts", &Args::midiParts)
+                 .defaultValue(false)
+                 .field("midi_tempo", &Args::midiTempo)
+                 .defaultValue(false)
                  .build();
     c.errors =
         withImportErrors({{"track.unknown", "no such track", "see track.list"},
@@ -168,6 +289,8 @@ void registerItemImport(cmd::Registry& registry) {
                            "import it again when it is finished"},
                           {"media.write", "the project's copy of a file cannot be read back",
                            "check the project's media folder"},
+                          {"import.tempo", "midi_tempo without a MIDI file, or not from beat 0",
+                           "import a MIDI file at the start, or leave midi_tempo out"},
                           {"import.stale", "another project or branch was opened meanwhile",
                            "import the files again where they belong"}});
     c.examples = {{"Two stems from the start, on tracks of their own",

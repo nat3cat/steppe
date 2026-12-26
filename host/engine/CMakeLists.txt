@@ -119,6 +119,7 @@ supple_add_library(engine
     src/midi/midi_context.cpp
     src/midi/midi_control.cpp
     src/midi/midi_edit.cpp
+    src/midi/midi_file_query.cpp
     src/midi/midi_input.cpp
     src/midi/midi_merge.cpp
     src/midi/midi_output.cpp
@@ -399,6 +400,7 @@ set(_engine_test_sources
   tests/launcher/test_scene_section.cpp
   tests/midi/test_learn.cpp
   tests/midi/test_midi_bus.cpp
+  tests/midi/test_midi_files.cpp
   tests/midi/test_midi_preview.cpp
   tests/midi/test_midi_turns.cpp
   tests/midi/test_midi_word_routes.cpp

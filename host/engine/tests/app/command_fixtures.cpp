@@ -16,6 +16,7 @@
 #include "supple/base/files.h"
 #include "supple/commands/dsp.h"
 #include "supple/diagnostics/reports.h"
+#include "supple/test/smf_files.h"
 
 namespace app_test {
 namespace {
@@ -170,6 +171,10 @@ void setupFixture(EngineApp& app, cmd::Dispatcher& d, std::string_view fixture) 
     }
     run("track.add", R"({"name": "Bass"})");
     if (fixture == "song") return;
+    if (fixture == "midi_file") {  // + band.mid: "Bass" and "Drums"
+        REQUIRE(writeFileAtomic(app.resolve("band.mid"), smf_files::band()));
+        return;
+    }
     if (fixture == "song_with_rack" || fixture == "song_with_rack_preset" ||
         fixture == "song_with_rack_learn" || fixture == "song_with_rack_clip" ||
         fixture == "song_with_note_out" || fixture == "song_with_rack_buss" ||

@@ -29,6 +29,7 @@ struct ContextAtArg {
 struct ClipAddArgs {
     std::string track, scene;
     std::optional<std::string> notation, audioFile, midiFile, item, name;
+    std::optional<int> midiTrack, midiChannel;  // the part of midiFile
     bool pooled = false;
     std::optional<std::string> context;
     std::optional<ContextAtArg> contextAt;
@@ -101,6 +102,8 @@ schema::Schema<ClipAddArgs> clipAddArgsSchema() {
         .field("notation", &ClipAddArgs::notation)
         .field("audio_file", &ClipAddArgs::audioFile)
         .field("midi_file", &ClipAddArgs::midiFile)
+        .field("midi_track", &ClipAddArgs::midiTrack, midiTrackArg())
+        .field("midi_channel", &ClipAddArgs::midiChannel, midiChannelArg())
         .field("item", &ClipAddArgs::item, idArg("it", "Item"))
         .field("pooled", &ClipAddArgs::pooled)
         .defaultValue(false)
@@ -305,6 +308,9 @@ class ClipAdder {
         if (sources > 1)
             return Error("clip.source", "give one source at most", {},
                          "give one of notation, audio_file, midi_file or item");
+        if ((args_.midiTrack || args_.midiChannel) && !args_.midiFile)
+            return Error("clip.source", "a MIDI track or channel is one of a midi_file",
+                         args_.midiTrack ? "/midi_track" : "/midi_channel", "give midi_file too");
         if (args_.pooled && !args_.item)
             return Error("clip.source", "pooled applies to a copy of an item", "/pooled",
                          "give item with pooled, or leave pooled out");
@@ -359,8 +365,11 @@ class ClipAdder {
             beats = compiled->beats;
             symbols_ = std::move(compiled->chords);
         } else if (args_.midiFile) {
-            auto file = readMidiFile(app_, s_, *args_.midiFile, 0);
-            if (!file) return std::move(file).error().at("/midi_file");
+            auto file = readMidiFile(app_, s_, *args_.midiFile, 0,
+                                     midiPart(args_.midiTrack, args_.midiChannel));
+            if (!file)
+                return std::move(file).error().at(
+                    file.error().code == "midi.track_range" ? "/midi_track" : "/midi_file");
             source = std::move(file->source);
             beats = file->beats;
             if (!file->warnings.empty()) result_.warnings = std::move(file->warnings);

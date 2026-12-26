@@ -133,6 +133,7 @@ add_library(gui-app STATIC
   app/arrange/clip_clipboard.cpp
   app/arrange/clip_context_edit.cpp
   app/arrange/empty_arrangement.cpp
+  app/arrange/import_question.cpp
   app/arrange/launch_capture.cpp
   app/arrange/launch_views.cpp
   app/arrange/selection_edit.cpp
@@ -382,6 +383,7 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_fx_window.cpp
     tests/test_gestures.cpp
     tests/test_help.cpp
+    tests/test_import.cpp
     tests/test_item_menus.cpp
     tests/test_lane_gestures.cpp
     tests/test_launch_capture.cpp

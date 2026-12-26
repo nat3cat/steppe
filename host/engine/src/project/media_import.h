@@ -79,7 +79,21 @@ struct MidiFileImport {
     std::vector<std::string> warnings;
 };
 Result<MidiFileImport> readMidiFile(EngineApp& app, const model::Session& s,
-                                    const std::string& path, double atBeat);
+                                    const std::string& path, double atBeat,
+                                    const midi::SmfReadOptions& part = {});
+// item.add's and clip.add's midi_track (0-based) and midi_channel (1 to 16) as that part.
+midi::SmfReadOptions midiPart(std::optional<int> track, std::optional<int> channel);
+schema::Schema<int> midiTrackArg();
+schema::Schema<int> midiChannelArg();
+
+// What a MIDI file holds, read on any thread. `parts` as midi::smfParts(), each with a name in
+// UTF-8: the file's, else the channel's.
+struct MidiFileParts {
+    midi::SmfInfo info;
+    double beats = 0;
+    std::vector<midi::SmfPart> parts;
+};
+Result<MidiFileParts> midiFileParts(const std::filesystem::path& file);
 
 // `own`, a command's errors, and what reading an audio or a MIDI file into the project answers.
 std::vector<cmd::ErrorSpec> withImportErrors(std::vector<cmd::ErrorSpec> own);

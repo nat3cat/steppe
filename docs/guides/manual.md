@@ -154,7 +154,10 @@ main's own undo history only when you save with **File > Save with undo history*
 
 **File > Import…** (`Ctrl+I`) brings in WAV, AIFF, FLAC, MP3, Ogg Vorbis and MIDI at the playhead: one file onto
 the selected track, several onto new ones. A long file takes a moment to appear; the status line says how far it is,
-and you can go on working. MIDI plays at the project's tempo and needs an instrument on its track.
+and you can go on working.
+
+**A MIDI file** with several parts, such as bass and drums, asks whether each gets a track of its own. In an empty
+project it also offers its tempo and metre; anywhere else it plays at the project's tempo. Its tracks need instruments.
 
 **File > Save template…** keeps the current project as a starting point, and **Load template…** begins a new one
 from it.

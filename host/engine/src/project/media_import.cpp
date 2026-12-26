@@ -4,12 +4,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 #include "project/media_files.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 #include "supple/engine/app.h"
+#include "supple/json/utf8.h"
 #include "supple/midi/midi.h"
 
 namespace supple::engine {
@@ -168,12 +170,72 @@ Result<AudioImport> importAudioFile(EngineApp& app, model::EditTxn& t, const mod
     return out;
 }
 
+namespace {
+// To a hundredth: a file holds microseconds per beat, so 93 BPM comes as 93.00004.
+std::string bpmText(double bpm) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%g", std::round(bpm * 100) / 100);
+    return text;
+}
+
+std::string meterText(int numerator, int denominator) {
+    return std::to_string(numerator) + "/" + std::to_string(denominator);
+}
+
+// A name of a file from before UTF-8 was usual, whose bytes are Latin-1.
+std::string utf8Name(const std::string& name) {
+    if (json::firstInvalidUtf8(name) == std::string::npos) return name;
+    std::string out;
+    for (const char ch : name) {
+        const auto c = static_cast<unsigned char>(ch);
+        if (c < 0x80) {
+            out += ch;
+        } else {
+            out += static_cast<char>(0xc0 | (c >> 6));
+            out += static_cast<char>(0x80 | (c & 0x3f));
+        }
+    }
+    return out;
+}
+}  // namespace
+
+midi::SmfReadOptions midiPart(std::optional<int> track, std::optional<int> channel) {
+    if (channel) --*channel;
+    return {.track = track, .channel = channel};
+}
+
+schema::Schema<int> midiTrackArg() {
+    return schema::integerOf<int>().min(0).doc(
+        "Only this track of midi_file, as midi.file numbers them. Without it: all, merged.");
+}
+
+schema::Schema<int> midiChannelArg() {
+    return schema::integerOf<int>().range(1, 16).doc("Only this channel of midi_file.");
+}
+
+Result<MidiFileParts> midiFileParts(const fs::path& file) {
+    auto bytes = readFile(file, midi::kMaxSmfBytes);
+    if (!bytes) return std::move(bytes).error();
+    MidiFileParts out;
+    auto seq = midi::readSmf(*bytes, &out.info);
+    if (!seq) return std::move(seq).error();
+    out.beats = static_cast<double>(seq->length) / seq->ppq;
+    for (auto& track : out.info.tracks) track.name = utf8Name(track.name);
+    out.parts = midi::smfParts(out.info);
+    for (midi::SmfPart& part : out.parts)
+        if (part.name.empty())
+            part.name = part.where.channel ? "Channel " + std::to_string(*part.where.channel + 1)
+                                           : "Track " + std::to_string(*part.where.track + 1);
+    return out;
+}
+
 Result<MidiFileImport> readMidiFile(EngineApp& app, const model::Session& s,
-                                    const std::string& path, double atBeat) {
+                                    const std::string& path, double atBeat,
+                                    const midi::SmfReadOptions& part) {
     auto bytes = readFile(app.resolve(path), midi::kMaxSmfBytes);
     if (!bytes) return std::move(bytes).error();
     midi::SmfInfo info;
-    auto seq = midi::readSmf(*bytes, &info);
+    auto seq = midi::readSmf(*bytes, &info, part);
     if (!seq) return std::move(seq).error();
     MidiFileImport out;
     // The file's own end, else where its last event ends.
@@ -185,9 +247,17 @@ Result<MidiFileImport> readMidiFile(EngineApp& app, const model::Session& s,
     if (end > 0) out.beats = static_cast<double>(end) / seq->ppq;
     const double bpm = s.timeMap->bpmAt(atBeat);
     for (const auto& [tick, tempo] : info.tempos)
-        if (std::abs(tempo - bpm) > 1e-6) {
-            out.warnings.push_back("the file's tempo (" + json::formatDouble(tempo) +
+        if (std::abs(tempo - bpm) > 0.005) {
+            out.warnings.push_back("the file's tempo (" + bpmText(tempo) +
                                    " BPM) is not applied: its notes follow the project's tempo");
+            break;
+        }
+    const time::MeterChange here = s.timeMap->meterAt(s.timeMap->barBeat(atBeat).bar);
+    for (const auto& [tick, meter] : info.meters)
+        if (meter.numerator != here.numerator || meter.denominator != here.denominator) {
+            out.warnings.push_back("the file's metre (" +
+                                   meterText(meter.numerator, meter.denominator) +
+                                   ") is not applied: the bars stay the project's");
             break;
         }
     if (info.skippedEvents > 0)
@@ -209,6 +279,7 @@ std::vector<cmd::ErrorSpec> withImportErrors(std::vector<cmd::ErrorSpec> own) {
          "check that the folder is writable, with free space"},
         {"midi.smf_invalid", "a MIDI file is damaged, or of format 2 or SMPTE time",
          "export it as format 0 or 1 with PPQ timing"},
+        {"midi.track_range", "the MIDI file has no such track", "see midi.file for its tracks"},
         {"file.*", "a file cannot be read, or the project's copy of it written",
          "check the path, the permissions and the free space"}};
     own.insert(own.end(), shared.begin(), shared.end());

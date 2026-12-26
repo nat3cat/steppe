@@ -3,6 +3,7 @@
 // Canonical MIDI item model and Standard MIDI File conversion. Non-real-time.
 #pragma once
 
+#include <array>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -93,19 +94,39 @@ struct Sequence {
     friend bool operator==(const Sequence&, const Sequence&) = default;
 };
 
+// A track of a file as it is written there, whatever was read of it.
+struct SmfTrack {
+    std::string name;                      // its first name event, in the file's own encoding
+    std::array<std::int64_t, 16> notes{};  // how many begin, by channel
+    std::int64_t noteCount() const;
+};
+
 struct SmfInfo {
     int ppq = 960;
     int format = 0;
     int trackCount = 0;
     std::vector<std::pair<std::int64_t, Meter>> meters;
     std::vector<std::pair<std::int64_t, double>> tempos;
-    std::vector<std::string> trackNames;
+    std::vector<SmfTrack> tracks;
+    bool mpe = false;  // it sets up an MPE zone: the channels carry one instrument's notes
     int skippedEvents = 0;
 };
 
+// What of a file to read: one track (0-based), one channel (0-based), or both. System exclusive
+// messages are of no channel, so a channel comes without them.
 struct SmfReadOptions {
-    std::optional<int> track;
+    std::optional<int> track = {}, channel = {};
 };
+
+// What one instrument plays in a file.
+struct SmfPart {
+    SmfReadOptions where;
+    std::string name;  // the track's; empty for a channel and a track without one
+    std::int64_t notes = 0;
+};
+// The tracks of a file that have notes. A file with one such track, as every one of format 0, has
+// its channels instead, unless they are those of one MPE instrument.
+std::vector<SmfPart> smfParts(const SmfInfo& info);
 Result<Sequence> readSmf(std::span<const std::uint8_t> bytes, SmfInfo* info = nullptr,
                          const SmfReadOptions& options = {});
 // Encoded files are limited to 16 MiB (including headers and padding meta

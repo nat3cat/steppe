@@ -10,6 +10,7 @@
 #include <deque>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <tuple>
 #include <utility>
 
@@ -134,6 +135,11 @@ Result<Sequence> readSmf(std::span<const std::uint8_t> bytes, SmfInfo* info,
                      "Requested SMF track is out of range.",
                      {},
                      "Choose a zero-based track index below trackCount."};
+    if (options.channel && (*options.channel < 0 || *options.channel > 15))
+        return Error{"midi.channel_range",
+                     "Requested SMF channel is out of range.",
+                     {},
+                     "Choose a channel from 0 to 15."};
     if (!file.take(headerSize - 6, tag)) return badSmf("The MIDI header is truncated.");
     Sequence out;
     out.ppq = division;
@@ -151,6 +157,9 @@ Result<Sequence> readSmf(std::span<const std::uint8_t> bytes, SmfInfo* info,
             !file.take(trackSize, tag))
             return badSmf("A MIDI track is truncated.");
         Reader track{tag};
+        SmfTrack& read = metadata.tracks.emplace_back();
+        std::array<std::array<int, 2>, 16> rpn;  // the registered parameter each channel selected
+        rpn.fill({127, 127});
         std::int64_t tick = 0;
         std::uint8_t running = 0;
         std::optional<Sysex> pendingSysex;
@@ -178,8 +187,9 @@ Result<Sequence> readSmf(std::span<const std::uint8_t> bytes, SmfInfo* info,
                     if (n >= 4 && payload[0] >= 1 && payload[0] <= 64 && payload[1] <= 6)
                         metadata.meters.emplace_back(tick, Meter{payload[0], 1 << payload[1]});
                 } else if (type == 0x03) {
-                    metadata.trackNames.emplace_back(reinterpret_cast<const char*>(payload.data()),
-                                                     payload.size());
+                    if (read.name.empty())
+                        read.name.assign(reinterpret_cast<const char*>(payload.data()),
+                                         payload.size());
                 } else if (type != 0x2f) {
                     ++metadata.skippedEvents;
                 }
@@ -201,7 +211,7 @@ Result<Sequence> readSmf(std::span<const std::uint8_t> bytes, SmfInfo* info,
                     pendingSysex->bytes.insert(pendingSysex->bytes.end(), payload.begin(),
                                                payload.end());
                     if (!pendingSysex->bytes.empty() && pendingSysex->bytes.back() == 0xf7) {
-                        if (!options.track || *options.track == tr)
+                        if ((!options.track || *options.track == tr) && !options.channel)
                             out.sysex.push_back(std::move(*pendingSysex));
                         pendingSysex.reset();
                     }
@@ -227,7 +237,17 @@ Result<Sequence> readSmf(std::span<const std::uint8_t> bytes, SmfInfo* info,
             if (data1 >= 128 || data2 >= 128)
                 return badSmf("A channel event has an invalid data byte.");
             const std::uint8_t ch = status & 0x0f;
-            if (options.track && *options.track != tr) continue;
+            if (kind == 0x9 && data2 != 0) ++read.notes[ch];
+            if (kind == 0xb) {
+                if (data1 == 101) rpn[ch][0] = data2;
+                if (data1 == 100) rpn[ch][1] = data2;
+                // Registered parameter 6 on a zone's manager channel: its number of members.
+                metadata.mpe = metadata.mpe || (data1 == 6 && data2 > 0 && (ch == 0 || ch == 15) &&
+                                                rpn[ch] == std::array{0, 6});
+            }
+            if ((options.track && *options.track != tr) ||
+                (options.channel && *options.channel != ch))
+                continue;
             if (kind == 0x9 && data2 != 0) {
                 noteActions.push_back({tick, tr, noteActions.size(), ch, data1, data2, true});
             } else if (kind == 0x8 || kind == 0x9) {
@@ -276,6 +296,27 @@ Result<Sequence> readSmf(std::span<const std::uint8_t> bytes, SmfInfo* info,
     out.length = lastTick;
     out.canonicalize();
     if (info != nullptr) *info = std::move(metadata);
+    return out;
+}
+
+std::int64_t SmfTrack::noteCount() const {
+    return std::accumulate(notes.begin(), notes.end(), std::int64_t{0});
+}
+
+std::vector<SmfPart> smfParts(const SmfInfo& info) {
+    std::vector<SmfPart> out;
+    for (std::size_t i = 0; i < info.tracks.size(); ++i)
+        if (const auto notes = info.tracks[i].noteCount(); notes > 0)
+            out.push_back({{.track = static_cast<int>(i)}, info.tracks[i].name, notes});
+    if (out.size() != 1 || info.mpe) return out;
+    const SmfPart whole = out.front();
+    const auto& notes = info.tracks[static_cast<std::size_t>(*whole.where.track)].notes;
+    if (std::count_if(notes.begin(), notes.end(), [](auto n) { return n > 0; }) < 2) return out;
+    out.clear();
+    for (std::size_t c = 0; c < notes.size(); ++c)
+        if (notes[c] > 0)
+            out.push_back(
+                {{.track = whole.where.track, .channel = static_cast<int>(c)}, {}, notes[c]});
     return out;
 }
 

@@ -390,8 +390,16 @@ void Application::joinWindows() {
     browser.files.drop = [this](const fs::path& file, ui::Point at, auto ended) {
         gestures().drop({file}, at, std::move(ended));
     };
-    const auto import = [this](const auto& paths, auto track, double beat, auto ended) {
-        audioEdit.import(paths, track, beat, std::move(ended));
+    const auto refuse = [this](const AudioEdit::Ended& ended) {  // the question was closed
+        const Error cancelled("import.cancelled", "Import cancelled");
+        ended ? ended(cancelled) : notices.say(cancelled.message);
+    };
+    const auto import = [this, refuse](const auto& paths, auto track, double beat, auto ended) {
+        askImport(root, commands, paths, beat == 0 ? ImportPlace::Start : ImportPlace::Later,
+                  [this, refuse, paths, track, beat, ended](std::optional<ImportChoice> choice) {
+                      if (!choice) return refuse(ended);
+                      audioEdit.import(paths, track, beat, ended, *choice);
+                  });
     };
     files.startImport = import;
     gestures().onImport = import;

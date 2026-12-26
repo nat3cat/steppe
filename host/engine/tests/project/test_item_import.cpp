@@ -313,7 +313,7 @@ TEST_CASE("the commands that import a file declare what reading and copying it a
         "recover.not_file",  // its files for a recovery
         "project.memory",
         "midi.smf_too_large",  // a file that is written
-        "midi.track_range",    // one track of a file; an import takes them all
+        "midi.channel_range",  // the arguments' own range keeps it out
     };
     std::string undeclared;
     const auto check = [&](const char* name, const std::map<std::string, std::string>& codes) {

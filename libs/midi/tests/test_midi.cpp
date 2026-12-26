@@ -58,7 +58,9 @@ TEST_CASE("format one merges tracks before pairing notes") {
     CHECK(result.notes[0].length == 10);
     CHECK(result.notes[0].offVelocity == 40);
     CHECK(result.length == 20);
-    CHECK(info.trackNames == std::vector<std::string>{"A"});
+    REQUIRE(info.tracks.size() == 2);
+    CHECK(info.tracks[0].name == "A");
+    CHECK(info.tracks[1].name.empty());
     CHECK(info.format == 1);
     CHECK(info.trackCount == 2);
     auto selected = requireValue(readSmf(smf, nullptr, SmfReadOptions{0}));
@@ -67,6 +69,57 @@ TEST_CASE("format one merges tracks before pairing notes") {
     auto badTrack = readSmf(smf, nullptr, SmfReadOptions{2});
     REQUIRE_FALSE(badTrack.ok());
     CHECK(badTrack.error().code == "midi.track_range");
+}
+
+TEST_CASE("a file's parts are its tracks with notes, or the channels of a single one") {
+    const auto file = [](const std::vector<std::vector<std::uint8_t>>& tracks) {
+        const auto format = static_cast<std::uint8_t>(tracks.size() > 1);
+        std::vector<std::uint8_t> out{
+            'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, format, 0, static_cast<std::uint8_t>(tracks.size()),
+            3,   0xc0};
+        for (auto track : tracks) {
+            track.insert(track.end(), {0, 0xff, 0x2f, 0});
+            out.insert(out.end(),
+                       {'M', 'T', 'r', 'k', 0, 0, 0, static_cast<std::uint8_t>(track.size())});
+            out.insert(out.end(), track.begin(), track.end());
+        }
+        return out;
+    };
+    const auto partsOf = [](const std::vector<std::uint8_t>& bytes) {
+        SmfInfo info;
+        REQUIRE(readSmf(bytes, &info));
+        std::string out;
+        for (const SmfPart& p : smfParts(info))
+            out += "[" + p.name + " track " + std::to_string(*p.where.track) + " channel " +
+                   (p.where.channel ? std::to_string(*p.where.channel) : "-") + ", " +
+                   std::to_string(p.notes) + "]";
+        return out;
+    };
+    // A track of names and tempo has no notes, and is none.
+    const std::vector<std::uint8_t> conductor{0, 0xff, 3, 4, 'S', 'o', 'n', 'g'},
+        bass{0, 0xff, 3, 4, 'B', 'a', 's', 's', 0, 0x91, 40, 90, 10, 0x81, 40, 0},
+        drums{0, 0x99, 36, 90, 10, 0x89, 36, 0, 0, 0x99, 38, 90, 10, 0x89, 38, 0};
+    CHECK(partsOf(file({conductor, bass, drums})) ==
+          "[Bass track 1 channel -, 1][ track 2 channel -, 2]");
+    std::vector<std::uint8_t> both = bass;
+    both.insert(both.end(), drums.begin(), drums.end());
+    CHECK(partsOf(file({both})) == "[ track 0 channel 1, 1][ track 0 channel 9, 2]");
+    CHECK(partsOf(file({conductor, both})) == "[ track 1 channel 1, 1][ track 1 channel 9, 2]");
+    CHECK(partsOf(file({bass})) == "[Bass track 0 channel -, 1]");
+    CHECK(partsOf(file({conductor})).empty());
+    // Its channels are the notes of one instrument.
+    std::vector<std::uint8_t> mpe{0, 0xb0, 101, 0, 0, 0xb0, 100, 6, 0, 0xb0, 6, 15};
+    mpe.insert(mpe.end(), both.begin(), both.end());
+    CHECK(partsOf(file({mpe})) == "[Bass track 0 channel -, 3]");
+
+    const auto bytes = file({both});
+    const auto kit = requireValue(readSmf(bytes, nullptr, {.channel = 9}));
+    REQUIRE(kit.notes.size() == 2);
+    CHECK(kit.notes[0].pitch == 36);
+    CHECK(kit.length == 30);  // the file's, so that parts end together
+    const auto refused = readSmf(bytes, nullptr, {.channel = 16});
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().code == "midi.channel_range");
 }
 
 TEST_CASE("SMF writer validates the clip and metadata") {

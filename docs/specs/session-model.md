@@ -421,6 +421,9 @@ again.
   copies it in the same pass, or clones it where the disk can. The items then appear together, as one undo step. A
   file that is still written to is refused (`media.changed`). `item.add` does the same at once, and holds up everything
   else for as long as it reads.
+- **A MIDI file plays at the project's tempo.** `midi_parts` makes a track of each of its
+  [parts](notation.md#the-midi-model). `midi_tempo` first gives the project the file's tempos and metres, for a file that
+  starts at beat 0. `midi.file` says what a file holds before anything is imported.
 - **A first save moves the files** of an unsaved project into the new folder. On the same disk each gets a second name
   there; on another one it is copied, and read back to check it. Then the project is written, and only then the
   originals go. A file that something still holds open stays, with a warning.

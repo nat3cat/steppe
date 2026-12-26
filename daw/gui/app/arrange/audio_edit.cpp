@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "arrange/audio_edit.h"
 
+#include <cctype>
 #include <utility>
 
 #include "supple/engine/app.h"
@@ -49,6 +50,19 @@ std::string renderNote(const json::Value& result) {
                     ++more;
             }
     return more ? first + " (and " + std::to_string(more) + " more)" : first;
+}
+
+// What the files hold and the project does not take over, in the import's own words.
+std::string importNote(const json::Value& result) {
+    std::string out;
+    if (const json::Value* warnings = result.find("warnings"); warnings && warnings->isArray())
+        for (const json::Value& w : warnings->asArray()) {
+            if (!w.isString() || w.asString().empty()) continue;
+            std::string line = w.asString();
+            line[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(line[0])));
+            out += (out.empty() ? "" : ". ") + line;
+        }
+    return out;
 }
 
 const char* const kDetecting = "Detecting audio hits…";
@@ -125,11 +139,14 @@ void AudioEdit::exportItem(model::Id item, const std::filesystem::path& to) {
 }
 
 void AudioEdit::import(const std::vector<std::filesystem::path>& files,
-                       std::optional<model::Id> track, double beat, Ended ended) {
+                       std::optional<model::Id> track, double beat, Ended ended,
+                       ImportChoice choice) {
     if (files.empty()) return;
     auto args = json::Value::object({{"files", json::Value::array()}, {"position", beat}});
     for (const auto& file : files) args["files"].push_back(file.string());
     if (track) args["track"] = track->str();
+    if (choice.parts) args["midi_parts"] = true;
+    if (choice.tempo) args["midi_tempo"] = true;
     const std::string what = files.size() == 1 ? files.front().filename().string()
                                                : std::to_string(files.size()) + " files";
     // Not said to have begun: a short file is there at once, and for a long one underway() does.
@@ -194,7 +211,12 @@ void AudioEdit::ended(const Background& background, const Result<json::Value>& j
     const Notices& notices = commands_.notices();
     if (background.ended) {
         if (!job) return background.ended(job.error());
-        if (textAt(*job, "status") == "done") return background.ended(okStatus());
+        if (textAt(*job, "status") == "done") {
+            const json::Value* result = job->find("result");
+            if (const std::string note = result ? importNote(*result) : ""; !note.empty())
+                notices.say(background.done + ". " + note);
+            return background.ended(okStatus());
+        }
         return background.ended(
             jobError(*job).value_or(Error("job.cancelled", background.cancelled)));
     }
@@ -207,7 +229,8 @@ void AudioEdit::ended(const Background& background, const Result<json::Value>& j
         if (const std::string path = textAt(*result, "path"); !path.empty())
             said += " " + std::filesystem::path(path).filename().string();
         // A route the job could not copy, then what its render found.
-        for (const std::string& note : {views::modulationNote(s, *result), renderNote(*result)})
+        for (const std::string& note :
+             {views::modulationNote(s, *result), renderNote(*result), importNote(*result)})
             if (!note.empty()) said += ". " + note;
         notices.say(said);
     } else if (auto error = jobError(*job)) {

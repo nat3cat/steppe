@@ -16,7 +16,9 @@ A `midi::Sequence` has a resolution, a length in ticks, notes, controllers and s
 - **Canonical order.** Notes by start, pitch, channel, length, velocity, off-velocity; exact duplicates merge. Controllers
   by tick, kind, channel and number; several for one address at one tick keep their order, since the last one wins, and
   only a repeat right behind its equal may go.
-- **Standard MIDI files** are read as one clip, all tracks merged or one chosen. Notes pair first in, first out; a
+- **Standard MIDI files** are read as one clip, all tracks merged or one track or channel chosen. The *parts* of a file
+  (`smfParts`) are what one instrument each plays: its tracks that have notes, or the channels of a file whose notes
+  are all in one track, unless it sets up an MPE zone. Notes pair first in, first out; a
   note-on with velocity 0 is a note-off; an unfinished note ends with the file. What a clip cannot hold is
   counted in `skippedEvents`. A broken tempo or time signature is skipped.
 

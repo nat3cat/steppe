@@ -23,8 +23,9 @@ struct ItemAddArgs {
     std::optional<std::int64_t> bar;
     std::optional<double> length;  // beats
     std::optional<std::string> notation, audioFile, midiFile;
-    std::optional<std::string> clip;          // a copy of a clip's takes
-    std::optional<model::ClipFollow> follow;  // how the clip's notes follow the context
+    std::optional<int> midiTrack, midiChannel;  // the part of midiFile
+    std::optional<std::string> clip;            // a copy of a clip's takes
+    std::optional<model::ClipFollow> follow;    // how the clip's notes follow the context
     std::optional<std::string> name;
 };
 
@@ -144,6 +145,9 @@ Result<ItemAddResult> itemAdd(const ItemAddArgs& a, Context& ctx) {
     if ((a.notation ? 1 : 0) + (a.audioFile ? 1 : 0) + (a.midiFile ? 1 : 0) + (a.clip ? 1 : 0) > 1)
         return Error("item.source", "give one of notation, audio_file, midi_file or clip", {},
                      "provide exactly one source for the item");
+    if ((a.midiTrack || a.midiChannel) && !a.midiFile)
+        return Error("item.source", "a MIDI track or channel is one of a midi_file",
+                     a.midiTrack ? "/midi_track" : "/midi_channel", "give midi_file too");
     if (a.follow && !a.clip)
         return Error("item.follow", "follow applies to a clip's copy", "/follow",
                      "give clip, or leave follow out");
@@ -167,8 +171,10 @@ Result<ItemAddResult> itemAdd(const ItemAddArgs& a, Context& ctx) {
         take.source = mi;
         r.source = mi.str();
     } else if (a.midiFile) {
-        auto file = readMidiFile(app, s, *a.midiFile, pos);
-        if (!file) return std::move(file).error().at("/midi_file");
+        auto file = readMidiFile(app, s, *a.midiFile, pos, midiPart(a.midiTrack, a.midiChannel));
+        if (!file)
+            return std::move(file).error().at(
+                file.error().code == "midi.track_range" ? "/midi_track" : "/midi_file");
         for (auto& w : file->warnings) {
             if (!r.warnings) r.warnings.emplace();
             r.warnings->push_back(std::move(w));
@@ -212,7 +218,8 @@ void addItemAdd(cmd::Registry& registry) {
         "the project's sample rate; with the app's copy-imports setting on, the project "
         "keeps its own copy in its media folder. It is read before the command returns: for a "
         "long one use item.import. midi_file: a Standard MIDI File (type 0 or 1, "
-        "every track merged, channels kept); its notes keep their beats and follow the "
+        "every track merged, channels kept, or only midi_track or midi_channel of it: midi.file "
+        "lists them); its notes keep their beats and follow the "
         "project's tempo (the file's tempo and meter are not applied; a warning says when they "
         "differ), and the item is as long as the file unless length is given. clip: a copy of "
         "that clip's takes, as long as the clip, its loop and take envelopes converted at "
@@ -239,6 +246,8 @@ void addItemAdd(cmd::Registry& registry) {
             .field("notation", &ItemAddArgs::notation)
             .field("audio_file", &ItemAddArgs::audioFile)
             .field("midi_file", &ItemAddArgs::midiFile)
+            .field("midi_track", &ItemAddArgs::midiTrack, midiTrackArg())
+            .field("midi_channel", &ItemAddArgs::midiChannel, midiChannelArg())
             .field("clip", &ItemAddArgs::clip,
                    schema::string()
                        .pattern("^cl_[0-9]+$", "clip id")
@@ -257,7 +266,8 @@ void addItemAdd(cmd::Registry& registry) {
                    .build();
     c.errors = withImportErrors(
         {{"notation.*", "the notation does not compile", "line:col and a hint in the error"},
-         {"item.source", "more than one source, or a length with a clip",
+         {"item.source",
+          "more than one source, a length with a clip, or a MIDI track or channel without a file",
           "give one of notation, audio_file, midi_file or clip"},
          {"item.follow", "follow with a source other than clip",
           "follow applies to a clip's copy: give clip, or leave follow out"},
