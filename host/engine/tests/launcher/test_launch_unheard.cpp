@@ -7,6 +7,7 @@
 // before its switch, then sound as the in-callback executor does when nothing
 // was applied, and the log lists only what was heard (the frames handed to
 // the device callback).
+#include <supple/base/rt.h>
 #include <supple/test/result.h>
 
 #include <atomic>
@@ -1366,6 +1367,7 @@ TEST_CASE("a launch is taken where it was placed when it is decided as the rende
         e.engine,
         [](void* c) {
             auto& m = *static_cast<Meeting*>(c);
+            const rt::ScopedSanctionedSyscall waits;
             m.met = true;
             m.met.notify_all();
             m.decided.wait(false);
@@ -1414,6 +1416,7 @@ TEST_CASE("a launch made as the renderer begins a new stretch is not placed by t
         e.engine,
         [](void* c) {
             auto& b = *static_cast<Beginning*>(c);
+            const rt::ScopedSanctionedSyscall waits;
             b.met = true;
             b.met.notify_all();
             b.placed.wait(false);
@@ -1465,6 +1468,7 @@ TEST_CASE("the renderer holds for a launch published as it is about to pass its 
         [](void* c) {
             auto& r = *static_cast<Renderer*>(c);
             if (++r.blocks != 2) return;
+            const rt::ScopedSanctionedSyscall waits;
             r.blocks.notify_all();
             r.goOn.wait(false);
         },
