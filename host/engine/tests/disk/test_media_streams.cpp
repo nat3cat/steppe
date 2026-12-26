@@ -153,6 +153,21 @@ TEST_CASE("warped takes play from the disk as they do from memory") {
     }
 }
 
+TEST_CASE("a warped take whose file is missing leaves the others playing") {
+    const SlowDisk disk("supple-warp-missing-");
+    REQUIRE(audio::writeWav(disk.folder.path / "media" / "a.wav", noise(2, 1, 1)));
+    Session s;
+    const Id there = s.take(s.media("a.wav", 2), warp), gone = s.take(s.media("b.wav", 2), warp);
+    const auto session = s.done();
+    for (const auto& options : {disk.streamed(), SlowDisk::held()}) {
+        MediaCache cache(options);
+        const auto sources = requireValue(cache.prepareSources(session, disk.folder.path, 48000));
+        CHECK(sources->takes.at(there).data);
+        CHECK_FALSE(sources->takes.at(gone).data);
+        CHECK(sources->takes.at(gone).error);
+    }
+}
+
 TEST_CASE("long audio plays from the disk, and the longest of the rest when it is too much") {
     const SlowDisk disk("supple-media-share-");
     for (const auto& [name, seconds] :

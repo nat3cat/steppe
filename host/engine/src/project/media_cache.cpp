@@ -844,9 +844,13 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     for (std::size_t i = 0; i < bundles.size(); ++i) {
         if (stopped()) return preparationCancelled();
         auto audio = warp(bundles[i], rate, sizes[variants.size() + i].streamed, cancelled);
-        if (!audio) return audio.error();
-        for (std::size_t p = 0; p < bundles[i].peers.size(); ++p)
-            out->takes[bundles[i].peers[p].take] = {(*audio)[p], true, {}};
+        for (std::size_t p = 0; p < bundles[i].peers.size(); ++p) {
+            PreparedSource& take = out->takes[bundles[i].peers[p].take];
+            if (audio)
+                take = {(*audio)[p], true, {}};
+            else
+                take.error = audio.error();
+        }
     }
     // Asked for during the last source: nothing is kept.
     if (stopped()) return preparationCancelled();
