@@ -298,6 +298,16 @@ Result<json::Value> factoryPatch(EngineApp& app, Id id, const std::string& name)
                                : "choose a name from fx.patch.list: " + names);
 }
 
+const schema::Schema<FxPatchSetArgs>& patchSetSchema() {
+    static const auto value =
+        schema::object<FxPatchSetArgs>("fx_patch_set_args")
+            .field("fx", &FxPatchSetArgs::fx, idArg("fx", "Plugin instance"))
+            .field("patch", &FxPatchSetArgs::patch)
+            .field("name", &FxPatchSetArgs::name, schema::string().minLength(1).maxLength(64))
+            .build();
+    return value;
+}
+
 Result<FxPatchResult> fxPatchSet(const FxPatchSetArgs& a, Context& ctx) {
     if (a.patch.has_value() == a.name.has_value())
         return Error("fx.patch_args", "give exactly one of patch or name", "/patch",
@@ -311,6 +321,9 @@ Result<FxPatchResult> fxPatchSet(const FxPatchSetArgs& a, Context& ctx) {
     auto patch = app.fx().mergedPatch(*s.fx.find(*id), *document, true);
     if (!patch) return patchError(std::move(patch).error());
     app.txn().modify<model::FxInstance>(*id, [&](model::FxInstance& fx) { fx.patch = *patch; });
+    // A plug-in, or the module it plays, may have another patch under the name when a branch is
+    // merged.
+    if (a.name) ctx.setResolvedArgs(patchSetSchema().encode({a.fx, *patch, {}}));
     return FxPatchResult{std::move(*patch)};
 }
 
@@ -321,11 +334,7 @@ void addFxPatchSet(cmd::Registry& registry) {
         "Give exactly one of patch or name. Factory names come from fx.patch.list; omitted "
         "parameters take defaults.";
     c.tags = {"fx", "patch"};
-    c.args = schema::object<FxPatchSetArgs>("fx_patch_set_args")
-                 .field("fx", &FxPatchSetArgs::fx, idArg("fx", "Plugin instance"))
-                 .field("patch", &FxPatchSetArgs::patch)
-                 .field("name", &FxPatchSetArgs::name, schema::string().minLength(1).maxLength(64))
-                 .build();
+    c.args = patchSetSchema();
     c.result = schema::object<FxPatchResult>("fx_patch_result")
                    .field("patch", &FxPatchResult::patch)
                    .build();

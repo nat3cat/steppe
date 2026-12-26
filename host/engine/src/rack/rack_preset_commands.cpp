@@ -10,6 +10,7 @@
 #include "rack/rack_preset.h"
 #include "supple/base/ascii.h"
 #include "supple/engine/app.h"
+#include "supple/json/write.h"
 
 namespace supple::engine {
 namespace {
@@ -29,6 +30,7 @@ struct LoadArgs {
     std::string rack;
     std::optional<std::string> name, path, io;
     std::optional<double> x, y;
+    std::optional<json::Value> preset;
 };
 struct ListArgs {
     std::optional<std::string> query;
@@ -121,6 +123,47 @@ Result<RackPreset> presetNamed(const EngineApp& app, const std::string& name) {
     return std::move(file).error();
 }
 
+const schema::Schema<LoadArgs>& presetLoadSchema() {
+    static const auto value =
+        schema::object<LoadArgs>("rack_preset_load_args")
+            .field("rack", &LoadArgs::rack, idOf("rk", "Rack"))
+            .field("name", &LoadArgs::name, schema::string().minLength(1))
+            .field("path", &LoadArgs::path, schema::string().minLength(1))
+            .field("x", &LoadArgs::x, rackCoordinate())
+            .field("y", &LoadArgs::y, rackCoordinate())
+            .field("io", &LoadArgs::io, schema::string().pattern("^(join|add)$", "join or add"))
+            .field("preset", &LoadArgs::preset,
+                   schema::any().doc("Recorded in history: the preset as it was, which a merge "
+                                     "adds instead of the one of that name."))
+            .build();
+    return value;
+}
+
+Result<RackPreset> presetToLoad(const EngineApp& app, const LoadArgs& a) {
+    if (a.preset) return RackPreset::parse(json::writeCompact(*a.preset), "the recorded preset");
+    if (a.name.has_value() == a.path.has_value())
+        return Error("rack.preset_source", "give name or path, one of them", "/name",
+                     "rack.preset.list shows the saved names");
+    return a.name ? presetNamed(app, *a.name) : RackPreset::read(app.resolve(*a.path));
+}
+
+Result<json::Value> loadPreset(const LoadArgs& a, Context& ctx) {
+    EngineApp& e = app(ctx);
+    const auto preset = presetToLoad(e, a);
+    if (!preset) return preset.error();
+    const auto rack = existing<model::Rack>(e.view(), a.rack, "/rack");
+    if (!rack) return rack.error();
+    RackPreset record;
+    auto loaded =
+        loadRackPreset(e, {*preset, *rack, a.io != "add", a.x, a.y, a.preset.has_value()}, &record);
+    if (loaded && !a.preset) {
+        LoadArgs recorded = a;
+        recorded.preset = record.toJson();
+        ctx.setResolvedArgs(presetLoadSchema().encode(recorded));
+    }
+    return loaded;
+}
+
 void addPresetLoad(cmd::Registry& registry) {
     auto c = rackCommand<LoadArgs>("rack.preset.load", Kind::Edit,
                                    "Add a saved preset's modules and cables to a rack.");
@@ -138,15 +181,7 @@ void addPresetLoad(cmd::Registry& registry) {
         "longer have are left out with a warning (warnings). A cable into a plug-in's parameter "
         "that only an envelope moves brings one (envelopes); a module type or plug-in that "
         "is not installed is an error, and the rack does not change.";
-    c.args =
-        schema::object<LoadArgs>("rack_preset_load_args")
-            .field("rack", &LoadArgs::rack, idOf("rk", "Rack"))
-            .field("name", &LoadArgs::name, schema::string().minLength(1))
-            .field("path", &LoadArgs::path, schema::string().minLength(1))
-            .field("x", &LoadArgs::x, rackCoordinate())
-            .field("y", &LoadArgs::y, rackCoordinate())
-            .field("io", &LoadArgs::io, schema::string().pattern("^(join|add)$", "join or add"))
-            .build();
+    c.args = presetLoadSchema();
     c.examples = {
         {"Load a saved patch into a new rack", j(R"({"rack": "rk_2", "name": "Gated VCA"})"),
          j(R"({"modules": ["mo_5", "mo_6"], "cables": ["cb_2"]})"), "song_with_rack_preset"}};
@@ -157,18 +192,10 @@ void addPresetLoad(cmd::Registry& registry) {
         {"chain.plugin_missing", "the preset needs a plug-in that is not installed", "install it"},
         {"rack.preset_module", "an embedded source does not compile or has another id",
          "fix its source and ModuleInfo.id to match the sources entry"},
-        {"rack.preset_invalid", "not a rack preset", "save it again"}};
-    c.run = [](const LoadArgs& a, Context& ctx) -> Result<json::Value> {
-        EngineApp& e = app(ctx);
-        if (a.name.has_value() == a.path.has_value())
-            return Error("rack.preset_source", "give name or path, one of them", "/name",
-                         "rack.preset.list shows the saved names");
-        auto preset = a.name ? presetNamed(e, *a.name) : RackPreset::read(e.resolve(*a.path));
-        if (!preset) return std::move(preset).error();
-        auto rack = existing<model::Rack>(e.view(), a.rack, "/rack");
-        if (!rack) return std::move(rack).error();
-        return loadRackPreset(e, {*preset, *rack, a.io != "add", a.x, a.y});
-    };
+        {"rack.preset_invalid", "not a rack preset", "save it again"},
+        {"fx.state_missing", "no kept version holds a recorded state",
+         "load the preset by its name"}};
+    c.run = loadPreset;
     addChecked(registry, std::move(c));
 }
 

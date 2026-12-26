@@ -23,6 +23,8 @@ Result<json::Value> pluginModuleParams(const json::Value& base, const json::Valu
 // A factory preset's knobs: its values, the others at their defaults.
 Result<json::Value> presetParams(const rack::ModuleType& t, const std::string& name,
                                  const char* path);
+// The same of a preset whose values a step recorded. A knob the type no longer has is left out.
+json::Value recordedPresetParams(const rack::ModuleType& t, const json::Value& values);
 
 // A modulation cable into a plug-in's parameter moves it by half its range.
 inline constexpr double kPluginCableAmount = 0.5;

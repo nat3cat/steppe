@@ -367,7 +367,11 @@ A conflict stops the merge and leaves the target as it was. Merging again contin
 already has, with the same numbers, also through merges of merges.
 
 A command whose result depends on more than the session records what it decided: a random choice records its values, a
-pass of automation its points, a preset the settings it gave, a recording its takes and punch range.
+pass of automation its points, a recording its takes and punch range. **A name whose meaning lies outside the project is
+recorded with what it meant**, since the preset, the library or the plug-in may be another one by the time of the merge: a
+preset or template of an FX, a chain, a track, a rack, a module or a render with what it held (an opaque state by its
+hash, which the kept versions have), and a plug-in or module type by its id
+(`host/engine/tests/project/test_merge_names.cpp`).
 
 **A step must be safe to run, whoever wrote the file.** `EditHistory::replayable` admits only known edit commands with
 valid arguments. Rendering, saving and everything else that is an action never runs from history. A replayed edit

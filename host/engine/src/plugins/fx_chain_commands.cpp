@@ -21,6 +21,7 @@ struct LoadArgs {
     std::string track;
     std::optional<std::string> name, path;
     std::string chain = "main", mode = "append";
+    std::optional<std::vector<json::Value>> effects;
 };
 
 struct SaveResult {
@@ -149,8 +150,28 @@ void addFxChainSave(cmd::Registry& registry) {
     addChecked(registry, std::move(c));
 }
 
-Result<LoadResult> fxChainLoad(const LoadArgs& a, cmd::Context& ctx) {
-    auto& app = ctx.service<EngineApp>();
+const schema::Schema<LoadArgs>& loadSchema() {
+    static const auto value =
+        schema::object<LoadArgs>("fx_chain_load_args")
+            .field("track", &LoadArgs::track, schema::string().pattern("^tr_[0-9]+$", "track id"))
+            .field("name", &LoadArgs::name, schema::string().minLength(1))
+            .field("path", &LoadArgs::path, schema::string().minLength(1))
+            .field("chain", &LoadArgs::chain,
+                   schema::string().pattern("^(main|input)$", "main or input"))
+            .defaultValue(std::string("main"))
+            .field("mode", &LoadArgs::mode,
+                   schema::string().pattern("^(append|replace)$", "append or replace"))
+            .defaultValue(std::string("append"))
+            .field("effects", &LoadArgs::effects,
+                   schema::arrayOf(schema::any())
+                       .doc("Recorded in history: what the preset held, which a merge adds "
+                            "instead of the preset."))
+            .build();
+    return value;
+}
+
+Result<std::vector<detail::PreparedFx>> effectsToLoad(EngineApp& app, const LoadArgs& a) {
+    if (a.effects) return detail::recordedEffects(app, *a.effects, "/effects");
     if (a.name.has_value() == a.path.has_value())
         return Error("chain.source", "give exactly one of name or path", "/name",
                      "use fx.chain.list to find a saved name");
@@ -158,11 +179,21 @@ Result<LoadResult> fxChainLoad(const LoadArgs& a, cmd::Context& ctx) {
     if (!path) return std::move(path).error();
     auto doc = readDocument(*path);
     if (!doc) return std::move(doc).error();
+    return detail::prepareEffects(app, doc->effects, "/effects");
+}
+
+Result<LoadResult> fxChainLoad(const LoadArgs& a, cmd::Context& ctx) {
+    auto& app = ctx.service<EngineApp>();
     const auto s = app.view();
     auto target = existing<model::Track>(s, a.track, "/track");
     if (!target) return std::move(target).error();
-    auto ready = detail::prepareEffects(app, doc->effects, "/effects");
+    auto ready = effectsToLoad(app, a);
     if (!ready) return std::move(ready).error();
+    if (!a.effects) {
+        LoadArgs recorded = a;
+        recorded.effects = detail::recordEffects(*ready);
+        ctx.setResolvedArgs(loadSchema().encode(recorded));
+    }
     const auto* strip = s.tracks.find(*target);
     auto chain = a.chain == "input" ? strip->inputChain : strip->chain;
     if (a.mode == "replace") {
@@ -185,25 +216,16 @@ void addFxChainLoad(cmd::Registry& registry) {
         "work directory). mode defaults to append; replace removes the target chain, its "
         "envelopes and key routes. Validates every plugin and state before changing the model.";
     c.tags = {"fx", "presets"};
-    c.args =
-        schema::object<LoadArgs>("fx_chain_load_args")
-            .field("track", &LoadArgs::track, schema::string().pattern("^tr_[0-9]+$", "track id"))
-            .field("name", &LoadArgs::name, schema::string().minLength(1))
-            .field("path", &LoadArgs::path, schema::string().minLength(1))
-            .field("chain", &LoadArgs::chain,
-                   schema::string().pattern("^(main|input)$", "main or input"))
-            .defaultValue(std::string("main"))
-            .field("mode", &LoadArgs::mode,
-                   schema::string().pattern("^(append|replace)$", "append or replace"))
-            .defaultValue(std::string("append"))
-            .build();
+    c.args = loadSchema();
     c.result = schema::object<LoadResult>("fx_chain_load_result")
                    .field("effects", &LoadResult::effects)
                    .build();
     c.errors = {
         {"chain.source", "name/path missing or both given", "give exactly one of name or path"},
         {"chain.plugin_missing", "a saved plugin is not installed",
-         "install the named plugin or choose another preset"}};
+         "install the named plugin or choose another preset"},
+        {"fx.state_missing", "no kept version holds a recorded state",
+         "load the preset by its name"}};
     c.examples = {{"Load a saved bass chain",
                    j(R"({"track":"tr_1","name":"Bass","mode":"replace"})"),
                    j(R"({"effects":["<any>","<any>"]})"), "song_with_saved_chain"}};

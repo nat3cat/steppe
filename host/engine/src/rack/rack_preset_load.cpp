@@ -27,8 +27,8 @@ double clampPlace(double v) {
 
 class Loader {
   public:
-    Loader(EngineApp& app, const RackPresetLoad& load)
-        : app_(app), load_(load), preset_(load.preset), s_(app.view()) {}
+    Loader(EngineApp& app, const RackPresetLoad& load, RackPreset* record)
+        : app_(app), load_(load), preset_(load.preset), record_(record), s_(app.view()) {}
 
     Result<json::Value> run() {
         SUPPLE_TRY(checkSources());
@@ -43,6 +43,7 @@ class Loader {
         SUPPLE_TRY(checkLimits());
         placeModules();
         SUPPLE_TRY(planCables());
+        if (record_) record();
         return apply();
     }
 
@@ -147,7 +148,9 @@ class Loader {
             m.bypass = in.bypass;
             m.device = in.device;
             if (in.fx) {
-                auto ready = detail::prepareEffects(app_, {*in.fx}, at + "/fx");
+                const auto prepare =
+                    load_.recorded ? detail::recordedEffects : detail::prepareEffects;
+                auto ready = prepare(app_, {*in.fx}, at + "/fx");
                 if (!ready) return std::move(ready).error();
                 slot.plugin = std::move(ready->front());
                 m.version = "1.0.0";
@@ -285,6 +288,14 @@ class Loader {
                });
     }
 
+    void record() const {
+        *record_ = preset_;
+        record_->sources.clear();
+        for (std::size_t k = 0; k < slots_.size(); ++k)
+            if (const auto& plugin = slots_[k].plugin)
+                record_->modules[k].fx = detail::recordEffects({*plugin}).front();
+    }
+
     Result<json::Value> apply() {
         model::EditTxn& t = app_.txn();
         // A patch with plug-ins that fills the rack brings how its paths meet:
@@ -327,6 +338,7 @@ class Loader {
     EngineApp& app_;
     const RackPresetLoad& load_;
     const RackPreset& preset_;
+    RackPreset* record_;
     const model::Session s_;
     std::vector<Slot> slots_;           // as preset_.modules
     std::vector<PlannedCable> cables_;  // the ones to make
@@ -339,8 +351,8 @@ class Loader {
 
 }  // namespace
 
-Result<json::Value> loadRackPreset(EngineApp& app, const RackPresetLoad& load) {
-    return Loader(app, load).run();
+Result<json::Value> loadRackPreset(EngineApp& app, const RackPresetLoad& load, RackPreset* record) {
+    return Loader(app, load, record).run();
 }
 
 }  // namespace supple::engine

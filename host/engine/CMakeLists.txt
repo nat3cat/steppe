@@ -496,6 +496,7 @@ set(_engine_test_sources
   tests/project/test_item_import.cpp
   tests/project/test_media_files.cpp
   tests/project/test_media_stage.cpp
+  tests/project/test_merge_names.cpp
   tests/project/test_new_media.cpp
   tests/project/test_paste_history.cpp
   tests/project/test_project_collect.cpp

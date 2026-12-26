@@ -128,6 +128,21 @@ std::vector<int> auxiliaryPins(EngineApp& app, const model::FxInstance& fx, int 
     return out.size() > 2 && out[2] > 0 ? out : std::vector<int>{};
 }
 
+const schema::Schema<FxAddArgs>& fxAddSchema() {
+    static const auto value =
+        schema::object<FxAddArgs>("fx_add_args")
+            .field("track", &FxAddArgs::track, idArg("tr", "Track"))
+            .field("take", &FxAddArgs::take, idArg("tk", "Take"))
+            .field("plugin", &FxAddArgs::plugin, schema::string().minLength(1))
+            .field("index", &FxAddArgs::index, schema::integer().min(0))
+            .field("patch", &FxAddArgs::patch,
+                   schema::any().doc("Try plugin.describe first. Put knob values under params."))
+            .field("chain", &FxAddArgs::chain,
+                   schema::string().pattern("^(main|input)$", "main or input"))
+            .build();
+    return value;
+}
+
 Result<FxAddResult> fxAdd(const FxAddArgs& a, Context& ctx) {
     EngineApp& app = engine::app(ctx);
     const model::Session s = app.view();
@@ -135,6 +150,11 @@ Result<FxAddResult> fxAdd(const FxAddArgs& a, Context& ctx) {
     if (!chain) return chain.error();
     auto info = app.plugins().find(a.plugin);
     if (!info) return std::move(info).error().at("/plugin");
+    if (a.plugin != info->id) {  // a name may mean another plug-in later
+        FxAddArgs recorded = a;
+        recorded.plugin = info->id;
+        ctx.setResolvedArgs(fxAddSchema().encode(recorded));
+    }
     model::FxInstance fx;
     fx.plugin = detail::pluginRef(*info);
     if (a.patch) {
@@ -179,17 +199,7 @@ void addFxAdd(cmd::Registry& registry) {
         "(an arpeggiator) goes to the front of the track's chain, ahead of what it plays, and "
         "an instrument after the note effects there.";
     c.tags = {"fx"};
-    c.args =
-        schema::object<FxAddArgs>("fx_add_args")
-            .field("track", &FxAddArgs::track, idArg("tr", "Track"))
-            .field("take", &FxAddArgs::take, idArg("tk", "Take"))
-            .field("plugin", &FxAddArgs::plugin, schema::string().minLength(1))
-            .field("index", &FxAddArgs::index, schema::integer().min(0))
-            .field("patch", &FxAddArgs::patch,
-                   schema::any().doc("Try plugin.describe first. Put knob values under params."))
-            .field("chain", &FxAddArgs::chain,
-                   schema::string().pattern("^(main|input)$", "main or input"))
-            .build();
+    c.args = fxAddSchema();
     c.result = schema::object<FxAddResult>("fx_add")
                    .field("fx", &FxAddResult::fx)
                    .field("name", &FxAddResult::name)

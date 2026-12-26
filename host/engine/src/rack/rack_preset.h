@@ -85,10 +85,15 @@ struct RackPresetLoad {
     // as it has them; else each is a new module.
     bool join = true;
     std::optional<double> x, y;  // default: right of the rack's modules
+    // The preset is one that a step recorded.
+    bool recorded = false;
 };
 // Adds a preset to a rack in the open transaction: the ids of the new modules
 // and cables, the modules installed in the library and the warnings. An error
-// leaves the session as it was.
-Result<json::Value> loadRackPreset(EngineApp& app, const RackPresetLoad& load);
+// leaves the session as it was. `record` gets the preset as a step records it
+// for a merge: with the states of its plug-ins as recordEffects() gives them,
+// and without the sources, whose modules are installed by then.
+Result<json::Value> loadRackPreset(EngineApp& app, const RackPresetLoad& load,
+                                   RackPreset* record = nullptr);
 
 }  // namespace supple::engine

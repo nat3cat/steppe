@@ -164,6 +164,36 @@ Result<std::vector<PreparedFx>> prepareEffects(EngineApp& app,
     return prepared;
 }
 
+std::vector<json::Value> recordEffects(const std::vector<PreparedFx>& prepared) {
+    std::vector<json::Value> entries;
+    for (const PreparedFx& p : prepared) entries.push_back(model::toJson(p.fx));
+    return entries;
+}
+
+Result<std::vector<PreparedFx>> recordedEffects(EngineApp& app,
+                                                const std::vector<json::Value>& entries,
+                                                const std::string& base) {
+    std::vector<PreparedFx> prepared;
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        const std::string at = base + "/" + std::to_string(i);
+        auto fx = model::schemaOf<model::FxInstance>().decode(entries[i]);
+        if (!fx) return std::move(fx).error().at(at);
+        PreparedFx p{std::move(*fx), {}};
+        if (p.fx.state) {
+            p.blob = keptState(app, *p.fx.state);
+            if (!p.blob)
+                return Error("fx.state_missing", "no kept version holds the state " + *p.fx.state,
+                             at + "/state", "load the preset by its name again");
+        } else if (p.fx.patch && app.plugins().find(p.fx.plugin.id)) {
+            auto patch = app.fx().mergedPatch(p.fx, *p.fx.patch, true);
+            if (!patch) return std::move(patch).error().at(at + "/patch");
+            p.fx.patch = std::move(*patch);
+        }
+        prepared.push_back(std::move(p));
+    }
+    return prepared;
+}
+
 Status captureLiveState(EngineApp& app, Id id, model::FxInstance& fx,
                         std::shared_ptr<const model::Blob>& blob) {
     const auto song = app.view();

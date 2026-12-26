@@ -150,6 +150,18 @@ Result<json::Value> presetParams(const rack::ModuleType& t, const std::string& n
                  names.empty() ? "it has no presets" : "presets: " + names);
 }
 
+json::Value recordedPresetParams(const rack::ModuleType& t, const json::Value& values) {
+    json::Value out = json::Value::object();
+    if (!values.isObject()) return out;
+    for (const auto& p : t.params()) {
+        const json::Value* given = p.output ? nullptr : values.find(p.key);
+        if (!given) continue;
+        const double value = moduleParamValue(p, given);
+        if (value != p.def) out[p.key] = moduleParamJson(p, value);
+    }
+    return out;
+}
+
 Result<double> knobCableAmount(const rack::ModuleType& t, const std::string& module,
                                const std::string& key, std::optional<double> amount) {
     const int index = t.param(key);

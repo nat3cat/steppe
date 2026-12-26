@@ -9,6 +9,7 @@
 
 #include "commands/command_helpers.h"
 #include "rack/module_catalog.h"
+#include "rack/module_params.h"
 #include "rack/rack_commands.h"
 #include "rack/rack_layout.h"
 #include "supple/base/ascii.h"
@@ -122,6 +123,17 @@ struct PatchArgs {
     std::optional<double> x, y;
 };
 
+const schema::Schema<PatchArgs>& patchSchema() {
+    static const auto value = schema::object<PatchArgs>("rack_patch_args")
+                                  .field("rack", &PatchArgs::rack, idOf("rk", "Rack"))
+                                  .field("modules", &PatchArgs::modules)
+                                  .field("cables", &PatchArgs::cables)
+                                  .field("x", &PatchArgs::x, rackCoordinate())
+                                  .field("y", &PatchArgs::y, rackCoordinate())
+                                  .build();
+    return value;
+}
+
 bool validLocalName(const std::string& name) {
     if (name.empty() || name.size() > 32 || name[0] < 'a' || name[0] > 'z') return false;
     const bool characters = std::all_of(name.begin(), name.end(), [](char c) {
@@ -195,6 +207,7 @@ class PatchBuilder {
         if (!modules) return modules;
         auto cables = addCables();
         if (!cables) return cables;
+        ctx_.setResolvedArgs(recorded());
         auto out =
             json::Value::object({{"modules", std::move(*modules)}, {"cables", std::move(*cables)}});
         if (envelopes_.size() > 0) out["envelopes"] = std::move(envelopes_);
@@ -204,7 +217,7 @@ class PatchBuilder {
   private:
     struct Module {
         std::string name;
-        const json::Value* spec = nullptr;
+        json::Value spec;
         std::shared_ptr<const rack::ModuleType> type;  // null: module.add refuses it
         std::optional<std::pair<double, double>> place;
         std::string id, fx;  // once added
@@ -225,8 +238,9 @@ class PatchBuilder {
     }
 
     Status readModules() {
-        static const std::set<std::string> fields = {"type", "plugin", "params", "preset", "label",
-                                                     "x",    "y",      "source", "device"};
+        static const std::set<std::string> fields = {"type",          "plugin", "params", "preset",
+                                                     "preset_params", "label",  "x",      "y",
+                                                     "source",        "device"};
         if (!args_.modules.isObject())
             return Error("rack.patch", "modules is an object of modules by name", "/modules",
                          "{\"osc\": {\"type\": \"vco\"}}");
@@ -247,18 +261,41 @@ class PatchBuilder {
                                  "device");
             Module module;
             module.name = m.key;
-            module.spec = &m.value;
+            module.spec = m.value;
             const json::Value* type = m.value.find("type");
             if (m.value.find("plugin"))
                 module.type = pluginModuleType();
             else if (type && type->isString())
                 if (const auto* entry = findModuleType(moduleCatalog(app_), type->asString()))
                     module.type = entry->type;
+            resolveNames(module);
             modules_.push_back(std::move(module));
         }
         if (modules_.empty())
             return Error("rack.patch", "no modules", "/modules", "name at least one module");
         return {};
+    }
+
+    // A type, a plug-in or a preset may be another under its name when a branch is merged, so the
+    // step records which it was. module.add refuses what isn't there.
+    void resolveNames(Module& m) const {
+        const json::Value *plugin = m.spec.find("plugin"), *preset = m.spec.find("preset");
+        if (plugin && plugin->isString()) {
+            if (const auto info = app_.plugins().find(plugin->asString()))
+                m.spec["plugin"] = info->id;
+        } else if (m.type) {
+            m.spec["type"] = m.type->id();
+            if (preset && preset->isString() && !m.spec.find("preset_params"))
+                if (auto values = presetParams(*m.type, preset->asString(), ""))
+                    m.spec["preset_params"] = std::move(*values);
+        }
+    }
+
+    // The arguments with those names resolved.
+    json::Value recorded() const {
+        PatchArgs args = args_;
+        for (const Module& m : modules_) args.modules[m.name] = m.spec;
+        return patchSchema().encode(args);
     }
 
     static std::optional<End> readEnd(const json::Value* v) {
@@ -314,7 +351,7 @@ class PatchBuilder {
         std::vector<LayoutBox> boxes;
         std::map<std::string, int> index;
         for (Module& m : modules_) {
-            if (m.spec->find("x") && m.spec->find("y")) continue;
+            if (m.spec.find("x") && m.spec.find("y")) continue;
             const auto [width, height] = moduleSize(m.type.get());
             index[m.name] = static_cast<int>(free.size());
             free.push_back(&m);
@@ -335,11 +372,11 @@ class PatchBuilder {
     Result<json::Value> addModules() {
         json::Value ids = json::Value::object();
         for (Module& m : modules_) {
-            json::Value args = *m.spec;
+            json::Value args = m.spec;
             args["rack"] = args_.rack;
-            if (m.place && !m.spec->find("x")) args["x"] = clampPlace(m.place->first);
-            if (m.place && !m.spec->find("y")) args["y"] = clampPlace(m.place->second);
-            if (!m.spec->find("label") && !m.spec->find("plugin"))
+            if (m.place && !m.spec.find("x")) args["x"] = clampPlace(m.place->first);
+            if (m.place && !m.spec.find("y")) args["y"] = clampPlace(m.place->second);
+            if (!m.spec.find("label") && !m.spec.find("plugin"))
                 if (auto label = labelFromName(moduleCatalog(app_), m.name, m.type.get());
                     !label.empty())
                     args["label"] = std::move(label);
@@ -406,13 +443,7 @@ void addRackPatch(cmd::Registry& registry) {
         "Kick, \"vco2\" is VCO 2, a type's own key (\"vco\") none. Everything is checked as "
         "module.add and cable.add check it; one error changes nothing. Returns the ids by name, "
         "and envelopes, those cable.add made.";
-    c.args = schema::object<PatchArgs>("rack_patch_args")
-                 .field("rack", &PatchArgs::rack, idOf("rk", "Rack"))
-                 .field("modules", &PatchArgs::modules)
-                 .field("cables", &PatchArgs::cables)
-                 .field("x", &PatchArgs::x, rackCoordinate())
-                 .field("y", &PatchArgs::y, rackCoordinate())
-                 .build();
+    c.args = patchSchema();
     c.examples = {{"A tremolo into the Out",
                    j(R"({"rack": "rk_1", "modules": {"osc": {"type": "vco"},
                "lfo": {"type": "lfo", "params": {"rate": 5}}, "amp": {"type": "vca"}},

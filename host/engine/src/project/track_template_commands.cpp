@@ -29,6 +29,7 @@ struct SaveResult {
 
 struct TemplateLoadArgs {
     std::optional<std::string> name, path, parent;
+    std::optional<TemplateDoc> document;
 };
 
 struct TemplateLoadResult {
@@ -150,19 +151,46 @@ void addTrackTemplateSave(cmd::Registry& registry) {
     addChecked(registry, std::move(c));
 }
 
-Result<TemplateLoadResult> trackTemplateLoad(const TemplateLoadArgs& a, cmd::Context& ctx) {
-    auto& app = ctx.service<EngineApp>();
+const schema::Schema<TemplateLoadArgs>& templateLoadSchema() {
+    static const auto value =
+        schema::object<TemplateLoadArgs>("track_template_load_args")
+            .field("name", &TemplateLoadArgs::name, schema::string().minLength(1))
+            .field("path", &TemplateLoadArgs::path, schema::string().minLength(1))
+            .field("parent", &TemplateLoadArgs::parent,
+                   schema::string().pattern("^tr_[0-9]+$", "track id"))
+            .field("template", &TemplateLoadArgs::document,
+                   templateSchema().doc("Recorded in history: the template as it was, which a "
+                                        "merge adds instead of the file."))
+            .build();
+    return value;
+}
+
+Result<TemplateDoc> templateToLoad(EngineApp& app, const TemplateLoadArgs& a) {
+    if (a.document) return *a.document;
     if (a.name.has_value() == a.path.has_value())
         return Error("template.source", "give exactly one of name or path", "/name",
                      "use track.template.list to find a saved name");
     auto path = a.name ? templateStore(app).find(*a.name) : Result<fs::path>(app.resolve(*a.path));
     if (!path) return std::move(path).error();
-    auto doc = readPreset(*path, templateSchema());
+    return readPreset(*path, templateSchema());
+}
+
+Result<TemplateLoadResult> trackTemplateLoad(const TemplateLoadArgs& a, cmd::Context& ctx) {
+    auto& app = ctx.service<EngineApp>();
+    auto doc = templateToLoad(app, a);
     if (!doc) return std::move(doc).error();
-    auto main = detail::prepareEffects(app, doc->chain, "/chain");
+    const auto prepare = a.document ? detail::recordedEffects : detail::prepareEffects;
+    auto main = prepare(app, doc->chain, "/chain");
     if (!main) return std::move(main).error();
-    auto input = detail::prepareEffects(app, doc->inputChain, "/input_chain");
+    auto input = prepare(app, doc->inputChain, "/input_chain");
     if (!input) return std::move(input).error();
+    if (!a.document) {
+        TemplateLoadArgs recorded = a;
+        recorded.document = *doc;
+        recorded.document->chain = detail::recordEffects(*main);
+        recorded.document->inputChain = detail::recordEffects(*input);
+        ctx.setResolvedArgs(templateLoadSchema().encode(recorded));
+    }
     auto field = [&](const char* key) { return doc->track.find(key); };
     json::Value add = json::Value::object();
     const json::Value* type = field("type");
@@ -203,12 +231,7 @@ void addTrackTemplateLoad(cmd::Registry& registry) {
         "Give exactly one of name (in the user's track-templates directory) or path. parent "
         "defaults to the master. Every plugin and state is checked before the model changes.";
     c.tags = {"track", "presets"};
-    c.args = schema::object<TemplateLoadArgs>("track_template_load_args")
-                 .field("name", &TemplateLoadArgs::name, schema::string().minLength(1))
-                 .field("path", &TemplateLoadArgs::path, schema::string().minLength(1))
-                 .field("parent", &TemplateLoadArgs::parent,
-                        schema::string().pattern("^tr_[0-9]+$", "track id"))
-                 .build();
+    c.args = templateLoadSchema();
     c.result = schema::object<TemplateLoadResult>("track_template_load_result")
                    .field("track", &TemplateLoadResult::track)
                    .field("effects", &TemplateLoadResult::effects)
@@ -216,6 +239,8 @@ void addTrackTemplateLoad(cmd::Registry& registry) {
     c.examples = {{"Add the saved bass track", j(R"({"name":"Bass"})"),
                    j(R"({"track":"<any>","effects":["<any>","<any>"]})"),
                    "song_with_saved_template"}};
+    c.errors = {{"fx.state_missing", "no kept version holds a recorded state",
+                 "load the template by its name"}};
     c.run = trackTemplateLoad;
     addChecked(registry, std::move(c));
 }

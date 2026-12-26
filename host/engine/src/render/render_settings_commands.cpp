@@ -50,6 +50,11 @@ struct PresetNameArgs {
     std::optional<std::string> name;
     bool isDefault = false;
 };
+struct PresetLoadArgs {
+    std::optional<std::string> name;
+    bool isDefault = false;
+    std::optional<rs::Settings> settings;
+};
 
 Status presetTarget(const std::optional<std::string>& name, bool isDefault) {
     if (name.has_value() == isDefault)
@@ -190,38 +195,48 @@ void addRenderPresetSave(cmd::Registry& registry) {
     registry.add(std::move(c));
 }
 
-Result<json::Value> renderPresetLoad(const PresetNameArgs& a, Context& ctx) {
-    auto& app = engine::app(ctx);
+const schema::Schema<PresetLoadArgs>& presetLoadSchema() {
+    static const auto value =
+        schema::object<PresetLoadArgs>("render_preset_load_args")
+            .field("name", &PresetLoadArgs::name, nameField())
+            .field("default", &PresetLoadArgs::isDefault)
+            .defaultValue(false)
+            .field("settings", &PresetLoadArgs::settings,
+                   rs::settingsSchema().doc("Recorded in history: what the preset held, which a "
+                                            "merge takes instead of the preset."))
+            .build();
+    return value;
+}
+
+Result<rs::Settings> settingsToLoad(EngineApp& app, const PresetLoadArgs& a) {
+    if (a.settings) return *a.settings;
     SUPPLE_TRY(presetTarget(a.name, a.isDefault));
-    rs::Settings settings;
-    if (a.name) {
-        auto found = findRenderPreset(app, *a.name);
-        if (!found) return std::move(found).error();
-        settings = std::move(*found);
-    } else {
-        auto user = loadRenderDefault(app);
-        if (!user) return std::move(user).error();
-        if (!*user)
-            return Error("render.preset_unknown", "no user default saved", "/default",
-                         "render.preset.save {default: true} first");
-        settings = std::move(**user);
-    }
+    if (a.name) return findRenderPreset(app, *a.name);
+    auto user = loadRenderDefault(app);
+    if (!user) return std::move(user).error();
+    if (!*user)
+        return Error("render.preset_unknown", "no user default saved", "/default",
+                     "render.preset.save {default: true} first");
+    return std::move(**user);
+}
+
+Result<json::Value> renderPresetLoad(const PresetLoadArgs& a, Context& ctx) {
+    auto& app = engine::app(ctx);
+    const auto settings = settingsToLoad(app, a);
+    if (!settings) return settings.error();
     model::EditTxn& t = app.txn();
     model::Project p = t.project();
-    p.render = rs::toJson(settings);
+    p.render = rs::toJson(*settings);
     t.setProject(std::move(p));
-    return json::Value::object({{"render", rs::toJson(settings)}});
+    ctx.setResolvedArgs(presetLoadSchema().encode({a.name, a.isDefault, *settings}));
+    return json::Value::object({{"render", rs::toJson(*settings)}});
 }
 
 void addRenderPresetLoad(cmd::Registry& registry) {
-    Command<PresetNameArgs, json::Value> c("render.preset.load", Kind::Edit);
+    Command<PresetLoadArgs, json::Value> c("render.preset.load", Kind::Edit);
     c.summary = "Replace the project's render settings with a preset (one undo step).";
     c.tags = {"render"};
-    c.args = schema::object<PresetNameArgs>("render_preset_load_args")
-                 .field("name", &PresetNameArgs::name, nameField())
-                 .field("default", &PresetNameArgs::isDefault)
-                 .defaultValue(false)
-                 .build();
+    c.args = presetLoadSchema();
     c.errors = presetErrors(true, false);
     c.errors.push_back(
         {"render.preset_unknown", "no preset with that name", "render.preset.list shows them"});

@@ -54,6 +54,14 @@ Result<std::vector<PreparedFx>> prepareEffects(EngineApp& app,
                                                const std::vector<json::Value>& entries,
                                                const std::string& base);
 
+// The same effects as a step records them, for a merge to add what the step did whatever has become
+// of the file they were read from: a state is there by its hash, which the kept versions hold.
+std::vector<json::Value> recordEffects(const std::vector<PreparedFx>& prepared);
+// Recorded effects, ready to add. One with a state needs no plug-in to be installed.
+Result<std::vector<PreparedFx>> recordedEffects(EngineApp& app,
+                                                const std::vector<json::Value>& entries,
+                                                const std::string& base);
+
 // The bytes of the state with this hash in any kept version, so that the log need not hold them;
 // null when none has it.
 std::shared_ptr<const model::Blob> keptState(EngineApp& app, const std::string& hash);

@@ -60,7 +60,7 @@ struct ModuleAdd {
     std::string rack;
     std::optional<std::string> type, label, preset;
     std::optional<double> x, y;
-    std::optional<json::Value> params;
+    std::optional<json::Value> params, presetParams;
     std::optional<std::string> source, device, plugin;
 };
 
@@ -70,7 +70,7 @@ struct ModuleRef {
 
 struct ModuleSet {
     std::string module;
-    std::optional<json::Value> params;
+    std::optional<json::Value> params, presetParams;
     std::optional<std::string> label, preset;
     std::optional<double> x, y;
     std::optional<bool> bypass, sourceSends;
@@ -197,9 +197,11 @@ Status setSource(const model::Session& s, const std::optional<std::string>& sour
 }
 
 // `m`'s knobs after a preset (every knob: its value, else the default) and
-// `params` on top.
+// `params` on top. The type may have another preset of the name when a branch
+// is merged, so `presetParams` gets what this one had, or says it already.
 Status setKnobs(EngineApp& e, model::RackModule& m, const std::optional<json::Value>& params,
-                const std::optional<std::string>& preset) {
+                const std::optional<std::string>& preset,
+                std::optional<json::Value>& presetParams) {
     if (!params && !preset) return {};
     const std::string fx = m.fx ? m.fx->str() : "";
     if (m.type == model::kPluginModule) {
@@ -216,9 +218,12 @@ Status setKnobs(EngineApp& e, model::RackModule& m, const std::optional<json::Va
         return Error("rack.param", "its type " + m.type + " is not installed",
                      params ? "/params" : "/preset", "module.list");
     if (preset) {
-        auto values = presetParams(*type, *preset, "/preset");
-        if (!values) return std::move(values).error();
-        m.params = std::move(*values);
+        if (!presetParams) {
+            auto values = engine::presetParams(*type, *preset, "/preset");
+            if (!values) return std::move(values).error();
+            presetParams = std::move(*values);
+        }
+        m.params = recordedPresetParams(*type, *presetParams);
     }
     if (params) {
         auto merged = mergeParams(*type, m.params, *params, "/params");
@@ -248,6 +253,30 @@ Status checkRoom(const model::Session& s, Id rack, const std::string& type) {
     return {};
 }
 
+schema::Schema<json::Value> presetParamsSchema() {
+    return schema::any().doc(
+        "Recorded in history: the knobs that the preset set, which a merge takes instead of the "
+        "preset.");
+}
+
+const schema::Schema<ModuleAdd>& moduleAddSchema() {
+    static const auto value =
+        schema::object<ModuleAdd>("module_add_args")
+            .field("rack", &ModuleAdd::rack, idOf("rk", "Rack"))
+            .field("type", &ModuleAdd::type)
+            .field("label", &ModuleAdd::label)
+            .field("preset", &ModuleAdd::preset, schema::string().minLength(1))
+            .field("preset_params", &ModuleAdd::presetParams, presetParamsSchema())
+            .field("x", &ModuleAdd::x, rackCoordinate())
+            .field("y", &ModuleAdd::y, rackCoordinate())
+            .field("params", &ModuleAdd::params)
+            .field("source", &ModuleAdd::source, notesSourceSchema())
+            .field("device", &ModuleAdd::device)
+            .field("plugin", &ModuleAdd::plugin)
+            .build();
+    return value;
+}
+
 Result<json::Value> addModule(const ModuleAdd& a, Context& ctx) {
     EngineApp& e = app(ctx);
     const model::Session s = e.view();
@@ -255,6 +284,7 @@ Result<json::Value> addModule(const ModuleAdd& a, Context& ctx) {
     if (!rack) return std::move(rack).error();
     model::RackModule m;
     m.rack = *rack;
+    ModuleAdd recorded = a;  // with ids for the names, which may mean something else later
     std::optional<model::PluginRef> plugin;
     // A plugin module: plugin, with no type or the plugin type.
     const bool pluginType = a.type && (*a.type == "plugin" || *a.type == model::kPluginModule);
@@ -271,6 +301,7 @@ Result<json::Value> addModule(const ModuleAdd& a, Context& ctx) {
             return Error("fx.unknown_plugin", "no plug-in " + *a.plugin, "/plugin",
                          "give a plug-in id from plugin.list");
         plugin = detail::pluginRef(*info);
+        recorded.plugin = info->id;
         m.type = std::string(model::kPluginModule);
         m.version = "1.0.0";
     } else {
@@ -278,6 +309,7 @@ Result<json::Value> addModule(const ModuleAdd& a, Context& ctx) {
         if (!type) return std::move(type).error();
         m.type = (*type)->id();
         m.version = (*type)->info().version;
+        recorded.type = m.type;
     }
     SUPPLE_TRY(checkRoom(s, *rack, m.type));
     if ((a.source || a.device) && m.type != model::kNotesModule)
@@ -286,7 +318,8 @@ Result<json::Value> addModule(const ModuleAdd& a, Context& ctx) {
     SUPPLE_TRY(setSource(s, a.source, m));
     m.device = a.device;
     m.label = a.label.value_or("");
-    SUPPLE_TRY(setKnobs(e, m, a.params, a.preset));
+    SUPPLE_TRY(setKnobs(e, m, a.params, a.preset, recorded.presetParams));
+    ctx.setResolvedArgs(moduleAddSchema().encode(recorded));
     const auto place = freeRackPlace(e, s, *rack);
     m.x = a.x.value_or(place.first);
     m.y = a.y.value_or(place.second);
@@ -322,18 +355,7 @@ void addModuleAdd(cmd::Registry& registry) {
         "one knob of its own is params.per_voice (each voice its "
         "own note: pitch glides, pressure and cables per voice). preset: a factory preset "
         "(module.describe), params on top. Returns its size and keys.";
-    c.args = schema::object<ModuleAdd>("module_add_args")
-                 .field("rack", &ModuleAdd::rack, idOf("rk", "Rack"))
-                 .field("type", &ModuleAdd::type)
-                 .field("label", &ModuleAdd::label)
-                 .field("preset", &ModuleAdd::preset, schema::string().minLength(1))
-                 .field("x", &ModuleAdd::x, rackCoordinate())
-                 .field("y", &ModuleAdd::y, rackCoordinate())
-                 .field("params", &ModuleAdd::params)
-                 .field("source", &ModuleAdd::source, notesSourceSchema())
-                 .field("device", &ModuleAdd::device)
-                 .field("plugin", &ModuleAdd::plugin)
-                 .build();
+    c.args = moduleAddSchema();
     c.examples = {
         {"A VCA, half open", j(R"({"rack": "rk_1", "type": "vca", "params": {"level": -6}})"),
          j(R"({"module": "mo_4", "type": "com.suppleaudio.rack.vca", "x": "<any>",
@@ -392,13 +414,33 @@ void recordKnobs(Context& ctx, Id id, const model::RackModule& before, const jso
     }
 }
 
+const schema::Schema<ModuleSet>& moduleSetSchema() {
+    static const auto value =
+        schema::object<ModuleSet>("module_set_args")
+            .field("module", &ModuleSet::module, idOf("mo", "Module"))
+            .field("params", &ModuleSet::params)
+            .field("label", &ModuleSet::label)
+            .field("preset", &ModuleSet::preset, schema::string().minLength(1))
+            .field("preset_params", &ModuleSet::presetParams, presetParamsSchema())
+            .field("x", &ModuleSet::x, rackCoordinate())
+            .field("y", &ModuleSet::y, rackCoordinate())
+            .field("bypass", &ModuleSet::bypass)
+            .field("source", &ModuleSet::source, schema::clearable(notesSourceSchema()))
+            .field("device", &ModuleSet::device, schema::clearable(schema::string()))
+            .field("source_sends", &ModuleSet::sourceSends)
+            .build();
+    return value;
+}
+
 Result<json::Value> moduleSet(const ModuleSet& a, Context& ctx) {
     EngineApp& e = app(ctx);
     const model::Session s = e.view();
     auto id = existing<model::RackModule>(s, a.module, "/module");
     if (!id) return std::move(id).error();
     model::RackModule m = *s.modules.find(*id);
-    SUPPLE_TRY(setKnobs(e, m, a.params, a.preset));
+    ModuleSet recorded = a;
+    SUPPLE_TRY(setKnobs(e, m, a.params, a.preset, recorded.presetParams));
+    if (a.preset) ctx.setResolvedArgs(moduleSetSchema().encode(recorded));
     if ((a.source || a.device || a.sourceSends) && m.type != model::kNotesModule)
         return Error("rack.param", "source, device and source_sends are a Notes module's",
                      a.source   ? "/source"
@@ -435,18 +477,7 @@ void addModuleSet(cmd::Registry& registry) {
         "names it "
         "(an Out module's label is what channels' input menus list). preset: a factory "
         "preset by name (module.describe lists them): every knob to it, then params on top.";
-    c.args = schema::object<ModuleSet>("module_set_args")
-                 .field("module", &ModuleSet::module, idOf("mo", "Module"))
-                 .field("params", &ModuleSet::params)
-                 .field("label", &ModuleSet::label)
-                 .field("preset", &ModuleSet::preset, schema::string().minLength(1))
-                 .field("x", &ModuleSet::x, rackCoordinate())
-                 .field("y", &ModuleSet::y, rackCoordinate())
-                 .field("bypass", &ModuleSet::bypass)
-                 .field("source", &ModuleSet::source, schema::clearable(notesSourceSchema()))
-                 .field("device", &ModuleSet::device, schema::clearable(schema::string()))
-                 .field("source_sends", &ModuleSet::sourceSends)
-                 .build();
+    c.args = moduleSetSchema();
     c.examples = {
         {"Turn the VCA down", j(R"({"module": "mo_3", "params": {"level": -12}})"), j("{}"),
          "song_with_rack"},
