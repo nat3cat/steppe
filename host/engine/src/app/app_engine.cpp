@@ -94,7 +94,10 @@ void EngineApp::tick() {
         }
         transport_.service();
         sync_.service();  // what the sync master did, to the transport
-        if (!history_.open() && automation_.updateHolds()) headChanged();  // a touch hold ended
+        if (!history_.open()) {
+            automation_.service();  // a touch ended
+            if (automation_.updateHolds()) headChanged();
+        }
     }
     edits_.service();
     pollControl();  // a control's action may stop or replace the engine

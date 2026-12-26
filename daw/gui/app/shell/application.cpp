@@ -648,6 +648,11 @@ void Application::joinLoop() {
     modelLoop.setWaker([this] { mainWindow.platform->wake(); });
     for (FloatingPanel* panel : panels()) loop.add(*panel);
     loop.onPumped = [this] { publish(); };
+    app->automation().handDown = [this] {
+        return root.captures() || std::ranges::any_of(panels(), [](FloatingPanel* panel) {
+                   return panel->isOpen() && panel->root().captures();
+               });
+    };
     loop.beforeInput = [this] { fx.syncProject(); };
     loop.onEvent = [this](const SDL_Event& event) { return windowEvent(event); };
 

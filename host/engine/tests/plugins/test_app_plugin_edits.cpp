@@ -105,6 +105,10 @@ struct Stepped {
     bool anticipative;
 };
 
+// Blocks between two moves of a hand that rests in between, wherever the renderer is meanwhile:
+// 0.3 s, where 0.1 s is a rest and the renderer is at most 0.085 s ahead.
+constexpr int kRest = 30;
+
 // Test VST3 Stepped Echo on a new track, its Level on an envelope (at 0.5) in
 // `mode`: the envelope.
 model::Id levelLane(Vst3App& rig, const char* mode) {
@@ -375,7 +379,7 @@ TEST_CASE("a VST3 editor's edit of a parameter no lane is sending is one step, i
                     REQUIRE(instance->setParam(2, 0.05));
                     blocks.cycles(10);
                     REQUIRE(instance->setParam(2, 0.3));
-                    blocks.cycles(10);
+                    blocks.cycles(kRest);
                     REQUIRE(instance->setParam(2, 0.5));
                     blocks.cycles(10);
                     if (hand == Hand::Closed)
@@ -387,16 +391,16 @@ TEST_CASE("a VST3 editor's edit of a parameter no lane is sending is one step, i
                 blocks.cycles(50);
                 CHECK(app.head().version == version + 1);
                 CHECK(app.versions().history(1).front()->txn.label == "Plug-in parameter edit");
-                // A write is a step: the value held just before, then each
-                // move once (one-shot: 0.7; the drag: 0.3, then 0.5).
+                // A write is a step: the value held just before, then each move once. The
+                // one-shot's is 0.7, the drag's 0.3 and, after a rest, 0.5. A touch ends at the
+                // lane's level again.
                 const auto& now = app.head().envelopes.find(env)->points;
-                REQUIRE(now.size() == points + (drag ? 3 : 2));
-                CHECK(now[points].value == doctest::Approx(0.5));
-                if (drag) {
-                    CHECK(now[points + 1].value == doctest::Approx(0.3));
-                    CHECK(now[points + 2].value == doctest::Approx(0.5));
-                } else
-                    CHECK(now[points + 1].value == doctest::Approx(0.7));
+                std::vector<double> written =
+                    drag ? std::vector{0.5, 0.3, 0.3, 0.5} : std::vector{0.5, 0.7};
+                if (std::string_view(mode) == "touch") written.push_back(0.5);
+                REQUIRE(now.size() == points + written.size());
+                for (std::size_t i = 0; i < written.size(); ++i)
+                    CHECK(now[points + i].value == doctest::Approx(written[i]));
                 REQUIRE(app.transport().stop());
                 app.stopEngine();
             }
@@ -426,7 +430,7 @@ TEST_CASE("a VST3 editor closed right after a move ends its drag after that move
             REQUIRE(instance->setParam(2, 0.05));  // grabs Level
             blocks.cycles(10);
             REQUIRE(instance->setParam(2, 0.3));
-            blocks.cycles(10);
+            blocks.cycles(kRest);
             // The last move and the close reach the processor in one block.
             if (anticipative) {
                 app.engine()->holdRenderer(true);
@@ -439,12 +443,12 @@ TEST_CASE("a VST3 editor closed right after a move ends its drag after that move
             CHECK(app.head().version == version + 1);
             CHECK(app.versions().history(1).front()->txn.label == "Plug-in parameter edit");
             const auto& now = app.head().envelopes.find(env)->points;
-            CHECK(now.size() == points + 3);
-            if (now.size() == points + 3) {
-                CHECK(now[points].value == doctest::Approx(0.5));
-                CHECK(now[points + 1].value == doctest::Approx(0.3));
-                CHECK(now[points + 2].value == doctest::Approx(0.5));
-            }
+            // 0.3 rests until the move to 0.5, which is the lane's own level.
+            REQUIRE(now.size() == points + 4);
+            CHECK(now[points].value == doctest::Approx(0.5));
+            CHECK(now[points + 1].value == doctest::Approx(0.3));
+            CHECK(now[points + 2].value == doctest::Approx(0.3));
+            CHECK(now[points + 3].value == doctest::Approx(0.5));
             REQUIRE(app.transport().stop());
             app.stopEngine();
         }

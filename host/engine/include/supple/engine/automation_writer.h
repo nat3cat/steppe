@@ -4,23 +4,40 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 #include "supple/engine/app_env.h"
 #include "supple/engine/edit_history.h"
+#include "supple/model/env_curve.h"
 
 namespace supple::engine {
 class Engine;
 
 // Automation written while the transport plays (ADR-0061). A pass runs from play to pause or stop:
 // a move of a control whose envelope is in a writing mode goes into that envelope, and the engine
-// plays the control's own value instead of the curve (a hold) for as long as the mode says. Touch
-// holds until a while after the last move, latch and write to the end of the pass, which then
-// extends their last value to it. Model thread.
+// plays the control's own value instead of the curve (a hold) for as long as the mode says. Latch
+// and write hold to the end of the pass, touch until the control is let go; then the curve that was
+// there before goes on. A control nobody moves is written where it rests. Model thread.
 class AutomationWriter final : public EditHistory::Companion {
   public:
-    AutomationWriter(const AppEnv& env, EditHistory& history);
+    // What the writer asks of the app around it.
+    class Client {
+      public:
+        // The scale the envelope's curve is even in.
+        virtual model::EvenScale evenScale(const model::Session& s,
+                                           const model::EnvTarget& target) = 0;
+        // Where a plug-in's parameter or a rack's knob stands, in the envelope's unit. Nothing
+        // where it cannot be asked.
+        virtual std::optional<double> ownValue(const model::Session& s,
+                                               const model::EnvTarget& target) = 0;
+
+      protected:
+        ~Client() = default;
+    };
+
+    AutomationWriter(const AppEnv& env, EditHistory& history, Client& client);
 
     void engineStarted(Engine& engine) { engine_ = &engine; }
     void engineStopping();  // a pass it interrupts is never finished
@@ -29,8 +46,11 @@ class AutomationWriter final : public EditHistory::Companion {
     // Undo, redo or another branch in mid-pass: what was written belongs to the version left
     // behind, so the pass starts again where the transport is.
     void restartPass();
-    // Writes the tails of latch and write, as one step ("Automation written").
+    // Writes every control in the pass where it rests up to `seconds`, and lets go of the touched
+    // ones there, as one step ("Automation written").
     Status finishPass(double seconds);
+    // A seek in mid-pass: what is written ends at `from` and goes on at `to`.
+    Status relocated(double from, double to);
 
     // Whether a move of the control would be written now.
     bool writes(model::Id object, const std::string& param) const;
@@ -38,40 +58,70 @@ class AutomationWriter final : public EditHistory::Companion {
     void record(model::Id object, const std::string& param, double value);
     // The same for a move that happened at `seconds`.
     void recordAt(model::Id object, const std::string& param, double value, double seconds);
+    // The control was let go at `seconds`: ends a touch, in the open transaction.
+    void letGo(model::Id envelope, double seconds);
+    // Whether a mouse button is down on something in the interface. A touch that a drag made is
+    // held until it is up again, also while the hand rests. Unset, there is no interface.
+    std::function<bool()> handDown;
     // Edits one envelope in the open transaction as a pass does: the points with
     // after < pos <= through go, `points` come in, each where its position sorts.
     void write(model::Id envelope, double after, double through,
                const std::vector<model::EnvPoint>& points);
-    // write(), recorded as the env.write.commit a merge replays: what the pass computed from the
-    // transport cannot be computed again on another branch.
-    void writeStep(model::Id envelope, double after, double through,
-                   const std::vector<model::EnvPoint>& points);
 
-    void release(model::Id envelope) { pass_.erase(envelope); }  // its control was let go
     // Ends the holds on the parameters of the FX that `lost` names.
     void releaseFx(const std::function<bool(model::Id fx)>& lost);
 
+    // Ends the touches nobody holds any more. No transaction may be open.
+    void service();
     // Hands the engine what this pass holds. True when a released curve needs a compile to play,
     // which the caller does; without `compile`, a load that follows at once does it.
     bool updateHolds(bool compile = true);
-    // When the next touch hold ends, on the service clock.
+    // When the next touch ends by itself, on the service clock.
     std::optional<std::uint64_t> nextRelease() const;
 
     // EditHistory::Companion
     std::function<void()> saved() override;
 
   private:
+    // An envelope the pass writes. What it wrote runs from where it `entered` the curve to
+    // `seconds`, without a gap; a loop's wrap or a seek starts another stretch.
     struct Written {
-        double startSeconds = 0, lastSeconds = 0, lastValue = 0;
+        double seconds = 0, value = 0;
+        std::shared_ptr<const model::Envelope> before;  // as the stretch began
+        double beforeValue = 0;                         // the control's own value then
+        bool entered = false;                           // the stretch has its first point
         bool touched = false;      // by a move; write mode is in the pass from its start
         std::uint64_t lastMs = 0;  // service clock of the last move
+        cmd::Origin origin;        // who made it
+        bool hand = false;         // by a drag in the interface
+        int wraps = 0;             // of the loop, since `seconds`
     };
     bool playing() const;
+    bool hand() const { return handDown && handDown(); }
+    double controlValue(const model::Session& s, const model::EnvTarget& target) const;
+    double follow(double seconds);
     std::vector<model::EnvTarget> holds() const;
+    bool held(const Written& written) const;  // a touch's control
+    std::vector<model::Id> written();
+
+    void move(const model::EnvTarget& target, double value, double seconds, bool now);
+    static void begin(Written& written, double seconds);
+    void enter(model::Id envelope, Written& written);
+    void rest(model::Id envelope, Written& written, double seconds);
+    void fill(model::Id envelope, Written& written, double seconds);
+    void leave(model::Id envelope, const Written& written);
+    // write(), recorded as the env.write.commit a merge replays: what the pass computed from the
+    // transport cannot be computed again on another branch.
+    void writeStep(model::Id envelope, double after, double through,
+                   const std::vector<model::EnvPoint>& points);
+    Status finish(std::vector<model::Id> envelopes,
+                  const std::function<void(model::Id, Written&)>& each);
 
     const AppEnv& env_;
     EditHistory& history_;
+    Client& client_;
     Engine* engine_ = nullptr;
     std::map<model::Id, Written> pass_;  // by envelope
+    double followed_ = 0;                // where the transport was last seen
 };
 }  // namespace supple::engine

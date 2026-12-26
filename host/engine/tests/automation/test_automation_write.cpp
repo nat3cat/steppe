@@ -5,7 +5,9 @@
 #include <supple/test/result.h>
 
 #include <algorithm>
+#include <cmath>
 
+#include "../../../clap-host/tests/gain_control.h"
 #include "app_rig.h"
 
 using namespace app_test;
@@ -28,6 +30,62 @@ struct Playing : AppRig {
         REQUIRE(app->commitTransaction(txn));
     }
 };
+
+// Song and clock run together, and the app is served as its loop would: every block of 10 ms.
+struct Performing : Playing {
+    std::uint64_t now = 10'000;
+    const model::Id lane{model::Kind::Envelope, 1};
+    bool down = false;  // the mouse button
+    Performing() {
+        app->setFixedClock(now);
+        app->automation().handDown = [this] { return down; };
+    }
+    void play(double seconds) {
+        for (int i = 0; i < static_cast<int>(std::lround(seconds * 100)); ++i) {
+            backend.run(1);
+            app->setFixedClock(now += 10);
+            app->tick();
+        }
+    }
+    // A mouse on a control of the interface: its moves have a gesture.
+    void drag(const char* args, const char* gesture = "mixer:tr_1:1") {
+        down = true;
+        run("track.set", args, cmd::Origin::gui("gui", gesture));
+    }
+    void drop() { down = false; }
+    void lane120(std::string_view points) {
+        run("track.add");
+        run("env.add", std::string(R"({"track":"tr_1","param":"volume","points":)") +
+                           std::string(points) + "}");
+        run("env.set", R"({"env":"en_1","mode":"touch"})");
+        start();
+        run("transport.play");
+    }
+    double at(const std::vector<model::EnvPoint>& points, double seconds) {
+        const auto& head = app->head();
+        const auto timebase = head.envelopes.find(lane)->timebase;
+        return model::EnvCurve(points, *head.timeMap, timebase)
+            .at(timebase == model::Timebase::Time ? seconds : head.timeMap->beatAt(seconds), 99);
+    }
+    // The lane plays `value` in [from, to], or what `before` did there.
+    void plays(double from, double to, double value) {
+        for (int i = 0; i <= 50; ++i) {
+            const double t = from + (to - from) * i / 50;
+            CAPTURE(t);
+            CHECK(at(points(lane), t) == doctest::Approx(value));
+        }
+    }
+    void playsAs(const std::vector<model::EnvPoint>& before, double from, double to,
+                 double tolerance = 1e-6) {
+        for (int i = 0; i <= 200; ++i) {
+            const double t = from + (to - from) * i / 200;
+            CAPTURE(t);
+            CHECK(std::abs(at(points(lane), t) - at(before, t)) < tolerance);
+        }
+    }
+};
+// The way into a written stretch and out of it: a thousandth of a beat.
+constexpr double kEdge = 0.0006;
 }  // namespace
 
 TEST_CASE_FIXTURE(Playing, "a rack knob's and a take's envelope are never written into") {
@@ -86,4 +144,197 @@ TEST_CASE_FIXTURE(Playing,
     CHECK(std::any_of(written.begin(), written.end(), [](const auto& p) {
         return p.pos == doctest::Approx(4) && p.value == -20;  // held to the stop at 2 s
     }));
+}
+
+TEST_CASE_FIXTURE(Performing, "touch gives the curve back after each touch of a pass") {
+    lane120(
+        R"([{"beat":0,"value":-6},{"beat":5,"value":-10},{"beat":7,"value":-20},{"beat":9,"value":-3},{"beat":16,"value":-12}])");
+    const auto before = points(lane);
+    play(1);
+    run("track.set", R"({"track":"tr_1","volume_db":-30})");
+    play(0.05);
+    run("track.set", R"({"track":"tr_1","volume_db":-32})");
+    play(2);  // half a second on, the curve is back
+    CHECK(app->engine()->writeHolds().empty());
+    run("track.set", R"({"track":"tr_1","volume_db":-40})");
+    play(1);
+    run("transport.stop");
+    playsAs(before, 0, 1 - kEdge);
+    CHECK(at(points(lane), 1) == doctest::Approx(-30));
+    plays(1.05, 1.55, -32);
+    playsAs(before, 1.55 + kEdge, 3.05 - kEdge);
+    plays(3.05, 3.55, -40);
+    playsAs(before, 3.55 + kEdge, 10);
+}
+
+TEST_CASE_FIXTURE(Performing, "a lane with one point is flat again after a touch") {
+    lane120(R"([{"beat":0,"value":-6}])");
+    play(1);
+    run("track.set", R"({"track":"tr_1","volume_db":-20})");
+    play(2);
+    run("transport.stop");
+    plays(0, 1 - kEdge, -6);
+    plays(1, 1.5, -20);
+    plays(1.5 + kEdge, 20, -6);
+}
+
+TEST_CASE_FIXTURE(Performing, "a touch leaves the shape of the curve it interrupts") {
+    for (const char* shape : {"slow", "fast_start", "fast_end", "bezier"}) {
+        CAPTURE(shape);
+        Performing rig;
+        rig.lane120(std::string(R"([{"beat":0,"value":0,"tension":0.8,"shape":")") + shape +
+                    R"("},{"beat":8,"value":-40}])");
+        const auto before = rig.points(lane);
+        rig.play(1);
+        rig.run("track.set", R"({"track":"tr_1","volume_db":3})");
+        rig.play(1);
+        rig.run("transport.stop");
+        const double tolerance = std::string_view(shape) == "slow" ? 0.041 : 1e-6;
+        rig.playsAs(before, 0, 1 - kEdge, tolerance);
+        rig.plays(1, 1.5, 3);
+        rig.playsAs(before, 1.5 + kEdge, 5, tolerance);
+    }
+}
+
+TEST_CASE_FIXTURE(Performing,
+                  "a fader the mouse holds still stays written, and one undo takes it back") {
+    lane120(
+        R"([{"beat":0,"value":-6},{"beat":3,"value":-10},{"beat":4,"value":-2},{"beat":12,"value":-6}])");
+    const auto before = points(lane);
+    play(1);
+    drag(R"({"track":"tr_1","volume_db":-20})");
+    play(0.1);
+    drag(R"({"track":"tr_1","volume_db":-24})");
+    play(1.5);  // far longer than a touch without a hand lasts
+    CHECK(app->engine()->writeHolds().size() == 1);
+    CHECK_FALSE(app->nextServiceDeadline());
+    drop();
+    CHECK(app->nextServiceDeadline());
+    play(1);
+    CHECK(app->engine()->writeHolds().empty());
+    run("transport.stop");
+    playsAs(before, 0, 1 - kEdge);
+    plays(1.1, 2.6, -24);
+    playsAs(before, 2.62, 8);
+    run("history.undo");
+    CHECK(points(lane) == before);
+}
+
+TEST_CASE_FIXTURE(Performing, "moves far apart are written as the steps they were heard as") {
+    for (const char* mode : {"touch", "latch"}) {
+        CAPTURE(mode);
+        Performing rig;
+        rig.lane120(R"([{"beat":0,"value":-6}])");
+        rig.run("env.set", std::string(R"({"env":"en_1","mode":")") + mode + "\"}");
+        rig.play(1);
+        rig.run("track.set", R"({"track":"tr_1","volume_db":-20})");
+        rig.play(0.4);
+        rig.run("track.set", R"({"track":"tr_1","volume_db":-30})");
+        rig.play(0.4);
+        rig.run("transport.stop");
+        rig.plays(1, 1.4 - kEdge, -20);
+        rig.plays(1.4, 1.8, -30);
+    }
+}
+
+TEST_CASE_FIXTURE(Performing, "a touch over the loop's end writes both sides and no more") {
+    lane120(
+        R"([{"beat":0,"value":-6},{"beat":3,"value":-10},{"beat":5,"value":-2},{"beat":12,"value":-6}])");
+    run("transport.loop", R"({"start_seconds":1,"end_seconds":3})");
+    const auto before = points(lane);
+    play(2.8);
+    drag(R"({"track":"tr_1","volume_db":-20})");
+    play(0.5);  // to 1.3 s in the next round
+    drop();
+    play(0.1);
+    playsAs(before, 0, 1 - kEdge);
+    plays(1, 1.3, -20);
+    playsAs(before, 1.32, 2.8 - kEdge);
+    plays(2.8, 3, -20);
+    playsAs(before, 3 + kEdge, 8);
+    // Held for more than a round, it is in all of it.
+    drag(R"({"track":"tr_1","volume_db":-24})", "mixer:tr_1:2");
+    play(4.5);
+    drop();
+    play(0.1);
+    playsAs(before, 0, 1 - kEdge);
+    plays(1, 3, -24);
+    playsAs(before, 3 + kEdge, 8);
+    CHECK(points(lane).size() < 24);  // a round leaves nothing behind
+    run("transport.stop");
+}
+
+TEST_CASE_FIXTURE(Performing, "a seek in a latch pass leaves what it jumps over") {
+    lane120(
+        R"([{"beat":0,"value":-6},{"beat":6,"value":-10},{"beat":10,"value":-2},{"beat":20,"value":-6}])");
+    run("env.set", R"({"env":"en_1","mode":"latch"})");
+    const auto before = points(lane);
+    play(1);
+    run("track.set", R"({"track":"tr_1","volume_db":-20})");
+    play(0.5);
+    run("transport.seek", R"({"seconds":6})");
+    play(0.5);
+    run("track.set", R"({"track":"tr_1","volume_db":-30})");
+    play(0.5);
+    run("transport.stop");
+    playsAs(before, 0, 1 - kEdge);
+    plays(1, 1.5, -20);
+    playsAs(before, 1.52, 6 - kEdge);
+    plays(6, 6.5 - kEdge, -20);
+    plays(6.5, 7, -30);
+}
+
+TEST_CASE_FIXTURE(Performing, "undo while a control is touched forgets the touch") {
+    lane120(R"([{"beat":0,"value":-6},{"beat":8,"value":-10}])");
+    const auto before = points(lane);
+    play(1);
+    drag(R"({"track":"tr_1","volume_db":-20})");
+    play(0.2);
+    run("history.undo");
+    CHECK(points(lane) == before);
+    drop();
+    play(1);
+    run("transport.stop");
+    CHECK(points(lane) == before);
+}
+
+TEST_CASE_FIXTURE(Performing, "a merge replays a touch with the curve it gave back") {
+    lane120(R"([{"beat":0,"value":0,"shape":"slow"},{"beat":8,"value":-40}])");
+    run("transport.stop");
+    REQUIRE(app->history().store().createBranch("ride", "main"));
+    REQUIRE(app->history().switchBranch("ride"));
+    run("transport.play");
+    play(1);
+    run("track.set", R"({"track":"tr_1","volume_db":3})");
+    play(1);
+    run("transport.stop");
+    const auto written = points(lane);
+    REQUIRE(app->history().switchBranch("main"));
+    run("track.add");
+    run("branch.merge", R"({"from":"ride"})");
+    CHECK(points(lane) == written);
+}
+
+TEST_CASE_FIXTURE(Performing, "a plug-in's knob gives its curve back where it is let go") {
+    run("track.add");
+    run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.fixed-gain"})");
+    run("env.add",
+        R"({"fx":"fx_1","param":"0","points":[{"beat":0,"value":0.2},{"beat":3,"value":0.9},{"beat":16,"value":0.4}]})");
+    run("env.set", R"({"env":"en_1","mode":"touch"})");
+    const auto before = points(lane);
+    start();
+    run("transport.play");
+    play(1);
+    const auto* plugin = app->instanceOf({model::Kind::Fx, 1})->raw();
+    const auto* control = supple::test::gainControlOf(plugin);
+    REQUIRE(control);
+    control->hand(plugin, -20, 1);
+    play(0.8);  // it holds the knob for longer than a touch without a hand lasts
+    control->hand(plugin, -20, 2);
+    play(1);
+    run("transport.stop");
+    const double hand = 40.0 / 72;  // -20 dB of -60..12
+    playsAs(before, 0, 1 - kEdge);
+    plays(1.02, 1.78, hand);
+    playsAs(before, 1.84, 10);
 }

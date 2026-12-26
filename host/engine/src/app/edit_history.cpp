@@ -17,6 +17,11 @@ std::string originText(const cmd::Origin& o) {
     if (!o.agent.empty()) s += "/" + o.agent;
     return s;
 }
+
+// Scoped by origin, so two clients' gestures never merge into one step.
+std::string gestureKey(const cmd::Origin& origin) {
+    return origin.gesture.empty() ? std::string() : originText(origin) + "|" + origin.gesture;
+}
 }  // namespace
 
 void EditHistory::replace(model::VersionStore store) {
@@ -37,12 +42,21 @@ Result<std::uint64_t> EditHistory::begin(const cmd::Origin& origin, std::string_
             "history.nested", "a transaction is already open", {},
             "commit or roll back the open transaction before beginning another transaction");
     model::TxnRecord record{std::string(label), originText(origin), {}, {}};
-    // Scoped by origin, so two clients' gestures never merge into one step.
-    if (!origin.gesture.empty()) record.coalesceKey = record.origin + "|" + origin.gesture;
-    open_.reset(new Open{
-        ++lastId_, model::EditTxn(head(), store_->nextVersion()), std::move(record), {}, {}});
+    record.coalesceKey = gestureKey(origin);
+    open_.reset(new Open{.id = ++lastId_,
+                         .origin = origin,
+                         .txn = model::EditTxn(head(), store_->nextVersion()),
+                         .record = std::move(record)});
     for (Companion* companion : companions_) open_->companions.push_back(companion->saved());
     return open_->id;
+}
+
+Result<std::uint64_t> EditHistory::beginEnd(const cmd::Origin& origin, std::string_view label) {
+    const auto key = gestureKey(origin);
+    const model::Version* last = store_->version(head().version);
+    const std::string joined =
+        last && !key.empty() && last->txn.coalesceKey == key ? last->txn.label : std::string(label);
+    return begin(origin, joined);
 }
 
 Result<std::uint64_t> EditHistory::commit(Open& open) {
@@ -173,7 +187,7 @@ Result<model::Replayed> EditHistory::replay(const cmd::Registry& registry,
             history.replaying_ = replaying;
         }
     } aside{*this, std::exchange(open_, nullptr), std::exchange(replaying_, &recorded)};
-    open_.reset(new Open{0, model::EditTxn(base, version), {}, {}, {}});
+    open_.reset(new Open{.txn = model::EditTxn(base, version)});
     if (!model::warpsAsNow(recorded.minor)) open_->txn.copiesStandAlone();
     const auto run = [&]() -> Result<model::Replayed> {
         for (std::size_t k = 0; k < recorded.size; ++k) {

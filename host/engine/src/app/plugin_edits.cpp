@@ -378,7 +378,7 @@ void PluginEdits::follow(const PluginOutput& output) {
     const Param param{output.fx, output.event.paramId};
     if (output.event.kind == Kind::GestureBegin) begin(param);
     if (output.event.kind == Kind::ParamValue && global(output.event)) move(param, output);
-    if (output.event.kind == Kind::GestureEnd) end(param);
+    if (output.event.kind == Kind::GestureEnd) end(param, output.timelineSample);
 }
 
 void PluginEdits::begin(const Param& param) {
@@ -413,10 +413,11 @@ void PluginEdits::move(const Param& param, const PluginOutput& output) {
     if (alone || movement.ended) apply(param, movements_.extract(param).mapped());
 }
 
-void PluginEdits::end(const Param& param) {
+void PluginEdits::end(const Param& param, std::int64_t timelineSample) {
     auto movement = movements_.extract(param);
     if (!movement) return;
     movement.mapped().ended = true;
+    movement.mapped().endedAt = timelineSample;
     apply(param, movement.mapped());
 }
 
@@ -577,22 +578,28 @@ Status PluginEdits::commit(const Param& param, const Movement& movement, bool to
     if (!step) return step.error();
     history_.txn().put<model::FxInstance>(id, next);
     if (state) history_.txn().putBlob(*next.state, std::move(state));
-    if (const Engine* engine = host_.engine(); engine && writes)
+    const auto inUnit = [&](double plain) {
+        return at.semantic ? params::fromClap(at.semantic->spec, plain) : plain;
+    };
+    if (const Engine* engine = host_.engine(); engine && writes) {
+        const auto secondsAt = [&](std::int64_t sample) {
+            return static_cast<double>(sample) / engine->config().sampleRate;
+        };
         for (const auto& output : movement.recording) {
             const auto recorded = unmodulated(output.event.value);
-            const double seconds =
-                static_cast<double>(output.timelineSample) / engine->config().sampleRate;
+            const double seconds = secondsAt(output.timelineSample);
             if (!recorded || !std::isfinite(seconds) || seconds < 0) continue;
-            const double physical =
-                at.semantic ? params::fromClap(at.semantic->spec, *recorded) : *recorded;
+            const double physical = inUnit(*recorded);
             for (const auto& e : before.envelopes)
                 if (named(e.value->target))
                     automation_.recordAt(id, e.value->target.param, physical, seconds);
         }
-    if (movement.ended)
-        for (const auto& e : before.envelopes)
-            if (named(e.value->target) && e.value->mode == model::EnvMode::Touch)
-                automation_.release(e.id);
+        if (movement.begun && movement.ended && !movement.recording.empty())
+            for (const auto& e : before.envelopes)
+                if (named(e.value->target) && e.value->mode == model::EnvMode::Touch)
+                    automation_.letGo(e.id, secondsAt(movement.endedAt.value_or(
+                                                movement.recording.back().timelineSample)));
+    }
     // For a merge to replay. The edit itself runs no setter: the plug-in holds the value already.
     auto args = json::Value::object({{"fx", id.str()}, {"values", json::Value::object()}});
     args["values"][at.key] = std::move(set);

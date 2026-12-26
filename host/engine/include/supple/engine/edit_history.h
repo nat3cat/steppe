@@ -74,6 +74,11 @@ class EditHistory {
     bool open() const { return open_ != nullptr; }
     model::EditTxn& txn();
     Result<std::uint64_t> begin(const cmd::Origin& origin, std::string_view label);
+    // As begin(), for work that ends the gesture of `origin`: it joins the gesture's step, under
+    // that step's label. `label` is for when another edit came in between.
+    Result<std::uint64_t> beginEnd(const cmd::Origin& origin, std::string_view label);
+    // Who opened the open transaction.
+    const cmd::Origin& origin() const { return open_->origin; }
     // Records one version, or none when nothing changed. A failure undoes the transaction.
     Status commit(std::uint64_t id);
     void rollback(std::uint64_t id);
@@ -113,6 +118,7 @@ class EditHistory {
   private:
     struct Open {
         std::uint64_t id = 0;
+        cmd::Origin origin;
         model::EditTxn txn;
         model::TxnRecord record;
         std::vector<std::function<void()>> undo;        // onRollback's

@@ -123,7 +123,8 @@ class EngineApp : public cmd::Host,
                   private TransportControl::Client,
                   private SyncFollower::Client,
                   private FxQueries::Client,
-                  private PluginEdits::Client {
+                  private PluginEdits::Client,
+                  private AutomationWriter::Client {
   public:
     static Result<std::unique_ptr<EngineApp>> create(AppOptions options,
                                                      model::Project project = {});
@@ -596,7 +597,11 @@ class EngineApp : public cmd::Host,
         [this](std::string_view topic, json::Value payload) { emit(topic, std::move(payload)); }};
     EditHistory history_{env_, *this};
     LaunchCaptures captures_{history_};
-    AutomationWriter automation_{env_, history_};
+    AutomationWriter automation_{env_, history_, *this};
+    // AutomationWriter::Client
+    model::EvenScale evenScale(const model::Session& s, const model::EnvTarget& target) override;
+    std::optional<double> ownValue(const model::Session& s,
+                                   const model::EnvTarget& target) override;
     TransportControl transport_{env_, automation_, *this};
     SyncFollower sync_{env_, transport_, *this};
     // TransportControl::Client

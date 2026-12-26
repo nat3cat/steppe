@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// An envelope's own points read as the curve they play, and cut without changing it: for a pass
+// that writes into a curve and gives it back, and for automation that moves along the song.
+#pragma once
+
+#include <functional>
+#include <optional>
+#include <vector>
+
+#include "supple/model/session.h"
+
+namespace supple::model {
+
+// Where a parameter moves evenly from one point to the next: its normalized range (ADR-0010).
+// Empty where the value itself does.
+struct EvenScale {
+    std::function<double(double)> to, from;
+};
+
+// Between two points the value moves evenly in time, whatever the tempo does there. Refers to the
+// points and the map it is given.
+class EnvCurve {
+  public:
+    EnvCurve(const std::vector<EnvPoint>& points, const time::TimeMap& map, Timebase timebase,
+             EvenScale scale = {})
+        : points_(points), map_(map), timebase_(timebase), scale_(std::move(scale)) {}
+
+    // The value from `pos` on, and the one the curve arrives there with: a step has two.
+    double at(double pos, double fallback) const;
+    double before(double pos, double fallback) const;
+    // Points that play from `from` to `to` what the curve plays there: the first lies at `from`,
+    // the last at `to`. A cut S-shape is within a thousandth of its segment's change, every other
+    // shape exact. None without points.
+    std::vector<EnvPoint> piece(double from, double to) const;
+
+  private:
+    double seconds(double pos) const;
+    double position(double seconds) const;
+    double along(const EnvPoint& a, const EnvPoint& b, double t) const;
+    void crop(std::vector<EnvPoint>& out, const EnvPoint& a, const EnvPoint& b, double lo,
+              double hi) const;
+
+    const std::vector<EnvPoint>& points_;
+    const time::TimeMap& map_;
+    Timebase timebase_;
+    EvenScale scale_;
+};
+
+// The value that a strip's, a send's or a VCA's control, or the master's playrate, has itself, in
+// its envelope's unit. A plug-in's parameter and a rack's knob are not a session's to know.
+double mixerValue(const Session& s, const EnvTarget& target);
+
+}  // namespace supple::model

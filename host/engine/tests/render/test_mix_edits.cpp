@@ -586,13 +586,18 @@ TEST_CASE("a touch pass lets go of a level half a second after its last write") 
     CHECK_FALSE(h.app->nextServiceDeadline());
 }
 
-TEST_CASE("a touch release compiles its stale curve when another strip moves") {
+TEST_CASE("another strip's move does not end a touch that is due: the next service does") {
+    // Only the service writes where the touch ended and compiles the curve that plays from there.
     WriteHost h("touch");
     h.run("track.add");
     h.fader(-6);
     const auto generation = h.engine().planGeneration();
     h.app->setFixedClock(10'500);
     h.run("track.set", R"({"track":"tr_2","volume_db":-3})");
+    CHECK(h.engine().writeHolds() == std::vector<model::EnvTarget>{kHeld});
+    CHECK(h.engine().planGeneration() == generation);
+    REQUIRE(h.app->nextServiceDeadline());
+    h.app->tick();
     CHECK(h.engine().writeHolds().empty());
     CHECK(h.engine().planGeneration() == generation + 1);
     h.app->tick();

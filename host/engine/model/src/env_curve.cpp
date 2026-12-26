@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "supple/model/env_curve.h"
+
+#include <algorithm>
+
+#include "supple/model/env_shape.h"
+
+namespace supple::model {
+namespace {
+auto firstAfter(const std::vector<EnvPoint>& points, double pos) {
+    return std::upper_bound(points.begin(), points.end(), pos,
+                            [](double x, const EnvPoint& p) { return x < p.pos; });
+}
+auto firstFrom(const std::vector<EnvPoint>& points, double pos) {
+    return std::lower_bound(points.begin(), points.end(), pos,
+                            [](const EnvPoint& p, double x) { return p.pos < x; });
+}
+}  // namespace
+
+double EnvCurve::seconds(double pos) const {
+    return timebase_ == Timebase::Time ? pos : map_.secondsAt(pos);
+}
+
+double EnvCurve::position(double seconds) const {
+    return timebase_ == Timebase::Time ? seconds : map_.beatAt(seconds);
+}
+
+double EnvCurve::along(const EnvPoint& a, const EnvPoint& b, double t) const {
+    if (t <= 0) return a.value;
+    if (t >= 1) return a.shape == PointShape::Square ? a.value : b.value;
+    const double moved = shapeCurve(a.shape, a.tension, t);
+    if (moved == 0) return a.value;
+    if (!scale_.to) return a.value + (b.value - a.value) * moved;
+    const double from = scale_.to(a.value), to = scale_.to(b.value);
+    return scale_.from(from + (to - from) * moved);
+}
+
+double EnvCurve::at(double pos, double fallback) const {
+    if (points_.empty()) return fallback;
+    const auto next = firstAfter(points_, pos);
+    if (next == points_.begin()) return next->value;
+    const EnvPoint& a = *std::prev(next);
+    if (next == points_.end()) return a.value;
+    const double from = seconds(a.pos), to = seconds(next->pos);
+    return along(a, *next, (seconds(pos) - from) / (to - from));
+}
+
+double EnvCurve::before(double pos, double fallback) const {
+    if (points_.empty()) return fallback;
+    const auto next = firstFrom(points_, pos);
+    if (next == points_.begin()) return next->value;
+    const EnvPoint& a = *std::prev(next);
+    if (next == points_.end()) return a.value;
+    if (next->pos == pos) return along(a, *next, 1);
+    const double from = seconds(a.pos), to = seconds(next->pos);
+    return along(a, *next, (seconds(pos) - from) / (to - from));
+}
+
+// The part of the segment from `a` to `b` between `lo` and `hi`, without its last point.
+void EnvCurve::crop(std::vector<EnvPoint>& out, const EnvPoint& a, const EnvPoint& b, double lo,
+                    double hi) const {
+    if (lo <= a.pos && hi >= b.pos) return out.push_back(a);
+    if (a.shape == PointShape::Linear || a.shape == PointShape::Square) {
+        const double from = seconds(a.pos), to = seconds(b.pos);
+        return out.push_back({lo, along(a, b, (seconds(lo) - from) / (to - from)), a.shape});
+    }
+    const double from = seconds(a.pos), length = seconds(b.pos) - from;
+    const auto moved = [&](double t) {
+        return shapeCurve(a.shape, a.tension, std::clamp(t, 0.0, 1.0));
+    };
+    // A piece of a quadratic is a quadratic, and its middle says which. The S-shape is a cubic:
+    // a piece of width w misses it by at most a tenth of w cubed.
+    const auto fit = [&](auto&& self, double x, double y, double pos) -> void {
+        if (const double w = y - x; a.shape == PointShape::Slow && w * w * w > 0.01) {
+            const double middle = (x + y) / 2;
+            self(self, x, middle, pos);
+            return self(self, middle, y, position(from + middle * length));
+        }
+        EnvPoint point{pos, along(a, b, x)};
+        if (const double change = moved(y) - moved(x); change != 0) {
+            point.shape = PointShape::Bezier;
+            point.tension = std::clamp(4 * (moved((x + y) / 2) - moved(x)) / change - 2, -1.0, 1.0);
+        }
+        out.push_back(point);
+    };
+    fit(fit, (seconds(lo) - from) / length, (seconds(hi) - from) / length, lo);
+}
+
+std::vector<EnvPoint> EnvCurve::piece(double from, double to) const {
+    std::vector<EnvPoint> out;
+    if (points_.empty()) return out;
+    auto next = firstAfter(points_, from);
+    const auto end = firstFrom(points_, to);
+    const auto segment = [&](std::vector<EnvPoint>::const_iterator a, double lo) {
+        const auto b = std::next(a);
+        if (b == points_.end())
+            out.push_back({lo, a->value, a->shape, a->tension});
+        else if (b->pos > a->pos)
+            crop(out, *a, *b, lo, std::min(to, b->pos));
+        else
+            out.push_back(*a);  // the left side of a step
+    };
+    if (next == points_.begin())
+        out.push_back({from, next->value});
+    else
+        segment(std::prev(next), from);
+    for (; next < end; ++next) segment(next, next->pos);
+    out.push_back({to, before(to, 0)});
+    return out;
+}
+
+double mixerValue(const Session& s, const EnvTarget& t) {
+    if (t.object == kMaster && t.param == "playrate") return s.project->playrate.rate;
+    if (const Track* track = s.tracks.find(t.object))
+        return t.param == "volume"      ? track->volumeDb
+               : t.param == "pan"       ? track->pan
+               : t.param == "width"     ? track->width
+               : t.param == "pan_left"  ? track->panLeft
+               : t.param == "pan_right" ? track->panRight
+               : t.param == "pan_boost" ? (panLawOf(*s.project, *track).boost ? 1.0 : 0.0)
+                                        : (track->mute ? 1.0 : 0.0);
+    if (const TrackGroup* group = s.groups.find(t.object); group && group->vca)
+        return t.param == "volume" ? group->vca->volumeDb : (group->vca->mute ? 1.0 : 0.0);
+    if (const Route* route = s.routes.find(t.object))
+        return t.param == "volume" ? route->volumeDb
+               : t.param == "pan"  ? route->pan.percent.value_or(0.0)
+                                   : (route->mute ? 1.0 : 0.0);
+    return 0.0;
+}
+
+}  // namespace supple::model

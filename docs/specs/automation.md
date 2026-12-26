@@ -90,15 +90,27 @@ next event would undo them.
 
 A pass runs from play to pause or stop. Moves of a control whose envelope is in a writing mode go into that
 envelope and make one undo step for each gesture. Times are kept in seconds and converted to the envelope's
-own unit when they are stored, so a pass across a tempo change lands where it was heard. An erase removes the
-points after the previous move up to and including the present one.
+own unit when they are stored, so a pass across a tempo change lands where it was heard.
+
+**A touch changes only the stretch it was held for.** Around that stretch the old curve plays as it did:
+
+- The stretch begins with a step from the curve's value to the control's and ends with a step back, each
+  1/1000 beat wide. A segment that a stretch cuts keeps its course: `model::EnvCurve::piece` splits a curved one
+  into points that play the same.
+- Inside the stretch the old points go, and moves less than 100 ms apart are joined by straight lines. A longer
+  gap is a rest: the value holds, and the next move is a step.
+- The loop's end and a seek end the stretch as letting go does, and a new one begins where playback goes on. So
+  a control held through a loop writes the loop, and what lies outside it stays.
+- Letting go belongs to the drag's undo step, or is a step of its own where nothing was dragged (a learned
+  controller, a command).
+- In latch and write the last value stays up to the stop, and from there the curve goes to its next old point.
 
 **While a control is written you hear the control, not the curve.** This is a hold. It is a flag that the plan
 reads beside the value, so neither starting one nor adding points under it compiles anything.
 
 | mode | the hold ends |
 | --- | --- |
-| touch | 500 ms after the last move; for a plug-in's own knob, when the plug-in reports its release |
+| touch | for a drag, when the mouse button comes up; for a plug-in's own knob, when the plug-in reports its release; else 500 ms after the last move |
 | latch, write | when the pass ends |
 
 - Held are level, pan, width, the dual positions, compensation, a send's level and pan, a VCA's level and

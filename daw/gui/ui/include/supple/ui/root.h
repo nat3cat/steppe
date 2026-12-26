@@ -115,6 +115,7 @@ class Root {
     // under it); empty before any pointer event.
     std::optional<Point> lastPointer() const { return lastPointer_; }
     void capture(Node* node);
+    bool captures() const { return captured_ != nullptr; }  // a button is down on something here
     // Release focus and cancel a captured gesture inside a hidden subtree.
     void releaseWithin(const Node* subtree);
     void forget(Node* node);  // a node is going away

@@ -151,17 +151,22 @@ TEST_CASE_FIXTURE(
     const double stopBeat = run("transport.get")["beat"].asDouble();
     run("transport.stop");
 
-    // Touch: the hold point before the first write, then the written values.
+    // Touch: the hold point before the first write, each value from its move to the next one, and
+    // the curve again where the transport stopped.
     const auto vol = points("en_1");
-    REQUIRE(vol.size() == 4);  // 0 dB start point, hold, -12, -20
+    REQUIRE(vol.size() == 7);  // the start point, hold, -12, held, -20, held, back
     CHECK(vol[1].value == doctest::Approx(-6));
     CHECK(vol[2].value == doctest::Approx(-12));
-    CHECK(vol[3].value == doctest::Approx(-20));
+    CHECK(vol[3].value == doctest::Approx(-12));
+    CHECK(vol[4].value == doctest::Approx(-20));
+    CHECK(vol[5].value == doctest::Approx(-20));
+    CHECK(vol[6].value == doctest::Approx(-6));
     CHECK(vol[2].pos > 0.4);
-    CHECK(vol[3].pos > vol[2].pos);
+    CHECK(vol[4].pos > vol[2].pos + 0.4);
+    CHECK(vol[5].pos >= stopBeat - 1e-6);
     // Latch: holds the last value to where the transport stopped.
     const auto pan = points("en_2");
-    REQUIRE(pan.size() == 5);
+    REQUIRE(pan.size() == 6);
     CHECK(pan.back().value == doctest::Approx(40));
     CHECK(pan.back().pos >= stopBeat - 1e-6);
     CHECK(pan.back().pos > pan[pan.size() - 2].pos);
@@ -194,6 +199,7 @@ TEST_CASE("automation timebases govern evaluation erasure guards and stop holds"
                     {0, -6}, {1.25 * domain, -16}, {1.75 * domain, -18}, {2.75 * domain, -21}};
             });
             REQUIRE(app->commitTransaction(setup));
+            app->setFixedClock(10'000);
             DummyBackend backend({.mode = DummyBackend::Mode::Manual});
             REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = 480},
                                      {.anticipative = false}));
@@ -206,12 +212,16 @@ TEST_CASE("automation timebases govern evaluation erasure guards and stop holds"
                     return p.pos > .99 * domain && p.pos < domain;
                 });
                 CHECK(hold != points.end());
-                if (hold != points.end()) CHECK(hold->value == doctest::Approx(-14));
+                if (hold != points.end())  // on the curve that was there
+                    CHECK(hold->value == doctest::Approx(-6 - 8 * hold->pos / domain));
             }
             backend.run(50);
             if (mode != model::EnvMode::Write)
                 rig.run("track.set", R"({"track":"tr_1","volume_db":-20})");
-            backend.run(50);
+            backend.run(10);
+            app->setFixedClock(10'500);
+            app->tick();  // a touch ends here
+            backend.run(40);
             rig.run("transport.stop", "{}");
             const auto& points = app->head().envelopes.find(env)->points;
             auto has = [&](double pos, double value) {
@@ -223,6 +233,7 @@ TEST_CASE("automation timebases govern evaluation erasure guards and stop holds"
             CHECK_FALSE(has(1.25 * domain, -16));
             if (mode == model::EnvMode::Touch) {
                 CHECK(has(1.5 * domain, -20));
+                CHECK(has(1.6 * domain, -20));
                 CHECK_FALSE(has(2 * domain, -20));
                 CHECK(has(1.75 * domain, -18));
             } else {
@@ -260,7 +271,15 @@ TEST_CASE_FIXTURE(AppRig,
     app->tick();
     backend.run(1);
     app->tick();
-    CHECK(app->head().envelopes.find(env)->points.back().pos == doctest::Approx(128.0 / 48000));
+    // The gesture's last value, where the plug-in put it, and then the curve again.
+    const auto written = [&] {
+        const auto& points = app->head().envelopes.find(env)->points;
+        REQUIRE(points.size() > 2);
+        CHECK(points.back().value == 0);
+        return points[points.size() - 2];
+    };
+    CHECK(written().value == doctest::Approx(10));
+    CHECK(written().pos == doctest::Approx(128.0 / 48000));
     // The gesture's step says once what it wrote, and never as a whole envelope.
     const auto* step = app->versions().version(app->head().version);
     REQUIRE(step);
@@ -275,7 +294,8 @@ TEST_CASE_FIXTURE(AppRig,
     run("branch.switch", R"({"name":"main"})");
     run("track.set", R"({"track":"tr_1","name":"Unrelated"})");
     run("branch.merge", R"({"from":"timed"})");
-    CHECK(app->head().envelopes.find(env)->points.back().pos == doctest::Approx(128.0 / 48000));
+    CHECK(written().value == doctest::Approx(10));
+    CHECK(written().pos == doctest::Approx(128.0 / 48000));
 }
 
 TEST_CASE_FIXTURE(
@@ -310,8 +330,9 @@ TEST_CASE_FIXTURE(
         app->tick();
     }
     const auto& points = app->head().envelopes.find(env)->points;
-    REQUIRE(points.size() >= 2);
-    CHECK(points.back().value == doctest::Approx(10.0));
+    REQUIRE(points.size() > 2);
+    CHECK(points[points.size() - 2].value == doctest::Approx(10.0));
+    CHECK(points.back().value == 0);  // the knob is let go: the curve again
     for (const auto& point : points) {
         CHECK(point.value != doctest::Approx(9.0));  // nothing has the offset taken off
         CHECK(point.value != doctest::Approx(4.0));

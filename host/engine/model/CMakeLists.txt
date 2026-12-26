@@ -6,6 +6,7 @@ supple_add_library(model
     src/automation.cpp
     src/comp.cpp
     src/context.cpp
+    src/env_curve.cpp
     src/follow.cpp
     src/freeze.cpp
     src/groups.cpp
@@ -47,6 +48,7 @@ if(SUPPLE_BUILD_TESTS)
   supple_add_tests(model SOURCES
     tests/test_audio_warp.cpp
     tests/test_context.cpp
+    tests/test_env_curve.cpp
     tests/test_follow.cpp
     tests/test_freeze.cpp
     tests/test_groups.cpp

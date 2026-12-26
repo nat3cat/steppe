@@ -214,8 +214,12 @@ Result<TransportInfo> TransportControl::halt(bool rewind) {
 
 Result<TransportInfo> TransportControl::seek(double seconds) {
     SUPPLE_TRY(requireEngine());
+    const TransportState before = engine_->transport();
     SUPPLE_TRY(engine_->prepareSeek(seconds));
-    if (!engine_->transport().playing) playStart_ = seconds;
+    if (before.playing)
+        SUPPLE_TRY(automation_.relocated(before.seconds, seconds));
+    else
+        playStart_ = seconds;
     return settled();
 }
 

@@ -92,6 +92,7 @@ class PluginEdits {
         std::optional<PluginOutput> latest;
         std::vector<PluginOutput> recording;  // for the envelopes being written
         bool begun = false, ended = false;
+        std::optional<std::int64_t> endedAt;  // the timeline sample of the plug-in's gesture end
     };
     // What the engine played when it made a report.
     struct Source {
@@ -132,7 +133,7 @@ class PluginEdits {
     void follow(const PluginOutput& output);
     void begin(const Param& param);
     void move(const Param& param, const PluginOutput& output);
-    void end(const Param& param);
+    void end(const Param& param, std::int64_t timelineSample);
     void loseTrack();
     void wakeWhenHeard();
     bool losesEdit(const PluginOutput& output);

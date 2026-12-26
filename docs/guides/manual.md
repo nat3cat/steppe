@@ -819,11 +819,12 @@ To record moves, set the lane's mode and move the control while the song plays:
 
 | Mode | |
 |---|---|
-| **touch** | Writes while you hold it. The old curve returns half a second after you stop |
+| **touch** | Writes while you hold it. When you let go, the old curve returns |
 | **latch** | Writes from your first move until you stop the transport |
 | **write** | Writes from the start |
 
-You hear your hand while you write, not the old curve. A knob in a plug-in's own window works the same way.
+You hear your hand while you write, not the old curve. A knob in a plug-in's own window works the same way. A MIDI
+controller can't tell when you let go: half a second without a move counts.
 
 The lanes of a take's effects are on the item's track. They play only where that take does.
 

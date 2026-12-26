@@ -990,3 +990,60 @@ TEST_CASE("a short mixer scrolls as a bank and only its visible tracks accept dr
     CHECK(view->scroll() == 0);
     CHECK_FALSE(a->root.find("mixer.viewport.scroll")->visibleInTree());
 }
+
+TEST_CASE("a fader held still keeps its touch, and the old curve returns when it is let go") {
+    WholeApp a("touch-held", 1400, 900);
+    if (!a) return;
+    a.exec("track.add", R"({"name":"Vocal"})");
+    a.exec(
+        "env.add",
+        R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":-20},{"beat":64,"value":-20}]})");
+    a.exec("env.set", R"({"env":"en_1","mode":"touch"})");
+    a->actions.run("ui.mixer");
+    std::uint64_t now = 1'000'000;
+    a->app->setFixedClock(now);
+    engine::DummyBackend backend{engine::DummyBackend::Options{}};
+    const gui::test::EngineStop stop{*a->app};
+    REQUIRE(a->app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256}, {.workers = 0}));
+    const auto play = [&](int hundredths) {
+        for (; hundredths > 0; hundredths -= 10) {
+            REQUIRE(a->app->engine()->awaitRendered(19 * 256));
+            backend.run(19);  // 0.1 s
+            now += 100;
+            a->app->setFixedClock(now);
+            a.frame();
+        }
+    };
+    a.exec("transport.play");
+    play(50);
+
+    const ui::Node& fader = a.node("mixer.fader.tr_1");
+    ui::PointerEvent e;
+    e.button = 1;
+    e.pos = {fader.bounds().x + fader.bounds().w / 2, fader.bounds().y + fader.bounds().h / 2};
+    e.type = ui::PointerEvent::Type::Down;
+    a->root.pointer(e);
+    e.type = ui::PointerEvent::Type::Move;
+    e.pos.y += 20;
+    a->root.pointer(e);
+    a.frame();
+    const double level = a->app->head().tracks.find(*model::Id::parse("tr_1"))->volumeDb;
+    REQUIRE(level != -20);
+    const auto written = [&] { return a->app->head().envelopes.begin()->value->points; };
+    play(150);  // three times what ends a touch that nobody holds
+    CHECK(std::ranges::count_if(written(), [](const model::EnvPoint& p) {
+              return p.pos > 0 && p.pos < 64 && p.value == -20;
+          }) == 1);  // where the touch began
+
+    e.type = ui::PointerEvent::Type::Up;
+    a->root.pointer(e);
+    a.frame();
+    const auto points = written();
+    REQUIRE(points.size() >= 5);
+    // Held to the end of the drag, about two seconds in at 120 bpm, then the curve that was there.
+    const auto back = points.end() - 2;
+    CHECK(back->value == -20);
+    CHECK(back->pos == doctest::Approx(4).epsilon(0.05));
+    CHECK(std::prev(back)->value == level);
+    CHECK(points.back().value == -20);
+}

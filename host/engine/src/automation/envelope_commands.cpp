@@ -289,6 +289,8 @@ void addEnvAdd(cmd::Registry& registry) {
 void addEnvWriteCommit(cmd::Registry& registry) {
     struct WritePoint {
         double pos = 0, value = 0;
+        std::optional<model::PointShape> shape;  // linear, unless a cut curve goes on from here
+        std::optional<double> tension;
     };
     struct WriteArgs {
         std::string env;
@@ -309,6 +311,9 @@ void addEnvWriteCommit(cmd::Registry& registry) {
                         schema::arrayOf(schema::object<WritePoint>("env_write_point")
                                             .field("pos", &WritePoint::pos)
                                             .field("value", &WritePoint::value)
+                                            .field("shape", &WritePoint::shape,
+                                                   model::schemaOf<model::PointShape>())
+                                            .field("tension", &WritePoint::tension)
                                             .build()))
                  .build();
     c.run = [](const WriteArgs& a, Context& ctx) -> Result<Empty> {
@@ -316,7 +321,9 @@ void addEnvWriteCommit(cmd::Registry& registry) {
         auto id = existing<model::Envelope>(engine.view(), a.env, "/env");
         if (!id) return std::move(id).error();
         std::vector<model::EnvPoint> points;
-        for (const auto& p : a.points) points.push_back({p.pos, p.value});
+        for (const auto& p : a.points)
+            points.push_back({p.pos, p.value, p.shape.value_or(model::PointShape::Linear),
+                              p.tension.value_or(0)});
         engine.automation().write(*id, a.after, a.through, points);
         return Empty{};
     };
