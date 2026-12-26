@@ -9,9 +9,9 @@ struct Face {
 
     void select(int body) {
         material = body;
-        shadow = body == 0 ? 0x2c1b1b : (body == 1 ? 0x190f1d : (body == 2 ? 0x5d5353 : 0x172436));
-        patina = body == 0 ? 0xab5e2d : (body == 1 ? 0x6f4034 : (body == 2 ? 0xa79479 : 0x8299b6));
-        sun = body == 0 ? 0xffda8c : (body == 1 ? 0xe5a256 : (body == 2 ? 0xffedcc : 0xecffff));
+        shadow = body == 0 ? 0x2c1b1b : (body == 1 ? 0x190f1d : (body == 2 ? 0x17151f : 0x172436));
+        patina = body == 0 ? 0x954625 : (body == 1 ? 0x6f4034 : (body == 2 ? 0x443137 : 0x8299b6));
+        sun = body == 0 ? 0xf4c275 : (body == 1 ? 0xe5a256 : (body == 2 ? 0x845a4c : 0xecffff));
     }
 
     void brushed(Canvas& g, double radius, double turn, double shine) {
@@ -177,7 +177,7 @@ struct Frost {
     }
 
     void draw(Canvas& g, int material) {
-        const int ink = material == 2 ? 0x49312f : 0xebfdff;
+        const int ink = material == 2 ? 0xffe6ba : 0xebfdff;
         const double strength = material == 3 ? 0.89 : 0.59 + 0.391 * level;
         Array<double, 74> last, sine, other;
         const double jump = twoPi / 308.0;

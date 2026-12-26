@@ -45,10 +45,10 @@ void summits(Canvas& g, double x, double water, int layer, int ink) {
 
 void lake(Canvas& g, double x, double y, double wind, double glow) {
     const double reach = max(2.0, kViewHeight - y);
-    g.linearGradient(0, y, 0, y + reach * 0.9, 0x74c4bf, 0x061622);
+    g.linearGradient(0, y, 0, y + reach * 0.9, 0x549c9e, 0x061622);
     g.fillRect(0, y, kViewWidth, reach + 2);
     g.globalAlpha(0.56);
-    g.radialGradient(x, y - 9, 4, 124, 0xffe5a5, 0x0b3c51);
+    g.radialGradient(x, y - 9, 4, 124, 0xf6c079, 0x0b3c51);
     g.fillRect(0, y, kViewWidth, reach + 2);
     g.globalAlpha(1);
     for (int i = 0; i < 128; ++i) {
@@ -67,7 +67,7 @@ void lake(Canvas& g, double x, double y, double wind, double glow) {
         const double py = y + t * t * reach;
         const double length = (0.3 + fleck(i + 23)) * (7.0 + 11.0 * t + glow * 9.0);
         g.globalAlpha((1.0 - t) * 0.94);
-        g.setStroke(i % 3 == 2 ? 0xffae68 : 0xfff0b2, 0.9 + t * 1.5);
+        g.setStroke(i % 3 == 2 ? 0xffae68 : 0xffd990, 0.9 + t * 1.5);
         g.strokeLine(px - length, py, px + length, py);
     }
     g.globalAlpha(1.0);
@@ -167,10 +167,10 @@ struct Ribs {
         g.save();
         g.clip(0, 0, kViewWidth, kViewHeight);
         const double water = cy + 26.0;
-        g.radialGradient(cx, cy, 15, 127, endless ? 0xb2f8ff : 0xffcb82, 0x4fa4b3);
+        g.radialGradient(cx, cy, 8, 112, endless ? 0x70c4d5 : 0xf1a457, 0x39718c);
         g.fillRect(0, 0, kViewWidth, kViewHeight);
         g.globalAlpha(0.21);
-        g.fillStyle(0xfff1b6);
+        g.fillStyle(0xffda98);
         for (int i = 0; i < 9; ++i) {
             const double px = cx + 156.0 * (fleck(831 + i) - 0.5);
             const double py = cy - 46.0 * fleck(909 + i);
@@ -183,8 +183,8 @@ struct Ribs {
         lake(g, cx, water, motion, energy);
         const double detail = 1.20 - 0.57 * scatter;
         const double lift = (cy - 115.0) / 112.0;
-        ledge(g, cx, water, 0, 0x456978, 0xffd3a8, detail, lift);
-        ledge(g, cx, water, 1, 0x25566c, 0x9cbfba, detail, lift);
+        ledge(g, cx, water, 0, 0x456978, 0xf7bc8d, detail, lift);
+        ledge(g, cx, water, 1, 0x25566c, 0x86aeaa, detail, lift);
         ledge(g, cx, water, 2, 0x143e54, 0x4fa7a4, detail, lift);
         ledge(g, cx, water, 3, 0x0e2f44, 0x368c9d, detail, lift);
         ledge(g, cx, water, 4, 0x0a2537, 0x205774, detail, lift);

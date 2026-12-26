@@ -51,8 +51,8 @@ void header(Canvas& g) const {
     const Array<const char*, 4> modes = {"Limit", "Equal gain", "Removed", "Dry"};
     for (int i = 0; i < 4; ++i)
         buttons(g, 284 + i * 103.75, 14, 101.75, 36, modes[i], listen.index() == i,
-                i == 0 ? 0xb5e1cd : 0xffbd76);
-    buttons(g, 733, 14, 110, 36, "Sample", detect.index() == 0, 0xebdfd1);
+                i == 0 ? 0x91ceb6 : 0xffbd76);
+    buttons(g, 733, 14, 110, 36, "Sample", detect.index() == 0, 0xc9b9db);
     buttons(g, 845, 14, 112, 36, "4x ISP", detect.index() == 1, 0xffc267);
     g.restore();
 }
@@ -142,7 +142,7 @@ void footer(Canvas& g) const {
     const Array<const char*, 6> times = {"Live", "0.5 ms", "1.5 ms", "4 ms", "9 ms", "18 ms"};
     for (int i = 0; i < 6; ++i)
         buttons(g, 635 + (i % 3) * 106, 453 + idiv(i, 3) * 37, 103, 34, times[i], lead.index() == i,
-                0xe7dcca);
+                0xc2b3d2);
 }
 
 void draw(Canvas& g) {
