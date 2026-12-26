@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 
 #include "app_rig.h"
@@ -297,6 +298,36 @@ TEST_CASE_FIXTURE(AppRig,
     CHECK(app->versions().history(1).front()->txn.label == "Add renders to project");
     run("history.undo", json::Value::object());
     CHECK(app->head().tracks.size() == before + 1);  // the batch's own track stays
+}
+
+TEST_CASE_FIXTURE(AppRig, "a render is whole though its files can't be copied into the project") {
+    setupFixture(*app, d, "song_with_item");
+    run("project.save", json::Value::object({{"path", (root.path / "song.json").string()}}));
+    run("track.add", json::Value::object({{"name", "Second"}}));
+    app->setCopyImportedMedia(true);
+    const fs::path media = app->mediaDir();
+    fs::remove_all(media);
+    std::ofstream(media) << "in the way";
+    const auto tracks = app->head().tracks.size();
+    app->takeEvents();
+    const auto started = requireValue(
+        d.execute({"render.stems",
+                   j(R"({"end_beat":2,"job":true,"pattern":"stem-{track}","add_to_project":true,
+                        "stems":{"skip_silent":false}})"),
+                   kTest}));
+    const auto args =
+        json::Value::object({{"job", started.find("job")->asString()}, {"timeout_s", 30}});
+    const auto done = requireValue(d.execute({"job.wait", args, kTest}));
+    CHECK(done.find("status")->asString() == "done");
+    const auto& files = *done.find("result")->find("files");
+    CHECK(files.size() == 2);
+    for (const auto& file : files.asArray()) CHECK(fs::exists(file.find("path")->asString()));
+    // The project says that they did not come in.
+    CHECK(app->head().tracks.size() == tracks);
+    bool told = false;
+    for (const auto& [topic, payload] : app->takeEvents())
+        told = told || topic == "bus.post_failed";
+    CHECK(told);
 }
 
 TEST_CASE_FIXTURE(AppRig, "under a master playrate a render's length is its file's") {

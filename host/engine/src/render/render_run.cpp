@@ -170,9 +170,12 @@ class PlanRunner {
         auto entry = describe(task, rendered, startSeconds, std::move(outputs));
         if (!entry) return std::move(entry).error();
         if (p.operation == rs::Source::Mix) run.meters = std::move(rendered.meters);
+        // A file that cannot be read or copied beforehand does not cost the render: it is tried
+        // again where the files join the project, and refused there.
         if (run.imports)
-            SUPPLE_TRY(run.imports->add(task.outputs.front().path,
-                                        [&](double) { return !run.job.cancelled(); }));
+            (void)run.imports->add(task.outputs.front().path,
+                                   [&](double) { return !run.job.cancelled(); });
+        if (run.job.cancelled()) return cancelledError();
         run.written.files.push_back(*entry);
         run.written.unfinished = json::Value::array();
         files.push_back(std::move(*entry));
