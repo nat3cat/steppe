@@ -706,7 +706,7 @@ TEST_CASE("quantized audio says how many hits are not on the grid") {
     edits.run({item}, "warp", .5);
     CHECK(message ==
           "Audio edit complete. 1 hit is not on the grid: another hit is nearer to the same line, "
-          "or the line is outside the item");
+          "the line is outside the item, or the hit is on its start");
 }
 
 TEST_CASE("imported files are one undo step, and whoever asked hears how it went") {
