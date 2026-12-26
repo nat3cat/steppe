@@ -210,9 +210,7 @@ class ClipLayer {
     Status run() {
         if (!(clip_.length > 0) || (!midi_ && samples_.period <= 0)) return {};
         single_ = clipLaysAsOneItem(s_, clip_, take_);
-        const double content = model::contentLength(s_, take_);
-        loopsContent_ = clip_.loop.on && std::abs(clip_.loop.start) <= 1e-9 * clip_.length &&
-                        std::abs(clip_.loop.length - content) <= 1e-9 * std::max(1.0, clip_.length);
+        loopsContent_ = model::clipWindow(s_, clip_, take_).begins.has_value();
         if (midi_) follow_ = followed();
         const Stretch& x = stretch();
         for (std::int64_t from = x.from; from < x.to;) {

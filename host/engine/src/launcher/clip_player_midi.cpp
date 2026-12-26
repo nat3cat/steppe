@@ -16,15 +16,14 @@ namespace supple::engine::detail {
 
 namespace {
 
-// A following clip's note: its key as the tables map it, by the clip beat
-// where it began and the song beat where that start sounds (`base` the
-// pass's song beat), a note-off as its note-on.
+// A following clip's note: its key as the tables map it where it begins in the
+// clip and in the song (`base` the pass's song beat), a note-off as its note-on.
 void followEvent(const Plan& p, const ClipPlayer& pl, const ClipEvent& ce, double base,
                  host::Event& e) SUPPLE_RT {
     if (!pl.follow || !p.follow) return;
     if (e.kind != host::Event::Kind::NoteOn && e.kind != host::Event::Kind::NoteOff) return;
     e.key = static_cast<std::int16_t>(
-        followedKey(*pl.follow, *p.follow, ce.start, base + ce.start, e.channel, e.key));
+        followedKey(*pl.follow, *p.follow, ce.context, base + ce.begins, e.channel, e.key));
 }
 
 bool playsNotes(const ClipPlayer* pl) SUPPLE_RT {
@@ -357,7 +356,7 @@ bool clipNoteSounding(const Plan& p, const ClipPlayer& pl, std::int64_t anchorSa
         const double base = anchorBeat + double(pass) * pl.periodBeats;
         for (const ClipEvent& e : pl.events) {
             if (e.event.kind != host::Event::Kind::NoteOff) continue;
-            const std::int64_t on = sampleOf(base + e.start), off = sampleOf(base + e.beat);
+            const std::int64_t on = sampleOf(base + e.strike), off = sampleOf(base + e.beat);
             if (!before && on < anchorSample) continue;  // never played (clipMidi)
             if (on < song && (off > song || heldThrough(e.event.channel, off))) return true;
         }

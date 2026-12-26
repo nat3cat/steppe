@@ -23,6 +23,8 @@ namespace supple::model {
 // How near below a point a beat still reads the point: float noise at a boundary (a note
 // at a point's beat computed through a sum), a millionth of a beat, as the engine's tables.
 inline constexpr double kPlaceSlack = 1e-6;
+// `beat` in [0, period), one within the slack below the period reading as 0.
+double wrappedBeat(double beat, double period);
 
 // --- reading a take's context -----------------------------------------------------------
 
@@ -88,7 +90,7 @@ std::vector<ClipContextNote> takeContextFromClip(Take& take, const Clip& clip,
 // the item's start times the playrate. The context is anchored to the source: it travels with
 // the notes, so a move, a trim, a split, a loop change, a slip and a playrate change leave a
 // note's context beat as it was. It is `context_phase + u0`, modulo `context_period` when
-// there is one (a beat within kPlaceSlack below the period reads as 0).
+// there is one (wrappedBeat).
 double contextBeatOf(const Take& take, double unwrappedSourceBeat);
 
 // A note start's place: its context beat, and its song beat, where it sounds or would have

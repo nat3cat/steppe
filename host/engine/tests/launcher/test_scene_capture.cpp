@@ -121,7 +121,7 @@ TEST_CASE("a note that is held where the section starts is struck there") {
     std::vector<std::pair<double, double>> heard;
     model::clipWindow(s, clip(p), take)
         .eachNote(-take.startOffset, 4 - take.startOffset,
-                  [&](int, double on, double off) { heard.emplace_back(on, off); });
+                  [&](int, double on, double off, double) { heard.emplace_back(on, off); });
     CHECK(heard == std::vector<std::pair<double, double>>{{0, 2}});
 }
 

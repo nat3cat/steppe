@@ -52,8 +52,9 @@ the item's place converts the units, point by point, and there and back at one p
 
 - **Only what both can say converts.** An item's loop repeats the whole content, so a clip whose window is a part of
   it is refused (`clip.unsupported`), as is an FX envelope with automation items.
-- A clip that repeats is one looped item where that plays the same: it has no fades, and its period is its whole
-  content. Otherwise it is one item for each pass. A pass that is cut inside its fade-out plays on to its end.
+- A clip that repeats is one looped item where that plays the same: it has no fades, its period is its whole content,
+  and none of its notes lasts past the period, where the clip would cut it. Otherwise it is one item for each pass. A
+  pass that is cut inside its fade-out plays on to its end.
 - A clip's name goes to the item's take, since an item has no name of its own.
 
 ### Sections
@@ -85,8 +86,10 @@ launches gives the same samples:
 
 - A MIDI clip is at `(song beat − anchor beat) mod length`, an audio clip at
   `(song sample − anchor sample) mod length`. Audio counts in samples so that a tempo ramp does not move it.
-  Inside the period, a loop window maps the position into the content as an item's loop does, wherever its take
-  starts. A note that is held where the take starts is struck there, as in an item.
+  Inside the period, a loop over the whole content plays as an item's loop does, wherever its take starts, and lets
+  a note ring over the content's end.
+- **What a MIDI clip's period or its loop window cuts, it cuts as an item's edges do** (`model/clip_window.h`): each
+  pass strikes the notes that began before it, and ends those that last beyond it.
 - The anchor is the song position of the switch. Before it a clip is silent, until a wrap or a seek takes the
   song there. From then on it plays by its phase wherever the song is. When the tempo changes, the anchor stays on
   its beat, as [the song does](session-model.md#time).
@@ -362,8 +365,8 @@ the capture's start plus *f*, whatever the loop did.
   stopped replace what was there. Items are split, trimmed or removed. The arrangement that a loop repeated
   isn't copied.
 - **A clip becomes copies of its takes** at the phase in which it was heard: one looped item where the clip's
-  period is its whole content and it has no fades, and one item per period otherwise. It is split where the
-  loop wrapped.
+  period is its whole content, no note lasts past its end and it has no fades, and one item per period otherwise.
+  It is split where the loop wrapped.
 - **Crossfades become fades**: a piece fades in over 5 ms, and the piece before it runs 5 ms on and fades out.
   A clip's own fades take their place as they did while playing. A cut that falls inside a clip's own fade
   can't be written as an item's fade and is refused with `launch.commit.fade`; the capture is kept.

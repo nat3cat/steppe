@@ -35,7 +35,7 @@ struct ClipWindow {
     std::optional<double> first(double at) const {
         double in = at - from;
         if (begins) {
-            if (at < *begins || at >= *begins + length) return std::nullopt;
+            if (!holds(at)) return std::nullopt;
             in -= std::floor(in / length) * length;
         }
         return in >= 0 && in < std::min(length, period) ? std::optional(in) : std::nullopt;
@@ -47,30 +47,39 @@ struct ClipWindow {
         for (int pass = 0; in && plays(*in, pass); ++pass) out.push_back(*in + pass * length);
         return out;
     }
-    // What of a note from `on` to `off` plays: visit(pass, start, end) for each time. It ends with
-    // the content or its window, and with the clip. One held where the take starts is struck there,
-    // as an item strikes it.
+    // What of a note from `on` to `off` plays: visit(pass, start, end, begins) for each time. One
+    // that began before what plays is struck at that's start, and one that lasts beyond it ends
+    // there, as an item strikes and ends it; `begins` is where it began, maybe before the clip. A
+    // content that repeats as a whole lets a note ring over its end into the next pass, and the
+    // first has those of the pass before it, which is pass -1.
     template <class Visit>
     void eachNote(double on, double off, Visit&& visit) const {
         if (!begins) {
-            if (from == 0 && off > 0) on = std::max(on, 0.0);
-            const auto in = first(on);
-            const double lasts = std::min(off, from + length) - on;
-            for (int pass = 0; in && plays(*in, pass); ++pass) {
-                const double start = *in + pass * length;
-                visit(pass, start, std::min(start + lasts, period));
+            for (int pass = 0; plays(0, pass); ++pass) {
+                const double at = pass * length, end = std::min(at + length, period);
+                part(pass, on - from + at, off - from + at, at, end, visit);
             }
             return;
         }
-        off = std::min(off, *begins + length);
-        for (double pass = std::floor(-off / length); on + pass * length < period - kNone; ++pass)
-            if (const double end = off + pass * length; end > kNone)
-                visit(static_cast<int>(pass), std::max(on + pass * length, 0.0),
-                      std::min(end, period));
+        if (!holds(on)) return;
+        const double first = std::trunc(-*begins / length);
+        for (int pass = -1; on + (first + pass) * length < period - kNone; ++pass) {
+            const double shift = (first + pass) * length;
+            part(pass, on + shift, off + shift, 0, period, visit);
+        }
     }
 
   private:
     static constexpr double kNone = 1e-9;  // a rounding, not a pass
+    // A content that repeats as a whole ends at its length, and what lies behind it never plays.
+    bool holds(double at) const { return at >= *begins - kNone && at < *begins + length - kNone; }
+    // Of a note from `on` to `off`, what of it lies between `from` and `to`.
+    template <class Visit>
+    static void part(int pass, double on, double off, double from, double to, Visit&& visit) {
+        if (on > to - kNone || (on < from - kNone && off < from + kNone)) return;
+        const double start = std::max(on, from);
+        visit(pass, start, std::max(std::min(off, to), start), on);
+    }
     bool plays(double in, int pass) const {
         return pass == 0 || (looping && in + pass * length < period - kNone);
     }
