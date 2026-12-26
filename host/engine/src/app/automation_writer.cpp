@@ -98,7 +98,7 @@ std::function<void()> AutomationWriter::saved() {
 
 void AutomationWriter::beginPass(double seconds) {
     pass_.clear();
-    followed_ = seconds;
+    followed_ = start_ = seconds;
     const model::Session s = history_.view();
     const model::FrozenObjects frozen(s);
     for (const auto& e : s.envelopes) {
@@ -162,8 +162,15 @@ bool AutomationWriter::move(const model::EnvTarget& target, double value, double
     if (fresh) {
         w.beforeValue = controlValue(history_.head(), target).value_or(value);
         w.stepped = stepped(s, target);
-        w.value = value;
         begin(w, seconds);
+    }
+    if (fresh ? std::abs(seconds - start_) <= kFrame : waits(w, seconds)) {
+        // The song has yet to move, as while it is counted in: the last value is what it starts
+        // with, if the control is still held then. A level follows as while nothing plays.
+        w.value = value;
+        setLevel(*envId, value);
+    } else if (fresh) {
+        w.value = value;
         enter(*envId, w);
     } else {
         const bool back = w.wraps || seconds < w.seconds - kFrame;
@@ -185,6 +192,11 @@ bool AutomationWriter::move(const model::EnvTarget& target, double value, double
 void AutomationWriter::begin(Written& w, double seconds) {
     w.seconds = seconds;
     w.entered = false;
+}
+
+// No time has gone by since the stretch was to begin, so there is nothing to write.
+bool AutomationWriter::waits(const Written& w, double seconds) {
+    return !w.entered && !w.wraps && std::abs(seconds - w.seconds) <= kFrame;
 }
 
 // The curve up to here stays, and is at the control's value from here on.
@@ -304,8 +316,10 @@ void AutomationWriter::letGo(Id envelope, double seconds) {
     if (entry == pass_.end()) return;
     Written& w = entry->second;
     w.wraps = seconds < w.seconds - kFrame ? 1 : 0;
-    rest(envelope, w, seconds);
-    leave(envelope, w);
+    if (!waits(w, seconds)) {
+        rest(envelope, w, seconds);
+        leave(envelope, w);
+    }
     pass_.erase(entry);
 }
 
@@ -355,10 +369,7 @@ std::vector<Id> AutomationWriter::written() {
 std::vector<Id> AutomationWriter::played(double seconds) {
     follow(seconds);
     auto envelopes = written();
-    std::erase_if(envelopes, [&](Id id) {
-        const Written& w = pass_.at(id);
-        return !w.touched && !w.wraps && seconds == w.seconds;  // in write mode, from here on
-    });
+    std::erase_if(envelopes, [&](Id id) { return waits(pass_.at(id), seconds); });
     return envelopes;
 }
 
@@ -378,7 +389,7 @@ Status AutomationWriter::relocated(double from, double to) {
         leave(id, w);
     });
     for (auto& [id, w] : pass_) begin(w, to);
-    followed_ = to;
+    followed_ = start_ = to;
     return finished;
 }
 
@@ -393,6 +404,7 @@ void AutomationWriter::retimed(const time::TimeMap& from, const model::Session& 
             w.seconds = kept(w.seconds);
     }
     followed_ = kept(followed_);
+    start_ = kept(start_);
 }
 
 bool AutomationWriter::held(const Written& w) const {
@@ -409,6 +421,7 @@ void AutomationWriter::service() {
                history_.head().envelopes.find(id)->mode != model::EnvMode::Touch;
     });
     const Status ended = finish(envelopes, [&](Id id, Written& w) {
+        if (waits(w, now)) return;  // let go before the song moved
         rest(id, w, now);
         leave(id, w);
     });

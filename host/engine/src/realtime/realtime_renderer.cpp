@@ -472,7 +472,7 @@ void Engine::Impl::RenderLoop::runStopped() {
     }
     e_.releaseQuarantined(rx_);
     e_.publishPluginOutputs(*rx_.plan_, Side::Renderer,
-                            {seen_, rx_.pos_, rx_.stream_, patchSequence});
+                            {seen_, rx_.pos_, rx_.stream_, patchSequence, false});
     // An early block replaces the next regular block; repeated requests must not
     // push its deadline ever farther ahead.
     idleNext_ =

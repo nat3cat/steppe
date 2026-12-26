@@ -448,6 +448,35 @@ TEST_CASE_FIXTURE(Performing, "a plug-in's knob gives its curve back where it is
     playsAs(before, 1.84, 10);
 }
 
+TEST_CASE_FIXTURE(Performing,
+                  "a plug-in's knob held through the count-in is written from the start") {
+    run("track.add");
+    run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.fixed-gain"})");
+    run("env.add",
+        R"({"fx":"fx_1","param":"0","points":[{"beat":0,"value":0.2},{"beat":16,"value":0.4}]})");
+    run("env.set", R"({"env":"en_1","mode":"touch"})");
+    run("transport.metronome", R"({"count_in_bars":1,"count_in_playback":true})");
+    const auto before = points(lane);
+    start();
+    run("transport.play");
+    play(0.5);
+    const auto* plugin = app->instanceOf({model::Kind::Fx, 1})->raw();
+    const auto* control = supple::test::gainControlOf(plugin);
+    REQUIRE(control);
+    control->hand(plugin, -30, 1);
+    play(0.5);
+    control->hand(plugin, -30, 2);  // let go before the song starts
+    play(0.5);
+    CHECK(points(lane) == before);
+    control->hand(plugin, -20, 1);
+    play(1);  // to half a second of the song
+    control->hand(plugin, -20, 2);
+    play(0.5);
+    run("transport.stop");
+    plays(0, 0.49, 40.0 / 72);  // -20 dB of -60..12
+    playsAs(before, 0.53, 8);
+}
+
 TEST_CASE("a recording is a pass of a lane in write mode, as playing is") {
     const char* how = "transport.play";
     SUBCASE("play") {}

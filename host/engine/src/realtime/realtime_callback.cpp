@@ -508,7 +508,7 @@ void Engine::Impl::runStopped(ExecutorState& cx, float* const* out, std::uint32_
         const auto stream = shared_.played.rtStream_.load(std::memory_order_relaxed);
         start_.hardwareMidi_->collect(plan, cx.pos_, frames, midiBase, false, callback().rtEpoch_);
         publishPluginOutputs(plan, Side::Callback,
-                             {callback().rtEpoch_, cx.pos_, stream, patchSequence});
+                             {callback().rtEpoch_, cx.pos_, stream, patchSequence, false});
         writeDevice(plan, out, 0, frames);
         smoothDevice(&plan, out, 0, frames, 0, cut);
         // Monitored input is heard as it is produced: there is no play position
@@ -1065,7 +1065,7 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
     releaseQuarantined(lx);
     if (ok) start_.hardwareMidi_->collect(p, lx.pos_, k, offset, playing, callback().rtEpoch_);
     publishPluginOutputs(p, Side::Callback,
-                         {callback().rtEpoch_, lx.pos_, lx.stream_, patchSequence});
+                         {callback().rtEpoch_, lx.pos_, lx.stream_, patchSequence, playing});
     // The callback measures the live nodes it just played, at the position it
     // played them from. While the transport is stopped nothing is rendered
     // ahead, so a monitored input is heard as it is produced.

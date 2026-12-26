@@ -121,6 +121,7 @@ class AutomationWriter final : public EditHistory::Companion {
 
     bool move(const model::EnvTarget& target, double value, double seconds, bool now);
     static void begin(Written& written, double seconds);
+    static bool waits(const Written& written, double seconds);
     static bool intact(const model::Session& s, model::Id envelope, const Written& written);
     void enter(model::Id envelope, Written& written);
     void rest(model::Id envelope, Written& written, double seconds);
@@ -138,6 +139,7 @@ class AutomationWriter final : public EditHistory::Companion {
     Client& client_;
     Engine* engine_ = nullptr;
     std::map<model::Id, Written> pass_;  // by envelope
+    double start_ = 0;                   // where it began, or a seek sent it
     double followed_ = 0;                // where the transport was last seen
 };
 }  // namespace supple::engine

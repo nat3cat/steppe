@@ -255,3 +255,106 @@ TEST_CASE_FIXTURE(Knobs, "a recording is a write pass too") {
     CHECK(written(0.9) == doctest::Approx(0.4));
     CHECK(heard(0.5) == doctest::Approx(0.4).epsilon(1e-4));
 }
+
+namespace {
+// A drawn lane on the knob, which stands elsewhere, and a bar of two seconds before the song.
+struct CountedIn : Knobs {
+    CountedIn(const std::string& mode, bool anticipative) {
+        turn(0.3);
+        run("env.add",
+            R"({"module":"mo_2","param":"bias_a","points":[{"beat":0,"value":0.1},{"beat":16,"value":0.1}]})");
+        run("env.set", R"({"env":"en_1","mode":")" + mode + "\"}");
+        run("transport.metronome", R"({"count_in_bars":1,"count_in_playback":true})");
+        start(anticipative);
+        run("transport.play");
+    }
+    void wrote(const std::vector<std::pair<double, double>>& values) const {
+        for (const auto& [seconds, value] : values)
+            CHECK_MESSAGE(written(seconds) == doctest::Approx(value), seconds);
+    }
+};
+}  // namespace
+
+TEST_CASE("write mode begins with what the count-in left the knob at") {
+    for (const bool ahead : {false, true}) {
+        CAPTURE(ahead);
+        CountedIn k("write", ahead);
+        const auto before = k.points();
+        k.play(0.5);
+        k.turn(0.5);
+        k.play(0.5);
+        k.turn(0.7);
+        CHECK(k.points() == before);
+        k.play(0.5);
+        // Stopped before the song moved, it has written nothing.
+        k.run("transport.stop");
+        CHECK(k.points() == before);
+        CHECK(k.app->engine()->writeHolds().empty());
+        k.run("transport.play");
+        k.play(1);
+        k.turn(0.6);
+        k.play(1.99);  // to 0.99 s of the song
+        CHECK(k.heard(1.5 + 2.5) == doctest::Approx(0.6).epsilon(1e-4));
+        k.turn(0.2);
+        k.play(0.51);
+        k.run("transport.stop");
+        k.wrote({{0, 0.6}, {0.9, 0.6}, {1.01, 0.2}, {1.49, 0.2}, {1.51, 0.1}, {7, 0.1}});
+    }
+}
+
+TEST_CASE("a touch in the count-in counts if it is held as the song starts") {
+    for (const bool ahead : {false, true}) {
+        CAPTURE(ahead);
+        CountedIn k("touch", ahead);
+        const auto before = k.points();
+        k.play(0.2);
+        k.turn(0.5);
+        k.play(1.3);  // let go after half a second
+        CHECK(k.points() == before);
+        CHECK(k.app->engine()->writeHolds().empty());
+        k.play(1.5);
+        CHECK(k.points() == before);
+        k.run("transport.stop");
+        CHECK(k.points() == before);
+        k.run("transport.play");
+        k.play(1.8);
+        k.turn(0.8);
+        k.play(1);  // held for 0.3 s of the song
+        k.run("transport.stop");
+        k.wrote({{0, 0.8}, {0.29, 0.8}, {0.31, 0.1}, {0.7, 0.1}, {7, 0.1}});
+    }
+}
+
+TEST_CASE("latch mode holds what was moved in the count-in from the start on") {
+    for (const bool ahead : {false, true}) {
+        CAPTURE(ahead);
+        CountedIn k("latch", ahead);
+        const auto before = k.points();
+        k.play(0.2);
+        k.turn(0.5);
+        k.play(1);
+        k.run("transport.seek", R"({"seconds":1})");  // while it counts
+        CHECK(k.points() == before);
+        k.play(1.3);  // to half a second behind the place it was sent to
+        k.run("transport.stop");
+        k.wrote({{0, 0.1}, {0.99, 0.1}, {1, 0.5}, {1.49, 0.5}, {1.51, 0.1}});
+    }
+}
+
+TEST_CASE_FIXTURE(Knobs, "a lane with one point follows its knob while the song is counted in") {
+    run("env.add", R"({"module":"mo_2","param":"bias_a","points":[{"beat":0,"value":0.1}]})");
+    run("transport.metronome", R"({"count_in_bars":1,"count_in_playback":true})");
+    start();
+    for (const std::string mode : {"read", "touch", "latch", "write"}) {
+        CAPTURE(mode);
+        run("env.set", R"({"env":"en_1","mode":")" + mode + "\"}");
+        run("transport.play");
+        play(0.5);
+        turn(0.4);
+        CHECK(points() == std::vector<model::EnvPoint>{{0, 0.4}});
+        play(0.7);
+        run("transport.stop");
+        CHECK(points() == std::vector<model::EnvPoint>{{0, 0.4}});
+        turn(0.1);
+    }
+}

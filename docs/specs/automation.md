@@ -143,6 +143,9 @@ that stretch the old curve plays as it did:
   as again, and a lane with one point has its old level.
 - Write mode begins with the pass, at the value the control has itself, whether anybody moves it or not. A plug-in's
   parameter is first given that value back (`InstancePool::takeBack`). A recording is a pass too.
+- **Nothing is written before the song moves.** While it is [counted in](realtime.md#transport), a move is noted: write
+  mode begins with the last value, latch and a touch that is still held write it from the start on, and a touch that has
+  ended or a count-in that is stopped leaves nothing. A lane with one point follows its control, as while nothing plays.
 - What a freeze has printed or locked is left as it is: a frozen track's effects, its racks' knobs and what other tracks
   send into it. Its own fader is written, since that acts behind the print. A lane that is refused for another reason
   (`automation.budget`) takes none of the others with it.
