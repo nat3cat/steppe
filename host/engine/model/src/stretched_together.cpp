@@ -20,17 +20,6 @@ const MediaSource* mediaOf(const Session& s, const Take& take) {
     return take.source && take.source->kind == Kind::Media ? s.media.find(*take.source) : nullptr;
 }
 
-// The same markers, wherever the first is in the source and in the item.
-bool sameShape(const std::vector<StretchMarker>& a, const std::vector<StretchMarker>& b) {
-    const auto same = [](double x, double y) { return std::abs(x - y) < 1e-9; };  // seconds
-    return std::equal(
-        a.begin(), a.end(), b.begin(), b.end(),
-        [&](const StretchMarker& x, const StretchMarker& y) {
-            return same(x.itemPos - a.front().itemPos, y.itemPos - b.front().itemPos) &&
-                   same(x.sourcePos - a.front().sourcePos, y.sourcePos - b.front().sourcePos);
-        });
-}
-
 bool before(const StretchedRun::File& a, const StretchedRun::File& b) {
     return std::tie(a.source, a.offset) < std::tie(b.source, b.offset);
 }

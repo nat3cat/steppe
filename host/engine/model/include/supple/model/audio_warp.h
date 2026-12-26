@@ -12,6 +12,8 @@ namespace supple::model {
 double audioSpeed(const Take& take);
 Status validateWarpMap(const Take& take, std::string path = {});
 bool activeWarp(const Take& take);
+// Whether the markers are the same, wherever the first is in the source and in the item.
+bool sameShape(const std::vector<StretchMarker>& a, const std::vector<StretchMarker>& b);
 // Whether audio that keeps its pitch at this speed, or is transposed by these
 // semitones, needs a stretcher.
 bool needsStretcher(double playrate, double pitch);

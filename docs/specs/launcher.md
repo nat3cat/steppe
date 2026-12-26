@@ -42,7 +42,8 @@ scenes from the one it names. All of its cells have to be free, and it adds no s
 
 Commands that edit content (`midi.*`, `take.*`, `audio.quantize`, `audio.warp.reset`, `item.export`) take a clip in
 place of an item. Those that edit the timeline refuse one with `item.kind` and name the clip's command.
-`audio.quantize` counts its grid from the clip's start at the song's first tempo and metre.
+`audio.quantize` counts its grid from the clip's start at the song's first tempo and metre, and takes only the hits that
+the clip plays.
 
 ### Between clips and items
 

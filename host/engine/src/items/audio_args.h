@@ -21,8 +21,9 @@ Result<std::vector<model::Id>> audioItems(const model::Session& s,
 // What an item or a clip plays of a take, in seconds from where the take starts.
 struct AudioSpan {
     double start = 0;    // in the song; a clip has no place there and counts from 0
-    double seconds = 0;  // how much of its content is played
+    double seconds = 0;  // where what is played ends,
     double loop = 0;     // model::loopSeconds
+    double from = 0;  // and where it begins: later than the take only in a clip that loops a part
 };
 AudioSpan audioSpan(const model::Session& s, model::Id owner, const model::Take& take);
 // After the active take of `clip` was warped since `before`: a clip that repeated all of its audio

@@ -47,10 +47,11 @@ Result<std::vector<Id>> audioItems(const model::Session& s, const std::vector<st
 
 AudioSpan audioSpan(const model::Session& s, Id owner, const model::Take& take) {
     if (const model::Clip* clip = s.clips.find(owner))
-        return {0, model::contentPlayed(s, *clip, take), model::loopSeconds(s, *clip, take)};
+        return {0, model::contentPlayed(s, *clip, take), model::loopSeconds(s, *clip, take),
+                model::clipWindow(s, *clip, take).from};
     const model::Item& item = *s.items.find(owner);
     const auto span = model::itemSpan(s, item);
-    return {span.startSec, span.endSec - span.startSec, model::loopSeconds(s, item, take)};
+    return {span.startSec, span.endSec - span.startSec, model::loopSeconds(s, item, take), 0};
 }
 
 void keepClipLoop(model::EditTxn& t, const model::Session& before, Id id) {

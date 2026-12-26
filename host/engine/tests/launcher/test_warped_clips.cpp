@@ -5,6 +5,7 @@
 #include <supple/model/audio_warp.h>
 #include <supple/model/clip_window.h>
 #include <supple/model/schemas.h>
+#include <supple/model/stretched_together.h>
 #include <supple/test/result.h>
 
 #include <numbers>
@@ -419,6 +420,77 @@ TEST_CASE("audio.quantize puts a clip's hits on the grid of the song's first tem
         p.run("take.hits.set", R"({"take":"tk_1","positions":[0.02,0.53,1.04,1.47]})");
         p.run("audio.quantize", R"({"items":["cl_1"],"grid":1})");
         checkHits(p.render(1.9, {launch(0, "cl_1")}), {.5, 1, 1.5});
+    }
+    SUBCASE("of a part that begins off the grid") {
+        // From its own start, with the hits it plays and no other.
+        const auto play = [&](const char* loop, const char* length) {
+            p.run("clip.set",
+                  R"({"clip":"cl_1","loop":)" + std::string(loop) + R"(,"length":)" + length + "}");
+        };
+        const auto quantize = [&] {
+            return p.run("audio.quantize", R"({"items":["cl_1"],"grid":1})");
+        };
+        const auto withHits = [&](const std::vector<double>& at, const char* list) {
+            p.clip(drums(2, at));
+            p.runArgs("take.hits.set",
+                      json::Value::object({{"take", "tk_1"}, {"positions", j(list)}}));
+        };
+        SUBCASE("just before a hit") {
+            withHits({.02, .53, 1.04, 1.47}, "[0.02,0.53,1.04,1.47]");
+            play(R"({"on":true,"start":0.52,"length":0.5})", "1");
+            const auto done = quantize();
+            CHECK_FALSE(done.find("warnings"));
+            CHECK(done.find("movements")->size() == 1);
+            CHECK(p.clipAt().loop.start == .52);
+            checkHits(p.render(1.9, {launch(0, "cl_1")}), {.5, 1, 1.5});
+        }
+        SUBCASE("between two lines of the whole") {
+            withHits({.02, .30, .78, 1.47}, "[0.02,0.3,0.78,1.47]");
+            play(R"({"on":true,"start":0.25,"length":1})", "2");
+            quantize();
+            checkHits(p.render(3.9, {launch(0, "cl_1")}), {.5, 1, 1.5, 2, 2.5, 3, 3.5});
+        }
+        SUBCASE("and what it doesn't play keeps its place") {
+            withHits({.02, .53, 1.04, 1.47}, "[0.02,0.53,1.04,1.47]");
+            quantize();
+            const auto whole = p.take("tk_1").stretchMarkers;
+            play(R"({"on":true,"start":0.95,"length":0.5})", "1");
+            quantize();
+            const auto& part = p.take("tk_1").stretchMarkers;
+            CHECK(part[0] == whole[0]);
+            CHECK(part[1] == whole[1]);
+            CHECK(part[2] == model::StretchMarker{1.04, .95, 0});
+            CHECK(part.back() == whole.back());
+            play(R"({"on":true,"start":0,"length":1})", "2");
+            const auto offset = p.take("tk_1").startOffset;
+            quantize();
+            CHECK(p.take("tk_1").startOffset == offset);
+            CHECK(p.take("tk_1").stretchMarkers.back() == whole.back());
+        }
+        SUBCASE("in two clips, one of which is warped before it") {
+            withHits({.02, .53, 1.04, 1.47}, "[0.02,0.53,1.04,1.47]");
+            p.run("take.stretch.add", R"({"take":"tk_1","source_pos":0.5,"item_pos":0.5})");
+            p.run("track.add", R"({"name":"Room"})");
+            p.run("clip.duplicate", R"({"clip":"cl_1","track":"tr_2"})");
+            p.run("take.stretch.add", R"({"take":"tk_1","source_pos":0.1,"item_pos":0.2})");
+            for (const char* clip : {"cl_1", "cl_2"})
+                p.run("clip.set", R"({"clip":")" + std::string(clip) +
+                                      R"(","loop":{"on":true,"start":0.52,"length":0.5},)" +
+                                      R"("length":1})");
+            const auto together = [&] {
+                return model::StretchedTogether(p.app->head()).with(id("tk_1")).size();
+            };
+            CHECK(together() == 1);
+            p.run("audio.quantize", R"({"items":["cl_1","cl_2"],"grid":1})");
+            CHECK(together() == 2);
+        }
+        SUBCASE("and is no whole number of steps") {
+            withHits({.02, .53, 1.04, 1.47}, "[0.02,0.53,1.04,1.47]");
+            play(R"({"on":true,"start":0.5,"length":0.52})", "2");
+            const auto done = quantize();
+            REQUIRE(done.find("warnings"));
+            CHECK(done.find("warnings")->at(0).find("code")->asString() == "audio.quantize_length");
+        }
     }
     SUBCASE("of a part that is as long as somebody made it") {
         p.clip(drums(2, {.02, .53, 1.04, 1.47}));

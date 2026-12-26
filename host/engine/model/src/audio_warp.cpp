@@ -40,6 +40,15 @@ bool activeWarp(const Take& t) {
     return !t.stretchMarkers.empty() && t.preservePitch && t.pitchMode == "signalsmith" &&
            static_cast<bool>(validateWarpMap(t));
 }
+bool sameShape(const std::vector<StretchMarker>& a, const std::vector<StretchMarker>& b) {
+    const auto same = [](double x, double y) { return std::abs(x - y) < 1e-9; };  // seconds
+    return std::equal(
+        a.begin(), a.end(), b.begin(), b.end(),
+        [&](const StretchMarker& x, const StretchMarker& y) {
+            return same(x.itemPos - a.front().itemPos, y.itemPos - b.front().itemPos) &&
+                   same(x.sourcePos - a.front().sourcePos, y.sourcePos - b.front().sourcePos);
+        });
+}
 bool needsStretcher(double playrate, double pitch) {
     // Less than a cent, which nobody hears, while a stretcher smears every attack. A
     // take that followed another machine's clock is this far from 1.
