@@ -5,8 +5,8 @@ constexpr int ink = 0x122632, well = 0x0a1822, mark = 0x203947, hint = 0x9fb4bd,
 constexpr int blue = 0x82c8ff, mint = 0x78f2ce, gold = 0xffc275, coral = 0xff8a74,
               violet = 0xb7adff;
 constexpr int dim = 0x849ea9;
-constexpr int snow = 0xe4e8e4, paper = 0xf4f4ea, slate = 0x44606b, shade = 0xbccbc9;
-constexpr int pine = 0x126e61, rust = 0xb23e24, shadow = 0x10202c;
+constexpr int deck = 0x1a303b, rail = 0x3d5861, slate = 0x44606b, hoverFill = 0x304f5d;
+constexpr int steel = 0xb1c6c7, green = 0x78dac0, copper = 0xf6997f;
 constexpr double west = 22.0, east = 1082.0, spanX = 1060.0;
 
 struct Field {

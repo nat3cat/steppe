@@ -35,23 +35,20 @@ void pads(Canvas& g) const {
         const bool muted = z.monitor.index() == 0;
         const bool over = desk.padAt(mx, my) == i;
         const bool firing = pulse[i] > .008;
-        const int top = muted ? 0x8e8b83 : colour(i);
-        const int under = muted ? 0x636159 : shadowOf(i);
+        const int light = muted ? 0xb9b6ab : colour(i);
+        const int under = blend(floorColor, light, muted ? .12 : .35);
+        const double amount = (over ? .04 : 0.) + (selected ? .06 : 0.) + min(.18, pulse[i] * .22);
+        const int top = blend(floorColor, light, (muted ? .08 : .16) + amount);
         card(g, x, y, 140, 72, 6, under);
-        card(g, x, y, 140, 68, 6, top);
-        if (selected || over || firing) {
-            g.save();
-            g.globalAlpha(min(.75, (over ? .1 : 0.0) + (selected ? .1 : 0.0) + pulse[i] * .72));
-            card(g, x, y, 140, 68, 6, paper);
-            g.restore();
-        }
-        if (selected) rim(g, x - 1.5, y - 1.5, 143, 75, 7, paper, 2.25);
-        if (i == current) rim(g, x + 2, y + 2, 136, 64, 5, ink, 1.5);
-        digits(g, format("%02d", i + 1), x + 9, y + 15, 10.5, ink, TextAlign::Left);
-        caption(g, z.role.text(), x + 32, y + 15, 13, ink, TextAlign::Left);
+        g.linearGradient(x, y, x, y + 68, top, blend(top, keyGap, .44));
+        g.fillRoundRect(x, y, 140, 68, 6);
+        if (selected) rim(g, x - 1.5, y - 1.5, 143, 75, 7, light, 1.85);
+        if (i == current) rim(g, x + 2, y + 2, 136, 64, 5, paper, 1.0);
+        digits(g, format("%02d", i + 1), x + 9, y + 15, 10.5, light, TextAlign::Left);
+        caption(g, z.role.text(), x + 32, y + 15, 13, muted ? light : paper, TextAlign::Left);
         g.monoFont(11.5);
         g.align(TextAlign::Right, TextBaseline::Middle);
-        g.fillStyle(ink);
+        g.fillStyle(light);
         if (muted)
             g.fillText("M", x + 129, y + 15);
         else if (z.monitor.index() == 2)
@@ -59,14 +56,14 @@ void pads(Canvas& g) const {
         else
             fillNote(g, clamp(z.root.index(), z.keyLow(), z.keyHigh()), x + 130, y + 15);
         line(g, x + 10, y + 25, x + 130, y + 25, 1, under);
-        miniature(g, i, ink);
+        miniature(g, i, light);
         const int n = fileAt(i).frames();
         const double marker = playhead[i];
         if (n > 0 && marker >= .0) {
             const double u = x + 10 + 120 * marker / n;
             line(g, u, y + 27, u, y + 58, 1.5, paper);
         }
-        if (firing) card(g, x + 10, y + 60, 120 * min(1., sqrt(pulse[i])), 2.9, 1.4, ink);
+        if (firing) card(g, x + 10, y + 60, 120 * min(1., sqrt(pulse[i])), 2.9, 1.4, light);
     }
 }
 void window(Canvas& g) const {

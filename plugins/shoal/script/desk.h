@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 
-constexpr int bone = 0xeee8dd, paper = 0xfff9e9, face = 0x232422, ink = 0x25231f;
-constexpr int floorColor = 0x191a19, keyGap = 0x161715, brass = 0xf4bc52, brick = 0xc94f32;
-constexpr int rust = 0xa13820, smoke = 0x70685e, hair = 0xc2b9a8, letter = 0xc5c1b6;
+constexpr int paper = 0xf2eddf, face = 0x20201f, ink = 0x211e1b;
+constexpr int floorColor = 0x191a19, keyGap = 0x161715, brass = 0xf4bc52, brick = 0xac4029;
+constexpr int rust = 0xff9b80, smoke = 0x988f80, hair = 0x56534c, letter = 0xc5c1b6;
 constexpr int coral = 0xff9278, sea = 0x70d8ba, corn = 0xf6cf77, lilac = 0xc1b1fe;
 constexpr double sampleX = 633.0, sampleY = 116.0, sampleW = 502.0, sampleH = 96.0;
 constexpr double fieldX = 46.0, fieldY = 556.0, fieldW = 1088.0, fieldH = 100.0, foot = 695.0;
 constexpr int kFields = 51;
 constexpr double kFaderInset = 7., kUnity = 60. / 72.;
 int colour(int i) { return i < 4 ? coral : i < 8 ? corn : i < 12 ? sea : lilac; }
-int shadowOf(int i) { return i < 4 ? 0xb1543b : i < 8 ? 0xc69030 : i < 12 ? 0x3c987f : 0x8875be; }
+
 double padX(int i) { return 23.0 + (i % 4) * 148.0; }
 double padY(int i) { return 76.0 + (3 - idiv(i, 4)) * 108.0; }
 void card(Canvas& g, double x, double y, double width, double height, double r, int color) {

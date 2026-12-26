@@ -3,6 +3,7 @@
 
 #include <supple/script.h>
 
+#include "../../common/script/blend.h"
 #include "../../common/script/entry.h"
 #include "../../common/script/gain_cache.h"
 #include "../../common/script/hash.h"
@@ -51,7 +52,7 @@ struct Shoal : Instrument {
             fitMap(true);
             fitted = true;
         }
-        g.fillStyle(bone);
+        g.linearGradient(0, 60, 0, 513, 0x312e2c, 0x282827);
         g.fillRect(0, 0, 1152, 720);
         header(g);
         pads(g);
