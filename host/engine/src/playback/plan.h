@@ -295,7 +295,8 @@ struct Node {
     Stereo sum, preFx, preFader, post, postKey;
     std::vector<TimedEvent> events;
     std::size_t nextEvent = 0;
-    bool rateEventFresh = true;
+    ChaseIndex chase;    // over its events
+    ChaseState chasing;  // the starts of its stream, the timeline's or a launched clip's
     // Notes delivered and not yet ended, per MIDI channel and key; a loop
     // wrap ends them (note-offs at the start of the next block).
     std::array<std::uint8_t, 16 * 128> held{};

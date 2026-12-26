@@ -1247,8 +1247,8 @@ TEST_CASE("racks: Note Out addresses do not overlap item notes after a nonzero r
     model::MidiSource midi;
     midi.sequence.ppq = 960;
     midi.sequence.length = 7680;
-    // The first three notes are omitted from events after the two-second
-    // start. The remaining note keeps its original compiled source ID (3).
+    // The first three notes are over at the two-second start. The remaining
+    // note keeps its original compiled source ID (3).
     midi.sequence.notes = {{0, 1, 0, 60, 96, 0},
                            {120, 1, 0, 60, 96, 0},
                            {240, 1, 0, 60, 96, 0},

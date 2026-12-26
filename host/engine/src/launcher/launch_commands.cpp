@@ -665,9 +665,9 @@ void registerLaunchCommands(cmd::Registry& registry) {
             std::string(kWhen) +
             (stop ? " A stopped track is silent until a clip is launched or it returns to the "
                     "arrangement. Without track: every track a clip holds or is queued to hold."
-                  : " Returning does not chase notes: an arrangement note already under way "
-                    "stays silent until its next start. Without track: every track not "
-                    "following the arrangement, or queued to leave it.") +
+                  : " The arrangement goes on with the notes it holds there and its "
+                    "controllers' values. Without track: every track not following the "
+                    "arrangement, or queued to leave it.") +
             " A frozen track already follows the arrangement: nothing changes.";
         c.tags = {"clip launcher", "transport"};
         c.args = schema::object<TrackArg>(stop ? "launch_stop_args" : "launch_arrangement_args")

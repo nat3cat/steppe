@@ -363,7 +363,7 @@ void dumpLevel(Dump& d, std::string_view a, const ItemLevel& level) {
 
 void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
     [[maybe_unused]] const auto& [item, take, level, start, end, latency, clip, events, nextEvent,
-                                  aheadFrom, aheadLoop, rateEventFresh, noteTarget, held,
+                                  aheadFrom, aheadLoop, chase, chasing, noteTarget, held,
                                   releaseHeld, chain, volume, pan, mute, buf, active, clipChain,
                                   player, delay, delayAt, inputPlayer, inputAnchor, clipReader,
                                   clipWarm] = tc;
@@ -373,6 +373,7 @@ void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
     d.put(a, "latency", tc.latency);
     d.put(a, "clip", tc.clip);
     dumpEvents(d, a, tc.events);
+    d.put(a, "chase", static_cast<std::uint64_t>(tc.chase.most()));
     d.put(a, "noteTarget", tc.noteTarget);
     d.put(a, "clipReader", tc.clipReader.state != nullptr);
     d.put(a, "clipWarm", tc.clipWarm.state != nullptr);
@@ -414,7 +415,7 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
                                   ins, inIds, inLate, modOuts, modOutIds, modOutLatencies,
                                   modValues, modHeld, modStale, notes, notesOut, plugins, curves,
                                   clock, origin, midiEpoch, playing, started, own, stoppedAt, live,
-                                  resetNotes, resetModules] = r;
+                                  resetNotes, resetOutputs, resetModules] = r;
     d.put(a, "rack", r.rack);
     d.put(a, "modules", r.modules);
     d.put(a, "instances", static_cast<std::uint64_t>(r.instances.size()));
@@ -430,8 +431,8 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
         if (!r.modValues[i].empty()) d.size(at(a, "modValues", i), "frames", r.modValues[i]);
     for (std::size_t i = 0; i < r.notes.size(); ++i) {
         const NotesFeed& f = r.notes[i];
-        [[maybe_unused]] const auto& [fnotes, id, routes, source, events, next, midiStage,
-                                      rateFresh, block, sortScratch, order, device, ports,
+        [[maybe_unused]] const auto& [fnotes, id, routes, source, events, next, chase, chasing,
+                                      midiStage, block, sortScratch, order, device, ports,
                                       sourceDevice, sourcePorts, fromChannel, toChannel, sourceAuto,
                                       liveGeneration, launch, players, clipEvents, follows,
                                       releaseHeld, launchFresh] = f;
@@ -440,6 +441,7 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
         d.put(fa, "routes", f.routes);
         d.put(fa, "source", f.source);
         dumpEvents(d, fa, f.events);
+        d.put(fa, "chase", static_cast<std::uint64_t>(f.chase.most()));
         dumpStage(d, at(fa, "midiStage"), f.midiStage);
         d.size(fa, "block", f.block);
         d.put(fa, "device", f.device);
@@ -459,6 +461,7 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
             d.put(pa, "flags", std::array{pl.once, pl.muted});
             d.put(pa, "beats", pl.periodBeats);
             d.put(pa, "events", static_cast<std::uint64_t>(pl.events.size()));
+            d.put(pa, "chase", static_cast<std::uint64_t>(pl.chase.most()));
         }
         d.size(fa, "clipEvents", f.clipEvents);
     }
@@ -508,7 +511,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   modIn, mixMods, modVolume, modPan, modWidth, chain, inputChain,
                                   recordInputs, recordRack, inputLatency, inputBuf, latIn, latChain,
                                   timelineShift, sum, preFx, preFader, post, postKey, events,
-                                  nextEvent, rateEventFresh, held, releaseHeld, releaseLive, clips,
+                                  nextEvent, chase, chasing, held, releaseHeld, releaseLive, clips,
                                   takeChains, players, retiring, launch, launchUndos, launchLead,
                                   modClipChain, launchReturned, skipLive, launchFadeFrames,
                                   arrangementGain, arrangementGains, launchBuf, launchReaders,
@@ -550,6 +553,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
               std::array{pl.periodFrames, pl.loopStartFrames, pl.loopFrames, pl.audio.offset});
         d.put(pa, "beats", pl.periodBeats);
         d.put(pa, "events", static_cast<std::uint64_t>(pl.events.size()));
+        d.put(pa, "chase", static_cast<std::uint64_t>(pl.chase.most()));
         d.put(pa, "audio", pl.audio.data != nullptr);
         d.put(pa, "chain", pl.chain);
         // A following clip's tables: key only, regions, pairs.
@@ -614,6 +618,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                        n.post.l.size(), n.postKey.l.size(), n.items.l.size(),
                                        n.mix.l.size()});
     dumpEvents(d, a, n.events);
+    d.put(a, "chase", static_cast<std::uint64_t>(n.chase.most()));
     for (std::size_t i = 0; i < n.clips.size(); ++i) dumpClip(d, at(a, "clip", i), n.clips[i]);
     for (std::size_t i = 0; i < n.takeChains.size(); ++i)
         dumpTakeChain(d, at(a, "take", i), n.takeChains[i]);

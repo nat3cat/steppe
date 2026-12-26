@@ -103,6 +103,7 @@ void restartTakeChain(TakeChain& tc, const void* self) SUPPLE_RT {
         if (!stageUnavailable(st, self)) st.instance->reset();
     }
     tc.held.fill(0);
+    tc.chasing.moved.fill(0);
 }
 
 // Its stages in place on its buffer, then what its note target holds.
@@ -179,10 +180,10 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
                 tc.held.fill(0);
             }
             // On a playrate plan its first frame reaches back to a new anchor.
-            const ClipWindow from = switched   ? ClipWindow::Anchor
-                                    : starting ? ClipWindow::Here
-                                               : ClipWindow::After;
-            clipChainMidi(p, node, tc.player, in, pos, lead, loop, n, target, from);
+            const ClipWindow from = switched              ? ClipWindow::Anchor
+                                    : starting || wrapped ? ClipWindow::Here
+                                                          : ClipWindow::After;
+            clipChainMidi(p, node, tc, in, pos, lead, loop, n, target, from);
         }
     }
     tc.releaseHeld = false;
@@ -288,6 +289,7 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
         !(loop && loop->active() && tc.aheadLoop == std::pair{loop->start, loop->end}))
         locateTake(node, tc, pos, false, false);
     if (!transport.playing || !intersects) {
+        if (!transport.playing) tc.chasing.due = true;
         skipModulation(tc.chain);
         tc.active = false;
         return true;
@@ -313,8 +315,9 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
             releaseVoices(tc.chain[static_cast<std::size_t>(tc.noteTarget)], true, true, at);
         }
         if (p.rateEnabled)
-            rateEvents(p, node.live, tc.events, tc.chain[static_cast<std::size_t>(tc.noteTarget)],
-                       pos, n, node.itemShift - tc.latency, tc.rateEventFresh);
+            rateEvents(p, node.live, streamOf(tc),
+                       tc.chain[static_cast<std::size_t>(tc.noteTarget)], pos, n,
+                       node.itemShift - tc.latency);
         if (!p.rateEnabled)
             unityTakeEvents(p, node.live, tc, tc.chain[static_cast<std::size_t>(tc.noteTarget)],
                             node.itemShift - tc.latency, pos, n, loop);

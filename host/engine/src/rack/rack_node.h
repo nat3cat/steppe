@@ -30,8 +30,9 @@ struct NotesFeed {
     std::optional<Id> source;
     std::vector<TimedEvent> events;  // plan samples at the rack's input, sorted
     std::size_t next = 0;
+    ChaseIndex chase;    // over its events
+    ChaseState chasing;  // the starts of what its source track plays
     Stage midiStage;
-    bool rateFresh = true;
     std::vector<rack::host::MidiEvent> block;  // this block's, reserved
     std::vector<rack::host::MidiEvent> sortScratch;
     MidiOrder order;
@@ -118,8 +119,11 @@ struct RackNode {
         return (playing ? position - origin : stoppedAt) - late;
     }
     bool live = false;
-    bool resetNotes = false;    // locate defers shared state changes until owned
-    bool resetModules = false;  // and its modules' restart (Instance::restart)
+    // locate defers shared state changes until owned: what the Notes and what
+    // the Note Out modules hold ends, and every module's restart
+    // (Instance::restart).
+    bool resetNotes = false, resetOutputs = false;
+    bool resetModules = false;
 };
 
 }  // namespace supple::engine::detail

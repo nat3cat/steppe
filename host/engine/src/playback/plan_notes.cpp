@@ -12,6 +12,7 @@
 #include "launcher/clip_launch.h"
 #include "midi/midi_turns.h"
 #include "playback/plan_compile.h"
+#include "playback/plan_events.h"
 #include "playback/plan_internal.h"
 #include "rack/rack_compile.h"
 #include "supple/clap/semantic_params.h"
@@ -161,8 +162,6 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
             }
         }
     }
-    // No chasing of notes before the start (yet).
-    std::erase_if(out, [](const TimedEvent& ev) { return ev.sample < 0; });
     // At one sample, releases come first and strikes last.
     const auto rank = [](const TimedEvent& ev) {
         return ev.event.kind == host::Event::Kind::NoteOff  ? 0
@@ -195,6 +194,18 @@ std::size_t laneEventRoom(const Plan& p, const ParamLane& lane, std::size_t fram
     return frames / kAutomationStep + 2 + std::min(most, frames);
 }
 
+std::size_t reserveStarts(ChaseState& chasing, const ChaseIndex& timeline,
+                          std::span<const ClipPlayer> players) {
+    std::size_t most = timeline.most(), start = most, all = most;
+    for (const ClipPlayer& pl : players) {
+        most = std::max(most, pl.chase.most());
+        start = std::max(start, 2 * pl.chase.most());
+        all += pl.chase.most();
+    }
+    chasing.found.reserve(most);
+    return 2 * (start + std::min(all, Resting::kPlaces));
+}
+
 // Events, shifted by each track's solved timeline shift so its own notes stay
 // aligned with what arrives from upstream.
 void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
@@ -214,7 +225,10 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
                 // Its input runs the chain's latency ahead. (Notes before the
                 // song's start are due at once at the first frame: the locate
                 // there takes them, locateTakes and rateEvents.)
-                for (auto& ev : tc.events) ev.sample += n.itemShift - tc.latency;
+                const std::int64_t ahead = n.itemShift - tc.latency;
+                for (auto& ev : tc.events) ev.sample += ahead;
+                tc.chase = chaseIndexOf(tc.events);
+                tc.nextEvent = streamOf(tc).cursorAt(double(std::min<std::int64_t>(0, ahead)));
             }
             // Reserve every block's events (processing never allocates): notes
             // and their releases for its instrument, parameter automation.
@@ -222,8 +236,8 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
                 Stage& st = tc.chain[k];
                 std::size_t need = 1;
                 if (static_cast<int>(k) == tc.noteTarget)
-                    need +=
-                        std::min<std::size_t>(tc.events.size(), 4 * block) + st.voices.capacity();
+                    need += std::min<std::size_t>(tc.events.size(), 4 * block) +
+                            st.voices.capacity() + reserveStarts(tc.chasing, tc.chase);
                 for (const ParamLane& ln : st.lanes) need += laneEventRoom(p, ln, block);
                 need += st.modEvents;  // its modulation (ADR-0096)
                 st.blockEvents.reserve(need);
@@ -245,6 +259,8 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
                 timed.event.noteId = -2;  // local take controller; sends still carry it
         }
         for (auto& ev : n.events) ev.sample += n.timelineShift;
+        n.chase = chaseIndexOf(n.events);
+        n.nextEvent = streamOf(n).cursorAt(0);
         if (p.clipPlayers)
             compileClipPlayers(p, n, s, index.clips(n.id));  // the clip launcher (ADR-0097)
         // A clip chain's instrument takes the clip's notes (clipChainMidi):
@@ -252,8 +268,10 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
         for (TakeChain& tc : n.takeChains)
             if (tc.clipChain && tc.player >= 0 && tc.noteTarget >= 0) {
                 Stage& st = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
+                const ClipPlayer& pl = n.players[static_cast<std::size_t>(tc.player)];
                 st.blockEvents.reserve(st.blockEvents.capacity() + 2 * n.clipWindow +
-                                       st.voices.capacity() + 2);
+                                       st.voices.capacity() + 2 +
+                                       reserveStarts(tc.chasing, tc.chase, {&pl, 1}));
             }
         // Reserve the most events any block-long window holds (events are
         // sorted; after a seek, blocks start anywhere), so processBlock never

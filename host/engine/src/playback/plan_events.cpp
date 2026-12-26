@@ -14,7 +14,8 @@
 
 namespace supple::engine::detail {
 
-InputNotes::InputNotes(Stage& stage) SUPPLE_RT : stage_(stage) {
+InputNotes::InputNotes(Stage& stage, ChaseState& chasing) SUPPLE_RT : stage_(stage),
+                                                                      chasing_(chasing) {
     auto& held = stage.pendingVoices;
     held.clear();
     for (const HeldVoice& v : stage.voices)
@@ -31,7 +32,9 @@ bool InputNotes::push(const host::Event& e) SUPPLE_RT {
 }
 
 void InputNotes::add(const host::Event& e) SUPPLE_RT {
-    if (push(e)) follow(e);
+    if (!push(e)) return;
+    follow(e);
+    chasing_.hear(e);
 }
 
 void InputNotes::follow(const host::Event& e) SUPPLE_RT {
@@ -314,10 +317,14 @@ std::uint32_t eventOffset(const Plan& p, bool live, std::int64_t pos, std::uint3
 
 // Emit timeline events at their first device boundary. Unwrapped phase
 // permits a compensated instrument to cross a loop before the output does.
-void rateEvents(Plan& p, bool live, std::span<const TimedEvent> events, Stage& stage,
-                std::int64_t pos, std::uint32_t frames, std::int64_t shift, bool& fresh) SUPPLE_RT {
+// Where the stream starts, and where the song enters a new loop pass, what
+// began before that place comes first.
+void rateEvents(Plan& p, bool live, const TimelineStream& stream, Stage& stage, std::int64_t pos,
+                std::uint32_t frames, std::int64_t shift) SUPPLE_RT {
     auto& clock = *p.timelines[live ? 1 : 0];
-    InputNotes held(stage);
+    const auto& events = stream.events;
+    InputNotes held(stage, stream.chasing);
+    const auto send = [&](const host::Event& e) SUPPLE_RT { held.add(e); };
     for (std::uint32_t i = 0; i < frames; ++i) {
         const double here = clock.phase(pos + i - shift);
         double before = clock.phase(pos + i - 1 - shift);
@@ -327,17 +334,19 @@ void rateEvents(Plan& p, bool live, std::span<const TimedEvent> events, Stage& s
         // fell outside the window; ADR-0012). A chain running ahead (shift < 0, a
         // compensated take) starts it at the locate itself: its notes between
         // there and its look-ahead are due, and play at once, late.
-        const bool inclusive = fresh;
-        if (fresh) {
-            before = shift < 0 ? std::min(here, clock.phase(pos + i)) : here;
-            fresh = false;
-        }
+        const bool inclusive = stream.chasing.due;
+        if (inclusive) before = shift < 0 ? std::min(here, clock.phase(pos + i)) : here;
         const auto firstCycle = clock.cycle(before), lastCycle = clock.cycle(here);
         for (auto cycle = firstCycle; cycle <= lastCycle; ++cycle) {
-            if (cycle != firstCycle) held.endAll(i);
             const double offset = double(cycle) * (clock.looping() ? clock.cycleLength() : 0.);
             const double lower = before + double(shift) - offset;
             const double upper = here + double(shift) - offset;
+            if (cycle != firstCycle) {
+                held.endAll(i);
+                stream.start(stream.cursorAt(clock.loopStart() + double(shift)), upper, i, send);
+            } else if (inclusive) {
+                stream.start(stream.cursorAt(lower), upper, i, send);
+            }
             auto event = inclusive && cycle == firstCycle
                              ? std::lower_bound(events.begin(), events.end(), lower,
                                                 [](const TimedEvent& e, double sample) {
@@ -364,15 +373,19 @@ void rateEvents(Plan& p, bool live, std::span<const TimedEvent> events, Stage& s
 // block, input side at `shift`. A chain running ahead (shift < 0) reaches a
 // loop's end that much early, at `wrap`: there it ends the timeline notes it
 // holds and takes the loop start's notes, so they sound on time after the
-// output wraps, as the playrate path's look-ahead does (rateEvents); the
-// output's wrap then leaves them playing (locateTakes).
+// output wraps, as the playrate path's look-ahead does (rateEvents), with
+// what the song holds there from before; the output's wrap then leaves them
+// playing (locateTakes).
 void unityTakeEvents(const Plan& p, bool live, TakeChain& tc, Stage& stage, std::int64_t shift,
                      std::int64_t pos, std::uint32_t n, const LoopRange* loop) SUPPLE_RT {
     const std::int64_t length = loop ? loop->end - loop->start : 0;
     const bool looping = loop && loop->active() && shift < 0 && -shift < length && pos < loop->end;
     const std::int64_t wrap =
         looping ? loop->end + shift : std::numeric_limits<std::int64_t>::max();
-    InputNotes held(stage);
+    InputNotes held(stage, tc.chasing);
+    const auto send = [&](const host::Event& e) SUPPLE_RT { held.add(e); };
+    const TimelineStream stream = streamOf(tc);
+    if (tc.chasing.due) stream.start(tc.nextEvent, double(pos), 0, send);
     const std::int64_t stop = std::min<std::int64_t>(pos + n, wrap);
     while (tc.nextEvent < tc.events.size() && tc.events[tc.nextEvent].sample < stop) {
         const TimedEvent& te = tc.events[tc.nextEvent++];
@@ -386,6 +399,7 @@ void unityTakeEvents(const Plan& p, bool live, TakeChain& tc, Stage& stage, std:
         held.endAll(at);  // the look-ahead wraps
         tc.aheadFrom = loop->start + shift;
         tc.aheadLoop = {loop->start, loop->end};
+        stream.start(stream.cursorAt(double(tc.aheadFrom)), double(pos + at - length), at, send);
     }
     // The loop start's notes, taken `length` later than their own time.
     const std::int64_t upto = pos + n - length;
@@ -407,8 +421,7 @@ void rackTimelineEvents(Plan& p, Node& node, NotesFeed& feed, std::int64_t pos,
     if (feed.follows && feed.launch.kind != LaunchState::Kind::Arrangement)
         feedRateMidi(p, node, feed, pos, frames);
     else
-        rateEvents(p, node.live, feed.events, stage, pos, frames, node.timelineShift,
-                   feed.rateFresh);
+        rateEvents(p, node.live, streamOf(feed), stage, pos, frames, node.timelineShift);
     for (const auto& event : stage.blockEvents) {
         if (event.kind == host::Event::Kind::NoteOn &&
             stage.voices.size() < stage.voices.capacity()) {

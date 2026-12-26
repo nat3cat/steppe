@@ -85,9 +85,10 @@ launches gives the same samples:
 
 **Switching.** What was left ends its held notes on the switch's sample. Audio crossfades over 5 ms of song
 samples, so under a master playrate it is heard as 5 ms divided by the rate. Going back to the arrangement
-doesn't strike notes that began earlier. A clip's own fade takes the place of the switch's fade: a clip with a
-fade-in starts at full weight under it, and a clip left just before its fade-out plays on to the end of its
-pass under that.
+starts [in the middle of it](midi.md#starting-in-the-middle): with the notes that began earlier and haven't
+ended, and with its controllers. A clip's own fade takes the place of the switch's fade: a clip with a fade-in
+starts at full weight under it, and a clip left just before its fade-out plays on to the end of its pass under
+that.
 
 **A plan that lacks the clip a track plays** (it was removed, its track frozen, or its audio no longer fits)
 puts the track back on the arrangement as it is adopted. Audio still fades out, from a copy of the player that
@@ -349,6 +350,10 @@ crossfades. These are the exceptions:
 - Under a playrate, audio within 128 song samples of the capture's two ends differs, because the converter
   there read past the end.
 - A MIDI note already sounding when the capture began is struck again at its start.
+- A piece that begins in the middle of a take, after a return or a wrap, strikes the notes held there but has no
+  events for controllers set earlier in the take. While playing they were
+  [brought along](midi.md#starting-in-the-middle). A pedal or a bend that a clip left on stays on after it, where
+  playing put it back to rest at a stop, a return or a wrap.
 
 `host/engine/tests/launcher/test_clip_launcher.cpp` covers the layout, `test_clip_player_rate_commit.cpp` and
 `test_clip_player_rate_fades.cpp` the equality with what was played.

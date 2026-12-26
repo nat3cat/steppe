@@ -126,6 +126,17 @@ bool warnsOfTurns(const OfflineResult& result) {
     });
 }
 
+TEST_CASE("turn routes: a start inside a note strikes it with its turns") {
+    Turned t;
+    const auto from = [&](double seconds) {
+        return requireValue(
+                   t.app->renderSession(t.app->head(), {.startSeconds = seconds, .endSeconds = 1}))
+            .audio.channels;
+    };
+    CHECK(heldPeak(from(.02), 0) == doctest::Approx(.2).epsilon(.001));
+    CHECK(heldPeak(from(.52), 0) == doctest::Approx(.02).epsilon(.001));
+}
+
 TEST_CASE("turn routes: each loop pass, a split held note and the consolidated item sound alike") {
     if (!fs::exists(kPlayer)) return;
     Turned t;

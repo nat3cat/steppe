@@ -9,6 +9,7 @@
 #include "midi/midi_message.h"
 #include "midi/midi_order.h"
 #include "midi/track_midi.h"
+#include "playback/plan_events.h"
 #include "playback/plan_process.h"
 #include "supple/console/console9.h"
 
@@ -50,22 +51,25 @@ script::Transport RackClock::callTransport(std::int64_t position, std::int64_t l
                            transportAt(*plan, rack->sampleAt(position, late), nullptr, rack->live));
 }
 
-void locateRack(Node& n, std::int64_t pos, bool restart, bool restartModules) SUPPLE_RT {
+void locateRack(Node& n, std::int64_t pos, RackLocate how) SUPPLE_RT {
     RackNode& r = *n.rack;
-    if (restart) {
+    if (how != RackLocate::Continue) {
         ++r.midiEpoch;
-        r.resetNotes = true;
+        r.resetOutputs = true;
     }
-    if (restartModules) r.resetModules = true;
+    const bool restart = how == RackLocate::Wrap || how == RackLocate::Seek;
+    if (restart) r.resetNotes = true;
+    if (how == RackLocate::Seek) r.resetModules = true;
     for (NotesFeed& feed : r.notes) {
         auto it =
             std::lower_bound(feed.events.begin(), feed.events.end(), pos,
                              [](const TimedEvent& e, std::int64_t x) { return e.sample < x; });
         feed.next = static_cast<std::size_t>(it - feed.events.begin());
-        feed.rateFresh = restart;
         if (restart) {
             feed.midiStage.voices.clear();
+            feed.chasing.due = true;
         }
+        if (how == RackLocate::Seek) feed.chasing.restart();
     }
     for (auto& curve : r.curves) curve->curve.cursor = 0;
 }
@@ -99,11 +103,11 @@ void restartRack(RackNode& r) SUPPLE_RT {
         if (r.schedule) r.schedule->restart();
         r.resetModules = false;
     }
-    if (r.resetNotes) {
+    if (r.resetNotes)
         for (auto& feed : r.notes) feed.notes->endAll();
+    if (r.resetOutputs)
         for (auto& output : r.notesOut) output.module->endAll();
-        r.resetNotes = false;
-    }
+    r.resetNotes = r.resetOutputs = false;
 }
 
 // The modules outlive this plan: what it gives them is attached here, on the
@@ -166,6 +170,7 @@ void append(NotesFeed& feed, const host::Event& e, std::uint32_t frame) SUPPLE_R
     out.status = bytes[0];
     out.data1 = bytes[1];
     out.data2 = bytes[2];
+    out.chased = chasedMark(e);
     feed.block.push_back(out);
 }
 
@@ -188,12 +193,17 @@ void timelineMidi(Plan& p, Node& n, NotesFeed& feed, std::int64_t pos,
         for (const auto& e : feed.clipEvents) append(feed, e, e.time);
     }
     const std::int64_t end = pos + static_cast<std::int64_t>(frames);
+    const auto send = [&](const host::Event& e) SUPPLE_RT {
+        append(feed, e, e.time);
+        feed.chasing.hear(e);
+    };
+    if (arrangement && feed.chasing.due) streamOf(feed).start(feed.next, double(pos), 0, send);
     for (; feed.next < feed.events.size() && feed.events[feed.next].sample < end; ++feed.next) {
-        const TimedEvent& te = feed.events[feed.next];
-        if (arrangement)
-            append(feed, te.event,
-                   static_cast<std::uint32_t>(
-                       std::clamp<std::int64_t>(te.sample - pos, 0, frames - 1)));
+        if (!arrangement) continue;
+        host::Event e = feed.events[feed.next].event;
+        e.time = static_cast<std::uint32_t>(
+            std::clamp<std::int64_t>(feed.events[feed.next].sample - pos, 0, frames - 1));
+        send(e);
     }
 }
 
@@ -240,9 +250,11 @@ void orderFeed(NotesFeed& feed) SUPPLE_RT {
             return std::tuple{e.source, e.noteId, int(e.status & 15), int(e.data1)};
         },
         [](const auto& e) {
-            return (e.status & 0xf0) == 0x80 || ((e.status & 0xf0) == 0x90 && !e.data2) ? 0
-                   : (e.status & 0xf0) == 0x90                                          ? 2
-                                                                                        : 1;
+            if (e.chased) return chasedRank(e.chased);
+            return (e.status & 0xf0) == 0x80 || ((e.status & 0xf0) == 0x90 && !e.data2)
+                       ? kReleaseRank
+                   : (e.status & 0xf0) == 0x90 ? kOnsetRank
+                                               : kControllerRank;
         });
 }
 
@@ -255,6 +267,7 @@ void feedNotes(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames, bool pl
         if (p.rateEnabled) ratedTimelineMidi(p, n, feed, pos, frames, playing);
         releaseSource(feed);
         if (playing && !p.rateEnabled) timelineMidi(p, n, feed, pos, frames);
+        if (!playing) feed.chasing.due = true;  // its notes have ended
         deviceMidi(p, feed, frames, playing);
         feed.notes->trackInput(feed.source ? feed.source->n : UINT64_MAX);
         feed.notes->retainRoutes(feed.routes);

@@ -205,8 +205,8 @@ void clipChainAudio(const Plan& p, const Node& n, TakeChain& tc, const ClipChain
                     std::uint32_t frames, Stereo& into) SUPPLE_RT;
 // Its notes for the block, into `target` (the chain's instrument): the
 // input-side window, split where it folds over the transport loop (what is
-// held ends there).
-void clipChainMidi(const Plan& p, const Node& n, int player, const ClipChainInput& in,
+// held ends there, and what the clip holds where the song goes on starts).
+void clipChainMidi(const Plan& p, const Node& n, TakeChain& tc, const ClipChainInput& in,
                    std::int64_t pos, std::int64_t lead, const LoopRange* loop, std::uint32_t frames,
                    Stage& target, ClipWindow from = ClipWindow::After) SUPPLE_RT;
 // Where in its clip `player` is heard at song position `song` (fractional

@@ -15,6 +15,7 @@
 #include "midi/track_midi.h"
 #include "playback/pan.h"
 #include "playback/plan.h"
+#include "playback/plan_internal.h"
 #include "playback/plan_takes.h"
 #include "rack/rack_process.h"
 #include "supple/model/active_take.h"
@@ -200,6 +201,7 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
                     ? s.midi.find(*take->source)
                     : nullptr;
             if (src) midiEvents(pl, clip, id, *take, *src, nextId);
+            pl.chase = chaseIndexOf(pl.events);
             // Following live: what placement would follow, by tables within the
             // budget, else by its key, else as written.
             if (clip.follow != model::ClipFollow::None) {
@@ -334,6 +336,7 @@ void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
                 ? s.midi.find(*take->source)
                 : nullptr;
         if (src) midiEvents(pl, clip, e.id, *take, *src, nextId);
+        pl.chase = chaseIndexOf(pl.events);
         // The feed takes the notes as the track sounds them: the same tables
         // as its player (compileClipPlayers, which warns of the budget).
         if (clip.follow != model::ClipFollow::None) givePlayer(pl, followPlayer(p, pl, clip, s));
@@ -342,11 +345,12 @@ void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
         window = std::max(window, w);
         feed.players.push_back(std::move(pl));
     }
-    feed.clipEvents.reserve(window + 1);
-    feed.block.reserve(feed.block.capacity() + window + 1);
+    const std::size_t starts = reserveStarts(feed.chasing, feed.chase, feed.players);
+    feed.clipEvents.reserve(window + 1 + starts);
+    feed.block.reserve(feed.block.capacity() + window + 1 + starts);
     if (p.rateEnabled) {  // the playrate path plays them through its stage (feedRateMidi)
         Stage& st = feed.midiStage;
-        st.blockEvents.reserve(st.blockEvents.capacity() + window + voices + 1);
+        st.blockEvents.reserve(st.blockEvents.capacity() + window + voices + 1 + starts);
         st.voices.reserve(st.voices.capacity() + voices);
         st.pendingVoices.reserve(st.pendingVoices.capacity() + voices);
     }
@@ -436,6 +440,7 @@ void applyLaunch(Node& n, const LaunchAction& a, bool* warmSwapped) SUPPLE_RT {
     L.anchorBeat = a.anchorBeat;
     L.unanchored = false;
     n.releaseHeld = true;  // what was left's notes end at this block's start
+    n.chasing.due = true;  // and what it comes to starts where the song stands
     n.launch.fresh = true;
     n.launch.switchPending = true;
 }
@@ -449,6 +454,7 @@ void applyFeedLaunch(NotesFeed& feed, LaunchState::Kind kind, Id clip, std::int6
     L.anchorBeat = anchorBeat;
     L.unanchored = false;
     feed.releaseHeld = true;  // what the track source holds ends at the switch
+    feed.chasing.due = true;
     feed.launchFresh = true;
 }
 
@@ -541,7 +547,7 @@ void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
     n.launchReturned = lost;
     if (lost) {
         L = LaunchState{};
-        n.releaseHeld = true;  // the clip's notes end
+        n.releaseHeld = n.chasing.due = true;  // the clip's notes end, the arrangement's start
         // The playing audio clip, if the new plan keeps it only to fade out,
         // crossfades into the arrangement.
         const LaunchState& was = old.launch.now;
@@ -568,9 +574,11 @@ void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
     for (NotesFeed& feed : n.rack->notes)
         for (const NotesFeed& was : old.rack->notes) {
             if (was.id != feed.id) continue;
-            if (was.source != feed.source || feed.players.empty()) break;
+            if (was.source != feed.source) break;
+            feed.chasing.carry(was.chasing);
+            if (feed.players.empty()) break;
             feed.launch = was.launch;
-            if (remapState(was, feed, feed.launch)) feed.releaseHeld = true;
+            if (remapState(was, feed, feed.launch)) feed.releaseHeld = feed.chasing.due = true;
             break;
         }
 }

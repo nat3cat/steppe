@@ -8,6 +8,7 @@ module's notes in [rack](rack.md), and how items become events in [the engine](e
 | --- | --- |
 | a track's stream, and the sends | `host/engine/src/rack/rack_midi.cpp` |
 | the effects' MIDI bus | `host/engine/src/midi/midi_bus.cpp` |
+| what a start finds of the notes and controllers before it | `host/engine/src/playback/chase.cpp` |
 | routes to devices, and each port's settings | `host/engine/src/midi/hardware_midi.cpp` |
 | the delay of all audio | `host/engine/src/realtime/audio_lead.cpp` |
 | what a message is, and sorting | `host/engine/src/midi/midi_message.h`, `midi_order.h` |
@@ -37,6 +38,37 @@ before it and not what follows.
 
 **When a track stops hearing its device** (disarmed, no longer monitored, another device or channel), only that device's
 notes end. What items and sends play goes on.
+
+## Starting in the middle
+
+Playing, rendering, a seek, a loop's wrap, a launched track that goes back to the arrangement and a strip that leaves its
+freeze all begin somewhere in a stream. **They begin with what the stream's past still holds there**, so a pad that began
+earlier sounds, with the right bend and pedal. Nothing was before a start at the song's beginning, so it brings nothing.
+
+On the start's first frame, after what ends there and before what plays there:
+
+1. **Each controller's last value**, in the order in which they came: controllers, program, bend and channel pressure. A
+   program follows its bank, a data entry the parameter number it was sent under. After a reset of all controllers comes
+   only what was set since.
+2. **The notes that began before and end later**, each with its own velocity, id and [turns](engine.md#notes), and among
+   them their key pressure and a sostenuto pedal that catches some of them.
+
+- **It is the arrangement's or the clip's own past**, not what was heard: a clip by its [phase](launcher.md#what-a-track-plays),
+  with the controllers of its previous pass, a take with its own instrument for that instrument, a rack's Notes module for
+  the track it follows. A clip that is launched starts at its beginning and leaves the controllers as they are.
+- **Where the instrument plays on** (a wrap, a return, a stopped track), the bend, pressure, modulation, expression and
+  pedals that the stream has moved, and that nothing sets before that place, go back to rest. A pedal held at the loop's
+  end is so not held for good. At a play or a seek the plug-ins are reset.
+- **A track that waits for another's [latency](engine.md#latency-compensation)** begins that much earlier in the song, so
+  its instrument has already sounded that long when the start is heard.
+- **Not brought:** system exclusive messages, single steps (increment, decrement, portamento control), notes that only the
+  sustain pedal keeps, and the sound a note had made by then: an instrument starts it with its attack.
+- **An edit is no start.** A note that is drawn under the playhead of a running strip sounds the next time it is reached.
+- A device that wasn't [reset](#to-a-device) and still sounds a note isn't struck again: the note goes on to its own end.
+
+The past isn't played again. An index built with the plan finds each controller's last value and the held notes in about as
+many steps as their number, however long the song before is. A plan holds room for what the fullest place holds.
+`host/engine/tests/playback/test_chase.cpp` compares it with a receiver that heard everything from the start.
 
 ## Sends
 
@@ -86,7 +118,7 @@ work while no port needs it. Monitoring gets later by as much.
 - On a seek or stop, onsets from the timeline are thrown away. Notes played live stay, and so do releases.
 - Where `reset_on_stop` is on, the route then ends its notes, lets go of the sustain pedal and sends all-notes-off on the
   channels it used. Where it is off, notes of the timeline ring on until their own release; only the end of the
-  engine ends them.
+  engine ends them. A start inside such a note goes on with it.
 - Switching a port off ends its notes with the next block, ahead of everything rendered in advance.
 - Muting a route, its track or its VCA works without a new plan, as on every other send.
 

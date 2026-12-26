@@ -36,6 +36,12 @@ class SessionIndex {
 std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, double startSeconds,
                                    double rate);
 
+// Room in `chasing` for a start of the timeline's stream or of one of its
+// launched clips', and in a block for two: a seek or a switch at its start and
+// a wrap inside it. A clip's may send a pass's controllers before its own.
+std::size_t reserveStarts(ChaseState& chasing, const ChaseIndex& timeline,
+                          std::span<const ClipPlayer> players = {});
+
 // The plan's events, and for each of them who plays it and where it comes from.
 void prepareEvents(Plan& p, const Session& s, const SessionIndex& index);
 void prepareNoteSources(Plan& p, const Session& s);

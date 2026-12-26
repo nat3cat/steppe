@@ -56,9 +56,11 @@ void sortMidi(d::MidiOrder& order, std::vector<host::Event>& ev, std::vector<hos
     order.sort(
         ev, scr, [](const auto& e) { return e.time; },
         [](const auto& e) { return std::tuple{e.noteId, e.port, e.channel, e.key}; },
-        [](const auto& e) { return e.kind == K::NoteOff  ? 0
-                                   : e.kind == K::NoteOn ? 2
-                                                         : 1; });
+        [](const auto& e) {
+            return e.kind == K::NoteOff  ? d::kReleaseRank
+                   : e.kind == K::NoteOn ? d::kOnsetRank
+                                         : d::kControllerRank;
+        });
 }
 }  // namespace
 

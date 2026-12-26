@@ -733,6 +733,59 @@ TEST_CASE("hardware MIDI: reset-off boundaries preserve delayed releases and dro
             }
 }
 
+TEST_CASE("hardware MIDI: a start inside a note strikes it, or goes on with the one left ringing") {
+    // A note of 24000 frames, left after 6400 by a stop, a seek or both, and
+    // come back to inside it. A port that resets had its note-off and is
+    // struck again. One that doesn't still sounds it: the start adds nothing,
+    // and the note's own release ends it. An onset that the stop took back
+    // from the queue (the last offset) never sounded, so it is struck.
+    enum class Way { Resume, Seek, SeekStopped };
+    for (const bool anticipative : {false, true})
+        for (const bool reset : {false, true})
+            for (const double offset : {0., 100., 200.})
+                for (const Way way : {Way::Resume, Way::Seek, Way::SeekStopped})
+                    for (const auto tap : {model::Tap::PreFx, model::Tap::PostFader}) {
+                        CAPTURE(anticipative);
+                        CAPTURE(reset);
+                        CAPTURE(offset);
+                        CAPTURE(int(way));
+                        CAPTURE(int(tap));
+                        Session base(tap);
+                        auto [pool, media, backend, engine] = ManualRig(
+                            {.anticipative = anticipative,
+                             .renderBlock = 64,
+                             .renderAheadMs = 10,
+                             .workers = 0},
+                            {.blockSize = 64, .midiOutputs = true}, {.midiOutputPorts = {"Synth"}});
+                        engine.setMidiPreferences({}, outputSettings(offset, true, reset));
+                        REQUIRE(engine.load(base.value));
+                        engine.play();
+                        run(engine, backend, anticipative, 100);
+                        const bool struck = offset < 200;
+                        CHECK(events(backend, 0x94).size() == (struck ? 1 : 0));
+                        if (way != Way::Seek) {
+                            engine.pause();
+                            run(engine, backend, anticipative, 200);
+                            CHECK(events(backend, 0x84).size() == (struck && reset ? 1 : 0));
+                        }
+                        if (way != Way::Resume) engine.seek(0.25);
+                        const std::int64_t back = 64 * (way == Way::Seek ? 100 : 300);
+                        engine.play();
+                        run(engine, backend, anticipative, 600);
+                        const auto on = events(backend, 0x94), off = events(backend, 0x84);
+                        CHECK(on.size() == (struck && reset ? 2 : 1));
+                        CHECK(on.size() == off.size());
+                        // The last release is the note's own, at its place in the song.
+                        const std::int64_t left = way == Way::Resume ? 24000 - 6400 : 12000;
+                        REQUIRE_FALSE(off.empty());
+                        const auto late = std::int64_t(engine.outputLatency()) +
+                                          time::samplesAt(offset / 1000., 48000);
+                        CHECK(std::abs(off.back() - (back + left + late)) <= 1024);
+                        engine.stop();
+                        CHECK(events(backend, 0x84).size() == off.size());
+                    }
+}
+
 TEST_CASE("hardware MIDI: startup skips malformed preference records and reports each warning") {
     const auto dir = std::filesystem::temp_directory_path() /
                      ("midi-bad-record-" + std::to_string(test::processId()));

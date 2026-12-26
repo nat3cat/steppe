@@ -28,8 +28,9 @@ renders can run side by side.
   sound different from what was mixed. One that can only run in real time is never told. Only the files of
   `render.mix`, `render.stems` and `render.regions` can be asked for this. A listening render, a comparison, a
   freeze, an analysis and a capture are always as played.
-- A render begins as a seek to its start does. What sounded before the start isn't heard: no tails, no notes
-  held over.
+- A render begins as a seek to its start does: with the notes and controllers that
+  [hold there](midi.md#starting-in-the-middle), the notes from their attack. Tails of what sounded before aren't
+  heard.
 - Launcher clips are compiled only when a performance is asked for.
 
 **It fails rather than write something wrong.** A plug-in that reports an error, gives NaN or infinity,
@@ -125,7 +126,7 @@ lists why, always in this order:
 | Reason | When |
 | --- | --- |
 | `began_mid_run` | the capture didn't begin where playing started |
-| `began_in_note` | it began inside a note, which the render doesn't strike |
+| `began_in_note` | it began inside a note, which the render strikes there |
 | `edited_during` | something other than a launch changed the plan |
 | `playrate_changed` | the playrate was moved, or followed an external clock |
 | `live_input` | a track heard MIDI or audio from outside |

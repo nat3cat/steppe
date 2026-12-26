@@ -12,6 +12,8 @@
 #include "commands/param_ref.h"
 #include "midi/track_midi.h"
 #include "playback/plan_compile.h"
+#include "playback/plan_events.h"
+#include "playback/plan_internal.h"
 #include "rack/rack_pool.h"
 #include "rack/rack_process.h"
 #include "supple/engine/instance_pool.h"
@@ -331,16 +333,19 @@ std::size_t moduleEventRoom(const Plan& p, const Stage& stage) {
 void prepareFeed(const Plan& p, const Node& n, NotesFeed& feed, const Session& s) {
     if (feed.source) feed.events = compileTrackEvents(s, *feed.source, p.startSeconds, p.rate);
     for (auto& ev : feed.events) ev.sample += n.timelineShift;
+    feed.chase = chaseIndexOf(feed.events);
+    feed.next = streamOf(feed).cursorAt(0);
+    const std::size_t starts = reserveStarts(feed.chasing, feed.chase);
     const auto block = static_cast<std::int64_t>(p.block);
     // The playrate path (rackTimelineEvents): up to four blocks' events and a
     // release per held note, as a track's stream.
     const std::size_t voices = timelineVoiceBound(feed.events);
     const std::size_t rateWindow =
-        p.rateEnabled ? mostEventsWithin(feed.events, 4 * block) + voices + 1 : 0;
+        p.rateEnabled ? mostEventsWithin(feed.events, 4 * block) + voices + 1 + starts : 0;
     feed.midiStage.blockEvents.reserve(rateWindow);
     feed.midiStage.voices.reserve(voices);
     feed.midiStage.pendingVoices.reserve(voices);
-    feed.block.reserve(std::max(mostEventsWithin(feed.events, block), rateWindow) +
+    feed.block.reserve(std::max(mostEventsWithin(feed.events, block) + starts, rateWindow) +
                        (feed.device || feed.sourceDevice ? kMaxMidiInputEvents : 0) + 1);
 }
 

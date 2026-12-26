@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numeric>
 #include <span>
 #include <utility>
@@ -53,6 +54,14 @@ inline bool validNoteEndAddress(std::int16_t port, std::int16_t channel, std::in
     return port >= -1 && channel >= -1 && channel <= 15 && key >= -1 && key <= 127 && noteId >= -1;
 }
 
+// Where an event stands among those of its frame: releases, what a start in the middle sends in
+// that order (chasedMark), controllers, onsets.
+inline constexpr int kReleaseRank = 0, kOnsetRank = std::numeric_limits<int>::max(),
+                     kControllerRank = kOnsetRank - 1;
+inline int chasedRank(std::uint32_t mark) SUPPLE_RT {
+    return static_cast<int>(std::min<std::uint32_t>(mark, kControllerRank - 1));
+}
+
 // Prepared scratch keeps sorting allocation-free. Releases normally precede
 // onsets, except when that would reverse a voice's own chronology at a frame
 // (late events and playrate compression can put an entire note at one frame).
@@ -82,8 +91,8 @@ struct MidiOrder {
         // frame chronological: a block without both kinds skips the pass.
         bool onsets = false, releases = false;
         for (const auto& event : events) {
-            onsets = onsets || rank(event) == 2;
-            releases = releases || rank(event) == 0;
+            onsets = onsets || rank(event) == kOnsetRank;
+            releases = releases || rank(event) == kReleaseRank;
         }
         if (onsets && releases) {
             std::sort(indices.begin(), indices.end(), [&](auto a, auto b) {
@@ -99,9 +108,9 @@ struct MidiOrder {
                 if (previous == count || time(events[previous]) != frame ||
                     address(events[previous]) != address(events[i]))
                     onset = false;
-                if (rank(events[i]) == 2)
+                if (rank(events[i]) == kOnsetRank)
                     onset = true;
-                else if (rank(events[i]) == 0 && onset && frame < chronological.size())
+                else if (rank(events[i]) == kReleaseRank && onset && frame < chronological.size())
                     chronological[frame] = 1;
                 previous = i;
             }

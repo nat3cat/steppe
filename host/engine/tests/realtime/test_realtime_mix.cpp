@@ -735,35 +735,49 @@ TEST_CASE("loop playback wraps without a gap: the output is the offline render, 
 }
 
 TEST_CASE("a note held across the loop end is released at the wrap" * doctest::description("rt")) {
-    // One note from 0 to 2 s; loop 0.5 s .. 1 s. The note started before the
-    // loop, so after the first wrap nothing plays it again: silence.
-    model::Session s = synthSession(0.0);
-    {
-        model::EditTxn t(s, 2);
-        for (const auto& e : s.midi)
-            t.modify<model::MidiSource>(e.id, [](model::MidiSource& m) {
-                m.sequence.notes = {{0, 4 * 960, 0, 60, 100, 0}};
+    // Loop 0.5 s .. 1 s. A note from 0.6 s to 2 s is silent from the wrap until its start comes
+    // round again. One from 0 to 2 s ends there too, and starts again with the loop, which begins
+    // inside it: every pass sounds the same.
+    const model::Session base = synthSession(0.0);
+    const auto withNote = [&](std::int64_t start, std::int64_t length) {
+        model::EditTxn t(base, 2);
+        for (const auto& e : base.midi)
+            t.modify<model::MidiSource>(e.id, [&](model::MidiSource& m) {
+                m.sequence.notes = {{start, length, 0, 60, 100, 0}};
             });
-        s = t.commit().value();
-    }
-    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
-        INFO("anticipative " << options.anticipative);
-        auto [pool, media, backend, engine] =
-            ManualRig(options, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 96000});
-        REQUIRE(engine.load(s));
-        engine.setLoop(0.5, 1.0, true);
-        engine.play();
-        runCycles(engine, backend, options, 96000 / 256, 256);
-        engine.stop();
-        const auto& L = backend.capture().channels[0];
-        double before = 0, after = 0;
-        for (std::size_t i = 30000; i < 47000; ++i)
-            before = std::max(before, std::fabs(double(L[i])));
-        for (std::size_t i = 49000; i < 90000; ++i)
-            after = std::max(after, std::fabs(double(L[i])));
-        CHECK(before > 0.1);
-        CHECK(after == 0.0);
-    }
+        return t.commit().value();
+    };
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        for (const bool spans : {false, true}) {
+            INFO("anticipative " << options.anticipative << ", spans the loop " << spans);
+            auto [pool, media, backend, engine] = ManualRig(
+                options, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 96000});
+            REQUIRE(engine.load(spans ? withNote(0, 4 * 960) : withNote(1152, 2688)));
+            engine.setLoop(0.5, 1.0, true);
+            engine.play();
+            runCycles(engine, backend, options, 96000 / 256, 256);
+            engine.stop();
+            const auto& out = backend.capture().channels[0];
+            const auto peak = [&](std::size_t from, std::size_t to) {
+                double most = 0;
+                for (std::size_t i = from; i < to; ++i)
+                    most = std::max(most, std::fabs(double(out[i])));
+                return most;
+            };
+            CHECK(peak(30000, 47000) > 0.1);
+            if (spans) {
+                CHECK(peak(48000 + 512, 71000) > 0.1);
+                for (std::size_t i = 48000 + 512; i < 71000; ++i)
+                    if (out[i] != out[i + 24000]) {
+                        INFO("frame " << i);
+                        REQUIRE(out[i] == out[i + 24000]);
+                    }
+            } else {
+                CHECK(peak(48000 + 512, 52800) == 0.0);
+                CHECK(peak(53000, 71000) > 0.1);
+                CHECK(peak(72000 + 512, 76800) == 0.0);
+            }
+        }
 }
 
 // Under a master playrate a timeline note at the very start of the song

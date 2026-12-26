@@ -3,6 +3,7 @@
 // A plan's notes in one block (plan_events.cpp).
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <span>
@@ -17,7 +18,8 @@ namespace supple::engine::detail {
 // ends them. Kept in the stage's pendingVoices, which prepareNoteIds refills.
 class InputNotes {
   public:
-    explicit InputNotes(Stage& stage) SUPPLE_RT;
+    // `chasing`: the stream's, which hears what the block gets.
+    InputNotes(Stage& stage, ChaseState& chasing) SUPPLE_RT;
     // `e` into the block; past its room it is dropped and counted.
     void add(const host::Event& e) SUPPLE_RT;
     // `e`, which is in the block already.
@@ -29,7 +31,45 @@ class InputNotes {
     bool push(const host::Event& e) SUPPLE_RT;
 
     Stage& stage_;
+    ChaseState& chasing_;
 };
+
+// A stream of the timeline's: its events, what a start finds in their past, and its starts.
+struct TimelineStream {
+    std::span<const TimedEvent> events;
+    const ChaseIndex& chase;
+    ChaseState& chasing;
+
+    std::size_t cursorAt(double sample) const SUPPLE_RT {
+        return static_cast<std::size_t>(
+            std::lower_bound(events.begin(), events.end(), sample,
+                             [](const TimedEvent& e, double x) { return double(e.sample) < x; }) -
+            events.begin());
+    }
+    // It starts at frame `at` of the block: what its events before `cursor`
+    // still hold there, each through `send`, where the song stands at sample
+    // `heard` (a note that has ended by then is over).
+    template <class Send>
+    void start(std::size_t cursor, double heard, std::uint32_t at, Send&& send) const SUPPLE_RT {
+        std::uint32_t order = 0;
+        const auto put = [&](host::Event e) SUPPLE_RT {
+            e.time = at;
+            markChased(e, ++order);
+            send(e);
+        };
+        const auto putAt = [&](std::size_t i) SUPPLE_RT { put(events[i].event); };
+        chasing.due = false;
+        chasing.rest(chase, cursor, put);
+        chasing.controllers(chase, cursor, putAt);
+        chasing.notes(
+            chase, cursor,
+            [&](std::size_t end) SUPPLE_RT { return double(events[end].sample) <= heard; }, putAt);
+    }
+};
+template <class Of>
+TimelineStream streamOf(Of& of) SUPPLE_RT {
+    return {of.events, of.chase, of.chasing};
+}
 
 // Updates what `st` holds from the block it processed; `held` and `liveHeld`
 // (the device's) are counted by channel and key.
@@ -44,8 +84,8 @@ double mappedAt(const Plan& p, bool live, std::int64_t device, std::int64_t shif
 // The first of the block's `frames` at or past the plan sample `event`.
 std::uint32_t eventOffset(const Plan& p, bool live, std::int64_t pos, std::uint32_t frames,
                           std::int64_t shift, std::int64_t event) SUPPLE_RT;
-void rateEvents(Plan& p, bool live, std::span<const TimedEvent> events, Stage& stage,
-                std::int64_t pos, std::uint32_t frames, std::int64_t shift, bool& fresh) SUPPLE_RT;
+void rateEvents(Plan& p, bool live, const TimelineStream& stream, Stage& stage, std::int64_t pos,
+                std::uint32_t frames, std::int64_t shift) SUPPLE_RT;
 void unityTakeEvents(const Plan& p, bool live, TakeChain& tc, Stage& stage, std::int64_t shift,
                      std::int64_t pos, std::uint32_t n, const LoopRange* loop) SUPPLE_RT;
 

@@ -76,6 +76,9 @@ struct MidiEvent {
     bool live = false;         // from a device, not the timeline
     std::uint64_t source = 0;  // 0: timeline, 1: device, route id + 2: MIDI send
     int noteId = -1;           // addressed notes remain distinct at equal pitches
+    // What a start in the middle sends: its place in that order, from 1; it
+    // stands before the frame's own events.
+    std::uint32_t chased = 0;
 };
 
 // Shared with rack.capture: hysteretic gates and MIDI quantization.

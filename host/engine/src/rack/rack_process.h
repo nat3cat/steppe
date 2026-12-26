@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include "rack/rack_node.h"
@@ -32,11 +33,19 @@ void feedRateMidi(Plan& p, const Node& rack, NotesFeed& feed, std::int64_t pos,
 // One block of a rack node (processNode's for racks).
 bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
                  const host::Transport& transport, const void* self) SUPPLE_RT;
-// Cursors to `pos`; a seek (`restart`) or a loop wrap also ends held notes.
-// An executor taking the node over continues it (no restart): what the
-// other one played stays held. `restartModules` (a seek or a play from a
-// position, where plug-ins are reset; not a loop wrap, which keeps their
-// history) also starts every module afresh, once the executor owns them.
-void locateRack(Node& n, std::int64_t pos, bool restart, bool restartModules) SUPPLE_RT;
+// Cursors to `pos`, for one of:
+enum class RackLocate : std::uint8_t {
+    // An executor takes the node over, or its plan changes: what is held stays.
+    Continue,
+    // A loop wrap ends held notes and keeps the modules' history.
+    Wrap,
+    // One on a playrate plan falls inside a block, which has ended the feeds'
+    // notes there and started the loop start's (rackTimelineEvents).
+    RateWrap,
+    // A seek or a play from a position, where plug-ins are reset, also starts
+    // every module afresh, once the executor owns them.
+    Seek
+};
+void locateRack(Node& n, std::int64_t pos, RackLocate how) SUPPLE_RT;
 
 }  // namespace supple::engine::detail

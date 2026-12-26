@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Starting in the middle of a stream of notes and controllers (docs/specs/midi.md, "Starting in the
+// middle"): what its past still holds at a place in it, found without playing the past again.
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include "supple/base/rt.h"
+#include "supple/host/process.h"
+
+namespace supple::engine::detail {
+
+// Over a stream's events in their playing order, by index: a track's on the timeline, a clip's over
+// its period. Built with them on the main thread. A start asks it for the past's events that still
+// count, and sends those again: each distinct controller's last one, and the onsets of the notes
+// that haven't ended.
+class ChaseIndex {
+  public:
+    bool empty() const SUPPLE_RT { return keys_.empty() && onsets_.empty(); }
+    // The most events one start takes from it.
+    std::size_t most() const SUPPLE_RT { return most_; }
+
+    // The controllers events [0, cursor) leave in force, in playing order: the last value of each,
+    // and what it was sent under (a program's bank, a data entry's parameter number). `found` is
+    // the caller's, with room for most(). How many places were looked at.
+    std::size_t controllers(std::size_t cursor, std::vector<std::uint32_t>& found) const SUPPLE_RT;
+    // The onsets before `cursor` whose note ends at or after it, in playing order, with each key's
+    // last pressure since and the sostenuto pedal among them: both concern the notes held when they
+    // come. `over(end)`: whether a note ending with that event is over at the start's first frame.
+    template <class Over>
+    std::size_t notes(std::size_t cursor, std::vector<std::uint32_t>& found,
+                      Over&& over) const SUPPLE_RT {
+        const std::size_t looked = held(cursor, found);
+        std::size_t kept = 0;
+        for (const std::uint32_t note : found)
+            if (ends_[note] == kNone || !over(std::size_t{ends_[note]})) found[kept++] = note;
+        found.resize(kept);
+        return looked + withTouch(cursor, found);
+    }
+    // For a stream that repeats: the sostenuto pedals that a pass before leaves down, unless this
+    // pass has moved them by `cursor`. They go before its notes, of which they catch none.
+    void sostenutoLeft(std::size_t cursor, std::vector<std::uint32_t>& found) const SUPPLE_RT;
+    // Whether one of events [0, cursor) sets the controller of `place` (Resting).
+    bool sets(std::size_t place, std::size_t cursor) const SUPPLE_RT;
+
+  private:
+    friend class ChaseIndexBuilder;
+    static constexpr std::uint32_t kNone = UINT32_MAX;
+    // One controller's events: steps_[first, first + count), and for one sent under others the
+    // two indices of each (kNone: not sent) from needs_[needs] on.
+    struct Key {
+        std::uint32_t code = 0, first = 0, count = 0, needs = kNone;
+    };
+    const Key* find(std::uint32_t code) const SUPPLE_RT;
+    // Its last event before `cursor`, as a place in steps_, or kNone.
+    std::uint32_t last(const Key& key, std::size_t cursor) const SUPPLE_RT;
+    // The last event before `cursor` of a key's pressure or a pedal, unless a
+    // reset of its channel's controllers has come since; or kNone. `looked`
+    // counts the places.
+    std::uint32_t touch(std::uint32_t where, std::uint32_t code, std::size_t cursor,
+                        std::size_t& looked) const SUPPLE_RT;
+    std::size_t held(std::size_t cursor, std::vector<std::uint32_t>& found) const SUPPLE_RT;
+    std::size_t withTouch(std::size_t cursor, std::vector<std::uint32_t>& found) const SUPPLE_RT;
+
+    std::size_t most_ = 0;
+    // By code: the controllers, and from pressures_ on the key pressures.
+    std::vector<Key> keys_;
+    std::size_t pressures_ = 0;
+    std::vector<std::uint32_t> steps_, needs_;
+    std::vector<std::uint32_t> onsets_, ends_;  // each note's first and last event, by onset
+    std::vector<std::uint16_t> address_;        // its channel * 128 + key
+    std::vector<std::uint32_t> latest_;         // a heap over them: the latest end below each node
+};
+
+// Fills a ChaseIndex from a stream's events in their playing order. On the main thread.
+class ChaseIndexBuilder {
+  public:
+    void add(const host::Event& e);
+    ChaseIndex finish();
+
+  private:
+    static constexpr std::uint32_t kNone = ChaseIndex::kNone;
+    struct Value {
+        std::uint32_t code, at, need, alsoNeed;
+    };
+    struct Open {
+        std::int32_t id;
+        std::uint32_t note;
+        std::int16_t channel;
+    };
+    // What a channel's data entry sets: the parameter number its last events select, of one of two
+    // kinds, the non-registered (CC 98 and 99) and the registered (100 and 101).
+    struct Selection {
+        enum class Kind : std::int8_t { None, Null, NonRegistered, Registered };
+        Kind kind = Kind::None;
+        std::array<std::uint32_t, 4> at{kNone, kNone, kNone, kNone};
+        std::array<std::uint8_t, 4> number{};
+    };
+    struct Channel {
+        Selection selected;
+        std::array<std::uint32_t, 2> bank{kNone, kNone};
+        bool sostenuto = false;  // its pedal is down
+    };
+    void addControl(std::uint32_t at, std::uint32_t where, const std::uint8_t* midi);
+
+    ChaseIndex index_;
+    std::uint32_t count_ = 0;
+    std::size_t mostHeld_ = 0;
+    std::vector<Value> values_;
+    std::vector<Open> open_;
+    std::array<Channel, 32> channels_{};
+};
+
+template <class Events>
+ChaseIndex chaseIndexOf(const Events& events) {
+    ChaseIndexBuilder builder;
+    for (const auto& e : events) builder.add(e.event);
+    return builder.finish();
+}
+
+// The controllers a wrap or a return puts back to rest where nothing sets them: a pedal held as the
+// loop ends would otherwise stay down for good. By channel, of the events the track's instrument
+// hears and of those of takes with their own.
+struct Resting {
+    static constexpr std::size_t kKinds = 8, kPlaces = 2 * 16 * kKinds;
+    // The place `e` moves, or kPlaces, and whether it leaves it at rest.
+    static std::size_t place(const host::Event& e, bool& atRest) SUPPLE_RT;
+    static host::Event event(std::size_t place) SUPPLE_RT;
+};
+
+// One stream's starts, kept with it.
+struct ChaseState {
+    // Its next block that plays starts somewhere: a seek, a wrap, a return from the launcher, the
+    // first block after a stop.
+    bool due = true;
+    // The controllers it has left away from rest.
+    std::array<std::uint8_t, Resting::kPlaces / Resting::kKinds> moved{};
+    std::vector<std::uint32_t> found;  // reserved
+
+    void hear(const host::Event& e) SUPPLE_RT;
+    // Its instrument was reset, and starts at rest.
+    void restart() SUPPLE_RT {
+        due = true;
+        moved.fill(0);
+    }
+    void carry(const ChaseState& old) SUPPLE_RT {
+        due = old.due;
+        moved = old.moved;
+    }
+    // Puts back to rest what it has moved and events [0, cursor) don't set, through `send(event)`.
+    template <class Send>
+    void rest(const ChaseIndex& index, std::size_t cursor, Send&& send) SUPPLE_RT {
+        for (std::size_t at = 0; at < Resting::kPlaces; ++at)
+            if ((moved[at / Resting::kKinds] >> (at % Resting::kKinds) & 1) &&
+                !index.sets(at, cursor))
+                send(Resting::event(at));
+    }
+    // ChaseIndex's, each through `send(event index)`.
+    template <class Send>
+    void controllers(const ChaseIndex& index, std::size_t cursor, Send&& send) SUPPLE_RT {
+        index.controllers(cursor, found);
+        for (const std::uint32_t i : found) send(std::size_t{i});
+    }
+    // sostenutoLeft's.
+    template <class Send>
+    void sostenutoLeft(const ChaseIndex& index, std::size_t cursor, Send&& send) SUPPLE_RT {
+        index.sostenutoLeft(cursor, found);
+        for (const std::uint32_t i : found) send(std::size_t{i});
+    }
+    template <class Over, class Send>
+    void notes(const ChaseIndex& index, std::size_t cursor, Over&& over, Send&& send) SUPPLE_RT {
+        index.notes(cursor, found, over);
+        for (const std::uint32_t i : found) send(std::size_t{i});
+    }
+};
+
+// A chased event's place among those of its start, from 1, in the field only a parameter's event is
+// read for: a stream keeps the start's events together and in their own order, after what ends at
+// their frame and before what plays there (MidiOrder), and a send passes that on.
+inline void markChased(host::Event& e, std::uint32_t order) SUPPLE_RT { e.paramId = order; }
+inline constexpr std::uint32_t kStreamHolds = 1u << 31;
+inline std::uint32_t chasedMark(const host::Event& e) SUPPLE_RT {
+    using Kind = host::Event::Kind;
+    return e.kind == Kind::Midi || e.kind == Kind::NoteOn ? e.paramId & ~kStreamHolds : 0;
+}
+// A chased onset of a note that the track's stream has held all along: it is for the plug-ins of a
+// strip that played its print, not for those the stream was sent to.
+inline void markHeld(host::Event& e) SUPPLE_RT { e.paramId |= kStreamHolds; }
+inline bool streamHolds(const host::Event& e) SUPPLE_RT {
+    return e.kind == host::Event::Kind::NoteOn && (e.paramId & kStreamHolds) != 0;
+}
+
+}  // namespace supple::engine::detail

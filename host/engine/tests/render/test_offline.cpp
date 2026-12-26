@@ -1739,8 +1739,9 @@ TEST_CASE("a latency change after a take's early loop wrap takes only the loop's
     model::MidiSource src;
     src.sequence.ppq = 960;
     src.sequence.length = 16 * 960;
-    // The loop start + 25 frames, and 25 frames before it (another key).
-    src.sequence.notes = {{961, 240, 0, 72, 100, 0}, {959, 240, 0, 76, 100, 0}};
+    // The loop start + 25 frames, and 25 frames before it (another key), over
+    // where the loop starts.
+    src.sequence.notes = {{961, 240, 0, 72, 100, 0}, {959, 1, 0, 76, 100, 0}};
     take.source = t.create(src);
     const auto tk = t.create(take);
     model::Item item;
@@ -1818,8 +1819,9 @@ TEST_CASE("a take's instrument counts the notes its block has no room for") {
     model::MidiSource src;
     src.sequence.ppq = 960;
     src.sequence.length = 960;
-    // 2500 notes of a tick (25 frames): 5000 events in the first block.
-    src.sequence.notes.assign(2500, midi::Note{0, 1, 0, 69, 127, 0});
+    // 2000 notes of a tick (25 frames) at each of three: 10000 events in the first block.
+    for (const int tick : {0, 1, 2})
+        src.sequence.notes.insert(src.sequence.notes.end(), 2000, {tick, 1, 0, 69, 127, 0});
     take.source = edit.create(src);
     const auto tk = edit.create(take);
     model::Item item;
@@ -1838,8 +1840,8 @@ TEST_CASE("a take's instrument counts the notes its block has no room for") {
         *std::find_if(plan.nodes.begin(), plan.nodes.end(), [&](auto& n) { return n.id == track; });
     REQUIRE(node.takeChains.size() == 1);
     auto& stage = node.takeChains[0].chain[0];
-    REQUIRE(stage.blockEvents.capacity() < 5000);
-    CHECK(stage.voiceDropped == 5000 - stage.blockEvents.capacity());
+    REQUIRE(stage.blockEvents.capacity() < 10000);
+    CHECK(stage.voiceDropped == 10000 - stage.blockEvents.capacity());
     instance->stopProcessing();
 }
 

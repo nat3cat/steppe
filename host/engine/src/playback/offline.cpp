@@ -411,7 +411,8 @@ Status OfflineRender::prepare(const Session& view) {
     // ends their notes, as a locate does, so it plays as from a fresh pool
     // (its first block runs the restart, on the render's audio thread).
     for (Node& node : plan_.nodes)
-        if (node.rack) node.rack->resetModules = node.rack->resetNotes = true;
+        if (node.rack)
+            node.rack->resetModules = node.rack->resetNotes = node.rack->resetOutputs = true;
     // Its first block starts a run: every modulated parameter is sent there
     // (an instance from a pool may hold what an earlier render sent it).
     detail::startModulationRun(plan_);
@@ -615,7 +616,10 @@ std::vector<OfflineRender::Switch> OfflineRender::switches() const {
         const auto kind = launchKind(e.action);
         for (std::size_t k = 0; k < plan_.nodes.size(); ++k) {
             const Node& node = plan_.nodes[k];
-            const std::int64_t at = e.runningFrame + node.timelineShift;
+            // What was carried there plays from the node's first frame, in the
+            // frames its timeline runs before the song's start too, as live
+            // does: its notes and the chain after it have their full run-in.
+            const std::int64_t at = carried ? 0 : e.runningFrame + node.timelineShift;
             LaunchAction action{kind, -1, e.anchorSample - origin, e.anchorBeat};
             if (node.rack)
                 for (std::size_t f = 0; f < node.rack->notes.size(); ++f) {

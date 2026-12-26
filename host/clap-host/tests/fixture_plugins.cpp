@@ -16,6 +16,9 @@
 //   com.suppleaudio.test.note-gen  — a note generator: no audio ports, an output
 //     note port and no input; key 50 at velocity 0.5 for 4800 frames of every
 //     9600, counted from activation or reset.
+//   com.suppleaudio.test.midi-state  — an instrument that sounds what it holds:
+//     left the notes, right the controllers, each a constant that only its
+//     state decides (see MidiState).
 //   com.suppleaudio.test.edge  — stereo pass-through for host edge cases. Its
 //     4-byte state is a configuration: byte 0 = refuse start_processing,
 //     bytes 1..3 = reported tail in samples (little endian; mode 20: twice
@@ -2461,8 +2464,197 @@ clap_process_status CLAP_ABI layoutProcess(const clap_plugin_t* pl, const clap_p
     return CLAP_PROCESS_CONTINUE;
 }
 
+// --- midi state ---------------------------------------------------------------------
+// An instrument whose output is a pure function of what it was told and still
+// holds, exact in float: left the sum of its held notes (key, channel, velocity,
+// key pressure, whether the sostenuto pedal caught it), right the sum of its
+// controllers' distances from rest, its programs with their banks, bends,
+// pressures and registered and non-registered parameters. Two runs in the same
+// state sound the same, whatever led there.
+const clap_plugin_descriptor_t* midiStateDescriptor() {
+    static const char* features[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT,
+                                     CLAP_PLUGIN_FEATURE_SYNTHESIZER, nullptr};
+    static const clap_plugin_descriptor_t d = {CLAP_VERSION_INIT,
+                                               "com.suppleaudio.test.midi-state",
+                                               "Test MIDI State",
+                                               "Supple Audio",
+                                               "",
+                                               "",
+                                               "",
+                                               "0.1.0",
+                                               "Sounds the state its MIDI left it in",
+                                               features};
+    return &d;
+}
+struct MidiState {
+    struct Note {
+        bool on = false;
+        int channel = 0, key = 0;
+        int32_t id = -1;
+        int velocity = 0, pressure = 0;
+        bool sostenuto = false;
+    };
+    struct Channel {
+        std::array<int, 128> cc{};
+        int program = 0, bank = 0, bend = 0, pressure = 0;
+        // The registered and the non-registered parameter selected, and which
+        // of them data entry sets (-1: none yet); the values hashed by number.
+        std::array<int, 2> number{};
+        int selected = -1;
+        std::array<int, 128> parameter{};
+    };
+    clap_plugin_t plugin{};
+    const clap_host_t* host = nullptr;
+    std::array<Note, 256> notes{};
+    std::array<Channel, 16> channels{};
+};
+MidiState* MS(const clap_plugin_t* p) { return static_cast<MidiState*>(p->plugin_data); }
+constexpr int ccAtRest(std::size_t number) { return number == 11 ? 127 : 0; }
+void CLAP_ABI midiStateReset(const clap_plugin_t* pl) {
+    MS(pl)->notes.fill({});
+    MS(pl)->channels.fill({});
+    for (auto& c : MS(pl)->channels) c.cc[11] = ccAtRest(11);
+}
+bool CLAP_ABI midiStateActivate(const clap_plugin_t* pl, double, uint32_t, uint32_t) {
+    midiStateReset(pl);
+    return true;
+}
+void midiStateNoteOff(MidiState& s, int channel, int key, int32_t id) {
+    for (auto& n : s.notes)
+        if (n.on && (id >= 0 ? n.id == id : n.channel == channel && n.key == key)) n = {};
+}
+void midiStateNoteOn(MidiState& s, int channel, int key, int32_t id, int velocity) {
+    for (auto& n : s.notes)
+        if (!n.on) {
+            n = {true, channel, key, id, velocity, 0, false};
+            return;
+        }
+}
+void midiStateControl(MidiState& s, int channel, int number, int value) {
+    auto& c = s.channels[static_cast<std::size_t>(channel)];
+    const auto select = [&](std::size_t kind, bool high) {
+        int& at = c.number[kind];
+        at = high ? value * 128 + at % 128 : at / 128 * 128 + value;
+        c.selected = static_cast<int>(kind);
+    };
+    switch (number) {
+        case 6:
+        case 38:
+            if (c.selected >= 0) {
+                const int at = c.number[static_cast<std::size_t>(c.selected)] * 2 + c.selected;
+                int& p = c.parameter[static_cast<std::size_t>((at * 31 + 7) % 127)];
+                p = number == 6 ? value * 128 + p % 128 : p / 128 * 128 + value;
+            }
+            return;
+        case 98:
+        case 99:
+            return select(1, number == 99);
+        case 100:
+        case 101:
+            return select(0, number == 101);
+        case 120:
+        case 123:
+            for (auto& n : s.notes)
+                if (n.channel == channel) n = {};
+            return;
+        case 121:
+            for (const std::size_t k : {1u, 11u, 64u, 65u, 66u, 67u}) c.cc[k] = ccAtRest(k);
+            c.bend = c.pressure = 0;
+            c.number = {};
+            c.selected = -1;
+            for (auto& n : s.notes)
+                if (n.channel == channel) {
+                    n.pressure = 0;
+                    n.sostenuto = false;
+                }
+            return;
+        case 66:  // it catches the notes held as it goes down
+            for (auto& n : s.notes)
+                if (n.on && n.channel == channel)
+                    n.sostenuto = value >= 64 && (c.cc[66] < 64 || n.sostenuto);
+            c.cc[66] = value >= 64 ? 127 : 0;  // a switch
+            return;
+        default:
+            break;
+    }
+    c.cc[static_cast<std::size_t>(number)] = value;
+}
+void midiStateMidi(MidiState& s, const uint8_t* m) {
+    const int channel = m[0] & 15;
+    auto& c = s.channels[static_cast<std::size_t>(channel)];
+    switch (m[0] & 0xf0) {
+        case 0x80:
+            return midiStateNoteOff(s, channel, m[1], -1);
+        case 0x90:
+            return m[2] ? midiStateNoteOn(s, channel, m[1], -1, m[2])
+                        : midiStateNoteOff(s, channel, m[1], -1);
+        case 0xa0:
+            for (auto& n : s.notes)
+                if (n.on && n.channel == channel && n.key == m[1]) n.pressure = m[2];
+            return;
+        case 0xb0:
+            return midiStateControl(s, channel, m[1], m[2]);
+        case 0xc0:  // with the bank selected before it
+            c.program = 1 + m[1];
+            c.bank = c.cc[0] * 128 + c.cc[32];
+            return;
+        case 0xd0:
+            c.pressure = m[1];
+            return;
+        case 0xe0:
+            c.bend = m[2] * 128 + m[1] - 8192;
+            return;
+        default:
+            return;
+    }
+}
+clap_process_status CLAP_ABI midiStateProcess(const clap_plugin_t* pl, const clap_process_t* p) {
+    auto& s = *MS(pl);
+    const uint32_t events = p->in_events->size(p->in_events);
+    const auto unit = std::ldexp(1.0, -26);
+    float left = 0, right = 0;
+    const auto sound = [&] {
+        long l = 0, r = 0;
+        for (const auto& n : s.notes)
+            if (n.on)
+                l += (n.key + 1) * (n.velocity + 2 * n.pressure + (n.sostenuto ? 300 : 0)) +
+                     1000 * (n.channel + 1);
+        for (std::size_t c = 0; c < s.channels.size(); ++c) {
+            const auto& ch = s.channels[c];
+            const auto weight = static_cast<long>(c + 1);
+            for (std::size_t k = 0; k < ch.cc.size(); ++k)
+                r += weight * static_cast<long>(k % 13 + 1) * (ch.cc[k] - ccAtRest(k));
+            r += weight * (ch.program * 17 + ch.bank * 3 + ch.bend + ch.pressure * 19);
+            for (std::size_t k = 0; k < ch.parameter.size(); ++k)
+                r += weight * static_cast<long>(k % 7 + 1) * ch.parameter[k];
+        }
+        left = static_cast<float>(double(l) * unit);
+        right = static_cast<float>(double(r) * unit);
+    };
+    sound();
+    for (uint32_t i = 0, ev = 0; i < p->frames_count; ++i) {
+        const uint32_t before = ev;
+        for (; ev < events; ++ev) {
+            const auto* h = p->in_events->get(p->in_events, ev);
+            if (h->time > i) break;
+            const auto* note = reinterpret_cast<const clap_event_note_t*>(h);
+            if (h->type == CLAP_EVENT_NOTE_ON)
+                midiStateNoteOn(s, note->channel, note->key, note->note_id,
+                                static_cast<int>(std::lround(note->velocity * 127)));
+            else if (h->type == CLAP_EVENT_NOTE_OFF || h->type == CLAP_EVENT_NOTE_CHOKE)
+                midiStateNoteOff(s, note->channel, note->key, note->note_id);
+            else if (h->type == CLAP_EVENT_MIDI)
+                midiStateMidi(s, reinterpret_cast<const clap_event_midi_t*>(h)->data);
+        }
+        if (ev != before) sound();
+        p->audio_outputs[0].data32[0][i] = left;
+        p->audio_outputs[0].data32[1][i] = right;
+    }
+    return CLAP_PROCESS_CONTINUE;
+}
+
 uint32_t CLAP_ABI factoryCount(const clap_plugin_factory_t*) {
-    return 28 + static_cast<uint32_t>(std::size(kLayouts));
+    return 29 + static_cast<uint32_t>(std::size(kLayouts));
 }
 const clap_plugin_descriptor_t* CLAP_ABI factoryDesc(const clap_plugin_factory_t*, uint32_t i) {
     return i == 0                                    ? gainDescriptor()
@@ -2494,6 +2686,7 @@ const clap_plugin_descriptor_t* CLAP_ABI factoryDesc(const clap_plugin_factory_t
            : i == 25 + std::size(kLayouts)           ? memoryDescriptor()
            : i == 26 + std::size(kLayouts)           ? qualityDescriptor()
            : i == 27 + std::size(kLayouts)           ? hardwareDescriptor()
+           : i == 28 + std::size(kLayouts)           ? midiStateDescriptor()
                                                      : nullptr;
 }
 const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const clap_host_t* host,
@@ -2612,6 +2805,12 @@ const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const 
         const_cast<clap_plugin_t*>(p)->reset = [](const clap_plugin_t* pl) {
             for (auto& v : S(pl)->voices) v = {};
         };
+        return p;
+    }
+    if (!std::strcmp(id, midiStateDescriptor()->id)) {
+        const clap_plugin_t* p = make<MidiState>(host, midiStateDescriptor(), midiStateActivate,
+                                                 midiStateProcess, sineExt);
+        const_cast<clap_plugin_t*>(p)->reset = midiStateReset;
         return p;
     }
     if (!std::strcmp(id, edgeDescriptor()->id)) {

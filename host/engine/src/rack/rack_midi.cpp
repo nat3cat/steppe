@@ -9,6 +9,7 @@
 
 #include "midi/track_midi.h"
 #include "playback/plan_carry.h"
+#include "playback/plan_internal.h"
 
 namespace supple::engine::detail {
 namespace {
@@ -102,7 +103,8 @@ void deliver(Node& target, Edge& edge, host::Event e, int voice) SUPPLE_RT {
         auto& feed = target.rack->notes[static_cast<std::size_t>(edge.midiNotes)];
         std::uint8_t m[3];
         if (shortMidiOf(e, m))
-            put(feed.block, {e.time, m[0], m[1], m[2], false, routeNamespace(edge), address},
+            put(feed.block,
+                {e.time, m[0], m[1], m[2], false, routeNamespace(edge), address, chasedMark(e)},
                 target.midiDropped);
         return;
     }
@@ -121,13 +123,15 @@ void deliver(Node& target, Edge& edge, host::Event e, int voice) SUPPLE_RT {
     midi.voice = voice < 0 ? 0 : address;  // all delivered events use the internal input clock
     if (shortMidiOf(e, midi.bytes)) put(target.routedMidi, midi, target.midiDropped);
 }
-void emit(Node& target, Edge& edge, int voice, std::uint32_t frame, bool on) SUPPLE_RT {
+// `mark`: a chased onset's.
+void emit(Node& target, Edge& edge, int voice, std::uint32_t frame, bool on,
+          std::uint32_t mark = 0) SUPPLE_RT {
     auto& v = edge.midiVoices[static_cast<std::size_t>(voice)];
     if (on) v.address = static_cast<int>(edge.midiNextVoice++ & 0x7fffffffu);
-    deliver(target, edge,
-            message(static_cast<std::uint8_t>((on ? 0x90 : 0x80) | v.channel), v.key,
-                    on ? v.velocity : 0, voice, frame),
-            voice);
+    auto e = message(static_cast<std::uint8_t>((on ? 0x90 : 0x80) | v.channel), v.key,
+                     on ? v.velocity : 0, voice, frame);
+    if (on) markChased(e, mark);
+    deliver(target, edge, e, voice);
     v.delivered = on;
 }
 void queue(Node& target, Edge& edge, std::int64_t sample, host::Event e, int voice) SUPPLE_RT {
@@ -160,10 +164,11 @@ void orderMidi(Node& node) SUPPLE_RT {
         node.midiStage.blockEvents, node.midiSortScratch, [](const auto& e) { return e.time; },
         [](const auto& e) { return std::tuple{e.noteId, e.port, e.channel, e.key}; },
         [](const auto& e) {
+            if (const auto mark = chasedMark(e)) return chasedRank(mark);
             return e.kind == host::Event::Kind::NoteOff || e.kind == host::Event::Kind::NoteChoke
-                       ? 0
-                   : e.kind == host::Event::Kind::NoteOn ? 2
-                                                         : 1;
+                       ? kReleaseRank
+                   : e.kind == host::Event::Kind::NoteOn ? kOnsetRank
+                                                         : kControllerRank;
         });
 }
 
@@ -218,7 +223,7 @@ struct MidiRoom {
 
 // A track's own MIDI: item notes by their compiled overlap and every live key;
 // in a block, the timeline's window, a release per held voice (stop, loop
-// wrap, all-notes-off, adoption) and live input.
+// wrap, all-notes-off, adoption), what the starts in it send and live input.
 Result<MidiRoom> ownRoom(const Plan& p, Node& node) {
     MidiRoom room;
     const auto liveKeys = static_cast<std::size_t>(node.midiIn ? kLiveKeys : 0);
@@ -235,7 +240,8 @@ Result<MidiRoom> ownRoom(const Plan& p, Node& node) {
     const std::int64_t rateFrames = p.rateEnabled ? 4 : 1;
     const std::size_t live = node.midiIn ? kMaxMidiInputEvents : 0;
     room.capacity = mostEventsWithin(node.events, static_cast<std::int64_t>(p.block) * rateFrames) +
-                    node.clipWindow + room.pool + 1 + live;
+                    node.clipWindow + room.pool + 1 + live +
+                    reserveStarts(node.chasing, node.chase, node.players);
     room.rate = mostEventsWithin(node.events, rateFrames) + live;
     return room;
 }
@@ -547,6 +553,11 @@ class StreamWriter {
         if (!validNoteOnAddress(e.port, e.channel, e.key, input) || !std::isfinite(e.velocity))
             return;
         std::int32_t& held = node_.midiInput[static_cast<std::size_t>(input)];
+        if (held >= 0 && chasedMark(e) != 0) {
+            markHeld(e);
+            e.noteId = held;
+            return emit(e, instrumentId(inputKind(node_, input), input, held), {}, true);
+        }
         // Safety net: an onset on an input still held ends the old note first.
         if (held >= 0) release(held, e.time);
         if (node_.midiFree.empty()) {
@@ -697,8 +708,9 @@ void queueTrack(Node& target, Edge& edge, const Node& source, std::int64_t at) S
     if (!pre) at += source.latChain;
     if (!std::exchange(edge.midiStarted, true)) {
         const auto starts = [&](int voice) {
-            return std::any_of(stream.begin(), stream.end(),
-                               [&](const auto& e) { return e.noteId == voice && e.time == 0; });
+            return std::any_of(stream.begin(), stream.end(), [&](const auto& e) {
+                return e.noteId == voice && e.time == 0 && !streamHolds(e);
+            });
         };
         // Post-FX: the bus after the chain, its own held notes.
         if (pre)
@@ -708,7 +720,8 @@ void queueTrack(Node& target, Edge& edge, const Node& source, std::int64_t at) S
         else
             queueHeld(target, edge, source.midiPostBefore, at, starts);
     }
-    for (const auto& e : stream) queue(target, edge, at + e.time, e, note(e) ? e.noteId : -1);
+    for (const auto& e : stream)
+        if (!streamHolds(e)) queue(target, edge, at + e.time, e, note(e) ? e.noteId : -1);
 }
 
 bool sendMuted(const Node& source, Edge& edge, std::int64_t at) SUPPLE_RT {
@@ -743,7 +756,8 @@ void playQueue(Node& target, Edge& edge, const Node& source, std::int64_t pos,
             v.key = e.key;
             v.channel = e.channel;
             v.velocity = velocityTo7Bit(e.velocity);
-            if (v.high && !muted) emit(target, edge, pending.voice, frame, true);
+            if (v.high && !muted)
+                emit(target, edge, pending.voice, frame, true, chasedMark(pending.event));
         }
         if (muted == edge.midiMuted) continue;
         edge.midiMuted = muted;

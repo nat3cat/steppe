@@ -141,7 +141,7 @@ void locateTake(Node& n, TakeChain& tc, std::int64_t pos, bool wrap, bool keepPl
         tc.events.begin(), tc.events.end(), !wrap && !keepPlaying ? pos + ahead : pos,
         [](const TimedEvent& e, std::int64_t x) { return e.sample < x; });
     tc.nextEvent = static_cast<std::size_t>(it - tc.events.begin());
-    if (!wrap) tc.rateEventFresh = !keepPlaying;
+    if (!wrap && !keepPlaying) tc.chasing.restart();
     for (Automation* a : {&tc.volume, &tc.pan, &tc.mute}) a->cursor = 0;
     for (Stage& st : tc.chain) {
         if (!wrap && !keepPlaying) {
@@ -160,6 +160,7 @@ void locateTake(Node& n, TakeChain& tc, std::int64_t pos, bool wrap, bool keepPl
         // Wrapped early (unityTakeEvents): what it held ended there, and
         // the loop start's notes it took since play on.
         tc.releaseHeld = tc.aheadFrom == INT64_MIN;
+        if (tc.releaseHeld) tc.chasing.due = true;
         tc.aheadFrom = INT64_MIN;
     } else if (!keepPlaying) {  // a seek: fresh at the next entry
         tc.held.fill(0);
@@ -221,12 +222,12 @@ void startModulationRun(Plan& p) SUPPLE_RT {
 // The one seek on the audio path: locateClass and locate run it per node.
 void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_RT {
     const auto restart = [](Automation& a) SUPPLE_RT { a.cursor = 0; };
-    if (n.rack) locateRack(n, pos, restartConsole, restartConsole);
+    if (n.rack) locateRack(n, pos, restartConsole ? RackLocate::Seek : RackLocate::Continue);
     locateTakes(n, pos, false, !restartConsole);  // adoption keeps takes playing
     auto it = std::lower_bound(n.events.begin(), n.events.end(), pos,
                                [](const TimedEvent& e, std::int64_t x) { return e.sample < x; });
     n.nextEvent = static_cast<std::size_t>(it - n.events.begin());
-    n.rateEventFresh = restartConsole;
+    if (restartConsole) n.chasing.restart();
     // A seek relocates a launched clip (not a handoff, which continues in
     // place): a loop clip then plays by its phase before its anchor
     // (render.md). The in-callback executor's seek, once a copy of this
@@ -310,7 +311,8 @@ void wrapTo(Plan& p, std::int64_t pos, NodeClass cls) SUPPLE_RT {
     const auto restart = [](Automation& a) SUPPLE_RT { a.cursor = 0; };
     for (Node& n : p.nodes) {
         if (!inClass(cls, n.live)) continue;
-        if (n.rack) locateRack(n, pos, true, false);  // notes held at the wrap end there
+        // Notes held at the wrap end there.
+        if (n.rack) locateRack(n, pos, p.rateEnabled ? RackLocate::RateWrap : RackLocate::Wrap);
         if (!p.rateEnabled) locateTakes(n, pos, true);
         auto it =
             std::lower_bound(n.events.begin(), n.events.end(), pos,
@@ -326,7 +328,9 @@ void wrapTo(Plan& p, std::int64_t pos, NodeClass cls) SUPPLE_RT {
             e.eachCurve(restart);
             e.vcas.reset();
         }
-        if (!p.rateEnabled) n.releaseHeld = true;
+        // What it holds ends, and what the song holds there starts: on a
+        // playrate plan at the wrap's own frame (rateEvents).
+        if (!p.rateEnabled) n.releaseHeld = n.chasing.due = true;
         n.eachCurve(restart);
         n.vcas.reset();
         resendLanes(n.chain, false);
@@ -483,6 +487,7 @@ auto* samePlugin(Chain& from, const Stage& st) SUPPLE_RT {
 // goes on, and so does what its Mod Outs last held, by module and input.
 void carryRack(RackNode& now, const RackNode& was) SUPPLE_RT {
     now.resetNotes |= was.resetNotes;
+    now.resetOutputs |= was.resetOutputs;
     now.resetModules |= was.resetModules;
     now.schedule->carry(*was.schedule);
     constexpr auto kModInputs = static_cast<std::size_t>(rack::host::kModOutInputs);
@@ -671,6 +676,7 @@ void carryMoved(std::vector<Stage>& chain, const std::vector<Stage>& oldChain) S
 void carryTake(const Node& n, TakeChain& tc, const Node& old, TakeChain& otc) SUPPLE_RT {
     tc.active = otc.active;
     tc.held = otc.held;
+    tc.chasing.carry(otc.chasing);
     // Past an early wrap, in the old chain's coordinates: a new latency or
     // item shift wraps afresh.
     if (tc.latency == otc.latency && n.itemShift == old.itemShift) {
@@ -721,6 +727,9 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         Node* const counterpart = carriedNode(from, n, fromClass);
         if (!counterpart) continue;
         Node& old = *counterpart;
+        // A strip that played its print starts its notes and controllers where
+        // it comes back; any other plays on.
+        if (!old.frozenAudio || n.frozenAudio) n.chasing.carry(old.chasing);
         carryLaunch(old, n);  // what the channel plays, by clip (ADR-0097)
         // A switch's crossfade runs on whole song samples or the rate
         // timeline's position (launchClock): across a change of path it is

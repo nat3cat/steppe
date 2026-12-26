@@ -602,17 +602,27 @@ void NodeBlock::trackMidi() SUPPLE_RT {
 
 // The timeline's notes, or the launched clip's.
 void NodeBlock::timelineMidi() SUPPLE_RT {
-    if (!transport.playing) return;
+    if (!transport.playing) {  // its notes have ended: playing on is a start
+        node.chasing.due = true;
+        return;
+    }
     // While a clip holds the track, its timeline notes pass unplayed.
     const bool arrangementMidi = node.launch.now.kind == LaunchState::Kind::Arrangement;
     if (p.rateEnabled) {
         if (arrangementMidi)
-            rateEvents(p, node.live, node.events, node.midiStage, pos, n, node.timelineShift,
-                       node.rateEventFresh);
+            rateEvents(p, node.live, streamOf(node), node.midiStage, pos, n, node.timelineShift);
         else
             rateLaunchMidi(p, node, pos, n);  // the clip's, by the rate timeline
         return;
     }
+    const auto send = [&](const host::Event& e) SUPPLE_RT {
+        auto& target = node.midiStage.blockEvents;
+        if (target.size() == target.capacity()) return;  // never allocate here
+        target.push_back(e);
+        node.chasing.hear(e);
+    };
+    if (arrangementMidi && node.chasing.due)
+        streamOf(node).start(node.nextEvent, double(pos), 0, send);
     while (node.nextEvent < node.events.size() &&
            double(node.events[node.nextEvent].sample) <
                mappedAt(p, node.live, pos + n, node.timelineShift)) {
@@ -620,8 +630,7 @@ void NodeBlock::timelineMidi() SUPPLE_RT {
         if (!arrangementMidi) continue;
         host::Event e = te.event;
         e.time = eventOffset(p, node.live, pos, n, node.timelineShift, te.sample);
-        auto& target = node.midiStage.blockEvents;
-        if (target.size() < target.capacity()) target.push_back(e);  // never allocate here
+        send(e);
     }
     launchMidi(p, node, pos, n);
 }

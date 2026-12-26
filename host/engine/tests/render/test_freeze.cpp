@@ -133,6 +133,59 @@ TEST_CASE("freeze: both executors reproduce the frozen offline graph" *
     }
 }
 
+TEST_CASE("freeze: a channel that comes back while playing goes on where the song is" *
+          doctest::description("rt")) {
+    // Its instrument sounds the notes and controllers it holds: back inside a long note, it is
+    // given them. The channel that the notes were sent to all along hears nothing new.
+    for (const bool anticipative : {false, true}) {
+        Fixture f;
+        f.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.midi-state"})");
+        f.run("item.add", R"({"track":"tr_1","notation":"1: C4:w | 2: E4:w"})");
+        auto edit = requireValue(f.app->beginTransaction(origin, "Controllers"));
+        for (const auto& source : f.app->head().midi)
+            f.app->txn().modify<model::MidiSource>(source.id, [](model::MidiSource& m) {
+                // Back at rest before the end: the print needs a tail that ends.
+                m.sequence.controls = {{240, midi::ControlKind::CC, 0, 1, 90},
+                                       {480, midi::ControlKind::PitchBend, 0, 0, 1024},
+                                       {7000, midi::ControlKind::CC, 0, 1, 0},
+                                       {7000, midi::ControlKind::PitchBend, 0, 0, 0}};
+            });
+        REQUIRE(f.app->commitTransaction(edit));
+        f.run("track.add", R"({"name":"Receiver"})");
+        f.run("fx.add", R"({"track":"tr_2","plugin":"com.suppleaudio.test.sine"})");
+        f.run("route.add", R"({"from":"tr_1","to":"tr_2","midi":{}})");
+        constexpr std::int64_t kFrames = 96000;
+        OfflineSettings settings;
+        settings.endSeconds = double(kFrames) / 48000;
+        settings.threads = 1;
+        const auto reference = requireValue(f.app->renderSession(f.app->head(), settings));
+        f.run("track.freeze", R"({"track":"tr_1"})");
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = kFrames});
+        REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
+                                   {.anticipative = anticipative, .workers = 1}));
+        Engine& engine = *f.app->engine();
+        engine.play();
+        for (std::int64_t i = 0; i < kFrames / 128; ++i) {
+            if (i == 200) {
+                f.run("track.unfreeze", R"({"track":"tr_1"})");
+                REQUIRE(engine.awaitPlan());
+            }
+            if (anticipative) REQUIRE(engine.awaitRendered(128));
+            backend.run(1);
+        }
+        CHECK(f.app->instanceOf(model::Id{model::Kind::Fx, 1}) != nullptr);
+        f.app->stopEngine();
+        INFO("anticipative " << anticipative);
+        for (std::size_t side = 0; side < 2; ++side) {
+            const auto& got = backend.capture().channels[side];
+            const auto& want = reference.audio.channels[side];
+            const auto differs = std::mismatch(got.begin(), got.end(), want.begin()).first;
+            INFO("side " << side << ", first difference at " << (differs - got.begin()));
+            CHECK(differs == got.end());
+        }
+    }
+}
+
 TEST_CASE("freeze: job permits unrelated edits and rejects changed sound") {
     for (bool stale : {false, true}) {
         std::mutex mutex;

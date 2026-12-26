@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// A rack whose Notes module follows a track, played from the middle of the song
+// (docs/specs/midi.md, "Starting in the middle"): its voices' gates and pitches on the outputs are
+// those of the whole song from there.
+#include "engine_fixture.h"
+#include "engine_test_access.h"
+#include "playback/chase_fixture.h"
+
+namespace {
+
+using namespace chase_fixture;
+
+// Left: how many voices are held, and with `triggers` each one's start. Right: their pitches, with
+// the bend, and the mod wheel. (Keys an octave apart and a bend of half an octave, so that sums are
+// exact in any order.) `delayed`: an effect with 64 frames of latency on another channel makes the
+// rack wait for it.
+model::Session rackSession(double rate, bool triggers, bool delayed) {
+    auto project = model::Project::linear();
+    project.playrate = {rate, false};
+    model::EditTxn t(model::Session::create(project), 1);
+    const Id channel = engine_fixture::addChannel(t);
+    if (delayed)
+        engine_fixture::addFx(t, engine_fixture::addChannel(t),
+                              engine_fixture::fxOf("com.suppleaudio.test.gain", true));
+    const Id rack = t.create(model::Rack{channel, ""});
+    const auto module = [&](std::string type, const char* params = "{}") {
+        model::RackModule m;
+        m.rack = rack;
+        m.type = std::move(type);
+        m.version = "1.0.0";
+        m.params = json::parse(params).value();
+        return t.create(m);
+    };
+    const auto cable = [&](Id from, const char* output, Id to, const char* input) {
+        t.create(model::Cable{{from, output}, {to, input}, std::nullopt, ""});
+    };
+    const Id notes = module(std::string(model::kNotesModule), R"({"bend_range": 12})");
+    const Id counted = module("com.suppleaudio.rack.vca"),
+             sung = module("com.suppleaudio.rack.vca");
+    const Id out = module("com.suppleaudio.rack.out");
+    cable(notes, "gate", counted, "in");
+    cable(notes, "velocity", counted, "cv");
+    cable(counted, "out", out, "l");
+    if (triggers) cable(notes, "retrigger", out, "l");
+    cable(notes, "pitch", sung, "in");
+    cable(notes, "gate", sung, "cv");
+    cable(sung, "out", out, "r");
+    cable(notes, "modwheel", out, "r");
+    model::Route listen;
+    listen.from.module = out;
+    listen.to.track = channel;
+    const Id input = t.create(listen);
+    t.modify<model::Track>(channel, [&](model::Track& tr) { tr.record.input = input; });
+    model::MidiSource source;
+    source.sequence.ppq = 960;
+    source.sequence.length = 12 * 960;
+    source.sequence.notes = {{0, 10000, 0, 48, 127, 0},
+                             {1920, 5760, 0, 72, 127, 0},
+                             {2400, 2400, 0, 84, 127, 0},
+                             {3840, 480, 0, 72, 127, 0},
+                             {4320, 4800, 0, 96, 127, 0}};
+    source.sequence.controls = {{100, midi::ControlKind::CC, 0, 1, 127},
+                                {2600, midi::ControlKind::PitchBend, 0, 0, 4096}};
+    model::Take take;
+    take.source = t.create(source);
+    model::Item item;
+    item.track = channel;
+    item.length = 12.0;
+    item.takes = {t.create(take)};
+    item.activeTake = item.takes.front();
+    t.create(item);
+    return t.commit().value();
+}
+
+// The first of `frames` at which `got` from `at` isn't `want` from `from`, or `frames`.
+std::int64_t firstDifference(const std::vector<float>& got, std::int64_t at,
+                             const std::vector<float>& want, std::int64_t from,
+                             std::int64_t frames) {
+    REQUIRE(std::int64_t(got.size()) >= at + frames);
+    REQUIRE(std::int64_t(want.size()) >= from + frames);
+    for (std::int64_t i = 0; i < frames; ++i)
+        if (got[std::size_t(at + i)] != want[std::size_t(from + i)]) return i;
+    return frames;
+}
+
+}  // namespace
+
+TEST_CASE("racks: a start in the middle of the song gives Notes the voices held there") {
+    for (const double rate : {1.0, 1.25}) {
+        const auto session = rackSession(rate, false, false);
+        const auto whole = rendered(session, 0, 5);
+        for (const double at : {0.5, 1.0, 1.3, 2.05, 2.5}) {
+            CAPTURE(rate);
+            CAPTURE(at);
+            const auto part = rendered(session, at, 5);
+            const auto from = std::llround(at * 48000 / rate);
+            const auto frames = std::int64_t(part.audio.frames());
+            for (std::size_t side = 0; side < 2; ++side) {
+                CAPTURE(side);
+                CHECK(part.audio.channels[side][0] != 0.f);
+                CHECK(firstDifference(part.audio.channels[side], 0, whole.audio.channels[side],
+                                      from, frames) == frames);
+            }
+        }
+    }
+}
+
+TEST_CASE("racks: each pass of a loop gives Notes the voices held at its start" *
+          doctest::description("rt")) {
+    // 1.3 s to 2.2 s, a whole number of frames at both rates. At the second one the wrap falls
+    // inside a block. Each voice starts once a pass.
+    for (const double rate : {1.0, 1.25})
+        for (const bool delayed : {false, true}) {
+            const auto session = rackSession(rate, true, delayed);
+            const auto first = rendered(session, 1.3, 2.2);
+            // A start strikes the voices of a delayed rack as its stream begins, before anything is
+            // heard, and so does a wrap at unity, where the channel wraps with the transport. Under
+            // a playrate it wraps where the loop does, and that strike is heard.
+            const auto later = rendered(rackSession(rate, true, delayed && rate == 1.0), 1.3, 2.2);
+            const std::int64_t length = rate == 1.0 ? 43200 : 34560;
+            for (const EngineOptions& options : kBothExecutors) {
+                CAPTURE(rate);
+                CAPTURE(delayed);
+                CAPTURE(options.anticipative);
+                CAPTURE(options.workers);
+                auto pool = makePool();
+                MediaCache media;
+                DummyBackend backend(keyboard({}, 5 * length));
+                Engine engine(pool, media, withoutDeviceFades(options));
+                REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}).ok());
+                REQUIRE(engine.load(session));
+                REQUIRE(engine.awaitPlan());
+                engine.setLoop(1.3, 2.2, true);
+                engine.seek(1.3);
+                engine.play();
+                const std::int64_t cycles = 4 * length / 256;
+                runCycles(engine, backend, options, cycles, 256);
+                const std::int64_t late = engine.outputLatency();
+                CHECK(late == (delayed ? 64 : 0));
+                const std::int64_t began =
+                    cycles * 256 - EngineTestAccess::playedStream(engine) + late;
+                CHECK(engine.processErrors() == 0);
+                engine.stop();
+                // At unity a delayed channel wraps with the transport, that much before its pass
+                // has been heard to the end.
+                const std::int64_t whole = rate == 1.0 ? length - late : length;
+                for (std::int64_t k = 0; k < 3; ++k)
+                    for (std::size_t side = 0; side < 2; ++side) {
+                        CAPTURE(k);
+                        CAPTURE(side);
+                        const auto& pass = (k == 0 ? first : later).audio.channels[side];
+                        CHECK(firstDifference(backend.capture().channels[side], began + k * length,
+                                              pass, 0, whole) == whole);
+                    }
+            }
+        }
+}

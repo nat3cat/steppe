@@ -53,6 +53,8 @@ From left to right: the transport keys, then position, time, metre and tempo, th
 | `[`, `]` | To the previous, next marker |
 | `=`, `-` | Zoom in, out |
 
+- **You can start anywhere.** A note that began before the playhead sounds from its attack, and the bend, pedal and
+  other controllers are where the song has them.
 - Drag along the bar numbers of the ruler to choose a range, for the loop and for a render. Drag in the row
   below them to choose the punch range. Right-click there to copy one to the other or remove it.
 - The click button is the metronome, which plays on outputs 1 and 2. The one beside it sets a count-in of 1, 2

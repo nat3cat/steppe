@@ -15,6 +15,7 @@
 
 #include "disk/source_audio.h"
 #include "launcher/follow_tables.h"
+#include "playback/chase.h"
 #include "playback/plan_automation.h"
 #include "playback/plan_notes.h"
 #include "playback/plan_signal.h"
@@ -170,6 +171,7 @@ struct ClipPlayer {
     // a beat), every pass of the loop window already laid out.
     double periodBeats = 0;
     std::vector<ClipEvent> events;
+    ChaseIndex chase;  // over them
     // A following clip's pitch tables; none: it plays as written.
     std::optional<ClipFollowTables> follow;
     // What it follows by (launch.state's `followed`), and whether the budget
@@ -327,7 +329,8 @@ struct TakeChain {
     // (start, end) it wrapped for: any other is a locate (processTake).
     std::int64_t aheadFrom = INT64_MIN;
     std::pair<std::int64_t, std::int64_t> aheadLoop{0, 0};
-    bool rateEventFresh = true;
+    ChaseIndex chase;    // over its events
+    ChaseState chasing;  // its instrument's starts
     int noteTarget = -1;
     std::array<std::uint8_t, 16 * 128> held{};
     bool releaseHeld = false;

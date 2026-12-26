@@ -158,6 +158,7 @@ supple_add_library(engine
     src/music/music_transfer.cpp
     src/music/music_voice_file.cpp
     src/playback/buffer_pool.cpp
+    src/playback/chase.cpp
     src/playback/engine.cpp
     src/playback/meters.cpp
     src/playback/metronome.cpp
@@ -383,6 +384,7 @@ set(_engine_test_sources
   tests/launcher/test_clip_player_rate_trajectory.cpp
   tests/launcher/test_clip_player_rate_trajectory_queued.cpp
   tests/launcher/test_clip_player_rate_wrap.cpp
+  tests/launcher/test_clip_player_start.cpp
   tests/launcher/test_launch_access.cpp
   tests/launcher/test_launch_capture_kept.cpp
   tests/launcher/test_launch_capture_stretch.cpp
@@ -429,6 +431,7 @@ set(_engine_test_sources
   tests/music/test_music_voice_file.cpp
   tests/music/test_music_voice_revision.cpp
   tests/music/test_music_word_edit.cpp
+  tests/playback/test_chase.cpp
   tests/playback/test_dsp.cpp
   tests/playback/test_meters.cpp
   tests/playback/test_native_engine.cpp
@@ -480,6 +483,7 @@ set(_engine_test_sources
   tests/rack/test_rack_patches_play.cpp
   tests/rack/test_rack_plugin_cables.cpp
   tests/rack/test_rack_recipes.cpp
+  tests/rack/test_rack_start.cpp
   tests/rack/test_rack_voices.cpp
   tests/rack/test_racks.cpp
   tests/realtime/test_idle_hold.cpp
@@ -495,6 +499,7 @@ set(_engine_test_sources
   tests/realtime/test_realtime_plans.cpp
   tests/realtime/test_realtime_playrate.cpp
   tests/realtime/test_realtime_plugins.cpp
+  tests/realtime/test_realtime_start.cpp
   tests/realtime/test_realtime_threaded.cpp
   tests/realtime/test_realtime_threads.cpp
   tests/realtime/test_realtime_transport.cpp

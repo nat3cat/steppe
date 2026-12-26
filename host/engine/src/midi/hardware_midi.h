@@ -85,6 +85,9 @@ class HardwareMidiRuntime {
         // Notes that sound in what it taps, muted or not, and how many of them the timeline plays.
         std::array<std::uint16_t, kKeys> sounding{}, soundingTimeline{};
         std::array<std::uint8_t, kKeys> velocity{};
+        // The timeline's notes that the port holds once what waits has left, and those of them that
+        // the last stop or seek left there: a start inside one goes on with it.
+        std::array<std::uint16_t, kKeys> ringing{}, left{};
     };
     struct ActiveRoute {
         std::uint16_t planIndex = 0, slot = 0;
@@ -113,6 +116,9 @@ class HardwareMidiRuntime {
                       std::uint32_t frames, std::uint32_t offset, bool playing) SUPPLE_RT;
     void startSounding(RouteState& state, const HardwareRoute& route, const Node& source,
                        bool playing) SUPPLE_RT;
+    void takeBackOnsets() SUPPLE_RT;
+    void lostOnset(const Scheduled& scheduled) SUPPLE_RT;
+    void keepRinging(RouteState& state) SUPPLE_RT;
     void sound(RouteState& state, const MidiOutputEvent& event, bool timeline) SUPPLE_RT;
     void schedule(std::size_t slot, const MidiOutputEvent& event, std::int64_t delay,
                   std::uint32_t offset, bool timeline = false) SUPPLE_RT;

@@ -6,6 +6,7 @@
 #include <cmath>
 #include "midi/midi_message.h"
 #include "midi/midi_output.h"
+#include "playback/chase.h"
 #include "rack/rack_node.h"
 #include "supple/base/ascii.h"
 namespace supple::engine::detail {
@@ -256,8 +257,7 @@ void HardwareMidiRuntime::adopt(Plan& plan, std::uint64_t epoch, bool playing) S
     if (!changed && !boundary && !routesDirty_) return;
     // A stop or a seek takes back the timeline's notes that wait, not a player's. Ports that do
     // not reset still get their note-offs and mutes; the others end their routes below.
-    if (boundary)
-        scheduled_.keepIf([](const Scheduled& s) { return !s.timeline || !noteOn(s.event); });
+    if (boundary) takeBackOnsets();
     if (changed) {
         lead_.follow(plan.hardwareLead);
         endRoutesNotIn(plan);
@@ -271,6 +271,31 @@ void HardwareMidiRuntime::adopt(Plan& plan, std::uint64_t epoch, bool playing) S
         const auto& state = routes_[s.slot];
         return state.active && !state.ending && state.generation == s.generation;
     });
+}
+
+void HardwareMidiRuntime::takeBackOnsets() SUPPLE_RT {
+    scheduled_.keepIf([this](const Scheduled& s) SUPPLE_RT {
+        if (!s.timeline || !noteOn(s.event)) return true;
+        lostOnset(s);
+        return false;
+    });
+}
+
+// An onset of the timeline that was counted and won't reach the port.
+void HardwareMidiRuntime::lostOnset(const Scheduled& s) SUPPLE_RT {
+    auto& state = routes_[s.slot];
+    if (!s.timeline || state.generation != s.generation) return;
+    if (auto& ringing = state.ringing[keyIndex(s.event)]) --ringing;
+}
+
+// At a stop or a seek, on a port that does not reset: the song's notes there are those that ring.
+void HardwareMidiRuntime::keepRinging(RouteState& state) SUPPLE_RT {
+    for (std::size_t key = 0; key < kKeys; ++key) {
+        auto& timeline = state.soundingTimeline[key];
+        const auto kept = state.muted ? std::uint16_t{0} : std::min(timeline, state.ringing[key]);
+        state.sounding[key] = static_cast<std::uint16_t>(state.sounding[key] - (timeline - kept));
+        timeline = state.left[key] = kept;
+    }
 }
 
 void HardwareMidiRuntime::endRoutesNotIn(const Plan& plan) SUPPLE_RT {
@@ -300,6 +325,7 @@ bool HardwareMidiRuntime::endRoutes(bool boundary) SUPPLE_RT {
             end(state);
         }
         if (boundary && state.reset) state.started = false;
+        if (boundary && !state.reset && !state.ending) keepRinging(state);
         if (state.ending && release(state)) {
             freeSlotAt(i);
             continue;
@@ -389,11 +415,20 @@ void HardwareMidiRuntime::collectRoute(HardwareRoute& route, const Node& source,
         const auto& held = source.midiBefore[static_cast<std::size_t>(voice)];
         return held.high && held.kind == MidiSlot::Kind::Timeline;
     };
-    const auto play = [&](const ConvertedMidi& converted, bool timeline, int voice) SUPPLE_RT {
+    // The start of a note that a start inside it finds still ringing at the port.
+    const auto goesOn = [&](const MidiOutputEvent& event) SUPPLE_RT {
+        if (!noteOn(event)) return false;
+        auto& left = state.left[keyIndex(event)];
+        if (left == 0) return false;
+        --left;
+        return true;
+    };
+    const auto play = [&](const ConvertedMidi& converted, bool timeline, int voice,
+                          bool chased = false) SUPPLE_RT {
         if (converted.kind == ConvertedKind::Malformed) dropOutput(state.key.port);
         if (converted.kind != ConvertedKind::Valid) return;
         const auto event = routed(converted.event, state.key.from, state.key.to);
-        if (cutByStop(event, timeline, voice)) return;
+        if (cutByStop(event, timeline, voice) || (chased && timeline && goesOn(event))) return;
         sound(state, event, timeline);
         if (!state.muted && event.size) schedule(slot, event, route.delay, offset, timeline);
     };
@@ -419,9 +454,11 @@ void HardwareMidiRuntime::collectRoute(HardwareRoute& route, const Node& source,
             }
             continue;
         }
-        for (; next < stream.size() && stream[next].time == f; ++next)
+        for (; next < stream.size() && stream[next].time == f; ++next) {
+            if (streamHolds(stream[next])) continue;
             play(convert(stream[next], state.key.from), next < origins.size() && origins[next] != 0,
-                 stream[next].noteId);
+                 stream[next].noteId, chasedMark(stream[next]) != 0);
+        }
     }
 }
 
@@ -454,7 +491,7 @@ void HardwareMidiRuntime::startSounding(RouteState& state, const HardwareRoute& 
             if (!sounds(held) || (!playing && timeline)) continue;
             // One that starts or ends right here comes with the stream.
             if (std::none_of(stream.begin(), stream.end(), [&](const auto& e) {
-                    return e.time == 0 && e.noteId == static_cast<int>(voice);
+                    return e.time == 0 && e.noteId == static_cast<int>(voice) && !streamHolds(e);
                 }))
                 add(held, timeline);
         }
@@ -486,10 +523,22 @@ void HardwareMidiRuntime::sound(RouteState& state, const MidiOutputEvent& event,
 void HardwareMidiRuntime::schedule(std::size_t slot, const MidiOutputEvent& event,
                                    std::int64_t delay, std::uint32_t offset,
                                    bool timeline) SUPPLE_RT {
-    const auto& state = routes_[slot];
+    auto& state = routes_[slot];
     if (!scheduled_.push(frame_ + offset + event.frame + delay,
                          {event, state.generation, static_cast<std::uint16_t>(slot), timeline}))
-        dropOutput(state.key.port);
+        return dropOutput(state.key.port);
+    if (!event.size) {  // the mute ends them
+        state.ringing.fill(0);
+        state.left.fill(0);
+    }
+    if (!timeline || (!noteOn(event) && !noteOff(event))) return;
+    auto& ringing = state.ringing[keyIndex(event)];
+    auto& left = state.left[keyIndex(event)];
+    if (noteOn(event))
+        ringing += ringing < 65535;
+    else
+        ringing -= ringing > 0;
+    left = std::min(left, ringing);
 }
 
 // --- what leaves ---
@@ -532,6 +581,7 @@ void HardwareMidiRuntime::send(const Scheduled& scheduled, std::uint32_t frame) 
     // The period's last places are for what ends notes.
     if (!closingMessage(scheduled.event) && !device_->roomToWrite()) {
         dropOutput(state.key.port);
+        if (noteOn(scheduled.event)) lostOnset(scheduled);
         return;
     }
     auto event = scheduled.event;
