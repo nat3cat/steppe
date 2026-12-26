@@ -150,13 +150,18 @@ void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t or
             const auto place = [&](const Curve::Pt& pt) {
                 return double(ln.curve.sampleOf(pt)) + projectOrigin;
             };
-            auto point = std::upper_bound(
-                pts.begin(), pts.end(), previous,
-                [&](double sample, const Curve::Pt& pt) { return sample < place(pt); });
+            const auto after = [&](double at) {
+                return std::upper_bound(
+                    pts.begin(), pts.end(), at,
+                    [&](double sample, const Curve::Pt& pt) { return sample < place(pt); });
+            };
+            auto point = after(previous);
             for (std::uint32_t i = 0; i < n; ++i) {
                 const double at = timeline.absolutePosition(pos + i - shift) + double(shift);
-                if (at < previous) point = pts.begin();
+                const bool wrapped = at < previous;
+                if (wrapped) point = pts.begin();
                 const bool crossed = point != pts.end() && place(*point) <= at;
+                if (wrapped) point = after(at);
                 while (point != pts.end() && place(*point) <= at) ++point;
                 if (std::isnan(ln.lastSent) || crossed ||
                     (pos + i + origin) % kAutomationStep == 0) {
