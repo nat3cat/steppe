@@ -138,6 +138,11 @@ ChaseIndex chaseIndexOf(const Events& events) {
     return builder.finish();
 }
 
+// Whose a controller in a track's stream is, in the field only a note's event is read for: the
+// player's, the song's, or the song's in a take with an instrument of its own, which the track's
+// sends hear and its instrument doesn't.
+inline constexpr std::int32_t kPlayersController = -1, kTakesController = -2, kSongsController = -3;
+
 // The controllers a wrap or a return puts back to rest where nothing sets them: a pedal held as the
 // loop ends would otherwise stay down for good. By channel, of the events the track's instrument
 // hears and of those of takes with their own.
@@ -177,7 +182,7 @@ struct ChaseState {
             if ((moved[at / Resting::kKinds] >> (at % Resting::kKinds) & 1) &&
                 !index.sets(at, cursor)) {
                 host::Event e = Resting::event(at);
-                if (player && e.noteId != -2) player->hold(e.midi);  // (a take's own instrument's)
+                if (player && e.noteId != kTakesController) player->hold(e.midi);
                 send(e);
             }
     }
@@ -209,9 +214,12 @@ inline std::uint32_t chasedMark(const host::Event& e) SUPPLE_RT {
     using Kind = host::Event::Kind;
     return e.kind == Kind::Midi || e.kind == Kind::NoteOn ? e.paramId & ~kStreamHolds : 0;
 }
-// The first place is for what goes before a start's own events: the controllers that a cut puts
-// back to where the player has them (PlayerControls), which the song may move again there.
+// The first place is for what goes before a start's own events: the controllers that a cut or a
+// start puts back (PlayerControls, ChaseState::rest), which the song may move again there.
 inline constexpr std::uint32_t kBeforeStart = 1;
+inline bool putsBack(const host::Event& e) SUPPLE_RT {
+    return e.kind == host::Event::Kind::Midi && chasedMark(e) == kBeforeStart;
+}
 // A chased onset of a note that the track's stream has held all along: it is for the plug-ins of a
 // strip that played its print, not for those the stream was sent to.
 inline void markHeld(host::Event& e) SUPPLE_RT { e.paramId |= kStreamHolds; }

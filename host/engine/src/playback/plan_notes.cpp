@@ -298,7 +298,7 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
                 n.midiTakeSources[id] = true;
                 timed.turned = false;  // its own take instrument binds the changes
             } else
-                timed.event.noteId = -2;  // local take controller; sends still carry it
+                timed.event.noteId = kTakesController;
         }
         for (auto& ev : n.events) ev.sample += n.timelineShift;
         n.chase = chaseIndexOf(n.events);

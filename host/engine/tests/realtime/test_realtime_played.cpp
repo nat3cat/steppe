@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -69,6 +70,54 @@ model::Session controlledSession() {
                                    {20, midi::ControlKind::PitchBend, 0, 0, 2000},
                                    {20, midi::ControlKind::ChannelPressure, 0, 0, 99}};
         });
+    return t.commit().value();
+}
+
+// Where the note target of the track "Keys" is left by what it is sent up to `frame`: the last
+// value of each controller, by status byte and number, and how many onsets there were.
+struct Left {
+    std::map<std::array<int, 2>, int> controllers;
+    int onsets = 0;
+};
+Left leftBy(Player& p, std::int64_t frame) {
+    Left out;
+    while (p.at() < frame) {
+        p.runTo(p.at() + kBlock);
+        for (const auto& [status, data1, data2] : controllersSent(p.engine)) {
+            const int kind = status & 0xf0;
+            const bool numbered = kind == 0xb0;
+            out.controllers[{status, numbered ? data1 : 0}] = kind == 0xe0 ? (data2 << 7 | data1)
+                                                              : numbered   ? data2
+                                                                           : data1;
+        }
+        for (const auto& node : EngineTestAccess::latestPlan(p.engine).nodes)
+            if (node.noteTarget >= 0)
+                for (const auto& e : node.chain[std::size_t(node.noteTarget)].blockEvents)
+                    out.onsets += e.kind == host::Event::Kind::NoteOn;
+    }
+    return out;
+}
+
+// `session` with the send of sentOn() muted or not.
+model::Session sendMuted(const model::Session& session, bool muted) {
+    model::EditTxn t(session, session.version + 1);
+    for (const auto& e : session.routes)
+        if (e.value->from.track) t.modify<model::Route>(e.id, [&](auto& r) { r.mute = muted; });
+    return t.commit().value();
+}
+
+// `session` with 64 frames of latency at the end of the track's chain.
+model::Session latent(const model::Session& session, std::string_view track) {
+    model::EditTxn t(session, session.version + 1);
+    model::FxInstance fx;
+    fx.plugin.id = "com.suppleaudio.test.gain";
+    fx.patch = json::parse(R"({"schema": "supple.test-gain-patch/1.0",
+                               "params": {"latency": "short"}})")
+                   .value();
+    const Id late = t.create(fx);
+    for (const auto& e : session.tracks)
+        if (e.value->name == track)
+            t.modify<model::Track>(e.id, [&](model::Track& x) { x.chain.push_back(late); });
     return t.commit().value();
 }
 
@@ -181,6 +230,64 @@ TEST_CASE("played: a cut puts the song's pedal, bend and pressure back where the
             p.rig.backend.run(1);
             CHECK(controllersSent(p.engine).empty());
         }
+}
+
+TEST_CASE("played: a cut puts the song's controllers back on a synth played by a send" *
+          doctest::description("rt")) {
+    // Whether the send is muted by then or its take has an instrument of its own, and also those
+    // that still wait in the send, behind the latency of the sending strip.
+    enum class Way { Plain, Muted, OwnInstrument };
+    using Controllers = std::map<std::array<int, 2>, int>;
+    const model::Session base = sentOn(controlledSession());
+    for (const EngineOptions& options : kExecutors)
+        for (const Way way : {Way::Plain, Way::Muted, Way::OwnInstrument})
+            for (const bool late : {false, true})
+                for (const bool stops : {false, true})
+                    for (const bool pedal : {false, true}) {
+                        INFO("anticipative " << options.anticipative << ", way " << int(way)
+                                             << ", late " << late << ", stops " << stops
+                                             << ", pedal " << pedal);
+                        model::EditTxn t(base, base.version + 1);
+                        for (const auto& e : base.midi)
+                            t.modify<model::MidiSource>(e.id, [](model::MidiSource& m) {
+                                for (int tick = 30; tick < 8 * 960; ++tick)  // 25 frames apart
+                                    m.sequence.controls.push_back(
+                                        {tick, midi::ControlKind::CC, 0, 1, 1 + tick % 100});
+                            });
+                        for (const auto& e : base.items)  // a second of nothing before it
+                            t.modify<model::Item>(e.id, [](model::Item& i) { i.position = 2.0; });
+                        if (way == Way::OwnInstrument)
+                            for (const auto& e : base.takes) {
+                                const Id own =
+                                    t.create(engine_fixture::fxOf("com.suppleaudio.test.sine"));
+                                t.modify<model::Take>(
+                                    e.id, [&](model::Take& take) { take.chain = {own}; });
+                            }
+                        model::Session session = t.commit().value();
+                        if (late) session = latent(session, "Keys");
+                        std::vector<std::array<int, 4>> keys = {{12000, 0x90, 67, 100}};
+                        if (pedal) keys.insert(keys.begin(), {200, 0xb0, 64, 100});
+                        Player p{40000, options, keys};
+                        p.engine.seek(1.0);
+                        p.load(session);
+                        p.runTo(1000);
+                        p.engine.play();
+                        p.runTo(20000);
+                        if (way == Way::Muted) {
+                            p.load(sendMuted(session, true));
+                            p.runTo(21000);
+                        }
+                        if (stops)
+                            p.engine.pause();
+                        else
+                            p.engine.seek(0);
+                        const auto left = leftBy(p, 24000);
+                        CHECK(left.controllers == Controllers{{{0xb0, 1}, 0},
+                                                              {{0xb0, 11}, 127},
+                                                              {{0xb0, 64}, pedal ? 100 : 0},
+                                                              {{0xd0, 0}, 0},
+                                                              {{0xe0, 0}, 8192}});
+                    }
 }
 
 TEST_CASE("played: the song's controllers at the place it jumps to come after the player's" *
@@ -325,8 +432,9 @@ TEST_CASE("played: a strip's controllers, the song's told from the player's") {
     const auto back = [&] {
         std::vector<Message> out;
         out.reserve(16 * 11);  // before the audio thread's code fills it
-        controls.putBack(
-            [&](std::uint8_t a, std::uint8_t b, std::uint8_t c) { out.push_back({a, b, c}); });
+        controls.putBack([&](std::uint8_t a, std::uint8_t b, std::uint8_t c, bool) {
+            out.push_back({a, b, c});
+        });
         return out;
     };
     const auto played = [&](std::uint8_t a, std::uint8_t b, std::uint8_t c) {
@@ -367,6 +475,22 @@ TEST_CASE("played: a strip's controllers, the song's told from the player's") {
     CHECK(back() == std::vector<Message>{{0xb0, 1, 0}, {0xb2, 64, 0}});
     controls.hear(true);
     CHECK(back().empty());
+    // What puts one back on its way through a send: to where the player has it, where the song has
+    // moved it. Another track may move it at the same frame, and it is still the song's then.
+    std::uint8_t down[3] = {0xb2, 64, 0};
+    CHECK_FALSE(controls.back(down));
+    played(0xb2, 64, 90);
+    sung(0xb2, 64, 127);
+    CHECK(controls.back(down));
+    CHECK(int(down[2]) == 90);
+    CHECK(back() == std::vector<Message>{{0xb2, 64, 90}});
+    // A sending track's player who isn't heard any more takes along what came from there.
+    PlayerControls::Marks there{};
+    supple::engine::detail::RestingControllers::note(there, down);
+    played(0xb2, 1, 30);
+    controls.leave(there);
+    CHECK(there == PlayerControls::Marks{});
+    CHECK(back() == std::vector<Message>{{0xb2, 64, 0}});
     // A rack's Notes module hears every channel as one and resets none.
     controls = PlayerControls(true);
     played(0xb2, 64, 90);

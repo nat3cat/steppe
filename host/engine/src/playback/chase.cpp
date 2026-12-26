@@ -12,8 +12,7 @@ namespace supple::engine::detail {
 namespace {
 
 // A controller's code: a key's pressure sorts after every channel's own controllers. `where`: the
-// channel, and 16 more for the controllers of takes with instruments of their own (noteId -2),
-// which the track's sends hear and its instrument doesn't.
+// channel, and 16 more for the controllers of takes with instruments of their own.
 enum class Code : std::uint32_t { Control, Program, Bend, Pressure, Data };
 constexpr std::uint32_t kKeyPressure = 1u << 31;
 
@@ -24,7 +23,7 @@ constexpr std::uint32_t keyPressureCode(std::uint32_t where, std::uint32_t key) 
     return kKeyPressure | where << 24 | key;
 }
 std::uint32_t whereOf(const host::Event& e) SUPPLE_RT {
-    return static_cast<std::uint32_t>(e.midi[0] & 15) + (e.noteId == -2 ? 16u : 0u);
+    return static_cast<std::uint32_t>(e.midi[0] & 15) + (e.noteId == kTakesController ? 16u : 0u);
 }
 
 constexpr std::uint32_t kSostenuto = 66, kResetControllers = 121;
@@ -361,7 +360,7 @@ host::Event Resting::event(std::size_t place) SUPPLE_RT {
     const std::size_t where = place / kKinds;
     host::Event e;
     e.kind = host::Event::Kind::Midi;
-    e.noteId = where >= 16 ? -2 : -1;
+    e.noteId = where >= 16 ? kTakesController : kPlayersController;
     e.midi[0] = static_cast<std::uint8_t>(rest.status | (where & 15));
     e.midi[1] = rest.number;
     e.midi[2] = rest.code == Code::Bend ? rest.high : rest.value;

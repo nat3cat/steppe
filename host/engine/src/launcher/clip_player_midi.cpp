@@ -53,8 +53,13 @@ void startClip(const Plan& p, const ClipPlayer* pl, const LaunchState& L, bool a
         markChased(e, ++order);
         send(e);
     };
+    const auto back = [&](host::Event e) SUPPLE_RT {
+        e.time = at;
+        markChased(e, kBeforeStart);
+        send(e);
+    };
     if (!playsNotes(pl)) {
-        if (!launched) chasing.rest(kNothing, 0, put);
+        if (!launched) chasing.rest(kNothing, 0, back);
         return;
     }
     const time::TimeMap& tm = *p.timeMap;
@@ -78,7 +83,7 @@ void startClip(const Plan& p, const ClipPlayer* pl, const LaunchState& L, bool a
                     pl->events.begin())
               : 0;
     const bool passBefore = plays && k != 0;
-    if (!launched) chasing.rest(pl->chase, passBefore ? pl->events.size() : cursor, put);
+    if (!launched) chasing.rest(pl->chase, passBefore ? pl->events.size() : cursor, back);
     if (passBefore) {
         const auto left = [&](std::size_t i) SUPPLE_RT { put(pl->events[i].event); };
         chasing.controllers(pl->chase, pl->events.size(), left);

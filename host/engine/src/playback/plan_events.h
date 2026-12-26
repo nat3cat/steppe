@@ -57,9 +57,14 @@ struct TimelineStream {
             markChased(e, ++order);
             send(e);
         };
+        const auto back = [&](host::Event e) SUPPLE_RT {
+            e.time = at;
+            markChased(e, kBeforeStart);
+            send(e);
+        };
         const auto putAt = [&](std::size_t i) SUPPLE_RT { put(events[i].event); };
         chasing.due = false;
-        chasing.rest(chase, cursor, put);
+        chasing.rest(chase, cursor, back);
         chasing.controllers(chase, cursor, putAt);
         chasing.notes(
             chase, cursor,

@@ -239,6 +239,82 @@ TEST_CASE("played: a cut puts a rack's controllers back where the player has the
         }
 }
 
+TEST_CASE("played: a cut puts the song's controllers back in a rack played by a send" *
+          doctest::description("rt")) {
+    // The rack is played through a monitored track. By the cut its send may be muted, or hold
+    // controllers that wait behind the latency of the track. Left: the bend, right: the mod wheel.
+    for (const bool muted : {false, true})
+        for (const bool late : {false, true}) {
+            RackBuilder b;
+            const Id keys = engine_fixture::addChannel(b.t);
+            b.t.modify<model::RackModule>(b.notes, [](model::RackModule& m) { m.device = {}; });
+            std::vector<midi::Control> turns;
+            for (int tick = 10; tick < 16 * 960; tick += 2) {
+                turns.push_back({tick, midi::ControlKind::CC, 3, 1, 60 + tick % 60});
+                turns.push_back({tick, midi::ControlKind::PitchBend, 3, 0, -4000 - tick % 100});
+            }
+            b.song(16, {{0, 960, 0, 60, 100, 0}}, std::move(turns), keys);
+            model::Route in;
+            in.from.midiDevice = "key";
+            in.to.track = keys;
+            in.midi = model::MidiRouting{};
+            const Id input = b.t.create(in);
+            model::Route sent;
+            sent.from.track = keys;
+            sent.to.module = b.notes;
+            sent.midi = model::MidiRouting{};
+            const Id send = b.t.create(sent);
+            std::vector<Id> chain;
+            if (late) {
+                model::FxInstance fx;
+                fx.plugin.id = "com.suppleaudio.test.gain";
+                fx.patch = json::parse(R"({"schema": "supple.test-gain-patch/1.0",
+                                           "params": {"latency": "short"}})")
+                               .value();
+                chain.push_back(b.t.create(fx));
+            }
+            b.t.modify<model::Track>(keys, [&](model::Track& x) {
+                x.record.input = input;
+                x.record.monitor = model::Monitor::On;
+                x.chain = chain;
+            });
+            b.cable(b.notes, "bend", b.out, "l");
+            b.cable(b.notes, "modwheel", b.out, "r");
+            const model::Session session = b.done();
+            for (const EngineOptions& options : kExecutors)
+                for (const bool stops : {false, true}) {
+                    INFO("anticipative " << options.anticipative << ", muted " << muted << ", late "
+                                         << late << ", stops " << stops);
+                    Player p{30000, options, {{200, 0xb0, 1, 32}}};
+                    p.load(session);
+                    const auto now = [&] {
+                        const auto& channels = p.rig.backend.capture().channels;
+                        const auto at = std::size_t(p.at() - 1);
+                        return std::array{channels[0][at], channels[1][at]};
+                    };
+                    p.runTo(1000);
+                    CHECK(now() == std::array{0.f, 32.f / 127.f});
+                    p.engine.play();
+                    p.runTo(10000);
+                    CHECK(now()[0] < 0);
+                    CHECK(now()[1] > .4f);
+                    if (muted) {
+                        model::EditTxn t(session, session.version + 1);
+                        t.modify<model::Route>(send, [](model::Route& r) { r.mute = true; });
+                        p.load(t.commit().value());
+                        p.runTo(11000);
+                    }
+                    if (stops)
+                        p.engine.pause();
+                    else
+                        p.engine.seek(20.0);  // past the item
+                    p.runTo(14000);
+                    CHECK(now() == std::array{0.f, 32.f / 127.f});
+                    p.finish();
+                }
+        }
+}
+
 TEST_CASE("played: what a rack times by the song begins where the song does" *
           doctest::description("rt")) {
     // Two walks, one by a clock and one by the song itself, play what the render from

@@ -173,6 +173,7 @@ struct Edge {
     // `sample` counts by `midiClock`, not by the song, which a loop or a seek
     // takes back while an event is still on its way.
     struct MidiPending {
+        static constexpr int kSongs = -2;  // no voice, as -1: a controller of the song's
         std::int64_t sample = 0;
         host::Event event;
         int voice = -1;
@@ -191,6 +192,8 @@ struct Edge {
     std::uint32_t midiNextVoice = 0;
     std::uint64_t midiEpoch = 0;
     bool midiStarted = false, midiRelease = false, midiMuted = false;
+    // At a track: the controllers that the player its source is heard through has moved.
+    RestingControllers::Marks midiPlayed{};
     // A frontier edge (anticipative source, live target): its source's tap
     // arrives through a ring, and the callback copies it here for the target.
     bool frontier = false;

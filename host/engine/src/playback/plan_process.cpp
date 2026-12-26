@@ -630,6 +630,7 @@ void NodeBlock::trackMidi() SUPPLE_RT {
     const bool hears = hearInput && !endDevice;
     beginTrackMidi(node, transport.playing, hears);
     node.controls.hear(hears && node.midiIn.has_value());
+    leaveSends(p, node, cut);
     if (cut) putControlsBack();
     timelineMidi();
     deviceMidi();
@@ -643,18 +644,19 @@ void NodeBlock::trackMidi() SUPPLE_RT {
 // moved, where the player has them.
 void NodeBlock::putControlsBack() SUPPLE_RT {
     auto& target = node.midiStage.blockEvents;
-    node.controls.putBack([&](std::uint8_t status, std::uint8_t data1, std::uint8_t data2)
-                              SUPPLE_RT {
-                                  if (target.size() == target.capacity()) return;
-                                  host::Event e;
-                                  e.kind = host::Event::Kind::Midi;
-                                  e.channel = static_cast<std::int16_t>(status & 0x0f);
-                                  e.midi[0] = status;
-                                  e.midi[1] = data1;
-                                  e.midi[2] = data2;
-                                  markChased(e, kBeforeStart);
-                                  target.push_back(e);
-                              });
+    node.controls.putBack(
+        [&](std::uint8_t status, std::uint8_t data1, std::uint8_t data2, bool song) SUPPLE_RT {
+            if (target.size() == target.capacity()) return;
+            host::Event e;
+            e.kind = host::Event::Kind::Midi;
+            e.noteId = song ? kSongsController : kPlayersController;
+            e.channel = static_cast<std::int16_t>(status & 0x0f);
+            e.midi[0] = status;
+            e.midi[1] = data1;
+            e.midi[2] = data2;
+            markChased(e, kBeforeStart);
+            target.push_back(e);
+        });
 }
 
 // What the song plays here, its controllers noted for a cut.
@@ -662,10 +664,12 @@ void NodeBlock::timelineMidi() SUPPLE_RT {
     const std::size_t before = node.midiStage.blockEvents.size();
     node.chasing.player = &node.controls;
     songMidi();
-    for (std::size_t i = before; i < node.midiStage.blockEvents.size(); ++i)
-        if (const auto& e = node.midiStage.blockEvents[i];
-            e.kind == host::Event::Kind::Midi && e.noteId != -2)  // (a take's own instrument's)
-            node.controls.sung(e.midi);
+    for (std::size_t i = before; i < node.midiStage.blockEvents.size(); ++i) {
+        auto& e = node.midiStage.blockEvents[i];
+        if (e.kind != host::Event::Kind::Midi || e.noteId == kTakesController) continue;
+        e.noteId = kSongsController;
+        if (!putsBack(e)) node.controls.sung(e.midi);
+    }
 }
 
 // The timeline's notes, or the launched clip's.
@@ -745,7 +749,7 @@ void NodeBlock::playNoteTarget() SUPPLE_RT {
     if (stageQuarantined(target)) return;
     for (std::size_t i = 0; i < node.midiPreFx.size(); ++i) {
         const auto id = node.midiInstrument[i];
-        if (id == -2 || id == kNotTargetNote) continue;  // a take's own
+        if (id == kTakesController || id == kNotTargetNote) continue;  // a take's own
         auto event = node.midiPreFx[i];
         event.noteId = id;
         if (target.blockEvents.size() < target.blockEvents.capacity())

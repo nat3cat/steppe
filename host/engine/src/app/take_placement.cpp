@@ -9,7 +9,7 @@
 #include <utility>
 #include "app/recording_check.h"
 #include "midi/item_controls.h"
-#include "midi/player_controls.h"
+#include "midi/resting_controllers.h"
 #include "music/music_midi.h"
 #include "recording/recorded_together.h"
 #include "recording/song_map.h"
@@ -56,7 +56,7 @@ struct Performance {
     struct Control {
         std::int64_t at;
         midi::Control control;
-        bool hasRest, atRest;  // PlayerControls
+        bool hasRest, atRest;  // RestingControllers
     };
     std::vector<Note> notes;
     std::vector<Control> controls;
@@ -140,8 +140,8 @@ Performance performanceOf(const RecordedTake& r, const Run& run) {
             close(key, ev.timeline, status == 0x80 ? b2 : 0);
         } else {
             out.controls.push_back({ev.timeline, controlOf(ev),
-                                    detail::PlayerControls::hasRest(ev.bytes),
-                                    detail::PlayerControls::atRest(ev.bytes)});
+                                    detail::RestingControllers::hasRest(ev.bytes),
+                                    detail::RestingControllers::atRest(ev.bytes)});
         }
     }
     while (!open.empty()) close(open.begin()->first, run.end, 0);  // still held

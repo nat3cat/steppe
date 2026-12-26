@@ -27,6 +27,10 @@ void rackTimelineEvents(Plan& plan, Node& node, NotesFeed& feed, std::int64_t po
 void finishTrackMidi(Node& node) SUPPLE_RT;
 // A seek or restart: the stream holds nothing (its sends see a new epoch).
 void resetTrackMidi(Node& node) SUPPLE_RT;
+// Before a strip's put-back of the song's controllers at a `cut` it plays
+// through: what its sends still hold of the song is over, and what a player who
+// is not heard any more had moved goes to rest.
+void leaveSends(Plan& p, Node& target, bool cut) SUPPLE_RT;
 void addRackMidi(Plan& p, Node& target, std::int64_t pos, std::uint32_t frames,
                  bool playing) SUPPLE_RT;
 void carryRackMidi(Plan& to, Plan& from, NodeClass toClass, NodeClass fromClass) SUPPLE_RT;

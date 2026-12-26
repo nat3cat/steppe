@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-#include "midi/player_controls.h"
+#include "midi/resting_controllers.h"
 
 namespace supple::engine::detail {
 namespace {
@@ -61,7 +61,7 @@ void HeldMidi::hear(const MidiInputEvent& event, std::int64_t at, double rate) S
         keep = false;
         if (mode == 121)
             drop([&](const Entry& e) SUPPLE_RT {
-                return ofChannel(e.event, event) && PlayerControls::hasRest(e.event.bytes);
+                return ofChannel(e.event, event) && RestingControllers::hasRest(e.event.bytes);
             });
         else if (mode != 122)  // the others end the channel's notes
             drop([&](const Entry& e)
@@ -82,8 +82,8 @@ bool HeldMidi::counts(const Entry& e, std::int64_t early, std::int64_t since) co
         const std::size_t on = onOf(e.event);
         return on < count_ && (entries_[on].end == kDown || entries_[on].at >= early);
     }
-    return PlayerControls::hasRest(e.event.bytes) ? !PlayerControls::atRest(e.event.bytes)
-                                                  : e.at >= since;
+    return RestingControllers::hasRest(e.event.bytes) ? !RestingControllers::atRest(e.event.bytes)
+                                                      : e.at >= since;
 }
 
 }  // namespace supple::engine::detail

@@ -6,7 +6,7 @@
 #include <tuple>
 #include <utility>
 
-#include "midi/player_controls.h"
+#include "midi/resting_controllers.h"
 #include "playback/plan_notes.h"
 
 namespace supple::engine::detail {
@@ -100,8 +100,8 @@ std::vector<midi::Control> letGo(const std::vector<midi::Control>& held) {
         if (resetsControllers(c))  // those before it are at rest
             std::erase_if(out, [&](const midi::Control& was) { return was.channel == c.channel; });
         host::Event e = controlEvent(c);
-        if (!PlayerControls::hasRest(e.midi) || PlayerControls::atRest(e.midi)) continue;
-        PlayerControls::toRest(e.midi);
+        if (!RestingControllers::hasRest(e.midi) || RestingControllers::atRest(e.midi)) continue;
+        RestingControllers::toRest(e.midi);
         c.value = c.kind == midi::ControlKind::PitchBend ? e.midi[2] * 128 + e.midi[1] - 8192
                   : c.kind == midi::ControlKind::CC      ? e.midi[2]
                                                          : e.midi[1];

@@ -220,13 +220,13 @@ void append(NotesFeed& feed, const host::Event& e, std::uint32_t frame) SUPPLE_R
     out.data2 = bytes[2];
     out.chased = chasedMark(e);
     feed.block.push_back(out);
-    feed.controls.sung(bytes);
+    if (!putsBack(e)) feed.controls.sung(bytes);
 }
 
 // As NodeBlock::putControlsBack, for a Notes module.
 void putControlsBack(NotesFeed& feed) SUPPLE_RT {
     feed.controls.putBack(
-        [&](std::uint8_t status, std::uint8_t data1, std::uint8_t data2) SUPPLE_RT {
+        [&](std::uint8_t status, std::uint8_t data1, std::uint8_t data2, bool) SUPPLE_RT {
             if (feed.block.size() < feed.block.capacity())
                 feed.block.push_back({0, status, data1, data2, true, 1, -1, kBeforeStart});
         });
@@ -323,6 +323,7 @@ void orderFeed(NotesFeed& feed) SUPPLE_RT {
 void feedNotes(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames, bool playing,
                bool cut) SUPPLE_RT {
     RackNode& r = *n.rack;
+    leaveSends(p, n, cut);
     for (NotesFeed& feed : r.notes) {
         feed.block.clear();
         feed.chasing.player = &feed.controls;
