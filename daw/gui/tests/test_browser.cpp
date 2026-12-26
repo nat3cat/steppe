@@ -1537,9 +1537,12 @@ TEST_CASE("the plugin browsers find instruments inside a family and processors b
     CHECK(first("de-esser") == "Scree (spectral)");
     CHECK(first("deesser") == "Scree (spectral)");
     CHECK(first("analyzer") == "Meridian (analyzer)");  // ahead of a mention in the EQ
-    CHECK(first("soft clipper") == "Cornice (clipper)");
-    CHECK(first("master bus") == "Cornice (clipper)");
-    CHECK(first("mastering") == "Cornice (clipper)");
+    for (const char* term :
+         {"clipper", "soft clipper", "soft-clipper", "softclipper", "master bus", "master buss"}) {
+        CAPTURE(term);
+        CHECK(first(term) == "Cornice (soft clipper)");
+    }
+    CHECK(first("mastering") == "Cornice (soft clipper)");
     const auto& mastering = catalog.shown();
     for (const char* id : {"com.suppleaudio.kestrel", "com.suppleaudio.meridian"})
         CHECK(std::find(mastering.begin(), mastering.end(), id) != mastering.end());

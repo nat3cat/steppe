@@ -14,9 +14,9 @@ struct Cornice : Effect {
         .vendor = "Supple Audio",
         .version = "1.0.0",
         .description =
-            "A soft clipper for the master bus. Round peaks and reshape the crests "
+            "A soft clipper for the master buss. Round peaks and reshape the crests "
             "between samples at the project rate.",
-        .features = {"com.suppleaudio:clipper", "mastering", "distortion", "stereo"},
+        .features = {"com.suppleaudio:soft-clipper", "mastering", "distortion", "stereo"},
         .latency = lag,
         .tail = wing};
 
