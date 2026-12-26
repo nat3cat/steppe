@@ -62,7 +62,7 @@ void chassis(Canvas& g) {
     g.fillRect(0, 0, kSizeX, kSizeY);
     g.linearGradient(0, 0, 0, 12, 0x656457, 0x1b1d19);
     g.fillRect(26, 0, 948, 12);
-    g.linearGradient(0, 12, 0, 175, 0x2b615e, 0x103839);
+    g.linearGradient(0, 12, 0, 175, 0x26534f, 0x0e302f);
     g.fillRect(26, 12, 948, 163);
     g.linearGradient(0, 177, 0, 337, 0x323430, 0x1b1b19);
     g.fillRect(26, 177, 948, 160);
@@ -158,7 +158,7 @@ void badge(Canvas& g, double strength) {
     g.translate(0.9, 2.7);
     signature(g, 0x10201b);
     g.translate(-0.9, -2.7);
-    signature(g, 0xffedbf);
+    signature(g, 0xebc782);
     g.fillStyle(kHoney);
     g.fillCircle(57, 21.5, 4.45);
     glow(g, 57, 21.5, 10, 0xffac32, 0.29 + 0.40 * strength, 13);
@@ -189,22 +189,22 @@ void panelMeter(Canvas& g, double level) {
     g.fillRoundRect(-92, -122, 184, 118, 8);
     g.fillStyle(0x080907);
     g.fillRoundRect(-85, -116, 170, 104, 5);
-    g.radialGradient(0.0, -60.0, 15, 105, 0xffefc1, 0xd59c50);
+    g.radialGradient(0.0, -60.0, 15, 105, 0x684724, 0x2f2116);
     g.fillRoundRect(-82, -113, 164, 98, 3);
     g.save();
     g.clip(-82, -113, 164, 98);
     const double start = -0.5 * pi - 0.78;
     const double sweep = 1.56;
     const double hot = start + 0.75 * sweep;
-    g.setStroke(kInk, 1.25);
+    g.setStroke(0xffdd9b, 1.25);
     g.strokeArc(0, 0, 78, start, hot);
-    g.setStroke(0xb8321b, 3.0);
+    g.setStroke(0xff6948, 3.0);
     g.strokeArc(0, 0, 77.2, hot, start + sweep);
     centre(g);
     for (int n = 0; n <= 32; ++n) {
         const double a = start + sweep * n / 32.0;
         const bool mark = n % 4 == 0;
-        const int colour = n >= 24 ? 0xab2c19 : kInk;
+        const int colour = n >= 24 ? 0xff8e70 : 0xffdd9b;
         g.setStroke(colour, mark ? 1.45 : 0.85);
         graduation(g, 0, 0, a, 78, mark ? 87 : 82);
         if (mark) {
@@ -213,19 +213,21 @@ void panelMeter(Canvas& g, double level) {
             g.fillText(n == 32 ? "+6" : format("%d", n * 3 / 2 - 42), cos(a) * 97, sin(a) * 97);
         }
     }
-    g.fillStyle(kInk);
+    g.fillStyle(0xffdd9b);
     g.boldFont(10);
     g.fillText("P E A K", 0, -54);
     g.monoFont(10.5);
     g.fillText("dBFS", 0, -40.0);
     const double line = start + sweep * clamp((level + 42.0) / 48.0, 0.0, 1.0);
-    g.setStroke(0x765e3c, 1.9);
+    g.setStroke(0x25150e, 1.9);
     g.globalAlpha(0.31);
     graduation(g, 2.5, 2.5, line, 3, 88.0);
     g.globalAlpha(1.0);
-    g.setStroke(0x432217, 1.6);
+    g.setStroke(0x25180f, 3.4);
     graduation(g, 0, 0, line, 3, 91.0);
-    g.setStroke(0x8e160b, 1.0);
+    g.setStroke(0xffd27a, 1.7);
+    graduation(g, 0, 0, line, 3, 91.0);
+    g.setStroke(0xff8549, 1.0);
     graduation(g, 0, 0, line, 52, 91.0);
     g.fillStyle(0x222019);
     g.fillCircle(0, 2.0, 29);
@@ -233,11 +235,11 @@ void panelMeter(Canvas& g, double level) {
     g.strokeArc(0.0, 2.0, 26.5, -2.27, -0.88);
     g.radialGradient(-3.0, -20.0, 1.0, 6.7, 0xdbb770, 0x4e391c);
     g.fillCircle(0.0, -16.5, 5.0);
-    g.linearGradient(0, -113, 0, -100, 0x47321e, 0xffdc84);
+    g.linearGradient(0, -113, 0, -100, 0x47321e, 0xc78c49);
     g.globalAlpha(0.32);
     g.fillRect(-82, -113, 164, 13);
     g.fillStyle(0xfff9da);
-    g.globalAlpha(0.14);
+    g.globalAlpha(0.07);
     g.beginPath();
     g.moveTo(-82, -113);
     g.lineTo(82, -113);

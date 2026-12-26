@@ -253,28 +253,28 @@ void dial(Canvas& g, int id) const {
     bool red = id == 7;
     bool on = enabled(id);
     bool focus = lit(id);
-    int accent = red ? 0xa43a1d : 0x9f481e;
+    int accent = red ? 0xff8659 : 0xedb768;
     g.align(TextAlign::Center, TextBaseline::Middle);
     g.boldFont(13.5);
-    g.fillStyle(!on ? 0x7e7665 : (focus ? accent : 0x1f3331));
+    g.fillStyle(!on ? 0x83938b : (focus ? accent : 0xece9d6));
     g.fillText(parameter.name(), x, 326.0);
     if (!on) g.globalAlpha(0.52);
-    g.radialGradient(x, y + 3.8, 23.0, 40.0, 0x493b2c, 0xe6d7b9);
+    g.radialGradient(x, y + 3.8, 23.0, 40.0, 0x0a1616, 0x1d3231);
     g.fillCircle(x, y + 4.0, 40.0);
     g.lineCap(LineCap::Round);
     for (int j = 0; j <= 20; ++j) {
         double a = pi * (0.75 + j * 0.075);
         double r = j % 5 == 0 ? 45.0 : 42.0;
-        g.setStroke(j * 0.05 <= value && on ? accent : 0x857d68, j % 5 == 0 ? 1.7 : 1.1);
+        g.setStroke(j * 0.05 <= value && on ? accent : 0x76827a, j % 5 == 0 ? 1.7 : 1.1);
         g.strokeLine(x + 39.5 * cos(a), y + 39.5 * sin(a), x + r * cos(a), y + r * sin(a));
     }
-    g.setStroke(0xae9d80, 2.1);
+    g.setStroke(0x415956, 2.1);
     g.dialArc(x, y, 36.0, 1.0, 0.0);
-    g.setStroke(focus ? 0xe37a24 : accent, focus ? 4.0 : 3.1);
+    g.setStroke(focus ? 0xffb557 : accent, focus ? 4.0 : 3.1);
     double a = g.dialArc(x, y, 36.0, value, id == 4 ? 0.5 : 0.0);
     g.fillStyle(red ? 0x411611 : 0x111f1f);
     g.fillCircle(x, y + 1.7, 31.7);
-    g.linearGradient(x, y - 33.0, x, y + 28.0, red ? 0xbe5633 : 0x49605a,
+    g.linearGradient(x, y - 33.0, x, y + 28.0, red ? 0xbe5633 : 0x617971,
                      red ? 0x722417 : 0x1b2726);
     g.fillCircle(x, y - 0.7, 31.3);
     for (int i = 0; i < 42; ++i) {
@@ -286,7 +286,7 @@ void dial(Canvas& g, int id) const {
     g.linearGradient(x, y - 30.0, x, y + 26.0, red ? 0xf19862 : 0x98aba0,
                      red ? 0x51190e : 0x1c2620);
     g.fillCircle(x, y - 1.8, 27.2);
-    g.radialGradient(x - 7.0, y - 19.0, 2.1, 43.0, red ? 0xc45530 : 0x3e5550,
+    g.radialGradient(x - 7.0, y - 19.0, 2.1, 43.0, red ? 0xc45530 : 0x4b6860,
                      red ? 0x7a251a : 0x182927);
     g.fillCircle(x, y - 1.8, 25.6);
     g.setStroke(red ? 0x671e0f : 0x10201e, 5.6);
@@ -296,7 +296,7 @@ void dial(Canvas& g, int id) const {
     g.strokeLine(x + 11.2 * cos(a), y - 2.0 + 11.2 * sin(a), x + 26.8 * cos(a),
                  y - 2.0 + 26.8 * sin(a));
     g.lineCap(LineCap::Butt);
-    g.fillStyle(focus ? 0x8c371a : 0x33433d);
+    g.fillStyle(focus ? 0xffb450 : 0xd4e0d3);
     g.monoFont(12.6);
     g.fillText(parameter.text(), x, 437.0);
     g.globalAlpha(1.0);
@@ -311,10 +311,10 @@ void slider(Canvas& g, int id) const {
     bool focus = lit(id);
     g.align(TextAlign::Left, TextBaseline::Middle);
     g.boldFont(12.0);
-    g.fillStyle(!on ? 0x7e7665 : (focus ? 0x9e451c : 0x223a37));
+    g.fillStyle(!on ? 0x83938b : (focus ? 0xffb450 : 0xe0e5d7));
     g.fillText(parameter.name(), a - 4.0, 470.0);
     if (!on) g.globalAlpha(0.5);
-    g.fillStyle(0x384841);
+    g.fillStyle(0xb3c9bf);
     g.monoFont(11.8);
     if (id < 12) {
         g.fillText(parameter.text(), a - 4.0, 487.0);
@@ -327,18 +327,20 @@ void slider(Canvas& g, int id) const {
         g.align(TextAlign::Right, TextBaseline::Middle);
         g.fillText(id == 12 ? "STACK" : "DUAL", a + w + 3.0, 488.0);
     }
-    g.fillStyle(0xf9f1d9);
+    g.fillStyle(0x4a6159);
     g.fillRoundRect(a - 4.0, 502.5, w + 8.0, 8.5, 4.2);
-    g.fillStyle(0x7d7462);
+    g.fillStyle(0x111b1a);
     g.fillRoundRect(a - 4.0, 501.0, w + 8.0, 8.5, 4.2);
-    g.fillStyle(0xb9ab90);
+    g.fillStyle(0x405c57);
     g.fillRoundRect(a - 3.0, 503.0, w + 6.0, 6.0, 3.0);
-    g.fillStyle(focus ? 0xef8737 : 0xb2592a);
+    g.fillStyle(focus ? 0xfcc86c : 0xc28a43);
     g.fillRoundRect(a - 3.0, 503.0, x - a + 5.0, 5.4, 2.6);
-    g.fillStyle(0x1a2724);
+    g.fillStyle(0x10211e);
     g.fillRoundRect(x - 6.4, 496.9, 12.8, 17.7, 3.1);
-    g.linearGradient(x, 497.0, x, 512.0, 0x566e65, 0x213330);
+    g.linearGradient(x, 497.0, x, 512.0, 0x90a99c, 0x314a45);
     g.fillRoundRect(x - 5.6, 497.9, 11.2, 14.6, 2.6);
+    g.setStroke(0x90aa9f, .85);
+    g.strokeRoundRect(x - 5.6, 497.9, 11.2, 14.6, 2.6);
     g.fillStyle(0xffdf94);
     g.fillRect(x - 0.9, 499.6, 1.8, 10.1);
     g.globalAlpha(1.0);
@@ -419,15 +421,17 @@ void draw(Canvas& g) {
     g.strokeLine(736.0, 16.0, 736.0, 65.0);
     g.strokeLine(0.0, 80.5, 960.0, 80.5);
     fingerboard(g);
-    g.linearGradient(0, 302, 0, 528, 0xf1e4c9, 0xdfd0b1);
+    g.linearGradient(0, 302, 0, 528, 0x243b3a, 0x172a2a);
     g.fillRect(0, 302, 960, 226);
-    g.setStroke(0xafa083, 1.0);
+    g.setStroke(0x425955, 1.0);
     g.strokeLine(24, 452, 456, 452);
     g.strokeLine(504, 452, 936, 452);
     g.strokeLine(480, 318, 480, 512);
-    g.setStroke(0xffefd1, 1.0);
+    g.setStroke(0x12201f, 1.0);
     g.strokeLine(481, 318, 481, 512);
     g.strokeLine(0, 303, 960, 303);
+    g.setStroke(0x50615b, 1.0);
+    g.strokeLine(0, 304, 960, 304);
     for (int i = 0; i < 8; ++i) dial(g, i);
     for (int i = 8; i < 14; ++i) slider(g, i);
     g.fillStyle(0x172f2e);
