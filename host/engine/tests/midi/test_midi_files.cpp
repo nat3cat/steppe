@@ -48,6 +48,13 @@ struct Rig : AppRig {
         REQUIRE(ended["status"].asString() == "done");
         return std::move(ended["result"]);
     }
+    // Imports `file` with `args`.
+    json::Value imported(const fs::path& file, const char* args) {
+        auto all = j(args);
+        all["files"] = json::Value::array();
+        all["files"].push_back(file.string());
+        return imported(std::move(all));
+    }
     // The tracks of the project with the pitches of their first item's notes.
     std::string song() {
         const model::Session s = app->view();
@@ -211,4 +218,22 @@ TEST_CASE_FIXTURE(Rig, "item.import takes over the tempo and metre of a MIDI fil
     CHECK(refused(files(R"({"midi_tempo": true, "bar": 2})")) == "import.tempo /args/midi_tempo");
     CHECK(refused(j(R"({"files": ["take.wav"], "midi_tempo": true})")) ==
           "import.tempo /args/midi_tempo");
+}
+
+TEST_CASE_FIXTURE(Rig, "a MIDI file that repeats its metres in every track gives them once") {
+    using smf_files::Track;
+    const auto part = [](const char* name, int pitch) {
+        return Track(name).meter(0, 4, 2).tempo(0, 500000).note(0, 1, pitch).meter(7, 3, 2);
+    };
+    const fs::path file = root.path / "repeats.mid";
+    REQUIRE(writeFileAtomic(file, smf_files::file({part("A", 60), part("B", 64)})));
+    const auto about = run("midi.file", json::Value::object({{"path", file.string()}}));
+    CHECK(*about.find("meters") ==
+          j(R"([{"beat": 0.0, "meter": "4/4"}, {"beat": 8.0, "meter": "3/4"}])"));
+    CHECK(about.find("tempos")->size() == 1);
+    imported(file, R"({"midi_tempo": true})");
+    const model::Session s = app->view();
+    REQUIRE(s.meters.size() == 2);
+    CHECK(s.timeMap->meterAt(2) == time::MeterChange{1, 4, 4});
+    CHECK(s.timeMap->meterAt(3) == time::MeterChange{3, 3, 4});
 }

@@ -160,6 +160,13 @@ TEST_CASE("a MIDI file with nothing to choose is imported without a question") {
     CHECK_FALSE(a->root.popupOpen());
     a.finish();
     CHECK(a.items() == "band: 0");
+    // The project's own tempo and metre in every track are no changes.
+    REQUIRE(writeFileAtomic(
+        a.band, smf_files::file({Track("Song").meter(0, 4, 2).tempo(0, 500000),
+                                 Track("Bass").meter(0, 4, 2).tempo(0, 500000).note(0, 1, 40)})));
+    a.exec("history.undo");
+    a->files.import({a.band});
+    CHECK_FALSE(a->root.popupOpen());
 }
 
 TEST_CASE("files dropped on launcher cells are clips down the scenes, in one undo step") {

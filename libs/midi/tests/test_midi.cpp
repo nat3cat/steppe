@@ -4,6 +4,7 @@
 
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
+#include <supple/test/smf_files.h>
 #include <limits>
 
 using namespace supple::midi;
@@ -120,6 +121,30 @@ TEST_CASE("a file's parts are its tracks with notes, or the channels of a single
     const auto refused = readSmf(bytes, nullptr, {.channel = 16});
     REQUIRE_FALSE(refused);
     CHECK(refused.error().code == "midi.channel_range");
+}
+
+TEST_CASE("tempos and metres are those of all tracks in order, and a repeat is no change") {
+    using smf_files::Track;
+    const auto info = [](std::vector<Track> tracks) {
+        SmfInfo out;
+        REQUIRE(readSmf(smf_files::file(std::move(tracks)), &out));
+        return out;
+    };
+    using Meters = std::vector<std::pair<std::int64_t, Meter>>;
+    using Tempos = std::vector<std::pair<std::int64_t, double>>;
+    constexpr int at8 = 8 * smf_files::kPpq;
+    // The same changes in every track, as some programs write them.
+    const auto both =
+        info({Track("A").meter(0, 4, 2).tempo(0, 500000).meter(8, 3, 2),
+              Track("B").meter(0, 4, 2).tempo(0, 500000).meter(8, 3, 2).note(0, 1, 60)});
+    CHECK(both.meters == Meters{{0, {4, 4}}, {at8, {3, 4}}});
+    CHECK(both.tempos == Tempos{{0, 120}});
+    // A track may have one of its own, before those of a track above it.
+    const auto apart = info({Track("A").tempo(8, 600000), Track("B").tempo(0, 500000)});
+    CHECK(apart.tempos == Tempos{{0, 120}, {at8, 100}});
+    // Of two at one time the last is heard. Here it changes nothing any more.
+    const auto last = info({Track("A").meter(0, 4, 2).meter(8, 3, 2), Track("B").meter(8, 4, 2)});
+    CHECK(last.meters == Meters{{0, {4, 4}}});
 }
 
 TEST_CASE("SMF writer validates the clip and metadata") {

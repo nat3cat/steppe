@@ -20,7 +20,8 @@ A `midi::Sequence` has a resolution, a length in ticks, notes, controllers and s
   (`smfParts`) are what one instrument each plays: its tracks that have notes, or the channels of a file whose notes
   are all in one track, unless it sets up an MPE zone. Notes pair first in, first out; a
   note-on with velocity 0 is a note-off; an unfinished note ends with the file. What a clip cannot hold is
-  counted in `skippedEvents`. A broken tempo or time signature is skipped.
+  counted in `skippedEvents`. A broken tempo or time signature is skipped. The others are those of all tracks, in order,
+  each only where it changes something.
 
 ## A document
 

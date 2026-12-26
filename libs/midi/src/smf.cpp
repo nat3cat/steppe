@@ -116,6 +116,19 @@ struct NoteAction {
     bool on;
 };
 
+// The changes of all tracks as one list in order, without those that change nothing. Of several at
+// one time the last counts.
+template <class T>
+void inOrder(std::vector<std::pair<std::int64_t, T>>& changes) {
+    std::ranges::stable_sort(changes, {}, [](const auto& change) { return change.first; });
+    std::vector<std::pair<std::int64_t, T>> out;
+    for (std::size_t i = 0; i < changes.size(); ++i) {
+        if (i + 1 < changes.size() && changes[i + 1].first == changes[i].first) continue;
+        if (out.empty() || !(out.back().second == changes[i].second)) out.push_back(changes[i]);
+    }
+    changes = std::move(out);
+}
+
 }  // namespace
 
 Result<Sequence> readSmf(std::span<const std::uint8_t> bytes, SmfInfo* info,
@@ -270,6 +283,8 @@ Result<Sequence> readSmf(std::span<const std::uint8_t> bytes, SmfInfo* info,
         if (options.track && *options.track == tr) selectedLastTick = tick;
     }
     if (options.track) lastTick = selectedLastTick;
+    inOrder(metadata.meters);
+    inOrder(metadata.tempos);
     std::stable_sort(
         noteActions.begin(), noteActions.end(), [](const NoteAction& a, const NoteAction& b) {
             return std::tie(a.tick, a.track, a.order) < std::tie(b.tick, b.track, b.order);
