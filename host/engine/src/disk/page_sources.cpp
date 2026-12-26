@@ -10,6 +10,16 @@
 namespace supple::engine::detail {
 namespace fs = std::filesystem;
 
+namespace {
+// Whether `path` was under `from`; then it is under `to`.
+bool follow(fs::path& path, const fs::path& from, const fs::path& to) {
+    const fs::path inside = path.lexically_normal().lexically_relative(from.lexically_normal());
+    if (inside.empty() || *inside.begin() == "..") return false;
+    path = to / inside;
+    return true;
+}
+}  // namespace
+
 Result<std::unique_ptr<FilePages>> FilePages::open(fs::path path, bool trusted) {
     std::unique_ptr<FilePages> pages(new FilePages(std::move(path), trusted));
     auto file = audio::FrameReader::open(pages->path_);
@@ -52,11 +62,33 @@ Status FilePages::read(std::int64_t first, std::size_t count, float* const* out)
 }
 
 void FilePages::moved(const fs::path& from, const fs::path& to) {
-    const fs::path inside = path_.lexically_normal().lexically_relative(from.lexically_normal());
-    if (inside.empty() || *inside.begin() == "..") return;
-    path_ = to / inside;
-    identity_.clear();
+    if (follow(path_, from, to)) identity_.clear();
 }
+
+Result<std::unique_ptr<ListenPages>> ListenPages::open(fs::path path) {
+    std::unique_ptr<ListenPages> pages(new ListenPages(std::move(path)));
+    const auto file = audio::SeekReader::open(pages->path_, kChannels);
+    if (!file) return file.error();
+    pages->sampleRate_ = file->sampleRate();
+    pages->channels_ = static_cast<std::size_t>(file->channels());
+    return pages;
+}
+
+Status ListenPages::read(std::int64_t first, std::size_t count, float* const* out) {
+    if (!file_) {
+        auto file = audio::SeekReader::open(path_, kChannels);
+        if (!file) return std::move(file).error();
+        if (file->sampleRate() != sampleRate_ ||
+            static_cast<std::size_t>(file->channels()) != channels_)
+            return Error("audition.file",
+                         "the file changed while it was playing: " + path_.string(), {},
+                         "play it again");
+        file_ = std::move(*file);
+    }
+    return file_->read(first, count, out);
+}
+
+void ListenPages::moved(const fs::path& from, const fs::path& to) { follow(path_, from, to); }
 
 ResampledPages::ResampledPages(std::unique_ptr<PageSource> input, std::size_t channels,
                                std::int64_t frames, double sourceRate, double targetRate)

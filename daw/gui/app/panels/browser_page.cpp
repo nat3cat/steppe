@@ -2,12 +2,17 @@
 // Copyright (c) 2026 Supple Audio
 #include "panels/browser_page.h"
 
+#include <SDL3/SDL_keycode.h>
+
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <string_view>
 #include <utility>
 
 #include "supple/ui/canvas.h"
+#include "supple/ui/design.h"
 #include "supple/ui/root.h"
 #include "supple/ui/text_field.h"
 #include "supple/ui/theme.h"
@@ -71,6 +76,107 @@ void PathLabel::paint(ui::Canvas& c) {
     c.text(bounds(), shown_, ui::Font::Mono, size, t.color("ink-quiet"));
 }
 
+PlaceBar::PlaceBar(std::string id) : Node(std::move(id), ui::Role::Slider) {
+    layout.width = ui::SizeRule::fraction();
+    layout.height = ui::SizeRule::fixed(20);
+    interactive = true;
+    enabled = false;
+}
+
+std::string PlaceBar::time(double seconds) {
+    const auto total = static_cast<long long>(seconds);
+    const long long h = total / 3600, m = total / 60 % 60, s = total % 60;
+    char buf[32];
+    if (h > 0)
+        std::snprintf(buf, sizeof buf, "%lld:%02lld:%02lld", h, m, s);
+    else
+        std::snprintf(buf, sizeof buf, "%lld:%02lld", m, s);
+    return buf;
+}
+
+float PlaceBar::x() const {
+    const ui::Rect b = bounds();
+    const auto part = length_ > 0 ? static_cast<float>(std::clamp(place_ / length_, 0.0, 1.0)) : 0;
+    return b.x + 4 + part * std::max(0.f, b.w - 8);
+}
+
+void PlaceBar::setPlace(double seconds, double length) {
+    if (dragging_ && length > 0) return;
+    if (length <= 0) dragging_ = false;
+    const float was = x();
+    const bool had = enabled;
+    place_ = seconds;
+    length_ = length;
+    enabled = focusable = length > 0;
+    if (enabled != had || std::abs(x() - was) >= 0.5f) invalidate();
+}
+
+void PlaceBar::go(double seconds) {
+    // The end itself has nothing to play.
+    place_ = std::clamp(seconds, 0.0, std::max(0.0, length_ - 0.001));
+    invalidate();
+}
+
+void PlaceBar::paint(ui::Canvas& c) {
+    if (!enabled) return;
+    const ui::Theme& t = c.theme();
+    const ui::Rect b = bounds();
+    const float y = b.y + b.h / 2, from = b.x + 4;
+    c.fillRound({from, y - 1.5f, std::max(0.f, b.w - 8), 3}, 1.5f, t.color("rail"));
+    c.fillRound({from, y - 1.5f, x() - from, 3}, 1.5f, t.color("accent"));
+    ui::drawThumb(c, {x() - 4, y - 7, 8, 14}, dragging_ || hovered() || focused());
+}
+
+bool PlaceBar::onPointer(const ui::PointerEvent& e) {
+    using T = ui::PointerEvent::Type;
+    const auto at = [&] {
+        const ui::Rect b = bounds();
+        return static_cast<double>((e.pos.x - b.x - 4) / std::max(1.f, b.w - 8)) * length_;
+    };
+    switch (e.type) {
+        case T::Down:
+            if (e.button != 1 || !enabled) return false;
+            if (ui::Root* r = root()) {
+                r->focus(this);
+                r->capture(this);
+            }
+            dragging_ = true;
+            go(at());
+            return true;
+        case T::Move:
+            if (!dragging_) return false;
+            go(at());
+            return true;
+        case T::Up:
+        case T::Cancel:
+            if (!dragging_) return false;
+            dragging_ = false;
+            if (ui::Root* r = root()) r->capture(nullptr);
+            if (e.type == T::Up && onGo) onGo(place_);
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool PlaceBar::onKey(const ui::KeyEvent& e) {
+    if (!enabled) return false;
+    if (e.key == SDLK_LEFT)
+        go(place_ - 5);
+    else if (e.key == SDLK_RIGHT)
+        go(place_ + 5);
+    else if (e.key == SDLK_HOME)
+        go(0);
+    else
+        return false;
+    if (onGo) onGo(place_);
+    return true;
+}
+
+std::string PlaceBar::valueText() const {
+    return length_ > 0 ? time(place_) + " of " + time(length_ + 0.5) : "";
+}
+
 BrowserPage::BrowserPage(std::string id) : Node(std::move(id)) {
     layout.dir = ui::Layout::Dir::Column;
     layout.padding = ui::Insets::all(12);
@@ -100,13 +206,19 @@ void BrowserPage::addResults(Texts texts) {
     footer.layout.height = ui::SizeRule::fixed(28);
     footer.layout.align = ui::Layout::Align::Center;
     footer.layout.gap = 6;
-    footer.emplace<ui::Node>(id() + ".footer.rest").layout.width = ui::SizeRule::fraction();
     if (texts_.plays) {
+        place_ = &footer.emplace<PlaceBar>(id() + ".place");
+        place_->hint = {"Place in the file", {}};
+        place_->onGo = [this](double seconds) {
+            if (onPlace) onPlace(seconds);
+        };
         play_ = &footer.emplace<ui::Button>(id() + ".play", "Play", [this] {
             if (onPlay) onPlay();
         });
         play_->icon = ui::Icon::Play;
         play_->layout.width = ui::SizeRule::fixed(kPlayWidth);
+    } else {
+        footer.emplace<ui::Node>(id() + ".footer.rest").layout.width = ui::SizeRule::fraction();
     }
     add_ = &footer.emplace<ui::Button>(id() + ".add", "Add", [this] { add(list_->selected()); });
     add_->icon = ui::Icon::Plus;
@@ -188,5 +300,11 @@ void BrowserPage::setPlaying(bool playing) {
     play_->icon = playing ? ui::Icon::Stop : ui::Icon::Play;
     play_->setText(playing ? "Stop" : "Play");
 }
+
+void BrowserPage::setPlace(double seconds, double length) {
+    if (place_) place_->setPlace(seconds, length);
+}
+
+double BrowserPage::place() const { return place_ ? place_->place() : 0; }
 
 }  // namespace supple::gui

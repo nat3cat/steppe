@@ -77,6 +77,8 @@ A WAV whose data size is unknown (all ones, as a pipe leaves it) runs to the end
 - `readAudioHead` reads one part: PCM jumps there, compressed files decode up to it.
 - `FrameReader` keeps a file open and reads any frames of it, for files whose frames have one size: PCM, float and
   companded WAV and AIFF. It reads the file it opened, whatever has that name by now.
+- `SeekReader` does so for every format, for listening: it finds a place by the format's index. The samples are
+  `readAudio`'s, except in a damaged file.
 - The encoders take a `FrameSource` and write to a `ByteSink`, a run at a time, and hold neither the audio nor the
   file. `WavEncoder` is one whose length is known only at the end. Those that take `AudioData` are the same.
 - `AudioStore` keeps audio that is made before it is read: a short sound in memory, a longer one in a scratch file

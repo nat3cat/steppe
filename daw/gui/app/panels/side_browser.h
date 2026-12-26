@@ -67,16 +67,20 @@ class SideBrowser {
     // project's media again when the project has changed; and a file played
     // from here that has ended gives its button back to Play.
     void sync();
+    // When sync() has something to show although nothing happens: the place in the
+    // file that plays.
+    std::optional<std::chrono::steady_clock::time_point> nextDeadline() const { return next_; }
 
     // Play, beside Add on the Files and Media pages: the chosen audio file
     // is heard on outputs 1/2 before it is added (`audition.play`); the button
-    // reads Stop meanwhile. The file played from here, empty when none is.
+    // reads Stop meanwhile, and the bar beside it shows the place and goes to
+    // another. The file played from here, empty when none is.
     const std::filesystem::path& auditioned() const;
     // The engine's `audition.error` event: a file that could not be read
     // after all. Said on the page when it is the one played from here.
     void auditionFailed(const json::Value& event);
     // What the status line says while a file plays, or is still being read.
-    static std::string playingText(const std::string& name, double seconds, bool truncated,
+    static std::string playingText(const std::string& name, double place, double seconds,
                                    bool reading);
 
     // The Chains, Files and Media pages: their rows after the search.
@@ -100,8 +104,6 @@ class SideBrowser {
         BrowserPage* page;
         std::filesystem::path path;
         std::string name;
-        double seconds = 0;
-        bool truncated = false, reading = false;
         std::string said;  // the page's status line
     };
     void buildChains(ui::Node& pane);
@@ -120,10 +122,10 @@ class SideBrowser {
     std::vector<std::filesystem::path> roots() const;
     void goUp();
     bool listFiles(const std::filesystem::path& folder);  // openFolder, with the search kept
-    void play(BrowserPage& page);                         // its chosen file
+    void play(BrowserPage& page, double start = 0);       // its chosen file
     void stopPlay();                                      // if it still plays
     void playEnded(const std::string& say);
-    void sayPlaying();
+    void showPlace(const engine::AuditionStatus& now);
 
     ui::Root& root_;
     UiCommands& commands_;
@@ -136,6 +138,7 @@ class SideBrowser {
     ui::Node* plugins_ = nullptr;
     BrowserPage *chains_ = nullptr, *files_ = nullptr, *media_ = nullptr;
     std::optional<Playing> playing_;
+    std::optional<std::chrono::steady_clock::time_point> next_;
     ui::Label* folderName_ = nullptr;
     PathLabel* folderPath_ = nullptr;
     ui::Node* up_ = nullptr;

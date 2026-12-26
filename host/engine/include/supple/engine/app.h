@@ -646,7 +646,7 @@ class EngineApp : public cmd::Host,
     void saveUsedModules(const std::filesystem::path& project,
                          std::vector<schema::Warning>* warnings);
     std::unique_ptr<PlanMedia> planMedia_;
-    AuditionPlayer audition_{env_};
+    AuditionPlayer audition_{env_, media_};
     std::shared_ptr<const model::Session> loadedHead_;
     EngineHost host_{env_, mainWake_, *this};
     // launchRefusalGeneration(): what the refusals read when it last looked.

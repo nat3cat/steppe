@@ -1496,12 +1496,99 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     pass();
     CHECK(text(mediaPlay) == "Play");
     CHECK(browser.auditioned().empty());
+}
 
-    // A file longer than the cap: the line says how much of it is heard.
-    CHECK(gui::SideBrowser::playingText("long.mp3", 600, true, true) ==
-          "Reading the first 10:00 of long.mp3…");
-    CHECK(gui::SideBrowser::playingText("long.mp3", 600, true, false) ==
-          "Playing the first 10:00 of long.mp3");
+TEST_CASE("the bar beside Play shows the place in the file and goes to another") {
+    Fixture f;
+    if (!f.ok) return;
+    const std::filesystem::path sounds = f.dir / "sounds";
+    std::filesystem::create_directories(sounds);
+    audio::AudioData audio;
+    audio.sampleRate = 8000;
+    audio.channels.assign(1, std::vector<float>(80 * 8000, 0.25f));
+    REQUIRE(audio::writeWav(sounds / "take.wav", audio));
+
+    gui::BrowserDrag drag(*f.root);
+    gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
+    gui::SidePanel side(*f.root);
+    side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
+                [&](bool on) { browser.setVisible(on); });
+    f.root->find("window")->add(side.build());
+    side.show("browser");
+    browser.show("files");
+    REQUIRE(browser.openFolder(sounds));
+    f.root->frame(false);
+    engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
+    gui::test::EngineStop stop{*f.app};
+    REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
+                               {.anticipative = false}));
+
+    const ui::Node* bar = f.root->find("side.browser.files.place");
+    REQUIRE(bar);
+    const auto pass = [&] {
+        while (f.app->audition().status().decoding) {
+            f.app->tick();
+            std::this_thread::yield();
+        }
+        f.app->tick();
+        browser.sync();
+        f.root->frame(false);
+    };
+    const auto pointer = [&](ui::PointerEvent::Type type, float share) {
+        const ui::Rect b = bar->bounds();
+        f.root->pointer({type, {b.x + 4 + share * (b.w - 8), b.y + b.h / 2}, 1, 1});
+    };
+    const auto position = [&] { return f.app->audition().status().position; };
+    const auto line = [&] { return f.root->find("side.browser.files.status")->valueText(); };
+    using T = ui::PointerEvent::Type;
+
+    // Nothing plays: there is no place to go to, and nothing to wake up for.
+    CHECK_FALSE(bar->enabled);
+    CHECK(bar->valueText().empty());
+    CHECK_FALSE(browser.nextDeadline());
+    browser.focusSearch();
+    f.root->text("take");
+    f.root->frame(false);
+    REQUIRE(f.root->click("side.browser.files.play"));
+    pass();
+    CHECK(bar->enabled);
+    CHECK(bar->valueText() == "0:00 of 1:20");
+    CHECK(line() == "Playing take.wav \u00b7 0:00 of 1:20");
+    CHECK(browser.nextDeadline());
+
+    // A press and a drag show the place, and the release goes there: one seek.
+    pointer(T::Down, 0.25f);
+    pointer(T::Move, 0.5f);
+    CHECK(position() == 0);
+    pass();
+    CHECK(bar->valueText() == "0:40 of 1:20");
+    CHECK(line() == "Playing take.wav \u00b7 0:40 of 1:20");
+    pointer(T::Up, 0.5f);
+    CHECK(position() == doctest::Approx(40).epsilon(0.02));
+    pass();
+    const double from = position();
+    backend.run(1);
+    pass();
+    CHECK(position() == doctest::Approx(from + 256 / 48000.0));
+    CHECK(f.root->find("side.browser.files.play")->valueText() == "Stop");
+    f.snapshot("side-browser-place.png");
+
+    // The keys, from where the press left the keyboard.
+    f.root->key(SDLK_RIGHT, 0);
+    CHECK(position() == doctest::Approx(from + 5).epsilon(0.001));
+    pass();
+    f.root->key(SDLK_HOME, 0);
+    CHECK(position() == 0);
+    // The far end is the last of the file and not past it.
+    pointer(T::Down, 1);
+    pointer(T::Up, 1);
+    CHECK(position() > 79.9);
+    pass();
+
+    REQUIRE(f.root->click("side.browser.files.play"));
+    CHECK_FALSE(bar->enabled);
+    CHECK_FALSE(browser.nextDeadline());
+    CHECK(line().empty());
 }
 
 #if SUPPLE_GUI_TEST_STOCK_PLUGINS

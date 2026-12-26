@@ -69,10 +69,10 @@ struct AppOptions {
     // main thread seeks (the dummy backend's manual mode; tests, which must
     // not pass or fail by the wall clock).
     std::optional<double> syncLocateSeconds;
-    // The file audition's cap (ADR-0094), in frames so that its memory is
-    // bounded at any rate: neither the decoded file nor the voice resampled to
-    // the device's rate is longer (ten minutes at 48 kHz, 2.5 at 192 kHz;
-    // about 230 MB of stereo float).
+    // The cap of an audition made in memory (generated music, a MIDI passage;
+    // ADR-0094), in frames so that its memory is bounded at any rate: neither the
+    // audio nor the voice resampled to the device's rate is longer (ten minutes at
+    // 48 kHz, 2.5 at 192 kHz; about 230 MB of stereo float). A file has none.
     std::int64_t auditionMaxFrames = kAuditionMaxFrames;
 };
 

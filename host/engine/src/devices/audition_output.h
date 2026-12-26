@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Plays one file audition over the device's outputs 1/2 (ADR-0094,
-// realtime.md): decoded audio at the device's rate, added after the
-// project's output, outside the plan. Renders, recordings and meters never see
-// it.
+// Plays one audition over the device's outputs 1/2 (ADR-0094, realtime.md):
+// audio in memory, or a file read from the disk, added after the project's
+// output, outside the plan. Renders, recordings and meters never see it.
+//
+// A file whose audio has not come in time goes silent over 5 ms, holds its place
+// and comes back over 5 ms: nothing of it is left out.
 #pragma once
 
 #include <atomic>
@@ -20,7 +22,7 @@ namespace supple::engine::detail {
 class AuditionOutput {
   public:
     // --- Main thread ---
-    // Plays `voice` from its start in place of what plays; null or empty stops
+    // Plays `voice` in place of what plays; null, or with nothing to play, stops
     // it. Returns the serial it plays under, 0 for a stop.
     std::uint64_t play(std::shared_ptr<const AuditionVoice> voice);
     // Frees the voices the callback has moved past.
@@ -31,7 +33,8 @@ class AuditionOutput {
 
     // --- The callback ---
     // Adds `frames` to out[0] and out[1] (only moves on when not `audible`).
-    // True when a voice reached its end: the main thread is to be told.
+    // True when the main thread is to be told: the voice reached its end, or audio
+    // that could not be read, or reclaim() has something to free.
     bool mix(float* const* out, std::uint32_t frames, double rate, bool audible) SUPPLE_RT;
 
   private:
@@ -55,10 +58,20 @@ class AuditionOutput {
         const AuditionVoice* audio = nullptr;
         std::size_t position = 0;
         std::uint64_t serial = 0;
+        std::uint32_t quiet = 0;  // frames of a fade below full level
 
         // Frames left to play: a loop has no end. (A voice is never empty, so a
         // loop's position is always in it.)
         std::size_t remaining() const SUPPLE_RT;
+        // Has the disk threads read what comes next, and says whether the next
+        // `frames` are there.
+        bool prepare(std::uint32_t frames, double rate) const SUPPLE_RT;
+        // Whether some of them never will be: they could not be read.
+        bool broken(std::uint32_t frames) const SUPPLE_RT;
+        // Plays up to `frames`: `on`, at full level or on the way back to it, else
+        // on the way to silence, in `fade` frames, where it stays.
+        void play(float* const* out, std::uint32_t frames, bool on, std::uint32_t fade,
+                  bool audible) SUPPLE_RT;
         // Adds `n` frames, at most remaining(), with `gain(i)`; a loop may wrap
         // several times.
         template <class Gain>
@@ -67,7 +80,6 @@ class AuditionOutput {
     };
     const Request* seen_ = nullptr;
     Voice voice_, fading_;
-    std::uint32_t fadeLeft_ = 0, fadeFrames_ = 0;
 };
 
 }  // namespace supple::engine::detail

@@ -138,6 +138,13 @@ bool DiskStream::ready(std::int64_t first, std::int64_t count) const SUPPLE_RT {
     return true;
 }
 
+bool DiskStream::holds(std::int64_t first, std::int64_t count) const SUPPLE_RT {
+    const auto [from, to] = pagesOf(first, count);
+    for (std::size_t i = from; i < to; ++i)
+        if (!pages_->slots[i].data.load(std::memory_order_acquire)) return false;
+    return true;
+}
+
 bool DiskStream::failed() const SUPPLE_RT { return pages_->failed.load(std::memory_order_acquire); }
 
 // --- Streams and pins --------------------------------------------------------------------------

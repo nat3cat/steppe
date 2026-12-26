@@ -79,7 +79,9 @@ window](gui-editors.md#fx-window) in another place.
   comes into view: never on each pass. Adding one makes no copy.
 - **Play** is heard beside the project. It ends when another row is chosen, on an add, a
   drop or another kind, and when the page goes out of view. It stops only what it
-  started, so a preview begun elsewhere goes on.
+  started, so a preview begun elsewhere goes on. The bar beside the button shows the
+  place in the file; a press or a drag moves it, and the file goes on there at the
+  release, so a drag is one seek. The page's line has the time.
 - **Rescan** runs as a job; the list shows the new catalogue when it is done.
 - What a page refuses is said on the page's own line, with names for ids.
 

@@ -130,6 +130,8 @@ class MediaCache {
     // to its files: held, or on the disk once it is longer than what is held here.
     static audio::AudioStore scratch();
     static std::filesystem::path scratchFolder();
+    // What reads the disk for it.
+    std::shared_ptr<detail::DiskReader> reader() const;
     std::size_t size() const { return entries_.size(); }
     // Bound worker-owned reusable variants; outstanding plan leases and
     // supplied audio remain valid.
@@ -161,7 +163,6 @@ class MediaCache {
     class Bundle;
 
     static MediaCacheOptions& defaults();
-    std::shared_ptr<detail::DiskReader> reader() const;
     // The key of a variant, by its content; an entry found under what the file was
     // known by before it had a hash moves to it.
     Result<std::string> keyOf(const File& file, double rate, const MediaVariant& variant);

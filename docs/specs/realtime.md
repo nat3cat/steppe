@@ -242,10 +242,16 @@ are lossy: a full one drops and counts. Offline renders don't meter.
 
 **An audition** (a file from the browser, a preview of a note or of generated music) plays on outputs 1 and 2,
 with the transport running or stopped. It is not in the plan: no plug-in, meter, recording or render meets it.
-A new voice or a stop fades the old one in 5 ms. A voice is decoded and converted before it gets here, up to
-ten minutes at 48 kHz. A looping voice repeats without a fade, so only audio already at the device's rate
-loops exactly. The voice is owned by the main thread. The callback publishes the oldest one it may still read,
-and older ones are freed.
+A new voice or a stop fades the old one in 5 ms. The voice is owned by the main thread. The callback publishes
+the oldest one it may still read, and older ones are freed.
+
+- A preview is made in memory, up to ten minutes at 48 kHz. A looping one repeats without a fade, so only audio
+  already at the device's rate loops exactly.
+- **A file** plays from the disk through the process's [disk reader](disk-audio.md), whatever its length and
+  format, from its start or any place in it. Its first two seconds are in memory before it sounds, and three
+  seconds are asked for ahead of it. If they come too late it fades out in 5 ms, holds its place and fades in
+  there: nothing is skipped, and the project goes on meanwhile. A file that can't be read further ends in the
+  same way, with the event `audition.error`. One that has ended is closed, so it can be replaced or deleted.
 
 **The metronome** and the count-in play on outputs 1 and 2 after the smoothing, so a cut doesn't shape a
 click.

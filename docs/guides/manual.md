@@ -81,7 +81,8 @@ The sidebar button at the far right, or `Alt+S`, opens and closes it. Each proje
   - **Plug-ins**, searchable by name, maker or kind ("reverb"). **Rescan** finds newly installed ones.
   - **Chains**, the effect chains you saved.
   - **Files** on disk. **Play** previews an audio file on outputs 1 and 2, beside the project: no meter,
-    recording or render contains it. Only the first ten minutes at 48 kHz are played.
+    recording or render contains it. The bar beside the button shows the place in the file. Click or drag in it
+    to go elsewhere; with the arrow keys it goes five seconds on or back.
   - **Media** already in the project. Using a file again makes no copy.
 - **History** (`Ctrl+H`) has every step you can return to, the branches, and each command with who ran it.
 

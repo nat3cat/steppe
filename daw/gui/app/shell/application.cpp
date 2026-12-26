@@ -633,7 +633,7 @@ void Application::joinLoop() {
     loop.add({[this](const Pass& p) { mixer.sync(p.now); }});
     loop.add({[this](const Pass&) { history.sync(); }});
     loop.add({[this](const Pass&) { inspector.sync(); }});
-    loop.add({[this](const Pass&) { browser.sync(); }});
+    loop.add({[this](const Pass&) { browser.sync(); }, [this] { return browser.nextDeadline(); }});
     meters.activity = [this] { return app->meterActivitySequence(); };
     meters.arm = [this](std::uint64_t seen) { app->armMeterActivity(seen); };
     loop.add({[this](const Pass& p) { meters.sync(p.event, p.now); },

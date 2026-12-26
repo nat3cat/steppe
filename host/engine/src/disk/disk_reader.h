@@ -98,8 +98,10 @@ class DiskStream {
         bool keep = true;      // whether they stay for DiskOptions::keep, over the budget too
     };
     bool want(std::int64_t first, std::int64_t count, const Want& by) const SUPPLE_RT;
-    // Whether those frames can be read now without a gap.
+    // Whether those frames can be read now without a gap. A page that could not be
+    // read counts, as it never comes: holds() is false for it.
     bool ready(std::int64_t first, std::int64_t count) const SUPPLE_RT;
+    bool holds(std::int64_t first, std::int64_t count) const SUPPLE_RT;
 
     // Copies frames [first, first + count), silent outside the stream. Waits.
     Status read(std::int64_t first, std::size_t count, float* const* out) const;

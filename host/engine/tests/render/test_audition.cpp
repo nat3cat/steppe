@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A file audition in the device callback (ADR-0094): outputs 1/2, after the
-// project's output and outside it, in both executors, stopped or playing.
+// An audition in the device callback (ADR-0094): outputs 1/2, after the
+// project's output and outside it, in both executors, stopped or playing; and
+// files, which are read from the disk while they play.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 
@@ -18,6 +19,8 @@
 
 #include "../../../../tests/file_platform.h"
 #include "app/audition_load.h"
+#include "disk/disk_audio.h"
+#include "disk/slow_disk.h"
 #include "engine_fixture.h"
 #include "realtime/realtime_common.h"
 #include "supple/audio/audio_file.h"
@@ -215,147 +218,342 @@ TEST_CASE("audition: the engine frees a voice once the callback no longer reads 
     }
 }
 
-TEST_CASE("audition: a file's start plays at the device's rate on outputs 1/2, then ends") {
-    // Through the commands. The file is read and resampled off the
-    // model thread: audition.play answers at once (decoding), tick() hands
-    // the voice to the engine when it is ready. The cap is in frames at the
-    // higher of the file's and the device's rates: a 44.1 kHz file plays the
-    // cap's length in device frames, a 96 kHz one decodes no more than the
-    // cap.
-    const fs::path root = supple::test::uniqueTempDir("supple-audition-");
-    struct Cleanup {
-        fs::path dir;
-        ~Cleanup() { fs::remove_all(dir); }
-    } cleanup{root};
-    EngineRegistry registry;
-    AppOptions o;
-    o.workdir = root;
-    o.chainDir = root / "chains";
-    o.presetDir = root / "presets";
-    o.templateDir = root / "templates";
-    o.projectTemplateDir = root / "project-templates";
-    o.pluginPath = {kFixture};
-    o.auditionMaxFrames = 12000;  // short: 0.25 s at 48 kHz, 0.125 s at 96 kHz
-    auto made = requireValue(EngineApp::create(o, model::Project::linear()));
-    auto& app = made;
-    cmd::Dispatcher d(registry, *app);
-    auto call = [&](std::string command, const json::Value& args) {
-        return d.execute({std::move(command), args, {cmd::Origin::Type::Test, "unit", ""}});
-    };
-    // Half a second of stereo, every frame distinct, at 44.1 and 96 kHz.
-    fs::create_directories(app->mediaDir());
-    auto writeFile = [&](const char* name, double rate) {
-        audio::AudioData file;
-        file.sampleRate = rate;
-        const auto n = static_cast<std::size_t>(rate / 2);
-        file.channels.assign(2, std::vector<float>(n));
-        for (std::size_t i = 0; i < n; ++i) {
-            const double x = static_cast<double>(i);
-            file.channels[0][i] = 0.5f * static_cast<float>(std::sin(0.01 * x));
-            file.channels[1][i] = 0.25f * static_cast<float>(std::cos(0.02 * x));
+namespace {
+// Audio read from `disk`, of which a voice holds the first `held` frames after
+// `start`; reading from frame `broken` on fails.
+std::shared_ptr<AuditionVoice> diskVoice(disk_audio::SlowDisk& disk, const audio::AudioData& data,
+                                         std::int64_t held, std::int64_t start = 0,
+                                         std::int64_t broken = INT64_MAX) {
+    struct Source final : detail::PageSource {
+        Source(const audio::AudioData& d, std::int64_t b) : data(d), broken(b) {}
+        Status read(std::int64_t first, std::size_t count, float* const* out) override {
+            if (first + static_cast<std::int64_t>(count) > broken)
+                return Error("test.broken", "a bad sector");
+            for (std::size_t c = 0; c < data.channels.size(); ++c)
+                std::copy_n(data.channels[c].begin() + first, count, out[c]);
+            return okStatus();
         }
-        const fs::path at = app->mediaDir() / name;
-        REQUIRE(audio::writeWav(at, file));
-        return at;
+        const audio::AudioData& data;
+        std::int64_t broken;
     };
-    const fs::path wav = writeFile("take.wav", 44100);
-    const fs::path fast = writeFile("fast.wav", 96000);
-    auto args = json::Value::object({{"path", wav.string()}});
+    auto voice = std::make_shared<AuditionVoice>();
+    voice->stream = std::make_shared<detail::DiskStream>(
+        disk.reader, std::make_unique<Source>(data, broken), data.channels.size(),
+        static_cast<std::int64_t>(data.frames()));
+    voice->streamFrames = data.frames();
+    voice->start = static_cast<std::size_t>(start);
+    voice->entry = std::make_shared<detail::DiskPins>();
+    voice->entry->hold(voice->stream, start, held);
+    disk.settle();
+    return voice;
+}
 
-    // A stopped engine refuses.
-    auto refused = requireError(call("audition.play", args));
-    CHECK(refused.code == "engine.stopped");
+// The first frame where `out` is not `expected`, or their size.
+std::size_t firstWrong(const std::vector<float>& out, const std::vector<float>& expected) {
+    REQUIRE(out.size() == expected.size());
+    return static_cast<std::size_t>(std::mismatch(out.begin(), out.end(), expected.begin()).first -
+                                    out.begin());
+}
+}  // namespace
 
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 128 * 256});
-    REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256, .outputs = 4},
-                             {.anticipative = false})
-                .ok());
-    // Files that are not there or not audio.
-    for (const char* bad : {"missing.wav", "notes.txt"}) {
-        CAPTURE(bad);
-        if (std::string(bad) == "notes.txt") std::ofstream(app->mediaDir() / bad) << "text";
-        auto badArgs = json::Value::object({{"path", bad}});
-        auto r = requireError(call("audition.play", badArgs));
-        CHECK(r.code == "audition.file");
+TEST_CASE("audition: a file the disk is late with falls silent, holds its place and comes back" *
+          doctest::description("rt")) {
+    const model::Session silent = model::Session::create(model::Project::linear());
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        for (const std::size_t channels : {2, 1}) {
+            CAPTURE(options.anticipative);
+            CAPTURE(channels);
+            disk_audio::SlowDisk disk("audition-late-");
+            const audio::AudioData file = disk_audio::noise(0.4, channels, 7);  // 19200 frames
+            const auto voice = diskVoice(disk, file, 2 * disk_audio::kPage);    // 8192
+            disk.open(false);
+            detail::DiskPins rest;
+            const std::int64_t at = 5, back = 60;
+            const auto out = run(silent, options, false, [&](Engine& e, std::int64_t c) {
+                if (c == at) CHECK(e.audition(voice) != 0);
+                if (c == back - 1) {
+                    CHECK(e.auditionState().playing);  // it waits
+                    CHECK(e.auditionState().position == 7936 + kFade);
+                }
+                if (c == back) {
+                    disk.open(true);
+                    rest.hold(voice->stream, 0, voice->stream->frames());
+                    disk.settle();
+                }
+            });
+            // Whole blocks play as long as the fade after them is there too: up to
+            // frame 7936, since 7936 + 256 + 240 is past the 8192 there are.
+            for (std::size_t c = 0; c < 2; ++c) {
+                CAPTURE(c);
+                const auto& audio = file.channels[c % channels];
+                std::vector<float> expected(out[c].size());
+                std::size_t put = at * kBlock, frame = 0;
+                for (; frame < 7936; ++frame) expected[put++] = audio[frame];
+                for (std::uint32_t i = 0; i < kFade; ++i)
+                    expected[put++] =
+                        (1.0f - static_cast<float>(i + 1) / static_cast<float>(kFade)) *
+                        audio[frame++];
+                put = back * kBlock;
+                for (std::uint32_t i = 1; i < kFade; ++i)
+                    expected[put++] =
+                        (1.0f - static_cast<float>(kFade - i) / static_cast<float>(kFade)) *
+                        audio[frame++];
+                for (; frame < audio.size(); ++frame) expected[put++] = audio[frame];
+                CHECK(firstWrong(out[c], expected) == expected.size());
+            }
+            CHECK(std::all_of(out[2].begin(), out[2].end(), [](float v) { return v == 0.0f; }));
+            CHECK(disk.reader->stats().gaps == 0);
+        }
+}
+
+TEST_CASE("audition: a file played from the middle fades in; one that cannot be read ends" *
+          doctest::description("rt")) {
+    const model::Session silent = model::Session::create(model::Project::linear());
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+        CAPTURE(options.anticipative);
+        disk_audio::SlowDisk disk("audition-start-");
+        const audio::AudioData file = disk_audio::noise(0.4, 2, 8);
+        const std::int64_t start = 1000, broken = 3 * disk_audio::kPage;  // 12288
+        const auto voice = diskVoice(disk, file, file.channels[0].size(), start, broken);
+        std::vector<AuditionState> states;
+        const auto out = run(silent, options, false, [&](Engine& e, std::int64_t c) {
+            if (c == 0) CHECK(e.audition(voice) != 0);
+            states.push_back(e.auditionState());
+        });
+        // Whole blocks from frame 1000 on, as long as the next one's fade is there: 43
+        // of them, then the fade.
+        const std::int64_t whole = (broken - start - kBlock - kFade) / kBlock + 1;
+        for (std::size_t c = 0; c < 2; ++c) {
+            CAPTURE(c);
+            std::vector<float> expected(out[c].size());
+            for (std::int64_t i = 0; i < whole * kBlock + kFade; ++i) {
+                float gain = 1.0f;
+                if (i + 1 < kFade)
+                    gain = 1.0f - static_cast<float>(kFade - i - 1) / static_cast<float>(kFade);
+                if (i >= whole * kBlock)
+                    gain = 1.0f -
+                           static_cast<float>(i - whole * kBlock + 1) / static_cast<float>(kFade);
+                expected[static_cast<std::size_t>(i)] =
+                    gain * file.channels[c][static_cast<std::size_t>(start + i)];
+            }
+            CHECK(firstWrong(out[c], expected) == expected.size());
+        }
+        CHECK(states[1].position == start + kBlock);
+        CHECK(states[static_cast<std::size_t>(whole)].playing);
+        CHECK_FALSE(states[static_cast<std::size_t>(whole) + 1].playing);
+        CHECK(voice->stream->failure()->code == "test.broken");
+        CHECK(disk.reader->stats().gaps == 0);
     }
-    backend.run(4);  // the project plays nothing: silence before
+}
 
-    auto played = requireValue(call("audition.play", args));
-    CHECK(played.find("seconds")->asDouble() == doctest::Approx(0.25));
-    CHECK(played.find("sample_rate")->asDouble() == 44100.0);
-    CHECK(played.find("channels")->asInt() == 2);
-    CHECK(played.find("truncated")->asBool());
-    CHECK(app->audition().status().playing);
-    // A relative name is in the media folder: the same file.
-    auto relative = json::Value::object({{"path", "take.wav"}});
-    auto again = requireValue(call("audition.play", relative));
-    CHECK(fs::equivalent(again.find("path")->asString(), wav));
-    // Decoded off this thread: wait on the state, not the clock.
-    auto decode = [&] {
+namespace {
+// The app on a device the test runs by hand, whose files are read a few blocks at a
+// time by a disk the device waits for.
+struct AuditionApp {
+    explicit AuditionApp(std::int64_t cycles)
+        : backend({.mode = DummyBackend::Mode::Manual, .captureFrames = cycles * kBlock}) {
+        MediaCacheTestAccess::defaults().reader = reader;
+        AppOptions o;
+        o.workdir = folder.path;
+        o.chainDir = folder.path / "chains";
+        o.presetDir = folder.path / "presets";
+        o.templateDir = folder.path / "templates";
+        o.projectTemplateDir = folder.path / "project-templates";
+        o.pluginPath = {kFixture};
+        o.auditionMaxFrames = 12000;  // of audio made in memory: a file has no limit
+        app = requireValue(EngineApp::create(o, model::Project::linear()));
+        MediaCacheTestAccess::defaults() = before;
+        fs::create_directories(app->mediaDir());
+    }
+    ~AuditionApp() { app->stopEngine(); }
+
+    void start(double rate = 48000) {
+        REQUIRE(app->startEngine(backend, {.sampleRate = rate, .blockSize = kBlock, .outputs = 4},
+                                 {.anticipative = false})
+                    .ok());
+    }
+    Result<json::Value> call(std::string command, const json::Value& args) {
+        cmd::Dispatcher d(registry, *app);
+        return d.execute({std::move(command), args, {cmd::Origin::Type::Test, "unit", ""}});
+    }
+    Result<json::Value> play(const fs::path& file, double from = 0) {
+        return call("audition.play",
+                    json::Value::object({{"path", file.string()}, {"start", from}}));
+    }
+    // Opened off this thread: waits on the state, not the clock.
+    void decode() {
         while (app->audition().status().decoding) {
             app->tick();
             std::this_thread::yield();
         }
-    };
-    // Plays the file's first `head` frames resampled to 48 kHz on outputs
-    // 1/2, nothing on 3/4, and ends within the cycle that plays its last
-    // frame. Before it, outputs 1/2 are silent from `from` on.
-    auto playsHead = [&](const fs::path& file, std::int64_t head, std::int64_t from) {
+    }
+    // Runs until it has ended; what was heard meanwhile.
+    std::vector<std::vector<float>> hear() {
         decode();
-        auto got = requireValue(call("audition.get", json::Value::object()));
-        CHECK(got.find("playing")->asBool());  // published, taken at the next cycle
-        CHECK_FALSE(got.find("decoding")->asBool());
-        const std::int64_t start = backend.cycles() * 256;
-        auto read = requireValue(audio::readAudioHead(file, {.maxFrames = head}));
-        auto expected = requireValue(audio::resample(read, 48000));
-        const std::size_t frames = expected.frames();
-        CHECK(frames <= 12000);  // the cap holds for the voice too
+        CHECK(app->audition().status().playing);  // published, taken at the next cycle
+        const auto from = static_cast<std::size_t>(backend.cycles() * kBlock);
         while (app->audition().status().playing) {
             backend.run(1);
             app->tick();
-            REQUIRE(backend.cycles() < 128);
+            REQUIRE(static_cast<std::size_t>(backend.cycles() * kBlock) <=
+                    backend.capture().channels[0].size());
         }
-        CHECK(backend.cycles() * 256 - start - static_cast<std::int64_t>(frames) < 256);
-        const auto& out = backend.capture().channels;
-        for (std::size_t c = 0; c < 4; ++c) {
-            CAPTURE(c);
-            std::size_t wrong = out[c].size();
-            for (auto i = static_cast<std::size_t>(from);
-                 i < static_cast<std::size_t>(backend.cycles() * 256); ++i) {
-                const std::size_t at = i - static_cast<std::size_t>(start);
-                const bool voice = c < 2 && i >= static_cast<std::size_t>(start) && at < frames;
-                const float want = voice ? expected.channels[c][at] : 0.0f;
-                if (out[c][i] != want) {
-                    wrong = i;
-                    break;
-                }
-            }
-            CHECK(wrong == out[c].size());
-        }
-    };
-    playsHead(wav, 11025, 0);  // 12000 frames at 48 kHz are 11025 at 44.1 kHz
+        std::vector<std::vector<float>> out;
+        for (const auto& channel : backend.capture().channels)
+            out.emplace_back(channel.begin() + static_cast<std::ptrdiff_t>(from),
+                             channel.begin() + backend.cycles() * kBlock);
+        return out;
+    }
 
-    // Above the device's rate the cap counts the file's frames: 12000 of
-    // them, 0.125 s, played as 6000 at 48 kHz.
-    auto fastArgs = json::Value::object({{"path", "fast.wav"}});
-    const std::int64_t before = backend.cycles() * 256;
-    auto fastPlayed = requireValue(call("audition.play", fastArgs));
-    CHECK(fastPlayed.find("seconds")->asDouble() == doctest::Approx(0.125));
-    CHECK(fastPlayed.find("sample_rate")->asDouble() == 96000.0);
-    CHECK(fastPlayed.find("truncated")->asBool());
-    playsHead(fast, 12000, before);
+    MediaCacheOptions before = MediaCacheTestAccess::defaults();
+    ProcessTempDir folder{"supple-audition-", true};
+    std::shared_ptr<detail::DiskReader> reader =
+        std::make_shared<detail::DiskReader>(disk_audio::tinyPages());
+    EngineRegistry registry;
+    DummyBackend backend;
+    std::unique_ptr<EngineApp> app;
+};
+
+// `audio` from `start` on, and silence for the rest of the cycle it ends in.
+void checkHeard(const std::vector<std::vector<float>>& out, const audio::AudioData& audio,
+                std::size_t start = 0) {
+    const std::size_t frames = audio.frames() - start;
+    REQUIRE(out[0].size() == (frames + kBlock - 1) / kBlock * kBlock);
+    for (std::size_t c = 0; c < 4; ++c) {
+        CAPTURE(c);
+        std::vector<float> expected(out[c].size());
+        for (std::size_t i = 0; c < 2 && i < frames; ++i) {
+            const float gain = start > 0 && i + 1 < kFade
+                                   ? 1.0f - static_cast<float>(kFade - i - 1) / float(kFade)
+                                   : 1.0f;
+            expected[i] = gain * audio.channels[c][start + i];
+        }
+        CHECK(firstWrong(out[c], expected) == expected.size());
+    }
+}
+}  // namespace
+
+TEST_CASE("audition: a file plays to its end at the device's rate, from any place") {
+    // Through the commands. Opened off the model thread: audition.play answers at once
+    // (decoding), tick() hands the voice to the engine once its first seconds are
+    // there. The files are longer than those seconds, and than what the cap of
+    // audio made in memory lets through.
+    AuditionApp t(4000);
+    auto& app = t.app;
+    // Three seconds of stereo, every frame distinct, compressed or not.
+    audio::AudioData slow = disk_audio::noise(3, 2, 1, 44100), fast = disk_audio::noise(3, 2, 2);
+    const fs::path flac = app->mediaDir() / "take.flac", wav = app->mediaDir() / "fast.wav";
+    REQUIRE(audio::writeFlac(flac, slow));
+    REQUIRE(audio::writeWav(wav, fast));
+    slow = requireValue(audio::readAudio(flac));
+    const auto expected = requireValue(audio::resample(slow, 48000));
+
+    CHECK(requireError(t.play(flac)).code == "engine.stopped");
+    t.start();
+    // Files that are not there or not audio.
+    std::ofstream(app->mediaDir() / "notes.txt") << "text";
+    for (const char* bad : {"missing.wav", "notes.txt"}) {
+        CAPTURE(bad);
+        CHECK(requireError(t.play(bad)).code == "audition.file");
+    }
+    t.backend.run(4);  // the project plays nothing
+
+    auto played = requireValue(t.play(flac));
+    CHECK(played.find("seconds")->asDouble() == doctest::Approx(3));
+    CHECK(played.find("sample_rate")->asDouble() == 44100.0);
+    CHECK(played.find("channels")->asInt() == 2);
+    CHECK(app->audition().status().playing);
+    // A relative name is in the media folder: the same file.
+    auto again = requireValue(t.play("take.flac"));
+    CHECK(fs::equivalent(again.find("path")->asString(), flac));
+    checkHeard(t.hear(), expected);
+    // Heard to the end, it is closed: whoever wants to replace or delete it can.
+    t.backend.run(1);
+    app->tick();
+    CHECK(t.reader->stats().openFiles == 0);
+
+    // From a place in it, at the file's rate and at another.
+    requireValue(t.play(flac, 1.25));
+    CHECK(app->audition().status().position == 1.25);
+    t.decode();
+    CHECK(app->audition().status().position == 1.25);
+    checkHeard(t.hear(), expected, 60000);
+    requireValue(t.play("fast.wav", 0.5));
+    checkHeard(t.hear(), fast, 24000);
+
+    // Another place in what plays takes over from it.
+    requireValue(t.play(wav));
+    t.decode();
+    t.backend.run(10);
+    requireValue(t.play(wav, 2));
+    t.decode();
+    const auto from = static_cast<std::ptrdiff_t>(t.backend.cycles() * kBlock);
+    t.backend.run(2);
+    CHECK(t.backend.capture().channels[0][static_cast<std::size_t>(from) + kBlock] ==
+          fast.channels[0][96000 + kBlock]);
+    CHECK(app->audition().status().position == doctest::Approx(2 + 2 * kBlock / 48000.0));
+    // There is nothing at or past the end, and what plays goes on.
+    for (const double end : {3.0, 4.0}) {
+        const auto refused = requireError(t.play(wav, end));
+        CHECK(refused.code == "audition.start");
+        CHECK(refused.path == "/args/start");
+    }
+    CHECK(app->audition().status().playing);
 
     // audition.stop ends one that plays; a new project does too.
-    REQUIRE(call("audition.play", args));
-    auto stopped = requireValue(call("audition.stop", json::Value::object()));
+    auto stopped = requireValue(t.call("audition.stop", json::Value::object()));
     CHECK_FALSE(stopped.find("playing")->asBool());
     CHECK_FALSE(app->audition().status().playing);
-    REQUIRE(call("audition.play", args));
-    decode();
+    requireValue(t.play(wav));
+    t.decode();
     CHECK(app->audition().status().playing);
-    REQUIRE(call("project.new", json::Value::object()));
+    REQUIRE(t.call("project.new", json::Value::object()));
     CHECK_FALSE(app->audition().status().playing);
-    app->stopEngine();
+}
+
+TEST_CASE("audition: a file that moves while it plays goes on, and one that is gone says so") {
+    AuditionApp t(3000);
+    auto& app = t.app;
+    const audio::AudioData file = disk_audio::noise(3, 2, 3);
+    const fs::path here = t.folder.path / "here", there = t.folder.path / "there";
+    fs::create_directories(here);
+    REQUIRE(audio::writeWav(here / "take.wav", file));
+    const auto errors = [&] {
+        std::vector<std::string> codes;
+        for (const auto& [topic, payload] : app->takeEvents())
+            if (topic == "audition.error") codes.push_back(payload.find("code")->asString());
+        return codes;
+    };
+    t.start();
+
+    // As a first save moves the media of a project.
+    requireValue(t.play(here / "take.wav"));
+    t.decode();
+    const auto from = static_cast<std::size_t>(t.backend.cycles() * kBlock);
+    t.backend.run(20);
+    app->audition().releaseFile();
+    const auto resume = app->media().letGo(here, there);
+    CHECK(t.reader->stats().openFiles == 0);
+    fs::rename(here, there);
+    resume();
+    const auto rest = t.hear();
+    const auto& left = t.backend.capture().channels[0];
+    CHECK(std::equal(file.channels[0].begin(), file.channels[0].end(),
+                     left.begin() + static_cast<std::ptrdiff_t>(from)));
+    CHECK(rest[0].size() == (file.frames() + kBlock - 1) / kBlock * kBlock - 20 * kBlock);
+    CHECK(errors().empty());
+
+    // Its start is in memory, and the rest is gone by the time it is read.
+    requireValue(t.play(there / "take.wav"));
+    t.decode();
+    const auto goOn = app->media().letGo(there, there);
+    fs::remove_all(there);
+    goOn();
+    const auto heard = t.hear();
+    CHECK(heard[0].size() >= 90000);  // most of the two seconds
+    CHECK(heard[0].size() < 100000);
+    CHECK(errors() == std::vector<std::string>{"audio.open"});
+    CHECK_FALSE(app->audition().status().playing);
 }
 
 TEST_CASE("audition: audio made in memory is prepared without an engine") {
@@ -716,46 +914,26 @@ TEST_CASE("audition: prepared audio loops only when asked, and only when it is w
     app->stopEngine();
 }
 
-TEST_CASE("audition: a cancel or a newer request ends the file's decode between chunks") {
-    // A read asks whether to stop before each chunk (16384 frames); this
-    // file has three. The cancel, or the newer request, is made from the
-    // read's first ask, so it lands mid-read whatever the timing. The read
-    // must end at that ask and its result be dropped. One that read on would
-    // ask three times and hand over the whole file.
-    const fs::path root = supple::test::uniqueTempDir("supple-audition-cancel-");
-    fs::create_directories(root);
-    struct Cleanup {
-        fs::path dir;
-        ~Cleanup() { fs::remove_all(dir); }
-    } cleanup{root};
-    audio::AudioData file;
-    file.sampleRate = 48000;
-    file.channels.assign(2, std::vector<float>(3 * 16384, 0.25f));
-    const fs::path wav = root / "long.wav";
-    REQUIRE(audio::writeWav(wav, file));
+TEST_CASE("audition: a cancel or a newer request ends the wait for a file") {
+    // The disk is stopped, so nothing but the cancel can end the wait.
+    disk_audio::SlowDisk disk("supple-audition-cancel-");
+    const fs::path wav = disk.folder.path / "long.wav";
+    REQUIRE(audio::writeWav(wav, disk_audio::noise(1, 2, 4)));
     for (const bool newer : {false, true}) {
         CAPTURE(newer);
-        std::atomic<int> asks{0}, woken{0};
-        AuditionLoadJob* self = nullptr;
-        AuditionLoadJob loader([&] { ++woken; },
-                               [&](const AuditionFile& wanted, const std::function<bool()>& stop) {
-                                   if (wanted.path != wav) return loadAudition(wanted, stop);
-                                   return loadAudition(wanted, [&] {
-                                       if (asks++ == 0) {
-                                           if (newer)
-                                               self->request({root / "missing.wav", 1 << 20});
-                                           else
-                                               self->cancel();
-                                       }
-                                       return stop();
-                                   });
-                               });
-        self = &loader;
-        REQUIRE(loader.request({wav, 1 << 20, 48000}) == 1);
-        // Decided by the loader's state: the first read dropped, or handed over.
-        while (loader.discarded() == 0 && (newer || woken == 0)) std::this_thread::yield();
-        CHECK(asks == 1);
-        CHECK(loader.discarded() == 1);
+        std::atomic<int> woken{0};
+        AuditionLoadJob loader([&] { ++woken; }, loadAudition);
+        AuditionFile file{.path = wav, .frames = 48000, .rate = 48000, .reader = disk.reader};
+        disk.open(false);
+        REQUIRE(loader.request(file) == 1);
+        while (disk.reader->stats().waiting == 0) std::this_thread::yield();  // it waits
+        if (newer) {
+            file.path = disk.folder.path / "missing.wav";
+            loader.request(file);
+        } else {
+            loader.cancel();
+        }
+        while (loader.discarded() == 0) std::this_thread::yield();
         if (newer) {
             // The newer request is answered: the missing file's error.
             while (woken == 0) std::this_thread::yield();
@@ -768,6 +946,8 @@ TEST_CASE("audition: a cancel or a newer request ends the file's decode between 
             CHECK(woken == 0);
             CHECK_FALSE(loader.take());
         }
+        disk.open(true);
+        disk.settle();
     }
 }
 

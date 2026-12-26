@@ -46,6 +46,10 @@ WAV, into a folder of the user's cache:
 - It can be deleted at any time. What still plays from it is converted again and goes on once it is there.
 - If it can't be written, a source that fits in memory is held, and a longer one is `media.cache`.
 
+**A file that is only listened to** ([an audition](realtime.md#what-the-callback-adds)) is always streamed and never converted:
+`ListenPages` finds any place in a FLAC, MP3 or Ogg Vorbis file by the format's own index. A project's audio is not
+read that way, because in a damaged file the samples could depend on where the reading began.
+
 ## Pages
 
 A stream is cut into pages of 16,384 frames. The process has one `DiskReader` with two threads. Its pages are shared by

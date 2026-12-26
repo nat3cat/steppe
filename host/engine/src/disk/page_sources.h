@@ -51,6 +51,30 @@ class FilePages final : public PageSource {
     std::optional<audio::FrameReader> file_;
 };
 
+// The first two channels of a file of any format, for listening to it: FLAC, MP3 and Ogg
+// Vorbis are read as they are. Its length is the caller's to know (audio::inspect).
+class ListenPages final : public PageSource {
+  public:
+    static constexpr int kChannels = 2;
+    // Leaves it closed until the first read(). "audio.open", "audio.format".
+    static Result<std::unique_ptr<ListenPages>> open(std::filesystem::path path);
+
+    double sampleRate() const { return sampleRate_; }
+    std::size_t channels() const { return channels_; }
+
+    Status read(std::int64_t first, std::size_t count, float* const* out) override;
+    void close() override { file_.reset(); }
+    void moved(const std::filesystem::path& from, const std::filesystem::path& to) override;
+
+  private:
+    explicit ListenPages(std::filesystem::path path) : path_(std::move(path)) {}
+
+    std::filesystem::path path_;
+    double sampleRate_ = 0;
+    std::size_t channels_ = 0;
+    std::optional<audio::SeekReader> file_;
+};
+
 // Another source at `targetRate`, as audio::resample gives it, sample for sample.
 class ResampledPages final : public PageSource {
   public:

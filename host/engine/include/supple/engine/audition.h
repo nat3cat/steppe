@@ -1,22 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A file audition's voice and state (ADR-0094).
+// An audition's voice and state (ADR-0094).
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace supple::engine {
+namespace detail {
+class DiskPins;
+class DiskStream;
+}  // namespace detail
 
-// A file audition: decoded audio at the device's rate, played on outputs
-// 1/2 after the project's output and outside it. Immutable once published.
-// `right` empty: mono, played on both. `loop`: its first frame follows its
-// last until a stop or a replacement; otherwise it plays once.
+// What an audition plays on outputs 1/2, after the project's output and outside
+// it, at the device's rate. Immutable once published. Either audio in memory:
+// `right` empty is mono, played on both, and with `loop` its first frame follows
+// its last until a stop or a replacement (otherwise it plays once). Or a file's,
+// read from the disk while it plays, once, from frame `start` on.
 struct AuditionVoice {
     std::vector<float> left, right;
     bool loop = false;
-    std::size_t frames() const { return left.size(); }
+
+    std::shared_ptr<detail::DiskStream> stream;  // of one channel or two
+    std::shared_ptr<detail::DiskPins> entry;     // what plays before more of it has to come
+    std::size_t streamFrames = 0, start = 0;
+
+    std::size_t frames() const { return stream ? streamFrames : left.size(); }
 };
 // What the callback plays (Engine::auditionState): the voice's serial (0:
 // none) and its frame (within one cycle of a loop), and the serial of the last

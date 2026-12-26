@@ -10,6 +10,7 @@ namespace {
 
 struct AuditionArgs {
     std::string path;
+    std::optional<double> start;  // seconds
 };
 
 schema::Schema<AuditionStatus> statusSchema() {
@@ -35,39 +36,46 @@ void addAuditionPlay(cmd::Registry& registry) {
     Command<AuditionArgs, AuditionInfo> c("audition.play", Kind::Action);
     c.summary = "Play an audio file once on outputs 1/2, outside the project.";
     c.description =
-        "A WAV, AIFF, FLAC, MP3 or Ogg file plays from its start, once, on the device's outputs 1 "
-        "and "
-        "2 (mono on both; a wider file's first two channels), whether the transport is "
-        "stopped or playing. It does not pass the project's tracks, masters or meters, and "
-        "renders and recordings never contain it. The file's start, up to 28,800,000 frames "
-        "at the higher of its rate and the device's (ten minutes at 48 kHz, 2.5 at 192 "
-        "kHz), is read and resampled to the device's rate before it sounds (decoding: true "
-        "meanwhile; truncated: true when the file is longer). path: absolute, or a name in the "
-        "project's media folder. A second call replaces what plays; it ends at the file's "
-        "end, with audition.stop, when the engine stops or another project is opened. Not "
-        "an undo step, not saved.";
+        "A WAV, AIFF, FLAC, MP3 or Ogg file plays once, from its start or from start (in seconds) "
+        "to its end, on the device's outputs 1 and 2 (mono on both; a wider file's first two "
+        "channels), whether the transport is stopped or playing. It does not pass the project's "
+        "tracks, masters or meters, and renders and recordings never contain it. A file of any "
+        "length is read from the disk while it plays; its first two seconds are read before it "
+        "sounds (decoding: true meanwhile). path: absolute, or a name in the project's media "
+        "folder. A second call replaces what plays, also to go to another place in the same file; "
+        "it ends at the file's end, with audition.stop, when the engine stops or another project "
+        "is opened. A file that cannot be read any more ends it with the event audition.error. "
+        "Not an undo step, not saved.";
     c.tags = {"transport", "media"};
-    c.args =
-        schema::object<AuditionArgs>("audition_args").field("path", &AuditionArgs::path).build();
+    c.args = schema::object<AuditionArgs>("audition_args")
+                 .field("path", &AuditionArgs::path)
+                 .field("start", &AuditionArgs::start,
+                        schema::number().min(0).doc("Seconds from the file's start (0)."))
+                 .build();
     c.result = schema::object<AuditionInfo>("audition")
                    .field("path", &AuditionInfo::path)
                    .field("seconds", &AuditionInfo::seconds)
                    .field("sample_rate", &AuditionInfo::sampleRate)
                    .field("channels", &AuditionInfo::channels)
-                   .field("truncated", &AuditionInfo::truncated)
                    .build();
     c.errors = {
         {"engine.stopped", "the engine is not running", "engine.start first"},
         {"audition.file", "the file is missing, unreadable or not WAV, AIFF, FLAC, MP3 or Ogg",
          "give a WAV, AIFF, FLAC, MP3 or Ogg file: an absolute path, or a name in the project's "
-         "media folder"}};
+         "media folder"},
+        {"audition.start", "the file has no audio at the start asked for",
+         "give seconds from the start of the file, less than its length"}};
     c.examples = {{"A file in the project's media folder", j(R"({"path": "tone.wav"})"),
                    j(R"({"path": "<any>", "seconds": 2.0, "sample_rate": 48000.0,
-                               "channels": 2, "truncated": false})"),
+                               "channels": 2})"),
+                   "audition_file"},
+                  {"From its last half second", j(R"({"path": "tone.wav", "start": 1.5})"),
+                   j(R"({"path": "<any>", "seconds": 2.0, "sample_rate": 48000.0,
+                               "channels": 2})"),
                    "audition_file"}};
     c.run = [](const AuditionArgs& a, Context& ctx) -> Result<AuditionInfo> {
         EngineApp& host = app(ctx);
-        return host.audition().play(host.mediaDir() / a.path);
+        return host.audition().play(host.mediaDir() / a.path, a.start.value_or(0));
     };
     addChecked(registry, std::move(c));
 }

@@ -11,7 +11,6 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <cstdio>
 #include <system_error>
 #include <utility>
 
@@ -166,17 +165,8 @@ class Kinds : public ui::Node {
     std::function<void(const std::string&)> pick_;
 };
 
-// A length as the Media page says it: "0:07", "3:25", "1:02:03".
-std::string lengthText(double seconds) {
-    const auto total = static_cast<long long>(seconds + 0.5);
-    const long long h = total / 3600, m = total / 60 % 60, sec = total % 60;
-    char buf[32];
-    if (h > 0)
-        std::snprintf(buf, sizeof buf, "%lld:%02lld:%02lld", h, m, sec);
-    else
-        std::snprintf(buf, sizeof buf, "%lld:%02lld", m, sec);
-    return buf;
-}
+// A length as the Media page says it.
+std::string lengthText(double seconds) { return PlaceBar::time(seconds + 0.5); }
 
 }  // namespace
 
@@ -300,6 +290,7 @@ void SideBrowser::addAudioFiles(BrowserPage& page, BrowserPage::Texts texts) {
         });
     };
     page.onPlay = [this, &page] { playing_ ? stopPlay() : play(page); };
+    page.onPlace = [this, &page](double seconds) { play(page, seconds); };
     page.onChosen = [this, &page] {  // another row: what plays stops
         const BrowserItem* chosen = page.chosen();
         if (playing_ && playing_->page == &page && (!chosen || chosen->path != playing_->path))
@@ -515,34 +506,37 @@ void SideBrowser::loadMedia(bool whenChanged) {
 
 // --- Play: hearing a file before it is added (ADR-0094)
 
-std::string SideBrowser::playingText(const std::string& name, double seconds, bool truncated,
+std::string SideBrowser::playingText(const std::string& name, double place, double seconds,
                                      bool reading) {
-    // A long file is read before it sounds; only its start is played.
-    const std::string what = truncated ? "the first " + lengthText(seconds) + " of " + name : name;
-    return reading ? "Reading " + what + "\u2026" : "Playing " + what;
+    // Its start is read before it sounds.
+    if (reading) return "Reading " + name + "\u2026";
+    const std::string text = "Playing " + name;
+    if (seconds < 1) return text;  // over before a time can be read
+    return text + " \u00b7 " + PlaceBar::time(place) + " of " + lengthText(seconds);
 }
 
-void SideBrowser::sayPlaying() {
-    playing_->said =
-        playingText(playing_->name, playing_->seconds, playing_->truncated, playing_->reading);
-    playing_->page->setStatus(playing_->said);
+void SideBrowser::showPlace(const engine::AuditionStatus& now) {
+    playing_->page->setPlace(now.position, now.seconds);
+    next_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
+    // (A drag's place, while there is one. On the way to another place it plays.)
+    std::string say = playingText(playing_->name, playing_->page->place(), now.seconds,
+                                  now.decoding && now.position == 0);
+    if (say == playing_->said) return;
+    // What was said since it began to play stays.
+    if (playing_->said.empty() || playing_->page->status() == playing_->said)
+        playing_->page->setStatus(say);
+    playing_->said = std::move(say);
 }
 
-void SideBrowser::play(BrowserPage& page) {
+void SideBrowser::play(BrowserPage& page, double start) {
     const BrowserItem* file = page.chosen();
     if (!file || !file->playable) return;
-    const auto played =
-        commands_.tryRun("audition.play", json::Value::object({{"path", file->path.string()}}));
+    const auto played = commands_.tryRun(
+        "audition.play", json::Value::object({{"path", file->path.string()}, {"start", start}}));
     if (!played) return page.setStatus(played.error().message);
-    playing_ = Playing{&page,
-                       file->path,
-                       file->name,
-                       json::number(*played, "seconds"),
-                       json::flag(*played, "truncated"),
-                       app_.audition().status().decoding,
-                       {}};
+    playing_ = Playing{&page, file->path, file->name, {}};
     page.setPlaying(true);
-    sayPlaying();
+    showPlace(app_.audition().status());
 }
 
 void SideBrowser::stopPlay() {
@@ -558,7 +552,9 @@ void SideBrowser::stopPlay() {
 void SideBrowser::playEnded(const std::string& say) {
     if (!playing_) return;
     const Playing was = *std::exchange(playing_, std::nullopt);
+    next_.reset();
     was.page->setPlaying(false);
+    was.page->setPlace(0, 0);
     // The line stops saying it plays; what was said since (Added…) stays.
     if (was.page->status() == was.said) was.page->setStatus(say);
     root_.damageAll();
@@ -579,12 +575,10 @@ void SideBrowser::sync() {
         // It ended, was stopped or replaced from elsewhere (an agent's
         // audition.play, the engine stopping, another project): Play again.
         const engine::AuditionStatus now = app_.audition().status();
-        if (!now.playing || fs::path(now.path) != playing_->path) {
+        if (!now.playing || fs::path(now.path) != playing_->path)
             playEnded({});
-        } else if (now.decoding != playing_->reading) {
-            playing_->reading = now.decoding;
-            sayPlaying();
-        }
+        else
+            showPlace(now);
     }
     if (!visible_ || kind_ != "media") return;
     if (app_.head().version != mediaVersion_ || app_.projectGeneration() != mediaGeneration_)
