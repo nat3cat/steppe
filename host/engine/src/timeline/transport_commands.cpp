@@ -70,10 +70,13 @@ void addPlayStop(cmd::Registry& registry) {
     addChecked(registry,
                playback("transport.pause", "Pause playback where it is (ends a recording).",
                         cmd::Exposure::McpExec, &TransportControl::pause, kStopped));
-    addChecked(registry,
-               playback("transport.stop",
-                        "Stop playback and return to where it started (ends a recording).",
-                        cmd::Exposure::McpTool, &TransportControl::stop, kStopped));
+    auto stop = playback("transport.stop",
+                         "Stop playback and return to where it started (ends a recording).",
+                         cmd::Exposure::McpTool, &TransportControl::stop, kStopped);
+    stop.description =
+        "On a monitored track the notes someone plays and the tails of its effects go on. A stop "
+        "while the transport stands already ends those too.";
+    addChecked(registry, std::move(stop));
 }
 
 void addRecord(cmd::Registry& registry) {

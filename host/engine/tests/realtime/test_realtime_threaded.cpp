@@ -466,10 +466,10 @@ TEST_CASE("threaded device: a renderer that really falls behind plays silence, n
 // its own and resets nothing at a play start.
 //
 // A pause is a new epoch, and the transport stops: every executor resets
-// every plug-in it owns, live ones included, once: the epoch leave
-// (Engine::Impl::leaveEpoch, or the live region's relocation in liveRender) resets
+// every plug-in it owns once: the epoch leave (Engine::Impl::leaveEpoch) resets
 // it, and the stop (Engine::Impl::transition) skips its own reset when the same
-// pass relocated.
+// pass relocated. A strip someone is heard on plays through it (Node::ringsOn);
+// a pause of the stopped transport resets that one too, once.
 TEST_CASE("threaded device: a play start resets each non-live plug-in once, a live one not at all" *
           doctest::description("rt")) {
     for (const EngineOptions& options : kBothExecutors) {
@@ -526,6 +526,14 @@ TEST_CASE("threaded device: a play start resets each non-live plug-in once, a li
         REQUIRE_FALSE(engine.transport().playing);
         device.step(8);
         CHECK(since(resets(timeline), timelinePlaying) == std::vector<std::uint32_t>{1, 1});
+        CHECK(since(resets(live), livePlaying) == std::vector<std::uint32_t>{0, 0});
+        const auto timelineStopped = resets(timeline);
+        engine.pause();
+        device.grant(1);
+        const auto done = [&] { return since(resets(live), livePlaying)[0] > 0; };
+        for (int k = 0; k < 400 && !done(); ++k) device.step(1);
+        device.step(8);
+        CHECK(since(resets(timeline), timelineStopped) == std::vector<std::uint32_t>{1, 1});
         CHECK(since(resets(live), livePlaying) == std::vector<std::uint32_t>{1, 1});
         device.open();
         engine.stop();

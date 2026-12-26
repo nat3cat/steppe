@@ -6,6 +6,7 @@
 #include "playback/plan_carry.h"
 #include "playback/plan_internal.h"
 #include "playback/plan_mix.h"
+#include "playback/plan_process.h"
 
 #include <algorithm>
 #include <atomic>
@@ -121,11 +122,13 @@ const NoteSource* rebindStrike(const Stage& old, const Stage& next, std::int32_t
 }
 
 namespace {
-void locateEdge(Edge& edge, bool restart) SUPPLE_RT {
-    if (restart || !edge.preserveDelayOnLocate) edge.delay.clear();
+// `empties`: its delay lines, or else, where a swap could carry them
+// (`carried`), those that it did not.
+void locateEdge(Edge& edge, bool empties, bool carried) SUPPLE_RT {
+    if (empties || (carried && !edge.preserveDelayOnLocate)) edge.delay.clear();
     edge.preserveDelayOnLocate = false;
     for (auto& link : edge.auxLinks) {
-        if (restart || !link.preserveDelayOnLocate) link.delay.clear();
+        if (empties || (carried && !link.preserveDelayOnLocate)) link.delay.clear();
         link.preserveDelayOnLocate = false;
     }
 }
@@ -220,19 +223,26 @@ void startModulationRun(Plan& p) SUPPLE_RT {
 }
 
 // The one seek on the audio path: locateClass and locate run it per node.
-void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_RT {
+void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
     const auto restart = [](Automation& a) SUPPLE_RT { a.cursor = 0; };
-    if (n.rack) locateRack(n, pos, restartConsole ? RackLocate::Seek : RackLocate::Continue);
-    locateTakes(n, pos, false, !restartConsole);  // adoption keeps takes playing
+    // The song jumps; and what the node holds of what played goes with it.
+    const bool jumps = how != Relocation::Continue, afresh = how == Relocation::Afresh;
+    // A delay line of what comes from `from` empties: what waited in it is the
+    // song's, unless a swap just carried it or someone is heard through both.
+    const auto empties = [&](std::size_t from, bool preserve) SUPPLE_RT {
+        return afresh || (jumps ? !p.nodes[from].ringsOn() : !preserve);
+    };
+    if (n.rack) locateRack(n, pos, jumps ? RackLocate::Seek : RackLocate::Continue);
+    locateTakes(n, pos, false, !jumps);  // adoption keeps takes playing
     auto it = std::lower_bound(n.events.begin(), n.events.end(), pos,
                                [](const TimedEvent& e, std::int64_t x) { return e.sample < x; });
     n.nextEvent = static_cast<std::size_t>(it - n.events.begin());
-    if (restartConsole) n.chasing.restart();
+    if (jumps) n.chasing.restart();
     // A seek relocates a launched clip (not a handoff, which continues in
     // place): a loop clip then plays by its phase before its anchor
     // (render.md). The in-callback executor's seek, once a copy of this
     // that skipped it, left silent a clip the renderer played by its phase.
-    if (restartConsole) {
+    if (jumps) {
         launchRelocated(n);
         // The device's count moved with the song: its last switch is no frame of
         // this one.
@@ -240,8 +250,10 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_
         n.launch.switchAt = INT64_MIN;
         n.launch.switchPhase = std::numeric_limits<double>::quiet_NaN();
     }
-    if (restartConsole) {
+    if (afresh) {
         resetTrackMidi(n);
+        n.releaseSong = false;
+        n.controls.forget();
         n.encoder.reset();
         n.keyEncoder.reset();
         n.keyFader.reset();
@@ -251,52 +263,58 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_
     }
     for (std::size_t ei : n.out) {
         Edge& e = p.edges[ei];
-        if (restartConsole) {
+        if (afresh) {
             e.encoder.reset();
             e.fader.reset();
         }
         e.eachCurve(restart);
         e.vcas.reset();
     }
-    if (restartConsole && !n.releaseHeld) n.held.fill(0);
+    if (afresh && !n.releaseHeld) n.held.fill(0);
     n.eachCurve(restart);
     n.vcas.reset();
-    locateRackStages(n, restartConsole);
-    if (restartConsole) restartModulation(n);
+    locateRackStages(n, jumps);
+    if (jumps) restartModulation(n);
     for (Stage& st : n.chain) {
-        if (restartConsole && !n.releaseHeld) {
+        if (afresh && !n.releaseHeld) {
             st.voices.clear();
             st.sleeping = false;
         }
-        if (!st.preserveDryOnLocate) clearStageDelays(st);
+        if (how != Relocation::RingOn && !st.preserveDryOnLocate) clearStageDelays(st);
         st.preserveDryOnLocate = false;
     }
-    resendLanes(n.chain, restartConsole);
+    resendLanes(n.chain, jumps);
     // Modulation delays, as an edge's: fresh unless a swap just carried them,
     // and the mixer targets' interpolation with them (a mixer target kept
     // across a seek played from the value before it up to the first grid
     // point, where the offline render from there starts from 0).
     for (std::size_t mi : n.modIn) {
         ModEdge& me = p.modEdges[mi];
-        if (restartConsole || !me.preserveDelayOnLocate) me.delay.clear();
+        if (empties(me.from, me.preserveDelayOnLocate)) me.delay.clear();
         me.preserveDelayOnLocate = false;
     }
     for (Node::MixMod& mm : n.mixMods) {
-        if (restartConsole || !mm.preserveOnLocate) mm.prev = mm.next = 0.0;
+        if (afresh || (!jumps && !mm.preserveOnLocate)) mm.prev = mm.next = 0.0;
         mm.preserveOnLocate = false;
     }
     for (std::size_t ei : n.in) {
         Edge& e = p.edges[ei];
-        locateEdge(e, restartConsole);
+        locateEdge(e, empties(e.from, true), !jumps);
         // A rack send's controls belong to the rack's executor, which resets
         // them through its `out` edges (ADR-0062).
         if (!e.encode && !e.rackSend) e.eachCurve(restart);
     }
 }
 
+namespace {
+Relocation relocation(bool restartConsole) SUPPLE_RT {
+    return restartConsole ? Relocation::Afresh : Relocation::Continue;
+}
+}  // namespace
+
 void locateClass(Plan& p, std::int64_t pos, bool live, bool restartConsole) SUPPLE_RT {
     for (Node& n : p.nodes)
-        if (n.live == live) locateNode(p, n, pos, restartConsole);
+        if (n.live == live) locateNode(p, n, pos, relocation(restartConsole));
 }
 
 void locate(Plan& p, std::int64_t pos, bool restartConsole) SUPPLE_RT {
@@ -304,7 +322,21 @@ void locate(Plan& p, std::int64_t pos, bool restartConsole) SUPPLE_RT {
     // node's `in`, each modulation edge in one node's `modIn`), and every
     // encoded or rack-send edge, whose controls locateNode leaves to its
     // source, sits in its source's `out`: per node, this is the whole plan.
-    for (Node& n : p.nodes) locateNode(p, n, pos, restartConsole);
+    for (Node& n : p.nodes) locateNode(p, n, pos, relocation(restartConsole));
+}
+
+void endSong(Plan& p, NodeClass cls) SUPPLE_RT {
+    for (Node& n : p.nodes)
+        if (inClass(cls, n.live) && n.ringsOn()) n.releaseSong = true;
+}
+
+void smoothRestart(Plan& p, Node& n, bool afresh) SUPPLE_RT {
+    if (!n.heard) return;
+    if (afresh && !n.rack)
+        for (RestartTail& tail : n.restartTails) tail.restart(p.rate);
+    for (std::size_t ei : n.in)
+        if (Edge& e = p.edges[ei]; e.restartsHere)
+            for (RestartTail& tail : e.restartTails) tail.restart(p.rate);
 }
 
 void wrapTo(Plan& p, std::int64_t pos, NodeClass cls) SUPPLE_RT {
@@ -530,6 +562,7 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node& old) SUPPLE_RT {
         Edge& previous = from.edges[oi];
         if (carryDelay(edge.delay, previous.delay)) edge.preserveDelayOnLocate = true;
         edge.tails = previous.tails;
+        edge.restartTails = previous.restartTails;
         for (auto& link : edge.auxLinks)
             for (auto& oldLink : previous.auxLinks)
                 if (link.from == oldLink.from && link.to == oldLink.to &&
@@ -573,6 +606,8 @@ void carryHeldNotes(Node& n, const Node& old) SUPPLE_RT {
         n.releaseHeld = n.releaseHeld || old.releaseHeld;
     }
     n.releaseLive = n.releaseLive || old.releaseLive;
+    n.releaseSong = n.releaseSong || old.releaseSong;
+    n.controls = old.controls;
 }
 
 // What a stage's plug-in was last sent, by CLAP id: the modulation, the
@@ -740,6 +775,7 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         carryModulation(to, n, from, old);
         carryInEdges(to, n, from, old);
         n.itemTails = old.itemTails;
+        n.restartTails = old.restartTails;
         carryStrip(to, n, from, old);
         carryHeldNotes(n, old);
         // A rack's plug-in stages have no voices: their notes are their

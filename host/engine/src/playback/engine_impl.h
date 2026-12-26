@@ -431,6 +431,9 @@ struct Engine::Impl {
         LoopRange loop, startLoop;
         std::uint64_t loopSeq = 0, startLoopSeq = 0;
         bool want = false;  // wantPlaying_
+        // Counts the stops of a transport that stood already: what rings on
+        // through a cut ends with one.
+        std::uint64_t silenceSeq = 0;
         // The count-in request (Shared::CountIn, playCountIn).
         std::uint64_t countSeq = 0;
         std::int64_t countFrames = 0, countBeat = 1;
@@ -712,6 +715,7 @@ struct Engine::Impl {
             // there, with the epoch it belongs to, and the main thread's readers
             // directly.
             std::atomic<bool> wantPlaying_{false};
+            std::atomic<std::uint64_t> silenceSeq_{0};  // TransportSnapshot::silenceSeq
             std::atomic<std::int64_t> seekSample_{0};
             std::atomic<std::uint64_t> seekSeq_{0};
             // main thread: the epoch the last seek opened
@@ -1053,6 +1057,11 @@ struct Engine::Impl {
         std::int64_t wrappedAt_ = 0;
         bool ready_ = false;    // Live: pos_ is valid for rtEpoch_
         bool entered_ = false;  // Live: the next placement continues the renderer's nodes
+        // Live: its strips play through the cut whose placement it waits for.
+        bool ringsOn_ = false;
+        // Some went through one since all of them started afresh (Cut::RingOn).
+        bool rangOn_ = false;
+        std::uint64_t silenceSeen_ = 0;  // TransportSnapshot::silenceSeq acted on
         // processErrors_ as releaseQuarantined() last read it: a changed
         // count is the only reason it looks through processing_.
         std::uint64_t errorsSeen_ = 0;
@@ -1189,9 +1198,23 @@ struct Engine::Impl {
     // moved since its last call. In the callback, called inside cycle()'s
     // bridge deadline.
     void releaseQuarantined(ExecutorState& x) SUPPLE_RT;
+    // What a cut (a new epoch) does to the nodes someone is heard through
+    // (Node::heard); every other node starts afresh.
+    enum class Cut {
+        RingOn,  // the strips play through it, the racks start afresh without a step
+        Afresh,  // all of them start afresh, without a step
+        Hard,    // as an offline render begins: smoothTransport is off, or it is recorded
+    };
+    // For a cut from which the transport plays (`want`) or stands.
+    Cut cutFor(const detail::Plan* p, bool want) const SUPPLE_RT;
+    // A master's or a rack's output is being recorded.
+    bool recordsPlayback(const detail::Plan* p) const SUPPLE_RT;
+    // Locates this class's nodes at `x.pos_` and resets what `x` owns.
+    void relocateOwn(ExecutorState& x, NodeClass cls, Cut cut) SUPPLE_RT;
     // Reset owned processors, voices and held notes on this class's nodes.
     // The device callback can share in-process resets with its live pool.
-    void resetOwned(ExecutorState& x, NodeClass cls = NodeClass::All) SUPPLE_RT;
+    void resetOwned(ExecutorState& x, NodeClass cls = NodeClass::All,
+                    Cut cut = Cut::Hard) SUPPLE_RT;
 
     // Epoch leave (ADR-0107 4): one routine for every executor, in one order.
     // (a) The heard end of the epoch it leaves, the caller's: the callback's
@@ -1200,8 +1223,8 @@ struct Engine::Impl {
     // launches it leaves (LaunchQueue::leave), judged only on the callback;
     // the renderer's wait for the callback's end when that is not known
     // (leavePending). (c) Relocate: to the seek's sample, or the heard
-    // position, its nodes located afresh (restartConsole) and what it owns
-    // reset (resetOwned); the live region's waits for the renderer to place
+    // position, its nodes located there and what it owns reset (relocateOwn);
+    // the live region's waits for the renderer to place
     // the epoch (liveRender). (d) Publish the epoch it entered: the renderer's
     // epochDone_ and epochStart_; the callback's rtEpoch_ and rtEpochSeen_.
     // What differs by executor is named in LeaveArgs.

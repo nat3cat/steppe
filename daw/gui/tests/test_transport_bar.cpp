@@ -20,6 +20,7 @@
 #include "shell/ui_persistence.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
+#include "supple/engine/dummy_backend.h"
 #include "supple/json/parse.h"
 #include "supple/ui/controls.h"
 #include "supple/ui/list.h"
@@ -276,6 +277,40 @@ TEST_CASE("playrate transport: drag coalesces undo, readback and double-click re
     CHECK(a.rate() == 1);
     CHECK(a.knob().value() == 0.5);
     CHECK(a.errors.empty());
+}
+
+TEST_CASE("transport: a stop leaves the player's track alone, stop and end every sound resets it") {
+    RateApp a;
+    a.exec("track.add", *json::parse(R"({"name": "Guitar"})"));
+    a.exec(
+        "track.set",
+        *json::parse(R"({"track": "tr_1", "armed": true, "monitor": "on", "record_input": [1]})"));
+    a.exec("fx.add", *json::parse(R"({"track": "tr_1", "plugin": "com.suppleaudio.plateau"})"));
+    REQUIRE(a.app->head().fx.size() == 1);
+    engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
+    gui::test::EngineStop stop{*a.app};
+    REQUIRE(a.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 1},
+                               engine::EngineOptions{.anticipative = false}));
+    const auto cycles = [&] { backend.run(4); };
+    cycles();
+    const model::Id fx = a.app->head().fx.begin()->id;
+    REQUIRE(a.app->instanceOf(fx));
+    const auto resets = [&] { return a.app->instanceOf(fx)->resets(); };
+    const auto before = resets();
+    REQUIRE(a.actions->run("transport.toggle"));
+    cycles();
+    REQUIRE(a.exec("transport.get")["playing"].asBool());
+    REQUIRE(a.actions->run("transport.toggle"));
+    cycles();
+    CHECK_FALSE(a.exec("transport.get")["playing"].asBool());
+    CHECK(resets() == before);
+    REQUIRE(a.actions->run("transport.toggle"));
+    cycles();
+    CHECK(a.actions->keymap().bindingsFor("transport.silence").size() == 1);
+    REQUIRE(a.actions->run("transport.silence"));
+    cycles();
+    CHECK_FALSE(a.exec("transport.get")["playing"].asBool());
+    CHECK(resets() > before);
 }
 
 TEST_CASE("playrate transport: context menu actions, errors and key-bindable actions") {

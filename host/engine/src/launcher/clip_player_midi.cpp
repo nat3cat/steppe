@@ -47,7 +47,7 @@ void startClip(const Plan& p, const ClipPlayer* pl, const LaunchState& L, bool a
                Send&& send) SUPPLE_RT {
     chasing.due = false;
     launched = launched && L.kind == LaunchState::Kind::Clip;
-    std::uint32_t order = 0;
+    std::uint32_t order = kBeforeStart;
     const auto put = [&](host::Event e) SUPPLE_RT {
         e.time = at;
         markChased(e, ++order);

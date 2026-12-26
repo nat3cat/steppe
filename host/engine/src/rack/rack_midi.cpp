@@ -747,7 +747,14 @@ void playQueue(Node& target, Edge& edge, const Node& source, std::int64_t pos,
             auto e = pending.event;
             e.time = frame;
             if (pending.voice < 0) {
-                if (!muted) deliver(target, edge, e, -1);
+                if (muted) continue;
+                deliver(target, edge, e, -1);
+                if (e.kind == host::Event::Kind::Midi && !target.rack) {
+                    if (source.heard)
+                        target.controls.played(e.midi);
+                    else
+                        target.controls.sung(e.midi);
+                }
                 continue;
             }
             auto& v = edge.midiVoices[static_cast<std::size_t>(pending.voice)];

@@ -97,9 +97,9 @@ nodes later: where the epoch starts is the renderer's to say, and the renderer w
 left the old one.
 
 A relocated plan is in the state in which an offline render from that position begins: cursors placed, voices
-and delays empty, plug-ins reset, racks restarted. A wrap at the loop's end is not a relocation. It ends held
-notes and moves the cursors, and nothing else. After both, each stream of notes begins
-[in the middle](midi.md#starting-in-the-middle).
+and delays empty, plug-ins reset, racks restarted. Only the strips someone is heard through
+[play on](#cuts-and-monitoring). A wrap at the loop's end is not a relocation. It ends held notes and moves the
+cursors, and nothing else. After both, each stream of notes begins [in the middle](midi.md#starting-in-the-middle).
 
 **Starting** waits until the renderer has a whole render block of the new epoch, and at least the callback's
 own cycle and the device's period, or until a ring is full. Meanwhile the callback plays silence and time
@@ -152,14 +152,30 @@ limit, as a share of their own length.
 All masters reach the device together ([latency compensation](engine.md#latency-compensation)). A master on a
 channel the device doesn't have is skipped, with a warning.
 
+### Cuts and monitoring
+
 **Cuts don't click.** Where program audio stops or jumps (a stop, a seek, a gap), each output channel fades
 from its last sample to silence in 3 ms, and what comes next fades in. A loop's wrap and a new plan are not
 cuts. The input someone plays is never shaped, because they would hear it. So on a channel that carries
 monitored input as well, playback fades where it joins the input: every edge into a strip that input reaches,
-and that strip's own items and clips. An effect after that point hears the fade. An instrument on the
-monitored track plays the song and the player at once, so it is cut hard. While a master or a rack's Out is
-being recorded, this playback doesn't fade, so that the take equals the render. Tests that compare a device's
-output across a cut turn all of it off (`EngineOptions::smoothTransport`).
+and that strip's own items and clips.
+
+**What someone is heard through plays on.** A cut doesn't reset a strip that monitored input reaches
+(`Node::ringsOn`), because a reset would take the player's notes and the tails of their effects with it. There
+the song's notes end with note-offs, the pedals, the bend and the pressure it moved go back to where the player
+has them (`PlayerControls`), and effects and delays ring on, with what the song had put into them. Such a strip
+therefore doesn't equal the render from the new position until its tails have ended
+(`host/engine/tests/realtime/test_realtime_played.cpp`). Two things come first:
+
+- **A rack starts afresh all the same,** because its clocks and sequencers keep time with the song. A note held
+  into it ends. The step this leaves in its output is taken off over 3 ms, and nothing waits for it
+  (`RestartTail`).
+- **What is recorded equals the render.** While a master or a rack's Out is being recorded, every strip and rack
+  starts afresh and nothing fades. If a strip rang on before such a recording, it is reset once as the song starts.
+
+A stop while the transport already stands resets the strips as well, without a step, so that a tail or a note
+that hangs can always be ended (the window's `transport.silence` does both stops). Tests that compare a device's
+output across a cut turn all of this off (`EngineOptions::smoothTransport`).
 
 **Monitoring** goes on through a stop, a pause, a seek and a start. While the renderer still places the new
 position, the live part runs its nodes as on a stopped transport. Input is delayed only by the plug-ins on its

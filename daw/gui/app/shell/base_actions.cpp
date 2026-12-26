@@ -56,6 +56,14 @@ void addTransport(AppActions& a) {
                  const bool playing = (*now)["playing"].asBool();
                  return a.commands().tryRun(playing ? "transport.stop" : "transport.play");
              })});
+    add.add({.id = "transport.silence",
+             .name = "Transport: stop and end every sound",
+             .description = "Stop, and end what the tracks you hear yourself on still play.",
+             .builtin = doing([&a]() -> Result<Value> {
+                 // A first stop lets the player's notes and tails go on, a second ends them.
+                 auto stopped = a.commands().tryRun("transport.stop");
+                 return stopped ? a.commands().tryRun("transport.stop") : stopped;
+             })});
     // The command, but for what a second press means while the recording waits
     // for the machine that is followed.
     actions::Action record = *add.find("transport.record");

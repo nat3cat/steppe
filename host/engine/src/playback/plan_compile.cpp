@@ -801,25 +801,23 @@ void joinExecutors(Plan& p) {
 // is live too (nodes are in topological order, so one pass propagates).
 void compileLiveRegion(Plan& p, const Session& s, const std::vector<model::Id>* keepLive,
                        const SyncOverrides* sync) {
-    // What monitoring reaches (a node's own device input, MIDI or notes, and
-    // what that feeds through edges and modulation), keepLive aside: for
-    // monitoredOutputs and the cuts below. `n.live` is the node's own reason when called.
-    std::vector<char> reached(p.nodes.size(), 0);
-    const auto reach = [&](const Node& n) {
-        bool r = n.live;
-        for (std::size_t e : n.in) r = r || reached[p.edges[e].from];
-        for (std::size_t me : n.modIn) r = r || reached[p.modEdges[me].from];
-        reached[static_cast<std::size_t>(&n - p.nodes.data())] = r;
+    // Node::heard: `own`, the node's own device input, MIDI or notes, and what
+    // that feeds through edges and modulation. An input that is only recorded,
+    // or a node that is live for another reason, isn't.
+    const auto reach = [&](Node& n, bool own) {
+        n.heard = own;
+        for (std::size_t e : n.in) n.heard = n.heard || p.nodes[p.edges[e].from].heard;
+        for (std::size_t me : n.modIn) n.heard = n.heard || p.nodes[p.modEdges[me].from].heard;
     };
     for (Node& n : p.nodes) {
         if (n.rack) {
             // A rack playing a device's MIDI is live, as a monitored track.
-            n.live =
-                n.hardwareMidiSource ||
+            const bool played =
                 std::any_of(n.rack->notes.begin(), n.rack->notes.end(), [](const NotesFeed& f) {
                     return f.device.has_value() || f.sourceDevice.has_value();
                 });
-            reach(n);
+            n.live = n.hardwareMidiSource || played;
+            reach(n, played);
             for (std::size_t e : n.in) n.live = n.live || p.nodes[p.edges[e].from].live;
             for (std::size_t me : n.modIn) n.live = n.live || p.nodes[p.modEdges[me].from].live;
             if (!n.live && keepLive && std::binary_search(keepLive->begin(), keepLive->end(), n.id))
@@ -850,7 +848,7 @@ void compileLiveRegion(Plan& p, const Session& s, const std::vector<model::Id>* 
         if (t.record.armed && (t.record.mode == model::RecordMode::MidiOverdub ||
                                t.record.mode == model::RecordMode::MidiReplace))
             for (std::size_t edge : n.in) n.live = n.live || p.edges[edge].midi;
-        reach(n);
+        reach(n, !n.monitorInputs.empty() || n.midiIn.has_value());
         for (std::size_t e : n.in) n.live = n.live || p.nodes[p.edges[e].from].live;
         for (std::size_t me : n.modIn) n.live = n.live || p.nodes[p.modEdges[me].from].live;
         if (!n.live && keepLive && std::binary_search(keepLive->begin(), keepLive->end(), n.id))
@@ -867,16 +865,19 @@ void compileLiveRegion(Plan& p, const Session& s, const std::vector<model::Id>* 
         if (channel >= 0 && channel < 64) p.monitoredOutputs |= std::uint64_t{1} << channel;
     };
     for (const OutputTap& o : p.outputs)
-        if (reached[o.node]) {
+        if (p.nodes[o.node].heard) {
             monitored(o.left);
             monitored(o.right);
         }
     // Playback in them fades at a cut where it joins what monitoring reaches.
-    for (Edge& e : p.edges)
-        e.cutsHere = !e.midi && e.stage < 0 && !reached[e.from] && reached[e.to];
-    for (std::size_t i = 0; i < p.nodes.size(); ++i) {
-        Node& n = p.nodes[i];
-        n.cutsItems = reached[i] && !n.rack;
+    for (Edge& e : p.edges) {
+        const Node &from = p.nodes[e.from], &to = p.nodes[e.to];
+        const bool audible = !e.midi && e.stage < 0;
+        e.cutsHere = audible && !from.heard && to.heard;
+        e.restartsHere = audible && from.heard && from.rack;
+    }
+    for (Node& n : p.nodes) {
+        n.cutsItems = n.ringsOn();
         p.recordsPlayback = p.recordsPlayback || n.recordRack;
     }
     p.recordsPlayback = p.recordsPlayback || !p.recordTaps.empty();

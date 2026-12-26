@@ -74,8 +74,10 @@ struct EngineOptions {
     // pause, a seek or a gap cuts what the device's playback channels play,
     // the last sample delivered decays to silence over about 3 ms and the
     // first program audio after it rises from silence; monitored input is
-    // left alone, and playback in its channels fades before it joins. Off: the device gets the
-    // program as is (tests comparing raw captures across such cuts).
+    // left alone, playback in its channels fades before it joins, and the
+    // strips it goes through ring on. Off: everything starts afresh there and
+    // the device gets the program as is (tests comparing raw captures across
+    // such cuts).
     bool smoothTransport = true;
     // Use the backend's hybrid CPU policy where available. Off keeps the
     // system's CPU placement and the usual audio thread priorities.
@@ -186,7 +188,10 @@ class Engine {
     // play() prepares by itself what was not, but can only warn of a failure.
     Status preparePlay();
     void play();
-    void pause();  // stops the transport; plugin state is reset (no hanging notes)
+    // Stops the transport and resets the plug-ins, so that no note hangs. Those
+    // monitored input goes through play on (realtime.md, Cuts and monitoring);
+    // a pause of a transport that stands resets them too.
+    void pause();
     void seek(double seconds);
     // Control thread: source preparation completes off-thread before publishing
     // the audible seek epoch. Structured failures leave the old epoch intact.

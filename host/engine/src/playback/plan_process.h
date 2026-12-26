@@ -57,8 +57,20 @@ bool processRendererBlock(Workers* workers, Plan& p, std::int64_t pos, std::uint
 // `restartConsole` false: an executor continues the nodes (a plan swap, or
 // the live region taking nodes over from the renderer), keeping voices.
 void locateClass(Plan& p, std::int64_t pos, bool live, bool restartConsole = true) SUPPLE_RT;
+// What a node keeps where the song goes on from another position.
+enum class Relocation {
+    Continue,  // everything: another plan or executor plays on (restartConsole false)
+    RingOn,    // what sounds: a cut in a strip someone is heard on (Node::ringsOn)
+    Afresh,    // nothing, as an offline render begins
+};
 // locateClass for one node.
-void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_RT;
+void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT;
+// A cut in the strips that ring on: the song's notes end with the next block.
+void endSong(Plan& p, NodeClass cls) SUPPLE_RT;
+// The racks someone is heard through were located afresh, and `n` too if
+// `afresh`: the step in what those racks send it, and in its own signal, is
+// taken off (RestartTail). Nothing for a node nobody is heard through.
+void smoothRestart(Plan& p, Node& n, bool afresh) SUPPLE_RT;
 // Audio thread: repositions every playback cursor at `pos` (events,
 // automation) and clears delay lines: locateNode for every node. Plugins
 // are not touched. Plan adoption passes restartConsole=false to preserve

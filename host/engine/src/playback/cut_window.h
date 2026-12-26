@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Internal: how playback fades across a transport cut before it is mixed with
-// monitored input (realtime.md). Not a public interface.
+// monitored input, and how what that input goes through starts afresh without a
+// click (realtime.md). Not a public interface.
 #pragma once
 
 #include <cstdint>
@@ -47,6 +48,43 @@ struct CutTail {
         fade = number;
         held = starts && !nonFinite(last) ? last : 0.0f;
     }
+};
+
+// One channel of what someone is heard through and that starts afresh: a rack,
+// or a strip whose plug-ins are reset. The step from what it last played to
+// what it plays next is taken off over a fade, added to the signal, which
+// itself neither waits nor fades. After silence what comes is an onset.
+struct RestartTail {
+    float last = 0, step = 0;
+    std::uint32_t left = 0, length = 0;
+    bool restarts = false;  // with the next frame
+
+    void restart(double rate) noexcept SUPPLE_RT {
+        length = static_cast<std::uint32_t>(rate * kSeconds);
+        restarts = true;
+    }
+    float at(float x) noexcept SUPPLE_RT {
+        if (restarts) {
+            restarts = false;
+            step = last - x;
+            left = last == 0 || nonFinite(step) ? 0 : length;
+        }
+        if (left > 0) {
+            const float g = static_cast<float>(left--) / static_cast<float>(length);
+            x += step * (g * g * (3.0f - 2.0f * g));
+        }
+        return last = x;
+    }
+    void run(float* x, std::uint32_t frames) noexcept SUPPLE_RT {
+        if (!restarts && left == 0) {
+            if (frames > 0) last = x[frames - 1];
+            return;
+        }
+        for (std::uint32_t i = 0; i < frames; ++i) x[i] = at(x[i]);
+    }
+
+  private:
+    static constexpr double kSeconds = 0.003;
 };
 
 }  // namespace supple::engine::detail

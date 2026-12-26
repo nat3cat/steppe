@@ -72,7 +72,8 @@ void Engine::Impl::pause() {
         // Cancel a count even if play() follows before the next device cycle.
         shared_.count.countFrames_.store(0, std::memory_order_relaxed);
         shared_.count.countSeq_.fetch_add(1, std::memory_order_relaxed);
-        shared_.xport.wantPlaying_.store(false, std::memory_order_release);
+        if (!shared_.xport.wantPlaying_.exchange(false, std::memory_order_acq_rel))
+            shared_.xport.silenceSeq_.fetch_add(1, std::memory_order_relaxed);
     });
 }
 
@@ -130,6 +131,7 @@ bool Engine::Impl::readTransport(TransportSnapshot& out, int tries) const SUPPLE
         t.startLoop = shared_.xport.startLoop_.range();
         t.startLoopSeq = shared_.xport.startLoop_.request.load(std::memory_order_relaxed);
         t.want = shared_.xport.wantPlaying_.load(std::memory_order_relaxed);
+        t.silenceSeq = shared_.xport.silenceSeq_.load(std::memory_order_relaxed);
         t.countSeq = shared_.count.countSeq_.load(std::memory_order_relaxed);
         t.countFrames = shared_.count.countFrames_.load(std::memory_order_relaxed);
         t.countBeat = shared_.count.countBeat_.load(std::memory_order_relaxed);

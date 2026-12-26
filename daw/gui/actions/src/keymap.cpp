@@ -103,6 +103,7 @@ Keymap Keymap::defaults() {
     };
     // Close to the common DAW keys (key choices, not copied assets).
     add({"Space"}, "global", "transport.toggle");
+    add({"Shift+Space"}, "global", "transport.silence");
     add({"R"}, "global", "transport.record");
     add({"Ctrl+R"}, "global", "transport.record");
     add({"L"}, "global", "transport.loop.toggle");

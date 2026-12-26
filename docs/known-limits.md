@@ -10,9 +10,8 @@ delete its line.
   playback.
 - Of all outputs only a master's can be recorded (`record.mode` `output`).
 - A power cut can lose the last 5 s of a take.
-- On an output that carries live input as well, an instrument on the monitored
-  track, and the tail of an effect the input runs through, still click when
-  playback stops or seeks.
+- A note you hold into a rack ends when playback stops or seeks. On a track it
+  goes on.
 - A MIDI port slower than the audio device delays all audio, up to 1 s.
 - There is no PipeWire or ALSA backend; Linux uses JACK, which PipeWire provides.
 

@@ -188,6 +188,9 @@ inline std::uint32_t chasedMark(const host::Event& e) SUPPLE_RT {
     using Kind = host::Event::Kind;
     return e.kind == Kind::Midi || e.kind == Kind::NoteOn ? e.paramId & ~kStreamHolds : 0;
 }
+// The first place is for what goes before a start's own events: the controllers that a cut puts back
+// to where the player has them (PlayerControls), which the song may move again there.
+inline constexpr std::uint32_t kBeforeStart = 1;
 // A chased onset of a note that the track's stream has held all along: it is for the plug-ins of a
 // strip that played its print, not for those the stream was sent to.
 inline void markHeld(host::Event& e) SUPPLE_RT { e.paramId |= kStreamHolds; }

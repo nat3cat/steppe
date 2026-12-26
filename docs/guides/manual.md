@@ -46,6 +46,7 @@ From left to right: the transport keys, then position, time, metre and tempo, th
 | Key | |
 |---|---|
 | `Space` | Play, stop |
+| `Shift+Space` | Stop, and end every sound |
 | `R` | Record |
 | `L` | Loop on, off |
 | `Home` or `W`, `End` | To the start, to the end |
@@ -265,6 +266,9 @@ their faders, and has mute, solo and automation.
 
 For latency you can play with, use a small buffer. Effects on the way from this input to the master add to it;
 effects on other tracks don't.
+
+On a track where you hear yourself, the notes you hold and the echoes of its effects go on when the song stops,
+starts or jumps. `Shift+Space` ends them.
 
 **Recording over an item adds a take to it.** You hear the new take where you recorded, and the old one before
 and after, with a short crossfade. The older takes are still there: see [Takes](#takes). To put new items on

@@ -506,6 +506,7 @@ set(_engine_test_sources
   tests/realtime/test_realtime_mix.cpp
   tests/realtime/test_realtime_monitoring.cpp
   tests/realtime/test_realtime_plans.cpp
+  tests/realtime/test_realtime_played.cpp
   tests/realtime/test_realtime_playrate.cpp
   tests/realtime/test_realtime_plugins.cpp
   tests/realtime/test_realtime_start.cpp

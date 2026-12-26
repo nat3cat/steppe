@@ -17,6 +17,7 @@
 #include <tuple>
 #include <vector>
 
+#include "midi/player_controls.h"
 #include "playback/buffer_pool.h"
 #include "playback/cut_window.h"
 #include "playback/mix_slots.h"
@@ -127,6 +128,9 @@ struct Edge {
     // still be told from the input.
     bool cutsHere = false;
     std::array<CutTail, 2> tails{};
+    // From a rack someone is heard through, which a cut starts afresh.
+    bool restartsHere = false;
+    std::array<RestartTail, 2> restartTails{};
     // Channel pairs that touch a strip's auxiliary channels (0-based channels:
     // 0/1 the main pair): linear, at the route's level, mute and polarity (its
     // envelopes act on the main pair). A source's auxiliary channel is read
@@ -307,6 +311,10 @@ struct Node {
     std::array<std::uint8_t, 16 * 128> held{};
     bool releaseHeld = false;
     bool releaseLive = false;  // the device's notes end (its input is no longer heard)
+    // A cut the strip plays through (`ringsOn`): the song's notes end at the
+    // start of the next block, and the controllers it moved go back.
+    bool releaseSong = false;
+    PlayerControls controls;
     std::vector<Clip> clips;
     std::vector<TakeChain> takeChains;
     // How far ahead of the song `clip` is read: through its take chain's
@@ -372,8 +380,14 @@ struct Node {
     std::int64_t silentFrom = 0, silentTo = 0;
     bool dropItems = false;  // lane_mute, or recording with its items silent everywhere
     bool hasItems() const SUPPLE_RT { return !clips.empty() || !takeChains.empty(); }
-    // Monitored input reaches it: a transport cut fades its own items and
-    // launched clips before they join (Edge::cutsHere).
+    // Monitored input reaches it (compileLiveRegion), so that what it plays is
+    // someone playing: a transport cut leaves a strip's plug-ins, notes and
+    // delays alone (locateNode), and starts a rack afresh without a click.
+    bool heard = false;
+    bool ringsOn() const SUPPLE_RT { return heard && !rack; }
+    std::array<RestartTail, 2> restartTails{};
+    // Then a cut fades its own items and launched clips before they join
+    // (Edge::cutsHere).
     bool cutsItems = false;
     std::array<CutTail, 2> itemTails{};
     int noteTarget = -1;  // chain index receiving note events
@@ -599,6 +613,9 @@ struct Plan {
     std::vector<std::size_t> rendererNodes, liveNodes;
     std::unique_ptr<TaskGraph> rendererGraph, liveGraph;
     std::vector<host::Instance*> rendererInstances, liveInstances;
+    // Those of the strips that ring on through a cut (Node::ringsOn), their
+    // takes' own aside; sorted.
+    std::vector<host::Instance*> heardInstances;
     // Pooled rack modules need the same exclusive executor handoff as FX.
     std::vector<rack::Instance*> modules, rendererModules, liveModules;
     // Metering: the metered nodes each executor measures, filled with

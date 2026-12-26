@@ -155,9 +155,9 @@ TEST_CASE("in-callback, a pause resets each plug-in once" * doctest::description
 // executor's blocks run on (the in-callback executor's whole plan, the live
 // region's), and bridged ones follow on the callback. With helpers or
 // without, each plug-in is reset once at each transport change: a play
-// start only those off the live region, a seek and a pause every one; and
-// the in-callback executor plays the same with helpers as without (voices
-// and held notes cleared as before).
+// start only those off the live region, a seek and a pause every one, but for
+// the strips that ring on through it; and the in-callback executor plays the
+// same with helpers as without.
 TEST_CASE("many plug-ins reset once per transport change, with live helpers or without" *
           doctest::description("rt")) {
     constexpr std::uint32_t kBlock = 128;
@@ -174,74 +174,79 @@ TEST_CASE("many plug-ins reset once per transport change, with live helpers or w
     for (const Id& id : fx)
         startExpected.push_back(std::count(liveFx.begin(), liveFx.end(), id) == 0 ? 1u : 0u);
     const std::vector<std::uint32_t> once(fx.size(), 1);
-    std::vector<float> reference[2];  // the in-callback executor's, without helpers
-    for (const EngineOptions& options :
+    std::vector<float> reference[2][2];  // the in-callback executor's, without helpers
+    for (EngineOptions options :
          {patient(kInCallback), patient({.anticipative = false, .workers = 3}),
-          patient({.workers = 0}), patient({.workers = 3})}) {
-        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
-        auto [pool, media, backend, engine] =
-            ManualRig(options, {.sampleRate = 48000, .blockSize = kBlock, .inputs = 2},
-                      {.captureFrames = 48000});
-        REQUIRE(engine.load(s));
-        INFO("live helpers " << engine.liveHelpers());
-        if (options.anticipative) REQUIRE(engine.awaitPlan());
-        std::int64_t cycles = 0;
-        const auto advance = [&](std::int64_t n) {
-            if (options.anticipative) {
-                backend.run(1);  // into a new epoch, as awaitRendered expects
-                runAhead(engine, backend, n, kBlock);
-            } else {
-                backend.run(n + 1);
+          patient({.workers = 0}), patient({.workers = 3})})
+        for (const bool ringsOn : {false, true}) {
+            INFO("anticipative " << options.anticipative << ", workers " << options.workers
+                                 << ", rings on " << ringsOn);
+            options.smoothTransport = ringsOn;
+            // The strips someone is heard on play through a cut (Node::ringsOn).
+            const auto& atCut = ringsOn ? startExpected : once;
+            auto [pool, media, backend, engine] =
+                ManualRig(options, {.sampleRate = 48000, .blockSize = kBlock, .inputs = 2},
+                          {.captureFrames = 48000});
+            REQUIRE(engine.load(s));
+            INFO("live helpers " << engine.liveHelpers());
+            if (options.anticipative) REQUIRE(engine.awaitPlan());
+            std::int64_t cycles = 0;
+            const auto advance = [&](std::int64_t n) {
+                if (options.anticipative) {
+                    backend.run(1);  // into a new epoch, as awaitRendered expects
+                    runAhead(engine, backend, n, kBlock);
+                } else {
+                    backend.run(n + 1);
+                }
+                cycles += n + 1;
+            };
+            const auto processing = [&] {
+                for (const Id& id : fx)
+                    if (!pool.find(id) || !pool.find(id)->processing()) return false;
+                return true;
+            };
+            for (int k = 0; k < 100 && !processing(); ++k) advance(1);
+            REQUIRE(processing());
+            const auto resets = [&] {
+                std::vector<std::uint32_t> out;
+                for (const Id& id : fx) out.push_back(pool.find(id)->resets());
+                return out;
+            };
+            const auto since = [&](const std::vector<std::uint32_t>& then) {
+                std::vector<std::uint32_t> out = resets();
+                for (std::size_t i = 0; i < out.size(); ++i) out[i] -= then[i];
+                return out;
+            };
+            const std::int64_t played = cycles * kBlock;
+            // Mid-note at each change: note 0 at the start, note 3 at 1.6 s.
+            auto before = resets();
+            engine.play();
+            advance(40);
+            REQUIRE(engine.transport().playing);
+            CHECK(since(before) == startExpected);
+            before = resets();
+            engine.seek(1.6);
+            advance(40);
+            CHECK(since(before) == atCut);
+            before = resets();
+            engine.pause();
+            advance(8);
+            REQUIRE_FALSE(engine.transport().playing);
+            CHECK(since(before) == atCut);
+            CHECK(engine.processErrors() == 0);
+            CHECK(engine.bridgeLateCycles() == 0);
+            engine.stop();
+            if (options.anticipative) continue;
+            const auto& cap = backend.capture();
+            for (std::size_t c = 0; c < 2; ++c) {
+                const std::vector<float> heard(cap.channels[c].begin() + played,
+                                               cap.channels[c].begin() + cycles * kBlock);
+                if (options.workers == 0)
+                    reference[ringsOn][c] = heard;
+                else
+                    CHECK(heard == reference[ringsOn][c]);
             }
-            cycles += n + 1;
-        };
-        const auto processing = [&] {
-            for (const Id& id : fx)
-                if (!pool.find(id) || !pool.find(id)->processing()) return false;
-            return true;
-        };
-        for (int k = 0; k < 100 && !processing(); ++k) advance(1);
-        REQUIRE(processing());
-        const auto resets = [&] {
-            std::vector<std::uint32_t> out;
-            for (const Id& id : fx) out.push_back(pool.find(id)->resets());
-            return out;
-        };
-        const auto since = [&](const std::vector<std::uint32_t>& then) {
-            std::vector<std::uint32_t> out = resets();
-            for (std::size_t i = 0; i < out.size(); ++i) out[i] -= then[i];
-            return out;
-        };
-        const std::int64_t played = cycles * kBlock;
-        // Mid-note at each change: note 0 at the start, note 3 at 1.6 s.
-        auto before = resets();
-        engine.play();
-        advance(40);
-        REQUIRE(engine.transport().playing);
-        CHECK(since(before) == startExpected);
-        before = resets();
-        engine.seek(1.6);
-        advance(40);
-        CHECK(since(before) == once);
-        before = resets();
-        engine.pause();
-        advance(8);
-        REQUIRE_FALSE(engine.transport().playing);
-        CHECK(since(before) == once);
-        CHECK(engine.processErrors() == 0);
-        CHECK(engine.bridgeLateCycles() == 0);
-        engine.stop();
-        if (options.anticipative) continue;
-        const auto& cap = backend.capture();
-        for (std::size_t c = 0; c < 2; ++c) {
-            const std::vector<float> heard(cap.channels[c].begin() + played,
-                                           cap.channels[c].begin() + cycles * kBlock);
-            if (options.workers == 0)
-                reference[c] = heard;
-            else
-                CHECK(heard == reference[c]);
         }
-    }
 }
 
 TEST_CASE("stop() stops plugins on the audio thread even with second-long gaps between callbacks" *

@@ -93,6 +93,15 @@ void addEdge(Plan& p, Edge& e, Stereo& into, std::int64_t pos, std::uint32_t n) 
             });
         return;
     }
+    if (e.restartsHere) {
+        RestartTail& tailL = e.restartTails[0];
+        RestartTail& tailR = e.restartTails[1];
+        e.delay.stream(inL, inR, n, [&](std::uint32_t i, float l, float r) SUPPLE_RT {
+            outL[i] += tailL.at(l);
+            outR[i] += tailR.at(r);
+        });
+        return;
+    }
     if (e.stage < 0) {
         e.delay.stream(inL, inR, n, [outL, outR](std::uint32_t i, float l, float r) SUPPLE_RT {
             outL[i] += l;
@@ -366,6 +375,8 @@ class NodeBlock {
     void cutItems() SUPPLE_RT;
     void trackMidi() SUPPLE_RT;
     void timelineMidi() SUPPLE_RT;
+    void songMidi() SUPPLE_RT;
+    void putControlsBack() SUPPLE_RT;
     void deviceMidi() SUPPLE_RT;
     void playNoteTarget() SUPPLE_RT;
     void automate(Stage& st) SUPPLE_RT;
@@ -581,14 +592,15 @@ void NodeBlock::trackMidi() SUPPLE_RT {
     // The MIDI bus (ADR-0068): which note-output plug-ins run, and the
     // releases of what no longer reaches a stage.
     const bool preFxTarget = beginMidiBus(node, self);
-    const bool endDevice = node.releaseLive;
-    node.releaseLive = false;
-    if (node.releaseHeld) {
+    const bool endDevice = std::exchange(node.releaseLive, false);
+    const bool wrapped = std::exchange(node.releaseHeld, false);
+    const bool cut = std::exchange(node.releaseSong, false);
+    if (wrapped || cut) {
         node.midiReleaseTimeline = true;
-        node.releaseHeld = false;
         if (node.noteTarget >= 0) {
-            const bool routeChanged = std::all_of(node.liveHeld.begin(), node.liveHeld.end(),
-                                                  [](auto count) { return count == 0; });
+            const bool routeChanged =
+                wrapped && std::all_of(node.liveHeld.begin(), node.liveHeld.end(),
+                                       [](auto count) { return count == 0; });
             releaseVoices(node.chain[static_cast<std::size_t>(node.noteTarget)], routeChanged,
                           false, 0, endDevice);
         }
@@ -598,7 +610,10 @@ void NodeBlock::trackMidi() SUPPLE_RT {
                       static_cast<std::int64_t>(mappedAt(p, node.live, pos, node.timelineShift)),
                       endDevice);
     }
-    beginTrackMidi(node, transport.playing, hearInput && !endDevice);
+    const bool hears = hearInput && !endDevice;
+    beginTrackMidi(node, transport.playing, hears);
+    node.controls.hear(hears && node.midiIn.has_value());
+    if (cut) putControlsBack();
     timelineMidi();
     deviceMidi();
     addRackMidi(p, node, pos, n, transport.playing);
@@ -607,8 +622,36 @@ void NodeBlock::trackMidi() SUPPLE_RT {
     if (node.noteTarget >= 0 && preFxTarget) playNoteTarget();
 }
 
-// The timeline's notes, or the launched clip's.
+// After a cut the strip's plug-ins play through: the controllers the song
+// moved, where the player has them.
+void NodeBlock::putControlsBack() SUPPLE_RT {
+    auto& target = node.midiStage.blockEvents;
+    node.controls.putBack([&](std::uint8_t status, std::uint8_t data1, std::uint8_t data2)
+                              SUPPLE_RT {
+                                  if (target.size() == target.capacity()) return;
+                                  host::Event e;
+                                  e.kind = host::Event::Kind::Midi;
+                                  e.channel = static_cast<std::int16_t>(status & 0x0f);
+                                  e.midi[0] = status;
+                                  e.midi[1] = data1;
+                                  e.midi[2] = data2;
+                                  markChased(e, kBeforeStart);
+                                  target.push_back(e);
+                              });
+}
+
+// What the song plays here, its controllers noted for a cut.
 void NodeBlock::timelineMidi() SUPPLE_RT {
+    const std::size_t before = node.midiStage.blockEvents.size();
+    songMidi();
+    for (std::size_t i = before; i < node.midiStage.blockEvents.size(); ++i)
+        if (const auto& e = node.midiStage.blockEvents[i];
+            e.kind == host::Event::Kind::Midi && e.noteId != -2)  // (a take's own instrument's)
+            node.controls.sung(e.midi);
+}
+
+// The timeline's notes, or the launched clip's.
+void NodeBlock::songMidi() SUPPLE_RT {
     if (!transport.playing) {  // its notes have ended: playing on is a start
         node.chasing.due = true;
         return;
@@ -670,6 +713,7 @@ void NodeBlock::deviceMidi() SUPPLE_RT {
         } else {
             e.kind = host::Event::Kind::Midi;
             std::copy_n(m, 3, e.midi);
+            node.controls.played(m);
         }
         target.push_back(e);
     }
@@ -786,6 +830,10 @@ bool NodeBlock::run() SUPPLE_RT {
     trackMidi();
     for (Stage& st : node.chain) automate(st);
     if (!runChain()) return false;
+    if (node.ringsOn()) {  // reset at a cut all the same
+        node.restartTails[0].run(node.sum.l.data(), n);
+        node.restartTails[1].run(node.sum.r.data(), n);
+    }
     // Polarity and mono (docs/specs/session-model.md), on the main pair after
     // the chain: before the fader and the console encode, as the pre-fader
     // taps hear it.

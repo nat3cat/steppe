@@ -385,7 +385,12 @@ void Engine::Impl::callbackCycle(const float* const* in, float* const* out, std:
     if (const bool want = wantNow(); want != cx.playing_) {
         // A pause always resets at the epoch boundary. Only starting a
         // count-in during playback can stop this executor without one.
-        if (!newEpoch && callback().countHold_) resetOwned(cx);
+        if (!newEpoch && callback().countHold_) {
+            const Cut cut = plan ? cutFor(plan, false) : Cut::Hard;
+            if (cut == Cut::RingOn) detail::endSong(*plan, NodeClass::All);
+            resetOwned(cx, NodeClass::All, cut);
+            cx.rangOn_ = cut == Cut::RingOn;
+        }
         transition(cx, want);
     }
     if (plan) {
@@ -980,6 +985,10 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
     detail::claimRackModules(p.liveModules, self);
     startFree(lx.processing_, &p.liveInstances, self);  // let go by the renderer
     bool playing = wantNow() && !placing;
+    // What is recorded of the live nodes equals the render from here: nothing of
+    // what rang on since the last cut.
+    if (playing && lx.stream_ == 0 && lx.rangOn_ && recordsPlayback(&p))
+        relocateOwn(lx, NodeClass::Live, Cut::Hard);
     if (start_.options_.benchProbe && playing && callback().rtPrimed_ && p.feedsCallback() &&
         shared_.rendered.epochDone_.load(std::memory_order_acquire) == callback().rtEpoch_)
         start_.options_.benchProbe->observeAhead(
@@ -1051,12 +1060,16 @@ bool Engine::Impl::placeLive(detail::Plan& p) SUPPLE_RT {
     // a playrate): the consumed first chunk sets it too, but may come after
     // this cycle's publish.
     if (lx.stream_ == 0) callback().rateEpochStart_ = double(lx.pos_);
-    // The first plan, or a new epoch, starts afresh; a plan taking over
-    // from the renderer mid-epoch continues (adopt()).
-    detail::locateClass(p, lx.pos_, true, !lx.entered_);
-    if (!lx.entered_) resetOwned(lx);
+    // The first plan, or a new epoch, starts afresh, but for what rings on; a
+    // plan taking over from the renderer mid-epoch continues (adopt()).
+    if (lx.entered_) {
+        detail::locateClass(p, lx.pos_, true, false);
+    } else {
+        const Cut cut = cutFor(&p, wantNow());
+        relocateOwn(lx, NodeClass::Live, cut == Cut::RingOn && !lx.ringsOn_ ? Cut::Afresh : cut);
+    }
     lx.ready_ = true;
-    lx.entered_ = false;
+    lx.entered_ = lx.ringsOn_ = false;
     return true;
 }
 

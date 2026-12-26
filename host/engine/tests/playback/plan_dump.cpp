@@ -514,13 +514,14 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   recordInputs, recordRack, inputLatency, inputBuf, inputMore,
                                   inputMoreDelay, latIn, latChain, timelineShift, sum, preFx,
                                   preFader, post, postKey, events, nextEvent, chase, chasing, held,
-                                  releaseHeld, releaseLive, clips, takeChains, players, retiring,
-                                  launch, launchUndos, launchLead, modClipChain, launchReturned,
-                                  skipLive, launchFadeFrames, arrangementGain, arrangementGains,
-                                  launchBuf, launchReaders, launchSpares, launchWarm, clipVoices,
-                                  clipWindow, postItems, itemShift, items, mix, silentFrom,
-                                  silentTo, dropItems, cutsItems, itemTails, noteTarget, volumeDb,
-                                  pan, staticGain, panSettings, panCache, type, mute, master,
+                                  releaseHeld, releaseLive, releaseSong, controls, clips,
+                                  takeChains, players, retiring, launch, launchUndos, launchLead,
+                                  modClipChain, launchReturned, skipLive, launchFadeFrames,
+                                  arrangementGain, arrangementGains, launchBuf, launchReaders,
+                                  launchSpares, launchWarm, clipVoices, clipWindow, postItems,
+                                  itemShift, items, mix, silentFrom, silentTo, dropItems, heard,
+                                  restartTails, cutsItems, itemTails, noteTarget, volumeDb, pan,
+                                  staticGain, panSettings, panCache, type, mute, master,
                                   decodeInput, phaseInvert, mono, utility, soloSilenced, postKeyed,
                                   stageSlot, decoder, encoder, fader, keyEncoder, keyFader,
                                   monitorInputs, tapeAuto, midiIn, liveHeld, live, autoVolume,
@@ -630,6 +631,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
     d.put(a, "itemShift", n.itemShift);
     d.put(a, "silent", std::array{n.silentFrom, n.silentTo});
     d.put(a, "dropItems", n.dropItems);
+    d.put(a, "heard", n.heard);
     d.put(a, "cutsItems", n.cutsItems);
     d.put(a, "noteTarget", n.noteTarget);
     d.put(a, "volumeDb", n.volumeDb);
@@ -702,13 +704,14 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
                                   followPan, muted, holdVolume, holdPan, holdStripVolume,
                                   holdStripPan, holdStripWidth, holdStripPanLeft, holdStripPanRight,
                                   holdStripPanBoost, encoder, fader, encoded, delay,
-                                  preserveDelayOnLocate, cutsHere, tails, auxLinks, auxOnly, auxTmp,
-                                  rackIn, rackOut, rackLatency, rackPadding, rackSend, homeMute,
-                                  homeSilenced, rackHome, modVolume, midi, rackNotes, midiNotes,
-                                  midiFrom, midiTo, midiSourceBase, midiQueue, midiHead, midiCount,
-                                  midiClock, midiVoices, midiAddresses, midiReconcile,
-                                  midiNextVoice, midiEpoch, midiStarted, midiRelease, midiMuted,
-                                  frontier, ring, frontierBuf] = e;
+                                  preserveDelayOnLocate, cutsHere, tails, restartsHere,
+                                  restartTails, auxLinks, auxOnly, auxTmp, rackIn, rackOut,
+                                  rackLatency, rackPadding, rackSend, homeMute, homeSilenced,
+                                  rackHome, modVolume, midi, rackNotes, midiNotes, midiFrom, midiTo,
+                                  midiSourceBase, midiQueue, midiHead, midiCount, midiClock,
+                                  midiVoices, midiAddresses, midiReconcile, midiNextVoice,
+                                  midiEpoch, midiStarted, midiRelease, midiMuted, frontier, ring,
+                                  frontierBuf] = e;
     d.put(a, "from", static_cast<std::uint64_t>(e.from));
     d.put(a, "to", static_cast<std::uint64_t>(e.to));
     d.put(a, "fromId", e.fromId);
@@ -763,6 +766,7 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
     d.size(a, "midiVoices", e.midiVoices);
     d.put(a, "frontier", e.frontier);
     d.put(a, "cutsHere", e.cutsHere);
+    d.put(a, "restartsHere", e.restartsHere);
     d.put(a, "ring", static_cast<std::uint64_t>(e.ring));
     d.size(a, "frontierBuf", e.frontierBuf.l);
 }
@@ -816,10 +820,10 @@ std::string dumpPlan(const Plan& p) {
                                   follow, gestureHolds, projectDir, preparedSources, media, streams,
                                   diskMiss, instances, graph, anyLive, heldLive, rendererNodes,
                                   liveNodes, rendererGraph, liveGraph, rendererInstances,
-                                  liveInstances, modules, rendererModules, liveModules,
-                                  rendererMeterNodes, liveMeterNodes, meterNodes, frontier,
-                                  rateOutput, frontierRings, recordTaps, recordRings, handAt,
-                                  handEpoch, handContinuable, liveCarried, split, deviceIn,
+                                  liveInstances, heardInstances, modules, rendererModules,
+                                  liveModules, rendererMeterNodes, liveMeterNodes, meterNodes,
+                                  frontier, rateOutput, frontierRings, recordTaps, recordRings,
+                                  handAt, handEpoch, handContinuable, liveCarried, split, deviceIn,
                                   deviceInChannels, deviceRecording, cutAhead, cut, recordsPlayback,
                                   hardwareMidi, midiInputsSettings, midiOutputsSettings,
                                   hardwareLead, hardwareLeadBase, deviceMidi, deviceMidiOffset,
@@ -898,6 +902,7 @@ std::string dumpPlan(const Plan& p) {
     d.put(a, "instances", names.list(p.instances));
     d.put(a, "rendererInstances", names.list(p.rendererInstances));
     d.put(a, "liveInstances", names.list(p.liveInstances));
+    d.put(a, "heardInstances", names.list(p.heardInstances));
     d.put(a, "modules", names.list(p.modules));
     d.put(a, "rendererModules", names.list(p.rendererModules));
     d.put(a, "liveModules", names.list(p.liveModules));
