@@ -286,6 +286,7 @@ supple_add_library(engine
     src/sync/sync_commands.cpp
     src/sync/sync_runtime.cpp
     src/sync/sync_settings.cpp
+    src/timeline/audio_at_tempo.cpp
     src/timeline/context_commands.cpp
     src/timeline/lead_sheet.cpp
     src/timeline/ruler_commands.cpp
@@ -365,6 +366,7 @@ set(_engine_test_sources
   tests/edits/test_merged_steps.cpp
   tests/edits/test_quantize_hits.cpp
   tests/edits/test_take_copy.cpp
+  tests/edits/test_tempo_follow.cpp
   tests/edits/test_track_commands.cpp
   tests/edits/test_track_duplicate.cpp
   tests/edits/test_warped_loops.cpp

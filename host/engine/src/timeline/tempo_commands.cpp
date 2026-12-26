@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // The tempo map: tempo.set and timesig.*.
 #include "commands/command_helpers.h"
+#include "timeline/audio_at_tempo.h"
 
 namespace supple::engine {
 
@@ -16,6 +17,7 @@ struct TempoPointArg {
 
 struct TempoSetArgs {
     std::vector<TempoPointArg> points;
+    AudioAtTempo audio = AudioAtTempo::Keep;
 };
 
 struct TimesigSetArgs {
@@ -46,6 +48,7 @@ Result<CountResult> tempoSet(const TempoSetArgs& a, Context& ctx) {
     for (const auto& e : current.tempo) old.push_back(e.id);
     for (Id id : old) t.remove<model::TempoPointObj>(id);
     for (const auto& p : a.points) t.create(model::TempoPointObj{p.beat, p.bpm, p.ramp});
+    followNewTempo(ctx, current, a.audio);
     return CountResult{static_cast<std::int64_t>(a.points.size())};
 }
 
@@ -54,7 +57,11 @@ void addTempoSet(cmd::Registry& registry) {
     c.summary = "Replace the tempo map: points {beat, bpm, ramp?}, the first at beat 0.";
     c.description =
         "ramp: true changes the tempo linearly (in beats) to the next point; otherwise it "
-        "steps.";
+        "steps. Items in beats keep their beats, so that a new tempo changes how long they last. "
+        "audio: \"stretch\" stretches their audio takes and fades with them, pitch kept, also "
+        "where the tempo changes inside an item, and audio clips of whole beats, so that all "
+        "stays in time; \"keep\" (default) plays audio at the speed it had, so that its end is "
+        "cut or silence follows it: tempo.audio says for which.";
     c.tags = {"tempo"};
     auto point = schema::object<TempoPointArg>("tempo_point")
                      .field("beat", &TempoPointArg::beat, schema::number().min(0))
@@ -65,12 +72,17 @@ void addTempoSet(cmd::Registry& registry) {
                      .build();
     c.args = schema::object<TempoSetArgs>("tempo_set_args")
                  .field("points", &TempoSetArgs::points, schema::arrayOf(point))
+                 .field("audio", &TempoSetArgs::audio, audioAtTempoSchema())
+                 .defaultValue(AudioAtTempo::Keep)
                  .build();
     c.result = schema::object<CountResult>("count").field("count", &CountResult::count).build();
     c.examples = {
         {"Slow down after 8 bars",
          j(R"({"points": [{"beat": 0, "bpm": 120}, {"beat": 32, "bpm": 100, "ramp": false}]})"),
-         j(R"({"count": 2})"), "empty"}};
+         j(R"({"count": 2})"), "empty"},
+        {"A new tempo, with the audio in time",
+         j(R"({"points": [{"beat": 0, "bpm": 126}], "audio": "stretch"})"), j(R"({"count": 1})"),
+         "song_with_audio"}};
     c.run = tempoSet;
     addChecked(registry, std::move(c));
 }

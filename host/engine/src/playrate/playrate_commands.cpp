@@ -3,6 +3,7 @@
 // transport.playrate.*: the master playrate, and folding it into the tempo.
 #include "commands/command_helpers.h"
 #include "supple/model/numeric.h"
+#include "timeline/audio_at_tempo.h"
 
 namespace supple::engine {
 namespace {
@@ -110,7 +111,11 @@ void addPlayrateSet(cmd::Registry& registry) {
     addChecked(registry, std::move(c));
 }
 
-Result<Empty> applyPlayrateToTempo(const NoArgs&, Context& ctx) {
+struct ApplyToTempoArgs {
+    AudioAtTempo audio = AudioAtTempo::Keep;
+};
+
+Result<Empty> applyPlayrateToTempo(const ApplyToTempoArgs& a, Context& ctx) {
     EngineApp& app = engine::app(ctx);
     if (const auto* engine = app.engine()) {
         if (engine->recording())
@@ -142,19 +147,26 @@ Result<Empty> applyPlayrateToTempo(const NoArgs&, Context& ctx) {
         auto project = *s.project;
         project.playrate.rate = 1;
         app.txn().setProject(std::move(project));
+        followNewTempo(ctx, s, a.audio);
     }
     return Empty{};
 }
 
 void addPlayrateApplyToTempo(cmd::Registry& registry) {
-    Command<NoArgs, Empty> c("transport.playrate.apply-to-tempo", Kind::Edit);
+    Command<ApplyToTempoArgs, Empty> c("transport.playrate.apply-to-tempo", Kind::Edit);
     c.summary = "Scale every tempo BPM by the master playrate, then reset it to 1.";
     c.description =
         "One version: multiply every BPM by the saved scalar rate, preserving beat "
         "positions, ramp flags and meter changes, and reset rate to 1. Require stopped "
         "transport, no recording and no active nonempty master playrate envelope. "
         "Reject resulting BPM outside 1..1000 before mutation. Existing item timebases "
-        "still apply; time-locked audio is not made sound-equivalent by this tempo edit.";
+        "still apply. audio: \"stretch\" keeps audio in beats sounding as fast as the playrate "
+        "played it, pitch kept, as tempo.set does; \"keep\" (default) leaves it at its own "
+        "speed. Audio placed in time is not made to sound the same by this tempo edit.";
+    c.args = schema::object<ApplyToTempoArgs>("playrate_apply_args")
+                 .field("audio", &ApplyToTempoArgs::audio, audioAtTempoSchema())
+                 .defaultValue(AudioAtTempo::Keep)
+                 .build();
     c.tags = {"transport", "tempo"};
     c.errors = {{"playrate.playing", "the transport is playing",
                  "transport.stop before applying playrate to tempo"},

@@ -22,6 +22,7 @@
 #include "supple/model/clip_window.h"
 #include "supple/model/note_gain.h"
 #include "supple/model/source_mapping.h"
+#include "supple/model/tempo_follow.h"
 
 namespace supple::engine::detail {
 
@@ -252,12 +253,12 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
             }
             if (pl.loopOn && pl.loopFrames <= 0) pl.loopOn = false;
             // A period that is not whole beats drifts from the bar grid.
-            const double beats = clip.length * tm.bpmAt(0) / 60.0;
-            if (std::abs(beats - std::round(beats)) > 0.01)
-                p.warnings.push_back(id.str() + ": launch.tempo: its " +
-                                     json::formatDouble(clip.length) + " s are " +
-                                     json::formatDouble(std::round(beats * 100) / 100) +
-                                     " beats at the project's tempo, so it drifts from the bars");
+            if (!model::clipWholeBeats(s, clip))
+                p.warnings.push_back(
+                    id.str() + ": launch.tempo: its " + json::formatDouble(clip.length) +
+                    " s are " +
+                    json::formatDouble(std::round(clip.length * tm.bpmAt(0) / 60 * 100) / 100) +
+                    " beats at the project's tempo, so it drifts from the bars");
         }
         n.players.push_back(std::move(pl));
     }

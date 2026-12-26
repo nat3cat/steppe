@@ -55,6 +55,13 @@ the list.
 project's. With `beats` it starts and lasts in beats, with `time` in seconds, and with `beats_position` it starts on a
 beat but lasts in seconds. A beat is a quarter note, whatever the meter.
 
+**Audio in beats is stretched with the tempo**, if the command that changes it is told so (`audio: "stretch"` of
+`tempo.set` and `transport.playrate.apply-to-tempo`; the interface says it). Every beat of the item then plays the audio
+it did, at the same pitch, and its fades are as many beats long: the takes get another `playrate`, and stretch markers
+where the tempo changes inside the item. A loop and a take that doesn't keep its pitch have none, so they are stretched
+evenly, with a warning. Without the argument audio keeps its speed, and `tempo.audio` names the items that no longer
+last as long as their audio did (`model::followTempo`, `host/engine/tests/edits/test_tempo_follow.cpp`).
+
 `supple::time::TimeMap` (`libs/timeline`) converts. A ramp changes the tempo linearly in beats, and both directions
 have a closed form. Positions become samples only when a plan is made, by `round_half_even(seconds × rate)`. Before
 that nothing is rounded, so a session at another sample rate is the same session.
@@ -119,7 +126,7 @@ An item is a place on a track. What sounds there is its active take. The other t
 - **A take belongs to one item or one clip.** A MIDI source belongs to one take unless it is `pooled`; then an edit
   through any take reaches all of them. Audio files are shared freely, since nothing edits them.
 - **An item can be locked.** Then everything that would change it, its takes or its notes is refused with
-  `item.locked`. Copying it is allowed.
+  `item.locked`. Copying it is allowed, and it keeps its beats and their audio when the tempo changes.
 - **Overlapping items on a track are summed.** A crossfade is two items that overlap, each with its fade.
 - Lanes are stored, but nothing plays or shows them.
 
@@ -181,10 +188,10 @@ be the next piece, it refuses instead of guessing.
   single take, is skipped and named. A member that has takes but cannot follow refuses the whole call before anything
   is written.
 - `take.comp.get` reads a comp back so that giving its answer to `take.comp` rebuilds it, byte for byte if all its
-  seams are alike (`uniform`).
+  seams are alike (`uniform`), to a sample if its audio was stretched to another tempo since.
 
-A crossfade of an item placed in beats is stored in seconds. After a change of tempo the two no longer fit, until
-`take.comp` runs again. `host/engine/tests/recording/test_take_comp.cpp` holds all of this.
+A crossfade of an item placed in beats is stored in seconds. After a change of tempo that keeps the audio's speed the
+two no longer fit, until `take.comp` runs again. `host/engine/tests/recording/test_take_comp.cpp` holds all of this.
 
 ## Routes
 

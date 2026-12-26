@@ -327,8 +327,11 @@ std::vector<std::size_t> seamsOffFrom(const Session& s, std::span<const CompPiec
             expected.length = static_cast<double>(2 * h) / rate;
             expected.shape = read.shape;
         }
+        // A crossfade counts seconds: at another tempo its half need not be a whole sample.
         auto same = [&](const Fade& fade) {
-            return fade.length == expected.length && (h == 0 || fade.shape == expected.shape);
+            if (h == 0) return fade.length == 0;
+            return std::fabs(fade.length - expected.length) * rate < 1.5 &&
+                   fade.shape == expected.shape;
         };
         if (!same(left.fadeOut) || !same(right.fadeIn)) out.push_back(k);
     }

@@ -26,7 +26,9 @@ freeze.
 
 - **A clip is MIDI or audio for good.** Its kind gives the unit of its length, loop and envelopes: beats for MIDI,
   seconds of played time for audio. A take of the other kind is refused (`clip.mixed`), so no edit of a take changes
-  what a number means. An audio clip does not follow the tempo.
+  what a number means. An audio clip plays at its own speed. A change of the first tempo that stretches audio
+  ([time](session-model.md#time)) stretches the clips that were whole beats long at it, so they still are; a clip of
+  another length is not made of beats and stays as it is.
 - **`length` is the period.** `loop` is a window of the content that repeats inside it. With `mode: once` the clip plays
   one period.
 - A track has at most one clip in a scene. Scenes are numbered from 0 without gaps. A project holds 1,024 scenes and

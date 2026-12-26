@@ -1054,6 +1054,19 @@ TEST_CASE("take.comp.get says when the seams of a run are not all alike") {
             out.push_back(d.find("seam")->asInt());
         return out;
     };
+    SUBCASE("a comp whose audio is stretched to another tempo keeps its seams") {
+        CompFixture f;
+        f.run("take.comp", kSpans);
+        f.run("tempo.set", R"({"points":[{"beat":0,"bpm":100}],"audio":"stretch"})");
+        CHECK(f.run("take.comp.get", R"({"item":"it_1"})").find("uniform")->asBool());
+        const auto pieces = f.pieces();
+        REQUIRE(pieces.size() == 4);
+        for (std::size_t i = 0; i + 1 < pieces.size(); ++i) {
+            CHECK(pieces[i].end - pieces[i + 1].start == 576);  // 480 at 120
+            CHECK(pieces[i].fadeOut == doctest::Approx(.012));
+            CHECK(pieces[i + 1].fadeIn == doctest::Approx(.012));
+        }
+    }
     SUBCASE("a comp as take.comp made it is uniform, and so is one with a clamped seam") {
         CompFixture f;
         f.run("take.comp", spans);
