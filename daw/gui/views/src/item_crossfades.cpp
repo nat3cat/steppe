@@ -79,6 +79,17 @@ std::vector<Crossfade> crossfadesOf(const model::Session& s, model::Id id) {
 
 std::optional<double>& edge(Fades& fades, bool out) { return out ? fades.out : fades.in; }
 
+// What an edge of an item fades over when the items in `gone` have left it: the longest of the
+// crossfades it still has there. 0 for none.
+double fadeLeft(const model::Session& s, model::Id item, bool out,
+                const std::set<model::Id>& gone) {
+    double longest = 0;
+    for (const Crossfade& c : crossfadesOf(s, item))
+        if (c.out == out && c.others && !gone.contains(c.other))
+            longest = std::max(longest, c.seconds);
+    return longest;
+}
+
 }  // namespace
 
 ScoreEdges scoreEdges(const model::Session& s, const model::Item& item, double from, double to) {
@@ -145,22 +156,34 @@ std::map<std::string, Fades> crossfades(const model::Session& s,
         if (!p.copy) moving.insert(p.source);  // a copy can crossfade with its original
     }
     const double frame = 1.0 / s.project->sampleRate;
+    // How long `p` overlaps an item where it goes that it had a crossfade with.
+    const auto overlaps = [&](const Placed& p, const Crossfade& c) {
+        const auto with = now.find(c.other);
+        const model::Item* stays = with == now.end() ? itemOf(s, c.other) : nullptr;
+        if (with == now.end() && !stays) return 0.0;
+        if (p.track != (stays ? stays->track : with->second->track)) return 0.0;
+        const Span at{p.start, p.end},
+            its = stays ? spanOf(s, *stays) : Span{with->second->start, with->second->end};
+        return c.out ? overlap(s, at, its) : overlap(s, its, at);
+    };
+    const auto goesAlong = [&](const Placed& p, const Crossfade& c) {
+        return now.contains(c.other) && std::abs(overlaps(p, c) - c.seconds) <= frame;
+    };
     for (const auto& p : placed)
-        for (const auto& [other, out, seconds, own, others] : p.before) {
-            const auto with = now.find(other);
-            const bool moves = with != now.end();
-            const model::Item* stays = moves ? nullptr : itemOf(s, other);
-            const Span at{p.start, p.end}, its = moves
-                                                     ? Span{with->second->start, with->second->end}
-                                                 : stays ? spanOf(s, *stays)
-                                                         : Span{};
-            const bool together =
-                moves ? p.track == with->second->track : stays && p.track == stays->track;
-            const double left = together ? (out ? overlap(s, at, its) : overlap(s, its, at)) : 0;
+        for (const Crossfade& c : p.before) {
+            const model::Item* stays = now.contains(c.other) ? nullptr : itemOf(s, c.other);
+            const double left = overlaps(p, c);
             // As it was, or written below.
-            if (left > 0 && (stays || std::abs(left - seconds) <= frame)) continue;
-            if (own) edge(made[p.ref], out) = left;
-            if (others && stays && !p.copy && !stays->locked) edge(made[other.str()], !out) = 0;
+            if (left > 0 && (stays || goesAlong(p, c))) continue;
+            if (c.own) {
+                double fade = left;
+                for (const Crossfade& kept : p.before)
+                    if (kept.out == c.out && kept.others && goesAlong(p, kept))
+                        fade = std::max(fade, kept.seconds);
+                edge(made[p.ref], c.out) = fade;
+            }
+            if (c.others && stays && !p.copy && !stays->locked)
+                edge(made[c.other.str()], !c.out) = fadeLeft(s, c.other, !c.out, moving);
         }
     // A stationary edge sees placements in gesture order. A placed edge
     // sees stationary items in id order. The last overlap on each edge wins.
@@ -192,7 +215,7 @@ std::map<std::string, Fades> takenBack(const model::Session& s,
     for (const model::Id id : removed)
         for (const Crossfade& c : crossfadesOf(s, id))
             if (c.others && !removed.contains(c.other) && !itemOf(s, c.other)->locked)
-                edge(gone[c.other.str()], !c.out) = 0;
+                edge(gone[c.other.str()], !c.out) = fadeLeft(s, c.other, !c.out, removed);
     return gone;
 }
 

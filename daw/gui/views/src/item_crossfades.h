@@ -53,8 +53,9 @@ struct Fades {
     std::optional<double> in, out;
 };
 // The fades that a gesture sets, by `ref`, or by id for items that stay. Over each overlap that a
-// placed item now has with one that stays, both fade. The fades of a crossfade whose items no
-// longer overlap are 0. An item inside another is left alone, and so is one that is locked.
+// placed item now has with one that stays, both fade. Where the items of a crossfade no longer
+// overlap, an edge fades as long as another crossfade it still has there, or not at all. An item
+// inside another is left alone, and so is one that is locked.
 std::map<std::string, Fades> crossfades(const model::Session& s, const std::vector<Placed>& placed);
 // Those of the items beside `removed`, which lose the crossfade with it.
 std::map<std::string, Fades> takenBack(const model::Session& s, const std::set<model::Id>& removed);

@@ -419,6 +419,13 @@ TEST_CASE("arrange gestures: a move that overlaps another item crossfades both o
 }
 
 namespace {
+// Makes the item on the first row so short that several fit into the window.
+void shorten(Fixture& f) {
+    REQUIRE(f.dispatcher->execute(
+        {"item.set", json::Value::object({{"item", f.itemOnRow(0).str()}, {"length", 12}}),
+         kUser}));
+    f.sync();
+}
 // Two audio items on the first row, `b` dragged over the end of `a`.
 struct Overlap {
     Fixture& f;
@@ -487,6 +494,52 @@ TEST_CASE("arrange gestures: a crossfade is taken back when its items part") {
     REQUIRE(f.dispatcher->execute({"history.undo", json::Value::object(), kUser}));
     f.sync();
     o.check(o.seconds, o.seconds);
+}
+
+TEST_CASE("arrange gestures: a crossfade that a third item leaves is that of the two that stay") {
+    Fixture f;
+    if (!f.ok) return;
+    auto& g = f.view->gestures();
+    shorten(f);
+    Overlap o(f);
+    const model::Id c = copyBehind(f, o.b, 4);
+    o.set(c, "fade_in", 0);
+    o.set(c, "fade_out", 0);
+    const double end = f.item(o.a).position + f.item(o.a).length, clear = f.item(c).position;
+    moveTo(f, c, end - 2);  // over the ends of both
+    const auto& map = *f.app->head().timeMap;
+    const double shorter = map.secondsAt(end) - map.secondsAt(end - 2);
+    REQUIRE(f.item(o.b).position + f.item(o.b).length > end);
+    o.check(shorter, o.seconds);
+    CHECK(f.item(o.b).fadeOut.length > o.seconds);
+    const auto steps = f.steps();
+    SUBCASE("moved away") { moveTo(f, c, clear); }
+    SUBCASE("deleted") {
+        g.select({c});
+        REQUIRE(g.deleteSelection());
+    }
+    SUBCASE("cut") {
+        g.select({c});
+        REQUIRE(g.cutSelection());
+    }
+    SUBCASE("the two that move together") {
+        // The third faded as the first, which stays, ends. Now it does as the second does.
+        o.set(c, "fade_in", shorter);
+        const double longer = f.item(o.b).fadeOut.length;
+        g.select({o.b, c});
+        const ui::Rect r = f.rectOf(o.b);
+        const float y = r.y + r.h / 2, x = r.x + 24;
+        f.drag({x, y}, {x + 8 * f.beatPx(), y});
+        REQUIRE(f.item(o.b).position == doctest::Approx(o.together + 8));
+        o.check(0, 0);
+        CHECK(f.item(o.b).fadeOut.length == doctest::Approx(longer));
+        CHECK(f.item(c).fadeIn.length == doctest::Approx(longer));
+        return;
+    }
+    f.sync();
+    o.check(o.seconds, o.seconds);
+    CHECK(f.item(o.b).fadeOut.length == 0);
+    CHECK(f.steps() == steps + 1);
 }
 
 TEST_CASE("arrange gestures: what is no crossfade of the program's stays when items part") {
