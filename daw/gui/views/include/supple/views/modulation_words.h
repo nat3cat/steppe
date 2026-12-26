@@ -48,9 +48,6 @@ std::optional<std::string> modulationWarningWords(const model::Session& s, std::
 // command's answer, `warnings`), "" when it has none: the first in full,
 // then how many more ("and 2 more modulations were not copied").
 std::string modulationNote(const model::Session& s, const json::Value& result);
-// modulationNote's words for one of a gesture's commands added to `note`
-// (a space between), for a gesture that runs several.
-void appendModulationNote(std::string& note, const model::Session& s, const json::Value& result);
 // Adds `result`'s warnings to `into`'s ({"warnings": [...]}; `into` is made
 // an object when it is not one), so a gesture of several commands is
 // noted once.

@@ -7,9 +7,12 @@
 #include <utility>
 
 #include "commands/command_helpers.h"
+#include "commands/owner_args.h"
 #include "plugins/fx_presets.h"
 #include "plugins/plugin_inspect.h"
 #include "supple/model/schemas.h"
+#include "supple/model/signal_paths.h"
+#include "supple/model/take_copy.h"
 
 namespace supple::engine {
 namespace {
@@ -50,6 +53,7 @@ struct FxMoveArgs {
 struct FxCopyArgs {
     std::string fx, track, chain = "main";
     std::optional<std::int64_t> index;
+    std::optional<bool> automation;
 };
 
 struct FxCopyResult {
@@ -371,6 +375,58 @@ void addFxMove(cmd::Registry& registry) {
     addChecked(registry, std::move(c));
 }
 
+// Each key route into `source` again, into its copy, unless it would loop there. The copies of the
+// routes join `copies`.
+void copyKeys(Context& ctx, const model::Session& s, Id source, const model::FxChain& to,
+              std::map<Id, Id>& copies) {
+    model::EditTxn& txn = app(ctx).txn();
+    const auto leave = [&](Id route, const std::string& why, const char* reason) {
+        ctx.warn("fx.not_copied",
+                 "the key route " + route.str() + " was not copied with the plug-in: " + why,
+                 "/routes/" + route.str(), reason);
+    };
+    const Id copy = copies.at(source);
+    model::SignalPaths paths(txn.preview(), model::SignalPaths::Scope::All);
+    for (const auto& r : s.routes) {
+        if (r.value->to.fx != source || !r.value->from.track) continue;
+        const Id from = *r.value->from.track;
+        if (to.input) {
+            leave(r.id, "a plug-in in an input chain has no key input", "input");
+        } else if (paths.reaches(to.owner, from)) {
+            leave(r.id,
+                  from == to.owner
+                      ? "it comes from " + from.str() + ", the copy's own track"
+                      : "it comes from " + from.str() + ", which " + to.owner.str() + " feeds",
+                  "cycle");
+        } else {
+            model::Route key = *r.value;
+            key.to.fx = copy;
+            copies[r.id] = txn.create(std::move(key));
+        }
+    }
+}
+
+// What moves `source`, for its copy: key routes, envelopes and modulation.
+void copyAutomation(Context& ctx, const model::Session& s, Id source, Id copy,
+                    const model::FxChain& to) {
+    model::EditTxn& txn = app(ctx).txn();
+    std::map<Id, Id> copies{{source, copy}};
+    copyKeys(ctx, s, source, to, copies);
+    model::copyRoutesInto(s, txn, copies);
+    if (clipKindOfFx(s, source)) {
+        // On a strip they would play once, from the song's start.
+        for (const auto& e : s.envelopes)
+            if (e.value->target.object == source)
+                ctx.warn("fx.not_copied",
+                         "the envelope of " + e.value->target.param +
+                             " was not copied with the plug-in: it counts from the start of its "
+                             "clip",
+                         "/envelopes/" + e.id.str(), "clip");
+        copies.erase(source);
+    }
+    model::copyEnvelopesInto(s, txn, copies);
+}
+
 Result<FxCopyResult> fxCopy(const FxCopyArgs& a, cmd::Context& ctx) {
     auto& app = ctx.service<EngineApp>();
     const auto s = app.view();
@@ -386,6 +442,7 @@ Result<FxCopyResult> fxCopy(const FxCopyArgs& a, cmd::Context& ctx) {
     const Id id = detail::installEffect(app, copy);
     const model::FxChain chain{*target, a.chain == "input"};
     SUPPLE_TRY(model::insertFx(app.txn(), chain, id, a.index));
+    if (*a.automation) copyAutomation(ctx, s, *source, id, chain);
     return FxCopyResult{id.str(), idStrings(model::chainFx(app.txn(), chain))};
 }
 
@@ -397,8 +454,12 @@ void addFxCopy(cmd::Registry& registry) {
         "(default: the end), with the source's options (label, bypass, offline, wet, "
         "isolation, oversampling, parallel, pdc) and its settings as they are now: the "
         "running plugin's own state when the engine has one (editor edits included), else the "
-        "model's patch or state. Not copied: envelopes, key routes into the source, and, "
-        "when the track differs, channel pins. The source stays where it is; "
+        "model's patch or state. Its envelopes, the modulation routes into it and the key routes "
+        "into its sidechain come too, so don't add them again; automation: false leaves them "
+        "out. What the new place can't have is left out with a warning (fx.not_copied, "
+        "modulation.not_copied): a key in an input chain or from a track the copy's track feeds, "
+        "and the envelopes of a clip's effect, which count from the clip's start. Channel pins "
+        "come along only on the same track. The source stays where it is; "
         "use fx.move to move it. One undo step.";
     c.tags = {"fx"};
     c.args =
@@ -409,6 +470,9 @@ void addFxCopy(cmd::Registry& registry) {
             .field("chain", &FxCopyArgs::chain,
                    schema::string().pattern("^(main|input)$", "main or input"))
             .defaultValue(std::string("main"))
+            .field("automation", &FxCopyArgs::automation,
+                   schema::boolean().doc("Bring its envelopes, modulation and key routes too; "
+                                         "default true"))
             .build();
     c.result = schema::object<FxCopyResult>("fx_copy_result")
                    .field("fx", &FxCopyResult::fx)
@@ -420,8 +484,14 @@ void addFxCopy(cmd::Registry& registry) {
     c.examples = {{"Duplicate a plugin at the end of its own chain",
                    j(R"({"fx":"fx_1","track":"tr_1"})"),
                    j(R"({"fx":"<any>","chain":["fx_1","fx_2","<any>"]})"), "song_with_fx"}};
+    // Said in what a branch replays: a step that doesn't say was recorded by a build that copied
+    // the plug-in alone, and has to make the same objects again.
+    c.resolve = [](FxCopyArgs& a, Context& ctx) -> Status {
+        if (!a.automation) a.automation = !app(ctx).history().replaying();
+        return {};
+    };
     c.run = fxCopy;
-    addChecked(registry, std::move(c));
+    addChecked(registry, std::move(c), {.copies = "fx"});
 }
 
 // The state is found by its hash in any kept version, so the log holds no copy of the bytes.

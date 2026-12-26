@@ -789,7 +789,8 @@ A violet **~** marks what is modulated. If nothing moves, the menu says why. A t
 feeds. A plug-in's parameter that doesn't support modulation gets an automation lane first; switches can't be
 modulated.
 
-Copies of tracks, items and clips keep their modulation.
+Copies of tracks, items, clips and plug-ins keep their modulation. A copied plug-in keeps its automation and
+its sidechain too.
 
 ## Rendering
 

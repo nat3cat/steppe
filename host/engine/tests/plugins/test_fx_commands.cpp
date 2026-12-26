@@ -8,6 +8,8 @@
 #include <supple/model/schemas.h>
 #include <supple/test/result.h>
 
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 
 #include "app_rig.h"
@@ -82,6 +84,140 @@ TEST_CASE_FIXTURE(AppRig, "fx.copy takes the running plugin's state, not the mod
     REQUIRE(copy->state);
     CHECK(app->head().blobs.at(*copy->state)->data == live);
     app->stopEngine();  // before the backend goes out of scope
+}
+
+namespace {
+// The `reason`s of a reply's fx.not_copied warnings, in order.
+std::vector<std::string> leftOut(const json::Value& reply) {
+    std::vector<std::string> out;
+    const json::Value* warnings = reply.find("warnings");
+    if (!warnings) return out;
+    for (const json::Value& w : warnings->asArray())
+        if (w.find("code")->asString() == "fx.not_copied")
+            out.push_back(w.find("reason")->asString());
+    return out;
+}
+}  // namespace
+
+TEST_CASE_FIXTURE(AppRig, "fx.copy brings the envelopes and the modulation of the plug-in") {
+    setupFixture(*app, d, "song_with_modulation");
+    run("track.add", R"({"name":"Other"})");
+    run("env.add",
+        R"({"fx":"fx_1","param":"gain","points":[{"beat":0,"value":-12},{"beat":4,"value":0}]})");
+    run("autoitem.add",
+        R"({"env":"en_1","position":8,"length":4,"points":[{"beat":0,"value":-3}]})");
+    const auto version = app->head().version;
+    const model::Session before = app->head();
+    const auto* envelope = before.envelopes.find({model::Kind::Envelope, 1});
+
+    const auto copied = run("fx.copy", R"({"fx":"fx_1","track":"tr_2"})");
+    CHECK_FALSE(copied.find("warnings"));
+    CHECK(app->head().version == version + 1);  // one undo step
+    const model::Id copy = *model::Id::parse(copied.find("fx")->asString());
+    const model::Session& s = app->head();
+    REQUIRE(s.envelopes.size() == 2);
+    const auto& lane = *std::next(s.envelopes.begin());
+    CHECK(lane.value->target.object == copy);
+    CHECK(lane.value->points == envelope->points);
+    REQUIRE(s.autoItems.size() == 2);
+    CHECK(std::next(s.autoItems.begin())->value->envelope == lane.id);
+    REQUIRE(s.modulations.size() == 2);
+    const model::Modulation& route = *std::next(s.modulations.begin())->value;
+    CHECK(route.target == model::EnvTarget{copy, "gain"});
+    CHECK(route.source == before.modulations.begin()->value->source);
+    CHECK(route.depth == 0.25);
+    run("history.undo");
+    CHECK(app->head().envelopes.size() == 1);
+    CHECK(app->head().autoItems.size() == 1);
+    CHECK(app->head().modulations.size() == 1);
+
+    // Only the plug-in and its settings.
+    run("fx.copy", R"({"fx":"fx_1","track":"tr_2","automation":false})");
+    CHECK(app->head().fx.size() == 2);
+    CHECK(app->head().envelopes.size() == 1);
+    CHECK(app->head().modulations.size() == 1);
+}
+
+TEST_CASE_FIXTURE(AppRig, "fx.copy brings the plug-in's keys where they do not loop") {
+    run("track.add", R"({"name":"Kick"})");
+    run("track.add", R"({"name":"Bass"})");
+    run("track.add", R"({"name":"Lead"})");
+    run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.sine"})");
+    run("item.add", R"({"track":"tr_1","bar":1,"notation":"voice k; 1: C4:w"})");
+    run("track.set", R"({"track":"tr_1","parent_send":false})");
+    run("fx.add", R"({"track":"tr_2","plugin":"com.suppleaudio.test.keymix"})");
+    run("route.add", R"({"from":"tr_1","fx":"fx_2","volume_db":-6})");
+    run("env.add",
+        R"({"route":"sd_1","param":"volume","points":[{"beat":0,"value":-6},{"beat":4,"value":-9}]})");
+
+    const auto copied = run("fx.copy", R"({"fx":"fx_2","track":"tr_3"})");
+    CHECK(leftOut(copied).empty());
+    REQUIRE(app->head().routes.size() == 2);
+    const model::Route& key = *std::next(app->head().routes.begin())->value;
+    CHECK(key.from.track == model::Id{model::Kind::Track, 1});
+    CHECK(key.to.fx->str() == copied.find("fx")->asString());
+    CHECK(key.volumeDb == -6);
+    CHECK(app->head().envelopes.size() == 2);  // the key's level
+    // It is heard: the copy plays the key alone, as the original does.
+    const auto peak = [&] {
+        const auto mix = requireValue(app->renderMix({.startSeconds = 0, .endSeconds = 0.5}));
+        float most = 0;
+        for (const float x : mix.audio.channels[0]) most = std::max(most, std::abs(x));
+        return most;
+    };
+    run("fx.remove", R"({"fx":"fx_2"})");
+    CHECK(peak() > 0.01f);
+    run("fx.remove", std::string(R"({"fx":")") + copied.find("fx")->asString() + R"("})");
+    CHECK(peak() == 0.0f);
+    run("history.undo");
+    run("history.undo");
+
+    // Onto the track the key comes from, and onto one that feeds it.
+    CHECK(leftOut(run("fx.copy", R"({"fx":"fx_2","track":"tr_1"})")) ==
+          std::vector<std::string>{"cycle"});
+    run("track.add", R"({"name":"Drums","type":"buss"})");
+    run("fx.add", R"({"track":"tr_4","plugin":"com.suppleaudio.test.keymix"})");
+    const auto fx = app->head().tracks.find({model::Kind::Track, 4})->chain[0].str();
+    run("route.add", R"({"from":"tr_4","fx":"fx_2"})");
+    CHECK(leftOut(run("fx.copy", R"({"fx":"fx_2","track":"tr_2","chain":"input"})")) ==
+          std::vector<std::string>{"input", "input"});
+    run("track.move", R"({"track":"tr_3","parent":"tr_4"})");
+    CHECK(leftOut(run("fx.copy", R"({"fx":"fx_2","track":"tr_3"})")) ==
+          std::vector<std::string>{"cycle"});
+}
+
+TEST_CASE_FIXTURE(AppRig, "fx.copy leaves the envelopes of a clip's plug-in: they count from it") {
+    setupFixture(*app, d, "song_with_clip");
+    const auto take = app->head().clips.begin()->value->activeTake->str();
+    const auto fx =
+        run("fx.add", R"({"take":")" + take + R"(","plugin":"com.suppleaudio.test.gain"})")
+            .find("fx")
+            ->asString();
+    run("env.add", R"({"fx":")" + fx + R"(","param":"gain","points":[{"beat":0,"value":-12}]})");
+    const auto copied = run("fx.copy", R"({"fx":")" + fx + R"(","track":"tr_1"})");
+    CHECK(leftOut(copied) == std::vector<std::string>{"clip"});
+    CHECK(app->head().envelopes.size() == 1);
+}
+
+TEST_CASE_FIXTURE(AppRig, "a recorded fx.copy makes the same objects again") {
+    setupFixture(*app, d, "song_with_modulation");
+    run("env.add", R"({"fx":"fx_1","param":"gain","points":[{"beat":0,"value":-12}]})");
+    const model::Session before = app->head();
+    run("fx.copy", R"({"fx":"fx_1","track":"tr_1"})");
+    const auto* made = app->versions().version(app->head().version);
+    auto steps = made->txn.invocations;
+    REQUIRE(steps.size() == 1);
+    REQUIRE(steps[0].args.find("automation")->asBool());
+    const auto again = [&] {
+        return requireValue(app->history().replay(registry, before, steps, made->id + 1)).session;
+    };
+    CHECK(again().envelopes.size() == 2);
+    CHECK(again().modulations.size() == 2);
+    // One of a build that copied the plug-in alone.
+    steps[0].args.asObject().erase("automation");
+    CHECK(again().fx.size() == 2);
+    CHECK(again().envelopes.size() == 1);
+    CHECK(again().modulations.size() == 1);
 }
 
 TEST_CASE_FIXTURE(AppRig, "fx.describe marks the parameters a modulation route can take") {

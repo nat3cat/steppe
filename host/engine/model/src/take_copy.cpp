@@ -87,10 +87,26 @@ Result<Id> copyTake(const Session& source, EditTxn& txn, Id original, Take copy,
     return fresh;
 }
 
-void copyRoutesInto(const Session& source, EditTxn& txn, const std::map<Id, Id>& fx) {
+void copyEnvelopesInto(const Session& source, EditTxn& txn, const std::map<Id, Id>& copies) {
+    for (const auto& e : source.envelopes) {
+        const auto to = copies.find(e.value->target.object);
+        if (to == copies.end()) continue;
+        Envelope envelope = *e.value;
+        envelope.target.object = to->second;
+        const Id lane = txn.create(std::move(envelope));
+        for (const auto& ai : source.autoItems) {
+            if (ai.value->envelope != e.id) continue;
+            AutomationItem item = *ai.value;
+            item.envelope = lane;
+            txn.create(std::move(item));
+        }
+    }
+}
+
+void copyRoutesInto(const Session& source, EditTxn& txn, const std::map<Id, Id>& copies) {
     for (const auto& e : source.modulations) {
-        const auto to = fx.find(e.value->target.object);
-        if (to == fx.end() || to->first.kind != Kind::Fx) continue;
+        const auto to = copies.find(e.value->target.object);
+        if (to == copies.end()) continue;
         Modulation route = *e.value;
         route.target.object = to->second;
         txn.copiedRoute(txn.create(std::move(route)), e.id);

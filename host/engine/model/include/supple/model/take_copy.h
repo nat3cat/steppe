@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Copying a take with what it owns: its FX, the envelopes on both, and the
-// modulation routes into its FX (ADR-0096).
+// Copying what moves an object along with it: envelopes and modulation routes (ADR-0096). And
+// copying a take with what it owns: its FX, and the envelopes and routes of both.
 #pragma once
 
 #include <map>
@@ -18,13 +18,14 @@ namespace supple::model {
 // after the envelopes, in the originals' id order, and noted on the
 // transaction (EditTxn::copiedRoute) for settleCopiedRoutes.
 Result<Id> copyTake(const Session& source, EditTxn& txn, Id original, Take copy, double shift = 0);
-// Copies each route of `source` whose target is an FX among `fx`'s keys onto
-// that FX's copy, its value: the same source, parameter,
-// depth, enabled and lane, in the originals' id order, each noted on the
-// transaction (EditTxn::copiedRoute) for settleCopiedRoutes. Keys that are
-// not FX are skipped. copyTake's last step (take.add {from} copies through
-// copyTake).
-void copyRoutesInto(const Session& source, EditTxn& txn, const std::map<Id, Id>& fx);
+// Copies the envelopes of `source` on the objects that are keys of `copies`, each with its
+// automation items, onto the object's copy, the value. For objects whose positions are the song's.
+void copyEnvelopesInto(const Session& source, EditTxn& txn, const std::map<Id, Id>& copies);
+// Copies each route of `source` into an object that is a key of `copies` onto the object's copy:
+// the same source, parameter, depth, enabled and lane, in the originals' id order, each noted on
+// the transaction (EditTxn::copiedRoute) for settleCopiedRoutes. copyTake's last step (take.add
+// {from} copies through copyTake).
+void copyRoutesInto(const Session& source, EditTxn& txn, const std::map<Id, Id>& copies);
 // A route a copy could not keep: `reason` is source, cycle or
 // limit; `message` names it, the copy's FX and the remedy.
 struct RouteNotCopied {

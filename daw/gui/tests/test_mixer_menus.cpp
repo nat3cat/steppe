@@ -963,3 +963,30 @@ TEST_CASE("mixer: a frozen print's route cannot be removed; refusals read in the
     CHECK(f.errors.back() == "That modulation is already gone");
     for (const std::string& e : f.errors) CHECK(e.find("_") == std::string::npos);  // no ids
 }
+
+TEST_CASE("mixer: the status line says which key a copied plug-in had to leave") {
+    Fixture f;
+    REQUIRE(f.ok);
+    std::vector<std::string> said;
+    f.notices.onSay = [&](const std::string& text) { said.push_back(text); };
+    const std::string kick = f.addTrack("channel", "Kick"), bass = f.addTrack("channel", "Bass");
+    const std::string duck = f.addFx(bass, "Hickory");
+    model::Route key;
+    key.from.track = *model::Id::parse(kick);
+    key.to.fx = *model::Id::parse(duck);
+    model::Id made;
+    CHECK(f.commands->tryTransact("Key", [&]() -> Status {
+        made = f.app->txn().create(key);
+        return {};
+    }));
+    const auto copy = [&](const std::string& track) {
+        said.clear();
+        CHECK(f.commands->run("fx.copy", json::Value::object({{"fx", duck}, {"track", track}})));
+        return said;
+    };
+    CHECK(copy(bass).empty());
+    CHECK(copy(kick) ==
+          std::vector<std::string>{"The key route " + made.str() +
+                                   " was not copied with the plug-in: it comes from " + kick +
+                                   ", the copy's own track."});
+}

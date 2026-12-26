@@ -2,8 +2,10 @@
 // Copyright (c) 2026 Supple Audio
 #include "shell/ui_commands.h"
 
+#include <cctype>
 #include <utility>
 
+#include "supple/json/get.h"
 #include "supple/views/modulation_words.h"
 
 namespace supple::gui {
@@ -11,6 +13,20 @@ namespace {
 
 std::string named(std::string_view what, const std::string& text) {
     return what.empty() ? text : std::string(what) + ": " + text;
+}
+
+// What a committed edit did besides, or didn't do, for the status line, which puts names for the
+// ids: "" when it said nothing.
+std::string editNote(const model::Session& before, const json::Value& result) {
+    std::string note = views::modulationNote(before, result);
+    const auto say = [&](const std::string& text) { note += (note.empty() ? "" : " ") + text; };
+    for (const json::Value& w : json::items(result, "warnings")) {
+        std::string said = json::text(w, "message");
+        if (json::text(w, "code") != "fx.not_copied" || said.empty()) continue;
+        said[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(said[0])));
+        say(said + ".");
+    }
+    return note;
 }
 
 }  // namespace
@@ -56,9 +72,11 @@ Result<json::Value> UiCommands::tryRun(const std::string& command, json::Value a
     const model::Session before = app_.head();
     auto r = dispatcher_.execute({command, std::move(args), origin});
     if (!r) return views::modulationRefusal(command, std::move(r).error());
-    if (open_ > 0)
-        views::appendModulationNote(note_, before, *r);
-    else if (const std::string note = views::modulationNote(before, *r); !note.empty())
+    if (const std::string note = editNote(before, *r); note.empty())
+        return r;
+    else if (open_ > 0)
+        note_ += (note_.empty() ? "" : " ") + note;
+    else
         notices_.say(note);
     return r;
 }

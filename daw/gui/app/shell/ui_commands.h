@@ -52,8 +52,8 @@ struct Notices {
 };
 
 // The dispatcher as the GUI uses it. A refusal is in the GUI's words
-// (views::modulationRefusal), and what a committed edit did to modulation
-// routes besides (views::modulationNote) is said in the status line. run()
+// (views::modulationRefusal), and what a committed edit did besides, to modulation
+// routes (views::modulationNote) for one, is said in the status line. run()
 // and transact() say a refusal there too (`what` as for Notices::error) and
 // return nothing then; the try… forms leave it to the caller. UI thread only.
 class UiCommands {

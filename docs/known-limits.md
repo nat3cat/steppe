@@ -31,8 +31,7 @@ delete its line.
 
 - Audio warp needs matching takes, straight slopes and an item that is not
   looped.
-- `fx.copy` leaves envelopes and sidechain routes behind. Take FX have no
-  sidechain. There are no FX containers.
+- Take FX have no sidechain. There are no FX containers.
 - Pan automation does nothing in dual pan mode.
 - A take's `pitch` envelope, which only a file can bring, is not played.
 - Projects saved before pan laws could be chosen play louder. Nothing corrects it.

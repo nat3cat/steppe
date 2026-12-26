@@ -28,6 +28,7 @@ std::optional<std::string> copying(std::string_view command) {
     if (command == "track.duplicate") return "Duplicating the track";
     if (command == "launch.commit") return "Committing the performance";
     if (command == "take.add") return "Copying the take";
+    if (command == "fx.copy") return "Copying the plug-in";
     return std::nullopt;
 }
 
@@ -265,11 +266,6 @@ std::string modulationNote(const model::Session& s, const json::Value& result) {
     if (removed == 1) add(removedWords);
     if (removed > 1) add(std::to_string(removed) + " modulation routes went with it.");
     return note;
-}
-
-void appendModulationNote(std::string& note, const model::Session& s, const json::Value& result) {
-    const std::string said = modulationNote(s, result);
-    if (!said.empty()) note += (note.empty() ? "" : " ") + said;
 }
 
 void collectWarnings(json::Value& into, const json::Value& result) {

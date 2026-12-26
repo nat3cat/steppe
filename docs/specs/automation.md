@@ -214,12 +214,14 @@ A route lives as long as its two ends. When an edit removes one, or makes it unf
 send), the route goes too, and `modulation.removed` says which and why.
 
 **A copy keeps its routes**: the same sources, parameters and depths, on the copy's own FX. It hears them at its new
-place in the song. That is so for every command that copies a take or a track. The exceptions:
+place in the song. That is so for every command that copies a take, a track or an FX. `fx.copy` brings the envelopes
+and the key routes into the FX as well, unless `automation: false` asks for the plug-in alone. The exceptions:
 
 - A route that cannot be copied is left out with `modulation.not_copied`; the rest of the copy goes ahead.
 - A copy that would pass the limit is refused whole (`modulation.limit`). A recording is not: it leaves the routes out,
   because a take must never be lost.
-- `fx.copy` copies no routes.
+- `fx.copy` leaves out, with `fx.not_copied`, a key that would loop or that an input chain has no place for, and the
+  envelopes of a clip's FX, whose positions count from the clip's start.
 
 | `reason` of a warning | what happened |
 | --- | --- |

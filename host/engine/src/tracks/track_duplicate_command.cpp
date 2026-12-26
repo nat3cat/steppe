@@ -27,7 +27,7 @@ class TrackCopier {
         SUPPLE_TRY(copyStrip());
         copyRoutes();
         SUPPLE_TRY(copyItems());
-        copyEnvelopes();
+        copyEnvelopesInto(s_, txn_, ids_);
         copyModulation();
         return ids_.at(source_);
     }
@@ -109,39 +109,18 @@ class TrackCopier {
         return {};
     }
 
-    void copyEnvelopes() {
-        for (const auto& e : s_.envelopes) {
-            const auto to = ids_.find(e.value->target.object);
-            if (to == ids_.end()) continue;
-            model::Envelope envelope = *e.value;
-            envelope.target.object = to->second;
-            const Id lane = txn_.create(std::move(envelope));
-            for (const auto& ai : s_.autoItems) {
-                if (ai.value->envelope != e.id) continue;
-                model::AutomationItem item = *ai.value;
-                item.envelope = lane;
-                txn_.create(std::move(item));
-            }
-        }
-    }
-
     // Every modulation route whose target is on the track: its fader, pan and
     // width, its sends' levels, its plug-ins; its takes' plug-ins came with
     // copyTake. Not a send into it or its record input, whose levels are
     // applied elsewhere.
     void copyModulation() {
-        for (const auto& e : s_.modulations) {
-            const Id target = e.value->target.object;
-            const auto to = ids_.find(target);
-            if (to == ids_.end()) continue;
-            if (const model::Route* r =
-                    target.kind == model::Kind::Route ? s_.routes.find(target) : nullptr;
-                r && r->from.track != source_)
-                continue;
-            model::Modulation copy = *e.value;
-            copy.target.object = to->second;
-            txn_.copiedRoute(txn_.create(std::move(copy)), e.id);
-        }
+        auto copies = ids_;
+        std::erase_if(copies, [&](const auto& copy) {
+            const model::Route* r =
+                copy.first.kind == model::Kind::Route ? s_.routes.find(copy.first) : nullptr;
+            return r && r->from.track != source_;
+        });
+        copyRoutesInto(s_, txn_, copies);
     }
 
     EngineApp& app_;

@@ -147,6 +147,7 @@ TEST_CASE(
                                                   {"take.extract", ""},
                                                   {"item.explode-takes", ""},
                                                   {"item.heal", ""},
+                                                  {"fx.copy", "/fx"},
                                                   {"fx.move", ""},
                                                   {"route.add", ""},
                                                   {"route.set", ""},
@@ -216,7 +217,7 @@ TEST_CASE(
     for (const char* copy :
          {"item.paste", "item.duplicate", "item.split", "item.consolidate", "item.add", "clip.add",
           "clip.duplicate", "scene.capture", "scene.insert", "arrangement.build", "track.duplicate",
-          "launch.commit"})
+          "launch.commit", "fx.copy"})
         CHECK_MESSAGE(worded.contains(std::string(copy) + " modulation.limit"), copy);
     CHECK(worded.contains("item.heal item.heal_fx"));
     // The edits that can close a modulation cycle, by the engine's rows
