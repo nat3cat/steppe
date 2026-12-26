@@ -275,6 +275,7 @@ TEST_CASE("played: a cut puts the song's controllers back in a rack played by a 
             }
             b.t.modify<model::Track>(keys, [&](model::Track& x) {
                 x.record.input = input;
+                x.record.armed = true;
                 x.record.monitor = model::Monitor::On;
                 x.chain = chain;
             });
