@@ -156,6 +156,7 @@ TEST_CASE("VST3 fixture notes, latency, and bridge") {
     CHECK(bridged->raw() == nullptr);
     REQUIRE(bridged->setParam(1, 0.2));
     activateAndStart(*bridged);
+    CHECK(bridged->takeProcessRequest());  // what was set before it was active waits for a block
     CHECK_FALSE(bridged->processRequested());
     REQUIRE(bridged->setParam(1, 0.2));
     CHECK(bridged->processRequested());  // queued edit, before any service reply
