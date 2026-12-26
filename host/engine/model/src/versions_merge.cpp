@@ -284,8 +284,15 @@ MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
     std::vector<const Version*> path;
     for (const Version* v = version(src->head); v->id != fork; v = previous(*v)) {
         if (v->parents.empty()) {
-            out.conflicts.push_back(
-                invalid("the fork point is not on the branch's first-parent history", 0, v->id));
+            // The source merged the target, which has gone on: its steps since then can be run
+            // there, but not those of the source here, whose objects are named otherwise.
+            const std::string source(from), target(into);
+            out.conflicts.push_back(invalid(
+                descends(dst.head, fork)
+                    ? source + " has merged " + target + ", which has gone on since: merge " +
+                          target + " into " + source + " again, then " + source + " into " + target
+                    : "the fork point is not on the branch's first-parent history",
+                0, v->id));
             return out;
         }
         path.push_back(v);

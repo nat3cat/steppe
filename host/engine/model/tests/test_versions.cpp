@@ -343,6 +343,31 @@ TEST_CASE("a later merge compares against the branch's own fork state") {
     CHECK(track(vs, "main", "tr_1")->volumeDb == -1.0);
 }
 
+TEST_CASE("a branch that took over main's steps says how it is merged when main went on") {
+    VersionStore vs(Session::create());
+    const auto add = [&](const char* branch, const char* name) {
+        REQUIRE(vs.switchBranch(branch));
+        run(vs, {{"track.add", json::Value::object({{"name", name}})}});
+    };
+    REQUIRE(vs.createBranch("idea", "main"));
+    add("idea", "Idea 1");
+    add("main", "Main 1");
+    REQUIRE(vs.merge("main", "idea", apply, schemas).conflicts.empty());
+    add("idea", "Idea 2");
+    add("main", "Main 2");
+    const auto before = vs.headVersion("main");
+    const auto refused = vs.merge("idea", "main", apply, schemas);
+    REQUIRE(refused.conflicts.size() == 1);
+    CHECK(refused.conflicts[0].message.find("merge main into idea again") != std::string::npos);
+    CHECK(vs.headVersion("main") == before);
+    // And so it is.
+    REQUIRE(vs.merge("main", "idea", apply, schemas).conflicts.empty());
+    CHECK(vs.merge("idea", "main", apply, schemas).conflicts.empty());
+    std::set<std::string> names;
+    for (const auto& e : vs.head("main")->tracks) names.insert(e.value->name);
+    for (const char* name : {"Idea 1", "Idea 2", "Main 1", "Main 2"}) CHECK(names.contains(name));
+}
+
 TEST_CASE("merging a branch into a branch that merged it through another keeps identities") {
     VersionStore vs(Session::create());
     REQUIRE(vs.createBranch("topic", "main"));
