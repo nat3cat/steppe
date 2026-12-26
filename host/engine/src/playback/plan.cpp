@@ -818,6 +818,9 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         // modules', which the rack pool keeps.
         carryStages(n.rackStages, old.rackStages);
         carryStages(n.inputChain, old.inputChain);
+        const auto beside = std::min(n.inputMoreDelay.size(), old.inputMoreDelay.size());
+        for (std::size_t c = 0; c < beside; ++c)
+            carryDelay(n.inputMoreDelay[c], old.inputMoreDelay[c]);
         carryStages(n.chain, old.chain);
         carryMoved(n.inputChain, old.chain);
         carryMoved(n.chain, old.inputChain);

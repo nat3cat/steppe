@@ -572,7 +572,8 @@ TEST_CASE("input FX process the armed input: monitored and recorded, aligned wit
 TEST_CASE("input FX: an input of four channels is recorded whole, and pins reach all of it" *
           doctest::description("rt")) {
     // Two tracks on the same four inputs, a ramp with each channel louder than the last; one of
-    // them has input FX. Its file is compared with the other's.
+    // them has input FX. Its file is compared with the other's, also when an edit replaces the
+    // plan during the take.
     struct Case {
         const char* plugin;
         model::PinMap pins;
@@ -589,9 +590,12 @@ TEST_CASE("input FX: an input of four channels is recorded whole, and pins reach
         {kGain, {{3, 4}, {3, 4}, {}}, {g, g, g, g}, 2, model::PinMap{{3, 4}, {1, 2}, {}}},
     };
     for (const Case& x : cases)
-        for (const EngineOptions& options : {kInCallback, EngineOptions{}}) {
+        for (int run = 0; run < 4; ++run) {
+            const EngineOptions options = run % 2 ? EngineOptions{} : kInCallback;
+            const bool replaced = run >= 2;
             CAPTURE(x.pins.in.size());
             CAPTURE(x.from);
+            CAPTURE(replaced);
             INFO("anticipative " << options.anticipative);
             const model::Session base = monitoring(synthSession(0.0), model::Monitor::Off);
             model::EditTxn t(base, 3);
@@ -637,7 +641,14 @@ TEST_CASE("input FX: an input of four channels is recorded whole, and pins reach
                                          {processed, {0, 1, 2, 3}, dir.path / "processed.wav", {}}})
                         .ok());
             engine.play();
-            runCycles(engine, backend, options, 100, 256);
+            runCycles(engine, backend, options, 50, 256);
+            if (replaced) {
+                model::EditTxn edit(s, 4);
+                engine_fixture::addChannel(edit, model::StripType::Channel);
+                REQUIRE(engine.load(requireValue(edit.commit())));
+                if (options.anticipative) REQUIRE(engine.awaitPlan(10));
+            }
+            runCycles(engine, backend, options, 50, 256);
             auto takes = engine.stopRecording();
             engine.stop();
             REQUIRE(takes);
