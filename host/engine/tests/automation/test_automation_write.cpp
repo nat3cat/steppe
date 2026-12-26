@@ -282,6 +282,55 @@ TEST_CASE_FIXTURE(Performing, "a seek in a latch pass leaves what it jumps over"
     plays(6.5, 7, -30);
 }
 
+TEST_CASE_FIXTURE(Performing, "behind the stop of a latch or a write pass the old curve plays on") {
+    for (const std::string mode : {"latch", "write"})
+        for (
+            const char* curve :
+            {R"([{"beat":0,"value":-6},{"beat":2,"value":0,"shape":"slow"},{"beat":16,"value":-40}])",
+             R"([{"beat":0,"value":-6}])"}) {
+            CAPTURE(mode);
+            CAPTURE(curve);
+            Performing rig;
+            rig.lane120(curve);
+            rig.run("transport.stop");
+            rig.run("env.set", R"({"env":"en_1","mode":")" + mode + "\"}");
+            const auto before = rig.points(lane);
+            rig.run("transport.play");
+            rig.play(1);
+            rig.run("track.set", R"({"track":"tr_1","volume_db":-20})");
+            rig.play(1);
+            rig.run("transport.stop");
+            if (mode == "latch")
+                rig.playsAs(before, 0, 1 - kEdge);
+            else
+                rig.plays(0, 1 - kEdge, 0);  // the fader's own level
+            rig.plays(1, 2, -20);
+            rig.playsAs(before, 2 + kEdge, 10, 0.041);
+        }
+}
+
+TEST_CASE_FIXTURE(Performing, "a switch is as it was drawn again behind the stop of a pass") {
+    for (const char* mode : {"latch", "write"}) {
+        CAPTURE(mode);
+        Performing rig;
+        rig.run("track.add");
+        rig.run(
+            "env.add",
+            R"({"track":"tr_1","param":"mute","points":[{"beat":0,"value":0,"shape":"square"},{"beat":12,"value":1,"shape":"square"},{"beat":16,"value":0}]})");
+        rig.run("env.set", std::string(R"({"env":"en_1","mode":")") + mode + "\"}");
+        const auto before = rig.points(lane);
+        rig.start();
+        rig.run("transport.play");
+        rig.play(1);
+        rig.run("track.set", R"({"track":"tr_1","mute":true})");
+        rig.play(1);
+        rig.run("transport.stop");
+        rig.plays(0, 1 - kEdge, 0);
+        rig.plays(1, 2, 1);
+        rig.playsAs(before, 2 + kEdge, 10);
+    }
+}
+
 TEST_CASE_FIXTURE(Performing, "undo while a control is touched forgets the touch") {
     lane120(R"([{"beat":0,"value":-6},{"beat":8,"value":-10}])");
     const auto before = points(lane);
@@ -397,11 +446,13 @@ TEST_CASE("a recording is a pass of a lane in write mode, as playing is") {
     f.run("transport.stop");
     // Nobody moved the fader: the pass wrote where it stood over what was there.
     const auto written = f.points({model::Kind::Envelope, 1});
-    REQUIRE(written.size() == 3);
+    REQUIRE(written.size() == 4);
     CHECK(written[0].value == -20);
     CHECK(written[1].pos == doctest::Approx(2));
     CHECK(written[1].value == -20);
+    CHECK(written[2].pos < 2.01);
     CHECK(written[2].value == -6);
+    CHECK(written[3] == model::EnvPoint{8, -6});
 }
 
 TEST_CASE_FIXTURE(Performing, "a pass leaves what is frozen as it is and writes the rest") {

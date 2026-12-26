@@ -208,11 +208,13 @@ TEST_CASE("write mode writes a plug-in's own value from where the pass begins") 
     backend.run(50);
     rig.run("transport.stop");
     const auto& points = rig.app->head().envelopes.find(env)->points;
-    REQUIRE(points.size() == 3);
+    REQUIRE(points.size() == 4);
     CHECK(points[0] == model::EnvPoint{0, -6});
     CHECK(points[1].value == -6);
     CHECK(points[1].pos == doctest::Approx(2));  // a second at 120 bpm
-    CHECK(points[2] == model::EnvPoint{16, -20});
+    CHECK(points[2].pos < 2.01);                 // and the curve again
+    CHECK(points[2].value == doctest::Approx(-20));
+    CHECK(points[3] == model::EnvPoint{16, -20});
     // What was heard is what is written.
     rig.run("env.set", R"({"env":"en_1","mode":"read"})");
     rig.run("transport.play");

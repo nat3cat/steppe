@@ -362,11 +362,9 @@ std::vector<Id> AutomationWriter::played(double seconds) {
 
 Status AutomationWriter::finishPass(double seconds) {
     if (!engine_) return {};
-    auto envelopes = played(seconds);
-    const Status finished = finish(std::move(envelopes), [&](Id id, Written& w) {
-        const bool touch = history_.head().envelopes.find(id)->mode == model::EnvMode::Touch;
+    const Status finished = finish(played(seconds), [&](Id id, Written& w) {
         rest(id, w, seconds);
-        if (touch) leave(id, w);
+        leave(id, w);
     });
     pass_.clear();
     return finished;

@@ -165,17 +165,19 @@ TEST_CASE_FIXTURE(
     CHECK(vol[2].pos > 0.4);
     CHECK(vol[4].pos > vol[2].pos + 0.4);
     CHECK(vol[5].pos >= stopBeat - 1e-6);
-    // Latch: holds the last value to where the transport stopped.
+    // Latch: holds the last value to where the transport stopped, and the level again from there.
     const auto pan = points("en_2");
-    REQUIRE(pan.size() == 6);
-    CHECK(pan.back().value == doctest::Approx(40));
-    CHECK(pan.back().pos >= stopBeat - 1e-6);
-    CHECK(pan.back().pos > pan[pan.size() - 2].pos);
+    REQUIRE(pan.size() == 7);
+    CHECK(pan[5].value == doctest::Approx(40));
+    CHECK(pan[5].pos >= stopBeat - 1e-6);
+    CHECK(pan[5].pos > pan[4].pos);
+    CHECK(pan[6].value == 0);
     // A plugin parameter set through fx.param.set is recorded too (in its unit).
     const auto gain = points("en_3");
-    REQUIRE(gain.size() == 4);  // start, hold, -12 dB, held to the stop
+    REQUIRE(gain.size() == 5);  // start, hold, -12 dB, held to the stop, back
     CHECK(gain[2].value == doctest::Approx(-12));
-    CHECK(gain.back().value == doctest::Approx(-12));
+    CHECK(gain[3].value == doctest::Approx(-12));
+    CHECK(gain[4].value == doctest::Approx(gain[1].value));
     // The stop's completion is one undo step of its own.
     auto history = run("history.list");
     CHECK(history["versions"].at(0).find("label")->asString() ==

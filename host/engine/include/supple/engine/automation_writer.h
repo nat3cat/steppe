@@ -52,8 +52,8 @@ class AutomationWriter final : public EditHistory::Companion {
     // Undo, redo or another branch in mid-pass: what was written belongs to the version left
     // behind, so the pass starts again where the transport is.
     void restartPass();
-    // Writes every control in the pass where it rests up to `seconds`, and lets go of the touched
-    // ones there, as one step ("Automation written").
+    // Writes every control in the pass where it rests up to `seconds`, and lets go of it there, as
+    // one step ("Automation written").
     Status finishPass(double seconds);
     void dropPass() { pass_.clear(); }  // it ends without having played
     // A seek in mid-pass: what is written ends at `from` and goes on at `to`.

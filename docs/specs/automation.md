@@ -127,7 +127,8 @@ that envelope and make one undo step for each gesture. Times are kept in seconds
 own unit when they are stored, so a pass across a tempo change lands where it was heard. If the tempo is edited in the
 middle of a pass, it goes on at the beat it had reached, with the song.
 
-**A touch changes only the stretch it was held for.** Around that stretch the old curve plays as it did:
+**A pass changes only the stretch it wrote**: a touch the time it was held, latch and write mode up to the stop. Around
+that stretch the old curve plays as it did:
 
 - The stretch begins with a step from the curve's value to the control's and ends with a step back, each
   1/1000 beat wide. A segment that a stretch cuts keeps its course: `model::EnvCurve::piece` splits a curved one
@@ -138,7 +139,8 @@ middle of a pass, it goes on at the beat it had reached, with the song.
   a control held through a loop writes the loop, and what lies outside it stays.
 - Letting go belongs to the drag's undo step, or is a step of its own where nothing was dragged (a learned
   controller, a command).
-- In latch and write the last value stays up to the stop, and from there the curve goes to its next old point.
+- In latch and write the last value stays up to the stop, and the curve steps back there. A switch is what it was drawn
+  as again, and a lane with one point has its old level.
 - Write mode begins with the pass, at the value the control has itself, whether anybody moves it or not. A plug-in's
   parameter is first given that value back (`InstancePool::takeBack`). A recording is a pass too.
 - What a freeze has printed or locked is left as it is: a frozen track's effects, its racks' knobs and what other tracks
