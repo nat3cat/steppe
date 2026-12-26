@@ -63,9 +63,9 @@ def write(run):
             run("chord.set", at=start+5*j, symbol=chord)
     for beat, chord in ((53, "Eb7"), (68, "A7"), (88, "A7"), (148, "A7")):
         run("chord.set", at=beat, symbol=chord)
-    run("fx.add", track="tr_0", plugin="Hickory",
+    run("fx.add", track="tr_0", plugin="com.suppleaudio.hickory",
         patch=dict(params=dict(width=143, bass_mono=True, mono_below=108)))
-    run("fx.add", track="tr_0", plugin="Treeline",
+    run("fx.add", track="tr_0", plugin="com.suppleaudio.treeline",
         patch=dict(params=dict(gain=5.5, ceiling=-1.36, release=91)))
 
     hands = run("track.add", name="The clap", color="#efad66")["track"]
