@@ -15,7 +15,8 @@ enum class AudioAtTempo : std::uint8_t { Keep, Stretch };
 
 schema::Schema<AudioAtTempo> audioAtTempoSchema();
 // After the edit in the app's transaction changed the tempo map of `before`: stretches the audio
-// (model::followTempo), or warns (tempo.audio) of what no longer lasts as long as its item.
+// (model::followTempo), or warns (tempo.audio) of what no longer lasts as long as its item. Warp
+// peers that it leaves apart are none any more, with a warning too.
 void followNewTempo(cmd::Context& ctx, const model::Session& before, AudioAtTempo audio);
 
 }  // namespace supple::engine

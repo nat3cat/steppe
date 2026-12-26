@@ -32,5 +32,8 @@ struct TempoFollowed {
 TempoFollowed followTempo(EditTxn& t, const Session& before);
 // The items and clips it would stretch, untouched.
 std::vector<Id> offTempo(const EditTxn& t, const Session& before);
+// Warp peers that the tempo leaves apart, since some are placed in beats and some in time: each
+// stays with those that are still where it is. Their items, in order.
+std::vector<Id> partPeers(EditTxn& t);
 
 }  // namespace supple::model

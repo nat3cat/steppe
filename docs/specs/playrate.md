@@ -148,7 +148,8 @@ of more files, the rest go through another. Takes belong together in three ways:
 
 - **A warp bundle** (`warp_peers`), as `audio.quantize` makes them. Its items span the same time through one map, and are
   edited together. Peers that loop have audio of the same length. When an edit copies a whole bundle and leaves the
-  copies alike, as a split does, they are a bundle too.
+  copies alike, as a split does, they are a bundle too. A new tempo parts those that are placed in beats from those
+  that are placed in time.
 - **One recording.** Files that were recorded together say so in their media source (`recording`). Their takes are
   stretched together wherever they play at one speed and pitch and, if they have markers, through a map of one shape. A
   take that gets another speed goes its own way. Steppe names what it [recorded](recording.md#placing-a-take) and what an

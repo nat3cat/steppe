@@ -259,6 +259,35 @@ TEST_CASE("takes that are warped together are stretched together") {
     CHECK(h.sourceAt(1.5) == doctest::Approx(.8));
 }
 
+TEST_CASE("of takes that are warped together, those placed in time part from those in beats") {
+    const char* audio = "stretch";
+    std::string base = "time";
+    SUBCASE("which are stretched") {}
+    SUBCASE("which keep their speed") { audio = "keep"; }
+    SUBCASE("which last in seconds") { base = "beats_position"; }
+    Song h;
+    h.run("take.hits.set", R"({"take":"tk_2","positions":[0.3,0.8]})");
+    h.run("track.add");
+    h.run("item.paste", R"({"items":[{"item":"it_2","track":"tr_2","position":0},
+                                     {"item":"it_2","track":"tr_2","position":0},
+                                     {"item":"it_2","track":"tr_2","position":0}]})");
+    h.run("audio.quantize", R"({"items":["it_2","it_3","it_4","it_5"],"grid":0.25})");
+    h.run("item.set", R"({"item":"it_4","timebase":")" + base + "\"}");
+    REQUIRE(h.take(4).warpPeers.size() == 4);
+    const auto markers = h.take(4).stretchMarkers;
+    // A tempo that moves none of them leaves them as they are.
+    h.tempo(R"([{"beat":0,"bpm":120}])", audio);
+    REQUIRE(h.take(4).warpPeers.size() == 4);
+    const auto result = h.tempo(R"([{"beat":0,"bpm":100}])", audio);
+    CHECK(h.take(4).warpPeers.empty());
+    CHECK(h.take(4).stretchMarkers == markers);
+    const std::vector<model::Id> rest = {{Kind::Take, 2}, {Kind::Take, 3}, {Kind::Take, 5}};
+    for (std::uint32_t n : {2, 3, 5}) CHECK(h.take(n).warpPeers == rest);
+    const json::Value& said = result.find("warnings")->asArray().back();
+    CHECK(said.find("code")->asString() == "tempo.audio");
+    CHECK(said.find("message")->asString().starts_with("it_2, it_3, it_4, it_5 are no longer"));
+}
+
 TEST_CASE("without the argument audio keeps its speed, and the answer names what no longer fits") {
     Song h;
     h.run("item.add", R"({"track":"tr_1","position":8,"notation":"voice a; 1: C4:w"})");

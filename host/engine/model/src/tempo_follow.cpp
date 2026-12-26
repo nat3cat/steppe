@@ -6,11 +6,13 @@
 #include <cmath>
 #include <map>
 #include <numeric>
+#include <set>
 #include <string_view>
 #include <utility>
 
 #include "supple/model/audio_warp.h"
 #include "supple/model/launcher.h"
+#include "supple/model/take_owner.h"
 
 namespace supple::model {
 namespace {
@@ -423,6 +425,36 @@ TempoFollowed followTempo(EditTxn& t, const Session& before) {
             out.beyond.push_back(id);
     }
     return out;
+}
+
+std::vector<Id> partPeers(EditTxn& t) {
+    const Session now = t.preview();
+    const TakeOwners owners(now);
+    std::set<Id> parted;
+    for (const auto& e : now.takes) {
+        const auto& peers = e.value->warpPeers;
+        if (peers.empty() || peers.front() != e.id) continue;
+        std::vector<std::vector<Id>> groups;
+        const auto alike = [&](Id a, Id b) {
+            return warpAlike(now, *now.items.find(*owners.of(a)), *now.takes.find(a),
+                             *now.items.find(*owners.of(b)), *now.takes.find(b));
+        };
+        for (Id peer : peers) {
+            const auto with = std::ranges::find_if(
+                groups, [&](const auto& group) { return alike(group.front(), peer); });
+            if (with == groups.end())
+                groups.push_back({peer});
+            else
+                with->push_back(peer);
+        }
+        if (groups.size() == 1) continue;
+        for (auto& group : groups) {
+            for (Id peer : group) parted.insert(*owners.of(peer));
+            const std::vector<Id> left = group.size() > 1 ? group : std::vector<Id>{};
+            for (Id peer : group) t.modify<Take>(peer, [&](Take& take) { take.warpPeers = left; });
+        }
+    }
+    return {parted.begin(), parted.end()};
 }
 
 }  // namespace supple::model

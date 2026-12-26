@@ -22,15 +22,8 @@ std::string named(const std::vector<model::Id>& ids) {
     return out;
 }
 
-}  // namespace
-
-schema::Schema<AudioAtTempo> audioAtTempoSchema() {
-    return schema::enumeration<AudioAtTempo>(
-        {{AudioAtTempo::Keep, "keep"}, {AudioAtTempo::Stretch, "stretch"}});
-}
-
-void followNewTempo(cmd::Context& ctx, const model::Session& before, AudioAtTempo audio) {
-    model::EditTxn& t = ctx.service<EngineApp>().txn();
+void followOrWarn(cmd::Context& ctx, model::EditTxn& t, const model::Session& before,
+                  AudioAtTempo audio) {
     if (audio == AudioAtTempo::Keep) {
         if (const auto off = model::offTempo(t, before); !off.empty())
             ctx.warn(
@@ -53,6 +46,24 @@ void followNewTempo(cmd::Context& ctx, const model::Session& before, AudioAtTemp
                  "the audio of " + named(followed.beyond) +
                      " cannot be stretched that far and plays at the speed it had",
                  "/audio", "a take plays at 0.01 to 100 times its speed");
+}
+
+}  // namespace
+
+schema::Schema<AudioAtTempo> audioAtTempoSchema() {
+    return schema::enumeration<AudioAtTempo>(
+        {{AudioAtTempo::Keep, "keep"}, {AudioAtTempo::Stretch, "stretch"}});
+}
+
+void followNewTempo(cmd::Context& ctx, const model::Session& before, AudioAtTempo audio) {
+    model::EditTxn& t = ctx.service<EngineApp>().txn();
+    followOrWarn(ctx, t, before, audio);
+    if (const auto parted = model::partPeers(t); !parted.empty())
+        ctx.warn("tempo.audio",
+                 named(parted) +
+                     " are no longer warped together: they have different timebases, "
+                     "so the tempo moves only some",
+                 "/audio", "set one timebase for all of them (item.set) before the tempo");
 }
 
 }  // namespace supple::engine
