@@ -252,7 +252,12 @@ TEST_CASE("the start of a loop is there before it comes round" * doctest::descri
     SlowDisk disk("supple-disk-loop-");
     for (const How& executor : kExecutors) {
         INFO(executor.name);
-        const auto s = session(disk.folder.path, {{"a.wav", 9}, {"b.wav", 9, executor.live}});
+        const auto sounds = session(disk.folder.path, {{"a.wav", 9}, {"b.wav", 9, executor.live}});
+        // All wait for a late effect: each pass ends that much after the transport's wrap.
+        model::EditTxn t(sounds, sounds.version + 1);
+        engine_fixture::addFx(t, engine_fixture::addChannel(t),
+                              engine_fixture::fxOf("com.suppleaudio.test.gain", true));
+        const auto s = t.commit().value();
         const auto start = [&](Player& player) {
             REQUIRE(player.engine.load(s, disk.folder.path));
             player.engine.setLoop(2.001, 7.003, true);
@@ -272,6 +277,7 @@ TEST_CASE("the start of a loop is there before it comes round" * doctest::descri
         disk.open(true);
         player.playTo(12, &disk);
         CHECK(player.engine.diskMisses() == 0);
+        CHECK(disk.reader->stats().gaps == 0);
         checkSame(player.heard, {held.heard[0], held.heard[1]},
                   static_cast<std::size_t>(12 * kRate));
     }
