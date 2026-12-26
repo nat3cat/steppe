@@ -83,7 +83,8 @@ they play over a stretch somewhere else, as an item over it goes (`model::Automa
 - **Everything is read before anything is laid down**, so items that overlap and a move by less than its own length take
   each point once. Stretches that touch and go the same way are one.
 - **Nothing else changes.** Where a stretch was, the curve goes straight from the value at its one edge to that at the
-  other. Where it is laid, the lane steps into it and back out. A segment that an edge cuts keeps its course.
+  other. Where it is laid, the lane steps into it and back out. A segment that an edge cuts keeps its course. A point at
+  an edge that is on its neighbours' line anyway is left out, so an item that is moved back leaves no trace.
 - The automation items that lie wholly inside go along. A lane with one point is a level and stays.
 - **Automation items make room where it is laid.** One inside goes, one that reaches in is cut at the edge, and one that
   reaches over both leaves a part on either side. What is left plays what it did: a loop keeps its whole passes, and a

@@ -72,6 +72,35 @@ bool flat(const Points& points, double value) {
                        [&](const EnvPoint& p) { return p.value == value; });
 }
 
+// Two values of a curve that differ only by how they were reckoned.
+bool same(double a, double b, double scale) { return std::abs(a - b) <= 1e-9 * std::abs(scale); }
+
+// Whether the curve plays the same without a point: `before` and `next` are its neighbours, null at
+// an end of the curve, which is held from there.
+bool idle(const EnvPoint* before, const EnvPoint& p, const EnvPoint* next, const auto& curveOf) {
+    const auto level = [&](const EnvPoint* other) {
+        return !other || same(other->value, p.value, p.value);
+    };
+    if (level(before) && level(next)) return true;
+    if (!before || !next || before->shape != p.shape) return false;
+    if (p.shape == PointShape::Square) return level(before);
+    if (p.shape != PointShape::Linear) return false;
+    const Points line{*before, *next};
+    return same(curveOf(line).before(p.pos, 0), p.value,
+                std::max(std::abs(before->value), std::abs(next->value)));
+}
+
+// The edges of a stretch that automation was taken from or laid on: a point there that the curve
+// around it passes anyway goes, or each place would keep two for good. One stays, as the level.
+void smooth(Points& points, double edge, const auto& curveOf) {
+    for (auto p = firstFrom(points, edge); p != points.end() && p->pos == edge;) {
+        if (points.size() == 1) return;
+        const EnvPoint* before = p == points.begin() ? nullptr : &*std::prev(p);
+        const EnvPoint* next = std::next(p) == points.end() ? nullptr : &*std::next(p);
+        p = idle(before, *p, next, curveOf) ? points.erase(p) : std::next(p);
+    }
+}
+
 bool within(const AutomationItem& item, double from, double to) {
     return item.position >= from - kSame && item.position + item.length <= to + kSame;
 }
@@ -156,6 +185,16 @@ double AutomationMove::position(const Lane& lane, double beat) const {
                    lane.envelope.timebase == Timebase::Time ? s_.timeMap->secondsAt(beat) : beat);
 }
 
+void AutomationMove::smoothEdges(const Lane& l, std::vector<EnvPoint>& points, double a,
+                                 double b) const {
+    const auto curveOf = [&](const Points& line) {
+        return EnvCurve(line, *s_.timeMap, l.envelope.timebase,
+                        scaleFor(scaleOf_, l.envelope.target));
+    };
+    smooth(points, a, curveOf);
+    smooth(points, b, curveOf);
+}
+
 AutomationMove::Lane& AutomationMove::lane(const EnvTarget& target) {
     for (const auto& known : lanes_)
         if (known->envelope.target == target) return *known;
@@ -190,6 +229,7 @@ void AutomationMove::clear(const EnvTarget& target, double start, double end) {
                               ? PointShape::Square
                               : PointShape::Linear;
     before.insert(before.end(), after.begin(), after.end());
+    smoothEdges(l, before, a, b);
     if (before == points) return;
     points = std::move(before);
     l.changed = true;
@@ -232,9 +272,9 @@ std::vector<AutomationItem> AutomationMove::behind(const Lane& l, const Automati
     rest.loop = false;
     rest.pool = 0;
     rest.amplitude = 1;
-    rest.points = EnvCurve(points, *s_.timeMap, Timebase::Beats,
-                           scaleFor(scaleOf_, l.envelope.target))
-                      .piece(start, passEnd);
+    rest.points =
+        EnvCurve(points, *s_.timeMap, Timebase::Beats, scaleFor(scaleOf_, l.envelope.target))
+            .piece(start, passEnd);
     for (EnvPoint& p : rest.points) p.pos -= start;
     return out;
 }
@@ -314,6 +354,7 @@ void AutomationMove::lay(const AutomationPiece& piece, double at) {
     }
     append(before, middle);
     append(before, after);
+    smoothEdges(l, before, a, b);
     points = std::move(before);
     l.changed = true;
 }

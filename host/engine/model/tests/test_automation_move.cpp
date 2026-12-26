@@ -301,3 +301,54 @@ TEST_CASE("an automation item that moves onto another one takes its place") {
     CHECK(song.session.autoItems.size() == 2);
     CHECK(song.session.autoItems.find(moves)->length == doctest::Approx(2));
 }
+
+TEST_CASE("automation that comes and goes leaves no points where the curve is as it was") {
+    const auto wander = [](Song& song, double from, double to) {
+        for (const double at : {to, from, to + 7, from + 1, from}) {
+            song.move({song.track, from, from + 4}, at, false, song.track);
+            from = at;
+        }
+    };
+    for (const auto timebase : {Timebase::Beats, Timebase::Time}) {
+        CAPTURE(timebase == Timebase::Time);
+        for (const auto& around : {std::vector<EnvPoint>{{0, -10}, {40, -10}},
+                                   {{0, -20}, {40, 0}},  // across the tempo change
+                                   {{0, -4, PointShape::Square}, {40, -8}}}) {
+            Song song;
+            const Id env = song.envelope(around, timebase);
+            const auto before = song.session.envelopes.find(env)->points;
+            song.edit([&](EditTxn& txn) {  // a ride over beats 4 to 8
+                const Session was = song.session;
+                AutomationMove move(was, {});
+                move.lay({{song.track, "volume"},
+                          Timebase::Beats,
+                          4,
+                          {{0, -30}, {2, -1}, {4, -30}},
+                          {},
+                          {}},
+                         4);
+                move.commit(txn);
+                return Id{};
+            });
+            const auto once = song.session.envelopes.find(env)->points;
+            // (A curve that holds until its next point needs none where the ride begins.)
+            CHECK(once.size() ==
+                  before.size() + (around.front().shape == PointShape::Square ? 4 : 5));
+            wander(song, 4, 20);
+            const auto& points = song.session.envelopes.find(env)->points;
+            REQUIRE(points.size() == once.size());
+            for (std::size_t i = 0; i < points.size(); ++i) {
+                CHECK(points[i].pos == doctest::Approx(once[i].pos));
+                CHECK(points[i].value == doctest::Approx(once[i].value));
+                CHECK(points[i].shape == once[i].shape);
+            }
+            song.move({song.track, 4, 8}, std::nullopt, false, song.track);
+            CHECK(song.session.envelopes.find(env)->points.size() == before.size());
+        }
+    }
+    // A lane that had nothing but the ride is a level again.
+    Song song;
+    const Id env = song.envelope({{4, -30}, {4, -20}, {6, -1}, {8, -20}, {8, -30}});
+    song.move({song.track, 4, 8}, 20, false, song.other);
+    CHECK(levelEnvelope(song.session, env));
+}
