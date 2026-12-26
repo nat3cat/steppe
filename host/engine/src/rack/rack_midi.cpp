@@ -295,7 +295,7 @@ Status prepareSend(const Plan& p, Node& node, Edge& edge, MidiRoom& room) {
 
 void reserveFeeds(RackNode& rack, std::size_t capacity, std::uint32_t block) {
     for (auto& feed : rack.notes) {
-        feed.block.reserve(feed.block.capacity() + capacity + PlayerControls::kCount);
+        feed.block.reserve(feed.block.capacity() + capacity + RestingControllers::kCount);
         feed.sortScratch.reserve(feed.block.capacity());
         feed.order.prepare(feed.block.capacity(), block);
     }
