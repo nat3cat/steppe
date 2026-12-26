@@ -457,9 +457,11 @@ void HardwareMidiRuntime::collectRoute(HardwareRoute& route, const Node& source,
         state.started = true;
         state.muted = silent;
         if (rack) {
+            // A stop ends the notes of a rack that nobody plays. It starts afresh, so nothing else
+            // would, where the port has not done it already.
             for (; next < rack->count && rack->events[next].midi.frame == f; ++next) {
                 const auto& e = rack->events[next].midi;
-                if (playing || source.heard)
+                if (playing || source.heard || !state.reset)
                     play(convert(f, {e.status, e.data1, e.data2}, state.key.from), false, -1);
             }
             continue;

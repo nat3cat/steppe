@@ -120,7 +120,8 @@ work while no port needs it. Monitoring gets later by as much.
 - On a seek or stop, onsets from the timeline are thrown away. Notes played live stay, and so do releases.
 - Where `reset_on_stop` is on, the route then ends its notes, lets go of the sustain pedal and sends all-notes-off on the
   channels it used. Where it is off, notes of the timeline ring on until their own release; only the end of the
-  engine ends them. A start inside such a note goes on with it.
+  engine ends them. A start inside such a note goes on with it. A rack's Note Out ends its notes all the same, since a
+  rack begins afresh.
 - Switching a port off ends its notes with the next block, ahead of everything rendered in advance.
 - Muting a route, its track or its VCA works without a new plan, as on every other send.
 

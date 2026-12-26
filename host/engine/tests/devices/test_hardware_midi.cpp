@@ -403,6 +403,54 @@ TEST_CASE("hardware MIDI: what is played into a rack reaches an output while sto
     }
 }
 
+TEST_CASE("hardware MIDI: a stop ends what a rack's Note Out holds, on every port") {
+    // The rack begins afresh with the next start, so nothing else would end it.
+    for (bool anticipative : {false, true})
+        for (bool reset : {false, true}) {
+            CAPTURE(anticipative);
+            CAPTURE(reset);
+            Session base(model::Tap::PreFx, false, false);
+            model::EditTxn edit(base.value, 2);
+            const auto rack = edit.create(model::Rack{base.track, "Hardware rack"});
+            auto module = [&](std::string_view type) {
+                model::RackModule m;
+                m.rack = rack;
+                m.type = std::string(type);
+                m.version = "1.0.0";
+                return edit.create(m);
+            };
+            const auto notes = module(model::kNotesModule), out = module(model::kNotesOutModule);
+            edit.modify<model::RackModule>(out, [](auto& m) { m.params["channel"] = 3; });
+            for (const auto* port : {"pitch", "gate", "velocity"})
+                edit.create(model::Cable{{notes, port}, {out, port}, std::nullopt, ""});
+            edit.modify<model::Route>(base.route, [&](auto& r) {
+                r.from = {};
+                r.from.module = out;
+            });
+            const auto s = requireValue(edit.commit());
+            auto pool = makePool();
+            MediaCache media;
+            DummyBackend backend({.midiOutputPorts = {"Synth"}});
+            Engine engine(pool, media,
+                          {.anticipative = anticipative,
+                           .renderBlock = 64,
+                           .renderAheadMs = 10,
+                           .workers = 0});
+            REQUIRE(engine.start(backend, {.blockSize = 64, .midiOutputs = true}));
+            engine.setMidiPreferences({}, outputSettings(0, true, reset));
+            REQUIRE(engine.load(s));
+            engine.play();
+            run(engine, backend, anticipative, 10);
+            REQUIRE(events(backend, 0x94).size() == 1);
+            CHECK(events(backend, 0x84).empty());
+            engine.pause();
+            run(engine, backend, anticipative, 100);
+            CHECK(events(backend, 0x84).size() == 1);
+            CHECK(events(backend, 0x94).size() == 1);
+            engine.stop();
+        }
+}
+
 TEST_CASE("hardware MIDI: route and source mute automation follow compensated MIDI time") {
     for (bool anticipative : {false, true})
         for (bool sourceMute : {false, true}) {
