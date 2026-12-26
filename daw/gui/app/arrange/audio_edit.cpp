@@ -66,8 +66,11 @@ std::string importNote(const json::Value& result) {
     std::string out;
     if (const json::Value* warnings = result.find("warnings"); warnings && warnings->isArray())
         for (const json::Value& w : warnings->asArray()) {
-            if (!w.isString() || w.asString().empty()) continue;
-            std::string line = w.asString();
+            // The project's own, of the edit that took over a file's tempo.
+            std::string line = w.isString()                         ? w.asString()
+                               : textAt(w, "code") == "tempo.audio" ? textAt(w, "message")
+                                                                    : "";
+            if (line.empty()) continue;
             line[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(line[0])));
             out += (out.empty() ? "" : ". ") + line;
         }

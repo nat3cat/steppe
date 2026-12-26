@@ -743,6 +743,19 @@ TEST_CASE("imported files are one undo step, and whoever asked hears how it went
     f.finish(edits);
     CHECK(said == std::vector<std::string>{"Imported 2 files. 2 files linked as one recording"});
 
+    // A file's tempo changes how long the project's audio lasts in beats.
+    said.clear();
+    midi::Sequence tune;
+    tune.ppq = 960;
+    tune.length = 960;
+    tune.notes = {{0, 960, 0, 60, 100, 0}};
+    REQUIRE(writeFileAtomic(f.dir / "slow.mid", requireValue(midi::writeSmf(tune, {}, {{0, 90}}))));
+    edits.import({f.dir / "slow.mid"}, {}, 0, {}, {.parts = false, .tempo = true});
+    f.finish(edits);
+    REQUIRE(said.size() == 1);
+    INFO(said[0]);
+    CHECK(said[0].find(". Audio plays at the speed it had") != std::string::npos);
+
     said.clear();
     edits.import({f.dir / "gone.wav"}, {}, 0);
     f.finish(edits);
