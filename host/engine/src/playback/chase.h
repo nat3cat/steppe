@@ -10,6 +10,7 @@
 #include <span>
 #include <vector>
 
+#include "midi/player_controls.h"
 #include "supple/base/rt.h"
 #include "supple/host/process.h"
 
@@ -141,6 +142,9 @@ struct ChaseState {
     // The controllers it has left away from rest.
     std::array<std::uint8_t, Resting::kPlaces / Resting::kKinds> moved{};
     std::vector<std::uint32_t> found;  // reserved
+    // Someone plays its instrument too: what goes back to rest goes to where they have it. Set with
+    // each block, since it lies beside this in the node.
+    const PlayerControls* player = nullptr;
 
     void hear(const host::Event& e) SUPPLE_RT;
     // Its instrument was reset, and starts at rest.
@@ -157,8 +161,11 @@ struct ChaseState {
     void rest(const ChaseIndex& index, std::size_t cursor, Send&& send) SUPPLE_RT {
         for (std::size_t at = 0; at < Resting::kPlaces; ++at)
             if ((moved[at / Resting::kKinds] >> (at % Resting::kKinds) & 1) &&
-                !index.sets(at, cursor))
-                send(Resting::event(at));
+                !index.sets(at, cursor)) {
+                host::Event e = Resting::event(at);
+                if (player && e.noteId != -2) player->hold(e.midi);  // (a take's own instrument's)
+                send(e);
+            }
     }
     // ChaseIndex's, each through `send(event index)`.
     template <class Send>
@@ -188,8 +195,8 @@ inline std::uint32_t chasedMark(const host::Event& e) SUPPLE_RT {
     using Kind = host::Event::Kind;
     return e.kind == Kind::Midi || e.kind == Kind::NoteOn ? e.paramId & ~kStreamHolds : 0;
 }
-// The first place is for what goes before a start's own events: the controllers that a cut puts back
-// to where the player has them (PlayerControls), which the song may move again there.
+// The first place is for what goes before a start's own events: the controllers that a cut puts
+// back to where the player has them (PlayerControls), which the song may move again there.
 inline constexpr std::uint32_t kBeforeStart = 1;
 // A chased onset of a note that the track's stream has held all along: it is for the plug-ins of a
 // strip that played its print, not for those the stream was sent to.

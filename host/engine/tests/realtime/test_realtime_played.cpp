@@ -105,6 +105,23 @@ std::vector<std::array<int, 3>> controllersSent(Engine& engine) {
     return out;
 }
 
+// A held note of the song's with a pedal, a volume, an expression, a bend and a pressure just after
+// its start.
+model::Session controlledSession() {
+    const model::Session held =
+        heldNoteSession(true, model::Monitor::On, "com.suppleaudio.test.sine");
+    model::EditTxn t(held, held.version + 1);
+    for (const auto& e : held.midi)
+        t.modify<model::MidiSource>(e.id, [](model::MidiSource& m) {
+            m.sequence.controls = {{10, midi::ControlKind::CC, 0, 64, 127},
+                                   {10, midi::ControlKind::CC, 0, 7, 90},  // a volume stays
+                                   {10, midi::ControlKind::CC, 0, 11, 40},
+                                   {20, midi::ControlKind::PitchBend, 0, 0, 2000},
+                                   {20, midi::ControlKind::ChannelPressure, 0, 0, 99}};
+        });
+    return t.commit().value();
+}
+
 }  // namespace
 
 TEST_CASE("played: notes and an effect's tail go on through every move of the transport" *
@@ -193,18 +210,7 @@ TEST_CASE("played: the song's note ends where the transport stops or seeks, the 
 
 TEST_CASE("played: a cut puts the song's pedal, bend and pressure back where the player has them" *
           doctest::description("rt")) {
-    const model::Session held =
-        heldNoteSession(true, model::Monitor::On, "com.suppleaudio.test.sine");
-    model::EditTxn t(held, held.version + 1);
-    for (const auto& e : held.midi)
-        t.modify<model::MidiSource>(e.id, [](model::MidiSource& m) {
-            m.sequence.controls = {{10, midi::ControlKind::CC, 0, 64, 127},
-                                   {10, midi::ControlKind::CC, 0, 7, 90},  // a volume stays
-                                   {10, midi::ControlKind::CC, 0, 11, 40},
-                                   {20, midi::ControlKind::PitchBend, 0, 0, 2000},
-                                   {20, midi::ControlKind::ChannelPressure, 0, 0, 99}};
-        });
-    const model::Session session = t.commit().value();
+    const model::Session session = controlledSession();
     using Sent = std::vector<std::array<int, 3>>;
     for (const EngineOptions& options : kExecutors)
         for (const bool pedal : {false, true}) {
@@ -217,7 +223,7 @@ TEST_CASE("played: a cut puts the song's pedal, bend and pressure back where the
             p.engine.play();
             p.runTo(20000);
             CHECK(controllersSent(p.engine).empty());
-            p.engine.seek(1.0);
+            p.engine.seek(0);  // where the song has not moved them yet
             p.rig.backend.run(1);
             CHECK(controllersSent(p.engine) ==
                   Sent{{0xb0, 11, 127}, {0xb0, 64, pedal ? 100 : 0}, {0xd0, 0, 0}, {0xe0, 0, 64}});
@@ -225,6 +231,62 @@ TEST_CASE("played: a cut puts the song's pedal, bend and pressure back where the
             p.engine.pause();  // the song has moved none since
             p.rig.backend.run(1);
             CHECK(controllersSent(p.engine).empty());
+        }
+}
+
+TEST_CASE("played: the song's controllers at the place it jumps to come after the player's" *
+          doctest::description("rt")) {
+    const model::Session session = controlledSession();
+    for (const EngineOptions& options : kExecutors) {
+        INFO("anticipative " << options.anticipative);
+        Player p{40000, options, {{200, 0xb0, 64, 100}, {12000, 0x90, 67, 100}}};
+        p.load(session);
+        p.runTo(1000);
+        p.engine.play();
+        p.runTo(20000);
+        p.engine.seek(1.0);
+        std::vector<std::array<int, 3>> sent;
+        while (p.at() < 30000) {
+            p.runTo(p.at() + kBlock);
+            for (const auto& m : controllersSent(p.engine)) sent.push_back(m);
+        }
+        const auto place = [&](const std::array<int, 3>& m) {
+            return std::find(sent.begin(), sent.end(), m) - sent.begin();
+        };
+        const auto end = static_cast<std::ptrdiff_t>(sent.size());
+        constexpr int bend = 8192 + 2000;
+        CHECK(place({0xb0, 64, 100}) < place({0xb0, 64, 127}));
+        CHECK(place({0xb0, 11, 127}) < place({0xb0, 11, 40}));
+        CHECK(place({0xd0, 0, 0}) < place({0xd0, 99, 0}));
+        CHECK(place({0xe0, 0, 64}) < place({0xe0, bend & 127, bend >> 7}));
+        CHECK(place({0xb0, 64, 127}) < end);
+        CHECK(place({0xe0, bend & 127, bend >> 7}) < end);
+        CHECK(place({0xb0, 7, 90}) < end);
+    }
+}
+
+TEST_CASE(
+    "played: where a loop goes round, a pedal the song leaves down goes to the player's foot" *
+    doctest::description("rt")) {
+    const model::Session session = controlledSession();
+    for (const EngineOptions& options : kExecutors)
+        for (const bool pedal : {false, true}) {
+            INFO("anticipative " << options.anticipative << ", pedal " << pedal);
+            std::vector<std::array<int, 4>> keys = {{12000, 0x90, 67, 100}};
+            if (pedal) keys.insert(keys.begin(), {200, 0xb0, 64, 100});
+            Player p{40000, options, keys};
+            p.load(session);
+            p.engine.setLoop(0, 0.5, true);
+            p.runTo(1000);
+            p.engine.play();
+            p.runTo(20000);
+            std::vector<int> sent;
+            while (p.at() < 38000) {
+                p.runTo(p.at() + kBlock);
+                for (const auto& m : controllersSent(p.engine))
+                    if (m[0] == 0xb0 && m[1] == 64) sent.push_back(m[2]);
+            }
+            CHECK(sent == std::vector<int>{pedal ? 100 : 0, 127});
         }
 }
 

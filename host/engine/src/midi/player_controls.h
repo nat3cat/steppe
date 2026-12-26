@@ -64,6 +64,14 @@ class PlayerControls {
                 send(static_cast<std::uint8_t>(status | c), player_[c][k][0], player_[c][k][1]);
             }
     }
+    // `midi`, with the value the player has it at.
+    void hold(std::uint8_t (&midi)[3]) const SUPPLE_RT {
+        if (const int k = index(midi); k >= 0) {
+            const Value& value = player_[std::size_t(midi[0] & 15)][std::size_t(k)];
+            midi[1] = value[0];
+            midi[2] = value[1];
+        }
+    }
     // The strip's plug-ins were reset, and what the song moved with them.
     void forget() SUPPLE_RT { moved_.fill(0); }
 

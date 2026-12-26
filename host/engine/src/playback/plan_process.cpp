@@ -643,6 +643,7 @@ void NodeBlock::putControlsBack() SUPPLE_RT {
 // What the song plays here, its controllers noted for a cut.
 void NodeBlock::timelineMidi() SUPPLE_RT {
     const std::size_t before = node.midiStage.blockEvents.size();
+    node.chasing.player = &node.controls;
     songMidi();
     for (std::size_t i = before; i < node.midiStage.blockEvents.size(); ++i)
         if (const auto& e = node.midiStage.blockEvents[i];
