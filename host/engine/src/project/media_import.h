@@ -19,6 +19,9 @@
 namespace supple::engine {
 class EngineApp;
 
+// The model's name for what a file holds, whatever its extension says.
+const char* formatName(audio::Container container);
+
 // An audio file as a media source: the source that already holds the same
 // bytes, else a new one (copied into the media folder when the app copies
 // imports). `seconds` is the file's length. Errors carry no path; the

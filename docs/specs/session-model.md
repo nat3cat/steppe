@@ -413,7 +413,9 @@ Other old spellings are read where they are declared: `console9`, and the old re
 ### Media
 
 Audio is in `media_dir`, usually `media/` beside the file, and is named relative to it. A file from elsewhere is copied
-in or named where it is, as the user prefers. A missing file is reported and never stops a project from opening.
+in or named where it is, as the user prefers. A missing file never stops a project from opening: `project.media_missing`
+names it, what plays it is silent, and [`project.media.locate`](project-transfer.md#finding-missing-recordings) finds it
+again.
 
 - **Long files come in as a job** (`item.import`), which is how the interface imports. A worker hashes each file and
   copies it in the same pass, or clones it where the disk can. The items then appear together, as one undo step. A

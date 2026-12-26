@@ -198,6 +198,7 @@ supple_add_library(engine
     src/project/media_cache.cpp
     src/project/media_collect_commands.cpp
     src/project/media_collect_plan.cpp
+    src/project/media_locate_command.cpp
     src/project/media_files.cpp
     src/project/media_import.cpp
     src/project/media_stage.cpp
@@ -467,6 +468,7 @@ set(_engine_test_sources
   tests/project/test_paste_history.cpp
   tests/project/test_project_collect.cpp
   tests/project/test_project_media_collect.cpp
+  tests/project/test_project_media_locate.cpp
   tests/project/test_project_scripts.cpp
   tests/project/test_recovery.cpp
   tests/project/test_save_job.cpp

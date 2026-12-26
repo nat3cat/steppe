@@ -34,6 +34,8 @@ class PlanMedia {
     void resume();
     // Stops the worker and forgets what was asked for (the engine stopped).
     void reset();
+    // Files that were missing are there: what was prepared without them is made again.
+    void lookAgain();
 
   private:
     struct Request {

@@ -11,6 +11,7 @@
 #include "music/music_hash.h"
 #include "project/media_collect_plan.h"
 #include "project/media_files.h"
+#include "project/media_import.h"
 #include "project/new_media.h"
 #include "supple/base/sha256.h"
 #include "supple/model/schemas.h"
@@ -22,7 +23,6 @@ using json::Value;
 using music_code::hashArg;
 
 constexpr const char* kCommand = "project.media.collect";
-constexpr const char* kCommit = "project.media.collect.commit";
 
 struct Options {
     bool dry = true, job = false;
@@ -55,6 +55,9 @@ const schema::Schema<Commit>& commitSchema() {
                         .field("from", &Link::from, schema::string().minLength(1))
                         .field("to", &Link::to, schema::string().minLength(1))
                         .field("hash", &Link::hash, hashArg("The bytes both files hold."))
+                        .field("other_content", &Link::otherContent,
+                               schema::boolean().doc("The new file is other audio, which the "
+                                                     "source describes from here on."))
                         .build();
         return schema::object<Commit>("project_media_collect_commit")
             .field("links", &Commit::links, schema::arrayOf(link).minItems(1))
@@ -120,7 +123,7 @@ Result<Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& 
         // A command of its own: replaying it needs only the project's own files.
         const auto relinked = made.media.attach(host, [&](const auto&) {
             return bus.execute(
-                {kCommit, commitSchema().encode(Commit{std::move(made.plan.links)}), origin});
+                {plan::kCommit, plan::commitArgs(std::move(made.plan.links)), origin});
         });
         if (!relinked) {
             const auto& code = relinked.error().code;
@@ -186,8 +189,9 @@ Result<Value> relink(const Commit& c, Context& ctx) {
         if (!seen.insert(link.source).second)
             return plan::mediaError("a source is relinked twice", at + "/source", "list it once");
         const auto* source = song.media.find(link.source);
+        const bool other = link.otherContent.value_or(false);
         if (!source || source->path != link.from ||
-            (!source->hash.empty() && source->hash != link.hash))
+            (!other && !source->hash.empty() && source->hash != link.hash))
             return commitStale();
         const fs::path to(link.to);
         if (to.is_absolute() || to.has_parent_path() || to.filename() != to || to == "." ||
@@ -203,9 +207,20 @@ Result<Value> relink(const Commit& c, Context& ctx) {
             verified[file] = *bytes;
         }
         if (verified[file] != link.hash) return commitStale();
+        std::optional<audio::FileInfo> info;
+        if (other) {
+            auto read = host.knownHashes().inspect(file);
+            if (!read) return read.error();
+            info = *read;
+        }
         host.txn().modify<model::MediaSource>(link.source, [&](model::MediaSource& md) {
             md.path = link.to;
             md.hash = link.hash;
+            if (!info) return;
+            md.format = formatName(info->container);
+            md.sampleRate = info->sampleRate;
+            md.channels = info->channels;
+            md.frames = info->frames;
         });
         out.push_back(Value::object({{"source", link.source.str()}, {"path", link.to}}));
     }
@@ -213,7 +228,7 @@ Result<Value> relink(const Commit& c, Context& ctx) {
 }
 
 void addCommit(cmd::Registry& registry) {
-    Command<Commit, Value> c(kCommit, Kind::Edit, cmd::Exposure::Internal);
+    Command<Commit, Value> c(plan::kCommit, Kind::Edit, cmd::Exposure::Internal);
     c.summary = "Relink sources to their copies in the project's media folder.";
     c.args = commitSchema();
     c.errors = {{"project.media_stale", "a source no longer names the file that was copied",
@@ -245,6 +260,10 @@ void addCollect(cmd::Registry& registry) {
     registry.add(std::move(c));
 }
 }  // namespace
+
+json::Value media_collect::commitArgs(std::vector<Link> links) {
+    return commitSchema().encode(Commit{std::move(links)});
+}
 
 void registerMediaCollectCommands(cmd::Registry& registry) {
     addCollect(registry);

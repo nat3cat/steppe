@@ -79,7 +79,7 @@ std::string whereIs(const fs::path& root, const Key& key) {
 }
 
 std::string hintFor(const std::string& status) {
-    if (status == "missing") return "find the file and import it again";
+    if (status == "missing") return "find it with project.media.locate, or import it again";
     if (status == "changed")
         return "the file no longer has the recorded bytes: restore it or import it again";
     if (status == "external") return "switch to that branch and collect its media there";

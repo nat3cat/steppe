@@ -40,6 +40,10 @@ inline constexpr std::size_t kNameInFile = 100;
 std::filesystem::path mediaFile(const model::Session& s, const model::MediaSource& source,
                                 const std::filesystem::path& projectDir);
 
+// The audio sources of `s` whose file is not there.
+std::vector<model::Id> missingMedia(const model::Session& s,
+                                    const std::filesystem::path& projectDir);
+
 // The `n`th name for a copy of a file: its own, then "loop-2.wav", "loop-3.wav"…
 std::string numberedName(const std::filesystem::path& file, int n);
 

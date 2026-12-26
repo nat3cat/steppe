@@ -14,9 +14,7 @@
 
 namespace supple::engine {
 namespace fs = std::filesystem;
-namespace {
 
-// The model's name for what the file holds, whatever its extension says.
 const char* formatName(audio::Container container) {
     switch (container) {
         case audio::Container::Wav:
@@ -34,6 +32,8 @@ const char* formatName(audio::Container container) {
     }
     return "";
 }
+
+namespace {
 
 // The source without a hash (a project saved before sources had one) that was
 // made from `file`: the same path and the same header.

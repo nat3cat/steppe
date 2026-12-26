@@ -48,6 +48,11 @@ class NewMedia {
     // there already with both is used as it is.
     Status addCopy(const std::filesystem::path& from, model::MediaSource source,
                    const std::function<bool()>& cancelled = {});
+    // Any thread. A copy of `from` for `source`, called `name` or by the next number that is free,
+    // and its hash, which the source gets.
+    Result<std::string> addBeside(const std::filesystem::path& from, std::string name,
+                                  model::MediaSource source,
+                                  const std::function<bool()>& cancelled = {});
     // Any thread. A copy of `from` under the name detail::copyIntoFolder would give
     // it, and its hash; a file there that is the same is used instead. `hash`: of
     // `from`, if it is known already. attach() leaves the copy out where the project

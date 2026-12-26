@@ -72,4 +72,10 @@ void PlanMedia::reset() {
     pending_.clear();
     error_.clear();
 }
+
+void PlanMedia::lookAgain() {
+    reset();  // the worker keeps what it prepared last
+    memo_.reset();
+    cache_.adoptSources(nullptr);
+}
 }  // namespace supple::engine

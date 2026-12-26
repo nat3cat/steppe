@@ -10,6 +10,7 @@
 #include "app/autosaves.h"
 #include "app/midi_learn.h"
 #include "app/param_links.h"
+#include "app/plan_media.h"
 #include "app/plugin_suspects.h"
 #include "app/project_file.h"
 #include "app/project_scripts.h"
@@ -32,6 +33,34 @@ namespace supple::engine {
 
 namespace fs = std::filesystem;
 using model::Id;
+
+namespace {
+// Such a file stops nothing, and what plays it is silent: said once, with the names.
+void warnMissingMedia(const model::Session& s, const fs::path& folder,
+                      std::vector<schema::Warning>& to) {
+    std::set<std::string> names;
+    for (const Id id : detail::missingMedia(s, folder))
+        names.insert(fs::path(s.media.find(id)->path).filename().string());
+    if (names.empty()) return;
+    std::string list;
+    std::size_t named = 0;
+    for (const std::string& name : names) {
+        if (++named > 5) {
+            list += " and " + std::to_string(names.size() - 5) + " more";
+            break;
+        }
+        list += (list.empty() ? "" : ", ") + name;
+    }
+    const bool one = names.size() == 1;
+    const std::string them = one ? "it" : "them";
+    to.push_back({"project.media_missing",
+                  (one ? "an audio file is missing: "
+                       : std::to_string(names.size()) + " audio files are missing: ") +
+                      list + ". What plays " + them +
+                      " is silent until project.media.locate finds " + them,
+                  "/media"});
+}
+}  // namespace
 
 // --- project files ----------------------------------------------------------------------
 
@@ -113,6 +142,7 @@ Status EngineApp::replaceProject(model::VersionStore store, FileOnDisk file,
     // Only below the project's own folder: the media folder its file names could be any other.
     if (detail::resolvedInside(projectDir().empty() ? options_.workdir : projectDir(), mediaDir()))
         removeLeftPending(mediaDir());
+    if (warnings) warnMissingMedia(head(), projectDir(), *warnings);
     if (file_->path.empty()) scratchSession_->hold();  // an unsaved project's folder is this run's
     const Status playing = host_.resume();
     if (first)
@@ -395,6 +425,12 @@ Status EngineApp::open(const fs::path& where, std::vector<schema::Warning>* warn
     // The plug-ins it names can be scripts beside it, found from here on.
     if (warnings) warnParamLinks(*current, plugins_, fx_, *warnings);
     return okStatus();
+}
+
+void EngineApp::mediaCameBack() {
+    planMedia_->lookAgain();
+    headChanged();
+    emit("media.located", json::Value::object());
 }
 
 Status EngineApp::writeTemplate(const fs::path& folder, std::vector<schema::Warning>* warnings) {

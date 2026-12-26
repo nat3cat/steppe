@@ -2,27 +2,30 @@
 
 A project file names things that live elsewhere: instruments, rack modules, DSP
 scripts, recordings and other people's plug-ins. Two actions find them all and
-bring what may travel into the project's folder.
+bring what may travel into the project's folder. A third finds recordings that did
+not come along.
 
 | action | what it does | does it edit the song? |
 |---|---|---|
 | `project.collect` | checks everything the song needs, and copies generated instruments, rack modules and DSP scripts into the folder | no |
 | `project.media.collect` | copies the current branch's outside recordings into the media folder and points the song at the copies | yes, one step that undo reverses |
+| `project.media.locate` | looks in a folder for the files that are missing and brings them into the media folder | only for a file that was outside, in one step |
 
-They are separate because the second changes the song and the first must be safe
-to run at any time. Generated instruments alone travel with
+The first two are separate because the second changes the song and the first must be
+safe to run at any time. Generated instruments alone travel with
 [`music.collect` and `music.bring`](music-code.md#taking-a-project-to-another-studio),
 which `project.collect` runs as its first part. The interface has both of the parts that
-copy: File > Project instruments… and File > Collect recordings….
+copy: File > Project instruments… and File > Collect recordings…. File > Find missing
+audio… is the third.
 
-Code: `host/engine/src/project/project_collect.cpp` and
-`host/engine/src/project/media_collect_commands.cpp`. Tests:
-`host/engine/tests/project/test_project_collect.cpp` and
-`host/engine/tests/project/test_project_media_collect.cpp`.
+Code: `project_collect.cpp`, `media_collect_commands.cpp` and
+`media_locate_command.cpp` in `host/engine/src/project`. Tests:
+`test_project_collect.cpp`, `test_project_media_collect.cpp` and
+`test_project_media_locate.cpp` in `host/engine/tests/project`.
 
 ## Check, then approve
 
-Both actions work the same way.
+Both actions that collect work the same way.
 
 - **A check is the default and writes nothing**: not the song, the studio or the
   folder. It answers with a row for everything it looked at and a `plan_hash`.
@@ -182,3 +185,26 @@ The edit reads only the project's own media folder and writes no file, so a merg
 may [replay it](session-model.md#merging). Undo restores the old
 paths and leaves the copies, which the next check reuses. The originals are never
 changed, moved or removed.
+
+## Finding missing recordings
+
+`project.media.locate` without a path lists the sources of the current branch whose
+file is not there. With a folder it looks for each by its name, without regard to ASCII
+case, in the folder and everything below it, the nearest first. With a file it takes that
+one, whatever its name if only one can be meant (`source` names it).
+
+- **A name is a hint, and the bytes decide.** A file is `found` when it has the recorded
+  digest, or the same rate, channels and length where there is none. Only files with
+  the right name are read.
+- **`other_content`** has the name and other audio. It is used only when the caller says
+  so, because trims, fades and warp markers were made for the audio that is missing.
+- **A file of the media folder goes back under its own name.** That repairs every branch
+  and every version, so it is no edit and undo does not take it away.
+- **A file from elsewhere is copied into the media folder**, and the sources that name it
+  are pointed at the copy by `project.media.collect.commit`: one step that undo reverses.
+  The copy never takes the name of another file that is missing.
+- What plays the file sounds again at once, and `media.located` tells the interface.
+
+A worker does the reading and copying, and a cancelled search leaves nothing behind. The
+project must have a file, since its folder is where the copies go; listing what is missing
+works without.

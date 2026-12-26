@@ -541,6 +541,9 @@ class EngineApp : public cmd::Host,
                  cmd::Kind kind) override;
     // Relative project paths resolve against the work directory.
     std::filesystem::path resolve(const std::filesystem::path& path) const;
+    // Audio files of the project that were missing are there now (project.media.locate): what plays
+    // is prepared again with them, and "media.located" tells whoever draws them.
+    void mediaCameBack();
 
     // Tests and tools.
     // The command log (log.list): the most recent kMaxRecords invocations.

@@ -14,11 +14,17 @@
 
 namespace supple::engine::media_collect {
 
+// The edit that points sources at files of the media folder.
+inline constexpr const char* kCommit = "project.media.collect.commit";
 // A source and the file it is to name, with the bytes both files hold.
 struct Link {
     model::Id source;
     std::string from, to, hash;
+    // The new file is other audio (project.media.locate): the source gets its hash, format and
+    // length too.
+    std::optional<bool> otherContent = {};
 };
+json::Value commitArgs(std::vector<Link> links);
 struct Copy {
     std::filesystem::path from;
     std::string name, hash;  // in the media folder

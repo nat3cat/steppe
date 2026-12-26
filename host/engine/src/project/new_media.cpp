@@ -207,6 +207,19 @@ Status NewMedia::addCopy(const fs::path& from, model::MediaSource source,
     return {};
 }
 
+Result<std::string> NewMedia::addBeside(const fs::path& from, std::string name,
+                                        model::MediaSource source,
+                                        const std::function<bool()>& cancelled) {
+    std::string hash;
+    auto file = files_->copy(from, hash, [&](std::uint64_t) { return !cancelled || !cancelled(); });
+    if (!file) return std::move(file).error();
+    file->name = std::move(name);
+    file->source = std::move(source);
+    file->source.hash = hash;
+    files_->files.push_back(std::move(*file));
+    return hash;
+}
+
 Result<std::string> NewMedia::addImport(const fs::path& from, std::string hash,
                                         const std::function<bool(std::uint64_t)>& step) {
     const auto read = [&step](const fs::path& file) -> Result<std::string> {

@@ -37,6 +37,7 @@ void registerTakeHitsCommands(cmd::Registry& registry);
 void registerTakeStretchCommands(cmd::Registry& registry);
 void registerConsolidateCommands(cmd::Registry& registry);
 void registerMediaCollectCommands(cmd::Registry& registry);
+void registerMediaLocateCommand(cmd::Registry& registry);
 void registerExportCommands(cmd::Registry& registry);
 void registerMixCommands(cmd::Registry& registry);
 void registerHealCommands(cmd::Registry& registry);
@@ -181,6 +182,7 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerTakeStretchCommands(registry);
     registerConsolidateCommands(registry);
     registerMediaCollectCommands(registry);
+    registerMediaLocateCommand(registry);
     registerExportCommands(registry);
     registerMixCommands(registry);
     registerHealCommands(registry);

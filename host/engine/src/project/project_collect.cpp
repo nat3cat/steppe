@@ -338,7 +338,8 @@ Status inspectProject(Transfer& work, ProjectPart& part, const Cancel& cancel) {
         }
         row["status"] = state;
         if (state == "missing")
-            unresolve("media", use.path, state, "find the file and import it again");
+            unresolve("media", use.path, state,
+                      "find it with project.media.locate, or import it again");
         else if (state == "external")
             unresolve("media", use.path, state,
                       "collect it on the branches that name it with project.media.collect, "

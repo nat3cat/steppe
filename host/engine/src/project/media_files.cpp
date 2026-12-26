@@ -142,6 +142,14 @@ Status copyBytes(const fs::path& from, const fs::path* to, Sha256* hash,
     return syncFile(*to);
 }
 
+std::vector<model::Id> missingMedia(const model::Session& s, const fs::path& projectDir) {
+    std::vector<model::Id> out;
+    std::error_code ec;
+    for (const auto& e : s.media)
+        if (!fs::exists(mediaFile(s, *e.value, projectDir), ec)) out.push_back(e.id);
+    return out;
+}
+
 std::string numberedName(const fs::path& file, int n) {
     if (n == 1) return file.filename().string();
     return file.stem().string() + "-" + std::to_string(n) + file.extension().string();
