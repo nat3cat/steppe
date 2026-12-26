@@ -94,40 +94,48 @@ TEST(distant_groups_sum_signed_alternation_under_a_triangle_without_drift) {
     for (int i = 0; i < 4096; ++i) {
         if (i < 3072) wave[i] = noise() / 2147483648. - 1.;
         flank.push(i & 255, wave[i]);
-        double direct = 0.;
+        double direct = 0., half = 0.;
         for (int k = 0; k <= std::min(i, 30); ++k) {
             const double weight = 1. - std::abs(k - 15) / 16.;
             direct += ((k & 1) ? weight : -weight) * wave[i - k];
+            if (k <= 14) {
+                const double shortWeight = 1. - std::abs(k - 7) / 8.;
+                half += ((k & 1) ? shortWeight : -shortWeight) * wave[i - k];
+            }
         }
         CHECK_NEAR(flank.groups[(i - 15) & 255], direct, 1e-14);
+        CHECK_NEAR(flank.halves[(i - 7) & 255], half, 1e-14);
     }
-    for (int i = 0; i < 256; ++i) CHECK(flank.groups[i] == 0.);
+    for (int i = 0; i < 256; ++i) {
+        CHECK(flank.groups[i] == 0.);
+        CHECK(flank.halves[i] == 0.);
+    }
 }
 
-TEST(the_short_window_can_only_skip_an_interval_whose_control_points_are_safe) {
+TEST(the_short_window_tap_bound_covers_all_six_control_points) {
     C::Stencil stencil{};
     stencil.prepare();
-    // The opposite three controls have mirrored weights. Sum absolute
-    // contributions to cover any combination of sample polarities.
-    for (int control = 0; control < 3; ++control) {
-        const auto weight = [control](const C::Profile& p) {
-            return p.height + .2 * control * p.slope + (control == 2 ? .05 * p.bend : 0.);
-        };
+    // The offset window gives the two ends different weights. Sum
+    // absolute contributions to cover any combination of polarities.
+    double slopes = 0.;
+    for (int i = 0; i < 30; ++i)
+        slopes += std::abs(stencil.leftProfile[i].slope) + std::abs(stencil.rightProfile[i].slope);
+    for (int control = 0; control < 6; ++control) {
+        const int k = control < 3 ? control : 5 - control;
         std::array<double, 15> pairs{};
-        double deviation = 0.;
-        for (int i = 0; i < 15; ++i) {
-            const auto& sum = stencil.even[i];
-            const auto& diff = stencil.odd[i];
-            pairs[i] = std::abs(weight(sum) + weight(diff)) + std::abs(weight(sum) - weight(diff));
-            deviation += std::abs(sum.height + diff.height - (i == 0 ? 1. : 0.)) +
-                         std::abs(sum.height - diff.height);
+        for (int i = 0; i < 30; ++i) {
+            const auto& p = control < 3 ? stencil.leftProfile[i] : stencil.rightProfile[i];
+            const double slope = control < 3 ? p.slope : -p.slope;
+            pairs[i < 15 ? 14 - i : i - 15] +=
+                std::abs(p.height + .2 * k * slope + (k == 2 ? .05 * p.bend : 0.));
         }
-        CHECK(pairs[0] < 1.33);
-        CHECK(pairs[1] < .49);
+        CHECK(pairs[0] < 1.32);
+        CHECK(pairs[1] < .48);
         CHECK(pairs[2] < .26);
+        CHECK(pairs[3] < .15);
         double rest = 0.;
-        for (int i = 3; i < 15; ++i) rest += pairs[i];
-        CHECK(rest + .025 * deviation + 1.2 * .015 < .38);
+        for (int i = 4; i < 15; ++i) rest += pairs[i];
+        CHECK(rest + .0015 * slopes + 1.2 * .015 < .33);
     }
 }
 
@@ -139,11 +147,14 @@ TEST(crest_corrections_taper_continuously_at_zero_and_at_the_ceiling) {
     for (double x : {-1., -.87, -.001, -1e-15, 0., 1e-15, .001, .87, 1.})
         for (double step : {-4., -1., -.01, 0., .01, 1., 4.}) {
             line.samples[0] = x;
-            line.move(0, step, 0, stencil);
+            line.move(0, step, 0, stencil, false);
             const double y = line.samples[0];
             CHECK(std::abs(y) <= 1.);
             CHECK(std::abs(y - x) <= std::abs(x) + 1e-16);
             CHECK((y - x) * step >= 0.);
+            line.samples[0] = x;
+            line.move(0, step, 0, stencil, true);
+            CHECK(line.samples[0] == (x * step > 0. ? x : y));
         }
 }
 
@@ -191,6 +202,21 @@ TEST(quiet_tones_close_to_nyquist_keep_their_waveform_and_phase) {
             // A frequency change can make a genuine crest at either end.
             CHECK(std::equal(block.begin() + 384, block.end(), input.begin() + 384 - delay));
         }
+}
+
+TEST(a_sudden_start_cannot_sustain_its_own_corrections) {
+    const double level = .94 * dbToGain(-1.);
+    StockEngine engine;
+    engine.set("Shoulder", .25);
+    CHECK(engine.activate(48000, 4096, 1, 1));
+    std::array<double, 4096> block{};
+    double* io[] = {block.data()};
+    for (double f : {.5, .499995, .49988}) {
+        for (int i = 0; i < 4096; ++i) block[i] = level * std::cos(2. * kPi * f * i);
+        const auto input = block;
+        engine.process(io, io, 4096);
+        CHECK(std::equal(block.begin() + delay + 384, block.end(), input.begin() + 384));
+    }
 }
 
 TEST(the_reported_tail_covers_the_complete_response_to_an_overload) {
@@ -273,7 +299,8 @@ double kaiser(double x, double beta) {
 // Independent of the detector. Convolve the padded output with a
 // normalised windowed sinc at each phase, including integer positions.
 template <int count>
-double reconstructed(const std::vector<double>& samples, int phases, auto kernel) {
+double reconstructed(const std::vector<double>& samples, int phases, auto kernel,
+                     bool normalize = true) {
     std::array<double, count> taps{};
     double peak = 0.;
     for (int phase = 0; phase < phases; ++phase) {
@@ -282,6 +309,7 @@ double reconstructed(const std::vector<double>& samples, int phases, auto kernel
             taps[j] = kernel(j, phase / static_cast<double>(phases));
             total += taps[j];
         }
+        if (!normalize) total = 1.;
         for (size_t i = 0; i + taps.size() <= samples.size(); ++i) {
             double value = 0.;
             for (size_t j = 0; j < taps.size(); ++j) value += taps[j] * samples[i + j];
@@ -297,28 +325,50 @@ double fullBand(const std::vector<double>& samples) {
         const double x = j - radius + 1 - phase;
         if (phase == 0.) return x == 0. ? 1. : 0.;
         const double a = kPi * x / radius;
-        const double w = radius == 256 ? kaiser(x / radius, 10.)
-                                       : .42 + .5 * std::cos(a) + .08 * std::cos(2. * a);
+        const double w = radius == 128 ? .42 + .5 * std::cos(a) + .08 * std::cos(2. * a)
+                                       : kaiser(x / radius, 10.);
         return w * std::sin(kPi * x) / (kPi * x);
     });
 }
 
 double deliveryPeak(const std::vector<double>& samples) {
-    return reconstructed<32>(samples, 4, [](int j, double phase) {
-        const double a = kPi * .94 * (j - 16 + phase);
+    // The meter's four phases start at 15.5 and advance through 16.25.
+    // Keep the earlier quarter position too.
+    return reconstructed<32>(samples, 5, [](int j, double phase) {
+        const double a = kPi * .94 * (j - 15.25 - 1.25 * phase);
         return kaiser((j - 15.5) / 15.5, 8.6) * (a == 0. ? 1. : std::sin(a) / a);
+    });
+}
+
+double shortPeak(const std::vector<double>& samples) {
+    // The raw twelve-tap window has a small ripple even on DC.
+    return reconstructed<12>(
+        samples, 4,
+        [](int j, double phase) {
+            const double a = kPi * (j - 5. - phase);
+            return a == 0. ? 1. : (.5 + .5 * std::cos(a / 6.)) * std::sin(a) / a;
+        },
+        false);
+}
+
+double steepPeak(const std::vector<double>& samples) {
+    return reconstructed<208>(samples, 8, [](int j, double phase) {
+        const double x = j - 103. - phase;
+        const double a = kPi * .956 * x;
+        return kaiser(x / 104., 13.) * (a == 0. ? 1. : std::sin(a) / a);
     });
 }
 
 TEST(reconstructed_crests_on_attacks_sweeps_tones_and_overload) {
     constexpr int length = 4096;
     const double cap = dbToGain(-1.);
-    const auto check = [cap](const char* name, auto signal, double width = 1.8) {
+    const auto check = [cap](const char* name, auto signal, double width = 1.8,
+                             bool longTail = false) {
         StockEngine engine;
         engine.set("Shoulder", width);
         CHECK(engine.activate(48000, 257, 1, 1));
-        std::vector<double> block(length + 768);
-        for (int i = 0; i < length; ++i) block[256 + i] = cap * signal(i);
+        std::vector<double> block(length + 1536);
+        for (int i = 0; i < length; ++i) block[512 + i] = cap * signal(i);
         for (size_t i = 0; i < block.size(); i += 257) {
             double* io[] = {block.data() + i};
             const int frames = std::min(257, static_cast<int>(block.size() - i));
@@ -331,19 +381,30 @@ TEST(reconstructed_crests_on_attacks_sweeps_tones_and_overload) {
         const double blackman = fullBand<128>(block) / cap;
         const double kaiserPeak = fullBand<256>(block) / cap;
         const double delivery = deliveryPeak(block) / cap;
+        const double hann = shortPeak(block) / cap;
+        const double steep = steepPeak(block) / cap;
         CHECK_MSG(blackman > .75 && blackman < dbToGain(.03), "%s Blackman %+.4f dB from ceiling",
                   name, 20. * std::log10(blackman));
         CHECK_MSG(kaiserPeak > .75 && kaiserPeak < dbToGain(.03), "%s Kaiser %+.4f dB from ceiling",
                   name, 20. * std::log10(kaiserPeak));
         CHECK_MSG(delivery < dbToGain(.03), "%s short Kaiser %+.4f dB from ceiling", name,
                   20. * std::log10(delivery));
+        CHECK_MSG(hann < dbToGain(.03), "%s short Hann %+.4f dB from ceiling", name,
+                  20. * std::log10(hann));
+        CHECK_MSG(steep < dbToGain(.03), "%s steep Kaiser %+.4f dB from ceiling", name,
+                  20. * std::log10(steep));
+        if (longTail) {
+            const double extended = fullBand<512>(block) / cap;
+            CHECK_MSG(extended < dbToGain(.03), "%s extended Kaiser %+.4f dB from ceiling", name,
+                      20. * std::log10(extended));
+        }
     };
     check("impulses", [](int i) { return i % 509 <= i / 509 ? 15. : 0.; });
     check("sweep", [](int i) { return 3. * std::sin(kPi * .48 * i * i / length); });
     // Even low-level samples can add up at a reversal when alternating
     // sidelobes reinforce the crest over hundreds of samples.
     check("Nyquist reversals", [](int i) { return ((i + i / 157) & 1) ? -.65 : .65; });
-    check("long reversal", [](int i) { return ((i + i / 1021) & 1) ? -.6 : .6; });
+    check("long reversal", [](int i) { return ((i + i / 1021) & 1) ? -.6 : .6; }, 1.8, true);
     check("medium reversal", [](int i) { return ((i + i / 517) & 1) ? -.46 : .46; });
     check("quiet reversal", [](int i) { return ((i + i / 343) & 1) ? -.29 : .29; });
     check("bursts", [](int i) { return (i / 29) % 2 ? 0. : ((i & 1) ? -.8 : .8); });
@@ -358,11 +419,39 @@ TEST(reconstructed_crests_on_attacks_sweeps_tones_and_overload) {
     check(
         "five-sample burst",
         [](int i) { return i < 5 ? ((i & 1) ? 1. : -1.) * (.812 + .04 * i) : 0.; }, .25);
+    // Rounding one crest here can push its neighbour back out even
+    // with silence on both sides of the burst.
+    check(
+        "neighbouring crests",
+        [](int i) {
+            constexpr int signs[] = {-1, -1, -1, 1, 1, 1, -1, 1, 1, -1, 1};
+            return i < 11 ? .94 * signs[i] : 0.;
+        },
+        .25);
+    check(
+        "alternating pairs",
+        [](int i) {
+            constexpr int signs[] = {-1, 1, -1, -1, 1, -1, -1, 1, -1, -1, -1};
+            return i < 11 ? .94 * signs[i] : 0.;
+        },
+        .25);
     check("two tones", [](int i) { return 1.8 * std::cos(.33 * i) + 1.4 * std::sin(.57 * i); });
     // In this mixture the bandlimited peak falls on an integer sample.
     check("short window", [](int i) {
         const double phase = 2. * kPi * i / 31.;
         return 10. * std::sin(11. * phase + .3) + 9. * std::cos(15. * phase + .6);
+    });
+    // The forward quarter position (16.25) exposes the short
+    // bandlimited crest in this burst.
+    check("forward quarter", [](int i) {
+        constexpr int levels[] = {-1, 2, 2, 2, -2, 3, 1, 1, 0, 0, 3, 2, 0, -1, -2, -3, -2, -3};
+        return i < 18 ? levels[i] / 3. : 0.;
+    });
+    // The raw Hann and the steep low-pass both reveal crests that
+    // disappear under the full-band and gentler low-pass windows.
+    check("different bandwidths", [](int i) {
+        const double phase = 2. * kPi * i / 31.;
+        return 6. * (std::sin(5. * phase) + .2 * std::cos(14. * phase + .35));
     });
     check("attacks", [](int i) {
         const double age = i % 353;

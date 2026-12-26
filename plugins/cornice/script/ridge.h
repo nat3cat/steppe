@@ -6,16 +6,20 @@
 constexpr int reach = 175;
 constexpr int revisit = 13;
 constexpr int lag = 2 * wing + reach + 2 + revisit;
+constexpr int turnSpan = 96;
 
 struct Tangent {
     double slope = 0.0, bend = 0.0;
     double shortDelta = 0.0, mediumDelta = 0.0;
+    double displacement = 0.0, filteredSlope = 0.0;
 
     void add(const Tangent& weight, double odd, double even) {
         slope += weight.slope * odd;
         bend += weight.bend * even;
         shortDelta += weight.shortDelta * odd;
         mediumDelta += weight.mediumDelta * odd;
+        displacement += weight.displacement * even;
+        filteredSlope += weight.filteredSlope * odd;
     }
 };
 
@@ -25,7 +29,7 @@ struct Tangent {
 // integral that could drift over a long render.
 struct Flank {
     Array<double, 32> points, two, four, eight;
-    Array<double, 256> groups;
+    Array<double, 256> groups, halves;
 
     double grow(const Array<double, 32>& data, int at, int hop) const {
         return data[at & 31] + 0.5 * (data[(at - hop) & 31] + data[(at + hop) & 31]);
@@ -35,6 +39,7 @@ struct Flank {
         two[(i - 1) & 31] = points[(i - 1) & 31] - 0.5 * (points[(i - 2) & 31] + sample);
         four[(i - 3) & 31] = grow(two, i - 3, 2);
         eight[(i - 7) & 31] = grow(four, i - 7, 4);
+        halves[(i - 7) & 255] = eight[(i - 7) & 31];
         groups[(i - 15) & 255] = grow(eight, i - 15, 8);
     }
 };
@@ -47,23 +52,18 @@ struct Profile {
     void kernel(double x, double w) {
         const double cutoff = 0.94;
         const double k = pi * cutoff;
-        if (x == 0.0) {
-            height = w * cutoff;
-            slope = 0.0;
-            bend = -k * k * height / 3.0;
-        } else {
-            height = w * sin(k * x) / (pi * x);
-            slope = (w * cutoff * cos(k * x) - height) / x;
-            bend = -k * k * height - 2.0 * slope / x;
-        }
+        // Both evaluation points fall a quarter sample off the grid.
+        height = w * sin(k * x) / (pi * x);
+        slope = (w * cutoff * cos(k * x) - height) / x;
+        bend = -k * k * height - 2.0 * slope / x;
     }
     void add(const Profile& p, double a) {
         height += a * p.height;
         slope += a * p.slope;
         bend += a * p.bend;
     }
-    // Divide by the response to DC. The window stays centred on the
-    // interval, so that response varies a little across the interval.
+    // Divide by the response to DC. The window stays put while the
+    // sinc moves, so that response varies a little across the interval.
     void normalize(const Profile& dc) {
         height /= dc.height;
         slope = (slope - dc.slope * height) / dc.height;
@@ -75,7 +75,9 @@ struct Stencil {
     Array<Tangent, 32> direct;
     Array<Tangent, 11> distant;
     Array<Tangent, 63> response;
-    Array<Profile, 15> even, odd;
+    Array<Profile, 30> leftProfile, rightProfile;
+    Array<Tangent, 11> filtered;
+    Array<Tangent, 6> brief;
 
     double window(double x) const {
         if (x >= 1.0) return 0.0;
@@ -98,14 +100,30 @@ struct Stencil {
         tap.mediumDelta = k * (window(i / 128.0) - w);
     }
 
+    // At integer positions a sinc with a steep cutoff just shy of
+    // Nyquist leaves a slowly varying alternating component. Estimate
+    // its height and the new slope under a 160-tap Blackman window.
+    void lowpass(Tangent& tap, int i) const {
+        const double angle = pi * 0.044 * i;
+        const double u = pi * i / 80.0;
+        const double w = window(i / 80.0);
+        const double dw = -(pi / 80.0) * (0.5 * sin(u) + 0.16 * sin(2.0 * u));
+        const double envelope = sin(angle) / (pi * i);
+        const double polarity = (i & 1) == 1 ? 1.0 : -1.0;
+        tap.displacement = polarity * w * envelope;
+        tap.filteredSlope = polarity * ((0.956 * cos(angle) + envelope) * w / i - envelope * dw);
+    }
+
     void prepare() {
         // The triangles linearly interpolate kernel magnitudes between
         // centres 32, 48, ..., 160. Remove the first one's overlap with
         // the individual taps, leaving those coefficients exact.
         for (int i = 2; i <= 10; ++i) kernel(distant[i], 16 * i);
-        double centre = 0.0;
+        for (int i = 4; i <= 10; ++i) lowpass(filtered[i], 8 * i);
+        double centre = 0.0, offset = 0.0;
         for (int i = 1; i < 32; ++i) {
             kernel(direct[i], i);
+            lowpass(direct[i], i);
             response[31 + i] = direct[i];
             Tangent left;
             left.add(direct[i], -1.0, 1.0);
@@ -114,30 +132,42 @@ struct Stencil {
                 const double scale = ((i & 1) == 1 ? 1.0 : -1.0) * (i - 16) / 16.0;
                 direct[i].add(distant[2], scale, scale);
             }
+            if (i > 24) {
+                const double scale = ((i & 1) == 1 ? 1.0 : -1.0) * (i - 24) / 8.0;
+                direct[i].add(filtered[4], scale, scale);
+            }
             centre -= 2.0 * direct[i].bend;
+            offset -= 2.0 * direct[i].displacement;
         }
         response[31].bend = centre;
+        response[31].displacement = offset;
 
-        // Reflect around the interval midpoint. Each pair contributes a
-        // sum and a difference to both ends. The window vanishes at 15.5.
-        Profile dc;
-        for (int i = 0; i < 15; ++i) {
-            const double w = window((i + 0.5) / 15.5);
-            Profile l, r, sum, difference;
-            l.kernel(i, w);
-            r.kernel(-1 - i, w);
-            dc.add(l, 1.0);
-            dc.add(r, 1.0);
-            sum.add(l, 0.5);
-            sum.add(r, 0.5);
-            difference.add(l, 0.5);
-            difference.add(r, -0.5);
-            even[i] = sum;
-            odd[i] = difference;
+        // In a very short reconstruction a single neighbour can matter
+        // more than the entire far flank. Use the derivatives of a sinc
+        // under a Hann window with six samples to either side.
+        for (int i = 1; i < 6; ++i) {
+            const double u = pi * i / 6.0;
+            const double w = 0.5 + 0.5 * cos(u);
+            const double k = ((i & 1) == 1 ? 1.0 : -1.0) / i;
+            brief[i].slope = k * w;
+            brief[i].bend = 2.0 * k * (w + 0.5 * u * sin(u)) / i;
         }
-        for (int i = 0; i < 15; ++i) {
-            even[i].normalize(dc);
-            odd[i].normalize(dc);
+
+        // A 32-tap meter can start at 15.5 and advance as far as 16.25
+        // without moving its window. Fit one arc from 15.25 to 16.25.
+        // Both outermost taps of our Blackman window are zero.
+        Profile leftDC, rightDC;
+        for (int i = 0; i < 30; ++i) {
+            const double x = 14.25 - i;
+            const double w = window(abs(x + 0.25) / 15.5);
+            leftProfile[i].kernel(x, w);
+            rightProfile[i].kernel(x + 1.0, w);
+            leftDC.add(leftProfile[i], 1.0);
+            rightDC.add(rightProfile[i], 1.0);
+        }
+        for (int i = 0; i < 30; ++i) {
+            leftProfile[i].normalize(leftDC);
+            rightProfile[i].normalize(rightDC);
         }
     }
 };
@@ -204,7 +234,10 @@ struct Lobe {
 
 struct Ridge {
     Array<double, 256> raw, samples, limits, inputs, roughness;
-    Array<double, 16> bent;
+    Array<double, 256> turns;
+    Array<double, 16> bent, beyond;
+    Array<bool, 16> exposed;
+    int revised = 0;
     Array<Tangent, 16> tangents;
     Surface surface;
     Flank past, future;
@@ -217,12 +250,42 @@ struct Ridge {
             const double r = samples[(at + i) & 255];
             result.add(stencil.direct[i], r - l, r + l - centre);
         }
+        double aligned = 0.0;
         for (int i = 2; i <= 10; ++i) {
             const double l = past.groups[(at - 16 * i) & 255];
             const double r = future.groups[(at + 16 * i) & 255];
             result.add(stencil.distant[i], r - l, r + l);
+            if (i >= 4) aligned += l - r;
+        }
+        // With opposing flanks the alternating tail keeps adding up.
+        // Doubling the reach of a 1/r tail adds about log(2)/pi times
+        // their contrast. Average seven groups of weight 16 and split
+        // the estimate between the two ends of the interval.
+        beyond[at & 15] = aligned * (0.22 / (7.0 * 32.0));
+        for (int i = 4; i <= 10; ++i) {
+            const double l = past.halves[(at - 8 * i) & 255];
+            const double r = future.halves[(at + 8 * i) & 255];
+            result.displacement += stencil.filtered[i].displacement * (r + l);
+            result.filteredSlope += stencil.filtered[i].filteredSlope * (r - l);
         }
         tangents[at & 15] = result;
+    }
+
+    // A phase change leaves a sharp turn in the alternating component.
+    // The fourth difference stays small on a slowly rotating tone. Read
+    // the untouched groups so a correction can't trigger its successor.
+    void transition(int i) {
+        const auto& g = future.groups;
+        const double ends = g[(i - 16) & 255] + g[(i + 16) & 255];
+        const double sides = g[(i - 8) & 255] + g[(i + 8) & 255];
+        turns[i & 255] = abs(ends - 4.0 * sides + 6.0 * g[i & 255]) / 16.0;
+    }
+
+    double transitionSize(int at) const {
+        double strongest = 0.0;
+        for (int j = -turnSpan; j <= turnSpan; j += 8)
+            strongest = max(strongest, turns[(at + j) & 255]);
+        return strongest;
     }
 
     // Near Nyquist finite reconstructions disagree most. A tenth
@@ -240,8 +303,11 @@ struct Ridge {
 
     // Correct the few cached derivatives too. A second look at this
     // interval will then see every edit made to either neighbour.
-    void move(int at, double step, int latest, const Stencil& stencil) {
+    void move(int at, double step, int latest, const Stencil& stencil, bool inward) {
         const double old = samples[at & 255];
+        // The last pass has no chance to revisit the previous crest.
+        // Don't lift it while bending its neighbour of opposite sign.
+        if (inward && old * step > 0.0) return;
         // Spend at most the local magnitude as well as the remaining
         // headroom. This fades the correction out through a zero crossing
         // and keeps a crest from extending into trailing silence.
@@ -251,6 +317,8 @@ struct Ridge {
         const double next = deflect(old, local, limits[at & 255]);
         if (next == old) return;
         samples[at & 255] = next;
+        // Invalidate every interval still awaiting its second look.
+        revised = revisit + 1;
         const double change = next - old;
         for (int i = latest - revisit; i <= latest + 1; ++i) {
             tangents[i & 15].add(stencil.response[31 + at - i], change, change);
@@ -282,7 +350,8 @@ struct Ridge {
         }
         const double need = excess + 0.8 * reserve * t * (1.0 - t);
         const double share = weight * need / sqrt(support * support + need * need);
-        for (int i = -side; i <= side + 1; ++i) move(at + i, share * shifts[i + 10], at, stencil);
+        for (int i = -side; i <= side + 1; ++i)
+            move(at + i, share * shifts[i + 10], at, stencil, true);
         return excess - share * support;
     }
 
@@ -297,10 +366,11 @@ struct Ridge {
         const double step = amount / response;
         const double a = 0.5 * (1.0 - t) * (1.0 - t);
         const double b = 0.5 * t * t;
-        move(at - 1, a * step, latest, stencil);
-        move(at, (1.0 - b) * step, latest, stencil);
-        move(at + 1, (1.0 - a) * step, latest, stencil);
-        move(at + 2, b * step, latest, stencil);
+        const bool inward = at != latest;
+        move(at - 1, a * step, latest, stencil, inward);
+        move(at, (1.0 - b) * step, latest, stencil, inward);
+        move(at + 1, (1.0 - a) * step, latest, stencil, inward);
+        move(at + 2, b * step, latest, stencil, inward);
     }
 
     void inspect(int at, int latest, const Stencil& stencil) {
@@ -315,10 +385,34 @@ struct Ridge {
         // and keep the largest estimate in each direction.
         const double narrow = (l.shortDelta - r.shortDelta) / 6.0;
         const double medium = (l.mediumDelta - r.mediumDelta) / 6.0;
-        const double up = max(0.0, max(narrow, medium));
-        const double down = max(0.0, -min(narrow, medium));
+        double up = max(0.0, max(narrow, medium));
+        double down = max(0.0, -min(narrow, medium));
         Hull hull;
         hull.interior(x, y, l, r, up, down);
+        const double initial = max(hull.high, -hull.low);
+        const double burst = max(roughness[at & 255], roughness[(at + 1) & 255]);
+        if (at == latest) {
+            // Save the other reconstructions for peaks near the ceiling,
+            // strong treble or disagreement between the windows.
+            const double level = max(initial, max(abs(x), abs(y)));
+            exposed[at & 15] = level + 0.5 * burst + abs(medium) > 0.58 * cap;
+        }
+        // Extrapolate only when the shorter window loses a crest in
+        // that direction and there is a marked change in the flanks.
+        // Use the original pair to tell a small reversal from one that
+        // looks small because the shoulder has already bent it.
+        const double tail = beyond[at & 15] - beyond[(at + 1) & 15];
+        if (initial + 1.2 * abs(tail) < 0.52 * cap) return;
+        const double turn = transitionSize(at) / cap;
+        const double pair = max(abs(inputs[at & 255]), abs(inputs[(at + 1) & 255]));
+        const double extra = tail * clamp((turn - 0.14) / 0.08, 0.0, 1.0) *
+                             clamp((pair / cap - 0.4) / 0.2, 0.0, 1.0) *
+                             clamp(-sign(tail) * medium / (0.08 * cap), 0.0, 1.0);
+        if (extra > up || -extra > down) {
+            up = max(up, extra);
+            down = max(down, -extra);
+            hull.interior(x, y, l, r, up, down);
+        }
         const double bound = max(hull.high, -hull.low);
         if (bound < 0.52 * cap) return;
         double before = 0.0, after = 0.0;
@@ -327,14 +421,15 @@ struct Ridge {
             after += roughness[(at + 1 + i) & 255];
         }
         // A burst just a few samples long barely registers in the mean.
-        const double burst = max(roughness[at & 255], roughness[(at + 1) & 255]);
         const double upper = max(0.125 * burst, 0.6 * (before + after) / 80.0);
         const double slew =
             0.002 * (abs(l.slope) + abs(r.slope)) + 0.004 * min(cap, abs(l.bend) + abs(r.bend));
         // A long run of alternating samples on even one side can make
         // the crest depend on sidelobes well outside the stencil.
-        const double edge = max(0.0, max(before, after) / 40.0 - 0.6 * cap);
-        const double error = min(0.11 * cap, upper + slew) + min(0.27 * cap, 0.75 * edge);
+        const double edge = max(max(before, after) / 40.0 - 0.6 * cap, 1.5 * (burst - 0.82 * cap));
+        const double change = clamp((turn - 0.05) / 0.07, 0.0, 1.0);
+        const double error =
+            min(0.11 * cap, upper + slew) + min(0.27 * cap, 0.75 * change * max(0.0, edge));
         if (bound < cap - 1.2 * (error + 0.02 * cap)) return;
         Lobe arc;
         arc.fit(x, y, l, r);
@@ -352,40 +447,10 @@ struct Ridge {
         if (local > 0.0) shape(at, t, -s * local, latest, stencil);
     }
 
-    // Inspect the same interval with a shorter, slightly bandlimited
-    // reconstruction. Work from the corrected waveform, so only a crest
-    // still exposed under this model needs a second bend.
-    void rounded(int at, int latest, const Stencil& stencil) {
-        const double cap = limits[at & 255];
-        if (cap == 0.0) return;
-        const double x = samples[at & 255], y = samples[(at + 1) & 255];
-        // Absolute sums of the first three tap pairs bound their share
-        // of every control point. Even during automation the other taps
-        // contribute at most .344 at full scale, plus .034 for margins.
-        const double centre = max(abs(x), abs(y));
-        const double inner = max(abs(samples[(at - 1) & 255]), abs(samples[(at + 2) & 255]));
-        const double outer = max(abs(samples[(at - 2) & 255]), abs(samples[(at + 3) & 255]));
-        if (1.33 * centre + 0.49 * inner + 0.26 * outer < cap - 0.38) return;
-        const double dc = x + y;
-        Profile sum, difference;
-        for (int i = 0; i < 15; ++i) {
-            const double a = samples[(at - i) & 255], b = samples[(at + 1 + i) & 255];
-            sum.add(stencil.even[i], a + b - dc);
-            difference.add(stencil.odd[i], a - b);
-        }
-        // Reflection reverses the first derivative and preserves the
-        // second. Removing the common level above keeps DC exact.
-        const double a = 0.5 * dc + sum.height + difference.height;
-        const double b = 0.5 * dc + sum.height - difference.height;
-        Tangent l, r;
-        l.slope = sum.slope + difference.slope;
-        r.slope = difference.slope - sum.slope;
-        l.bend = sum.bend + difference.bend;
-        r.bend = sum.bend - difference.bend;
-        // Allow for changes of window at the ends and interpolation
-        // error in the interior. Both margins vanish on a flat stretch.
-        const double limit = cap - 0.025 * max(abs(a - x), abs(b - y));
-        const double margin = min(0.015 * cap, 0.0015 * (abs(l.bend) + abs(r.bend)));
+    // An alternative bandwidth can expose a crest at either endpoint.
+    // Include those in the search even when the derivative has no root.
+    void recheck(int at, int latest, const Stencil& stencil, const Tangent& l, const Tangent& r,
+                 double a, double b, double offset, double limit, double margin) {
         Hull hull;
         hull.interior(a, b, l, r, margin, margin);
         hull.high = max(hull.high, max(a, b));
@@ -404,7 +469,87 @@ struct Ridge {
             t = 1.0;
             peak = s * b;
         }
-        if (peak > limit) shape(at, t, -s * (peak - limit), latest, stencil);
+        if (peak <= limit) return;
+        const double position = t + offset;
+        if (position < 1.0)
+            shape(at, position, -s * (peak - limit), latest, stencil);
+        else
+            shape(at + 1, position - 1.0, -s * (peak - limit), latest, stencil);
+    }
+
+    // A relatively gentle high-frequency rolloff in a fixed window.
+    void rounded(int at, int latest, const Stencil& stencil) {
+        const double cap = limits[at & 255];
+        if (cap == 0.0) return;
+        const double x = samples[at & 255], y = samples[(at + 1) & 255];
+        // Absolute sums of the first four tap pairs bound their share
+        // of every control point. Even during automation the other taps
+        // contribute at most .296 at full scale, plus .031 for margins.
+        const double centre = max(abs(x), abs(y));
+        const double inner = max(abs(samples[(at - 1) & 255]), abs(samples[(at + 2) & 255]));
+        const double outer = max(abs(samples[(at - 2) & 255]), abs(samples[(at + 3) & 255]));
+        const double fourth = max(abs(samples[(at - 3) & 255]), abs(samples[(at + 4) & 255]));
+        if (1.32 * centre + 0.48 * inner + 0.26 * outer + 0.15 * fourth < cap - 0.33) return;
+        Profile left, right;
+        for (int i = 0; i < 30; ++i) {
+            // Remove a common level so a constant signal stays exact.
+            const double z = samples[(at + i - 14) & 255] - y;
+            left.add(stencil.leftProfile[i], z);
+            right.add(stencil.rightProfile[i], z);
+        }
+        const double a = y + left.height, b = y + right.height;
+        Tangent l, r;
+        l.slope = left.slope;
+        r.slope = right.slope;
+        l.bend = left.bend;
+        r.bend = right.bend;
+        // Allow for changes of window at the ends and interpolation
+        // error in the interior. Both margins vanish on a flat stretch.
+        const double limit = cap - 0.0015 * (abs(l.slope) + abs(r.slope));
+        const double margin = min(0.015 * cap, 0.0015 * (abs(l.bend) + abs(r.bend)));
+        recheck(at, latest, stencil, l, r, a, b, 0.25, limit, margin);
+    }
+
+    void localPeak(int at, int latest, const Stencil& stencil) {
+        const double cap = limits[at & 255];
+        if (cap == 0.0) return;
+        const double x = samples[at & 255], y = samples[(at + 1) & 255];
+        Tangent l, r;
+        for (int i = 1; i < 6; ++i) {
+            const double a = samples[(at - i) & 255], b = samples[(at + i) & 255];
+            const double c = samples[(at + 1 - i) & 255], d = samples[(at + 1 + i) & 255];
+            l.slope += stencil.brief[i].slope * (b - a);
+            l.bend += stencil.brief[i].bend * (b + a - 2.0 * x);
+            r.slope += stencil.brief[i].slope * (d - c);
+            r.bend += stencil.brief[i].bend * (d + c - 2.0 * y);
+        }
+        const double margin = min(0.025 * cap, 0.0015 * (abs(l.bend) + abs(r.bend)));
+        recheck(at, latest, stencil, l, r, x, y, 0.0, cap, margin);
+    }
+
+    // Only a thin strip at Nyquist separates the steep filter from
+    // the full band. Its second derivative is approximately minus the
+    // squared centre frequency in radians times its displacement.
+    void steepPeak(int at, int latest, const Stencil& stencil) {
+        const double cap = limits[at & 255];
+        if (cap == 0.0) return;
+        const auto& left = tangents[at & 15];
+        const auto& right = tangents[(at + 1) & 15];
+        const double x = samples[at & 255] + left.displacement;
+        const double y = samples[(at + 1) & 255] + right.displacement;
+        Tangent l, r;
+        l.slope = left.filteredSlope;
+        r.slope = right.filteredSlope;
+        l.bend = left.bend - 9.5 * left.displacement;
+        r.bend = right.bend - 9.5 * right.displacement;
+        // Reconstructions with a slightly different cutoff can disagree
+        // most when the rejected component is crossing zero. Include
+        // the change in slope as well as the displacement there.
+        const double tilt = abs(l.slope - left.slope) + abs(r.slope - right.slope);
+        const double limit =
+            cap - 0.05 * max(abs(left.displacement), abs(right.displacement)) - 0.015 * tilt;
+        const double margin = min(0.025 * cap, 0.0015 * (abs(l.bend) + abs(r.bend)));
+        recheck(at, latest, stencil, l, r, x, y, 0.0, limit, margin);
     }
 
     double process(int head, double input, const Shoulder& arc, const Shoulder& selected,
@@ -427,10 +572,19 @@ struct Ridge {
         // future only samples that have yet to be touched.
         future.push(mid, samples[mid & 255]);
         const int at = mid - reach - 1;
+        transition(at + turnSpan);
         measure(at + 1, stencil);
         inspect(at, at, stencil);
-        rounded(at - revisit, at, stencil);
-        inspect(at - revisit, at, stencil);
+        const int check = at - revisit;
+        if (revised > 0 || exposed[check & 15]) {
+            rounded(check, at, stencil);
+            localPeak(check, at, stencil);
+            steepPeak(check, at, stencil);
+        }
+        if (revised > 0) {
+            inspect(check, at, stencil);
+            --revised;
+        }
         const int emit = (head - lag) & 255;
         const double output = selected.lower(samples[emit], limits[emit]);
         past.push(emit, output);

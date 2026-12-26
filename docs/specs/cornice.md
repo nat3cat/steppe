@@ -74,12 +74,23 @@ hundreds of small contributions can reinforce the same crest.
 
 A quintic matches the values, slopes and curvatures at both ends of
 an interval. Two shorter windows estimate how much the slopes change
-when the outer lobes contribute less. The largest estimate in each
-direction and a margin for fast changes give an allowance that falls
-to zero at the samples. The margin accounts for both isolated bursts
-and sustained treble. The control points rule out small peaks. Near
-the ceiling a bounded Newton search on the derivative locates a
-possible crest. There is no higher-rate audio stream.
+when the outer lobes contribute less. To estimate the effect of a
+wider window Cornice compares the signed sums on opposite flanks.
+The distant lobes have weights close to `1 / distance`. Doubling the
+reach can add about `log(2) / π` times the difference between the
+flanks when their contributions keep reinforcing one another.
+
+Cornice makes this extra allowance only on a strong transition that
+the shorter window also sees in the expected direction. A fourth
+difference of the alternating component helps distinguish an abrupt
+stop or reversal from a steady high tone. Cornice measures this after
+the shoulder and before any crest corrections, so one correction
+cannot sustain the next.
+
+The largest estimate in each direction and a margin for fast changes
+give an allowance that falls to zero at the samples. The control points
+screen out small peaks. Near the ceiling a bounded Newton search on the
+derivative locates a possible crest. There is no higher-rate audio stream.
 
 The fractional position steers a four-sample quadratic correction.
 For a large, steep crest, the samples reinforcing it share the work.
@@ -87,15 +98,26 @@ The more the estimates disagree, the wider this correction can reach,
 up to 22 samples. Changes update the surrounding derivatives.
 
 Rolling off the highest frequencies can make a crest taller, even
-exactly at a sample. Thirteen samples later Cornice checks the edited
-interval with a second model. A short Blackman window centred on the
-interval and a sinc with its cutoff at 94% of Nyquist give a new height,
-slope and curvature at each end. The search includes both endpoints.
-Any exposed peak gets another local correction before a final check
-with the full bandwidth. Both reconstructions stay in the detector.
-Only the corrections enter the signal path. Each channel keeps its
-own history. A hit on one side leaves the other alone. Identical and
-opposite channels retain their symmetry.
+exactly at a sample. Thirteen samples later Cornice checks edited
+intervals and other likely peaks under three more reconstructions.
+
+- A fixed 32-tap Blackman window covers a sinc with a cutoff at 94%
+  of Nyquist. Its arc starts a quarter sample before the window centre
+  and ends three quarters after it. This includes a meter that starts
+  at the centre and advances three times by a quarter sample.
+- A 12-tap Hann window at full bandwidth checks what happens when
+  only the closest neighbours contribute.
+- A 160-tap Blackman window with a cutoff at 95.6% of Nyquist models
+  a steeper transition. Smaller groups track the alternating component
+  near the cutoff. The difference in height and slope from the full
+  bandwidth estimate allows for changes in the exact cutoff.
+
+Each check includes the ends of its arc. The last corrections can
+only move samples towards zero, so they cannot lift a neighbouring
+sample of opposite sign. Any edit calls for another check at full
+bandwidth. Only the corrections enter the signal path. Each channel
+keeps its own history. A hit on one side leaves the other alone.
+Identical and opposite channels retain their symmetry.
 
 The delay is 200 samples at every rate. Up to five more samples can
 follow the last input. Crest corrections taper to zero at a zero
@@ -103,17 +125,25 @@ crossing. A smooth projection keeps each change within the remaining
 headroom. Lowering Ceiling also maps samples already in flight into
 the new range.
 
-**The reconstructed peak is an estimate.** At the initial settings,
-the [processor check](../../plugins/cornice/test/processor.cpp) allows
-0.03 dB above the ceiling on impulses, a sweep, tones, attacks, driven
-noise, bursts and abrupt phase reversals at Nyquist. It reconstructs
-the output independently with three normalised sinc kernels. A 32-tap
-Kaiser (β = 8.6) checks four phases per sample at 94% of Nyquist.
-Two full-band kernels check 16 phases. On samples alternating at 60%
-of the ceiling and changing phase every 1021 samples, the 256-tap
-Blackman reads about 1.97 dB below the ceiling and the 512-tap Kaiser
-(β = 10) about 0.39 dB below.
+**The reconstructed peak is an estimate.** The
+[processor check](../../plugins/cornice/test/processor.cpp) allows
+0.03 dB above the ceiling on its impulses, sweeps, tones, attacks,
+driven noise, bursts and phase reversals. It measures the output
+independently with a raw 12-tap Hann at four phases, a 32-tap Kaiser
+(β = 8.6) at 94% of Nyquist and a 208-tap Kaiser (β = 13) at 95.6%
+of Nyquist. It also checks 16 phases at full bandwidth with a 256-tap
+Blackman and a 512-tap Kaiser (β = 10).
+
 Longer kernels can pick up contributions beyond the detector's reach.
-On that same reversal a 1024-tap Kaiser with the same β and phase
-count reads about 1.56 dB **above** the ceiling. Leave headroom and
-check the delivered signal after sample-rate conversion or encoding.
+For example, take 4096 samples alternating in sign with a phase
+reversal every 1021 samples. These are the reconstructed peaks in dB
+relative to Ceiling at the initial settings, with silence on both
+sides. Both Kaiser windows use β = 10. All three use 16 phases.
+
+| Input magnitude relative to Ceiling | 256-tap Blackman | 512-tap Kaiser | 1024-tap Kaiser |
+|---|---:|---:|---:|
+| 60% | −2.37 | −1.44 | −0.37 |
+| 81% | −1.32 | −0.67 | +0.58 |
+
+Leave headroom and check the delivered signal after sample-rate
+conversion or encoding.
