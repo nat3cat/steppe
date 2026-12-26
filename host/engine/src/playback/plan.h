@@ -26,6 +26,7 @@
 #include "playback/plan_signal.h"
 #include "playback/plan_stage.h"
 #include "playback/plan_streams.h"
+#include "playback/side_output.h"
 #include "playback/strip.h"
 #include "playback/workers.h"
 #include "playrate/playrate_timeline.h"
@@ -470,6 +471,7 @@ struct Plan {
     // The masters that play to the device, in project.masters order. Each one
     // is live whenever anything is, and all of them share outputLatency.
     std::vector<OutputTap> outputs;
+    SideChannels side;  // the main master's; 1 and 2 when it does not play to the device
     // The device channels (bit c: 0-based channel c, below 64) of the taps
     // whose master a monitored path reaches (compileLiveRegion: what makes
     // nodes live, without sync, the masters' promotion or keepLive). The

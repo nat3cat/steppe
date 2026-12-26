@@ -188,7 +188,8 @@ void addMetronome(cmd::Registry& registry) {
     c.summary = "Turn the metronome on or off and set its level; returns the settings.";
     c.description =
         "A click on every beat of the meter while the transport plays (the bar's first "
-        "accented), in the live output only: renders and recordings never contain it. "
+        "accented), on the main master's outputs, or on 1 and 2 if it plays to none. Renders and "
+        "recordings never contain it. "
         "count_in_bars: that many bars of clicks (at the meter and tempo where playback "
         "starts) before transport.record begins — the position holds and nothing is "
         "recorded until the count ends; count_in_playback counts in before transport.play "

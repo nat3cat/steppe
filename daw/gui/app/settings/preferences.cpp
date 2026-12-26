@@ -11,7 +11,7 @@
 namespace supple::gui {
 namespace {
 
-constexpr std::string_view kSchema = "supple.preferences/1.12";
+constexpr std::string_view kSchema = "supple.preferences/1.13";
 
 template <class T, std::size_t N>
 using Names = std::array<std::pair<T, const char*>, N>;
@@ -29,9 +29,16 @@ const char* nameOf(const Names<T, N>& names, T value) {
     return names.front().second;
 }
 
+bool clickVolumeInRange(double db) { return db >= -60 && db <= 6; }
+
 Error threadLimitError() {
     return Error("preferences.audio_threads", "audio processing thread limit is out of range",
                  "/audio_threads", "use 0 for Automatic or an integer from 1 to 64");
+}
+
+Error clickVolumeError() {
+    return Error("preferences.click_volume_db", "the metronome's level is out of range",
+                 "/click_volume_db", "a number of dB from -60 to 6");
 }
 
 Error renderDirectoryError() {
@@ -130,6 +137,12 @@ void read(const json::Value& doc, Preferences& out, std::vector<Error>& problems
         else
             problems.push_back(threadLimitError());
     }
+    if (const auto* v = doc.find("click_volume_db")) {
+        if (v->isNumber() && clickVolumeInRange(v->asDouble()))
+            out.clickVolumeDb = v->asDouble();
+        else
+            problems.push_back(clickVolumeError());
+    }
     if (const auto* v = doc.find("render_directory")) {
         if (v->isString() && std::filesystem::path(v->asString()).is_absolute())
             out.renderDirectory = v->asString();
@@ -169,6 +182,7 @@ json::Loaded<Preferences> Preferences::load(const std::filesystem::path& file) {
 
 Status Preferences::check() const {
     if (audioThreads > 64) return threadLimitError();
+    if (!clickVolumeInRange(clickVolumeDb)) return clickVolumeError();
     if (!renderDirectory.empty() && !renderDirectory.is_absolute()) return renderDirectoryError();
     if (pluginIsolation == model::Isolation::Inherit)
         return Error("preferences.plugin_isolation", "inherit is not a default isolation",
@@ -186,6 +200,7 @@ Status Preferences::save(const std::filesystem::path& file) const {
                                     {"prevent_deep_idle", preventDeepIdle},
                                     {"copy_imported_media", copyImports},
                                     {"stack_recorded_takes", stackRecordedTakes},
+                                    {"click_volume_db", clickVolumeDb},
                                     {"plugin_isolation", nameOf(kIsolations, pluginIsolation)},
                                     {"render_open_folder", renderOpenFolder}});
     doc["audio"] = audioDeviceJson(audio);
@@ -245,6 +260,11 @@ Status PreferencesStore::apply(const Preferences* before) {
     if (changed(&Preferences::copyImports)) app_.setCopyImportedMedia(values_.copyImports);
     if (changed(&Preferences::stackRecordedTakes))
         app_.setStackRecordedTakes(values_.stackRecordedTakes);
+    if (changed(&Preferences::clickVolumeDb)) {
+        engine::MetronomeSettings metronome = app_.transport().metronome();
+        metronome.volumeDb = values_.clickVolumeDb;
+        app_.transport().setMetronome(metronome);
+    }
     if (changed(&Preferences::pluginIsolation))
         attempt(app_.setPluginIsolation(values_.pluginIsolation));
     return result;  // the audio device and sync settings are applied by their dialogs

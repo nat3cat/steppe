@@ -278,6 +278,8 @@ struct Engine::Impl {
     // `offset`: where this part starts in the cycle (for the device MIDI).
     // The device outputs from `offset`: silence, or the plan's output masters.
     void silence(float* const* out, std::uint32_t offset, std::uint32_t k) const SUPPLE_RT;
+    // Where in `out` the clicks and an audition are added.
+    detail::SideOutput beside(float* const* out) const SUPPLE_RT;
     void writeDevice(const detail::Plan& p, float* const* out, std::uint32_t offset,
                      std::uint32_t k) const SUPPLE_RT;
     // The transport de-click (EngineOptions::smoothTransport,

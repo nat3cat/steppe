@@ -228,7 +228,8 @@ void Engine::Impl::cycle(const float* const* in, float* const* out,
     // MIDI lead's delay (~InCycle), which apply to every channel.
     const bool audible = start_.deviceOutputs_ >= 2 &&
                          !shared_.shutdown.shutdownRequested_.load(std::memory_order_acquire);
-    if (audition_.mix(out, frames, start_.deviceRate_.load(std::memory_order_relaxed), audible))
+    if (audition_.mix(beside(out), frames, start_.deviceRate_.load(std::memory_order_relaxed),
+                      audible))
         notifyMain();
     runSync(in, out, frames, timelineBefore, epochBefore, callback().syncPlayed_);
     callback().syncDevice_ += frames;
@@ -291,7 +292,7 @@ void Engine::Impl::cycleTransport(const float* const* in, float* const* out,
         callback().countHold_ = true;
         cycleBody(in, out, k, 0);
         callback().countHold_ = false;
-        metronome_.count(out, k, callback().countPos_, xport.countBeat, xport.countBar,
+        metronome_.count(beside(out), k, callback().countPos_, xport.countBeat, xport.countBar,
                          start_.deviceRate_.load(std::memory_order_relaxed));
         callback().countPos_ += k;
         callback().countLeft_ -= k;
@@ -527,7 +528,7 @@ bool Engine::Impl::playBlocks(ExecutorState& cx, const float* const* in, float* 
                              {callback().rtEpoch_, cx.pos_, stream, patchSequence});
         writeDevice(plan, out, done, k);
         smoothDevice(&plan, out, done, k, k, cut);  // before the clicks
-        metronome_.play(plan, false, out, done, cx.pos_, k);
+        metronome_.play(plan, false, beside(out).from(done), cx.pos_, k);
         record(plan, ins, midiBase + done, k, cx.pos_, false);
         // No anticipation here, so the callback renders and plays in step; its
         // own stream is the position a reader aligns to.
@@ -626,6 +627,12 @@ void Engine::Impl::actAsMain(const Shared::TestHooks::Hook& hook) SUPPLE_RT {
 void Engine::Impl::silence(float* const* out, std::uint32_t offset,
                            std::uint32_t k) const SUPPLE_RT {
     for (std::uint32_t c = 0; c < start_.deviceOutputs_; ++c) std::fill_n(out[c] + offset, k, 0.0f);
+}
+
+detail::SideOutput Engine::Impl::beside(float* const* out) const SUPPLE_RT {
+    const detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
+    const auto width = start_.deviceOutputs_;
+    return {(plan ? plan->side : detail::SideChannels{}).on(width), out, width};
 }
 
 void Engine::Impl::writeDevice(const detail::Plan& p, float* const* out, std::uint32_t offset,
@@ -910,7 +917,7 @@ std::uint32_t Engine::Impl::playRendered(const float* const* in, float* const* o
     smoothDevice(plan, out, 0, k, played.frames);
     const bool heard = played.first != kNothingPlayed;
     if (heard && plan) {
-        metronome_.play(*plan, true, out, 0, played.first, played.frames);
+        metronome_.play(*plan, true, beside(out), played.first, played.frames);
         pullRecordTaps(*plan, e, played.stream, played.frames);
     }
     // Only input that went with played audio is recorded; what came during a
@@ -1005,7 +1012,7 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
         smoothDrop();
     }
     if (playing) {
-        metronome_.play(p, true, out, 0, lx.pos_, k);
+        metronome_.play(p, true, beside(out), lx.pos_, k);
         record(p, in, offset, k, lx.pos_, true);
         lx.pos_ = advance(p, callback().loopC_, lx.pos_, k, NodeClass::Live);
         lx.stream_ += k;

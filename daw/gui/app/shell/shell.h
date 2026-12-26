@@ -91,6 +91,7 @@ class Shell {
     // The engine readout the transport bar reads, for the top bar to show
     // (Chrome::setEngineReadout); unset: it is not shown.
     std::function<void(const EngineReadout&)> onEngineReadout;
+    std::function<void(double db)> onClickLevel;  // TransportBar::onClickLevel
     // The TCP's output click hands the matrix its strip and popup anchor.
     std::function<void(const model::Id&, const ui::Rect&)> onRouting;
     // The track's colour menu (model::kTrackColors and "None"), at `anchor`

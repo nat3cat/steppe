@@ -72,7 +72,7 @@ class SideBrowser {
     std::optional<std::chrono::steady_clock::time_point> nextDeadline() const { return next_; }
 
     // Play, beside Add on the Files and Media pages: the chosen audio file
-    // is heard on outputs 1/2 before it is added (`audition.play`); the button
+    // is heard on the main master's outputs before it is added (`audition.play`); the button
     // reads Stop meanwhile, and the bar beside it shows the place and goes to
     // another. The file played from here, empty when none is.
     const std::filesystem::path& auditioned() const;

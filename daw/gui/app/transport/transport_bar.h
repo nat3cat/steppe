@@ -67,12 +67,15 @@ class TransportBar {
     // Where the engine readout goes (the top bar's): called from sync when the
     // readout is read again, which may be with the same text.
     std::function<void(const EngineReadout&)> onEngineReadout;
+    // The click's level was chosen: the app keeps it as a preference.
+    std::function<void(double db)> onClickLevel;
 
   private:
     void openTempoForm();
     void openMeterForm();
     void openRateMenu();
-    void openSyncMenu();  // the tempo button's right click
+    void openSyncMenu();   // the tempo button's right click
+    void openClickMenu();  // the metronome button's: its level
 
     engine::EngineApp& app_;
     AppActions& actions_;

@@ -179,6 +179,15 @@ class TransportButton : public ui::Button {
     };
     TransportButton(std::string id, Symbol symbol, std::string text, std::function<void()> click)
         : ui::Button(std::move(id), std::move(text), std::move(click)), symbol_(symbol) {}
+    std::function<void()> onMenu;  // the right click
+
+    bool onPointer(const ui::PointerEvent& e) override {
+        if (e.button == 3 && onMenu) {
+            if (e.type == ui::PointerEvent::Type::Down) onMenu();
+            return true;
+        }
+        return ui::Button::onPointer(e);
+    }
 
     // Only a change repaints: the idle loop must stay at zero work.
     void show(Symbol symbol, const std::string& text, std::string lit = {},
@@ -354,6 +363,7 @@ std::unique_ptr<ui::Node> TransportBar::build() {
                       "Metronome");
         sync();
     });
+    click_->onMenu = [this] { openClickMenu(); };
     // Count-in before recording: none, 1, 2 or 4 bars (transport.metronome).
     count_ = symbolButton("transport.count", Symbol::CountIn, "count", [this] {
         const int now = app_.transport().metronome().countInBars;
@@ -373,7 +383,7 @@ std::unique_ptr<ui::Node> TransportBar::build() {
             sync();
         });
     punch_->hint = {"Punch in and out", {}};
-    click_->hint = {"Metronome", {}};
+    click_->hint = {"Metronome · Right-click for its level", {}};
     count_->hint = {"Count-in before recording", {}};
     if (followButton_) followButton_->hint = {{}, "ui.follow.cycle"};
     position_ = bar->position =
@@ -588,6 +598,45 @@ void TransportBar::openSyncMenu() {
     items.push_back({"Sync settings...", actions_.keysFor("ui.sync.settings"),
                      [this] { actions_.invoke("ui.sync.settings"); }});
     root_.openMenu("transport.sync.menu", std::move(items), tempo_ ? tempo_->bounds() : ui::Rect{});
+}
+
+void TransportBar::openClickMenu() {
+    constexpr double kLowest = -60, kRange = 66;  // transport.metronome's volume_db
+    const auto words = [](double db) {
+        char text[24];
+        std::snprintf(text, sizeof text, "%.1f dB", db);
+        return std::string(text);
+    };
+    auto panel = std::make_unique<ui::Node>("transport.metronome.menu");
+    panel->layout.dir = ui::Layout::Dir::Row;
+    panel->layout.width = ui::SizeRule::fixed(300);
+    panel->layout.height = ui::SizeRule::fixed(44);
+    panel->layout.padding = ui::Insets::all(10);
+    panel->layout.gap = 8;
+    panel
+        ->emplace<ui::Label>("transport.metronome.level.label", "Click level", ui::Font::Ui,
+                             "small")
+        .layout.width = ui::SizeRule::fixed(76);
+    auto& slider = panel->emplace<ui::Slider>("transport.metronome.level");
+    slider.layout.width = ui::SizeRule::fraction();
+    slider.setValue((app_.transport().metronome().volumeDb - kLowest) / kRange);
+    slider.setDefault((engine::MetronomeSettings{}.volumeDb - kLowest) / kRange);
+    auto& value = panel->emplace<ui::Label>("transport.metronome.level.value",
+                                            words(app_.transport().metronome().volumeDb),
+                                            ui::Font::Mono, "small", "ink-quiet");
+    value.layout.width = ui::SizeRule::fixed(64);
+    value.align = ui::kRight | ui::kMiddle;
+    slider.onChange = [this, words, &value](double position, ui::Gesture g) {
+        const double db = std::round((kLowest + kRange * position) * 10) / 10;
+        if (g == ui::Gesture::Move || g == ui::Gesture::Set) {
+            value.setText(words(db));
+            commands_.run("transport.metronome", json::Value::object({{"volume_db", db}}),
+                          "Metronome");
+        }
+        if ((g == ui::Gesture::End || g == ui::Gesture::Set) && onClickLevel) onClickLevel(db);
+    };
+    root_.openPopup(std::move(panel), click_ ? click_->bounds() : ui::Rect{});
+    root_.focus(&slider);
 }
 
 void TransportBar::openTempoForm() {

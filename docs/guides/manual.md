@@ -57,8 +57,9 @@ From left to right: the transport keys, then position, time, metre and tempo, th
   other controllers are where the song has them.
 - Drag along the bar numbers of the ruler to choose a range, for the loop and for a render. Drag in the row
   below them to choose the punch range. Right-click there to copy one to the other or remove it.
-- The click button is the metronome, which plays on outputs 1 and 2. The one beside it sets a count-in of 1, 2
-  or 4 bars before recording.
+- The click button is the metronome; right-click it to set how loud it is, for every project. It plays on the main
+  master's [outputs](#hardware-audio) and is never recorded. The button beside it sets a count-in of 1, 2 or 4 bars
+  before recording.
 - Click the tempo to type it or tap it in. Right-click it to [follow another machine](#other-machines).
 - **Playrate** plays the whole song slower or faster, 0.25 to 4 times. Its menu chooses whether audio keeps
   its pitch. Recording needs a playrate of 1.
@@ -82,7 +83,7 @@ The sidebar button at the far right, or `Alt+S`, opens and closes it. Each proje
 - **Browser** (`B`) has four pages. Select tracks and press Enter, or drag what you want onto a track.
   - **Plug-ins**, searchable by name, maker or kind ("reverb"). **Rescan** finds newly installed ones.
   - **Chains**, the effect chains you saved.
-  - **Files** on disk. **Play** previews an audio file on outputs 1 and 2, beside the project: no meter,
+  - **Files** on disk. **Play** previews an audio file on the same outputs as the song, but beside it: no meter,
     recording or render contains it. The bar beside the button shows the place in the file. Click or drag in it
     to go elsewhere; with the arrow keys it goes five seconds on or back.
   - **Media** already in the project. Using a file again makes no copy.

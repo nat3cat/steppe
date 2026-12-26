@@ -247,6 +247,8 @@ the main one, with a tree, focus and popups of their own.
   MIDI action uses the same travel, with the middle of a controller exactly 1.0.
   Changing the range changes no rate: the knob stops at its end and the number stays
   true.
+- **The metronome's button** turns the click on and off; its right click opens the click's
+  level, -60 to +6 dB. The level is a preference and holds for every project.
 - With an envelope on the playrate, the knob shows the rate that is heard, not the
   curve's value, which can already be ahead.
 - **External sync** shows EXT over the tempo that is heard, for MIDI clock the

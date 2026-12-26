@@ -1018,8 +1018,9 @@ Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, 
     for (Id m : s.project->masters) {
         const auto channels = model::hardwareOutputs(*s.tracks.find(m), m);
         if (channels.empty()) continue;
-        p.outputs.push_back(
-            {index.at(m), channels[0] - 1, channels.size() > 1 ? channels[1] - 1 : -1});
+        const int left = channels[0] - 1, right = channels.size() > 1 ? channels[1] - 1 : -1;
+        p.outputs.push_back({index.at(m), left, right});
+        if (m == model::kMaster) p.side = {left, right};
     }
     SUPPLE_TRY(compileNodes(p, s, pool, *order, startSeconds, recording));
     compileEdges(p, s, index);

@@ -952,6 +952,71 @@ TEST_CASE("the metronome clicks every beat in the live output, accented on the b
         }
 }
 
+TEST_CASE("the clicks and an audition go where the main master plays" *
+          doctest::description("rt")) {
+    constexpr std::int64_t kCycles = 40, kBlock = 128;  // a click at 0, the first beat
+    // The device has four outputs.
+    struct Case {
+        const char* name;
+        std::optional<std::vector<int>> master;
+        std::vector<int> heard;  // 0-based
+    };
+    const Case cases[] = {{"its default", std::nullopt, {0, 1}},
+                          {"3 and 4", {{3, 4}}, {2, 3}},
+                          {"4 and 1", {{4, 1}}, {3, 0}},
+                          {"one alone", {{3}}, {2}},
+                          {"none", {{}}, {0, 1}},
+                          {"some the device lacks", {{7, 8}}, {0, 1}},
+                          {"one the device lacks", {{4, 5}}, {3}}};
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        for (const Case& c : cases)
+            for (const bool counting : {false, true}) {
+                CAPTURE(options.anticipative);
+                CAPTURE(c.name);
+                CAPTURE(counting);
+                model::EditTxn t(model::Session::create(model::Project::linear()), 1);
+                t.modify<model::Track>(kMaster, [&](model::Track& m) { m.hwOutput = c.master; });
+                const model::Session session = t.commit().value();
+                const auto play = [&](bool click, bool audition) {
+                    auto [pool, media, backend, engine] =
+                        ManualRig(options, {.sampleRate = 48000, .blockSize = kBlock, .outputs = 4},
+                                  {.captureFrames = kCycles * kBlock});
+                    REQUIRE(engine.load(session));
+                    engine.setMetronome(click && !counting, 0.0);
+                    if (audition) {
+                        auto voice = std::make_shared<AuditionVoice>();
+                        voice->left.assign(1000, 0.5f);
+                        voice->right.assign(1000, 0.25f);
+                        CHECK(engine.audition(voice) != 0);
+                    }
+                    if (click && counting)
+                        engine.playCountIn(96000, 24000, 4);
+                    else if (click)
+                        engine.play();
+                    if (click)
+                        runCycles(engine, backend, options, kCycles, kBlock);
+                    else
+                        backend.run(kCycles);
+                    engine.stop();
+                    return backend.capture().channels;
+                };
+                const auto clicks = play(true, false), sound = play(false, true);
+                REQUIRE(clicks.size() == 4);
+                for (int out = 0; out < 4; ++out) {
+                    CAPTURE(out);
+                    const auto at = static_cast<std::size_t>(out);
+                    const auto side = std::ranges::find(c.heard, out) - c.heard.begin();
+                    const bool hears = side < std::ssize(c.heard);
+                    const double peak = peakOf(clicks[at], 0, clicks[at].size());
+                    CHECK((peak > 0.9) == hears);
+                    CHECK((peak == 0) == !hears);
+                    const bool alone = c.master && c.master->size() == 1;  // both sides, halved
+                    const float level = alone ? 0.375f : side == 0 ? 0.5f : 0.25f;
+                    CHECK(sound[at][500] == (hears ? level : 0.0f));
+                }
+            }
+}
+
 TEST_CASE("a pause just as a loop goes round resumes at the loop's start" *
           doctest::description("rt")) {
     for (const bool monitored : {false, true}) {

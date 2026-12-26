@@ -708,7 +708,7 @@ TEST_CASE("the status line names the control under the pointer and its keys") {
     CHECK(after(a->root.find("tcp-header.add")) == " · Add a track");
     // A row's button that an action can also reach says the keys once they are bound.
     CHECK(after(tcp.controlNode(*track, "fx")) == " · Plug-in chain");
-    CHECK(after(a->root.find("transport.metronome")) == " · Metronome");
+    CHECK(after(a->root.find("transport.metronome")) == " · Metronome · Right-click for its level");
 
     // Off every named control the line is as it was: the counts, then the last note.
     CHECK(after(a->root.find("transport.position")) == "");

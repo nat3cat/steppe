@@ -83,7 +83,7 @@ bool AuditionOutput::Voice::broken(std::uint32_t frames) const SUPPLE_RT {
     return audio->stream && audio->stream->ready(at, frames) && !audio->stream->holds(at, frames);
 }
 
-void AuditionOutput::Voice::play(float* const* out, std::uint32_t frames, bool on,
+void AuditionOutput::Voice::play(const SideOutput& out, std::uint32_t frames, bool on,
                                  std::uint32_t fade, bool audible) SUPPLE_RT {
     const auto n = static_cast<std::uint32_t>(std::min<std::size_t>(
         on ? frames : std::min(frames, fade - std::min(quiet, fade)), remaining()));
@@ -104,7 +104,7 @@ void AuditionOutput::Voice::play(float* const* out, std::uint32_t frames, bool o
 }
 
 template <class Gain>
-void AuditionOutput::Voice::add(float* const* out, std::uint32_t n, Gain gain) SUPPLE_RT {
+void AuditionOutput::Voice::add(const SideOutput& out, std::uint32_t n, Gain gain) SUPPLE_RT {
     const DiskStream* const stream = audio->stream.get();
     const ReadSection section(stream ? stream->reader().get() : nullptr);
     for (std::uint32_t at = 0; at < n;) {
@@ -127,8 +127,7 @@ void AuditionOutput::Voice::add(float* const* out, std::uint32_t n, Gain gain) S
         const auto k = static_cast<std::uint32_t>(std::min<std::size_t>(n - at, there));
         for (std::uint32_t i = 0; left && i < k; ++i) {
             const float g = gain(at + i);
-            out[0][at + i] += g * left[i];
-            out[1][at + i] += g * right[i];
+            out.add(at + i, g * left[i], g * right[i]);
         }
         at += k;
         skip(k);
@@ -140,7 +139,7 @@ void AuditionOutput::Voice::skip(std::uint32_t n) SUPPLE_RT {
     if (audio->loop) position %= audio->frames();
 }
 
-bool AuditionOutput::mix(float* const* out, std::uint32_t frames, double rate,
+bool AuditionOutput::mix(const SideOutput& out, std::uint32_t frames, double rate,
                          bool audible) SUPPLE_RT {
     const auto fade =
         std::max<std::uint32_t>(1, static_cast<std::uint32_t>(std::lround(rate * kFadeSeconds)));

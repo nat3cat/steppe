@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // audition.play, audition.stop, audition.get (ADR-0094): hear a file on the
-// device's outputs 1/2 before adding it.
+// main master's outputs before adding it.
 #include "commands/command_helpers.h"
 
 namespace supple::engine {
@@ -34,11 +34,12 @@ json::Value silentStatus() {
 
 void addAuditionPlay(cmd::Registry& registry) {
     Command<AuditionArgs, AuditionInfo> c("audition.play", Kind::Action);
-    c.summary = "Play an audio file once on outputs 1/2, outside the project.";
+    c.summary = "Play an audio file once where the project is heard, outside the project.";
     c.description =
         "A WAV, AIFF, FLAC, MP3 or Ogg file plays once, from its start or from start (in seconds) "
-        "to its end, on the device's outputs 1 and 2 (mono on both; a wider file's first two "
-        "channels), whether the transport is stopped or playing. It does not pass the project's "
+        "to its end, on the main master's outputs, or on 1 and 2 if it plays to none (a mono file "
+        "on both, a wider file's first two channels), whether the transport is stopped or playing. "
+        "It does not pass the project's "
         "tracks, masters or meters, and renders and recordings never contain it. A file of any "
         "length is read from the disk while it plays; its first two seconds are read before it "
         "sounds (decoding: true meanwhile). path: absolute, or a name in the project's media "

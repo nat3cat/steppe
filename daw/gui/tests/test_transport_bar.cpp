@@ -15,6 +15,7 @@
 
 #include "app_rig.h"
 #include "plugins/param_menu.h"
+#include "settings/preferences.h"
 #include "shell/edit_runner.h"
 #include "shell/ui_persistence.h"
 #include "supple/base/files.h"
@@ -77,6 +78,60 @@ struct RateApp : App {
 };
 
 }  // namespace
+
+TEST_CASE("the metronome button's right click sets how loud it is, and the app keeps it") {
+    RateApp a;
+    gui::test::ScratchDir scratch("click-level");
+    const auto file = scratch.path / "preferences.json";
+    gui::PreferencesStore preferences(*a.app, {}, file);
+    int kept = 0;
+    a.bar->onClickLevel = [&](double db) {
+        ++kept;
+        REQUIRE(preferences.change([&](gui::Preferences& p) { p.clickVolumeDb = db; }));
+    };
+    const auto level = [&] { return a.app->transport().metronome().volumeDb; };
+    REQUIRE(level() == -6);
+    REQUIRE(a.root->click("transport.metronome", 3));
+    a.root->frame(false);
+    CHECK_FALSE(a.app->transport().metronome().enabled);  // only the left click switches it
+    auto* slider = dynamic_cast<ui::Slider*>(a.root->find("transport.metronome.level"));
+    REQUIRE(slider);
+    CHECK(slider->value() == doctest::Approx(54.0 / 66));
+    CHECK(a.root->find("transport.metronome.level.value")->valueText() == "-6.0 dB");
+    a.snapshot("click-level.png");
+    // A drag is heard at once and kept when it ends.
+    const ui::Rect r = slider->bounds();
+    const ui::Point from{r.x + r.w / 2, r.y + r.h / 2};
+    a.root->pointer({ui::PointerEvent::Type::Move, from});
+    a.root->pointer({ui::PointerEvent::Type::Down, from, 1});
+    a.root->pointer({ui::PointerEvent::Type::Move, {from.x - 30, from.y}, 1});
+    a.root->flushMotion();
+    const double dragged = level();
+    CHECK(dragged < -7);
+    CHECK(kept == 0);
+    a.root->pointer({ui::PointerEvent::Type::Up, {from.x - 30, from.y}, 1});
+    CHECK(kept == 1);
+    CHECK(preferences.values().clickVolumeDb == dragged);
+    // To the bottom of it, and back to the default by a double click.
+    a.root->key(SDLK_HOME, 0);
+    CHECK(level() == -60);
+    a.root->pointer({ui::PointerEvent::Type::Down, from, 1, 2});
+    a.root->pointer({ui::PointerEvent::Type::Up, from, 1, 2});
+    CHECK(level() == -6);
+    a.root->key(SDLK_END, 0);
+    CHECK(level() == 6);
+    a.root->key(SDLK_ESCAPE, 0);
+    a.root->frame(false);
+    CHECK_FALSE(a.root->find("transport.metronome.level"));
+    // The next start has it, and an engine started later plays it.
+    App next;
+    REQUIRE(next.ok);
+    const auto loaded = gui::Preferences::load(file);
+    REQUIRE(loaded);
+    gui::PreferencesStore again(*next.app, *loaded, file);
+    CHECK(next.app->transport().metronome().volumeDb == 6);
+    CHECK_FALSE(next.app->transport().metronome().enabled);
+}
 
 TEST_CASE("tap tempo fills the tempo form and applies only on Set or Enter") {
     App a;

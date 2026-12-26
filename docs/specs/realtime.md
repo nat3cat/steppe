@@ -242,8 +242,9 @@ output. An entry counts as *heard* when the device has played the end of its blo
 so a meter moves with the sound and not with the renderer. Entries of an older epoch are dropped. The rings
 are lossy: a full one drops and counts. Offline renders don't meter.
 
-**An audition** (a file from the browser, a preview of a note or of generated music) plays on outputs 1 and 2,
-with the transport running or stopped. It is not in the plan: no plug-in, meter, recording or render meets it.
+**An audition** (a file from the browser, a preview of a note or of generated music) plays where the project is
+heard: on the main master's outputs, as that master does, or on 1 and 2 when it has none that the device has
+(`SideChannels`), with the transport running or stopped. It is not in the plan: no plug-in, meter, recording or render meets it.
 A new voice or a stop fades the old one in 5 ms. The voice is owned by the main thread. The callback publishes
 the oldest one it may still read, and older ones are freed.
 
@@ -256,8 +257,8 @@ the oldest one it may still read, and older ones are freed.
   cut off before the end it claims, ends in the same way, with the event `audition.error`. One that has ended is
   closed, so it can be replaced or deleted.
 
-**The metronome** and the count-in play on outputs 1 and 2 after the smoothing, so a cut doesn't shape a
-click.
+**The metronome** and the count-in play on the same outputs as an audition, after the smoothing, so a cut
+doesn't shape a click.
 
 **A count-in** is part of the play request. Playing already begins with it, although the position holds: `play`
 during the count changes nothing, and a pause ends it.

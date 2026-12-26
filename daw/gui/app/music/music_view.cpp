@@ -92,7 +92,7 @@ void describePreview(const Facts& f, View& v) {
                                   : "Preview";
     v.preview.hint = v.onlyKeys   ? "Try a note on this instrument (Ctrl+Enter)"
                      : v.analysis ? "Open the full score report (Ctrl+Enter)"
-                                  : "Preview the full score on outputs 1 and 2  (Ctrl+Enter)";
+                                  : "Preview the full score, beside the project  (Ctrl+Enter)";
     v.preview.enabled = f.playing || (v.ready && !f.draft.source.empty() &&
                                       (!v.analysis || f.checked) && (!blockedBy(f) || v.covers));
 }

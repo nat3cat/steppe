@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Plays one audition over the device's outputs 1/2 (ADR-0094, realtime.md):
+// Plays one audition over the main master's outputs (ADR-0094, realtime.md):
 // audio in memory, or a file read from the disk, added after the project's
 // output, outside the plan. Renders, recordings and meters never see it.
 //
@@ -14,6 +14,7 @@
 #include <deque>
 #include <memory>
 
+#include "playback/side_output.h"
 #include "supple/base/rt.h"
 #include "supple/engine/audition.h"
 
@@ -32,10 +33,10 @@ class AuditionOutput {
     void clear();
 
     // --- The callback ---
-    // Adds `frames` to out[0] and out[1] (only moves on when not `audible`).
+    // Adds `frames` to `out` (only moves on when not `audible`).
     // True when the main thread is to be told: the voice reached its end, or audio
     // that could not be read, or reclaim() has something to free.
-    bool mix(float* const* out, std::uint32_t frames, double rate, bool audible) SUPPLE_RT;
+    bool mix(const SideOutput& out, std::uint32_t frames, double rate, bool audible) SUPPLE_RT;
 
   private:
     // Published by the main thread, which frees those below the smallest serial
@@ -70,12 +71,12 @@ class AuditionOutput {
         bool broken(std::uint32_t frames) const SUPPLE_RT;
         // Plays up to `frames`: `on`, at full level or on the way back to it, else
         // on the way to silence, in `fade` frames, where it stays.
-        void play(float* const* out, std::uint32_t frames, bool on, std::uint32_t fade,
+        void play(const SideOutput& out, std::uint32_t frames, bool on, std::uint32_t fade,
                   bool audible) SUPPLE_RT;
         // Adds `n` frames, at most remaining(), with `gain(i)`; a loop may wrap
         // several times.
         template <class Gain>
-        void add(float* const* out, std::uint32_t n, Gain gain) SUPPLE_RT;
+        void add(const SideOutput& out, std::uint32_t n, Gain gain) SUPPLE_RT;
         void skip(std::uint32_t n) SUPPLE_RT;
     };
     const Request* seen_ = nullptr;

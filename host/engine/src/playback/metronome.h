@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The metronome's and the count-in's clicks, on the device's outputs 1/2. The
-// main thread sets them; the callback plays them.
+// The metronome's and the count-in's clicks. The main thread sets them; the
+// callback plays them, on both sides of the side output.
 #pragma once
 
 #include <atomic>
 #include <cstdint>
 
+#include "playback/side_output.h"
 #include "supple/base/rt.h"
 
 namespace supple::engine::detail {
@@ -18,21 +19,20 @@ class Metronome {
     void set(bool on, double gainDb);
 
     // The callback:
-    // The beats of `k` frames of `p` from timeline frame `pos`, added to
-    // out[0] and out[1] from `offset`.
-    void play(const Plan& p, bool anticipative, float* const* out, std::uint32_t offset,
-              std::int64_t pos, std::uint32_t k) SUPPLE_RT;
+    // The beats of `k` frames of `p` from timeline frame `pos`, added to `out`.
+    void play(const Plan& p, bool anticipative, const SideOutput& out, std::int64_t pos,
+              std::uint32_t k) SUPPLE_RT;
     // `k` frames of a count from its frame `pos`: a click each `beat` frames,
     // accented each `bar` of them.
-    void count(float* const* out, std::uint32_t k, std::int64_t pos, std::int64_t beat, int bar,
+    void count(const SideOutput& out, std::uint32_t k, std::int64_t pos, std::int64_t beat, int bar,
                double rate) SUPPLE_RT;
     void silence() SUPPLE_RT { age_ = -1; }  // cuts the sounding click
 
   private:
     void start(bool accent, double rate) SUPPLE_RT;
     float sample() SUPPLE_RT;  // the sounding click's next (0 when none)
-    void playOnRate(const Plan& p, bool anticipative, bool on, float* const* out,
-                    std::uint32_t offset, std::int64_t pos, std::uint32_t k) SUPPLE_RT;
+    void playOnRate(const Plan& p, bool anticipative, bool on, const SideOutput& out,
+                    std::int64_t pos, std::uint32_t k) SUPPLE_RT;
 
     std::atomic<bool> on_{false};
     std::atomic<float> gain_{0.5f};

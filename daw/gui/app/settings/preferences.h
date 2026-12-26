@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // App-wide settings, never project state: saved in
-// <config>/<slug>/preferences.json (supple.preferences/1.12) and applied to
+// <config>/<slug>/preferences.json (supple.preferences/1.13) and applied to
 // the engine. PreferencesDialog edits them; the render, audio device and sync
 // dialogs and the safe load keep their choices here too.
 #pragma once
@@ -40,6 +40,7 @@ struct Preferences {
     // A recording pass over an item is a new take of it; off, it is laid on top
     // as an item (ADR-0014).
     bool stackRecordedTakes = true;
+    double clickVolumeDb = engine::MetronomeSettings{}.volumeDb;  // of the metronome, -60..6
     AudioDeviceSettings audio;      // the device the engine starts with
     bool renderOpenFolder = false;  // open the render folder when a render finishes
     engine::SyncSettings sync;      // external sync and LTC output (ADR-0070)

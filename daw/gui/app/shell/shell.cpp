@@ -61,6 +61,9 @@ std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, Doc
     transport_->onEngineReadout = [this](const EngineReadout& readout) {
         if (onEngineReadout) onEngineReadout(readout);
     };
+    transport_->onClickLevel = [this](double db) {
+        if (onClickLevel) onClickLevel(db);
+    };
     auto deck = transport_->build();
     meters_.attach(model::kMaster.str(), transport_->masterMeter());
     // Under the transport: the restart notice, when the last run ended unexpectedly.

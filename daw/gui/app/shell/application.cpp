@@ -352,6 +352,10 @@ void Application::joinWindows() {
     shell.onEngineReadout = [this](const EngineReadout& readout) {
         chrome.setEngineReadout(readout.format, readout.problems);
     };
+    shell.onClickLevel = [this](double db) {
+        if (auto kept = preferences.change([&](Preferences& p) { p.clickVolumeDb = db; }); !kept)
+            notices.error(kept.error(), "Metronome");
+    };
     shell.onRouting = [this](const model::Id&, const ui::Rect& anchor) { routing.open(anchor); };
     // The restart notice's "Show report".
     shell.showCrashReport = [this](const std::string& incident) {

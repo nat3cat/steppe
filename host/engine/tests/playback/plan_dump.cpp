@@ -797,7 +797,7 @@ void dumpHardwareSlot(Dump& d, std::string_view a, const MixSlots::HardwareValue
 
 std::string dumpPlan(const Plan& p) {
     [[maybe_unused]] const auto& [sourceNotes, pool, buffers, sessionVersion, generation, nodes,
-                                  mainMaster, outputs, monitoredOutputs, edges, modEdges,
+                                  mainMaster, outputs, side, monitoredOutputs, edges, modEdges,
                                   modOffsets, modOffsetOf, cableOffsetOf, nodeIndex, consoleEncode,
                                   consoleDecode, masterPlayrate, rateEnvelope, rateEnabled,
                                   rateStretch, syncRate, timelines, previousTimelines, rateControl,
@@ -860,6 +860,7 @@ std::string dumpPlan(const Plan& p) {
     d.put(a, "projectDir", p.projectDir.generic_string());
     d.put(a, "preparedSources", p.preparedSources != nullptr);
     d.put(a, "mainMaster", static_cast<std::uint64_t>(p.mainMaster));
+    d.put(a, "side", std::array{p.side.left, p.side.right});
     for (std::size_t i = 0; i < p.outputs.size(); ++i)
         d.put(at(a, "output", i), "tap",
               std::array<std::int64_t, 3>{static_cast<std::int64_t>(p.outputs[i].node),
