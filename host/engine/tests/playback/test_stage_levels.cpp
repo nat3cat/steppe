@@ -130,21 +130,34 @@ const std::array<EngineOptions, 2> kEngines = {kInCallback, EngineOptions{.worke
 TEST_CASE("levels: what someone is heard through glides over a seek, a stop and a start" *
           doctest::description("rt")) {
     const model::FxInstance effect = gain(-12);
-    const Monitored m(&effect);
-    // Dry in the first second, wet from then on.
+    const Monitored m(&effect), plain(nullptr);
+    Id route;
+    const model::Session sent = with(plain.s, [&](model::EditTxn& t) {
+        t.modify<model::Track>(plain.track, [](model::Track& x) { x.parentSend.enabled = false; });
+        model::Route r;
+        r.from.track = plain.track;
+        r.to.track = engine_fixture::addChannel(t, model::StripType::Buss);
+        route = t.create(r);
+    });
+    // As it comes in in the first second, 12 dB down from then on.
     struct Lane {
+        const model::Session& on;
+        Id object;
         std::string_view param;
         double dry, wet;
     };
-    for (const Lane& lane : {Lane{model::kWetParam, 0, 100}, Lane{model::kBypassParam, 1, 0}})
+    for (const Lane& lane :
+         {Lane{m.s, m.fx, model::kWetParam, 0, 100}, Lane{m.s, m.fx, model::kBypassParam, 1, 0},
+          Lane{plain.s, plain.track, "volume", 0, -12}, Lane{sent, route, "volume", 0, -12}})
         for (const EngineOptions& options : kEngines)
             for (const std::uint32_t block : {64u, 333u, 512u}) {
+                CAPTURE(lane.object.str());
                 CAPTURE(lane.param);
                 CAPTURE(options.anticipative);
                 CAPTURE(block);
                 Heard h{options, block, 96000};
-                h.load(with(m.s, [&](model::EditTxn& t) {
-                    draw(t, m.fx, lane.param, {{0, lane.dry, kHold}, {1, lane.wet, kHold}});
+                h.load(with(lane.on, [&](model::EditTxn& t) {
+                    draw(t, lane.object, lane.param, {{0, lane.dry, kHold}, {1, lane.wet, kHold}});
                 }));
                 std::vector<std::pair<std::int64_t, double>> settled;
                 const auto runs = [&](double level) {

@@ -269,12 +269,16 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
         n.decoder.reset();
         n.fader.reset();
         n.utility.reset();
+    } else if (jumps) {
+        n.fader.catchUp = n.keyFader.catchUp = p.smoothFrames;
     }
     for (std::size_t ei : n.out) {
         Edge& e = p.edges[ei];
         if (afresh) {
             e.encoder.reset();
             e.fader.reset();
+        } else if (jumps) {
+            e.fader.catchUp = p.smoothFrames;
         }
         e.eachCurve(restart);
         e.vcas.reset();

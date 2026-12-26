@@ -38,6 +38,9 @@ struct FaderControl {
     ControlRamp gain, gate;
     ControlRamp pan[4];  // ll, rl, lr, rr
     bool valid = false;
+    // Automation is followed to the sample, but where the song jumped while this is heard it is
+    // caught up with: how many frames are left for that.
+    std::uint32_t catchUp = 0;
     void set(double g, const PanMatrix& m, bool muted, bool automated,
              std::uint32_t frames) SUPPLE_RT {
         const double c[4] = {m.ll, m.rl, m.lr, m.rr};
@@ -47,8 +50,10 @@ struct FaderControl {
             gate.value = gate.target = muted ? 0 : 1;
             valid = true;
         }
-        gain.set(g, automated ? 0 : frames);
-        for (int i = 0; i < 4; ++i) pan[i].set(c[i], automated ? 0 : frames);
+        const std::uint32_t way = automated ? catchUp : frames;
+        catchUp = automated ? catchUp - std::min(catchUp, 1u) : 0;
+        gain.set(g, way);
+        for (int i = 0; i < 4; ++i) pan[i].set(c[i], way);
         gate.set(muted ? 0 : 1, frames);
     }
     struct Level {
