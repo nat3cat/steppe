@@ -101,12 +101,14 @@ Result<std::vector<ProjectFile::Keep>> keepForFirstSave(
         }
         std::error_code ec;
         for (const auto& k : kept) fs::remove(k.file, ec);
+        const std::string cure = copy.error().code == "file.unreadable"
+                                     ? copy.error().hint
+                                     : "make " + folder.string() + " writable (or free space)";
         return Error(
             "recover.keep",
             "could not keep a copy of " + name +
                 ", which saving the recovered project would delete: " + copy.error().message,
-            path,
-            "make " + folder.string() + " writable (or free space) and retry; nothing was changed");
+            path, cure + " and retry; nothing was changed");
     }
     return kept;
 }

@@ -1053,6 +1053,34 @@ TEST_CASE("an autosave that can be neither read nor linked stays, and the projec
     CHECK(*readTextFile(kept) == "garbage");
 }
 
+TEST_CASE("an autosave that can't be kept stops the recovery, which says what to do about it") {
+    Unsaved u;
+    const std::string left = "20261114-085000-9";
+    {
+        auto earlier = u.run(left);
+        rename(*earlier, "Older");
+        earlier->setFixedClock(1'060'000);
+        tickAndAutosave(*earlier);
+    }
+    const fs::path newest = u.folder(left) / "autosave-2.json";
+    REQUIRE(writeFileAtomic(newest, "newest"));
+    fs::permissions(newest, fs::perms::none);
+    if (readTextFile(newest)) return;  // a system or a user that reads it all the same
+    auto app = u.run("20261114-100000-1");
+    setPlainRenamesForTesting(true);  // a volume without hard links
+    const auto recovered = app->recoverSession(left);
+    setPlainRenamesForTesting(false);
+    const Error refused = requireError(recovered);
+    CHECK(refused.code == "recover.keep");
+    CHECK(refused.hint == "make the file readable, or move it away and retry; nothing was changed");
+    CHECK(fs::exists(newest));
+    // The advice works.
+    fs::rename(newest, u.root / "away.json");
+    REQUIRE(app->recoverSession(left));
+    CHECK(app->head().project->name == "Older");
+    fs::permissions(u.root / "away.json", fs::perms::owner_all);
+}
+
 TEST_CASE("a saved project's newer autosave is opened only when asked, keeping the file's path") {
     // Offered, never loaded unasked; it stays unsaved.
     Project p;
