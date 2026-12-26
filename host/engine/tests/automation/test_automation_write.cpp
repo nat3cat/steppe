@@ -6,6 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
+#include <tuple>
+#include <vector>
 
 #include "../../../clap-host/tests/gain_control.h"
 #include "app_rig.h"
@@ -399,4 +402,66 @@ TEST_CASE("a recording is a pass of a lane in write mode, as playing is") {
     CHECK(written[1].pos == doctest::Approx(2));
     CHECK(written[1].value == -20);
     CHECK(written[2].value == -6);
+}
+
+TEST_CASE_FIXTURE(Performing, "a pass leaves what is frozen as it is and writes the rest") {
+    setupFixture(*app, d, "song_with_fx");
+    run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.keymix"})");
+    run("rack.add", R"({"track":"tr_1"})");
+    run("module.add", R"({"rack":"rk_1","type":"affine"})");
+    run("track.add", R"({"name":"Kick"})");
+    run("track.set", R"({"track":"tr_2","pan":30})");
+    run("route.add", R"({"from":"tr_2","fx":"fx_3"})");
+    const std::vector<const char*> lanes{
+        R"({"track":"tr_2","param":"volume")", R"({"track":"tr_2","param":"pan")",
+        R"({"track":"tr_1","param":"volume")",  // it acts behind the print
+        R"({"fx":"fx_2","param":"host.wet")",  R"({"module":"mo_2","param":"bias_a")",
+        R"({"route":"sd_2","param":"volume")"};  // the key, which is in the print
+    for (std::size_t i = 0; i < lanes.size(); ++i) {
+        const std::string value = i == 3 ? "40" : "-3";
+        run("env.add", std::string(lanes[i]) + R"(,"points":[{"beat":0,"value":)" + value +
+                           R"(},{"beat":32,"value":)" + value + "}]}");
+        run("env.set", R"({"env":"en_)" + std::to_string(i + 1) + R"(","mode":")" +
+                           (i == 0 ? "latch" : "write") + "\"}");
+    }
+    const auto curve = [&](std::size_t i) {
+        return points({model::Kind::Envelope, static_cast<std::uint32_t>(i)});
+    };
+    const auto before = [&] {
+        std::vector<std::vector<model::EnvPoint>> out;
+        for (std::size_t i = 1; i <= lanes.size(); ++i) out.push_back(curve(i));
+        return out;
+    }();
+    start();
+    const auto ride = [&](bool freezes) {
+        CAPTURE(freezes);
+        run("transport.play");
+        play(0.5);
+        if (freezes) run("track.freeze", R"({"track":"tr_1"})");
+        run("track.set", R"({"track":"tr_2","volume_db":-20})");
+        play(0.5);
+        run("transport.seek", R"({"seconds":3})");
+        play(0.5);
+        run("track.set", R"({"track":"tr_2","volume_db":-30})");
+        play(0.5);
+        run("transport.stop");
+        for (const auto& [seconds, volume, pan, fader] : {std::tuple{0.2, -3.0, 30.0, 0.0},
+                                                          {0.8, -20.0, 30.0, 0.0},
+                                                          {2.0, -3.0, -3.0, -3.0},
+                                                          {3.2, -20.0, 30.0, 0.0},
+                                                          {3.8, -30.0, 30.0, 0.0}}) {
+            CAPTURE(seconds);
+            CHECK(at(curve(1), seconds) == doctest::Approx(volume));
+            CHECK(at(curve(2), seconds) == doctest::Approx(pan));
+            CHECK(at(curve(3), seconds) == doctest::Approx(fader));
+        }
+        for (std::size_t i = 4; i <= lanes.size(); ++i) {
+            CAPTURE(i);
+            CHECK(curve(i) == before[i - 1]);
+        }
+    };
+    ride(true);
+    for (const auto& [topic, payload] : app->takeEvents()) CHECK(topic != "engine.error");
+    while (curve(1) != before[0]) run("history.undo");  // up to the freeze
+    ride(false);
 }

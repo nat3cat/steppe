@@ -5,11 +5,13 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <tuple>
 #include <utility>
 
 #include "app/song_place.h"
 #include "supple/engine/realtime.h"
+#include "supple/model/freeze.h"
 #include "supple/model/schemas.h"
 
 namespace supple::engine {
@@ -53,6 +55,11 @@ bool clientKnows(const model::EnvTarget& t) {
            (t.object.kind == model::Kind::Fx && !model::hostControl(t));
 }
 
+// What a freeze has printed, or locked in a rack, plays on as it is: nothing is written there.
+bool locked(const model::FrozenObjects& frozen, Id envelope) {
+    return frozen.owner(envelope) || frozen.rackHome(envelope);
+}
+
 bool sameGesture(const cmd::Origin& a, const cmd::Origin& b) {
     return std::tie(a.type, a.client, a.agent, a.gesture) ==
            std::tie(b.type, b.client, b.agent, b.gesture);
@@ -91,10 +98,11 @@ void AutomationWriter::beginPass(double seconds) {
     pass_.clear();
     followed_ = seconds;
     const model::Session s = history_.view();
+    const model::FrozenObjects frozen(s);
     for (const auto& e : s.envelopes) {
         const model::EnvTarget& target = e.value->target;
         if (!e.value->active || e.value->mode != model::EnvMode::Write ||
-            !model::recordable(s, target))
+            !model::recordable(s, target) || locked(frozen, e.id))
             continue;
         const auto value = controlValue(s, target);
         if (!value) continue;  // a plug-in that is not there: nothing plays, nothing is written
@@ -300,8 +308,19 @@ void AutomationWriter::letGo(Id envelope, double seconds) {
 }
 
 // Runs `each` on `envelopes` in one step for all that no drag moved, and for a drag's in its own.
+// One that is refused takes no other with it: the first refusal is the answer.
 Status AutomationWriter::finish(std::vector<Id> envelopes,
                                 const std::function<void(Id, Written&)>& each) {
+    if (envelopes.empty()) return {};
+    const model::FrozenObjects frozen(history_.head());  // since the pass began
+    std::erase_if(envelopes, [&](Id id) { return locked(frozen, id); });
+    Status refused;
+    const auto write = [&](const cmd::Origin& origin, std::span<const Id> ids) -> Status {
+        auto step = history_.beginEnd(origin, "Automation written");
+        if (!step) return std::move(step).error();
+        for (const Id id : ids) each(id, pass_.at(id));
+        return history_.commit(*step);
+    };
     while (!envelopes.empty()) {
         cmd::Origin origin = pass_.at(envelopes.front()).origin;
         const auto rest = std::stable_partition(envelopes.begin(), envelopes.end(), [&](Id id) {
@@ -309,13 +328,14 @@ Status AutomationWriter::finish(std::vector<Id> envelopes,
             return (origin.gesture.empty() && other.gesture.empty()) || sameGesture(origin, other);
         });
         if (origin.gesture.empty()) origin = {cmd::Origin::Type::Internal, "engine", ""};
-        auto step = history_.beginEnd(origin, "Automation written");
-        if (!step) return std::move(step).error();
-        for (auto id = envelopes.begin(); id != rest; ++id) each(*id, pass_.at(*id));
-        SUPPLE_TRY(history_.commit(*step));
+        const std::span<const Id> together(envelopes.begin(), rest);
+        Status written = write(origin, together);
+        for (std::size_t i = 0; !written && together.size() > 1 && i < together.size(); ++i)
+            (void)write(origin, together.subspan(i, 1));
+        if (!written && refused) refused = std::move(written);
         envelopes.erase(envelopes.begin(), rest);
     }
-    return {};
+    return refused;
 }
 
 // What the pass still writes: an envelope may be gone since, or play now.

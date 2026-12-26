@@ -141,6 +141,9 @@ middle of a pass, it goes on at the beat it had reached, with the song.
 - In latch and write the last value stays up to the stop, and from there the curve goes to its next old point.
 - Write mode begins with the pass, at the value the control has itself, whether anybody moves it or not. A plug-in's
   parameter is first given that value back (`InstancePool::takeBack`). A recording is a pass too.
+- What a freeze has printed or locked is left as it is: a frozen track's effects, its racks' knobs and what other tracks
+  send into it. Its own fader is written, since that acts behind the print. A lane that is refused for another reason
+  (`automation.budget`) takes none of the others with it.
 - A switch, a choice and a whole number are written as steps that hold (`square`): nothing between two values is ever
   played.
 

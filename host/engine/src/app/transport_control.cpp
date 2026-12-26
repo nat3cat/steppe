@@ -335,7 +335,7 @@ Result<TransportInfo> TransportControl::halt(bool rewind) {
     const TransportState before = engine_->transport();
     engine_->pause();
     // A position that cannot be restored is reported once the take and the automation pass are
-    // safe.
+    // safe, and a lane that cannot be written once the transport stands.
     const Status moved = rewind ? engine_->prepareSeek(played(playStart_)) : okStatus();
     std::optional<std::vector<RecordedInfo>> recorded;
     if (engine_->recording()) {
@@ -343,13 +343,15 @@ Result<TransportInfo> TransportControl::halt(bool rewind) {
         if (!ended) return std::move(ended).error();
         recorded = std::move(*ended);
     }
+    Status written;
     if (before.playing && !before.countingIn)
-        SUPPLE_TRY(automation_.finishPass(before.seconds));
+        written = automation_.finishPass(before.seconds);
     else
         automation_.dropPass();
     if (automation_.updateHolds()) client_.reloadPlan();  // the pass is over: its curves play
     keepPlaces();
     giveLoop();
+    if (!written) return written.error();
     if (!moved) return moved.error();
     auto info = settled();
     if (info) info->recorded = std::move(recorded);
