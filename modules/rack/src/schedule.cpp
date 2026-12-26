@@ -187,17 +187,16 @@ void Schedule::findTimekeepers(const std::vector<std::vector<int>>& next) {
         open.pop_back();
         for (const int to : next[static_cast<std::size_t>(m)]) reach(to);
     }
-    using Signal = sd::PortModel::Signal;
+    using Port = sd::PortModel::Signal;
     for (ModulePlan& m : modules_) {
         if (!m.instance || m.bypass) continue;
         const ModuleType& t = m.instance->type();
         const int clock = t.input("clock"), reset = t.input("reset");
-        if (clock < 0 || reset < 0 || t.input(clock).signal != Signal::Gate ||
-            t.input(reset).signal != Signal::Gate)
+        if (clock < 0 || reset < 0 || t.input(clock).signal != Port::Gate ||
+            t.input(reset).signal != Port::Gate)
             continue;
-        if (std::any_of(t.ports().begin(), t.ports().end(), [](const sd::PortModel& p) {
-                return p.output && p.signal == Signal::Audio;
-            }))
+        if (std::any_of(t.ports().begin(), t.ports().end(),
+                        [](const sd::PortModel& p) { return p.output && p.signal == Port::Audio; }))
             continue;
         const auto& sources = m.inputs[static_cast<std::size_t>(clock)].sources;
         m.driven = std::any_of(sources.begin(), sources.end(), [&](const Source& s) {
