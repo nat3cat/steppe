@@ -33,7 +33,10 @@ std::unique_ptr<EngineApp> makeApp(const fs::path& path) {
 const cmd::Origin kOrigin{cmd::Origin::Type::Test, "scripts", ""};
 json::Value j(std::string_view text) { return json::parse(text).value(); }
 json::Value run(cmd::Dispatcher& bus, std::string name, std::string_view args) {
-    return requireValue(bus.execute({std::move(name), j(args), kOrigin}));
+    auto value = j(args);
+    // A script's time counts by the clock: these get what a busy machine needs.
+    if (name == "script.run" && !value.find("budget_ms")) value["budget_ms"] = 10000;
+    return requireValue(bus.execute({std::move(name), std::move(value), kOrigin}));
 }
 }  // namespace
 
