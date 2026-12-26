@@ -812,8 +812,8 @@ std::string dumpPlan(const Plan& p) {
                                   rateSafeDevice, rateHorizon, rateCrossHorizon,
                                   rateControlsChanged, scalarPublication, scalarHistory,
                                   requestedScalar, rate, smoothFrames, mix, startSeconds,
-                                  outputLatency, block, timeMap, warnings, clipPlayers, follow,
-                                  gestureHolds, projectDir, preparedSources, media, streams,
+                                  outputLatency, loopReach, block, timeMap, warnings, clipPlayers,
+                                  follow, gestureHolds, projectDir, preparedSources, media, streams,
                                   diskMiss, instances, graph, anyLive, heldLive, rendererNodes,
                                   liveNodes, rendererGraph, liveGraph, rendererInstances,
                                   liveInstances, modules, rendererModules, liveModules,
@@ -841,6 +841,7 @@ std::string dumpPlan(const Plan& p) {
     d.put(a, "smoothFrames", p.smoothFrames);
     d.put(a, "startSeconds", p.startSeconds);
     d.put(a, "outputLatency", p.outputLatency);
+    d.put(a, "loopReach", p.loopReach);
     d.put(a, "consoleEncode", static_cast<unsigned>(p.consoleEncode));
     d.put(a, "consoleDecode", static_cast<unsigned>(p.consoleDecode));
     d.put(a, "playrate", p.masterPlayrate.rate);

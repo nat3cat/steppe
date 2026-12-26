@@ -60,6 +60,9 @@ void prepareStreams(Plan& p);
 // each block, and does not play one until it says so.
 bool streamsReady(Plan& p, std::int64_t pos, std::uint32_t n, NodeClass cls,
                   const LoopRange* loop) SUPPLE_RT;
+// What the nodes of `cls` play next has changed (the loop): the next streamsReady
+// asks for the seconds ahead at once.
+void askAgain(Plan& p, NodeClass cls) SUPPLE_RT;
 // Main thread: waits until every node could play from `pos` on, `most` at the
 // longest. Only before the plan is published.
 void awaitStreams(Plan& p, std::int64_t pos, std::uint32_t n, const LoopRange* loop,

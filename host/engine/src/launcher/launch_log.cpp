@@ -43,6 +43,11 @@ void LaunchLog::erase(std::size_t i) {
     metas_.erase(metas_.begin() + static_cast<std::ptrdiff_t>(i));
 }
 
+void LaunchLog::songMovedBack(std::uint64_t epoch, std::int64_t by) {
+    for (LaunchLogEntry& e : entries_)
+        if (e.epoch == epoch) e.songFrame -= by;
+}
+
 void LaunchLog::settleSlot(int slot, std::uint64_t generation) {
     for (Meta& m : metas_)
         if (m.slot == slot && m.generation == generation) m.settled = true;

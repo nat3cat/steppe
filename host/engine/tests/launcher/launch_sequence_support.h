@@ -99,9 +99,20 @@ inline void project(Project& p, bool liveFeed) {
 // output, its song sample there, the loop it played under, and where it
 // ended.
 struct Segment {
+    // A loop changed on the way, in the epoch that ran: from frame `at` of it,
+    // at song sample `song`, under `loop`.
+    struct Move {
+        std::int64_t at = 0, song = 0;
+        LoopRange loop;
+    };
     std::uint64_t epoch = 0;
     std::int64_t out = 0, song = 0, end = -1;
     LoopRange loop;
+    std::vector<Move> moves;
+    // Which play, seek or loop change began it: the two executors' sequences
+    // make the same ones, but a loop change begins an epoch in the one whose
+    // renderer is ahead sooner than in the other.
+    int change = 0;
     bool edited = false;  // a plan swap during it
     // Begun by a loop change while playing, or by a play with no block since
     // the pause (every executor starts it afresh, as the replay does).
@@ -121,19 +132,46 @@ inline std::int64_t wrapped(LoopRange loop, std::int64_t from, std::int64_t fram
 // The first frame of segment `g`, at or after `from`, that plays song
 // sample `start`.
 inline std::optional<std::int64_t> locate(const Segment& g, std::int64_t start, std::int64_t from) {
-    const std::int64_t length = g.end - g.out;
-    std::vector<std::int64_t> at;
-    if (start >= g.song) at.push_back(start - g.song);
-    const LoopRange& l = g.loop;
-    if (l.active() && g.song < l.end && start >= l.start && start < l.end)
-        for (std::int64_t k = 0, first = l.end - g.song + (start - l.start);
-             first + k * (l.end - l.start) < length; ++k)
-            at.push_back(first + k * (l.end - l.start));
+    std::vector<Segment::Move> parts{{0, g.song, g.loop}};
+    parts.insert(parts.end(), g.moves.begin(), g.moves.end());
     std::optional<std::int64_t> best;
-    for (const std::int64_t a : at)
-        if (a >= from && a < length && wrapped(l, g.song, a) == start && (!best || a < *best))
-            best = a;
+    for (std::size_t p = 0; p < parts.size(); ++p) {
+        const auto& [first, song, l] = parts[p];
+        const std::int64_t length =
+            (p + 1 < parts.size() ? parts[p + 1].at : g.end - g.out) - first;
+        std::vector<std::int64_t> at;
+        if (start >= song) at.push_back(start - song);
+        if (l.active() && song < l.end && start >= l.start && start < l.end)
+            for (std::int64_t k = l.end - song + (start - l.start); k < length;
+                 k += l.end - l.start)
+                at.push_back(k);
+        for (const std::int64_t a : at)
+            if (first + a >= from && a < length && wrapped(l, song, a) == start &&
+                (!best || first + a < *best))
+                best = first + a;
+    }
     return best;
+}
+
+// How far from its start one offline render, which has one loop, plays
+// segment `g` as it went, and under which loop. A loop changed on the way is as
+// good as there from the start where neither it nor the one before had met its
+// end by then; else the render holds up to the next end of either.
+inline std::pair<LoopRange, std::int64_t> renderedAs(const Segment& g, std::int64_t length) {
+    LoopRange loop = g.loop;
+    bool one = true;
+    for (const Segment::Move& m : g.moves) {
+        if (m.at >= length) break;
+        one = one && !loop.endsWithin(g.song, g.song + m.at + 1) &&
+              !m.loop.endsWithin(g.song, g.song + m.at + 1);
+        if (one) {
+            loop = m.loop;
+            continue;
+        }
+        for (const LoopRange& l : {loop, m.loop})
+            if (l.active() && m.song < l.end) length = std::min(length, m.at + l.end - m.song);
+    }
+    return {loop, length};
 }
 
 struct Read {
@@ -176,6 +214,7 @@ struct Sequence {
     bool unadopted = false;
     bool liveFeed = false;
     LoopRange loop;
+    int changes = 0;  // plays, seeks and loop changes
     std::vector<Segment> segments;
     // A capture switched on: the segment it went into (-1: not yet) and its
     // first frame in the output (-1: the segment's first).
@@ -445,10 +484,14 @@ struct Sequence {
     void begin() {
         epochCycle = done;
         quietSince = done;
-        segments.push_back(
-            {EngineTestAccess::epoch(engine), done * kBlock, song, -1, loop, false, false, false,
-             std::to_string(step) +
-                 " after:" + trail.substr(trail.size() > 700 ? trail.size() - 700 : 0)});
+        segments.push_back({.epoch = EngineTestAccess::epoch(engine),
+                            .out = done * kBlock,
+                            .song = song,
+                            .loop = loop,
+                            .moves = {},
+                            .change = changes,
+                            .steps = std::to_string(step) + " after:" +
+                                     trail.substr(trail.size() > 700 ? trail.size() - 700 : 0)});
         if (capturing && captureSegment < 0) captureSegment = int(segments.size()) - 1;
     }
     void end() {
@@ -470,6 +513,7 @@ struct Sequence {
         }
     }
     void play() {
+        ++changes;
         pinForRelocation();
         engine.play();
         playing = true;
@@ -493,6 +537,7 @@ struct Sequence {
         quietSince = done;
     }
     void seek(std::int64_t sample) {
+        ++changes;
         if (playing) {
             song = position(), end();
             pinForRelocation();
@@ -505,15 +550,30 @@ struct Sequence {
         if (playing) begin();
         stoppedAt = done;
     }
+    // While playing, in the epoch that runs unless one of its own is due.
     void setLoop(LoopRange to) {
+        ++changes;
+        const std::uint64_t epoch = EngineTestAccess::epoch(engine);
         if (playing) {
-            song = position(), end();
             pinForRelocation();
+            loopChangedSinceLaw = true;
         } else {
             relocatedCapture = capturing;
         }
-        if (playing) loopChangedSinceLaw = true;
         engine.setLoop(double(to.start) / 48000, double(to.end) / 48000, to.on);
+        if (playing && EngineTestAccess::epoch(engine) == epoch) {
+            Segment& g = segments.back();
+            song = position();
+            epochCycle = done;
+            loop = to;
+            quietSince = done;
+            if (done * kBlock > g.out)
+                g.moves.push_back({done * kBlock - g.out, song, loop});
+            else
+                g.loop = loop;  // none of it was played
+            return;
+        }
+        if (playing) song = position(), end();
         relocated();
         loop = to;
         if (playing) {
@@ -828,12 +888,12 @@ inline Counts judge(Sequence& q, const model::Session& s, const fs::path& dir) {
     // leave went on in, which a capture marks).
     for (const Segment& g : q.segments) {
         ++n.epochs;
-        const std::int64_t length = g.end - g.out - kFade;
+        const auto [loop, length] = renderedAs(g, g.end - g.out - kFade);
         if (length <= 0 || q.lateEnds.count(g.epoch)) continue;
         std::int64_t covered = 0;
         if (const char* f = faultAt(log, g.epoch, 0, g.song, false, &covered)) ++n.faults[f];
         if (covered >= length) continue;
-        auto offline = replay(s, dir, epochLog(log, g.epoch), g.song, std::size_t(length), g.loop);
+        auto offline = replay(s, dir, epochLog(log, g.epoch), g.song, std::size_t(length), loop);
         const std::size_t skip = std::size_t(covered);
         offline.erase(offline.begin(), offline.begin() + std::ptrdiff_t(skip));
         const std::size_t frames = std::size_t(length) - skip;
@@ -932,13 +992,13 @@ inline int compareExecutors(Sequence& a, Sequence& b) {
     const std::uint32_t latA = a.engine.outputLatency(), latB = b.engine.outputLatency();
     const auto& outA = a.backend.capture().channels[0];
     const auto& outB = b.backend.capture().channels[0];
-    REQUIRE(a.segments.size() == b.segments.size());
     INFO("seed " << a.seed << "; in-callback log:" << describe(logA)
                  << "\nanticipative log:" << describe(logB));
-    for (std::size_t i = 0; i < a.segments.size(); ++i) {
-        const Segment& g = a.segments[i];
-        const Segment& gb = b.segments[i];
-        REQUIRE(g.epoch == gb.epoch);
+    for (const Segment& g : a.segments) {
+        // (A loop change may have begun an epoch in one of them alone.)
+        const auto same = std::ranges::find(b.segments, g.change, &Segment::change);
+        if (same == b.segments.end()) continue;
+        const Segment& gb = *same;
         // (The anticipative run is heard a cycle later after a play start its
         // renderer held for.)
         REQUIRE(gb.out >= g.out);
@@ -949,7 +1009,7 @@ inline int compareExecutors(Sequence& a, Sequence& b) {
         if (g.song != gb.song) continue;
         // (Not its last frames before a stop or seek, a crossfade and the
         // shift: the executors' tails there differed by 64 frames once, open.)
-        const std::int64_t length = sameUpTo(epochLog(logA, g.epoch), epochLog(logB, g.epoch),
+        const std::int64_t length = sameUpTo(epochLog(logA, g.epoch), epochLog(logB, gb.epoch),
                                              std::min(g.end - g.out, gb.end - gb.out) - kFade);
         if (length <= 0) continue;
         const std::int64_t skip = 0;
@@ -958,8 +1018,8 @@ inline int compareExecutors(Sequence& a, Sequence& b) {
             outB.begin() + std::ptrdiff_t(latB + std::size_t(gb.out + length)));
         const std::size_t frames = std::size_t(length - skip);
         INFO("began at step " << g.steps);
-        INFO("epoch " << g.epoch << " at frame " << g.out << ", " << length << " frames (from "
-                      << skip << "): "
+        INFO("epoch " << g.epoch << " and " << gb.epoch << " at frame " << g.out << ", " << length
+                      << " frames (from " << skip << "): "
                       << differences(outA, latA + std::size_t(g.out + skip), slice, frames));
         CHECK(maxDiff(outA, latA + std::size_t(g.out + skip), slice, frames) == 0.0);
         ++compared;

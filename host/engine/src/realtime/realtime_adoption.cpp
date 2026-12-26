@@ -384,7 +384,9 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
             resetOwned(x);
         }
     }
-    // (d) Publish the epoch it entered.
+    // (d) Publish the epoch it entered, with the loop it begins with.
+    x.loopSeen_ = t.startLoopSeq;
+    x.wrappedAt_ = 0;
     if (args.executor == Executor::Renderer) {
         shared_.rendered.rendererLaunchHeld_.store(
             false, std::memory_order_release);  // re-decided from here
@@ -392,13 +394,14 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         shared_.rendered.epochStart_.store(x.pos_);
         x.stream_ = 0;
         shared_.rendered.renderedStream_.store(0, std::memory_order_release);
-        x.loop_ = t.loop;
+        x.loop_ = t.startLoop;
         shared_.rendered.epochDone_.store(t.epoch, std::memory_order_release);
     } else if (args.executor == Executor::Callback) {
         // Its meter coordinates. With no anticipation it is both renderer and
         // player, so what it processes is what is heard; the anticipative path
         // keeps these in pullAhead/liveRender.
         callback().rtEpoch_ = t.epoch;
+        callback().loopC_ = t.startLoop;
         callback().rateEpochStart_ = double(x.pos_);
         shared_.played.rtStream_.store(0, std::memory_order_relaxed);
         // Its position with it: stopped, nothing else stores it, so a play
@@ -418,7 +421,8 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         callback().rtPrimed_ = false;
         callback().rtReprime_ = 0;  // its pre-roll is no miss
         callback().diskGap_ = false;
-        callback().loopC_ = t.loop;  // the renderer takes the loop with the epoch too
+        callback().loopC_ = t.startLoop;  // the renderer takes the loop with the epoch too
+        callback().loopLost_ = false;
         shared_.played.rtEpochSeen_.store(callback().rtEpoch_, std::memory_order_release);
         wakeRenderer();
         notifyMain();

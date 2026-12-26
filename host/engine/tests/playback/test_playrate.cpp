@@ -911,7 +911,10 @@ TEST_CASE("master playrate edits: a change right after a seek or a loop change p
                 CHECK(at >= from + 0.75 * (k - 1) * 1280);
                 CHECK(at <= from + (k + 1) * 1280);
             }
-            CHECK(engine.effectivePlayrate() == doctest::Approx(0.75));
+            // A seek plays at the new rate at once. The loop begins no epoch, so the rate
+            // glides there, for over a second.
+            run(loop ? 600 : 0);
+            CHECK(engine.effectivePlayrate() == doctest::Approx(0.75).epsilon(0.001));
         }
 }
 

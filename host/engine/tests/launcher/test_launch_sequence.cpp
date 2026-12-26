@@ -248,20 +248,23 @@ TEST_CASE(
     // From off the 32-frame grid, tr_2's modulated cl_3 and tr_3's cl_6
     // launched on the bar
     // (inside its held G3) playing, with tr_4's Notes feed following tr_3
-    // (live, with a device, or not): a loop change while playing, or a
-    // pause and a play with no block between. Each executor's epoch from
-    // there equals its log's replay, and the two executors equal each other.
+    // (live, with a device, or not): a loop change while playing, just before
+    // the end of the loop there was, or a pause and a play with no block
+    // between. Each executor's epoch from there equals its log's replay, and
+    // the two executors equal each other. A loop change with no end near
+    // begins none: the song plays on as if the loop had always been there.
     // The in-callback executor once kept what ran before: the modulation's
     // run up to the next grid point (C), the held note (G), the live gate
     // (H), where the renderer and the replay start afresh.
     // Each class alone: C, cl_3 alone; G, cl_6 alone; H, cl_6 with the live
     // feed (its gate follows tr_3's note, so G's note sounds there too).
     for (const char cls : {'C', 'G', 'H'})
-        for (const bool loopChange : {true, false}) {
+        for (const std::string how :
+             {"a loop change past an end", "a pause and play", "a loop change with no end near"}) {
             const bool liveFeed = cls == 'H';
-            INFO(std::string(1, cls)
-                 << ": "
-                 << std::string(loopChange ? "a loop change while playing" : "a pause and play"));
+            INFO(std::string(1, cls) << ": " << how);
+            const bool loopChange = how != "a pause and play";
+            const bool epoch = how != "a loop change with no end near";
             Project p;
             project(p, liveFeed);
             const model::Session s = p.app->head();
@@ -272,7 +275,8 @@ TEST_CASE(
                 f(a);
                 f(b);
             };
-            each([](Sequence& q) {
+            each([&](Sequence& q) {
+                if (loopChange && epoch) q.setLoop({0, 96000 + 8041 + kBlock, true});
                 q.seek(1001);  // off the grid
                 q.play();
                 q.run(20);
@@ -308,12 +312,12 @@ TEST_CASE(
             });
             for (Sequence* q : {&a, &b}) {
                 INFO(std::string(q->anticipative ? "anticipative" : "in-callback"));
-                REQUIRE(q->segments.size() >= 2);
-                CHECK(q->segments[1].continuous);
+                REQUIRE(q->segments.size() == (epoch ? 2 : 1));
+                CHECK(q->segments.back().continuous == epoch);
                 const Counts n = judge(*q, s, p.app->projectDir());
-                CHECK(n.comparedEpochs >= 2);
+                CHECK(n.comparedEpochs == int(q->segments.size()));
             }
-            CHECK(compareExecutors(a, b) >= 2);
+            CHECK(compareExecutors(a, b) == int(a.segments.size()));
             each([](Sequence& q) { q.engine.stop(); });
         }
 }

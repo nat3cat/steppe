@@ -92,6 +92,62 @@ TEST_CASE("a replay from a play start past 0 places the launches as live, looped
         }
 }
 
+TEST_CASE("launches wait and play on through a loop changed while the song plays" *
+          doctest::description("rt")) {
+    // What was launched before the change must sound, and be logged, as if the
+    // loop had been there when it was: one that waits for a bar past the new end
+    // comes on the pass before it, one that waited for the old wrap at its bar,
+    // and a clip that plays keeps its phase over the new wrap. The epoch stays,
+    // so nothing else is cut either.
+    Project p;
+    twoTracks(p);
+    const model::Session s = p.app->head();
+    constexpr std::uint32_t kBlock = 480;
+    constexpr std::int64_t kFrames = 48000 * 8;
+    const auto cycle = [](std::int64_t frame) { return frame / kBlock; };
+    const LoopRange none, early{0, 84000, true}, bars{48000, 288000, true};
+    struct Case {
+        std::string what;
+        LoopRange first, then;
+        std::int64_t at;
+        std::int64_t placed;  // the first launch's anchor
+    };
+    const Case cases[] = {
+        {"waiting for a bar past the new end", none, early, 57600, 0},
+        {"waiting for the wrap of a loop switched off", early, none, 57600, 96000},
+        {"waiting where the change does not reach", none, bars, 57600, 96000},
+        {"playing, over a wrap to before its anchor", none, bars, 144000, 96000},
+        {"playing in a loop that is switched off", bars, none, 144000, 96000},
+    };
+    for (const Case& c : cases)
+        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+            INFO(c.what << ", anticipative " << options.anticipative);
+            const Step scene{cycle(52800), {request("tr_1", "cl_1"), request("tr_2", "cl_2")}};
+            const Step later{cycle(336000), {backTo("tr_1")}, model::LaunchQuantize::Beat};
+            const auto play = [&](const LoopRange& first, const std::vector<Step>& steps) {
+                return playLive(s, p.app->projectDir(), options, kBlock, kFrames, steps,
+                                first.on
+                                    ? Loop{{double(first.start) / 48000, double(first.end) / 48000}}
+                                    : Loop{});
+            };
+            const Live want = play(c.then, {scene, later});
+            const Live got = play(
+                c.first, {scene, {.cycle = cycle(c.at), .requests = {}, .loop = c.then}, later});
+            INFO("as if it had been there:" << describe(want.log)
+                                            << "\nchanged on the way:" << describe(got.log));
+            CHECK(maxDiff(got.left, 0, want.left, want.left.size()) == 0.0);
+            REQUIRE(want.log.size() == 3);
+            REQUIRE(got.log.size() == 3);
+            CHECK(got.log[0].anchorSample == c.placed);
+            for (std::size_t i = 0; i < 3; ++i) {
+                CHECK(got.log[i].runningFrame == want.log[i].runningFrame);
+                CHECK(got.log[i].anchorSample == want.log[i].anchorSample);
+                CHECK(got.log[i].anchorBeat == want.log[i].anchorBeat);
+                CHECK(got.log[i].epoch == got.log[0].epoch);
+            }
+        }
+}
+
 TEST_CASE("live launches through the bridge play as the offline replay" *
           doctest::description("rt")) {
     host::setBridgeExecutable(BRIDGE_PATH);

@@ -225,6 +225,7 @@ void LaunchControl::write(LaunchSlot& s, const LaunchRequest& r, model::LaunchQu
     s.left.store({}, std::memory_order_relaxed);
     s.anchorSample.store(placed.anchorSample, std::memory_order_relaxed);
     s.songFrame.store(placed.songFrame, std::memory_order_relaxed);
+    s.songBehind = 0;
     s.anchorBeat.store(placed.anchorBeat, std::memory_order_relaxed);
     s.playStart.store(!playback_.playRequested() && !placer_.relocating(),
                       std::memory_order_relaxed);
@@ -303,6 +304,11 @@ void LaunchControl::readAcks() {
             e.anchorSample = ack.anchorSample;
             e.anchorBeat = ack.anchorBeat;
             e.songFrame = ack.songFrame;
+            if (ack.slot >= 0) {
+                const LaunchSlot& s = queue_.slots()[static_cast<std::size_t>(ack.slot)];
+                if (LaunchSlot::generation(s.state.load()) == ack.slotGeneration)
+                    e.songFrame -= s.songBehind;
+            }
             e.epoch = ack.epoch;
             if (ack.scene != 0)
                 e.scene = model::Id{model::Kind::Scene, static_cast<std::uint32_t>(ack.scene)};
@@ -730,6 +736,30 @@ void LaunchControl::relocateUnplaced() {
     }
 }
 
+bool LaunchControl::voidPastLoopEnds(const LaunchPlacer::Clock& now, const LoopRange& before,
+                                     const LoopRange& after) {
+    readAcks();
+    bool all = true;
+    for (LaunchSlot& s : queue_.slots()) {
+        const std::uint64_t st = s.state.load(std::memory_order_acquire);
+        if (!LaunchSlot::undecided(st) || s.epoch.load() != now.epoch) continue;
+        const std::int64_t reached = now.pos + s.target.load() - now.stream + 1;
+        if (before.endsWithin(now.pos, reached) || after.endsWithin(now.pos, reached))
+            all &= voidSlot(s, st);
+    }
+    return all;
+}
+
+void LaunchControl::songMovedBack(std::uint64_t epoch, std::int64_t by) {
+    if (by == 0) return;
+    readAcks();  // those not in the log yet take it from their slots
+    log_.songMovedBack(epoch, by);
+    for (LaunchSlot& s : queue_.slots())
+        if (s.epoch.load() == epoch) s.songBehind += by;
+    capture_.songMovedBack(epoch, by);
+    if (returnGuessEpoch_ == epoch) returnGuessSong_ -= by;
+}
+
 void LaunchControl::voidOldTrajectory(const Plan& plan) {
     RateControls controls;
     controls.enabled = plan.rateEnabled;
@@ -784,7 +814,7 @@ std::vector<LaunchPending> LaunchControl::pending() const {
         p.placed.stream = s.target.load(std::memory_order_relaxed);
         p.placed.anchorSample = s.anchorSample.load(std::memory_order_relaxed);
         p.placed.anchorBeat = s.anchorBeat.load(std::memory_order_relaxed);
-        p.placed.songFrame = s.songFrame.load(std::memory_order_relaxed);
+        p.placed.songFrame = s.song();
         out.push_back(p);
     }
     return out;

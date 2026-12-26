@@ -134,12 +134,12 @@ and the clip takes the first boundary that can still be reached: with quantize a
 
 **A launch never depends on whether the callback has already moved.** A seek, or a play from where it stopped,
 begins an epoch whose first frame is known before any of it is heard, so a launch made at once is placed from
-there, also under a playrate (from the plan the seek prepared). Only a loop change leaves the place open: it
-resumes where the callback leaves off. There `launch.*` waits for the callback's next cycle, as `transport.play`
-does.
+there, also under a playrate (from the plan the seek prepared). Only a change of the loop that
+[needs an epoch](realtime.md#a-loop-changed-while-the-song-plays) leaves the place open: it resumes where the
+callback leaves off. There `launch.*` waits for the callback's next cycle, as `transport.play` does.
 
 `launch.later` therefore means that the device doesn't run. The caller may try again at once. `Engine::launch()`
-doesn't wait: it answers `launch.later` for a loop change.
+doesn't wait: it answers `launch.later` for such a change.
 
 ## The slots
 

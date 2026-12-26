@@ -38,11 +38,13 @@ void Engine::Impl::runSync(const float* const* in, float* const* out, std::uint3
         epochAfter == callback().rtEpoch_ && (after != timelineBefore || epochAfter != epochBefore);
     double before = timelineBefore;
     // A loop wrap inside the cycle: the timeline ran from `before` to the
-    // loop's end, then from its start to `after`.
+    // loop's end, then from its start to `after`. (That loop's: another may have
+    // been taken since, within the cycle.)
+    const LoopRange& last = callback().wrapLoop_;
     const bool wrapped = playing && playingBefore && epochAfter == epochBefore && after < before &&
-                         callback().loopC_.active() &&
-                         before <= static_cast<double>(callback().loopC_.end) &&
-                         after >= static_cast<double>(callback().loopC_.start);
+                         last.active() && before <= static_cast<double>(last.end) &&
+                         after >= static_cast<double>(last.start);
+    const LoopRange& loop = wrapped ? last : callback().loopC_;
     if (!wrapped && (!playingBefore || epochAfter != epochBefore || !(after >= before)))
         before = after - static_cast<double>(frames);  // a start or seek
     detail::SyncCycle c;
@@ -57,9 +59,9 @@ void Engine::Impl::runSync(const float* const* in, float* const* out, std::uint3
     c.timelineStart = playing ? before / rate : after / rate;
     c.timelineEnd = after / rate;
     c.wrapped = wrapped;
-    c.loopActive = callback().loopC_.active();
-    c.loopStart = static_cast<double>(callback().loopC_.start) / rate;
-    c.loopEnd = static_cast<double>(callback().loopC_.end) / rate;
+    c.loopActive = loop.active();
+    c.loopStart = static_cast<double>(loop.start) / rate;
+    c.loopEnd = static_cast<double>(loop.end) / rate;
     c.planLatency = shared_.sync.syncPlanLatency_.load(std::memory_order_relaxed);
     c.audioLead = shared_.sync.syncAudioLead_.load(std::memory_order_relaxed);
     c.outputLatency = shared_.sync.syncOutputLatency_.load(std::memory_order_relaxed);

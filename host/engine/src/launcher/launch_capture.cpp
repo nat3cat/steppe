@@ -132,6 +132,13 @@ void LaunchCapturer::relocating() {
         c_.pending = true;  // nothing ran yet
 }
 
+void LaunchCapturer::songMovedBack(std::uint64_t epoch, std::int64_t by) {
+    if (!c_.placed || c_.epoch != epoch) return;
+    c_.startSong -= by;
+    c_.endSong -= by;
+    if (c_.end) c_.end->song -= by;
+}
+
 std::int64_t LaunchCapturer::heardSong() const {
     const auto heard = playback_.heardSong(c_.epoch);
     if (!heard) return c_.startSong;
@@ -195,8 +202,7 @@ void LaunchCapturer::place() {
 bool LaunchCapturer::launchDueBefore() const {
     for (const LaunchSlot& s : queue_.slots()) {
         const std::uint64_t st = s.state.load(std::memory_order_acquire);
-        if (s.epoch.load(std::memory_order_relaxed) != c_.epoch ||
-            s.songFrame.load(std::memory_order_relaxed) >= c_.startSong)
+        if (s.epoch.load(std::memory_order_relaxed) != c_.epoch || s.song() >= c_.startSong)
             continue;
         if (LaunchSlot::undecided(st)) return true;
         if (LaunchSlot::status(st) == LaunchSlot::kApplied &&

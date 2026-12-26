@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The transport on the main thread (ADR-0014): play, seek, loop, where it is,
-// and waiting for the audio side to follow.
+// The transport on the main thread (ADR-0014): play, seek, where it is, and
+// waiting for the audio side to follow. The loop: realtime_loop.cpp.
 #include "playback/engine_impl.h"
 
 #include <algorithm>
@@ -16,27 +16,6 @@
 #include "supple/base/sleep.h"
 
 namespace supple::engine {
-
-template <class F>
-void Engine::Impl::publishTransport(F&& change) {
-    const std::uint64_t seq = shared_.xport.xportSeq_.load(std::memory_order_relaxed);
-    shared_.xport.xportSeq_.store(seq + 1, std::memory_order_relaxed);  // odd: being written
-    std::atomic_thread_fence(std::memory_order_release);
-    change();
-    shared_.xport.xportSeq_.store(seq + 2, std::memory_order_release);
-    wakeRenderer();
-    notifyMain();
-}
-
-template <class F>
-void Engine::Impl::writeTransport(F&& change) {
-    launcher().capture().relocating();
-    publishTransport([&] {
-        change();
-        shared_.xport.epoch_.fetch_add(
-            1, std::memory_order_release);  // anticipative: drop what is rendered
-    });
-}
 
 Status Engine::Impl::preparePlay() {
     const auto* prepared = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
@@ -133,37 +112,7 @@ void Engine::Impl::relocateTo(double seconds) {
         shared_.xport.seekSeq_.fetch_add(1, std::memory_order_relaxed);
         shared_.xport.seekEpoch_.store(shared_.xport.epoch_.load(std::memory_order_relaxed) + 1,
                                        std::memory_order_relaxed);
-        if (control().rateLoopTarget_) {
-            shared_.xport.loopStart_.store(control().rateLoopTarget_->start,
-                                           std::memory_order_relaxed);
-            shared_.xport.loopEnd_.store(control().rateLoopTarget_->end, std::memory_order_relaxed);
-            shared_.xport.loopOn_.store(control().rateLoopTarget_->on, std::memory_order_relaxed);
-        }
-    });
-}
-
-void Engine::Impl::setLoop(double startSeconds, double endSeconds, bool on) {
-    if (shared_.rate.rateScheduling_.load(std::memory_order_acquire) && control().latest_) {
-        control().rateLoopTarget_ =
-            LoopRange{time::samplesAt(std::max(0., startSeconds), start_.config_.sampleRate),
-                      time::samplesAt(std::max(0., endSeconds), start_.config_.sampleRate), on};
-        const auto ready = prepareSeek(transport().seconds);
-        control().rateLoopTarget_.reset();
-        if (!ready) {
-            control().warnings_.push_back(ready.error().toString());
-            notifyMain();
-        }
-        return;
-    }
-    launcher().relocateUnplaced();
-    writeTransport([&] {
-        shared_.xport.loopStart_.store(
-            time::samplesAt(std::max(0.0, startSeconds), start_.config_.sampleRate),
-            std::memory_order_relaxed);
-        shared_.xport.loopEnd_.store(
-            time::samplesAt(std::max(0.0, endSeconds), start_.config_.sampleRate),
-            std::memory_order_relaxed);
-        shared_.xport.loopOn_.store(on, std::memory_order_relaxed);
+        if (control().rateLoopTarget_) shared_.xport.loop_.ask(*control().rateLoopTarget_);
     });
 }
 
@@ -176,9 +125,10 @@ bool Engine::Impl::readTransport(TransportSnapshot& out, int tries) const SUPPLE
         t.epoch = shared_.xport.epoch_.load(std::memory_order_relaxed);
         t.seekSeq = shared_.xport.seekSeq_.load(std::memory_order_relaxed);
         t.seekSample = shared_.xport.seekSample_.load(std::memory_order_relaxed);
-        t.loop.start = shared_.xport.loopStart_.load(std::memory_order_relaxed);
-        t.loop.end = shared_.xport.loopEnd_.load(std::memory_order_relaxed);
-        t.loop.on = shared_.xport.loopOn_.load(std::memory_order_relaxed);
+        t.loop = shared_.xport.loop_.range();
+        t.loopSeq = shared_.xport.loop_.request.load(std::memory_order_relaxed);
+        t.startLoop = shared_.xport.startLoop_.range();
+        t.startLoopSeq = shared_.xport.startLoop_.request.load(std::memory_order_relaxed);
         t.want = shared_.xport.wantPlaying_.load(std::memory_order_relaxed);
         t.countSeq = shared_.count.countSeq_.load(std::memory_order_relaxed);
         t.countFrames = shared_.count.countFrames_.load(std::memory_order_relaxed);
@@ -221,8 +171,8 @@ std::int64_t Engine::Impl::anticipativePosition(std::uint64_t epoch) const {
     // Until the renderer has relocated for `epoch` (a pause and a launch or
     // capture in one main-thread turn), the position relocate() will take: a
     // seek's sample when a seek opened an epoch it has not relocated for,
-    // else where the epoch it last relocated for was heard (a pause or a loop
-    // change resumes there). Not that epoch's start.
+    // else where the epoch it last relocated for was heard (a pause resumes
+    // there). Not that epoch's start.
     const auto done = shared_.rendered.epochDone_.load(std::memory_order_acquire);
     if (done < epoch)
         return seekSince(done).value_or(playedPosition(done, shared_.rendered.epochStart_.load()));
@@ -233,9 +183,9 @@ std::int64_t Engine::Impl::callbackPosition(std::uint64_t epoch) const {
     // As anticipativePosition, for the callback's executor: until its next
     // cycle takes `epoch` (it publishes rtPosEpoch_ there, stopped or
     // playing), the seek's sample when a seek opened an epoch it has not
-    // taken, else where it is (a pause or a loop change resumes there). A
-    // launch or capture placed while stopped, right after a seek, then
-    // begins where the transport goes, not where it was.
+    // taken, else where it is (a pause resumes there). A launch or capture
+    // placed while stopped, right after a seek, then begins where the transport
+    // goes, not where it was.
     const auto taken = shared_.played.rtPosEpoch_.load(std::memory_order_acquire);
     if (taken < epoch)
         if (const auto sought = seekSince(taken)) return *sought;
@@ -339,20 +289,24 @@ Status Engine::Impl::awaitTransport(double timeoutSeconds) {
         }
         return true;
     };
-    bool done = true;
-    if (start_.options_.anticipative) {
-        const std::uint64_t e = shared_.xport.epoch_.load();
-        const bool want = shared_.xport.wantPlaying_.load();
-        done = waitUntil([&] {
-            return shared_.rendered.epochDone_.load() >= e &&
-                   shared_.played.reportedPlaying_.load() == want;
-        });
-    } else if (control().backend_->ownsThread()) {
+    const auto acted = [&] {
+        if (start_.options_.anticipative) {
+            const std::uint64_t e = shared_.xport.epoch_.load();
+            const std::uint64_t loop = shared_.xport.loop_.request.load();
+            const bool want = shared_.xport.wantPlaying_.load();
+            return waitUntil([&] {
+                return shared_.rendered.epochDone_.load() >= e &&
+                       shared_.xport.loopSeen_.load(std::memory_order_acquire) >= loop &&
+                       shared_.played.reportedPlaying_.load() == want;
+            });
+        }
+        if (!control().backend_->ownsThread()) return true;
         const std::uint64_t before =
             shared_.played.cycles_.load();  // the first may have begun before
-        done = waitUntil([&] { return shared_.played.cycles_.load() >= before + 2; });
-    }
-    if (done) return okStatus();
+        return waitUntil([&] { return shared_.played.cycles_.load() >= before + 2; });
+    };
+    // (A loop refused meanwhile begins an epoch to wait for.)
+    if (acted() && (!settleLoop() || acted())) return okStatus();
     return Error("engine.transport",
                  "the audio engine did not act on the transport request within " +
                      std::to_string(timeoutSeconds) +

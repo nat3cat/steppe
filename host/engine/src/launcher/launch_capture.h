@@ -46,6 +46,10 @@ class LaunchCapturer {
 
     // The oldest epoch it still reads.
     std::uint64_t epoch() const { return c_.epoch; }
+    // Begun, not only waiting to, and not ended.
+    bool running() const { return c_.on && !c_.pending; }
+    // The song's running count in `epoch` is `by` less from now on.
+    void songMovedBack(std::uint64_t epoch, std::int64_t by);
 
   private:
     struct Capture {
@@ -73,7 +77,6 @@ class LaunchCapturer {
         bool inNoteJudged = false;
     };
 
-    bool running() const { return c_.on && !c_.pending; }
     std::int64_t heardSong() const;  // the song's count heard in its epoch
     CaptureFacts facts() const;      // so far, or as it ended
     void endHere(std::int64_t song);

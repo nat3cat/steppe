@@ -173,9 +173,9 @@ level. From that follow:
 A plug-in may keep an offset across a reset, so the plan remembers what it sent for each parameter.
 
 - **The first block of a run sends every modulated parameter**, on the grid or not. A run begins where an
-  offline render would begin: at a play start, a seek, a pause or a change of the loop. Racks restart there
-  and delays are empty, so what follows is what a render from there gives. A loop's wrap is no such place:
-  racks and delays run on over it.
+  offline render would begin: at a play start, a seek or a pause ([an epoch](realtime.md#transport)). Racks
+  restart there and delays are empty, so what follows is what a render from there gives. A loop's wrap is no
+  such place: racks and delays run on over it.
 - **A new plan goes on.** The memory moves with the plug-in. A parameter that lost its last route is sent one
   0. A route added while playing first sends on the grid.
 - The memory is void when the plug-in was activated, reset or given a patch or state

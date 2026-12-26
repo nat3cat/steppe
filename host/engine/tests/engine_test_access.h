@@ -139,10 +139,31 @@ struct EngineTestAccess {
         return seq;
     }
     static void loopAndEpoch(Engine& e, std::int64_t start, std::int64_t end) {
-        e.impl_->shared_.xport.loopStart_.store(start);
-        e.impl_->shared_.xport.loopEnd_.store(end);
-        e.impl_->shared_.xport.loopOn_.store(true);
-        e.impl_->shared_.xport.epoch_.fetch_add(1);
+        auto& xport = e.impl_->shared_.xport;
+        xport.loop_.ask({start, end, true});
+        xport.startLoop_.store({start, end, true}, xport.loop_.request.load());
+        xport.epoch_.fetch_add(1);
+    }
+    // A loop asked for in the epoch that runs, without setLoop's look at how far
+    // the executors may be; the latest request, and the renderer's latest look.
+    static void askLoop(Engine& e, const LoopRange& loop) {
+        e.impl_->publishTransport([&] { e.impl_->shared_.xport.loop_.ask(loop); });
+    }
+    static std::uint64_t loopAsked(const Engine& e) {
+        return e.impl_->shared_.xport.loop_.request.load();
+    }
+    static std::uint64_t loopSeen(const Engine& e) {
+        return e.impl_->shared_.xport.loopSeen_.load(std::memory_order_acquire);
+    }
+    // ... and one that a renderer at rest took at `stream`, on its way to the
+    // callback.
+    static void passLoopFrom(Engine& e, const LoopRange& loop, std::int64_t stream) {
+        auto& xport = e.impl_->shared_.xport;
+        const std::uint64_t request = loopAsked(e) + 1;
+        exec(e, Executor::Renderer).loopSeen_ = request;
+        exec(e, Executor::Renderer).loop_ = loop;
+        askLoop(e, loop);
+        REQUIRE(xport.loopMoves_.push({epoch(e), request, stream, loop}));
     }
     // pause()'s and playCountIn()'s writes, held between beginWrite and
     // endWrite as if preempted before they are published.

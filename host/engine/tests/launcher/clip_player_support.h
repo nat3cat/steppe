@@ -153,12 +153,13 @@ using Loop = std::optional<std::pair<double, double>>;
 // decided after bar 2 finds its next bar past the loop end: the song wraps
 // before that anchor too, and it lands on bar 2 of the next pass.
 inline const Loop kWrapBeforeAnchor = std::pair{1.0, 3.0};
-// A step with no requests and no load only services the engine.
+// A step with no requests, no load and no loop only services the engine.
 struct Step {
     std::int64_t cycle;
     std::vector<LaunchRequest> requests;
     model::LaunchQuantize quantize = model::LaunchQuantize::Bar;
     const model::Session* load = nullptr;  // instead: an edit reaches the engine
+    std::optional<LoopRange> loop{};       // or: the loop changes
 };
 struct Live {
     std::vector<float> left;
@@ -239,6 +240,11 @@ inline Live playLive(const model::Session& s, const fs::path& dir, const EngineO
         engine.service();
         if (step.load) {
             REQUIRE(engine.load(*step.load, dir));
+            continue;
+        }
+        if (step.loop) {
+            engine.setLoop(double(step.loop->start) / 48000, double(step.loop->end) / 48000,
+                           step.loop->on);
             continue;
         }
         if (step.requests.empty()) continue;  // a service alone, as the app's tick

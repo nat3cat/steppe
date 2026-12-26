@@ -32,9 +32,23 @@ Played Engine::Impl::readRateClock() const {
         for (std::size_t i = 0; i < words.size(); ++i)
             words[i] = shared_.played.rateClockWords_[i].load(std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_acquire);
-        if (seq == shared_.played.rateClockSequence_.load(std::memory_order_relaxed))
-            return std::bit_cast<Played>(words);
+        if (seq == shared_.played.rateClockSequence_.load(std::memory_order_relaxed)) break;
     }
+    auto played = std::bit_cast<Played>(words);
+    // The callback counts on from the epoch's start through a loop that moved:
+    // the count, as that loop folds it (a rate plan seeded by it counts so itself).
+    if (const auto& moved = control().loopMoved_; moved.epoch == played.epoch) {
+        const auto& plans = control().plans_;
+        if (std::none_of(plans.begin(), plans.end(), [&](const auto& p) {
+                return p->generation == played.generation && p->rateEnabled;
+            })) {
+            played.clock.timeline -= double(moved.behind);
+            played.loopStart = double(moved.loop.start);
+            played.loopEnd = double(moved.loop.end);
+            played.looping = moved.loop.active() && moved.from < moved.loop.end;
+        }
+    }
+    return played;
 }
 
 void Engine::Impl::publishRateClock(detail::Plan& p, std::int64_t device, std::int64_t stream,

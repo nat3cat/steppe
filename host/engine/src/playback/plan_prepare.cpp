@@ -638,6 +638,9 @@ void alignAutomation(Plan& p) {
             if (!tc.clipChain)
                 for (Automation* a : {&tc.volume, &tc.pan, &tc.mute}) a->shift(n.itemShift);
             const std::int64_t ahead = n.itemShift - (tc.clipChain ? n.launchLead : tc.latency);
+            const std::int64_t reads = tc.clipChain ? n.launchLead : -ahead;
+            if (reads > 0)  // from one grid interval before (processTake)
+                p.loopReach = std::max(p.loopReach, reads + std::int64_t{kAutomationStep});
             for (Stage& st : tc.chain) {
                 st.inputLatency = ahead + st.before;
                 for (ParamLane& ln : st.lanes)

@@ -124,6 +124,11 @@ struct LaunchSlot {
         againWhy = Again::None;
     }
     std::int64_t queuedAnchor = 0;
+    // How far the song's running count moved back since it was placed
+    // (LaunchControl::songMovedBack): the executors go on acknowledging it by
+    // `songFrame`.
+    std::int64_t songBehind = 0;
+    std::int64_t song() const { return songFrame.load(std::memory_order_relaxed) - songBehind; }
     model::LaunchQuantize quantize = model::LaunchQuantize::Bar;
     // The order its launch was made in (placed again, it keeps it), against
     // the track's newest.

@@ -109,6 +109,8 @@ struct Engine::Impl {
     Status prepareSeek(double seconds);
     // Begins a new epoch there, with the loop a playrate seek prepared.
     void relocateTo(double seconds);
+    // While it plays, in the epoch that runs where no end of the loop before or
+    // after is near (moveLoop), else in one of its own (relocateLoop).
     void setLoop(double startSeconds, double endSeconds, bool on);
     LoopRange loop() const { return readLoop(); }
     void playCountIn(std::int64_t frames, std::int64_t beatFrames, int beatsPerBar);
@@ -308,6 +310,15 @@ struct Engine::Impl {
     // Adopts the plans the renderer handed over that are due; the frames until
     // the next one's turn (at most `k`).
     std::uint32_t takeHandoffs(std::uint32_t k) SUPPLE_RT;
+    // The loop asked for while playing, on the callback: its in-callback
+    // executor takes it by itself, the live region as the renderer passes it on
+    // (takeLoopMoves). Either refuses one whose end it may have passed.
+    void takeLoop(ExecutorState& cx) SUPPLE_RT;
+    void takeLoopMoves() SUPPLE_RT;
+    void playLoop(ExecutorState& x, const LoopRange& loop, std::uint64_t request) SUPPLE_RT;
+    void refuseLoop(Side side, std::uint64_t request) SUPPLE_RT;
+    // The callback has played up to frame `stream`, a loop's first.
+    void noteWrap(ExecutorState& x, std::int64_t stream) SUPPLE_RT;
     // Without live nodes: plays what is rendered. Both return the frames done.
     std::uint32_t playRendered(const float* const* in, float* const* out, std::uint32_t k,
                                std::uint32_t midiAt) SUPPLE_RT;
@@ -404,7 +415,10 @@ struct Engine::Impl {
         std::uint64_t epoch = 0;
         std::uint64_t seekSeq = 0;
         std::int64_t seekSample = 0;
-        LoopRange loop;
+        // The loop asked for last, and the one the epoch begins with; each with
+        // its request (Shared::Transport::Loop).
+        LoopRange loop, startLoop;
+        std::uint64_t loopSeq = 0, startLoopSeq = 0;
         bool want = false;  // wantPlaying_
         // The count-in request (Shared::CountIn, playCountIn).
         std::uint64_t countSeq = 0;
@@ -416,13 +430,19 @@ struct Engine::Impl {
     bool readTransport(TransportSnapshot& out, int tries) const SUPPLE_RT;
     TransportSnapshot transportSnapshot() const;
     LoopRange readLoop() const { return transportSnapshot().loop; }
-    // Main thread: `change` under xportSeq_ alone (a play request: no new
-    // epoch, so nothing relocates and no capture ends), or with a new epoch
-    // (writeTransport: seek, pause, setLoop).
+    // Main thread: `change` under xportSeq_ alone (a play request, a loop the
+    // epoch takes: no new epoch, so nothing relocates and no capture ends), or
+    // with a new epoch (writeTransport: seek, pause, relocateLoop).
     template <class F>
     void publishTransport(F&& change);
     template <class F>
     void writeTransport(F&& change);
+    // The loop for the epoch that runs. False, and nothing asked for, where one
+    // of its own is due: near an end, under a playrate or a launch capture.
+    bool moveLoop(const LoopRange& loop);
+    void relocateLoop(const LoopRange& loop);
+    // A loop an executor refused begins an epoch after all. Whether one did.
+    bool settleLoop();
     // The count-in a play request starts with (playCountIn).
     struct CountRequest {
         std::int64_t frames = 0, beat = 1;
@@ -645,6 +665,15 @@ struct Engine::Impl {
         std::unique_ptr<detail::Recorder> recorderOwned_;  // recording (Shared::Recording)
         std::vector<RecordedTake> stoppedTakes_;  // main thread; retained until stopRecording()
         std::vector<RecordingMaster> recordingMasters_;  // main thread
+        // The song's running count since the loop moved in `epoch`, where the
+        // executors count on from its start: theirs is `behind` more (what
+        // earlier wraps took back), and folds by `loop` from `from` on.
+        struct LoopMoved {
+            std::uint64_t epoch = UINT64_MAX;
+            std::int64_t behind = 0, from = 0;
+            LoopRange loop;
+        };
+        LoopMoved loopMoved_;
     };
     ControlState control_;
 
@@ -654,26 +683,67 @@ struct Engine::Impl {
         // Transport: the main thread writes (play, pause, seek, setLoop); the
         // executors read the epoch with its seek and loop under xportSeq_
         // (readTransport).
+        //
+        // A loop changed while playing needs no new epoch as long as none of its
+        // ends, nor of the loop before, lies between what is heard and what an
+        // executor has read by now: up to there both play alike. The in-callback
+        // executor takes it at its next cycle. The renderer takes it at the frame
+        // it renders next, and passes it on with that frame (loopMoves_), for the
+        // callback to fold by the same loop. An executor that has got too far
+        // refuses (loopRefused_), and the main thread begins an epoch with it.
         struct Transport {
             // Transport requests: coalescing atomics (the latest request wins and none
             // is ever dropped), read by the audio thread at the start of each cycle.
-            // The seek target and the loop change only with the epoch, and the play
-            // request with the epoch or alone (play, playCountIn), under the sequence
-            // lock below; the executors read the play request only there, with the
-            // epoch it belongs to, and the main thread's readers directly.
+            // The seek target changes only with the epoch, the loop and the play
+            // request with the epoch or alone (moveLoop, play, playCountIn), under
+            // the sequence lock below; the executors read the play request only
+            // there, with the epoch it belongs to, and the main thread's readers
+            // directly.
             std::atomic<bool> wantPlaying_{false};
             std::atomic<std::int64_t> seekSample_{0};
             std::atomic<std::uint64_t> seekSeq_{0};
             // main thread: the epoch the last seek opened
             std::atomic<std::uint64_t> seekEpoch_{0};
-            std::atomic<std::uint64_t> epoch_{0};  // main thread: seek, pause, setLoop
-            // Epoch bumps (seek, pause, setLoop) with the seek target and the loop,
-            // and play requests with a count-in's, written by the main thread alone
-            // under one sequence lock (odd while writing), so an executor starting
-            // an epoch gets exactly its seek, loop and play request.
+            std::atomic<std::uint64_t> epoch_{0};  // main thread: seek, pause, relocateLoop
+            // Epoch bumps (seek, pause, relocateLoop) with the seek target and the
+            // loop, and play requests with a count-in's, written by the main thread
+            // alone under one sequence lock (odd while writing), so an executor
+            // starting an epoch gets exactly its seek, loop and play request.
             std::atomic<std::uint64_t> xportSeq_{0};
-            std::atomic<std::int64_t> loopStart_{0}, loopEnd_{0};
-            std::atomic<bool> loopOn_{false};
+            // A loop with the number of the request it came with, which only grows.
+            struct Loop {
+                std::atomic<std::int64_t> start{0}, end{0};
+                std::atomic<bool> on{false};
+                std::atomic<std::uint64_t> request{0};
+                LoopRange range() const SUPPLE_RT {
+                    return {start.load(std::memory_order_relaxed),
+                            end.load(std::memory_order_relaxed),
+                            on.load(std::memory_order_relaxed)};
+                }
+                void store(const LoopRange& loop, std::uint64_t as) {
+                    start.store(loop.start, std::memory_order_relaxed);
+                    end.store(loop.end, std::memory_order_relaxed);
+                    on.store(loop.on, std::memory_order_relaxed);
+                    request.store(as, std::memory_order_relaxed);
+                }
+                void ask(const LoopRange& loop) {
+                    store(loop, request.load(std::memory_order_relaxed) + 1);
+                }
+            };
+            // The one asked for last, and the one the epoch begins with: that of
+            // the last write that began one, or came while nothing played.
+            Loop loop_, startLoop_;
+            // Renderer -> callback: a loop it took in `epoch` at frame `stream`.
+            struct LoopMove {
+                std::uint64_t epoch = 0, request = 0;
+                std::int64_t stream = 0;
+                LoopRange loop;
+            };
+            SpscRing<LoopMove, 64> loopMoves_;
+            // By the executors on each side: the latest request refused. And the
+            // renderer's latest looked at (awaitTransport).
+            PerSide<std::atomic<std::uint64_t>> loopRefused_{};
+            std::atomic<std::uint64_t> loopSeen_{0};
         };
         Transport xport;
 
@@ -933,6 +1003,10 @@ struct Engine::Impl {
         std::uint64_t clickSeekSeen_ = 0;
         double rateEpochStart_ = 0;  // callback-only, unity trajectory before activation
         LoopRange loopC_;            // audio thread: the loop it plays
+        LoopRange wrapLoop_;         // audio thread: the loop of its latest wrap
+        // Audio thread: it refused a loop the renderer plays, so no later one of
+        // the epoch fits either.
+        bool loopLost_ = false;
     };
     CallbackState callback_;
 
@@ -960,9 +1034,13 @@ struct Engine::Impl {
         // played in the callback's epoch (CallbackState::rtEpoch_).
         std::int64_t stream_ = 0;
         std::int64_t epochStart_ = 0;  // Renderer: its epoch's start
-        LoopRange loop_;               // Renderer: the loop of its epoch
-        bool ready_ = false;           // Live: pos_ is valid for rtEpoch_
-        bool entered_ = false;         // Live: the next placement continues the renderer's nodes
+        LoopRange loop_;               // Renderer: the loop it renders under
+        // The latest loop request it acted on, and the frame of its epoch that its
+        // latest wrap led to.
+        std::uint64_t loopSeen_ = 0;
+        std::int64_t wrappedAt_ = 0;
+        bool ready_ = false;    // Live: pos_ is valid for rtEpoch_
+        bool entered_ = false;  // Live: the next placement continues the renderer's nodes
         // processErrors_ as releaseQuarantined() last read it: a changed
         // count is the only reason it looks through processing_.
         std::uint64_t errorsSeen_ = 0;
@@ -1122,7 +1200,7 @@ struct Engine::Impl {
         // device. Not known yet (the renderer's wait ended first, or the
         // test hook): its leave settles once the callback's end is known.
         std::optional<std::int64_t> heard;
-        // (c) Without a seek (a pause, a loop change), where it goes on:
+        // (c) Without a seek (a pause, relocateLoop), where it goes on:
         // where the listener is (the renderer reads it once the callback
         // has entered the new epoch; the in-callback executor stays where
         // it is). A seek goes to its sample.
@@ -1192,5 +1270,29 @@ struct Engine::Impl {
     };
     StartConstants start_;
 };
+
+template <class F>
+void Engine::Impl::publishTransport(F&& change) {
+    const std::uint64_t seq = shared_.xport.xportSeq_.load(std::memory_order_relaxed);
+    shared_.xport.xportSeq_.store(seq + 1, std::memory_order_relaxed);  // odd: being written
+    std::atomic_thread_fence(std::memory_order_release);
+    change();
+    shared_.xport.xportSeq_.store(seq + 2, std::memory_order_release);
+    wakeRenderer();
+    notifyMain();
+}
+
+template <class F>
+void Engine::Impl::writeTransport(F&& change) {
+    launcher().capture().relocating();
+    publishTransport([&] {
+        change();
+        auto& xport = shared_.xport;
+        xport.startLoop_.store(xport.loop_.range(),
+                               xport.loop_.request.load(std::memory_order_relaxed));
+        xport.epoch_.fetch_add(1,
+                               std::memory_order_release);  // anticipative: drop what is rendered
+    });
+}
 
 }  // namespace supple::engine

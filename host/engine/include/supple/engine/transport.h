@@ -12,6 +12,7 @@ struct LoopRange {
     std::int64_t start = 0, end = 0;
     bool on = false;
     bool active() const { return on && end > start; }
+    bool operator==(const LoopRange&) const = default;
     // Frames of [pos, pos + n) before the loop end (n when it is not crossed;
     // a block starting at or past the end never wraps).
     std::uint32_t until(std::int64_t pos, std::uint32_t n) const {
@@ -20,6 +21,10 @@ struct LoopRange {
     // After frames [from, to): where playback continues.
     std::int64_t next(std::int64_t from, std::int64_t to) const {
         return active() && from < end && to == end ? start : to;
+    }
+    // Whether playing from `from` meets its end before `to`.
+    bool endsWithin(std::int64_t from, std::int64_t to) const {
+        return active() && from < end && end < to;
     }
 };
 

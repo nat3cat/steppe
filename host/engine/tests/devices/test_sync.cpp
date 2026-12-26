@@ -15,6 +15,7 @@
 #include <functional>
 #include <optional>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "../../../../tests/file_platform.h"
@@ -1013,6 +1014,36 @@ TEST_CASE("midi clock output: clocks at the heard frames across a tempo change a
         const double period = 60.0 / 90.0 / 24.0 * kRate;
         for (std::size_t k = 0; k < 10; ++k)
             CHECK(std::abs(double(after[k]) - std::ceil(double(wrap) + double(k) * period)) <= 1.0);
+    }
+}
+
+TEST_CASE("midi clock output: a loop changed while the song plays goes out at its wrap alone") {
+    // The machines that follow hear of the wrap when it comes, and of the
+    // change itself nothing: what is sent is what a loop that was there from the
+    // start sends, to the frame.
+    for (bool ahead : {false, true}) {
+        CAPTURE(ahead);
+        const auto play = [&](bool onTheWay) {
+            Rig rig(ahead, 2, static_cast<std::int64_t>(kRate * 4));
+            rig.run("midi.outputs.set",
+                    R"({"port": "Synth", "clock": true, "transport": true, "spp": true})");
+            const auto loop = [&] {
+                rig.run("transport.loop", R"({"start_seconds": 0.5, "end_seconds": 1.7})");
+            };
+            if (!onTheWay) loop();
+            rig.run("transport.play", "{}");
+            rig.seconds(0.6);
+            if (onTheWay) loop();
+            rig.seconds(2.0);
+            rig.app->stopEngine();
+            std::vector<std::tuple<std::int64_t, std::uint8_t, std::uint8_t, std::uint8_t>> out;
+            for (const auto& m : sentTo(rig, 0))
+                out.emplace_back(m.frame, m.event.bytes[0], m.event.bytes[1], m.event.bytes[2]);
+            return out;
+        };
+        const auto want = play(false);
+        CHECK(std::ranges::count(want, 0xF2, [](const auto& e) { return std::get<1>(e); }) >= 1);
+        CHECK(play(true) == want);
     }
 }
 

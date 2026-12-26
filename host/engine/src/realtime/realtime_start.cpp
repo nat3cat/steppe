@@ -111,7 +111,8 @@ void Engine::Impl::prepareCallback(Backend& backend, const BackendConfig& config
     callback().xport_ = transportSnapshot();
     if (!start_.options_.anticipative) return;
     callback().rtEpoch_ = callback().xport_.epoch;
-    callback().loopC_ = callback().xport_.loop;
+    callback().loopC_ = callback().xport_.startLoop;
+    exec(Executor::Live).loopSeen_ = callback().xport_.startLoopSeq;
     // Every ring (this one, and each plan's frontier, record and rate rings)
     // has room for the render-ahead time at up to 192 kHz (or the requested
     // rate), which at lower rates is the slack for the short chunks of a short
@@ -205,7 +206,8 @@ void Engine::Impl::startRenderer(Backend& backend) {
     // seek or pause issued before the thread runs must still be seen.
     const TransportSnapshot t = transportSnapshot();
     const std::uint64_t first = t.epoch;
-    exec(Executor::Renderer).loop_ = t.loop;
+    exec(Executor::Renderer).loop_ = t.startLoop;
+    exec(Executor::Renderer).loopSeen_ = t.startLoopSeq;
     shared_.rendered.epochDone_.store(first, std::memory_order_release);
     const bool rendererSelf = self.has_value();
     try {

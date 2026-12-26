@@ -115,6 +115,7 @@ void Engine::Impl::service(const BackendStatus* device) {
         takeDevice(device ? *device : control().backend_->status());
         audition_.reclaim();
         reclaimSync();
+        settleLoop();
         retryScalarRate();
         launcher().service();
         if (const auto deferred = pluginOutputs_.takeModulationDeferred())

@@ -13,6 +13,7 @@ callback adds to the mix. Why it works this way is in [ADR-0012](../decisions/00
 | the engine: its state by owner, start and stop, load, transport | `host/engine/src/playback/engine_impl.h`, `host/engine/src/realtime/realtime_start.cpp`, `realtime_load.cpp`, `realtime_transport.cpp` |
 | the device's cycle | `host/engine/src/realtime/realtime_callback.cpp` |
 | the renderer's loop | `host/engine/src/realtime/realtime_renderer.cpp` |
+| the song's loop changed while it plays | `host/engine/src/realtime/realtime_loop.cpp` |
 | adopting a plan, leaving an epoch, starting and stopping | `host/engine/src/realtime/realtime_adoption.cpp` |
 | names for executors and their sets | `host/engine/src/playback/executors.h` |
 | the two pools of helpers | `host/engine/src/playback/workers.cpp`, `host/engine/src/realtime/live_workers.cpp` |
@@ -22,11 +23,12 @@ callback adds to the mix. Why it works this way is in [ADR-0012](../decisions/00
 ## The promise
 
 **The device hears what an offline render of the same plan gives, bit for bit**, whatever the block size, the
-number of threads, the executor, and whether a plug-in runs in a bridge. It holds from a play start, a seek or
-a loop change until something enters that a render doesn't have: live input, a missed deadline, an edit, or a
-plug-in whose output depends on its block size. It is not promised for a render that asks its plug-ins for
-[their quality for files](render.md#the-pass). `host/engine/tests/realtime/test_realtime_mix.cpp` proves it, and
-`engine-plan-soak.tests` goes on proving it while seeded edits run.
+number of threads, the executor, and whether a plug-in runs in a bridge. It holds from a play start or a seek,
+through [changes of the loop](#a-loop-changed-while-the-song-plays), until something enters that a render
+doesn't have: live input, a missed deadline, an edit, or a plug-in whose output depends on its block size. It is
+not promised for a render that asks its plug-ins for [their quality for files](render.md#the-pass).
+`host/engine/tests/realtime/test_realtime_mix.cpp` proves it, and `engine-plan-soak.tests` goes on proving it
+while seeded edits run.
 
 **The audio path never waits and never touches what it doesn't own.** Its entry points are `SUPPLE_RT` and the
 tests run them under RealtimeSanitizer. Two system calls are sanctioned: waking a sleeping thread, and the
@@ -79,9 +81,9 @@ The main thread publishes *one snapshot*: the epoch, the position asked for, the
 count-in. It is read as a whole or not at all. The callback reads it once, at the start of a cycle; if a write
 is under way it goes on with the last one. A request is never lost, only replaced by a later one.
 
-**An epoch is a stretch of uninterrupted running.** A seek, a pause and a change of the loop each begin
-another. Positions that threads exchange are `{epoch, stream frame}`: frames counted from the epoch's start,
-which the loop doesn't fold. Whatever carries an older epoch is stale and is dropped.
+**An epoch is a stretch of uninterrupted running.** A seek and a pause each begin another. Positions that
+threads exchange are `{epoch, stream frame}`: frames counted from the epoch's start, which the loop doesn't
+fold. Whatever carries an older epoch is stale and is dropped.
 
 **Leaving an epoch** (`leaveEpoch`) is the same work in every executor:
 
@@ -110,6 +112,28 @@ what it waits for, the miss is counted there.
 the engine stops its live plug-ins; the renderer stops its own as it ends. After both have been joined,
 `stop()` stops whatever still runs, so that no plug-in is left processing without an owner. The pool keeps
 the plug-ins and rack modules, and the next engine begins in silence: it resets them with its first plan.
+
+### A loop changed while the song plays
+
+**It isn't heard.** The song goes on in the same epoch, with its tails, held notes and live input, and wraps as
+if the loop had been there from the start. `host/engine/tests/realtime/test_realtime_loop.cpp` compares the two
+bit for bit. This needs one thing: no executor may have got past an end of the old or the new loop yet, since
+only there do they differ.
+
+1. The main thread looks for an end between the position heard and the farthest one an executor can have read by
+   the time it takes the change: the horizon, a render block and the callback's own, and as much more as a take's
+   effects read ahead (`Plan::loopReach`). Without one it publishes the loop in the epoch that runs.
+2. The renderer takes it between two blocks and tells the callback the frame. Up to there both loops play alike.
+3. An executor that has got past an end all the same refuses the change and goes on under the old loop.
+
+**With an end in that window, or a refusal, the change begins an epoch**, which a listener can hear as a cut. The
+song goes on where it was heard, so a new end just ahead still wraps exactly there, and no change is lost.
+
+A launch that waits for a boundary past either end is placed again, as if the new loop had been there when it was
+made. The song's count, a recording's runs and what clock and timecode outputs send follow from the wraps alone.
+
+Two cases always begin an epoch: a playrate, or a master whose speed is followed, because their timelines are
+prepared with the loop; and a [capture](launcher.md#capturing-a-performance) of launches, which has one loop.
 
 ## The device's cycle
 

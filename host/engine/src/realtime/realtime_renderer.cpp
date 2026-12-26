@@ -4,6 +4,7 @@
 // relocation, its wakes and deadlines, plan adoption and its loop.
 #include "playback/engine_impl.h"
 #include "playback/plan_process.h"
+#include "playback/plan_streams.h"
 #include "playrate/rate_sources.h"
 #include "realtime/realtime_internal.h"
 #include "supple/engine/bench_probe.h"
@@ -211,6 +212,15 @@ class Engine::Impl::RenderLoop {
     void awaitTransportWrite() const { await(std::chrono::milliseconds(1)); }
 
     void followCallback();
+    // The loop asked for since the epoch began, from the frame it renders next.
+    void takeLoop();
+    // Where it goes on after `n` frames to `pos`; a loop's wrap is noted.
+    void moveOn(std::int64_t pos, std::uint32_t n) {
+        const bool wrapped = pos != rx_.pos_ + n;
+        rx_.pos_ = pos;
+        rx_.stream_ += n;
+        if (wrapped) rx_.wrappedAt_ = rx_.stream_;
+    }
     // The plan to run in this pass's transport (plan_, queuedRate_). False while
     // a seek's is not here yet.
     bool pickPlan();
@@ -284,9 +294,11 @@ void Engine::Impl::RenderLoop::pass() {
         followCallback();
     if (!e_.readTransport(control_, kRendererTransportTries) || !pickPlan())
         return awaitTransportWrite();
+    takeLoop();
     adoptPlan();
     if (e_.shared_.xport.epoch_.load(std::memory_order_acquire) != seen_)
         seen_ = e_.relocate(seen_, control_);
+    takeLoop();  // one that came with the epoch entered just now
     if (rx_.plan_ && rx_.plan_->rateEnabled && rx_.plan_->rateEpochSeekSequence != rx_.seekSeen_)
         return awaitTransportWrite();
     // If a newer relocation is still pending, keep playing the old
@@ -324,11 +336,42 @@ void Engine::Impl::RenderLoop::followCallback() {
         // that it has nothing of an applied launch.
         k = e_.shared_.launch.switchesAt(p, NodeClass::Rendered, seen_, rx_.stream_, k,
                                          Side::Renderer);
-        rx_.pos_ = p.rateEnabled ? rx_.pos_ + k : rx_.loop_.next(rx_.pos_, rx_.pos_ + k);
-        rx_.stream_ += k;
+        moveOn(p.rateEnabled ? rx_.pos_ + k : rx_.loop_.next(rx_.pos_, rx_.pos_ + k), k);
         left -= k;
     }
     e_.shared_.rendered.renderedStream_.store(rx_.stream_, std::memory_order_release);
+}
+
+void Engine::Impl::RenderLoop::takeLoop() {
+    auto& xport = e_.shared_.xport;
+    const TransportSnapshot& t = control_;
+    if (t.epoch != seen_) return;          // it comes with the relocation
+    if (t.startLoopSeq > rx_.loopSeen_) {  // changed before anything of the epoch played
+        rx_.loop_ = t.startLoop;
+        rx_.loopSeen_ = t.startLoopSeq;
+    }
+    if (t.loopSeq != rx_.loopSeen_) {
+        rx_.loopSeen_ = t.loopSeq;
+        // What the callback has still to play was rendered under the loop before:
+        // it stands if neither has an end in it, or where a chain running ahead
+        // of the song has followed it. (A plan with a playrate has its loop in its
+        // timelines, which only a seek prepares.)
+        const std::int64_t heard = e_.playedStream(seen_);
+        const std::int64_t from = rx_.pos_ - std::max<std::int64_t>(0, rx_.stream_ - heard);
+        const std::int64_t to =
+            rx_.pos_ + std::max<std::int64_t>(rx_.plan_ ? rx_.plan_->loopReach : 0, 1);
+        const bool fits =
+            !(rx_.plan_ && rx_.plan_->rateEnabled) &&
+            (rx_.stream_ == 0 || (rx_.wrappedAt_ <= heard && !rx_.loop_.endsWithin(from, to) &&
+                                  !t.loop.endsWithin(from, to)));
+        if (fits && xport.loopMoves_.push({seen_, t.loopSeq, rx_.stream_, t.loop})) {
+            rx_.loop_ = t.loop;
+            if (rx_.plan_) detail::askAgain(*rx_.plan_, NodeClass::Rendered);
+        } else {
+            e_.refuseLoop(Side::Renderer, t.loopSeq);
+        }
+    }
+    xport.loopSeen_.store(t.loopSeq, std::memory_order_release);
 }
 
 bool Engine::Impl::RenderLoop::pickPlan() {
@@ -367,6 +410,10 @@ bool Engine::Impl::RenderLoop::adoptable() {
             return false;
     }
     if (!plan_->rateEnabled) return true;
+    // Its timelines wrap by the loop asked for before it was published: the next
+    // pass takes that one first.
+    if (e_.shared_.xport.loop_.request.load(std::memory_order_relaxed) != control_.loopSeq)
+        return false;
     const auto ready =
         detail::rateAdoption(*plan_, rx_.plan_, rx_.stream_, control_.epoch, control_.want);
     if (ready == detail::RateAdoption::Reseek) {
@@ -527,8 +574,7 @@ void Engine::Impl::RenderLoop::render() {
     if (ok && e_.shared_.outputs.meters_)
         pushMeters(*e_.shared_.outputs.meters_, p, p.rendererMeterNodes, seen_, rx_.stream_, n,
                    true);
-    rx_.pos_ = advance(p, rx_.loop_, rx_.pos_, n, NodeClass::Rendered);
-    rx_.stream_ += n;
+    moveOn(advance(p, rx_.loop_, rx_.pos_, n, NodeClass::Rendered), n);
     e_.shared_.rendered.renderedStream_.store(rx_.stream_, std::memory_order_release);
     diskHeld.store(false, std::memory_order_release);
 }

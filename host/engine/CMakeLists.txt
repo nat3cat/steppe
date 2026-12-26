@@ -249,6 +249,7 @@ supple_add_library(engine
     src/realtime/realtime_adoption.cpp
     src/realtime/realtime_callback.cpp
     src/realtime/realtime_load.cpp
+    src/realtime/realtime_loop.cpp
     src/realtime/realtime_renderer.cpp
     src/realtime/realtime_start.cpp
     src/realtime/realtime_sync.cpp
@@ -500,6 +501,7 @@ set(_engine_test_sources
   tests/realtime/test_realtime_bridge.cpp
   tests/realtime/test_realtime_device.cpp
   tests/realtime/test_realtime_lookahead.cpp
+  tests/realtime/test_realtime_loop.cpp
   tests/realtime/test_realtime_midi.cpp
   tests/realtime/test_realtime_mix.cpp
   tests/realtime/test_realtime_monitoring.cpp

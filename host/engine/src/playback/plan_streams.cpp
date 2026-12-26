@@ -354,6 +354,10 @@ bool streamsReady(Plan& p, std::int64_t pos, std::uint32_t n, NodeClass cls,
     return ready;
 }
 
+void askAgain(Plan& p, NodeClass cls) SUPPLE_RT {
+    p.streams.ahead[cls == NodeClass::Live ? 1 : 0] = {};
+}
+
 void awaitStreams(Plan& p, std::int64_t pos, std::uint32_t n, const LoopRange* loop,
                   std::chrono::milliseconds most) {
     if (!p.streams.reader) return;

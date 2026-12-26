@@ -32,8 +32,8 @@ class LaunchPlacer {
         bool playing = false;
         LoopRange loop;
     };
-    // Absent only until it is known where a relocation goes to: a loop change
-    // resumes where the callback leaves off. An epoch none of which was heard
+    // Absent only until it is known where a relocation goes to: a loop change that
+    // needs one resumes where the callback leaves off. An epoch none of which was heard
     // yet has its first frame.
     std::optional<Clock> clock() const;
 

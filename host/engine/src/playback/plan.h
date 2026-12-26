@@ -561,6 +561,9 @@ struct Plan {
     std::unique_ptr<MixSlots> mix = std::make_unique<MixSlots>();
     double startSeconds = 0.0;
     std::int64_t outputLatency = 0;
+    // At unity: how far past the frames it has processed an executor may already
+    // have followed the loop, for the chains that run ahead of the song.
+    std::int64_t loopReach = 0;
     std::uint32_t block = 512;
     // Shared with the session version it was compiled from: the plan must not
     // depend on that session staying alive (the real-time engine outlives it).

@@ -240,6 +240,44 @@ TEST_CASE("the start of a loop is there before it comes round" * doctest::descri
     }
 }
 
+TEST_CASE("the start of a loop set while playing is read before it comes round" *
+          doctest::description("rt")) {
+    // Far from what plays, so that no page of it is held when the loop is set,
+    // and set where no executor has got to its end: the song plays on, and the
+    // disk is asked for the new start at once.
+    SlowDisk disk("supple-disk-loop-set-");
+    for (const How& executor : kExecutors) {
+        INFO(executor.name);
+        const auto s = session(disk.folder.path, {{"a.wav", 9}, {"b.wav", 9, executor.live}});
+        const auto play = [&](Player& player, const SlowDisk* waits) {
+            REQUIRE(player.engine.load(s, disk.folder.path));
+            player.engine.setLoop(5.1, 8.9, true);
+            player.engine.seek(5.5);
+            player.engine.play();
+            player.playTo(.5, waits);
+            const auto epoch = EngineTestAccess::epoch(player.engine);
+            player.engine.setLoop(.501, 7.003, true);
+            CHECK(EngineTestAccess::epoch(player.engine) == epoch);
+        };
+        Player held(SlowDisk::held(), executor.options, 20);
+        play(held, nullptr);
+        held.playTo(9);
+        Player player(disk.streamed(), executor.options, 20);
+        play(player, &disk);
+        player.playTo(.6, &disk);
+        disk.settle();
+        disk.open(false);
+        // A second and a half past the wrap at 1.503 s.
+        while (player.frames() < static_cast<std::int64_t>(3 * kRate))
+            REQUIRE(player.cycle() == kBlock);
+        disk.open(true);
+        player.playTo(9, &disk);
+        CHECK(player.engine.diskMisses() == 0);
+        checkSame(player.heard, {held.heard[0], held.heard[1]},
+                  static_cast<std::size_t>(9 * kRate));
+    }
+}
+
 TEST_CASE("a clip starts from the disk when it is launched" * doctest::description("rt")) {
     using namespace clip_player_test;
     Project p;

@@ -82,10 +82,19 @@ class LaunchControl {
     // out where each launch applied ahead and not heard by now is placed again
     // once its verdict is in. The renderer holds for it meanwhile.
     void placeForRelocation(std::uint64_t epoch, std::int64_t pos);
-    // The loop is about to change while playing: where the epoch begins is the
+    // The loop is about to begin an epoch while playing: where that begins is the
     // callback's, so no frame is worked out. Each launch applied ahead and not
     // heard is compared, once placed again, with the boundary it was queued for.
     void relocateUnplaced();
+    // The loop is about to change from `before` to `after` in the epoch that
+    // runs, at `now`: what waits past an end of either is voided, for its
+    // boundary may lie elsewhere now. False when an executor has switched one.
+    bool voidPastLoopEnds(const LaunchPlacer::Clock& now, const LoopRange& before,
+                          const LoopRange& after);
+    void placeVoided() { placeAgain(); }
+    // The song's running count in `epoch` is `by` less from now on: what was
+    // logged or placed on it moves with it.
+    void songMovedBack(std::uint64_t epoch, std::int64_t by);
     // `plan` is being published: when its rate controls differ from the last
     // plan's, the launches placed on the old trajectory that switch after its
     // handover are voided, for service() to place again. Not later: a launch

@@ -43,6 +43,8 @@ class LaunchLog {
     void sort(std::size_t sorted);
     void erase(std::size_t i);
     void settle(std::size_t i) { metas_[i].settled = true; }
+    // The song's running count in `epoch` is `by` less from now on.
+    void songMovedBack(std::uint64_t epoch, std::int64_t by);
     // The entries of the launch slot `slot` held in `generation`: heard.
     void settleSlot(int slot, std::uint64_t generation);
 

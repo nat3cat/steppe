@@ -13,6 +13,7 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 #if !defined(_WIN32)
 #include <fcntl.h>
@@ -566,6 +567,76 @@ TEST_CASE("a loop moved or switched off while recording: each run says which loo
         CHECK(runs == std::vector<std::pair<std::int64_t, RecordedLoop>>{
                           {0, none}, {0, first}, {24000, second}, {12000, none}});
         std::filesystem::remove_all(dir);
+    }
+}
+
+TEST_CASE("a loop moved away from what plays while recording: not a frame is lost" *
+          doctest::description("rt")) {
+    // The input counts device frames. The loop is moved, switched off and set
+    // again where no executor has got to its ends, so time never stands still:
+    // the file is what came in from the first frame on, and each run begins on
+    // the very frame its loop wrapped.
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+        INFO("anticipative " << options.anticipative);
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
+                      {.input = [](float* const* in, std::uint32_t channels, std::uint32_t n,
+                                   std::int64_t frame) {
+                          for (std::uint32_t c = 0; c < channels; ++c)
+                              for (std::uint32_t i = 0; i < n; ++i)
+                                  in[c][i] = static_cast<float>(frame + i);
+                      }});
+        const model::Session s = synthSession(0.0);
+        REQUIRE(engine.load(s));
+        Id track;
+        for (const auto& e : s.tracks)
+            if (e.value->type == model::StripType::Channel) track = e.id;
+        const auto dir = supple::test::uniqueTempDir("supple-rec-loop-on-");
+        const auto loop = [&](std::int64_t from, std::int64_t to, bool on) {
+            engine.setLoop(double(from) / 48000, double(to) / 48000, on);
+        };
+        loop(12000, 48000, true);
+        REQUIRE(engine.startRecording({{track, {0}, dir / "take.wav", {}}}));
+        engine.play();
+        std::int64_t played = 0;
+        const auto until = [&](std::int64_t frame) {  // device frames, whole callbacks
+            const std::int64_t cycles = (frame - played + 255) / 256;
+            runCycles(engine, backend, options, cycles, 256);
+            played += cycles * 256;
+        };
+        until(20000);
+        const auto epoch = EngineTestAccess::epoch(engine);
+        loop(24000, 60000, true);  // its end moved on: the first wrap at 60000
+        until(70000);              // the song at 34000
+        loop(6000, 60000, true);   // its start moved: the next at 96000
+        until(100000);             // the song at 10000
+        loop(6000, 60000, false);  // no wrap at 150000
+        until(130000);
+        loop(30000, 72000, true);  // the last at 162000
+        until(180000);
+        CHECK(EngineTestAccess::epoch(engine) == epoch);
+        const auto takes = requireValue(engine.stopRecording());
+        engine.stop();
+        const RecordedTake& t = takes[0];
+        CHECK(t.frames == played);
+        std::vector<std::tuple<std::int64_t, std::int64_t, RecordedLoop>> runs;
+        for (const auto& run : t.segments) {
+            REQUIRE(run.loop);
+            runs.emplace_back(run.fileFrame, run.timeline, *run.loop);
+        }
+        CHECK(runs == std::vector<std::tuple<std::int64_t, std::int64_t, RecordedLoop>>{
+                          {0, 0, {}},
+                          {60000, 24000, {24000, 60000}},
+                          {96000, 6000, {6000, 60000}},
+                          {162000, 30000, {30000, 72000}}});
+        const auto audio = requireValue(audio::readAudio(t.file));
+        REQUIRE(audio.frames() == static_cast<std::size_t>(t.frames));
+        std::size_t lost = 0;
+        for (std::size_t i = 1; i < audio.frames(); ++i)
+            lost += audio.channels[0][i] != audio.channels[0][i - 1] + 1.0f;
+        CHECK(lost == 0);
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
     }
 }
 

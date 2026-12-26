@@ -360,6 +360,7 @@ void Engine::Impl::callbackCycle(const float* const* in, float* const* out, std:
         shared_.played.reportedPlaying_.store(false);
         return;
     }
+    takeLoop(cx);
     std::uint32_t first = 0;
     detail::Plan* plan = nextPlan(frames, first);
     if (first > 0) {  // a queued plan takes over inside this cycle
@@ -377,8 +378,10 @@ void Engine::Impl::callbackCycle(const float* const* in, float* const* out, std:
                .epoch = callback().rtEpoch_,
                .stream = shared_.played.rtStream_.load(std::memory_order_relaxed)});
     const bool newEpoch = callback().xport_.epoch != callback().rtEpoch_;
-    callback().loopC_ = callback().xport_.loop;
-    if (newEpoch) enterEpoch(cx);
+    if (newEpoch) {
+        enterEpoch(cx);
+        takeLoop(cx);  // one asked for since that epoch began
+    }
     if (const bool want = wantNow(); want != cx.playing_) {
         // A pause always resets at the epoch boundary. Only starting a
         // count-in during playback can stop this executor without one.
@@ -421,6 +424,11 @@ detail::Plan* Engine::Impl::nextPlan(std::uint32_t frames, std::uint32_t& first)
                 first = static_cast<std::uint32_t>(candidate->handAt - stream);
             break;
         }
+        // Its timelines wrap by the loop asked for before it was published: the
+        // next cycle takes that one first.
+        if (candidate->rateEnabled && shared_.xport.loop_.request.load(std::memory_order_relaxed) !=
+                                          callback().xport_.loopSeq)
+            break;
         // Each trajectory is prepared against the preceding queued plan; never
         // skip a ready plan and its source transition.
         shared_.handoff.planHandoffs_.consume();
@@ -430,7 +438,7 @@ detail::Plan* Engine::Impl::nextPlan(std::uint32_t frames, std::uint32_t& first)
 }
 
 void Engine::Impl::enterEpoch(ExecutorState& cx) SUPPLE_RT {
-    // A seek goes to its sample; an epoch without one (a pause, a loop change)
+    // A seek goes to its sample; an epoch without one (a pause, relocateLoop)
     // starts afresh where it is, as the anticipative engine's executors start
     // every epoch (the renderer's relocate, liveRender) and as its replay does:
     // the racks restart their modules and the modulation its run, held voices
@@ -492,7 +500,7 @@ void Engine::Impl::runStopped(ExecutorState& cx, float* const* out, std::uint32_
 bool Engine::Impl::playBlocks(ExecutorState& cx, const float* const* in, float* const* out,
                               std::uint32_t frames, std::uint32_t midiBase) SUPPLE_RT {
     detail::Plan& plan = *cx.plan_;
-    LoopRange& loop = callback().loopC_;
+    const LoopRange& loop = callback().loopC_;
     std::array<const float*, model::kMaxDeviceInputs> inAt{};
     // The frames it has played in rtEpoch_. It is the only writer here, so a
     // plain local then one store.
@@ -536,7 +544,9 @@ bool Engine::Impl::playBlocks(ExecutorState& cx, const float* const* in, float* 
             pushMeters(*shared_.outputs.meters_, plan, plan.meterNodes, callback().rtEpoch_, stream,
                        k, false);
         stream += k;
+        const std::int64_t to = cx.pos_ + k;
         cx.pos_ = advance(plan, loop, cx.pos_, k, NodeClass::All);
+        if (cx.pos_ != to || plan.rateEnabled) noteWrap(cx, stream);
         done += k;
     }
     if (!ok) shared_.counters.processErrors_.fetch_add(1);
@@ -719,6 +729,7 @@ Engine::Impl::Pulled Engine::Impl::pullAhead(float* const* out, std::uint32_t fr
     while (done < frames) {
         const detail::Chunk* c = ring.front();
         if (!c || c->epoch != e) break;
+        takeLoopMoves();  // the one it may have been rendered under
         bool wrapped = c->start + callback().rtOffset_ != first + done;
         if (done > 0 && lx.plan_ && lx.plan_->rateEnabled) {
             const auto& clock = *lx.plan_->timelines[1];
@@ -749,6 +760,7 @@ Engine::Impl::Pulled Engine::Impl::pullAhead(float* const* out, std::uint32_t fr
         const auto pos =
             lx.plan_ && lx.plan_->rateEnabled ? end : callback().loopC_.next(end - take, end);
         const auto stream = c->stream + callback().rtOffset_;
+        if (pos != end || (lx.plan_ && lx.plan_->rateEnabled)) noteWrap(lx, stream);
         const double timeline =
             c->timeline.empty() || pos != end ? double(pos) : c->timeline[callback().rtOffset_];
         double rate = c->rates.empty() ? 1. : c->rates[callback().rtOffset_ - 1];
@@ -836,6 +848,8 @@ void Engine::Impl::anticipativeCycle(const float* const* in, float* const* out,
                    {.executor = Executor::Live,
                     .left = callback().rtEpoch_,
                     .heard = playedStream(callback().rtEpoch_)});
+    } else if (xport.epoch == callback().rtEpoch_ && xport.startLoopSeq > lx.loopSeen_) {
+        playLoop(lx, xport.startLoop, xport.startLoopSeq);  // changed before it played any of it
     }
     std::array<const float*, model::kMaxDeviceInputs> inAt{};
     for (std::uint32_t done = 0; done < frames;) {
@@ -865,7 +879,9 @@ std::uint32_t Engine::Impl::takeHandoffs(std::uint32_t k) SUPPLE_RT {
     ExecutorState& lx = exec(Executor::Live);
     const std::uint64_t e = callback().rtEpoch_;
     const bool playing = wantNow();
+    takeLoopMoves();
     for (detail::Plan* hand = nullptr; shared_.handoff.planHandoffs_.peek(hand);) {
+        takeLoopMoves();  // those the renderer passed on before it
         const bool oldEpoch = hand->handEpoch < e;
         // Unity plans have no epoch-specific prepared source state. A seek/loop
         // between renderer adoption and the first callback must not discard the
@@ -1014,8 +1030,10 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
     if (playing) {
         metronome_.play(p, true, beside(out), lx.pos_, k);
         record(p, in, offset, k, lx.pos_, true);
+        const std::int64_t to = lx.pos_ + k;
         lx.pos_ = advance(p, callback().loopC_, lx.pos_, k, NodeClass::Live);
         lx.stream_ += k;
+        if (lx.pos_ != to || p.rateEnabled) noteWrap(lx, lx.stream_);
         publishPlayed(p, lx.pos_, lx.stream_, true);
     }
     return k;
