@@ -23,8 +23,8 @@ schema::Schema<double> contentGainArg() {
         .range(model::kSilenceDb, 24)
         .unit(units::Unit::dB)
         .doc(
-            "On MIDI it is on the velocities, by 10^(dB/20), and what that does is up to the "
-            "instrument. A take with an instrument of its own is made louder or softer itself.");
+            "On MIDI it scales the velocities, by 10^(dB/20), or the sound of a take with an "
+            "instrument of its own.");
 }
 
 Result<Id> existingOwner(const model::Session& s, const std::string& text,

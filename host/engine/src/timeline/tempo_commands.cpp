@@ -57,11 +57,9 @@ void addTempoSet(cmd::Registry& registry) {
     c.summary = "Replace the tempo map: points {beat, bpm, ramp?}, the first at beat 0.";
     c.description =
         "ramp: true changes the tempo linearly (in beats) to the next point; otherwise it "
-        "steps. Items in beats keep their beats, so that a new tempo changes how long they last. "
-        "audio: \"stretch\" stretches their audio takes and fades with them, pitch kept, also "
-        "where the tempo changes inside an item, and audio clips of whole beats, so that all "
-        "stays in time; \"keep\" (default) plays audio at the speed it had, so that its end is "
-        "cut or silence follows it: tempo.audio says for which.";
+        "steps. Items in beats keep their beats and last as long as those do. audio: \"stretch\" "
+        "keeps their audio, and clips of whole beats, in time with them, pitch kept; \"keep\" "
+        "(default) keeps its speed, so its end is cut or silence follows (warning tempo.audio).";
     c.tags = {"tempo"};
     auto point = schema::object<TempoPointArg>("tempo_point")
                      .field("beat", &TempoPointArg::beat, schema::number().min(0))

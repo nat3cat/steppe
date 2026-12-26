@@ -180,8 +180,7 @@ void addProjectSave(cmd::Registry& registry) {
                  .defaultValue(false)
                  .field("job", &SaveArgs::job,
                         schema::boolean().doc("Answer {job} at once and copy the media in the "
-                                              "background: job.status has the reply, job.cancel "
-                                              "stops it and leaves everything as it was."))
+                                              "background; job.cancel leaves all as it was"))
                  .defaultValue(false)
                  .build();
     c.result = saveResultSchema();

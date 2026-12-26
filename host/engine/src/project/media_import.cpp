@@ -206,11 +206,11 @@ midi::SmfReadOptions midiPart(std::optional<int> track, std::optional<int> chann
 
 schema::Schema<int> midiTrackArg() {
     return schema::integerOf<int>().min(0).doc(
-        "Only this track of midi_file, as midi.file numbers them. Without it: all, merged.");
+        "One track of midi_file (midi.file numbers them), not all merged");
 }
 
 schema::Schema<int> midiChannelArg() {
-    return schema::integerOf<int>().range(1, 16).doc("Only this channel of midi_file.");
+    return schema::integerOf<int>().range(1, 16).doc("One channel of midi_file");
 }
 
 Result<MidiFileParts> midiFileParts(const fs::path& file) {
