@@ -674,6 +674,46 @@ TEST_CASE("pan controls: sample accurate matrices, following sends and write hol
             }
 }
 
+TEST_CASE("an envelope on a pan control its strip's mode does without is named, not played") {
+    const Id ch{model::Kind::Track, 1};
+    using model::PanMode;
+    for (const auto mode : {PanMode::Pan, PanMode::Dual, PanMode::Width})
+        for (const std::string param : {"pan", "width", "pan_left", "pan_right", "pan_boost"}) {
+            CAPTURE(int(mode));
+            CAPTURE(param);
+            const bool heard = param == "pan"     ? mode != PanMode::Dual
+                               : param == "width" ? mode == PanMode::Width
+                                                  : param == "pan_boost" || mode == PanMode::Dual;
+            auto sound = [&](bool automated) {
+                model::EditTxn edit(monitored(false), 2);
+                edit.modify<model::Route>({model::Kind::Route, 1}, [](auto& r) {
+                    r.from.hwChannels = std::vector<int>{1, 2};
+                });
+                edit.modify<model::Track>(ch, [&](auto& tr) {
+                    tr.panMode = mode;
+                    tr.panLaw = model::PanLaw{-3, false};
+                });
+                if (automated) envelope(edit, ch, param, param == "pan_boost" ? 1 : 55, 1);
+                auto pool = emptyPool();
+                auto p = plan(requireValue(edit.commit()), pool);
+                const auto named =
+                    std::count_if(p.warnings.begin(), p.warnings.end(), [](const auto& w) {
+                        return w.find("does not play in") != std::string::npos &&
+                               w.starts_with("en_1: ");
+                    });
+                CHECK(named == (automated && !heard ? 1 : 0));
+                std::vector<float> left(512, .1f), right(512, -.03f);
+                const float* inputs[] = {left.data(), right.data()};
+                p.deviceIn = inputs;
+                p.deviceInChannels = 2;
+                REQUIRE(processBlock(p, 0, 512));
+                p.deviceIn = nullptr;
+                return p.nodes[p.mainMaster].post.l;
+            };
+            CHECK((sound(true) == sound(false)) == !heard);
+        }
+}
+
 TEST_CASE("a VCA's long curve moves all of its strips, and is found again after a jump") {
     auto base = monitored(false, 3);
     model::EditTxn edit(base, 2);

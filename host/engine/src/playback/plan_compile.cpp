@@ -650,6 +650,9 @@ void compileEnvelopes(Plan& p, const Session& s, const std::map<Id, std::size_t>
                    : param == "pan_boost"                     ? &n.autoPanBoost
                    : param == "mute"                          ? &n.autoMute
                                                               : nullptr;
+            // It is kept for when the mode comes back, and named meanwhile.
+            if (const auto why = model::unheardAutomation(s, env.target); !why.empty())
+                p.warnings.push_back(e.id.str() + ": " + why);
         } else if (o.kind == Kind::Route) {
             if (param == "mute")
                 for (auto& route : p.hardwareMidi)

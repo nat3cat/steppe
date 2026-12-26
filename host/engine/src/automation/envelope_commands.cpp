@@ -188,7 +188,9 @@ Result<EnvAddResult> envAdd(const EnvAddArgs& a, Context& ctx) {
         out.param_name = domain->paramName;
         if (domain->storedAs) out.converted = true;
     }
+    const auto why = model::unheardAutomation(s, env.target);
     out.env = app.txn().create(std::move(env)).str();
+    if (!why.empty()) ctx.warn("automation.ignored", why, "/envelopes/" + out.env);
     return out;
 }
 

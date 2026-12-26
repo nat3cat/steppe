@@ -66,6 +66,7 @@ class TrackSetter {
         if (a.timebase && *a.timebase != was.timebase) keepItemPlaces();
         if (!a.bypassGroups) spreadToGroups();
         recordTouch();
+        nameUnheard();
         return checkGraph();
     }
 
@@ -90,6 +91,8 @@ class TrackSetter {
     // Touch, latch and write envelopes record the change while the transport plays.
     void recordTouch();
     void recordPan(Id track, const model::Track& before, const model::Track& after);
+    // Automation that another pan mode leaves without its control.
+    void nameUnheard();
     Status checkGraph() const;
 
     const TrackSetArgs& a;
@@ -384,6 +387,23 @@ void TrackSetter::recordTouch() {
     if (a.volumeDb) app.automation().record(id, "volume", *a.volumeDb);
     recordPan(id, was, *app.view().tracks.find(id));
     if (a.mute) app.automation().record(id, "mute", *a.mute ? 1.0 : 0.0);
+}
+
+void TrackSetter::nameUnheard() {
+    if (!a.panMode && type == was.type) return;
+    const model::Session now = app.view();
+    const auto drawn = [&](Id env, const model::Envelope& e) {
+        return !e.points.empty() ||
+               std::any_of(now.autoItems.begin(), now.autoItems.end(),
+                           [&](const auto& item) { return item.value->envelope == env; });
+    };
+    for (const auto& e : now.envelopes) {
+        const auto why = model::unheardAutomation(now, e.value->target);
+        if (why.empty() || !model::unheardAutomation(s, e.value->target).empty() ||
+            !e.value->active || !drawn(e.id, *e.value))
+            continue;
+        ctx.warn("automation.ignored", why, "/envelopes/" + e.id.str());
+    }
 }
 
 Status TrackSetter::checkGraph() const {

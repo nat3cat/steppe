@@ -343,11 +343,8 @@ std::optional<ui::ModulationView> modulationBand(const model::Session& session,
 bool stripModulatable(const model::Session& s, const model::Id& object, std::string_view param) {
     const model::Track* t = s.tracks.find(object);
     if (!t || t->freeze) return false;
-    const bool master = t->type == model::StripType::Master;
-    if (param == "volume") return true;
-    if (param == "pan") return master || t->panMode != model::PanMode::Dual;
-    if (param == "width") return !master && t->panMode == model::PanMode::Width;
-    return false;
+    return param == "volume" ||
+           ((param == "pan" || param == "width") && model::panModeHears(*t, param));
 }
 
 std::optional<double> liveOffset(const model::Session& session, const model::EnvTarget& target,

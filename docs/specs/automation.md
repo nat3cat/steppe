@@ -38,6 +38,9 @@ An envelope belongs to the one parameter it moves. Commands keep at most one for
 | an item's take | level, pan, mute | beats from the item's start; they move with it |
 | a clip's take, and its FX | the same | from the clip's start: beats in a MIDI clip, seconds in an audio clip |
 
+A strip's pan mode decides which of its pan controls are heard. An envelope on one of the others keeps its points and is
+named by a warning of the plan, by `env.add` and by the `track.set` that changed the mode (`automation.ignored`).
+
 Song positions are in the envelope's own timebase. Values are in the unit people read: dB, percent, a ratio, or the
 parameter's own. Between two points the value moves in the parameter's normalized range
 ([ADR-0010](../decisions/0010-semantic-parameters.md)), so a filter sweep is even to the ear. Where an edit cuts a curve, the

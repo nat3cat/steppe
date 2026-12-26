@@ -99,6 +99,18 @@ bool mixerEnvelope(const EnvTarget& target) {
            target.param != "playrate";
 }
 
+std::string unheardAutomation(const Session& s, const EnvTarget& target) {
+    const Track* t = s.tracks.find(target.object);
+    if (!t || panModeHears(*t, target.param)) return {};
+    std::string mode = "pan mode; automate pan";
+    if (t->type != StripType::Master && t->panMode == PanMode::Dual)
+        mode = "dual pan mode; automate pan_left and pan_right";
+    else if (t->type != StripType::Master && t->panMode == PanMode::Width)
+        mode = "width mode; automate pan and width";
+    return "automation of " + target.object.str() + " " + target.param + " does not play in " +
+           mode;
+}
+
 double mixerValueAt(const std::vector<EnvPoint>& pts, const time::TimeMap& map, Timebase timebase,
                     double rate, double beat, double fallback) {
     if (pts.empty()) return fallback;

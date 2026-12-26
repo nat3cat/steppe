@@ -265,6 +265,15 @@ struct Track {
 inline PanLaw panLawOf(const Project& project, const Track& track) {
     return track.panLaw.value_or(project.panLaw);
 }
+// Whether a strip hears its control `param`. The pan mode picks among pan, width, pan_left and
+// pan_right; the others keep their values and envelopes. A master always pans.
+inline bool panModeHears(const Track& track, std::string_view param) {
+    const PanMode mode = track.type == StripType::Master ? PanMode::Pan : track.panMode;
+    if (param == "pan") return mode != PanMode::Dual;
+    if (param == "width") return mode == PanMode::Width;
+    if (param == "pan_left" || param == "pan_right") return mode == PanMode::Dual;
+    return true;
+}
 
 // A master's device output channels (1-based), with the default resolved.
 inline std::vector<int> hardwareOutputs(const Track& track, Id id) {

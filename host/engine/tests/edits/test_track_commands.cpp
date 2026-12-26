@@ -409,6 +409,44 @@ TEST_CASE_FIXTURE(AppRig, "item.paste copies items as they were in a version, ev
     CHECK(onBus.code == "track.strip_type");
 }
 
+TEST_CASE_FIXTURE(AppRig, "automation that a pan mode leaves unheard is named where that happens") {
+    // Which envelopes the command's warnings are about.
+    const auto named = [&](const char* command, const char* args) {
+        std::vector<std::string> out;
+        const auto reply = run(command, args);
+        const auto* warnings = reply.find("warnings");
+        if (!warnings) return out;
+        for (const auto& w : warnings->asArray()) {
+            CHECK(w.find("code")->asString() == "automation.ignored");
+            CHECK(w.find("message")->asString().find("does not play in") != std::string::npos);
+            out.push_back(w.find("path")->asString());
+        }
+        return out;
+    };
+    using Names = std::vector<std::string>;
+    run("track.add", R"({"name":"Lead"})");
+    run("track.add", R"({"name":"Double"})");
+    run("group.add", R"({"name":"Voices","members":["tr_1","tr_2"],"links":["pan"]})");
+    CHECK(named("env.add", R"({"track":"tr_1","param":"pan","points":[{"beat":0,"value":-20}]})") ==
+          Names{});
+    CHECK(named("env.add", R"({"track":"tr_2","param":"pan","points":[{"beat":0,"value":20}]})") ==
+          Names{});
+    CHECK(
+        named("env.add", R"({"track":"tr_1","param":"width","points":[{"beat":0,"value":50}]})") ==
+        Names{"/envelopes/en_3"});
+    // On the track and on the one linked to it.
+    CHECK(named("track.set", R"({"track":"tr_1","pan_mode":"dual"})") ==
+          Names{"/envelopes/en_1", "/envelopes/en_2"});
+    CHECK(app->head().envelopes.size() == 3);  // kept for when the mode comes back
+    CHECK(named("track.set", R"({"track":"tr_1","pan_mode":"dual"})") == Names{});
+    CHECK(named("track.set", R"({"track":"tr_1","pan_mode":"width"})") == Names{});
+    CHECK(named("track.set", R"({"track":"tr_1","pan_mode":"pan"})") == Names{"/envelopes/en_3"});
+    // One that is off, or has nothing to say.
+    run("env.set", R"({"env":"en_1","active":false})");
+    run("env.points.set", R"({"env":"en_2","points":[]})");
+    CHECK(named("track.set", R"({"track":"tr_1","pan_mode":"dual"})") == Names{});
+}
+
 TEST_CASE_FIXTURE(
     AppRig, "track templates: a strip's settings and chains saved, then added as a new strip") {
     run("track.add", R"({"name": "Lead Vox"})");

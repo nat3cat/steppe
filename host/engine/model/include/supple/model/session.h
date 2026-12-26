@@ -496,6 +496,9 @@ std::vector<EnvPoint> effectivePoints(const Session& s, Id envelope,
 double mixerValueAt(const std::vector<EnvPoint>& points, const time::TimeMap& map,
                     Timebase timebase, double rate, double beat, double fallback);
 bool mixerEnvelope(const EnvTarget& target);
+// Why an envelope on `target` is not heard: its strip's pan mode does without that control
+// (panModeHears). Empty where it is.
+std::string unheardAutomation(const Session& s, const EnvTarget& target);
 // Whether playback can write moves of the control into the target's envelope:
 // it runs along the timeline, and something reports the control's moves. An
 // envelope of a take or of a clip take's FX runs in its own time, and nothing

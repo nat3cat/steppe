@@ -697,6 +697,8 @@ Right-click a pan for its mode:
 - **dual pan** places the left and the right side separately.
 - **pan and width** also narrows or widens. Below 0% the sides are swapped.
 
+Automation of a control that the mode does without is kept, and heard again when you switch back.
+
 The **pan law** in the same menu, or for the song in the **Project** menu, says how much the middle is turned down
 compared with the sides. At 0 dB, the default, a centred track keeps its level through every buss. **Gain
 compensation (boost pans)** raises the sides instead.

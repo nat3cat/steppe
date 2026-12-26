@@ -964,6 +964,31 @@ TEST_CASE("mixer: a frozen print's route cannot be removed; refusals read in the
     for (const std::string& e : f.errors) CHECK(e.find("_") == std::string::npos);  // no ids
 }
 
+TEST_CASE("mixer: the status line says which automation another pan mode leaves unheard") {
+    Fixture f;
+    REQUIRE(f.ok);
+    std::vector<std::string> said;
+    f.notices.onSay = [&](const std::string& text) { said.push_back(text); };
+    const std::string a = f.addTrack("channel", "Lead"), b = f.addTrack("channel", "Double");
+    f.exec("group.add",
+           R"({"name":"Voices","members":[")" + a + "\",\"" + b + R"("],"links":["pan"]})");
+    for (const std::string& track : {a, b})
+        f.exec("env.add",
+               R"({"track":")" + track + R"(","param":"pan","points":[{"beat":0,"value":-20}]})");
+    const auto mode = [&](const char* name) {
+        said.clear();
+        CHECK(
+            f.commands->run("track.set", json::Value::object({{"track", a}, {"pan_mode", name}})));
+        return said;
+    };
+    CHECK(mode("width").empty());
+    CHECK(mode("dual") ==
+          std::vector<std::string>{"The Pan automation of " + a +
+                                   " is kept, but isn't heard in this pan mode. Nor is 1 more "
+                                   "lane."});
+    CHECK(mode("pan").empty());
+}
+
 TEST_CASE("mixer: the status line says which key a copied plug-in had to leave") {
     Fixture f;
     REQUIRE(f.ok);
