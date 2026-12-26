@@ -175,10 +175,16 @@ struct Goes {
     Id toTrack;
     std::size_t given = 0;  // the first of the stretches it is made of
 
-    bool joins(const Goes& next) const {
+    // How far, in what its points keep: over a change of tempo beats and seconds part.
+    double by(const time::TimeMap& map) const {
+        return stretch.keeps == model::Timebase::Time
+                   ? map.secondsAt(*at) - map.secondsAt(stretch.from)
+                   : *at - stretch.from;
+    }
+    bool joins(const Goes& next, const time::TimeMap& map) const {
         return stretch.track == next.stretch.track && toTrack == next.toTrack &&
                stretch.keeps == next.stretch.keeps && at.has_value() == next.at.has_value() &&
-               (!at || std::abs((*at - stretch.from) - (*next.at - next.stretch.from)) < 1e-6) &&
+               (!at || std::abs(by(map) - next.by(map)) < 1e-6) &&
                next.stretch.from <= stretch.to + 1e-6;
     }
 };
@@ -209,8 +215,9 @@ Result<std::vector<Goes>> placesOf(const model::Session& s, const std::vector<St
     });
     std::vector<Goes> out;
     for (const Goes& next : all) {
-        const auto same = std::find_if(out.begin(), out.end(),
-                                       [&](const Goes& known) { return known.joins(next); });
+        const auto same = std::find_if(out.begin(), out.end(), [&](const Goes& known) {
+            return known.joins(next, *s.timeMap);
+        });
         if (same == out.end())
             out.push_back(next);
         else

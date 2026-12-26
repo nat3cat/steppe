@@ -114,6 +114,19 @@ TEST_CASE_FIXTURE(Song, "env.move takes every lane of the track, once, and says 
     CHECK(std::ranges::count(points, -20.0, &model::EnvPoint::value) == 2);
 }
 
+TEST_CASE_FIXTURE(Song, "stretches that keep their seconds go their own ways over a tempo change") {
+    run("tempo.set", R"({"points":[{"beat":0,"bpm":120},{"beat":16,"bpm":60}]})");
+    // Two items in seconds, moved by 16 beats each: 2 s long, they take half the beats there.
+    run("env.move",
+        R"({"stretches":[{"track":"tr_1","from":2,"to":6,"at":18,"keeps":"time"},{"track":"tr_1","from":6,"to":10,"at":22,"keeps":"time"}]})");
+    CHECK(value("en_1", 18) == doctest::Approx(0));
+    CHECK(value("en_1", 19.99) == doctest::Approx(-19.9));
+    CHECK(value("en_1", 21) == doctest::Approx(-3));  // between them, as it was
+    CHECK(value("en_1", 22) == doctest::Approx(-20));
+    CHECK(value("en_1", 23) == doctest::Approx(-11.5));
+    CHECK(value("en_1", 24.1) == doctest::Approx(-3));
+}
+
 TEST_CASE_FIXTURE(Song,
                   "a stretch that does not fit, or a frozen track, is refused with its path") {
     CHECK(refusal("env.move", R"({"stretches":[{"track":"tr_1","from":4,"to":4,"at":8}]})").path ==

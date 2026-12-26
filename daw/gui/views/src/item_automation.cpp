@@ -52,28 +52,31 @@ std::vector<ItemGestures::Stretch> ItemGestures::stretchesOver(
                        model::itemTimebase(s, *item) != model::Timebase::Beats});
     }
     if (!mixedSelection()) return out;
-    // Where the marquee took points of the track too, all it went over goes.
+    // Where the marquee took points of the track too, all it went over goes: what lies between two
+    // items with the first of them, so that each still goes where its item does.
+    const time::TimeMap& map = *s.timeMap;
     for (const auto& entry : pointSel_) {
         const model::Envelope* env = s.envelopes.find(entry.first);
         const auto picked = selectedPoints(entry.first);
         const auto track = env ? model::automationTrack(s, env->target) : std::nullopt;
-        const auto on = [&](const Stretch& stretch) { return stretch.track == track; };
-        const auto first = std::ranges::find_if(out, on);
-        if (first == out.end() || picked.empty()) continue;
-        Stretch all = *first;
-        for (const Stretch& stretch : out)
-            if (on(stretch)) {
-                all.from = std::min(all.from, stretch.from);
-                all.to = std::max(all.to, stretch.to);
-            }
-        all.from = std::min(all.from, picked.front().pos);  // in time order
-        all.to = std::max(all.to, picked.back().pos);
-        if (all.at) {  // nothing before the start
-            all.from = std::max(all.from, first->from - *first->at);
-            all.at = std::max(0.0, *first->at + all.from - first->from);
+        std::vector<Stretch*> on;
+        for (Stretch& stretch : out)
+            if (stretch.track == track) on.push_back(&stretch);
+        if (on.empty() || picked.empty()) continue;
+        std::ranges::stable_sort(on, {}, &Stretch::from);
+        for (std::size_t i = 0; i + 1 < on.size(); ++i)
+            on[i]->to = std::max(on[i]->to, on[i + 1]->from);
+        on.back()->to = std::max(on.back()->to, picked.back().pos);  // in time order
+        Stretch& first = *on.front();
+        if (picked.front().pos >= first.from) continue;
+        const auto place = [&](double beat) { return first.seconds ? map.secondsAt(beat) : beat; };
+        const auto beat = [&](double at) { return first.seconds ? map.beatAt(at) : at; };
+        double lead = place(first.from) - place(picked.front().pos);
+        if (first.at) {  // nothing before the start
+            lead = std::min(lead, place(*first.at));
+            first.at = std::max(0.0, beat(place(*first.at) - lead));
         }
-        std::erase_if(out, on);
-        out.push_back(all);
+        first.from = beat(place(first.from) - lead);
     }
     return out;
 }
