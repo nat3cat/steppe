@@ -7,6 +7,7 @@
 #include <string>
 
 #include "recording/song_map.h"
+#include "supple/base/files.h"
 #include "supple/base/sha256.h"
 
 namespace supple::engine::detail {
@@ -65,10 +66,12 @@ void nameRecordings(std::vector<RecordedTake>& takes) {
     }
     for (const auto& recording : recordings) {
         if (recording.size() < 2) continue;
-        // No file is written over, so their names tell this recording from any other.
+        // The files tell this recording from any other. Their names alone don't: they are
+        // free again once a save has moved the files.
         std::vector<std::string> names;
         for (const RecordedTake* take : recording)
-            names.push_back(take->file.filename().generic_string());
+            names.push_back(take->file.filename().generic_string() + "|" +
+                            fileIdentity(take->file).value_or(""));
         std::sort(names.begin(), names.end());
         std::string all = std::to_string(recording.front()->startSample);
         for (const std::string& name : names) all += "/" + name;

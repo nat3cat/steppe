@@ -344,6 +344,22 @@ TEST_CASE("which files were recorded together stays known") {
     CHECK(model::serializeProject(requireValue(model::parseProject(saved))) == saved);
 }
 
+TEST_CASE("files that took the names of an earlier recording are another recording") {
+    // As once a project was saved, which moves its files, and the next take is named anew.
+    Mics m;
+    m.record();
+    const auto media = m.app->mediaDir() / "rec";
+    for (const char* name : {"near.wav", "far.wav"})
+        fs::rename(media / name, media / ("moved-" + std::string(name)));
+    std::swap(m.close, m.distant);  // the same file would be the same source
+    m.close[0] = m.distant[0] = .1f;
+    m.record();
+    REQUIRE(m.app->head().takes.size() == 4);
+    CHECK_FALSE(m.recordingOf(3).empty());
+    CHECK(m.recordingOf(3) == m.recordingOf(4));
+    CHECK(m.recordingOf(3) != m.recordingOf(1));
+}
+
 TEST_CASE("a file recorded with one that is gone still plays") {
     Mics m;
     m.record(kChased);
