@@ -123,6 +123,9 @@ class ArrangeView : public ui::Node {
     // currently displayed snapshot (forward or backward).
     void show(const model::Session& session, const std::vector<model::Change>* changes = nullptr,
               std::uint64_t generation = 0);
+    // Files came back, or changed, without a change of the session: what was
+    // looked up about them is looked up again.
+    void mediaChanged();
     // Reads the transport (at most once per 16 ms) and moves the playhead;
     // true when the playhead moved (the app loop keeps its wait short then).
     // force after input/model service, bypassing the throttle. `now` is the

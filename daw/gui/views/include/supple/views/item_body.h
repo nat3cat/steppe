@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <limits>
 #include <span>
@@ -14,6 +15,7 @@
 #include "supple/model/follow.h"
 #include "supple/model/session.h"
 #include "supple/peaks/peaks.h"
+#include "supple/ui/canvas.h"
 #include "supple/ui/gl.h"
 
 namespace supple::views {
@@ -36,6 +38,14 @@ struct MidiWindow {
     float end = 0;                          // the body's right edge: notes are cut there
     bool loop = false;                      // the take repeats over the length
 };
+
+// Whether the take plays an audio file that is not there: it is silent, and
+// drawn so, whatever peaks are kept of it. `resolve`: where the file should be.
+bool fileMissing(const model::Session& session, const model::Take* take,
+                 const peaks::PeakService& peaks,
+                 const std::function<std::filesystem::path(const model::MediaSource&)>& resolve);
+// The mark that says so, with its right edge at `right`; its width.
+float drawMissing(ui::Canvas& canvas, float right, float y);
 
 // The waveform, one column per device pixel across the part of `r` inside the
 // frame's clip, a lane per channel, scaled by `gain`. Returns the columns drawn.

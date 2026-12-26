@@ -96,6 +96,7 @@ class LaneLabels : public ui::Node {
         // What this paint draws (also when the GL layers failed and
         // paintGl's reset never runs).
         lanes_.stats_.labels.clear();
+        lanes_.stats_.missing = 0;
         for (const auto& e : s.envelopes)
             if (e.value->visible && e.value->target.object.kind == model::Kind::Take)
                 takeEnvelopes_.push_back({e.value->target.object, &*e.value});
@@ -140,8 +141,10 @@ class LaneLabels : public ui::Node {
                 }
                 const bool laneMuted = owner && owner->laneMute;  // a master's prints (ADR-0056)
                 const auto tint = Lanes::itemColor(t, *item, owner, lanes_.layout_.rows()[i].type);
-                const bool dim =
-                    item->mute || laneMuted || lanes_.layout_.heldTracks.contains(item->track);
+                const bool missing = lanes_.missing(take);
+                lanes_.stats_.missing += missing;
+                const bool dim = item->mute || laneMuted || missing ||
+                                 lanes_.layout_.heldTracks.contains(item->track);
                 const auto style = ui::clipStyle(t, tint, dim);
                 // In a compact row the label sits on the clip itself. In
                 // Ochre its tape label can be much lighter than this face.
@@ -161,6 +164,10 @@ class LaneLabels : public ui::Node {
                     c.fillRound(badge, t.radius("s"), labelInk.withAlpha(0.11f));
                     c.text(badge, follows, ui::Font::Mono, t.type("caption"), labelInk,
                            ui::kCenter | ui::kMiddle);
+                }
+                // Its file is not there: silent, whatever peaks are kept of it.
+                if (missing && r.w > 60 && barShown) {
+                    timebaseW += drawMissing(c, badgeRight - timebaseW, r.y + 2) + 3;
                 }
                 // A following take: the Follow mark and its own
                 // key, as a launcher cell shows a following clip's, left of the
@@ -207,6 +214,7 @@ class LaneLabels : public ui::Node {
                         const model::Take* tk = s.takes.find(item->takes[k]);
                         std::string label =
                             tk && !tk->name.empty() ? tk->name : "Take " + std::to_string(k + 1);
+                        if (lanes_.missing(tk)) label += " (missing)";
                         const bool heard = item->activeTake == item->takes[k];
                         const float labelW = std::min(
                             r.w - 10, c.textWidth(label, ui::Font::Ui, t.type("caption")) + 9);
@@ -851,7 +859,8 @@ void Lanes::paintGl(const ui::GlFrame& frame) {
             if (span.endSec <= t0) continue;
             ++stats_.items;
             const model::Track* owner = s.tracks.find(item->track);
-            const bool dim = item->mute || (owner && owner->laneMute) ||
+            const model::Take* take = model::activeTake(s, item);
+            const bool dim = item->mute || (owner && owner->laneMute) || missing(take) ||
                              layout_.heldTracks.contains(item->track);
             const ui::Color type = itemColor(t, *item, rowTrack, layout_.rows()[i].type);
             const auto style = ui::clipStyle(t, type, dim);
@@ -862,7 +871,6 @@ void Lanes::paintGl(const ui::GlFrame& frame) {
                          hasNameBar(r) ? kNameBar : 0, ui::packRgba(style.title));
             if (t.design() == ui::Design::Linen && r.w >= 8)
                 bodies_->add({r.x, r.y, r.w, 2}, ui::packRgba(style.rim));
-            const model::Take* take = model::activeTake(s, item);
             if (!take || !take->source) continue;
             if (showsTakeLanes(r, item->takes.size())) {  // every take in its lane
                 for (std::size_t ti = 0; ti < item->takes.size(); ++ti) {
@@ -947,6 +955,10 @@ void Lanes::drawFades(const ui::Rect& r, const model::Item& item, std::uint32_t 
     if (item.fadeOut.length > 0)
         curve(span.endSec - item.fadeOut.length, span.endSec, 1.0f, 0.0f, item.fadeOut.shape,
               item.fadeOut.curve);
+}
+
+bool Lanes::missing(const model::Take* take) const {
+    return fileMissing(layout_.session(), take, peaks_, resolve_);
 }
 
 // The shared body drawing (item_body.h), placed by the timeline: content

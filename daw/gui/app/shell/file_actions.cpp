@@ -55,6 +55,11 @@ FileActions::FileActions(ui::Root& root, AppActions& actions, NativeDialogs& dia
       templates(root, actions, *this),
       collect(root, actions.commands(),
               [this](std::function<void()> then) { saveFirst(std::move(then)); }),
+      locate(
+          root, actions.commands(),
+          {.folder = [this](const auto& start, auto done) { chooseFolder(start, std::move(done)); },
+           .file = [this](const auto& start, auto done) { chooseAudio(start, std::move(done)); },
+           .save = [this](auto then) { saveFirst(std::move(then)); }}),
       root_(root),
       actions_(actions),
       commands_(actions.commands()),
@@ -90,6 +95,13 @@ FileActions::FileActions(ui::Root& root, AppActions& actions, NativeDialogs& dia
                    [this] { collect.cancel(); });
     actions_.setEnabled("ui.file.collect_cancel",
                         [this](const actions::Context&) { return collect.running(); });
+    actions_.addUi("ui.file.find_media", "File: find missing audio…", [this] { locate.open(); });
+    actions_.setEnabled("ui.file.find_media",
+                        [this](const actions::Context&) { return !locate.running(); });
+    actions_.addUi("ui.file.find_cancel", "File: cancel finding missing audio",
+                   [this] { locate.cancel(); });
+    actions_.setEnabled("ui.file.find_cancel",
+                        [this](const actions::Context&) { return locate.running(); });
     actions_.addUi("ui.file.import", "File: import…", [this] {
         ask({Request::Kind::OpenSeveral,
              {{"Audio and MIDI", importExtensions(true, true)},
@@ -143,6 +155,12 @@ void FileActions::chooseProjectFile(std::function<void(const std::filesystem::pa
 void FileActions::chooseFolder(const std::filesystem::path& start,
                                std::function<void(std::filesystem::path)> done) {
     ask({Request::Kind::Folder, {}, start},
+        [done = std::move(done)](const auto& paths) { done(paths.front()); });
+}
+
+void FileActions::chooseAudio(const std::filesystem::path& start,
+                              std::function<void(std::filesystem::path)> done) {
+    ask({Request::Kind::Open, {{"Audio", importExtensions(true, false)}}, start},
         [done = std::move(done)](const auto& paths) { done(paths.front()); });
 }
 
@@ -263,6 +281,7 @@ std::string FileActions::progress() const {
 
 void FileActions::poll() {
     collect.poll();
+    locate.poll();
     if (!waiting_) return;
     const auto job = commands_.dispatcher().jobs().status(waiting_->job);
     const std::string status = job ? json::text(*job, "status") : std::string();
@@ -333,13 +352,24 @@ void FileActions::showOpened(const json::Value& result) {
     std::string text;
     for (const std::string& line : sentences)
         text += (text.empty() ? "" : "\n\n") + views::objectNames(app_.head(), line);
+    using Answer = Question::Answer;
+    std::vector<Answer> answers = {{.id = "file.opened.ok", .label = "OK"}};
+    const int missing = warningsOf(result, "project.media_missing");
+    if (missing > 0)
+        answers.push_back({.id = "file.opened.find",
+                           .label = "Find…",
+                           .run = [this] { locate.open(); },
+                           .kind = Answer::Kind::Primary,
+                           .icon = ui::Icon::Search,
+                           .focused = true});
     openQuestion(root_, {.id = "file.opened",
                          .icon = ui::Icon::Warning,
-                         .title = "The project did not open as it was saved",
+                         .title = missing == all ? "Audio files are missing"
+                                                 : "The project did not open as it was saved",
                          .text = std::move(text),
                          .width = 540,
                          .limit = 280,
-                         .answers = {{.id = "file.opened.ok", .label = "OK"}}});
+                         .answers = std::move(answers)});
 }
 
 void FileActions::replaced(bool clean) {
@@ -347,6 +377,7 @@ void FileActions::replaced(bool clean) {
     if (clean) unsaved.markNew();
     recovery.withdraw();
     collect.withdraw();
+    locate.withdraw();
 }
 
 void FileActions::import(const std::vector<std::filesystem::path>& files, Ended ended) {

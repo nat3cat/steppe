@@ -80,6 +80,12 @@ the rest.
   was. It is in sentences without commands or places in the file
   (`warning_words.h`). A project that opened as it was saved says nothing, and one of a
   newer version of which nothing was lost says so in the status line only.
+- **Missing audio files are named** in that message, with Find…. It asks for a folder and
+  looks there and below it for every file that is missing
+  ([project transfer](project-transfer.md#finding-missing-recordings)), in the
+  background. What is still missing then is listed, with another try. A file with the
+  right name and other audio is used only when the person says so. File > Find missing
+  audio… lists what is missing at any time.
 - **Templates** of projects and tracks are kept by name. A name in use is asked about
   once more. A project from a template is new and unsaved, with its own copy of the audio.
 

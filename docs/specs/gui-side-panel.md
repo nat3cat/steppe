@@ -76,7 +76,9 @@ window](gui-editors.md#fx-window) in another place.
   imported. Hidden files are left out. The page says when a file is in, or why not.
 - **Media** is what the project holds. It is read again only when a source or the media
   folder changes, and whether a file is missing is looked up only then or when the page
-  comes into view: never on each pass. Adding one makes no copy.
+  comes into view: never on each pass. Adding one makes no copy. A missing file says so in
+  its row, cannot be played or dragged, and has Find… in Add's place, which asks for that
+  one file.
 - **Play** is heard beside the project. It ends when another row is chosen, on an add, a
   drop or another kind, and when the page goes out of view. It stops only what it
   started, so a preview begun elsewhere goes on. The bar beside the button shows the

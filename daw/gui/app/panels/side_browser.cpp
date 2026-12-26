@@ -258,6 +258,9 @@ void SideBrowser::buildFiles(ui::Node& pane) {
 
 void SideBrowser::buildMedia(ui::Node& pane) {
     media_ = &pane.emplace<BrowserPage>("side.browser.media");
+    media_->onFind = [this](const BrowserItem& source) {
+        if (const auto id = model::Id::parse(source.id); id && files.find) files.find(*id);
+    };
     addAudioFiles(*media_, {.search = "Search media…",
                             .none = {ui::Icon::Audio, "No project audio yet",
                                      "Record audio or import a file to see it here."},
@@ -490,7 +493,8 @@ void SideBrowser::loadMedia(bool whenChanged) {
         std::string detail = e.value->format;
         for (char& c : detail) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
         std::error_code ec;
-        if (!fs::exists(path, ec))
+        const bool missing = !fs::exists(path, ec);
+        if (missing)
             detail = "missing";
         else if (e.value->sampleRate > 0)
             detail += (detail.empty() ? "" : " \u00b7 ") +
@@ -498,13 +502,19 @@ void SideBrowser::loadMedia(bool whenChanged) {
         found.push_back({.name = path.filename().string(),
                          .detail = std::move(detail),
                          .path = path,
-                         .playable = true,
-                         .id = e.id.str()});
+                         .playable = !missing,
+                         .id = e.id.str(),
+                         .missing = missing});
     }
     std::ranges::sort(found, before);
     if (found == media_->items()) return;
     // Another project's source with the same id is another file, and is not chosen.
     media_->setItems(std::move(found), sameProject);
+}
+
+void SideBrowser::mediaLocated() {
+    mediaVersion_ = ~std::uint64_t{0};  // read again now, or once it is in view
+    if (visible_ && kind_ == "media") loadMedia(false);
 }
 
 // --- Play: hearing a file before it is added (ADR-0094)

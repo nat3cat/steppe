@@ -115,6 +115,9 @@ class PeakService {
     // Forget the remembered sizes and mtimes (the session changed, so files
     // may have been replaced): the next lookups read them again.
     void revalidate();
+    // Whether there is no such file: its peaks can be here all the same, from the
+    // cache. Looked at once until revalidate(), so a repaint asks nothing.
+    bool missing(const std::filesystem::path& media) const;
     // Called on the owner's thread when a pyramid becomes ready (or fails),
     // with the key: the hash, or "path:<media>:<size>:<mtime>".
     std::function<void(const std::string& key)> onReady;
@@ -152,6 +155,7 @@ class PeakService {
     // The key by path, size and mtime last read for a file, and when.
     mutable std::map<std::string, std::pair<std::string, std::chrono::steady_clock::time_point>>
         pathKeys_;
+    mutable std::map<std::string, bool> missing_;  // by path, since revalidate()
     std::condition_variable_any wake_;
     struct Job {
         std::string key, hash;

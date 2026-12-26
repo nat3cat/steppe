@@ -478,6 +478,7 @@ Icon actionIcon(std::string_view id) {
                                         {"ui.music.instruments", Icon::Piano},
                                         {"ui.music.open_instrument", Icon::Folder},
                                         {"ui.file.collect_media", Icon::Import},
+                                        {"ui.file.find_media", Icon::Search},
                                         {"ui.music.new", Icon::Code},
                                         {"ui.music.edit", Icon::Code},
                                         {"ui.music.resume", Icon::Code},

@@ -49,6 +49,8 @@ class SideBrowser {
         // and the drop at the release point.
         BrowserDrag::Place where;
         std::function<void(const std::filesystem::path&, ui::Point, Ended ended)> drop;
+        // A project source whose file is missing: asks for the file.
+        std::function<void(model::Id source)> find;
         // The file system's roots, for a test. Unset: the drives on
         // Windows, and none elsewhere (one root, nothing to choose).
         std::function<std::vector<std::filesystem::path>()> roots;
@@ -79,6 +81,8 @@ class SideBrowser {
     // The engine's `audition.error` event: a file that could not be read
     // after all. Said on the page when it is the one played from here.
     void auditionFailed(const json::Value& event);
+    // Missing files of the project are there again, which its sources do not show.
+    void mediaLocated();
     // What the status line says while a file plays, or is still being read.
     static std::string playingText(const std::string& name, double place, double seconds,
                                    bool reading);

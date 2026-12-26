@@ -310,6 +310,7 @@ void Application::publish() {
     shell.engineEvents(events);
     for (const auto& [topic, payload] : events) {
         if (topic == "audition.error") browser.auditionFailed(payload);
+        if (topic == "media.located") browser.mediaLocated();
         if (server) server->publish(topic, payload);
     }
 }
@@ -384,6 +385,7 @@ void Application::joinWindows() {
     browser.files.add = [this](const fs::path& file, auto ended) {
         files.import({file}, std::move(ended));
     };
+    browser.files.find = [this](model::Id source) { files.locate.chooseFile(source); };
     browser.files.where = [this](ui::Point p) { return shell.fileTargetAt(p); };
     browser.files.drop = [this](const fs::path& file, ui::Point at, auto ended) {
         gestures().drop({file}, at, std::move(ended));
@@ -423,6 +425,8 @@ void Application::joinArrange() {
             return {std::move(saving), "ui.file.save_cancel"};
         if (std::string collecting = files.collect.underway(); !collecting.empty())
             return {std::move(collecting), "ui.file.collect_cancel"};
+        if (std::string looking = files.locate.underway(); !looking.empty())
+            return {std::move(looking), "ui.file.find_cancel"};
         if (std::string editing = audioEdit.underway(); !editing.empty())
             return {std::move(editing), "ui.item.cancel"};
         return {};

@@ -72,6 +72,7 @@ struct BrowserItem {
     bool folder = false;    // opens on Enter and does not drag
     bool playable = false;  // an audio file: Play is offered
     std::string id = {};    // tells two of one name apart
+    bool missing = false;   // its file is not there: Add reads Find… and asks for it
     bool operator==(const BrowserItem&) const = default;
 };
 
@@ -93,8 +94,9 @@ class BrowserPage : public ui::Node {
 
     // Enter, a double click or Add on a row; Play; another place in what plays; and
     // a row dragged out: the one the drag began on, whatever the rows become. Set
-    // before addResults.
-    std::function<void(const BrowserItem&)> onAdd;
+    // before addResults. A missing file is not dragged, and is given to onFind in
+    // Add's place.
+    std::function<void(const BrowserItem&)> onAdd, onFind;
     std::function<void()> onPlay;
     std::function<void(double seconds)> onPlace;
     std::function<void(const BrowserItem&, ui::DragPhase, ui::Point)> onDrag;

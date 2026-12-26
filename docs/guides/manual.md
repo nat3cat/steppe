@@ -144,6 +144,11 @@ A project is a JSON file, with its audio in the `media` folder beside it. Move t
 somewhere else, because **Copy imported audio** is off in the preferences, choose **File > Collect recordings…**
 first: it says what it will copy into the folder, and which files are missing.
 
+If audio files are not where the project expects them, a message names them when it opens, and the items that play
+them are marked **missing**. **Find…** asks for a folder and looks through it and everything inside it. What it finds is
+copied into the project's folder and plays again with all your edits. **File > Find missing audio…** does the same
+later, and **Find…** on a missing row of the Browser's **Media** takes one file that you choose.
+
 **Every step can be undone** (`Ctrl+Z`), whoever made it. The file keeps all branches with their steps, but
 main's own undo history only when you save with **File > Save with undo history**.
 

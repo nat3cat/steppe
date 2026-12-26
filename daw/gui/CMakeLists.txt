@@ -274,6 +274,7 @@ add_library(gui-app STATIC
   app/shell/file_actions.cpp
   app/shell/frame_loop.cpp
   app/shell/generate.cpp
+  app/shell/locate_media.cpp
   app/shell/native_dialogs.cpp
   app/shell/options.cpp
   app/shell/question.cpp
@@ -385,6 +386,7 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_lane_gestures.cpp
     tests/test_launch_capture.cpp
     tests/test_launcher.cpp
+    tests/test_locate_media.cpp
     tests/test_midi_clips.cpp
     tests/test_midi_editor.cpp
     tests/test_midi_follow.cpp

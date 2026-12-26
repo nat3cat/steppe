@@ -15,6 +15,7 @@
 
 #include "shell/app_actions.h"
 #include "shell/collect_media.h"
+#include "shell/locate_media.h"
 #include "shell/native_dialogs.h"
 #include "shell/recovery.h"
 #include "shell/templates.h"
@@ -42,6 +43,7 @@ class FileActions {
     Recovery recovery;
     Templates templates;
     CollectMedia collect;
+    LocateMedia locate;
 
     // Menu/shortcut and native window-close requests share the registered action.
     void registerQuit(std::function<void()> quit, bool prompt = true);
@@ -84,6 +86,8 @@ class FileActions {
     void chooseProject(std::function<void(const std::filesystem::path&)> done);
     void chooseFolder(const std::filesystem::path& start,
                       std::function<void(std::filesystem::path)> done);
+    void chooseAudio(const std::filesystem::path& start,  // any format that can be imported
+                     std::function<void(std::filesystem::path)> done);
     void chooseImage(const std::filesystem::path& start,  // a PNG or JPEG (a render cover)
                      std::function<void(std::filesystem::path)> done);
     // One portable voice. An empty suggested name opens a file.

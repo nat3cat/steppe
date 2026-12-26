@@ -192,6 +192,7 @@ class LauncherPane : public ui::Node {
         std::size_t dropHidden = 0;  // a drop's cells out of view, said as "+N" at the edge
         int refused = 0;  // clips drawn dimmed: a press is refused (ArrangeView::launchRefusals)
         std::vector<model::Id> refusedClips;  // those clips, in drawing order
+        int missing = 0;                      // clips whose file is not there
         std::size_t notes = 0, columns = 0, pending = 0, fades = 0;  // the last paintGl's
     } stats;
 

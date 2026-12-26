@@ -269,19 +269,23 @@ void BrowserPage::filter(const std::string& keep) {
 void BrowserPage::choose() {
     const BrowserItem* item = chosen();
     add_->enabled = item != nullptr;
+    const bool find = item && item->missing;
+    add_->setText(find ? "Find…" : "Add");
+    add_->icon = find ? ui::Icon::Search : ui::Icon::Plus;
     if (play_) play_->enabled = item && item->playable;
     if (ui::Root* r = root()) r->damageAll();
     if (onChosen) onChosen();
 }
 
 void BrowserPage::add(std::optional<std::size_t> i) {
-    if (!i || *i >= shown_.size() || !onAdd) return;
+    if (!i || *i >= shown_.size()) return;
     const BrowserItem item = row(*i);  // a folder that opens replaces the rows
-    onAdd(item);
+    if (const auto& run = item.missing ? onFind : onAdd) run(item);
 }
 
 void BrowserPage::drag(std::size_t i, ui::DragPhase phase, ui::Point at) {
-    if (phase == ui::DragPhase::Begin && i < shown_.size() && !row(i).folder) dragged_ = row(i);
+    if (phase == ui::DragPhase::Begin && i < shown_.size() && !row(i).folder && !row(i).missing)
+        dragged_ = row(i);
     if (!dragged_) return;
     const BrowserItem item = *dragged_;
     if (phase == ui::DragPhase::End || phase == ui::DragPhase::Cancel) dragged_.reset();

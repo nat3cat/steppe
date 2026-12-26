@@ -127,6 +127,7 @@ class Lanes : public ui::Node {
     struct Stats {
         std::size_t rows = 0, items = 0, columns = 0, notes = 0, pending = 0, fades = 0;
         std::vector<std::string> labels;  // each item's name bar text, as drawn ("": none)
+        std::size_t missing = 0;          // items whose file is not there
     };
     const Stats& stats() const { return stats_; }
     // Tests: as if the GL layers had failed (paintGl then draws nothing).
@@ -146,6 +147,7 @@ class Lanes : public ui::Node {
   private:
     friend class LaneLabels;
     void sortRow(std::size_t row);
+    bool missing(const model::Take* take) const;  // its file is
     void drawAudio(const ui::GlFrame& frame, const ui::Rect& r, const model::Item& item,
                    const model::Take& take, const model::MediaSource& source, std::uint32_t rgba);
     // `heard`: the item's id when `take` is its active take, which a

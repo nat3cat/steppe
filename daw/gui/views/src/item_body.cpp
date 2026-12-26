@@ -11,6 +11,26 @@
 
 namespace supple::views {
 
+bool fileMissing(const model::Session& session, const model::Take* take,
+                 const peaks::PeakService& peaks,
+                 const std::function<std::filesystem::path(const model::MediaSource&)>& resolve) {
+    if (!take || !take->source) return false;
+    const model::MediaSource* media = session.media.find(*take->source);
+    return media && peaks.missing(resolve(*media));
+}
+
+float drawMissing(ui::Canvas& canvas, float right, float y) {
+    constexpr const char* kWord = "missing";
+    const ui::Theme& t = canvas.theme();
+    const float size = t.type("caption");
+    const float w = canvas.textWidth(kWord, ui::Font::UiBold, size) + 8;
+    const ui::Color red = t.color("meter-clip");
+    const ui::Rect badge{right - w, y, w, 13};
+    canvas.fillRound(badge, t.radius("s"), red);
+    canvas.text(badge, kWord, ui::Font::UiBold, size, t.on(red), ui::kCenter | ui::kMiddle);
+    return w;
+}
+
 std::size_t drawAudioBody(ui::StripRenderer& strips, const ui::GlFrame& frame, const ui::Rect& r,
                           const peaks::Pyramid& pyramid, const model::Take& take,
                           const AudioWindow& window, float gain, std::uint32_t rgba) {

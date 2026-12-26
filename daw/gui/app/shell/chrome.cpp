@@ -242,6 +242,7 @@ ChromeLayout ChromeLayout::defaults() {
           "ui.music.instruments",
           "ui.music.open_instrument",
           "ui.file.collect_media",
+          "ui.file.find_media",
           "-",
           "ui.file.template.load",
           "ui.file.template.save",
@@ -311,6 +312,7 @@ const std::set<std::string, std::less<>>& addedSinceKnown() {
                                                            "ui.project.timecode",
                                                            "ui.file.save_cancel",
                                                            "ui.file.collect_media",
+                                                           "ui.file.find_media",
                                                            "ui.sync.settings"};
     return ids;
 }

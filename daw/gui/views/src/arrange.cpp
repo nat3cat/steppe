@@ -208,6 +208,11 @@ ArrangeView::ArrangeView(peaks::PeakService& peaks, Resolve resolve, TransportSo
 
 ArrangeView::~ArrangeView() = default;
 
+void ArrangeView::mediaChanged() {
+    peaks_.revalidate();
+    damageViews();
+}
+
 void ArrangeView::show(const model::Session& session, const std::vector<model::Change>* changes,
                        std::uint64_t generation) {
     const auto before = layout_.session();

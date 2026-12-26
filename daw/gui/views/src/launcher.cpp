@@ -307,8 +307,12 @@ void LauncherPane::paintClip(ui::Canvas& c, const ui::Rect& cell, model::Id id,
         ++stats.refused;
         stats.refusedClips.push_back(id);
     }
-    const float dim = clip.mute || refused ? 0.45f : 1.0f;
-    const auto style = ui::clipStyle(t, clipColor(t, view_.session(), clip), clip.mute || refused);
+    const bool missing =
+        fileMissing(view_.session(), model::activeTake(view_.session(), &clip), peaks_, resolve_);
+    stats.missing += missing;
+    const bool silent = clip.mute || refused || missing;
+    const float dim = silent ? 0.45f : 1.0f;
+    const auto style = ui::clipStyle(t, clipColor(t, view_.session(), clip), silent);
     c.fillRound(face, radius, style.face);
     const ui::Rect name{face.x, face.y, face.w, std::min(Lanes::kNameBar, face.h)};
     c.save();
@@ -330,6 +334,7 @@ void LauncherPane::paintClip(ui::Canvas& c, const ui::Rect& cell, model::Id id,
                style.content.withAlpha(dim * (clip.follow != model::ClipFollow::None ? 1.f : 0.8f)),
                ui::kRight | ui::kMiddle);
     stats.keys.push_back(strip > 0 ? keyMark : std::string());
+    if (missing && body.h >= 15) drawMissing(c, body.right() - 1, body.y + 1);
     // An unnamed clip draws no name: its row and column say its track and
     // scene (a refusal calls it by objectName's words).
     const std::string fit =
@@ -526,7 +531,8 @@ void LauncherPane::paintBody(const ui::GlFrame& frame, const ui::Rect& cell, mod
     if (body.w <= 2 || body.h < 4 || body.right() <= bounds().x) return;
     const ui::Theme& t = *theme_;
     const auto style = ui::clipStyle(t, clipColor(t, s, clip),
-                                     clip.mute || view_.launchRefusals().clips.contains(id));
+                                     clip.mute || view_.launchRefusals().clips.contains(id) ||
+                                         fileMissing(s, take, peaks_, resolve_));
     const auto ink = ui::packRgba(style.content);
     if (const model::MidiSource* src = s.midi.find(*take->source)) {
         MidiWindow window;

@@ -306,6 +306,21 @@ std::string PeakService::key(const std::string& hash, const std::filesystem::pat
 void PeakService::revalidate() {
     std::lock_guard lock(mutex_);
     pathKeys_.clear();
+    missing_.clear();
+}
+
+bool PeakService::missing(const std::filesystem::path& media) const {
+    const std::string path = media.string();
+    {
+        std::lock_guard lock(mutex_);
+        if (auto it = missing_.find(path); it != missing_.end()) return it->second;
+    }
+    std::error_code ec;  // looked at outside the lock
+    const bool gone =
+        std::filesystem::status(media, ec).type() == std::filesystem::file_type::not_found;
+    std::lock_guard lock(mutex_);
+    missing_[path] = gone;
+    return gone;
 }
 
 namespace {

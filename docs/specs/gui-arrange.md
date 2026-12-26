@@ -192,6 +192,9 @@ launcher's cells and the audio clip's editor show a take the same way.
   own evaluators, so the picture is what plays.
 - A following take draws its notes where they sound (`model::soundingNotes`), not
   as written, and carries an arrow with its key. Other takes draw as written.
+- An item or a clip whose audio file is missing is drawn as a muted one with
+  "missing" in it, whatever peaks the cache still has of the file. Whether it is
+  there is looked up once for each version of the project, not at every repaint.
 - The number of loop passes and notes drawn is bounded, whatever the item's
   length.
 - Text on an item keeps a contrast of 4.5:1 on its surface in every design and
