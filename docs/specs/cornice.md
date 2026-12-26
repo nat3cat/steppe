@@ -80,12 +80,20 @@ The distant lobes have weights close to `1 / distance`. Doubling the
 reach can add about `log(2) / π` times the difference between the
 flanks when their contributions keep reinforcing one another.
 
-Cornice makes this extra allowance only on a strong transition that
-the shorter window also sees in the expected direction. A fourth
-difference of the alternating component helps distinguish an abrupt
-stop or reversal from a steady high tone. Cornice measures this after
-the shoulder and before any crest corrections, so one correction
-cannot sustain the next.
+Cornice checks that the shorter window loses height in the expected
+direction. A fourth difference of the alternating component picks up
+an abrupt stop or reversal. When the signal dips to zero at a reversal,
+the two nearest samples give little indication of the size of the crest.
+
+To catch this, Cornice compares six groups 44 samples apart. For
+three consecutive measurements `a`, `b` and `c` of a steady sine,
+`b² - ac` stays constant as the phase rotates. A change across the
+six groups signals a possible transition. Cornice measures it after
+the shoulder and before any crest corrections. It can start a small
+correction as the reversal enters the farthest group. Once nearer
+groups agree on the direction, the smallest signed difference across
+four pairs of outer groups estimates how much the flanks contribute
+in that direction.
 
 The largest estimate in each direction and a margin for fast changes
 give an allowance that falls to zero at the samples. The control points
@@ -106,7 +114,10 @@ intervals and other likely peaks under three more reconstructions.
   and ends three quarters after it. This includes a meter that starts
   at the centre and advances three times by a quarter sample.
 - A 12-tap Hann window at full bandwidth checks what happens when
-  only the closest neighbours contribute.
+  only the closest neighbours contribute. Its raw weights sum to
+  about 1.0009 halfway between samples. Cornice allows for this small
+  rise as the input moves. On a constant it preserves the shoulder
+  exactly, so a meter with those weights can read up to 0.008 dB high.
 - A 160-tap Blackman window with a cutoff at 95.6% of Nyquist models
   a steeper transition. Smaller groups track the alternating component
   near the cutoff. The difference in height and slope from the full
@@ -114,9 +125,10 @@ intervals and other likely peaks under three more reconstructions.
 
 Each check includes the ends of its arc. The last corrections can
 only move samples towards zero, so they cannot lift a neighbouring
-sample of opposite sign. Any edit calls for another check at full
-bandwidth. Only the corrections enter the signal path. Each channel
-keeps its own history. A hit on one side leaves the other alone.
+sample of opposite sign. Cornice rechecks at full bandwidth through
+the last sample it moved. This includes the return from a reversal.
+Only the corrections enter the signal path. Each channel keeps its
+own history. A hit on one side leaves the other alone.
 Identical and opposite channels retain their symmetry.
 
 The delay is 200 samples at every rate. Up to five more samples can
@@ -142,8 +154,9 @@ sides. Both Kaiser windows use β = 10. All three use 16 phases.
 
 | Input magnitude relative to Ceiling | 256-tap Blackman | 512-tap Kaiser | 1024-tap Kaiser |
 |---|---:|---:|---:|
+| 50% | −2.60 | −1.38 | +0.45 |
 | 60% | −2.37 | −1.44 | −0.37 |
-| 81% | −1.32 | −0.67 | +0.58 |
+| 81% | −1.59 | −1.14 | −0.25 |
 
 Leave headroom and check the delivered signal after sample-rate
 conversion or encoding.

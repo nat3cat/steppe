@@ -211,7 +211,7 @@ TEST(a_sudden_start_cannot_sustain_its_own_corrections) {
     CHECK(engine.activate(48000, 4096, 1, 1));
     std::array<double, 4096> block{};
     double* io[] = {block.data()};
-    for (double f : {.5, .499995, .49988}) {
+    for (double f : {.5, .499995, .49988, .498, .497}) {
         for (int i = 0; i < 4096; ++i) block[i] = level * std::cos(2. * kPi * f * i);
         const auto input = block;
         engine.process(io, io, 4096);
@@ -359,6 +359,22 @@ double steepPeak(const std::vector<double>& samples) {
     });
 }
 
+TEST(hann_ripple_is_reduced_on_moving_crests_while_dc_stays_exact) {
+    StockEngine engine;
+    CHECK(engine.activate(48000, 1024, 2, 2));
+    std::vector<double> flat(1024, 8.), moving(1024);
+    for (int i = 0; i < 1024; ++i) moving[i] = 8. + .5 * std::sin(.04 * i);
+    double* io[] = {flat.data(), moving.data()};
+    engine.process(io, io, 1024);
+    flat.erase(flat.begin(), flat.begin() + 512);
+    moving.erase(moving.begin(), moving.begin() + 512);
+    const double cap = dbToGain(-1.);
+    for (double x : flat) CHECK_NEAR(x, reference(8., cap, cap * dbToGain(-1.8)), 1e-14);
+    // The raw reconstruction reads high even on this constant.
+    CHECK(shortPeak(flat) > cap * dbToGain(.007));
+    CHECK(shortPeak(moving) < cap * dbToGain(.002));
+}
+
 TEST(reconstructed_crests_on_attacks_sweeps_tones_and_overload) {
     constexpr int length = 4096;
     const double cap = dbToGain(-1.);
@@ -407,6 +423,17 @@ TEST(reconstructed_crests_on_attacks_sweeps_tones_and_overload) {
     check("long reversal", [](int i) { return ((i + i / 1021) & 1) ? -.6 : .6; }, 1.8, true);
     check("medium reversal", [](int i) { return ((i + i / 517) & 1) ? -.46 : .46; });
     check("quiet reversal", [](int i) { return ((i + i / 343) & 1) ? -.29 : .29; });
+    const auto carrier = [](int i) { return ((i + i / 1021) & 1) ? -1. : 1.; };
+    const auto dip = [carrier](int i) {
+        return carrier(i) * (1. - std::exp(-std::abs(i - 2042) / 8.));
+    };
+    // The largest crest can fall more than a hundred samples before
+    // the phase change, or on a flank of the dip through zero.
+    check("narrow reversal", [carrier](int i) { return .975 * carrier(i); }, .25);
+    check("narrow dip", [dip](int i) { return .98 * dip(i); }, .25);
+    check("medium dip", [dip](int i) { return .94 * dip(i); }, .6);
+    check("soft dip", [dip](int i) { return .62 * dip(i); }, 1.8, true);
+    check("return from reversal", [carrier](int i) { return .685 * carrier(i); }, .25, true);
     check("bursts", [](int i) { return (i / 29) % 2 ? 0. : ((i & 1) ? -.8 : .8); });
     for (double f : {.4995, .49986})
         check("gated tone",

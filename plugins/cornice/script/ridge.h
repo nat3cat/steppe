@@ -317,8 +317,9 @@ struct Ridge {
         const double next = deflect(old, local, limits[at & 255]);
         if (next == old) return;
         samples[at & 255] = next;
-        // Invalidate every interval still awaiting its second look.
-        revised = revisit + 1;
+        // Include edits ahead of the current pair. Even if no more
+        // changes follow, revisit through the last sample we moved.
+        revised = max(revised, revisit + 1 + max(0, at - latest));
         const double change = next - old;
         for (int i = latest - revisit; i <= latest + 1; ++i) {
             tangents[i & 15].add(stencil.response[31 + at - i], change, change);
@@ -373,6 +374,59 @@ struct Ridge {
         move(at + 2, b * step, latest, stencil, inward);
     }
 
+    // Near a reversal the middle pair can vanish while the two flanks
+    // still add strongly. Keep only the part of their signed difference
+    // present in all four outer pairs, where the taper has least effect.
+    double agreement(int at, double direction, double cap) const {
+        double common = 32.0;
+        for (int i = 7; i <= 10; ++i) {
+            const double l = past.groups[(at - 16 * i) & 255];
+            const double r = future.groups[(at + 16 * i) & 255];
+            common = min(common, direction * (l - r));
+        }
+        return clamp((common / (16.0 * cap) - 0.1) / 0.2, 0.0, 1.0);
+    }
+
+    void flanks(int at, int latest, double cap, double tail, double& support,
+                double& advance) const {
+        // Six equally spaced measurements of the original alternating
+        // component. On a sine, b² - ac = amplitude² sin²(phase step)
+        // everywhere. Its range detects a change without treating the
+        // natural rotation of a high tone as a series of reversals.
+        const auto& g = future.groups;
+        const double a = g[(at - 60) & 255] / 16.0;
+        const double b = g[(at - 16) & 255] / 16.0;
+        const double c = g[(at + 28) & 255] / 16.0;
+        const double d = g[(at + 72) & 255] / 16.0;
+        const double e = g[(at + 116) & 255] / 16.0;
+        const double f = g[(at + 160) & 255] / 16.0;
+        const double u = b * b - a * c;
+        const double v = c * c - b * d;
+        const double w = d * d - c * e;
+        const double z = e * e - d * f;
+        const double range = max(max(u, v), max(w, z)) - min(min(u, v), min(w, z));
+        const double change = clamp((range / (cap * cap) - 0.02) / 0.08, 0.0, 1.0);
+
+        // Let the correction start gently as the outer flank turns,
+        // before the abrupt change reaches the shorter window.
+        const double direction = sign(tail);
+        const double outer = direction * (a - f) / cap;
+        const double inner = direction * (a - e) / cap;
+        advance = change * clamp((outer - 0.35) / 0.35, 0.0, 1.0) *
+                  clamp((abs(tail) / cap - 0.01) / 0.1, 0.0, 1.0);
+
+        // The first pass can spread a correction across many samples.
+        // Require a turn on both scales for that. On the final, inward
+        // pass allow for a residual tail as the carrier returns.
+        const double both = clamp((min(inner, outer) - 0.15) / 0.25, 0.0, 1.0);
+        const double strength = max(change * both, at == latest ? 0.0 : 0.6);
+        // Let the contribution fall away with carrier power on softer
+        // reversals, even when the immediate pair contributes nothing.
+        const double level = max(max(abs(a), abs(d)), abs(f)) / cap;
+        const double weight = strength * min(1.0, max(level * level, (level - 0.4) / 0.2));
+        if (weight > support) support = max(support, weight * agreement(at, direction, cap));
+    }
+
     void inspect(int at, int latest, const Stencil& stencil) {
         const double cap = limits[at & 255];
         if (cap == 0.0) return;
@@ -405,9 +459,11 @@ struct Ridge {
         if (initial + 1.2 * abs(tail) < 0.52 * cap) return;
         const double turn = transitionSize(at) / cap;
         const double pair = max(abs(inputs[at & 255]), abs(inputs[(at + 1) & 255]));
-        const double extra = tail * clamp((turn - 0.14) / 0.08, 0.0, 1.0) *
-                             clamp((pair / cap - 0.4) / 0.2, 0.0, 1.0) *
-                             clamp(-sign(tail) * medium / (0.08 * cap), 0.0, 1.0);
+        double support =
+            clamp((turn - 0.14) / 0.08, 0.0, 1.0) * clamp((pair / cap - 0.4) / 0.2, 0.0, 1.0);
+        double advance = 0.0;
+        if (abs(tail) > 0.01 * cap) flanks(at, latest, cap, tail, support, advance);
+        const double extra = tail * support * clamp(-sign(tail) * medium / (0.08 * cap), 0.0, 1.0);
         if (extra > up || -extra > down) {
             up = max(up, extra);
             down = max(down, -extra);
@@ -427,7 +483,7 @@ struct Ridge {
         // A long run of alternating samples on even one side can make
         // the crest depend on sidelobes well outside the stencil.
         const double edge = max(max(before, after) / 40.0 - 0.6 * cap, 1.5 * (burst - 0.82 * cap));
-        const double change = clamp((turn - 0.05) / 0.07, 0.0, 1.0);
+        const double change = max(advance, clamp((turn - 0.05) / 0.07, 0.0, 1.0));
         const double error =
             min(0.11 * cap, upper + slew) + min(0.27 * cap, 0.75 * change * max(0.0, edge));
         if (bound < cap - 1.2 * (error + 0.02 * cap)) return;
@@ -524,7 +580,13 @@ struct Ridge {
             r.bend += stencil.brief[i].bend * (d + c - 2.0 * y);
         }
         const double margin = min(0.025 * cap, 0.0015 * (abs(l.bend) + abs(r.bend)));
-        recheck(at, latest, stencil, l, r, x, y, 0.0, cap, margin);
+        // The raw Hann taps sum to 1.0009045 at the midpoint. Leave
+        // room for that ripple only where the input moves within the
+        // window. Read the unedited input so DC follows the exact curve.
+        const double motion = abs(inputs[(at - 5) & 255] - inputs[at & 255]) +
+                              abs(inputs[(at + 6) & 255] - inputs[(at + 1) & 255]);
+        const double ripple = min(0.00091 * cap, 0.5 * motion);
+        recheck(at, latest, stencil, l, r, x, y, 0.0, cap, margin + ripple);
     }
 
     // Only a thin strip at Nyquist separates the steep filter from
