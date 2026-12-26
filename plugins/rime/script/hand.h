@@ -166,7 +166,10 @@ struct Hand {
         const double mass = 0.19 + 0.81 * velocity;
         const double elapsed = step / max(0.025, a.duration);
         const double gesture = clamp(stroke, 0.0, 1.0);
-        const double ramp = a.repeat ? min(1.0, 6.0 * gesture) : gesture;
+        // The scraper retraces its path. Its first pass should be
+        // identical whether or not another one will follow.
+        double ramp = a.repeat && tool < 2 ? min(1.0, 6.0 * gesture) : gesture;
+        if (tool == 2 && direction < 0.0) ramp = 1.0 - gesture;
         const double onset = 1.0 - sq(1.0 - ramp);
         // At the end of a stroke let the pressure off before
         // changing direction. The plate continues ringing underneath.

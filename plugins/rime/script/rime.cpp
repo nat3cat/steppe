@@ -79,8 +79,8 @@ struct Rime : Instrument {
                          .in("Hand")
                          .polyModulated()
                          .help(
-                             "Press the tool harder against the moving surface. Aftertouch adds "
-                             "pressure. Sets the force of the next mallet blow.");
+                             "Press the tool harder against the moving surface. Note pressure adds "
+                             "to the load. Sets the force of the next mallet blow.");
     Param speed = percent("Speed", 54)
                       .in("Hand")
                       .polyModulated()

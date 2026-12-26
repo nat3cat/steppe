@@ -640,6 +640,7 @@ All start at the song's sample rate. Where a plug-in offers oversampling, you tu
 For a part, try **Linden** for acoustic pianos or **Firefly** for electric keys.
 **Cairn** puts a drum kit under the fingers, **Strata** a bass. The
 [orchestra](../specs/stock-plugins.md#orchestra) includes both solos and sections.
+Try **Flint** for tuned percussion and rolls, or drag a bow across the cymbal in [Rime](../specs/rime.md#playing-the-surface).
 To play a recording of your own, drop one sound into **Moraine** or arrange a set
 of sounds in **Shoal**. A plug-in retired from the browser still opens and plays
 in a [saved project](../specs/session-readers.md).

@@ -77,6 +77,7 @@ One file per part. Past about 450 lines, cut one in two by subject.
 | [Zephyr](specs/zephyr.md) | Woodwinds | `plugins/zephyr` |
 | [Aurora](specs/aurora.md) | Brass | `plugins/aurora` |
 | [Flint](specs/flint.md) | Concert percussion | `plugins/flint` |
+| [Rime](specs/rime.md) | Bowed, rubbed, scraped and struck surfaces | `plugins/rime` |
 | [Sundog](specs/sundog.md) | Synthesizer | `plugins/sundog` |
 | [Moraine](specs/moraine.md) | One recording | `plugins/moraine` |
 | [Shoal](specs/shoal.md) | Multisampler | `plugins/shoal` |

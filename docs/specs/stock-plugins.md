@@ -49,6 +49,7 @@ test one. Plug-ins with retired IDs live in [session readers](session-readers.md
 | [Zephyr](zephyr.md) | Woodwinds | Connect notes on flute, piccolo, clarinet, oboe or bassoon. |
 | [Aurora](aurora.md) | Brass | Shape notes on trumpet, horn, trombone or tuba. |
 | [Flint](flint.md) | Concert percussion | Play bars, bells, timpani and the unpitched section. |
+| [Rime](rime.md) | Bowed, rubbed, scraped and struck surfaces | Drag the bow towards the edge of a cymbal and listen for a change of mode. |
 
 ## Synthesis and sampling
 

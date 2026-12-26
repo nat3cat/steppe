@@ -54,7 +54,8 @@ def takes(library):
             point, span, load, speed, motion, grain, colour, flex, stroke, ring, catch, hold = row
             patch = dict(surface=surface, tool=tool, pitch="natural", point=point, ribbon=span,
                          pressure=load, speed=speed, motion=motion, grain=grain, colour=colour,
-                         flex=flex, stroke=stroke, ring=ring, damping=catch)
+                         flex=flex, stroke=stroke, ring=ring, damping=catch,
+                         width=65 if tool == "bow" else 25)
             yield Take(f"{gesture}-{i+1}", folder / file.format(i+1), .91, patch, hold, *decay[i])
 
     def patch(surface, tool, point, pressure, grain, colour, flex, ring, damping, **other):
