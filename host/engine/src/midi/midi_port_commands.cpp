@@ -76,9 +76,11 @@ Status EngineApp::setMidiPort(bool output, const std::string& name, const json::
     const auto& canonical = *matches.begin();
     auto inputs = midiInputsPreferences_, outputs = midiOutputsPreferences_;
     auto& preferences = output ? outputs : inputs;
+    const auto shared = preferences.find(midiPortFamily(canonical));
+    const bool sharing = shared != preferences.end() && shared->first != canonical;
     auto& record = preferences[canonical];
     if (!record.isObject()) {
-        record = json::Value::object();
+        record = sharing ? shared->second : json::Value::object();
         // An explicit correction starts from the skipped raw record, so valid
         // peers and future fields survive fixing its invalid member.
         for (const auto& warning : midiPreferencesWarnings_[output ? 1 : 0])
@@ -86,8 +88,9 @@ Status EngineApp::setMidiPort(bool output, const std::string& name, const json::
                 record = warning.raw;
     }
     for (const auto& entry : edits.asObject()) record[entry.key] = entry.value;
-    // Under its canonical name, a record back at every default is dropped.
-    if (midiPortRecordIdle(record)) preferences.erase(canonical);
+    // Under its canonical name, a record back at every default is dropped, unless one
+    // it shares would then set the port up.
+    if (!sharing && midiPortRecordIdle(record)) preferences.erase(canonical);
     // The edit replaces a skipped record, idle or not: its raw value is not
     // written back and its warning goes once the edit succeeds.
     auto warnings = midiPreferencesWarnings_;
@@ -112,13 +115,20 @@ json::Value EngineApp::midiPortsState(bool output) const {
                                          ? clockWarnings(*engine(), midiOutputsPreferences_)
                                          : std::vector<std::vector<std::string>>{};
     std::vector<std::string> all = names;
+    // A name several ports share stands for those that are there.
+    const auto shared = [&](std::string_view name) {
+        return std::any_of(names.begin(), names.end(), [&](const std::string& port) {
+            return port != name && ascii::equalsIgnoreCase(midiPortFamily(port), name);
+        });
+    };
     for (const auto& warning : loadWarnings) {
         const auto& name = warning.port.empty() ? sectionName : warning.port;
         if (std::find(all.begin(), all.end(), name) == all.end()) all.push_back(name);
     }
     for (const auto& [name, settings] : preferences) {
         (void)settings;
-        if (std::find(all.begin(), all.end(), name) == all.end()) all.push_back(name);
+        if (std::find(all.begin(), all.end(), name) == all.end() && !shared(name))
+            all.push_back(name);
     }
     // A refused/busy port remains an addressable header with its startup
     // warning, even though the backend could not give it an open index.
@@ -133,7 +143,7 @@ json::Value EngineApp::midiPortsState(bool output) const {
         if (!output && device &&
             (device->empty() || *device == "*" || midiPortMask(names, *device)))
             continue;
-        if (device && std::none_of(all.begin(), all.end(), [&](const auto& n) {
+        if (device && !shared(*device) && std::none_of(all.begin(), all.end(), [&](const auto& n) {
                 return ascii::equalsIgnoreCase(n, *device);
             }))
             all.push_back(*device);
@@ -142,7 +152,8 @@ json::Value EngineApp::midiPortsState(bool output) const {
         const auto found = std::find(names.begin(), names.end(), name);
         const auto index = static_cast<std::size_t>(found - names.begin());
         const auto settings = midiPortSettings(preferences, name);
-        auto port = preferences.contains(name) ? preferences.at(name) : json::Value::object();
+        const auto* record = midiPortRecord(preferences, name);
+        auto port = record ? *record : json::Value::object();
         port["name"] = name;
         port["index"] = found == names.end() ? std::int64_t{-1} : static_cast<std::int64_t>(index);
         port["enabled"] = settings.enabled;

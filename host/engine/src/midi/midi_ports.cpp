@@ -1,18 +1,48 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "supple/engine/midi_ports.h"
+#include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <system_error>
 #include "supple/base/files.h"
 #include "supple/base/paths.h"
 #include "supple/json/config.h"
 #include "supple/json/json.h"
 namespace supple::engine {
+std::string_view midiPortFamily(std::string_view name) {
+    const auto open = name.rfind(" (");
+    if (open == std::string_view::npos || open == 0 || !name.ends_with(')')) return name;
+    const auto number = name.substr(open + 2, name.size() - open - 3);
+    const bool digits = !number.empty() && std::all_of(number.begin(), number.end(),
+                                                       [](char c) { return c >= '0' && c <= '9'; });
+    return digits ? name.substr(0, open) : name;
+}
+void numberMidiPorts(std::vector<std::string>& names, const std::vector<std::string>& keys) {
+    const std::vector<std::string> given = names;
+    std::vector<std::size_t> order(names.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::stable_sort(order.begin(), order.end(),
+                     [&](std::size_t a, std::size_t b) { return keys[a] < keys[b]; });
+    std::map<std::string, int> last;
+    for (const std::size_t i : order) {
+        if (std::count(given.begin(), given.end(), given[i]) < 2) continue;
+        int& number = last[given[i]];
+        do {  // not one that another device is called
+            names[i] = given[i] + " (" + std::to_string(++number) + ")";
+        } while (std::find(given.begin(), given.end(), names[i]) != given.end());
+    }
+}
+const json::Value* midiPortRecord(const MidiPortPreferences& preferences, std::string_view name) {
+    auto found = preferences.find(name);
+    if (found == preferences.end()) found = preferences.find(midiPortFamily(name));
+    return found == preferences.end() ? nullptr : &found->second;
+}
 MidiPortSettings midiPortSettings(const MidiPortPreferences& preferences, std::string_view name) {
     MidiPortSettings result;
-    const auto found = preferences.find(name);
-    if (found == preferences.end()) return result;
-    const auto& record = found->second;
+    const auto* found = midiPortRecord(preferences, name);
+    if (!found) return result;
+    const auto& record = *found;
     if (const auto* value = record.find("enabled")) result.enabled = value->asBool();
     if (const auto* value = record.find("offset_ms")) result.offsetMs = value->asDouble();
     if (const auto* value = record.find("reset_on_stop")) result.resetOnStop = value->asBool();

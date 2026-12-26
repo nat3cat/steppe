@@ -13,14 +13,20 @@
 #include <avrt.h>
 #include <mmsystem.h>
 
+// This needs what mmsystem.h declares.
+#include <mmddk.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 #include "midi/midi_input.h"
 #include "midi/midi_output.h"
+#include "supple/engine/midi_ports.h"
 namespace supple::engine::detail {
 namespace {
 
@@ -41,33 +47,44 @@ class PerformanceClock {
     double frequency_;
 };
 
-// The devices of one direction as they were at the start. Caps: MIDIINCAPSW or MIDIOUTCAPSW.
-template <class Caps>
+std::string utf8(const wchar_t* wide) {
+    std::string text;
+    if (const int size = WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
+        size > 1) {
+        text.resize(static_cast<std::size_t>(size));
+        WideCharToMultiByte(CP_UTF8, 0, wide, -1, text.data(), size, nullptr, nullptr);
+        text.pop_back();  // the terminator
+    }
+    return text;
+}
+
+// The devices of one direction as they were at the start. Caps: MIDIINCAPSW or MIDIOUTCAPSW,
+// with Handle: HMIDIIN or HMIDIOUT.
+template <class Caps, class Handle>
 class Devices {
   public:
     using Count = UINT(WINAPI*)();
     using GetCaps = MMRESULT(WINAPI*)(UINT_PTR, Caps*, UINT);
-    Devices(Count count, GetCaps getCaps) : countNow_(count), getCaps_(getCaps) {}
+    using Message = MMRESULT(WINAPI*)(Handle, UINT, DWORD_PTR, DWORD_PTR);
+    // `kind`: what a device without a name is called, with its number.
+    Devices(const char* kind, Count count, GetCaps getCaps, Message message)
+        : kind_(kind), countNow_(count), getCaps_(getCaps), message_(message) {}
 
     void read() {
         count_ = countNow_();
-        for (unsigned i = 0; i < used(); ++i) devices_[i] = ask(i);
+        names_.clear();
+        std::vector<std::string> keys;
+        for (unsigned i = 0; i < used(); ++i) {
+            devices_[i] = ask(i);
+            auto name = utf8(devices_[i].caps.szPname);
+            names_.push_back(name.empty() ? kind_ + " " + std::to_string(i + 1) : std::move(name));
+            keys.push_back(utf8(devices_[i].path.c_str()));
+        }
+        numberMidiPorts(names_, keys);
     }
     unsigned used() const { return std::min<unsigned>(count_, BackendMidi::kMaxPorts); }
     MMRESULT error(unsigned i) const { return devices_[i].error; }
-    // What the system calls device `i`, or `kind` and its number.
-    std::string name(unsigned i, const char* kind) const {
-        const wchar_t* wide = devices_[i].caps.szPname;
-        std::string text;
-        if (const int size =
-                WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
-            size > 1) {
-            text.resize(static_cast<std::size_t>(size));
-            WideCharToMultiByte(CP_UTF8, 0, wide, -1, text.data(), size, nullptr, nullptr);
-            text.pop_back();  // the terminator
-        }
-        return text.empty() ? std::string(kind) + " " + std::to_string(i + 1) : text;
-    }
+    const std::string& name(unsigned i) const { return names_[i]; }
     bool changed() const {
         if (countNow_() != count_) return true;
         for (unsigned i = 0; i < used(); ++i) {
@@ -75,7 +92,7 @@ class Devices {
             const Device& then = devices_[i];
             if (now.error != then.error || now.caps.wMid != then.caps.wMid ||
                 now.caps.wPid != then.caps.wPid ||
-                std::wstring_view(now.caps.szPname) != then.caps.szPname)
+                std::wstring_view(now.caps.szPname) != then.caps.szPname || now.path != then.path)
                 return true;
         }
         return false;
@@ -85,15 +102,37 @@ class Devices {
     struct Device {
         Caps caps{};
         MMRESULT error = MMSYSERR_NOERROR;
+        std::wstring path;  // unlike a name, one device's alone
     };
     Device ask(unsigned i) const {
         Device device;
         device.error = getCaps_(i, &device.caps, sizeof(device.caps));
+        device.path = pathOf(i);
         return device;
     }
+    // Its device interface, which Plug and Play names by the device and the socket it is in.
+    // The system answers this itself, without the driver; empty for a device it did not
+    // enumerate, such as the software synthesizer.
+    std::wstring pathOf(unsigned i) const {
+        const auto device = reinterpret_cast<Handle>(static_cast<UINT_PTR>(i));
+        ULONG bytes = 0;
+        if (message_(device, DRV_QUERYDEVICEINTERFACESIZE, reinterpret_cast<DWORD_PTR>(&bytes),
+                     0) != MMSYSERR_NOERROR ||
+            bytes < sizeof(wchar_t))
+            return {};
+        std::vector<wchar_t> path(bytes / sizeof(wchar_t) + 1);
+        if (message_(device, DRV_QUERYDEVICEINTERFACE, reinterpret_cast<DWORD_PTR>(path.data()),
+                     bytes) != MMSYSERR_NOERROR)
+            return {};
+        path.back() = 0;
+        return path.data();
+    }
+    std::string kind_;
     Count countNow_;
     GetCaps getCaps_;
+    Message message_;
     unsigned count_ = 0;
+    std::vector<std::string> names_;
     std::array<Device, BackendMidi::kMaxPorts> devices_{};
 };
 
@@ -108,7 +147,7 @@ class WinMidiSource final : public MidiSource {
         for (unsigned i = 0; i < devices_.used(); ++i) {
             Port& port = ports_[i];
             port.index = static_cast<unsigned>(ports.names.size());
-            auto name = devices_.name(i, "MIDI input");
+            auto name = devices_.name(i);
             if (const auto error = open(port, i)) {
                 close(port);
                 queues.discard(port.index);
@@ -218,7 +257,8 @@ class WinMidiSource final : public MidiSource {
     }
 
     PerformanceClock clock_;
-    Devices<MIDIINCAPSW> devices_{&midiInGetNumDevs, &midiInGetDevCapsW};
+    Devices<MIDIINCAPSW, HMIDIIN> devices_{"MIDI input", &midiInGetNumDevs, &midiInGetDevCapsW,
+                                           &midiInMessage};
     MidiInputQueues* queues_ = nullptr;
     std::array<Port, BackendMidi::kMaxPorts> ports_;
 };
@@ -232,7 +272,7 @@ class WinMidiSink final : public MidiSink {
         devices_.read();
         for (unsigned i = 0; i < devices_.used(); ++i) {
             Port& port = ports_[ports.names.size()];
-            auto name = devices_.name(i, "MIDI output");
+            auto name = devices_.name(i);
             if (const auto error = open(port, i)) {
                 close(port);
                 ports.warnings.push_back(
@@ -328,7 +368,8 @@ class WinMidiSink final : public MidiSink {
     }
 
     PerformanceClock clock_;
-    Devices<MIDIOUTCAPSW> devices_{&midiOutGetNumDevs, &midiOutGetDevCapsW};
+    Devices<MIDIOUTCAPSW, HMIDIOUT> devices_{"MIDI output", &midiOutGetNumDevs, &midiOutGetDevCapsW,
+                                             &midiOutMessage};
     std::array<Port, BackendMidi::kMaxPorts> ports_;
     HANDLE mmcss_ = nullptr;  // the sender's thread
 };

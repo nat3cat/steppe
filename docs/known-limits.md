@@ -18,7 +18,6 @@ delete its line.
   track, and the tail of an effect the input runs through, still click when
   playback stops or seeks.
 - A MIDI port slower than the audio device delays all audio, up to 1 s.
-- On Windows, two identical MIDI devices cannot be told apart.
 - There is no PipeWire or ALSA backend; Linux uses JACK, which PipeWire provides.
 
 ## Launcher and stretch

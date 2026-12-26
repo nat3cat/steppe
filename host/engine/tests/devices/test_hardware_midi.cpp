@@ -784,6 +784,69 @@ TEST_CASE("hardware MIDI: startup skips malformed preference records and reports
     std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("hardware MIDI: ports that share a name are numbered by what the system knows them by") {
+    std::vector<std::string> names{"Keys", "Pads", "Keys", "Keys"};
+    numberMidiPorts(names, {"usb#2", "usb#9", "usb#1", "usb#3"});
+    CHECK(names == std::vector<std::string>{"Keys (2)", "Pads", "Keys (1)", "Keys (3)"});
+    // The same devices listed in another order.
+    std::vector<std::string> again{"Keys", "Keys", "Keys", "Pads"};
+    numberMidiPorts(again, {"usb#3", "usb#2", "usb#1", "usb#9"});
+    CHECK(again == std::vector<std::string>{"Keys (3)", "Keys (2)", "Keys (1)", "Pads"});
+    // Not a name another device has. Without a key, the driver's order.
+    std::vector<std::string> taken{"Keys (1)", "Keys", "Keys"};
+    numberMidiPorts(taken, {"", "", ""});
+    CHECK(taken == std::vector<std::string>{"Keys (1)", "Keys (2)", "Keys (3)"});
+
+    // A route to the name reaches all of them, one to a number that port alone.
+    CHECK(midiPortMask(names, "Keys") == 0b1101u);
+    CHECK(midiPortMask(names, "keys (2)") == 0b0001u);
+
+    CHECK(midiPortFamily("Keys (12)") == "Keys");
+    for (const char* own : {"Keys", "Keys (a)", "Keys ()", " (1)", "Keys (1) in", "(1)", ""}) {
+        CAPTURE(own);
+        CHECK(midiPortFamily(own) == own);
+    }
+}
+
+TEST_CASE("hardware MIDI: a numbered port is set up by its name's record until it has its own") {
+    const engine_fixture::ProcessTempDir dir("midi-numbered-", true);
+    AppOptions options;
+    options.workdir = dir.path;
+    options.midiPortsFile = dir.path / "midi_ports.json";
+    REQUIRE(writeFileAtomic(
+        options.midiPortsFile,
+        R"({"schema":"supple.midi_ports/1.0","midi_outputs":{"Keys":{"offset_ms":4,"clock":true}}})"));
+    auto app = requireValue(EngineApp::create(options));
+    const auto settings = [&](const char* name) {
+        return midiPortSettings(app->midiOutputsPreferences(), name);
+    };
+    CHECK(settings("Keys (2)").offsetMs == 4);
+    CHECK(settings("Keys 2").offsetMs == 0);
+
+    DummyBackend backend({.midiOutputPorts = {"Keys (1)", "Keys (2)"}});
+    REQUIRE(app->startEngine(backend, {.midiOutputs = true}));
+    const auto listed = [&] {
+        std::vector<std::string> names;
+        for (const auto& port : app->midiPortsState(true).asArray())
+            names.push_back(port.find("name")->asString());
+        return names;
+    };
+    // The name they share is there with them, not a device that is missing.
+    CHECK(listed() == std::vector<std::string>{"Keys (1)", "Keys (2)"});
+
+    REQUIRE(app->setMidiPort(true, "Keys (2)", json::Value::object({{"offset_ms", 0}})));
+    CHECK(settings("Keys (2)").offsetMs == 0);
+    CHECK(settings("Keys (2)").clock);  // began as a copy
+    // Back at every default it still is its own.
+    REQUIRE(app->setMidiPort(true, "Keys (2)", json::Value::object({{"clock", false}})));
+    CHECK(settings("Keys (2)") == MidiPortSettings{});
+    CHECK(settings("Keys (1)").offsetMs == 4);
+    CHECK(settings("Keys (1)").clock);
+    CHECK(midiPortSettings(loadMidiPorts(options.midiPortsFile).outputs, "Keys (2)") ==
+          MidiPortSettings{});
+    app->stopEngine();
+}
+
 TEST_CASE("hardware MIDI: lead changes crossfade two fixed history taps") {
     auto runtime = std::make_unique<engine::detail::HardwareMidiRuntime>();
     runtime->prepare(48000, 1);

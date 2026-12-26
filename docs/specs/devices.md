@@ -114,7 +114,10 @@ needs. `write()` returns false when it refuses one, and a loss after that is cou
 throws away what else waits in its queues; on macOS, where the system may already have later messages, the releases come
 after those, and closing waits for them, at most 250 ms. Only our own ports are closed or reset.
 
-**Windows can't tell identical devices apart,** and an exchange of one for another goes unnoticed.
+**Two devices of one name** get a number each on macOS and Windows, "Keys (1)" and "Keys (2)" (`numberMidiPorts`); JACK's
+names are unique. The numbers follow what the system knows the devices by: CoreMIDI's unique ids, or the device interface
+WinMM names, which holds the serial number or the socket. So a device has the same number at every start, among its inputs
+and its outputs, as long as both are connected; one alone has the plain name. A route to "Keys" reaches both.
 
 ## Settings of a port
 
@@ -124,6 +127,8 @@ belong to the computer, so a project moved to another one keeps no trace of them
 
 - A port is set up by a part of its name while it is there, and by its recorded name when it isn't. A name that fits
   two is refused.
+- One of several ports with one name is set up by the record of that name until it has its own, which begins as
+  a copy.
 - A record at its defaults is removed. A field a later version added stays.
 - **A damaged record is skipped, not lost:** it is reported in `midi.inputs.get` or `midi.outputs.get`, and written back as
   it was until someone corrects it.

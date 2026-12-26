@@ -12,6 +12,8 @@
 - **Devices:** JACK's ports on Linux, CoreMIDI and WinMM elsewhere. Incoming messages are placed within the
   audio block by their timestamps, a block late rather than bunched up. Outgoing ones leave when their audio
   does: if a device needs them earlier than they exist, the audio waits.
+- **Ports of one name are numbered** where a system lets two devices share it: "Keys (1)" and "Keys (2)", in the order
+  of what the system knows the devices by. A route to "Keys" reaches both.
 - Plugging in a device never interrupts playing; it is picked up at the next start. An input another program
   holds is skipped with a warning.
 - **Ports are set up per computer**, not per project: on or off, an offset, what to reset on stop.
@@ -24,5 +26,5 @@
 - **MIDI on a thread of its own:** its timing would be the thread's and not the audio's.
 - **One merged input:** routes could not choose a device.
 - **Turning notes into MIDI messages on the way:** loses note ids and fine velocity.
-- **Windows MIDI Services:** tells identical devices apart, but its kit is a preview for the newest Windows
-  only.
+- **Windows MIDI Services:** knows its devices by more than a name, but its kit is a preview for the newest
+  Windows only, and the older interface has enough to tell identical devices apart.

@@ -6,9 +6,11 @@
 #include <algorithm>
 #include <memory>
 #include <string>
+#include <vector>
 #include "midi/midi_input.h"
 #include "midi/midi_output.h"
 #include "midi/midi_ump.h"
+#include "supple/engine/midi_ports.h"
 #include "supple/product.h"
 namespace supple::engine::detail {
 namespace {
@@ -64,19 +66,44 @@ std::string endpointName(MIDIEndpointRef endpoint, const char* kind, ItemCount i
     return text.empty() ? std::string(kind) + " " + std::to_string(index + 1) : text;
 }
 
+std::string uniqueId(MIDIObjectRef object) {
+    SInt32 id = 0;
+    if (!object || MIDIObjectGetIntegerProperty(object, kMIDIPropertyUniqueID, &id)) return {};
+    return std::to_string(id);
+}
+
+// What the system knows an endpoint by, its device first, so that the inputs and the
+// outputs of two devices come in one order. A program's endpoint has no device.
+std::string endpointKey(MIDIEndpointRef endpoint) {
+    MIDIEntityRef entity = 0;
+    MIDIDeviceRef device = 0;
+    if (!MIDIEndpointGetEntity(endpoint, &entity) && entity)
+        if (MIDIEntityGetDevice(entity, &device)) device = 0;
+    return uniqueId(device) + "/" + uniqueId(endpoint);
+}
+
 // The endpoints of one direction as they were at the start.
 class Endpoints {
   public:
     using Count = ItemCount (*)();
     using At = MIDIEndpointRef (*)(ItemCount);
-    Endpoints(Count count, At at) : countNow_(count), at_(at) {}
+    // `kind`: what an endpoint without a name is called, with its number.
+    Endpoints(const char* kind, Count count, At at) : kind_(kind), countNow_(count), at_(at) {}
 
     void read() {
         count_ = countNow_();
-        for (ItemCount i = 0; i < used(); ++i) refs_[i] = at_(i);
+        names_.clear();
+        std::vector<std::string> keys;
+        for (ItemCount i = 0; i < used(); ++i) {
+            refs_[i] = at_(i);
+            names_.push_back(endpointName(refs_[i], kind_, i));
+            keys.push_back(endpointKey(refs_[i]));
+        }
+        numberMidiPorts(names_, keys);
     }
     ItemCount used() const { return std::min<ItemCount>(count_, refs_.size()); }
     MIDIEndpointRef operator[](ItemCount i) const { return refs_[i]; }
+    const std::string& name(ItemCount i) const { return names_[i]; }
     bool changed() const {
         if (countNow_() != count_) return true;
         for (ItemCount i = 0; i < used(); ++i)
@@ -85,9 +112,11 @@ class Endpoints {
     }
 
   private:
+    const char* kind_;
     Count countNow_;
     At at_;
     ItemCount count_ = 0;
+    std::vector<std::string> names_;
     std::array<MIDIEndpointRef, BackendMidi::kMaxPorts> refs_{};
 };
 
@@ -149,7 +178,7 @@ class CoreMidiSink final : public MidiSink {
         if (error && !devices_.used())
             ports.warnings.push_back({"MIDI outputs", error, kSetupFailed});
         for (ItemCount i = 0; i < devices_.used(); ++i) {
-            auto name = endpointName(devices_[i], "MIDI output", i);
+            auto name = devices_.name(i);
             if (error || !devices_[i]) {
                 ports.warnings.push_back({std::move(name), error, kSetupFailed});
                 continue;
@@ -179,7 +208,7 @@ class CoreMidiSink final : public MidiSink {
     static constexpr const char* kSetupFailed = "CoreMIDI output setup failed";
     HostClock clock_;
     CoreMidiPort port_;
-    Endpoints devices_{&MIDIGetNumberOfDestinations, &MIDIGetDestination};
+    Endpoints devices_{"MIDI output", &MIDIGetNumberOfDestinations, &MIDIGetDestination};
     std::array<MIDIEndpointRef, BackendMidi::kMaxPorts> destinations_{};
 };
 
@@ -202,7 +231,7 @@ class CoreMidiSource final : public MidiSource {
         if (setupError && !devices_.used())
             ports.warnings.push_back({"MIDI inputs", setupError, kSetupFailed});
         for (ItemCount i = 0; i < devices_.used(); ++i) {
-            auto name = endpointName(devices_[i], "MIDI input", i);
+            auto name = devices_.name(i);
             const auto error =
                 setupError ? setupError
                            : MIDIPortConnectSource(port_.get(), devices_[i],
@@ -236,7 +265,7 @@ class CoreMidiSource final : public MidiSource {
     std::shared_ptr<CoreMidiClient> client_ = std::make_shared<CoreMidiClient>();
     MidiInputQueues* queues_ = nullptr;
     std::array<UmpReader, BackendMidi::kMaxPorts> readers_{};
-    Endpoints devices_{&MIDIGetNumberOfSources, &MIDIGetSource};
+    Endpoints devices_{"MIDI input", &MIDIGetNumberOfSources, &MIDIGetSource};
     CoreMidiPort port_{client_};  // last: closed first, it stops receive()
 };
 

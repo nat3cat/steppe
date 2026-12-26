@@ -30,7 +30,17 @@ struct MidiPortSettings {
 // Whether a record is at every default (and has no other member): it can go.
 bool midiPortRecordIdle(const json::Value& record);
 using MidiPortPreferences = std::map<std::string, json::Value, std::less<>>;
+// What sets a port up: its own record or, for one of several that share a name, the
+// record of that name. Null: neither.
+const json::Value* midiPortRecord(const MidiPortPreferences&, std::string_view name);
 MidiPortSettings midiPortSettings(const MidiPortPreferences&, std::string_view name);
+// Makes the names of ports different: those that share one get a number each,
+// "Keys (1)" and "Keys (2)", in the order of their keys. A key is what the system
+// knows the device by, so that a device has its number at every start. For a driver
+// whose names repeat.
+void numberMidiPorts(std::vector<std::string>& names, const std::vector<std::string>& keys);
+// "Keys" for "Keys (2)", and any other name as it is.
+std::string_view midiPortFamily(std::string_view name);
 Result<MidiPortPreferences> parseMidiPortPreferences(const json::Value&, bool output);
 struct MidiPortPreferenceWarning {
     std::string port;  // empty: invalid whole input/output section
