@@ -53,10 +53,12 @@ refuses to finish when:
   does not verify;
 - a Windows program's DLLs differ from what its imports resolve to.
 
-The smoke test runs the installed app in an isolated user profile: a GUI
-snapshot, finding the stock plug-ins, making, reopening, playing and exporting an
-instrument, and the [MCP proxy](command-bus.md#mcp) while the app is closed.
-The proxy lists its tools and a call gives the command to open the installed app.
+The smoke test runs the installed app in an isolated user profile. It takes a
+GUI snapshot, finds the stock plug-ins and renders a factory recording through
+Cornice on the master. It also plays a saved session with two private readers
+and creates and exports a playable instrument. While the app is closed the
+[MCP proxy](command-bus.md#mcp) lists its tools and a call gives the command
+to open the installed app.
 
 A draft release needs all three platforms from one commit. A draft made from
 another commit is refused, and published releases are never changed.

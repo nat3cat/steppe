@@ -81,6 +81,9 @@ def main():
             if plugin.parent == plugins:
                 assert plugin.resolve() in discovered, f"{plugin.name} not discovered from the packaged location"
         assert len(list(plugins.glob("*.clap"))) == product["stock_plugins"]
+        public = [p for p in listing["plugins"] if Path(p["path"]).resolve().parent == plugins.resolve()]
+        assert len({p["id"] for p in public}) == product["stock_plugins"]
+        assert not any(p.get("shadowed") for p in public), "stock module lost path priority"
         # With an empty library Script Player has nothing to list. Create
         # a real voice, close the engine, then hear its MIDI through the
         # installed player. No development plug-in path is supplied.
@@ -120,6 +123,17 @@ def main():
         water = in_song("music.check", voice_file=str((skill / "guides" / example).resolve()))
         assert water["instruments"] == ["Water Piano"], water
         assert (data / "fonts/Inter-Regular.ttf").is_file()
+        # Neither the source FLAC nor a development plug-in folder is on
+        # the search path. Reopen both processors before printing the note.
+        project = user / "stock.json"
+        track = in_song("track.add", save=True, name="Glass")["track"]
+        in_song("fx.add", save=True, track=track, plugin=product["vendor_id"] + ".moraine",
+                patch={"properties": {"source": "factory:firn.flac"}})
+        in_song("item.add", save=True, track=track, position=0, notation="1: C4:w")
+        in_song("fx.add", save=True, track="tr_0", plugin=product["vendor_id"] + ".cornice",
+                patch={"params": {"drive": 22}})
+        master = in_song("render.mix", start_beat=0, end_beat=1, tail_s=0, job=False)
+        assert -1.5 < master["peak_dbfs"] <= -1 and not master.get("warnings"), master
         # Load a saved instrument and filter by permanent ID from another
         # process. The private folder is never an explicit scan path here.
         project = user / "session.json"
@@ -132,7 +146,7 @@ def main():
                        preview=False, include_audio=False, job=False)
         assert note["peak"] > .001, note
     print(f"Packaged smoke: GUI help/snapshot, {product['stock_plugins']} plugins, MCP before launch, "
-          "helpers, skill, fonts, playable MIDI and exported instrument passed")
+          "helpers, skill, fonts, factory audio, master, session readers and instrument export passed")
 
 
 if __name__ == "__main__":
