@@ -64,6 +64,32 @@ TEST_CASE("music editor: a selected track instrument returns with the player's c
     CHECK(f.read(fx)["source"].asString() == f.code().text());
 }
 
+TEST_CASE("music editor: the instrument being opened stays the one when a merge renumbers it") {
+    if (!std::filesystem::exists(kVoicePlayer)) return;
+    VoiceStudio f;
+    if (!f.music) return;
+    // Two players that sound alike, each called the same on its branch.
+    f.exec("branch.create", Value::object({{"name", "idea"}}));
+    const auto theirs = f.addVoice()["fx"];
+    f.exec("branch.switch", Value::object({{"name", "main"}}));
+    const auto fx = f.addVoice()["fx"];
+    REQUIRE(fx == theirs);
+    f.exec("branch.merge", Value::object({{"from", "main"}, {"into", "idea"}}));
+    f.holdJobs = true;
+    REQUIRE(f.music->fromInstrument(*model::Id::parse(fx.asString())));
+    const auto now =
+        f.exec("branch.merge", Value::object({{"from", "idea"}}))["renumbered"][fx.asString()];
+    REQUIRE(now.isString());
+    f.settle();
+    INFO(f.diagnostic("music.status"));
+    REQUIRE(f.text("music.write") == "Update voice");
+    f.change("sine(pitch)", "saw(pitch)");
+    f.click("music.write");
+    f.settle();
+    CHECK(f.read(now)["source"].asString() == f.code().text());
+    CHECK(f.read(theirs)["source"].asString().find("saw(") == std::string::npos);
+}
+
 TEST_CASE("music editor: a revised instrument keeps unsaved score text and a test phrase") {
     if (!std::filesystem::exists(kVoicePlayer)) return;
     VoiceStudio f(true);

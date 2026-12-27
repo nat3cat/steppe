@@ -7,14 +7,23 @@
 #include <SDL3/SDL_keycode.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "app_fixture.h"
 #include "midi/midi_event_list.h"
+#include "mixer/strip_learn.h"
+#include "rack/rack_space.h"
 #include "rack/rack_tabs.h"
+#include "supple/audio/audio_file.h"
+#include "supple/base/files.h"
+#include "supple/test/result.h"
+#include "supple/test/smf_files.h"
+#include "supple/ui/forms.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/text_area.h"
 #include "supple/ui/text_field.h"
@@ -24,6 +33,8 @@
 namespace {
 
 using namespace supple;
+namespace fs = std::filesystem;
+using Paths = std::vector<fs::path>;
 
 model::Id id(const std::string& text) { return *model::Id::parse(text); }
 
@@ -93,6 +104,40 @@ struct Renumbering : gui::test::UiDriver {
         return centre(views::LauncherPane::bodyRect(a->arrange().launcherPane().cellRect(
             static_cast<std::size_t>(row), static_cast<std::size_t>(column))));
     }
+    // Until what the item edits and imports started in the background is there.
+    void finish() {
+        a.frame();
+        while (!a->audioEdit.underway().empty()) a.frame();
+        a.frame();
+    }
+    // The items on a track.
+    int items(model::Id track) const {
+        return static_cast<int>(std::ranges::count_if(
+            head().items, [&](const auto& e) { return e.value->track == track; }));
+    }
+    // An audio file that one of the items plays, beside the project.
+    static fs::path tone(const fs::path& at, float level) {
+        audio::AudioData sound;
+        sound.sampleRate = 48000;
+        sound.channels.assign(1, std::vector<float>(24000, level));
+        for (std::size_t i = 0; i < 24000; i += 6000)  // hits to find
+            std::fill_n(sound.channels[0].begin() + static_cast<std::ptrdiff_t>(i), 200, 0.9f);
+        REQUIRE(audio::writeWav(at, sound));
+        return at;
+    }
+    // The buss Room, and a send to it from the track that the branch adds: sd_2, as the rack
+    // has the first.
+    static void addSend(Renumbering& r) {
+        r.a.exec("track.add", R"({"type":"buss","name":"Room"})");
+        REQUIRE(r.a.exec("route.add", R"({"from":"tr_2","to":"tr_3"})")["id"].asString() == "sd_2");
+    }
+#ifdef SUPPLE_GUI_TEST_STOCK_PLUGINS
+    static void addHickory(Renumbering& r) {
+        const auto listed = r.a.exec("plugin.list", R"({"filter":"Hickory"})");
+        r.a.exec("fx.add", R"({"track":"tr_2","plugin":")" +
+                               json::text(json::items(listed, "plugins").front(), "id") + "\"}");
+    }
+#endif
     // What a menu's row called so does.
     void pick(ui::Root& root, const std::string& menu, const std::string& label) {
         const ui::Node* open = root.find(menu);
@@ -207,12 +252,7 @@ TEST_CASE("a track's name being typed stays with the track that gets another id 
 
 #ifdef SUPPLE_GUI_TEST_STOCK_PLUGINS
 TEST_CASE("a parameter's value being typed goes to the effect that gets another id") {
-    std::string plugin;
-    Renumbering f([&](Renumbering& r) {
-        const auto listed = r.a.exec("plugin.list", R"({"filter":"Hickory"})");
-        plugin = json::text(json::items(listed, "plugins").front(), "id");
-        r.a.exec("fx.add", R"({"track":"tr_2","plugin":")" + plugin + "\"}");
-    });
+    Renumbering f(Renumbering::addHickory);
     if (!f) return;
     const auto gain = [&](model::Id fx) {
         const auto& patch = f.head().fx.find(fx)->patch;
@@ -416,19 +456,13 @@ TEST_CASE("a cut or copied launcher clip is pasted by the id it has by then") {
 
 TEST_CASE("a copied item and its automation are pasted onto the track that got another id") {
     Renumbering f([](Renumbering& r) {
-        r.a.exec("track.add", R"({"type":"buss","name":"Room"})");
-        const auto send = r.a.exec("route.add", R"({"from":"tr_2","to":"tr_3"})")["id"];
-        r.a.exec("env.add", R"({"route":")" + send.asString() +
-                                R"(","param":"volume",)"
-                                R"("points":[{"beat":0,"value":-3},{"beat":4,"value":-9}]})");
+        Renumbering::addSend(r);
+        r.a.exec("env.add", R"({"route":"sd_2","param":"volume",)"
+                            R"("points":[{"beat":0,"value":-3},{"beat":4,"value":-9}]})");
         r.a.exec("env.add", R"({"track":"tr_2","param":"pan",)"
                             R"("points":[{"beat":0,"value":10},{"beat":4,"value":20}]})");
     });
     if (!f) return;
-    const auto items = [&](model::Id track) {
-        return std::ranges::count_if(f.head().items,
-                                     [&](const auto& e) { return e.value->track == track; });
-    };
     const auto points = [&](model::Id env) { return f.head().envelopes.find(env)->points.size(); };
     f.a->selection.selectItems({id("it_1")});
     f.a.frame();
@@ -443,8 +477,8 @@ TEST_CASE("a copied item and its automation are pasted onto the track that got a
                                          ? std::nullopt
                                          : std::optional(f.a->selection.tracks().front())));
     f.a.frame();
-    CHECK(items(id("tr_2")) == 1);
-    CHECK(items(f.now("tr_2")) == 2);
+    CHECK(f.items(id("tr_2")) == 1);
+    CHECK(f.items(f.now("tr_2")) == 2);
     CHECK(std::pair(points(id("en_1")), points(id("en_2"))) == idea);
     CHECK(points(f.now("en_1")) > keys.first);
     CHECK(points(f.now("en_2")) > keys.second);
@@ -484,4 +518,413 @@ TEST_CASE("copied automation points go back to their own envelopes only") {
         CHECK(f.head().version == before);
         CHECK(points(id("en_1")) == 1);
     }
+}
+
+TEST_CASE("MIDI learn binds the control that it was opened for") {
+    bool bound = false;
+    SUBCASE("as the first") {}
+    SUBCASE("and removes that one's") { bound = true; }
+    CAPTURE(bound);
+    const auto already = [&](Renumbering& r) {
+        if (!bound) return;
+        const std::string midi = R"(,"midi":{"kind":"cc","channel":1,"number":7}})";
+        r.a.exec("track.learn.set", R"({"track":"tr_2","param":"volume")" + midi);
+        r.a.exec("module.learn.set", R"({"module":"mo_1","param":"level")" + midi);
+    };
+    Renumbering f(already);
+    if (!f) return;
+    ui::Root* where = &f.a->root;
+    const auto answer = [&] {
+        REQUIRE(where->find("learn"));
+        engine::EngineApp::ControlEvent knob;
+        knob.midi.bytes[0] = 0xb0;
+        knob.midi.bytes[1] = 21;
+        knob.midi.bytes[2] = 64;
+        f.a->actions.controls().hear({knob});
+        f.merge();
+        where->frame(false);
+        REQUIRE(where->find("learn"));
+        REQUIRE(where->click(bound ? "learn.remove" : "learn.ok"));
+        f.a.frame();
+    };
+    // The controllers of what had the id and of what has it now.
+    const auto check = [&](const auto& objects, const std::string& was) {
+        CHECK(objects.find(id(was))->learn.size() == (bound ? 1 : 0));
+        CHECK(objects.find(f.now(was))->learn.size() == (bound ? 0 : 1));
+    };
+    SUBCASE("a strip's fader") {
+        gui::openStripLearn(*where, f.a->actions, {{id("tr_2")}, "volume"});
+        answer();
+        check(f.head().tracks, "tr_2");
+    }
+    SUBCASE("a rack's knob") {
+        where = &f.openRack();
+        const auto level = f.a->racks.space()->controlAt(id("mo_1"), "level");
+        REQUIRE(level);
+        f.rightClick(*level);
+        f.pick(*where, "rack.param.menu", bound ? "MIDI learn… (CC 7 · ch 1)" : "MIDI learn…");
+        answer();
+        check(f.head().modules, "mo_1");
+    }
+}
+
+TEST_CASE("MIDI learn leaves what has the id of a control that isn't here alone") {
+    Renumbering f;
+    if (!f) return;
+    auto& root = f.a->root;
+    gui::openStripLearn(root, f.a->actions, {{id("tr_2")}, "volume"});
+    engine::EngineApp::ControlEvent knob;
+    knob.midi.bytes[0] = 0xb0;
+    knob.midi.bytes[1] = 21;
+    f.a->actions.controls().hear({knob});
+    f.a.exec("branch.switch", R"({"name":"other"})");
+    f.a.exec("track.add", R"({"name":"Bells"})");
+    REQUIRE(root.click("learn.ok"));
+    CHECK(f.head().tracks.find(id("tr_2"))->learn.empty());
+    CHECK(f.a.note() == views::Selection::kNotHere);
+}
+
+#ifdef SUPPLE_GUI_TEST_STOCK_PLUGINS
+TEST_CASE("the FX window's MIDI learn and an open plug-in browser go to what they were for") {
+    Renumbering f(Renumbering::addHickory);
+    if (!f) return;
+    SUBCASE("a parameter's MIDI button") {
+        REQUIRE(f.a->fx.open(id("tr_2")));
+        f.a->fx.select(id("fx_1"));
+        f.a->fx.showParamsTab();
+        f.a.frame();
+        auto& root = f.a->fxPanel.root();
+        root.frame(false);
+        REQUIRE(root.click("fx.param.learn.gain"));
+        engine::EngineApp::ControlEvent knob;
+        knob.midi.bytes[0] = 0xb0;
+        knob.midi.bytes[1] = 21;
+        f.a->actions.controls().hear({knob});
+        f.merge();
+        REQUIRE(root.click("learn.ok"));
+        CHECK(f.head().fx.find(id("fx_1"))->learn.empty());
+        CHECK(f.head().fx.find(f.now("fx_1"))->learn.size() == 1);
+    }
+    SUBCASE("the browser of a strip's +") {
+        auto& root = f.a->root;
+        const auto effects = [&](model::Id track) {
+            return f.head().tracks.find(track)->chain.size();
+        };
+        const auto before = effects(id("tr_2"));
+        REQUIRE(f.a->fx.openToAdd(f.a->selection, "tr_2"));
+        f.a.frame();
+        root.text("Hickory");
+        SUBCASE("whose track got another id") {
+            f.merge();
+            REQUIRE(root.find("browser.search"));
+            f.enter(root);
+            CHECK(effects(id("tr_2")) == before);
+            CHECK(effects(f.now("tr_2")) == before + 1);
+        }
+        SUBCASE("whose track isn't here") {
+            f.a.exec("branch.switch", R"({"name":"other"})");
+            f.a.exec("track.add", R"({"name":"Bells"})");
+            const auto steps = f.head().version;
+            f.enter(root);
+            CHECK(f.head().version == steps);
+            CHECK(f.a.note() == views::Selection::kNotHere);
+        }
+    }
+}
+#endif
+
+TEST_CASE("what an import asks about goes to the track and the scene that it was for") {
+    Renumbering f;
+    if (!f) return;
+    auto& root = f.a->root;
+    const fs::path band = f.a.scratch.path / "band.mid";
+    REQUIRE(writeFileAtomic(band, smf_files::band()));
+    std::optional<Error> refused;
+    bool ended = false;
+    const auto hear = [&](const Status& status) {
+        ended = true;
+        if (!status) refused = status.error();
+    };
+    const auto clips = [&](model::Id track) {
+        return std::ranges::count_if(f.head().clips,
+                                     [&](const auto& e) { return e.value->track == track; });
+    };
+    SUBCASE("onto a track") {
+        f.a->gestures().onImport({band}, id("tr_2"), 4, hear);
+        REQUIRE(root.find("file.import"));
+        SUBCASE("which got another id") {
+            f.merge();
+            REQUIRE(root.click("file.import.one"));
+            f.finish();
+            CHECK(ended);
+            CHECK_FALSE(refused);
+            CHECK(f.items(id("tr_2")) == 1);
+            CHECK(f.items(f.now("tr_2")) == 2);
+        }
+        SUBCASE("which isn't here") {
+            f.a.exec("branch.switch", R"({"name":"other"})");
+            f.a.exec("track.add", R"({"name":"Bells"})");
+            REQUIRE(root.click("file.import.one"));
+            f.finish();
+            CHECK(ended);
+            REQUIRE(refused);
+            CHECK(refused->message == views::Selection::kNotHere);
+            CHECK(f.head().items.empty());
+        }
+    }
+    SUBCASE("into the launcher") {
+        f.a.exec("clip.remove", R"({"clip":"cl_1"})");
+        f.a->gestures().onImportClips({band}, id("tr_2"), id("sc_2"), hear);
+        REQUIRE(root.find("file.import"));
+        f.merge();
+        REQUIRE(root.click("file.import.one"));
+        f.finish();
+        CHECK(ended);
+        CHECK_FALSE(refused);
+        CHECK(clips(id("tr_2")) == 1);
+        REQUIRE(clips(f.now("tr_2")) == 1);
+        CHECK(views::LauncherGrid(f.head()).clip(f.now("tr_2"), f.now("sc_2")));
+    }
+}
+
+TEST_CASE("the file chosen for an export gets the item that it was asked for") {
+    Renumbering f;
+    if (!f) return;
+    f.a.exec("midi.write", R"({"item":"it_1","notation":"1: D4:w"})");
+    std::function<void(Result<Paths>)> answer;
+    f.a->dialogs.onShow = [&](const auto&, auto done) { answer = done; };
+    f.a->gestures().onExport(id("it_1"));
+    REQUIRE(answer);
+    const fs::path to = f.a.scratch.path / "chosen.mid", expected = f.a.scratch.path / "keys.mid";
+    SUBCASE("under another id") {
+        f.merge();
+        answer(Paths{to});
+        f.finish();
+        f.a.exec("item.export", json::writeCompact(json::Value::object(
+                                    {{"item", f.now("it_1").str()}, {"path", expected.string()}})));
+        CHECK(requireValue(readFile(to)) == requireValue(readFile(expected)));
+    }
+    SUBCASE("which isn't here") {
+        f.a.exec("branch.switch", R"({"name":"other"})");
+        f.a.exec("track.add", R"({"name":"Bells"})");
+        f.a.exec("item.add", R"({"track":"tr_2","bar":1,"notation":"1: G4:w"})");
+        answer(Paths{to});
+        f.finish();
+        CHECK_FALSE(fs::exists(to));
+        CHECK(f.a.note() == views::Selection::kNotHere);
+    }
+}
+
+TEST_CASE("Lay out scenes lays out the scenes that it lists") {
+    Renumbering f;
+    if (!f) return;
+    auto& root = f.a->root;
+    f.a->arrange().setLauncherShown(true);
+    f.a.frame();
+    const auto scenes = views::scenesInOrder(f.head());
+    const auto column =
+        static_cast<std::size_t>(std::ranges::find(scenes, id("sc_2")) - scenes.begin());
+    f.rightClick(f.centre(f.a->arrange().launcherHeader().sceneRect(column)));
+    f.pick(root, "launcher.scene.menu", "Lay out scenes…");
+    for (std::size_t i = 0; i < scenes.size(); ++i)
+        if (i != column) root.click("launcher.layout.use." + std::to_string(i));
+    SUBCASE("under other ids") {
+        f.merge();
+        REQUIRE(root.click("launcher.layout.run"));
+        f.a.frame();
+        CHECK_FALSE(root.find("launcher.layout"));
+        CHECK(f.items(id("tr_2")) == 1);
+        CHECK(f.items(f.now("tr_2")) == 2);
+    }
+    SUBCASE("but not another that has the id of one") {
+        f.a.exec("branch.switch", R"({"name":"other"})");
+        f.a.exec("scene.add", R"({"name":"Bells"})");
+        f.a.exec("track.add", R"({"name":"Bells"})");
+        f.a.exec("clip.add", R"({"track":"tr_2","scene":"sc_2","name":"Bells"})");
+        const auto steps = f.head().version;
+        REQUIRE(root.click("launcher.layout.run"));
+        f.a.frame();
+        CHECK(f.head().version == steps);
+        REQUIRE(root.find("launcher.layout"));
+        CHECK(root.find("launcher.layout.status")->valueText() == "Keys isn't here any more");
+    }
+}
+
+TEST_CASE("the audio file being looked for is the one that was missing") {
+    Renumbering f([](Renumbering& r) {
+        r.a->app->setCopyImportedMedia(false);
+        const bool keys = r.head().tracks.find(id("tr_2"))->name == "Keys";
+        const auto file = Renumbering::tone(r.a.scratch.path / (keys ? "keys.wav" : "idea.wav"),
+                                            keys ? 0.1f : 0.2f);
+        r.a.exec("item.add",
+                 json::writeCompact(json::Value::object(
+                     {{"track", "tr_2"}, {"position", 8}, {"audio_file", file.string()}})));
+    });
+    if (!f) return;
+    auto& root = f.a->root;
+    const fs::path folder = f.a.scratch.path, moved = folder / "moved";
+    fs::create_directories(moved);
+    f.a.exec(
+        "project.save",
+        json::writeCompact(json::Value::object({{"path", (folder / "Song.steppe").string()}})));
+    for (const char* name : {"keys.wav", "idea.wav"}) fs::rename(folder / name, moved / name);
+    const auto source = [&] {
+        for (const auto& e : f.head().media)
+            if (e.value->path.ends_with("keys.wav")) return e.id;
+        FAIL("no media");
+        return model::Id{};
+    }();
+    std::function<void(Result<Paths>)> answer;
+    f.a->dialogs.onShow = [&](const auto&, auto done) { answer = done; };
+    f.a->files.locate.chooseFile(source);
+    REQUIRE(answer);
+    const auto look = [&](const fs::path& file) {
+        answer(Paths{file});
+        f.a.frame();
+        while (f.a->files.locate.running()) f.a.frame();
+        f.a.frame();
+    };
+    SUBCASE("when the file is chosen") {
+        f.merge();
+        const auto idea = f.head().media.find(source)->path;
+        look(moved / "keys.wav");
+        CHECK_FALSE(root.find("file.locate"));
+        CHECK(f.a.note().starts_with("Found 1 audio file"));
+        CHECK(f.head().media.find(source)->path == idea);
+    }
+    SUBCASE("when another recording is taken for it") {
+        look(Renumbering::tone(moved / "other.wav", 0.3f));
+        REQUIRE(root.find("file.locate.use"));
+        f.merge();
+        const auto idea = f.head().media.find(source)->path;
+        REQUIRE(root.click("file.locate.use"));
+        f.a.frame();
+        while (f.a->files.locate.running()) f.a.frame();
+        f.a.frame();
+        CHECK(f.a.note().starts_with("Found 1 audio file"));
+        CHECK(f.head().media.find(source)->path == idea);
+    }
+}
+
+TEST_CASE("the render dialog's tracks, regions and matrix stay those that were chosen") {
+    Renumbering f([](Renumbering& r) {
+        r.a.exec("region.add", R"({"start":0,"end":4,"name":"One"})");
+        r.a.exec("region.add", R"({"start":4,"end":8,"name":"Two"})");
+    });
+    if (!f) return;
+    auto& root = f.a->root;
+    auto& render = f.a->render;
+    render.open();
+    const auto check = [&](const std::string& list, const std::string& one) {
+        auto& boxes = f.field<ui::Checklist>(root.find(list));
+        boxes.setChecked({one});
+        boxes.onChange({one});
+        f.a.frame();
+    };
+    const auto checked = [&](const std::string& list) {
+        return f.field<ui::Checklist>(root.find(list)).checked();
+    };
+    const auto only = [&](const std::string& was) {
+        return std::vector<std::string>{f.now(was).str()};
+    };
+    const auto one = [&](const std::string& was) {
+        json::Value list = json::Value::array();
+        list.push_back(f.now(was).str());
+        return list;
+    };
+    SUBCASE("stems") {
+        render.setSource(gui::RenderDialog::Source::Stems);
+        check("render.stems.tracks", "tr_2");
+        f.type(root, root.find("render.pattern"), "Take {track}");
+        f.merge();
+        CHECK(render.pattern() == "Take {track}");  // which was being typed
+        CHECK(render.renderArguments()["stems"]["tracks"] == one("tr_2"));
+        CHECK(checked("render.stems.tracks") == only("tr_2"));
+    }
+    SUBCASE("regions") {
+        render.setSource(gui::RenderDialog::Source::Regions);
+        check("render.regions.list", "rg_1");
+        f.merge();
+        CHECK(render.renderArguments()["regions"] == one("rg_1"));
+        CHECK(checked("render.regions.list") == only("rg_1"));
+    }
+    SUBCASE("the matrix, open") {
+        render.setSource(gui::RenderDialog::Source::Regions);
+        f.a.frame();
+        REQUIRE(root.click("render.matrix"));
+        f.a.frame();
+        REQUIRE(root.click("render.matrix.rg_1.tr_2"));
+        f.merge();
+        REQUIRE(root.find("render.matrix.panel"));
+        const auto cell = [&](const std::string& region) {
+            return "render.matrix." + f.now(region).str() + "." + f.now("tr_2").str();
+        };
+        CHECK(f.field<ui::Checkbox>(root.find(cell("rg_1"))).checked());
+        CHECK_FALSE(f.field<ui::Checkbox>(root.find("render.matrix.rg_1.tr_2")).checked());
+        REQUIRE(root.click(cell("rg_2")));
+        json::Value matrix = *render.settings().find("matrix");
+        CHECK(matrix.size() == 2);
+        CHECK(matrix[f.now("rg_1").str()] == one("tr_2"));
+        CHECK(matrix[f.now("rg_2").str()] == one("tr_2"));
+        REQUIRE(root.click("render.matrix.close"));
+        CHECK(render.isOpen());
+    }
+}
+
+TEST_CASE("the knob of the send touched last moves that send") {
+    Renumbering f(Renumbering::addSend);
+    if (!f) return;
+    auto& controls = f.a->actions.controls();
+    gui::ActionControl binding;
+    binding.action = "control.route.last";
+    binding.control = {model::ControlKind::Cc, 1, 31, ""};
+    binding.mode = model::ControlMode::Relative1;
+    controls.map().bind(binding);
+    controls.touchSend(id("sd_2"), "volume");
+    const auto level = [&](model::Id send) { return f.head().routes.find(send)->volumeDb; };
+    const double before = level(id("sd_2"));
+    f.merge();
+    engine::EngineApp::ControlEvent down;
+    down.midi.bytes[0] = 0xb0;
+    down.midi.bytes[1] = 31;
+    down.midi.bytes[2] = 126;  // two steps
+    controls.hear({down});
+    f.a.frame();
+    CHECK(level(id("sd_2")) == before);
+    CHECK(level(f.now("sd_2")) < before);
+}
+
+TEST_CASE("an audio edit that waited for its item's hits leaves another item alone") {
+    // The same file on both branches: only the track, and that Idea's hits are known, tell the
+    // items apart.
+    model::Id audio;
+    Renumbering f([&](Renumbering& r) {
+        r.a->app->setCopyImportedMedia(false);
+        const fs::path file = r.a.scratch.path / "loop.wav";
+        const bool idea = !fs::exists(file);
+        if (idea) (void)Renumbering::tone(file, 0.1f);
+        audio = id(r.a.exec("item.add", json::writeCompact(json::Value::object(
+                                            {{"track", "tr_2"},
+                                             {"position", 8},
+                                             {"audio_file", file.string()}})))["item"]
+                       .asString());
+        if (!idea) return;
+        const auto take = r.head().items.find(audio)->activeTake;
+        const auto job = r.a.exec("take.hits.detect", R"({"takes":[")" + take->str() + "\"]}");
+        r.a.exec("job.wait", json::writeCompact(job));
+    });
+    if (!f) return;
+    const auto execute = [&](const std::string& command, json::Value args) {
+        return requireValue(f.a->dispatcher.execute(
+            {command, std::move(args), {cmd::Origin::Type::Test, "ids", {}}}));
+    };
+    f.a->audioEdit.run({audio}, "slice", .25);
+    // The hits are known and the ids others before the window hears of either.
+    const json::Value jobs = execute("job.list", json::Value::object())["jobs"];
+    REQUIRE(jobs.size() > 0);
+    execute("job.wait", json::Value::object({{"job", *jobs.asArray().back().find("job")}}));
+    f.renumbered = execute("branch.merge", json::Value::object({{"from", "idea"}}))["renumbered"];
+    f.finish();
+    CHECK(f.items(id("tr_2")) == 2);
+    CHECK(f.items(f.now("tr_2")) == 2);
 }

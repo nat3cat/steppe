@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -96,6 +97,7 @@ class ActionControls {
         std::string param;
     };
     std::optional<TouchedSend> touchedSend_;
+    std::shared_ptr<void> follows_;
 };
 
 }  // namespace supple::gui

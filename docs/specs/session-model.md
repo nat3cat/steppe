@@ -403,7 +403,8 @@ changed with what it is on the branch (`host/engine/model/tests/test_random_merg
 **A merge that takes the branch's line over may give the target's own objects other ids**, and so may a switch to
 another branch. `branch.merge` lists them as `renumbered`. Whoever holds on to an id asks what the object is called now
 (`VersionStore::correspondence`): a recording and a pass of automation that are under way, what was launched, a running
-render's destination, and what the windows show and have selected.
+render's destination, what the windows show and have selected, the clipboards, a text being typed and what a dialog or a
+prompt is about.
 
 **Undo takes a merge back step by step**, as it was run.
 

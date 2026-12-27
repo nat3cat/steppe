@@ -55,8 +55,8 @@ class AudioEdit {
         std::string job;
         json::Value args;  // audio.quantize's; null when only the hits were asked for
         model::Session session;
-        std::uint64_t generation;
         std::string branch;
+        views::Selection::Renamed now;  // since `session`
     };
     void start(Background background, json::Value args);
     void startImport(const char* command, const std::vector<std::filesystem::path>& files,

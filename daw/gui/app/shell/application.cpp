@@ -395,19 +395,31 @@ void Application::joinWindows() {
         const Error cancelled("import.cancelled", "Import cancelled");
         ended ? ended(cancelled) : notices.say(cancelled.message);
     };
-    const auto import = [this, refuse](const auto& paths, auto track, double beat, auto ended) {
+    // What it was for isn't here any more.
+    const auto homeless = [this](const AudioEdit::Ended& ended) {
+        const Error error("import.target", views::Selection::kNotHere);
+        ended ? ended(error) : notices.say(error.message);
+    };
+    const auto import = [this, refuse, homeless](const auto& paths, std::optional<model::Id> track,
+                                                 double beat, auto ended) {
         askImport(root, commands, paths, beat == 0 ? ImportPlace::Start : ImportPlace::Later,
-                  [this, refuse, paths, track, beat, ended](std::optional<ImportChoice> choice) {
+                  [this, refuse, homeless, paths, track, beat, ended,
+                   now = noteIds(*app)](std::optional<ImportChoice> choice) {
                       if (!choice) return refuse(ended);
-                      audioEdit.import(paths, track, beat, ended, *choice);
+                      const auto onto = track ? now(*track) : std::nullopt;
+                      if (track && !onto) return homeless(ended);
+                      audioEdit.import(paths, onto, beat, ended, *choice);
                   });
     };
-    gestures().onImportClips = [this, refuse](const auto& paths, model::Id track, model::Id scene,
-                                              auto ended) {
+    gestures().onImportClips = [this, refuse, homeless](const auto& paths, model::Id track,
+                                                        model::Id scene, auto ended) {
         askImport(root, commands, paths, ImportPlace::Launcher,
-                  [this, refuse, paths, track, scene, ended](std::optional<ImportChoice> choice) {
+                  [this, refuse, homeless, paths, track, scene, ended,
+                   now = noteIds(*app)](std::optional<ImportChoice> choice) {
                       if (!choice) return refuse(ended);
-                      audioEdit.importClips(paths, track, scene, ended, *choice);
+                      const auto onto = now(track), into = now(scene);
+                      if (!onto || !into) return homeless(ended);
+                      audioEdit.importClips(paths, *onto, *into, ended, *choice);
                   });
     };
     files.startImport = import;

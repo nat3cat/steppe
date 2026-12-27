@@ -230,7 +230,7 @@ class ActionsPanel : public ui::Node {
                 request.alternative = f->name;
         if (const auto bound = actions_.controls().map().bindingsFor(id); !bound.empty())
             request.current = LearnChoice(bound.front());
-        request.onOk = [this, id](const LearnChoice& choice) {
+        request.onOk = [this, id](const LearnChoice& choice, const auto&) {
             const std::string had = actions_.controls().map().bind({choice, id});
             std::string note = engine::describe(choice.control) + " → " + id;
             if (!had.empty()) note += " (was " + had + ")";
@@ -240,7 +240,7 @@ class ActionsPanel : public ui::Node {
             list_->invalidate();
             root_.focus(search_);
         };
-        request.onRemove = [this, id] {
+        request.onRemove = [this, id](const auto&) {
             actions_.controls().map().unbindAction(id);
             std::string note = "No MIDI control for " + id;
             if (auto saved = actions_.controls().save(); !saved)

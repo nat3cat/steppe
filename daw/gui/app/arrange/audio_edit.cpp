@@ -134,7 +134,7 @@ void AudioEdit::run(const std::vector<model::Id>& items, const std::string& oper
     if (!job) return;
     pending_.push_back({textAt(*job, "job"),
                         operation == "detect" ? json::Value() : std::move(args), s,
-                        app.projectGeneration(), app.versions().branch()});
+                        app.versions().branch(), noteIds(app)});
     commands_.notices().say(kDetecting);
 }
 
@@ -298,11 +298,11 @@ void AudioEdit::detected(const Pending& pending, const Result<json::Value>& job)
 // items with the same takes, but for the hits found since.
 bool AudioEdit::unchanged(const Pending& pending) const {
     const engine::EngineApp& app = commands_.app();
-    if (pending.generation != app.projectGeneration() || pending.branch != app.versions().branch())
-        return false;
+    if (pending.branch != app.versions().branch()) return false;
     const model::Session &now = app.head(), &then = pending.session;
     for (const json::Value& name : pending.args.find("items")->asArray()) {
         const model::Id id = *model::Id::parse(name.asString());
+        if (pending.now(id) != id) return false;  // another item, which may look the same
         const json::Value owner = ownerJson(now, id);
         if (owner.isNull() || owner != ownerJson(then, id)) return false;
         model::Take take = *now.takes.find(*heardTake(now, id));

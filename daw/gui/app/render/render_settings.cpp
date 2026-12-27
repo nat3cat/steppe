@@ -58,6 +58,48 @@ const RenderSettings::NumberField* RenderSettings::numberField(std::string_view 
     return it == std::end(kFields) ? nullptr : it;
 }
 
+namespace {
+
+std::optional<std::string> renamed(const std::string& id, const views::Selection::Renamed& now) {
+    const auto noted = model::Id::parse(id);
+    const auto here = noted ? now(*noted) : std::nullopt;
+    return here ? std::optional(here->str()) : std::nullopt;
+}
+
+json::Value renamed(const json::Array& ids, const views::Selection::Renamed& now) {
+    json::Value out = json::Value::array();
+    for (const auto& id : ids)
+        if (auto here = renamed(id.asString(), now)) out.push_back(std::move(*here));
+    return out;
+}
+
+}  // namespace
+
+void RenderSettings::rename(const views::Selection::Renamed& now) {
+    for (json::Value* settings : {&all_, &saved_}) {
+        const auto set = [&](const char* member, json::Value value) {
+            if (value.size() > 0)
+                (*settings)[member] = std::move(value);
+            else
+                settings->asObject().erase(member);
+        };
+        if (settings->find("masters"))
+            set("masters", renamed(json::items(*settings, "masters"), now));
+        if (const json::Value* matrix = settings->find("matrix")) {
+            json::Value rows = json::Value::object();
+            for (const auto& [region, tracks] : matrix->asObject()) {
+                const auto row = region == "project" ? std::optional(region) : renamed(region, now);
+                json::Value cells = renamed(tracks.asArray(), now);
+                if (row && cells.size() > 0) rows[*row] = std::move(cells);
+            }
+            set("matrix", std::move(rows));
+        }
+        // An empty list of stems stays: none is ticked, where no list is all of them.
+        if (json::Value* stems = settings->asObject().find("stems"); stems && stems->find("tracks"))
+            (*stems)["tracks"] = renamed(json::items(*stems, "tracks"), now);
+    }
+}
+
 void RenderSettings::load(const json::Value& answer, bool preset) {
     all_ = *answer.find("effective");
     from_ = *answer.find("from");

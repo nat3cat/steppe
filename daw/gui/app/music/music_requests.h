@@ -7,6 +7,7 @@
 
 #include <supple/engine/music_results.h>
 #include <supple/json/value.h>
+#include <functional>
 #include <optional>
 #include <string>
 #include "music/music_draft.h"
@@ -37,6 +38,8 @@ struct Opening {
     std::optional<music_draft::Instrument> target;  // absent for a file, which has no player
     std::uint64_t project = 0;
     std::string branch;
+    // What the target is called when it has been read: noteIds().
+    std::function<std::optional<model::Id>(model::Id)> now{};
 };
 
 struct Request {

@@ -110,25 +110,27 @@ void openStripLearn(ui::Root& root, AppActions& actions, StripControl control) {
             break;
         }
     AppActions* a = &actions;
-    request.onOk = [a, control](const LearnChoice& choice) {
+    request.of = control.objects;
+    request.onOk = [a, param = control.param](const LearnChoice& choice,
+                                              const std::vector<model::Id>& of) {
         a->commands().transact("MIDI learn", [&]() -> Status {
-            for (const model::Id& id : control.objects) {
+            for (const model::Id& id : of) {
                 json::Value args = learnArgs(choice);
                 args[keyOf(id)] = id.str();
-                args["param"] = control.param;
+                args["param"] = param;
                 SUPPLE_TRY(a->commands().tryRun(prefixOf(id) + ".learn.set", std::move(args)));
             }
             return {};
         });
     };
-    request.onRemove = [a, control] {
+    request.onRemove = [a, param = control.param](const std::vector<model::Id>& of) {
         const model::Session now = a->app().head();
         a->commands().transact("Remove MIDI learn", [&]() -> Status {
-            for (const model::Id& id : control.objects) {
-                if (!bindingOf(now, id, control.param)) continue;
+            for (const model::Id& id : of) {
+                if (!bindingOf(now, id, param)) continue;
                 json::Value args = json::Value::object();
                 args[keyOf(id)] = id.str();
-                args["param"] = control.param;
+                args["param"] = param;
                 SUPPLE_TRY(a->commands().tryRun(prefixOf(id) + ".learn.remove", std::move(args)));
             }
             return {};

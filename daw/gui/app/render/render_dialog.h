@@ -173,6 +173,8 @@ class RenderDialog {
     // An edit of the settings: the preview runs again, and the page is built
     // again when controls come or go with it.
     void edited(bool controls = false);
+    // The tracks and regions chosen, in the page and an open matrix, go on under their new ids.
+    void idsMoved(const NotedIds& ids);
     // A performance applies: Last capture or Launcher, and not Regions.
     bool performs() const { return plays() != Plays::Arrangement && source() != Source::Regions; }
     // The file name a performance renders under: the one typed, or the
@@ -256,6 +258,8 @@ class RenderDialog {
     ui::Button* renderButton_ = nullptr;
     ui::Label* folder_ = nullptr;
     ui::TextField* patternField_ = nullptr;
+    std::shared_ptr<void> follows_ =
+        commands_.heldIds().add([this](const NotedIds& ids) { idsMoved(ids); });
 };
 
 }  // namespace supple::gui

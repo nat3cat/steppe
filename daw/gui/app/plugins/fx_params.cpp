@@ -517,15 +517,15 @@ void ParamPanel::learn(const std::string& key, const std::string& name) {
     request.takeover = request.conditions = true;
     if (auto it = learned_.find(key); it != learned_.end()) request.current = it->second;
     // The dialog can outlive this effect's rows.
-    const std::string fx = fx_.str();
-    request.onOk = [this, fx, key](const LearnChoice& choice) {
+    request.of = {fx_};
+    request.onOk = [this, key](const LearnChoice& choice, const std::vector<model::Id>& of) {
         json::Value args = learnArgs(choice, true);
-        args["fx"] = fx;
+        args["fx"] = of.front().str();
         args["param"] = key;
         run("fx.learn.set", std::move(args));
     };
-    request.onRemove = [this, fx, key] {
-        run("fx.learn.remove", json::Value::object({{"fx", fx}, {"param", key}}));
+    request.onRemove = [this, key](const std::vector<model::Id>& of) {
+        run("fx.learn.remove", json::Value::object({{"fx", of.front().str()}, {"param", key}}));
     };
     openLearn(std::move(request));
 }

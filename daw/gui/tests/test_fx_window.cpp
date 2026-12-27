@@ -2553,7 +2553,7 @@ TEST_CASE("FX project replacement closes overlays and clears pending prompts") {
     bool applied = false;
     gui::LearnRequest request;
     request.title = "Old parameter";
-    request.onOk = [&](const gui::LearnChoice&) { applied = true; };
+    request.onOk = [&](const gui::LearnChoice&, const auto&) { applied = true; };
     gui::openLearnDialog(f.panel->root(), *f.actions, *f.app, std::move(request));
     REQUIRE(f.panel->root().find("learn"));
     REQUIRE(f.app->learning());

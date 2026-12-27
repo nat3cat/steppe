@@ -82,7 +82,7 @@ Status MusicEditor::readInstrument(model::Id fx) {
     alert_.clear();
     Request request{Action::OpenFx};
     request.opening = Opening{Instrument{fx, entry->value, {}}, app_.projectGeneration(),
-                              app_.versions().branch()};
+                              app_.versions().branch(), noteIds(app_)};
     start(std::move(request));
     return {};
 }
@@ -98,35 +98,37 @@ void MusicEditor::openedInstrument(const Job& job, const music_results::Check& r
         return status("Choose an instrument with its own editable voice.");
     opening.target->preferred = names.front();
     status({});
-    replace([this, opening = std::move(opening), source = result.source.value_or(""),
-             name = names.front(), seed = result.seed,
-             sample = result.input ? result.input->selector.value_or("") : std::string()] {
-        if (!w_.code || publishing()) return;
-        if (opening.project != app_.projectGeneration() ||
-            opening.branch != app_.versions().branch() || !matches(*opening.target))
-            return status(model::moduleOfFx(app_.head(), opening.target->fx)
-                              ? "The instrument changed. Open it again from its rack module."
-                              : "The instrument changed. Open it again from the FX window.");
-        Draft next;
-        next.branch = opening.branch;
-        next.project = opening.project;
-        next.instrument = opening.target;
-        next.track = model::trackOfFx(app_.head(), opening.target->fx);
-        next.source = source;
-        next.name = name;
-        next.seed = std::to_string(seed);
-        if (range) {
-            const auto [position, length] = range();
-            next.position = std::max(0., position);
-            next.length = number(length);
-        }
-        if (!sample.empty()) {
-            next.input = "installed";
-            next.sampleInput = sample;
-        }
-        load(std::move(next));
-        file_->voiceProgram = source;
-    });
+    replace(
+        [this, opening = std::move(opening), source = result.source.value_or(""),
+         name = names.front(), seed = result.seed,
+         sample = result.input ? result.input->selector.value_or("") : std::string()]() mutable {
+            if (!w_.code || publishing()) return;
+            const auto fx = opening.now(opening.target->fx);
+            if (fx) opening.target->fx = *fx;
+            if (!fx || opening.branch != app_.versions().branch() || !matches(*opening.target))
+                return status(model::moduleOfFx(app_.head(), opening.target->fx)
+                                  ? "The instrument changed. Open it again from its rack module."
+                                  : "The instrument changed. Open it again from the FX window.");
+            Draft next;
+            next.branch = opening.branch;
+            next.project = opening.project;
+            next.instrument = opening.target;
+            next.track = model::trackOfFx(app_.head(), opening.target->fx);
+            next.source = source;
+            next.name = name;
+            next.seed = std::to_string(seed);
+            if (range) {
+                const auto [position, length] = range();
+                next.position = std::max(0., position);
+                next.length = number(length);
+            }
+            if (!sample.empty()) {
+                next.input = "installed";
+                next.sampleInput = sample;
+            }
+            load(std::move(next));
+            file_->voiceProgram = source;
+        });
 }
 
 void MusicEditor::revised(const Job& job, const Value& result) {
@@ -291,7 +293,7 @@ void MusicEditor::readVoiceFile(std::string path, VoiceDialog mode) {
     Request r{Action::OpenFile};
     r.locate = mode == VoiceDialog::Locate;
     if (mode == VoiceDialog::NewDraft)
-        r.opening = Opening{std::nullopt, app_.projectGeneration(), app_.versions().branch()};
+        r.opening = Opening{std::nullopt, app_.projectGeneration(), app_.versions().branch(), {}};
     r.path = std::move(path);
     start(std::move(r));
 }

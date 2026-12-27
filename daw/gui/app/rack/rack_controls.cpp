@@ -207,14 +207,16 @@ LearnRequest knobLearn(const model::Session& s, model::Id module, const std::str
         for (const auto& l : rm->learn)
             if (l.param == p.key)
                 request.current = LearnChoice(static_cast<const model::ControlBinding&>(l));
-    request.onOk = [exec, module, key = p.key](const LearnChoice& choice) {
+    request.of = {module};
+    request.onOk = [exec, key = p.key](const LearnChoice& choice,
+                                       const std::vector<model::Id>& of) {
         json::Value args = learnArgs(choice);
-        args["module"] = module.str();
+        args["module"] = of.front().str();
         args["param"] = key;
         exec("module.learn.set", std::move(args));
     };
-    request.onRemove = [exec, module, key = p.key] {
-        auto args = json::Value::object({{"module", module.str()}, {"param", key}});
+    request.onRemove = [exec, key = p.key](const std::vector<model::Id>& of) {
+        auto args = json::Value::object({{"module", of.front().str()}, {"param", key}});
         exec("module.learn.remove", std::move(args));
     };
     return request;

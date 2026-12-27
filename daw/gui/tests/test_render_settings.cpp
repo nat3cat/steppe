@@ -59,6 +59,31 @@ TEST_CASE("render settings: the project gets what it owns, and what is edited") 
     CHECK_FALSE(s.effective().find("metadata"));
 }
 
+TEST_CASE("render settings: tracks and regions go on under their new ids, and only those") {
+    RenderSettings s;
+    s.load(*json::parse(R"({"effective":{"masters":["tr_0","tr_2","tr_4"],
+        "stems":{"mode":"isolated","tracks":["tr_2","tr_4"]},"pattern":"tr_2",
+        "matrix":{"project":["tr_2"],"rg_1":["tr_4"],"rg_2":["tr_2","tr_3"]}},
+        "from":{"masters":"project","stems":"project","matrix":"project"}})"),
+           false);
+    // tr_2 and rg_2 are called otherwise, tr_4 isn't here.
+    const auto now = [](model::Id id) -> std::optional<model::Id> {
+        if (id == *model::Id::parse("tr_2")) return model::Id::parse("tr_7");
+        if (id == *model::Id::parse("rg_2")) return model::Id::parse("rg_5");
+        if (id == *model::Id::parse("tr_4")) return std::nullopt;
+        return id;
+    };
+    s.rename(now);
+    CHECK(s.effective() == *json::parse(R"({"masters":["tr_0","tr_7"],
+        "stems":{"mode":"isolated","tracks":["tr_7"]},"pattern":"tr_2",
+        "matrix":{"project":["tr_7"],"rg_5":["tr_7","tr_3"]}})"));
+    CHECK_FALSE(s.changed());  // the project's own settings were renamed as well
+    // None of the ticked ones is here: still none is ticked, not all of them.
+    s.rename([](model::Id) { return std::nullopt; });
+    CHECK(s.effective() ==
+          *json::parse(R"({"stems":{"mode":"isolated","tracks":[]},"pattern":"tr_2"})"));
+}
+
 TEST_CASE("render settings: a field that cannot be used says so in its own words, and keeps it") {
     RenderSettings s = opened();
     s.type("render.tail", "700", kSession);

@@ -106,21 +106,26 @@ void LocateMedia::chooseFolder() {
     });
 }
 
-void LocateMedia::chooseFile(model::Id source) {
+void LocateMedia::chooseFile(model::Id source) { chooseFile(source, noteIds(commands_.app())); }
+
+void LocateMedia::chooseFile(model::Id source, views::Selection::Renamed now) {
     if (running()) return;
-    withFolder([this, source] {
-        asks_.file(commands_.app().projectPath().parent_path(),
-                   [this, source](fs::path file) { look({std::move(file), source, false}); });
+    withFolder([this, source, now = std::move(now)] {
+        asks_.file(commands_.app().projectPath().parent_path(), [this, source, now](fs::path file) {
+            look({std::move(file), source, false, now});
+        });
     });
 }
 
 void LocateMedia::look(Search search) {
     if (running()) return;
+    const auto source = search.source ? search.now(*search.source) : std::nullopt;
+    if (search.source && !source) return sayNotHere(commands_);
     search_ = std::move(search);
     fraction_ = 0;
     generation_ = commands_.app().projectGeneration();
     auto args = json::Value::object({{"path", search_.where.string()}});
-    if (search_.source) args["source"] = search_.source->str();
+    if (source) args["source"] = source->str();
     if (search_.other) args["other_content"] = true;
     if (auto started = job_.start(kCommand, std::move(args)); !started)
         commands_.notices().error(started.error(), kWhat);
@@ -206,7 +211,8 @@ void LocateMedia::ended(const json::Value& result) {
                        .run =
                            [this] {
                                if (!sameProject()) return;
-                               search_.source ? chooseFile(*search_.source) : chooseFolder();
+                               search_.source ? chooseFile(*search_.source, search_.now)
+                                              : chooseFolder();
                            },
                        .kind = Answer::Kind::Primary,
                        .icon = ui::Icon::Folder});

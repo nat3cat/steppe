@@ -242,7 +242,11 @@ Status FxWindow::openToAdd(const views::Selection& selection, const json::Value&
         return Error("gui.track", "nothing is selected", "/track", "select a track first");
     // A failure is reported where it happens (the status line, the hook).
     mainBrowser_->open(
-        [this, tracks](const std::string& pluginId) { (void)addFxTo(tracks, pluginId); },
+        [this, tracks, now = noteIds(app_)](const std::string& pluginId) {
+            const auto to = here(now, tracks);
+            if (to.empty()) return sayNotHere(main_);
+            (void)addFxTo(to, pluginId);
+        },
         tracks.size() == 1 ? "Add plugin to " + model::trackLabel(s, tracks.front())
                            : "Add plugin to " + std::to_string(tracks.size()) + " tracks");
     return {};

@@ -14,6 +14,7 @@
 
 #include "supple/json/value.h"
 #include "supple/model/session.h"
+#include "supple/views/selection.h"
 
 namespace supple::gui {
 
@@ -24,7 +25,10 @@ class RenderSettings {
     // render.settings' answer. `preset`: a preset's values, which the project
     // takes only when they are written to it.
     void load(const json::Value& answer, bool preset);
-    void written();        // to the project: unchanged from here on
+    void written();  // to the project: unchanged from here on
+    // The tracks and regions are called otherwise now, in the project's settings too. Those that
+    // `now` has none for go.
+    void rename(const views::Selection::Renamed& now);
     bool changed() const;  // from what the project has
     // Every setting that will apply, and those the project owns, as
     // project.set {render} takes them.

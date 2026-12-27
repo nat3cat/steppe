@@ -48,6 +48,7 @@ class LayOutDialog : public ui::Dialog {
     LayOutDialog(ArrangeView& view, std::function<void()> close)
         : Dialog("launcher.layout", ui::Icon::Launcher, "Lay out scenes", 442),
           view_(view),
+          now_(view.noteIds()),
           close_(std::move(close)) {
         addClose(close_);
         addScenes();
@@ -64,7 +65,7 @@ class LayOutDialog : public ui::Dialog {
 
   private:
     struct Row {
-        model::Id scene;
+        model::Id scene;            // as it was called when the dialog opened
         ui::Label* mark = nullptr;  // before the row a refusal is about
         ui::Checkbox* use = nullptr;
         ui::TextField* bars = nullptr;
@@ -156,7 +157,9 @@ class LayOutDialog : public ui::Dialog {
             if (!row.use->checked()) continue;
             std::int64_t bars = wholeNumber(row.bars->text());
             if (!row.edited) {
-                bars = sceneBars(view_.session(), row.scene, place);
+                const auto scene = now_(row.scene);
+                if (!scene) continue;  // said at Lay out
+                bars = sceneBars(view_.session(), *scene, place);
                 if (const std::string text = std::to_string(bars); row.bars->text() != text)
                     row.bars->setText(text);
             }
@@ -179,10 +182,12 @@ class LayOutDialog : public ui::Dialog {
         std::vector<const Row*> sent;
         for (const Row& row : rows_) {
             if (!row.use->checked()) continue;
+            const auto scene = now_(row.scene);
+            if (!scene) return say(row.use->text() + " isn't here any more", row.mark);
             const std::int64_t bars = wholeNumber(row.bars->text());
             if (bars < 1)
                 return say(row.use->text() + ": give its bars as a whole number from 1", row.mark);
-            sequence.push_back(json::Value::object({{"scene", row.scene.str()}, {"bars", bars}}));
+            sequence.push_back(json::Value::object({{"scene", scene->str()}, {"bars", bars}}));
             sent.push_back(&row);
         }
         if (sent.empty()) return;
@@ -226,6 +231,7 @@ class LayOutDialog : public ui::Dialog {
     }
 
     ArrangeView& view_;
+    Selection::Renamed now_;  // since it opened
     std::function<void()> close_;
     std::vector<Row> rows_;
     ui::Label* fromMark_ = nullptr;

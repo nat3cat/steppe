@@ -28,7 +28,8 @@ class LearnPanel : public ui::Dialog {
           root_(root),
           actions_(actions),
           app_(app),
-          request_(std::move(request)) {
+          request_(std::move(request)),
+          now_(noteIds(app)) {
         if (request_.current) {
             choice_ = *request_.current;
             heard_ = true;
@@ -183,15 +184,20 @@ class LearnPanel : public ui::Dialog {
         // closePopup destroys this panel (and the request with it): copy first.
         auto onOk = request_.onOk;
         auto onRemove = request_.onRemove;
+        auto& commands = actions_.commands();
+        const auto of = here(now_, request_.of);
+        const bool gone = of.empty() && !request_.of.empty();
         root_.closePopup();
-        if (ok && onOk) onOk(choice);
-        if (!ok && onRemove) onRemove();
+        if (gone) return sayNotHere(commands);
+        if (ok && onOk) onOk(choice, of);
+        if (!ok && onRemove) onRemove(of);
     }
 
     ui::Root& root_;
     AppActions& actions_;
     engine::EngineApp& app_;
     LearnRequest request_;
+    views::Selection::Renamed now_;  // since it opened
     std::uint64_t owner_ = 0;
     LearnChoice choice_;
     bool heard_ = false, anyDevice_ = true;

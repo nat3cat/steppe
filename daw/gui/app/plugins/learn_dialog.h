@@ -11,6 +11,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "shell/app_actions.h"
 #include "supple/model/objects.h"
@@ -42,8 +43,11 @@ struct LearnRequest {
     // CC)" action that follows one) when there is one.
     bool pressOnly = false;
     std::string alternative;
-    std::function<void(const LearnChoice&)> onOk;
-    std::function<void()> onRemove;
+    // The objects bound, of which the callbacks get those that are here by then, as they are
+    // called then. Of an action: none.
+    std::vector<model::Id> of;
+    std::function<void(const LearnChoice&, const std::vector<model::Id>& of)> onOk;
+    std::function<void(const std::vector<model::Id>& of)> onRemove;
 };
 
 void openLearnDialog(ui::Root& root, AppActions& actions, engine::EngineApp& app,

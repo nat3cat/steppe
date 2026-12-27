@@ -149,7 +149,9 @@ Status Application::newMidiItem() {
 }
 
 void Application::exportItem(model::Id item) {
-    files.exportItem(item, [this, item](const auto& to) { audioEdit.exportItem(item, to); });
+    files.exportItem(item, about(commands, item, [this](model::Id now, const auto& to) {
+                         audioEdit.exportItem(now, to);
+                     }));
 }
 
 // The launcher's clipboard into the selected cell.

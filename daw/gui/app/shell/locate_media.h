@@ -50,7 +50,9 @@ class LocateMedia {
         std::filesystem::path where;
         std::optional<model::Id> source;  // one file, else all that are missing
         bool other = false;               // a file with the name but other audio, too
+        views::Selection::Renamed now{};  // what `source` is called when it is looked for
     };
+    void chooseFile(model::Id source, views::Selection::Renamed now);
     // Runs `then` once there is a folder to put what is found in.
     void withFolder(std::function<void()> then);
     void look(Search search);

@@ -125,6 +125,21 @@ void RenderDialog::edited(bool controls) {
     if (controls) rebuild();
 }
 
+void RenderDialog::idsMoved(const NotedIds& ids) {
+    if (!page_) return;  // opening reads the settings again
+    settings_.rename([&ids](model::Id id) { return ids.now(id); });
+    if (regions_) {
+        std::vector<std::string> here;
+        for (const std::string& region : *regions_)
+            if (const auto id = ids.now(*model::Id::parse(region))) here.push_back(id->str());
+        regions_ = std::move(here);
+    }
+    const bool matrix = root_.find("render.matrix.panel") != nullptr;
+    while (root_.find("render.matrix.panel")) root_.closePopup();
+    edited(true);
+    if (matrix) openMatrix();  // its rows and columns are of the project as it opens
+}
+
 void RenderDialog::setSource(Source source) {
     settings_.setSource(source);
     edited(true);

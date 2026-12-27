@@ -31,7 +31,10 @@ std::optional<double> stepped(const actions::ControlValue& v, double current, do
 ActionControls::ActionControls(AppActions& actions, std::filesystem::path file)
     : actions_(actions),
       map_(actions.commands().notices().settings(ControlMap::load(file))),
-      file_(std::move(file)) {
+      file_(std::move(file)),
+      follows_(actions.commands().heldIds().add([this](const NotedIds& ids) {
+          if (touchedSend_) ids.follow(touchedSend_->route);
+      })) {
     addTracks();
     addTransport();
     addLastTouched();
