@@ -87,7 +87,9 @@ they play over a stretch somewhere else, as an item over it goes (`model::Automa
   an edge that is on its neighbours' line anyway is left out, so an item that is moved back leaves no trace.
 - **Around it a control without a curve keeps its own value**: a lane that starts with what is laid down gets a point
   for it. Where that value can't be read, as of a plug-in that isn't there, it is refused (`env.unknown_value`).
-- The automation items that lie wholly inside go along. A lane with one point is a level and stays.
+- The automation items that lie wholly inside go along, as far as they play. A lane with one point is a level and stays.
+- **What an automation item hides of an earlier one stays hidden** when it goes: the earlier one then ends where it
+  began.
 - **Automation items make room where it is laid.** One inside goes, one that reaches in is cut at the edge, and one that
   reaches over both leaves a part on either side. What is left plays what it did: a loop keeps its whole passes, and a
   part of a pass becomes an item with points of its own.

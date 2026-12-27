@@ -5,6 +5,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <optional>
+#include <utility>
+#include <vector>
 
 #include "supple/model/automation_move.h"
 #include "supple/test/result.h"
@@ -282,6 +286,136 @@ TEST_CASE("what is laid down takes the place of the automation items there, and 
         });
         lay();
     }
+}
+
+namespace {
+// A lane of one track, and what it plays.
+struct Lane {
+    Song song;
+    Id env;
+    ScaleOf scale;
+    double near = 1e-6;  // on the scale: a piece of an S-shape misses it a little
+
+    explicit Lane(std::vector<EnvPoint> points = {}) : env(song.envelope(std::move(points))) {}
+    Id item(double position, double length, double source, std::vector<EnvPoint> points,
+            bool loop = false) {
+        return song.edit([&](EditTxn& txn) {
+            AutomationItem ai;
+            ai.envelope = env;
+            ai.position = position;
+            ai.length = length;
+            ai.sourceLength = source;
+            ai.points = std::move(points);
+            ai.loop = loop;
+            return txn.create(ai);
+        });
+    }
+    std::vector<EnvPoint> played() const {
+        return playedPiece(song.session, env, 0, 40, scale ? scale({}) : EvenScale{});
+    }
+    double at(const std::vector<EnvPoint>& points, double beat) const {
+        return EnvCurve(points, *song.session.timeMap, Timebase::Beats,
+                        scale ? scale({}) : EvenScale{})
+            .at(beat, 99);
+    }
+    // Runs an edit, after which the lane plays what `there` says, and elsewhere what it did.
+    void edit(const std::function<void(AutomationMove&)>& run,
+              const std::function<std::optional<double>(double)>& there) {
+        const auto before = played();
+        song.edit([&](EditTxn& txn) {
+            const Session was = song.session;
+            AutomationMove move(was, scale, levels(was));
+            run(move);
+            move.commit(txn);
+            return Id{};
+        });
+        REQUIRE(checkInvariants(song.session));
+        const auto after = played();
+        for (double beat = 0.05; beat < 40; beat += 0.1) {
+            CAPTURE(beat);
+            const double was = at(before, beat), expected = there(beat).value_or(was);
+            const auto even = [&](double v) { return scale ? scale({}).to(v) : v; };
+            CHECK(std::abs(even(at(after, beat)) - even(expected)) < near);
+        }
+    }
+    // Lays a level over [from, to].
+    void lay(double from, double to, double value) {
+        edit(
+            [&](AutomationMove& move) {
+                REQUIRE(move.lay({{song.track, "volume"},
+                                  Timebase::Beats,
+                                  to - from,
+                                  {{0, value}, {to - from, value}},
+                                  {},
+                                  {}},
+                                 from));
+            },
+            [&](double beat) {
+                return beat > from && beat < to ? std::optional(value) : std::nullopt;
+            });
+    }
+};
+}  // namespace
+
+TEST_CASE("what a later automation item hides stays hidden when that is taken away") {
+    Lane lane({{0, -10}, {40, -10}});
+    lane.item(0, 12, 12, {{0, -30}});
+    std::optional<Id> moves;
+    const auto take = [&](double from, double to) {
+        // Their edges: what is drawn under them.
+        lane.edit([&](AutomationMove& move) { move.clear({lane.song.track, "volume"}, from, to); },
+                  [&](double beat) {
+                      return beat > from && beat < to ? std::optional(-10) : std::nullopt;
+                  });
+    };
+    SUBCASE("the rest of an earlier one") {
+        moves = lane.item(4, 4, 4, {{0, -20}});
+        take(4, 8);
+    }
+    SUBCASE("which begins where it does") {
+        lane.item(4, 10, 10, {{0, -40}});
+        moves = lane.item(4, 4, 4, {{0, -20}});
+        take(4, 8);
+    }
+    SUBCASE("but one that the earlier itself hides stays") {
+        moves = lane.item(4, 4, 4, {{0, -20}});
+        lane.item(6, 8, 8, {{0, -40}});
+        lane.edit(
+            [&](AutomationMove& move) { move.clear({lane.song.track, "volume"}, 4, 8); },
+            [&](double beat) { return beat > 4 && beat < 6 ? std::optional(-10) : std::nullopt; });
+        CHECK(lane.song.session.autoItems.size() == 2);
+    }
+    CHECK_FALSE(lane.song.session.autoItems.contains(*moves));
+}
+
+TEST_CASE("an automation item goes along as far as it plays") {
+    Lane lane({{0, -10}, {40, -10}});
+    const Id moves = lane.item(4, 4, 4, {{0, -20}, {4, -24}});
+    const Id later = lane.item(6, 8, 8, {{0, -40}});
+    const auto item = [&](Id id) { return *lane.song.session.autoItems.find(id); };
+    double to = 8;
+    SUBCASE("without the one that cuts it") {
+        SUBCASE("") {}
+        SUBCASE("a copy") { lane.song.move({lane.song.track, 4, 8}, 30, true, lane.song.track); }
+        CHECK(item(moves).length == 4);
+    }
+    SUBCASE("where one that never plays stays") {
+        const Id hidden = lane.item(6, 1, 1, {{0, -50}});
+        const Id hides = lane.item(6, 9, 9, {{0, -40}});
+        lane.song.move({lane.song.track, 4, 8}, 20, false, lane.song.track);
+        CHECK(item(hidden).position == 6);
+        CHECK(item(hides).position == 6);
+        return;
+    }
+    SUBCASE("whole, with the one that cuts it") { to = 14; }
+    lane.song.move({lane.song.track, 4, to}, 20, false, lane.song.track);
+    CHECK(item(moves).position == 20);
+    CHECK(item(moves).length == (to == 8 ? 2 : 4));
+    CHECK(item(later).position == (to == 8 ? 6 : 22));
+    const auto played = lane.played();
+    CHECK(lane.at(played, 21) == doctest::Approx(-21));
+    CHECK(lane.at(played, 23) == (to == 8 ? -10 : -40));
+    if (lane.song.session.autoItems.size() > 2) CHECK(lane.at(played, 33) == -10);
 }
 
 TEST_CASE("an automation item that moves onto another one takes its place") {
