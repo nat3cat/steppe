@@ -564,3 +564,240 @@ TEST_CASE_FIXTURE(Performing, "a pass leaves what is frozen as it is and writes 
     while (curve(1) != before[0]) run("history.undo");  // up to the freeze
     ride(false);
 }
+
+namespace {
+// What ends the engine in the middle of a song without a stop.
+struct Ending {
+    const char* name;
+    void (*end)(Performing&);
+};
+const Ending kEndings[] = {
+    {"the device goes away",
+     [](Performing& f) {
+         f.backend.requestRestart("the device went away");
+         f.app->tick();
+     }},
+    {"and does not come back",
+     [](Performing& f) {
+         f.backend.failStarts(100);
+         f.backend.requestRestart("the device went away");
+         f.app->tick();
+     }},
+    {"engine.stop", [](Performing& f) { f.run("engine.stop"); }},
+};
+}  // namespace
+
+TEST_CASE("a pass is written as at a stop however the engine ends") {
+    struct Pass {
+        const char *name, *mode;
+        void (*play)(Performing&);
+    };
+    const Pass passes[] = {
+        {"latch", "latch",
+         [](Performing& f) {
+             f.play(0.5);
+             f.run("track.set", R"({"track":"tr_1","volume_db":-20})");
+             f.play(1);
+         }},
+        {"write", "write", [](Performing& f) { f.play(1.5); }},
+        {"a fader still held", "touch",
+         [](Performing& f) {
+             f.play(0.5);
+             f.drag(R"({"track":"tr_1","volume_db":-20})");
+             f.play(1);
+         }},
+        {"round a loop", "latch",
+         [](Performing& f) {
+             f.play(0.8);
+             f.run("track.set", R"({"track":"tr_1","volume_db":-20})");
+             f.play(0.5);
+         }},
+    };
+    for (const Pass& pass : passes) {
+        CAPTURE(pass.name);
+        const auto played = [&](void (*end)(Performing&), bool undone = false) {
+            Performing f;
+            f.lane120(R"([{"beat":0,"value":-6},{"beat":8,"value":-12}])");
+            f.run("transport.stop");
+            f.run("env.set", std::string(R"({"env":"en_1","mode":")") + pass.mode + "\"}");
+            if (std::string_view(pass.name) == "round a loop")
+                f.run("transport.loop", R"({"start_beat":0,"end_beat":2,"enabled":true})");
+            f.run("transport.play");
+            pass.play(f);
+            const auto undos = [&] { return f.app->versions().canUndo(); };
+            const auto version = f.app->head().version;
+            end(f);
+            CHECK(f.app->head().version == version + 1);
+            for (const auto& [topic, payload] : f.app->takeEvents()) CHECK(topic != "record.error");
+            REQUIRE(undos());
+            if (undone) f.run("history.undo");
+            return f.points(f.lane);
+        };
+        void (*const stop)(Performing&) = [](Performing& f) { f.run("transport.stop"); };
+        const auto stopped = played(stop);
+        const auto undone = played(stop, true);
+        CHECK(stopped.size() > 2);
+        CHECK(stopped != undone);
+        for (const Ending& ending : kEndings) {
+            CAPTURE(ending.name);
+            CHECK(played(ending.end) == stopped);
+            CHECK(played(ending.end, true) == undone);
+        }
+    }
+}
+
+TEST_CASE("the curve of a pass that the device ended plays again") {
+    Performing f;
+    f.lane120(R"([{"beat":0,"value":-6},{"beat":8,"value":-12}])");
+    f.run("transport.stop");
+    f.run("env.set", R"({"env":"en_1","mode":"latch"})");
+    f.run("transport.play");
+    f.play(0.5);
+    f.run("track.set", R"({"track":"tr_1","volume_db":-20})");
+    f.play(0.5);
+    f.backend.requestRestart("the device went away");
+    f.app->tick();
+    f.app->tick();  // it starts again
+    REQUIRE(f.app->engine());
+    CHECK(f.app->engine()->writeHolds().empty());
+    CHECK(f.app->engine()->latestSession()->version == f.app->head().version);
+}
+
+TEST_CASE("a count-in that the device ends writes nothing") {
+    for (const Ending& ending : kEndings) {
+        CAPTURE(ending.name);
+        Performing f;
+        f.lane120(R"([{"beat":0,"value":-6},{"beat":8,"value":-12}])");
+        f.run("transport.stop");
+        f.run("env.set", R"({"env":"en_1","mode":"write"})");
+        f.run("transport.metronome", R"({"count_in_bars":1,"count_in_playback":true})");
+        const auto before = f.points(f.lane);
+        f.run("transport.play");
+        f.play(1);
+        ending.end(f);
+        CHECK(f.points(f.lane) == before);
+    }
+}
+
+TEST_CASE("a pass that cannot be written where the engine ends says so") {
+    Performing f;
+    f.lane120(R"([{"beat":0,"value":-6},{"beat":8,"value":-12}])");
+    const auto before = f.points(f.lane);
+    f.play(0.5);
+    f.drag(R"({"track":"tr_1","volume_db":-20})");
+    f.play(0.5);
+    const auto written = f.points(f.lane);
+    (void)f.app->takeEvents();
+    const auto txn = requireValue(f.app->beginTransaction(kTest, "Held open"));
+    f.backend.requestRestart("the device went away");
+    f.app->tick();
+    std::vector<std::string> said;
+    for (const auto& [topic, payload] : f.app->takeEvents())
+        if (topic == "engine.error") said.push_back(json::writeCompact(payload));
+    REQUIRE(said.size() == 1);
+    CAPTURE(said.front());
+    CHECK(said.front().find("utomation") != std::string::npos);
+    REQUIRE(f.app->commitTransaction(txn));
+    CHECK(f.points(f.lane) == written);
+}
+
+TEST_CASE("a plug-in's knob still held when the song ends is written up to there") {
+    const Ending stop{"transport.stop", [](Performing& f) { f.run("transport.stop"); }};
+    for (const char* mode : {"touch", "latch"}) {
+        std::vector<Ending> endings(std::begin(kEndings), std::end(kEndings));
+        endings.push_back(stop);
+        for (const Ending& ending : endings) {
+            CAPTURE(mode);
+            CAPTURE(ending.name);
+            Performing f;
+            f.run("track.add");
+            f.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.fixed-gain"})");
+            f.run(
+                "env.add",
+                R"({"fx":"fx_1","param":"0","points":[{"beat":0,"value":0.2},{"beat":3,"value":0.9},{"beat":16,"value":0.4}]})");
+            f.run("env.set", std::string(R"({"env":"en_1","mode":")") + mode + "\"}");
+            const auto before = f.points(f.lane);
+            f.start();
+            f.run("transport.play");
+            f.play(1);
+            const auto* plugin = f.app->instanceOf({model::Kind::Fx, 1})->raw();
+            const auto* control = supple::test::gainControlOf(plugin);
+            REQUIRE(control);
+            control->hand(plugin, -20, 1);
+            f.play(0.8);
+            ending.end(f);
+            f.playsAs(before, 0, 1 - kEdge);
+            f.plays(1.02, 1.78, 40.0 / 72);  // -20 dB of -60..12
+            f.playsAs(before, 1.84, 8);
+            // The hand lets go of it later, and nothing more is written.
+            const auto written = f.points(f.lane);
+            if (std::string_view(ending.name) == "transport.stop") control->hand(plugin, -20, 2);
+            f.play(0.5);
+            CHECK(f.points(f.lane) == written);
+        }
+    }
+}
+
+namespace {
+// A knob of a plug-in's own editor whose lane is written, one second into the song.
+struct Knob : Performing {
+    Knob() {
+        run("track.add");
+        run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.fixed-gain"})");
+        run("env.add",
+            R"({"fx":"fx_1","param":"0","points":[{"beat":0,"value":0.2},{"beat":3,"value":0.9},{"beat":16,"value":0.4}]})");
+        run("env.set", R"({"env":"en_1","mode":"touch"})");
+        start();
+        run("transport.play");
+        play(1);
+    }
+    void hand(double db, std::uint32_t what) {
+        const auto* plugin = app->instanceOf({model::Kind::Fx, 1})->raw();
+        const auto* control = supple::test::gainControlOf(plugin);
+        REQUIRE(control);
+        control->hand(plugin, db, what);
+    }
+};
+constexpr double kTwenty = 40.0 / 72;  // -20 dB of -60..12
+}  // namespace
+
+TEST_CASE_FIXTURE(Knob, "a plug-in's knob held over a seek is written up to it") {
+    const auto before = points(lane);
+    hand(-20, 1);
+    play(0.5);
+    run("transport.seek", R"({"seconds":4})");
+    hand(-20, 2);
+    play(0.5);
+    run("transport.stop");
+    playsAs(before, 0, 1 - kEdge);
+    plays(1.02, 1.48, kTwenty);
+    playsAs(before, 1.54, 3.9);
+}
+
+TEST_CASE_FIXTURE(Knob, "a plug-in's knob is held on while the project is edited") {
+    const auto before = points(lane);
+    hand(-20, 1);
+    play(0.5);
+    run("track.add");
+    play(0.5);
+    hand(-20, 2);
+    play(0.5);
+    run("transport.stop");
+    playsAs(before, 0, 1 - kEdge);
+    plays(1.02, 1.98, kTwenty);
+    playsAs(before, 2.04, 8);
+}
+
+TEST_CASE_FIXTURE(Knob, "undo while a plug-in's knob is held forgets what was moved") {
+    run("track.add");
+    play(0.1);
+    const auto before = points(lane);
+    hand(-20, 1);
+    play(0.5);
+    run("history.undo");
+    play(0.5);
+    hand(-20, 2);  // what it reports from here on is a touch of its own
+    play(0.5);
+    run("transport.stop");
+    playsAs(before, 0, 2);
+}

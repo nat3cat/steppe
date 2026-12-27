@@ -89,9 +89,40 @@ bool AutomationWriter::playing() const { return engine_ && engine_->transport().
 
 double AutomationWriter::now() const { return client_.shown(engine_->transport().seconds); }
 
+AutomationWriter::Place AutomationWriter::place() const {
+    if (ended_) return *ended_;
+    const TransportState at = engine_->transport();
+    const double rate = engine_->config().sampleRate;
+    const auto shown = [&](std::int64_t sample) { return client_.shown(double(sample) / rate); };
+    return {client_.shown(at.seconds), at.loop.active(), shown(at.loop.start), shown(at.loop.end)};
+}
+
+bool AutomationWriter::passRuns() const {
+    return !pass_.empty() && playing() && !engine_->transport().countingIn;
+}
+
 void AutomationWriter::engineStopping() {
-    dropPass();
+    retime();
+    ended_.reset();
+    if (passRuns())
+        ended_ = place();
+    else
+        dropPass();
     engine_ = nullptr;
+}
+
+void AutomationWriter::engineStopped() {
+    if (!ended_) return;
+    const Status written = finishPass(ended_->seconds);
+    ended_.reset();
+    if (written) return;
+    const Error& why = written.error();
+    env_.emit("engine.error",
+              cmd::encodeError(Error(why.code,
+                                     "the audio stopped, and the automation of this pass could not "
+                                     "be written: " +
+                                         why.message,
+                                     why.path, why.hint)));
 }
 
 std::function<void()> AutomationWriter::saved() {
@@ -126,7 +157,7 @@ void AutomationWriter::beginPass(double seconds) {
 
 // The transport is at `seconds` now. Counts the loop's wraps for what the pass writes.
 double AutomationWriter::follow(double seconds) {
-    if (seconds < followed_ - kFrame && engine_->transport().loop.active())
+    if (seconds < followed_ - kFrame && place().loops)
         for (auto& [id, written] : pass_) ++written.wraps;
     return followed_ = seconds;
 }
@@ -275,13 +306,11 @@ void AutomationWriter::fill(Id id, Written& w, double seconds) {
 
 // The control stayed where it was up to `seconds`, which may be past the loop's end.
 void AutomationWriter::rest(Id id, Written& w, double seconds) {
-    const LoopRange loop = engine_->transport().loop;
-    const double rate = engine_->config().sampleRate;
-    const double start = client_.shown(double(loop.start) / rate),
-                 end = client_.shown(double(loop.end) / rate);
+    const Place loop = place();
+    const double start = loop.loopStart, end = loop.loopEnd;
     const double from = w.seconds;
     const int wraps = std::max(std::exchange(w.wraps, 0), seconds < from - kFrame ? 1 : 0);
-    if (wraps > 0 && loop.active() && from <= end + kSame) {
+    if (wraps > 0 && loop.loops && from <= end + kSame) {
         fill(id, w, std::max(from, end));
         leave(id, w);
         begin(w, start);
@@ -386,7 +415,7 @@ std::vector<Id> AutomationWriter::played(double seconds) {
 }
 
 Status AutomationWriter::finishPass(double seconds) {
-    if (!engine_) return {};
+    if (!engine_ && !ended_) return {};
     const Status finished = finish(played(seconds), [&](Id id, Written& w) {
         rest(id, w, seconds);
         leave(id, w);

@@ -62,6 +62,7 @@ Result<host::Instance*> EngineApp::instanceFor(Id fx) {
 }
 
 void EngineApp::engineStopping(CaptureEnd why) {
+    edits_.writeHeld();
     transport_.engineStopping(why);
     captures_.engineStopping(why);
     automation_.engineStopping();
@@ -72,6 +73,7 @@ void EngineApp::engineStopping(CaptureEnd why) {
 
 void EngineApp::engineStopped(Result<std::vector<RecordedTake>> takes) {
     transport_.engineStopped(std::move(takes));
+    automation_.engineStopped();
     pool_->prune(head());  // nothing processes now: replaced instances can go
     edits_.engineStopped();
 }

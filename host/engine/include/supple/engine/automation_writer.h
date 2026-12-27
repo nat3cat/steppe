@@ -49,7 +49,10 @@ class AutomationWriter final : public EditHistory::Companion {
     AutomationWriter(const AppEnv& env, EditHistory& history, Client& client);
 
     void engineStarted(Engine& engine) { engine_ = &engine; }
-    void engineStopping();  // a pass it interrupts is never finished
+    // Its clock still reads: notes where a pass it interrupts ends. engineStopped() writes that
+    // pass as a stop would, once no plan is made of it for an engine that goes.
+    void engineStopping();
+    void engineStopped();
 
     // Before the transport plays from `seconds`. What is in write mode is written, and held, from
     // there: updateHolds() follows.
@@ -57,6 +60,8 @@ class AutomationWriter final : public EditHistory::Companion {
     // Undo, redo or another branch in mid-pass: what was written belongs to the version left
     // behind, so the pass starts again where the transport is.
     void restartPass();
+    // Whether a pass runs that a stop would write into the project.
+    bool passRuns() const;
     // Writes every control in the pass where it rests up to `seconds`, and lets go of it there, as
     // one step ("Automation written").
     Status finishPass(double seconds);
@@ -113,6 +118,13 @@ class AutomationWriter final : public EditHistory::Companion {
         bool hand = false;         // by a drag in the interface
         int wraps = 0;             // of the loop, since `seconds`
     };
+    // Where the engine has the song, in the project's seconds.
+    struct Place {
+        double seconds = 0;
+        bool loops = false;
+        double loopStart = 0, loopEnd = 0;
+    };
+    Place place() const;
     bool playing() const;
     double now() const;  // where the transport is
     bool hand() const { return handDown && handDown(); }
@@ -144,6 +156,7 @@ class AutomationWriter final : public EditHistory::Companion {
     EditHistory& history_;
     Client& client_;
     Engine* engine_ = nullptr;
+    std::optional<Place> ended_;                  // where an engine that went stopped the pass
     std::map<model::Id, Written> pass_;           // by envelope
     double start_ = 0;                            // where it began, or a seek sent it
     double followed_ = 0;                         // where the transport was last seen

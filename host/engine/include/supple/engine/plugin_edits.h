@@ -50,6 +50,11 @@ class PluginEdits {
     // no engine runs. Reports wait while a transaction is open, and those of audio rendered ahead
     // until it is heard.
     void service();
+    // The song stops or jumps under a hand on a plug-in's knob: what was heard of the movement goes
+    // into the parameter's envelope if that is being written. The hand may go on.
+    void writeHeld();
+    // Another version of the project took the place of the one that what is moving belongs to.
+    void headJumped();
     // While no engine plays, a plug-in with its editor open, or one that asked for it, processes
     // a moment of silence at a time: many take what was set in their editor over only then.
     // service() does so when it is due; none is while an engine plays (serviceMs() time).

@@ -351,6 +351,7 @@ Result<TransportInfo> TransportControl::stop() { return halt(true); }
 
 Result<TransportInfo> TransportControl::halt(bool rewind) {
     SUPPLE_TRY(requireEngine());
+    client_.writeHeldKnobs();
     const TransportState before = engine_->transport();
     const double end = shown(before.seconds);
     engine_->pause();
@@ -387,6 +388,7 @@ Result<TransportInfo> TransportControl::seek(double seconds) {
         returnTo(seconds);
         return state();
     }
+    client_.writeHeldKnobs();
     const TransportState before = engine_->transport();
     const double to = played(seconds);
     SUPPLE_TRY(engine_->prepareSeek(to));

@@ -277,11 +277,36 @@ void PluginEdits::service() {
     wakeWhenHeard();
 }
 
+void PluginEdits::writeHeld() {
+    if (history_.open()) return;
+    takeReports();
+    follow();
+    for (auto& [param, movement] : movements_) {
+        if (movement.recording.empty()) continue;
+        apply(param, movement);
+        movement.recording.clear();
+    }
+}
+
+void PluginEdits::headJumped() {
+    dropPending();
+    source_ = source();
+}
+
 void PluginEdits::takeReports() {
     PluginOutputs taken = take();
     const Source now = source();
     if (now != source_) {
+        // An edit of something else leaves the hand on its knob, and what it moved was heard.
+        std::map<Param, Movement> held;
+        if (now.epoch == source_.epoch)
+            for (auto it = movements_.begin(); it != movements_.end();) {
+                const auto next = std::next(it);
+                if (it->second.begun) held.insert(movements_.extract(it));
+                it = next;
+            }
         dropPending();
+        movements_ = std::move(held);
         source_ = now;
     }
     // A count can grow before the FX it belongs to is named. Then all of them are read again; the

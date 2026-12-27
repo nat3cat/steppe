@@ -638,8 +638,9 @@ TEST_CASE("an engine started again after a halt holds nothing from the old pass"
     WriteHost h("latch");
     h.fader(-6);
     REQUIRE(h.engine().writeHolds().size() == 1);
-    const auto written = h.app->head().envelopes.begin()->value->points.size();
-    h.app->stopEngine();
+    h.backend.run(4);
+    h.app->stopEngine();  // which ends the pass
+    const auto written = h.app->head().envelopes.begin()->value->points;
     REQUIRE(h.app->startEngine(h.backend, {.sampleRate = 48000, .blockSize = 128},
                                {.anticipative = false, .workers = 0}));
     h.backend.run(2);
@@ -653,8 +654,7 @@ TEST_CASE("an engine started again after a halt holds nothing from the old pass"
     h.app->tick();
     CHECK(h.engine().writeHolds().empty());
     h.run("transport.stop");
-    // What the halted pass wrote stays, with no latch tail from it.
-    CHECK(h.app->head().envelopes.begin()->value->points.size() == written);
+    CHECK(h.app->head().envelopes.begin()->value->points == written);
 }
 
 TEST_CASE("a scalar playrate edit carries hold changes and compiles a released stale curve" *

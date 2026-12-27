@@ -89,6 +89,9 @@ class TransportControl {
         virtual FollowedMaster followedMaster() const = 0;
         // Whether a pass over an item becomes a take of it (record.set).
         virtual bool stacksTakes() const = 0;
+        // The song is about to stop or jump: what hands that hold a plug-in's knob have moved so
+        // far goes into the automation that is written.
+        virtual void writeHeldKnobs() = 0;
     };
 
     TransportControl(const AppEnv& env, AutomationWriter& automation, Client& client);

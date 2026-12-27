@@ -142,10 +142,11 @@ next event would undo them.
 
 ## Writing with a hand
 
-A pass runs from play or record to pause or stop. Moves of a control whose envelope is in a writing mode go into
-that envelope and make one undo step for each gesture. Times are kept in seconds and converted to the envelope's
-own unit when they are stored, so a pass across a tempo change lands where it was heard. If the tempo is edited in the
-middle of a pass, it goes on at the beat it had reached, with the song.
+A pass runs from play or record to pause or stop, or until the audio device goes away or is changed. Moves of a
+control whose envelope is in a writing mode go into that envelope and make one undo step for each gesture. Times are
+kept in seconds and converted to the envelope's own unit when they are stored, so a pass across a tempo change lands
+where it was heard. If the tempo is edited in the middle of a pass, it goes on at the beat it had reached, with the
+song.
 
 **A pass changes only the stretch it wrote**: a touch the time it was held, latch and write mode up to the stop. Around
 that stretch the old curve plays as it did:
@@ -159,6 +160,10 @@ that stretch the old curve plays as it did:
   a control held through a loop writes the loop, and what lies outside it stays.
 - Letting go belongs to the drag's undo step, or is a step of its own where nothing was dragged (a learned
   controller, a command).
+- **An engine that stops by itself ends the pass where a stop would have.** What was written is in the project, in one
+  step, once the engine is gone (`AutomationWriter::engineStopped`). If it can't be written, `engine.error` says so.
+- A plug-in's knob that is still held as the song stops or jumps is written up to there (`PluginEdits::writeHeld`).
+  An edit of something else leaves the hand on it.
 - In latch and write the last value stays up to the stop, and the curve steps back there. A switch is what it was drawn
   as again, and a lane with one point has its old level.
 - Write mode begins with the pass, at the value the control has itself, whether anybody moves it or not. A plug-in's

@@ -28,21 +28,21 @@ New, Open, a template, a recovery and Quit take the project away. `UnsavedWork`
 (`daw/gui/app/shell/unsaved_work.h`) decides what would be lost and asks; `FileActions` does
 the rest.
 
-1. **What is still being made is finished.** A recording stops through `transport.stop`,
-   and a launcher capture is committed as turning Capture off would commit it. When the
-   stop fails, the action ends there.
+1. **What is still being made is finished.** A recording and a pass that writes
+   automation stop through `transport.stop`, and a launcher capture is committed as
+   turning Capture off would commit it. When the stop fails, the action ends there.
 2. **What is unsaved is asked about**: Save, Don't save, Cancel. Unwritten music code
    and automation, and a launcher take that could not be committed, are named, also when
    nothing else is unsaved. Then there is nothing to save, and the buttons are the
    action's own verb and Cancel.
 3. **The answer counts only for what was asked.** It belongs to a project, a version, a
    branch, a kept take and a music draft. If any of these changed while the question or
-   a file dialog was open, or a recording began, it is asked again, even if somebody
+   a file dialog was open, or a recording or a pass began, it is asked again, even if somebody
    saved in between. If the project was replaced, the action is given up.
 
 - A take whose commit was undone was declined on purpose and is not counted.
 - Quit is held back by an open popup only when something would be lost.
-- An offscreen or counted run asks nothing, but still ends its recording and capture.
+- An offscreen or counted run asks nothing, but still ends its recording, pass and capture.
 - Open is the only action with a file dialog in between, so it asks again after it.
 - **A save that is still under way** ([Files](#files)) is asked about too. Save waits for
   it and then goes on, if nobody worked on in the meantime; when it fails, the project

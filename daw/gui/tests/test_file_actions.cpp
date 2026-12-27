@@ -903,6 +903,48 @@ TEST_CASE("file actions: registered Quit shares the popup and prompt policy") {
     }
 }
 
+TEST_CASE("file actions: automation that is written is finished before a project is left") {
+    engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
+    App a;
+    if (!a.ok) return;
+    REQUIRE(a.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
+                               {.anticipative = false}));
+    const cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}};
+    a.exec("track.add", R"({"name":"Written"})", origin);
+    a.exec("env.add", R"({"track":"tr_1","param":"volume",
+                          "points":[{"beat":0,"value":-6},{"beat":8,"value":-6}]})",
+           origin);
+    a.exec("env.set", R"({"env":"en_1","mode":"write"})", origin);
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
+    saveAs(a, files, a.dir / "written");
+    const auto points = [&] {
+        return a.app->head().envelopes.find({model::Kind::Envelope, 1})->points.size();
+    };
+    a.exec("transport.play", "{}", origin);
+    backend.run(20);
+    REQUIRE_FALSE(files.unsaved.dirty());
+    CHECK_FALSE(files.unsaved.idle());
+    bool quit = false;
+    SUBCASE("Quit asks") {
+        files.registerQuit([&] { quit = true; });
+        REQUIRE(a.actions->run("ui.quit"));
+        CHECK_FALSE(quit);
+        CHECK(files.unsaved.dirty());
+        CHECK(points() > 2);
+        a.root->frame(false);
+        REQUIRE(a.root->click("file.confirm.cancel"));
+        CHECK_FALSE(quit);
+    }
+    SUBCASE("a run that asks nothing ends it") {
+        files.registerQuit([&] { quit = true; }, false);
+        REQUIRE(a.actions->run("ui.quit"));
+        CHECK(quit);
+        CHECK(points() > 2);
+    }
+    CHECK_FALSE(a.app->automation().passRuns());
+    a.app->stopEngine();
+}
+
 TEST_CASE("file actions: recording is finalized before discard decisions") {
     engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
     App a;
