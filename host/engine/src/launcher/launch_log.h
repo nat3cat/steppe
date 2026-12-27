@@ -31,6 +31,7 @@ class LaunchLog {
         // return).
         int slot = -1;
         std::uint64_t generation = 0;
+        LaunchTempo tempo;  // whose its anchor is in
     };
 
     const std::vector<LaunchLogEntry>& entries() const { return entries_; }
@@ -53,9 +54,15 @@ class LaunchLog {
     }
     void notRetimed() { retimes_.pop_back(); }  // takes the last one back
     const std::vector<std::shared_ptr<const LaunchRetime>>& retimes() const { return retimes_; }
+    // How many of them came up to `epoch`.
+    std::size_t retimesTo(std::uint64_t epoch) const;
     // Entry `i` as `epoch`, its own or a later one, plays it: with the anchor where the tempos that
-    // came since have moved it.
-    LaunchLogEntry playedIn(std::uint64_t epoch, std::size_t i) const;
+    // came since have moved it, all of them or the first `retimes`.
+    LaunchLogEntry playedIn(std::uint64_t epoch, std::size_t i,
+                            std::size_t retimes = SIZE_MAX) const;
+    // How far beside the song's bars what was launched with entry `i` is in `epoch`, in beats
+    // (LaunchTempo::shift).
+    double shiftIn(std::uint64_t epoch, std::size_t i) const;
     // The entries of the launch slot `slot` held in `generation`: heard.
     void settleSlot(int slot, std::uint64_t generation);
 

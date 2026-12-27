@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 
+#include "launcher/launch_retime.h"
 #include "playback/executors.h"
 #include "supple/base/main_thread_wake.h"
 #include "supple/base/rt.h"
@@ -86,6 +87,8 @@ struct LaunchSlot {
     AtomicExecutorMask done, required;
     std::atomic<std::int64_t> target{0}, anchorSample{0}, songFrame{0};
     std::atomic<double> anchorBeat{0};
+    std::atomic<std::size_t> retimes{0};  // LaunchTempo's, with `epoch`
+    std::atomic<double> shift{0};
     // Its switch frame as heard (target plus the channel's shift), set once by
     // the first executor to apply it (INT64_MIN until then): the one key every
     // executor records and the main thread judges.
@@ -153,6 +156,7 @@ struct LaunchAck {
     int slot = -1;         // the slot it applied (none: a return)
     std::uint64_t slotGeneration = 0;
     double anchorBeat = 0;
+    LaunchTempo tempo;
     bool returned = false;
     std::uint64_t generation = 0;
 };

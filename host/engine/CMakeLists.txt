@@ -109,6 +109,7 @@ supple_add_library(engine
     src/launcher/launch_log.cpp
     src/launcher/launch_place.cpp
     src/launcher/launch_queue.cpp
+    src/launcher/launch_retime.cpp
     src/launcher/launch_refusals.cpp
     src/launcher/launcher_args.cpp
     src/launcher/performance_layout.cpp

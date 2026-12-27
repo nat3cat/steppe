@@ -393,11 +393,37 @@ Result<std::optional<double>> Engine::Impl::prepareRate(detail::Plan& plan) {
     return std::optional<double>{seconds};
 }
 
+std::shared_ptr<const detail::LaunchRetime> Engine::Impl::retimeInPlace(
+    const detail::Plan& plan, const model::Session& session, std::optional<double> recoverySeek) {
+    const auto& heard = control().compiled_;
+    if (!heard || heard->timeMap == session.timeMap || launcher().made() == 0 ||
+        control().rateSeekTarget_)  // (loadOnBeats has said it.)
+        return nullptr;
+    const auto retime = launchRetime(*heard, session, start_.config_.sampleRate);
+    retime->before = heard->timeMap;
+    retime->begins = recoverySeek.has_value();
+    // Where the next block of the first executor to take it begins.
+    if (recoverySeek)
+        retime->expected = time::samplesAt(*recoverySeek, start_.config_.sampleRate);
+    else if (plan.rateEnabled)
+        retime->expected = std::llround(plan.timelines[0]->position(plan.rateHandDevice));
+    else if (const auto next =
+                 launcher().placer().songAt(shared_.xport.epoch_.load(std::memory_order_acquire),
+                                            rateFrontier(shared_.xport.epoch_.load())))
+        retime->expected = next->anchorSample;
+    else
+        retime->expected = transport().sample;
+    launcher().retimingInPlace(retime);
+    launcher().capture().retimingInPlace(heard, retime);
+    return retime;
+}
+
 void Engine::Impl::publishPlan(std::unique_ptr<detail::Plan> plan, const model::Session& session,
                                std::optional<double> recoverySeek) {
     // Nothing here fails: the plan is the engine's newest, and what the engine
     // says of itself (generation, latencies, warnings) is the plan's.
     plan->generation = ++control().publishedGen_;
+    const auto retime = retimeInPlace(*plan, session, recoverySeek);
     plan->retimes = launcher().retimes();
     control().midiSettingsDirty_ = false;
     control().outputLatency_ = static_cast<std::uint32_t>(plan->outputLatency);
@@ -464,6 +490,7 @@ void Engine::Impl::publishPlan(std::unique_ptr<detail::Plan> plan, const model::
     }
     shared_.handoff.latestPlan_.store(plan.get(), std::memory_order_release);
     launcher().voidOldTrajectory(*plan);
+    if (retime) launcher().voidMoved(*retime, *plan);
     // The callback's instances: the live nodes', or all of them without the
     // renderer (ADR-0081).
     {

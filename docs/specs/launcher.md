@@ -88,9 +88,14 @@ launches gives the same samples:
   Inside the period, a loop window maps the position into the content as an item's loop does, wherever its take
   starts. A note that is held where the take starts is struck there, as in an item.
 - The anchor is the song position of the switch. Before it a clip is silent, until a wrap or a seek takes the
-  song there. From then on it plays by its phase wherever the song is. When the tempo changes, the anchor stays on
-  its beat, as [the song does](session-model.md#time). Only an audio clip that isn't stretched with it goes on from
-  where it is: its anchor moves by as many samples as the song.
+  song there. From then on it plays by its phase wherever the song is.
+- **A new tempo doesn't move the place in a clip.** The anchor stays on its beat, as
+  [the song does](session-model.md#time). Where the song is left at its seconds (a take is recorded, timecode is
+  followed, or the project's timebase is time), the anchor moves by as many beats as the song is then further on.
+  The clip lies beside the song's bars from there on, and what is launched while it plays joins it
+  (`LaunchControl::besideBars`), so that they stay together. A stop or a seek puts everything back on the bars it was
+  launched on. An audio clip that isn't stretched with the tempo goes on from where it is: its anchor moves by as many
+  samples as the song.
 - A one-shot sounds only within its length after the anchor. After a wrap it stays silent until it is launched
   again.
 - A MIDI event plays once per pass, in the block that holds the sample its beat rounds to, and never before
@@ -135,9 +140,10 @@ the frame of its own node.
    track that is the renderer's position plus a block; for a live one, the callback's plus a device block. A
    clip with a lead, or one that has to [warm up](#under-a-master-playrate), moves its floor later by that
    much.
-2. The launch goes to the first quantize boundary at or after the latest floor. Without quantize that is the
-   floor itself: about the render-ahead on a rendered track. A boundary past the end of the loop becomes the
-   first one inside the loop.
+2. The launch goes to the first quantize boundary at or after the latest floor. Boundaries count from the song's
+   bars, or from those of the clips that [a tempo has left beside them](#what-a-track-plays). Without quantize
+   the launch goes to the floor itself: about the render-ahead on a rendered track. A boundary past the end of
+   the loop becomes the first one inside the loop.
 3. The target is `{epoch, stream frame}`, the same coordinate in which plans are handed over
    ([Transport](realtime.md#transport)). Each node switches at the target plus its own
    [shift](engine.md#latency-compensation).
@@ -342,10 +348,10 @@ track played at that moment and every launch after it.
   heard. Asking for that at the same time as launching a scene puts both on the same frame.
 - **A seek, a stop or a change of the loop ends it** where it was heard. One that hasn't heard a frame yet
   begins again where the transport goes.
-- **It goes on through a new tempo**, on the beat where the song is, as everything that is launched does. In the
-  end it is one capture in the last of its tempos: what was heard before lies on the beats it was played on. Where
-  an audio clip isn't stretched and so goes on at another place in its content, another launch of it is listed
-  (`joined`, `host/engine/src/launcher/capture_tempo.h`).
+- **It goes on through a new tempo**, as everything that is launched does. In the end it is one capture in the last
+  of its tempos: what was heard before lies on the beats it was played on, or at its seconds where the tempo left the
+  song at them. Where an audio clip isn't stretched and so goes on at another place in its content, another launch
+  of it is listed (`joined`, `host/engine/src/launcher/capture_tempo.h`).
 - What a track played as the capture began is its newest entry before the start. If a crossfade was running
   there, both sides of it are listed.
 - `CaptureFacts` records what a replay couldn't repeat, such as an edit, live input or a dropout. They decide

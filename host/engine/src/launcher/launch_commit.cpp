@@ -18,12 +18,9 @@ CapturedPerformance performanceOf(const LaunchCapture& heard, double rate,
                                   const model::Session& in) {
     LaunchCapture c = heard;
     if (const auto then = heard.heardIn) {
-        const auto& was = then->timeMap;
-        // A tempo that came in while it ran and left the song at its seconds.
-        c = detail::atSeconds(std::move(c), rate, was, was);
-        if (was != in.timeMap)
+        if (then->timeMap != in.timeMap)
             c = detail::keepsBeats(in) ? detail::onBeats(c, rate, in)
-                                       : detail::atSeconds(std::move(c), rate, was, in.timeMap);
+                                       : detail::atSeconds(c, rate, in);
     }
     CapturedPerformance p;
     p.sampleRate = rate;

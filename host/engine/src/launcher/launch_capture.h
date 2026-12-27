@@ -44,6 +44,9 @@ class LaunchCapturer {
                   const LoopRange& loop);
     // Before a plan with the new tempo: what is known only with the one that plays.
     void beforeRetiming();
+    // A plan is about to bring `retime`, which leaves the song at its seconds.
+    void retimingInPlace(const std::shared_ptr<const model::Session>& heard,
+                         const std::shared_ptr<const LaunchRetime>& retime);
 
     // What a render of it will not play as it was heard:
     void edited(const model::Session& before, const model::Session& after);
@@ -60,7 +63,7 @@ class LaunchCapturer {
     void songMovedBack(std::uint64_t epoch, std::int64_t by);
 
   private:
-    // What it heard in one epoch: a new tempo begins another (retiming()).
+    // What it heard in one tempo.
     struct Part {
         std::uint64_t epoch = 0;
         // Its start and end on the song's running count, the song sample it
@@ -68,10 +71,17 @@ class LaunchCapturer {
         std::int64_t startSong = 0, endSong = 0, startSample = 0, startStream = 0;
         LoopRange loop;
         std::shared_ptr<const model::Session> endedIn;  // once it has
+        // How many of the log's tempos had come (LaunchLog::playedIn).
+        std::size_t retimes = SIZE_MAX;
+        // The one that ended it left the song at its seconds.
+        bool leftAtSeconds = false;
     };
     struct Capture : Part {
         std::vector<Part> before;  // the current one, in order
-        bool any = false;          // one was started
+        // What the current one began with, until it is settled where that was
+        // (settleStart()).
+        std::shared_ptr<const LaunchRetime> cameWith;
+        bool any = false;  // one was started
         bool on = false;
         bool pending = false;  // its start is not placed: relocating, or before it ran
         bool placed = false;
@@ -94,6 +104,8 @@ class LaunchCapturer {
     CaptureFacts facts() const;      // so far, or as it ended
     void endHere(std::int64_t song);
     void endWhenHeard();
+    // `now`: with where the tempo is expected, if no executor has taken it yet.
+    void settleStart(bool now);
     // began_in_note, judged once with the plan playing then: as it is placed,
     // or once every launch due before its start is in the log (`now`: with what
     // is known).
@@ -103,8 +115,6 @@ class LaunchCapturer {
     bool launchDueBefore() const;
     // Whether the crossfade of `e` still ran where it began.
     bool fadingAtStart(const Part& part, const LaunchLogEntry& e) const;
-    // The launches of `part` up to `end`, and how long that is.
-    void list(LaunchCapture& out, const Part& part, std::int64_t end) const;
     void addFirsts(LaunchCapture& out, const Part& part) const;
     void addWithin(LaunchCapture& out, const Part& part, std::int64_t end) const;
 

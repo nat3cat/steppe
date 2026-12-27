@@ -252,6 +252,96 @@ TEST_CASE("launched clips stay on their beats when the tempo changes" *
         }
 }
 
+TEST_CASE("a tempo that leaves the song at its seconds leaves what is launched where it is" *
+          doctest::description("rt")) {
+    for (const EngineOptions& options : kExecutors)
+        for (const bool record : {false, true})
+            for (const double bpm : {90., 150.}) {
+                INFO("anticipative " << options.anticipative << ", recording " << record << ", "
+                                     << bpm << " bpm");
+                Project p;
+                barClips(p);
+                if (record) {
+                    p.run("track.add", R"({"name": "Take"})");
+                    p.run("track.set", R"({"track": "tr_3", "armed": true, "record_midi": "*"})");
+                } else {
+                    p.run("project.set", R"({"timebase": "time"})");
+                }
+                AppLive live(p, options, kBlock, 48000 * 20);
+                p.run(record ? "transport.record" : "transport.play", "{}");
+                live.until(9 * kBeat + 4800);
+                launchBoth(p);  // on beat 10
+                live.until(13 * kBeat);
+                const std::int64_t from = live.cycles * kBlock;
+                const Now before = now(p, 120);
+                CHECK(before.midi == doctest::Approx(before.beat - 10).epsilon(1e-6));
+                tempo(p, bpm);
+                // The song is at the same second, which is another beat.
+                CHECK(now(p, bpm).beat == doctest::Approx(before.beat * bpm / 120).epsilon(1e-3));
+                live.until(from + 96000);
+                const Now after = now(p, bpm);
+                // They go on from there in the new tempo, once what was rendered ahead has played.
+                const double beats = 96000 * bpm / 60 / 48000;
+                const double late = options.anticipative ? .5 * std::fabs(bpm / 120 - 1) : .01;
+                const double gone = std::remainder(after.midi - before.midi - beats, 4);
+                CHECK(std::fabs(gone) < late);
+                CHECK(std::fabs(std::remainder(after.audio - after.midi, 4)) < 2e-3);
+                // A clip launched now joins them.
+                p.run("launch.clip", R"({"clip": "cl_1"})");
+                live.until(from + 144000);
+                const Now joined = now(p, bpm);
+                CHECK(std::fabs(std::remainder(joined.audio - joined.midi, 1)) < 2e-3);
+                // Where the song begins again, all are on its beats.
+                p.run("transport.stop", "{}");
+                live.until(from + 144000 + 4800);
+                p.run("transport.seek", R"({"beat": 0})");
+                p.run("transport.play", "{}");
+                live.until(from + 192000);
+                const Now again = now(p, bpm);
+                CHECK(std::fabs(std::remainder(again.midi - again.beat, 1)) < 1e-6);
+                CHECK(std::fabs(std::remainder(again.audio - again.beat, 1)) < 2e-3);
+                const auto out = live.stop();
+                // The clip's note comes on every fourth beat: the first two from beat 10 on, and
+                // the third as far on as was left of the bar.
+                const auto notes = onsets(out, 9 * kBeat, from + 96000);
+                REQUIRE(notes.size() >= 2);
+                CHECK(std::abs(notes[0] - 10 * kBeat) < 480);
+                const double left = 4 - before.midi;
+                CHECK(std::fabs(double(notes[1] - from) - left * 60 / bpm * 48000) <
+                      (options.anticipative ? 16384 * std::fabs(120 / bpm - 1) : 0) + 480);
+            }
+}
+
+TEST_CASE("a clip launched while a tempo waits for its frame starts at its beginning" *
+          doctest::description("rt")) {
+    // Under a playrate a plan takes over on a frame a little ahead. A launch at once comes before
+    // it, in the tempo that still plays.
+    for (const EngineOptions& options : kExecutors) {
+        INFO("anticipative " << options.anticipative);
+        Project p;
+        barClips(p);
+        p.run("project.set", R"({"timebase": "time"})");
+        p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": false})");
+        AppLive live(p, options, kBlock, 48000 * 16);
+        constexpr std::int64_t beat = kBeat * 4 / 3;  // of the output
+        REQUIRE(p.app->transport().play());
+        live.until(5 * beat + 4800);
+        launchBoth(p);  // on beat 6
+        live.until(7 * beat + 9600);
+        p.run("clip.set", R"({"clip": "cl_1", "quantize": "none"})");
+        tempo(p, 90);
+        const std::int64_t from = live.cycles * kBlock;
+        p.run("launch.clip", R"({"clip": "cl_1"})");
+        live.until(from + 6 * beat);
+        CHECK(p.app->engine()->processErrors() == 0);
+        // Its note, and again a bar of 90 bpm later.
+        const auto notes = onsets(live.stop(), from - 4000, from + 6 * beat);
+        REQUIRE(notes.size() == 2);
+        CHECK(notes[0] - from < 24000);
+        CHECK(std::fabs(double(notes[1] - notes[0]) - 4 * beat * 120. / 90) < 4800);
+    }
+}
+
 TEST_CASE("a tempo change leaves a capture of launches running, on the beat where it is" *
           doctest::description("rt")) {
     for (const EngineOptions& options : kExecutors)
@@ -520,4 +610,51 @@ TEST_CASE("what a capture through new tempos lays plays what was heard" *
                 CHECK(loudest > .01);
                 CHECK(most < 1e-5);
             }
+}
+
+TEST_CASE("what a capture lays plays what was heard where tempos left the song at its seconds" *
+          doctest::description("rt")) {
+    for (const EngineOptions& options : kExecutors)
+        for (const bool loop : {false, true})
+            for (const char* audio : {"keep", "stretch"})
+                for (const bool hearAudio : {false, true}) {
+                    INFO("anticipative " << options.anticipative << ", loop " << loop << ", "
+                                         << std::string(audio) << ", audio " << hearAudio);
+                    Project p;
+                    barClips(p, p.ramp("bar.wav", 4 * kBeat), hearAudio);
+                    p.run("project.set", R"({"timebase": "time"})");
+                    const Through live = through(p, options, 0, loop, {100, 80}, audio);
+                    const auto view = p.app->captures().current();
+                    REQUIRE(view);
+                    // 7.3 beats at 120, 5.3 at 100 and 6.7 at 80.
+                    const double length = 7.3 * .5 + 5.3 * .6 + 6.7 * .75;
+                    CHECK(view->endBeat == doctest::Approx(length / .75).epsilon(1e-2));
+                    p.run("launch.commit", "{}");
+                    const auto laidOut = arrangement(p, length);
+                    const std::int64_t end = std::llround(view->endBeat * .75 * 48000);
+                    // From the last tempo on: before it a beat lasted another time.
+                    std::int64_t differ = 0;
+                    double loudest = 0;
+                    const auto from = std::llround((length - 6.7 * .75 + .4) * 48000);
+                    for (std::int64_t k = from; k < end - 300; ++k) {
+                        const double heard = double(live.heard[std::size_t(live.end - end + k)]);
+                        loudest = std::max(loudest, std::fabs(heard));
+                        if (std::fabs(heard - double(laidOut[std::size_t(k)])) > 1e-5) ++differ;
+                    }
+                    CHECK(loudest > .01);
+                    CHECK(differ < 1000);  // where a clip fades into silence, and at a loop's turn
+                    if (hearAudio) continue;
+                    // Before it what is launched begins where it did, with its note.
+                    const auto notes = onsets(laidOut, 0, from);
+                    const auto heard = onsets(live.heard, live.end - end, live.end - end + from);
+                    for (const double after : {0., 7.3 * .5 + 2 * .6}) {  // the launches of cl_1
+                        const auto note = std::ranges::upper_bound(
+                            heard, live.end - end + std::llround(after * 48000));
+                        REQUIRE(note != heard.end());
+                        CAPTURE(*note - (live.end - end));
+                        CHECK(std::ranges::any_of(notes, [&](std::int64_t k) {
+                            return std::abs(*note - (live.end - end) - k) < 300;
+                        }));
+                    }
+                }
 }

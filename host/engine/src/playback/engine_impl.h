@@ -519,6 +519,11 @@ struct Engine::Impl {
     // ...then the engine's newest, which the executors take.
     void publishPlan(std::unique_ptr<detail::Plan> plan, const model::Session& session,
                      std::optional<double> recoverySeek);
+    // What the tempo of `plan`, over the one that plays, does to what is launched where the song is
+    // left at its seconds; null where nothing is.
+    std::shared_ptr<const detail::LaunchRetime> retimeInPlace(const detail::Plan& plan,
+                                                              const model::Session& session,
+                                                              std::optional<double> recoverySeek);
     // What it plays from the disk: waits for what it will play first, while the
     // plan before it plays on, and has the renderer woken by each page.
     void prepareDisk(detail::Plan& plan);

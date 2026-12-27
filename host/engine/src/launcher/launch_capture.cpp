@@ -82,7 +82,7 @@ Status LaunchCapturer::set(bool on, std::optional<model::LaunchQuantize> quantiz
             for (const Node& n : plan->nodes)
                 if (!n.players.empty())
                     every.push_back({n.id, LaunchLogEntry::Action::Arrangement, {}, {}});
-        auto placed = launches_.placer().place(every, *quantize);
+        auto placed = launches_.placer().place(every, *quantize, launches_.besideBars(c_.epoch));
         if (!placed) return std::move(placed).error();
         // (A boundary in another epoch: a relocation is coming, so it ends now.)
         if (placed->epoch == c_.epoch && placed->songFrame > c_.startSong) {
@@ -99,6 +99,7 @@ Status LaunchCapturer::set(bool on, std::optional<model::LaunchQuantize> quantiz
 }
 
 void LaunchCapturer::endHere(std::int64_t song) {
+    settleStart(true);
     c_.endSong = song;
     c_.endedIn = playback_.sharedSession();
     c_.end.reset();
@@ -117,6 +118,7 @@ void LaunchCapturer::endWhenHeard() {
 
 void LaunchCapturer::service() {
     endWhenHeard();
+    settleStart(false);
     // A plan that keeps the pitch played while it ran: launch.commit warns; the
     // capture runs on, its render exact.
     const Plan* plan = playback_.plan();
@@ -143,8 +145,10 @@ void LaunchCapturer::retiming(const std::shared_ptr<const model::Session>& heard
                               const LoopRange& loop) {
     endWhenHeard();
     if (!running()) return;
+    settleStart(true);
     Part part = c_;
     part.endSong = heardSong();
+    part.retimes = launches_.log().retimes().size() - 1;
     part.endedIn = heard;
     const model::Session& now = *playback_.session();
     const double rate = playback_.sampleRate();
@@ -168,6 +172,39 @@ void LaunchCapturer::retiming(const std::shared_ptr<const model::Session>& heard
     c_.startSong = c_.startSample = to;
     c_.startStream = 0;
     c_.loop = loop;
+}
+
+void LaunchCapturer::retimingInPlace(const std::shared_ptr<const model::Session>& heard,
+                                     const std::shared_ptr<const LaunchRetime>& retime) {
+    endWhenHeard();
+    // (With an epoch of its own the transport ends it: relocating().)
+    if (!running() || retime->begins) return;
+    settleStart(true);
+    judgeInNote(true);
+    Part part = c_;
+    part.endedIn = heard;
+    part.retimes = launches_.log().retimes().size() - 1;
+    part.leftAtSeconds = true;
+    c_.before.push_back(std::move(part));
+    c_.cameWith = retime;
+    if (c_.end) c_.end->beat = retime->map->beatAt(retime->before->secondsAt(c_.end->beat));
+}
+
+void LaunchCapturer::settleStart(bool now) {
+    if (!c_.cameWith || !(now || c_.cameWith->taken())) return;
+    const std::int64_t at = c_.cameWith->at();
+    c_.cameWith.reset();
+    std::int64_t song = at;
+    if (const auto heard = playback_.heardSong(c_.epoch); heard && heard->looping)
+        song = countAt(static_cast<std::int64_t>(std::floor(heard->song)), heard->loopStart,
+                       {heard->loopStart, heard->loopEnd, true}, at);
+    if (song <= c_.startSong) {  // it began with it
+        c_.before.pop_back();
+        return;
+    }
+    c_.before.back().endSong = c_.startSong = song;
+    c_.startSample = at;
+    c_.startStream = 0;
 }
 
 void LaunchCapturer::songMovedBack(std::uint64_t epoch, std::int64_t by) {
@@ -354,28 +391,32 @@ std::optional<LaunchCapture> LaunchCapturer::read() {
     std::int64_t end = c_.on ? heardSong() : c_.endSong;
     if (ending()) {
         end = std::min(end, c_.end->song);
-        out.endsFrame = c_.end->song - c_.startSong;
+        out.endsFrame = c_.end->song;  // so far on its epoch's count
         out.endsBeat = c_.end->beat;
     }
-    list(out, c_, end);
-    if (c_.before.empty()) return out;
-    std::vector<LaunchCapture> parts;
-    for (const Part& part : c_.before) {
-        LaunchCapture before;
-        before.heardIn = part.endedIn;
-        before.startSample = part.startSample;
-        before.loop = part.loop;
-        list(before, part, part.endSong);
-        parts.push_back(std::move(before));
+    std::vector<Part> heard = c_.before;
+    heard.push_back(c_);
+    heard.back().endedIn = out.heardIn;
+    heard.back().endSong = end;
+    if (c_.cameWith) heard.back().startSong = INT64_MAX;
+    // The executors are ahead of the listener, who may not have come to the last tempo.
+    while (heard.size() > 1 && heard.back().startSong >= end && heard.rbegin()[1].leftAtSeconds) {
+        heard.pop_back();
+        heard.back().endSong = end;
     }
-    parts.push_back(std::move(out));
+    std::vector<HeardInTempo> parts;
+    for (const Part& part : heard) {
+        LaunchCapture& in = parts.emplace_back(out, part.leftAtSeconds).capture;
+        in.heardIn = part.endedIn;
+        in.startSample = part.startSample;
+        in.loop = part.loop;
+        in.frames = part.endSong - part.startSong;
+        if (in.endsFrame) *in.endsFrame -= part.startSong;
+        addFirsts(in, part);
+        addWithin(in, part, part.endSong);
+    }
+    if (parts.size() == 1) return std::move(parts.front().capture);
     return joined(std::move(parts), playback_.sampleRate());
-}
-
-void LaunchCapturer::list(LaunchCapture& out, const Part& part, std::int64_t end) const {
-    out.frames = end - part.startSong;
-    addFirsts(out, part);
-    addWithin(out, part, end);
 }
 
 bool LaunchCapturer::fadingAtStart(const Part& part, const LaunchLogEntry& e) const {
@@ -401,7 +442,7 @@ void LaunchCapturer::addFirsts(LaunchCapture& out, const Part& part) const {
     // frame 0: its replay crossfades as live did.
     const LaunchLog& log = launches_.log();
     const auto atStart = [&](std::size_t i) {
-        LaunchLogEntry e = log.playedIn(part.epoch, i);
+        LaunchLogEntry e = log.playedIn(part.epoch, i, part.retimes);
         e.runningFrame = 0;
         e.epoch = part.epoch;
         return e;
@@ -444,7 +485,7 @@ void LaunchCapturer::addWithin(LaunchCapture& out, const Part& part, std::int64_
         if (e.epoch != part.epoch || e.songFrame >= end) continue;
         if (log.meta(i).key >= played) out.facts.launchUnsettled = true;
         if (e.songFrame < part.startSong) continue;
-        LaunchLogEntry in = e;
+        LaunchLogEntry in = log.playedIn(part.epoch, i, part.retimes);
         in.runningFrame = e.songFrame - part.startSong;
         out.launches.push_back(in);
     }

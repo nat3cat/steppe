@@ -21,6 +21,14 @@ PerformanceClock clockOf(const LaunchCapture& c, double rate,
     return PerformanceClock(p, std::move(map));
 }
 
+// Whether `e` plays audio that is as long in `now` as it was.
+bool playsOn(const LaunchLogEntry& e, const model::Session& was, const model::Session& now) {
+    const bool plays = e.action == LaunchLogEntry::Action::Clip;
+    const model::Clip* then = plays ? was.clips.find(e.clip) : nullptr;
+    const model::Clip* clip = plays ? now.clips.find(e.clip) : nullptr;
+    return then && clip && clip->kind == model::ClipKind::Audio && then->length == clip->length;
+}
+
 class OnBeats {
   public:
     OnBeats(const LaunchCapture& c, double rate, const model::Session& now,
@@ -50,7 +58,7 @@ class OnBeats {
             const std::int64_t song = clock_.song(e.runningFrame);
             const std::int64_t into = song - e.anchorSample;
             e.runningFrame = std::min(frame(e.runningFrame), out.frames - 1);
-            if (into != 0 && playsOn(e)) {
+            if (into != 0 && playsOn(e, was_, now_)) {
                 // Audio at its own speed is as far into the clip as it was where it is first heard.
                 e.anchorSample = sample(song) - into;
                 e.anchorBeat = now_.timeMap->beatAt(double(e.anchorSample) / rate_);
@@ -75,13 +83,6 @@ class OnBeats {
         const std::int64_t length = loop_.end - loop_.start;
         const std::int64_t passes = (f - wrap) / (c_.loop.end - c_.loop.start);
         return loop_.end - start + passes * length + sample(clock_.song(f)) - loop_.start;
-    }
-    // Whether `e` plays audio that the new tempo did not stretch.
-    bool playsOn(const LaunchLogEntry& e) const {
-        const bool plays = e.action == LaunchLogEntry::Action::Clip;
-        const model::Clip* then = plays ? was_.clips.find(e.clip) : nullptr;
-        const model::Clip* clip = plays ? now_.clips.find(e.clip) : nullptr;
-        return then && clip && clip->kind == model::ClipKind::Audio && then->length == clip->length;
     }
 
     const LaunchCapture& c_;
@@ -109,18 +110,21 @@ std::int64_t countAt(std::int64_t count, std::int64_t start, const LoopRange& lo
     return count + off;
 }
 
-LaunchCapture atSeconds(LaunchCapture c, double rate,
-                        const std::shared_ptr<const time::TimeMap>& was,
-                        const std::shared_ptr<const time::TimeMap>& now) {
-    const PerformanceClock then = clockOf(c, rate, was), clock = clockOf(c, rate, now);
-    for (LaunchLogEntry& e : c.launches) {
-        const std::int64_t song = clock.song(e.runningFrame);
-        if (song != e.anchorSample)
-            e.anchorBeat += clock.beatAt(double(song)) - then.beatAt(double(song));
-        else if (sampleOfBeat(*now, e.anchorBeat, rate) != e.anchorSample)
-            e.anchorBeat = clock.beatAt(double(song));
+LaunchCapture atSeconds(const LaunchCapture& c, double rate, const model::Session& now) {
+    const PerformanceClock was = clockOf(c, rate, c.heardIn->timeMap),
+                           clock = clockOf(c, rate, now.timeMap);
+    LaunchCapture out = c;
+    for (LaunchLogEntry& e : out.launches) {
+        const auto song = double(clock.song(e.runningFrame));
+        const double beat = e.anchorBeat + (clock.beatAt(song) - was.beatAt(song));
+        const std::int64_t sample = sampleOfBeat(*now.timeMap, beat, rate);
+        const bool stays =
+            playsOn(e, *c.heardIn, now) || e.anchorSample == clock.song(e.runningFrame);
+        if (!stays) e.anchorSample = sample;
+        // (Its own beat, where that is still there: a sample's is only near it.)
+        e.anchorBeat = e.anchorSample == sample ? beat : clock.beatAt(double(e.anchorSample));
     }
-    return c;
+    return out;
 }
 
 LaunchCapture onBeats(const LaunchCapture& c, double rate, const model::Session& now,
@@ -128,29 +132,29 @@ LaunchCapture onBeats(const LaunchCapture& c, double rate, const model::Session&
     return OnBeats(c, rate, now, loop).moved();
 }
 
-LaunchCapture joined(std::vector<LaunchCapture> parts, double rate) {
-    // Each on its beats through every tempo that came after it.
+LaunchCapture joined(std::vector<HeardInTempo> parts, double rate) {
+    // Each through every tempo that came after it.
     for (std::size_t k = 0; k + 1 < parts.size(); ++k) {
-        LaunchCapture& part = parts[k];
-        const auto was = part.heardIn->timeMap;
-        part = atSeconds(std::move(part), rate, was, was);
-        for (std::size_t next = k + 1; next < parts.size(); ++next) {
-            part = onBeats(part, rate, *parts[next].heardIn, parts[next].loop);
-            part.heardIn = parts[next].heardIn;
+        LaunchCapture& part = parts[k].capture;
+        for (std::size_t j = k; j + 1 < parts.size(); ++j) {
+            const LaunchCapture& next = parts[j + 1].capture;
+            part = parts[j].leftAtSeconds ? atSeconds(part, rate, *next.heardIn)
+                                          : onBeats(part, rate, *next.heardIn, next.loop);
+            part.heardIn = next.heardIn;
         }
     }
-    LaunchCapture out = parts.back();
+    LaunchCapture out = parts.back().capture;
     out.launches.clear();
-    out.startSample = parts.front().startSample;
+    out.startSample = parts.front().capture.startSample;
     std::map<model::Id, LaunchLogEntry> plays;
     std::int64_t from = 0;  // where the part begins, in running frames of them all
     for (std::size_t k = 0; k < parts.size(); ++k) {
-        const LaunchCapture& part = parts[k];
+        const LaunchCapture& part = parts[k].capture;
         out.facts.launchUnsettled |= part.facts.launchUnsettled;
         std::int64_t to = from + part.frames;
         if (k + 1 < parts.size())
             to = std::max(from + 1, countAt(out.startSample + to, out.startSample, out.loop,
-                                            parts[k + 1].startSample) -
+                                            parts[k + 1].capture.startSample) -
                                         out.startSample);
         for (LaunchLogEntry e : part.launches) {
             const auto played = plays.find(e.track);

@@ -606,29 +606,45 @@ void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
         }
 }
 
-void retimeLaunch(Node& n, const Plan& p) SUPPLE_RT {
-    if (p.retimes.empty()) return;
-    const auto retime = [&](LaunchState& L, const std::vector<ClipPlayer>& players) SUPPLE_RT {
-        // (What a switch faded from is over: the song jumped.)
+namespace {
+void followSong(Node& n, const Plan& p, std::uint64_t epoch) SUPPLE_RT {
+    const LaunchRetimes retimes(p.retimes);
+    const auto follow = [&](LaunchState& L, const std::vector<ClipPlayer>& players) SUPPLE_RT {
         const Id clip = L.player >= 0 ? players[static_cast<std::size_t>(L.player)].clip : Id{};
-        const auto later = [](std::uint64_t epoch, const auto& r)
-                               SUPPLE_RT { return epoch < r->epoch; };
-        for (auto it = std::upper_bound(p.retimes.begin(), p.retimes.end(), L.epoch, later);
-             it != p.retimes.end(); ++it)
-            (*it)->move(clip, L.anchorSample, L.anchorBeat);
-        L.epoch = std::max(L.epoch, p.retimes.back()->epoch);
+        followTempos(retimes, std::max(epoch, L.tempo.epoch), clip, L.anchorSample, L.anchorBeat,
+                     L.tempo);
     };
-    retime(n.launch.now, n.players);
+    // A launch on its way switches at the sample it was placed at. (In another epoch it isn't.)
+    if (retimes.back()->before && n.launch.now.tempo.retimes < retimes.size())
+        for (PendingSwitch* next : {&n.launch.next, &n.launch.entry, &n.launch.warm})
+            next->action.anchorBeat = retimes.back()->beatOf(next->action.anchorSample);
+    follow(n.launch.now, n.players);
     if (n.launchUndos)
         for (std::size_t i = 0; i < n.launchUndos->count; ++i) {
             LaunchUndo& undo = n.launchUndos->records[i];
             if (undo.feed < 0)
-                retime(undo.before.now, n.players);
+                follow(undo.before.now, n.players);
             else if (n.rack)
-                retime(undo.before.now, n.rack->notes[static_cast<std::size_t>(undo.feed)].players);
+                follow(undo.before.now, n.rack->notes[static_cast<std::size_t>(undo.feed)].players);
         }
     if (n.rack)
-        for (NotesFeed& feed : n.rack->notes) retime(feed.launch, feed.players);
+        for (NotesFeed& feed : n.rack->notes) follow(feed.launch, feed.players);
+}
+}  // namespace
+
+void retimeLaunch(Node& n, const Plan& p) SUPPLE_RT {
+    if (!p.retimes.empty()) followSong(n, p, p.retimes.back()->epoch);
+}
+
+void takeTempos(const Plan& p, std::int64_t sample) SUPPLE_RT {
+    for (const auto& retime : p.retimes)
+        if (retime->before) retime->take(sample);
+}
+
+void launchesEnter(Plan& p, NodeClass cls, std::uint64_t epoch) SUPPLE_RT {
+    if (p.retimes.empty()) return;
+    for (Node& n : p.nodes)
+        if (inClass(cls, n.live)) followSong(n, p, epoch);
 }
 
 void launchWrapped(Node& n) SUPPLE_RT {

@@ -65,6 +65,8 @@ class LaunchControl {
     std::vector<Start> startsWith(model::Id track, std::int64_t pos) const;
     // What `track` plays as heard, from its newest entry; null: the arrangement.
     const LaunchLogEntry* playing(model::Id track) const;
+    // `e`, of the log, with the anchor that `epoch` plays it by.
+    LaunchLogEntry playedIn(std::uint64_t epoch, const LaunchLogEntry& e) const;
     // How many launches were made: another count, another start.
     std::uint64_t made() const { return orderNext_; }
 
@@ -101,6 +103,18 @@ class LaunchControl {
         log_.retimed(retime);
     }
     void notRetimed() { log_.notRetimed(); }
+    // The plan about to be published has another tempo, with the song left at its seconds
+    // (LaunchRetime::before).
+    void retimingInPlace(const std::shared_ptr<LaunchRetime>& retime) {
+        retime->epoch = playback_.epoch() + (retime->begins ? 1 : 0);
+        log_.retimed(retime);
+    }
+    // `plan` is published with it: what waits for a boundary that has moved is voided, for
+    // service() to place again.
+    void voidMoved(const LaunchRetime& retime, const Plan& plan);
+    // How many beats behind the song's bars the clips that play in `epoch` have theirs, since such
+    // a tempo. What is launched then joins them.
+    double besideBars(std::uint64_t epoch) const;
     // All of them, in order, for a plan.
     const std::vector<std::shared_ptr<const LaunchRetime>>& retimes() const {
         return log_.retimes();
@@ -202,8 +216,6 @@ class LaunchControl {
     void takeBackEntries();
     void takeBackSlots();
     void forgetHeardEnds();
-    // `e`, of the log, with the anchor that `epoch` plays it by.
-    LaunchLogEntry playedIn(std::uint64_t epoch, const LaunchLogEntry& e) const;
     // The newest entry of `track` heard by `played` of the running epoch; the
     // newest one after it not heard yet, if any, in `unheard`.
     const LaunchLogEntry* newestHeard(model::Id track, std::int64_t played,

@@ -252,6 +252,12 @@ void Engine::Impl::adopt(ExecutorState& x, detail::Plan* next, const AdoptArgs& 
     if (next) adoptSettle(x, *next, previous, args);
 }
 
+namespace {
+std::int64_t songSample(const detail::Plan& p, std::int64_t pos) SUPPLE_RT {
+    return p.rateEnabled ? std::llround(p.timelines[0]->position(pos)) : pos;
+}
+}  // namespace
+
 detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
                                       const AdoptArgs& args) SUPPLE_RT {
     assert(&x == &exec_[static_cast<std::size_t>(args.executor)]);
@@ -267,6 +273,13 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
         x.playing_ &&
         (!next->rateEnabled || (next->rateSeekSequence == 0 && x.stream_ == next->handAt &&
                                 x.pos_ == next->rateHandDevice));
+    // Where a tempo comes in that leaves the song at its seconds. (The live region takes the plan
+    // where the renderer did.)
+    if (previous && next && args.executor != Executor::Live)
+        detail::takeTempos(
+            *next, next->rateEnabled || !previous->rateEnabled
+                       ? songSample(*next, next->rateEnabled ? next->rateHandDevice : x.pos_)
+                       : songSample(*previous, x.pos_));
     // (a) Carry what this executor ran of the old plan.
     if (previous && next && (!args.splitOnly() || next->split)) {
         if (args.hearsDevice()) detail::carryLiveNotes(*previous, *next, cls == NodeClass::Live);
@@ -387,7 +400,7 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
     assert(&x == &exec_[static_cast<std::size_t>(args.executor)]);
     const NodeClass cls = nodeClass(args.executor);
     // (b) The leave bookkeeping: what it applied there and the listener did not
-    // hear goes back, here at the leave.
+    // hear goes back, here at the leave. What it had launched goes on in the epoch it enters.
     if (args.executor == Executor::Renderer && shared_.launch.pending())
         shared_.launch.leaveAgain(args.left, t.epoch);
     else if (args.heard)
@@ -395,6 +408,7 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
                              args.judges());
     else
         shared_.launch.leavePending(args.left, args.undos);
+    if (x.plan_) detail::launchesEnter(*x.plan_, cls, t.epoch);
     // (c) Relocate: to the seek's sample, or where the listener is. The
     // live region places itself once the renderer has placed the epoch
     // (placeLive); until then its position is the old epoch's. Nobody is

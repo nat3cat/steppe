@@ -48,14 +48,16 @@ class LaunchPlacer {
     // The epoch launches are placed in.
     std::uint64_t epoch() const { return beginning_ ? beginning_->epoch : playback_.epoch(); }
 
-    // The requests' common switch. Without a `clock`, from the current one.
+    // The requests' common switch, on a boundary that lies `beside` beats behind the song's
+    // (LaunchControl::besideBars). Without a `clock`, from the current one.
     Result<LaunchPlaced> place(std::span<const LaunchRequest> requests,
-                               model::LaunchQuantize quantize, const Clock* clock = nullptr) const;
+                               model::LaunchQuantize quantize, double beside,
+                               const Clock* clock = nullptr) const;
     // Under a playrate, while playing: the first stream frame at or after
     // `floor` whose song position, on copies of the rate timelines that will
     // play until then, reaches the boundary.
     Result<LaunchPlaced> placeOnRate(const Plan& plan, std::uint64_t epoch, std::int64_t floor,
-                                     model::LaunchQuantize quantize) const;
+                                     model::LaunchQuantize quantize, double beside = 0) const;
     // Under a playrate: the device frame of `epoch`'s stream 0, as the newest
     // plan counts them. Absent when the epoch was not heard yet and no plan was
     // prepared for it.
