@@ -379,6 +379,7 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_app.cpp
     tests/test_app_help.cpp
     tests/test_application.cpp
+    tests/test_application_ids.cpp
     tests/test_audio_device.cpp
     tests/test_browser.cpp
     tests/test_clip_laying.cpp

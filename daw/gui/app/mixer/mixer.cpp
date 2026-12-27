@@ -299,9 +299,9 @@ void Mixer::openFxRename(model::Id fx, const ui::Rect& slot) {
                 .anchor = {slot.x, slot.y, slot.w, 0},
                 .width = std::max(slot.w, 160.0f),
                 .height = 24,
-                .submit = [this, fx](const std::string& text) {
-                    return edit("fx.set", json::Value::object({{"fx", fx.str()}, {"label", text}}));
-                }});
+                .submit = about(commands_, fx, [this](model::Id to, const std::string& text) {
+                    return edit("fx.set", json::Value::object({{"fx", to.str()}, {"label", text}}));
+                })});
 }
 
 void Mixer::sync(std::chrono::steady_clock::time_point now) {

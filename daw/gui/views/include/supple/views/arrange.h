@@ -120,6 +120,15 @@ class ArrangeView : public ui::Node {
 
     // Before show() of a session in which the objects have other ids: a drag ends.
     void rename(const Selection::Renamed& now);
+    // What an id of now is called by the time it is asked for: the project may go to another branch
+    // while a prompt is open or something is in the clipboard. The app's (shell/noted_ids.h).
+    std::function<Selection::Renamed()> noteIds = [] {
+        return [](model::Id id) { return std::optional(id); };
+    };
+    // A text prompt's answer about one object, by the name it has then. Of one that isn't here
+    // that is said, and the prompt closes.
+    std::function<bool(const std::string&)> about(
+        model::Id id, std::function<bool(model::Id, const std::string&)> submit);
     // Takes the session to show (cheap: sessions share structure) and
     // updates only the affected rows/items; history hints are relative to the
     // currently displayed snapshot (forward or backward).

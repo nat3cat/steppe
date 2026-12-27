@@ -154,9 +154,11 @@ class Ruler : public ui::Node {
     double positionAt(double seconds, bool free) const;
     bool execute(const std::string& command, json::Value args);
     void rename(const std::string& stem, model::Id id, const std::string& name, ui::Point at) {
-        nameField("ruler-name", name, at, [this, stem, id](const std::string& text) {
-            return execute(stem + ".set", json::Value::object({{"id", id.str()}, {"name", text}}));
-        });
+        nameField("ruler-name", name, at,
+                  view_.about(id, [this, stem](model::Id to, const std::string& text) {
+                      return execute(stem + ".set",
+                                     json::Value::object({{"id", to.str()}, {"name", text}}));
+                  }));
     }
     // A right-click in the loop and punch rows: the ranges' menu. Anywhere in
     // the rows below them (tempo and key, region, chord, marker): the menu of

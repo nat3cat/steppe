@@ -63,6 +63,7 @@ class Inspector {
     const views::Selection& selection_;
     std::unique_ptr<InspectorPage> items_, clip_, tracks_;
     InspectorSubject shown_;
+    std::shared_ptr<void> follows_;
     ui::Node* panel_ = nullptr;
     ui::Node* swatch_ = nullptr;
     ui::Label* title_ = nullptr;

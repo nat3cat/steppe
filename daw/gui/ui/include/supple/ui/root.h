@@ -118,6 +118,8 @@ class Root {
     bool captures() const { return captured_ != nullptr; }  // a button is down on something here
     // Release focus and cancel a captured gesture inside a hidden subtree.
     void releaseWithin(const Node* subtree);
+    // The gesture alone: what is being typed there goes on.
+    void cancelWithin(const Node* subtree);
     void forget(Node* node);  // a node is going away
 
     // --- popups (popup.h): returns the content node, now owned by the overlay.
@@ -129,8 +131,8 @@ class Root {
                   Placement placement = Placement::Below, std::function<void()> onClose = {});
     void closePopup();  // the topmost
     void closePopups();
-    // Those that were opened at something, menus above all, and any over them: what they do is
-    // about that thing, which goes.
+    // The menus, and what else was opened at something, with any over them: what they offer is
+    // about that thing, which goes. A text prompt keeps what was typed.
     void closeMenus();
     bool popupOpen() const { return !popups_.empty(); }
 

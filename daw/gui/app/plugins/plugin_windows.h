@@ -105,6 +105,8 @@ class PluginWindows {
     bool dispatchFds();
     void suspendFdWatches();
     void setModelWake(Waitable source) { modelWake_ = source; }
+    // An editor stays with its effect. One of an effect that isn't on the branch goes.
+    void followIds(const NotedIds& ids);
     std::optional<Error> fdError() { return watcher_ ? watcher_->error() : watcherError_; }
 
   private:
@@ -134,7 +136,6 @@ class PluginWindows {
     bool rescale(Editor& editor);
     bool reattach(Editor& editor);  // the effect's current instance, in the same window
     void drop(std::size_t index);
-    void followIds();  // to what the project calls the effects now
     std::optional<model::Id> locked(model::Id fx) const;
     void closeLocked();
     void restoreContext() const {
@@ -143,7 +144,6 @@ class PluginWindows {
     const Platform& platform_;
     const Window* owner_ = nullptr;
     engine::EngineApp& app_;
-    NotedIds ids_{app_};
     std::vector<Editor> editors_;
     // The project and version whose frozen tracks were looked through for them.
     std::pair<std::uint64_t, std::uint64_t> lockedFor_{~std::uint64_t{0}, 0};

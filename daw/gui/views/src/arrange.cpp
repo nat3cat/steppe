@@ -214,9 +214,26 @@ void ArrangeView::mediaChanged() {
 }
 
 void ArrangeView::rename(const Selection::Renamed& now) {
-    if (root()) root()->releaseWithin(this);
+    if (root()) root()->cancelWithin(this);
     layout_.rename(now);
+    tcp_->rename(now);
     gestures_->renamePoints(now);
+    const auto renamed = [&](const Cell& cell) -> std::optional<Cell> {
+        const auto track = now(cell.track), scene = now(cell.scene);
+        return track && scene ? std::optional(Cell{*track, *scene}) : std::nullopt;
+    };
+    if (selectedCell_) selectedCell_ = renamed(*selectedCell_);
+    for (const Cell& cell : std::exchange(landing_, {}))
+        if (const auto here = renamed(cell)) landing_.push_back(*here);
+}
+
+std::function<bool(const std::string&)> ArrangeView::about(
+    model::Id id, std::function<bool(model::Id, const std::string&)> submit) {
+    return [this, id, now = noteIds(), submit = std::move(submit)](const std::string& text) {
+        if (const auto here = now(id)) return submit(*here, text);
+        if (gestures_->onNotice) gestures_->onNotice(Selection::kNotHere);
+        return true;
+    };
 }
 
 void ArrangeView::show(const model::Session& session, const std::vector<model::Change>* changes,

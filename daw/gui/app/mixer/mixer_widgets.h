@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -118,6 +119,8 @@ class NameEdit : public ui::Node {
     ui::Label* label() const { return label_; }
     bool editing() const { return editing_; }
     void start();
+    std::optional<std::string> typed() const;              // none while the name is as it was
+    void resume(const std::optional<std::string>& typed);  // start() with it, in a strip made anew
     void arrange(const ui::Canvas& canvas, const ui::Rect& r) override {
         setBounds(r);
         label_->arrange(canvas, r);

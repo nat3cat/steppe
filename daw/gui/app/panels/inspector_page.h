@@ -13,6 +13,7 @@
 
 #include "plugins/plugin_scales.h"
 #include "shell/app_actions.h"
+#include "shell/noted_ids.h"
 #include "supple/ui/forms.h"
 #include "supple/ui/node.h"
 #include "supple/ui/root.h"
@@ -78,6 +79,8 @@ class InspectorPage {
     // other things are shown now.
     void show(std::vector<model::Id> ids, bool force);
     void hide();
+    // What it shows is called otherwise now.
+    void follow(const NotedIds& ids) { ids.follow(ids_); }
     ui::Node* box() const { return box_; }
     // An edit was made (`ok`) or refused: the header follows at the next pass.
     std::function<void(bool ok)> onEdited;

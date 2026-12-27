@@ -106,6 +106,8 @@ class TcpPanel : public ui::Node {
     // Geometry stayed fixed: refresh only affected controls without rebinding.
     void updateSession(const model::Session& session, const std::set<model::Id>& tracks,
                        const std::set<model::Id>& routes);
+    // The tracks have other ids, and setSession follows. A name being typed goes on.
+    void rename(const Selection::Renamed& now);
     void refresh();  // values only (after a bus edit)
     // The modulated controls only, with the layout's live offsets (each pass
     // while they change).

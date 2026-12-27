@@ -295,7 +295,12 @@ class PopupFrame : public Node {
         const auto owner = owner_.lock();
         return !owner || owner->root() != &root || !owner->visibleInTree();
     }
-    bool anchored() const { return placement_ != Placement::Center; }
+    // A menu, wherever it is, or something else that was opened at a place: about what is there.
+    // A prompt asks for a text and finds what it is for by itself.
+    bool menu() const {
+        return dynamic_cast<PopupRows*>(content_) ||
+               (placement_ != Placement::Center && !dynamic_cast<TextField*>(content_));
+    }
     Node& content() { return *content_; }
     std::function<void()> onClose;
     std::weak_ptr<Node> restoreFocus;
@@ -372,8 +377,8 @@ Point menuRowCentre(const Node& menu, std::size_t index) {
 }
 
 void Root::closeMenus() {
-    const auto anchored = [](Node* frame) { return static_cast<PopupFrame*>(frame)->anchored(); };
-    while (std::ranges::any_of(popups_, anchored)) closePopup();
+    const auto menu = [](Node* frame) { return static_cast<PopupFrame*>(frame)->menu(); };
+    while (std::ranges::any_of(popups_, menu)) closePopup();
 }
 
 void Root::closePopups() {

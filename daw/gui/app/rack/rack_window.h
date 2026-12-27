@@ -248,8 +248,9 @@ class RackWindow final : private RackSpace::Host {
     LiveAutomation liveAutomation_{commands_};  // of plug-ins' bypasses
     FxAttention attention_{app_};               // disabled and failed plug-ins, as drawn
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
-    NotedIds ids_{app_};
-    void idsMoved();  // the objects have other ids now
+    void idsMoved(const NotedIds& ids);
+    std::shared_ptr<void> follows_ =
+        commands_.heldIds().add([this](const NotedIds& ids) { idsMoved(ids); });
     std::optional<model::Id> rack_;
     std::map<model::Id, RackSpace::View> views_;
     bool browserVisible_ = true;

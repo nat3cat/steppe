@@ -177,6 +177,7 @@ class Mixer {
     void selectStrip(model::Id id, unsigned mods);
     void update();
     void follow();  // sync without the pass's time: the session, the selection, the height
+    void idsMoved(const NotedIds& ids);
     void drag(DragView::Kind kind, const std::string& track, DragPhase phase, ui::Point p,
               const std::function<void()>& resolve);
     void dragStrip(const std::string& track, DragPhase phase, ui::Point p);
@@ -251,6 +252,8 @@ class Mixer {
     void showState(mixer_detail::FxSlot& slot, model::Id fx, const model::FxInstance& f) const;
     views::AutomatedControls automated_;
     LiveAutomation liveAutomation_{commands_};
+    std::shared_ptr<void> follows_ =
+        commands_.heldIds().add([this](const NotedIds& ids) { idsMoved(ids); });
 };
 
 }  // namespace supple::gui

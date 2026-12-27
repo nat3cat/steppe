@@ -158,8 +158,9 @@ class RoutingMatrix {
     MatrixModel model_;
     std::set<std::string> audioSplits_;  // the signals shown as an L and an R
     // What the model was read at.
-    NotedIds ids_{app_};
-    void idsMoved();  // the objects have other ids now
+    void idsMoved(const NotedIds& ids);
+    std::shared_ptr<void> follows_ =
+        commands_.heldIds().add([this](const NotedIds& ids) { idsMoved(ids); });
     std::uint64_t version_ = 0;
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
     std::uint64_t midiPreferencesRevision_ = 0;

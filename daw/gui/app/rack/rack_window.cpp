@@ -88,7 +88,7 @@ RackWindow::RackWindow(FloatingPanel& panel, AppActions& actions)
     : panel_(panel),
       actions_(actions),
       app_(actions.app()),
-      commands_(app_, actions.dispatcher(), notices_),
+      commands_(actions.commands(), notices_),
       selection_(actions.selection()),
       watchers_(app_),
       pluginParams_(app_) {
@@ -410,21 +410,20 @@ void RackWindow::show(std::optional<model::Id> rack) {
     reload();
 }
 
-void RackWindow::idsMoved() {
-    ids_.follow(rack_);
+void RackWindow::idsMoved(const NotedIds& ids) {
+    ids.follow(rack_);
     std::map<model::Id, RackSpace::View> views;
     for (const auto& [rack, view] : views_)
-        if (const auto now = ids_.now(rack)) views.emplace(*now, view);
+        if (const auto now = ids.now(rack)) views.emplace(*now, view);
     views_ = std::move(views);
-    if (capture_) ids_.follow(capture_->track);
+    if (capture_) ids.follow(capture_->track);
     if (!isOpen()) return;
     root().closeMenus();
     watchers_.set({});
-    space_->rename([&](model::Id id) { return ids_.now(id); });
+    space_->rename([&](model::Id id) { return ids.now(id); });
 }
 
 void RackWindow::sync() {
-    if (ids_.moved()) idsMoved();
     if (!isOpen()) return;
     const bool marks = attention_.poll();  // an override, a failure or a recovery
     if (app_.projectGeneration() == projectGeneration_ && app_.head().version == version_ && !marks)
@@ -967,22 +966,23 @@ void RackWindow::savePreset(std::optional<std::vector<model::Id>> modules) {
         if (const auto* m = moduleShown(modules->front())) suggestion = m->title;
     const ui::Rect b = space_->bounds();
     const ui::Rect where{b.x + b.w / 2 - 120, b.y + 12, 240, 0};
-    auto save = [this, modules](const std::string& name, bool replace) -> Result<json::Value> {
-        auto args = json::Value::object({{"rack", rack_->str()}, {"name", name}});
-        if (modules) args["modules"] = listOf(*modules);
+    auto save = [this, modules, now = noteIds(app_)](model::Id rack, const std::string& name,
+                                                     bool replace) -> Result<json::Value> {
+        auto args = json::Value::object({{"rack", rack.str()}, {"name", name}});
+        if (modules) args["modules"] = listOf(here(now, *modules));
         if (replace) args["replace"] = true;
         return commands_.tryRun("rack.preset.save", std::move(args));
     };
     openPrompt(root(), "rack.preset.name", suggestion, where,
-               [this, save, where](const std::string& name) {
-                   auto r = save(name, false);
+               about(commands_, *rack_, [this, save, where](model::Id of, const std::string& name) {
+                   auto r = save(of, name, false);
                    if (!r && r.error().code == "rack.preset_exists") {
                        root().closePopup();  // the question takes the field's place
                        root().openMenu("rack.preset.replace",
                                        {{.label = "Replace \u201c" + name + "\u201d",
                                          .run =
-                                             [this, save, name] {
-                                                 if (auto again = save(name, true); !again)
+                                             [this, save, of, name] {
+                                                 if (auto again = save(of, name, true); !again)
                                                      report(again.error());
                                                  else
                                                      presetsSaved();
@@ -997,7 +997,7 @@ void RackWindow::savePreset(std::optional<std::vector<model::Id>> modules) {
                    }
                    presetsSaved();
                    return true;
-               });
+               }));
 }
 
 void RackWindow::presetsSaved() {
@@ -1023,20 +1023,21 @@ void RackWindow::rename(model::Id module) {
     const ui::Point a = space_->toWindow({m->rect().x, m->rect().y});
     const float w = static_cast<float>(m->w * space_->view().zoom);
     openPrompt(root(), "rack.rename", saved->label.empty() ? m->title : saved->label,
-               {a.x, a.y, w, 0}, [this, module](const std::string& text) {
-                   auto args = json::Value::object({{"module", module.str()}, {"label", text}});
+               {a.x, a.y, w, 0},
+               about(commands_, module, [this](model::Id to, const std::string& text) {
+                   auto args = json::Value::object({{"module", to.str()}, {"label", text}});
                    return static_cast<bool>(exec("module.set", std::move(args)));
-               });
+               }));
 }
 
 void RackWindow::renameRack(model::Id rack) {
     const auto r = tabs_ ? tabs_->tabRect(rack) : std::nullopt;
     if (!r || !app_.head().racks.find(rack)) return;
     openPrompt(root(), "rack.tab.rename", model::rackLabel(app_.head(), rack), *r,
-               [this, rack](const std::string& text) {
-                   auto args = json::Value::object({{"rack", rack.str()}, {"name", text}});
+               about(commands_, rack, [this](model::Id to, const std::string& text) {
+                   auto args = json::Value::object({{"rack", to.str()}, {"name", text}});
                    return static_cast<bool>(exec("rack.set", std::move(args)));
-               });
+               }));
 }
 
 }  // namespace supple::gui

@@ -114,8 +114,9 @@ These hold for every drag in the arrange view, the launcher, the mixer and the
 - **A gesture commits only against what it started from.** If the project changed,
   or the points, stretch markers or automation item in hand did, the drag is
   dropped and the status line says so. It is not rebased onto the new state.
-- **A pooled row pins its track.** Panel rows are reused as the view scrolls. A
-  row that is bound to another track first ends its fader, resize or rename.
+- **A pooled row pins its track.** Panel rows are reused as the view scrolls. One
+  whose fader, height or name is in hand goes along with its track when that moves
+  to another place. A row that is bound to another track first ends them.
 - **A refusal reaches the status line** in the interface's words. Nothing changes
   and no dialog opens.
 

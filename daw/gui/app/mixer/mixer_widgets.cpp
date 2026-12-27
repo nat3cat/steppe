@@ -190,6 +190,18 @@ void NameEdit::start() {
     invalidate();
 }
 
+std::optional<std::string> NameEdit::typed() const {
+    return field_->typed() ? std::optional(field_->text()) : std::nullopt;
+}
+
+void NameEdit::resume(const std::optional<std::string>& typed) {
+    start();  // which selects the whole name
+    if (typed && typed->empty())
+        field_->onKey({.key = SDLK_BACKSPACE});
+    else if (typed)
+        field_->onText(*typed);
+}
+
 bool NameEdit::onPointer(const ui::PointerEvent& e) {
     if (e.type != ui::PointerEvent::Type::Down || e.button != 1 || e.clicks < 2 || editing_)
         return false;

@@ -2,16 +2,20 @@
 // Copyright (c) 2026 Supple Audio
 // The ids that a window holds on to while the project goes to another branch,
 // or takes one over: the same objects may have other ids there, and other
-// objects these.
+// objects these. A window that shows an object is told (HeldIds) and goes on
+// with it. What asks once, later, notes the ids when it begins (noteIds): a
+// dialog, a prompt, a clipboard, a file the user picks.
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
 #include <vector>
 
 #include "supple/engine/app.h"
+#include "supple/views/selection.h"
 
 namespace supple::gui {
 
@@ -45,5 +49,30 @@ class NotedIds {
     std::shared_ptr<const model::Session> kept_;  // that version, which the history has to keep
     model::VersionStore::Correspondence ids_;
 };
+
+// Tells the windows, all at once and before the next of them shows the head. It asks once for all
+// of them, so one that is closed costs nothing. UiCommands::heldIds() is the app's.
+class HeldIds {
+  public:
+    using Follow = std::function<void(const NotedIds& ids)>;
+    explicit HeldIds(const engine::EngineApp& app) : ids_(app) { ids_.restart(); }
+    // Calls `follow` when ids have moved, for as long as the caller keeps what it is given. What
+    // is held is to be renamed first: a field that loses the focus then writes to its object.
+    [[nodiscard]] std::shared_ptr<void> add(Follow follow);
+    // Before anything that is held is used: each pass and each event.
+    void check();
+
+  private:
+    NotedIds ids_;
+    std::vector<std::weak_ptr<Follow>> followers_;
+};
+
+// What an id of now is called by the time it is asked for. None for an object that isn't here while
+// something else has its id, and none in another project.
+views::Selection::Renamed noteIds(const engine::EngineApp& app);
+
+// Those of `noted` that are here, as they are called by then.
+std::vector<model::Id> here(const views::Selection::Renamed& now,
+                            const std::vector<model::Id>& noted);
 
 }  // namespace supple::gui

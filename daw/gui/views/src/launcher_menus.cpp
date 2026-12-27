@@ -62,10 +62,10 @@ void LauncherPane::renameClip(model::Id clip, ui::Point p) {
         *root(), {.id = "launcher-name",
                   .text = c->name,
                   .anchor = at(p),
-                  .submit = [this, clip](const std::string& text) {
-                      auto args = json::Value::object({{"clip", clip.str()}, {"name", text}});
+                  .submit = view_.about(clip, [this](model::Id to, const std::string& text) {
+                      auto args = json::Value::object({{"clip", to.str()}, {"name", text}});
                       return static_cast<bool>(view_.runLauncher("clip.set", std::move(args)));
-                  }});
+                  })});
 }
 
 void LauncherPane::openClipMenu(model::Id clip, ui::Point p) {
@@ -164,10 +164,10 @@ void LauncherHeader::renameScene(model::Id scene, ui::Point p) {
         *root(), {.id = "launcher-name",
                   .text = sc->name,
                   .anchor = at(p),
-                  .submit = [this, scene](const std::string& text) {
-                      auto args = json::Value::object({{"scene", scene.str()}, {"name", text}});
+                  .submit = view_.about(scene, [this](model::Id to, const std::string& text) {
+                      auto args = json::Value::object({{"scene", to.str()}, {"name", text}});
                       return static_cast<bool>(view_.runLauncher("scene.set", std::move(args)));
-                  }});
+                  })});
 }
 
 void LauncherHeader::openSceneMenu(model::Id scene, ui::Point p) {

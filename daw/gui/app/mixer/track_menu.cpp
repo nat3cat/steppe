@@ -177,9 +177,12 @@ void TrackMenu::bussItems(std::vector<ui::MenuItem>& items, model::Id track,
                                   .anchor = anchor,
                                   .width = 240,
                                   .height = 28,
-                                  .submit = [this, tracks, parent](const std::string& name) {
-                                      return moveTracks(tracks, parent, name, {});
-                                  }});
+                                  .submit = about(commands, parent,
+                                                  [this, tracks, now = noteIds(commands.app())](
+                                                      model::Id into, const std::string& name) {
+                                                      return moveTracks(here(now, tracks), into,
+                                                                        name, {});
+                                                  })});
     };
     items.push_back({.label = "Group into new buss…",
                      .run = group,
@@ -291,9 +294,9 @@ void TrackMenu::open(const model::Id& track, const ui::Rect& anchor,
 
 void TrackMenu::openGroups(std::vector<model::Id> tracks, const ui::Rect& anchor) const {
     std::vector<ui::MenuItem> items;
-    auto create = [this, tracks](const std::string& name) {
+    auto create = [this, tracks, now = noteIds(commands.app())](const std::string& name) {
         auto members = json::Value::array();
-        for (model::Id id : tracks) members.push_back(id.str());
+        for (model::Id id : here(now, tracks)) members.push_back(id.str());
         auto args = json::Value::object({{"name", name}, {"color", "teal"}});
         args["members"] = std::move(members);
         return commands.run("group.add", std::move(args)).has_value();
@@ -342,13 +345,14 @@ void TrackMenu::openGroup(model::Id id, std::vector<model::Id> tracks,
                          json::Value::object({{"group", id.str()}}));
         });
     add("Rename…", [this, id, name = value.name, anchor] {
-        ui::openTextPrompt(root, {.id = "group.rename",
-                                  .text = name,
-                                  .anchor = anchor,
-                                  .width = 240,
-                                  .submit = [this, id](const std::string& text) {
-                                      return setGroup(id, "name", text);
-                                  }});
+        ui::openTextPrompt(
+            root, {.id = "group.rename",
+                   .text = name,
+                   .anchor = anchor,
+                   .width = 240,
+                   .submit = about(commands, id, [this](model::Id to, const std::string& text) {
+                       return setGroup(to, "name", text);
+                   })});
     });
     add("Color…", [this, id, anchor] {
         std::vector<ui::MenuItem> colors;
@@ -454,14 +458,15 @@ void TrackMenu::openTimebase(const model::Id& track, const ui::Rect& anchor) con
 void TrackMenu::openRename(const model::Id& track, const ui::Rect& anchor) const {
     const model::Track* tr = head().tracks.find(track);
     if (!tr) return;
-    ui::openTextPrompt(root, {.id = "track.rename." + track.str(),
-                              .text = tr->name,
-                              .anchor = anchor,
-                              .width = 180,
-                              .height = 24,
-                              .submit = [this, track](const std::string& text) {
-                                  return set(track, "name", text);
-                              }});
+    ui::openTextPrompt(
+        root, {.id = "track.rename." + track.str(),
+               .text = tr->name,
+               .anchor = anchor,
+               .width = 180,
+               .height = 24,
+               .submit = about(commands, track, [this](model::Id to, const std::string& text) {
+                   return set(to, "name", text);
+               })});
 }
 
 }  // namespace supple::gui

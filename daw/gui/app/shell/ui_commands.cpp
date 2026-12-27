@@ -131,4 +131,6 @@ Status UiCommands::tryTransact(std::string_view label, const Body& body,
     return {};
 }
 
+void sayNotHere(UiCommands& commands) { commands.notices().say(views::Selection::kNotHere); }
+
 }  // namespace supple::gui

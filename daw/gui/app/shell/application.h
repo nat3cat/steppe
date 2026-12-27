@@ -229,6 +229,7 @@ class Application {
     std::vector<schema::Warning> openWarnings_;   // of one that did
     std::vector<std::filesystem::path> dropped_;  // the files of a drop in progress
     ui::Point dropAt_{};
+    std::shared_ptr<void> editorsFollow_;  // the plug-ins' windows, with their effects
     bool quit_ = false;
 };
 

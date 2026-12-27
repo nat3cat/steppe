@@ -58,7 +58,7 @@ void RackWindow::cableMenu(model::Id id, ui::Point at) {
 void RackWindow::askAmount(model::Id cable, const std::string& shown, double scale, ui::Point at) {
     openPrompt(
         root(), "rack.cable.amount", shown, {at.x, at.y, 120, 0},
-        [this, cable, scale](const std::string& typed) {
+        about(commands_, cable, [this, scale](model::Id to, const std::string& typed) {
             std::string_view number = ascii::trim(typed);
             if (number.starts_with('+')) number.remove_prefix(1);
             double v = 0;
@@ -68,8 +68,8 @@ void RackWindow::askAmount(model::Id cable, const std::string& shown, double sca
                 return false;
             }
             return static_cast<bool>(exec(
-                "cable.set", json::Value::object({{"cable", cable.str()}, {"amount", v / scale}})));
-        });
+                "cable.set", json::Value::object({{"cable", to.str()}, {"amount", v / scale}})));
+        }));
 }
 
 void RackWindow::setModule(model::Id module, const char* field, json::Value value) {

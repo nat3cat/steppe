@@ -48,7 +48,7 @@ FxWindow::FxWindow(UiCommands& commands, ui::Root& mainRoot, FloatingPanel& pane
                    std::filesystem::path favouritesFile)
     : main_(commands),
       app_(commands.app()),
-      commands_(app_, commands.dispatcher(), notices_),
+      commands_(commands, notices_),
       liveAutomation_(commands),
       panel_(panel),
       favouritesFile_(std::move(favouritesFile)),
@@ -337,7 +337,6 @@ std::string FxWindow::nameOf(model::Id fx) const { return views::objectName(app_
 void FxWindow::tick() {
     const bool replaced = app_.projectGeneration() != projectGeneration_;
     if (replaced) projectReplaced();
-    if (ids_.moved()) idsMoved();
     followPlugins();
     mainBrowser_->tick();
     sideBrowser_->tick();
@@ -374,22 +373,26 @@ void FxWindow::projectReplaced() {
     root().releaseWithin(page_);
 }
 
-void FxWindow::idsMoved() {
+void FxWindow::idsMoved(const NotedIds& ids) {
     followed_ = app_.head().fx;
     latency_.clear();
     ports_.clear();
-    ids_.follow(track_);
-    ids_.follow(selected_);
-    ids_.follow(anchor_);
-    ids_.follow(picked_);
-    ids_.follow(take_);
+    ids.follow(track_);
+    ids.follow(selected_);
+    ids.follow(anchor_);
+    ids.follow(picked_);
+    ids.follow(take_);
+    if (params_) params_->follow(ids);
     gesture_.clear();
     touchedSerial_ = ~std::uint64_t{0};  // the last touched parameter's name
     if (!page_) return;
     root().closeMenus();
-    if (!ids_.now(presetFx_)) presetPrompt_->dismiss();
-    ids_.follow(presetFx_);
-    root().releaseWithin(page_);
+    if (!ids.now(presetFx_)) presetPrompt_->dismiss();
+    ids.follow(presetFx_);
+    root().cancelWithin(page_);
+    // The chain's nodes are named by the effects, so the focus would go to another one. A value
+    // being typed on the other tab stays, as its effect does.
+    if (tab_ == Tab::Chain) root().releaseWithin(body_);
     refresh();
 }
 

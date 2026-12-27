@@ -44,6 +44,8 @@ class ParamPanel {
     void openHostMenu(model::Id fx, const std::string& param, ui::Point at);
     void clear();  // the rows are gone
     model::Id fx() const { return fx_; }
+    // The effect the rows are of is called otherwise now.
+    void follow(const NotedIds& ids) { ids.follow(fx_); }
     // Call each pass: the controls show what a drawn curve plays, and the
     // modulatable sliders their live values (telemetry). Redraws only what moves.
     void tickLive();

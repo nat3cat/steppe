@@ -115,7 +115,6 @@ class FxWindow {
     // before the next frame's regular tick.
     void syncProject() {
         if (app_.projectGeneration() != projectGeneration_) return tick();
-        if (ids_.moved()) idsMoved();
         followPlugins();
     }
     void refresh();
@@ -174,9 +173,9 @@ class FxWindow {
     void showTouched();  // the last touched parameter
     void showLatencies();
     void projectReplaced();  // its ids are other things now
-    void idsMoved();         // the objects have other ids now
-    void followPlugins();    // drops what was made for a plug-in its effect no longer holds
-    void followRacks();      // the Rack devices' knobs follow their Macros
+    void idsMoved(const NotedIds& ids);
+    void followPlugins();  // drops what was made for a plug-in its effect no longer holds
+    void followRacks();    // the Rack devices' knobs follow their Macros
     // --- the chain page
     void buildChain(ui::Node& body);
     void buildRacks(ui::Node& body);
@@ -294,7 +293,8 @@ class FxWindow {
     model::IdMap<model::FxInstance> followed_;  // the effects from the last refresh
     std::uint64_t shownVersion_ = ~std::uint64_t{0};
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
-    NotedIds ids_{app_};
+    std::shared_ptr<void> follows_ =
+        commands_.heldIds().add([this](const NotedIds& ids) { idsMoved(ids); });
 };
 
 }  // namespace supple::gui

@@ -62,6 +62,8 @@ class Selection {
     // The project's objects have other ids from here on, those that `now` gives; none: that one
     // isn't there.
     using Renamed = std::function<std::optional<model::Id>(model::Id)>;
+    // Said where that is none, to somebody who asked for something with it.
+    static constexpr const char* kNotHere = "What this was about isn't here any more.";
     void rename(const Renamed& now);
     // Drops what `session` no longer holds, and what is on a track that
     // `hidden` says cannot be seen.

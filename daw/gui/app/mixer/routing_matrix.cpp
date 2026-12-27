@@ -71,7 +71,7 @@ RoutingMatrix::RoutingMatrix(FloatingPanel& panel, AppActions& actions)
     : panel_(panel),
       actions_(actions),
       app_(actions.app()),
-      commands_(app_, actions.dispatcher(), notices_) {
+      commands_(actions.commands(), notices_) {
     notices_.onError = [this](const std::string& text) { say(text); };
     // What an edit did besides, such as a modulation route it removed: here
     // and in the main window.
@@ -314,14 +314,14 @@ Status RoutingMatrix::reload() {
     return {};
 }
 
-void RoutingMatrix::idsMoved() {
+void RoutingMatrix::idsMoved(const NotedIds& ids) {
     // A strip or a module, with a side ("tr_3:L"), or a device's port. One that isn't here leaves
     // a name that no line has.
     const auto renamed = [&](const std::string& name) {
         const auto end = std::min(name.find(':'), name.size());
         const auto id = model::Id::parse(std::string_view(name).substr(0, end));
         if (!id) return name;
-        const auto now = ids_.now(*id);
+        const auto now = ids.now(*id);
         return now ? now->str() + name.substr(end) : std::string();
     };
     const auto cell = [&](const Cell& c) {
@@ -342,7 +342,6 @@ void RoutingMatrix::idsMoved() {
 }
 
 void RoutingMatrix::sync() {
-    if (ids_.moved()) idsMoved();
     if (!isOpen()) return;
     if (app_.projectGeneration() != projectGeneration_ || app_.head().version != version_ ||
         app_.midiPreferencesRevision() != midiPreferencesRevision_ ||

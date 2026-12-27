@@ -108,21 +108,29 @@ void Root::cancelCapture() {
     }
 }
 
+namespace {
+bool within(const Node* node, const Node* subtree) {
+    for (; node; node = node->parent())
+        if (node == subtree) return true;
+    return false;
+}
+}  // namespace
+
+void Root::cancelWithin(const Node* subtree) {
+    Dispatch dispatch(*this);
+    if (subtree && within(captured_, subtree)) cancelCapture();
+}
+
 void Root::releaseWithin(const Node* subtree) {
     Dispatch dispatch(*this);
     if (!subtree) return;
-    auto within = [&](const Node* node) {
-        for (; node; node = node->parent())
-            if (node == subtree) return true;
-        return false;
-    };
-    if (within(captured_)) cancelCapture();  // a hidden control takes no more of its drag
-    if (within(hovered_)) {
+    cancelWithin(subtree);  // a hidden control takes no more of its drag
+    if (within(hovered_, subtree)) {
         auto* previous = std::exchange(hovered_, nullptr);
         previous->invalidate();
         previous->onHover(false);
     }
-    if (within(focused_)) focus(nullptr);
+    if (within(focused_, subtree)) focus(nullptr);
 }
 
 Root::OverlayHandle::OverlayHandle(OverlayHandle&& other) noexcept

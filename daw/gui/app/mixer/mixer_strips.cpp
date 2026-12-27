@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -68,9 +69,13 @@ void Mixer::rebuild(bool keepLists) {
     // at the end of a long chain is still in view after it); a new project's
     // lists start at their tops.
     std::map<std::string, float> scrolls;
+    std::optional<std::pair<model::Id, std::optional<std::string>>> renaming;  // a name being typed
     if (keepLists)
-        for (const Strip& st : strips_)
+        for (const Strip& st : strips_) {
             scrolls[st.track] = static_cast<FxList*>(st.chain)->scroll();
+            if (const auto* name = static_cast<NameEdit*>(st.rename); name->editing())
+                renaming = {st.id, name->typed()};
+        }
     for (const Strip& s : strips_) meters_.detach(s.meter);
     strips_.clear();
     vcaStrips_.clear();
@@ -86,6 +91,21 @@ void Mixer::rebuild(bool keepLists) {
         if (e.value->vca) addVcaStrip(e.id, *e.value);
     root_.relayout();
     root_.damageAll();
+    for (const Strip& st : strips_)
+        if (renaming && st.id == renaming->first)
+            static_cast<NameEdit*>(st.rename)->resume(renaming->second);
+}
+
+// The strips' controls hold the ids, so they are made again, before anything reaches one.
+void Mixer::idsMoved(const NotedIds& ids) {
+    if (!panel_) return;
+    root_.cancelWithin(panel_);
+    for (Strip& st : strips_) {
+        ids.follow(st.id);
+        st.track = st.id.str();
+    }
+    displayed_.reset();
+    follow();
 }
 
 std::unique_ptr<StripFrame> Mixer::makeFrame(Strip& st, const std::string& nodeId,

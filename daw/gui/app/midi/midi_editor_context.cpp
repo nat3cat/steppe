@@ -147,9 +147,13 @@ void MidiEditor::editContextChord(double beat, ui::Point at) {
         return chord ? chord->symbol : std::string();
     };
     // The field writes chord.set {at, symbol}: here a point of the context.
-    host.run = [this, item = state_.item](const std::string& command, json::Value args) {
+    host.run = [this, same = sameItem()](const std::string& command, json::Value args) {
         const auto owner = contextOwner();
-        if (command != "chord.set" || !owner || state_.item != item) return false;
+        if (command != "chord.set" || !same()) {
+            sayNotHere(commands_);
+            return false;
+        }
+        if (!owner) return false;
         const auto place = contextLandingAt(args["at"].asDouble());
         if (!place) return false;
         ContextPoint chord;
@@ -181,14 +185,17 @@ void MidiEditor::editContextKey(double beat, ui::Point at) {
         {.id = "midi-key-field",
          .text = key ? model::keyWords(*key) : "C major",
          .anchor = {at.x, at.y, 1, 1},
-         .submit = [this, item = state_.item, place = *place](const std::string& typed) {
+         .submit = [this, same = sameItem(), place = *place](const std::string& typed) {
              const auto parts = views::splitKeyText(typed);
              if (!parts) {
                  notices().error("Key: '" + typed +
                                  "' is not a key: a tonic and a scale, Eb major or F# dorian");
                  return false;
              }
-             if (state_.item != item) return false;
+             if (!same()) {
+                 sayNotHere(commands_);
+                 return true;
+             }
              ContextPoint point;
              point.type = ContextType::Key;
              point.beat = place;

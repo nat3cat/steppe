@@ -81,6 +81,13 @@ the session, serves what plug-ins ask of the main thread and shows their editors
   and pending answers that belonged to the old project are dropped. "same-version
   project replacement resnapshots the arrange" and "project replacement clears the
   item clipboard" hold this.
+- **A merge or another branch can give an object another id, and its id to something
+  else.** A window that holds ids is told of it (`HeldIds` in
+  `daw/gui/app/shell/noted_ids.h`) before anything shows the new head, and goes on with
+  the same objects: drags end, menus close, and what is being typed stays. A prompt, a
+  dialog or a clipboard notes the ids when it begins (`noteIds`) and asks for the
+  present ones when it writes. For an object that isn't there it says so and writes
+  nothing. `daw/gui/tests/test_application_ids.cpp` holds this.
 - The branch's name can change without its version. What shows the branch compares
   that too.
 - Within one project, what changed comes from the change list or from comparing

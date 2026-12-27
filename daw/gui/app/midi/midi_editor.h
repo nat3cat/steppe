@@ -241,8 +241,11 @@ class MidiEditor {
     const views::Selection& selected_;
     RollState state_;
     std::string lastItem_;  // the item opened last (ui.midi.toggle reopens it)
-    NotedIds ids_{app_};
-    void idsMoved();  // the objects have other ids now
+    void idsMoved(const NotedIds& ids);
+    // For a field that answers later: whether the item of now is the open one still.
+    std::function<bool()> sameItem() const;
+    std::shared_ptr<void> follows_ =
+        commands_.heldIds().add([this](const NotedIds& ids) { idsMoved(ids); });
     // What the version last read called the item, and what its take is called now.
     std::string readItem_;
     std::optional<model::Id> readTake_;

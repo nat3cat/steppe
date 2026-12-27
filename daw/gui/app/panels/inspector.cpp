@@ -134,7 +134,16 @@ InspectorSubject inspectorSubject(const model::Session& s, const views::Selectio
 }
 
 Inspector::Inspector(ui::Root& root, AppActions& actions)
-    : root_(root), actions_(actions), app_(actions.app()), selection_(actions.selection()) {}
+    : root_(root),
+      actions_(actions),
+      app_(actions.app()),
+      selection_(actions.selection()),
+      // The same things under other names: a field being typed in goes on, and is written to them.
+      follows_(actions.commands().heldIds().add([this](const NotedIds& ids) {
+          ids.follow(shown_.ids);
+          for (InspectorPage* page : {items_.get(), clip_.get(), tracks_.get()})
+              if (page) page->follow(ids);
+      })) {}
 
 Inspector::~Inspector() = default;
 

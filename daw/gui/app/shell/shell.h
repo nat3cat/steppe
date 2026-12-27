@@ -126,7 +126,7 @@ class Shell {
     peaks::PeakService& peaks_;
     MeterFeed& meters_;
     StripMenus::InputsSource inputsSource_;
-    NotedIds ids_{app_};
+    std::shared_ptr<void> follows_;
     std::uint64_t shownVersion_ = ~std::uint64_t{0};
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
     // From build():

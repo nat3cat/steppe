@@ -31,7 +31,13 @@ Shell::Shell(UiCommands& commands, views::Selection& selection, std::string stat
       status_(std::move(status)),
       peaks_(peaks),
       meters_(meters),
-      inputsSource_(std::move(inputs)) {}
+      inputsSource_(std::move(inputs)),
+      follows_(commands.heldIds().add([this](const NotedIds& ids) {
+          const auto now = [&](model::Id id) { return ids.now(id); };
+          if (root_) root_->closeMenus();
+          selection_.rename(now);
+          if (arrange_) arrange_->rename(now);
+      })) {}
 
 Shell::~Shell() {
     if (transport_ && transport_->masterMeter()) meters_.detach(transport_->masterMeter());
@@ -113,6 +119,7 @@ void Shell::buildArrange(ui::Node& body, AppActions& actions) {
     empty_ = &arrange_->lanes().add(emptyArrangement(actions, [this] { addStrip("channel"); }));
     // The timeline's gestures (item drags, envelope points, the item and take
     // menus): a refusal goes to the status line, as does a comp's warning.
+    arrange_->noteIds = [this] { return noteIds(app_); };
     views::ItemGestures& gestures = arrange_->gestures();
     gestures.projectGeneration = [this] { return app_.projectGeneration(); };
     gestures.onError = [this](const Error& e) { commands_.notices().error(e); };
@@ -289,12 +296,7 @@ bool Shell::showProject() {
     const bool replaced = app_.projectGeneration() != projectGeneration_;
     if (replaced && transport_->masterMeter()) transport_->masterMeter()->reset();
     selection_.follow(app_.projectGeneration());
-    if (ids_.moved()) {
-        const auto now = [&](model::Id id) { return ids_.now(id); };
-        root_->closeMenus();
-        selection_.rename(now);
-        arrange_->rename(now);
-    }
+    commands_.heldIds().check();
     if (!replaced && s.version == shownVersion_) return false;
     // A folded track must not remain a target of Delete or a selection edit.
     auto hidden = [&](model::Id id) {

@@ -33,6 +33,10 @@ class MidiEventList {
     MidiEventList(ui::Root& root, MidiEditor& editor, engine::EngineApp& app);
     std::unique_ptr<ui::Node> build();
     void sync();
+    // The item listed is called otherwise now.
+    void follow(const std::string& before, const std::string& now) {
+        if (item_ == before) item_ = now;
+    }
     void activate(bool shown);
     void cancel();
     RowText rowText(std::size_t row) const;

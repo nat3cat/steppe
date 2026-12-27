@@ -218,17 +218,21 @@ void MidiEventList::sync() {
     // Rows sit on the roll's axis, so a looped item's events show where
     // they play; writes take frameShift_ off for midi.edit's item beats.
     const double shift = source ? rollFrameShift(*owner) : 0;
+    // What the rows below are made from: another edit of the take leaves them, and a cell being
+    // typed in.
     const bool same = app_.projectGeneration() == projectGeneration_ &&
-                      item_ == editor_.state().item && source && take == take_ &&
-                      source == source_ && shift == frameShift_;
+                      item_ == editor_.state().item && source && source_ &&
+                      (source == source_ || source->sequence == source_->sequence) &&
+                      take->playrate == take_->playrate &&
+                      take->startOffset == take_->startOffset && shift == frameShift_;
     version_ = s.version;
+    take_ = std::move(take);
+    source_ = std::move(source);
     if (columns_) columns_->invalidate();  // "written" comes and goes with following
-    if (same) return;  // another edit leaves the rows, and a cell being typed in
+    if (same) return;
     cancel();
     item_ = editor_.state().item;
     projectGeneration_ = app_.projectGeneration();
-    take_ = std::move(take);
-    source_ = std::move(source);
     frameShift_ = shift;
     rows_.clear();
     selectedCc_.clear();

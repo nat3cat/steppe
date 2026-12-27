@@ -363,6 +363,8 @@ void Application::joinWindows() {
     shell.showCrashReport = [this](const std::string& incident) {
         help.crashReports().open(incident);
     };
+    editorsFollow_ =
+        commands.heldIds().add([this](const NotedIds& ids) { editors.followIds(ids); });
     editors.setModelWake(modelLoop.waitable());
     editors.setOwner(mainWindow.window.get());
     editors.onError = [this](const Error& error) { notices.error(error); };
@@ -653,7 +655,10 @@ void Application::joinLoop() {
                    return panel->isOpen() && panel->root().captures();
                });
     };
-    loop.beforeInput = [this] { fx.syncProject(); };
+    loop.beforeInput = [this] {
+        commands.heldIds().check();
+        fx.syncProject();
+    };
     loop.onEvent = [this](const SDL_Event& event) { return windowEvent(event); };
 
     loop.add(

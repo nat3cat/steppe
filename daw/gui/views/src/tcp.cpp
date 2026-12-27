@@ -141,6 +141,12 @@ class TcpPanel::Row : public ui::Node {
     bool bound() const { return track_.has_value(); }
     void startRename();  // the name becomes an edit field
     void cancelGestures();
+    void rename(const Selection::Renamed& now);
+    // Whether a drag or a name being typed here belongs to `track`.
+    bool holds(model::Id track) const {
+        return track_ == track &&
+               (dragTrack_ == track || renameTrack_ == track || resizeTrack_ == track);
+    }
     const model::Id& track() const { return *track_; }
     ui::Node* control(std::string_view what) const;
     // The control under `p` that MIDI learn can bind, as track `learn` names it.
@@ -502,6 +508,14 @@ const char* TcpPanel::Row::learnableAt(ui::Point p) const {
     for (const auto& [node, param] : controls)
         if (node->visible && node->bounds().contains(p)) return param;
     return nullptr;
+}
+
+void TcpPanel::Row::rename(const Selection::Renamed& now) {
+    const auto here = now(*track_);
+    if (!here) return unbind();
+    track_ = here;
+    for (auto* held : {&dragTrack_, &renameTrack_, &resizeTrack_})
+        if (*held) *held = now(**held);
 }
 
 void TcpPanel::Row::unbind() {
@@ -1273,6 +1287,20 @@ void TcpPanel::refreshLevels(const AutomatedControls& before) {
             row->showLevels(session_);
 }
 
+void TcpPanel::rename(const Selection::Renamed& now) {
+    if (reorder_) endReorder(false);
+    cancelSend();
+    // The lanes' headers are bound again when the session is shown. A row is kept, as somebody may
+    // be typing its name.
+    for (EnvRow* row : envRows_) row->unbind();
+    for (Row* row : rows_) {
+        if (!row->bound()) continue;
+        if (cb_.meterHidden) cb_.meterHidden(meterOf(row));
+        row->rename(now);
+        if (row->bound() && cb_.meterShown) cb_.meterShown(row->track().str(), meterOf(row));
+    }
+}
+
 void TcpPanel::refresh() {
     for (Row* row : rows_)
         if (row->bound()) row->refresh(session_);
@@ -1308,6 +1336,13 @@ void TcpPanel::bindRows() {
     }
     while (rows_.size() < shownRows.size())
         rows_.push_back(&rowsHost_->emplace<Row>(*this, rows_.size()));
+    // The row that somebody drags or types a name in goes along with its track.
+    for (std::size_t i = 0; i < shownRows.size(); ++i) {
+        const model::Id track = layout_.rows()[shownRows[i]].track;
+        const auto held =
+            std::ranges::find_if(rows_, [&](const Row* row) { return row->holds(track); });
+        if (held != rows_.end()) std::swap(rows_[i], *held);
+    }
     for (std::size_t i = 0; i < rows_.size(); ++i) {
         Row* row = rows_[i];
         if (i >= shownRows.size()) {  // scrolled away: release the meter, keep the node

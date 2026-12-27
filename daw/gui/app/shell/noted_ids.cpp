@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "shell/noted_ids.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace supple::gui {
@@ -35,6 +36,55 @@ void NotedIds::follow(std::vector<model::Id>& noted) const {
     for (const model::Id id : noted)
         if (const auto here = now(id)) out.push_back(*here);
     noted = std::move(out);
+}
+
+std::shared_ptr<void> HeldIds::add(Follow follow) {
+    auto held = std::make_shared<Follow>(std::move(follow));
+    followers_.push_back(held);
+    return held;
+}
+
+void HeldIds::check() {
+    if (!ids_.moved()) return;
+    std::erase_if(followers_, [](const auto& follower) { return follower.expired(); });
+    // One may close another, or write what was typed in it.
+    const auto followers = followers_;
+    for (const auto& follower : followers)
+        if (const auto follow = follower.lock()) (*follow)(ids_);
+}
+
+namespace {
+
+// The history keeps the version while somebody may ask.
+struct Note {
+    const engine::EngineApp& app;
+    const std::uint64_t project = app.projectGeneration(), version = app.head().version;
+    const std::shared_ptr<const model::Session> kept = app.versions().pin(version);
+    std::uint64_t asked = version;  // the head that `ids` is for
+    model::VersionStore::Correspondence ids = {};
+
+    std::optional<model::Id> now(model::Id id) {
+        if (app.projectGeneration() != project) return std::nullopt;
+        const model::Session& head = app.head();
+        if (head.version == version) return id;
+        if (std::exchange(asked, head.version) != head.version)
+            ids = app.versions().correspondence(version);
+        return ids.now(head, id);
+    }
+};
+
+}  // namespace
+
+views::Selection::Renamed noteIds(const engine::EngineApp& app) {
+    return [note = std::make_shared<Note>(app)](model::Id id) { return note->now(id); };
+}
+
+std::vector<model::Id> here(const views::Selection::Renamed& now,
+                            const std::vector<model::Id>& noted) {
+    std::vector<model::Id> out;
+    for (const model::Id id : noted)
+        if (const auto to = now(id)) out.push_back(*to);
+    return out;
 }
 
 }  // namespace supple::gui
