@@ -79,7 +79,7 @@ struct ProcessBlock {
     std::uint32_t frames = 0;
     std::span<const Event> events;         // sorted by time
     const Transport* transport = nullptr;  // null: no transport info
-    std::int64_t steadyTime = -1;          // sample counter, or -1
+    std::int64_t steadyTime = -1;          // the place in the song in samples, or -1
 };
 
 // Events the plugin emits in process() or params.flush(). Flags retain CLAP's

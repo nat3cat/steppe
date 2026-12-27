@@ -195,6 +195,13 @@ const clap_event_transport_t* ClapBackend::transportOf(const ProcessBlock& block
     return &to;
 }
 
+std::int64_t ClapBackend::steadyTime(const ProcessBlock& block) SUPPLE_RT {
+    if (block.steadyTime < 0) return -1;
+    const std::int64_t at = std::max(steadyFrom_, block.steadyTime);
+    steadyFrom_ = at + block.frames;
+    return at;
+}
+
 Instance::ProcessResult ClapBackend::process(const ProcessBlock& block,
                                              OutputEvents* out) SUPPLE_RT {
     const ClapAudioThread scope;
@@ -204,7 +211,7 @@ Instance::ProcessResult ClapBackend::process(const ProcessBlock& block,
     for (const host::Event& event : block.events) addEvent(event, block.frames);
 
     clap_process_t p{};
-    p.steady_time = block.steadyTime;
+    p.steady_time = steadyTime(block);
     p.frames_count = block.frames;
     p.transport = transportOf(block);
     p.in_events = &inEvents_;
@@ -275,6 +282,7 @@ void ClapBackend::stopProcessing() SUPPLE_RT {
 void ClapBackend::reset() SUPPLE_RT {
     const ClapAudioThread scope;
     unheardFor_ = 0;
+    steadyFrom_ = 0;
     plugin_->reset(plugin_);
 }
 

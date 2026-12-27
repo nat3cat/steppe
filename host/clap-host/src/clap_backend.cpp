@@ -241,6 +241,7 @@ Status ClapBackend::activate(const Activation& how) {
     active_ = true;
     delay_ = latency();
     unheardFor_ = 0;
+    steadyFrom_ = 0;
     return okStatus();
 }
 

@@ -692,6 +692,43 @@ TEST_CASE("a plug-in is asleep once it is quiet or its tail is over, where it sa
     }
 }
 
+TEST_CASE("a CLAP plug-in's sample counter goes back only when it is reset") {
+    setBridgeExecutable(BRIDGE_PATH);
+    const auto info = nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge");
+    for (const bool isolated : {false, true}) {
+        CAPTURE(isolated);
+        const auto instance = requireValue(Instance::create(info, {}, isolated));
+        REQUIRE(instance->loadState(std::array<std::uint8_t, 4>{23, 0, 0, 0}));
+        activateAndStart(*instance);
+        Audio audio;
+        std::array<OutputEvent, 8> events;
+        OutputEvents out{events};
+        // What a block of 64 frames at this place of the song gave it.
+        const auto at = [&](std::int64_t place) {
+            ProcessBlock b = audio.block();
+            b.steadyTime = place;
+            out.clear();
+            REQUIRE(instance->process(b, &out));
+            REQUIRE(out.count == 1);
+            return std::int64_t(events[0].value);
+        };
+        CHECK(at(1000) == 1000);
+        CHECK(at(1064) == 1064);
+        CHECK(at(5000) == 5000);  // moved ahead
+        CHECK(at(200) == 5064);   // a loop's start, or the playhead moved back
+        CHECK(at(200) == 5128);   // and stopped there
+        CHECK(at(5192) == 5192);
+        CHECK(at(-64) == -1);  // the song hasn't begun: CLAP has no such time
+        CHECK(at(0) == 5256);
+        instance->reset();
+        CHECK(at(200) == 200);
+        stopAndDeactivate(*instance);
+        activateAndStart(*instance);
+        CHECK(at(0) == 0);
+        stopAndDeactivate(*instance);
+    }
+}
+
 TEST_CASE("a destroyed bridged instance is not named by the next ACK") {
     setBridgeExecutable(BRIDGE_PATH);
     auto process = requireValue(createBridgeProcess());

@@ -1433,6 +1433,7 @@ clap_process_status CLAP_ABI edgeProcess(const clap_plugin_t* pl, const clap_pro
     }
     const bool rests = E(pl)->config[0] == 11 || E(pl)->config[0] == 21 || E(pl)->config[0] == 22;
     if (rests) param.value = calls;
+    if (E(pl)->config[0] == 23) param.value = double(p->steady_time);
     if (E(pl)->config[0] == 13) {
         param.note_id = 4;
         param.port_index = 1;
