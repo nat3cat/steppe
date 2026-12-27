@@ -47,8 +47,8 @@ void launchRelocated(Node& n) SUPPLE_RT;
 // A plan swap: what the channel plays carries by clip id; a clip the new
 // plan lacks (or a node with no players) returns it to the arrangement.
 void carryLaunch(const Node& old, Node& n) SUPPLE_RT;
-// After it, where `p` came with another tempo and the song on the same beat
-// (Plan::retimed): what `n` plays, or would again, keeps its beat as well.
+// Each tempo of `p` that came after what `n` plays, or would again, was launched moves its anchor
+// (Plan::retimes): after a plan swap, and after a launch of an epoch before.
 void retimeLaunch(Node& n, const Plan& p) SUPPLE_RT;
 // --- Launches applied ahead of the listener ---
 

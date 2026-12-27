@@ -8,11 +8,12 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <utility>
 #include <vector>
 
+#include "launcher/launch_retime.h"
 #include "supple/engine/launch.h"
 #include "supple/model/objects.h"
-#include "supple/time/timeline.h"
 
 namespace supple::engine::detail {
 
@@ -47,11 +48,13 @@ class LaunchLog {
     void settle(std::size_t i) { metas_[i].settled = true; }
     // The song's running count in `epoch` is `by` less from now on.
     void songMovedBack(std::uint64_t epoch, std::int64_t by);
-    // From `epoch` on the song has the tempo of `map` at `rate`, and stayed on its beat there.
-    void retimed(std::uint64_t epoch, std::shared_ptr<const time::TimeMap> map, double rate);
-    void notRetimed() { retimed_.pop_back(); }  // takes the last one back
-    // Entry `i` as `epoch`, its own or a later one, plays it: on the anchor's beat, whose sample a
-    // new tempo has moved.
+    void retimed(std::shared_ptr<const LaunchRetime> retime) {
+        retimes_.push_back(std::move(retime));
+    }
+    void notRetimed() { retimes_.pop_back(); }  // takes the last one back
+    const std::vector<std::shared_ptr<const LaunchRetime>>& retimes() const { return retimes_; }
+    // Entry `i` as `epoch`, its own or a later one, plays it: with the anchor where the tempos that
+    // came since have moved it.
     LaunchLogEntry playedIn(std::uint64_t epoch, std::size_t i) const;
     // The entries of the launch slot `slot` held in `generation`: heard.
     void settleSlot(int slot, std::uint64_t generation);
@@ -63,13 +66,8 @@ class LaunchLog {
 
   private:
     std::vector<LaunchLogEntry> entries_;
-    std::vector<Meta> metas_;  // beside each entry
-    struct Retimed {
-        std::uint64_t epoch = 0;
-        std::shared_ptr<const time::TimeMap> map;
-        double rate = 0;
-    };
-    std::vector<Retimed> retimed_;  // by epoch
+    std::vector<Meta> metas_;                                   // beside each entry
+    std::vector<std::shared_ptr<const LaunchRetime>> retimes_;  // by epoch
 };
 
 }  // namespace supple::engine::detail

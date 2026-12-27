@@ -607,19 +607,28 @@ void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
 }
 
 void retimeLaunch(Node& n, const Plan& p) SUPPLE_RT {
-    const auto sampleOf = [&](double beat) SUPPLE_RT {
-        return time::samplesAt(p.timeMap->secondsAt(beat), p.rate);
+    if (p.retimes.empty()) return;
+    const auto retime = [&](LaunchState& L, const std::vector<ClipPlayer>& players) SUPPLE_RT {
+        // (What a switch faded from is over: the song jumped.)
+        const Id clip = L.player >= 0 ? players[static_cast<std::size_t>(L.player)].clip : Id{};
+        const auto later = [](std::uint64_t epoch, const auto& r)
+                               SUPPLE_RT { return epoch < r->epoch; };
+        for (auto it = std::upper_bound(p.retimes.begin(), p.retimes.end(), L.epoch, later);
+             it != p.retimes.end(); ++it)
+            (*it)->move(clip, L.anchorSample, L.anchorBeat);
+        L.epoch = std::max(L.epoch, p.retimes.back()->epoch);
     };
-    const auto retime = [&](LaunchState& L) SUPPLE_RT {
-        L.anchorSample = sampleOf(L.anchorBeat);
-        L.fadeAnchorSample = sampleOf(L.fadeAnchorBeat);
-    };
-    retime(n.launch.now);
+    retime(n.launch.now, n.players);
     if (n.launchUndos)
-        for (std::size_t i = 0; i < n.launchUndos->count; ++i)
-            retime(n.launchUndos->records[i].before.now);
+        for (std::size_t i = 0; i < n.launchUndos->count; ++i) {
+            LaunchUndo& undo = n.launchUndos->records[i];
+            if (undo.feed < 0)
+                retime(undo.before.now, n.players);
+            else if (n.rack)
+                retime(undo.before.now, n.rack->notes[static_cast<std::size_t>(undo.feed)].players);
+        }
     if (n.rack)
-        for (NotesFeed& feed : n.rack->notes) retime(feed.launch);
+        for (NotesFeed& feed : n.rack->notes) retime(feed.launch, feed.players);
 }
 
 void launchWrapped(Node& n) SUPPLE_RT {

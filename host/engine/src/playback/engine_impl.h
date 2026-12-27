@@ -686,7 +686,6 @@ struct Engine::Impl {
         std::thread renderer_;
         std::optional<double> rateSeekTarget_;
         std::optional<LoopRange> rateLoopTarget_;
-        bool retimes_ = false;  // loadOnBeats: the plan it makes comes with a seek to the same beat
         detail::Plan* ratePreparedTail_ = nullptr;  // control thread only
         std::uint64_t rateReseekServiced_ = 0;      // control thread only
         bool rateDeferred_ = false;

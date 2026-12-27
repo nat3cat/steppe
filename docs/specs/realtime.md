@@ -99,7 +99,8 @@ left the old one.
 **A plan of another tempo comes with an epoch.** The song goes on at the beat it had reached
 ([time](session-model.md#time)), which is another sample. So the plan, the position and the loop arrive as one: the
 plan carries the seek it belongs to (`Plan::seekSequence`), and no executor takes it under an older transport. What
-was launched keeps its beats as well (`Engine::loadOnBeats`).
+was launched moves with it ([the anchor](launcher.md#what-a-track-plays)), and where only that moves, the song is
+relocated to where it is (`Engine::loadOnBeats`).
 
 A relocated plan is in the state in which an offline render from that position begins: cursors placed, voices
 and delays empty, plug-ins reset, racks restarted. Only the strips and racks someone is heard through

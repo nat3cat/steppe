@@ -282,7 +282,9 @@ void LaunchQueue::switchTargets(LaunchSlot& slot, const SlotView& v, const Pass&
                     noteUndo(slot, n, static_cast<int>(feed - n.rack->notes.data()), recordKey, x))
                 undo->relocated = relocated;
             applyFeedLaunch(*feed, v.kind, v.clip, v.anchorSample, v.anchorBeat);
+            feed->launch.epoch = v.epoch;
             if (relocated) {
+                retimeLaunch(n, x.p);
                 feed->launch.unanchored = true;
                 feed->launchFresh = false;
             }
@@ -295,7 +297,11 @@ void LaunchQueue::switchTargets(LaunchSlot& slot, const SlotView& v, const Pass&
             undo->rotated = true;
         }
         applyLaunch(n, v.on(n), undo ? &undo->warmSwapped : nullptr);
-        if (relocated) launchRelocated(n);
+        n.launch.now.epoch = v.epoch;
+        if (relocated) {
+            retimeLaunch(n, x.p);
+            launchRelocated(n);
+        }
         LaunchAck ack;
         ack.track = v.track.n;
         ack.clip = v.clip.n;

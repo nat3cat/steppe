@@ -89,7 +89,8 @@ launches gives the same samples:
   starts. A note that is held where the take starts is struck there, as in an item.
 - The anchor is the song position of the switch. Before it a clip is silent, until a wrap or a seek takes the
   song there. From then on it plays by its phase wherever the song is. When the tempo changes, the anchor stays on
-  its beat, as [the song does](session-model.md#time).
+  its beat, as [the song does](session-model.md#time). Only an audio clip that isn't stretched with it goes on from
+  where it is: its anchor moves by as many samples as the song.
 - A one-shot sounds only within its length after the anchor. After a wrap it stays silent until it is launched
   again.
 - A MIDI event plays once per pass, in the block that holds the sample its beat rounds to, and never before

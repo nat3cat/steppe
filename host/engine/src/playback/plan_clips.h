@@ -240,6 +240,7 @@ struct LaunchState {
     int player = -1;                // Kind::Clip: its Node::players entry
     std::int64_t anchorSample = 0;  // song samples (plan origin 0)
     double anchorBeat = 0;          // the same position in beats
+    std::uint64_t epoch = 0;        // whose tempo the two are in (LaunchRetime)
     // A wrap or a relocation since the launch: the song may now be before
     // the anchor, and a loop clip plays there by its phase.
     bool unanchored = false;

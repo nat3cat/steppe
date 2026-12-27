@@ -911,8 +911,29 @@ const LaunchLogEntry* LaunchControl::newestHeard(model::Id track, std::int64_t p
     return nullptr;
 }
 
-std::int64_t LaunchControl::anchorIn(std::uint64_t epoch, const LaunchLogEntry& e) const {
-    return log_.playedIn(epoch, static_cast<std::size_t>(&e - log_.entries().data())).anchorSample;
+LaunchLogEntry LaunchControl::playedIn(std::uint64_t epoch, const LaunchLogEntry& e) const {
+    return log_.playedIn(epoch, static_cast<std::size_t>(&e - log_.entries().data()));
+}
+
+bool LaunchControl::movedBy(const LaunchRetime& retime) {
+    const auto moves = [&](std::int64_t sample, double beat) {
+        return retime.sampleOf(beat) != sample;
+    };
+    readAcks();
+    for (const LaunchPending& p : pending())
+        if (moves(p.placed.anchorSample, p.placed.anchorBeat)) return true;
+    // Notes are read by the beat, and audio at its own speed plays on: only audio that was
+    // stretched is read by a sample that the tempo has moved.
+    const model::Session* session = playback_.session();
+    for (const auto& [track, newest] : log_.newest()) {
+        const LaunchLogEntry* heard = playing(track);
+        if (!heard || heard->action != LaunchLogEntry::Action::Clip || !session) continue;
+        const auto* clip = session->clips.find(heard->clip);
+        if (!clip || clip->kind != model::ClipKind::Audio || retime.playsOn(heard->clip)) continue;
+        const LaunchLogEntry e = playedIn(playback_.epoch(), *heard);
+        if (moves(e.anchorSample, e.anchorBeat)) return true;
+    }
+    return false;
 }
 
 const LaunchLogEntry* LaunchControl::playing(model::Id track) const {
@@ -936,7 +957,7 @@ std::vector<LaunchControl::Start> LaunchControl::startsWith(model::Id track,
                 break;
             }
     if (const LaunchLogEntry* now = playing(track); now && now->action == Action::Clip)
-        out.push_back({now->clip, anchorIn(playback_.epoch() + 1, *now), before});
+        out.push_back({now->clip, playedIn(playback_.epoch() + 1, *now).anchorSample, before});
     return out;
 }
 
@@ -969,8 +990,9 @@ std::vector<TrackLaunch> LaunchControl::state() const {
             const ClipPlayer& pl = n.players[static_cast<std::size_t>(playing)];
             tl.clip = heard->clip;
             tl.plays = TrackLaunch::Plays::Clip;
-            const double since = pl.midi ? beat - heard->anchorBeat
-                                         : double(t.sample - anchorIn(epoch, *heard)) / rate;
+            const double since =
+                pl.midi ? beat - heard->anchorBeat
+                        : double(t.sample - playedIn(epoch, *heard).anchorSample) / rate;
             const double period = pl.midi ? pl.periodBeats : double(pl.periodFrames) / rate;
             if (pl.once && (since < 0 || since >= period))
                 tl.plays = TrackLaunch::Plays::Held;

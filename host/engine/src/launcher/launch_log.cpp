@@ -48,17 +48,11 @@ void LaunchLog::songMovedBack(std::uint64_t epoch, std::int64_t by) {
         if (e.epoch == epoch) e.songFrame -= by;
 }
 
-void LaunchLog::retimed(std::uint64_t epoch, std::shared_ptr<const time::TimeMap> map,
-                        double rate) {
-    retimed_.push_back({epoch, std::move(map), rate});
-}
-
 LaunchLogEntry LaunchLog::playedIn(std::uint64_t epoch, std::size_t i) const {
     LaunchLogEntry e = entries_[i];
-    const auto last = std::find_if(retimed_.rbegin(), retimed_.rend(),
-                                   [&](const Retimed& r) { return r.epoch <= epoch; });
-    if (last != retimed_.rend() && e.epoch < last->epoch)
-        e.anchorSample = time::samplesAt(last->map->secondsAt(e.anchorBeat), last->rate);
+    for (const auto& retime : retimes_)
+        if (e.epoch < retime->epoch && retime->epoch <= epoch)
+            retime->move(e.clip, e.anchorSample, e.anchorBeat);
     return e;
 }
 

@@ -17,6 +17,7 @@
 #include <tuple>
 #include <vector>
 
+#include "launcher/launch_retime.h"
 #include "midi/player_controls.h"
 #include "playback/buffer_pool.h"
 #include "playback/cut_window.h"
@@ -578,9 +579,8 @@ struct Plan {
     // The seek it was made after, or comes with: no executor takes it under an older transport,
     // where it would play somewhere else.
     std::uint64_t seekSequence = 0;
-    // The newest plan up to this one that came with the song on the same beat in another tempo, by
-    // generation (Engine::loadOnBeats).
-    std::uint64_t retimed = 0;
+    // The new tempos since launches were made, in order (Engine::loadOnBeats).
+    std::vector<std::shared_ptr<const LaunchRetime>> retimes;
     // Prepared from a unity-bypass plan (or none): any unity predecessor plays
     // the same identity trajectory, so the renderer may adopt from either.
     bool rateFromUnity = false;
