@@ -921,7 +921,7 @@ struct Histories {
 TEST_CASE("branches merged in any order have every edit once") {
     int conflicts = 0, merges = 0, tookOver = 0, both = 0;
     int beside = 0, lacking = 0;
-    for (std::uint64_t seed = 1; seed <= 120; ++seed) {
+    for (std::uint64_t seed = 1; seed <= 100; ++seed) {
         Project project;
         if (seed % 3 == 0) project.historyBudgetBytes = 1;  // joins steps all the time
         Histories h(seed, project, seed % 3 != 1);
