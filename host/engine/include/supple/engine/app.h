@@ -562,6 +562,8 @@ class EngineApp : public cmd::Host,
     std::shared_ptr<const RackClip> rackClipboard_;
     model::Monitor defaultMonitor_ = model::Monitor::On;
     explicit EngineApp(AppOptions options);
+    std::vector<std::filesystem::path> leftRecordings() const;  // recoverable()'s, unread
+    void readLeftNotes();                                       // EditHistory::notesFound
     bool inRecordDir(const std::filesystem::path& file) const;
     void headChanged();  // reload the real-time engine
     void returnRenamed(const model::VersionStore::Correspondence& ids);

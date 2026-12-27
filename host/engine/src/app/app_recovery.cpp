@@ -337,11 +337,10 @@ bool EngineApp::inRecordDir(const fs::path& file) const {
            fs::equivalent(file.parent_path(), dir, ec) && !ec;
 }
 
-std::vector<RecoverableInfo> EngineApp::recoverable(std::vector<RecordingWarning>* warnings) const {
-    std::vector<RecoverableInfo> out;
+std::vector<fs::path> EngineApp::leftRecordings() const {
     const fs::path dir = recordDir();
     std::error_code ec;
-    if (!fs::is_directory(fs::symlink_status(dir, ec))) return out;
+    if (!fs::is_directory(fs::symlink_status(dir, ec))) return {};
     // Every file a version uses, resolved the way plans resolve media.
     std::set<fs::path> used;
     const fs::path projectDir = this->projectDir();
@@ -361,13 +360,26 @@ std::vector<RecoverableInfo> EngineApp::recoverable(std::vector<RecordingWarning
     std::vector<fs::path> files;
     for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator();
          it.increment(ec))
-        if (it->path().extension() == ".wav" || detail::isMidiJournal(it->path()))
+        if ((it->path().extension() == ".wav" || detail::isMidiJournal(it->path())) &&
+            !used.count(comparable(it->path())))
             files.push_back(it->path());
     std::sort(files.begin(), files.end());
+    return files;
+}
+
+void EngineApp::readLeftNotes() {
+    std::vector<ProjectVersion> notes;
+    for (const fs::path& f : leftRecordings())
+        if (const auto check = checkRecording(head(), recordDir(), f, recoveryRoot()); check.side)
+            notes.push_back(check.side->in);
+    history_.notesFound(notes);
+}
+
+std::vector<RecoverableInfo> EngineApp::recoverable(std::vector<RecordingWarning>* warnings) const {
+    std::vector<RecoverableInfo> out;
     const fs::path media = mediaDir();
-    for (const fs::path& f : files) {
-        if (used.count(comparable(f))) continue;
-        const RecordingCheck check = checkRecording(head(), dir, f, recoveryRoot());
+    for (const fs::path& f : leftRecordings()) {
+        const RecordingCheck check = checkRecording(head(), recordDir(), f, recoveryRoot());
         if (!check.usable()) {
             if (warnings && check.problem) {
                 const Error& e = *check.problem;

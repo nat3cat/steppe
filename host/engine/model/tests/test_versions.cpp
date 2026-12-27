@@ -1275,6 +1275,20 @@ TEST_CASE("media hash completion preserves snapshots, revisions, caches and open
     CHECK(imported.version(recordVersion)->session->media.find(source)->hash == hash);
 }
 
+TEST_CASE("a version number that a file goes by is not given out again") {
+    VersionStore vs(Session::create({}));
+    const auto next = vs.nextVersion();
+    vs.leaveOut(next - 1);  // the project knows this one
+    CHECK(vs.nextVersion() == next);
+    vs.leaveOut(next + 5);
+    CHECK(vs.nextVersion() == next + 6);
+    vs.leaveOut(INT64_MAX);  // nobody has made that many
+    CHECK(vs.nextVersion() == next + 6);
+    run(vs, {inv("track.add", R"({"name":"Later"})")});
+    CHECK(vs.head()->version == next + 6);
+    CHECK(vs.nextVersion() == next + 7);
+}
+
 TEST_CASE("history budget preserves leases of snapshots replaced by media hash completion") {
     Project project;
     project.historyBudgetBytes = 1;

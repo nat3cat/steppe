@@ -251,6 +251,10 @@ item. Autosaves and the folders of unsaved projects are the [session model's](se
 - The journal is believed before the sidecar, and one that doesn't read isn't passed over. It is empty when the first
   write of audio failed. Then the sidecar counts, if the recording got to its end and noted its frames there.
 - A take whose sidecar or journal doesn't read is skipped with a warning; the others come back.
+- **The track is found by the version that the file names.** A program that ended without saving gave out version
+  numbers that the project doesn't know of. As a project is opened, those that a recording left there names are taken,
+  so that no other version gets them (`EditHistory::notesFound`), and the track is the one that the branch had in the
+  saved project. A recording of a branch that is gone and was not merged needs `track`.
 - **Recovery reads only regular files inside the project's folder.** A link out of it, a pipe or a device is refused
   without being opened. An autosave may come from anywhere, and what it names must not make the program write there.
 

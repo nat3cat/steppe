@@ -27,6 +27,13 @@ std::string gestureKey(const cmd::Origin& origin) {
 void EditHistory::replace(model::VersionStore store) {
     assert(!open_);
     store_ = std::make_unique<model::VersionStore>(std::move(store));
+    opened_ = store_->heads();
+    firstOwn_ = store_->nextVersion();
+}
+
+void EditHistory::notesFound(const std::vector<ProjectVersion>& notes) {
+    for (const ProjectVersion& note : notes) store_->leaveOut(note.version);
+    firstOwn_ = store_->nextVersion();
 }
 
 model::Session EditHistory::view() const { return open_ ? open_->txn.preview() : head(); }
@@ -127,13 +134,23 @@ ProjectVersion EditHistory::viewed() const {
 
 model::VersionStore::Correspondence EditHistory::idsOf(const ProjectVersion& in) const {
     if (in.branch.empty()) return store_->correspondence(head().version);
-    auto ids = store_->correspondence(in.version);
-    if (ids.shared || !ids.remap.empty()) return ids;
+    const auto heads = store_->heads().heads;
+    const auto branch = heads.find(in.branch);
+    const bool gone = branch == heads.end();
+    const bool own = in.version >= firstOwn_;
+    // A build that did not look for notes gave such a number out again, on another branch too.
+    const bool taken = !own && !gone && store_->version(in.version) &&
+                       !store_->ancestors(branch->second).contains(in.version);
+    if (!taken) {
+        auto ids = store_->correspondence(in.version);
+        if (ids.shared || !ids.remap.empty()) return ids;
+    }
+    if (gone) return {};
     // The edit is still open, or the version was never saved, or is part of a later one by now:
     // its branch has gone on from it.
-    const auto branches = store_->branches();
-    const bool known = std::ranges::find(branches, in.branch) != branches.end();
-    return store_->correspondence(store_->headVersion(known ? in.branch : store_->branch()));
+    const auto then = opened_.heads.find(in.branch);
+    return store_->correspondence(own || then == opened_.heads.end() ? branch->second
+                                                                     : then->second);
 }
 
 void EditHistory::record(std::string command, json::Value args) {

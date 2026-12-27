@@ -140,6 +140,7 @@ Status EngineApp::replaceProject(model::VersionStore store, FileOnDisk file,
     *file_ = ProjectFile{std::move(file), versions().heads(), {}, {}};
     written_ = {file_->heads, serviceClockMs()};
     const Status prepared = prepare ? prepare() : Status{};
+    readLeftNotes();
     // Only below the project's own folder: the media folder its file names could be any other.
     if (detail::resolvedInside(projectDir().empty() ? options_.workdir : projectDir(), mediaDir()))
         removeLeftPending(mediaDir());

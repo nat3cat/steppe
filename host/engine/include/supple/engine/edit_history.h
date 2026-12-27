@@ -69,6 +69,10 @@ class EditHistory {
 
     // Another project's versions. No transaction may be open.
     void replace(model::VersionStore store);
+    // What files beside the project call versions of it. A program that ended without saving gave
+    // out numbers that the project does not know of: they are not given out again, and idsOf()
+    // takes the branch as the project had it.
+    void notesFound(const std::vector<ProjectVersion>& notes);
     bool empty() const { return !store_; }  // before the first project
     const model::VersionStore& versions() const { return *store_; }
     // For what moves no head: adding and deleting branches, media hashes.
@@ -151,6 +155,9 @@ class EditHistory {
     Client& client_;
     std::vector<Companion*> companions_;
     std::unique_ptr<model::VersionStore> store_;
+    // As the project was opened: the branches, and the first version that is this program's own.
+    model::VersionStore::Heads opened_;
+    std::uint64_t firstOwn_ = 0;
     std::unique_ptr<Open> open_;
     std::uint64_t lastId_ = 0;
     const model::RecordedTxn* replaying_ = nullptr;

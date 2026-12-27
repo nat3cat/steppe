@@ -232,6 +232,11 @@ class VersionStore {
     std::uint64_t headVersion(std::string_view branch) const;
     // The version number the next commit must use (EditTxn(base, nextVersion())).
     std::uint64_t nextVersion() const { return next_; }
+    // From here on no commit gets `named` or a number before it: somebody outside of the store goes
+    // by that one. A number too far ahead for a program to have come to is damage, and passed over.
+    void leaveOut(std::uint64_t named) {
+        if (named >= next_ && named - next_ < (std::uint64_t{1} << 32)) next_ = named + 1;
+    }
 
     // Commits on the current branch. `session.version` must be nextVersion().
     Result<std::uint64_t> commit(Session session, TxnRecord txn, std::vector<Change> changes,

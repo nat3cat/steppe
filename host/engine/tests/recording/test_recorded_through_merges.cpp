@@ -283,6 +283,120 @@ TEST_CASE("a take whose track was on another branch is recovered there") {
         }
 }
 
+TEST_CASE(
+    "a recording that a crash left is recovered onto its track, whatever has been done since") {
+    enum class Since {
+        Nothing,
+        Idea,    // more on the other branch than main had unsaved
+        Away,    // the same, and the recording was put back after it
+        Merged,  // and that merged into main
+        Turned,  // or main over to that branch's line, where its track has another id
+    };
+    for (const Since since :
+         {Since::Nothing, Since::Idea, Since::Away, Since::Merged, Since::Turned})
+        for (const bool reopened : {false, true}) {
+            // Nothing tells of the one what main called its track, nor of the other that it is
+            // another version by now.
+            if (since == (reopened ? Since::Turned : Since::Away)) continue;
+            CAPTURE(int(since));
+            CAPTURE(reopened);
+            Playing h;
+            h.add("Shared");
+            h.run("branch.create", R"({"name":"idea"})");
+            h.run("branch.create", R"({"name":"before"})");
+            h.on("main");
+            h.add("Main");
+            REQUIRE(h.app->save("song/song.json"));
+            const auto open = [&] { h.run("project.open", R"({"path":"song/song.json"})"); };
+            // What the crash takes: more edits, and the recording on the last of them.
+            for (int i = 1; i < 6; ++i)
+                h.run("track.set",
+                      Args(R"({"track":"tr_1","volume_db":-)" + std::to_string(i) + "}"));
+            h.run("track.set",
+                  Args(R"({"track":")" + h.named("Main") + R"(","armed":true,"record_midi":"*"})"));
+            const auto unsaved = h.app->head().version;
+            {
+                DummyBackend backend(
+                    {.mode = DummyBackend::Mode::Manual,
+                     .midiPorts = {"Keys"},
+                     .midi = [](std::vector<MidiInputEvent>& out, std::uint32_t,
+                                std::int64_t frame) {
+                         if (frame != 4800 && frame != 9600) return;
+                         out.push_back(
+                             {.size = 3,
+                              .bytes = {std::uint8_t(frame == 4800 ? 0x90 : 0x80), 60, 100}});
+                     }});
+                REQUIRE(h.app->startEngine(
+                    backend, {.sampleRate = 48000, .blockSize = 480, .midiInputs = true},
+                    {.anticipative = false}));
+                h.run("transport.record");
+                backend.run(50);
+                h.app->tick();
+                h.on("before");  // which has not got the track, so that the file is left
+                h.run("transport.stop");
+                h.app->stopEngine();
+            }
+            const auto rec = h.app->recordDir(), aside = h.root.path / "aside";
+            if (since == Since::Away) fs::rename(rec, aside);
+            open();
+            REQUIRE(h.app->head().version < unsaved);
+
+            if (since != Since::Nothing) {
+                h.on("idea");
+                do h.add("Idea");
+                while (h.app->head().version <= unsaved);
+                if (since == Since::Turned)
+                    h.run("branch.merge", R"({"from":"main","into":"idea"})");
+                h.on("main");
+                if (since == Since::Merged || since == Since::Turned) {
+                    const auto was = h.named("Main");
+                    h.run("branch.merge", R"({"from":"idea"})");
+                    REQUIRE((h.named("Main") != was) == (since == Since::Turned));
+                }
+            }
+            h.on("main");
+            if (reopened) {
+                h.run("project.save");
+                if (since == Since::Away) fs::rename(aside, rec);
+                open();
+            }
+            const auto left = h.app->recoverable();
+            REQUIRE(left.size() == 1);
+            CHECK(left[0].track == h.named("Main"));
+            h.run("project.recover");
+            REQUIRE(h.app->head().items.size() == 1);
+            CHECK(h.app->head().items.begin()->value->track == h.id("Main"));
+        }
+}
+
+TEST_CASE("a recording of a branch that is gone is on no track by itself") {
+    // The branch and all that it had came after the last save.
+    Playing h;
+    h.add("Shared");
+    REQUIRE(h.app->save("song/song.json"));
+    h.run("branch.create", R"({"name":"idea"})");
+    h.on("idea");
+    h.add("Idea");
+    h.run("track.set", R"({"track":"tr_2","armed":true,"record_input":[1]})");
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    REQUIRE(h.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 480, .inputs = 1},
+                               {.anticipative = false}));
+    h.run("transport.record");
+    backend.run(50);
+    h.app->tick();
+    h.on("main");
+    h.run("transport.stop");
+    h.app->stopEngine();
+    h.run("project.open", R"({"path":"song/song.json"})");
+    h.add("Main");
+    REQUIRE(h.named("Main") == "tr_2");
+    const auto refused = h.refusal("project.recover", "{}");
+    CHECK(refused.code == "recover.no_track");
+    CHECK(refused.message.find("branch 'idea'") != std::string::npos);
+    h.run("project.recover", R"({"track":"tr_1"})");
+    CHECK(h.app->head().items.size() == 1);
+}
+
 TEST_CASE("a plug-in goes on running when its effect gets another id") {
     for (const Moves how : {Moves::Turned, Moves::FastForward, Moves::Switch}) {
         CAPTURE(int(how));
