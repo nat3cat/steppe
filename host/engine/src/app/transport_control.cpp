@@ -70,12 +70,20 @@ Status TransportControl::engineStarted(Engine& engine, const model::Session& atR
         if (range.end > range.start)
             SUPPLE_TRY(model::checkedSeconds(atRate, range.end, "/end_seconds"));
     engine_ = &engine;
-    returnTo(0);
     if (loop_.enabled || loop_.end > loop_.start)
         engine.setLoop(loop_.start, loop_.end, loop_.enabled);
     loopMoved_ = false;
     engine.setMetronome(metronome_.enabled, metronome_.volumeDb);
     return okStatus();
+}
+
+void TransportControl::engineLoaded() {
+    if (playStart_ > 0) engine_->seek(played(playStart_));
+}
+
+void TransportControl::engineStopping(CaptureEnd why) {
+    if (!engine_ || !engine_->latestSession()) return;  // a start that failed moved nothing
+    if (why == CaptureEnd::Device || !engine_->transport().playing) returnTo(position());
 }
 
 void TransportControl::engineStopped(Result<std::vector<RecordedTake>> takes) {
@@ -359,7 +367,10 @@ Result<TransportInfo> TransportControl::halt(bool rewind) {
 }
 
 Result<TransportInfo> TransportControl::seek(double seconds) {
-    SUPPLE_TRY(requireEngine());
+    if (!engine_) {
+        returnTo(seconds);
+        return state();
+    }
     const TransportState before = engine_->transport();
     const double to = played(seconds);
     SUPPLE_TRY(engine_->prepareSeek(to));
@@ -373,22 +384,31 @@ Result<TransportInfo> TransportControl::settled() {
     return state();
 }
 
+double TransportControl::position() const {
+    return engine_ ? shown(engine_->transport().seconds) : playStart_;
+}
+
 Result<TransportInfo> TransportControl::state() {
-    SUPPLE_TRY(requireEngine());
-    engine_->service();
-    const TransportState now = engine_->transport();
+    const model::Session session = client_.view();
     TransportInfo info;
-    info.playing = now.playing;
-    info.recording = engine_->recording();
-    info.countingIn = now.countingIn;
-    info.waitingForSync = waiting_;
-    info.seconds = shown(now.seconds);
-    info.beat = client_.view().timeMap->beatAt(info.seconds);
-    info.sample = info.seconds == now.seconds
-                      ? now.sample
-                      : time::samplesAt(info.seconds, engine_->config().sampleRate);
     info.loop = loop_;
     info.punch = punch_;
+    if (engine_) {
+        engine_->service();
+        const TransportState now = engine_->transport();
+        info.playing = now.playing;
+        info.recording = engine_->recording();
+        info.countingIn = now.countingIn;
+        info.waitingForSync = waiting_;
+        info.seconds = shown(now.seconds);
+        info.sample = info.seconds == now.seconds
+                          ? now.sample
+                          : time::samplesAt(info.seconds, engine_->config().sampleRate);
+    } else {
+        info.seconds = playStart_;
+        info.sample = time::samplesAt(playStart_, session.project->sampleRate);
+    }
+    info.beat = session.timeMap->beatAt(info.seconds);
     return info;
 }
 
@@ -568,7 +588,7 @@ PlayrateState TransportControl::playrate() const {
     state.effectiveRate = engine_ ? engine_->effectivePlayrate() : 1.;
     if (!playrateCurve_) return state;
     state.envelope = playrateCurve_->envelope;
-    const double seconds = engine_ ? engine_->transport().seconds : playStart_;
+    const double seconds = position();
     const double pos =
         playrateCurve_->timebase == model::Timebase::Time ? seconds : head.timeMap->beatAt(seconds);
     state.envelopeValue = model::pointsValueAt(playrateCurve_->points, pos, state.requestedRate);

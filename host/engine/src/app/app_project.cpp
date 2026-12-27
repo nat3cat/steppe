@@ -92,7 +92,6 @@ Status EngineApp::replaceProject(model::VersionStore store, FileOnDisk file,
     }
     stopJobs();
     host_.suspend();
-    host_.forgetPosition();
     captures_.clear();  // the GUI asked first about an uncommitted one
     transport_.projectReplaced();
     const bool first = history_.empty();

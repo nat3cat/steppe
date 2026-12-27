@@ -45,6 +45,7 @@ Status EngineApp::engineStarted(Engine& engine) {
                       engine.options().mediaWaitMs);
     SUPPLE_TRY(engine.load(head(), projectDir()));
     loadedHead_ = versions().head();
+    transport_.engineLoaded();
     return okStatus();
 }
 
@@ -61,6 +62,7 @@ Result<host::Instance*> EngineApp::instanceFor(Id fx) {
 }
 
 void EngineApp::engineStopping(CaptureEnd why) {
+    transport_.engineStopping(why);
     captures_.engineStopping(why);
     automation_.engineStopping();
     audition_.engineStopping();

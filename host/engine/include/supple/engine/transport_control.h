@@ -11,6 +11,7 @@
 #include <vector>
 #include "supple/engine/app_env.h"
 #include "supple/engine/automation_writer.h"
+#include "supple/engine/launch_captures.h"
 #include "supple/engine/realtime.h"
 #include "supple/model/session.h"
 
@@ -93,7 +94,8 @@ class TransportControl {
     TransportControl(const AppEnv& env, AutomationWriter& automation, Client& client);
 
     // With a device, each waits (at most a second) until the audio thread has acted on it, so the
-    // answer is the new state. "engine.stopped" without an engine.
+    // answer is the new state. Without an engine the song stands still: its position can be asked
+    // for and moved, and the next engine takes it over. The others answer "engine.stopped".
     // After the metronome's count-in, if one is set for playback. A recording that waits for the
     // followed machine begins at once.
     Result<TransportInfo> play();
@@ -109,6 +111,8 @@ class TransportControl {
     // recording began with, that is a stop.
     Result<TransportInfo> punchOut();
     Result<TransportInfo> state();
+    // Where the song is, without servicing the engine: also from paint.
+    double position() const;
 
     // The loop reaches the engine now and on every start. The punch range trims what is recorded;
     // changing it is refused where a recording under way cannot follow.
@@ -130,6 +134,10 @@ class TransportControl {
     // --- called by the app ------------------------------------------------------------
     // Refuses ranges that `atRate`, the head at the engine's rate, cannot count.
     Status engineStarted(Engine& engine, const model::Session& atRate);
+    void engineLoaded();  // it has its first plan, and stands at the song's start
+    // Its clock still reads. Ended by us, playing stops as stop() does it; where the device went
+    // away, the song stands where it was heard last.
+    void engineStopping(CaptureEnd why);
     // `takes`: what the engine that is gone was recording.
     void engineStopped(Result<std::vector<RecordedTake>> takes);
     void projectReplaced();
@@ -184,7 +192,8 @@ class TransportControl {
     Engine* engine_ = nullptr;
     TransportRange loop_, punch_;
     MetronomeSettings metronome_;
-    double playStart_ = 0;  // stop() returns here
+    // stop() returns here. Without an engine it is where the song stands.
+    double playStart_ = 0;
     // The beats of these places, and the tempo under which they are at their seconds.
     struct Beats {
         double start = 0, end = 0;

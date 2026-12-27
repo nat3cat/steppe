@@ -104,11 +104,8 @@ void Shell::buildArrange(ui::Node& body, AppActions& actions) {
             t.punchEnabled = app_.transport().punch().enabled;
             t.punchStart = app_.transport().punch().start;
             t.punchEnd = app_.transport().punch().end;
-            if (engine::Engine* e = app_.engine()) {
-                const engine::TransportState st = e->transport();
-                t.playing = st.playing;
-                t.seconds = st.seconds;
-            }
+            if (const engine::Engine* e = app_.engine()) t.playing = e->transport().playing;
+            t.seconds = app_.transport().position();
             return t;
         },
         &selection_);

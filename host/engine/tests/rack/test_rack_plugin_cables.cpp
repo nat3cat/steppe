@@ -371,6 +371,7 @@ TEST_CASE("a plug-in in a rack hears its envelope from a seek or a loop start of
                 CAPTURE(loop);
                 CAPTURE(anticipative);
                 DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 65536});
+                REQUIRE(rig.app->transport().seek(0));
                 REQUIRE(rig.app->startEngine(
                     backend, {.sampleRate = 48000, .blockSize = kBlock},
                     {.anticipative = anticipative, .workers = 0, .smoothTransport = false}));

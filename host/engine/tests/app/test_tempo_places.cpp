@@ -90,18 +90,11 @@ TEST_CASE_FIXTURE(Places, "tempo: loop, punch and position keep their beats whil
         start();
         run("transport.seek", R"({"beat": 18.5})");
     }
-    SUBCASE("without it") {}
-    const bool running = app->engine() != nullptr;
+    SUBCASE("without it") { run("transport.seek", R"({"beat": 18.5})"); }
     const auto still = [&] {
-        if (running) {
-            on(beats("loop"), 16, 32);
-            on(beats("punch"), 8, 12);
-            CHECK(beat() == doctest::Approx(18.5).epsilon(1e-6));
-        } else {
-            const auto loop = app->transport().loop(), punch = app->transport().punch();
-            on({beatAt(loop.start), beatAt(loop.end)}, 16, 32);
-            on({beatAt(punch.start), beatAt(punch.end)}, 8, 12);
-        }
+        on(beats("loop"), 16, 32);
+        on(beats("punch"), 8, 12);
+        CHECK(beat() == doctest::Approx(18.5).epsilon(1e-6));
         CHECK(app->transport().loop().enabled);
     };
     tempo(100);
@@ -118,6 +111,49 @@ TEST_CASE_FIXTURE(Places, "tempo: loop, punch and position keep their beats whil
     CHECK(app->transport().loop().start == doctest::Approx(8));
     run("history.redo");
     still();
+}
+
+TEST_CASE_FIXTURE(Places, "the position is moved without an engine, and the next one takes it") {
+    CHECK(run("transport.get")["seconds"].asDouble() == 0);
+    auto at = run("transport.seek", R"({"bar": 3})");
+    CHECK(at["seconds"].asDouble() == 4);
+    CHECK(at["beat"].asDouble() == 8);
+    CHECK(at["sample"].asInt() == 4 * 48000);
+    CHECK_FALSE(at["playing"].asBool());
+    CHECK(refusal("transport.play", "{}").code == "engine.stopped");
+    tempo(60);
+    CHECK(beat() == 8);
+    start();
+    CHECK(run("transport.get")["seconds"].asDouble() == 8);
+    CHECK(app->engine()->transport().sample == 8 * 48000);
+    SUBCASE("switched off while it plays, one stops as Stop does") {
+        run("transport.play");
+        play(.5);
+        CHECK(beat() == doctest::Approx(8.5).epsilon(1e-3));
+        app->stopEngine();
+        CHECK(beat() == 8);
+        run("transport.seek", R"({"beat": 2})");
+        CHECK(beat() == 2);
+        start(kExecutors[1]);
+        CHECK(run("transport.get")["seconds"].asDouble() == 2);
+        run("transport.play");
+        play(.5);
+        CHECK(run("transport.stop")["seconds"].asDouble() == 2);
+    }
+    SUBCASE("switched off while it stands, it stands there") {
+        run("transport.play");
+        play(.5);
+        run("transport.pause");
+        cycles(1);  // the device takes it
+        app->stopEngine();
+        CHECK(beat() == doctest::Approx(8.5).epsilon(1e-3));
+    }
+    SUBCASE("another song is at its start") {
+        REQUIRE(app->newProject(model::Project::linear()));
+        CHECK(run("transport.get")["seconds"].asDouble() == 0);
+        app->stopEngine();
+        CHECK(run("transport.get")["seconds"].asDouble() == 0);
+    }
 }
 
 TEST_CASE_FIXTURE(Places, "tempo: a branch of another tempo has the places on the same beats") {

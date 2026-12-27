@@ -344,6 +344,9 @@ of the window, the socket server or the MCP server waits for three things: one s
 up to 4 s, for 30 s. The position and the loop come back, and playback stays stopped. The events are `engine.restarting`
 and, if it fails, `engine.error`.
 
+**Without an engine the song still has a position** (`TransportControl`): it can be asked for and moved, and the next
+engine starts there. An engine that is stopped while it plays leaves the position as Stop does.
+
 **Another project keeps the device.** Its engine starts on the same device with the same options, at the beginning and
 without a loop. If it cannot, the project is open, the engine is stopped, and the command says why.
 

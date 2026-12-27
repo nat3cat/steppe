@@ -380,7 +380,7 @@ TEST_CASE("with audio stopped, an import lands at the playhead that shows, as a 
     tone.channels.assign(1, std::vector<float>(4800, 0.25f));
     const auto file = a.scratch.path / "tone.wav";
     REQUIRE(audio::writeWav(file, tone));
-    a->arrange().setPlayhead(2);  // beat 4 at 120 BPM
+    a.exec("transport.seek", R"({"beat":4})");
     a->files.import({file});
     while (!a->audioEdit.underway().empty()) a.frame();
     const auto items = itemIds(a);
@@ -547,13 +547,50 @@ TEST_CASE("markers and regions: the actions step to the previous and next start"
     if (!a) return;
     a.exec("marker.add", R"({"pos":4,"name":"Verse"})");  // 2 s and 6 s at 120 BPM
     a.exec("marker.add", R"({"pos":12,"name":"Chorus"})");
-    a->arrange().setPlayhead(3);
+    a.exec("transport.seek", R"({"seconds":3})");
+    const auto to = [&](const char* action) {
+        a->loop.input([&] { REQUIRE(a->actions.tryRun(action)); });
+        a.frame();
+        return a->arrange().playhead();
+    };
+    CHECK(to("ui.marker.next") == doctest::Approx(6));
+    CHECK(to("ui.marker.next") == doctest::Approx(6));  // none after it
+    CHECK(to("ui.marker.prev") == doctest::Approx(2));
+}
+
+TEST_CASE("without an audio device the playhead goes where it is sent, and stays there") {
+    WholeApp a;
+    if (!a) return;
+    REQUIRE_FALSE(a->app->engine());
+    a.exec("track.add");
+    a.exec("item.add", R"({"track":"tr_1","bar":1,"notation":"voice a; 1: C4:w | C4:w | C4:w"})");
+    a.exec("marker.add", R"({"pos":4,"name":"Verse"})");
+    const auto stands = [&](double seconds) {
+        for (int pass = 0; pass < 3; ++pass) a->loop.sync(true);
+        a.frame();
+        CHECK(a->arrange().playhead() == doctest::Approx(seconds));
+        CHECK(a.exec("transport.get")["seconds"].asDouble() == doctest::Approx(seconds));
+    };
     REQUIRE(a->actions.tryRun("ui.marker.next"));
-    CHECK(a->arrange().playhead() == doctest::Approx(6));
-    REQUIRE(a->actions.tryRun("ui.marker.next"));  // none after it
-    CHECK(a->arrange().playhead() == doctest::Approx(6));
-    REQUIRE(a->actions.tryRun("ui.marker.prev"));
-    CHECK(a->arrange().playhead() == doctest::Approx(2));
+    stands(2);
+    CHECK(a.node("transport.position").valueText().starts_with("2.1."));
+    a.key("Home");
+    stands(0);
+    REQUIRE(a->actions.tryRun("transport.seek:end"));
+    stands(6);
+    a.click("transport.start");
+    stands(0);
+    a.exec("transport.seek", R"({"bar":3})");
+    stands(4);
+    // A click on the ruler's top row.
+    const ui::Rect ruler = a->arrange().ruler().bounds();
+    const ui::Point at{a->arrange().xAt(1), ruler.y + 10};
+    for (const auto type : {ui::PointerEvent::Type::Down, ui::PointerEvent::Type::Up})
+        a->root.pointer({type, at, 1});
+    stands(1);
+    REQUIRE(a->actions.tryRun("ui.marker.add"));  // at the playhead
+    const auto& markers = a->app->head().markers;
+    CHECK(std::ranges::any_of(markers, [](const auto& m) { return m.value->pos == 2; }));
 }
 
 TEST_CASE("a new MIDI item goes on the selected channel, over the loop when it is on") {

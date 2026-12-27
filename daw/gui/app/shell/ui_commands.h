@@ -78,10 +78,7 @@ class UiCommands {
     cmd::Dispatcher& dispatcher() const { return dispatcher_; }
     Notices& notices() const { return notices_; }
 
-    // Where the song stands, in seconds: the engine's position or, while no engine runs, where the
-    // arrange view shows the playhead (unset: at the start).
-    double playhead() const;
-    std::function<double()> stoppedPlayhead;
+    double playhead() const;  // where the song stands, in seconds
 
   private:
     engine::EngineApp& app_;

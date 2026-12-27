@@ -162,7 +162,8 @@ void addSeek(cmd::Registry& registry) {
     c.description =
         "With master playrate enabled, prepare file-source converters off-thread "
         "before publishing the audible seek. Existing playback and live monitoring "
-        "continue until ready; preparation errors leave the old seek epoch intact.";
+        "continue until ready; preparation errors leave the old seek epoch intact. "
+        "Without an engine the position moves too, and the next engine starts there.";
     c.tags = {"transport"};
     c.args = schema::object<Position>("seek_args")
                  .field("seconds", &Position::seconds, schema::number().min(0))
@@ -171,8 +172,7 @@ void addSeek(cmd::Registry& registry) {
                         schema::integer().range(1, std::numeric_limits<int>::max()))
                  .build();
     c.result = transportSchema();
-    c.errors = {{"engine.stopped", "the engine is not running", "engine.start first"},
-                {"transport.position", "not exactly one position", "give seconds, beat or bar"}};
+    c.errors = {{"transport.position", "not exactly one position", "give seconds, beat or bar"}};
     c.examples = {
         {"To bar 2 (120 BPM, 4/4)", j(R"({"bar": 2})"),
          j(R"({"playing": false, "recording": false, "seconds": 2.0, "beat": 4.0, "sample": 96000,
@@ -185,9 +185,9 @@ void addSeek(cmd::Registry& registry) {
 void addGet(cmd::Registry& registry) {
     Command<NoArgs, TransportInfo> c("transport.get", Kind::Query);
     c.summary = "The play position and whether it is playing.";
+    c.description = "Without an engine: where the next one starts.";
     c.tags = {"transport"};
     c.result = transportSchema();
-    c.errors = {{"engine.stopped", "the engine is not running", "engine.start first"}};
     c.examples = {
         {"Stopped at the start", j("{}"),
          j(R"({"playing": false, "recording": false, "seconds": 0.0, "beat": 0.0, "sample": 0,

@@ -76,8 +76,6 @@ class EngineHost {
     // do nothing. After a failed resume() the engine is stopped and its device closed.
     void suspend();
     Status resume();
-    // A restart under way comes back at the start of the project.
-    void forgetPosition();
 
     // The tick's first step: the engine's own main-thread work.
     void service();
@@ -128,8 +126,6 @@ class EngineHost {
     };
     struct Restart {
         std::string reason, error;
-        double seconds = 0;  // the transport position to restore, in the tempo of `heard`
-        std::shared_ptr<const model::Session> heard;
         std::uint64_t until = 0, retryAt = 0, backoff = 0;
     };
     Status launch(Backend& backend, const BackendConfig& config, const EngineOptions& options);

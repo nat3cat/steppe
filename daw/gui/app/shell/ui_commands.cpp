@@ -84,10 +84,7 @@ void Notices::unusedSettings(const std::vector<Error>& problems,
 // Without transport().state(): that services the engine (plug-in timers, failures), and this is
 // read from paint (a toolbar toggle's checked). A plug-in editor drawing there leaves another GL
 // context current mid-frame.
-double UiCommands::playhead() const {
-    if (const engine::Engine* engine = app_.engine()) return engine->transport().seconds;
-    return stoppedPlayhead ? stoppedPlayhead() : 0;
-}
+double UiCommands::playhead() const { return app_.transport().position(); }
 
 std::optional<json::Value> UiCommands::run(const std::string& command, json::Value args,
                                            std::string_view what) {
