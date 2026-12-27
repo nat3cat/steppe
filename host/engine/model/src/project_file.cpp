@@ -177,6 +177,7 @@ json::Value versionJson(const Version& v, const Session& main) {
                 step["edit"] = std::move(edit);
             }
             if (i.passed) step["passed"] = true;
+            if (i.moved) step["moved"] = true;
             if (!i.extra.empty()) {
                 json::Value extra = json::Value::object();
                 for (const auto& [copy, of] : i.extra) extra[copy.str()] = of.str();
@@ -410,6 +411,8 @@ Result<Version> versionFrom(const json::Value& e, std::uint64_t id, int minor, c
             step.joined = joined ? joined->asBool() : i > 0 && minor < 32 && !v.squashedSteps;
             if (const auto* passed = inv.find("passed"))
                 step.passed = passed->isBool() && passed->asBool();
+            if (const auto* moved = inv.find("moved"))
+                step.moved = moved->isBool() && moved->asBool();
             if (const auto* edit = inv.find("edit")) {
                 const std::string where = "/invocations/" + std::to_string(i) + "/edit";
                 if (!edit->isArray() || edit->size() != 2)

@@ -303,7 +303,7 @@ VersionStore::Left VersionStore::leftOut(const Version& v, const Run& run) const
         if (calls[k].passed) continue;
         const CommandShape shape = run.shapes ? run.shapes(calls[k].command) : CommandShape{};
         if (shape.whole) {
-            if (nothingDone || calls.size() > 1) maybe.push_back({k, {}});
+            if (!calls[k].moved && (nothingDone || calls.size() > 1)) maybe.push_back({k, {}});
             continue;
         }
         if (shape.values.empty()) {

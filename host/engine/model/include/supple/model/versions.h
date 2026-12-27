@@ -49,6 +49,9 @@ struct Invocation {
     // already, or was about something that both sides have removed. A later merge does the same,
     // unless it finds a copy that this side never had, and that `args` name as absent().
     bool passed = false;
+    // It moved a plug-in, but where a merge ran it here that was in this place already. It is an
+    // edit all the same: on the next target the plug-in may lie elsewhere.
+    bool moved = false;
     // On the first invocation of a step that a merge ran, by what each is a copy of: the copies
     // that it made here of what its branch did not have, and as absent() those that it did not.
     std::map<Id, Id> extra = {};

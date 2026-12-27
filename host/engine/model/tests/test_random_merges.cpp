@@ -1025,6 +1025,47 @@ TEST_CASE("a module that lies elsewhere on each branch since an earlier merge st
     CHECK(place("b1") == before);
 }
 
+TEST_CASE("a plug-in that was moved to where one branch has it already is moved on the next") {
+    // First and Second came to b1 and b3 in either order. On b1 the move leaves all as it is.
+    Histories h(1, {}, false);
+    INFO(h.log);
+    int number = 0;
+    const auto run = [&](const char* branch, const char* command, const char* args) {
+        REQUIRE(h.vs.switchBranch(branch));
+        json::Value all = requireValue(json::parse(args));
+        all["edit"] = ++number;
+        h.run(branch, number, command, all);
+    };
+    const auto chain = [&](const char* branch) {
+        return factsOf(*h.vs.head(branch)).at("T.chain");
+    };
+    run("main", "track.add", R"({"name":"T"})");
+    h.fork("b1", "main");
+    run("main", "fx.add", R"({"name":"First","track":"tr_1"})");
+    h.fork("b2", "main");
+    run("b1", "fx.add", R"({"name":"Second","track":"tr_1"})");
+    h.merge("b1", "main");
+    h.merge("b2", "b1");
+    CHECK(chain("main") == "First Second ");
+    CHECK(chain("b1") == "Second First ");
+    h.fork("b3", "main");
+    run("b3", "track.set", R"({"track":"tr_1","mute":true})");
+    SUBCASE("as one step") { run("main", "fx.move", R"({"fx":"fx_1","index":1})"); }
+    SUBCASE("in a chain that has more by then") {
+        run("main", "fx.move", R"({"fx":"fx_1","index":1})");
+        run("b3", "fx.add", R"({"name":"Third","track":"tr_1"})");
+        run("b3", "fx.move", R"({"fx":"fx_3","index":0})");
+    }
+    run("b1", "track.set", R"({"track":"tr_1","volume_db":-3})");
+    h.merge("main", "b1");
+    CHECK(chain("b1") == "Second First ");
+    h.reopen(true);
+    const bool more = chain("b3") != "First Second ";
+    h.merge("b1", "b3");
+    CHECK(h.conflicts == 0);
+    CHECK(chain("b3") == (more ? "Third Second First " : "Second First "));
+}
+
 TEST_CASE("an object that has other names on each of three branches is one object") {
     // T is the third track on b1, the second on b2 and the third again on b3.
     Histories h(1, {}, false);

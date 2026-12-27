@@ -3,6 +3,7 @@
 #include "replayed_chains.h"
 
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <set>
 #include <vector>
@@ -57,6 +58,16 @@ std::set<Id> placed(const Chain& was, const Chain& is, const Version& step) {
     }
     std::set<Id> out(is.begin(), is.end());
     for (; last < is.size(); last = before[last]) out.erase(is[last]);
+    return out;
+}
+
+// As placed(), and those that lay there already when a merge ran the step on this branch.
+std::set<Id> putInto(const Chain& was, const Chain& is, const Version& step) {
+    std::set<Id> out = placed(was, is, step);
+    for (const Invocation& call : step.txn.invocations)
+        if (call.moved && !call.passed)
+            std::ranges::copy_if(is, std::inserter(out, out.end()),
+                                 [&](Id fx) { return names(call.args, fx.str()); });
     return out;
 }
 
@@ -120,8 +131,9 @@ Status keepOrder(std::span<const PathStep> line, const std::map<Id, Id>& later,
             const FxChain at{c.id, input}, target{named(c.id, made.mergeRemap), input};
             const Chain *was = chainAt(before, at), *is = chainAt(*step.session, at),
                         *old = chainAt(state, target), *now = chainAt(*made.session, target);
-            if (!was || !is || !now || *was == *is) continue;
-            const Chain fx = here(placed(*was, *is, step));
+            if (!was || !is || !now) continue;
+            const Chain fx = here(putInto(*was, *is, step));
+            if (*was == *is && fx.empty()) continue;
             const std::set<Id> meant(fx.begin(), fx.end());
             Chain as = *now;
             if (old) {  // a number may have moved another one here
@@ -130,7 +142,19 @@ Status keepOrder(std::span<const PathStep> line, const std::map<Id, Id>& later,
                 as = ordered(std::move(as), *old, std::move(further));
             }
             as = ordered(std::move(as), here(*orderOn(line, at)), meant);
-            if (as != *now) changed.emplace_back(target, std::move(as));
+            // Of one that lay there already the chain is written all the same: a merge further on
+            // looks at what the step has changed.
+            bool already = false;
+            if (old) {
+                const auto moved = placed(*old, as, made);
+                for (const Id one : fx) {
+                    if (moved.contains(one) || !has(*old, one)) continue;
+                    for (Invocation& call : made.txn.invocations)
+                        if (!call.passed && names(call.args, one.str()))
+                            already = call.moved = true;
+                }
+            }
+            if (already || as != *now) changed.emplace_back(target, std::move(as));
         }
     }
     if (changed.empty()) return okStatus();
@@ -158,7 +182,7 @@ std::map<Id, std::set<std::string>> movedFurther(const Session& before, const Ve
             const Chain *old = chainAt(state, at), *now = chainAt(*made.session, at),
                         *was = chainAt(before, source), *is = chainAt(*step.session, source);
             if (!old || !now || !was || !is || *old == *now) continue;
-            const auto there = placed(*was, *is, step);
+            const auto there = putInto(*was, *is, step);
             for (const Id fx : placed(*old, *now, made))
                 if (has(*old, fx) && !there.contains(named(fx, back)))
                     out[c.id].insert(input ? "input_chain" : "chain");
