@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -20,6 +21,18 @@ bool editedNothing(const Session& branchBefore, const Version& step) {
                objectJson(branchBefore, c.id) == objectJson(*step.session, c.id);
     });
 }
+
+namespace {
+// Whether the takes of the branch's file `there` are all that play it here.
+bool sameTakes(const ReplayedStep& at, const Session& made, Id there) {
+    std::set<Id> branch, here;
+    for (const auto& e : at.branchAfter.takes)
+        if (e.value->source == there) branch.insert(at.here(e.id));
+    for (const auto& e : made.takes)
+        if (e.value->source == at.here(there)) here.insert(e.id);
+    return branch == here;
+}
+}  // namespace
 
 Status keepWarps(const ReplayedStep& at, Replayed& step) {
     const std::vector<StretchMarker> none;
@@ -53,17 +66,25 @@ Status keepWarps(const ReplayedStep& at, Replayed& step) {
             changed.emplace_back(here, std::move(there.stretchMarkers));
         }
     }
-    std::vector<Id> unknown;  // files whose takes sound on the branch as that build stretched them
+    // Files whose takes sound on the branch as that build stretched them, or do so no more.
+    std::vector<Id> unknown, known;
     for (const auto& e : at.branchAfter.media) {
-        if (warpsAsNow(at.minor) || e.value->recording != kRecordingUnknown) continue;
         const Id here = at.here(e.id);
         const MediaSource* md = step.session.media.find(here);
-        if (md && md->recording.empty() && !frozenOwner(step.session, here))
-            unknown.push_back(here);
+        if (warpsAsNow(at.minor) || !md || frozenOwner(step.session, here)) continue;
+        if (e.value->recording == kRecordingUnknown) {
+            if (md->recording.empty()) unknown.push_back(here);
+        } else if (e.value->recording.empty() && md->recording == kRecordingUnknown) {
+            const MediaSource* was = at.branchBefore.media.find(e.id);
+            if (was && was->recording == kRecordingUnknown && sameTakes(at, step.session, e.id))
+                known.push_back(here);
+        }
     }
     EditTxn txn(step.session, step.session.version);
     for (const Id id : unknown)
         txn.modify<MediaSource>(id, [](MediaSource& md) { md.recording = kRecordingUnknown; });
+    for (const Id id : known)
+        txn.modify<MediaSource>(id, [](MediaSource& md) { md.recording.clear(); });
     for (auto& [id, markers] : changed)
         txn.modify<Take>(id, [&](Take& take) { take.stretchMarkers = std::move(markers); });
     return changeStep(step, txn);

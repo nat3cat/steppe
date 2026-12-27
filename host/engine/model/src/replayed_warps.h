@@ -34,7 +34,7 @@ bool editedNothing(const Session& branchBefore, const Version& step);
 // Makes the takes sound as they do on the branch, whose states are read as an older
 // file's (migration.cpp): takes the stretch markers off those that no longer played them after
 // the step, gives them back to those that play them again, and marks the files of those that are
-// not to be stretched as one (kRecordingUnknown).
+// not to be stretched as one (kRecordingUnknown), or takes the mark off when the step did.
 Status keepWarps(const ReplayedStep& at, Replayed& step);
 
 }  // namespace supple::model

@@ -147,6 +147,31 @@ TEST_CASE("a warped take that a branch cut is merged as it sounds there") {
     CHECK(recording("main").empty());
 }
 
+TEST_CASE("a warped take that an older branch cut and healed is one again when it is merged") {
+    for (const bool cutOnMain : {false, true}) {
+        CAPTURE(cutOnMain);
+        Branched h;
+        h.warp();
+        h.branch();
+        h.run("item.split", R"({"item":"it_1","at":1.5})");
+        h.run("item.heal", R"({"items":["it_1","it_2"]})");
+        h.run("branch.switch", R"({"name":"main"})");
+        if (cutOnMain) {  // a copy, whose parts were each stretched by themselves
+            h.run("item.paste", R"({"items":[{"item":"it_1","track":"tr_1","position":8}]})");
+            h.run("item.split", R"({"item":"it_2","at":9.5})");
+        }
+        h.age();
+        const auto recording = [&](const char* branch) {
+            return h.app->versions().head(branch)->media.find({Kind::Media, 1})->recording;
+        };
+        const std::string onMain = cutOnMain ? std::string(model::kRecordingUnknown) : "";
+        CHECK(recording("idea").empty());
+        CHECK(recording("main") == onMain);
+        h.merge();
+        CHECK(recording("main") == onMain);
+    }
+}
+
 TEST_CASE("a branch that split a warp bundle is merged") {
     Branched h;
     h.run("take.hits.set", R"({"take":"tk_1","positions":[0.3,0.8]})");
