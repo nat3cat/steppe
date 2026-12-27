@@ -312,7 +312,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 
 - `freeze.unsupported`: the channel has unsupported live dependencies Hint: disarm it and what feeds it; use a master playrate of 1
 - `freeze.stale_target`: sound dependencies changed during rendering Hint: retry track.freeze with the current sound
-- `freeze.tail_limit`: the tail is infinite or did not settle Hint: disable continuous sound or infinite feedback before freezing
+- `freeze.tail_limit`: the channel does not fall silent after its last item Hint: disable continuous sound or infinite feedback before freezing
 
 ### Examples
 

@@ -31,7 +31,8 @@ language; `describe {"group": "dsp"}` lists the commands).
 // The smallest useful effect: a level in dB, glided so that moving it does
 // not click.
 struct Gain : Effect {
-    static constexpr Info info = {.name = "Gain", .id = "com.example.gain", .vendor = "Example"};
+    static constexpr Info info = {
+        .name = "Gain", .id = "com.example.gain", .vendor = "Example", .tail = 0};
 
     Param gain = decibels("Gain", -60, 24, 0).smoothed(20).help("Level change, in dB.");
 
@@ -71,6 +72,8 @@ struct Tilt : Effect {
             low[c].lowShelf(pivot, 0.707, -tilt * 0.5);
             high[c].highShelf(pivot, 0.707, tilt * 0.5);
         }
+        // Both shelves are 120 dB down after about six cycles of the pivot.
+        setTail(roundToInt(6.0 / pivot * sampleRate()) + 1);
     }
 
     void process(Block& io) {
@@ -98,7 +101,8 @@ struct Compressor : Effect {
     static constexpr Info info = {.name = "Compressor",
                                   .id = "com.example.compressor",
                                   .vendor = "Example",
-                                  .sidechain = true};
+                                  .sidechain = true,
+                                  .tail = 0};
 
     Param threshold = decibels("Threshold", -60, 0, -24).help("Where turning down begins.");
     // A member may not share a factory's name, so the key is given.
@@ -110,7 +114,12 @@ struct Compressor : Effect {
 
     EnvelopeFollower follower;
 
-    void update() { follower.set(attack, release); }
+    void update() {
+        follower.set(attack, release);
+        // Silence stays silent, but the gain is still on its way back: after
+        // twenty releases the follower holds nothing an attack could show.
+        setSettling(roundToInt(20 * release * 0.001 * sampleRate()));
+    }
 
     void process(Block& io) {
         double most = 0.0;
@@ -139,8 +148,7 @@ struct Compressor : Effect {
 
 // A feedback delay: what comes back is fed in again, quieter each time.
 struct Echo : Effect {
-    static constexpr Info info = {
-        .name = "Echo", .id = "com.example.echo", .vendor = "Example", .tail = -1};
+    static constexpr Info info = {.name = "Echo", .id = "com.example.echo", .vendor = "Example"};
 
     Param time = milliseconds("Time", 1, 2000, 350).help("Time between repeats.");
     Param feedback = percent("Feedback", 40, 0, 95).help("How much of each repeat returns.");
@@ -157,6 +165,14 @@ struct Echo : Effect {
     void prepare() {
         // Two seconds at any sample rate, allocated here, never in process().
         for (auto& line : lines) line.prepare(toInt(sampleRate() * 2.0) + 4);
+    }
+
+    void update() {
+        // It sounds until a repeat is 120 dB down. The lines hold two seconds,
+        // which a longer Time may still bring back.
+        const double repeats = 1.0 + ceil(-120.0 / gainToDb(feedback));
+        setTail(roundToInt(repeats * time * 0.001 * sampleRate()) + 4);
+        setSettling(toInt(max(repeats * time * 0.001, 2.0) * sampleRate()) + 4);
     }
 
     void process(Block& io) {
@@ -229,6 +245,8 @@ struct Drive : Effect {
         post = 1.0 / sqrt(pre);
         mode = static_cast<Shape>(shape.index());
         for (auto& f : filters) f.setCutoff(tone);
+        // The oversampler's filter, and the tone's: 120 dB in 2.2 cycles.
+        setTail(over[0].latency() + roundToInt(2.5 / tone * sampleRate()));
     }
 
     double shapeSample(double x) const {
@@ -278,7 +296,7 @@ enum class Mode { Gate, Robot, Whisper };
 
 struct Spectral : Effect {
     static constexpr Info info = {
-        .name = "Spectral", .id = "com.example.spectral", .vendor = "Example"};
+        .name = "Spectral", .id = "com.example.spectral", .vendor = "Example", .tail = 1024};
 
     Param mode = choice("Mode", {"Gate", "Robot", "Whisper"}, 0);
     Param threshold = decibels("Threshold", -100, 0, -60)
@@ -298,6 +316,9 @@ struct Spectral : Effect {
         }
         setLatency(stft[0].latency());
         random.seed(7);
+        // The random phases go on in silence too, so a rest would change what
+        // comes after it.
+        setSettling(-1);
     }
 
     void update() { effect = static_cast<Mode>(mode.index()); }
@@ -354,7 +375,7 @@ enum class Keep { Band, Peak };
 
 struct Brickwall : Effect {
     static constexpr Info info = {
-        .name = "Brickwall", .id = "com.example.brickwall", .vendor = "Example"};
+        .name = "Brickwall", .id = "com.example.brickwall", .vendor = "Example", .tail = 1024};
 
     Param keep = choice("Keep", {"Band", "Peak"}, 0);
     Param low = frequency("Low", 20, 20000, 200).help("Bins below this go.");
@@ -415,6 +436,8 @@ struct Brickwall : Effect {
     }
 
     void process(Block& io) {
+        // Where the frames begin goes on while the host lets the plugin rest.
+        untilFrame = kHop - wrap(kHop - untilFrame + toInt(fmod(io.slept, kHop)), kHop);
         for (int i = 0; i < io.frames; ++i) {
             for (int c = 0; c < io.channels && c < 2; ++c) {
                 const double x = io[c][i];
@@ -532,6 +555,7 @@ struct Synth : Instrument {
         setVoiceMode(glide > 0 ? VoiceMode::Legato : VoiceMode::Poly);
         setGlide(glide);
         setVoiceLimit(voices.index());
+        setTail(roundToInt(release * 0.001 * sampleRate()));
     }
 
     // Voice v starts a note. retrigger is false when it glides on from the
@@ -598,6 +622,7 @@ struct Sampler : Instrument {
 
     void update() {
         for (Voice& v : voice) v.env.set(attack, 0, 1, release);
+        setTail(roundToInt(release * 0.001 * sampleRate()));
     }
 
     void startVoice(int v) {
@@ -634,7 +659,8 @@ struct Sampler : Instrument {
 // A gain with an editor of its own: a scope of the output and a level meter
 // beside a knob. The audio code fills Shared members; the editor draws them.
 struct Meter : Effect {
-    static constexpr Info info = {.name = "Meter", .id = "com.example.meter", .vendor = "Example"};
+    static constexpr Info info = {
+        .name = "Meter", .id = "com.example.meter", .vendor = "Example", .tail = 0};
 
     Param gain = decibels("Gain", -24, 24, 0).smoothed(20).help("The level out.");
 
@@ -740,6 +766,10 @@ struct Bell : Effect {
 
     void update() {
         for (int c = 0; c < 2; ++c) bell[c].peak(freq, q(width), gain);
+        // A boost narrows the bell by the same factor; it rings 120 dB down
+        // in about five cycles times how narrow it is.
+        const double narrow = q(width) * dbToGain(0.5 * max(0.0, gain));
+        setTail(roundToInt(5.5 * narrow / freq * sampleRate()) + 1);
     }
 
     void process(Block& io) {
