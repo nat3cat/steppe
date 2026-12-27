@@ -741,12 +741,16 @@ void HardwareMidiRuntime::tellHeld(std::size_t slot, const HardwareRoute& route,
                                  bool song) SUPPLE_RT {
         schedule(slot, controller(frame, status, data1, data2), route.delay, offset, song);
     });
-    for (std::size_t key = 0; key < kKeys; ++key)
+    for (std::size_t key = 0; key < kKeys; ++key) {
+        const auto channel = static_cast<int>(key / 128), number = static_cast<int>(key % 128);
         for (unsigned n = struck[key]; n < state.sounding[key]; ++n)
-            schedule(slot,
-                     message(frame, 0x90, static_cast<int>(key / 128), static_cast<int>(key % 128),
-                             state.velocity[key]),
-                     route.delay, offset, n < state.soundingTimeline[key]);
+            schedule(slot, message(frame, 0x90, channel, number, state.velocity[key]), route.delay,
+                     offset, n < state.soundingTimeline[key]);
+        // A rack's has no past to look up.
+        if (route.rackNotes >= 0 && state.sounding[key] && state.pressure[key])
+            schedule(slot, message(frame, 0xa0, channel, number, state.pressure[key]), route.delay,
+                     offset, false);
+    }
 }
 
 // A route that starts in the middle plays the notes that already sound.
@@ -764,7 +768,13 @@ void HardwareMidiRuntime::startSounding(RouteState& state, const HardwareRoute& 
         if (!playing && !source.heard) return;
         for (const auto& held :
              source.rack->notesOut[static_cast<std::size_t>(route.rackNotes)].before)
-            if (held.high) add(held, false);
+            if (held.high) {
+                add(held, false);
+                sound(state,
+                      routed(message(0, 0xa0, held.channel, held.key, held.pressure),
+                             state.key.from, state.key.to),
+                      false);
+            }
         return;
     }
     const auto fromTimeline = [&](std::size_t voice) SUPPLE_RT {
@@ -826,6 +836,9 @@ void HardwareMidiRuntime::sound(RouteState& state, const MidiOutputEvent& event,
             if (timeline) ++state.soundingTimeline[key];
         }
         state.velocity[key] = event.bytes[2];
+        state.pressure[key] = 0;
+    } else if (event.size && (event.bytes[0] & 0xf0) == 0xa0) {
+        state.pressure[keyIndex(event)] = event.bytes[2];
     } else if (noteOff(event)) {
         const auto key = keyIndex(event);
         if (state.sounding[key]) --state.sounding[key];

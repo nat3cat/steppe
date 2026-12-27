@@ -120,6 +120,49 @@ TEST_CASE("an instrument joins at the place in the song under a master playrate"
         }
 }
 
+TEST_CASE("a rack's Note Out plays an instrument with the pressure on its notes") {
+    Song song{.where = Where::Sent};
+    song.notes = {{0, 11000, 0, 60, 100, 0}, {960, 9000, 0, 67, 90, 0}, {5000, 960, 0, 72, 70, 0}};
+    song.controls = {{1200, midi::ControlKind::PolyPressure, 0, 67, 44},
+                     {5200, midi::ControlKind::PolyPressure, 0, 60, 99}};
+    const auto direct = songSession(song);
+    // The track's notes go through a rack of its own instead.
+    model::EditTxn t(direct, direct.version + 1);
+    const Id send = direct.routes.begin()->id;
+    const Id rack = t.create(model::Rack{*direct.routes.begin()->value->from.track, ""});
+    const auto module = [&](std::string_view type) {
+        model::RackModule m;
+        m.rack = rack;
+        m.type = std::string(type);
+        m.version = "1.0.0";
+        return t.create(m);
+    };
+    const Id notes = module(model::kNotesModule), out = module(model::kNotesOutModule);
+    for (const char* port : {"pitch", "gate", "velocity", "pressure"})
+        t.create(model::Cable{{notes, port}, {out, port}, std::nullopt, ""});
+    t.modify<model::Route>(send, [&](model::Route& r) {
+        r.from = {};
+        r.from.module = out;
+    });
+    const auto session = requireValue(t.commit());
+    // The instrument stands as one that hears the track itself, but for the frames until the rack
+    // looks at the pressure.
+    const auto plain = rendered(direct, 0, 4), racked = rendered(session, 0, 4);
+    std::int64_t apart = 0;
+    for (std::size_t i = 0; i < racked.audio.channels[0].size(); ++i)
+        apart += racked.audio.channels[0][i] != plain.audio.channels[0][i];
+    CHECK(racked.audio.channels[0][100000] != 0);
+    CHECK(apart <= 2 * 32);
+    for (const Join join : {Join::Replaced, Join::Added, Join::Sent}) {
+        CAPTURE(int(join));
+        becomes(before(session, join), session);
+    }
+    // And one whose send was muted.
+    model::EditTxn off(session, session.version + 1);
+    off.modify<model::Route>(send, [](model::Route& r) { r.mute = true; });
+    becomes(requireValue(off.commit()), session);
+}
+
 TEST_CASE("an instrument behind a plug-in that makes its notes joins with those it still holds") {
     const auto song = songSession(joinedSong(Where::Track));
     model::EditTxn t(song, song.version + 1);

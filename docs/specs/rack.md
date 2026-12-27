@@ -143,6 +143,10 @@ sit on the track it plays. A changed input ends only the notes that came through
 **A Note Out plays while the song stands** only in a rack that someone plays into. What a patch does by itself, with a
 clock of its own say, plays other tracks and devices with the song.
 
+**A Note Out sends notes and the pressure on their keys,** and no other controller. The pressure is that of the voice, read
+once on each block of the rack's grid (32 frames) and sent where it has changed. A voice whose Pressure has no cable
+sends none.
+
 **Freezing the home channel locks its racks,** since their sound is in the print. Rack sends aren't in it, and the rack
 keeps running for them. Positions, labels, colours and the sends themselves can still be edited.
 

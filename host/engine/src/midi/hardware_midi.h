@@ -90,7 +90,7 @@ class HardwareMidiRuntime {
         std::uint16_t channels = 0;
         // Notes that sound in what it taps, muted or not, and how many of them the timeline plays.
         std::array<std::uint16_t, kKeys> sounding{}, soundingTimeline{};
-        std::array<std::uint8_t, kKeys> velocity{};
+        std::array<std::uint8_t, kKeys> velocity{}, pressure{};
         // The timeline's notes that the port holds once what waits has left, and those of them that
         // the last stop or seek left there: a start inside one goes on with it, and any other start
         // ends it.

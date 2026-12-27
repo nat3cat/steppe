@@ -114,8 +114,8 @@ there would. The others have heard it and aren't told again. This is:
 
 It is told the controllers and the notes of the song or of the launched clip as at a start (while a clip plays from its
 launch, also what the arrangement had set where the clip began), what the tracks that send to it hold, and the notes that a
-note-making plug-in ahead of it holds. Of what a rack's Note Out plays, it is told the notes, and of a keyboard being played
-nothing. `host/engine/tests/playback/test_instrument_joins.cpp` compares it with the render.
+note-making plug-in ahead of it holds. Of what a rack's Note Out plays, it is told the notes and the pressure on them, and
+of a keyboard being played nothing. `host/engine/tests/playback/test_instrument_joins.cpp` compares it with the render.
 
 ## Sends
 

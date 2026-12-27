@@ -291,10 +291,12 @@ Status prepareSend(const Plan& p, Node& node, Edge& edge, MidiRoom& room) {
     const std::size_t perFrame = notesOut ? rack::kChannels
                                  : post   ? source.midiPostRate
                                           : source.midiEventRate;
+    // To tell what is held: the notes, and the pressure on a Note Out's.
+    const std::size_t held = notesOut ? 2 * voices : voices;
     const std::uint64_t queued =
         2 * static_cast<std::uint64_t>(perBlock) +
         static_cast<std::uint64_t>(edge.delay.length + (post ? source.latChain : 0)) * perFrame +
-        voices + source.pastRoom;
+        held + source.pastRoom;
     room.past += source.pastRoom;
     const auto path = "/routes/" + edge.route->str();
     SUPPLE_TRY(withinBudget(static_cast<std::size_t>(queued), path));
@@ -333,8 +335,8 @@ Status prepareSend(const Plan& p, Node& node, Edge& edge, MidiRoom& room) {
     // which leaves more than enough room for that.)
     const std::size_t told = notesOut ? 0 : source.pastRoom + std::min(perFrame, kRestingPlaces);
     room.capacity +=
-        (notesOut ? 2 : 1) * perBlock + (turns + 2) * voices + turns * told + source.pastRoom;
-    room.rate += (notesOut ? 2 : 1) * perFrame + (curves ? voices : 0);
+        (notesOut ? 2 : 1) * perBlock + (turns + 2) * held + turns * told + source.pastRoom;
+    room.rate += (notesOut ? 2 : 1) * perFrame + (curves ? held : 0);
     return withinBudget(room.capacity, path);
 }
 
@@ -441,7 +443,7 @@ Status prepareRackMidi(Plan& p) {
         // A window of `block` frames may straddle two blocks of live input;
         // releases come once, at the block start it holds.
         node.midiWindow = room->capacity + (node.midiIn ? kMaxMidiInputEvents : 0);
-        room->capacity += room->past + room->routedVoices;  // told to the plug-ins that join
+        room->capacity += room->past + 2 * room->routedVoices;  // told to the plug-ins that join
         // Put back after a cut, or after sends that are gone.
         if (node.midiSends || node.noteTarget >= 0) room->capacity += kRestingPlaces;
         SUPPLE_TRY(withinBudget(room->capacity, path));
@@ -590,6 +592,9 @@ class StreamWriter {
                     if (v.high && !v.orphan && v.kind == MidiSlot::Kind::Timeline)
                         held(v.input, v.channel, v.key);
             });
+        if (isKeyPressure(e))
+            for (auto& v : node_.midiHeld)
+                if (v.high && v.channel == channel && v.key == e.midi[1]) v.pressure = e.midi[2];
         if (e.noteId == kSongsController) e.noteId = kPlayersController;  // its origin says it now
         emit(e, e.noteId, {}, song);
     }
@@ -808,9 +813,10 @@ void tellJoined(const Plan& p, Node& node, std::int64_t pos) SUPPLE_RT {
     for (std::size_t s = 0; s < node.midiHeld.size(); ++s) {
         const MidiSlot& v = node.midiHeld[s];
         const auto slot = static_cast<std::int32_t>(s);
-        if (v.high && !v.orphan && v.kind == MidiSlot::Kind::Routed && !past.holds(slot))
-            tell(message(static_cast<std::uint8_t>(0x90 | v.channel), v.key, v.velocity, slot),
-                 slot);
+        if (!v.high || v.orphan || v.kind != MidiSlot::Kind::Routed || past.holds(slot)) continue;
+        tell(message(static_cast<std::uint8_t>(0x90 | v.channel), v.key, v.velocity, slot), slot);
+        if (v.pressure)
+            tell(message(static_cast<std::uint8_t>(0xa0 | v.channel), v.key, v.pressure, -1), -1);
     }
 }
 
@@ -975,18 +981,30 @@ void queueHeld(Node& target, Edge& edge, const Voices& before, std::int64_t at,
     }
 }
 
-void queueNotesOut(Node& target, Edge& edge, const NotesOutBinding& output,
+void queueNotesOut(Node& target, Edge& edge, const NotesOutBinding& output, bool heard,
                    std::int64_t at) SUPPLE_RT {
     const std::span events(output.events.data(), output.count);
-    if (!std::exchange(edge.midiStarted, true))
-        queueHeld(target, edge, output.before, at, [&](int voice) {
+    const auto send = [&](std::uint32_t frame, std::uint8_t status, int key, int value, int voice)
+                          SUPPLE_RT {
+                              const auto e = message(status, key, value, voice, frame);
+                              // Where nobody is heard, what a rack makes of the song is the song's
+                              // too.
+                              const int whose = heard ? -1 : Edge::MidiPending::kSongs;
+                              queue(target, edge, at + frame, e, note(e) ? voice : whose);
+                          };
+    if (!std::exchange(edge.midiStarted, true)) {
+        const auto starts = [&](int voice) {
             return std::any_of(events.begin(), events.end(), [&](const auto& e) {
                 return e.voice == voice && e.midi.frame == 0;
             });
-        });
+        };
+        queueHeld(target, edge, output.before, at, starts);
+        for (std::size_t c = 0; c < output.before.size(); ++c)
+            if (const auto& v = output.before[c]; v.high && v.pressure && !starts(int(c)))
+                send(0, static_cast<std::uint8_t>(0xa0 | v.channel), v.key, v.pressure, int(c));
+    }
     for (const auto& e : events)
-        queue(target, edge, at + e.midi.frame,
-              message(e.midi.status, e.midi.data1, e.midi.data2, e.voice), e.voice);
+        send(e.midi.frame, e.midi.status, e.midi.data1, e.midi.data2, e.voice);
 }
 
 void queueTrack(const Plan& p, Node& target, Edge& edge, const Node& source, std::int64_t pos,
@@ -1117,6 +1135,11 @@ void playQueue(const Plan& p, Node& target, Edge& edge, const Node& source, bool
                 const bool whose = songs && !putsBack(e);
                 controls.note(edge.midiValues, e.midi, whose);
                 if (told) controls.note(*told, e.midi, whose);
+                // (A track's is looked up in the song.)
+                if (source.rack && isKeyPressure(e))
+                    for (auto& v : edge.midiVoices)
+                        if (v.high && v.channel == (e.midi[0] & 15) && v.key == e.midi[1])
+                            v.pressure = e.midi[2];
             }
             if (!muted) sendController(target, edge, e, songs);
             continue;
@@ -1127,6 +1150,7 @@ void playQueue(const Plan& p, Node& target, Edge& edge, const Node& source, bool
         v.key = e.key;
         v.channel = e.channel;
         v.velocity = velocityTo7Bit(e.velocity);
+        v.pressure = 0;
         if (v.high && !muted)
             emit(target, edge, pending.voice, frame, true, chasedMark(pending.event));
     }
@@ -1139,9 +1163,16 @@ void playQueue(const Plan& p, Node& target, Edge& edge, const Node& source, bool
                                      bool songs) SUPPLE_RT {
         sendController(target, edge, message(status, data1, data2, -1, frame), songs);
     });
-    for (std::size_t c = 0; c < edge.midiVoices.size(); ++c)
-        if (edge.midiVoices[c].high && !edge.midiVoices[c].delivered)
-            emit(target, edge, static_cast<int>(c), frame, true);
+    for (std::size_t c = 0; c < edge.midiVoices.size(); ++c) {
+        const auto& v = edge.midiVoices[c];
+        if (!v.high || v.delivered) continue;
+        emit(target, edge, static_cast<int>(c), frame, true);
+        if (v.pressure)
+            sendController(
+                target, edge,
+                message(static_cast<std::uint8_t>(0xa0 | v.channel), v.key, v.pressure, -1, frame),
+                !source.heard);
+    }
 }
 
 // What sends that are gone had moved, before anything else of the block.
@@ -1223,7 +1254,8 @@ void addRackMidi(Plan& p, Node& target, std::int64_t pos, std::uint32_t frames,
         const std::int64_t at = edge.midiClock + edge.delay.length;
         if (source.rack)
             queueNotesOut(target, edge,
-                          source.rack->notesOut[static_cast<std::size_t>(edge.rackNotes)], at);
+                          source.rack->notesOut[static_cast<std::size_t>(edge.rackNotes)],
+                          source.heard, at);
         else
             queueTrack(p, target, edge, source, pos, at);
     }

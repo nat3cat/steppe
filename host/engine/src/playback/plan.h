@@ -181,6 +181,7 @@ struct Edge {
     struct MidiVoice {
         bool high = false, delivered = false;
         int channel = 0, key = 60, velocity = 96;
+        int pressure = 0;  // the key's, since it was struck
         int address = -1;  // per delivered note: Notes and recording tell equal pitches apart
     };
     std::vector<MidiPending> midiQueue;

@@ -163,6 +163,7 @@ struct MidiSlot {
     Kind kind = Kind::Timeline;
     std::int16_t channel = 0, key = 0;
     std::uint8_t velocity = 96;
+    std::uint8_t pressure = 0;  // the key's, since it was struck
     std::int32_t input = -1;
     model::Id route{};  // routed: the route and address its recording is under
     std::int32_t address = -1;

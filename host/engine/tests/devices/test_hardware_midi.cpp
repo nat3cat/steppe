@@ -360,6 +360,61 @@ TEST_CASE("hardware MIDI: rack Note Out reaches a named output in both executors
     }
 }
 
+TEST_CASE("hardware MIDI: a rack Note Out sends its notes' pressure, also when it is unmuted") {
+    for (bool anticipative : {false, true})
+        for (bool late : {false, true}) {
+            CAPTURE(anticipative);
+            CAPTURE(late);
+            Session base(model::Tap::PreFx, false, false);
+            model::EditTxn edit(base.value, 2);
+            const auto rack = edit.create(model::Rack{base.track, "Hardware rack"});
+            auto module = [&](std::string_view type) {
+                model::RackModule m;
+                m.rack = rack;
+                m.type = std::string(type);
+                m.version = "1.0.0";
+                return edit.create(m);
+            };
+            const auto notes = module(model::kNotesModule), out = module(model::kNotesOutModule);
+            edit.modify<model::RackModule>(out, [](auto& m) { m.params["channel"] = 3; });
+            for (const auto* port : {"pitch", "gate", "velocity"})
+                edit.create(model::Cable{{notes, port}, {out, port}, std::nullopt, ""});
+            edit.create(model::Cable{{notes, "velocity"}, {out, "pressure"}, std::nullopt, ""});
+            edit.modify<model::Route>(base.route, [&](auto& r) {
+                r.from = {};
+                r.from.module = out;
+            });
+            const auto s = requireValue(edit.commit());
+            model::EditTxn off(s, s.version + 1);
+            off.modify<model::Route>(base.route, [](auto& r) { r.mute = true; });
+            const auto muted = requireValue(off.commit());
+            auto pool = makePool();
+            MediaCache media;
+            DummyBackend backend({.midiOutputPorts = {"Synth"}});
+            Engine engine(pool, media,
+                          {.anticipative = anticipative,
+                           .renderBlock = 64,
+                           .renderAheadMs = 10,
+                           .workers = 0});
+            REQUIRE(engine.start(backend, {.blockSize = 64, .midiOutputs = true}));
+            REQUIRE(engine.load(late ? muted : s));
+            engine.play();
+            run(engine, backend, anticipative, 10);
+            if (late) {
+                CHECK(events(backend, 0x94).empty());
+                CHECK(events(backend, 0xa4).empty());
+                REQUIRE(engine.load(s));
+                REQUIRE(engine.awaitPlan());
+                run(engine, backend, anticipative, 30);
+            }
+            const auto struck = events(backend, 0x94), pressed = events(backend, 0xa4);
+            REQUIRE(struck.size() == 1);
+            REQUIRE(pressed.size() == 1);
+            CHECK(pressed[0] == struck[0] + (late ? 0 : 1));
+            engine.stop();
+        }
+}
+
 TEST_CASE("hardware MIDI: what is played into a rack reaches an output while stopped") {
     for (bool anticipative : {false, true}) {
         CAPTURE(anticipative);

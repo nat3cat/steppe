@@ -31,7 +31,7 @@ the whole loop group and takes neither port nor depth.
 | Out | Supplies a channel input before its inserts. A newly added rack on an existing channel replaces that channel's previous input. An Out can also send to a buss or master. An unpatched right input follows the left. Polyphonic audio sums here. |
 | In | Receives audio from track sends addressed to the module. |
 | Notes | Receives MIDI from its selected source, by default the home channel, and explicit sends. It converts notes to polyphonic signals. |
-| Note Out | Converts pitch, gate and velocity to MIDI for a routed destination channel. |
+| Note Out | Converts pitch, gate, velocity and pressure to MIDI for a routed destination channel. |
 | Transport | Reads the project clock. Reset pulses on play and locate. |
 | Mod Out | Exposes its inputs to session modulation routes. Each uses channel zero, clamped to −1…1. |
 | Plugin | Hosts a plugin instance in the graph. It has both a module ID and an FX ID. A cable at `key_l`, or at `key_l` and `key_r`, is the sidechain of a ducker or a gate. |

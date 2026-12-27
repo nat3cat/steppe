@@ -155,7 +155,9 @@ std::shared_ptr<const ModuleType> notesOutType() {
          port("gate", "Gate", Signal::Gate, false,
               "Rising to 0.5 starts a note; falling below 0.25 ends it."),
          port("velocity", "Velocity", Signal::Unipolar, false,
-              "Velocity at a gate's rise, 0 to 1; unconnected: MIDI velocity 96.")});
+              "Velocity at a gate's rise, 0 to 1; unconnected: MIDI velocity 96."),
+         port("pressure", "Pressure", Signal::Unipolar, false,
+              "Each held note's pressure, 0 to 1, sent as poly aftertouch; unconnected: none.")});
     return t;
 }
 
@@ -170,18 +172,19 @@ void NotesOut::prepare(Instance&) {
     voices_ = {};
     endAll_ = false;
 }
-void NotesOut::send(std::uint32_t frame, int channel, int key, int velocity, bool on,
+void NotesOut::send(std::uint32_t frame, int status, int channel, int key, int value,
                     int voice) SUPPLE_RT {
     if (!count_ || *count_ >= events_.size()) return;
-    events_[(*count_)++] = {{frame, static_cast<std::uint8_t>((on ? 0x90 : 0x80) | channel),
-                             static_cast<std::uint8_t>(key), static_cast<std::uint8_t>(velocity)},
+    events_[(*count_)++] = {{frame, static_cast<std::uint8_t>(status | channel),
+                             static_cast<std::uint8_t>(key), static_cast<std::uint8_t>(value)},
                             voice};
 }
 std::array<NotesOut::State, kChannels> NotesOut::held() const SUPPLE_RT {
     std::array<State, kChannels> result{};
     for (int c = 0; c < kChannels; ++c) {
         const auto& v = voices_[static_cast<std::size_t>(c)];
-        result[static_cast<std::size_t>(c)] = {v.gate.high, v.key, v.channel, v.velocity};
+        result[static_cast<std::size_t>(c)] = {v.gate.high, v.key, v.channel, v.velocity,
+                                               std::max(0, v.pressure)};
     }
     return result;
 }
@@ -189,24 +192,41 @@ void NotesOut::process(const HostContext& ctx) SUPPLE_RT {
     const auto& pitch = ctx.instance->inputMember(0);
     const auto& gate = ctx.instance->inputMember(1);
     const auto& velocity = ctx.instance->inputMember(2);
+    const auto& pressure = ctx.instance->inputMember(3);
     const bool plays = ctx.transport.playing || heard_;
     if (endAll_ || !plays) {
         for (int c = 0; c < kChannels; ++c) {
             auto& v = voices_[static_cast<std::size_t>(c)];
             if (v.gate.high)
-                send(static_cast<std::uint32_t>(ctx.offset), v.channel, v.key, 0, false, c);
+                send(static_cast<std::uint32_t>(ctx.offset), 0x80, v.channel, v.key, 0, c);
             v.gate.high = false;
         }
         endAll_ = false;
     }
     if (!plays) return;
     const int pitches = std::max(1, pitch.channels()),
-              velocities = std::max(1, velocity.channels());
-    for (int i = 0; i < ctx.frames; ++i)
+              velocities = std::max(1, velocity.channels()),
+              pressures = std::max(1, pressure.channels());
+    const auto sendPressure = [&](Voice& v, int c, int i) SUPPLE_RT {
+        const double value = std::clamp(pressure[std::min(c, pressures - 1)][i], 0.0, 1.0);
+        const int now = static_cast<int>(std::lround(127.0 * value));
+        if (now == v.pressure) return;
+        v.pressure = now;
+        send(static_cast<std::uint32_t>(ctx.offset + i), 0xa0, v.channel, v.key, now, c);
+    };
+    for (int i = 0; i < ctx.frames; ++i) {
+        const bool onGrid = (((ctx.position + i) % kGrid) + kGrid) % kGrid == 0;
         for (int c = 0; c < kChannels; ++c) {
             auto& v = voices_[static_cast<std::size_t>(c)];
-            if (!v.gate.step(c < gate.channels() ? gate[c][i] : 0.0)) continue;
+            if (!v.gate.step(c < gate.channels() ? gate[c][i] : 0.0)) {
+                // (A cable that is pulled lets go of the key: the input reads 0.)
+                if (v.gate.high && (pressure.connected() || v.pressure > 0) &&
+                    (onGrid || v.pressure == kUntold))
+                    sendPressure(v, c, i);
+                continue;
+            }
             const bool on = v.gate.high;
+            v.pressure = kUntold;
             if (on) {
                 v.key = noteKey(pitch[std::min(c, pitches - 1)][i]);
                 const double channel = ctx.instance->paramMember(0).at(i, c);
@@ -216,8 +236,10 @@ void NotesOut::process(const HostContext& ctx) SUPPLE_RT {
                 on ? noteVelocity(velocity[std::min(c, velocities - 1)][i], velocity.connected())
                    : 0;
             if (on) v.velocity = vel;
-            send(static_cast<std::uint32_t>(ctx.offset + i), v.channel, v.key, vel, on, c);
+            send(static_cast<std::uint32_t>(ctx.offset + i), on ? 0x90 : 0x80, v.channel, v.key,
+                 vel, c);
         }
+    }
 }
 
 std::shared_ptr<const ModuleType> transportType() {
