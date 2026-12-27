@@ -118,13 +118,7 @@ Status keepValues(const ReplayedStep& at, Replayed& step) {
     keepGains(at, step.session, txn);
     keepOwnValues(at, step.session, txn);
     keepCaptures(at, step.session, txn);
-    if (txn.changes().empty()) return okStatus();
-    auto changes = coalesce(step.changes, txn.changes());
-    auto session = txn.commit();
-    if (!session) return std::move(session).error();
-    step.session = std::move(*session);
-    step.changes = std::move(changes);
-    return okStatus();
+    return changeStep(step, txn);
 }
 
 }  // namespace supple::model

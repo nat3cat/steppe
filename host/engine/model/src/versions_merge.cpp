@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/model/versions.h"
 
+#include "replayed_places.h"
 #include "replayed_values.h"
 #include "replayed_warps.h"
 #include "step_result.h"
@@ -282,6 +283,7 @@ Result<Version> VersionStore::replayStep(const Version& v, const Session& state,
         const ReplayedStep at{before, *v.session, state, remap, oldest};
         SUPPLE_TRY(keepWarps(at, result));
         SUPPLE_TRY(keepValues(at, result));
+        SUPPLE_TRY(keepPlaces(at, result));
     }
     Version out;
     out.id = id;

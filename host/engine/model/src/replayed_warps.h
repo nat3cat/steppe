@@ -26,6 +26,8 @@ struct ReplayedStep {
         return found == remap.end() ? there : found->second;
     }
 };
+// Ends a transaction that began with what the step made: its changes are the step's too.
+Status changeStep(Replayed& step, EditTxn& txn);
 // Whether the step left its branch as it was: it edited stretch markers that nobody heard. Those
 // are nowhere any more, and so it cannot run.
 bool editedNothing(const Session& branchBefore, const Version& step);

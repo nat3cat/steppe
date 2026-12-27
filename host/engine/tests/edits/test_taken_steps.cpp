@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Steps of a branch that can't be run again to the same end: a merge takes over what they left
-// there.
+// there. And racks and plug-ins that an older build's commands left otherwise than today's.
 #include <functional>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -220,4 +221,81 @@ TEST_CASE("a send that an older branch gave another track keeps its channels") {
     });
     h.merge();
     h.same("routes");
+}
+
+TEST_CASE("a plug-in that an older branch moved keeps its channels") {
+    for (const bool older : {false, true}) {
+        CAPTURE(older);
+        Taken h;
+        h.run("track.add", R"({"name":"Other"})");
+        h.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
+        h.run("fx.set", R"({"fx":"fx_1","pins":{"in":[2,1],"out":[1,2]}})");
+        const auto pins = h.app->head().fx.begin()->value->pins;
+        h.branch();
+        h.ran("fx.move", R"({"fx":"fx_1","track":"tr_2","index":0})", [&](model::EditTxn& t) {
+            if (older)
+                t.modify<model::FxInstance>({Kind::Fx, 1}, [&](auto& fx) { fx.pins = pins; });
+        });
+        h.saved(older);
+        h.merge();
+        h.same("fx");
+        CHECK(h.app->head().fx.begin()->value->pins == (older ? pins : model::PinMap{}));
+    }
+}
+
+TEST_CASE("the racks of an older branch are merged as they play there: not aligned") {
+    for (const bool older : {false, true}) {
+        CAPTURE(older);
+        Taken h;
+        h.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
+        h.branch();
+        h.ran("modulate", R"({"target":{"fx":"fx_1","param":"gain"},"source":"lfo"})",
+              [&](model::EditTxn& t) {
+                  t.modify<model::Rack>({Kind::Rack, 1}, [&](auto& r) { r.align = !older; });
+              });
+        h.saved(older);
+        h.merge();
+        h.same("racks");
+        CHECK(h.app->head().racks.begin()->value->align == !older);
+    }
+}
+
+TEST_CASE("the modules of an older branch are merged where they are there") {
+    struct Placed {
+        const char* command;
+        std::string args;
+        std::vector<unsigned> modules;
+    };
+    const Placed cases[] = {{"module.duplicate", R"({"modules":["mo_2","mo_3"]})", {4, 5}},
+                            {"module.add", kVca, {4}},
+                            {"rack.arrange", R"({"rack":"rk_1"})", {1, 2, 3}}};
+    for (const Placed& placed : cases)
+        for (const bool wentOn : {false, true}) {
+            CAPTURE(std::string(placed.command));
+            CAPTURE(wentOn);
+            Taken h;
+            h.run("rack.add", R"({"track":"tr_1"})");
+            h.run("module.add", kVca);
+            h.run("module.add", kLfo);
+            h.branch();
+            h.ran(placed.command, placed.args, [&](model::EditTxn& t) {
+                for (const unsigned n : placed.modules)
+                    t.modify<model::RackModule>({Kind::Module, n}, [&](auto& m) {
+                        m.x += 31 * n;
+                        m.y += 57;
+                    });
+            });
+            h.main();
+            if (wentOn) h.run("module.add", kLfo);
+            h.saved(true);
+            h.merge();
+            if (!wentOn) {
+                h.same("modules");
+                continue;
+            }
+            // Among other modules each finds a place of its own.
+            std::set<std::pair<double, double>> places;
+            for (const auto& e : h.app->head().modules) places.insert({e.value->x, e.value->y});
+            CHECK(places.size() == h.modules());
+        }
 }

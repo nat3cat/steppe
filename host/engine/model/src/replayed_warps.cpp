@@ -61,12 +61,16 @@ Status keepWarps(const ReplayedStep& at, Replayed& step) {
         if (md && md->recording.empty() && !frozenOwner(step.session, here))
             unknown.push_back(here);
     }
-    if (changed.empty() && unknown.empty()) return okStatus();
     EditTxn txn(step.session, step.session.version);
     for (const Id id : unknown)
         txn.modify<MediaSource>(id, [](MediaSource& md) { md.recording = kRecordingUnknown; });
     for (auto& [id, markers] : changed)
         txn.modify<Take>(id, [&](Take& take) { take.stretchMarkers = std::move(markers); });
+    return changeStep(step, txn);
+}
+
+Status changeStep(Replayed& step, EditTxn& txn) {
+    if (txn.changes().empty()) return okStatus();
     auto changes = coalesce(step.changes, txn.changes());
     auto session = txn.commit();
     if (!session) return std::move(session).error();
