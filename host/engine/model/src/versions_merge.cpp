@@ -324,6 +324,7 @@ MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
         dst.head = out.head = head;
         dst.view.reset();
         dst.redo.clear();
+        dst.base = undoEnd(head, dst.base);
         for (std::size_t k = 0; k < kKindCount; ++k)
             dst.allocated.next[k] = std::max(dst.allocated.next[k], used.next[k]);
         collectionNeeded_ = true;

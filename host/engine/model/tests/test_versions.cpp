@@ -1502,6 +1502,34 @@ TEST_CASE("history saves an envelope's derived item list even when only the item
     CHECK(headText(back, "main") == headText(vs, "main"));
 }
 
+TEST_CASE("a branch that took over a line beside the one it began on opens again") {
+    VersionStore vs(Session::create());
+    REQUIRE(vs.createBranch("idea", "main"));
+    run(vs, {inv("track.add", R"({"name": "Main"})")});
+    REQUIRE(vs.createBranch("late", "main"));  // it begins where main is now
+    const auto began = vs.headVersion("late");
+    REQUIRE(vs.switchBranch("idea"));
+    run(vs, {inv("track.add", R"({"name": "Idea"})")});
+    REQUIRE(vs.merge("late", "idea", apply, schemas).conflicts.empty());
+    REQUIRE(vs.merge("idea", "late", apply, schemas).fastForward);
+    const VersionStore back = reopen(vs, true);
+    CHECK(headText(back, "late") == headText(vs, "late"));
+    SUBCASE("its undo ends where the two lines part") {
+        REQUIRE(vs.switchBranch("late"));
+        REQUIRE(vs.undo());
+        REQUIRE(vs.undo());
+        CHECK_FALSE(vs.canUndo());
+        CHECK(vs.head()->tracks.size() == 1);
+    }
+    SUBCASE("a file of an older build, which has it begin beside its line") {
+        auto doc = json::parse(serializeProjectFile(vs, true)).value();
+        doc["branches"]["refs"]["late"]["base"] = began;
+        auto opened = requireValue(projectFileFromJson(doc));
+        REQUIRE_FALSE(opened.branchesDropped);
+        CHECK(headText(opened.store, "late") == headText(vs, "late"));
+    }
+}
+
 TEST_CASE("a damaged or stale branches section opens main alone") {
     const VersionStore vs = diverged();
     auto doc = json::parse(serializeProjectFile(vs)).value();

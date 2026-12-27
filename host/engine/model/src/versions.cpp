@@ -371,6 +371,15 @@ bool VersionStore::descends(std::uint64_t from, std::uint64_t ancestor) const {
     return id == ancestor;
 }
 
+std::uint64_t VersionStore::undoEnd(std::uint64_t head, std::uint64_t base) const {
+    const Version* v = version(base);
+    while (v && !descends(head, v->id)) v = previous(*v);
+    if (v) return v->id;
+    std::uint64_t root = head;
+    while (const Version* before = previous(versions_.at(root))) root = before->id;
+    return root;
+}
+
 std::uint64_t VersionStore::forkPoint(std::uint64_t a, std::uint64_t b) const {
     const auto ofA = ancestors(a), ofB = ancestors(b);
     std::uint64_t best = 0;

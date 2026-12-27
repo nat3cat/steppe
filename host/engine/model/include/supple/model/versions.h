@@ -280,6 +280,9 @@ class VersionStore {
     std::set<std::uint64_t> stillRead(bool undo) const;
     bool descends(std::uint64_t from, std::uint64_t ancestor) const;  // by first parents
     std::uint64_t forkPoint(std::uint64_t a, std::uint64_t b) const;
+    // `base`, or if the line to `head` does not pass it, where the two lines part: a branch that
+    // took another's line over is undone to there.
+    std::uint64_t undoEnd(std::uint64_t head, std::uint64_t base) const;
 
     std::map<std::uint64_t, Version> versions_;
     // Metadata replacements must keep versions addressable while an older

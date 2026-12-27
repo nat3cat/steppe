@@ -179,6 +179,8 @@ Result<VersionStore> VersionStore::restore(SavedHistory saved) {
         if (!store.versions_.contains(sb.head))
             return bad("head " + std::to_string(sb.head) + " is not a saved version",
                        path + "/head");
+        // Older builds left a branch that took another's line over with a base beside it.
+        if (store.ancestors(sb.head).contains(sb.base)) sb.base = store.undoEnd(sb.head, sb.base);
         if (!store.descends(sb.head, sb.base))
             return bad("base " + std::to_string(sb.base) + " is not behind the head",
                        path + "/base");
