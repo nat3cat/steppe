@@ -47,7 +47,10 @@ json::Value withTargetIds(const Session& s, Id id, const std::map<Id, Id>& remap
 // made from, one that it lacks stays: a step names every state it brought, also one it then
 // replaced, and a merge runs the step again.
 void dropUnusedStates(Session& s, const Session* before = nullptr);
+// Gives `step` the states of `from` that `calls` name, which it lacks.
+void keepNamedStates(Version& step, const std::vector<Invocation>& calls, const Session& from);
 // `folded` goes into `step`, which takes its invocations over, and with them the states they name.
+// `step` may name one itself that only `folded` has.
 void takeNamedStates(Version& step, const Version& folded);
 
 // The edits that `step` stands for, oldest first. None: an older build joined them, and which they

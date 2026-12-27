@@ -50,9 +50,9 @@ void dropUnusedStates(Session& s, const Session* before) {
     s.blobs = std::move(kept);
 }
 
-void takeNamedStates(Version& step, const Version& folded) {
+void keepNamedStates(Version& step, const std::vector<Invocation>& calls, const Session& from) {
     std::set<std::string_view> lacking;
-    for (const auto& [hash, blob] : folded.session->blobs)
+    for (const auto& [hash, blob] : from.blobs)
         if (!step.session->blobs.contains(hash)) lacking.insert(hash);
     if (lacking.empty()) return;
     std::set<std::string_view> named;
@@ -65,14 +65,19 @@ void takeNamedStates(Version& step, const Version& folded) {
         if (v.isObject())
             for (const auto& x : v.asObject()) look(x.value);
     };
-    for (const Invocation& call : folded.txn.invocations) look(call.args);
+    for (const Invocation& call : calls) look(call.args);
     if (named.empty()) return;
     Session s = *step.session;
     for (const auto hash : named) {
         const std::string key(hash);
-        s.blobs.put(key, folded.session->blobs.at(key));
+        s.blobs.put(key, from.blobs.at(key));
     }
     step.session = std::make_shared<const Session>(std::move(s));
+}
+
+void takeNamedStates(Version& step, const Version& folded) {
+    keepNamedStates(step, folded.txn.invocations, *folded.session);
+    keepNamedStates(step, step.txn.invocations, *folded.session);
 }
 
 EntryInfo entryInfo(const Session& s, Id id) {

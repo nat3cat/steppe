@@ -153,6 +153,8 @@ Result<std::uint64_t> VersionStore::commit(Session session, TxnRecord txn,
     v.invocationBytes = invocationBytes(v);
     v.timeMs = timeMs;
     v.session = std::make_shared<const Session>(std::move(session));
+    // A state that was there before and is gone after the step, which names it all the same.
+    keepNamedStates(v, v.txn.invocations, *head.session);
     // The head may only be replaced when nothing else points at it: another
     // branch's head, base or redo stack, or a version built on it or run again from it.
     auto referencedElsewhere = [&](std::uint64_t id) {

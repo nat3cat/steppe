@@ -2308,6 +2308,9 @@ TEST_CASE("a project keeps the states its plug-ins have and those its steps name
     CHECK(states(*vs.head()) == States{text(30), text(31)});
     step(vs, {40});
     CHECK(states(*vs.head()) == States{text(40)});
+    // The one that was there, named again and replaced.
+    step(vs, {40, 41});
+    CHECK(states(*vs.head()) == States{text(40), text(41)});
 
     // A step that takes over earlier ones, in the history and in a file with a branch, has the
     // states that a merge of it will ask for.
@@ -2344,4 +2347,80 @@ TEST_CASE("a project keeps the states its plug-ins have and those its steps name
     CHECK(full.retainedBytes() <= 20 * size);
     CHECK(full.history(100).size() > 10);
     CHECK(full.historyTruncated());
+}
+
+TEST_CASE("a merged step keeps the states it names, and can be merged on") {
+    // Commands that give a plug-in a state, by its hash, or set a track. A state is looked for in
+    // every version there is.
+    const std::vector<std::uint8_t> bytes[] = {{0}, {1}, {2}};
+    const auto text = [&](std::size_t k) { return "sha256:" + sha256Hex(bytes[k]); };
+    const Id fx{Kind::Fx, 1};
+    Project small;
+    small.historyBudgetBytes = 1;  // earlier steps go into one
+    EditTxn first(Session::create(small), 1);
+    FxInstance made;
+    made.plugin = {.format = "clap", .id = "x.plugin"};
+    REQUIRE(first.create(made) == fx);
+    first.modify<Track>(kMaster, [&](Track& t) { t.chain = {fx}; });
+    VersionStore vs(requireValue(first.commit()));
+    const auto replay = [&](const Session& base, const RecordedTxn& recorded,
+                            std::uint64_t version) -> Result<Replayed> {
+        EditTxn t(base, version);
+        for (std::size_t k = 0; k < recorded.size; ++k) {
+            const auto step = recorded.at(k, {});
+            if (!step) return step.error();
+            const auto* state = step->args.find("state");
+            if (!state) {
+                t.modify<Track>(kMaster, [&](Track& tr) {
+                    if (const auto* name = step->args.find("name")) tr.name = name->asString();
+                    if (const auto* mute = step->args.find("mute")) tr.mute = mute->asBool();
+                });
+                continue;
+            }
+            const std::string hash = state->asString();
+            std::shared_ptr<const Blob> blob;
+            vs.forEachVersion([&](const Version& v) {
+                if (v.session->blobs.contains(hash)) blob = v.session->blobs.at(hash);
+            });
+            if (!blob) return Error("fx.state_missing", "no version holds " + hash);
+            t.putBlob(hash, blob);
+            t.modify<FxInstance>(fx, [&](FxInstance& f) { f.state = hash; });
+        }
+        auto changes = t.changes();
+        auto s = t.commit(EditTxn::Source::Command);
+        if (!s) return std::move(s).error();
+        return Replayed{std::move(*s), std::move(changes), {}};
+    };
+    const auto edit = [&](Invocation step) {
+        auto r = requireValue(replay(*vs.head(), RecordedTxn({step}), vs.nextVersion()));
+        requireValue(vs.commit(std::move(r.session), {step.command, "test", {step}, {}},
+                               std::move(r.changes), {}));
+    };
+    const auto give = [&](std::size_t k) {
+        EditTxn t(*vs.head(), vs.nextVersion());
+        t.putBlob(text(k), std::make_shared<const Blob>(Blob{.data = bytes[k]}));
+        t.modify<FxInstance>(fx, [&](FxInstance& f) { f.state = text(k); });
+        auto changes = t.changes();
+        auto s = requireValue(t.commit(EditTxn::Source::Command));
+        requireValue(vs.commit(
+            std::move(s),
+            {"fx.state", "test", {inv("fx.state", R"({"state":")" + text(k) + "\"}")}, {}},
+            std::move(changes), {}));
+    };
+    REQUIRE(vs.createBranch("idea", "main"));
+    REQUIRE(vs.createBranch("third", "main"));
+    REQUIRE(vs.switchBranch("idea"));
+    for (const std::size_t k : {0u, 1u, 2u}) give(k);
+    REQUIRE(vs.switchBranch("main"));
+    edit(inv("track.set", R"({"name":"Main went on"})"));
+    REQUIRE(vs.merge("idea", "main", replay, schemas).conflicts.empty());
+    CHECK(vs.head()->fx.find(fx)->state == text(2));
+    REQUIRE(vs.deleteBranch("idea"));
+    // What a file keeps of it does too.
+    vs = requireValue(parseProjectFile(serializeProjectFile(vs))).store;
+    REQUIRE(vs.switchBranch("third"));
+    edit(inv("track.set", R"({"mute":true})"));
+    const auto merged = vs.merge("main", "third", replay, schemas);
+    for (const auto& c : merged.conflicts) CHECK_MESSAGE(false, c.message);
+    CHECK(vs.head()->fx.find(fx)->state == text(2));
 }

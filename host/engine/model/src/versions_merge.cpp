@@ -367,6 +367,8 @@ Result<Version> VersionStore::replayStep(const Version& v, const Session& state,
     out.changes = std::move(result.changes);
     out.created = std::move(result.created);
     out.session = std::make_shared<const Session>(std::move(result.session));
+    // It is run again when this branch is merged, and the one it is from may be gone by then.
+    keepNamedStates(out, out.txn.invocations, *v.session);
     return out;
 }
 
