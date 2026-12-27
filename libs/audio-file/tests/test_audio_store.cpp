@@ -148,20 +148,20 @@ TEST_CASE("a file is a source, read where it is or decoded into a store") {
     fs::remove_all(dir);
 }
 
-TEST_CASE("a WAV holds as many channels as a track has") {
+TEST_CASE("a WAV holds as many channels as a track has, twice") {
     const auto dir = supple::test::uniqueTempDir("supple-store-");
     fs::create_directories(dir);
-    const auto audio = ramp(300, 128);
+    const auto audio = ramp(300, 256);
     REQUIRE(writeWav(dir / "wide.wav", audio, {.dither = false}));
-    CHECK(requireValue(inspect(dir / "wide.wav")).channels == 128);
+    CHECK(requireValue(inspect(dir / "wide.wav")).channels == 256);
     auto file = requireValue(FrameReader::open(dir / "wide.wav"));
-    REQUIRE(file.channels() == 128);
+    REQUIRE(file.channels() == 256);
     AudioData read;
-    read.channels.assign(128, std::vector<float>(300));
+    read.channels.assign(256, std::vector<float>(300));
     std::vector<float*> out;
     for (auto& channel : read.channels) out.push_back(channel.data());
     REQUIRE(file.read(0, 300, out.data()));
     CHECK(bool(read.channels == audio.channels));
-    CHECK_FALSE(writeWav(dir / "wider.wav", ramp(3, 129)));
+    CHECK_FALSE(writeWav(dir / "wider.wav", ramp(3, 257)));
     fs::remove_all(dir);
 }

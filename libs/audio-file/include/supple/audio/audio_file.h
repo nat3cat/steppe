@@ -246,7 +246,9 @@ struct FileMetadata {
 };
 
 enum class SampleFormat { Pcm16, Pcm24, Float32 };
-inline constexpr std::uint32_t kMaxWavChannels = 128;  // that are written
+// That are written: a track's most, twice, for the print of one that something also takes before
+// its effects.
+inline constexpr std::uint32_t kMaxWavChannels = 256;
 struct WavOptions {
     SampleFormat format = SampleFormat::Float32;
     bool dither = true;            // TPDF dither for PCM formats

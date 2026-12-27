@@ -279,6 +279,27 @@ TEST_CASE("pre-FX tap: a print holds what a send takes there though nothing play
     }
 }
 
+TEST_CASE("pre-FX tap: a track with as many channels as there are freezes with its send") {
+    TapRig r;
+    r.addItem();
+    r.run("track.set", R"({"track":"tr_1","channels":128})");
+    r.addInserts();
+    // The last effect plays on the last channels, which a send takes to the right of the bus.
+    r.run("fx.set", R"({"fx":"fx_2","pins":{"in":[1,2],"out":[127,128]}})");
+    r.run("route.add", R"({"from":"tr_1","to":"tr_2","tap":"pre_fx",
+                           "channels":{"from":[1],"to":[1]}})");
+    r.run("route.add", R"({"from":"tr_1","to":"tr_2","tap":"pre_fader",
+                           "channels":{"from":[128],"to":[2]}})");
+    const auto want = r.offline();
+    CHECK(peak({want[0]}) > .05);
+    CHECK(peak({want[1]}) > .01);
+    r.run("track.freeze", R"({"track":"tr_1"})");
+    CHECK(r.offline() == want);
+    r.run("project.save", R"({"path":"song.json"})");
+    r.run("project.open", R"({"path":"song.json"})");
+    CHECK(r.offline() == want);
+}
+
 TEST_CASE("pre-FX tap: a send that a frozen track gets later says that the print lacks it") {
     TapRig r;
     r.addItem();
