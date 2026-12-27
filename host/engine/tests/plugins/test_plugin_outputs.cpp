@@ -475,6 +475,67 @@ TEST_CASE_FIXTURE(AppRig, "an edit of a parameter that a hand holds is the later
 }
 
 TEST_CASE_FIXTURE(AppRig,
+                  "without an engine, too, an edit is later than what was reported before") {
+    // Nothing plays, so nothing says what was playing as a report was made.
+    run("track.add");
+    run("fx.add", R"({"track":"tr_1","plugin":"Test Gain"})");
+    run("fx.patch.merge", R"({"fx":"fx_1","patch":{"params":{"gain":-6}}})");
+    const auto fx = *model::Id::parse("fx_1");
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    startInCallback(*app, backend);
+    app->stopEngine();
+    REQUIRE(app->instanceOf(fx));
+    app->instanceOf(fx)->deactivate();
+    const auto* plugin = app->instanceOf(fx)->raw();
+    const auto* control = gainControl(plugin);
+    const auto edit = [&](double gain) {
+        run("fx.patch.merge",
+            json::Value::object(
+                {{"fx", "fx_1"},
+                 {"patch",
+                  json::Value::object({{"params", json::Value::object({{"gain", gain}})}})}}));
+    };
+    // Turned and let go, and not looked at before the edit.
+    control->hand(plugin, -12, 1 | 2);
+    edit(-3);
+    auto version = app->head().version;
+    app->tick();
+    CHECK(savedGain(*app, fx) == doctest::Approx(-3));
+    CHECK(app->head().version == version);
+    for (const bool read : {true, false}) {
+        CAPTURE(read);
+        control->hand(plugin, -12, 1);
+        if (read) app->tick();
+        edit(-4);
+        version = app->head().version;
+        app->tick();
+        control->hand(plugin, 0, 2 | 4);
+        app->tick();
+        CHECK(savedGain(*app, fx) == doctest::Approx(-4));
+        CHECK(app->head().version == version);
+        // Moved on after it, the hand has the last word.
+        control->hand(plugin, -12, 1);
+        app->tick();
+        edit(-5);
+        control->hand(plugin, -8, 2);
+        app->tick();
+        CHECK(savedGain(*app, fx) == doctest::Approx(-8));
+    }
+    // An undo is an edit as well.
+    edit(-2);
+    edit(-1);
+    control->hand(plugin, -12, 1 | 2);
+    run("history.undo");
+    app->tick();
+    CHECK(savedGain(*app, fx) == doctest::Approx(-2));
+    // An edit of something else takes nothing from the hand.
+    control->hand(plugin, -10, 1 | 2);
+    run("track.set", R"({"track":"tr_1","name":"Other"})");
+    app->tick();
+    CHECK(savedGain(*app, fx) == doctest::Approx(-10));
+}
+
+TEST_CASE_FIXTURE(AppRig,
                   "app holds anticipative plug-in edits until their stream position has played") {
     run("track.add", R"({"name":"Ahead"})");
     run("fx.add", R"({"track":"tr_1","plugin":"Test Gain"})");

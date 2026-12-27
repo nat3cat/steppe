@@ -279,6 +279,8 @@ void EngineApp::headMoved(HeadMove move) {
     if (move == HeadMove::Jump) {
         automation_.restartPass();
         edits_.headJumped();
+    } else if (move != HeadMove::Project) {
+        edits_.headEdited();
     }
     if (move != HeadMove::Project) captures_.headMoved();
     // What an edit gives an effect is what it gets, whatever a plug-in made of the same state once.

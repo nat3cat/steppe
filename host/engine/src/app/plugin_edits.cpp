@@ -256,10 +256,6 @@ PluginOutputs PluginEdits::take() {
         for (const Id fx : engine->takeDirtyStates()) stateChanged(fx);
         return taken;
     }
-    if (const auto now = env_.serviceMs(); now >= settledMs_ + kSettleMs) {
-        for (const auto& fx : history_.head().fx) settle(fx.id);
-        settledMs_ = now;
-    }
     PluginOutputs taken;
     taken.dropped = engineDrops_;
     taken.voiceDropped = voiceDrops_;
@@ -284,6 +280,10 @@ PluginOutputs PluginEdits::take() {
 }
 
 void PluginEdits::service() {
+    if (const auto now = env_.serviceMs(); !host_.engine() && now >= settledMs_ + kSettleMs) {
+        for (const auto& fx : history_.head().fx) settle(fx.id);
+        settledMs_ = now;
+    }
     takeReports();
     // A movement is a step of its own, never a part of a caller's transaction.
     if (!history_.open()) {
@@ -305,7 +305,23 @@ void PluginEdits::writeHeld() {
     }
 }
 
+void PluginEdits::headEdited() {
+    const auto& fx = history_.head().fx;
+    if (host_.engine() || ownStep_ || seenFx_.sameStorage(fx)) return;
+    settleEdited();
+    takeReports(true);
+}
+
+// Without an engine a plug-in may hold what its editor set and not have said so. It does before it
+// gets what the project has for it now.
+void PluginEdits::settleEdited() {
+    if (host_.engine()) return;
+    for (const auto& fx : history_.head().fx)
+        if (seenFx_.find(fx.id) != fx.value.get()) settle(fx.id);
+}
+
 void PluginEdits::headJumped() {
+    settleEdited();
     // What is in the queues by now was reported before it.
     const PluginOutputs taken = take();
     noteLosses(taken);
@@ -353,13 +369,13 @@ bool PluginEdits::overtaken(const Param& param) const {
 
 // What a report says goes into the project if it was made before an edit of something else, too:
 // the audio it came with is heard, and the plug-in has the value.
-void PluginEdits::takeReports() {
+void PluginEdits::takeReports(bool edited) {
     PluginOutputs taken = take();
     const Source now = source();
     std::map<Param, bool> asked;
     const auto late = [&](const PluginOutput& output) {
         const Source made{output.planGeneration, output.patchSequence, output.epoch};
-        if (made == now || output.event.kind != Kind::ParamValue) return false;
+        if ((made == now && !edited) || output.event.kind != Kind::ParamValue) return false;
         const Param param{output.fx, output.event.paramId};
         const auto [known, first] = asked.try_emplace(param, false);
         if (first) known->second = overtaken(param);
@@ -371,7 +387,7 @@ void PluginEdits::takeReports() {
     };
     if (now.epoch != source_.epoch) {
         dropPending();
-    } else if (now != source_) {
+    } else if (edited || now != source_) {
         std::erase_if(pending_, [&](const auto& output) { return late(output) && lose(output); });
         for (auto& [param, movement] : movements_)
             if (movement.latest && late(*movement.latest)) movement.overtaken = true;
@@ -541,8 +557,10 @@ void PluginEdits::handTakesOver(const Param& param) {
 // --- into the project ----------------------------------------------------------------------
 
 void PluginEdits::apply(const Param& param, const Movement& movement) {
-    if (auto done = commit(param, movement, true); !done)
-        env_.emit("engine.error", cmd::encodeError(done.error()));
+    ownStep_ = true;
+    const auto done = commit(param, movement, true);
+    ownStep_ = false;
+    if (!done) env_.emit("engine.error", cmd::encodeError(done.error()));
     // The plan this edit made does not make the other reports stale. One that someone else makes
     // is seen by the next service().
     const Source now = source();
@@ -823,7 +841,10 @@ Status PluginEdits::capture(Id id) {
     history_.txn().putBlob(*next.state, std::move(*current));
     history_.txn().put<model::FxInstance>(id, next);
     pool.acknowledgeOutputState(id, next);  // the instance holds it: no reload
-    if (history_.commit(*step)) {
+    ownStep_ = true;
+    const auto committed = history_.commit(*step);
+    ownStep_ = false;
+    if (committed) {
         pool.settingsSaved(id, *next.state);
         remember(id, *next.state);
         seen(id);
