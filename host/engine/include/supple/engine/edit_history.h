@@ -37,6 +37,8 @@ class EditHistory {
         // Refuses a merge whose replay leaves something of `source` without what it needs.
         virtual Status replayFits(const model::Version& source, const model::Session& replayed,
                                   const std::map<model::Id, model::Id>& remap) = 0;
+        // Its width and height, for a merge that takes modules over (model::ModuleSize).
+        virtual std::pair<double, double> moduleSize(const model::RackModule& module) = 0;
         virtual void headMoved(HeadMove move) = 0;
 
       protected:

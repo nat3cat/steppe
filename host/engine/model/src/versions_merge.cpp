@@ -261,7 +261,8 @@ bool names(const json::Value& args, const std::string& id) {
 // target. An error is why the step does not apply.
 Result<Version> VersionStore::replayStep(const Version& v, const Session& state, std::uint64_t id,
                                          const Replayer& replay, const ArgSchemas& schemas,
-                                         std::map<Id, Id>& remap) const {
+                                         std::map<Id, Id>& remap,
+                                         const ModuleSize& moduleSize) const {
     Replayed result{state, {}, {}};
     std::vector<Invocation> invocations;
     const Session& before = *previous(v)->session;
@@ -340,7 +341,7 @@ Result<Version> VersionStore::replayStep(const Version& v, const Session& state,
     }
     if (taken) {
         remap = remapBefore;
-        auto whole = resultOf(v, before, state, id, remap);
+        auto whole = resultOf(v, before, state, id, remap, moduleSize);
         if (!whole) return std::move(whole).error();
         result = std::move(*whole);
         invocations.clear();
@@ -491,7 +492,8 @@ struct VersionStore::Staged {
 
 VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view into,
                                          const Replayer& replay, const ArgSchemas& schemas,
-                                         std::uint64_t timeMs, const ReplayCheck& check) const {
+                                         std::uint64_t timeMs, const ReplayCheck& check,
+                                         const ModuleSize& moduleSize) const {
     Staged out;
     const Branch &src = *lookup(from), &dst = *lookup(into);
     const auto held = heldVersions(dst.head);
@@ -577,7 +579,8 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
         const std::size_t step = out.steps.size();
         addConcurrentEdits(out.conflicts, step, v, *previous(v)->session, target);
         if (!out.conflicts.empty()) return out;
-        auto made = replayStep(v, *out.result, next_ + step, replay, schemas, out.remap);
+        auto made =
+            replayStep(v, *out.result, next_ + step, replay, schemas, out.remap, moduleSize);
         if (!made) {
             const Error& why = made.error();
             out.conflicts.push_back(
@@ -639,7 +642,8 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
 MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
                                  const Replayer& replay, const ArgSchemas& schemas,
                                  std::uint64_t timeMs, const ReplayCheck& check,
-                                 const std::function<void()>& startOver) {
+                                 const std::function<void()>& startOver,
+                                 const ModuleSize& moduleSize) {
     MergeOutcome out;
     const Branch* src = lookup(from);
     const Branch* dstc = lookup(into);
@@ -669,13 +673,13 @@ MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
         out.fastForward = true;
         return out;
     }
-    Staged staged = stage(from, into, replay, schemas, timeMs, check);
+    Staged staged = stage(from, into, replay, schemas, timeMs, check, moduleSize);
     std::uint64_t merged = src->head;
     if (staged.mixed && !staged.conflicts.empty()) {
         // The order matters. As it was on the source, the target's own steps come last: it goes
         // on from the source's head, like a target that has nothing of its own.
         if (startOver) startOver();
-        Staged turned = stage(into, from, replay, schemas, timeMs, check);
+        Staged turned = stage(into, from, replay, schemas, timeMs, check, moduleSize);
         if (turned.conflicts.empty()) {
             merged = dst.head;
             out.fastForward = true;

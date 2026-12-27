@@ -630,6 +630,7 @@ class EngineApp : public cmd::Host,
     Status replayAllowed() override { return mediaInsideProject(); }
     Status replayFits(const model::Version& source, const model::Session& replayed,
                       const std::map<model::Id, model::Id>& remap) override;
+    std::pair<double, double> moduleSize(const model::RackModule& module) override;
     void headMoved(HeadMove move) override;
     std::atomic<std::uint64_t> projectGeneration_{0};
     cmd::Dispatcher* commands_ = nullptr;

@@ -10,9 +10,10 @@ namespace supple::model {
 
 // Does to `target` what `step`, made from `before`, did to its objects: adds, changes and removes
 // them, each field that the step changed as the branch has it. Of a list to which both sides add,
-// such as a track's effects, it takes over what the step added and removed. `remap` follows what
-// the branch's objects are called on the target, and gets the new ones.
+// such as a track's effects, it takes over what the step added and removed. New modules go beside
+// those that the target has put where they were on the branch, as far as `size` tells. `remap`
+// follows what the branch's objects are called on the target, and gets the new ones.
 Result<Replayed> resultOf(const Version& step, const Session& before, const Session& target,
-                          std::uint64_t version, std::map<Id, Id>& remap);
+                          std::uint64_t version, std::map<Id, Id>& remap, const ModuleSize& size);
 
 }  // namespace supple::model

@@ -47,13 +47,14 @@ json::Value listWith(const json::Value* here, const json::Value* was, const json
 class TakenOver {
   public:
     TakenOver(const Version& step, const Session& before, const Session& target,
-              std::uint64_t version, Remap& remap)
+              std::uint64_t version, Remap& remap, const ModuleSize& size)
         : step_(step),
           before_(before),
           after_(*step.session),
           target_(target),
           txn_(target, version),
-          remap_(remap) {}
+          remap_(remap),
+          size_(size) {}
 
     Result<Replayed> run() {
         for (const auto& [hash, blob] : after_.blobs)
@@ -67,6 +68,7 @@ class TakenOver {
             if (c.op == Change::Op::Update) SUPPLE_TRY(change(c.id, edited(c.id)));
         for (const Change& c : step_.changes)
             if (c.op == Change::Op::Remove) remove(called(remap_, c.id));
+        if (size_) placeModules(added);
         Replayed out;
         out.changes = txn_.changes();
         out.created = txn_.created();
@@ -77,6 +79,8 @@ class TakenOver {
     }
 
   private:
+    Id here(Id there) const { return called(remap_, there); }
+
     void add(Id there, std::vector<Id>& added) {
         withCollection(after_, there.kind, [&]<class T>(const IdMap<T>& map) {
             const T* object = map.find(there);
@@ -148,6 +152,53 @@ class TakenOver {
             txn_.putBlob(found->first, found->second);
     }
 
+    bool overlap(const RackModule& a, const RackModule& b) const {
+        const auto [aw, ah] = size_(a);
+        const auto [bw, bh] = size_(b);
+        return a.x < b.x + bw && b.x < a.x + aw && a.y < b.y + bh && b.y < a.y + ah;
+    }
+
+    // The step put its modules where the branch had room. Those of a rack that would lie on one of
+    // the target's go together to the right of all it has there.
+    void placeModules(const std::vector<Id>& added) {
+        std::map<Id, std::vector<Id>> racks;  // of what the step added, there
+        for (const Id there : added)
+            if (const auto* m =
+                    there.kind == Kind::Module ? txn_.get<RackModule>(here(there)) : nullptr)
+                racks[m->rack].push_back(there);
+        for (const auto& [rack, modules] : racks) {
+            double right = -kMaxRackCoordinate;  // of what the target has there
+            bool covers = false;
+            for (const auto& e : target_.modules) {
+                const RackModule* other = txn_.get<RackModule>(e.id);
+                if (!other || other->rack != rack) continue;
+                right = std::max(right, other->x + size_(*other).first);
+                for (const Id there : modules)
+                    covers |= overlap(*txn_.get<RackModule>(here(there)), *other) &&
+                              !overlappedThere(there, e.id);
+            }
+            if (!covers) continue;
+            double left = kMaxRackCoordinate, mostRight = -kMaxRackCoordinate;
+            for (const Id there : modules) {
+                const double x = txn_.get<RackModule>(here(there))->x;
+                left = std::min(left, x);
+                mostRight = std::max(mostRight, x);
+            }
+            const double by = right + 16 - left;
+            if (mostRight + by > kMaxRackCoordinate) continue;
+            for (const Id there : modules)
+                txn_.modify<RackModule>(here(there), [&](RackModule& m) { m.x += by; });
+        }
+    }
+
+    // Whether the branch has the new module on that one of the target's too: it was put there.
+    bool overlappedThere(Id module, Id other) const {
+        const RackModule* a = after_.modules.find(module);
+        return a && std::ranges::any_of(after_.modules, [&](const auto& e) {
+                   return e.id != module && here(e.id) == other && overlap(*a, *e.value);
+               });
+    }
+
     void remove(Id here) {
         withCollection(before_, here.kind, [&]<class T>(const IdMap<T>&) { txn_.remove<T>(here); });
     }
@@ -160,13 +211,14 @@ class TakenOver {
     const Session &before_, &after_, &target_;
     EditTxn txn_;
     Remap& remap_;
+    const ModuleSize& size_;
 };
 
 }  // namespace
 
 Result<Replayed> resultOf(const Version& step, const Session& before, const Session& target,
-                          std::uint64_t version, std::map<Id, Id>& remap) {
-    return TakenOver(step, before, target, version, remap).run();
+                          std::uint64_t version, std::map<Id, Id>& remap, const ModuleSize& size) {
+    return TakenOver(step, before, target, version, remap, size).run();
 }
 
 }  // namespace supple::model

@@ -173,6 +173,8 @@ using ArgSchemas = std::function<const json::Value*(std::string_view command)>;
 // the host compare the resolved objects before making any step permanent.
 using ReplayCheck = std::function<Status(const Version& source, const Session& replayed,
                                          const std::map<Id, Id>& remap)>;
+// How wide and high a rack module is, which its type says and the model doesn't know.
+using ModuleSize = std::function<std::pair<double, double>(const RackModule&)>;
 
 class VersionStore {
   public:
@@ -260,7 +262,8 @@ class VersionStore {
     // `startOver` is called when what was replayed so far is dropped and other steps follow.
     MergeOutcome merge(std::string_view from, std::string_view into, const Replayer& replay,
                        const ArgSchemas& schemas, std::uint64_t timeMs = 0,
-                       const ReplayCheck& check = {}, const std::function<void()>& startOver = {});
+                       const ReplayCheck& check = {}, const std::function<void()>& startOver = {},
+                       const ModuleSize& moduleSize = {});
 
   private:
     struct HeldVersions {
@@ -276,10 +279,11 @@ class VersionStore {
     struct Staged;
     // The steps of `from` that `into` lacks, run on the head of `into`.
     Staged stage(std::string_view from, std::string_view into, const Replayer& replay,
-                 const ArgSchemas& schemas, std::uint64_t timeMs, const ReplayCheck& check) const;
+                 const ArgSchemas& schemas, std::uint64_t timeMs, const ReplayCheck& check,
+                 const ModuleSize& moduleSize) const;
     Result<Version> replayStep(const Version& step, const Session& state, std::uint64_t id,
                                const Replayer& replay, const ArgSchemas& schemas,
-                               std::map<Id, Id>& remap) const;
+                               std::map<Id, Id>& remap, const ModuleSize& moduleSize) const;
     friend struct VersionStoreAccountingTest;
     VersionStore() = default;  // restore() fills it
     struct Branch {

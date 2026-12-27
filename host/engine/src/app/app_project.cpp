@@ -21,6 +21,7 @@
 #include "project/media_files.h"
 #include "project/media_stage.h"
 #include "project/pending_folder.h"
+#include "rack/module_catalog.h"
 #include "rack/module_library.h"
 #include "rack/rack_pool.h"
 #include "supple/base/files.h"
@@ -496,6 +497,10 @@ Status EngineApp::replayFits(const model::Version& source, const model::Session&
     const model::Version* parent =
         source.parents.empty() ? nullptr : versions().version(source.parents.front());
     return replayedLinksFit(source, parent ? parent->session.get() : nullptr, replayed, remap, fx_);
+}
+
+std::pair<double, double> EngineApp::moduleSize(const model::RackModule& module) {
+    return engine::moduleSize(typeOfModule(*this, module).get());
 }
 
 }  // namespace supple::engine

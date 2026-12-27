@@ -255,7 +255,7 @@ model::MergeOutcome EditHistory::merge(const cmd::Registry& registry, std::strin
             const std::map<model::Id, model::Id>& remap) {
             return client_.replayFits(source, replayed, remap);
         },
-        removeCreated);
+        removeCreated, [&](const model::RackModule& module) { return client_.moduleSize(module); });
     created_ = nullptr;
     if (!outcome.conflicts.empty()) removeCreated();
     if (outcome.conflicts.empty() && !outcome.upToDate && current)

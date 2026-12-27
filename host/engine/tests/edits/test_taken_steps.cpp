@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "edits/branched_host.h"
+#include "rack/module_catalog.h"
 
 using namespace warp_test;
 
@@ -58,16 +59,22 @@ struct Taken : Branched {
         const json::Value* all = song.find(of);
         return all ? *all : json::Value::object();
     }
-    // The branch's objects are on main as they are there.
-    void same(const char* of) {
+    // The branch's objects are on main as they are there. `beside`: but for the places of modules,
+    // where main has put one on the same.
+    void same(const char* of, bool beside = false) {
         CAPTURE(std::string(of));
+        const auto written = [&](json::Value object) {
+            if (beside)
+                for (const char* place : {"x", "y"}) object.asObject().erase(place);
+            return json::writeCompact(object);
+        };
         const auto now = objects(app->head(), of),
                    branch = objects(*app->versions().head("idea"), of);
         for (const auto& [id, there] : branch.asObject()) {
             CAPTURE(id);
             const json::Value* found = now.find(here(id));
             REQUIRE(found);
-            CHECK(json::writeCompact(*found) == json::writeCompact(asHere(there)));
+            CHECK(written(*found) == written(asHere(there)));
         }
     }
     void main() { run("branch.switch", R"({"name":"main"})"); }
@@ -115,7 +122,8 @@ TEST_CASE("modules that a branch pasted are merged, whatever has been copied sin
             h.merge();
             CHECK(h.modules() == (wentOn ? 8 : 7));
             CHECK(h.here("mo_5") == (wentOn ? "mo_6" : "mo_5"));
-            for (const char* of : {"modules", "cables", "fx"}) h.same(of);
+            h.same("modules", wentOn);
+            for (const char* of : {"cables", "fx"}) h.same(of);
             CHECK(model::checkInvariants(h.app->head()));
         }
 }
@@ -185,6 +193,53 @@ TEST_CASE("a plug-in that a branch pasted has its state on main, whatever became
     for (const auto& e : s.fx) CHECK(s.blobs.contains(*e.value->state));
 }
 
+TEST_CASE("modules that a branch pasted lie beside those that main has put there") {
+    for (const char* paste : {R"({"rack":"rk_1"})", R"({"rack":"rk_1","x":40,"y":600})"})
+        for (const int added : {0, 1, 6}) {
+            CAPTURE(std::string(paste));
+            CAPTURE(added);
+            Taken h;
+            h.run("rack.add", R"({"track":"tr_1"})");
+            h.run("module.add", kVca);
+            h.run("module.add", kLfo);
+            h.branch();
+            h.run("module.copy", R"({"modules":["mo_2","mo_3"]})");
+            h.run("rack.paste", paste);
+            h.main();
+            for (int i = 0; i < added; ++i) h.run("module.add", kVca);
+            if (added) h.run("module.add", R"({"rack":"rk_1","type":"lfo","x":40,"y":600})");
+            h.run("track.set", R"({"track":"tr_1","name":"Main went on"})");
+            const auto before = h.modules();
+            h.merge();
+            REQUIRE(h.modules() == before + 2);
+            const auto& s = h.app->head();
+            for (const auto& a : s.modules)
+                for (const auto& b : s.modules) {
+                    if (!(a.id < b.id)) continue;
+                    CAPTURE(a.id.str());
+                    CAPTURE(b.id.str());
+                    const auto &p = *a.value, &q = *b.value;
+                    const auto [pw, ph] = moduleSize(typeOfModule(*h.app, p).get());
+                    const auto [qw, qh] = moduleSize(typeOfModule(*h.app, q).get());
+                    const bool apart =
+                        p.x + pw <= q.x || q.x + qw <= p.x || p.y + ph <= q.y || q.y + qh <= p.y;
+                    CHECK(apart);
+                }
+            const auto at = [&](const model::Session& where, const std::string& id) {
+                const auto* m = where.modules.find(*Id::parse(id));
+                REQUIRE(m);
+                return std::pair{m->x, m->y};
+            };
+            const auto& there = *h.app->versions().head("idea");
+            const auto first = at(s, h.here("mo_4")), second = at(s, h.here("mo_5"));
+            const auto was = at(there, "mo_4"), next = at(there, "mo_5");
+            // Together, as they were laid out, and where they were if nothing is there.
+            CHECK(second.first - first.first == doctest::Approx(next.first - was.first));
+            CHECK(second.second - first.second == doctest::Approx(next.second - was.second));
+            if (!added) CHECK(first == was);
+        }
+}
+
 TEST_CASE("knobs that an older branch drew are merged as they are there") {
     Taken h;
     h.run("rack.add", R"({"track":"tr_1"})");
@@ -221,7 +276,8 @@ TEST_CASE("a module or a plug-in that is not installed is merged as the branch h
         h.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.edge"})");
         h.saved(older, notInstalled);
         h.merge();
-        for (const char* of : {"modules", "cables", "fx", "envelopes"}) h.same(of);
+        h.same("modules", true);
+        for (const char* of : {"cables", "fx", "envelopes"}) h.same(of);
         CHECK(h.modules() == 4);
         // Main's own effect stays, behind the one that was put first.
         const auto& chain = h.app->head().tracks.find({Kind::Track, 1})->chain;
