@@ -722,6 +722,7 @@ void carryStages(std::vector<Stage>& chain, std::vector<Stage>& oldChain) SUPPLE
         if (!os) continue;
         st.nextNoteId = os->nextNoteId;
         st.sleeping = os->sleeping;
+        st.told = os->told;
         carryVoices(st, *os);
         carrySent(st, *os);
         st.levels.carry(os->levels);

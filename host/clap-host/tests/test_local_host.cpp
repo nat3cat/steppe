@@ -672,6 +672,10 @@ TEST_CASE("lifecycle: refused start_processing blocks process(); tail is reporte
     REQUIRE(p.loadState(refuse));
     CHECK(p.reportsTail());
     CHECK(p.tail() == 1000);
+    const std::uint8_t endless[4] = {1, 0xff, 0xff, 0xff};  // INT32_MAX
+    REQUIRE(p.loadState(endless));
+    CHECK(p.tail() == UINT32_MAX);
+    REQUIRE(p.loadState(refuse));
     REQUIRE(p.activate(48000, 1, 256));
     CHECK_FALSE(p.startProcessing());
     Buffers buf(32);

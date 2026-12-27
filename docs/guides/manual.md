@@ -708,8 +708,8 @@ bypassed one is dimmed and struck through.
 - **Oversample 2×**, **4×** or **8×**, in the same menu, runs a plug-in at so many times the song's rate, for cleaner
   distortion. It takes that much more work and adds a little latency.
 - **Rest while it hears nothing**, in the same menu, leaves a plug-in out where nothing comes in and it has nothing left
-  to play, which saves its work. The plug-in has to say when that is. CLAP plug-ins from other makers can; VST3 has no
-  way to.
+  to play, which saves its work. The plug-in has to say when that is. The stock plug-ins do and other CLAP plug-ins can;
+  VST3 has no way to.
 - A mono plug-in hears both sides mixed and plays on both.
 - A surround plug-in plays left and right only until the others are connected, and its row says so. **All 6 channels**,
   in the menu of its **pins** button, gives the channel as many as the plug-in has and connects them. On a take or an

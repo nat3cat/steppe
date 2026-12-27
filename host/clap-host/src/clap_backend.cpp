@@ -251,7 +251,10 @@ void ClapBackend::deactivate() {
 }
 
 std::uint32_t ClapBackend::latency() const { return latency_ ? latency_->get(plugin_) : 0; }
-std::uint32_t ClapBackend::tail() const { return tail_ ? tail_->get(plugin_) : 0; }
+std::uint32_t ClapBackend::tail() const {
+    const std::uint32_t frames = tail_ ? tail_->get(plugin_) : 0;
+    return frames >= INT32_MAX ? UINT32_MAX : frames;  // CLAP's word for endless
+}
 
 // --- parameters -----------------------------------------------------------------------------
 

@@ -227,7 +227,7 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
                                   busBase, busHeld, busControllers, instance, fx, lanes,
                                   laneModRoutes, laneSlot, mods, modRoutes, modEvents, modHeard,
                                   modEpoch, modRunStart, bypass, instrument, autoBypassOnSilence,
-                                  sleeping, processed, faultCleared, badInput, inputLatency,
+                                  sleeping, processed, told, faultCleared, badInput, inputLatency,
                                   rateLive, wet, stageLevels, preserveDryOnLocate, latency, dry,
                                   out, keyed, keyChannels, key, keyMore, keyGone, keyPtr, inPin,
                                   outPin, inPins, outPins, unpinnedHint, inMore, inPtr, keyPins,

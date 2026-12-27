@@ -122,9 +122,9 @@ void FxWindow::openIsolationMenu(model::Id fx, const ui::Rect& anchor) {
                            {{"fx", fx.str()}, {"oversampling", std::int64_t{on ? 1 : factor}}}));
             }));
     }
-    // Only a CLAP plug-in can say when it may rest, and ours don't.
+    // Only a CLAP plug-in can say when it may rest.
     const auto info = app_.plugins().find(inst->plugin.id);
-    if (info && info->format == "clap" && !app_.instances().isStock(*info)) {
+    if (info && info->format == "clap") {
         const bool on = inst->autoBypassOnSilence;
         items.push_back(ui::MenuItem::divider());
         items.push_back(choice("Rest while it hears nothing", on, [this, fx, on] {

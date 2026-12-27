@@ -680,11 +680,15 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     b.steadyTime = song.pos * os;
     using Result = host::Instance::ProcessResult;
     Result result = Result::Ok;
-    // Asleep it isn't called, and its silence takes the way that its sound would have taken.
+    // Asleep it isn't called, and its silence takes the way that its sound would have taken. The
+    // song's start and another tempo are events to a plug-in, though they come with no block's.
+    const Stage::Told told{mappedTransport.playing, mappedTransport.tempo,
+                           mappedTransport.numerator, mappedTransport.denominator};
     if (st.autoBypassOnSilence && st.sleeping && st.blockEvents.empty() && !requested &&
-        !st.instance->needsAudioFlush() && hearsNothing(b)) {
+        told == st.told && !st.instance->needsAudioFlush() && hearsNothing(b)) {
         playNothing(b);
     } else {
+        st.told = told;
         noteSentValues(st);
         result = st.instance->processBlock(b, &st.outEvents);
     }

@@ -57,6 +57,12 @@ struct Sparse {
         fx = engine_fixture::addFx(t, track, effect);
         s = requireValue(t.commit());
     }
+    // The song at half its tempo from here on.
+    void slower(double seconds) {
+        model::EditTxn t(s, s.version + 1);
+        t.create(model::TempoPointObj{seconds * 2, 60, false});
+        s = requireValue(t.commit());
+    }
     model::Session resting(bool rests) const {
         model::EditTxn t(s, s.version + 1);
         t.modify<model::FxInstance>(fx, [&](auto& x) { x.autoBypassOnSilence = rests; });
@@ -135,4 +141,33 @@ TEST_CASE("a plug-in that rests in silence is not called, and nothing it plays i
                     CHECK(maxDiff(rests.channels[side], 0, always.channels[side], kFrames) <=
                           word.within);
             }
+}
+
+TEST_CASE("a plug-in that rests hears that the song starts, and its tempo" *
+          doctest::description("rt")) {
+    // At 0.25 s, in the middle of the silence, nothing else happens.
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 1}}) {
+        CAPTURE(options.anticipative);
+        Sparse song({11, 0, 0, 0}, [](model::FxInstance&) {});
+        const auto even = heard(song, true, options).calls;
+        song.slower(.25);
+        CHECK(heard(song, true, options).calls > even);
+    }
+    Sparse song({11, 0, 0, 0}, [](model::FxInstance&) {});
+    auto [pool, media, backend, engine] =
+        ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 1});
+    REQUIRE(engine.load(song.resting(true), song.folder.path));
+    const auto calls = [&](int blocks) {
+        std::size_t n = 0;
+        runFrames(engine, backend, kInCallback, blocks * 128, 128);
+        for (const auto& e : engine.takePluginOutputs().events)
+            n += e.event.kind == host::OutputEvent::Kind::ParamValue;
+        return n;
+    };
+    engine.seek(.1);
+    calls(20);
+    CHECK(calls(20) == 0);
+    engine.play();
+    CHECK(calls(20) > 0);
+    engine.stop();
 }

@@ -21,8 +21,9 @@
 //     state decides (see MidiState).
 //   com.suppleaudio.test.edge  — stereo pass-through for host edge cases. Its
 //     4-byte state is a configuration: byte 0 = refuse start_processing,
-//     bytes 1..3 = reported tail in samples (little endian; mode 20: twice
-//     that once it has processed a block). Loading state
+//     bytes 1..3 = reported tail in samples (little endian; all ones: endless,
+//     as the least value CLAP reads so; mode 20: twice that once it has
+//     processed a block). Loading state
 //     calls request_flush; param 7 ("Flushes") reads back how many times
 //     params.flush has been called. Byte 0 = 49: stereo delay, bytes 1..3 =
 //     latency in frames. Byte 0 = 50: an underflow probe, out = (in · 2^-100) · 2^100, exact for
@@ -1124,6 +1125,7 @@ uint32_t CLAP_ABI edgeTail(const clap_plugin_t* pl) {
     const auto tail = static_cast<uint32_t>(c[1].load()) |
                       (static_cast<uint32_t>(c[2].load()) << 8) |
                       (static_cast<uint32_t>(c[3].load()) << 16);
+    if (tail == 0xffffff) return INT32_MAX;
     // Mode 20: a tail learned while processing (a delay hearing the tempo).
     return c[0] == 49 ? 0 : c[0] == 20 && E(pl)->processCalls > 0 ? 2 * tail : tail;
 }

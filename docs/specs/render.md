@@ -175,9 +175,11 @@ in: notes and keys. Fader, pan, outgoing sends and routing stay live.
 
 - **The whole project's schedule is used**, and the latency the chain had is kept as a number, so nothing
   around the track moves. Its automation stays aligned too.
-- **The recording starts at the song's beginning and ends when it is quiet**: after the last item on the track or on
-  one that feeds it (`tracksInto`), the tail that the plug-ins report, and one more second under −120 dBFS on every
-  channel. A tail that never settles refuses the freeze.
+- **The recording starts at the song's beginning and ends when it is quiet**: a second after the last sample over
+  −120 dBFS on any channel, and at least a second after the last item on the track or on one that feeds it
+  (`tracksInto`). For an echo that comes later, the render listens until the tail that the plug-ins report is over. If
+  they report an endless one, which is also how a plug-in says that it doesn't know, it listens until ten seconds
+  were quiet. What still sounds after two minutes of that, or after ten where a tail was reported, refuses the freeze.
 - **The originals stay in the project**, with their settings. The frozen plan contains neither items nor
   plug-ins of the track. The instances go once both executors have left the last plan that used them. A rack
   on the track is not frozen; it is locked.

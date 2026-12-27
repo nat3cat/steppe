@@ -38,6 +38,9 @@ never by asking for the owner first: two threads could both find it free.
   activation): CLAP's render extension, VST3's process mode. A CLAP with a hard
   realtime requirement and a VST3 of the subcategory `OnlyRT` are left at playing.
   [Renders](render.md#the-pass) say when it is used.
+- **`tail()` is in frames, and `UINT32_MAX` has no end**, for CLAP's `INT32_MAX` and more as for VST3's
+  `kInfiniteTail`. Without the extension it is 0 and `reportsTail()` is false: the
+  plug-in has said nothing, and may sound on. VST3 can't tell the two apart.
 - **Errors carry the plug-in's own words.** What a plug-in logged is kept, the
   newest 256 lines, and its last lines are the details of an error it caused.
   Lines from the audio thread go through a lock-free ring.

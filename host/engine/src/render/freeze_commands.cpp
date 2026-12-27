@@ -386,7 +386,7 @@ void addTrackFreeze(cmd::Registry& registry) {
                  "disarm it and what feeds it; use a master playrate of 1"},
                 {"freeze.stale_target", "sound dependencies changed during rendering",
                  "retry track.freeze with the current sound"},
-                {"freeze.tail_limit", "the tail is infinite or did not settle",
+                {"freeze.tail_limit", "the channel does not fall silent after its last item",
                  "disable continuous sound or infinite feedback before freezing"}};
     c.description =
         "One undo step after rendering; job:true reports progress through job.get. "

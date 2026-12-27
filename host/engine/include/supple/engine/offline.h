@@ -83,8 +83,9 @@ struct OfflineSettings {
     std::optional<model::Id> freezeTrack;
     // Prepares the plug-ins, reads no audio, and gives the scheduling alone.
     bool freezeProbe = false;
-    // Instead of tailSeconds: until the tail its plug-ins report is over and a
-    // second of silence has followed, within 600 s.
+    // Instead of tailSeconds: a second more than anything is heard. It is waited for until the
+    // tail its plug-ins report is over, within 600 s, or where that has no end, until nothing came
+    // for ten seconds; what still sounds two minutes after the end never stops by itself.
     bool freezeTail = false;
     // Render through the master with this track as the exclusive solo source.
     std::optional<model::Id> throughMaster;

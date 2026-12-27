@@ -1581,7 +1581,7 @@ TEST_CASE("an effect's badge oversamples it and runs it beside the one above, an
     CHECK(badge(chain[0]) == "in-process (default)");
 }
 
-TEST_CASE("the stock plug-ins, which never say that they may rest, don't offer it") {
+TEST_CASE("a stock plug-in offers to rest too") {
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id track = f.addTrack("Stock");
@@ -1591,7 +1591,7 @@ TEST_CASE("the stock plug-ins, which never say that they may rest, don't offer i
     REQUIRE(f.click("fx.badge." + fx.str()));
     const auto rows = ui::menuItems(*f.uiRoot().find("fx.isolation.menu"));
     CHECK(std::ranges::count(rows, "Oversample 2×", &ui::MenuItem::label) == 1);
-    CHECK(std::ranges::count(rows, "Rest while it hears nothing", &ui::MenuItem::label) == 0);
+    CHECK(std::ranges::count(rows, "Rest while it hears nothing", &ui::MenuItem::label) == 1);
 }
 
 TEST_CASE("a disabled plug-in is marked in the FX chain, with Enable on its row") {

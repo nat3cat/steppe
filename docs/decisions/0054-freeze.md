@@ -12,7 +12,7 @@
   not: the print goes on playing as it was, without them too, and the freeze says whose sound it holds.
 - **Undo, redo and branches use the same recording**, so the file is kept as long as any version may need it.
 - Freezing is refused where the print could be wrong: with live input, here or on a track that feeds it, with a
-  master playrate, or with a tail that does not end.
+  master playrate, or with a sound that does not end by itself.
 - Unfreezing restores the plug-ins from their saved state.
 - Busses and masters cannot be frozen, nor part of a chain.
 

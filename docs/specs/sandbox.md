@@ -49,7 +49,8 @@ chain:
    ended or the output stayed below −120 dBFS for 200 ms, and no longer than the
    session's limit. The tail is asked again after every block, since it may
    change while the chain plays. A plug-in that reports none, or an endless one,
-   leaves the end to the silence and the limit.
+   leaves the end to the silence and the limit. If nothing over −120 dBFS came
+   of an endless one, the render ends with the music.
 4. The chain's latency is cut from the start.
 
 **Two renders of the same session are identical bit for bit**

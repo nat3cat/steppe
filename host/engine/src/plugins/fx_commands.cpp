@@ -348,8 +348,7 @@ void addFxSet(cmd::Registry& registry) {
         "the rate, on every channel, for less aliasing; it adds latency. pdc: ignore leaves its "
         "latency out of the compensation, so that it sounds late (compensate: the default). "
         "auto_bypass_on_silence: true leaves a plugin out while it hears nothing, once it says "
-        "that it may rest, which saves its work. Only CLAP plugins can say so, and the stock "
-        "ones don't.";
+        "that it may rest, which saves its work. Only CLAP plugins can say so; the stock ones do.";
     c.tags = {"fx"};
     c.errors = {{"fx.pins", "a pin names a channel that its place does not have",
                  "track.set channels gives a track more"},
