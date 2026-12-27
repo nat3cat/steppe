@@ -58,11 +58,12 @@ struct Decay {
     }
 };
 
-// How long a loop repeats itself: each lap comes back `gain` times as loud.
+// How long a loop repeats itself: each lap comes back `gain` times as loud. A
+// steady tone's laps have added up to 1 / (1 - gain) when it ends.
 double echoes(double lap, double gain) {
     const double g = abs(gain);
     if (g >= 1.0) return 1e12;
-    return g < 1e-6 ? lap : lap * (1.0 + ceil(kToSilence / -log(g)));
+    return g < 1e-6 ? lap : lap * (1.0 + ceil((kToSilence - log(1.0 - g)) / -log(g)));
 }
 
 // A length for setTail() and setSettling(): rounded up in steps of an eighth

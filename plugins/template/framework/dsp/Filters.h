@@ -57,6 +57,14 @@ class Biquad {
         const std::complex<double> z1 = std::polar(1.0, -2.0 * kPi * hz / sampleRate), z2 = z1 * z1;
         return (b0 + b1 * z1 + b2 * z2) / (1.0 + a1 * z1 + a2 * z2);
     }
+    // Samples until what went in is 150 dB down, by the slower of the poles:
+    // below -120 dB, then, for a design that boosts by up to 30 dB.
+    double tail() const {
+        const double d = a1 * a1 - 4.0 * a2;
+        const double r = d < 0.0 ? std::sqrt(a2) : 0.5 * (std::fabs(a1) + std::sqrt(d));
+        if (r < 1e-6) return 2.0;
+        return r < 1.0 ? 2.0 + std::log(3.2e-8) / std::log(r) : 1e12;
+    }
 
     // --- designs: Robert Bristow-Johnson's Audio EQ Cookbook ------------------
     // q is the resonance; for the shelves it sets the slope (0.707 is the

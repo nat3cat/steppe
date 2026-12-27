@@ -25,8 +25,9 @@ struct Compressor : Effect {
     void update() {
         follower.set(attack, release);
         // Silence stays silent, but the gain is still on its way back: after
-        // twenty releases the follower holds nothing an attack could show.
-        setSettling(roundToInt(20 * release * 0.001 * sampleRate()));
+        // 25 releases the follower holds nothing an attack could show, even at
+        // the lowest threshold.
+        setSettling(roundToInt(25 * release * 0.001 * sampleRate()));
     }
 
     void process(Block& io) {

@@ -595,6 +595,7 @@ void Builtins::addClasses() {
     r.method<&S::Biquad::highShelf>(biquad, "void highShelf(double hz, double q, double gainDb)");
     r.method<&S::Biquad::process>(biquad, "double process(double x)");
     r.method<&S::Biquad::clear>(biquad, "void clear()");
+    r.method<&S::Biquad::tail>(biquad, "int tail() const");
     r.method<&S::Biquad::responseDb>(biquad, "double responseDb(double hz) const");
 
     auto* onePole = addClass("OnePole", sizeof(S::OnePole), alignof(S::OnePole));
@@ -686,6 +687,7 @@ void Builtins::addClasses() {
     enums_.push_back(std::move(phase));
     r.method<&S::Oversampler::factor>(over, "int factor() const");
     r.method<&S::Oversampler::latency>(over, "int latency() const");
+    r.method<&S::Oversampler::tail>(over, "int tail() const");
     r.method<&S::Oversampler::up>(over, "void up(double x)");
     r.method<&S::Oversampler::sample>(over, "double sample(int k) const");
     r.method<&S::Oversampler::set>(over, "void set(int k, double value)");

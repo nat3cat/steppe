@@ -75,6 +75,11 @@ double Biquad::responseDb(double hz) const {
                       as<BiquadState>(storage_).coefficients.response(hz, detail::rate())));
 }
 
+int Biquad::tail() const {
+    return static_cast<int>(
+        std::min(std::ceil(as<BiquadState>(storage_).coefficients.tail()), 2147483647.0));
+}
+
 OnePole::OnePole() { new (storage_) OnePoleState(); }
 void OnePole::setCutoff(double hz) {
     as<OnePoleState>(storage_).filter.setCutoff(hz, detail::rate());
@@ -279,6 +284,10 @@ int Oversampler::factor() const {
 int Oversampler::latency() const {
     const OversamplerState& o = over(state_);
     return o.prepared ? o.over.latency() : 0;
+}
+int Oversampler::tail() const {
+    const OversamplerState& o = over(state_);
+    return o.prepared ? o.over.tail() : 0;
 }
 void Oversampler::up(double x) {
     OversamplerState& o = over(state_);

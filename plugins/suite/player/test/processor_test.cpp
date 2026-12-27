@@ -2230,17 +2230,22 @@ TEST(the_examples_are_silent_after_their_tail_and_sound_the_same_after_a_rest) {
         const auto d = compileText(exampleScript(file));
         if (!d) return;
         const bool restsAtAll = std::string(file) != "spectral.cpp";
-        for (double position : {-1.0, 0.3, 0.6}) {  // -1: the defaults
+        // -1: the defaults; from 2 on, each parameter at one of its ends.
+        for (double position : {-1.0, 0.0, 0.3, 0.6, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0}) {
             Engine whole(d), rested(d);
             for (Engine* e : {&whole, &rested}) {
+                uint32_t ends = static_cast<uint32_t>(std::max(position, 0.0)) * 2654435769u;
                 for (size_t i = 0; position >= 0.0 && i < d->params().count(); ++i)
                     if (const ParamDef& p = d->params().at(i);
-                        !p.isOutput() && !p.is(pflag::kBypass))
-                        e->store().set(i, fromNormalized(p, position));
+                        !p.isOutput() && !p.is(pflag::kBypass)) {
+                        ends = ends * 1664525u + 1013904223u;
+                        const double at = position < 2.0 ? position : ends >> 31;
+                        e->store().set(i, fromNormalized(p, at));
+                    }
                 e->activate(48000.0, kBlock, 2, 2);
             }
             uint32_t seed = 1;
-            int64_t clock = 0;
+            int64_t clock = 0, from = 0;
             std::vector<double> a[2], b[2];
             for (auto* x : {&a[0], &a[1], &b[0], &b[1]}) x->resize(kBlock);
             const auto run = [&](Engine& e, std::vector<double>* x) {
@@ -2249,7 +2254,7 @@ TEST(the_examples_are_silent_after_their_tail_and_sound_the_same_after_a_rest) {
                 e.process(io, io, kBlock);
             };
             // Both play; the second is left out while it may rest. Returns
-            // the loudest of the first and of the difference.
+            // the loudest of the first, after `from`, and of the difference.
             const auto play = [&](bool noise, bool mayRest) {
                 double loudest = 0.0, difference = 0.0;
                 for (int i = 0; i < kBlock; ++i)
@@ -2259,19 +2264,21 @@ TEST(the_examples_are_silent_after_their_tail_and_sound_the_same_after_a_rest) {
                     }
                 run(whole, a);
                 if (!mayRest || !rested.mayRest()) run(rested, b);
-                clock += kBlock;
                 for (int i = 0; i < kBlock; ++i)
                     for (int c = 0; c < 2; ++c) {
-                        loudest = std::max(loudest, std::fabs(a[c][i]));
+                        if (clock + i >= from) loudest = std::max(loudest, std::fabs(a[c][i]));
                         difference = std::max(difference, std::fabs(a[c][i] - b[c][i]));
                     }
+                clock += kBlock;
                 return std::pair{loudest, difference};
             };
             for (int k = 0; k < 100; ++k) play(true, false);
-            const int64_t tail = whole.tail(), over = clock + whole.latency() + tail;
-            CHECK_MSG(tail < 48000 * 60, "%s at %g: tail %lld", file, position, (long long)tail);
+            const int64_t tail = whole.tail();
+            from = clock + whole.latency() + tail;
+            // The echo at its longest repeats for eleven minutes.
+            CHECK_MSG(tail < 48000 * 700, "%s at %g: tail %lld", file, position, (long long)tail);
             double left = 0.0;
-            while (clock < over + kBlock) play(false, true);
+            while (clock + kBlock <= from) play(false, true);
             for (int k = 0; k < 20; ++k) left = std::max(left, play(false, true).first);
             CHECK_MSG(left < 1.01e-6, "%s at %g: %g after a tail of %lld", file, position, left,
                       (long long)tail);

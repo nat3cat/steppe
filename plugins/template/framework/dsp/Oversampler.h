@@ -142,6 +142,14 @@ class IirStage {
         while (d < -kPi) d += 2.0 * kPi;
         return -d / dw;
     }
+    // How long up and down together ring until they are 160 dB down, in
+    // samples of the lower rate: at that rate each all-pass forgets by its
+    // coefficient per sample. One of them, up and then down, sets the pace.
+    double ring() const {
+        double slowest = 0.0;
+        for (int i = 0; i < count_; ++i) slowest = std::max(slowest, coefficient_[i]);
+        return slowest > 0.0 ? 1.2 * std::log(1e-8) / std::log(slowest) : 0.0;
+    }
 
     void up(const double* in, int n, double* out) {
         for (int i = 0; i < n; ++i) {
@@ -274,6 +282,10 @@ class Oversampler {
     int factor() const { return factor_; }
     // Base-rate samples from input to output; report it to the host.
     int latency() const { return latency_; }
+    // Base-rate samples until what went in is gone: all of it with linear
+    // phase, all but -160 dB with minimum phase. A shaper that raises what is
+    // quiet by up to 40 dB still leaves it below -120 dB then.
+    int tail() const { return tail_; }
 
     // frames base-rate samples in; frames * factor() out, in a buffer the
     // caller may process in place before down(). frames <= maxBlock.
@@ -338,6 +350,7 @@ class Oversampler {
     void computeLatency() {
         pad_ = 0;
         latency_ = 0;
+        tail_ = 0;
         if (lanes_.empty() || stages_ == 0) return;
         const Lane& lane = lanes_[0];
         if (phase_ == Phase::Linear) {
@@ -348,20 +361,23 @@ class Oversampler {
                 top += 2 * static_cast<int>(lane.firUp[s].delay()) * (factor_ >> (s + 1));
             pad_ = (factor_ - top % factor_) % factor_;
             latency_ = (top + pad_) / factor_;
+            tail_ = 2 * latency_;  // symmetric about its delay
         } else {
-            double base = 0.0;
+            double base = 0.0, ring = 0.0;
             for (int s = 0; s < stages_; ++s) {
                 const double rate = static_cast<double>(2 << s);  // this stage's higher rate
                 // Down takes the odd phase of each pair: one sample sooner.
                 base += (2.0 * lane.iir[s].delay(0.01 / rate) - 1.0) / rate;
+                ring += lane.iir[s].ring() / (rate / 2.0);
             }
             latency_ = static_cast<int>(std::lround(base));
+            tail_ = static_cast<int>(std::ceil(ring));
         }
     }
 
     std::vector<Lane> lanes_;
     Phase phase_ = Phase::Linear;
-    int stages_ = 0, factor_ = 1, channels_ = 0, maxBlock_ = 1, latency_ = 0, pad_ = 0;
+    int stages_ = 0, factor_ = 1, channels_ = 0, maxBlock_ = 1, latency_ = 0, tail_ = 0, pad_ = 0;
 };
 
 }  // namespace supple::dsp

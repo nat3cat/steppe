@@ -24,9 +24,11 @@ struct Echo : Effect {
     }
 
     void update() {
-        // It sounds until a repeat is 120 dB down. The lines still hold the two
-        // seconds before that, which a longer Time would bring back.
-        const double repeats = 1.0 + ceil(-120.0 / gainToDb(feedback));
+        // It sounds until a repeat is 120 dB down. A steady tone's repeats add
+        // up while it lasts, to 1 / (1 - feedback). The lines still hold the
+        // two seconds before that, which a longer Time would bring back.
+        const double held = gainToDb(1.0 - feedback);
+        const double repeats = 1.0 + ceil((held - 120.0) / gainToDb(feedback));
         setTail(roundToInt(repeats * time * 0.001 * sampleRate()) + 4);
         setSettling(toInt((repeats * time * 0.001 + 2.0) * sampleRate()) + 4);
     }

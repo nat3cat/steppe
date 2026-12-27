@@ -123,7 +123,7 @@ the settings or the song, as a delay's follows its time, feedback and the
 tempo, is `setTail(samples)` (`-1` forever) from `prepare()`, `update()` or
 `process()`: the host hears of each change, and a render ends when it has
 passed. Give the time until the output stays 120 dB under full scale, and
-round it up.
+round it up; `Biquad` and `Oversampler` have a `tail()` for it.
 
 **Rest.** A host may stop calling a plugin that has nothing to do. That is
 when its tail is over and what it would play next no longer depends on how

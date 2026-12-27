@@ -270,6 +270,41 @@ TEST(oversampling_keeps_images_and_aliases_out) {
     CHECK(m.latency() >= 0 && m.latency() < 8);
 }
 
+// A plug-in's tail is made of these: too short cuts sound off, and too long
+// only costs a little.
+TEST(filters_and_oversamplers_are_silent_after_their_tail) {
+    for (int factor : {1, 2, 4, 8, 16})
+        for (Oversampler::Phase phase : {Oversampler::Phase::Linear, Oversampler::Phase::Minimum}) {
+            Oversampler o;
+            o.prepare(1, 4096, factor, phase);
+            std::vector<double> x(4096);
+            Random random(3);
+            for (int i = 0; i < 1000; ++i) x[static_cast<size_t>(i)] = random.bipolar() > 0.0 ? 1.0 : -1.0;
+            o.up(0, x.data(), 4096);
+            o.down(0, x.data(), 4096);
+            int last = 0;  // the last sample louder than -160 dBFS
+            for (int i = 0; i < 4096; ++i)
+                if (std::fabs(x[static_cast<size_t>(i)]) > 1e-8) last = i - 999;
+            CHECK_MSG(last <= o.tail() && o.tail() <= 3 * last / 2 + 8, "%dx %s: %d, heard %d", factor,
+                      phase == Oversampler::Phase::Linear ? "linear" : "minimum", o.tail(), last);
+        }
+    for (double hz : {20.0, 300.0, 5000.0, 23000.0})
+        for (double q : {0.1, 0.5, 0.707, 30.0})
+            for (double gain : {-18.0, 0.5, 18.0})
+                for (const Biquad& f : {Biquad::lowpass(hz, q, kRate), Biquad::highpass(hz, q, kRate),
+                                        Biquad::bandpass(hz, q, kRate), Biquad::peak(hz, q, gain, kRate),
+                                        Biquad::lowShelf(hz, q, gain, kRate), Biquad::highShelf(hz, q, gain, kRate)}) {
+                    // At its own frequency it holds the most.
+                    Biquad::State state;
+                    const int tail = static_cast<int>(std::ceil(f.tail()));
+                    for (int i = 0; i < std::max(tail, 1000); ++i) f.tick(state, std::sin(2.0 * kPi * hz * i / kRate));
+                    for (int i = 0; i < tail; ++i) f.tick(state, 0.0);
+                    double left = 0.0;
+                    for (int i = 0; i < 1000; ++i) left = std::max(left, std::fabs(f.tick(state, 0.0)));
+                    CHECK_MSG(left < 1e-6, "%g Hz, q %g, %g dB: %g after %d", hz, q, gain, left, tail);
+                }
+}
+
 // --- spectral ------------------------------------------------------------------------
 
 TEST(fft_matches_a_direct_transform) {

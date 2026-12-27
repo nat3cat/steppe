@@ -50,8 +50,9 @@ struct Drive : Effect {
         post = 1.0 / sqrt(pre);
         mode = static_cast<Shape>(shape.index());
         for (auto& f : filters) f.setCutoff(tone);
-        // The oversampler's filter, and the tone's: 120 dB in 2.2 cycles.
-        setTail(over[0].latency() + roundToInt(2.5 / tone * sampleRate()));
+        // The oversampler's filters, and then the tone's: 120 dB in 2.2
+        // cycles, and a third more for what the gain brings up.
+        setTail(over[0].tail() + roundToInt(3.0 / tone * sampleRate()));
     }
 
     double shapeSample(double x) const {

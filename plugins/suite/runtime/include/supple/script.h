@@ -1467,6 +1467,9 @@ class Biquad {
     void clear();
     // The design's gain at hz, in dB (for drawing a response).
     double responseDb(double hz) const;
+    // How many samples the design rings on, for setTail(): to below -120 dB
+    // with up to 30 dB of boost. Long for a low or a narrow band.
+    int tail() const;
 
   private:
     alignas(8) unsigned char storage_[56];
@@ -1534,7 +1537,8 @@ class DelayLine {
 // top octave's phase turns a little. prepare(factor, Oversampler::Phase::Linear)
 // gives linear-phase filters instead: no phase change at all, so a mix with
 // the dry signal delayed by latency() is exact, at a latency of about 70
-// samples.
+// samples. tail() is how many samples it rings on, for setTail(): below
+// -120 dB even where the shaper raises what is quiet by 40 dB.
 class Oversampler {
   public:
     enum class Phase { Minimum, Linear };
@@ -1547,6 +1551,7 @@ class Oversampler {
     void prepare(int factor, Phase phase);
     int factor() const;
     int latency() const;
+    int tail() const;
     void up(double x);
     double sample(int k) const;  // 0 .. factor() - 1
     void set(int k, double value);
