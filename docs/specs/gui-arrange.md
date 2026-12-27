@@ -349,8 +349,9 @@ chooses; the choice is saved with the project's interface state.
   frame, and not while the pane is hidden ("a fader drag asks for the refusals once
   a frame while shown, never hidden"). Refusals that depend on the transport are
   not shown. A press still asks, and says why.
-- A cell shows one period of its clip with the fades a pass reaches, and its key,
-  with an arrow when it follows.
+- A cell shows one period of its clip as it is heard: a loop of a part of the
+  content shows that part each time it plays, and nothing else. With it come the
+  fades a pass reaches, and the clip's key, with an arrow when it follows.
 
 **Between the pane and the timeline.** A clip or scene dragged onto the lanes, or
 laid from its menu, is copied there; items dragged into cells make clips and stay.

@@ -65,6 +65,14 @@ std::size_t drawMidiBody(ui::RectRenderer& notes, const ui::Rect& r, const model
                          const model::MidiSource& source, const MidiWindow& window,
                          std::uint32_t rgba, std::uint32_t border);
 
+// What of a clip's notes plays, each time it does: where the clip repeats a part of its content,
+// the notes outside that part are not drawn. The range is fitted as drawMidiBody fits it, at most
+// 8192 glyphs, none past `end`. Returns the notes drawn.
+std::size_t drawClipNotes(ui::RectRenderer& notes, const ui::Rect& r, const model::Take& take,
+                          const model::MidiSource& source, model::ClipWindow clip,
+                          const std::function<float(double beat)>& xAt, float end,
+                          std::uint32_t rgba, std::uint32_t border);
+
 // A following take's notes where they sound: each heard occurrence
 // (model::soundingNotes) at its song beat less `itemBeat`, at the pitch it
 // sounds, the range fitted as drawMidiBody fits it; at most 8192 glyphs.
