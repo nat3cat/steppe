@@ -771,6 +771,15 @@ struct Histories {
                 CHECK(is == (here == was ? there : here));
                 continue;
             }
+            // A take that both had goes with its item, also where that was removed before the take
+            // came there.
+            const std::string object = fact.substr(0, fact.find('.'));
+            const auto item = in(theirs, object + ".item");
+            if (!cameIn && !stood && !here && item && came.changed.contains(*item) &&
+                !in(mine, *item) && common.contains(std::stoi(object.substr(1)))) {
+                CHECK(!is);
+                continue;
+            }
             CHECK(is == (cameIn ? here : there));
         }
     }
