@@ -224,8 +224,9 @@ void compileStrip(Plan& p, Node& n, std::size_t index, const model::Project& pro
     n.dropItems = n.master && (t.laneMute || (recorded != recording.end() && recorded->everywhere));
     if (n.master && recorded != recording.end() && !recorded->everywhere) {
         const auto origin = time::samplesAt(startSeconds, p.rate);
-        n.silentFrom = time::samplesAt(recorded->startSeconds, p.rate) - origin;
-        n.silentTo = time::samplesAt(recorded->endSeconds, p.rate) - origin;
+        const auto from = time::samplesAt(recorded->startSeconds, p.rate) - origin;
+        const auto to = time::samplesAt(recorded->endSeconds, p.rate) - origin;
+        if (to > from) n.silent = SilentSpan::between(double(from), double(to), p.rate);
     }
     n.staticGain = stripGain(n.master, t.volumeDb);
     n.encoder.init(console::seedsFor(project.seed, (n.id.n << 3) | 1), p.consoleEncode);

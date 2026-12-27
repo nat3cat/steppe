@@ -773,13 +773,11 @@ void alignAutomation(Plan& p) {
     }
 }
 
-// The part of an item, which starts at `start`, that a recording replaces. The fades lie outside
-// of it: within it nobody hears the item.
+// The part of an item, which starts at `start`, that a recording replaces.
 void silence(const Plan& p, Id item, std::int64_t start, ItemLevel& level) {
-    if (!p.silenced.cuts(item)) return;
-    level.silentFrom = double(p.silenced.from - start);
-    level.silentTo = double(p.silenced.to - start);
-    level.silentFade = std::max(1., std::round(0.005 * p.rate));
+    if (p.silenced.cuts(item))
+        level.silent = SilentSpan::between(double(p.silenced.from - start),
+                                           double(p.silenced.to - start), p.rate);
 }
 
 // Take chains: the item's span, gain, pan and fades (applied after the chain).

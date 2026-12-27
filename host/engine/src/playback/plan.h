@@ -402,10 +402,10 @@ struct Node {
     bool postItems = false;
     std::int64_t itemShift = 0;
     Stereo items, mix;
-    // While it records, a master's items are silent from `silentFrom` to
-    // `silentTo` (plan samples of the timeline: the punch range); silent
-    // everywhere, they are left out of the plan instead.
-    std::int64_t silentFrom = 0, silentTo = 0;
+    // While it records, a master's items are silent in the punch range (plan
+    // samples of the timeline); silent everywhere, they are left out of the
+    // plan instead.
+    SilentSpan silent;
     bool dropItems = false;  // lane_mute, or recording with its items silent everywhere
     bool hasItems() const SUPPLE_RT { return !clips.empty() || !takeChains.empty(); }
     // Monitored input reaches it (compileLiveRegion), so that what it plays is

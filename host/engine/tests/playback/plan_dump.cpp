@@ -370,14 +370,19 @@ void dumpStages(Dump& d, std::string_view a, std::string_view name,
     for (std::size_t i = 0; i < stages.size(); ++i) dumpStage(d, at(a, name, i), stages[i]);
 }
 
+void dumpSilent(Dump& d, std::string_view a, const SilentSpan& silent) {
+    const auto& [from, to, fade] = silent;
+    d.put(a, "silent", std::array{from, to, fade});
+}
+
 void dumpLevel(Dump& d, std::string_view a, const ItemLevel& level) {
     const auto& [gainL, gainR, fadeIn, fadeOut, fadeInShape, fadeOutShape, fadeInCurve,
-                 fadeOutCurve, silentFrom, silentTo, silentFade] = level;
+                 fadeOutCurve, silent] = level;
     d.put(a, "gain", std::array{gainL, gainR});
     d.put(a, "fades", std::array{fadeIn, fadeOut});
     d.put(a, "fadeShapes", std::array{fadeInShape, fadeOutShape});
     d.put(a, "fadeCurves", std::array{fadeInCurve, fadeOutCurve});
-    if (silentFrom < silentTo) d.put(a, "silent", std::array{silentFrom, silentTo, silentFade});
+    if (silent != SilentSpan{}) dumpSilent(d, a, silent);
 }
 
 void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
@@ -544,13 +549,13 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   modClipChain, launchReturned, skipLive, launchFadeFrames,
                                   arrangementGain, arrangementGains, launchBuf, launchReaders,
                                   launchSpares, launchWarm, clipVoices, clipWindow, postItems,
-                                  itemShift, items, mix, silentFrom, silentTo, dropItems, heard,
-                                  chainEnd, inputEnd, printSteps, cutsItems, itemTails, itemSteps,
-                                  sounding, noteTarget, volumeDb, pan, staticGain, panSettings,
-                                  panCache, type, mute, master, decodeInput, phaseInvert, mono,
-                                  utility, soloSilenced, postKeyed, postLinked, stageSlot, decoder,
-                                  encoder, fader, keyEncoder, keyFader, monitorInputs, tapeAuto,
-                                  midiIn, liveHeld, live, autoVolume, autoPan, autoMute, autoWidth,
+                                  itemShift, items, mix, silent, dropItems, heard, chainEnd,
+                                  inputEnd, printSteps, cutsItems, itemTails, itemSteps, sounding,
+                                  noteTarget, volumeDb, pan, staticGain, panSettings, panCache,
+                                  type, mute, master, decodeInput, phaseInvert, mono, utility,
+                                  soloSilenced, postKeyed, postLinked, stageSlot, decoder, encoder,
+                                  fader, keyEncoder, keyFader, monitorInputs, tapeAuto, midiIn,
+                                  liveHeld, live, autoVolume, autoPan, autoMute, autoWidth,
                                   autoPanLeft, autoPanRight, autoPanBoost, holdWidth, holdPanLeft,
                                   holdPanRight, holdPanBoost, holdVolume, holdPan, vcas, postLink,
                                   played, meterSlot, meterGeneration, meterPeak, meterSumSq] = n;
@@ -656,7 +661,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
         dumpTakeChain(d, at(a, "take", i), n.takeChains[i]);
     d.put(a, "postItems", n.postItems);
     d.put(a, "itemShift", n.itemShift);
-    d.put(a, "silent", std::array{n.silentFrom, n.silentTo});
+    dumpSilent(d, a, n.silent);
     d.put(a, "dropItems", n.dropItems);
     d.put(a, "heard", n.heard);
     d.put(a, "cutsItems", n.cutsItems);

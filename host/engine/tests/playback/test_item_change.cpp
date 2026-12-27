@@ -260,6 +260,37 @@ TEST_CASE("notes that sound through their take's instrument are taken away witho
         }
 }
 
+TEST_CASE("the items of a recording master stop and begin around its punch range without a step" *
+          doctest::description("rt")) {
+    for (const EngineOptions& options : kExecutors) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        Playing f;
+        f.add("tr_0", 0);
+        f.run("track.set", R"({"track": "tr_0", "armed": true})");
+        f.run("transport.punch", R"({"start_seconds": 0.8, "end_seconds": 1.2, "enabled": true})");
+        f.play(options);
+        f.run("transport.stop");
+        const auto began = f.backend.cycles() * kBlock;
+        f.run("transport.record");
+        f.to(began + kSecond * 3 / 2);
+        f.run("transport.stop");
+        const auto out = f.stop();
+        const auto at = [&](double second) {
+            return double(out.at(std::size_t(began + std::llround(second * kSecond))));
+        };
+        CHECK(std::fabs(at(0.79) - wave(0.79)) < 1e-3);
+        CHECK(at(0.8) == 0);
+        CHECK(at(1) == 0);
+        CHECK(at(1.1999) == 0);
+        CHECK(std::fabs(at(1.21) - wave(1.21)) < 1e-3);
+        float step = 0;
+        for (auto i = std::size_t(began + kSecond / 2); i < std::size_t(began + kSecond * 7 / 5);
+             ++i)
+            step = std::max(step, std::fabs(out[i] - out[i - 1]));
+        CHECK(step < 0.5 * 1.6 / 144);
+    }
+}
+
 TEST_CASE("an edit of one of many items that sound at once makes no step" *
           doctest::description("rt")) {
     for (const EngineOptions& options : kExecutors)

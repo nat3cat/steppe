@@ -44,8 +44,8 @@ nothing is left out.
 The last two can go into one take. A rendered signal needs no correction for the device, so each target carries the
 distance between the two clocks (`outputShift`, `shift`), and all files of a recording start at the same position. Its
 first frames are dropped, or silence is put before it. A master being recorded doesn't play its own earlier items where
-it records: in the punch range, or anywhere with punch off (`setRecordingMasters`). Neither does another track what its
-take [will be heard instead of](#recording-over-an-item).
+it records: in the punch range, with a fade of 5 ms before and after it, or anywhere with punch off
+(`setRecordingMasters`). Neither does another track what its take [will be heard instead of](#recording-over-an-item).
 
 `host/engine/tests/recording/test_realtime_recording.cpp` proves that a rack's or a master's take equals its offline render.
 

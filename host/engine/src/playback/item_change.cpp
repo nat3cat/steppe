@@ -79,19 +79,20 @@ Sounding collect(Node& n, const PlayrateTimeline* clock, std::int64_t pos) SUPPL
     };
     const auto sounds = [](double at, std::int64_t length)
                             SUPPLE_RT { return at >= 1 && at < static_cast<double>(length); };
+    const double silenced = n.silent.gainAt(into(n.itemShift, n.itemShift));
     for (const Clip& c : n.clips) {
         if (c.takeChain >= 0 || c.data->empty()) continue;
         const double at = into(c.start, c.deviceShift);
         if (!sounds(at, c.length)) continue;
         const double frame = frameAt(c, at);
-        const double fade = c.level.fadeAt(at, static_cast<double>(c.length));
+        const double fade = silenced * c.level.fadeAt(at, static_cast<double>(c.length));
         if (frame >= 0) add({&c, nullptr, frame, c.level.gainL * fade, c.level.gainR * fade});
     }
     for (TakeChain& tc : n.takeChains) {
         if (tc.clipChain) continue;
         const double at = into(tc.start, n.itemShift);
         if (!sounds(at, tc.end - tc.start)) continue;
-        double gain = tc.level.fadeAt(at, static_cast<double>(tc.end - tc.start));
+        double gain = silenced * tc.level.fadeAt(at, static_cast<double>(tc.end - tc.start));
         if (tc.volume.active()) gain *= dbToGain(tc.volume.at(pos));
         if (tc.mute.active() && tc.mute.at(pos) >= .5) gain = 0;
         const auto [left, right] = balanceSides(tc.pan.active() ? tc.pan.at(pos) / 100 : 0);

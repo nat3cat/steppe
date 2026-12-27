@@ -653,11 +653,13 @@ void NodeBlock::playItems() SUPPLE_RT {
 
 // A recording master's items are silent in the punch range (ADR-0056).
 void NodeBlock::silencePunch() SUPPLE_RT {
-    if (!postItems || node.silentTo <= node.silentFrom) return;
+    if (!postItems || node.silent == SilentSpan{}) return;
     for (std::uint32_t i = 0; i < n; ++i) {
         const double at = mappedAt(p, node.live, pos + i, node.itemShift) - double(node.itemShift);
-        if (at >= double(node.silentFrom) && at < double(node.silentTo))
-            node.items.l[i] = node.items.r[i] = 0.0f;
+        const double gain = node.silent.gainAt(at);
+        if (gain == 1) continue;
+        node.items.l[i] = static_cast<float>(double(node.items.l[i]) * gain);
+        node.items.r[i] = static_cast<float>(double(node.items.r[i]) * gain);
     }
 }
 
