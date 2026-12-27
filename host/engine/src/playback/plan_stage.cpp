@@ -85,12 +85,11 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
     if (st.lanes.empty() || stageQuarantined(st)) return;
     const std::int64_t pos = song.pos;
     const std::size_t before = st.blockEvents.size();
-    // The value a lane sends at `sample`, frame `frame` of the block: its
-    // curve's, plus the sum of the routes it carries, clamped to the
-    // parameter's range. While a source rack's modules are owned elsewhere,
-    // the last sum holds (as modulateStage's Mod Outs do).
-    const auto valueAt = [&](ParamLane& ln, std::int64_t sample, std::uint32_t frame) {
-        const double base = ln.clapAt(sample);
+    // The value a lane sends at a frame of the block: its curve's, plus the
+    // sum of the routes it carries, clamped to the parameter's range. While a
+    // source rack's modules are owned elsewhere, the last sum holds (as
+    // modulateStage's Mod Outs do).
+    const auto modulated = [&](ParamLane& ln, double base, std::uint32_t frame) {
         // A rack's stage: the sum of the cables into the parameter (PluginModule::moveLanes).
         if (!p) return ln.modRange > 0 ? std::clamp(base + ln.modSum, ln.lo, ln.hi) : base;
         if (!ln.modCount) return base;
@@ -110,6 +109,9 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
                     sum / ln.modRange, std::memory_order_relaxed);
         }
         return std::clamp(base + sum, ln.lo, ln.hi);
+    };
+    const auto valueAt = [&](ParamLane& ln, std::uint32_t frame) {
+        return modulated(ln, ln.clapAt(song, frame), frame);
     };
     const auto send = [&](ParamLane& ln, double value, std::uint32_t frame) {
         if (value == ln.lastSent || st.blockEvents.size() >= st.blockEvents.capacity()) return;
@@ -140,7 +142,7 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
                 std::int64_t at = 0;
                 if (!clipLanePosition(*clip, i, at)) continue;
                 const std::size_t cursor = ln.curve.cursor;
-                const double value = valueAt(ln, at, i);
+                const double value = modulated(ln, ln.clapAt(at), i);
                 const bool moved = at < ln.clipLast || ln.curve.cursor != cursor;
                 ln.clipLast = at;
                 if (std::isnan(ln.lastSent) || moved || (pos + i + origin) % kAutomationStep == 0)
@@ -149,9 +151,9 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
             continue;
         }
         if (!song.playing) {  // its curve stands: only what modulation adds to it moves
-            if (std::isnan(ln.lastSent)) send(ln, valueAt(ln, song.playhead, 0), 0);
+            if (std::isnan(ln.lastSent)) send(ln, valueAt(ln, 0), 0);
             for (std::uint32_t i = firstGrid; i < n; i += kAutomationStep)
-                send(ln, valueAt(ln, song.playhead, i), i);
+                send(ln, valueAt(ln, i), i);
             continue;
         }
         if (ln.curve.timeline) {
@@ -176,31 +178,46 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
                 const bool crossed = point != pts.end() && place(*point) <= at;
                 if (wrapped) point = after(at);
                 while (point != pts.end() && place(*point) <= at) ++point;
-                if (std::isnan(ln.lastSent) || crossed || (pos + i + origin) % kAutomationStep == 0)
-                    send(ln, valueAt(ln, pos + i, i), i);
+                if (std::isnan(ln.lastSent) || wrapped || crossed ||
+                    (pos + i + origin) % kAutomationStep == 0)
+                    send(ln, valueAt(ln, i), i);
                 previous = at;
             }
             continue;
         }
         const auto pts = ln.curve.points();
-        const std::int64_t from = pos - ln.curve.deviceShift;  // the block, as the curve is drawn
-        auto pi = static_cast<std::size_t>(
-            std::lower_bound(pts.begin(), pts.end(), from,
-                             [](const Curve::Pt& pt, std::int64_t x) { return pt.sample < x; }) -
-            pts.begin());
         std::uint32_t grid = firstGrid;
-        bool initial = std::isnan(ln.lastSent);
-        for (;;) {
-            const std::uint32_t atPoint = pi < pts.size() && pts[pi].sample < from + n
-                                              ? static_cast<std::uint32_t>(pts[pi].sample - from)
-                                              : n;
-            const std::uint32_t at = std::min({initial ? 0u : n, grid, atPoint});
-            if (at >= n) break;
-            send(ln, valueAt(ln, pos + at, at), at);
-            if (at == grid) grid += kAutomationStep;
-            if (at == atPoint) ++pi;
-            initial = false;
-        }
+        // Frames [first, end) of the block. `from`: where the block would begin, as the curve is
+        // drawn, had the song gone on evenly before them.
+        const auto part = [&](std::uint32_t first, std::uint32_t end, std::int64_t from,
+                              bool initial) {
+            auto pi =
+                static_cast<std::size_t>(std::lower_bound(pts.begin(), pts.end(), from + first,
+                                                          [](const Curve::Pt& pt, std::int64_t x) {
+                                                              return pt.sample < x;
+                                                          }) -
+                                         pts.begin());
+            for (;;) {
+                const std::uint32_t atPoint =
+                    pi < pts.size() && pts[pi].sample < from + end
+                        ? static_cast<std::uint32_t>(pts[pi].sample - from)
+                        : end;
+                const std::uint32_t at = std::min({initial ? first : end, grid, atPoint});
+                if (at >= end) break;
+                send(ln, valueAt(ln, at), at);
+                if (at == grid) grid += kAutomationStep;
+                if (at == atPoint) ++pi;
+                initial = false;
+            }
+        };
+        const std::int64_t from = pos - ln.curve.deviceShift, wrapAt = song.ahead.wrapAt;
+        const auto wrap = from + n > wrapAt
+                              ? static_cast<std::uint32_t>(std::max<std::int64_t>(wrapAt - from, 0))
+                              : n;
+        if (wrap > 0) part(0, wrap, from, std::isnan(ln.lastSent));
+        if (wrap < n)  // the next pass, from its start or on
+            part(wrap, n, from - song.ahead.wrapBy,
+                 std::isnan(ln.lastSent) || from + wrap == wrapAt);
     }
     if (st.blockEvents.size() > before) sortEventsByTime(st.blockEvents, sortScratch);
 }
@@ -532,10 +549,10 @@ bool moveLevels(const Plan& p, Stage& st, SongClock song, std::uint32_t n) SUPPL
     const double wet = st.instrument ? 1.0 : st.wet, gate = st.bypass ? 0.0 : 1.0;
     const double frames = std::max(1.0, double(p.smoothFrames)), step = 1.0 / frames;
     const auto wetAt = [&](std::uint32_t i) SUPPLE_RT {
-        return wetDrawn ? std::clamp(v.wet.at(song.at(i)) / 100.0, 0.0, 1.0) : wet;
+        return wetDrawn ? std::clamp(v.wet.at(song, i) / 100.0, 0.0, 1.0) : wet;
     };
     const auto gateAt = [&](std::uint32_t i) SUPPLE_RT {
-        return gateDrawn ? (v.bypass.at(song.at(i)) >= 0.5 ? 0.0 : 1.0) : gate;
+        return gateDrawn ? (v.bypass.at(song, i) >= 0.5 ? 0.0 : 1.0) : gate;
     };
     if (v.level < 0.0) {  // new here
         v.level = wetAt(0);

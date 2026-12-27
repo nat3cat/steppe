@@ -129,7 +129,7 @@ void restartTakeChain(TakeChain& tc, const void* self) SUPPLE_RT {
 }
 
 // Its stages in place on its channels, then what its note target holds.
-bool runTakeChain(Plan& p, TakeChain& tc, std::int64_t pos, std::uint32_t n,
+bool runTakeChain(Plan& p, TakeChain& tc, const SongClock& song, std::uint32_t n,
                   const host::Transport& transport, const void* self) SUPPLE_RT {
     for (Stage& st : tc.chain) {
         enterGroup(tc.chain, st, tc.audio(), n);
@@ -137,7 +137,7 @@ bool runTakeChain(Plan& p, TakeChain& tc, std::int64_t pos, std::uint32_t n,
             clearKey(st, n);
             addKeyPins(st, tc.audio(), n);
         }
-        if (!runChainStage(p, tc.chain, st, tc.audio(), n, transport, pos, self)) return false;
+        if (!runChainStage(p, tc.chain, st, tc.audio(), n, transport, song, self)) return false;
     }
     if (tc.noteTarget >= 0)
         trackVoices(tc.chain[static_cast<std::size_t>(tc.noteTarget)], &tc.held);
@@ -347,13 +347,34 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
             unityTakeEvents(p, node.live, tc, tc.chain[static_cast<std::size_t>(tc.noteTarget)],
                             node.itemShift - tc.latency, pos, n, loop);
     }
+    // What its curves are read at, on the way into the loop's next pass.
+    SongClock song(pos);
+    SongClock::Ahead& next = song.ahead;
+    if (early) {
+        next.wrapAt = loop->end;
+        next.wrapBy = loopLength;
+        next.start = loop->start;
+        next.over = tc.end;
+    } else if (p.rateEnabled && p.timelines[node.live ? 1 : 0]->looping()) {
+        const auto& clock = *p.timelines[node.live ? 1 : 0];
+        const auto over = [&](std::int64_t device) {
+            return clock.position(device - node.itemShift) >= double(tc.end - node.itemShift);
+        };
+        next.start = static_cast<std::int64_t>(std::ceil(clock.loopStart()));
+        std::int64_t at = pos;
+        while (at < pos + n && !over(at)) ++at;
+        next.over = at;
+        while (at < pos + n && over(at)) ++at;
+        next.again = at;
+    }
+    next.end = tc.end - node.itemShift;
     for (Stage& st : tc.chain) {  // then their modulation
-        automateStage(st, pos, n, time::samplesAt(p.startSeconds, p.rate), &p, nullptr,
+        automateStage(st, song, n, time::samplesAt(p.startSeconds, p.rate), &p, nullptr,
                       &node.midiSortScratch);
         modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self,
                       &node.midiSortScratch);
     }
-    if (!runTakeChain(p, tc, pos, n, transport, self)) return false;
+    if (!runTakeChain(p, tc, song, n, transport, self)) return false;
     const std::int64_t length = tc.end - tc.start;
     for (std::uint32_t i = 0; i < n; ++i) {
         const std::int64_t t = pos + i;

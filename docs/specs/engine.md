@@ -104,8 +104,8 @@ What follows from it:
 - The schedule doesn't depend on how far the renderer is ahead. A latency longer than that needs nothing
   special.
 - Around the loop's end, a take that runs ahead reaches the end early. It ends its notes and takes those of
-  the loop's start there, so they are heard on time in every pass. This needs a loop longer than the take's
-  latency.
+  the loop's start there, and its effects follow their envelopes from there, so all of it is heard on time in
+  every pass. This needs a loop longer than the take's latency.
 
 An effect set to `pdc: ignore` is left out of the solve and really is late. Input effects are outside it; the
 recorder removes their latency from the file.

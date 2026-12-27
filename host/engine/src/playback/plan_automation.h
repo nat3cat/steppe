@@ -80,6 +80,17 @@ struct Curve {
 struct SongClock {
     std::int64_t pos = 0, playhead = 0, grid = 0;
     bool playing = true;
+    // Of a take's chain, which comes to a loop's end ahead of the song (processTake).
+    struct Ahead {
+        static constexpr std::int64_t kNever = std::numeric_limits<std::int64_t>::max();
+        // From `wrapAt` on, as its curves are drawn, it is in the next pass, `wrapBy` earlier in
+        // the song. (The timeline of a playrate goes round by itself.)
+        std::int64_t wrapAt = kNever, wrapBy = 0;
+        // In frames [over, again) of the device its item is over in this pass, so what it plays is
+        // for the next: past the item's `end`, its curves have what they have at the loop's
+        // `start`, both as they are drawn.
+        std::int64_t over = kNever, again = kNever, end = 0, start = 0;
+    } ahead;
     SongClock(std::int64_t at, bool plays = true, std::int64_t stood = 0)
         : pos(at), playhead(at), grid(plays ? at : at + stood), playing(plays) {}
     std::int64_t at(std::uint32_t frame) const SUPPLE_RT {
@@ -116,10 +127,28 @@ struct Automation {
     }
     std::int64_t sampleOf(const Curve::Pt& pt) const { return pt.sample + deviceShift; }
     void shift(std::int64_t by) { deviceShift += by; }
-    double at(std::int64_t device) SUPPLE_RT {
+    double at(std::int64_t device) SUPPLE_RT { return valueAt(placeAt(device)); }
+    // At a frame of a block.
+    double at(const SongClock& song, std::uint32_t frame) SUPPLE_RT {
+        const std::int64_t device = song.at(frame);
+        const SongClock::Ahead& ahead = song.ahead;
+        double s = placeAt(device);
+        if (device - deviceShift >= ahead.wrapAt) s -= double(ahead.wrapBy);
+        if (device >= ahead.over && device < ahead.again) {
+            const double drawn = double(deviceShift) + (timeline ? timeline->origin() : 0);
+            if (s >= double(ahead.end) + drawn) s = double(ahead.start) + drawn;
+        }
+        return valueAt(s);
+    }
+
+  private:
+    // Where the song is at a frame of the device, on the line that sampleOf gives places on.
+    double placeAt(std::int64_t device) const SUPPLE_RT {
+        return timeline ? timeline->absolutePosition(device - deviceShift) + double(deviceShift)
+                        : double(device);
+    }
+    double valueAt(double s) SUPPLE_RT {
         const auto pts = points();
-        double s = timeline ? timeline->absolutePosition(device - deviceShift) + double(deviceShift)
-                            : double(device);
         const double origin = timeline ? timeline->origin() : 0;
         if (begins != std::numeric_limits<std::int64_t>::min())
             s = std::max(s, double(begins + deviceShift) + origin);
@@ -284,8 +313,11 @@ struct ParamLane {
     // a new pass or anchor resends).
     bool clipTime = false;
     std::int64_t clipLast = INT64_MIN;
-    double clapAt(std::int64_t sample) SUPPLE_RT {
-        const double v = curve.at(sample);
+    double clapAt(std::int64_t sample) SUPPLE_RT { return clapOf(curve.at(sample)); }
+    double clapAt(const SongClock& song, std::uint32_t frame) SUPPLE_RT {
+        return clapOf(curve.at(song, frame));
+    }
+    double clapOf(double v) const SUPPLE_RT {
         return spec ? params::toClap(spec->spec, params::fromNormalized(spec->spec, v)) : v;
     }
 };

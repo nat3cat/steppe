@@ -303,63 +303,107 @@ TEST_CASE("levels: modulation goes on evenly while the transport stands, in any 
 
 TEST_CASE("levels: a take's effect starts every pass as it started the first" *
           doctest::description("rt")) {
-    // An item that a loop comes back to: its effect goes from dry to wet, or in and out of its
-    // bypass, over it, and ends elsewhere than it starts.
+    // An item that a loop comes back to: its effect goes from dry to wet, in and out of its bypass
+    // or up in its own gain over it, and ends elsewhere than it starts. The loop starts before the
+    // item, with it or in the middle of it, or ends in it too. With latency, its own or that of an
+    // effect after it, the effect is there before the song is.
+    enum class Late { No, Itself, Next };
     const engine_fixture::ProcessTempDir folder("supple-take-levels-", true);
     audio::AudioData constant;
     constant.sampleRate = 48000;
     constant.channels = {std::vector<float>(48000, .5f), std::vector<float>(48000, -.25f)};
     REQUIRE(audio::writeWav(folder.path / "media" / "constant.wav", constant));
-    constexpr double kLoop = 1.25;
-    const auto session = [&](std::string_view param, const Points& points, bool late) {
-        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
+    struct Loop {
+        double start, length;
+    };
+    constexpr std::size_t kLatency = 64;
+    const auto session = [&](std::string_view param, const Points& points, Late late, double rate) {
+        model::Project project = model::Project::linear();
+        project.playrate = {rate, false};
+        model::EditTxn t(model::Session::create(project), 1);
         const Id track = engine_fixture::addChannel(t);
         model::Take take;
         take.source = t.create(model::MediaSource{"constant.wav", "", "wav", 48000, 2, 48000});
-        const Id fx = t.create(gain(-12, late));
+        const Id fx = t.create(gain(-12, late == Late::Itself));
         take.chain = {fx};
+        if (late == Late::Next) take.chain.push_back(t.create(gain(0, true)));
         model::Item item;
         item.track = track;
         item.timebase = model::ItemTimebase::Time;
-        item.position = .5;
-        item.length = .5;
+        item.position = .25;
+        item.length = .25;
         item.activeTake = t.create(take);
         item.takes = {*item.activeTake};
         t.create(item);
         draw(t, fx, param, points);
         return requireValue(t.commit());
     };
+    const std::string_view own = "gain";
     for (const auto& [param, points] :
-         {std::pair{model::kWetParam, Points{{.5, 0}, {1, 100}}},
+         {std::pair{model::kWetParam, Points{{.25, 0}, {.5, 100}}},
+          {own, Points{{.25, -12}, {.5, -6}}},
           // Just before the item, where no one hears it yet: how far ahead of the item its effect
           // is entered depends on the block.
-          {model::kWetParam, Points{{0, 100, kHold}, {.4995, 0, kHold}, {.75, 100, kHold}}},
-          {model::kBypassParam, Points{{.5, 1, kHold}, {.75, 0, kHold}}}})
+          {model::kWetParam, Points{{0, 100, kHold}, {.2495, 0, kHold}, {.375, 100, kHold}}},
+          {model::kBypassParam, Points{{.25, 1, kHold}, {.375, 0, kHold}}}})
         for (const EngineOptions& options : kEngines)
-            for (const std::uint32_t block : {64u, 333u, 512u})
-                for (const bool late : {false, true}) {
+            for (const auto& [block, rate] : {std::pair{64u, 1.}, {333u, 1.}, {333u, 1.25}})
+                for (const auto& [start, length] :
+                     {Loop{0, .625}, {.25, .625}, {.375, .625}, {.3, .15}}) {
                     CAPTURE(param);
                     CAPTURE(options.anticipative);
                     CAPTURE(block);
-                    CAPTURE(late);
-                    constexpr auto kPass = std::int64_t(kLoop * 48000);
-                    auto [pool, media, backend, engine] =
-                        ManualRig(options, {.sampleRate = 48000, .blockSize = block},
-                                  {.captureFrames = 3 * kPass + 4096});
-                    REQUIRE(engine.load(session(param, points, late), folder.path));
-                    engine.setLoop(0, kLoop, true);
-                    engine.play();
-                    runFrames(engine, backend, options, 3 * kPass + 4096, block);
-                    const std::size_t from = engine.outputLatency();
-                    CHECK(engine.processErrors() == 0);
-                    engine.stop();
-                    for (const auto& x : backend.capture().channels) {
-                        const std::vector<float> first(x.begin() + std::ptrdiff_t(from),
-                                                       x.begin() + std::ptrdiff_t(from) + kPass);
-                        CHECK(peakOf(first, 24000, 48000) > .2);
-                        for (const std::size_t pass : {1u, 2u})
-                            CHECK(maxDiff(x, from + pass * std::size_t(kPass), first,
-                                          std::size_t(kPass)) == 0);
+                    CAPTURE(rate);
+                    CAPTURE(start);  // of the loop
+                    CAPTURE(length);
+                    const auto pass = std::size_t(std::llround(length / rate * 48000));
+                    const auto played = [&](Late late) {
+                        auto [pool, media, backend, engine] =
+                            ManualRig(options, {.sampleRate = 48000, .blockSize = block},
+                                      {.captureFrames = std::int64_t(3 * pass) + 4096});
+                        REQUIRE(engine.load(session(param, points, late, rate), folder.path));
+                        engine.setLoop(start, start + length, true);
+                        engine.seek(start);
+                        engine.play();
+                        runFrames(engine, backend, options, std::int64_t(3 * pass) + 4096, block);
+                        const auto from = std::ptrdiff_t(engine.outputLatency());
+                        CHECK(engine.processErrors() == 0);
+                        engine.stop();
+                        auto heard = backend.capture().channels;
+                        for (auto& x : heard) x.erase(x.begin(), x.begin() + from);
+                        return heard;
+                    };
+                    const auto plain = played(Late::No);
+                    // (A loop inside of the item is come into from its end, and a playrate's
+                    // converter hears the jump into the middle of the item.)
+                    const bool alike = start + length > .5 && (rate == 1. || start < .375);
+                    for (std::size_t c = 0; c < 2; ++c) {
+                        const std::vector<float> first(plain[c].begin(),
+                                                       plain[c].begin() + std::ptrdiff_t(pass));
+                        CHECK(peakOf(first, 0, pass) > .05);
+                        for (const std::size_t k : {1u, 2u})
+                            if (alike) CHECK(maxDiff(plain[c], k * pass, first, pass) == 0);
+                    }
+                    // An envelope reaches the plug-in in steps of 32 frames, which are not in the
+                    // same places of a pass ahead of the song.
+                    const double step = param == own ? 5e-4 : 0;
+                    for (const Late late : {Late::Itself, Late::Next}) {
+                        // The effect sets its own gain where its sound leaves it, so with latency
+                        // it is too early in every pass.
+                        if (param == own && late == Late::Itself) continue;
+                        CAPTURE(int(late));
+                        const auto heard = played(late);
+                        for (std::size_t c = 0; c < 2; ++c)
+                            for (const std::size_t k : {0u, 1u, 2u}) {
+                                CAPTURE(k);
+                                // Where it starts with the song, nothing makes up for its
+                                // latency.
+                                const std::size_t gap = k == 0 && start > 0 ? kLatency : 0;
+                                const std::size_t from = k * pass + gap;
+                                const std::vector<float> want(
+                                    plain[c].begin() + std::ptrdiff_t(from), plain[c].end());
+                                CHECK(maxDiff(heard[c], from, want, pass - gap) <= step);
+                            }
                     }
                 }
 }
