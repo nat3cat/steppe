@@ -549,6 +549,98 @@ TEST_CASE("hardware MIDI: route and source mute automation follow compensated MI
         }
 }
 
+TEST_CASE("hardware MIDI: mutes are drawn where the song is that the notes belong to, in a loop") {
+    // A loop of an eighth of a second with a note 50 frames after its start and one 25 before its
+    // end, less than any latency here. One lane mutes only the loop's last 100 frames, the other
+    // all that lies outside of it.
+    struct Case {
+        bool own, sibling;
+        double rate;
+    };
+    constexpr std::int64_t kFrom = 24000, kTo = 30000;
+    for (const bool anticipative : {false, true})
+        for (const Case& c : {Case{false, false, 1}, Case{true, false, 1}, Case{false, true, 1},
+                              Case{true, true, 1}, Case{true, true, 1.25}})
+            for (const std::string_view what : {"route", "track", "vca"})
+                for (const bool within : {false, true}) {
+                    CAPTURE(anticipative);
+                    CAPTURE(c.own);
+                    CAPTURE(c.sibling);
+                    CAPTURE(c.rate);
+                    INFO(std::string(what));
+                    CAPTURE(within);
+                    Session base(model::Tap::PostFader, false, c.own);
+                    model::EditTxn edit(base.value, 2);
+                    auto project = edit.project();
+                    project.playrate = {c.rate, false};
+                    edit.setProject(project);
+                    if (c.sibling) {
+                        model::Track slow;
+                        slow.parent = model::kMaster;
+                        const auto sibling = edit.create(slow);
+                        edit.modify<model::Track>(model::kMaster, [&](auto& master) {
+                            master.children.push_back(sibling);
+                        });
+                        for (int i = 0; i < 2; ++i)
+                            addFx(edit, sibling, fxOf("com.suppleaudio.test.gain", true));
+                    }
+                    const auto item = base.value.items.begin()->value->takes.front();
+                    edit.modify<model::MidiSource>(
+                        *base.value.takes.find(item)->source, [](auto& source) {
+                            source.sequence.notes = {{962, 40, 2, 60, 100, 0},
+                                                     {1199, 1, 2, 72, 100, 0}};
+                        });
+                    model::Envelope lane;
+                    lane.target = {base.route, "mute"};
+                    if (what == "track") lane.target = {base.track, "mute"};
+                    if (what == "vca") {
+                        model::TrackGroup group;
+                        group.members = {base.track};
+                        group.vca = model::Vca{};
+                        lane.target = {edit.create(group), "mute"};
+                    }
+                    lane.timebase = model::Timebase::Time;
+                    const auto point = [&](std::int64_t frame, bool muted) {
+                        lane.points.push_back(
+                            {double(frame) / 48000, muted ? 1. : 0., model::PointShape::Square, 0});
+                    };
+                    point(0, !within);
+                    point(within ? kTo - 100 : kFrom, within);
+                    point(kTo, !within);
+                    edit.create(lane);
+                    const auto s = requireValue(edit.commit());
+                    auto [pool, media, backend, engine] = ManualRig(
+                        {.anticipative = anticipative,
+                         .renderBlock = 64,
+                         .renderAheadMs = 10,
+                         .workers = 0},
+                        {.blockSize = 64, .midiOutputs = true}, {.midiOutputPorts = {"Synth"}});
+                    REQUIRE(engine.load(s));
+                    engine.setLoop(double(kFrom) / 48000, double(kTo) / 48000, true);
+                    engine.seek(double(kFrom) / 48000);
+                    engine.play();
+                    const auto length = std::llround(double(kTo - kFrom) / c.rate);
+                    run(engine, backend, anticipative,
+                        static_cast<unsigned>((3 * length + 1000) / 64));
+                    std::vector<std::pair<std::int64_t, int>> heard, expected;
+                    for (const auto& e : backend.midiCapture())
+                        if (e.event.bytes[0] == 0x94) heard.push_back({e.frame, e.event.bytes[1]});
+                    const auto at = [&](std::int64_t pass, std::int64_t frame) {
+                        return engine.outputLatency() + pass * length +
+                               static_cast<std::int64_t>(std::ceil(double(frame) / c.rate));
+                    };
+                    for (std::int64_t pass = 0; pass < 3; ++pass) {
+                        expected.emplace_back(at(pass, 50), 60);
+                        if (!within) expected.emplace_back(at(pass, kTo - kFrom - 25), 72);
+                    }
+                    std::erase_if(heard, [&](const auto& e) {
+                        return e.first >= engine.outputLatency() + 3 * length;
+                    });
+                    CHECK(heard == expected);
+                    engine.stop();
+                }
+}
+
 TEST_CASE("hardware MIDI: existing channel input monitoring reaches output while stopped") {
     for (bool anticipative : {false, true})
         for (bool reset : {false, true})

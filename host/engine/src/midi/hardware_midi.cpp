@@ -669,7 +669,7 @@ void HardwareMidiRuntime::collectRoute(Plan& plan, HardwareRoute& route, std::si
         const bool song = timeline || (!source.heard && Controllers::moves(event.bytes) != 0);
         if (!event.size) return;
         state.values.hear(event.bytes, song);
-        if (!state.muted) schedule(slot, event, route.delay, offset, song);
+        if (state.started && !state.muted) schedule(slot, event, route.delay, offset, song);
     };
 
     const auto hearPast = [&](const StreamPast& past, std::uint32_t f) SUPPLE_RT {
@@ -678,13 +678,36 @@ void HardwareMidiRuntime::collectRoute(Plan& plan, HardwareRoute& route, std::si
                 state.values.hear(e.bytes, true);
     };
 
-    const SongClock song(pos, playing);
     std::size_t next = 0;
+    // The events of frame `f`, or those that end a note: they come before the others.
+    const auto playAt = [&](std::uint32_t f, bool ends) SUPPLE_RT {
+        if (rack) {
+            // A stop ends the notes of a rack that nobody plays. It starts afresh, so nothing else
+            // would, where the port has not done it already.
+            for (; next < rack->count && rack->events[next].midi.frame == f; ++next) {
+                const auto& e = rack->events[next].midi;
+                if (ends && (e.status & 0xf0) != 0x80) return;
+                if (playing || source.heard || !state.reset)
+                    play(convert(f, {e.status, e.data1, e.data2}, state.key.from), false, -1);
+            }
+            return;
+        }
+        for (; next < stream.size() && stream[next].time == f; ++next) {
+            const auto& e = stream[next];
+            if (ends && e.kind != host::Event::Kind::NoteOff) return;
+            if (streamHolds(e) || e.noteId == kChainsController) continue;
+            play(convert(e, state.key.from), next < origins.size() && origins[next] != 0, e.noteId,
+                 chasedMark(e) != 0, putsBack(e));
+        }
+    };
+
+    const SongClock song(pos, playing);
     for (std::uint32_t f = 0; f < frames; ++f) {
         const std::int64_t at = song.at(f);
         const bool silent = silentAt(at);
         if (silent && !state.muted) schedule(slot, {f, 0, 0, {}}, route.delay, offset);
         if (!state.started || (!silent && state.muted)) {
+            playAt(f, true);  // what ends here is over
             // Where the stream starts, it brings what the song holds.
             const bool starts =
                 (f == 0 && source.chasing.began) ||
@@ -699,21 +722,7 @@ void HardwareMidiRuntime::collectRoute(Plan& plan, HardwareRoute& route, std::si
         }
         state.started = true;
         state.muted = silent;
-        if (rack) {
-            // A stop ends the notes of a rack that nobody plays. It starts afresh, so nothing else
-            // would, where the port has not done it already.
-            for (; next < rack->count && rack->events[next].midi.frame == f; ++next) {
-                const auto& e = rack->events[next].midi;
-                if (playing || source.heard || !state.reset)
-                    play(convert(f, {e.status, e.data1, e.data2}, state.key.from), false, -1);
-            }
-            continue;
-        }
-        for (; next < stream.size() && stream[next].time == f; ++next) {
-            if (streamHolds(stream[next]) || stream[next].noteId == kChainsController) continue;
-            play(convert(stream[next], state.key.from), next < origins.size() && origins[next] != 0,
-                 stream[next].noteId, chasedMark(stream[next]) != 0, putsBack(stream[next]));
-        }
+        playAt(f, false);
     }
 }
 
