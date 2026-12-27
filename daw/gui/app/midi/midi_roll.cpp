@@ -25,8 +25,7 @@ double rollFrameShift(const MidiOwner& owner) {
     if (seq.ppq <= 0 || seq.length <= 0) return 0;
     const double rate = owner.take->playrate > 0 ? owner.take->playrate : 1.0;
     const double cycle = static_cast<double>(seq.length) / seq.ppq;
-    const model::SourceBeatMapping mapping{owner.take->startOffset, rate, cycle};
-    return (owner.take->startOffset - mapping.sourceOffset(true)) / rate;
+    return model::SourceBeatMapping{owner.take->startOffset, rate, cycle}.shownShift(true);
 }
 
 void Stroke::to(Place at, int value, Place stride) {

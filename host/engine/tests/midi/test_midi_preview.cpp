@@ -769,21 +769,27 @@ TEST_CASE_FIXTURE(PreviewRig,
     if (!fs::exists(kPlayer)) return;
     run("item.set",
         Value::object({{"item", item}, {"position", 5}, {"length", 6}, {"loop", true}}));
-    run("take.set",
-        Value::object({{"take", made["take"]}, {"start_offset", 4.75}, {"playrate", 2}}));
     // E starts at -1.875 in midi.notes, .125 in the roll and 7.125 in
     // the song on pass 2. Its word and timing should survive the cut.
-    auto roll = notes(item);
-    REQUIRE(roll.at(1).find("start")->asDouble() == doctest::Approx(-1.875));
-    auto a = select(item, {1}, "cry");
-    a["pass"] = 2;
-    const auto full = hear(a);
-    a["from"] = -1.8;
-    a["to"] = -1.65;
-    auto r = run("midi.preview", a);
-    CHECK(r["start_beat"].asDouble() == doctest::Approx(7.2));
-    CHECK(r["pass"] == 2);
-    checkExcerpt(full, hear(a), 1800, 5400);
+    // So they should in an item that begins three passes earlier, before
+    // its source.
+    for (const double before : {0.0, 3.0}) {
+        CAPTURE(before);
+        run("take.set",
+            Value::object(
+                {{"take", made["take"]}, {"start_offset", 4.75 - 2 * before}, {"playrate", 2}}));
+        auto roll = notes(item);
+        REQUIRE(roll.at(1).find("start")->asDouble() == doctest::Approx(-1.875 + before));
+        auto a = select(item, {1}, "cry");
+        a["pass"] = 2;
+        const auto full = hear(a);
+        a["from"] = -1.8 + before;
+        a["to"] = -1.65 + before;
+        auto r = run("midi.preview", a);
+        CHECK(r["start_beat"].asDouble() == doctest::Approx(7.2));
+        CHECK(r["pass"] == 2);
+        checkExcerpt(full, hear(a), 1800, 5400);
+    }
 }
 
 TEST_CASE_FIXTURE(PreviewRig, "midi preview: a clip window uses the roll's beats before launch") {

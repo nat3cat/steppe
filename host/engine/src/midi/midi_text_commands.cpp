@@ -16,6 +16,7 @@
 #include "supple/model/context.h"
 #include "supple/model/follow.h"
 #include "supple/model/launcher.h"
+#include "supple/model/source_mapping.h"
 
 namespace supple::engine {
 namespace {
@@ -321,8 +322,15 @@ class NotationReader {
         return model::soundingNotes(s_, owner_, args_.from.value_or(-1e18),
                                     args_.to.value_or(1e18));
     }
-    static Notes firstPass(Notes notes) {
-        std::erase_if(notes, [](const model::SoundingNote& h) { return h.pass > 0; });
+    model::SourceBeatMapping mapping() const {
+        return {take_.startOffset, take_.playrate > 0 ? take_.playrate : 1.0,
+                written_.ppq > 0 ? static_cast<double>(written_.length) / written_.ppq : 0.0};
+    }
+    // Up to the end of the first pass, or of the first whole one of an item that begins before its
+    // source.
+    Notes firstPass(Notes notes) const {
+        const int first = mapping().shownPass(item_ && item_->loop);
+        std::erase_if(notes, [&](const model::SoundingNote& h) { return h.pass > first; });
         return notes;
     }
     static std::int64_t differing(const Notes& notes) {
@@ -357,10 +365,9 @@ class NotationReader {
         detail::heardMidi(s_, *item_, take_, written_, 0.0, out);
         out.notes.clear();
         if (onePass && item_->loop && written_.ppq > 0 && written_.length > 0) {
-            const double cycle = static_cast<double>(written_.length) / written_.ppq;
-            const double rate = take_.playrate > 0 ? take_.playrate : 1.0;
+            const model::SourceBeatMapping at = mapping();
             const std::int64_t end =
-                std::llround((cycle - std::fmod(take_.startOffset, cycle)) / rate * written_.ppq);
+                std::llround(at.itemBeat(0, at.shownPass(true) + 1, true) * written_.ppq);
             std::erase_if(out.controls, [&](const midi::Control& c) { return c.tick >= end; });
             std::erase_if(out.sysex, [&](const midi::Sysex& x) { return x.tick >= end; });
             out.length = std::min(out.length, end);

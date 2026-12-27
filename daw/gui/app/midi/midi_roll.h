@@ -48,9 +48,10 @@ struct MidiOwner {
 };
 std::optional<MidiOwner> midiOwner(const model::Session& session, const std::string& id);
 // The roll's frame shift for an owner (RollModel::frameShift): the whole
-// loop lengths in a looped item's start_offset, over the playrate; 0 for an
-// unlooped item, a clip or audio. The event list shares it, so both show an
-// event where it plays.
+// loop lengths in a looped item's start_offset, over the playrate (rounded up
+// for an item that begins before its source, whose first whole pass is shown);
+// 0 for an unlooped item, a clip or audio. The event list shares it, so both
+// show an event where it plays.
 double rollFrameShift(const MidiOwner& owner);
 // The active take plays at this rate; a file can hold 0.
 inline double playrateOf(const model::Take& take) {

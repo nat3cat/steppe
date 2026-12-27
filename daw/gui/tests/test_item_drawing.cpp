@@ -497,6 +497,15 @@ TEST_CASE("visible source passes preserve offset and rate with a bounded iterati
           std::vector<double>{99996, 100000, 100004, 100008});
     crossing.offset = 3.5;
     CHECK(crossing.visibleOrigins(3, true, 0, 3, 0.5) == std::vector<double>{-3.5, 0.5});
+    CHECK(crossing.shownPass(true) == 0);
+    CHECK(crossing.shownShift(true) == 0);
+    crossing.offset = -4.5;  // before the source: within the pass before the last one there
+    CHECK(crossing.sourceOffset(true) == 3.5);
+    CHECK(crossing.visibleOrigins(3, true, 0, 3, 0.5) == std::vector<double>{-3.5, 0.5});
+    CHECK(crossing.shownPass(true) == 1);  // from 0.5 on
+    CHECK(crossing.shownShift(true) == -4);
+    CHECK(crossing.sourceOffset(false) == -4.5);
+    CHECK(crossing.shownShift(false) == 0);
     crossing = {0, 2, 4};
     CHECK(crossing.visibleOrigins(8, true, 0, 8, 0.25) == std::vector<double>{-2, 0, 2, 4, 6});
     crossing = {0, 1, 1e-5};

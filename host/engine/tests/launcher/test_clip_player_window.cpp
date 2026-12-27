@@ -109,6 +109,8 @@ const Window kWholeWindows[] = {
     {"looped within the period", 10, {true, 0, 4}},
     {"looped within the period, from inside two notes", 6.5, {true, 0, 4}, 1.25},
     {"looped within the period, from its last note", 6.5, {true, 0, 2}, 3.25, 2},
+    {"looped within the period, from a beat before it begins", 6.5, {true, 0, 4}, -1},
+    {"looped within the period, from beats before it begins", 10, {true, 0, 4}, -6.25},
 };
 
 }  // namespace

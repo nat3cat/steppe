@@ -37,8 +37,19 @@ inline std::vector<double> visibleLoopPasses(double position, double length, dou
 struct SourceBeatMapping {
     double offset = 0, rate = 1, sourceLength = 0;
     double period() const { return sourceLength / rate; }
+    // Where in the source pass 0 begins. An item that repeats it may begin before it (a negative
+    // offset): that is within the pass before.
     double sourceOffset(bool loop) const {
-        return loop && sourceLength > 0 ? std::fmod(offset, sourceLength) : offset;
+        if (!loop || !(sourceLength > 0)) return offset;
+        const double in = std::fmod(offset, sourceLength), up = in + sourceLength;
+        return in >= 0 ? in : up < sourceLength ? up : 0;
+    }
+    // The pass that an editor shows the source in: the first, or the first whole one of an item
+    // that begins before its source.
+    int shownPass(bool loop) const { return loop && offset < 0 && sourceOffset(true) > 0 ? 1 : 0; }
+    // How much later than an item that doesn't repeat it would play the source, in item beats.
+    double shownShift(bool loop) const {
+        return (offset - sourceOffset(loop) + shownPass(loop) * sourceLength) / rate;
     }
     double itemBeat(double sourceBeat, double pass = 0, bool loop = false) const {
         return (sourceBeat + pass * sourceLength - sourceOffset(loop)) / rate;

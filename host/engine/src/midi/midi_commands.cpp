@@ -15,6 +15,7 @@
 #include "music/music_midi.h"
 #include "supple/model/follow.h"
 #include "supple/model/schemas.h"
+#include "supple/model/source_mapping.h"
 
 namespace supple::engine {
 namespace {
@@ -159,8 +160,12 @@ Result<detail::MidiSelection> detail::midiSelection(EngineApp& app, const model:
     if (t->frame.clip) {
         const auto& loop = s.clips.find(t->item)->loop;
         if (loop.on && loop.length > 0) out.origin -= loop.start;
-    } else if (s.items.find(t->item)->loop)
-        out.period = static_cast<double>(seq.length) / t->frame.ppq / t->frame.rate;
+    } else if (s.items.find(t->item)->loop) {
+        const model::SourceBeatMapping mapping{t->frame.offset, t->frame.rate,
+                                               static_cast<double>(seq.length) / t->frame.ppq};
+        out.period = mapping.period();
+        out.origin -= mapping.shownPass(true) * out.period;
+    }
     // A trial uses the same edit interpreter as the final command, including
     // offsets on notes which are silent on the player that defines the word.
     MidiOp op;

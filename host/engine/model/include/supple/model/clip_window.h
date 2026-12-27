@@ -62,7 +62,7 @@ struct ClipWindow {
             return;
         }
         if (!holds(on)) return;
-        const double first = std::trunc(-*begins / length);
+        const double first = std::floor(-*begins / length);
         for (int pass = -1; on + (first + pass) * length < period - kNone; ++pass) {
             const double shift = (first + pass) * length;
             part(pass, on + shift, off + shift, 0, period, visit);

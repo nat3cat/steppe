@@ -3050,6 +3050,14 @@ TEST_CASE(
     CHECK(text.find("1.2 50") != std::string::npos);
     CHECK(text.find("2.2 50") == std::string::npos);
     CHECK(text.find("3.2 50") == std::string::npos);
+    // One that begins a beat before its source has that beat's end of a pass, and a whole one.
+    l.run("take.set", R"({"take": "tk_1", "start_offset": -1})");
+    const std::string later =
+        l.run("midi.get", R"({"item": "it_1", "sounding": true})").find("text")->asString();
+    CAPTURE(later);
+    CHECK(later.find("1.3 50") != std::string::npos);
+    CHECK(later.find("2.3 50") == std::string::npos);
+    CHECK(later.find("2: Eb3:q") != std::string::npos);
 }
 
 TEST_CASE("a split of a looped item laid from a clip, past its first pass, keeps what sounds") {

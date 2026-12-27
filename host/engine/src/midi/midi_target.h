@@ -18,8 +18,9 @@ struct MidiFrame {
     // What a looped item's roll adds to an item beat of this frame: the whole passes the
     // take's start offset skips, in item beats, so a note's place in the roll (the wrapped
     // frame the roll draws it in) is itemPosition + beatOf + shift. A note written before the
-    // wrapped offset is drawn before the item's start there, and first plays a pass later.
-    // 0 when the item does not loop, and for a clip.
+    // wrapped offset is drawn before the item's start there, and first plays a pass later. Of an
+    // item that begins before its source the first whole pass is shown. 0 when the item does not
+    // loop, and for a clip.
     double shift = 0;
     bool clip = false;  // a launcher clip's take has no place in time
 

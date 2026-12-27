@@ -47,9 +47,7 @@ Result<MidiTarget> midiTarget(const model::Session& s, const std::string& text) 
                              : 0.0;
     if (it && it->loop && cycle > 0)
         t.frame.shift =
-            (take->startOffset -
-             model::SourceBeatMapping{take->startOffset, 1.0, cycle}.sourceOffset(true)) /
-            t.frame.rate;
+            model::SourceBeatMapping{take->startOffset, t.frame.rate, cycle}.shownShift(true);
     return t;
 }
 

@@ -96,6 +96,17 @@ midi::Sequence pedalled(std::vector<midi::Control> controls, std::int64_t beats 
     return out;
 }
 
+// What the only item of `s` plays, as the commands write it down.
+midi::Sequence writtenDown(const model::Session& s) {
+    const model::Item& item = *s.items.begin()->value;
+    const model::Take& take = *s.takes.find(*item.activeTake);
+    midi::Sequence out;
+    out.ppq = 960;
+    detail::heardMidi(s, item, take, s.midi.find(*take.source)->sequence, 0, out);
+    out.canonicalize();
+    return out;
+}
+
 }  // namespace
 
 TEST_CASE("an item that begins within its source has the controllers from before it") {
@@ -221,6 +232,24 @@ TEST_CASE("an item that ends before its source lets go of what it holds") {
     };
     CHECK(controllersAt(looped(4.5), 2.2) != controllersAt(looped(4.5), 2.3));
     CHECK(controllersAt(looped(4), 2.2) == controllersAt(looped(4), 1.9));
+}
+
+TEST_CASE("a looped item may begin before its source: it begins in the pass before") {
+    for (unsigned seed = 200; seed < 212; ++seed) {
+        std::mt19937 random(seed);
+        Song song = crowdedSong(random);
+        song.looped = true;
+        song.source = 4 * 960;
+        const double before = double(1 + random() % 40) / 4;
+        CAPTURE(seed);
+        CAPTURE(before);
+        song.offset = -before;
+        const auto slipped = songSession(song);
+        song.offset = 4 * std::ceil(before / 4) - before;
+        const auto within = songSession(song);
+        checkAlike(slipped, within, 0);
+        CHECK((writtenDown(slipped) == writtenDown(within)));
+    }
 }
 
 TEST_CASE("the commands that write down what an item plays write its edges' controllers") {
