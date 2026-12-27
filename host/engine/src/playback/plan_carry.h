@@ -53,7 +53,8 @@ std::span<const std::uint32_t> inEdgesFrom(const Plan& from, const Node& old, Id
 inline constexpr std::size_t kNoEdge = std::numeric_limits<std::size_t>::max();
 // The in-edge of `old` (in `from`) that `edge`, an in-edge of `n`, continues:
 // the first in `old.in` order with the same source, route, tap and kind, a
-// key route into the same FX (carryMix). kNoEdge: none.
+// key route into the same FX, a send to a rack into the same In (carryMix).
+// kNoEdge: none.
 std::size_t matchInEdge(const Edge& edge, const Node& n, const Plan& from,
                         const Node& old) SUPPLE_RT;
 

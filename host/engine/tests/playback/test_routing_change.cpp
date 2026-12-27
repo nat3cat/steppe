@@ -372,6 +372,66 @@ TEST_CASE("a rack comes and goes without a step" * doctest::description("rt")) {
         }
 }
 
+TEST_CASE("a send to another place in the same rack makes no step" * doctest::description("rt")) {
+    // Each In has an output channel of its own, so that the one that goes does not hide behind the
+    // one that comes.
+    const Steps rack = {{"rack.add", R"({"track": "tr_2"})"},
+                        {"module.add", R"({"rack": "rk_1", "type": "in"})"},
+                        {"module.add", R"({"rack": "rk_1", "type": "in"})"},
+                        {"module.add", R"({"rack": "rk_1", "type": "notes"})"},
+                        {"cable.add", R"({"from": "mo_2.l", "to": "mo_1.l"})"},
+                        {"cable.add", R"({"from": "mo_3.l", "to": "mo_1.r"})"},
+                        {"track.set", R"({"track": "tr_1", "parent_send": false})"},
+                        {"route.add", R"({"from": "tr_1", "to": "mo_2"})"}};
+    const char* const first = R"({"route": "sd_2", "to": "mo_2"})";
+    const char* const second = R"({"route": "sd_2", "to": "mo_3"})";
+    const char* const notes = R"({"route": "sd_2", "to": "mo_4", "midi": {}})";
+    struct Edit {
+        const char* name;
+        Steps before, edit;
+        double from[2], to[2];  // left and right, times the wave
+    };
+    const Edit edits[] = {
+        {"to the second In", {}, {{"route.set", second}}, {1, 0}, {0, 1}},
+        {"back by undo", {{"route.set", second}}, {{"history.undo", "{}"}}, {0, 1}, {1, 0}},
+        {"to the Notes", {}, {{"route.set", notes}}, {1, 0}, {0, 0}},
+        {"back from them", {{"route.set", notes}}, {{"history.undo", "{}"}}, {0, 0}, {1, 0}},
+        {"to where it goes already", {}, {{"route.set", first}}, {1, 0}, {1, 0}},
+    };
+    for (const EngineOptions& options : kExecutors)
+        for (const Edit& edit : edits) {
+            INFO(std::string(edit.name)
+                 << ", anticipative " << options.anticipative << ", workers " << options.workers);
+            Playing f;
+            f.run("track.add", "{}");
+            f.run("track.add", "{}");
+            f.add("tr_1", 0);
+            for (const auto& [name, args] : rack) f.run(name, args);
+            for (const auto& [name, args] : edit.before) f.run(name, args);
+            f.play(options);
+            f.to(kSecond);
+            for (const auto& [name, args] : edit.edit) f.run(name, args);
+            f.settle();
+            f.to(kSecond * 3 / 2);
+            f.stop();
+            const auto heard = f.backend.capture();
+            for (const std::size_t side : {0u, 1u}) {
+                INFO("side " << side);
+                const auto& out = heard.channels.at(side);
+                const auto off = [&](std::int64_t i, double times) {
+                    return std::fabs(double(out.at(std::size_t(i))) -
+                                     times * wave(double(i) / kSecond));
+                };
+                CHECK(off(kSecond - 1, edit.from[side]) < 1e-3);
+                CHECK(off(kSecond * 3 / 2 - 1, edit.to[side]) < 1e-3);
+                float step = 0;
+                for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                    step = std::max(step, std::fabs(out[i] - out[i - 1]));
+                CHECK(step < 0.25 * 1.6 / 144);
+            }
+        }
+}
+
 TEST_CASE("a track that becomes live, or is no longer, goes on without a step" *
           doctest::description("rt")) {
     // Its input is silent: what is heard of it are its items.

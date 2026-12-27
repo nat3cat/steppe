@@ -540,10 +540,14 @@ std::span<const std::uint32_t> inEdgesFrom(const Plan& from, const Node& old, Id
 
 std::size_t matchInEdge(const Edge& edge, const Node& n, const Plan& from,
                         const Node& old) SUPPLE_RT {
+    const auto rackIn = [](const Edge& e, const Node& at) SUPPLE_RT {
+        return e.rackIn < 0 || !at.rack ? Id{} : at.rack->inIds[static_cast<std::size_t>(e.rackIn)];
+    };
     for (const std::uint32_t oi : inEdgesFrom(from, old, edge.fromId)) {
         const Edge& previous = from.edges[oi];
         if (edge.route != previous.route || edge.tap != previous.tap ||
-            (edge.stage >= 0) != (previous.stage >= 0))
+            edge.midi != previous.midi || (edge.stage >= 0) != (previous.stage >= 0) ||
+            rackIn(edge, n) != rackIn(previous, old))
             continue;
         if (edge.stage >= 0 && n.chain[static_cast<std::size_t>(edge.stage)].fx !=
                                    old.chain[static_cast<std::size_t>(previous.stage)].fx)
