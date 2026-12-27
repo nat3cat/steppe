@@ -17,12 +17,14 @@ namespace supple::gui {
 // restart in each project, so it holds only for the project it was filled in,
 // as the timeline clipboard does.
 struct ClipClipboard {
-    std::vector<model::Id> clips;
+    std::vector<model::Id> clips;  // as they were called then
+    views::Selection::Renamed now;
     bool cut = false;              // Ctrl+X: the paste moves them
     std::uint64_t generation = 0;  // EngineApp::projectGeneration() when filled
-    void fill(std::vector<model::Id> ids, bool cutting, std::uint64_t projectGeneration);
-    // The clips, or none once another project has opened (it is then emptied).
-    const std::vector<model::Id>& in(std::uint64_t projectGeneration);
+    void fill(std::vector<model::Id> ids, bool cutting, const engine::EngineApp& app);
+    // The clips as they are called now, or none once another project has opened (it is then
+    // emptied). An error when one of them isn't in this branch.
+    Result<std::vector<model::Id>> in(const engine::EngineApp& app);
 };
 
 // Removes clips in one undo step (the launcher's Delete).

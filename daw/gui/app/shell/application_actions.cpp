@@ -159,8 +159,9 @@ Status Application::pasteClips() {
     std::vector<model::Id> channels;
     for (const views::TrackRow& row : arrange().trackLayout().rows())
         if (!row.lane() && row.type == model::StripType::Channel) channels.push_back(row.track);
-    auto made = gui::pasteClips(commands, clipboard.in(app->projectGeneration()), *cell, channels,
-                                clipboard.cut);
+    const auto copied = clipboard.in(*app);
+    if (!copied) return copied.error();
+    auto made = gui::pasteClips(commands, *copied, *cell, channels, clipboard.cut);
     if (!made) return std::move(made).error();
     if (clipboard.cut) clipboard = {};  // the clips have moved
     arrange().selectClips(std::move(*made));
@@ -179,8 +180,7 @@ void Application::addItemActions() {
     };
     actions.addUi("ui.item.copy", "Item: copy selected (or automation points)", [this, points] {
         if (selection.focusOn(Focus::Clips)) {
-            if (!selection.clips().empty())
-                clipboard.fill(selection.clips(), false, app->projectGeneration());
+            if (!selection.clips().empty()) clipboard.fill(selection.clips(), false, *app);
         } else if (points()) {
             gestures().copyPoints();
         } else {
@@ -195,7 +195,7 @@ void Application::addItemActions() {
                       // until the paste moves it.
                       const std::size_t n = selection.clips().size();
                       if (n == 0) return {};
-                      clipboard.fill(selection.clips(), true, app->projectGeneration());
+                      clipboard.fill(selection.clips(), true, *app);
                       notices.say(n == 1 ? "Cut 1 clip: paste moves it"
                                          : "Cut " + std::to_string(n) + " clips: paste moves them");
                       return {};

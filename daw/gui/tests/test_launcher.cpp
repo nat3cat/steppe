@@ -1206,15 +1206,15 @@ TEST_CASE("launcher: the clip clipboard holds only for the project it was filled
     LauncherFixture f;
     f.song();
     gui::ClipClipboard board;
-    board.fill(ids({"cl_1"}), true, f.app->projectGeneration());
-    CHECK(texts(board.in(f.app->projectGeneration())) == std::vector<std::string>{"cl_1"});
+    board.fill(ids({"cl_1"}), true, *f.app);
+    CHECK(texts(requireValue(board.in(*f.app))) == std::vector<std::string>{"cl_1"});
     CHECK(board.cut);
     // Another project with the same ids: cl_1 there is not the clip cut here,
     // so the clipboard empties and the paste refuses, moving nothing.
     f.exec("project.new", "{}");
     f.song();
     REQUIRE(f.app->head().clips.find(*model::Id::parse("cl_1")));
-    const std::vector<model::Id> clips = board.in(f.app->projectGeneration());
+    const std::vector<model::Id> clips = requireValue(board.in(*f.app));
     CHECK(clips.empty());
     CHECK_FALSE(board.cut);
     const std::uint64_t before = f.app->head().version;

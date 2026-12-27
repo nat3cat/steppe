@@ -386,3 +386,102 @@ TEST_CASE("menus and drags about objects end when a merge gives them other ids")
         CHECK(item(f.now("it_1")) == 0);
     }
 }
+
+TEST_CASE("a cut or copied launcher clip is pasted by the id it has by then") {
+    Renumbering f;
+    if (!f) return;
+    f.a->arrange().setLauncherShown(true);
+    f.a.frame();
+    f.click(f.clip());
+    REQUIRE(f.a->selection.clips() == std::vector{id("cl_1")});
+    bool cut = false;
+    SUBCASE("cut") { cut = true; }
+    SUBCASE("copied") {}
+    CAPTURE(cut);
+    f.a->actions.invoke(cut ? "ui.item.cut" : "ui.item.copy");
+    f.merge();
+    const auto track = f.now("tr_2");
+    const auto clips = f.head().clips.size();
+    f.a->arrange().selectCell({track, id("sc_1")});
+    f.a->actions.invoke("ui.item.paste");
+    f.a.frame();
+    const auto pasted = views::LauncherGrid(f.head()).clip(track, id("sc_1"));
+    REQUIRE(pasted);
+    CHECK(f.head().clips.find(*pasted)->name == "Keys");
+    CHECK((*pasted == f.now("cl_1")) == cut);
+    CHECK(f.head().clips.size() == clips + (cut ? 0 : 1));
+    CHECK(f.head().clips.find(id("cl_1"))->track == id("tr_2"));
+    CHECK(f.head().clips.find(id("cl_1"))->scene != id("sc_1"));
+}
+
+TEST_CASE("a copied item and its automation are pasted onto the track that got another id") {
+    Renumbering f([](Renumbering& r) {
+        r.a.exec("track.add", R"({"type":"buss","name":"Room"})");
+        const auto send = r.a.exec("route.add", R"({"from":"tr_2","to":"tr_3"})")["id"];
+        r.a.exec("env.add", R"({"route":")" + send.asString() +
+                                R"(","param":"volume",)"
+                                R"("points":[{"beat":0,"value":-3},{"beat":4,"value":-9}]})");
+        r.a.exec("env.add", R"({"track":"tr_2","param":"pan",)"
+                            R"("points":[{"beat":0,"value":10},{"beat":4,"value":20}]})");
+    });
+    if (!f) return;
+    const auto items = [&](model::Id track) {
+        return std::ranges::count_if(f.head().items,
+                                     [&](const auto& e) { return e.value->track == track; });
+    };
+    const auto points = [&](model::Id env) { return f.head().envelopes.find(env)->points.size(); };
+    f.a->selection.selectItems({id("it_1")});
+    f.a.frame();
+    f.a->actions.invoke("ui.item.copy");
+    f.merge();
+    const auto idea = std::pair(points(id("en_1")), points(id("en_2")));
+    const auto keys = std::pair(points(f.now("en_1")), points(f.now("en_2")));
+    f.a->selection.selectItems({});
+    SUBCASE("where it was") { f.a->selection.selectTracks({}); }
+    SUBCASE("on its track, selected") { f.a->selection.selectTracks({f.now("tr_2")}); }
+    REQUIRE(f.a->gestures().paste(8, f.a->selection.tracks().empty()
+                                         ? std::nullopt
+                                         : std::optional(f.a->selection.tracks().front())));
+    f.a.frame();
+    CHECK(items(id("tr_2")) == 1);
+    CHECK(items(f.now("tr_2")) == 2);
+    CHECK(std::pair(points(id("en_1")), points(id("en_2"))) == idea);
+    CHECK(points(f.now("en_1")) > keys.first);
+    CHECK(points(f.now("en_2")) > keys.second);
+}
+
+TEST_CASE("copied automation points go back to their own envelopes only") {
+    Renumbering f([](Renumbering& r) {
+        for (const char* param : {"volume", "pan"})
+            r.a.exec("env.add", R"({"track":"tr_2","param":")" + std::string(param) +
+                                    R"(","points":[{"beat":0,"value":0},{"beat":1,"value":1}]})");
+    });
+    if (!f) return;
+    const auto points = [&](model::Id env) { return f.head().envelopes.find(env)->points.size(); };
+    auto& gestures = f.a->gestures();
+    views::ItemGestures::PointSelection both;
+    for (const char* env : {"en_1", "en_2"})
+        both[id(env)] = f.head().envelopes.find(id(env))->points;
+    gestures.selectPoints(both, id("en_1"));
+    gestures.copyPoints();
+    SUBCASE("which got other ids") {
+        f.merge();
+        REQUIRE(gestures.pastePoints(8));
+        f.a.frame();
+        for (const char* env : {"en_1", "en_2"}) {
+            CHECK(points(id(env)) == 2);
+            CHECK(points(f.now(env)) == 4);
+        }
+    }
+    SUBCASE("and not to those of another project") {
+        f.a.exec("project.new");
+        f.a.exec("track.add", R"({"name":"New"})");
+        for (const char* param : {"volume", "pan"})
+            f.a.exec("env.add", R"({"track":"tr_1","param":")" + std::string(param) +
+                                    R"(","points":[{"beat":0,"value":0}]})");
+        const auto before = f.head().version;
+        CHECK_FALSE(gestures.pastePoints(8));
+        CHECK(f.head().version == before);
+        CHECK(points(id("en_1")) == 1);
+    }
+}

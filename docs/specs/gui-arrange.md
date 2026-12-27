@@ -370,9 +370,10 @@ new tracks. A file dropped beside the lanes, on the track panel, goes to the pla
 - Lay out scenes… works out each row's bars from the rows before it until someone
   types one.
 
-**The clip clipboard** holds ids. A cut clip stays until the paste moves it, since
-it has nowhere to wait. A paste keeps the layout or refuses whole. Another project
-empties it.
+**The clip clipboard** holds ids, and
+[follows its clips](gui.md#observing-the-model) to the ids that a merge gives them. A
+cut clip stays until the paste moves it, since it has nowhere to wait. A paste keeps
+the layout or refuses whole. Another project empties it.
 
 ### Capture
 

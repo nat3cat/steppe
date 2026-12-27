@@ -212,6 +212,7 @@ void ItemGestures::copyAutomation(Clip& c) const {
             continue;
         const auto picked = selectedPoints(id);
         std::vector<model::EnvPoint> room;
+        c.points.now = c.now;
         c.points.parts.push_back({id,
                                   views::copyPoints(beatPoints(s, env, room), picked, frame->scale,
                                                     envUnit(env, frame->scale)),
@@ -240,14 +241,17 @@ std::vector<EditStep> ItemGestures::automationPaste(
                 piece["track"] = track->str();
                 here = strip->type != model::StripType::Master || param == "volume" ||
                        param == "pan" || param == "mute";
-            } else if (*track == from.track) {
+            } else if (track == c.now(from.track)) {
                 // Its plug-in, rack or send may have gone since.
                 for (const char* kind : {"fx", "route", "module"})
-                    if (const json::Value* id = piece.find(kind))
-                        if (const auto object = model::Id::parse(id->asString())) {
-                            here = model::automationTrack(s, {*object, param}) == *track;
-                            print = frozen.owner(*object) || frozen.rackHome(*object);
-                        }
+                    if (const json::Value* id = piece.find(kind)) {
+                        const auto was = model::Id::parse(id->asString());
+                        const auto object = was ? c.now(*was) : std::nullopt;
+                        if (!object) continue;
+                        here = model::automationTrack(s, {*object, param}) == *track;
+                        print = frozen.owner(*object) || frozen.rackHome(*object);
+                        piece[kind] = object->str();
+                    }
             }
             if (!here || print) {
                 (here ? held : left) += drawn(piece);

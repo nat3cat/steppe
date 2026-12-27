@@ -55,6 +55,7 @@ ItemGestures::Clip ItemGestures::clip() const {
     const model::Session& s = view_.session();
     c.version = s.version;
     if (pinVersion) c.pin = pinVersion(c.version);
+    c.now = view_.noteIds();
     // The rows that hold items, in order: channels and masters' lanes (ADR-0056).
     std::vector<model::Id> channels;
     for (const auto& row : view_.trackLayout().rows())
@@ -127,8 +128,8 @@ Status ItemGestures::pasteClip(const Clip& c, double atBeat, std::optional<model
             channels.push_back(row.track);
             masters.push_back(row.type == model::StripType::Master);
         }
-    const auto anchor = std::find(channels.begin(), channels.end(),
-                                  track.value_or(c.anchorTrack.value_or(model::Id{})));
+    if (!track && c.anchorTrack) track = c.now(*c.anchorTrack);
+    const auto anchor = std::find(channels.begin(), channels.end(), track);
     double start = 1e300;
     for (const auto& entry : c.items) start = std::min(start, entry.position);
     const model::Session& s = view_.session();
@@ -338,11 +339,6 @@ void ItemGestures::renamePoints(const Selection::Renamed& now) {
     const bool mixed = mixed_;
     selectPoints(std::move(points), pointEnv_ ? now(*pointEnv_) : std::nullopt);
     mixed_ = mixed;
-    std::erase_if(pointClip_.parts, [&](PointClip::Part& part) {
-        const auto to = now(part.env);
-        if (to) part.env = *to;
-        return !to;
-    });
 }
 
 std::vector<model::Id> ItemGestures::shownEnvelopes() const {
@@ -417,6 +413,7 @@ Status ItemGestures::deleteAll() {
 
 void ItemGestures::copyPoints() {
     PointClip clip;
+    clip.now = view_.noteIds();
     double earliest = 0;
     for (model::Id id : pointEnvelopes()) {
         const model::Envelope* env = view_.session().envelopes.find(id);
@@ -445,16 +442,16 @@ ItemGestures::EnvEdits ItemGestures::pointPastes(const PointClip& clip, double a
                                                  std::optional<model::Id> only) const {
     EnvEdits edits;
     for (const auto& part : clip.parts) {
-        const model::Id target = only.value_or(part.env);
-        const model::Envelope* env = view_.session().envelopes.find(target);
-        const auto frame = env ? envFrame(view_, target, *env) : std::nullopt;
+        const auto target = only ? only : clip.now(part.env);
+        const model::Envelope* env = target ? view_.session().envelopes.find(*target) : nullptr;
+        const auto frame = env ? envFrame(view_, *target, *env) : std::nullopt;
         if (!frame) continue;
         // Points are beats from the envelope's start (a take envelope: its item's).
         std::vector<model::EnvPoint> room;
         edits.push_back(
-            {target, views::pastePoints(beatPoints(view_.session(), *env, room), part.clip,
-                                        atBeat + part.at - frame->offsetBeats, frame->scale,
-                                        envUnit(*env, frame->scale))});
+            {*target, views::pastePoints(beatPoints(view_.session(), *env, room), part.clip,
+                                         atBeat + part.at - frame->offsetBeats, frame->scale,
+                                         envUnit(*env, frame->scale))});
     }
     return edits;
 }
@@ -466,6 +463,9 @@ Status ItemGestures::pastePoints(double atBeat, std::optional<model::Id> envId) 
         if (!only) return {};
     }
     const EnvEdits edits = pointPastes(pointClip_, atBeat, only);
+    if (edits.empty() && !pointClip_.parts.empty())
+        return Error("gui.points.targets", "the envelopes of the copied points aren't here", {},
+                     "copy one envelope's points, and select the envelope to paste them into");
     std::size_t count = 0;
     for (const auto& edit : edits) count += edit.second.selected.size();
     return setPoints(edits, count == 1 ? "Paste envelope point" : "Paste envelope points");

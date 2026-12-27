@@ -244,7 +244,7 @@ class ItemGestures {
     void selectAllPoints(model::Id env);
     void togglePoint(model::Id env, const model::EnvPoint& point);  // in or out
     void clearPoints();
-    void renamePoints(const Selection::Renamed& now);  // selected and copied ones
+    void renamePoints(const Selection::Renamed& now);  // the selected ones
     // A marquee took items and points: a drag of an item, the clipboard keys and Delete
     // (deleteAll) take both.
     bool mixedSelection() const { return mixed_ && !selection().empty() && !pointSel_.empty(); }
@@ -254,7 +254,8 @@ class ItemGestures {
     Status cutPoints();
     // Pastes the copied points at `atBeat`, replacing the points over their
     // span: one envelope's into `env` (default: the lane clicked last);
-    // several envelopes' back into their own, keeping their offsets.
+    // several envelopes' back into their own, keeping their offsets, and an
+    // error when none of those is here.
     Status pastePoints(double atBeat, std::optional<model::Id> env = {});
     bool canPastePoints() const { return !pointClip_.parts.empty(); }
     Status shapePoints(model::PointShape shape);
@@ -368,6 +369,7 @@ class ItemGestures {
             double at = 0;  // beats after the earliest copied point
         };
         std::vector<Part> parts;
+        Selection::Renamed now;  // what the envelopes are called when it is pasted
     } pointClip_;
     ArrangeView& view_;
     std::optional<ClipGhost> clipGhost_;
@@ -377,6 +379,7 @@ class ItemGestures {
     struct Clip {
         std::uint64_t generation = 0, version = 0;
         std::shared_ptr<const model::Session> pin;
+        Selection::Renamed now;  // what the ids below are called when it is pasted
         std::optional<model::Id> anchorTrack;
         struct Entry {
             model::Id item;

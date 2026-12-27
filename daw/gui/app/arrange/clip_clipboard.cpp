@@ -23,16 +23,24 @@ Status removeClips(UiCommands& commands, const std::vector<model::Id>& clips) {
         });
 }
 
-void ClipClipboard::fill(std::vector<model::Id> ids, bool cutting,
-                         std::uint64_t projectGeneration) {
+void ClipClipboard::fill(std::vector<model::Id> ids, bool cutting, const engine::EngineApp& app) {
     clips = std::move(ids);
+    now = noteIds(app);
     cut = cutting;
-    generation = projectGeneration;
+    generation = app.projectGeneration();
 }
 
-const std::vector<model::Id>& ClipClipboard::in(std::uint64_t projectGeneration) {
-    if (projectGeneration != generation) *this = {};
-    return clips;
+Result<std::vector<model::Id>> ClipClipboard::in(const engine::EngineApp& app) {
+    if (app.projectGeneration() != generation) *this = {};
+    std::vector<model::Id> here;
+    for (const model::Id clip : clips) {
+        const auto id = now(clip);
+        if (!id)
+            return Error("clip.paste", "a copied clip isn't in this branch", "",
+                         "copy the clips again");
+        here.push_back(*id);
+    }
+    return here;
 }
 
 Result<std::vector<model::Id>> pasteClips(UiCommands& commands, const std::vector<model::Id>& clips,
