@@ -314,9 +314,9 @@ void ParamPanel::slider(ui::Node& row, const std::string& key, Travel travel) {
     slider.onChange = [this, key, physical = std::move(travel.physical)](double at, ui::Gesture g) {
         if (!edits(g, "fx.param:" + fx_.str() + ":" + key)) return;
         const double value = physical(at);
-        Shown& row = rows_.at(key);
-        row.own = row.now = value;
-        row.show(value);
+        Shown& shown = rows_.at(key);
+        shown.own = shown.now = value;
+        shown.show(value);
         setValue(key, json::Value(value));
     };
     // Its travel is the parameter's CLAP range, and a route's depth is a share

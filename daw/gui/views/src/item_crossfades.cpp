@@ -216,8 +216,8 @@ std::map<std::string, Fades> crossfades(const model::Session& s,
             const Span at{p->start, p->end};
             // `out`: the placed item ends in the overlap, and the other begins there.
             const auto fade = [&](bool out) {
-                const double seconds = out ? overlap(s, at, its) : overlap(s, its, at);
-                if (!(seconds > 0)) return;
+                const double after = out ? overlap(s, at, its) : overlap(s, its, at);
+                if (!(after > 0)) return;
                 double before = 0;
                 if (!p->copy) {
                     const Span was = spanOf(s, *itemOf(s, p->source));
@@ -225,7 +225,7 @@ std::map<std::string, Fades> crossfades(const model::Session& s,
                 }
                 const auto set = [&](const std::string& ref, Fades own, bool ending) {
                     const auto& kept = edge(own, ending);
-                    const double length = fadeOver(kept, before, seconds, frame);
+                    const double length = fadeOver(kept, before, after, frame);
                     if (kept != length) edge(made[ref], ending) = length;
                 };
                 set(p->ref, p->own, out);
