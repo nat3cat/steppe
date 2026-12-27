@@ -5,7 +5,9 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <vector>
 
 #include "launcher/launch_queue.h"
 #include "playback/playback_view.h"
@@ -36,6 +38,12 @@ class LaunchCapturer {
     // The transport is about to relocate: a capture that ran ends here, one that
     // has not begins where the transport goes.
     void relocating();
+    // It is about to relocate to song sample `to`, under `loop`, for a new tempo that leaves the
+    // song on its beat: one that ran goes on there. `heard`: the session without that tempo.
+    void retiming(const std::shared_ptr<const model::Session>& heard, std::int64_t to,
+                  const LoopRange& loop);
+    // Before a plan with the new tempo: what is known only with the one that plays.
+    void beforeRetiming();
 
     // What a render of it will not play as it was heard:
     void edited(const model::Session& before, const model::Session& after);
@@ -45,15 +53,25 @@ class LaunchCapturer {
     void launchUnsettled();  // whether one was heard is not certain
 
     // The oldest epoch it still reads.
-    std::uint64_t epoch() const { return c_.epoch; }
+    std::uint64_t epoch() const { return c_.before.empty() ? c_.epoch : c_.before[0].epoch; }
     // Begun, not only waiting to, and not ended.
     bool running() const { return c_.on && !c_.pending; }
     // The song's running count in `epoch` is `by` less from now on.
     void songMovedBack(std::uint64_t epoch, std::int64_t by);
 
   private:
-    struct Capture {
-        bool any = false;  // one was started
+    // What it heard in one epoch: a new tempo begins another (retiming()).
+    struct Part {
+        std::uint64_t epoch = 0;
+        // Its start and end on the song's running count, the song sample it
+        // began at, and its epoch's stream frame there.
+        std::int64_t startSong = 0, endSong = 0, startSample = 0, startStream = 0;
+        LoopRange loop;
+        std::shared_ptr<const model::Session> endedIn;  // once it has
+    };
+    struct Capture : Part {
+        std::vector<Part> before;  // the current one, in order
+        bool any = false;          // one was started
         bool on = false;
         bool pending = false;  // its start is not placed: relocating, or before it ran
         bool placed = false;
@@ -63,13 +81,7 @@ class LaunchCapturer {
             double beat = 0;
         };
         std::optional<End> end;
-        std::uint64_t epoch = 0;
-        // Its start and end on the song's running count, the song sample it
-        // began at, and its epoch's stream frame there.
-        std::int64_t startSong = 0, endSong = 0, startSample = 0, startStream = 0;
-        LoopRange loop;
         std::uint64_t version = 0, committedIn = 0;
-        std::shared_ptr<const model::Session> endedIn;  // once it has
         // What is known against its replay, and the counters as it began; fixed
         // once it ended (`closed`).
         CaptureFacts facts;
@@ -90,9 +102,11 @@ class LaunchCapturer {
     // Whether a launch due before its start has yet to switch on a target.
     bool launchDueBefore() const;
     // Whether the crossfade of `e` still ran where it began.
-    bool fadingAtStart(const LaunchLogEntry& e) const;
-    void addFirsts(LaunchCapture& out) const;
-    void addWithin(LaunchCapture& out, std::int64_t end) const;
+    bool fadingAtStart(const Part& part, const LaunchLogEntry& e) const;
+    // The launches of `part` up to `end`, and how long that is.
+    void list(LaunchCapture& out, const Part& part, std::int64_t end) const;
+    void addFirsts(LaunchCapture& out, const Part& part) const;
+    void addWithin(LaunchCapture& out, const Part& part, std::int64_t end) const;
 
     const PlaybackView& playback_;
     const LaunchQueue& queue_;

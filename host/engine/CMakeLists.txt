@@ -101,6 +101,7 @@ supple_add_library(engine
     src/launcher/clip_player_carry.cpp
     src/launcher/clip_player_midi.cpp
     src/launcher/follow_tables.cpp
+    src/launcher/capture_tempo.cpp
     src/launcher/launch_capture.cpp
     src/launcher/launch_commands.cpp
     src/launcher/launch_commit.cpp

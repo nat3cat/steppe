@@ -66,8 +66,8 @@ their audio did (`model::followTempo`, `host/engine/tests/edits/test_tempo_follo
 **The transport's places are in the project's timebase.** With `beats` the loop, the punch range, the position and the
 one that stop returns to stay on their beats when the tempo changes, also while the song plays (`TransportControl`,
 `host/engine/tests/app/test_tempo_places.cpp`). Their beats are taken where they are set, so a tempo that goes back and
-forth moves nothing. While a take is recorded or launches are captured everything stays at its seconds, because that is
-what those count in, and the ranges move afterwards.
+forth moves nothing. While a take is recorded everything stays at its seconds, because that is what it counts in, and the
+ranges move afterwards.
 
 `supple::time::TimeMap` (`libs/timeline`) converts. A ramp changes the tempo linearly in beats, and both directions
 have a closed form. Positions become samples only when a plan is made, by `round_half_even(seconds × rate)`. Before

@@ -339,9 +339,12 @@ track played at that moment and every launch after it.
 - **It counts in song time**, so it can run through changes of the playrate.
 - **It begins and ends where the listener is.** Ended with a quantize, it runs until that boundary has been
   heard. Asking for that at the same time as launching a scene puts both on the same frame.
-- **It lives in one epoch.** A seek, a stop or a change of the loop ends it where it was heard. One that
-  hasn't heard a frame yet begins again where the transport goes. A new tempo leaves the song at its seconds
-  until the capture has ended.
+- **A seek, a stop or a change of the loop ends it** where it was heard. One that hasn't heard a frame yet
+  begins again where the transport goes.
+- **It goes on through a new tempo**, on the beat where the song is, as everything that is launched does. In the
+  end it is one capture in the last of its tempos: what was heard before lies on the beats it was played on. Where
+  an audio clip isn't stretched and so goes on at another place in its content, another launch of it is listed
+  (`joined`, `host/engine/src/launcher/capture_tempo.h`).
 - What a track played as the capture began is its newest entry before the start. If a crossfade was running
   there, both sides of it are listed.
 - `CaptureFacts` records what a replay couldn't repeat, such as an edit, live input or a dropout. They decide

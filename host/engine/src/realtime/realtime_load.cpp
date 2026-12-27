@@ -68,7 +68,7 @@ std::shared_ptr<detail::LaunchRetime> launchRetime(const model::Session& heard,
 Status Engine::Impl::loadOnBeats(const model::Session& session,
                                  const std::filesystem::path& projectDir, const LoopRange& loop) {
     // (While an edit is deferred, latest_ is not heard yet.)
-    const auto& heard =
+    const std::shared_ptr<const model::Session> heard =
         control().rateDeferredFrom_ ? *control().rateDeferredFrom_ : control().latest_;
     const auto from = heard ? heard->timeMap : nullptr;
     const auto sampleOnBeat = [&](double seconds) {
@@ -82,7 +82,10 @@ Status Engine::Impl::loadOnBeats(const model::Session& session,
                             ? launchRetime(*heard, session, start_.config_.sampleRate)
                             : nullptr;
     // Where the song stays, what is launched may not: a clip launched further on, or before a stop.
-    if (!to || (*to == now.sample && !(retime && launcher().movedBy(*retime)))) {
+    // And a capture has one loop, but for where a tempo comes.
+    detail::LaunchCapturer& capture = launcher().capture();
+    if (!to || (*to == now.sample && !(retime && launcher().movedBy(*retime)) &&
+                !(capture.running() && loop != readLoop()))) {
         SUPPLE_TRY(load(session, projectDir));
         setLoop(loop);
         return {};
@@ -93,6 +96,7 @@ Status Engine::Impl::loadOnBeats(const model::Session& session,
         retime->moved = *to - now.sample;
         launcher().retiming(retime);
     }
+    capture.beforeRetiming();
     const Status loaded = load(session, projectDir);
     control().rateSeekTarget_.reset();
     if (loaded) {
@@ -103,6 +107,7 @@ Status Engine::Impl::loadOnBeats(const model::Session& session,
             to = sampleOnBeat(now.seconds);
             if (retime) retime->moved = *to - now.sample;
         }
+        capture.retiming(heard, *to, loop);
         relocateTo(*to);
     } else if (retime) {
         launcher().notRetimed();

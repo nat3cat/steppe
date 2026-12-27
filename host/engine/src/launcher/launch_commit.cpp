@@ -8,91 +8,23 @@
 
 #include "app/song_place.h"
 #include "commands/command_helpers.h"
+#include "launcher/capture_tempo.h"
 #include "launcher/performance_layout.h"
 #include "supple/model/audio_warp.h"
 
 namespace supple::engine {
 
-namespace {
-
-// Gives the launches of `p`, which stays at its seconds, their beats in `now` for those in `was`.
-void atSeconds(CapturedPerformance& p, const std::shared_ptr<const time::TimeMap>& was,
-               const std::shared_ptr<const time::TimeMap>& now) {
-    const PerformanceClock then(p, was), clock(p, now);
-    for (CapturedLaunch& e : p.launches) {
-        const std::int64_t song = clock.song(e.frame);
-        if (song != e.anchor)
-            e.anchorBeat += clock.beatAt(double(song)) - then.beatAt(double(song));
-        else if (time::samplesAt(now->secondsAt(e.anchorBeat), p.sampleRate) != e.anchor)
-            e.anchorBeat = clock.beatAt(double(song));
+CapturedPerformance performanceOf(const LaunchCapture& heard, double rate,
+                                  const model::Session& in) {
+    LaunchCapture c = heard;
+    if (const auto then = heard.heardIn) {
+        const auto& was = then->timeMap;
+        // A tempo that came in while it ran and left the song at its seconds.
+        c = detail::atSeconds(std::move(c), rate, was, was);
+        if (was != in.timeMap)
+            c = detail::keepsBeats(in) ? detail::onBeats(c, rate, in)
+                                       : detail::atSeconds(std::move(c), rate, was, in.timeMap);
     }
-}
-
-// A performance on the beats it was heard on, in another tempo.
-class OnBeats {
-  public:
-    OnBeats(const CapturedPerformance& perf, const model::Session& was, const model::Session& now)
-        : perf_(perf), was_(was), now_(now), clock_(perf, was.timeMap) {
-        for (const CapturedLaunch& e : perf.launches)
-            if (samplesAt(*was.timeMap, e.anchorBeat) == e.anchor) exact_[e.anchor] = e.anchorBeat;
-    }
-
-    CapturedPerformance moved() const {
-        CapturedPerformance p = perf_;
-        p.start = start();
-        p.frames = std::max<std::int64_t>(1, frame(perf_.frames));
-        if (p.loop) p.loop = CapturedLoop{sample(p.loop->start), sample(p.loop->end)};
-        for (CapturedLaunch& e : p.launches) {
-            const std::int64_t song = clock_.song(e.frame);
-            const std::int64_t into = song - e.anchor;
-            e.frame = std::min(frame(e.frame), p.frames - 1);
-            if (into != 0 && playsOn(e)) {
-                // Audio at its own speed is as far into the clip as it was where it is first heard.
-                e.anchor = sample(song) - into;
-                e.anchorBeat = now_.timeMap->beatAt(double(e.anchor) / p.sampleRate);
-            } else {
-                e.anchor = samplesAt(*now_.timeMap, e.anchorBeat);
-            }
-        }
-        return p;
-    }
-
-  private:
-    std::int64_t samplesAt(const time::TimeMap& map, double beat) const {
-        return time::samplesAt(map.secondsAt(beat), perf_.sampleRate);
-    }
-    // Where a song sample goes. One that a launch is anchored at has that launch's beat, which its
-    // rounding to a sample would lose.
-    std::int64_t sample(std::int64_t song) const {
-        const auto it = exact_.find(song);
-        return samplesAt(*now_.timeMap,
-                         it != exact_.end() ? it->second : clock_.beatAt(double(song)));
-    }
-    std::int64_t start() const { return sample(perf_.start); }
-    std::int64_t frame(std::int64_t f) const {
-        const std::int64_t wrap = clock_.nextWrap(0);
-        if (f < wrap) return sample(perf_.start + f) - start();
-        const std::int64_t from = sample(perf_.loop->start), to = sample(perf_.loop->end);
-        const std::int64_t passes = (f - wrap) / (perf_.loop->end - perf_.loop->start);
-        return to - start() + passes * (to - from) + sample(clock_.song(f)) - from;
-    }
-    // Whether `e` plays audio that the new tempo did not stretch.
-    bool playsOn(const CapturedLaunch& e) const {
-        const auto id = e.clip ? Id::parse(*e.clip) : std::nullopt;
-        const model::Clip* then = id ? was_.clips.find(*id) : nullptr;
-        const model::Clip* clip = id ? now_.clips.find(*id) : nullptr;
-        return then && clip && clip->kind == model::ClipKind::Audio && then->length == clip->length;
-    }
-
-    const CapturedPerformance& perf_;
-    const model::Session &was_, &now_;
-    PerformanceClock clock_;
-    std::map<std::int64_t, double> exact_;
-};
-
-}  // namespace
-
-CapturedPerformance performanceOf(const LaunchCapture& c, double rate, const model::Session& in) {
     CapturedPerformance p;
     p.sampleRate = rate;
     p.start = c.startSample;
@@ -109,13 +41,6 @@ CapturedPerformance performanceOf(const LaunchCapture& c, double rate, const mod
         l.anchorBeat = e.anchorBeat;
         p.launches.push_back(std::move(l));
     }
-    if (!c.heardIn) return p;
-    const auto& was = c.heardIn->timeMap;
-    // A tempo that came in while it ran left the song at its seconds.
-    atSeconds(p, was, was);
-    if (was == in.timeMap) return p;
-    if (detail::keepsBeats(in)) return OnBeats(p, *c.heardIn, in).moved();
-    atSeconds(p, was, in.timeMap);
     return p;
 }
 
@@ -232,6 +157,12 @@ Id writeSection(model::EditTxn& t, model::Region region) {
     return t.create(std::move(region));
 }
 
+// Whether the clip only went on elsewhere in it, as audio does that a new tempo did not stretch: a
+// launch begins it where the song is.
+bool goesOn(const CapturedLaunch& later, const PerformanceClock& clock) {
+    return later.action == "clip" && later.anchor != clock.song(later.frame);
+}
+
 // A section for each scene launched whole: every clip launch.scene started,
 // on one frame, still held there (a later launch of a track at that frame takes
 // it over). It runs until one of its tracks is launched again, else to `end`.
@@ -255,7 +186,9 @@ std::vector<CommittedSection> writeSections(model::EditTxn& t, const CapturedPer
         const CapturedLaunch* next = nullptr;
         for (const CapturedLaunch* launch : started)
             for (const CapturedLaunch* later : byTrack.at(*Id::parse(launch->track)))
-                if (later->frame > key.frame && (!next || later->frame < next->frame)) next = later;
+                if (later->frame > key.frame && (!next || later->frame < next->frame) &&
+                    !(later->clip == launch->clip && goesOn(*later, clock)))
+                    next = later;
         model::Region region;
         region.start = clock.beatOfLaunch(*started.front());
         region.end = next ? clock.beatOfLaunch(*next) : end;

@@ -121,12 +121,12 @@ void TransportControl::headChanged() {
 
 // --- the places, when the tempo changes -----------------------------------------------------
 
-bool TransportControl::capturing() const {
-    return engine_ && ((engine_->recording() && !waiting_) || engine_->launchCaptureRunning());
+bool TransportControl::recordingTake() const {
+    return engine_ && engine_->recording() && !waiting_;
 }
 
 bool TransportControl::positionKeepsBeat(const model::Session& session) const {
-    if (!detail::keepsBeats(session) || capturing()) return false;
+    if (!detail::keepsBeats(session) || recordingTake()) return false;
     // Timecode names seconds.
     const SyncSource source = engine_->syncConfig().source;
     return client_.followedMaster() != FollowedMaster::Running ||
@@ -167,7 +167,7 @@ void TransportControl::keepPlaces() {
     };
     if (std::exchange(playStartUnder_, head.timeMap) != head.timeMap)
         keep(playStart_, playStartBeat_);
-    if (rangesUnder_ == head.timeMap || capturing()) return;
+    if (rangesUnder_ == head.timeMap || recordingTake()) return;
     rangesUnder_ = head.timeMap;
     keep(loop_.start, loopBeats_.start);
     keep(loop_.end, loopBeats_.end);
@@ -177,7 +177,7 @@ void TransportControl::keepPlaces() {
 }
 
 void TransportControl::giveLoop() {
-    if (engine_ && !capturing() && std::exchange(loopMoved_, false))
+    if (engine_ && !recordingTake() && std::exchange(loopMoved_, false))
         engine_->setLoop(played(loop_.start), played(loop_.end), loop_.enabled);
 }
 
@@ -195,7 +195,7 @@ Status TransportControl::load(const model::Session& session, const std::filesyst
 
 void TransportControl::service() {
     if (!engine_) return;
-    if (rangesUnder_ != client_.head().timeMap && !capturing()) {  // a capture of launches ended
+    if (rangesUnder_ != client_.head().timeMap && !recordingTake()) {  // one has ended
         keepPlaces();
         giveLoop();
     }

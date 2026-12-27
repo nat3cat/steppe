@@ -252,29 +252,47 @@ TEST_CASE("launched clips stay on their beats when the tempo changes" *
         }
 }
 
-TEST_CASE("a tempo change does not end a capture of launches, and moves the loop after it" *
+TEST_CASE("a tempo change leaves a capture of launches running, on the beat where it is" *
           doctest::description("rt")) {
-    Project p;
-    barClips(p);
-    AppLive live(p, kInCallback, kBlock, 48000 * 8);
-    p.run("transport.loop", R"({"start_bar": 9, "end_bar": 11})");
-    REQUIRE(p.app->transport().play());
-    p.run("launch.capture", R"({"on": true})");
-    live.until(9600);
-    p.run("launch.clip", R"({"clip": "cl_1"})");
-    live.until(48000);
-    tempo(p, 100);
-    live.until(96000);
-    CHECK(p.run("launch.state", "{}")["capturing"].asBool());
-    // What is captured lies in the seconds of the tempo it began with.
-    CHECK(p.app->transport().loop().start == 16);
-    CHECK(p.run("transport.get", "{}")["seconds"].asDouble() == doctest::Approx(2));
-    p.run("launch.capture", R"({"on": false})");
-    live.until(97200);
-    CHECK(p.app->transport().loop().start == doctest::Approx(32 * .6));
-    CHECK(p.app->engine()->loop().start == std::llround(32 * .6 * 48000));
-    p.run("launch.commit", "{}");
-    (void)live.stop();
+    for (const EngineOptions& options : kExecutors)
+        for (const bool onBar : {false, true}) {
+            INFO("anticipative " << options.anticipative << ", ended on a bar " << onBar);
+            Project p;
+            barClips(p);
+            AppLive live(p, options, kBlock, 48000 * 8);
+            p.run("transport.loop", R"({"start_bar": 9, "end_bar": 11})");
+            p.run("launch.capture", R"({"on": true})");
+            REQUIRE(p.app->transport().play());
+            live.until(9600);
+            p.run("launch.clip", R"({"clip": "cl_1"})");
+            live.until(48000);
+            tempo(p, 100);
+            const auto beat = [&] { return p.run("transport.get", "{}")["beat"].asDouble(); };
+            CHECK(beat() == doctest::Approx(2).epsilon(1e-2));
+            // (A boundary further on than what is rendered ahead.)
+            const std::int64_t further = onBar ? 24000 : 48000;
+            live.until(48000 + further);
+            CHECK(p.run("launch.state", "{}")["capturing"].asBool());
+            CHECK(beat() == doctest::Approx(2 + double(further) / 28800).epsilon(1e-2));
+            CHECK(p.app->transport().loop().start == doctest::Approx(32 * .6));
+            CHECK(p.app->engine()->loop().start == std::llround(32 * .6 * 48000));
+            double end = beat();
+            if (onBar) {  // which comes in yet another tempo
+                p.run("launch.capture", R"({"on": false, "quantize": "bar"})");
+                tempo(p, 60);
+                CHECK(p.run("launch.state", "{}")["capturing"].asBool());
+                live.until(48000 + further + 72000);
+                end = 4;
+            } else {
+                p.run("launch.capture", R"({"on": false})");
+            }
+            CHECK_FALSE(p.run("launch.state", "{}")["capturing"].asBool());
+            const auto view = p.app->captures().current();
+            REQUIRE(view);
+            CHECK(view->startBeat == doctest::Approx(0));
+            CHECK(view->endBeat == doctest::Approx(end).epsilon(onBar ? 1e-6 : 1e-3));
+            (void)live.stop();
+        }
 }
 
 namespace {
@@ -296,7 +314,7 @@ std::vector<Laid> laid(Project& p) {
     std::ranges::sort(out);
     return out;
 }
-// Both clips launched on beat 4 and on beat 9 the second one stopped, captured from beat
+// Both clips launched on beat 4 and on beat 12 the second one stopped, captured from beat
 // `from` to beat 19.3, with a loop of beats 3 to 11 or without one. `then` comes while the engine
 // still runs.
 void captured(Project& p, const EngineOptions& options, double from, bool loop,
@@ -384,25 +402,120 @@ TEST_CASE("a captured clip at its own speed begins as it was heard to in another
         }
 }
 
-TEST_CASE("a capture through a change of tempo lays each launch at the second it was heard") {
-    Project p;
-    barClips(p);
-    AppLive live(p, kInCallback, kBlock, 48000 * 8);
-    p.run("launch.capture", R"({"on": true})");
+namespace {
+// As captured(), but with the clips launched on beat 4, the second one stopped on beat 16 and the
+// tempo at `bpm` from beat 7.3 and again from beat 12.6 on. What was heard, and the frame of it
+// that the capture ended at.
+struct Through {
+    std::vector<float> heard;
+    std::int64_t end = 0;
+};
+Through through(Project& p, const EngineOptions& options, double from, bool loop,
+                std::pair<double, double> bpm, const char* audio) {
+    AppLive live(p, options, kBlock, 48000 * 14);
+    double now = 120, beat = 0;
+    const auto until = [&](double to) {
+        live.until(live.cycles * kBlock + std::llround((to - beat) * 60 / now * 48000));
+        beat = to;
+    };
+    const auto turn = [&](double to) {
+        if (to != now) tempo(p, point(to), audio);
+        now = to;
+    };
+    if (loop) p.run("transport.loop", R"({"start_beat": 3, "end_beat": 11})");
+    if (from == 0) p.run("launch.capture", R"({"on": true})");
     REQUIRE(p.app->transport().play());
-    live.until(kBeat + 12000);
-    launchBoth(p);  // on beat 2, a second in
-    live.until(48000 * 2);
-    tempo(p, 60);
-    live.until(48000 * 4);
-    REQUIRE(p.app->transport().stop());
-    (void)live.stop();
-    p.run("launch.commit", "{}");
-    const auto items = laid(p);
-    REQUIRE(items.size() == 2);
-    for (const Laid& item : items) {
-        CHECK(item.from == doctest::Approx(1));
-        CHECK(item.length == doctest::Approx(3).epsilon(.02));
-        CHECK(item.into == doctest::Approx(0));
+    until(3.5);
+    p.run("launch.scene", R"({"scene": "sc_1"})");
+    if (from > 0) {
+        until(from);
+        p.run("launch.capture", R"({"on": true})");
     }
+    until(7.3);
+    turn(bpm.first);
+    until(12.6);
+    turn(bpm.second);
+    until(14.5);
+    p.run("launch.stop", R"({"track": "tr_2"})");
+    until(19.3);
+    p.run("launch.capture", R"({"on": false})");
+    const std::int64_t end = live.cycles * kBlock;
+    REQUIRE(p.app->transport().stop());
+    return {live.stop(), end};
+}
+}  // namespace
+
+TEST_CASE("a capture through new tempos is laid as if it had been played in the last one" *
+          doctest::description("rt")) {
+    for (const EngineOptions& options : kExecutors)
+        for (const bool loop : {false, true})
+            for (const double from : {0., 6.25}) {
+                INFO("anticipative " << options.anticipative << ", loop " << loop << ", from "
+                                     << from);
+                std::vector<Laid> items[2];
+                double ends[2];
+                for (const bool turned : {false, true}) {
+                    Project p;
+                    barClips(p);
+                    const std::pair<double, double> bpm{turned ? 100 : 120, turned ? 80 : 120};
+                    (void)through(p, options, from, loop, bpm, "stretch");
+                    if (!turned) tempo(p, 80);
+                    auto done = p.run("launch.commit", "{}");
+                    ends[turned] = done["to"].asDouble();
+                    items[turned] = laid(p);
+                }
+                CHECK(std::fabs(ends[0] - ends[1]) < .05);  // (each tempo comes at a block)
+                REQUIRE(items[0].size() == items[1].size());
+                CHECK(items[0].size() >= 2);
+                for (std::size_t i = 0; i < items[0].size(); ++i) {
+                    const Laid &a = items[0][i], &b = items[1][i];
+                    CAPTURE(i);
+                    CHECK(a.track == b.track);
+                    CHECK(std::fabs(a.from - b.from) < .02);
+                    CHECK(std::fabs(a.length - b.length) < .06);
+                    CHECK(std::fabs(a.into - b.into) < .02);
+                }
+            }
+}
+
+TEST_CASE("what a capture through new tempos lays plays what was heard" *
+          doctest::description("rt")) {
+    // From the last tempo on: before it other beats lasted as long as these.
+    for (const EngineOptions& options : kExecutors)
+        for (const bool loop : {false, true})
+            for (const bool hearAudio : {false, true}) {
+                INFO("anticipative " << options.anticipative << ", loop " << loop << ", audio "
+                                     << hearAudio);
+                Project p;
+                barClips(p, p.ramp("bar.wav", 4 * kBeat), hearAudio);
+                const Through live = through(p, options, 0, loop, {100, 80}, "keep");
+                const auto view = p.app->captures().current();
+                REQUIRE(view);
+                CHECK(view->endBeat == doctest::Approx(19.3).epsilon(1e-2));
+                const auto done = p.run("launch.commit", "{}");
+                // The tempo changes nothing of the scene, though its audio went on elsewhere.
+                const json::Value* const sections = done.find("sections");
+                REQUIRE(sections);
+                REQUIRE(sections->asArray().size() == 1);
+                CHECK(sections->at(0).find("start")->asDouble() == doctest::Approx(4));
+                CHECK(sections->at(0).find("end")->asDouble() == doctest::Approx(16));
+                const auto laidOut = arrangement(p, 19.3 * .75);
+                const std::int64_t end = std::llround(view->endBeat * .75 * 48000);
+                const double beat = 36000;
+                double most = 0, loudest = 0;
+                std::int64_t at = 0;
+                for (std::int64_t k = std::llround(13.2 * beat); k < end - 300; ++k) {
+                    // Beat 16 crossfades into silence, and a loop turns on beat 19.
+                    if (std::abs(k - std::int64_t(16 * beat)) < 500 ||
+                        std::abs(k - std::int64_t(19 * beat)) < 500)
+                        continue;
+                    const double heard = double(live.heard[std::size_t(live.end - end + k)]);
+                    const double off = std::fabs(heard - double(laidOut[std::size_t(k)]));
+                    loudest = std::max(loudest, std::fabs(heard));
+                    if (off > most) most = off, at = k;
+                }
+                INFO("most at beat " << double(at) / beat);
+                CHECK(loudest > .01);
+                CHECK(most < 1e-5);
+            }
 }

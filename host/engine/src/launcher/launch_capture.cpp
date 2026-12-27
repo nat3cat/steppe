@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "launcher/capture_tempo.h"
 #include "launcher/clip_launch.h"
 #include "launcher/launch_control.h"
 #include "playback/plan.h"
@@ -124,7 +125,8 @@ void LaunchCapturer::service() {
 
 void LaunchCapturer::relocating() {
     endWhenHeard();
-    if (!running()) return;
+    // (One that is in the next epoch already goes on there: retiming().)
+    if (!running() || c_.epoch > playback_.epoch()) return;
     c_.end.reset();  // not reached
     const std::int64_t heard = heardSong();
     if (heard > c_.startSong)
@@ -133,8 +135,49 @@ void LaunchCapturer::relocating() {
         c_.pending = true;  // nothing ran yet
 }
 
+void LaunchCapturer::beforeRetiming() {
+    if (running()) judgeInNote(true);
+}
+
+void LaunchCapturer::retiming(const std::shared_ptr<const model::Session>& heard, std::int64_t to,
+                              const LoopRange& loop) {
+    endWhenHeard();
+    if (!running()) return;
+    Part part = c_;
+    part.endSong = heardSong();
+    part.endedIn = heard;
+    const model::Session& now = *playback_.session();
+    const double rate = playback_.sampleRate();
+    if (c_.end) {
+        // As far on as it was, in beats, and there on its own.
+        LaunchCapture left;
+        left.heardIn = heard;
+        left.startSample = part.startSample;
+        left.loop = part.loop;
+        left.frames = part.endSong - part.startSong;
+        left.endsFrame = c_.end->song - part.startSong;
+        left = onBeats(left, rate, now, loop);
+        c_.end->song = std::max(to, countAt(to + *left.endsFrame - left.frames, to, loop,
+                                            sampleOfBeat(*now.timeMap, c_.end->beat, rate)));
+    }
+    if (part.endSong > part.startSong)
+        c_.before.push_back(std::move(part));
+    else if (c_.before.empty())
+        return;  // nothing ran yet: relocating()
+    c_.epoch = playback_.epoch() + 1;
+    c_.startSong = c_.startSample = to;
+    c_.startStream = 0;
+    c_.loop = loop;
+}
+
 void LaunchCapturer::songMovedBack(std::uint64_t epoch, std::int64_t by) {
-    if (!c_.placed || c_.epoch != epoch) return;
+    if (!c_.placed) return;
+    for (Part& part : c_.before)
+        if (part.epoch == epoch) {
+            part.startSong -= by;
+            part.endSong -= by;
+        }
+    if (c_.epoch != epoch) return;
     c_.startSong -= by;
     c_.endSong -= by;
     if (c_.end) c_.end->song -= by;
@@ -314,27 +357,42 @@ std::optional<LaunchCapture> LaunchCapturer::read() {
         out.endsFrame = c_.end->song - c_.startSong;
         out.endsBeat = c_.end->beat;
     }
-    out.frames = end - c_.startSong;
-    addFirsts(out);
-    addWithin(out, end);
-    return out;
+    list(out, c_, end);
+    if (c_.before.empty()) return out;
+    std::vector<LaunchCapture> parts;
+    for (const Part& part : c_.before) {
+        LaunchCapture before;
+        before.heardIn = part.endedIn;
+        before.startSample = part.startSample;
+        before.loop = part.loop;
+        list(before, part, part.endSong);
+        parts.push_back(std::move(before));
+    }
+    parts.push_back(std::move(out));
+    return joined(parts, playback_.sampleRate());
 }
 
-bool LaunchCapturer::fadingAtStart(const LaunchLogEntry& e) const {
-    if (c_.startStream == 0 || e.epoch != c_.epoch) return false;
+void LaunchCapturer::list(LaunchCapture& out, const Part& part, std::int64_t end) const {
+    out.frames = end - part.startSong;
+    addFirsts(out, part);
+    addWithin(out, part, end);
+}
+
+bool LaunchCapturer::fadingAtStart(const Part& part, const LaunchLogEntry& e) const {
+    if (part.startStream == 0 || e.epoch != part.epoch) return false;
     // How far it began after the switch, on the song's running count. A loop
     // wrap between ends the crossfade (launcher.md), so the song moved from
     // the switch's position (its anchor) as far as the count did: the folded
     // position alone would match a later pass's frames, the count alone a
     // crossfade that a wrap had cut.
-    const std::int64_t since = c_.startSong - e.songFrame;
-    if (c_.startSample - e.anchorSample != since) return false;
+    const std::int64_t since = part.startSong - e.songFrame;
+    if (part.startSample - e.anchorSample != since) return false;
     const Plan* plan = playback_.plan();
     const Node* n = plan ? findNode(*plan, e.track) : nullptr;
     return n && since < n->launchFadeFrames + n->timelineShift;
 }
 
-void LaunchCapturer::addFirsts(LaunchCapture& out) const {
+void LaunchCapturer::addFirsts(LaunchCapture& out, const Part& part) const {
     // What each track played as the capture began: its newest entry before then,
     // a plan's return included. A render begins in each track's first entry as a
     // relocation would (launcher.md): by its phase, its crossfade over. So
@@ -343,14 +401,14 @@ void LaunchCapturer::addFirsts(LaunchCapture& out) const {
     // frame 0: its replay crossfades as live did.
     const LaunchLog& log = launches_.log();
     const auto atStart = [&](std::size_t i) {
-        LaunchLogEntry e = log.playedIn(c_.epoch, i);
+        LaunchLogEntry e = log.playedIn(part.epoch, i);
         e.runningFrame = 0;
-        e.epoch = c_.epoch;
+        e.epoch = part.epoch;
         return e;
     };
-    for (const auto& [track, i] : log.newestBefore(c_.epoch, c_.startSong)) {
+    for (const auto& [track, i] : log.newestBefore(part.epoch, part.startSong)) {
         const LaunchLogEntry first = atStart(i);
-        if (fadingAtStart(log[i])) {
+        if (fadingAtStart(part, log[i])) {
             LaunchLogEntry from = first;  // the arrangement, unless an entry came before
             from.action = LaunchLogEntry::Action::Arrangement;
             from.clip = {};
@@ -371,7 +429,7 @@ void LaunchCapturer::addFirsts(LaunchCapture& out) const {
     }
 }
 
-void LaunchCapturer::addWithin(LaunchCapture& out, std::int64_t end) const {
+void LaunchCapturer::addWithin(LaunchCapture& out, const Part& part, std::int64_t end) const {
     // In frame order: the log's, where a return comes first at a frame it shares
     // (a launch there came after it).
     const LaunchLog& log = launches_.log();
@@ -379,15 +437,15 @@ void LaunchCapturer::addWithin(LaunchCapture& out, std::int64_t end) const {
     // A launch it lists from an epoch that has ended while the callback has not
     // left it yet, at or past what was played there: whether it was heard is not
     // known.
-    const bool unjudged = c_.epoch < playback_.epoch() && !launches_.judgedEnd(c_.epoch);
-    const std::int64_t played = unjudged ? playback_.playedStream(c_.epoch) : INT64_MAX;
+    const bool unjudged = part.epoch < playback_.epoch() && !launches_.judgedEnd(part.epoch);
+    const std::int64_t played = unjudged ? playback_.playedStream(part.epoch) : INT64_MAX;
     for (std::size_t i = 0; i < log.size(); ++i) {
         const LaunchLogEntry& e = log[i];
-        if (e.epoch != c_.epoch || e.songFrame >= end) continue;
+        if (e.epoch != part.epoch || e.songFrame >= end) continue;
         if (log.meta(i).key >= played) out.facts.launchUnsettled = true;
-        if (e.songFrame < c_.startSong) continue;
+        if (e.songFrame < part.startSong) continue;
         LaunchLogEntry in = e;
-        in.runningFrame = e.songFrame - c_.startSong;
+        in.runningFrame = e.songFrame - part.startSong;
         out.launches.push_back(in);
     }
     std::stable_sort(out.launches.begin() + firsts, out.launches.end(),

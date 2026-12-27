@@ -187,8 +187,8 @@ class TransportControl {
     Status start(int countInBars);
     void beginPass();  // of automation, at playStart_
     void startPlaying(int countInBars);
-    // A take or a capture that runs counts in the seconds it began with.
-    bool capturing() const;
+    // It counts in the seconds it began with.
+    bool recordingTake() const;
     bool positionKeepsBeat(const model::Session& session) const;
     double played(double seconds) const;  // the reverse of shown()
     void returnTo(double seconds);        // sets playStart_
