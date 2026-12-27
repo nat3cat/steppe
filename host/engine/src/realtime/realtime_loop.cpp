@@ -42,8 +42,8 @@ void Engine::Impl::takeLoop(ExecutorState& cx) SUPPLE_RT {
         !cx.playing_ || shared_.played.rtStream_.load(std::memory_order_relaxed) == 0;
     const std::int64_t to = cx.pos_ + (cx.plan_ ? cx.plan_->loopReach : 0);
     if (untouched ||
-        (!(cx.plan_ && cx.plan_->rateEnabled) && !callback().loopC_.endsWithin(cx.pos_, to) &&
-         !t.loop.endsWithin(cx.pos_, to))) {
+        (!(cx.plan_ && (cx.plan_->rateEnabled || !cx.plan_->takesLoop(cx.pos_, false))) &&
+         !callback().loopC_.endsWithin(cx.pos_, to) && !t.loop.endsWithin(cx.pos_, to))) {
         playLoop(cx, t.loop, t.loopSeq);
         return;
     }
@@ -70,6 +70,7 @@ void Engine::Impl::takeLoopMoves() SUPPLE_RT {
                 own ? lx.pos_ : shared_.played.rtPos_.load(std::memory_order_relaxed);
             const std::int64_t to = pos + std::max<std::int64_t>(own ? lx.plan_->loopReach : 0, 1);
             fits = (late == 0 || lx.wrappedAt_ <= move.stream) &&
+                   (!own || lx.plan_->takesLoop(lx.pos_, true)) &&
                    !callback().loopC_.endsWithin(pos - late, to) &&
                    !move.loop.endsWithin(pos - late, to);
         }

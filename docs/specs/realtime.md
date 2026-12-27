@@ -133,7 +133,9 @@ only there do they differ.
    the time it takes the change: the horizon, a render block and the callback's own, and as much more as a take's
    effects read ahead (`Plan::loopReach`). Without one it publishes the loop in the epoch that runs.
 2. The renderer takes it between two blocks and tells the callback the frame. Up to there both loops play alike.
-3. An executor that has got past an end all the same refuses the change and goes on under the old loop.
+3. An executor that has got past an end all the same refuses the change and goes on under the old loop. So does
+   one that would have to remember more than 64 different loops, for tracks that still play an earlier one
+   (`LoopFold`).
 
 **With an end in that window, or a refusal, the change begins an epoch**, which a listener can hear as a cut. The
 song goes on where it was heard, so a new end just ahead still wraps exactly there, and no change is lost.

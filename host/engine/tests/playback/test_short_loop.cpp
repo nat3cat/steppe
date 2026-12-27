@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "engine_test_access.h"
 #include "launcher/clip_player_support.h"
 #include "realtime/realtime_support.h"
 
@@ -264,6 +265,110 @@ TEST_CASE("short loop: at another playrate a take or a clip repeats the same how
                     CHECK(apart({play(kLate, options, block).left}, {want.left}, kLate) == -1);
                 }
         }
+}
+
+namespace {
+
+// Loops of 150 to 1000 frames, each asked for as the one before has gone round two or three
+// times; what is heard of the ramp then, as places in the song, and the epochs begun on the way.
+struct Changing {
+    std::vector<LoopRange> loops;
+    std::vector<std::int64_t> heard;  // from the first frame of the song on
+    std::uint64_t epochs = 0;
+};
+Changing changing(std::int64_t latency, int changes, std::int64_t length) {
+    constexpr std::uint32_t kBlock = 32;
+    Song song(What::Audio, 0);
+    // Another track has the late effect: this one waits for it, behind the transport.
+    engine_fixture::addFx(song.t, engine_fixture::addChannel(song.t), lateFx(song.t, latency));
+    const model::Session s = song.done();
+    const std::vector<float> ramp = rendered(song, s, 0, 40000, 512, {}, {})[0];
+
+    Changing out;
+    for (int i = 0; i <= changes; ++i) {
+        const std::int64_t start = 24000 + i * 7;
+        out.loops.push_back({start, start + length + i % 5, true});
+    }
+    auto [pool, media, backend, engine] =
+        ManualRig(withoutDeviceFades(kInCallback), {.sampleRate = 48000, .blockSize = kBlock},
+                  {.captureFrames = 400000});
+    REQUIRE(engine.load(s, song.folder.path));
+    REQUIRE(engine.awaitPlan());
+    CHECK(engine.outputLatency() == latency);
+    const auto set = [&](const LoopRange& loop) {
+        engine.setLoop(double(loop.start) / 48000, double(loop.end) / 48000, true);
+    };
+    set(out.loops[0]);
+    engine.seek(0.4);
+    engine.play();
+    const auto epoch = EngineTestAccess::epoch(engine);
+    std::int64_t cycles = 0;
+    const auto run = [&](std::int64_t n) {
+        backend.run(n);
+        cycles += n;
+    };
+    run(5000 / kBlock);
+    for (int i = 1; i <= changes; ++i) {
+        // Twice round, and then to where neither loop ends in what this block or the next plays.
+        run((2 * length) / kBlock);
+        const auto close = [&](const LoopRange& loop) {
+            const std::int64_t at = engine.transport().sample;
+            return loop.endsWithin(at - kBlock, at + 2 * kBlock);
+        };
+        while (close(out.loops[std::size_t(i)]) || close(out.loops[std::size_t(i - 1)])) run(1);
+        set(out.loops[std::size_t(i)]);
+        run(1);
+        engine.service();  // the app's tick, which sees to a change that was refused
+    }
+    run((latency + 20000) / kBlock);
+    out.epochs = EngineTestAccess::epoch(engine) - epoch;
+    engine.stop();
+    CHECK(engine.processErrors() == 0);
+    std::vector<float> device = backend.capture().channels[0];
+    device.resize(std::size_t(cycles * kBlock));
+    for (const float x : device)
+        out.heard.push_back(x == 0 ? -1 : std::ranges::lower_bound(ramp, x) - ramp.begin());
+    return out;
+}
+
+// How often it goes on neither with the next frame nor from a loop's end to its start.
+int jumps(const Changing& c) {
+    int count = 0;
+    for (std::size_t i = 1; i < c.heard.size(); ++i) {
+        const std::int64_t from = c.heard[i - 1], to = c.heard[i];
+        if (to < 0 || to == from + 1) continue;
+        count += std::ranges::none_of(c.loops, [&](const LoopRange& loop) {
+            return from == loop.end - 1 && to == loop.start;
+        });
+    }
+    return count;
+}
+
+}  // namespace
+
+TEST_CASE("short loop: a track that waits hears each of the loops that were changed meanwhile" *
+          doctest::description("rt")) {
+    constexpr std::int64_t kLate = 30000;
+    // Twelve are on their way at once.
+    const Changing now = changing(0, 12, 1000), late = changing(kLate, 12, 1000);
+    CHECK(now.epochs == 0);
+    CHECK(late.epochs == 0);
+    CHECK(jumps(now) == 0);
+    CHECK(jumps(late) == 0);
+    REQUIRE(late.heard.size() > std::size_t(kLate));
+    const std::vector<std::int64_t> heard(late.heard.begin() + kLate, late.heard.end());
+    const std::size_t both = std::min(heard.size(), now.heard.size());
+    CHECK(std::equal(heard.begin(), heard.begin() + std::ptrdiff_t(both), now.heard.begin()));
+    // More than are remembered: a change that finds no room begins an epoch, and so none is lost
+    // and no place in the song passed over.
+    const Changing many = changing(2 * kLate, 200, 150);
+    CHECK(many.epochs > 0);
+    CHECK(many.epochs < 5);
+    CHECK(jumps(many) == 0);
+    const LoopRange& last = many.loops.back();
+    CHECK(std::ranges::count(many.heard, last.start) > 10);
+    CHECK(many.heard.back() >= last.start);
+    CHECK(many.heard.back() < last.end);
 }
 
 TEST_CASE("short loop: a recorded master says of each pass where it is" *

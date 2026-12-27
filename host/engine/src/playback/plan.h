@@ -669,7 +669,7 @@ struct Plan {
     std::unique_ptr<std::array<LoopFold, 2>> folds = std::make_unique<std::array<LoopFold, 2>>();
     // How far behind the transport (or, negative, ahead of it) something is that a block reads as a
     // whole: no block crosses the start of a loop pass there (untilPasses, rateUntil). Sorted.
-    std::vector<std::int64_t> passShifts;
+    std::vector<std::int64_t> passShifts{0};
     // The place at frame `pos` on the clock of what runs `shift` behind the transport, whose events
     // and spans were compiled that much later. What runs ahead goes on past the loop's end there.
     // (A playrate plan's clock is the device's.)
@@ -677,6 +677,12 @@ struct Plan {
         return rateEnabled ? pos : fold(live).behind(pos - shift) + shift;
     }
     LoopFold& fold(bool live) SUPPLE_RT { return (*folds)[live ? 1 : 0]; }
+    // Whether an executor whose transport is at `pos` can go on in another loop (LoopFold::takes).
+    // `unheard`: the frames it has processed that the device has still to play.
+    bool takesLoop(std::int64_t pos, bool live, std::int64_t unheard = 0) const SUPPLE_RT {
+        const std::int64_t behind = std::max<std::int64_t>(outputLatency, passShifts.back());
+        return rateEnabled || fold(live).takes(pos - behind - unheard);
+    }
     const LoopFold& fold(bool live) const SUPPLE_RT { return (*folds)[live ? 1 : 0]; }
     double rate = 48000.0;
     std::uint32_t smoothFrames = 480;  // 10 ms: ramps at plan swaps (carryMix)

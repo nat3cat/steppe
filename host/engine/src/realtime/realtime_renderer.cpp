@@ -360,11 +360,13 @@ void Engine::Impl::RenderLoop::takeLoop() {
         // of the song has followed it. (A plan with a playrate has its loop in its
         // timelines, which only a seek prepares.)
         const std::int64_t heard = e_.playedStream(seen_);
-        const std::int64_t from = rx_.pos_ - std::max<std::int64_t>(0, rx_.stream_ - heard);
+        const std::int64_t unheard = std::max<std::int64_t>(0, rx_.stream_ - heard);
+        const std::int64_t from = rx_.pos_ - unheard;
         const std::int64_t to =
             rx_.pos_ + std::max<std::int64_t>(rx_.plan_ ? rx_.plan_->loopReach : 0, 1);
         const bool fits =
             !(rx_.plan_ && rx_.plan_->rateEnabled) &&
+            (!rx_.plan_ || rx_.plan_->takesLoop(rx_.pos_, false, unheard)) &&
             (rx_.stream_ == 0 || (rx_.wrappedAt_ <= heard && !rx_.loop_.endsWithin(from, to) &&
                                   !t.loop.endsWithin(from, to)));
         if (fits && xport.loopMoves_.push({seen_, t.loopSeq, rx_.stream_, t.loop})) {

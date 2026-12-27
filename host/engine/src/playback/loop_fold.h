@@ -40,6 +40,14 @@ class LoopFold {
                            wraps_.begin() + static_cast<std::ptrdiff_t>(count_));
         wraps_[0] = {start, length, 1};
     }
+    // Whether the transport may go back in one more loop: what `sample` hears, the farthest behind
+    // it, is of the loops that are kept then.
+    bool takes(std::int64_t sample) const SUPPLE_RT {
+        if (count_ < wraps_.size()) return true;
+        std::int64_t by = 0;
+        for (std::size_t i = 0; i + 1 < count_; ++i) by += wraps_[i].passes * wraps_[i].length;
+        return sample >= wraps_[count_ - 1].start - by;
+    }
     // The plan sample heard at `sample`, the transport's less what this runs behind it.
     std::int64_t song(std::int64_t sample) const SUPPLE_RT { return sample + passAt(sample).by; }
     // The same, without the passes to come.
@@ -121,8 +129,8 @@ class LoopFold {
     struct Wrap {
         std::int64_t start, length, passes;
     };
-    // The latest first. What is more loops behind than these goes on without going back further.
-    std::array<Wrap, 8> wraps_{};
+    // The latest first. A change of the loop that would need more begins an epoch (takes).
+    std::array<Wrap, 64> wraps_{};
     std::size_t count_ = 0;
     std::int64_t next_ = 0, until_ = kNever;  // the loop the transport is in
 };
