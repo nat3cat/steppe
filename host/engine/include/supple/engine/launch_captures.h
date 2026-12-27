@@ -55,8 +55,11 @@ class LaunchCaptures final : public EditHistory::Companion {
     // leaves them known.
     void headMoved();
 
-    // The engine's once it has begun (or when none is kept), else the kept one.
+    // The engine's once it has begun (or when none is kept), else the kept one. Its launches name
+    // the head's tracks, clips and scenes.
     std::optional<CaptureView> current();
+    // The same with those of another version, for a render of it.
+    std::optional<CaptureView> currentOn(std::uint64_t version);
     // current() holds a performance that launch.commit has not written, or whose commit an undo
     // took back.
     bool uncommitted();
@@ -89,9 +92,9 @@ class LaunchCaptures final : public EditHistory::Companion {
         bool kept = false;  // on kept_, else on the engine's
     };
     void keepRunning(CaptureEnd endedBy);
-    // As the head calls its tracks, clips and scenes.
-    void nameLaunches(LaunchCapture& capture) const;
-    CaptureView described(CaptureView view) const;
+    // As that version calls its tracks, clips and scenes.
+    void nameLaunches(LaunchCapture& capture, std::uint64_t version) const;
+    CaptureView described(CaptureView view, std::uint64_t version) const;
     void prunePins(const std::optional<LaunchCapture>& running);
 
     EditHistory& history_;

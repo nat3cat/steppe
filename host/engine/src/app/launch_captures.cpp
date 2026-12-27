@@ -61,13 +61,14 @@ void LaunchCaptures::headMoved() {
     if (engine_) pins_.try_emplace(version, history_.versions().pin(version));
 }
 
-void LaunchCaptures::nameLaunches(LaunchCapture& capture) const {
+void LaunchCaptures::nameLaunches(LaunchCapture& capture, std::uint64_t version) const {
     std::map<std::uint64_t, model::VersionStore::Correspondence> known;
     for (LaunchLogEntry& e : capture.launches) {
         if (!e.version) continue;
         auto it = known.find(*e.version);
         if (it == known.end())
-            it = known.emplace(*e.version, history_.versions().correspondence(*e.version)).first;
+            it = known.emplace(*e.version, history_.versions().correspondence(*e.version, version))
+                     .first;
         const auto& ids = it->second;
         const auto track = ids.match(e.track), clip = ids.match(e.clip);
         e.elsewhere = !track || (e.action == LaunchLogEntry::Action::Clip && !clip);
@@ -75,25 +76,27 @@ void LaunchCaptures::nameLaunches(LaunchCapture& capture) const {
         e.track = *track;
         if (e.action == LaunchLogEntry::Action::Clip) e.clip = *clip;
         if (e.scene) e.scene = ids.match(*e.scene);
-        e.version = history_.head().version;
+        e.version = version;
     }
 }
 
 // Every reader of the capture comes here, and keepRunning checks the same
 // rule, so the kept capture is dropped the first time anyone looks after a
 // newer one has begun: when that is asked does not change what is kept.
-std::optional<CaptureView> LaunchCaptures::current() {
+std::optional<CaptureView> LaunchCaptures::current() { return currentOn(history_.head().version); }
+
+std::optional<CaptureView> LaunchCaptures::currentOn(std::uint64_t version) {
     auto running = engine_ ? engine_->launchCapture() : std::nullopt;
     if (running && begun(*running)) kept_.reset();
     prunePins(running);
-    if (kept_) return described(*kept_);
+    if (kept_) return described(*kept_, version);
     if (!running) return std::nullopt;
     const double rate = engine_->config().sampleRate;
-    return described({.capture = std::move(*running), .sampleRate = rate});
+    return described({.capture = std::move(*running), .sampleRate = rate}, version);
 }
 
-CaptureView LaunchCaptures::described(CaptureView view) const {
-    nameLaunches(view.capture);
+CaptureView LaunchCaptures::described(CaptureView view, std::uint64_t version) const {
+    nameLaunches(view.capture, version);
     view.commit = commitOf(view.capture);
     const model::Session session = history_.view();  // holds the time map
     const time::TimeMap& tm = *session.timeMap;
@@ -193,7 +196,7 @@ std::optional<std::string> LaunchCaptures::keptWarning() {
                            ? " was running when the audio device restarted: it ended there and "
                              "is kept uncommitted; launch.commit writes it"
                            : " is kept uncommitted: launch.commit writes it";
-    return "launch: " + line(described(*kept_), then);
+    return "launch: " + line(described(*kept_, history_.head().version), then);
 }
 
 std::optional<std::string> LaunchCaptures::replaceWarning() {

@@ -1076,6 +1076,34 @@ TEST_CASE("a gesture's next move leaves the ids of what the last one had as they
     CHECK(vs.head()->tracks.find(*here)->name == "Keys");
 }
 
+TEST_CASE("what one version's objects are called on another, whatever branch is current") {
+    VersionStore vs(Session::create());
+    run(vs, {inv("track.add", R"({"name":"Drums"})")});
+    REQUIRE(vs.createBranch("idea", "main"));
+    REQUIRE(vs.switchBranch("idea"));
+    run(vs, {inv("track.add", R"({"name":"Strings"})")});
+    REQUIRE(vs.switchBranch("main"));
+    run(vs, {inv("track.add", R"({"name":"Keys"})")});
+    REQUIRE(vs.createBranch("mix", "main"));
+    REQUIRE(vs.merge("idea", "mix", apply, schemas).conflicts.empty());
+
+    const Id drums = *Id::parse("tr_1"), second = *Id::parse("tr_2"), third = *Id::parse("tr_3");
+    const auto idea = vs.headVersion("idea"), main = vs.headVersion("main"),
+               mix = vs.headVersion("mix");
+    for (const char* current : {"main", "idea", "mix"}) {
+        CAPTURE(current);
+        REQUIRE(vs.switchBranch(current));
+        CHECK(vs.correspondence(main, idea).match(drums) == drums);
+        CHECK_FALSE(vs.correspondence(main, idea).match(second));
+        CHECK_FALSE(vs.correspondence(idea, main).match(second));
+        CHECK(vs.correspondence(main, mix).match(second) == second);
+        CHECK(vs.correspondence(idea, mix).match(second) == third);
+        CHECK(vs.correspondence(mix, idea).match(third) == second);
+        CHECK(vs.correspondence(main, main).match(second) == second);
+    }
+    CHECK_FALSE(vs.correspondence(main, 999).match(drums));
+}
+
 TEST_CASE("history budget squashes oldest steps, retains leases and round-trips undo redo") {
     Project project;
     project.historyBudgetBytes = 1;

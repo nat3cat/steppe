@@ -244,6 +244,63 @@ TEST_CASE("from the launcher with nothing playing renders the arrangement over t
     CHECK(leftOf(launcher) == leftOf(arrangement));
 }
 
+TEST_CASE("a performance on another version plays what its launches name there") {
+    Project p;
+    p.run("track.add", R"({"name": "Bass"})");
+    p.run("branch.create", R"({"name": "idea"})");
+    // Main and the branch each add a track and a clip on it, by the same ids.
+    const auto add = [&](const char* name) {
+        p.runArgs("track.add", json::Value::object({{"name", name}}));
+        p.run("scene.add", R"({"name": "A"})");
+        p.run("clip.add", R"({"track": "tr_3", "scene": "sc_3", "notation": "1: C3:q r:*"})");
+    };
+    add("Strings");
+    const std::int64_t idea = std::int64_t(p.app->head().version);
+    p.run("branch.switch", R"({"name": "main"})");
+    add("Keys");
+    const std::int64_t keys = std::int64_t(p.app->head().version);
+    const auto played = [](const json::Value& dry) {
+        const auto& launches = dry.find("performance")->find("launches")->asArray();
+        REQUIRE(launches.size() == 1);
+        return launches[0].find("track")->asString() + " " + launches[0].find("clip")->asString();
+    };
+    const auto on = [&](const char* performance, std::int64_t version) {
+        auto args = withPerformance(json::Value::object({{"operation", "mix"}}), j(performance));
+        args["version"] = version;
+        return args;
+    };
+    constexpr const char* kLauncher = R"({"from": "launcher", "start_beat": 0, "end_beat": 4})";
+
+    AppLive live(p, kInCallback, kBlock, 48000 * 5);
+    p.run("launch.capture", R"({"on": true})");
+    p.run("launch.clip", R"({"clip": "cl_1"})");
+    REQUIRE(p.app->transport().play());
+    live.until(96000);
+    // The branch has a clip of that number, which nobody launched.
+    for (const char* what : {R"("captured")", kLauncher}) {
+        CAPTURE(what);
+        CHECK(played(p.runArgs("render.dry-run", on(what, keys))) == "tr_3 cl_1");
+        const Error e = refused(p, "render.dry-run", on(what, idea));
+        CHECK(e.code == "track.unknown");
+        CHECK(e.path == "/args/performance/launches/0/track");
+    }
+    p.run("launch.capture", R"({"on": false})");
+    live.until(100000);
+
+    // On a branch without the track, the capture still plays on the version it was made on.
+    p.run("branch.switch", R"({"name": "idea"})");
+    json::Value dry = p.run("render.dry-run", R"({"performance": "captured"})");
+    CHECK(played(dry) == "tr_3 cl_1");
+    CHECK(dry["range"]["end_beat"].asDouble() > 3);
+    // And once the branch has it under other ids.
+    p.run("branch.merge", R"({"from": "main", "into": "idea"})");
+    REQUIRE(p.app->head().tracks.size() == 5);
+    CHECK(played(p.run("render.dry-run", R"({"performance": "captured"})")) == "tr_3 cl_1");
+    CHECK(played(p.runArgs("render.dry-run",
+                           on(R"("captured")", std::int64_t(p.app->head().version)))) ==
+          "tr_4 cl_2");
+}
+
 TEST_CASE("under a master playrate a performance's song frames play where live placed them") {
     // 0.6: bar 2 (song 96000) is device frame 160000, which live placement
     // logs; the render of the same launch given in song frames plays there.

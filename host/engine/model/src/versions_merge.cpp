@@ -85,21 +85,28 @@ bool VersionStore::sameIds(std::uint64_t from) const {
 }
 
 VersionStore::Correspondence VersionStore::correspondence(std::uint64_t from) const {
-    const auto current = headVersion(current_);
+    return correspondence(from, headVersion(current_));
+}
+
+VersionStore::Correspondence VersionStore::correspondence(std::uint64_t from,
+                                                          std::uint64_t to) const {
+    if (!version(to)) return {};
+    const auto there = versions_.at(to).session;
     if (!version(from)) {
         // What a merge took from it is told by that merge.
-        const auto held = heldVersions(current);
+        const auto held = heldVersions(to);
         const auto* ids = held.remap(*this, from);
         if (!ids) return {};
-        return {head(), *ids};
+        return {to == headVersion(current_) ? head() : there, *ids};
     }
+    to = lastMove(to);
     const auto noted = versions_.at(from).session;
     from = lastMove(from);
-    if (descends(current, from)) return {noted, {}};
-    if (descends(from, current)) return {versions_.at(current).session, {}};
+    if (descends(to, from)) return {noted, {}};
+    if (descends(from, to)) return {there, {}};
 
     Correspondence out;
-    const auto destination = heldVersions(current);
+    const auto destination = heldVersions(to);
     for (auto* v = version(from); v; v = previous(*v))
         if (destination.versions.contains(v->id) && !destination.replayed.contains(v->id)) {
             out.shared = v->session;
@@ -128,7 +135,7 @@ VersionStore::Correspondence VersionStore::correspondence(std::uint64_t from) co
         }
     };
     matchReplay(from, destination, false);
-    matchReplay(current, heldVersions(from), true);
+    matchReplay(to, heldVersions(from), true);
     return out;
 }
 

@@ -82,7 +82,9 @@ Status checkPerformance(const CapturedPerformance& p, const model::Session& s, d
         const model::Track* tr = track ? s.tracks.find(*track) : nullptr;
         if (!tr || tr->type != model::StripType::Channel)
             return Error("track.unknown",
-                         tr ? e.track + " is not a channel" : "no track " + e.track,
+                         tr                ? e.track + " is not a channel"
+                         : e.track.empty() ? "a track it plays on is not in this version"
+                                           : "no track " + e.track,
                          path + "/track",
                          "render a version that has the track (version), or give the "
                          "performance without its launches");
@@ -106,9 +108,15 @@ Status checkPerformance(const CapturedPerformance& p, const model::Session& s, d
     return {};
 }
 
+// The version in the history that `s` is of: the head's, for what an open transaction has.
+std::uint64_t versionOf(const EngineApp& app, const model::Session& s) {
+    return app.versions().version(s.version) ? s.version : app.head().version;
+}
+
 // The launcher as it plays now, from `startBeat` to `endBeat` on `s`: each
 // track playing a clip (or held) launches it at frame 0, anchored there; a
-// stopped track stops; a track on its arrangement gets nothing.
+// stopped track stops; a track on its arrangement gets nothing. What plays has the head's ids:
+// one that `s` hasn't is left empty, since something else may have its id there.
 CapturedPerformance launcherPerformance(EngineApp& app, const PerformanceRequest& r,
                                         const model::Session& s, double rate) {
     CapturedPerformance p;
@@ -118,13 +126,18 @@ CapturedPerformance launcherPerformance(EngineApp& app, const PerformanceRequest
     p.frames = time::samplesAt(tm.secondsAt(r.endBeat), rate) - p.start;
     const Engine* engine = app.engine();
     if (!engine) return p;  // no launcher state: every track follows its arrangement
+    const auto ids = app.versions().correspondence(app.head().version, versionOf(app, s));
+    const auto there = [&](model::Id id) {
+        const auto match = ids.match(id);
+        return match ? match->str() : std::string();
+    };
     using Plays = TrackLaunch::Plays;
     for (const TrackLaunch& t : engine->launchState()) {
         if (t.plays == Plays::Arrangement) continue;
         CapturedLaunch l;
-        l.track = t.track.str();
+        l.track = there(t.track);
         l.action = t.plays == Plays::Stopped ? "stop" : "clip";
-        if (t.plays != Plays::Stopped) l.clip = t.clip.str();
+        if (t.plays != Plays::Stopped) l.clip = there(t.clip);
         l.anchor = p.start;
         l.anchorBeat = r.startBeat;
         p.launches.push_back(std::move(l));
@@ -173,7 +186,7 @@ Result<RenderPerformance> resolvePerformance(EngineApp& app, const PerformanceRe
     RenderPerformance out;
     switch (request.kind) {
         case PerformanceRequest::Kind::Captured: {
-            const auto c = app.captures().current();
+            const auto c = app.captures().currentOn(versionOf(app, s));
             if (!c || !c->capture.placed || c->capture.frames <= 0)
                 return Error("launch.capture", "no performance has been captured", "/performance",
                              "launch.capture {on: true}, play and launch clips, then render");

@@ -299,6 +299,8 @@ class VersionStore {
         std::optional<Id> now(const Session& head, Id noted) const;
     };
     Correspondence correspondence(std::uint64_t from) const;
+    // The same on version `to`, wherever that is: what the objects of `from` are called there.
+    Correspondence correspondence(std::uint64_t from, std::uint64_t to) const;
     // Whether every object of that version that the current branch has is called the same there,
     // and nothing else has the ID of one that it hasn't: IDs noted then need no translating.
     bool sameIds(std::uint64_t from) const;

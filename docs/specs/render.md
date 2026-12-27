@@ -118,8 +118,10 @@ so that it can be rendered again.
 - The range is the performance's own. It can't be combined with bounds, regions or a seamless loop.
 - Launches carry song frames. Each switches on the first stream frame whose song position reaches it, the same
   rule by which it was [placed](launcher.md#under-a-master-playrate) while playing.
-- What can't be replayed exactly is refused: a looped performance under a master playrate, or a capture made
-  at another sample rate. `launch.commit` can still convert the second.
+- A launch is of a track and a clip, whatever ids they have in the version that is rendered.
+- What can't be replayed exactly is refused: a launch of what that version hasn't got, a looped performance
+  under a master playrate, or a capture made at another sample rate. `launch.commit` can still convert the
+  last.
 
 ### As heard
 
