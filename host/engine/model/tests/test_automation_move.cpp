@@ -512,6 +512,50 @@ TEST_CASE("an automation item goes along as far as it plays") {
     if (lane.song.session.autoItems.size() > 2) CHECK(lane.at(played, 33) == -10);
 }
 
+TEST_CASE("a lane that automation items alone hold plays on around what is laid on it") {
+    Lane lane;
+    const std::vector<EnvPoint> curve{{0, -20}, {4, -12}};
+    SUBCASE("in one, at the control's own value") {
+        lane.item(0, 8, 8, curve);
+        lane.lay(2, 4, -30);
+    }
+    SUBCASE("behind the last") {
+        lane.item(0, 4, 4, curve);
+        lane.lay(8, 10, -5);
+    }
+    SUBCASE("before the first") {
+        lane.item(8, 4, 4, curve);
+        lane.lay(2, 4, -5);
+    }
+    SUBCASE("over an edge, and the way to the next") {
+        lane.item(0, 4, 4, curve);
+        lane.item(12, 4, 4, curve, true);
+        lane.item(20, 9, 4, curve, true);
+        lane.lay(3, 6, -5);
+        lane.lay(16, 18, -5);
+        lane.lay(25, 26, -5);
+    }
+    SUBCASE("what it plays there anyway") {
+        lane.item(0, 4, 4, curve);
+        lane.lay(8, 10, -12);
+        CHECK(lane.song.session.envelopes.find(lane.env)->points.empty());
+        CHECK(lane.song.session.autoItems.size() == 1);
+    }
+}
+
+TEST_CASE("an automation item that is laid on a control nobody drew on leaves it around") {
+    Lane lane;
+    AutomationItem ai;
+    ai.position = 1;
+    ai.length = ai.sourceLength = 2;
+    ai.points = {{0, -5}};
+    AutomationPiece piece{{lane.song.track, "volume"}, Timebase::Beats, 4, {}, {ai}, {}};
+    SUBCASE("alone") {}
+    SUBCASE("with the points around it") { piece.points = {{0, -30}, {4, -30}}; }
+    lane.edit([&](AutomationMove& move) { REQUIRE(move.lay(piece, 8)); },
+              [](double beat) { return beat > 9 && beat < 11 ? -5.0 : -30.0; });
+}
+
 TEST_CASE("an automation item that moves onto another one takes its place") {
     Song song;
     const Id env = song.envelope({});

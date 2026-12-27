@@ -189,6 +189,15 @@ std::vector<AutomationItem> behind(const AutomationItem& item, double start, dou
     return out;
 }
 
+// The value the item arrives with at beat `until`, where it ends or is cut.
+double arrivesWith(const AutomationItem& item, double until, const time::TimeMap& map,
+                   const EvenScale& scale) {
+    double pass = item.position;
+    if (item.loop)
+        pass += std::max(0.0, std::ceil((until - pass - kSame) / item.sourceLength) - 1) *
+                item.sourceLength;
+    return EnvCurve(passOf(item, pass, until), map, Timebase::Beats, scale).before(until, 0);
+}
 }  // namespace
 
 std::optional<Id> automationTrack(const Session& s, const EnvTarget& target) {
@@ -272,8 +281,7 @@ std::vector<AutomationPiece> automationOver(const Session& s, const AutomationSt
 }
 
 double AutomationMove::position(const Lane& lane, double beat) const {
-    return onPoint(lane.envelope.points,
-                   lane.envelope.timebase == Timebase::Time ? s_.timeMap->secondsAt(beat) : beat);
+    return lane.envelope.timebase == Timebase::Time ? s_.timeMap->secondsAt(beat) : beat;
 }
 
 void AutomationMove::smoothEdges(const Lane& l, std::vector<EnvPoint>& points, double a,
@@ -299,6 +307,7 @@ AutomationMove::Lane& AutomationMove::lane(const EnvTarget& target) {
     if (made->id)
         for (const auto& item : s_.autoItems)
             if (item.value->envelope == *made->id) made->items.push_back({item.id, *item.value});
+    made->held = made->envelope.points.empty() && !made->items.empty();
     lanes_.push_back(std::move(made));
     return *lanes_.back();
 }
@@ -331,7 +340,7 @@ void AutomationMove::clear(const EnvTarget& target, double start, double end) {
     }
     l.items = std::move(kept);
     Points& points = l.envelope.points;
-    const double a = position(l, start), b = position(l, end);
+    const double a = onPoint(points, position(l, start)), b = onPoint(points, position(l, end));
     if (firstFrom(points, a) == firstAfter(points, b)) return;  // nothing is drawn there
     const EnvCurve curve(points, *s_.timeMap, l.envelope.timebase, scaleFor(scaleOf_, target));
     Points before = upTo(points, curve, a);
@@ -346,9 +355,10 @@ void AutomationMove::clear(const EnvTarget& target, double start, double end) {
     l.changed = true;
 }
 
-// Takes the lane's automation items away between two beats.
-void AutomationMove::makeRoom(Lane& l, double start, double end) {
+// Takes the lane's automation items away between two beats, and says whether there were any.
+bool AutomationMove::makeRoom(Lane& l, double start, double end) {
     std::vector<PlacedItem> kept;
+    bool cut = false;
     for (std::size_t i = 0; i < l.items.size(); ++i) {
         const PlacedItem& placed = l.items[i];
         const AutomationItem& item = placed.item;
@@ -356,6 +366,7 @@ void AutomationMove::makeRoom(Lane& l, double start, double end) {
             kept.push_back(placed);
             continue;
         }
+        cut = true;
         const double until = playsUntil(l.items, i, kAnyCuts);
         std::vector<AutomationItem> parts;
         if (const double edge = std::min(until, start); edge > item.position + kSame) {
@@ -373,22 +384,51 @@ void AutomationMove::makeRoom(Lane& l, double start, double end) {
         }
     }
     l.items = std::move(kept);
+    return cut;
+}
+
+// The curve that plays around the automation items of a lane that has nothing else: on from one to
+// the next, and held before the first and behind the last.
+std::vector<EnvPoint> AutomationMove::aroundItems(const Lane& l) const {
+    struct Span {
+        double from, to;
+        double begins, ends;  // with these values
+    };
+    std::vector<Span> spans;
+    const EvenScale scale = scaleFor(scaleOf_, l.envelope.target);
+    for (std::size_t i = 0; i < l.items.size(); ++i) {
+        const AutomationItem& item = l.items[i].item;
+        const double until = playsUntil(l.items, i, kAnyCuts);
+        if (until > item.position)
+            spans.push_back({item.position, until, passOf(item, item.position, until).front().value,
+                             arrivesWith(item, until, *s_.timeMap, scale)});
+    }
+    std::ranges::sort(spans, {}, &Span::from);
+    Points out;
+    for (const Span& span : spans)
+        for (const EnvPoint& p : {EnvPoint{position(l, span.from), span.begins},
+                                  EnvPoint{position(l, span.to), span.ends}})
+            if (out.empty() || out.back() != p) out.push_back(p);
+    return out;
 }
 
 bool AutomationMove::lay(const AutomationPiece& piece, double at) {
     Lane& l = lane(piece.target);
     Points& points = l.envelope.points;
+    // The control's own value plays. (A lane that has nothing but automation items is held by them,
+    // and stays so while it gets nothing else.)
     std::optional<double> own;
-    // (A lane that has nothing but automation items is held by them, and stays so.)
-    if (points.empty() && (!piece.points.empty() || (!piece.items.empty() && !l.id))) {
+    if (points.empty() && l.items.empty() && (!piece.points.empty() || !l.held)) {
         own = ownOf_(piece.target);
         if (!own) return false;
     }
+    const bool items = points.empty() && !l.items.empty();
+    const Points drawn = items && !piece.points.empty() ? aroundItems(l) : points;
     const time::TimeMap& map = *s_.timeMap;
     const auto beat = [&](double pos) {
         return piece.keeps == Timebase::Time ? map.beatAt(map.secondsAt(at) + pos) : at + pos;
     };
-    makeRoom(l, at, beat(piece.length));
+    const bool cut = makeRoom(l, at, beat(piece.length));
     for (std::size_t i = 0; i < piece.items.size(); ++i) {
         PlacedItem placed{std::nullopt, piece.items[i], true};
         placed.item.position = beat(placed.item.position);
@@ -398,9 +438,10 @@ bool AutomationMove::lay(const AutomationPiece& piece, double at) {
         }
         l.items.push_back(std::move(placed));
     }
-    const double a = position(l, at), b = position(l, beat(piece.length));
+    const double a = onPoint(drawn, position(l, at)),
+                 b = onPoint(drawn, position(l, beat(piece.length)));
     if (own && flat(piece.points, *own)) {
-        if (l.id || piece.items.empty()) return true;
+        if (piece.items.empty()) return true;
         points = {{a, *own}};
         return l.changed = true;
     }
@@ -416,10 +457,12 @@ bool AutomationMove::lay(const AutomationPiece& piece, double at) {
         after = {{b, *own}};
     } else {
         const double value = middle.front().value;
-        const EnvCurve curve(points, map, l.envelope.timebase, scaleFor(scaleOf_, piece.target));
-        if (flat(middle, value) && flat(curve.piece(a, b), value)) return true;
-        before = upTo(points, curve, a);
-        after = from(points, curve, b);
+        const EnvCurve curve(drawn, map, l.envelope.timebase, scaleFor(scaleOf_, piece.target));
+        // (Automation items that come or go change what a lane without points plays.)
+        const bool stays = !items || (!cut && piece.items.empty());
+        if (stays && flat(middle, value) && flat(curve.piece(a, b), value)) return true;
+        before = upTo(drawn, curve, a);
+        after = from(drawn, curve, b);
     }
     append(before, middle);
     append(before, after);
