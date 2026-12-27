@@ -33,6 +33,7 @@ struct Rig {
         run("track.add", R"({"name": "Keys"})");
         import("first.wav");
     }
+    ~Rig() { gate.open(); }  // the app waits for its workers
     std::unique_ptr<EngineApp> makeUnsaved(const std::string& name) {
         AppOptions o;
         o.workdir = root.path / "work";

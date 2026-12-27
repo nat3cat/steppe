@@ -50,6 +50,7 @@ struct Song {
         run("item.set", R"({"item": "it_1", "fade_in": 0.01, "gain_db": -3})");
         run("project.save");
     }
+    ~Song() { gate.open(); }  // the app waits for its workers
     json::Value run(const std::string& command, json::Value args) {
         return requireValue(bus->execute({command, std::move(args), kTest}));
     }

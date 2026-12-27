@@ -28,6 +28,7 @@ struct Rig {
         if (saved) REQUIRE(app->save(file));
         REQUIRE(d->execute({"track.add", j(R"({"name": "Keys"})"), kTest}));
     }
+    ~Rig() { gate.open(); }  // the app waits for its workers
     std::unique_ptr<EngineApp> makeUnsaved(const std::string& run) {
         AppOptions o;
         o.workdir = root.path / "work";

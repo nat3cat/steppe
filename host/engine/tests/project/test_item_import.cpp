@@ -47,6 +47,7 @@ struct Rig {
         run("track.add", R"({"name": "Keys"})");
         run("project.save", json::Value::object({{"path", song.string()}}));
     }
+    ~Rig() { gate.open(); }  // the app waits for its workers
     json::Value run(const std::string& command, json::Value args) {
         return requireValue(bus->execute({command, std::move(args), kTest}));
     }
