@@ -96,6 +96,8 @@ struct RackNode {
     std::unique_ptr<rack::Schedule> schedule;
     std::vector<rack::host::Out*> outs;  // Node::rackOuts, in module id order
     std::vector<Id> outIds;
+    // For each, what it plays from: the modules and cables ahead of it, as one number.
+    std::vector<std::uint64_t> outPatches;
     std::vector<std::int64_t> outLatencies;
     std::vector<rack::host::In*> ins;  // Node::rackIns
     std::vector<Id> inIds;

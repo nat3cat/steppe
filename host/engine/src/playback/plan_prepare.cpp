@@ -427,6 +427,28 @@ void sizeNodeBuffers(Node& n, std::size_t block) {
     if (n.postKeyed) n.postKey.init(block);
 }
 
+// A step at each place where a new plan can make one (carryMix).
+void sizeSteps(Node& n) {
+    const auto chain = [](std::vector<Stage>& stages, std::vector<ChainStep>& end,
+                          std::size_t channels) {
+        for (Stage& st : stages) {
+            st.steps.assign(channels, {});
+            st.keyGone.assign(st.keyed ? 2 + st.keyMore.size() : 0, {});
+        }
+        end.assign(channels, {});
+    };
+    if (n.rack) {
+        n.goneIn.assign(n.rackIns.size(), {});
+        return;
+    }
+    const std::size_t channels = 2 + n.aux.size();
+    n.gone.assign(channels, {});
+    n.printSteps.assign(channels, {});
+    chain(n.chain, n.chainEnd, channels);
+    chain(n.inputChain, n.inputEnd,
+          n.inputChain.empty() ? 0 : 2 + (n.inputMoreDelay.empty() ? n.inputMore.size() : 0));
+}
+
 // Each node's stages, their plug-ins activated and latencies measured, its
 // chains laid out and its buffers sized; then the record taps' buffers.
 Status prepareStages(Plan& p, const Session& s) {
@@ -442,6 +464,7 @@ Status prepareStages(Plan& p, const Session& s) {
                               : layoutChain(n.chain, block);
         if (n.rack) prepareRackLatencies(n, s);
         sizeNodeBuffers(n, block);
+        sizeSteps(n);
         if (!n.inputChain.empty() && !n.recordInputs.empty()) {
             ProcessedInput in{n.id, {n.inputBuf.l.data(), n.inputBuf.r.data()}, n.inputLatency};
             for (const auto& buffer : n.inputMore) in.channels.push_back(buffer.data());

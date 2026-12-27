@@ -693,7 +693,7 @@ detail::SideOutput Engine::Impl::beside(float* const* out) const SUPPLE_RT {
     return {(plan ? plan->side : detail::SideChannels{}).on(width), out, width};
 }
 
-void Engine::Impl::writeDevice(const detail::Plan& p, float* const* out, std::uint32_t offset,
+void Engine::Impl::writeDevice(detail::Plan& p, float* const* out, std::uint32_t offset,
                                std::uint32_t k) const SUPPLE_RT {
     detail::writeOutputs(p, out, start_.deviceOutputs_, offset, k);
 }

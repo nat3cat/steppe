@@ -303,7 +303,7 @@ struct Engine::Impl {
     void silence(float* const* out, std::uint32_t offset, std::uint32_t k) const SUPPLE_RT;
     // Where in `out` the clicks and an audition are added.
     detail::SideOutput beside(float* const* out) const SUPPLE_RT;
-    void writeDevice(const detail::Plan& p, float* const* out, std::uint32_t offset,
+    void writeDevice(detail::Plan& p, float* const* out, std::uint32_t offset,
                      std::uint32_t k) const SUPPLE_RT;
     // The transport de-click (EngineOptions::smoothTransport,
     // device_smoothing.h), on the device outputs an executor has just

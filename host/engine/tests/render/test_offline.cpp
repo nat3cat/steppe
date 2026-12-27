@@ -1338,6 +1338,15 @@ TEST_CASE("parent and route delay history survives label-only adoption") {
         const Id source = addTrack(t, "Plain");
         addFx(t, source, kSine);
         addNote(t, source, 0, 1, 72);
+        // It splits, and the way without the latency waits for the other.
+        const Id buss = engine_fixture::addChannel(t, model::StripType::Buss);
+        addFx(t, buss, kGain,
+              json::parse(R"({"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}})")
+                  .value());
+        model::Route split;
+        split.from.track = source;
+        split.to.track = buss;
+        t.create(split);
         if (routeSend) {
             t.modify<model::Track>(source, [](auto& tr) { tr.parentSend.enabled = false; });
             model::Route route;
@@ -1368,17 +1377,33 @@ TEST_CASE("parent and route delay history survives label-only adoption") {
         CHECK(std::equal(next.nodes[next.mainMaster].post.l.begin(),
                          next.nodes[next.mainMaster].post.l.end(),
                          reference.nodes[reference.mainMaster].post.l.begin()));
-        // An altered delay length must start empty.
-        auto changed = detail::compile(renamed, pool, 0, 128).value();
-        REQUIRE(detail::prepare(changed, renamed));
-        for (auto& edge : changed.edges)
-            if (edge.delay.length) edge.delay.init(65);
-        detail::carryMix(next, changed, NodeClass::All);
-        detail::locate(changed, 640, false);
-        for (const auto& edge : changed.edges)
-            if (edge.delay.length)
-                CHECK(std::all_of(edge.delay.buf[0].begin(), edge.delay.buf[0].end(),
-                                  [](float x) { return x == 0; }));
+        // What waits in a delay arrives when its new length says: later behind silence, earlier
+        // without what was due by then.
+        for (const std::int64_t length : {65, 63}) {
+            auto changed = detail::compile(renamed, pool, 0, 128).value();
+            REQUIRE(detail::prepare(changed, renamed));
+            std::vector<std::vector<float>> waiting;
+            for (std::size_t i = 0; i < changed.edges.size(); ++i) {
+                if (!changed.edges[i].delay.length) continue;
+                const detail::Delay& line = next.edges[i].delay;
+                REQUIRE(line.length == 64);
+                std::vector<float> samples(line.buf[0]);
+                std::rotate(samples.begin(), samples.begin() + std::ptrdiff_t(line.pos),
+                            samples.end());
+                samples.insert(samples.begin(), 0.0f);
+                waiting.emplace_back(samples.end() - length, samples.end());
+                changed.edges[i].delay.init(length);
+            }
+            REQUIRE(!waiting.empty());
+            detail::carryMix(next, changed, NodeClass::All);
+            detail::locate(changed, 640, false);
+            auto expected = waiting.begin();
+            for (const auto& edge : changed.edges)
+                if (edge.delay.length) {
+                    CHECK(edge.delay.pos == 0);
+                    CHECK(edge.delay.buf[0] == *expected++);
+                }
+        }
         for (auto* instance : old.instances) instance->stopProcessing();
         for (auto* instance : reference.instances) instance->stopProcessing();
     }

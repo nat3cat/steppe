@@ -7,10 +7,12 @@
 #include "playback/plan_internal.h"
 #include "playback/plan_mix.h"
 #include "playback/plan_process.h"
+#include "playback/route_change.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cassert>
+#include <numeric>
 #include <set>
 
 #include "midi/hardware_midi.h"
@@ -224,6 +226,28 @@ void startModulationRun(Plan& p) SUPPLE_RT {
     for (Node& n : p.nodes) restartModulation(n);
 }
 
+namespace {
+// The steps that a new plan made, which are of what played before the song jumped.
+void dropSteps(Plan& p, Node& n) SUPPLE_RT {
+    n.goneEncoded = {};
+    std::fill(n.gone.begin(), n.gone.end(), FadingStep{});
+    std::fill(n.goneIn.begin(), n.goneIn.end(), std::array<FadingStep, 2>{});
+    for (ChainStep& step : n.chainEnd) step.tail.settle();
+    for (ChainStep& step : n.inputEnd) step.tail.settle();
+    for (RestartTail& tail : n.printSteps) tail.settle();
+    for (auto* chain : {&n.inputChain, &n.chain})
+        for (Stage& st : *chain) {
+            st.arrives = false;
+            std::fill(st.keyGone.begin(), st.keyGone.end(), FadingStep{});
+            for (ChainStep& step : st.steps) step.tail.settle();
+        }
+    for (const std::size_t ei : n.in) {
+        for (RestartTail& tail : p.edges[ei].restartTails) tail.settle();
+        for (Edge::AuxLink& link : p.edges[ei].auxLinks) link.restart.settle();
+    }
+}
+}  // namespace
+
 // The one seek on the audio path: locateClass and locate run it per node.
 void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
     const auto restart = [](Automation& a) SUPPLE_RT { a.cursor = 0; };
@@ -269,6 +293,7 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
         n.decoder.reset();
         n.fader.reset();
         n.utility.reset();
+        dropSteps(p, n);
     } else if (jumps) {
         n.fader.catchUp = n.keyFader.catchUp = p.smoothFrames;
     }
@@ -328,6 +353,7 @@ Relocation relocation(bool restartConsole) SUPPLE_RT {
 }  // namespace
 
 void locateClass(Plan& p, std::int64_t pos, bool live, bool restartConsole) SUPPLE_RT {
+    if (restartConsole) p.ran[live ? 1 : 0] = false;
     for (Node& n : p.nodes)
         if (n.live == live) locateNode(p, n, pos, relocation(restartConsole));
 }
@@ -337,6 +363,7 @@ void locate(Plan& p, std::int64_t pos, bool restartConsole) SUPPLE_RT {
     // node's `in`, each modulation edge in one node's `modIn`), and every
     // encoded or rack-send edge, whose controls locateNode leaves to its
     // source, sits in its source's `out`: per node, this is the whole plan.
+    if (restartConsole) p.ran = {};
     for (Node& n : p.nodes) locateNode(p, n, pos, relocation(restartConsole));
 }
 
@@ -350,7 +377,7 @@ void endSong(Plan& p, NodeClass cls) SUPPLE_RT {
 void smoothRestart(Plan& p, Node& n) SUPPLE_RT {
     if (!n.heard) return;
     if (!n.rack)
-        for (RestartTail& tail : n.restartTails) tail.restart(p.rate);
+        for (std::size_t c = 0; c < 2; ++c) n.chainEnd[c].tail.restart(p.rate);
     for (std::size_t ei : n.in)
         if (Edge& e = p.edges[ei]; e.restartsHere)
             for (RestartTail& tail : e.restartTails) tail.restart(p.rate);
@@ -406,6 +433,11 @@ void indexForCarry(Plan& p) {
                                   return a.id == b.id;
                               }) == p.nodeIndex.end());
     for (Edge& e : p.edges) e.fromId = p.nodes[e.from].id;
+    p.edgesBySource.resize(p.edges.size());
+    std::iota(p.edgesBySource.begin(), p.edgesBySource.end(), 0u);
+    std::stable_sort(
+        p.edgesBySource.begin(), p.edgesBySource.end(),
+        [&](std::uint32_t a, std::uint32_t b) { return p.edges[a].fromId < p.edges[b].fromId; });
     for (Node& n : p.nodes) {
         n.inBySource.clear();
         n.inBySource.reserve(n.in.size());
@@ -478,7 +510,7 @@ void carryLiveNotes(Plan& from, Plan& to, bool liveOnly) SUPPLE_RT {
     }
 }
 
-void writeOutputs(const Plan& p, float* const* out, std::uint32_t width, std::uint32_t offset,
+void writeOutputs(Plan& p, float* const* out, std::uint32_t width, std::uint32_t offset,
                   std::uint32_t k) SUPPLE_RT {
     std::array<bool, 64> written{};
     auto put = [&](int c, const float* from, bool half, const float* other) {
@@ -506,8 +538,10 @@ void writeOutputs(const Plan& p, float* const* out, std::uint32_t width, std::ui
             put(o.right, post.r.data(), false, nullptr);
         }
     }
-    for (std::uint32_t c = 0; c < width && c < 64; ++c)
+    for (std::uint32_t c = 0; c < width && c < 64; ++c) {
         if (!written[c]) std::fill_n(out[c] + offset, k, 0.0f);
+        p.outputSteps[c].run(out[c] + offset, k);
+    }
 }
 
 namespace {
@@ -569,28 +603,6 @@ void carryModulation(Plan& to, Node& n, Plan& from, Node& old) SUPPLE_RT {
                 mm.preserveOnLocate = true;
                 break;
             }
-}
-
-// The compensation delays of a node's in-edges, each from its predecessor
-// among the old node's in-edges from the same source (matchInEdge).
-void carryInEdges(Plan& to, Node& n, Plan& from, Node& old) SUPPLE_RT {
-    for (std::size_t ei : n.in) {
-        Edge& edge = to.edges[ei];
-        const std::size_t oi = matchInEdge(edge, n, from, old);
-        if (oi == kNoEdge) continue;
-        Edge& previous = from.edges[oi];
-        if (carryDelay(edge.delay, previous.delay)) edge.preserveDelayOnLocate = true;
-        edge.tails = previous.tails;
-        edge.restartTails = previous.restartTails;
-        for (auto& link : edge.auxLinks)
-            for (auto& oldLink : previous.auxLinks)
-                if (link.from == oldLink.from && link.to == oldLink.to &&
-                    carryDelay(link.delay, oldLink.delay)) {
-                    link.preserveDelayOnLocate = true;
-                    link.tail = oldLink.tail;
-                    break;
-                }
-    }
 }
 
 // The strip's own state: faders, polarity and mono, and the console's.
@@ -792,12 +804,16 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         if (inClass(toClass, live)) {
             const bool was = inClass(fromClass, live) ? live : !live;
             to.stood[live ? 1 : 0] = from.stood[was ? 1 : 0];
+            to.ran[live ? 1 : 0] = from.ran[was ? 1 : 0];
         }
     for (Node& n : to.nodes) {
         if (!inClass(toClass, n.live)) continue;
         // Only what this executor processed (the other one writes the rest).
         Node* const counterpart = carriedNode(from, n, fromClass);
-        if (!counterpart) continue;
+        if (!counterpart) {
+            if (!findNode(from, n.id)) carryInEdges(to, n, from, nullptr, fromClass);
+            continue;
+        }
         Node& old = *counterpart;
         // A strip that played its print starts its notes and controllers where
         // it comes back; any other plays on.
@@ -811,9 +827,8 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
             n.launch.now.fade = LaunchState::Fade::None;
         if (n.rack && old.rack) carryRack(*n.rack, *old.rack);
         carryModulation(to, n, from, old);
-        carryInEdges(to, n, from, old);
+        carryInEdges(to, n, from, &old, fromClass);
         n.itemTails = old.itemTails;
-        n.restartTails = old.restartTails;
         n.itemSteps = old.itemSteps;
         carryStrip(to, n, from, old);
         carryHeldNotes(n, old);
@@ -825,11 +840,13 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         for (std::size_t c = 0; c < beside; ++c)
             carryDelay(n.inputMoreDelay[c], old.inputMoreDelay[c]);
         carryStages(n.chain, old.chain);
+        carryChainSteps(to, n, from, old);
         carryMoved(n.inputChain, old.chain);
         carryMoved(n.chain, old.inputChain);
         carryTakes(n, from, old, fromClass);
     }
     carryRackMidi(to, from, toClass, fromClass);
+    carryOutputs(to, from, toClass, fromClass);
 }
 
 double stripGain(bool master, double db) SUPPLE_RT {

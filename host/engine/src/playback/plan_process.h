@@ -96,7 +96,7 @@ void modulateStage(Plan& p, Stage& st, std::int64_t from, std::uint32_t n, std::
 // pair at its channels (taps beyond `width` are skipped), the rest silent.
 // `out[c] + offset` receives channel c. A channel's first tap is copied, so a
 // single master reaches the device bit-exact; further taps add.
-void writeOutputs(const Plan& p, float* const* out, std::uint32_t width, std::uint32_t offset,
+void writeOutputs(Plan& p, float* const* out, std::uint32_t width, std::uint32_t offset,
                   std::uint32_t k) SUPPLE_RT;
 
 // `loop`: the executor's transport loop, for plugins that follow it.

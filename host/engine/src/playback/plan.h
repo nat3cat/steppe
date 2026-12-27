@@ -132,7 +132,10 @@ struct Edge {
     // From a rack someone is heard through: it has no fade of its own where a
     // cut starts it afresh.
     bool restartsHere = false;
+    // Where a new plan or a restart changes what the edge brings, the step is
+    // taken off here (carryMix, smoothRestart).
     std::array<RestartTail, 2> restartTails{};
+    bool goesOn = false;  // adoption: the new plan has it too
     // Channel pairs that touch a strip's auxiliary channels (0-based channels:
     // 0/1 the main pair): linear, at the route's level, mute and polarity, but
     // not panned. A source's auxiliary channel is read after its chain; a main
@@ -143,6 +146,7 @@ struct Edge {
         MonoDelay delay;
         bool preserveDelayOnLocate = false;
         CutTail tail;  // where the edge cuts here
+        RestartTail restart;
     };
     std::vector<AuxLink> auxLinks;
     bool auxOnly = false;
@@ -252,6 +256,12 @@ struct Node {
     bool midiReleaseTimeline = false, midiSends = false, hardwareMidiSource = false;
 
     Id id;  // a track's, or a rack's (rk_*)
+    // What edges that a new plan lacks last brought here, fading out: `gone` with the inputs of
+    // each channel of the strip, before the decode for the pair of those that are encoded
+    // (`goneEncoded`), and `goneIn` for each In module of a rack.
+    std::vector<FadingStep> gone;
+    std::array<FadingStep, 2> goneEncoded{};
+    std::vector<std::array<FadingStep, 2>> goneIn;
     // `in` by the source node's id, ties in `in` order (indexForCarry): an
     // adoption's candidates for an in-edge's predecessor (inEdgesFrom).
     std::vector<std::uint32_t> inBySource;
@@ -402,7 +412,10 @@ struct Node {
     // someone playing: a transport cut leaves its plug-ins or modules, notes and
     // delays alone (locateNode).
     bool heard = false;
-    std::array<RestartTail, 2> restartTails{};
+    // Each channel where its chain ends (Stage::steps, for what comes after it), where its input
+    // chain does, and of what it plays in the end, its chain's sound or its print.
+    std::vector<ChainStep> chainEnd, inputEnd;
+    std::vector<RestartTail> printSteps;
     // Then a cut fades its own items and launched clips before they join
     // (Edge::cutsHere).
     bool cutsItems = false;
@@ -462,6 +475,8 @@ struct Node {
     // The main pair behind the fader as links take it (Edge::auxLinks): at the level of
     // `keyFader`, before pan and encode. A master's with its items.
     Stereo postLink;
+    // A master's last frame, as the device's channels take it.
+    std::array<float, 2> played{};
     // Metering (realtime.md): the bank slot this strip's post signal
     // is measured into (0xFFFF: unmetered), and the last block's measurements,
     // written by processNode on whichever executor processed it.
@@ -511,6 +526,9 @@ struct Plan {
     // The masters that play to the device, in project.masters order. Each one
     // is live whenever anything is, and all of them share outputLatency.
     std::vector<OutputTap> outputs;
+    // What masters that no longer play at a device channel last played there, and those that do
+    // now, fading (carryOutputs): the executor's that writes the device's channels.
+    std::array<FadingStep, 64> outputSteps{};
     SideChannels side;  // the main master's; 1 and 2 when it does not play to the device
     // The device channels (bit c: 0-based channel c, below 64) of the taps
     // whose master a monitored path reaches (compileLiveRegion: what makes
@@ -539,6 +557,9 @@ struct Plan {
         std::uint32_t node = 0;
     };
     std::vector<NodeKey> nodeIndex;
+    // Every edge by its source node's id (indexForCarry), for one that goes
+    // elsewhere in the next plan.
+    std::vector<std::uint32_t> edgesBySource;
     // The project's console stages: every encoder's and decoder's.
     model::ConsoleAlgorithm consoleEncode = model::ConsoleAlgorithm::Console9;
     model::ConsoleAlgorithm consoleDecode = model::ConsoleAlgorithm::Console9;
@@ -625,6 +646,8 @@ struct Plan {
     // The frames processed since the song stands, by the renderer and by the callback's live nodes,
     // each written by its own executor.
     std::array<std::int64_t, 2> stood{};
+    // Whether each has processed one since it was placed anew: only what was heard can step.
+    std::array<bool, 2> ran{};
     SongClock songAt(std::int64_t pos, bool playing, bool live) const SUPPLE_RT {
         return {pos, playing, stood[live ? 1 : 0]};
     }

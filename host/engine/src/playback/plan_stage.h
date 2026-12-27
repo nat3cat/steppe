@@ -10,6 +10,7 @@
 #include <memory>
 #include <vector>
 
+#include "playback/cut_window.h"
 #include "playback/plan_automation.h"
 #include "playback/plan_notes.h"
 #include "playback/plan_signal.h"
@@ -81,6 +82,21 @@ struct OversampledChannel {
     MonoDelay pad;
 };
 
+// One channel of a chain between two of its plug-ins, where the step that a new plan makes there is
+// taken off (carryMix).
+struct ChainStep {
+    RestartTail tail;
+    // The last frame before the step was taken off, and the block's first one with it.
+    float raw = 0, first = 0;
+
+    void run(float* x, std::uint32_t frames) noexcept SUPPLE_RT {
+        if (frames == 0) return;
+        raw = x[frames - 1];
+        tail.run(x, frames);
+        first = x[0];
+    }
+};
+
 struct Stage {
     int rackMidiBase = -1;  // kRoutedNoteBase on a track's note target
     // The MIDI bus (ADR-0068): a note-output stage's ordinal among them
@@ -138,6 +154,8 @@ struct Stage {
     std::uint32_t keyChannels = 0;  // of the plug-in's (1: the key is mixed to mono)
     Stereo key;
     std::vector<std::vector<float>> keyMore;
+    // What keys that a new plan lacks last brought to each, fading out.
+    std::vector<FadingStep> keyGone;
     std::vector<const float*> keyPtr;
     float* keyChannel(int c) SUPPLE_RT {
         return c == 0   ? key.l.data()
@@ -219,6 +237,11 @@ struct Stage {
     };
     std::vector<Branch> branch;
     std::vector<int> groupChannels;
+    // Each channel of its chain where it comes in, to a parallel group with its first stage.
+    // `arrives`: a new plan brought it into a chain that plays, and what it changes at its first
+    // frame is the step to take off behind it.
+    std::vector<ChainStep> steps;
+    bool arrives = false;
     std::vector<std::vector<float>> groupIn, groupOut;
     // Oversampling (fx.oversampling): the plug-in runs at `os` times the plan
     // rate behind half-band resamplers, one for each channel it is given: its

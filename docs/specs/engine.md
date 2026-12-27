@@ -180,11 +180,23 @@ as the effect's plug-in and isolation are the same.
 
 - ramps of faders, wet levels, bypasses and console stages, and what a knob or an envelope sent last;
 - held notes and voices, by source;
-- histories of delays, if both ends and the length are the same. If the length changed, it starts empty;
+- histories of delays. What waits in a compensation delay whose length changed arrives when the new length says.
+  A plug-in's own delays start empty then;
 - converters of the playrate, and what the launcher plays.
 
-So an edit elsewhere in the project is not heard at all. A structural change, such as an effect put into a
-chain, switches at the block without a crossfade.
+So an edit elsewhere in the project is not heard at all.
+
+**A sound that takes another way makes no click.** Tracks, sends, keys, racks, effects and a master's outputs
+come and go while they play. Each edge, each place in a chain and each master keeps the last sample it had. What
+the new plan lacks fades out from there, over 3 ms, where it was mixed in; what it adds or makes different has the
+step to its first sample taken off, over the same time (`carryInEdges`, `carryChainSteps`, `carryOutputs`). Nothing
+of the old plan runs on for it. A signal that is as it was stays so to the bit: a silent track, or an effect that
+changes nothing, comes and goes unheard. A start, a seek and an offline render have none of this.
+
+**An effect with latency moves the song.** Everything is heard later by it from then on, or earlier. A track whose
+items are read ahead repeats that much of the song, or skips it. What goes through a delay that is longer now, and
+the new effect itself, is silent until that has filled; a shorter one skips what it no longer holds. The seams fade as
+above.
 
 **Audio items change without a click.** Where an item, a take or a launched clip that sounds at the playhead is
 gone, new or another in the new plan, the step this leaves in the track is taken off over 3 ms, before the effects

@@ -3,6 +3,7 @@
 #include "rack/rack_compile.h"
 
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <map>
@@ -42,6 +43,7 @@ class RackCompiler {
         for (const auto& e : s_.cables) addCable(e.id, *e.value);
         pinPlugins();
         for (const auto& e : s_.envelopes) addEnvelope(e.id, *e.value);
+        for (const Id out : r_->outIds) r_->outPatches.push_back(patchAhead(modules_.at(out)));
         std::string error;
         r_->schedule = rack::Schedule::build(std::move(patch_), &error);
         if (!r_->schedule)
@@ -65,6 +67,7 @@ class RackCompiler {
     void addPluginCable(Id id, const model::Cable& c, int from);
     void pinPlugins();
     std::optional<int> outputOf(Id cable, const model::Cable& c, int from);
+    std::uint64_t patchAhead(int module) const;
     const json::Value* semanticSchema(host::Instance& plugin);
     void addEnvelope(Id id, const model::Envelope& env);
 
@@ -278,6 +281,39 @@ void RackCompiler::pinPlugins() {
             st.outPins = 2 + voices.size();
         }
     }
+}
+
+// What `module` plays from, as one number: another one, for a patch that is edited there
+// (RackNode::outPatches).
+std::uint64_t RackCompiler::patchAhead(int module) const {
+    std::vector<bool> heard(patch_.modules.size());
+    heard[static_cast<std::size_t>(module)] = true;
+    for (bool more = true; more;) {
+        more = false;
+        for (const rack::Patch::Cable& c : patch_.cables)
+            if (heard[static_cast<std::size_t>(c.to)] && !heard[static_cast<std::size_t>(c.from)])
+                heard[static_cast<std::size_t>(c.from)] = more = true;
+    }
+    std::uint64_t number = 0xcbf29ce484222325ULL;
+    const auto add = [&](std::uint64_t x) {
+        number = (number ^ x) * 0x100000001b3ULL;
+        number ^= number >> 29;
+    };
+    for (std::size_t m = 0; m < heard.size(); ++m)
+        if (heard[m]) {
+            const rack::Patch::Module& at = patch_.modules[m];
+            add(at.id);
+            add(at.bypass);
+            add(std::uint64_t{reinterpret_cast<std::uintptr_t>(at.instance)});
+        }
+    for (const rack::Patch::Cable& c : patch_.cables)
+        if (heard[static_cast<std::size_t>(c.to)]) {
+            for (const int x : {c.from, c.to}) add(patch_.modules[static_cast<std::size_t>(x)].id);
+            for (const int x : {c.output, c.index, int{c.param}, int{c.own}})
+                add(static_cast<std::uint64_t>(x));
+            add(std::bit_cast<std::uint64_t>(double(c.amount)));
+        }
+    return number;
 }
 
 const json::Value* RackCompiler::semanticSchema(host::Instance& plugin) {

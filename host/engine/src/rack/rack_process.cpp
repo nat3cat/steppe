@@ -209,6 +209,10 @@ void mixInputs(Plan& p, Node& n, SongClock song, std::uint32_t frames) SUPPLE_RT
         for (Edge::AuxLink& link : e.auxLinks)
             addLink(p, e, link, link.to == 0 ? in.l.data() : in.r.data(), frames);
     }
+    for (std::size_t k = 0; k < n.goneIn.size(); ++k) {
+        n.goneIn[k][0].run(n.rackIns[k].l.data(), frames);
+        n.goneIn[k][1].run(n.rackIns[k].r.data(), frames);
+    }
 }
 
 // Appends a host event as a short message, where it is one and there is room.

@@ -3,98 +3,17 @@
 // Edits of the audio that sounds under the playhead: no click, and none of it where the sound
 // stays.
 #include <doctest/doctest.h>
-#include <supple/engine/app.h>
-#include <supple/test/result.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <filesystem>
 #include <functional>
-#include <numbers>
 #include <string>
-#include <thread>
+#include <utility>
 #include <vector>
 
-#include "app_rig.h"
-#include "supple/audio/audio_file.h"
+#include "playback/playing_rig.h"
 
-using namespace supple;
-using namespace supple::engine;
-using namespace app_test;
-
-namespace {
-constexpr int kBlock = 240;
-constexpr std::int64_t kSecond = 48000;  // two beats
-
-// Slower than anything heard, so that every step in the output is an edit's.
-double wave(double seconds) { return 0.25 * std::cos(std::numbers::pi * seconds); }
-// Another take of it.
-double other(double seconds) {
-    return seconds < 0 ? 0 : 0.2 * std::sin(std::numbers::pi * seconds);
-}
-
-struct Playing : AppRig {
-    DummyBackend backend{
-        {.mode = DummyBackend::Mode::Manual, .captureFrames = 4 * kSecond, .midiPorts = {}}};
-    bool ahead = false;
-    ~Playing() { app->stopEngine(); }  // before its backend goes
-
-    std::string file(const char* name, double (*sound)(double)) {
-        const auto path = app->mediaDir() / name;
-        if (!std::filesystem::exists(path)) {
-            audio::AudioData data;
-            data.sampleRate = 48000;
-            data.channels.assign(1, std::vector<float>(std::size_t(8 * kSecond)));
-            for (std::size_t i = 0; i < data.channels[0].size(); ++i)
-                data.channels[0][i] = static_cast<float>(sound(double(i) / kSecond));
-            std::filesystem::create_directories(path.parent_path());
-            REQUIRE(audio::writeWav(path, data, {.format = audio::SampleFormat::Float32}));
-        }
-        return path.string();
-    }
-    void add(const char* track, double beat, double (*sound)(double) = wave,
-             const char* name = "wave.wav") {
-        auto args = json::Value::object({{"track", track}, {"position", beat}, {"length", 15}});
-        args["audio_file"] = file(name, sound);
-        run("item.add", args);
-    }
-    void play(const EngineOptions& options) {
-        ahead = options.anticipative;
-        REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = kBlock}, options));
-        run("transport.play");
-    }
-    void to(std::int64_t frame) {
-        for (auto left = frame / kBlock - backend.cycles(); left > 0;) {
-            if (ahead) REQUIRE(app->engine()->awaitRendered(4096));
-            const auto count = std::min<std::int64_t>(left, 4096 / kBlock);
-            backend.run(count);
-            left -= count;
-        }
-    }
-    // Until the plan of the last edit is what is rendered next. With a playrate that is prepared
-    // for a place further on.
-    void settle() {
-        for (int i = 0; i < 20000 && app->engineStatus().preparingAudio; ++i) {
-            app->tick();
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        REQUIRE_FALSE(app->engineStatus().preparingAudio);
-        if (!ahead) return;
-        const bool places = app->transport().playrate().effectiveRate != 1;
-        for (int i = 0; places && i < 60 && !app->engine()->awaitPlan(0.05); ++i)
-            to((backend.cycles() + 1) * kBlock);
-        REQUIRE(app->engine()->awaitPlan(10));
-    }
-    std::vector<float> stop() {
-        CHECK(app->engine()->processErrors() == 0);
-        app->stopEngine();
-        return backend.capture().channels[0];
-    }
-};
-const EngineOptions kExecutors[] = {
-    {.anticipative = false, .workers = 0}, {.workers = 0}, {.workers = 2}};
-}  // namespace
+using namespace playing_rig;
 
 TEST_CASE("an edit of the audio under the playhead makes no step" * doctest::description("rt")) {
     using Steps = std::vector<std::pair<const char*, const char*>>;

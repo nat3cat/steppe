@@ -1,0 +1,354 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "playback/route_change.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <limits>
+#include <vector>
+
+#include "playback/plan_carry.h"
+#include "rack/rack_node.h"
+
+namespace supple::engine::detail {
+namespace {
+
+constexpr std::size_t kNone = std::numeric_limits<std::size_t>::max();
+
+// What waits in a delay line goes on waiting in `to`. The frames of silence that this leaves before
+// it: where the way has become longer.
+template <class Line>
+std::int64_t carryWaiting(Line& to, Line& from) SUPPLE_RT {
+    if (to.length == from.length) {
+        std::swap(to.buf, from.buf);
+        to.pos = from.pos;
+        return 0;
+    }
+    to.takeFrom(from);
+    return std::max<std::int64_t>(to.length - from.length, 0);
+}
+
+// The edge that brought `edge`'s signal somewhere else in `from`: a strip moved into another
+// folder, a send to another track. Null: none did.
+Edge* elsewhere(Plan& from, const Edge& edge, NodeClass fromClass) SUPPLE_RT {
+    const auto& index = from.edgesBySource;
+    const auto source = [&](std::uint32_t e) SUPPLE_RT { return from.edges[e].fromId; };
+    auto it = std::partition_point(index.begin(), index.end(), [&](std::uint32_t e) SUPPLE_RT {
+        return source(e) < edge.fromId;
+    });
+    for (; it != index.end() && source(*it) == edge.fromId; ++it) {
+        Edge& was = from.edges[*it];
+        if (!was.midi && was.route == edge.route && was.tap == edge.tap &&
+            was.encode == edge.encode && (was.stage >= 0) == (edge.stage >= 0) &&
+            inClass(fromClass, from.nodes[was.to].live))
+            return &was;
+    }
+    return nullptr;
+}
+
+// Whether the edge treats its source as its predecessor did. (Levels move on their own.)
+bool bringsAlike(const Plan& to, const Edge& edge, const Plan& from, const Edge& was) SUPPLE_RT {
+    if (edge.mono != was.mono || edge.invert != was.invert || edge.encode != was.encode ||
+        edge.auxOnly != was.auxOnly || edge.mapped != was.mapped ||
+        (edge.mapped && !std::equal(std::begin(edge.map), std::end(edge.map), std::begin(was.map),
+                                    [](const auto& a, const auto& b)
+                                        SUPPLE_RT { return a[0] == b[0] && a[1] == b[1]; })) ||
+        (edge.stage >= 0 && edge.muted != was.muted))
+        return false;
+    if (edge.rackOut < 0) return true;
+    const Node &source = to.nodes[edge.from], &before = from.nodes[was.from];
+    return source.rack->outPatches[static_cast<std::size_t>(edge.rackOut)] ==
+           before.rack->outPatches[static_cast<std::size_t>(was.rackOut)];
+}
+
+void restart(std::array<RestartTail, 2>& tails, double rate, std::int64_t silent) SUPPLE_RT {
+    for (RestartTail& tail : tails) tail.restart(rate, true, silent);
+}
+
+// An edge that is new in a plan that plays on: what it brings has been playing, or is silent.
+void begin(Plan& to, Edge& edge, Edge* was) SUPPLE_RT {
+    const auto fill = [&](auto& line, bool& preserve, auto* waiting) SUPPLE_RT {
+        if (!waiting) return line.length;
+        preserve = true;
+        return carryWaiting(line, *waiting);
+    };
+    restart(edge.restartTails, to.rate,
+            fill(edge.delay, edge.preserveDelayOnLocate, was ? &was->delay : nullptr));
+    for (Edge::AuxLink& link : edge.auxLinks) {
+        MonoDelay* waiting = nullptr;
+        if (was)
+            for (Edge::AuxLink& other : was->auxLinks)
+                if (other.from == link.from && other.to == link.to) waiting = &other.delay;
+        link.restart.restart(to.rate, true, fill(link.delay, link.preserveDelayOnLocate, waiting));
+    }
+}
+
+// Where an edge that is gone brought `channel` of its signal, in the node that goes on; null where
+// that is gone too.
+FadingStep* placeOf(Node& n, const Node& old, const Edge& was, int channel, bool link) SUPPLE_RT {
+    const auto c = static_cast<std::size_t>(channel);
+    const auto in = [&](std::vector<FadingStep>& steps)
+                        SUPPLE_RT { return c < steps.size() ? &steps[c] : nullptr; };
+    if (was.stage >= 0) {
+        const Id fx = old.chain[static_cast<std::size_t>(was.stage)].fx;
+        const auto st = std::find_if(n.chain.begin(), n.chain.end(),
+                                     [&](const Stage& x) SUPPLE_RT { return x.fx == fx; });
+        return st == n.chain.end() ? nullptr : in(st->keyGone);
+    }
+    if (was.rackIn >= 0) {
+        if (!n.rack || !old.rack) return nullptr;
+        const auto& ids = n.rack->inIds;
+        const auto at = std::find(ids.begin(), ids.end(),
+                                  old.rack->inIds[static_cast<std::size_t>(was.rackIn)]);
+        return at == ids.end() || c > 1 ? nullptr
+                                        : &n.goneIn[static_cast<std::size_t>(at - ids.begin())][c];
+    }
+    return link || was.rackSend ? in(n.gone) : &n.goneEncoded[c];
+}
+
+// What `was` last brought, and the new plan lacks, fades out where it went.
+void end(Plan& to, Node& n, const Node& old, const Edge& was) SUPPLE_RT {
+    const std::uint32_t frames = FadingStep::framesAt(to.rate);
+    for (int c = 0; c < 2 && !was.auxOnly; ++c)
+        if (FadingStep* step = placeOf(n, old, was, c, false))
+            step->add(was.restartTails[static_cast<std::size_t>(c)].last, frames);
+    for (const Edge::AuxLink& link : was.auxLinks)
+        if (FadingStep* step = placeOf(n, old, was, link.to, true))
+            step->add(link.restart.last, frames);
+}
+
+template <class Steps>
+void carrySteps(Steps& to, const Steps& from) SUPPLE_RT {
+    std::copy_n(from.begin(), std::min(to.size(), from.size()), to.begin());
+}
+
+}  // namespace
+
+void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass) SUPPLE_RT {
+    const bool ran = old ? from.ran[old->live ? 1 : 0]
+                         : (inClass(fromClass, false) && from.ran[0]) ||
+                               (inClass(fromClass, true) && from.ran[1]);
+    if (old) {
+        n.goneEncoded = old->goneEncoded;
+        carrySteps(n.gone, old->gone);
+        for (Stage& st : n.chain)
+            for (const Stage& was : old->chain)
+                if (was.fx == st.fx) carrySteps(st.keyGone, was.keyGone);
+        for (std::size_t i = 0; n.rack && old->rack && i < n.goneIn.size(); ++i)
+            for (std::size_t k = 0; k < old->goneIn.size(); ++k)
+                if (old->rack->inIds[k] == n.rack->inIds[i]) n.goneIn[i] = old->goneIn[k];
+        for (const std::size_t ei : old->in) from.edges[ei].goesOn = false;
+    }
+    for (const std::size_t ei : n.in) {
+        Edge& edge = to.edges[ei];
+        const std::size_t oi = old ? matchInEdge(edge, n, from, *old) : kNoEdge;
+        if (oi == kNoEdge) {
+            // (One from a strip that is new too starts with it.)
+            if (ran && !edge.midi && !edge.preserveDelayOnLocate)
+                begin(to, edge, elsewhere(from, edge, fromClass));
+            continue;
+        }
+        Edge& was = from.edges[oi];
+        was.goesOn = true;
+        if (edge.midi) continue;
+        edge.tails = was.tails;
+        edge.restartTails = was.restartTails;
+        const bool longer = edge.delay.length != was.delay.length;
+        const std::int64_t silent = carryWaiting(edge.delay, was.delay);
+        edge.preserveDelayOnLocate = true;
+        const bool alike = bringsAlike(to, edge, from, was);
+        if (ran && (longer || !alike)) restart(edge.restartTails, to.rate, silent);
+        for (Edge::AuxLink& link : edge.auxLinks) {
+            const auto before = std::find_if(was.auxLinks.begin(), was.auxLinks.end(),
+                                             [&](const Edge::AuxLink& x) SUPPLE_RT {
+                                                 return x.from == link.from && x.to == link.to;
+                                             });
+            if (before == was.auxLinks.end()) {
+                if (ran) link.restart.restart(to.rate, true, link.delay.length);
+                continue;
+            }
+            link.tail = before->tail;
+            link.restart = before->restart;
+            const bool moves = link.delay.length != before->delay.length;
+            const std::int64_t gap = carryWaiting(link.delay, before->delay);
+            link.preserveDelayOnLocate = true;
+            if (ran && (moves || !alike)) link.restart.restart(to.rate, true, gap);
+        }
+        for (const Edge::AuxLink& link : was.auxLinks)
+            if (ran && std::none_of(edge.auxLinks.begin(), edge.auxLinks.end(),
+                                    [&](const Edge::AuxLink& x) SUPPLE_RT {
+                                        return x.from == link.from && x.to == link.to;
+                                    }))
+                if (FadingStep* step = placeOf(n, *old, was, link.to, true))
+                    step->add(link.restart.last, FadingStep::framesAt(to.rate));
+    }
+    if (!old || !ran) return;
+    for (const std::size_t ei : old->in)
+        if (const Edge& was = from.edges[ei]; !was.goesOn && !was.midi) end(to, n, *old, was);
+}
+
+namespace {
+
+// The stages of a chain that take what comes to `first` at once: a parallel group, or one alone.
+std::size_t unitEnd(const std::vector<Stage>& chain, std::size_t first) SUPPLE_RT {
+    std::size_t end = first + 1;
+    if (chain[first].group < 0) return end;
+    while (end < chain.size() && chain[end].group == chain[first].group) ++end;
+    return end;
+}
+
+// The unit of `was` that runs plug-ins of the one of `chain` in [first, end), by its first stage.
+std::size_t unitLike(const std::vector<Stage>& chain, std::size_t first, std::size_t end,
+                     const std::vector<Stage>& was) SUPPLE_RT {
+    for (std::size_t k = first; k < end; ++k)
+        for (std::size_t old = 0; old < was.size(); ++old)
+            if (was[old].fx == chain[k].fx)
+                return was[old].group < 0 ? old : static_cast<std::size_t>(was[old].group);
+    return kNone;
+}
+
+std::int64_t unitLatency(const std::vector<Stage>& chain, std::size_t first,
+                         std::size_t end) SUPPLE_RT {
+    std::int64_t most = 0;
+    for (std::size_t k = first; k < end; ++k) most = std::max(most, chain[k].latency);
+    return most;
+}
+
+bool playsAlike(const Stage& a, const Stage& b) SUPPLE_RT {
+    return a.fx == b.fx && a.instance == b.instance && a.latency == b.latency && a.os == b.os &&
+           a.osPad == b.osPad && std::equal(a.inPin, a.inPin + 2, b.inPin) &&
+           std::equal(a.outPin, a.outPin + 2, b.outPin) && a.inMore == b.inMore &&
+           a.auxOutPin == b.auxOutPin && a.keyPins == b.keyPins;
+}
+
+// Whether the last key of a stage is gone while it was heard: it hears itself from now on, or
+// nothing.
+bool losesKey(const Stage& st, const Stage& was, const Plan& from, const Node* old,
+              std::size_t at) SUPPLE_RT {
+    if (st.keyed || !was.keyed || !old) return false;
+    const auto sounds = [](const auto& tails) SUPPLE_RT {
+        return std::any_of(tails.begin(), tails.end(),
+                           [](const RestartTail& tail) SUPPLE_RT { return tail.last != 0; });
+    };
+    return std::any_of(was.keyGone.begin(), was.keyGone.end(),
+                       [](const FadingStep& step) SUPPLE_RT { return step.running(); }) ||
+           std::any_of(old->in.begin(), old->in.end(), [&](std::size_t ei) SUPPLE_RT {
+               const Edge& e = from.edges[ei];
+               return e.stage == static_cast<int>(at) && !e.midi && sounds(e.restartTails);
+           });
+}
+
+struct ChainPart {
+    std::vector<Stage>& stages;
+    std::vector<ChainStep>& end;
+};
+struct OldChainPart {
+    const std::vector<Stage>& stages;
+    const std::vector<ChainStep>& end;
+};
+template <class Part>
+auto& placeAt(Part& part, std::size_t k) SUPPLE_RT {
+    return k < part.stages.size() ? part.stages[k].steps : part.end;
+}
+
+// The step at a place of `to` is what came to the plug-in behind it last, less what now comes there
+// last was: nothing where nothing between them has changed. What a new plug-in changes is only
+// known at its first frame (Stage::arrives).
+void carryChain(ChainPart to, OldChainPart from, double rate, const Plan& plan,
+                const Node* keys) SUPPLE_RT {
+    std::size_t fed = 0;      // the place in `from` that had what comes to `k` now
+    std::int64_t silent = 0;  // the latency that has to fill before it comes
+    bool otherwise = false;   // it plays in another way than before
+    for (std::size_t k = 0;; k = unitEnd(to.stages, k)) {
+        const bool ends = k == to.stages.size();
+        const std::size_t end = ends ? k : unitEnd(to.stages, k);
+        const std::size_t at = ends ? from.stages.size() : unitLike(to.stages, k, end, from.stages);
+        auto& now = placeAt(to, k);
+        const auto& comes = placeAt(from, fed);
+        for (std::size_t c = 0; c < std::min(now.size(), comes.size()); ++c) {
+            // (What an earlier plan left to do behind the same plug-in is still to do.)
+            now[c] = comes[c];
+            if (at == fed) continue;
+            RestartTail& tail = now[c].tail;
+            tail.last = at == kNone ? comes[c].raw : placeAt(from, at)[c].tail.last;
+            tail.fade.set(tail.last - comes[c].raw, FadingStep::framesAt(rate));
+        }
+        for (ChainStep& step : now) {
+            if (otherwise)
+                step.tail.restart(rate, true, silent);
+            else if (silent > 0) {
+                step.tail.length = FadingStep::framesAt(rate);
+                step.tail.again = static_cast<std::uint32_t>(silent);
+            }
+        }
+        if (ends) return;
+        if (at != kNone) {
+            silent = 0;
+            otherwise = false;
+        }
+        if (at == kNone) {
+            to.stages[k].arrives = true;
+            silent += unitLatency(to.stages, k, end);
+            continue;
+        }
+        to.stages[k].arrives = from.stages[at].arrives;
+        fed = unitEnd(from.stages, at);
+        bool alike = fed - at == end - k;
+        for (std::size_t i = 0; alike && i < end - k; ++i)
+            alike = playsAlike(to.stages[k + i], from.stages[at + i]) &&
+                    !losesKey(to.stages[k + i], from.stages[at + i], plan, keys, at + i);
+        if (alike) continue;
+        otherwise = true;
+        silent = unitLatency(to.stages, k, end);
+    }
+}
+
+}  // namespace
+
+void carryChainSteps(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_RT {
+    if (n.rack || !from.ran[old.live ? 1 : 0]) return;
+    carrySteps(n.printSteps, old.printSteps);
+    if (!n.frozenAudio != !old.frozenAudio)
+        for (RestartTail& tail : n.printSteps) tail.restart(to.rate, true);
+    if (!n.frozenAudio && !old.frozenAudio)
+        carryChain({n.chain, n.chainEnd}, {old.chain, old.chainEnd}, to.rate, from, &old);
+    if (!n.inputChain.empty() && !old.inputChain.empty())
+        carryChain({n.inputChain, n.inputEnd}, {old.inputChain, old.inputEnd}, to.rate, from,
+                   nullptr);
+}
+
+void carryOutputs(Plan& to, const Plan& from, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
+    // The callback writes them where anything is live, else the renderer.
+    if (!inClass(toClass, to.split) || !inClass(fromClass, from.split) ||
+        !from.ran[from.nodes[from.mainMaster].live ? 1 : 0])
+        return;
+    to.outputSteps = from.outputSteps;
+    const bool alike =
+        std::equal(to.outputs.begin(), to.outputs.end(), from.outputs.begin(), from.outputs.end(),
+                   [&](const OutputTap& a, const OutputTap& b) SUPPLE_RT {
+                       return to.nodes[a.node].id == from.nodes[b.node].id && a.left == b.left &&
+                              a.right == b.right;
+                   });
+    if (alike) return;
+    std::array<float, std::tuple_size_v<decltype(to.outputSteps)>> steps{};
+    const auto add = [&](const OutputTap& o, const Node& master, float sign) SUPPLE_RT {
+        const auto put = [&](int c, float x) SUPPLE_RT {
+            if (c >= 0 && static_cast<std::size_t>(c) < steps.size())
+                steps[static_cast<std::size_t>(c)] += sign * x;
+        };
+        const auto [l, r] = master.played;
+        put(o.left, o.right < 0 ? 0.5f * (l + r) : l);
+        if (o.right >= 0) put(o.right, r);
+    };
+    for (const OutputTap& o : from.outputs) add(o, from.nodes[o.node], 1);
+    // (A master that is new begins with what comes to it.)
+    for (const OutputTap& o : to.outputs)
+        if (const Node* master = findNode(from, to.nodes[o.node].id)) add(o, *master, -1);
+    for (std::size_t c = 0; c < steps.size(); ++c)
+        to.outputSteps[c].add(steps[c], FadingStep::framesAt(to.rate));
+}
+
+}  // namespace supple::engine::detail
