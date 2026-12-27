@@ -302,7 +302,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `pooled` | boolean |  |  | false | Share the clips' MIDI with the items (pooled) instead of copying it |
+| `pooled` | boolean |  |  | false | Share the clips' MIDI with the items (pooled) instead of copying it; an item that needs controllers of its own still gets a copy |
 | `performance` | object |  |  |  | What history records; launch.commit fills it from the capture |
 | `performance.sample_rate` | number |  | ..1536000.0 |  |  |
 | `performance.start` | integer |  | 0.0..140737488355328.0 |  |  |

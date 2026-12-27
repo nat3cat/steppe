@@ -302,6 +302,7 @@ Poly pitch and gates play another track's instrument.
   - `pitch` pitch: Each voice's pitch: 0 is C4, 1 per octave. A mono pitch serves every voice.
   - `gate` gate: Rising to 0.5 starts a note; falling below 0.25 ends it.
   - `velocity` unipolar: Velocity at a gate's rise, 0 to 1; unconnected: MIDI velocity 96.
+  - `pressure` unipolar: Each held note's pressure, 0 to 1, sent as poly aftertouch; unconnected: none.
 - Knobs:
   - `channel` 1.0..16.0 = 1: The MIDI channel of new notes, 1 to 16.
 
