@@ -1797,6 +1797,11 @@ TEST_CASE("a project keeps the states its plug-ins have and those its steps name
         };
         CHECK(named(branched) == 7);
         CHECK(named(requireValue(parseProjectFile(serializeProjectFile(branched))).store) == 7);
+        // Main's steps too, which can be merged into the other branch: a file has them in one.
+        REQUIRE(branched.switchBranch("main"));
+        for (std::uint8_t b = 10; b < 15; ++b) step(branched, {b});
+        CHECK(named(branched) == 12);
+        CHECK(named(requireValue(parseProjectFile(serializeProjectFile(branched))).store) == 12);
     }
 
     // Of main alone no step runs again, and the budget is for what can be undone.

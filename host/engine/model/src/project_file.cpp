@@ -660,6 +660,8 @@ json::Value projectFileToJsonImpl(const VersionStore& store, bool history,
         dropUnusedStates(alone);
         return projectToJson(alone);
     }
+    // A step that took over earlier ones has the states that those name: the file has main's here.
+    head = saved.versions.at(main.head).session;
     json::Value doc = projectToJson(*head);
     auto section =
         json::Value::object({{"current", saved.current},
