@@ -759,23 +759,6 @@ void silence(const Plan& p, Id item, std::int64_t start, ItemLevel& level) {
     level.silentFade = std::max(1., std::round(0.005 * p.rate));
 }
 
-// Node::silence.
-void numberSilences(Plan& p, const Session& s) {
-    const auto add = [](std::uint64_t& hash, std::uint64_t value) {
-        hash = (hash ^ value) * 1099511628211u;  // FNV-1a's prime
-    };
-    for (const Id id : p.silenced.items) {
-        const model::Item* it = s.items.find(id);
-        const auto n = std::find_if(p.nodes.begin(), p.nodes.end(),
-                                    [&](const Node& node) { return it && node.id == it->track; });
-        if (n == p.nodes.end()) continue;
-        add(n->silence, id.n);
-        if (p.silenced.everywhere) continue;
-        add(n->silence, static_cast<std::uint64_t>(p.silenced.from));
-        add(n->silence, static_cast<std::uint64_t>(p.silenced.to));
-    }
-}
-
 // Take chains: the item's span, gain, pan and fades (applied after the chain).
 void prepareTakeSpans(Plan& p, const Session& s) {
     for (Node& n : p.nodes)
@@ -1177,7 +1160,6 @@ Status prepare(Plan& p, const Session& s) {
     solveLatencies(p);
     alignAutomation(p);
     prepareTakeSpans(p, s);
-    numberSilences(p, s);
     const SessionIndex index(s, p.silenced);
     SUPPLE_TRY(prepareItemAudio(p, s, index));
     prepareEvents(p, s, index);

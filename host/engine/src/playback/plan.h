@@ -407,11 +407,9 @@ struct Node {
     // (Edge::cutsHere).
     bool cutsItems = false;
     std::array<CutTail, 2> itemTails{};
-    // Which of a channel's items a recording silences, and where (Plan::silenced), as a number that
-    // changes with them. A plan with another one begins with a step in what the items add, which is
-    // taken off here.
-    std::uint64_t silence = 0;
-    std::array<RestartTail, 2> silenceTails{};
+    // Where a new plan plays other audio at the playhead, the step this leaves in what the items
+    // and the launched clip add is taken off here (smoothItemChanges).
+    std::array<RestartTail, 2> itemSteps{};
     int noteTarget = -1;  // chain index receiving note events
     double volumeDb = 0.0, pan = 0.0;
     double staticGain = 1;

@@ -453,7 +453,7 @@ class NodeBlock {
     void playItems() SUPPLE_RT;
     void silencePunch() SUPPLE_RT;
     void cutItems() SUPPLE_RT;
-    void smoothSilence() SUPPLE_RT;
+    void smoothItems() SUPPLE_RT;
     void trackMidi() SUPPLE_RT;
     void timelineMidi() SUPPLE_RT;
     void songMidi() SUPPLE_RT;
@@ -569,7 +569,8 @@ void NodeBlock::sumAuxLinks() SUPPLE_RT {
 // The audio items and launched clips, before the chain (not when stopped); a
 // master's into its own buffer.
 void NodeBlock::playItems() SUPPLE_RT {
-    postItems = node.postItems && node.hasItems();
+    postItems = node.postItems &&
+                (node.hasItems() || node.itemSteps[0].running() || node.itemSteps[1].running());
     if (postItems) node.items.clear(n);
     Stereo& itemsInto = postItems ? node.items : node.sum;
     // The clip launcher (ADR-0097): its audio, and how much of the
@@ -639,11 +640,13 @@ void NodeBlock::cutItems() SUPPLE_RT {
     fade(into.r, postItems ? nullptr : &node.preFx.r, node.itemTails[1]);
 }
 
-// The items play on where a recording begins or ends to silence them.
-void NodeBlock::smoothSilence() SUPPLE_RT {
-    if (node.postItems) return;
-    node.silenceTails[0].run(node.sum.l.data(), n, node.preFx.l.data());
-    node.silenceTails[1].run(node.sum.r.data(), n, node.preFx.r.data());
+// Where a new plan changed what plays: a master's items in their buffer, a channel's as what they
+// added to the sum.
+void NodeBlock::smoothItems() SUPPLE_RT {
+    if (node.postItems && !postItems) return;
+    Stereo& into = postItems ? node.items : node.sum;
+    node.itemSteps[0].run(into.l.data(), n, postItems ? nullptr : node.preFx.l.data());
+    node.itemSteps[1].run(into.r.data(), n, postItems ? nullptr : node.preFx.r.data());
 }
 
 // This block's events in the track's MIDI stream and on its bus. Notes still
@@ -904,7 +907,7 @@ bool NodeBlock::run() SUPPLE_RT {
     for (TakeChain& tc : node.takeChains)
         if (!processTake(p, node, tc, pos, n, transport, self, loop)) return false;
     silencePunch();
-    smoothSilence();
+    smoothItems();
     cutItems();
     if (!node.postItems) node.preFx.copyFrom(node.sum, n);
     for (std::size_t c = 0; c < node.preFxMore.size(); ++c)

@@ -186,6 +186,11 @@ as the effect's plug-in and isolation are the same.
 So an edit elsewhere in the project is not heard at all. A structural change, such as an effect put into a
 chain, switches at the block without a crossfade.
 
+**Audio items change without a click.** Where an item, a take or a launched clip that sounds at the playhead is
+gone, new or another in the new plan, the step this leaves in the track is taken off over 3 ms, before the effects
+(`smoothItemChanges`). One that goes on with the same frame of the same audio at the same level is not touched,
+whatever became of it: split, comped, or undone. Notes that lose their item get their note-offs.
+
 **An instance is pruned** when no session and no plan needs it any more. An effect whose plug-in was exchanged
 ends its old instance when the project changes, also while the engine is stopped. What a plug-in hasn't
 reported [is kept](session-plugins.md#state-it-changes-by-itself). An effect of an inactive take that can't say

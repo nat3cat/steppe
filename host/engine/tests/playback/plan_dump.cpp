@@ -542,15 +542,15 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   launchFadeFrames, arrangementGain, arrangementGains, launchBuf,
                                   launchReaders, launchSpares, launchWarm, clipVoices, clipWindow,
                                   postItems, itemShift, items, mix, silentFrom, silentTo, dropItems,
-                                  heard, restartTails, cutsItems, itemTails, silence, silenceTails,
-                                  noteTarget, volumeDb, pan, staticGain, panSettings, panCache,
-                                  type, mute, master, decodeInput, phaseInvert, mono, utility,
-                                  soloSilenced, postKeyed, postLinked, stageSlot, decoder, encoder,
-                                  fader, keyEncoder, keyFader, monitorInputs, tapeAuto, midiIn,
-                                  liveHeld, live, autoVolume, autoPan, autoMute, autoWidth,
-                                  autoPanLeft, autoPanRight, autoPanBoost, holdWidth, holdPanLeft,
-                                  holdPanRight, holdPanBoost, holdVolume, holdPan, vcas, postLink,
-                                  meterSlot, meterGeneration, meterPeak, meterSumSq] = n;
+                                  heard, restartTails, cutsItems, itemTails, itemSteps, noteTarget,
+                                  volumeDb, pan, staticGain, panSettings, panCache, type, mute,
+                                  master, decodeInput, phaseInvert, mono, utility, soloSilenced,
+                                  postKeyed, postLinked, stageSlot, decoder, encoder, fader,
+                                  keyEncoder, keyFader, monitorInputs, tapeAuto, midiIn, liveHeld,
+                                  live, autoVolume, autoPan, autoMute, autoWidth, autoPanLeft,
+                                  autoPanRight, autoPanBoost, holdWidth, holdPanLeft, holdPanRight,
+                                  holdPanBoost, holdVolume, holdPan, vcas, postLink, meterSlot,
+                                  meterGeneration, meterPeak, meterSumSq] = n;
     d.put(a, "id", n.id);
     d.put(a, "type", n.type);
     d.put(a, "master", n.master);
@@ -657,7 +657,6 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
     d.put(a, "dropItems", n.dropItems);
     d.put(a, "heard", n.heard);
     d.put(a, "cutsItems", n.cutsItems);
-    if (n.silence) d.put(a, "silence", n.silence);
     d.put(a, "noteTarget", n.noteTarget);
     d.put(a, "volumeDb", n.volumeDb);
     d.put(a, "pan", n.pan);
@@ -837,7 +836,7 @@ std::string dumpPlan(const Plan& p) {
                                   rateStretch, rateGlides, readsRecorded, recordedSpeeds, syncRate,
                                   timelines, previousTimelines, rateControl, preparedRateBoundary,
                                   rateHandDevice, rateSeekSequence, rateFromGeneration,
-                                  seekSequence, retimed, rateFromUnity, ratePrepared, rateOrigin,
+                                  seekSequence, retimes, rateFromUnity, ratePrepared, rateOrigin,
                                   rateDeviceMargin, rateBackendLatency, rateSourceAhead,
                                   rateSourceBehind, rateSwitchDevice, rateSafeDevice, rateHorizon,
                                   rateCrossHorizon, rateControlsChanged, scalarPublication,

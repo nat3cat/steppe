@@ -168,6 +168,7 @@ supple_add_library(engine
     src/playback/buffer_pool.cpp
     src/playback/chase.cpp
     src/playback/engine.cpp
+    src/playback/item_change.cpp
     src/playback/meters.cpp
     src/playback/metronome.cpp
     src/playback/mix_runtime.cpp
@@ -470,6 +471,7 @@ set(_engine_test_sources
   tests/playback/test_channel_links.cpp
   tests/playback/test_chase.cpp
   tests/playback/test_dsp.cpp
+  tests/playback/test_item_change.cpp
   tests/playback/test_item_edges.cpp
   tests/playback/test_meters.cpp
   tests/playback/test_native_engine.cpp

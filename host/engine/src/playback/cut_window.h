@@ -66,6 +66,7 @@ struct RestartTail {
         restarts = true;
         midway = playedOn;
     }
+    bool running() const noexcept SUPPLE_RT { return restarts || left > 0; }
     float at(float x) noexcept SUPPLE_RT {
         if (restarts) {
             restarts = false;

@@ -86,6 +86,7 @@ struct ItemLevel {
     double fadeInCurve = 0, fadeOutCurve = 0;
     // Where a recording silences it, in samples of its span, with a fade before and after.
     double silentFrom = HUGE_VAL, silentTo = HUGE_VAL, silentFade = 1;
+    friend bool operator==(const ItemLevel&, const ItemLevel&) = default;
 
     // The fades' gain `k` samples into a span of `length`.
     double fadeAt(double k, double length) const SUPPLE_RT {
