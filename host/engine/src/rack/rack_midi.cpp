@@ -1267,7 +1267,7 @@ void addRackMidi(Plan& p, Node& target, std::int64_t pos, std::uint32_t frames,
         const auto epoch = source.rack ? source.rack->midiEpoch : source.midiEpoch;
         const bool restarts = edge.midiEpoch != epoch || idle(edge);
         if (edge.midiRelease || restarts) endSend(p, target, edge, epoch, restarts);
-        if (idle(edge)) continue;
+        if (idle(edge) || p.waitsForPlace(source)) continue;
         const std::int64_t at = edge.midiClock + edge.delay.length;
         if (source.rack)
             queueNotesOut(target, edge,

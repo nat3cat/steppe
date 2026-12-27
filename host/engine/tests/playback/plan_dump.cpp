@@ -865,19 +865,19 @@ std::string dumpPlan(const Plan& p) {
                                   rateSwitchDevice, rateSafeDevice, rateHorizon, rateCrossHorizon,
                                   rateControlsChanged, scalarPublication, scalarHistory,
                                   requestedScalar, folds, passShifts, rate, smoothFrames, mix,
-                                  startSeconds, silenced, stood, ran, outputLatency, loopReach,
-                                  block, timeMap, warnings, clipPlayers, follow, gestureHolds,
-                                  projectDir, preparedSources, awaitsMedia, media, streams,
-                                  diskMiss, instances, graph, anyLive, heldLive, rendererNodes,
-                                  liveNodes, rendererGraph, liveGraph, rendererInstances,
-                                  liveInstances, heardInstances, modules, rendererModules,
-                                  liveModules, rendererMeterNodes, liveMeterNodes, meterNodes,
-                                  frontier, rateOutput, frontierRings, recordTaps, recordRings,
-                                  handAt, handEpoch, handContinuable, liveCarried, split, deviceIn,
-                                  deviceInChannels, deviceRecording, cutAhead, cut, recordsPlayback,
-                                  hardwareMidi, midiInputsSettings, midiOutputsSettings,
-                                  hardwareLead, hardwareLeadBase, deviceMidi, deviceMidiOffset,
-                                  processedInputs, processErrors] = p;
+                                  startSeconds, silenced, stood, ran, placing, outputLatency,
+                                  loopReach, block, timeMap, warnings, clipPlayers, follow,
+                                  gestureHolds, projectDir, preparedSources, awaitsMedia, media,
+                                  streams, diskMiss, instances, graph, anyLive, heldLive,
+                                  rendererNodes, liveNodes, rendererGraph, liveGraph,
+                                  rendererInstances, liveInstances, heardInstances, modules,
+                                  rendererModules, liveModules, rendererMeterNodes, liveMeterNodes,
+                                  meterNodes, frontier, rateOutput, frontierRings, recordTaps,
+                                  recordRings, handAt, handEpoch, handContinuable, liveCarried,
+                                  split, deviceIn, deviceInChannels, deviceRecording, cutAhead, cut,
+                                  recordsPlayback, hardwareMidi, midiInputsSettings,
+                                  midiOutputsSettings, hardwareLead, hardwareLeadBase, deviceMidi,
+                                  deviceMidiOffset, processedInputs, processErrors] = p;
     Dump d;
     Names names;
     for (const Node& n : p.nodes) {

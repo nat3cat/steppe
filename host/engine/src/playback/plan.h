@@ -694,6 +694,13 @@ struct Plan {
     std::array<std::int64_t, 2> stood{};
     // Whether each has processed one since it was placed anew: only what was heard can step.
     std::array<bool, 2> ran{};
+    // The transport has moved and the callback's live nodes wait for their place. Those that nobody
+    // is heard through start anew there, and what they still play until then reaches no other strip
+    // and no device. The callback's own: the renderer asks of its own nodes only.
+    bool placing = false;
+    bool waitsForPlace(const Node& source) const SUPPLE_RT {
+        return source.live && !source.heard && placing;
+    }
     // Where the song is in a block of an executor's nodes.
     SongClock songAt(std::int64_t pos, bool playing, bool live) const SUPPLE_RT {
         return {pos, playing, stood[live ? 1 : 0]};

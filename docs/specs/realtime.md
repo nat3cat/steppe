@@ -180,10 +180,13 @@ has them (`PlayerControls`), and effects and delays ring on, with what the song 
 still had on its way there in a delayed send doesn't arrive. Faders, pans, wet levels and bypasses glide to where
 their envelopes have them at the new position. Such a strip therefore doesn't equal the render from the new
 position until its tails have ended (`host/engine/tests/realtime/test_realtime_played.cpp` and
-`test_realtime_played_racks.cpp`). Two rules more:
+`test_realtime_played_racks.cpp`). Three rules more:
 
 - **What keeps time with the song in such a rack begins again with it:** its clocks and sequencers, but not what
   was played into them ([a module's state](rack.md#a-modules-state)).
+- **What nobody is heard through begins again only where the song goes on.** The renderer needs a while to get there. What
+  such a strip in the callback plays by itself until then reaches no other strip and no device (`Plan::placing`), or it
+  would be heard twice.
 - **What is recorded equals the render.** While a master or a rack's Out is being recorded, every strip and rack
   starts afresh and nothing fades. If a strip rang on before such a recording, it is reset once as the song starts.
 

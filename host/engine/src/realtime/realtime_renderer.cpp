@@ -343,6 +343,7 @@ void Engine::Impl::RenderLoop::pass() {
 void Engine::Impl::RenderLoop::publishPlaced() {
     auto& rendered = e_.shared_.rendered;
     if (placed_ == seen_) return;
+    step(PassStep::Placed);
     placed_ = seen_;
     rendered.epochStart_.store(rx_.epochStart_);
     rendered.renderedStream_.store(rx_.stream_, std::memory_order_release);

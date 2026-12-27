@@ -611,6 +611,7 @@ void HardwareMidiRuntime::collectRoute(Plan& plan, HardwareRoute& route, std::si
                                        bool playing) SUPPLE_RT {
     RouteState& state = routes_[slot];
     Node& source = plan.nodes[route.source];
+    if (plan.waitsForPlace(source)) return;
     const auto* rack = source.rack && route.rackNotes >= 0
                            ? &source.rack->notesOut[static_cast<std::size_t>(route.rackNotes)]
                            : nullptr;

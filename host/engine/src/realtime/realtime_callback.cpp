@@ -1031,6 +1031,7 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
     detail::claimRackModules(p.liveModules, self);
     startFree(lx.processing_, &p.liveInstances, self);  // let go by the renderer
     bool playing = wantNow() && !placing;
+    p.placing = placing;
     // What is recorded of the live nodes equals the render from here: nothing of
     // what rang on since the last cut.
     if (playing && lx.stream_ == 0 && lx.rangOn_ && recordsPlayback(&p))
@@ -1113,8 +1114,7 @@ bool Engine::Impl::placeLive(detail::Plan& p) SUPPLE_RT {
     } else {
         Cut cut = cutFor(&p, wantNow());
         if (cut == Cut::RingOn && !lx.ringsOn_) cut = Cut::Afresh;
-        // Once more: until it is reset here, a strip nobody is heard through could still send to
-        // one that rings on (an arpeggiator holding the song's notes).
+        // Once more, for a strip that somebody is heard through only since the transport moved.
         if (cut == Cut::RingOn) detail::endSong(p, NodeClass::Live);
         relocateOwn(lx, NodeClass::Live, cut);
     }

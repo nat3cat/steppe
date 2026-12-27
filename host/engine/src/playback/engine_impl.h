@@ -1016,8 +1016,9 @@ struct Engine::Impl {
             // The renderer is about to render a block it holds for nothing before.
             Hook rendererUnheld;
             // Where the renderer is in a pass: at its beginning; it has read the transport and
-            // picked a plan; it has gone to a new epoch with that plan and has yet to hand it over.
-            enum class PassStep { Begins, Picked, Placing };
+            // picked a plan; it has gone to a new epoch with that plan and has yet to hand it over;
+            // it has, and has yet to publish the epoch.
+            enum class PassStep { Begins, Picked, Placing, Placed };
             struct {
                 void (*call)(void*, PassStep) = nullptr;
                 void* context = nullptr;

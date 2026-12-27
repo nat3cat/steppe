@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -737,6 +738,91 @@ TEST_CASE("played: a strip's controllers, the song's told from the player's") {
     const auto omni = back();
     CHECK(std::find(omni.begin(), omni.end(), Message{0xb0, 64, 90}) != omni.end());
     CHECK(omni.size() == all.size());
+}
+
+TEST_CASE("played: what starts anew where the song goes on isn't heard until then" *
+          doctest::description("rt")) {
+    // A generator that begins a note every 9600 frames plays into an instrument that somebody plays
+    // and into a device. Nobody is heard through its own strip, so it starts anew where the song
+    // goes on. With rendering ahead that waits for the renderer, longer here than the generator for
+    // its next note, which would be heard once more than where nothing waits.
+    const model::Session base = keyboardSession();
+    model::EditTxn t(base, base.version + 1);
+    const Id made = engine_fixture::addChannel(t);
+    engine_fixture::addFx(t, made, engine_fixture::fxOf("com.suppleaudio.test.note-gen"));
+    for (const auto& e : base.fx)
+        t.modify<model::FxInstance>(
+            e.id, [](model::FxInstance& fx) { fx.plugin.id = "com.suppleaudio.test.midi-state"; });
+    for (const auto& e : base.tracks) {
+        if (e.value->name != "Keys") continue;
+        model::Route send;
+        send.from.track = made;
+        send.midi = model::MidiRouting{};
+        send.to.track = e.id;
+        t.create(send);
+        send.to = {};
+        send.to.midiDevice = "Synth";
+        t.create(send);
+    }
+    const model::Session session = t.commit().value();
+    for (EngineOptions options : kExecutors)
+        for (const int what : {0, 1, 2, 3}) {
+            const bool stops = what % 2;
+            options.smoothTransport = what < 2;  // or everything starts anew
+            INFO("anticipative " << options.anticipative << ", stops " << stops << ", smooth "
+                                 << options.smoothTransport);
+            DummyBackend::Options device = keyboard({}, 96000);
+            device.midiOutputPorts = {"Synth"};
+            // The renderer asks it until the engine is gone.
+            struct Between {
+                DummyBackend* device = nullptr;
+                std::atomic<bool> armed{false};
+                std::atomic<bool> done{false};
+            } between;
+            engine_fixture::ManualRig rig{
+                options,
+                {.sampleRate = 48000, .blockSize = kBlock, .midiInputs = true, .midiOutputs = true},
+                device};
+            between.device = &rig.backend;
+            using PassStep = EngineTestAccess::PassStep;
+            EngineTestAccess::whileItMoves(
+                rig.engine,
+                [](void* context, PassStep at) {
+                    auto& b = *static_cast<Between*>(context);
+                    if (at != PassStep::Placed || !b.armed.load() || b.done.load()) return;
+                    b.device->run(9600 / kBlock + 5);
+                    b.done.store(true);
+                    b.done.notify_one();
+                },
+                nullptr, &between);
+            REQUIRE(rig.engine.load(session));
+            REQUIRE(rig.engine.awaitPlan());
+            rig.engine.play();
+            rig.backend.run(1);
+            runFrames(rig.engine, rig.backend, options, 20000, kBlock);
+            between.armed = options.anticipative;
+            between.done = !options.anticipative;
+            const std::int64_t moved = rig.backend.cycles() * kBlock;
+            if (stops)
+                rig.engine.pause();
+            else
+                rig.engine.seek(0.25);
+            between.done.wait(false);
+            runFrames(rig.engine, rig.backend, options, 6400, kBlock);
+            int began = 0;
+            for (const auto& e : rig.backend.midiCapture())
+                began += e.frame >= moved + kBlock && (e.event.bytes[0] & 0xf0) == 0x90;
+            const auto& heard = rig.backend.capture().channels[0];
+            for (std::int64_t frame = moved + kBlock; frame < rig.backend.cycles() * kBlock;
+                 ++frame)
+                began += heard[std::size_t(frame)] != 0 && heard[std::size_t(frame) - 1] == 0;
+            // In the device and in the instrument, whose note goes on until the reset where nothing
+            // rings on.
+            CHECK(began == (!options.anticipative ? 0 : options.smoothTransport ? 2 : 1));
+            CHECK(heard[std::size_t(rig.backend.cycles() * kBlock) - 1] == 0);
+            CHECK(rig.engine.processErrors() == 0);
+            rig.engine.stop();
+        }
 }
 
 TEST_CASE("played: what is held on a keyboard that is gone is let go of" *
