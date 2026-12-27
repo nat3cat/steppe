@@ -859,6 +859,7 @@ Registry laterRegistry(double seconds = kAnswerSeconds) {
                                 .seconds = seconds,
                                 .finish = [](json::Value& out, Context& notes) {
                                     out["finished"] = true;
+                                    out["inline_audio"] = json::Value::array();
                                     notes.warn("toy.finished", "the rest was added");
                                 }});
     };
@@ -891,7 +892,8 @@ TEST_CASE("a command that hands its work to a job is answered when that ends") {
     CHECK(answers.empty());  // it is told on the model thread
     dispatcher.flushJobEvents();
     REQUIRE(answers.size() == 1);
-    CHECK(requireValue(answers.back()) == obj(R"({"count":7,"finished":true,"warnings":[
+    CHECK(requireValue(answers.back()) ==
+          obj(R"({"count":7,"finished":true,"inline_audio":[],"warnings":[
         {"code":"toy.slow","message":"counting takes long","path":""},
         {"code":"toy.finished","message":"the rest was added","path":""}]})"));
     CHECK_FALSE(dispatcher.nextAnswerDue());
@@ -949,7 +951,14 @@ TEST_CASE("a command that takes too long is answered with the job that goes on w
     dispatcher.flushJobEvents();
     REQUIRE(rest);
     CHECK(*requireValue(*rest).find("status") == "done");
-    CHECK(*requireValue(*rest).find("result") == obj(R"({"count":7})"));
+    const auto whole = [](const json::Value& job) {
+        CHECK(*job.find("result") == obj(R"({"count":7,"finished":true})"));
+        CHECK(job.find("inline_audio"));
+        CHECK(*job.find("warnings")->at(0).find("code") == "toy.finished");
+    };
+    whole(requireValue(*rest));
+    whole(requireValue(call(dispatcher, "job.get", obj(R"({"job":"jb_1"})"))));
+    whole(requireValue(call(dispatcher, "job.wait", obj(R"({"job":"jb_1"})"))));
     CHECK(requireValue(*rest).find("timeout_clamped_s")->asDouble() == kMaxWaitSeconds);
     // One that has no such job, and one whose time is over.
     CHECK(

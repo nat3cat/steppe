@@ -91,7 +91,9 @@ void addRegistryCommands(Registry& registry) {
 }
 
 Result<json::Value> jobStatus(const JobArgs& args, Context& ctx) {
-    return ctx.service<JobManager>().status(args.job);
+    auto status = ctx.service<JobManager>().status(args.job);
+    if (status) ctx.service<Dispatcher>().finishResult(*status, ctx);
+    return status;
 }
 
 Result<json::Value> jobWait(const WaitArgs& args, Context& ctx) {
@@ -116,6 +118,7 @@ Result<json::Value> jobWait(const WaitArgs& args, Context& ctx) {
         if (!status) return status;
         const double left = std::chrono::duration<double>(until - Clock::now()).count();
         if (*status->find("status") != "running" || left <= 0) {
+            ctx.service<Dispatcher>().finishResult(*status, ctx);
             finish(*status, ctx);
             return status;
         }

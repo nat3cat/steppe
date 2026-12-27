@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/cmd/bus.h>
 #include <supple/diagctx/commands.h>
+#include <supple/json/get.h>
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -220,17 +221,37 @@ Result<json::Value> Dispatcher::laterAnswer(Waiting& waiting,
         auto status = jobs_.status(later.job);
         if (!status) return status;
         answer = std::move(*status);
-        if (later.answer == Later::Answer::Result)
+        if (later.answer == Later::Answer::Result) {
+            if (later.finish) {
+                std::erase_if(unfinished_, [&](const auto& left) {
+                    return !jobs_.status(left.first);  // forgotten
+                });
+                unfinished_.insert_or_assign(later.job, later.finish);
+            }
             notes.warn("job.running",
                        "this takes longer than a call may: " + later.job +
                            " goes on with it. job.wait waits for it and then has the result; "
                            "job.cancel stops it",
                        "/job");
+        } else {
+            finishResult(answer, notes);
+        }
     }
     if (later.finish && (outcome || later.answer == Later::Answer::Status))
         later.finish(answer, notes);
     appendWarnings(answer, notes.warnings());
     return answer;
+}
+void Dispatcher::finishResult(json::Value& status, Context& notes) const {
+    constexpr std::string_view kAudio = "inline_audio";
+    const auto left = unfinished_.find(json::text(status, "job"));
+    if (left == unfinished_.end() || json::text(status, "status") != "done") return;
+    json::Value& result = status["result"];
+    left->second(result, notes);
+    if (const auto* audio = result.find(kAudio)) {
+        status[kAudio] = *audio;
+        result.asObject().erase(kAudio);
+    }
 }
 void Dispatcher::post(std::string label, std::function<Status()> work, PostKind kind) {
     {
