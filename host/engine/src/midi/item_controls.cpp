@@ -149,6 +149,27 @@ std::vector<midi::Control> letGo(const std::vector<midi::Control>& held) {
     return out;
 }
 
+LoopEnds loopEnds(const midi::Sequence& seq) {
+    LoopEnds out;
+    HeardControls played;
+    MovedControls atStart, atEnd;
+    for (const midi::Control& c : seq.controls) {
+        const bool rests = resetsControllers(c) || RestingControllers::atRest(controlEvent(c).midi);
+        const bool end = c.tick >= seq.length;
+        if (rests && (end || c.tick <= 0)) out.ofItem.add(c);
+        if (end) {
+            if (rests) atEnd.add(c);
+            continue;
+        }
+        if (c.tick <= 0) atStart.add(c);
+        played.hear(c);
+    }
+    if (!atEnd.any()) return out;
+    for (const midi::Control& c : letGo(played.held()))
+        if (atEnd.moves(c) && !atStart.moves(c)) out.ofPass.push_back(c);
+    return out;
+}
+
 std::vector<midi::Control> changed(const std::vector<midi::Control>& from,
                                    const std::vector<midi::Control>& to) {
     const Groups was = groupsOf(from), is = groupsOf(to);

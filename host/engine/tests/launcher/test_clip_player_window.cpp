@@ -146,6 +146,34 @@ TEST_CASE("a clip's performance commits as it sounded, whatever its window cuts"
     }
 }
 
+TEST_CASE("each pass of a clip lets go of what its content lets go of at its end") {
+    // As a take is that was recorded with the pedal still down.
+    midi::Sequence seq = content();
+    seq.controls = {{1920, Kind::CC, 0, 64, 127}, {3840, Kind::CC, 0, 64, 0}};
+    for (const Window& w : {Window{"over and over", 4, {}}, Window{"looped", 4, {true, 0, 4}},
+                            Window{"looped within the period", 8, {true, 0, 4}},
+                            Window{"looped, and a part", 6, {true, 0, 4}}}) {
+        CAPTURE(w.name);
+        Project p;
+        addClip(p, w, seq);
+        const Sound clip = sounds(p, 40, played(4, 28));
+        const auto down = [&](double beat) {
+            return clip[1].at(static_cast<std::size_t>(beat * kBeat)) != 0;
+        };
+        for (const double pass : {4.0, 4 + w.length}) {
+            CHECK_FALSE(down(pass + 1));
+            CHECK(down(pass + 3));
+            CHECK_FALSE(down(pass + 4.5));
+        }
+        CHECK_FALSE(down(29));
+        // What a performance is laid as.
+        commit(p, 4, 28);
+        const Sound laid = sounds(p, 40);
+        CHECK(apart(clip, laid, 4, 28) == 28);
+        CHECK(laid[1].at(static_cast<std::size_t>(29 * kBeat)) == 0);
+    }
+}
+
 TEST_CASE("each pass of a clip's loop strikes the notes its window begins inside") {
     // Beats 1.25 to 2.75 of the content over a period of four: no item plays such a loop, so the
     // passes are written out here.

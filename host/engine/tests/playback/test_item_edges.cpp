@@ -96,6 +96,17 @@ midi::Sequence pedalled(std::vector<midi::Control> controls, std::int64_t beats 
     return out;
 }
 
+// Where the track of the only item moves controller `number`, in beats, and to what.
+using Moved = std::vector<std::pair<double, int>>;
+Moved movesOf(const model::Session& s, int number) {
+    Moved out;
+    for (const auto& e : detail::compileTrackEvents(s, s.items.begin()->value->track, 0, 48000))
+        if (e.event.kind == host::Event::Kind::Midi && (e.event.midi[0] & 0xf0) == 0xb0 &&
+            e.event.midi[1] == number)
+            out.emplace_back(static_cast<double>(e.sample) / 24000, e.event.midi[2]);
+    return out;
+}
+
 // What the only item of `s` plays, as the commands write it down.
 midi::Sequence writtenDown(const model::Session& s) {
     const model::Item& item = *s.items.begin()->value;
@@ -250,6 +261,53 @@ TEST_CASE("a looped item may begin before its source: it begins in the pass befo
         checkAlike(slipped, within, 0);
         CHECK((writtenDown(slipped) == writtenDown(within)));
     }
+}
+
+TEST_CASE("each pass of a loop lets go of what its source lets go of at its end") {
+    // As it is recorded with the pedal still down: that comes up where the take ends.
+    Song song{.controls = {{1920, ControlKind::CC, 0, 64, 127}, {3840, ControlKind::CC, 0, 64, 0}},
+              .length = 8,
+              .source = 4 * 960,
+              .looped = true};
+    CHECK(movesOf(songSession(song), 64) == Moved{{2, 127}, {4, 0}, {6, 127}, {8, 0}});
+    // An item that ends or begins within a pass.
+    song.length = 7;
+    CHECK(movesOf(songSession(song), 64) == Moved{{2, 127}, {4, 0}, {6, 127}, {7, 0}});
+    song.length = 5;
+    CHECK(movesOf(songSession(song), 64) == Moved{{2, 127}, {4, 0}});
+    song.offset = 3;
+    CHECK(movesOf(songSession(song), 64) == Moved{{0, 127}, {1, 0}, {3, 127}, {5, 0}});
+    song.offset = 5;
+    CHECK(movesOf(songSession(song), 64) == Moved{{0, 0}, {1, 127}, {3, 0}});
+    // What lies further behind the loop's end is never heard, but it is let go of all the same.
+    song.offset = 0;
+    song.length = 8;
+    song.controls[1].tick = 5000;
+    CHECK(movesOf(songSession(song), 64) == Moved{{2, 127}, {4, 0}, {6, 127}, {8, 0}});
+    const std::vector<midi::Control> want{{1920, ControlKind::CC, 0, 64, 127},
+                                          {3840, ControlKind::CC, 0, 64, 0},
+                                          {5760, ControlKind::CC, 0, 64, 127},
+                                          {7680, ControlKind::CC, 0, 64, 0}};
+    CHECK((writtenDown(songSession(song)).controls == want));
+    // Its pieces do so too, wherever it is split.
+    const auto whole = songSession(song);
+    for (const double at : {2.5, 4.0, 5.0, 6.5}) {
+        CAPTURE(at);
+        model::EditTxn t(whole, 2);
+        REQUIRE(model::splitItem(t, whole.items.begin()->id, at));
+        CHECK(movesOf(t.commit().value(), 64) == movesOf(whole, 64));
+    }
+}
+
+TEST_CASE("a pedal that a loop holds from its end into its beginning stays down there") {
+    Song song{.controls = {{0, ControlKind::CC, 0, 64, 127}, {3840, ControlKind::CC, 0, 64, 0}},
+              .length = 8,
+              .source = 4 * 960,
+              .looped = true};
+    CHECK(movesOf(songSession(song), 64) == Moved{{0, 127}, {4, 127}, {8, 0}});
+    // Where the next pass would lift it, the last one does as it ends.
+    song.controls = {{0, ControlKind::CC, 0, 64, 0}, {2880, ControlKind::CC, 0, 64, 127}};
+    CHECK(movesOf(songSession(song), 64) == Moved{{0, 0}, {3, 127}, {4, 0}, {7, 127}, {8, 0}});
 }
 
 TEST_CASE("the commands that write down what an item plays write its edges' controllers") {

@@ -96,6 +96,8 @@ part as its notes do (`placeControls`):
 - **It ends with letting go of what its source would let go of later**, a pedal, a bend or a pressure whose way back was
   cut off, so that it doesn't hold what plays next. What the source itself leaves away from rest stays, since it may be
   meant for the next item.
+- **Each pass of a loop lets go of what the source lets go of as it ends**, as a take does that was recorded with the pedal
+  down, also in a launched clip. A pedal that the next pass puts down right there stays down.
 - **Where two items meet, only what differs is sent** (`joinEdges`). The pieces of an item that was split play as it did,
   under one pedal and with one program change. An item doesn't let go of what another has moved since.
 
