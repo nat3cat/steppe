@@ -243,11 +243,9 @@ class VersionStore {
                                  std::vector<Id> created, std::uint64_t timeMs = 0);
 
     // Model-thread metadata completion: no version, revision or undo step.
-    // Drop if branch no longer has an item using the expected media. Update
-    // every stored version with that id and file identity; leased snapshots
-    // remain immutable.
-    bool updateMediaHash(Id id, const MediaSource& expected, std::string_view hash,
-                         std::string_view branch);
+    // Drop if branch no longer has an item using the file. Update every stored version that has
+    // it, whatever a merge called its source there; leased snapshots remain immutable.
+    bool updateMediaHash(const MediaSource& file, std::string_view hash, std::string_view branch);
 
     bool canUndo() const;
     bool canRedo() const;
@@ -379,6 +377,9 @@ class VersionStore {
 // `media` with the hashes that `known` has of the same files, where it has none. A recording's
 // arrives after the edit that added it.
 IdMap<MediaSource> withKnownHashes(IdMap<MediaSource> media, const IdMap<MediaSource>& known);
+
+// Whether a source of `media` is this file, by all but its hash.
+bool hasMediaFile(const IdMap<MediaSource>& media, const MediaSource& file);
 
 // Rewrites every JSON string equal to a remapped ID (used for replayed
 // arguments): IDs have a unique textual form, so exact string matches are IDs.

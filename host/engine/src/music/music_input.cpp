@@ -214,7 +214,7 @@ void keepInputHash(EngineApp& host, const Request& work) {
         return;
     }
     const std::string branch(host.versions().branch());
-    if (host.history().store().updateMediaHash(*work.inputMedia, *media, hash, branch))
+    if (host.history().store().updateMediaHash(*media, hash, branch))
         host.emit("session.changed",
                   json::Value::object(
                       {{"version", host.versions().headVersion(branch)}, {"branch", branch}}));

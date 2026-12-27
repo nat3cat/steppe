@@ -613,8 +613,8 @@ TEST_CASE("music material: a recording is material as soon as it is there") {
             auto result = r.run("music.write", json::writeCompact(args));
             if (job) {
                 if (arrives)
-                    REQUIRE(r.app->history().store().updateMediaHash(recording.id, *recording.value,
-                                                                     hash, "main"));
+                    REQUIRE(
+                        r.app->history().store().updateMediaHash(*recording.value, hash, "main"));
                 hold.finish();
                 result = r.run("job.wait", json::writeCompact(result));
                 REQUIRE(result["status"] == "done");

@@ -1238,7 +1238,7 @@ TEST_CASE("media hash completion preserves snapshots, revisions, caches and open
     const auto history = vs.history().size();
     const std::string hash = "sha256:" + std::string(64, 'a');
     CHECK(vs.retainedBytes() == VersionStoreAccountingTest::recount(vs));
-    CHECK(vs.updateMediaHash(source, media, hash, "main"));
+    CHECK(vs.updateMediaHash(media, hash, "main"));
     CHECK(vs.nextVersion() == next);
     CHECK(vs.history().size() == history);
     CHECK(vs.canRedo());
@@ -1262,7 +1262,7 @@ TEST_CASE("media hash completion preserves snapshots, revisions, caches and open
     CHECK(vs.head()->media.find(source)->hash == hash);
     REQUIRE(vs.undo());  // remove the record step
     CHECK(vs.retainedBytes() == VersionStoreAccountingTest::recount(vs));
-    CHECK_FALSE(vs.updateMediaHash(source, media, hash, "main"));
+    CHECK_FALSE(vs.updateMediaHash(media, hash, "main"));
     // An import can have already populated the head while the recording job
     // was pending. Its older stored version still needs the same completion.
     VersionStore imported(*snapshot);
@@ -1271,7 +1271,7 @@ TEST_CASE("media hash completion preserves snapshots, revisions, caches and open
     auto knownSession = requireValue(known.commit());
     REQUIRE(
         imported.commit(std::move(knownSession), {"import", "test", {}, {}}, known.changes(), {}));
-    CHECK(imported.updateMediaHash(source, media, hash, "main"));
+    CHECK(imported.updateMediaHash(media, hash, "main"));
     CHECK(imported.version(recordVersion)->session->media.find(source)->hash == hash);
 }
 
@@ -1313,7 +1313,7 @@ TEST_CASE("history budget preserves leases of snapshots replaced by media hash c
     const auto recorded = requireValue(vs.commit(std::move(session), {"record", "test", {}, {}},
                                                  recording.changes(), recording.created()));
     auto lease = vs.pin(recorded);
-    REQUIRE(vs.updateMediaHash(source, media, "sha256:" + std::string(64, 'a'), "main"));
+    REQUIRE(vs.updateMediaHash(media, "sha256:" + std::string(64, 'a'), "main"));
     run(vs, {inv("track.set", R"({"track":"tr_1","name":"renamed"})")});
     REQUIRE(vs.version(recorded));
     CHECK(lease->media.find(source)->hash.empty());

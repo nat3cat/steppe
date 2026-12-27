@@ -31,8 +31,7 @@ void RecordingHashes::start(model::Id source, RecordedTake take) {
     auto reader = std::make_shared<Reader>(take.file);
     std::erase_if(readers_, [](const auto& weak) { return weak.expired(); });
     readers_.push_back(reader);
-    Job job{source,
-            *history_.head().media.find(source),
+    Job job{*history_.head().media.find(source),
             std::move(take),
             history_.versions().branch(),
             app_.projectGeneration(),
@@ -96,7 +95,7 @@ fs::path RecordingHashes::fileOf(const Job& job, const model::Session& session) 
 // meanwhile, and then it is written again at the new place.
 void RecordingHashes::finish(Job job) {
     const auto head = history_.versions().head(job.branch);
-    if (!head || !head->media.find(job.source)) return;
+    if (!head || !model::hasMediaFile(head->media, job.expected)) return;
     const fs::path file = fileOf(job, *head);
     app_.startJob([this, job = std::move(job), file](StopToken stop) mutable {
         if (stop.stop_requested()) return;
@@ -120,14 +119,13 @@ void RecordingHashes::finish(Job job) {
             [this, job = std::move(job), file, written = std::move(written)]() mutable -> Status {
                 if (app_.projectGeneration() != job.generation) return okStatus();
                 const auto now = history_.versions().head(job.branch);
-                if (!now || !now->media.find(job.source)) return okStatus();
+                if (!now || !model::hasMediaFile(now->media, job.expected)) return okStatus();
                 if (fileOf(job, *now) != file) {
                     finish(std::move(job));
                     return okStatus();
                 }
                 SUPPLE_TRY(written);
-                if (history_.store().updateMediaHash(job.source, job.expected, job.hash,
-                                                     job.branch))
+                if (history_.store().updateMediaHash(job.expected, job.hash, job.branch))
                     env_.emit("session.changed",
                               json::Value::object(
                                   {{"version", history_.versions().headVersion(job.branch)},

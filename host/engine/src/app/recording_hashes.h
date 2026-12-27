@@ -41,8 +41,8 @@ class RecordingHashes {
   private:
     struct Reader;
     struct Job {
-        model::Id source;
-        model::MediaSource expected;  // as committed, without a hash
+        // The source as committed, without a hash. Its id may be another by the end of the job.
+        model::MediaSource expected;
         RecordedTake take;
         std::string branch;
         std::uint64_t generation = 0;

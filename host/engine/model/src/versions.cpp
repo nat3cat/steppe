@@ -69,32 +69,53 @@ std::shared_ptr<const Session> VersionStore::head(std::string_view name) const {
     return b->view;
 }
 
-bool VersionStore::updateMediaHash(Id id, const MediaSource& expected, std::string_view hash,
+bool hasMediaFile(const IdMap<MediaSource>& media, const MediaSource& file) {
+    return std::any_of(media.begin(), media.end(),
+                       [&](const auto& entry) { return sameMediaFile(*entry.value, file); });
+}
+
+bool VersionStore::updateMediaHash(const MediaSource& file, std::string_view hash,
                                    std::string_view branch) {
-    auto matches = [&](const MediaSource* media) {
-        return media && sameMediaFile(*media, expected) && media->hash.empty();
-    };
     const auto current = head(branch);
-    const auto* present = current ? current->media.find(id) : nullptr;
-    if (hash.empty() || !present || !sameMediaFile(*present, expected) ||
-        (!present->hash.empty() && present->hash != hash))
-        return false;
-    bool used = false;
-    for (const auto& item : current->items)
-        for (Id takeId : item.value->takes)
-            if (const auto* take = current->takes.find(takeId); take && take->source == id)
-                used = true;
+    if (hash.empty() || !current) return false;
+    std::set<Id> sources;
+    for (const auto& entry : current->media)
+        if (sameMediaFile(*entry.value, file)) {
+            if (!entry.value->hash.empty() && entry.value->hash != hash) return false;
+            sources.insert(entry.id);
+        }
+    const bool used =
+        std::any_of(current->items.begin(), current->items.end(), [&](const auto& item) {
+            return std::ranges::any_of(item.value->takes, [&](Id id) {
+                const auto* take = current->takes.find(id);
+                return take && take->source && sources.contains(*take->source);
+            });
+        });
     if (!used) return false;
-    auto updatedMedia = std::make_shared<MediaSource>(expected);
-    updatedMedia->hash = hash;
+    auto hashed = std::make_shared<MediaSource>(file);
+    hashed->hash = hash;
+    const auto complete = [&](IdMap<MediaSource> media) {
+        std::optional<IdMap<MediaSource>::Builder> filled;
+        for (const auto& entry : media) {
+            if (!entry.value->hash.empty() || !sameMediaFile(*entry.value, file)) continue;
+            if (!filled) filled.emplace(media);
+            filled->put(entry.id, entry.rev, hashed);
+        }
+        return filled ? filled->build() : media;
+    };
     bool updated = false;
     (void)retainedSize();
+    // Versions that follow each other mostly share their media, and go on doing so.
+    IdMap<MediaSource> before, after;
     for (auto& [versionId, version] : versions_) {
-        const auto* entry = version.session->media.entry(id);
-        if (!entry || !matches(entry->value.get())) continue;
+        if (!version.session->media.sameStorage(before)) {
+            before = version.session->media;
+            after = complete(before);
+        }
+        if (after.sameStorage(before)) continue;
         if (version.session.use_count() > 1) metadataLeases_[versionId].push_back(version.session);
         auto session = std::make_shared<Session>(*version.session);
-        session->media = session->media.with(id, entry->rev, updatedMedia);
+        session->media = after;
         unaccount(versionId);
         version.session = std::move(session);
         account(version);

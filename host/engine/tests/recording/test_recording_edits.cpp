@@ -9,12 +9,16 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "../../../../tests/file_platform.h"
 #include "app/command_fixtures.h"
 #include "engine_fixture.h"
 #include "job_gate.h"
+#include "recording/recording_files.h"
 #include "render/made_from.h"
+#include "supple/audio/audio_file.h"
+#include "supple/base/files.h"
 #include "supple/base/sha256.h"
 #include "supple/engine/app.h"
 
@@ -35,7 +39,8 @@ struct Recorded {
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
 
-    Recorded() {
+    // `branched`: idea began before the recording.
+    explicit Recorded(bool branched = false) {
         AppOptions options;
         options.workdir = dir;
         options.pluginPath = {FIXTURE_CLAP_PATH};
@@ -51,6 +56,10 @@ struct Recorded {
         app = createApp(options, model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
         app_test::setupFixture(*app, *bus, "recording_interrupted");
+        if (branched) {
+            run("branch.create", R"({"name":"idea"})");
+            run("branch.switch", R"({"name":"main"})");
+        }
         waitedFor = finished;
         hashing.close();
         run("project.recover", "{}");
@@ -107,6 +116,54 @@ TEST_CASE("an edit of a recording holds when the recording's hash arrives while 
         INFO(json::writeCompact(status));
         CHECK(status.find("status")->asString() == "done");
     }
+}
+
+TEST_CASE("a recording gets its hash where a merge has given its source another id") {
+    Recorded r(true);
+    const model::MediaSource recorded = r.media();
+    const auto id = r.app->head().media.begin()->id;
+    const auto version = r.app->head().version;
+    // The other branch has another file under that id.
+    r.run("branch.switch", R"({"name":"idea"})");
+    audio::AudioData other;
+    other.sampleRate = 48000;
+    other.channels.assign(1, std::vector<float>(4800, .25f));
+    REQUIRE(audio::writeWav(r.dir / "other.wav", other));
+    r.run(
+        "item.add",
+        json::writeCompact(json::Value::object(
+            {{"track", "tr_1"}, {"position", 8}, {"audio_file", (r.dir / "other.wav").string()}})));
+    REQUIRE(r.app->head().media.find(id));
+    REQUIRE(r.app->head().media.find(id)->path != recorded.path);
+    const auto hashes = [&](const char* branch) {
+        std::vector<std::string> out;
+        for (const auto& entry : r.app->versions().head(branch)->media)
+            if (entry.value->path == recorded.path) out.push_back(entry.value->hash);
+        return out;
+    };
+    r.run("branch.merge", R"({"from":"main","into":"idea"})");
+    r.run("branch.switch", R"({"name":"main"})");
+    bool over = false;
+    SUBCASE("on the other branch") {}
+    SUBCASE("on its own, which goes over to the other's line") { over = true; }
+    if (over) {
+        r.run("branch.merge", R"({"from":"idea"})");
+        REQUIRE(r.app->head().media.find(id)->path != recorded.path);
+    }
+    REQUIRE(hashes("main") == std::vector<std::string>{""});
+    REQUIRE(hashes("idea") == std::vector<std::string>{""});
+    r.waitedFor = r.finished;
+    r.hashing.open();
+    r.settle();
+    r.settle();
+    const auto hash = requireValue(sha256File(r.app->mediaDir() / recorded.path));
+    CHECK(hashes("main") == std::vector<std::string>{hash});
+    CHECK(hashes("idea") == std::vector<std::string>{hash});
+    // So has the version that recorded it.
+    CHECK(r.app->versions().version(version)->session->media.find(id)->hash == hash);
+    const auto side =
+        requireValue(readTextFile(engine::detail::sidecarPath(r.app->mediaDir() / recorded.path)));
+    CHECK(requireValue(json::parse(side)).find("hash")->asString() == hash);
 }
 
 TEST_CASE("hits set by hand hold when the recording's hash arrives") {
