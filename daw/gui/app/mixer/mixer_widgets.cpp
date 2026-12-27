@@ -173,7 +173,7 @@ NameEdit::NameEdit(const std::string& tid, const std::string& name,
     field_ = &emplace<ui::TextField>("mixer.rename." + tid, name);
     field_->visible = false;
     field_->onSubmit = [this](const std::string& text) { finish(text, true); };
-    field_->onBlur = [this](const std::string& text) { finish(text, true); };
+    field_->onBlur = [this](const std::string& text, bool typed) { finish(text, typed); };
     field_->onCancel = [this] { finish({}, false); };
 }
 

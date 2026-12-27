@@ -22,7 +22,10 @@ class TextField : public Node {
     std::function<void(const std::string&)> onChange;  // every edit
     std::function<void(const std::string&)> onSubmit;  // Enter
     std::function<void()> onCancel;                    // Escape
-    std::function<void(const std::string&)> onBlur;    // focus moved away (a click elsewhere)
+    // The focus moved away (a click elsewhere). `typed`: the text was edited since setText() or
+    // Enter. Without that there is nothing to apply: the text is what was shown or sent, and what
+    // it stands for may have changed since.
+    std::function<void(const std::string& text, bool typed)> onBlur;
     // Keys the field does not use (Up/Down for a list under a search field).
     std::function<bool(const KeyEvent&)> onOtherKey;
     // Show a search glyph inside the field and reserve its space for both
@@ -39,6 +42,9 @@ class TextField : public Node {
     }
     // Does not call onChange. A different text restarts the undo.
     void setText(std::string text);
+    // Whether the text is an edit under way (onBlur). While it isn't, a field that has the focus
+    // may show another value.
+    bool typed() const { return typed_; }
     void selectAll();
     std::pair<std::size_t, std::size_t> selection() const {
         return {std::min(anchor_, caret_), std::max(anchor_, caret_)};
@@ -69,7 +75,7 @@ class TextField : public Node {
     int composingCursor_ = 0;
     std::size_t caret_ = 0, anchor_ = 0;  // byte offsets on UTF-8 boundaries
     float scroll_ = 0;                    // design units scrolled left
-    bool dragging_ = false;
+    bool dragging_ = false, typed_ = false;
     TextHistory history_;
     std::vector<std::pair<std::size_t, float>> carets_;  // from the last paint
 };

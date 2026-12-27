@@ -117,6 +117,50 @@ TEST_CASE("a text field undoes its own edits and keeps the key from the project'
     CHECK(field.text() == "Snare");
 }
 
+TEST_CASE("a text field says as it is left whether there is an edit to apply") {
+    REQUIRE_GL();
+    Root root(*fixture().window, fixture().fonts, Theme::dark());
+    auto content = std::make_unique<Node>("root");
+    content->layout.dir = Layout::Dir::Column;
+    auto& field = content->emplace<TextField>("field", "Bass");
+    std::vector<std::pair<std::string, bool>> left;
+    field.onSubmit = [](const std::string&) {};
+    field.onBlur = [&](const std::string& text, bool typed) { left.emplace_back(text, typed); };
+    root.setContent(std::move(content));
+    root.frame(false);
+    const auto leave = [&] {
+        root.focus(nullptr);
+        CHECK_FALSE(field.typed());
+        REQUIRE(left.size() == 1);
+        return std::exchange(left, {}).front();
+    };
+    using Left = std::pair<std::string, bool>;
+    REQUIRE(root.click("field"));
+    CHECK(leave() == Left{"Bass", false});
+    REQUIRE(root.click("field"));
+    root.key(SDLK_END);
+    root.text(" DI");
+    CHECK(field.typed());
+    CHECK(leave() == Left{"Bass DI", true});
+    // Enter has sent it; what is typed after that is another edit.
+    REQUIRE(root.click("field"));
+    root.key(SDLK_END);
+    root.key(SDLK_BACKSPACE);
+    root.key(SDLK_RETURN);
+    CHECK_FALSE(field.typed());
+    CHECK(leave() == Left{"Bass D", false});
+    REQUIRE(root.click("field"));
+    root.key(SDLK_END);
+    root.key(SDLK_RETURN);
+    root.key(SDLK_BACKSPACE);
+    CHECK(leave() == Left{"Bass ", true});
+    // A text its owner sets replaces the edit.
+    REQUIRE(root.click("field"));
+    root.text("x");
+    field.setText("Snare");
+    CHECK(leave() == Left{"Snare", false});
+}
+
 TEST_CASE("a text prompt submits on Enter, stays while refused, and Escape drops the edit") {
     REQUIRE_GL();
     Root root(*fixture().window, fixture().fonts, Theme::dark());

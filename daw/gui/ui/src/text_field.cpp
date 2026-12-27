@@ -33,6 +33,7 @@ void TextField::setText(std::string text) {
     text_ = std::move(text);
     caret_ = anchor_ = text_.size();
     composing_.clear();
+    typed_ = false;
     invalidate();
 }
 
@@ -142,6 +143,7 @@ std::size_t TextField::hit(float x) const {
 }
 
 void TextField::changed() {
+    typed_ = true;
     invalidate();
     if (auto callback = onChange) {
         const std::string text = text_;
@@ -238,6 +240,7 @@ bool TextField::onKey(const KeyEvent& e) {
         case SDLK_KP_ENTER:
             if (auto callback = onSubmit) {
                 const std::string text = text_;
+                typed_ = false;
                 callback(text);
             }
             return true;
@@ -310,8 +313,12 @@ void TextField::onFocus(bool focused) {
         history_.endStep();
     }
     invalidate();
-    if (!focused)
-        if (auto callback = onBlur) callback(text_);
+    if (focused) return;
+    const bool typed = std::exchange(typed_, false);
+    if (auto callback = onBlur) {
+        const std::string text = text_;  // the callback may set it, or remove the field
+        callback(text, typed);
+    }
 }
 
 }  // namespace supple::ui

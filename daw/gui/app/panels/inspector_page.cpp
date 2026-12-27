@@ -216,10 +216,13 @@ ui::TextField& InspectorPage::text(ui::Node& parent, const std::string& key,
     f.layout.height = ui::SizeRule::fixed(27);
     Field& field = fields_[key];
     field.node = &f;
-    f.onSubmit = [this, &field, apply = std::move(apply)](const std::string& typed) {
-        if (!ids_.empty() && typed != field.shown) apply(typed);
+    auto enter = [this, &field, apply = std::move(apply)](const std::string& text) {
+        if (!ids_.empty() && text != field.shown) apply(text);
     };
-    f.onBlur = f.onSubmit;
+    f.onSubmit = enter;
+    f.onBlur = [enter](const std::string& text, bool typed) {
+        if (typed) enter(text);
+    };
     f.onCancel = [&field] { field.node->setText(field.shown); };
     return f;
 }
@@ -256,7 +259,7 @@ void InspectorPage::showText(const std::string& key, const std::optional<std::st
     f.shown = text.value_or(std::string());
     // Several values: an empty field that says so.
     if (!text) f.node->setPlaceholder("mixed");
-    if (!force && root_.focused() == f.node) return;
+    if (!force && f.node->typed()) return;  // what is being typed stays
     if (f.node->text() != f.shown) f.node->setText(f.shown);
 }
 

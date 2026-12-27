@@ -140,7 +140,10 @@ void SyncDialog::build() {
             if (*ms != app_.sync().settings().offsetMs) member("offset_ms", *ms);
         };
         field.onSubmit = commit;
-        field.onBlur = commit;
+        field.onBlur = [this, commit, &field](const std::string& text, bool typed) {
+            if (typed) return commit(text);
+            field.setText(numberText(app_.sync().settings().offsetMs));  // after a refused one
+        };
         dropdown("sync.loss", "When the signal stops",
                  {{"stop", "Stop"},
                   {"10", "Keep playing for 10 frames"},

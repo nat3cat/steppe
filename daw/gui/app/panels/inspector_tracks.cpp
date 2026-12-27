@@ -33,11 +33,13 @@ class TrackPage final : public InspectorPage {
         return app_.head().tracks.find(id) != nullptr;
     }
     void setNotes(const std::string& typed);  // one track's, when they changed
+    void showNotes(const std::string& text);
 
     InspectorColors* colors_ = nullptr;
     ui::Node* notesRow_ = nullptr;
     ui::TextArea* notes_ = nullptr;
-    std::string notesShown_;  // as the session has them
+    bool notesTyped_ = false;  // edited since they were shown or sent
+    std::string notesShown_;   // as the session has them
 };
 
 void TrackPage::addFields(ui::Node& box) {
@@ -66,14 +68,21 @@ void TrackPage::addFields(ui::Node& box) {
     notes_ = &frame.emplace<ui::TextArea>("inspector.track.notes");
     notes_->lineNumbers = false;
     notes_->layout.width = ui::SizeRule::fraction();
+    notes_->onChange = [this](const std::string&) { notesTyped_ = true; };
     notes_->onSubmit = [this](const std::string& typed) { setNotes(typed); };
     notes_->onFocusChange = [this](bool focused) {
-        if (!focused) setNotes(notes_->text());
+        if (!focused && notesTyped_) setNotes(notes_->text());
     };
-    notes_->onCancel = [this] { notes_->setText(notesShown_); };
+    notes_->onCancel = [this] { showNotes(notesShown_); };
+}
+
+void TrackPage::showNotes(const std::string& text) {
+    notesTyped_ = false;
+    if (notes_->text() != text) notes_->setText(text);
 }
 
 void TrackPage::setNotes(const std::string& typed) {
+    notesTyped_ = false;
     if (ids_.size() == 1 && typed != notesShown_) set("notes", typed);
 }
 
@@ -105,8 +114,7 @@ void TrackPage::read(bool force) {
     if (!one) return;
     notesShown_ = one->notes;
     // What is being typed stays, as in the one-line fields.
-    if ((force || root_.focused() != notes_) && notes_->text() != notesShown_)
-        notes_->setText(notesShown_);
+    if (force || !notesTyped_) showNotes(notesShown_);
 }
 
 }  // namespace

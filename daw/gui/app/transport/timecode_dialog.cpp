@@ -59,9 +59,9 @@ void TimecodeDialog::build() {
                       .emplace<ui::TextField>("timecode.start.set", std::string(), "HH:MM:SS:FF");
     start.layout.width = ui::SizeRule::fraction();
     start.onSubmit = [this](const std::string& text) { (void)setStart(text); };
-    start.onBlur = [this](const std::string& text) {
+    start.onBlur = [this](const std::string& text, bool typed) {
         const auto& tc = commands_.app().head().project->timecode;
-        if (text != sync::format(tc.start, tc.rate)) (void)setStart(text);
+        if (typed && text != sync::format(tc.start, tc.rate)) (void)setStart(text);
     };
     auto& note = body.emplace<ui::Label>(
         "timecode.note", "The timecode at project time 0. MTC and LTC sync and output use it.",
@@ -85,7 +85,7 @@ void TimecodeDialog::refresh() {
     if (auto* rate = dynamic_cast<ui::Dropdown*>(root_.find("timecode.rate.set")))
         rate->setValue(std::string(sync::rateName(tc.rate)));
     if (auto* field = dynamic_cast<ui::TextField*>(root_.find("timecode.start.set")))
-        if (!field->focused()) field->setText(start);
+        if (!field->typed()) field->setText(start);
 }
 
 }  // namespace supple::gui

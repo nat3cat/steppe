@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // Timecode and sync in the GUI: the project timecode dialog, the tempo button's
 // sync menu and state, and the sync settings dialog.
+#include <SDL3/SDL_keycode.h>
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 #include "dialog_fixture.h"
@@ -91,6 +92,24 @@ TEST_CASE("project timecode: the dialog edits the project's rate and start") {
     dialog.refresh();
     f.root->frame(false);
     CHECK(f.node("timecode.rate.set")->valueText() == "30 fps");
+}
+
+TEST_CASE("project timecode: leaving the start after Enter does not undo a later edit") {
+    Fixture f;
+    if (!f.ok) return;
+    gui::TimecodeDialog dialog(*f.root, *f.commands);
+    dialog.open();
+    f.root->frame(false);
+    f.root->focus(f.node("timecode.start.set"));
+    f.root->key(SDLK_A, ui::kCtrl);
+    f.root->text("01:00:00:00");
+    f.root->key(SDLK_RETURN);
+    REQUIRE(f.timecode().start == sync::Timecode{1, 0, 0, 0});
+    f.exec("history.undo", "{}");
+    dialog.refresh();
+    CHECK(f.node("timecode.start.set")->valueText() == "00:00:00:00");
+    f.root->focus(nullptr);
+    CHECK(f.timecode().start == sync::Timecode{0, 0, 0, 0});
 }
 
 TEST_CASE("sync: the tempo button's menu chooses the source and shows the state") {
