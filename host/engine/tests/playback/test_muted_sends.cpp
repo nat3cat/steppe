@@ -143,6 +143,115 @@ TEST_CASE("a MIDI send that is muted leaves down what another send or the track 
 
 namespace {
 
+// `closed` with these controllers on its target beside the muted send: from the target's own item,
+// or from another track's, whose send is muted from tick `muteOther` on.
+model::Session beside(const model::Session& closed, const std::vector<midi::Control>& controls,
+                      bool sent, std::int64_t muteOther = -1) {
+    model::EditTxn t(closed, closed.version + 1);
+    const Id target = *closed.routes.find(lastSend(closed))->to.track;
+    model::MidiSource source;
+    source.sequence.ppq = 960;
+    source.sequence.length = 12 * 960;
+    source.sequence.controls = controls;
+    model::Take take;
+    take.source = t.create(source);
+    model::Item item;
+    item.track = sent ? engine_fixture::addChannel(t) : target;
+    item.length = 12.0;
+    item.takes = {t.create(take)};
+    item.activeTake = item.takes.front();
+    t.create(item);
+    if (sent) {
+        model::Route send;
+        send.from.track = item.track;
+        send.to.track = target;
+        send.midi = model::MidiRouting{};
+        const Id route = t.create(send);
+        if (muteOther >= 0) {
+            model::Envelope mute;
+            mute.target = {route, "mute"};
+            mute.points = {{0, 0, model::PointShape::Square},
+                           {double(muteOther) / 960, 1, model::PointShape::Square}};
+            t.create(mute);
+        }
+    }
+    return requireValue(t.commit());
+}
+
+}  // namespace
+
+TEST_CASE("a send muted within a block lets go by what stands at that frame") {
+    using Kind = midi::ControlKind;
+    // All of it lies within one block of 512 frames, and in several of 48.
+    const std::vector<midi::Control> first{{100, Kind::CC, 0, 1, 20}},
+        both{{100, Kind::CC, 0, 64, 127}, {110, Kind::CC, 0, 1, 60}};
+    struct Case {
+        const char* what;
+        std::vector<midi::Control> controls, others;
+        bool sent;
+        std::int64_t muteOther;
+        std::vector<midi::Control> left;  // what the target hears beside `controls`
+    };
+    const Case cases[] = {{"another send has moved it shortly before",
+                           first,
+                           {{1910, Kind::CC, 0, 1, 60}},
+                           true,
+                           -1,
+                           {{1910, Kind::CC, 0, 1, 60}}},
+                          {"another send moves it shortly after",
+                           first,
+                           {{1923, Kind::CC, 0, 1, 60}},
+                           true,
+                           -1,
+                           {{kMutedAt, Kind::CC, 0, 1, 0}, {1923, Kind::CC, 0, 1, 60}}},
+                          {"another send puts it back shortly after",
+                           first,
+                           {{200, Kind::CC, 0, 1, 60}, {1923, Kind::CC, 0, 1, 0}},
+                           true,
+                           -1,
+                           {{200, Kind::CC, 0, 1, 60}, {1923, Kind::CC, 0, 1, 0}}},
+                          {"the other send is muted shortly before",
+                           both,
+                           both,
+                           true,
+                           1912,
+                           {{kMutedAt, Kind::CC, 0, 64, 0}, {kMutedAt, Kind::CC, 0, 1, 0}}},
+                          {"the other send is muted shortly after",
+                           both,
+                           both,
+                           true,
+                           1930,
+                           {{1930, Kind::CC, 0, 64, 0}, {1930, Kind::CC, 0, 1, 0}}},
+                          {"the track's own item moves it shortly after",
+                           first,
+                           {{1923, Kind::CC, 0, 1, 60}},
+                           false,
+                           -1,
+                           {{kMutedAt, Kind::CC, 0, 1, 0}, {1923, Kind::CC, 0, 1, 60}}},
+                          {"the track's own item puts it back shortly after",
+                           first,
+                           {{200, Kind::CC, 0, 1, 60}, {1923, Kind::CC, 0, 1, 0}},
+                           false,
+                           -1,
+                           {{200, Kind::CC, 0, 1, 60}, {1923, Kind::CC, 0, 1, 0}}}};
+    for (const Case& c : cases) {
+        INFO(std::string(c.what));
+        const Song song{
+            .notes = {{0, 9000, 0, 60, 100, 0}}, .controls = c.controls, .where = Where::Sent};
+        const auto session = beside(muted(song), c.others, c.sent, c.muteOther);
+        Song want = song;
+        want.notes.front().length = kMutedAt;
+        want.controls.insert(want.controls.end(), c.left.begin(), c.left.end());
+        const auto wanted = rendered(songSession(want), 0, 2);
+        for (const std::uint32_t block : {48u, 512u}) {
+            CAPTURE(block);
+            CHECK(apart(rendered(session, 0, 2, block), wanted, 0, 2) == -1);
+        }
+    }
+}
+
+namespace {
+
 // `session` whose sends wait: from behind an effect on their track that is late.
 model::Session waiting(const model::Session& session) {
     model::EditTxn t(session, session.version + 1);

@@ -150,6 +150,43 @@ TEST_CASE("racks: a send that is muted, heard again or removed leaves Notes with
     }
 }
 
+TEST_CASE("racks: a send muted within a block leaves Notes the wheel of the track it follows") {
+    // The mute comes at tick 1921, and at 1923 the track's own item moves the wheel or puts it
+    // back: until then it is at rest, or where that item has had it.
+    const auto open = rackSession(1.0, false, false, true);
+    for (const bool puts : {false, true}) {
+        CAPTURE(puts);
+        model::EditTxn t(open, open.version + 1);
+        for (const auto& route : open.routes)
+            if (route.value->midi) {
+                model::Envelope mute;
+                mute.target = {route.id, "mute"};
+                mute.points = {{0, 0, model::PointShape::Square},
+                               {1921.0 / 960, 1, model::PointShape::Square}};
+                t.create(mute);
+            }
+        model::MidiSource source;
+        source.sequence.ppq = 960;
+        source.sequence.length = 12 * 960;
+        if (puts) source.sequence.controls.push_back({200, midi::ControlKind::CC, 0, 1, 64});
+        source.sequence.controls.push_back({1923, midi::ControlKind::CC, 0, 1, puts ? 0 : 64});
+        model::Take take;
+        take.source = t.create(source);
+        model::Item own;
+        own.track = (*open.racks.begin()).value->track;
+        own.length = 12.0;
+        own.takes = {t.create(take)};
+        own.activeTake = own.takes.front();
+        t.create(own);
+        const auto session = t.commit().value();
+        const auto small = rendered(session, 0, 2, 48).audio.channels[1];
+        CHECK(small == rendered(session, 0, 2, 512).audio.channels[1]);
+        // (The wheel's range is 8.)
+        CHECK(small[48060] == doctest::Approx(puts ? 8.f * 64 / 127 : 0.f));
+        CHECK(small[60000] == doctest::Approx(puts ? 0.f : 8.f * 64 / 127));
+    }
+}
+
 TEST_CASE("racks: each pass of a loop gives Notes the voices held at its start" *
           doctest::description("rt")) {
     // 1.3 s to 2.2 s, a whole number of frames at both rates. At the second one the wrap falls

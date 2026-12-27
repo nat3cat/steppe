@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <tuple>
@@ -423,12 +424,15 @@ Status reserveBus(Node& node, const MidiRoom& room) {
 Status prepareRackMidi(Plan& p) {
     for (const auto& edge : p.edges)
         if (edge.midi) p.nodes[edge.from].midiSends = true;
+    for (auto& node : p.nodes)
+        std::copy_if(node.in.begin(), node.in.end(), std::back_inserter(node.sends),
+                     [&](std::size_t index) { return p.edges[index].midi; });
     for (auto& node : p.nodes) {
         const std::string path = "/tracks/" + node.id.str();
         auto room = ownRoom(p, node);
         if (!room) return std::move(room).error();
-        for (std::size_t index : node.in)
-            if (p.edges[index].midi) SUPPLE_TRY(prepareSend(p, node, p.edges[index], *room));
+        for (std::size_t index : node.sends)
+            SUPPLE_TRY(prepareSend(p, node, p.edges[index], *room));
         node.pastRoom = room->past;
         node.past.reserve(room->past);
         node.midiEventRate = room->rate;
@@ -832,17 +836,58 @@ PlayerControls& controlsOf(Node& target, const Edge& edge) SUPPLE_RT {
                        : target.controls;
 }
 
+// The own controllers of `own`'s strip, those of its block before `frame`: what the song leaves
+// away from rest, and what `controls` has to know for a cut. `eventAt(i)`: the block's.
+template <class EventAt>
+void hearOwn(OwnControllers& own, PlayerControls& controls, std::uint32_t frame,
+             EventAt&& eventAt) SUPPLE_RT {
+    for (; own.next < own.end; ++own.next) {
+        const host::Event e = eventAt(own.next);
+        if (e.time >= frame) return;
+        if (e.kind != host::Event::Kind::Midi) continue;
+        if (e.noteId != kPlayersController)
+            ChaseState::hear(own.moved, e);
+        else
+            controls.played(e.midi);
+        if (e.noteId == kSongsController && !putsBack(e)) controls.sung(e.midi);
+    }
+}
+// The same of the target's of a send, a track or the Notes modules of a rack.
+void hearOwn(Node& target, std::uint32_t frame) SUPPLE_RT {
+    if (!target.rack) {
+        const auto& events = target.midiStage.blockEvents;
+        return hearOwn(target.ownControls, target.controls, frame,
+                       [&](std::size_t i) SUPPLE_RT -> const host::Event& { return events[i]; });
+    }
+    for (NotesFeed& feed : target.rack->notes) {
+        if (feed.ownControls.next == feed.ownControls.end ||
+            feed.block[feed.ownControls.next].frame >= frame)
+            continue;
+        hearOwn(feed.ownControls, feed.controls, frame, [&](std::size_t i) SUPPLE_RT {
+            const rack::host::MidiEvent& m = feed.block[i];
+            // (Of the song's, a take's own say so.)
+            host::Event e = message(m.status, m.data1, m.data2, m.noteId, m.frame);
+            if (m.source != 0)
+                e.noteId = kPlayersController;
+            else if (e.noteId != kTakesController)
+                e.noteId = kSongsController;
+            markChased(e, m.chased);
+            return e;
+        });
+    }
+}
+
 // The controllers `away`, which a send that isn't heard at `target` any more (its Notes module
 // `notes`, or the track) has moved there. One that the target's own song holds stays where it is.
-// Else it goes to where another send has it, to where the target's player has it, or to rest:
-// send(status, data1, data2, song).
+// Else it goes to where another send has it, to where the target's player has it, or to rest, each
+// as it stands at the frame that is played: send(status, data1, data2, song).
 template <class Send>
 void letGo(const Plan& p, Node& target, int notes, RestingControllers::Marks& away,
            Send&& send) SUPPLE_RT {
     NotesFeed* const feed =
         target.rack ? &target.rack->notes[static_cast<std::size_t>(notes)] : nullptr;
     PlayerControls& controls = feed ? feed->controls : target.controls;
-    const auto& own = feed ? feed->chasing.moved : target.chasing.moved;
+    const auto& own = feed ? feed->ownControls.moved : target.ownControls.moved;
     const auto holds = [&](std::size_t c, std::size_t k) SUPPLE_RT {
         // (A Notes module hears a controller alike on every channel.)
         const std::size_t first = feed ? 0 : c, last = feed ? 15 : c;
@@ -858,9 +903,9 @@ void letGo(const Plan& p, Node& target, int notes, RestingControllers::Marks& aw
                           };
     RestingControllers::take(away, [&](std::size_t c, std::size_t k) SUPPLE_RT {
         if (holds(c, k)) return;
-        for (const std::size_t index : target.in) {
+        for (const std::size_t index : target.sends) {
             const Edge& e = p.edges[index];
-            if (e.midi && (!feed || e.midiNotes == notes) && (e.midiMoved[c] >> k & 1))
+            if ((!feed || e.midiNotes == notes) && (e.midiMoved[c] >> k & 1))
                 return e.midiValues.tell(c, k, tell);
         }
         controls.putBack(c, k, send);
@@ -1031,68 +1076,64 @@ void unmuteSend(const Plan& p, Node& target, Edge& edge, const Node& source, std
     }
 }
 
-// What waits in the queue, delivered at its frame. A muted send delivers no onset, and what it
-// plays follows the mute: its voices end with it and start after it, and its controllers go back
-// and come again, also those that somebody moved by hand.
-void playQueue(const Plan& p, Node& target, Edge& edge, const Node& source, SongClock song,
-               std::uint32_t frames) SUPPLE_RT {
+// A send falls silent at `frame`: its voices end with it, and its controllers go back.
+void muteSend(const Plan& p, Node& target, Edge& edge, std::uint32_t frame) SUPPLE_RT {
+    edge.midiMuted = true;
+    letGo(p, target, edge, frame);
+    for (std::size_t c = 0; c < edge.midiVoices.size(); ++c)
+        if (edge.midiVoices[c].delivered) emit(target, edge, static_cast<int>(c), frame, false);
+}
+
+// What waits in the queue for `frame`, where the song stands at `at`. A muted send delivers no
+// onset. One that is heard again starts its voices, and its controllers come again, also those that
+// somebody moved by hand.
+void playQueue(const Plan& p, Node& target, Edge& edge, const Node& source, bool playing,
+               std::int64_t at, std::uint32_t frame) SUPPLE_RT {
     const PlayerControls& controls = controlsOf(target, edge);
-    RestingValues told;  // what the target has where it hears the send again
-    for (std::uint32_t frame = 0; frame < frames; ++frame) {
-        const std::int64_t at = song.at(frame);
-        const bool muted = sendMuted(source, edge, at);
-        const bool returns = edge.midiMuted && !muted;
-        if (returns) told = {};
-        bool starts = !edge.midiCame;  // what it sends starts here itself, or later
-        while (edge.midiCount && edge.midiQueue[edge.midiHead].sample <= edge.midiClock + frame) {
-            const auto pending = edge.midiQueue[edge.midiHead];
-            edge.midiHead = (edge.midiHead + 1) % edge.midiQueue.size();
-            --edge.midiCount;
-            auto e = pending.event;
-            e.time = frame;
-            edge.midiCame = true;
-            starts = starts || chasedMark(e) != 0;
-            if (pending.voice < 0) {
-                const bool songs = pending.voice == Edge::MidiPending::kSongs;
-                if (e.kind == host::Event::Kind::Midi) {
-                    // (One that is put back is where the source's player has it.)
-                    const bool whose = songs && !putsBack(e);
-                    controls.note(edge.midiValues, e.midi, whose);
-                    if (returns) controls.note(told, e.midi, whose);
-                }
-                if (!muted) sendController(target, edge, e, songs);
-                continue;
+    const bool muted = edge.midiSilent, returns = edge.midiMuted && !muted;
+    std::optional<RestingValues> told;  // what the target has where it hears the send again
+    if (returns) told.emplace();
+    bool starts = !edge.midiCame;  // what it sends starts here itself, or later
+    while (edge.midiCount && edge.midiQueue[edge.midiHead].sample <= edge.midiClock + frame) {
+        const auto pending = edge.midiQueue[edge.midiHead];
+        edge.midiHead = (edge.midiHead + 1) % edge.midiQueue.size();
+        --edge.midiCount;
+        auto e = pending.event;
+        e.time = frame;
+        edge.midiCame = true;
+        starts = starts || chasedMark(e) != 0;
+        if (pending.voice < 0) {
+            const bool songs = pending.voice == Edge::MidiPending::kSongs;
+            if (e.kind == host::Event::Kind::Midi) {
+                // (One that is put back is where the source's player has it.)
+                const bool whose = songs && !putsBack(e);
+                controls.note(edge.midiValues, e.midi, whose);
+                if (told) controls.note(*told, e.midi, whose);
             }
-            auto& v = edge.midiVoices[static_cast<std::size_t>(pending.voice)];
-            if (v.delivered) emit(target, edge, pending.voice, frame, false);
-            v.high = e.kind == host::Event::Kind::NoteOn;
-            v.key = e.key;
-            v.channel = e.channel;
-            v.velocity = velocityTo7Bit(e.velocity);
-            if (v.high && !muted)
-                emit(target, edge, pending.voice, frame, true, chasedMark(pending.event));
+            if (!muted) sendController(target, edge, e, songs);
+            continue;
         }
-        if (muted == edge.midiMuted) continue;
-        edge.midiMuted = muted;
-        if (muted) {
-            letGo(p, target, edge, frame);
-        } else {
-            const std::int64_t late =
-                edge.delay.length + (edge.tap == model::Tap::PreFx ? 0 : source.latChain);
-            if (song.playing && !starts)
-                unmuteSend(p, target, edge, source, at - late, frame, told);
-            edge.midiValues.since(told, [&](std::uint8_t status, std::uint8_t data1,
-                                            std::uint8_t data2, bool songs) SUPPLE_RT {
-                sendController(target, edge, message(status, data1, data2, -1, frame), songs);
-            });
-        }
-        for (std::size_t c = 0; c < edge.midiVoices.size(); ++c) {
-            const auto& v = edge.midiVoices[c];
-            if (muted ? v.delivered : v.high && !v.delivered)
-                emit(target, edge, static_cast<int>(c), frame, !muted);
-        }
+        auto& v = edge.midiVoices[static_cast<std::size_t>(pending.voice)];
+        if (v.delivered) emit(target, edge, pending.voice, frame, false);
+        v.high = e.kind == host::Event::Kind::NoteOn;
+        v.key = e.key;
+        v.channel = e.channel;
+        v.velocity = velocityTo7Bit(e.velocity);
+        if (v.high && !muted)
+            emit(target, edge, pending.voice, frame, true, chasedMark(pending.event));
     }
-    edge.midiClock += frames;
+    if (!returns) return;
+    edge.midiMuted = false;
+    const std::int64_t late =
+        edge.delay.length + (edge.tap == model::Tap::PreFx ? 0 : source.latChain);
+    if (playing && !starts) unmuteSend(p, target, edge, source, at - late, frame, *told);
+    edge.midiValues.since(*told, [&](std::uint8_t status, std::uint8_t data1, std::uint8_t data2,
+                                     bool songs) SUPPLE_RT {
+        sendController(target, edge, message(status, data1, data2, -1, frame), songs);
+    });
+    for (std::size_t c = 0; c < edge.midiVoices.size(); ++c)
+        if (edge.midiVoices[c].high && !edge.midiVoices[c].delivered)
+            emit(target, edge, static_cast<int>(c), frame, true);
 }
 
 // What sends that are gone had moved, before anything else of the block.
@@ -1149,10 +1190,18 @@ void leaveSends(Plan& p, Node& target, bool cut) SUPPLE_RT {
 void addRackMidi(Plan& p, Node& target, std::int64_t pos, std::uint32_t frames,
                  bool playing) SUPPLE_RT {
     target.routedMidi.clear();
+    if (target.rack)
+        for (NotesFeed& feed : target.rack->notes) feed.ownControls.end = feed.block.size();
+    else
+        target.ownControls.end = target.midiStage.blockEvents.size();
     letGoOfLeft(p, target);
-    for (std::size_t index : target.in) {
+    // A stopped rack sends nothing, unless someone plays into it.
+    const auto idle = [&](const Edge& edge) SUPPLE_RT {
+        const Node& source = p.nodes[edge.from];
+        return source.rack && !playing && !source.heard;
+    };
+    for (std::size_t index : target.sends) {
         auto& edge = p.edges[index];
-        if (!edge.midi) continue;
         if (edge.midiReconcile && target.rack) {
             target.rack->notes[static_cast<std::size_t>(edge.midiNotes)].notes->retainSource(
                 routeNamespace(edge), edge.midiAddresses);
@@ -1160,19 +1209,37 @@ void addRackMidi(Plan& p, Node& target, std::int64_t pos, std::uint32_t frames,
         }
         const auto& source = p.nodes[edge.from];
         const auto epoch = source.rack ? source.rack->midiEpoch : source.midiEpoch;
-        // A stopped rack sends nothing, unless someone plays into it.
-        const bool idle = source.rack && !playing && !source.heard;
-        const bool restarts = edge.midiEpoch != epoch || idle;
+        const bool restarts = edge.midiEpoch != epoch || idle(edge);
         if (edge.midiRelease || restarts) endSend(p, target, edge, epoch, restarts);
-        if (idle) continue;
+        if (idle(edge)) continue;
         const std::int64_t at = edge.midiClock + edge.delay.length;
         if (source.rack)
             queueNotesOut(target, edge,
                           source.rack->notesOut[static_cast<std::size_t>(edge.rackNotes)], at);
         else
             queueTrack(p, target, edge, source, pos, at);
-        playQueue(p, target, edge, source, SongClock(pos, playing), frames);
     }
+    // All sends together, frame by frame: one that falls silent leaves its controllers to what the
+    // others and the target's own have by then. It does so ahead of all that comes at its frame.
+    const SongClock song(pos, playing);
+    for (std::uint32_t frame = 0; frame < frames && !target.sends.empty(); ++frame) {
+        const std::int64_t at = song.at(frame);
+        hearOwn(target, frame);
+        for (std::size_t index : target.sends) {
+            auto& edge = p.edges[index];
+            if (idle(edge)) continue;
+            edge.midiSilent = sendMuted(p.nodes[edge.from], edge, at);
+            if (edge.midiSilent && !edge.midiMuted) muteSend(p, target, edge, frame);
+        }
+        hearOwn(target, frame + 1);
+        for (std::size_t index : target.sends) {
+            auto& edge = p.edges[index];
+            if (!idle(edge)) playQueue(p, target, edge, p.nodes[edge.from], playing, at, frame);
+        }
+    }
+    hearOwn(target, frames);
+    for (std::size_t index : target.sends)
+        if (auto& edge = p.edges[index]; !idle(edge)) edge.midiClock += frames;
 }
 
 namespace {

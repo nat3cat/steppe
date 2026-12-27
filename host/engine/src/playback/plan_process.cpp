@@ -664,16 +664,16 @@ void NodeBlock::putControlsBack() SUPPLE_RT {
         });
 }
 
-// What the song plays here, its controllers noted for a cut.
+// What the song plays here, its controllers told from the player's (addRackMidi notes both).
 void NodeBlock::timelineMidi() SUPPLE_RT {
     const std::size_t before = node.midiStage.blockEvents.size();
     node.chasing.player = &node.controls;
+    node.ownControls.begin(node.chasing, before);
     songMidi();
     for (std::size_t i = before; i < node.midiStage.blockEvents.size(); ++i) {
         auto& e = node.midiStage.blockEvents[i];
-        if (e.kind != host::Event::Kind::Midi || e.noteId == kTakesController) continue;
-        e.noteId = kSongsController;
-        if (!putsBack(e)) node.controls.sung(e.midi);
+        if (e.kind == host::Event::Kind::Midi && e.noteId != kTakesController)
+            e.noteId = kSongsController;
     }
 }
 
@@ -739,7 +739,7 @@ void NodeBlock::deviceMidi() SUPPLE_RT {
         } else {
             e.kind = host::Event::Kind::Midi;
             std::copy_n(m, 3, e.midi);
-            node.controls.played(m);
+            e.noteId = kPlayersController;
         }
         target.push_back(e);
     }

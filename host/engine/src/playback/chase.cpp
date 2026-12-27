@@ -345,7 +345,7 @@ host::Event Resting::event(std::size_t place) SUPPLE_RT {
     return e;
 }
 
-void ChaseState::hear(const host::Event& e) SUPPLE_RT {
+void ChaseState::hear(Moved& moved, const host::Event& e) SUPPLE_RT {
     const std::size_t place = Resting::place(e);
     if (place == Resting::kPlaces) return;
     auto& bits = moved[place / Resting::kKinds];

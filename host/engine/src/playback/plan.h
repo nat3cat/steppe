@@ -192,7 +192,8 @@ struct Edge {
     std::uint32_t midiNextVoice = 0;
     std::uint64_t midiEpoch = 0;
     bool midiStarted = false, midiRelease = false, midiMuted = false;
-    bool midiCame = false;  // something of its source has come through it since it started
+    bool midiSilent = false;  // muted at the frame that is being played
+    bool midiCame = false;    // something of its source has come through it since it started
     // What this send has moved away from rest at its target, and what of it the player moved whom
     // its source is heard through. A mute lets go of it.
     RestingControllers::Marks midiMoved{}, midiPlayed{};
@@ -275,6 +276,7 @@ struct Node {
     ChainAudio audio() SUPPLE_RT { return {sum, aux}; }
     float* channel(int c) SUPPLE_RT { return audio().channel(c); }
     std::vector<std::size_t> in;     // incoming edges, in summation order
+    std::vector<std::size_t> sends;  // of those, the MIDI sends
     std::vector<std::size_t> out;    // source-owned send encoders
     std::vector<std::size_t> modIn;  // incoming modulation edges (Plan::modEdges)
     // Mixer targets of modulation routes, bound by prepare: the node's volume,
@@ -329,6 +331,7 @@ struct Node {
     // start of the next block, and the controllers it moved go back.
     bool releaseSong = false;
     PlayerControls controls;
+    OwnControllers ownControls;
     std::vector<Clip> clips;
     std::vector<TakeChain> takeChains;
     // How far ahead of the song `clip` is read: through its take chain's

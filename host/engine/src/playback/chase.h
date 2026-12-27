@@ -168,13 +168,15 @@ struct ChaseState {
     // is no gap to catch up with (rateEvents).
     bool joins = false;
     // The controllers it has left away from rest.
-    std::array<std::uint16_t, Resting::kPlaces / Resting::kKinds> moved{};
+    using Moved = std::array<std::uint16_t, Resting::kPlaces / Resting::kKinds>;
+    Moved moved{};
     std::vector<std::uint32_t> found;  // reserved
     // Someone plays its instrument too: what goes back to rest goes to where they have it. Set with
     // each block, since it lies beside this in the node.
     const PlayerControls* player = nullptr;
 
-    void hear(const host::Event& e) SUPPLE_RT;
+    static void hear(Moved& moved, const host::Event& e) SUPPLE_RT;
+    void hear(const host::Event& e) SUPPLE_RT { hear(moved, e); }
     // Its instrument was reset, and starts at rest.
     void restart() SUPPLE_RT {
         due = true;
@@ -217,6 +219,20 @@ struct ChaseState {
     void notes(const ChaseIndex& index, std::size_t cursor, Over&& over, Send&& send) SUPPLE_RT {
         index.notes(cursor, found, over);
         for (const std::uint32_t i : found) send(std::size_t{i});
+    }
+};
+
+// A strip's own controllers in a block, the song's and its player's, as they are followed frame by
+// frame beside the sends into it: one that falls silent finds there what stands at its frame, and
+// not where the block's end leaves it.
+struct OwnControllers {
+    ChaseState::Moved moved{};      // the song's away from rest, so far
+    std::size_t next = 0, end = 0;  // what comes, among the block's events
+
+    // The block's own begin behind its first `events`.
+    void begin(const ChaseState& chasing, std::size_t events) SUPPLE_RT {
+        moved = chasing.moved;
+        next = events;
     }
 };
 

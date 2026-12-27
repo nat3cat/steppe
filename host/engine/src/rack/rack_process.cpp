@@ -222,7 +222,6 @@ void append(NotesFeed& feed, const host::Event& e, std::uint32_t frame) SUPPLE_R
     out.data2 = bytes[2];
     out.chased = chasedMark(e);
     feed.block.push_back(out);
-    if (!putsBack(e)) feed.controls.sung(bytes);
 }
 
 // As NodeBlock::putControlsBack, for a Notes module.
@@ -296,7 +295,6 @@ void deviceMidi(const Plan& p, NotesFeed& feed, std::uint32_t frames, bool playi
             !(hearSource && routeMidi(ev, feed.sourcePorts, feed.fromChannel, feed.toChannel, m)))
             continue;
         feed.block.push_back({ev.frame - p.deviceMidiOffset, m[0], m[1], m[2], true, 1});
-        feed.controls.played(m);
     }
     if (feed.block.size() > before)
         stableTimeSortWithScratch(
@@ -335,6 +333,7 @@ void feedNotes(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames, bool pl
     for (NotesFeed& feed : r.notes) {
         feed.chasing.player = &feed.controls;
         if (cut) putControlsBack(feed);
+        feed.ownControls.begin(feed.chasing, feed.block.size());
         if (p.rateEnabled) ratedTimelineMidi(p, n, feed, pos, frames, playing);
         releaseSource(feed);
         if (playing && !p.rateEnabled) timelineMidi(p, n, feed, pos, frames);
