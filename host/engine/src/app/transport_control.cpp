@@ -103,7 +103,7 @@ void TransportControl::engineStopped(Result<std::vector<RecordedTake>> takes) {
     recordingMasters_.clear();
     recordedTracks_.clear();
     const auto kept = std::move(recordedInKept_);
-    heardMore_ = waiting_ = asked_ = false;
+    heardMore_ = waiting_ = asked_ = planNamed_ = false;
     keepPlaces();
     if (!takes || takes->empty()) return;
     if (auto committed = client_.commitRecording(std::move(*takes)); !committed)
@@ -349,6 +349,7 @@ void TransportControl::nameRecorded() {
     const auto ids = history.idsOf(recordedIn_);
     for (RecordedTrack& track : recordedTracks_) track.now = ids.match(track.then);
     engine_->setRecordedTracks(recordedTracks_);
+    planNamed_ = true;
     silenceMasters();
 }
 
@@ -633,10 +634,13 @@ Status TransportControl::openRecording() {
 
 // The files of a recording that waits are open, so that nothing holds it up when the song starts,
 // which may be much later: what has changed until then (a track armed, an effect's latency, the
-// loop) opens it anew.
+// loop, the branch) opens it anew. Another branch may have armed another track by the same id.
 void TransportControl::renewWait() {
     const auto punch = punchFrames(punch_, engine_->config().sampleRate);
-    if (punch && engine_->recordsAs(armedTargets(client_.view(), engine_->midiPorts()), *punch))
+    const bool sameTracks = std::ranges::all_of(
+        recordedTracks_, [](const RecordedTrack& track) { return track.now == track.then; });
+    if (sameTracks && punch &&
+        engine_->recordsAs(armedTargets(client_.view(), engine_->midiPorts()), *punch))
         return;
     if (!endRecording()) return;  // the callback still holds it: at the next service
     const Status renewed = openRecording();
@@ -651,7 +655,8 @@ bool TransportControl::playAllAgain() {
     recordedTracks_.clear();
     recordedInKept_.reset();
     engine_->setRecordedTracks({});
-    if (std::exchange(replaced_, {}).items.empty()) return masters;
+    const bool named = std::exchange(planNamed_, false);
+    if (std::exchange(replaced_, {}).items.empty()) return masters || named;
     engine_->setReplacedItems({});
     return true;
 }
@@ -669,8 +674,9 @@ Result<std::vector<RecordedInfo>> TransportControl::endRecording() {
     // Stopped before the song moved, there is nothing to commit.
     auto committed = takes->empty() ? Result<std::vector<RecordedInfo>>(std::vector<RecordedInfo>())
                                     : client_.commitRecording(std::move(*takes));
-    // What plays is the project again: what was silent while it recorded, and no pass that was not
-    // kept. A commit has reloaded the plan already.
+    // What plays is the project again: what was silent while it recorded, no pass that was not
+    // kept, and every track under its own id for the next recording. A commit has reloaded the
+    // plan already.
     if (other && client_.head().version == before) client_.reloadPlan();
     return committed;
 }

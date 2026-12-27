@@ -290,10 +290,17 @@ Result<std::unique_ptr<detail::Plan>> Engine::Impl::buildPlan(
 void Engine::Impl::nameRecorded(detail::Plan& plan) const {
     const auto& tracks = control().recordedTracks_;
     for (detail::Node& n : plan.nodes) {
+        // The others keep theirs too: the next recording may begin on this plan, while one made
+        // for it still waits for its audio.
         n.recordedAs = n.id;
         if (!tracks) continue;
-        const auto it = std::ranges::find(*tracks, n.id, &RecordedTrack::now);
-        n.recordedAs = it == tracks->end() ? std::nullopt : std::optional(it->then);
+        for (const RecordedTrack& track : *tracks) {
+            if (track.now == n.id) {
+                n.recordedAs = track.then;
+                break;
+            }
+            if (track.then == n.id) n.recordedAs.reset();
+        }
     }
 }
 

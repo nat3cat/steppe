@@ -1127,6 +1127,80 @@ TEST_CASE("sync: a recording that waits takes what is armed as the song starts")
     }
 }
 
+TEST_CASE("sync: a track armed while a recording waits is recorded as it is heard") {
+    // Through its input effect, also if audio that was put in just now keeps the plan from being
+    // made anew for it.
+    for (const bool ahead : {false, true})
+        for (const bool busy : {false, true}) {
+            CAPTURE(ahead);
+            CAPTURE(busy);
+            Rig rig(ahead);
+            armTwo(rig);
+            rig.audio = [](std::int64_t, std::span<float> out) { std::ranges::fill(out, 0.25F); };
+            rig.run("track.add", R"({"name": "Bass"})");
+            rig.run("fx.add", R"({"track": "tr_3", "chain": "input", "plugin": "Test Gain"})");
+            rig.run("fx.param.set", R"({"fx": "fx_1", "values": {"gain": -20}})");
+            const Machine machine = machines()[1];  // one that is not chased
+            rig.run("sync.set", machine.settings);
+            CHECK(is(rig.run("transport.record", "{}"), "waiting_for_sync"));
+            rig.seconds(0.1);
+            rig.run("track.set", R"({"track": "tr_3", "armed": true, "record_input": [1]})");
+            if (busy) {
+                rig.holdMedia = true;
+                const fs::path file = rig.dir / "drums.wav";
+                REQUIRE(audio::writeWav(file, clicks(1, {0.5})));
+                rig.run("item.add",
+                        R"({"track": "tr_2", "audio_file": ")" + file.generic_string() + "\"}");
+                REQUIRE(rig.app->preparingAudio());
+            }
+            rig.seconds(0.1);
+            machine.start(rig);
+            rig.seconds(1);
+            const auto stopped = rig.run("transport.stop", "{}");
+            rig.releaseMedia();
+            INFO(json::writeCompact(stopped));
+            REQUIRE(stopped.find("recorded")->size() == 3);
+            for (std::size_t i = 0; i < 3; ++i) {
+                const auto& take = stopped.find("recorded")->at(i);
+                const auto& track = take.find("track")->asString();
+                if (track == "tr_2") continue;
+                const auto data = requireValue(audio::readAudio(take.find("file")->asString()));
+                REQUIRE(data.frames() > 40000);
+                CHECK(data.channels[0][20000] ==
+                      doctest::Approx(track == "tr_3" ? 0.025 : 0.25).epsilon(0.001));
+            }
+        }
+}
+
+TEST_CASE("sync: a recording that waits is of what is armed on the branch that is open by then") {
+    // Both branches have a track of their own under one id, armed alike.
+    for (const bool ahead : {false, true}) {
+        CAPTURE(ahead);
+        Rig rig(ahead);
+        rig.run("track.add", R"({"name": "Shared"})");
+        rig.run("branch.create", R"({"name": "idea"})");
+        for (const char* branch : {"idea", "main"}) {
+            rig.run("branch.switch", std::string(R"({"name": ")") + branch + "\"}");
+            rig.run("track.add", std::string(R"({"name": ")") + branch + "\"}");
+            rig.run("track.set", R"({"track": "tr_2", "armed": true, "record_input": [1]})");
+        }
+        const Machine machine = machines()[1];
+        rig.run("sync.set", machine.settings);
+        CHECK(is(rig.run("transport.record", "{}"), "waiting_for_sync"));
+        rig.seconds(0.1);
+        rig.run("branch.switch", R"({"name": "idea"})");
+        rig.seconds(0.1);
+        CHECK(is(rig.run("transport.get", "{}"), "waiting_for_sync"));
+        machine.start(rig);
+        rig.seconds(1);
+        const auto stopped = rig.run("transport.stop", "{}");
+        INFO(json::writeCompact(stopped));
+        REQUIRE(rig.app->head().items.size() == 1);
+        CHECK(rig.app->head().items.begin()->value->track == model::Id{model::Kind::Track, 2});
+        CHECK(recordings(rig).front().filename().string().starts_with("idea-1"));
+    }
+}
+
 TEST_CASE("sync: a recording begun by hand takes what was changed just before") {
     for (const bool ahead : {false, true}) {
         CAPTURE(ahead);

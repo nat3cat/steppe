@@ -66,12 +66,14 @@ the journal. Creating the files is the writer's work too, and `open()` waits for
 **A recording stays with its track.** A merge or a switch of the branch may give the track another id while it records, and
 its id to another track. Monitoring, the items that are silent under the take and the take itself follow the track
 (`TransportControl::nameRecorded`). If the branch at the end doesn't have the track, the file stays, with a warning that
-names the branch: `project.recover` places it there, or here on a track that it is given.
+names the branch: `project.recover` places it there, or here on a track that it is given. A plan that is made while it
+runs calls the recorded tracks as the recording does. So one that ends without a take has the plan made anew, or the
+next recording would begin under the names of the last.
 
 **A recording that captured nothing leaves nothing:** no file, no take and no step. It is what ends during a count-in, or
 while it [waits for another machine](sync.md#following). Its files are open all that time, so that nothing holds up the
-start. Each change to what would be recorded, a track armed, a route, a latency, the loop or the punch, opens it anew
-(`renewWait`).
+start. Each change to what would be recorded, a track armed, a route, a latency, the loop, the punch or another branch,
+opens it anew (`renewWait`).
 
 **A recording waits for the tempo that was set.** While audio is prepared for a new tempo the song goes on in the old
 one, and a take that counts in its seconds would lie at the wrong beats. `transport.record` is noted then

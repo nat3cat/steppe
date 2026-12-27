@@ -196,7 +196,8 @@ class TransportControl {
     void replaceAnew();  // has the engine silence them if they are others than before
     // Its own items, where a master records: in the punch range, else everywhere.
     void silenceMasters();
-    // What a recording silenced, once it is over: whether the plan has to be made anew for it.
+    // What a recording silenced and named, once it is over: whether the plan has to be made anew
+    // for it.
     bool playAllAgain();
     // Follows the tracks of the recording under way to what the head calls them.
     void nameRecorded();
@@ -242,6 +243,7 @@ class TransportControl {
     ProjectVersion recordedIn_;
     std::shared_ptr<const model::Session> recordedInKept_;
     std::vector<RecordedTrack> recordedTracks_;
+    bool planNamed_ = false;  // a plan may have been made under these names
     ReplacedItems replaced_;
     std::size_t replacedRuns_ = 0;
     bool replacedStacks_ = false;

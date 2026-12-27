@@ -415,3 +415,65 @@ TEST_CASE("a crash keeps what was held as the recording began") {
     old.events.erase(old.events.begin(), old.events.begin() + 2);
     CHECK_FALSE(engine::detail::placeMidi(old).begins);
 }
+
+TEST_CASE("a track armed in a count-in that is stopped is in the next recording as it is heard" *
+          doctest::description("rt")) {
+    // Neither the device's input nor what a rack or another track plays reaches it by itself: the
+    // plan that was loaded under the first recording knows only of the tracks of that one.
+    constexpr std::int64_t kStart = 24000, kAgain = 48000, kBeat = kAgain + kBar;
+    for (const auto& options : {EngineOptions{.anticipative = false, .workers = 0},
+                                EngineOptions{.workers = 0}, EngineOptions{.workers = 2}}) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        Rig f;
+        f.start(options, kMic);
+        for (const char* name : {"Effect", "Rack", "Notes", "Synth"})
+            f.run("track.add", std::string(R"({"name": ")") + name + "\"}");
+        f.run("fx.add",
+              R"({"track": "tr_2", "chain": "input", "plugin": "com.suppleaudio.test.gain"})");
+        f.run("fx.param.set", R"({"fx": "fx_1", "values": {"gain": -20}})");
+        f.run("rack.add", R"({"track": "tr_3"})");
+        const auto lfo = f.run("module.add", R"({"rack": "rk_1", "type": "lfo"})");
+        f.run("cable.add",
+              R"({"to": "mo_1.l", "from": ")" + lfo.find("module")->asString() + R"(.out"})");
+        f.run("item.add", R"({"track": "tr_4", "notation": "1: C4:q r:*"})");
+        f.run("route.add", R"({"from": "tr_4", "to": "tr_5", "midi": {}})");
+        f.run("transport.metronome", R"({"count_in_bars": 1})");
+        f.to(kStart);
+        f.run("transport.record");
+        f.to(kStart + 12000);
+        f.run("track.set", R"({"track": "tr_2", "armed": true, "record_input": [1]})");
+        f.run("track.set", R"({"track": "tr_3", "armed": true, "record_rack": "mo_1"})");
+        f.run(
+            "track.set",
+            R"({"track": "tr_5", "armed": true, "monitor": "off", "record_mode": "midi_overdub"})");
+        f.to(kStart + 24000);
+        CHECK(f.run("transport.stop").find("recorded")->size() == 0);
+        f.to(kAgain);
+        f.run("transport.record");
+        f.to(kBeat + 48000);
+        const auto stopped = f.run("transport.stop");
+        INFO(json::writeCompact(stopped));
+        REQUIRE(stopped.find("recorded")->size() == 4);
+        const auto& s = f.app->head();
+        const auto take = [&](std::uint32_t track) -> const model::Take& {
+            for (const auto& item : s.items)
+                if (item.value->track == model::Id{model::Kind::Track, track} &&
+                    !item.value->takes.empty())
+                    return *s.takes.find(item.value->takes.back());
+            FAIL("tr_" << track << " has no take");
+            throw 0;
+        };
+        const auto audio = [&](std::uint32_t track) {
+            const auto& t = take(track);
+            const auto& media = *s.media.find(*t.source);
+            return requireValue(audio::readAudio(f.app->mediaDir() / media.path)).channels.at(0);
+        };
+        const auto dry = audio(1), wet = audio(2), rack = audio(3);
+        REQUIRE(std::min(dry.size(), wet.size()) > 40000);
+        CHECK(dry[30000] > 0.1F);
+        CHECK(wet[30000] == doctest::Approx(dry[30000] / 10).epsilon(0.001));
+        CHECK(std::ranges::max(rack) > 0.1F);
+        REQUIRE(take(5).source);
+        CHECK(s.midi.find(*take(5).source)->sequence.notes.size() == 1);
+    }
+}
