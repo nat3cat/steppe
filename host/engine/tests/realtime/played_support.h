@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <vector>
 
 #include "engine_fixture.h"
@@ -32,9 +33,11 @@ struct Player {
     std::int64_t frames;
     EngineOptions options;
     std::vector<std::array<int, 4>> keys;
+    std::function<void(Engine&)> beforeStart = {};
     engine_fixture::ManualRig rig{options,
                                   {.sampleRate = 48000, .blockSize = kBlock, .midiInputs = true},
-                                  keyboard(keys, frames)};
+                                  keyboard(keys, frames),
+                                  beforeStart};
     Engine& engine = rig.engine;
 
     void load(const model::Session& s) {

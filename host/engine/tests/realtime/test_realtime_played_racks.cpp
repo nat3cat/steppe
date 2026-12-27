@@ -9,9 +9,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <functional>
+#include <mutex>
 #include <optional>
+#include <semaphore>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "playback/playback_fixture.h"
@@ -494,6 +498,140 @@ TEST_CASE("played: at a loop's end only the song's note in a rack ends" *
             }
         }
     }
+}
+
+namespace {
+
+// A move of the transport that the callback meets half done. The renderer is in the middle of a
+// pass for which it has read where the song was (`before`), or it has gone there with the plan
+// made for it and has yet to hand that over. Then the callback plays a cycle at each of the
+// renderer's next steps, or it has looked for plans and plays once the renderer is through
+// (`looks`).
+struct Meeting {
+    using Step = EngineTestAccess::PassStep;
+    const bool before, looks;
+    Player* player = nullptr;
+    std::atomic<std::optional<Step>> holdsAt{};
+    std::atomic<bool> looking{false};
+    std::binary_semaphore held{0}, goOn{0};
+    std::mutex cycles;
+    int left = 0;  // to play at the renderer's steps
+
+    Meeting(bool half, bool late) : before(half), looks(late) {}
+    void arm(Engine& engine) {
+        EngineTestAccess::whileItMoves(
+            engine, [](void* self, Step at) { static_cast<Meeting*>(self)->step(at); },
+            [](void* self) { static_cast<Meeting*>(self)->looked(); }, this);
+    }
+    void step(Step at) {
+        if (holdsAt.load() == at) {
+            holdsAt = std::nullopt;
+            held.release();
+            goOn.acquire();
+        }
+        const std::lock_guard one(cycles);
+        if (left > 0) {
+            --left;
+            player->rig.backend.run(1);
+        }
+    }
+    void looked() {
+        if (!looking.exchange(false)) return;
+        goOn.release();
+        REQUIRE(player->engine.awaitRendered(1));
+    }
+    void meet(Player& p, const std::function<void()>& move) {
+        player = &p;
+        holdsAt = before ? Step::Picked : Step::Begins;
+        EngineTestAccess::wakeRenderer(p.engine);
+        held.acquire();
+        move();
+        if (!before) {
+            holdsAt = Step::Placing;
+            goOn.release();
+            held.acquire();
+        }
+        if (looks) {
+            looking = true;
+            p.rig.backend.run(1);
+        } else {
+            left = 6;
+            goOn.release();
+        }
+        REQUIRE(p.engine.awaitRendered(1));
+        const std::lock_guard one(cycles);
+        left = 0;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("played: a move plays its own plan from the first frame, whenever that is handed over" *
+          doctest::description("rt")) {
+    // Under a playrate each move has a plan made for the place where the song goes on, and a new
+    // tempo comes with one. Left: how many notes are held; right: their pitch.
+    enum class Move { Play, Seek, Tempo };
+    for (const Move how : {Move::Play, Move::Seek, Move::Tempo})
+        for (const bool heard : {true, false}) {  // the rack is the callback's, or the renderer's
+            CAPTURE(int(how));
+            CAPTURE(heard);
+            RackBuilder b;
+            auto project = b.t.project();
+            if (how != Move::Tempo) project.playrate = {1.25, false};
+            b.t.setProject(project);
+            if (!heard)
+                b.t.modify<model::RackModule>(b.notes,
+                                              [](model::RackModule& m) { m.device.reset(); });
+            std::vector<midi::Note> notes{{0, 16 * 960, 0, 30, 100, 0}};
+            for (int i = 0; i < 16 * 32; ++i)
+                notes.push_back({i * 30, 30, 0, std::uint8_t(36 + i % 49), 100, 0});
+            b.song(16, notes);
+            b.cable(b.notes, "gate", b.out, "l");
+            b.cable(b.notes, "pitch", b.out, "r");
+            const model::Session session = b.done();
+            model::EditTxn t(session, 2);
+            for (const auto& point : session.tempo)
+                t.modify<model::TempoPointObj>(point.id, [](auto& x) { x.bpm = 90; });
+            const model::Session slower = t.commit().value();
+            const auto play = [&](Meeting* meeting) {
+                Player p{40000, withoutDeviceFades({.workers = 0}), {}, [&](Engine& e) {
+                             if (meeting) meeting->arm(e);
+                         }};
+                p.load(session);
+                p.runTo(1000);
+                if (how != Move::Play) {
+                    p.engine.play();
+                    p.runTo(12000);
+                }
+                const auto move = [&] {
+                    if (how == Move::Play) p.engine.play();
+                    if (how == Move::Seek) p.engine.seek(1.1);
+                    if (how == Move::Tempo) CHECK(p.engine.loadOnBeats(slower, {}, 0, 0, false));
+                };
+                meeting ? meeting->meet(p, move) : move();
+                p.runTo(p.frames);
+                const std::int64_t played = EngineTestAccess::played(p.engine);  // since the move
+                const auto left = p.finish();
+                const auto& right = p.rig.backend.capture().channels[1];
+                std::vector<std::pair<float, float>> out;
+                for (auto i = left.size() - std::size_t(played); i < left.size(); ++i)
+                    out.emplace_back(left[i], right[i]);
+                return out;
+            };
+            const auto want = play(nullptr);
+            for (const bool before : {false, true})
+                for (const bool looks : {false, true}) {
+                    CAPTURE(before);
+                    CAPTURE(looks);
+                    Meeting meeting(before, looks);
+                    const auto got = play(&meeting);
+                    const auto n = std::ptrdiff_t(std::min(want.size(), got.size()));
+                    CHECK(n > 20000);
+                    CHECK(std::mismatch(want.begin(), want.begin() + n, got.begin()).first -
+                              want.begin() ==
+                          n);
+                }
+        }
 }
 
 TEST_CASE("played: a Note Out plays what someone plays into its rack while the song stands" *

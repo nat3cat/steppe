@@ -871,8 +871,9 @@ struct Engine::Impl {
             // before. With it the device's period, for the pre-roll (prerollFrames).
             std::atomic<std::int64_t> primeAhead_{INT64_MAX};
             std::atomic<std::int64_t> primePeriod_{0};
-            std::atomic<std::uint64_t> epochDone_{0};  // renderer: the epoch it has relocated for
-            std::atomic<std::int64_t> epochStart_{0};  // ... and where that epoch starts
+            // Renderer: the epoch it has relocated for, once the plan made for it is handed over.
+            std::atomic<std::uint64_t> epochDone_{0};
+            std::atomic<std::int64_t> epochStart_{0};      // ... and where that epoch starts
             std::atomic<std::int64_t> renderedStream_{0};  // renderer: frames rendered in the epoch
         };
         Rendered rendered;
@@ -1011,8 +1012,16 @@ struct Engine::Impl {
             };
             Hook epochTaken;     // the in-callback executor has taken a new epoch
             Hook deferredWoken;  // the main thread was woken for a deferred edit
+            Hook plansTaken;     // the callback has taken the plans handed to it, and plays next
             // The renderer is about to render a block it holds for nothing before.
             Hook rendererUnheld;
+            // Where the renderer is in a pass: at its beginning; it has read the transport and
+            // picked a plan; it has gone to a new epoch with that plan and has yet to hand it over.
+            enum class PassStep { Begins, Picked, Placing };
+            struct {
+                void (*call)(void*, PassStep) = nullptr;
+                void* context = nullptr;
+            } rendererStep;
             // relocate()'s waits for the callback to enter an epoch end only
             // at a wake or the renderer's quit, never at their timeout, and
             // awaitRendered() does not wake a renderer still relocating: a missed wake
@@ -1051,7 +1060,10 @@ struct Engine::Impl {
         // alive while the callback's own plan is (oldestInUse), reset at the
         // adoption.
         detail::Plan* classBase_ = nullptr;
-        std::uint64_t rtEpoch_ = 0;   // audio thread
+        std::uint64_t rtEpoch_ = 0;  // audio thread
+        // Audio thread: epochDone_ from before it looked for plans, so that it plays no epoch with
+        // a plan of the one before.
+        std::uint64_t placed_ = 0;
         std::uint32_t rtOffset_ = 0;  // audio thread: into the front chunk
         bool rtPrimed_ = false;       // audio thread: played a chunk of rtEpoch_
         // Audio thread, non-split (pullAhead): after a miss, the device frames
@@ -1283,8 +1295,9 @@ struct Engine::Impl {
     // (leavePending). (c) Relocate: to the seek's sample, or the heard
     // position, its nodes located there and what it owns reset (relocateOwn);
     // the live region's waits for the renderer to place
-    // the epoch (liveRender). (d) Publish the epoch it entered: the renderer's
-    // epochDone_ and epochStart_; the callback's rtEpoch_ and rtEpochSeen_.
+    // the epoch (liveRender). (d) Publish the epoch it entered: the callback's rtEpoch_ and
+    // rtEpochSeen_. (The renderer hands over the plan made for it first:
+    // RenderLoop::publishPlaced.)
     // What differs by executor is named in LeaveArgs.
     struct LeaveArgs {
         Executor executor = Executor::Renderer;

@@ -843,7 +843,7 @@ Engine::Impl::Pulled Engine::Impl::pullAhead(float* const* out, std::uint32_t fr
 
 bool Engine::Impl::primeReady(std::uint64_t epoch, std::uint32_t frames) const SUPPLE_RT {
     const ExecutorState& lx = exec(Executor::Live);
-    if (shared_.rendered.epochDone_.load(std::memory_order_acquire) != epoch) return false;
+    if (callback().placed_ != epoch) return false;
     if (shared_.rendered.renderedStream_.load(std::memory_order_acquire) - playedStream(epoch) >=
         prerollFrames(frames))
         return true;
@@ -899,7 +899,10 @@ void Engine::Impl::anticipativeCycle(const float* const* in, float* const* out,
     }
     std::array<const float*, model::kMaxDeviceInputs> inAt{};
     for (std::uint32_t done = 0; done < frames;) {
+        // Before the plans, since the renderer writes it after them (publishPlaced).
+        callback().placed_ = shared_.rendered.epochDone_.load(std::memory_order_acquire);
         std::uint32_t k = takeHandoffs(frames - done);
+        actAsMain(shared_.testHooks.plansTaken);
         for (std::uint32_t c = 0; c < start_.deviceInputs_; ++c)
             inAt[c] = in && in[c] ? in[c] + done : nullptr;
         const auto outAt = advanced(out, done);
@@ -1093,7 +1096,7 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
 
 bool Engine::Impl::placeLive(detail::Plan& p) SUPPLE_RT {
     ExecutorState& lx = exec(Executor::Live);
-    if (shared_.rendered.epochDone_.load(std::memory_order_acquire) < callback().rtEpoch_) {
+    if (callback().placed_ < callback().rtEpoch_) {
         if (!lx.entered_) lx.stream_ = playedStream(callback().rtEpoch_);  // none of it played yet
         return false;
     }

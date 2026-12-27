@@ -395,7 +395,7 @@ std::int64_t Engine::Impl::renderedAhead() const {
     if (!start_.ring_) return INT64_MAX;
     const std::uint64_t e = shared_.xport.epoch_.load();
     if (shared_.rendered.epochDone_.load() != e)
-        return 0;  // relocate stores the stream before the epoch
+        return 0;  // publishPlaced stores the stream before the epoch
     return std::max<std::int64_t>(
         0, shared_.rendered.renderedStream_.load(std::memory_order_acquire) - playedStream(e));
 }

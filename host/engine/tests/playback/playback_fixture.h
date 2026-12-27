@@ -37,8 +37,10 @@ inline supple::engine::InstancePool makePool() {
 // engine is destroyed first so stop() can still use all three dependencies.
 struct ManualRig {
     ManualRig(supple::engine::EngineOptions options, supple::engine::BackendConfig config,
-              supple::engine::DummyBackend::Options device = {})
+              supple::engine::DummyBackend::Options device = {},
+              const std::function<void(supple::engine::Engine&)>& beforeStart = {})
         : backend(std::move(device)), engine(pool, media, std::move(options)) {
+        if (beforeStart) beforeStart(engine);
         REQUIRE(engine.start(backend, config));
     }
     supple::engine::InstancePool pool = makePool();

@@ -211,6 +211,14 @@ class Engine::Impl::RenderLoop {
     // from getting there.
     void awaitTransportWrite() const { await(std::chrono::milliseconds(1)); }
 
+    using PassStep = Shared::TestHooks::PassStep;
+    void step(PassStep at) const {
+        const auto& hook = e_.shared_.testHooks.rendererStep;
+        if (hook.call) hook.call(hook.context, at);
+    }
+    // The epoch it has gone to is the callback's to play from here on, and the main thread's to
+    // read: where it starts, and what has been rendered of it.
+    void publishPlaced();
     void followCallback();
     // The loop asked for since the epoch began, from the frame it renders next.
     void takeLoop();
@@ -249,7 +257,8 @@ class Engine::Impl::RenderLoop {
     Impl& e_;
     ExecutorState& rx_ = e_.exec(Executor::Renderer);
     const std::uint32_t block_ = e_.start_.options_.renderBlock;
-    std::uint64_t seen_;  // the epoch it renders
+    std::uint64_t seen_;            // the epoch it renders
+    std::uint64_t placed_ = seen_;  // the last one it has published (publishPlaced)
 
     // This pass's.
     std::uint32_t event_ = 0;
@@ -286,6 +295,7 @@ void Engine::Impl::RenderLoop::run() {
 }
 
 void Engine::Impl::RenderLoop::pass() {
+    step(PassStep::Begins);
     auto& rendered = e_.shared_.rendered;
     // Read after the event: a raise since moves the event, so the waits below
     // do not sleep through it.
@@ -297,17 +307,23 @@ void Engine::Impl::RenderLoop::pass() {
     if (!e_.shared_.launch.pending())
         rendered.rendererLaunchHeld_.store(false, std::memory_order_release);
     rendered.rendererAgainHeld_.store(false, std::memory_order_release);
-    if (rx_.playing_ && rx_.plan_ && rx_.plan_->split && !rx_.plan_->feedsCallback())
+    if (rx_.playing_ && rx_.plan_ && rx_.plan_->split && !rx_.plan_->feedsCallback() &&
+        placed_ == seen_)
         followCallback();
     if (!e_.readTransport(control_, kRendererTransportTries) || !pickPlan())
         return awaitTransportWrite();
+    step(PassStep::Picked);
+    const std::uint64_t began = seen_;
     takeLoop();
     adoptPlan();
     if (e_.shared_.xport.epoch_.load(std::memory_order_acquire) != seen_)
         seen_ = e_.relocate(seen_, control_);
-    takeLoop();  // one that came with the epoch entered just now
+    // The plan made for an epoch is published before it. This pass may have looked for one before
+    // both, the next one looks again: only then can the epoch be played.
+    if (seen_ != began) return;
     if (rx_.plan_ && rx_.plan_->rateEnabled && rx_.plan_->seekSequence != rx_.seekSeen_)
         return awaitTransportWrite();
+    publishPlaced();
     // If a newer relocation is still pending, keep playing the old
     // epoch until we can take its replacement as a whole.
     if (control_.epoch == seen_ && control_.want != rx_.playing_) {
@@ -322,6 +338,15 @@ void Engine::Impl::RenderLoop::pass() {
     if (!awaitRoom() || heldForLaunch()) return;
     if (const auto& hook = e_.shared_.testHooks.rendererUnheld; hook.call) hook.call(hook.context);
     render();
+}
+
+void Engine::Impl::RenderLoop::publishPlaced() {
+    auto& rendered = e_.shared_.rendered;
+    if (placed_ == seen_) return;
+    placed_ = seen_;
+    rendered.epochStart_.store(rx_.epochStart_);
+    rendered.renderedStream_.store(rx_.stream_, std::memory_order_release);
+    rendered.epochDone_.store(seen_, std::memory_order_release);
 }
 
 void Engine::Impl::RenderLoop::followCallback() {
@@ -451,8 +476,10 @@ void Engine::Impl::RenderLoop::adoptPlan() {
     if (!plan_) return;
     if (e_.shared_.xport.epoch_.load(std::memory_order_acquire) != seen_) {
         seen_ = e_.relocate(seen_, control_);
-        plan_->handContinuable = false;  // what was carried belongs to the old epoch
+        step(PassStep::Placing);
     }
+    // The callback's nodes have yet to leave the epoch before, and what was carried is theirs.
+    if (placed_ != seen_) plan_->handContinuable = false;
     args.epoch = seen_;
     e_.adoptSettle(rx_, *plan_, previous, args);
 }

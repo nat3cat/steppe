@@ -138,6 +138,14 @@ struct EngineTestAccess {
     static void beforeRenderedBlock(Engine& e, void (*hook)(void*), void* context) {
         e.impl_->shared_.testHooks.rendererUnheld = {hook, context};
     }
+    // Runs `step` on the renderer at each step of its passes, and `taken` in the callback's cycle
+    // once it has taken what was handed to it, before it plays. Set before the engine starts.
+    using PassStep = Engine::Impl::Shared::TestHooks::PassStep;
+    static void whileItMoves(Engine& e, void (*step)(void*, PassStep), void (*taken)(void*),
+                             void* context) {
+        e.impl_->shared_.testHooks.rendererStep = {step, context};
+        e.impl_->shared_.testHooks.plansTaken = {taken, context};
+    }
     // Runs `hook` in the callback's cycle right after it has woken the main
     // thread for an edit that waited for a playrate transition (null: none).
     static void afterDeferredWake(Engine& e, void (*hook)(void*), void* context) {

@@ -368,8 +368,7 @@ void Engine::Impl::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Pla
                             n, [](detail::Stage& st) { st.preserveDryOnLocate = false; });
                 // Let liveRender monitor at the old position while placement
                 // is pending. Reset only when the new position is known.
-                if (shared_.rendered.epochDone_.load(std::memory_order_acquire) <
-                    callback().rtEpoch_)
+                if (callback().placed_ < callback().rtEpoch_)
                     detail::locateClass(next, x.pos_, true, false);
             }
         }
@@ -439,18 +438,16 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
             relocateOwn(x, cls, cut);
         }
     }
-    // (d) Publish the epoch it entered, with the loop it begins with.
+    // (d) Publish the epoch it entered, with the loop it begins with. (The renderer does later:
+    // RenderLoop::publishPlaced.)
     x.loopSeen_ = t.startLoopSeq;
     x.wrappedAt_ = 0;
     if (args.executor == Executor::Renderer) {
         shared_.rendered.rendererLaunchHeld_.store(
             false, std::memory_order_release);  // re-decided from here
         x.epochStart_ = x.pos_;
-        shared_.rendered.epochStart_.store(x.pos_);
         x.stream_ = 0;
-        shared_.rendered.renderedStream_.store(0, std::memory_order_release);
         x.loop_ = t.startLoop;
-        shared_.rendered.epochDone_.store(t.epoch, std::memory_order_release);
     } else if (args.executor == Executor::Callback) {
         // Its meter coordinates. With no anticipation it is both renderer and
         // player, so what it processes is what is heard; the anticipative path
