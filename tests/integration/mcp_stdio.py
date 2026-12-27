@@ -146,7 +146,9 @@ class Connection:
     def finished(self, result: Message) -> Message:
         """`result`, or that of the job that goes on where a call took too long."""
         answer = result.get("structuredContent") or {}
-        if not any(w["code"] == "job.running" for w in answer.get("warnings", [])):
+        late = (isinstance(w, dict) and w["code"] == "job.running"  # (some warn in plain words)
+                for w in answer.get("warnings", []))
+        if not any(late):
             return result
         while answer["status"] == "running":
             result = self.request("tools/call", {"name": "exec", "arguments": {
