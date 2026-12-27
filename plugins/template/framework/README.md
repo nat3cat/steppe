@@ -81,6 +81,9 @@ never frames.
 - Space is never bound. A plug-in with the focus would take it from the host's transport.
 - Pugl and `pugl_metal.m` are built without ARC; `nanovg_mtl.m` needs it.
 - VST3 has no MIDI controllers. clap-wrapper maps them to hidden parameters and back.
+- VST3 has no word for a tail that changes, as it does with a knob or a held note: a host reads it when it wants to
+  know. Upstream's clap-wrapper reports it as a changed latency, for which a host restarts the plug-in while it plays; a
+  patch leaves that out, and `vst3-restart` checks what does ask for a restart.
 - Text is made and read without the locale. A German host would otherwise show `1,5 dB` and fail to read `1.5`.
 
 ## Dependencies

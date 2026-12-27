@@ -87,26 +87,15 @@ if (SUPPLE_BUILD_PLUGIN)
         add_test(NAME vst3-unload COMMAND vst3-unload-probe $<TARGET_FILE:product-plugin_vst3>)
 
         # The VST3 against the CLAP it wraps: buses, layouts, MIDI mapping, and
-        # the same performance rendered through both. A host needs the SDK's
-        # interface IDs and nothing else of it.
-        set(vst3_sdk "${CPM_PACKAGE_vst3sdk_SOURCE_DIR}")
-        if (NOT vst3_sdk)
-            set(vst3_sdk "${VST3_SDK_ROOT}")  # vendored
-        endif()
-        if (vst3_sdk AND EXISTS "${vst3_sdk}/pluginterfaces/base/funknown.cpp")
-            add_library(supple-vst3-iids OBJECT ${vst3_sdk}/pluginterfaces/base/funknown.cpp
-                ${vst3_sdk}/pluginterfaces/base/coreiids.cpp ${vst3_sdk}/public.sdk/source/vst/vstinitiids.cpp)
-            target_include_directories(supple-vst3-iids SYSTEM PRIVATE ${vst3_sdk})
-            target_compile_options(supple-vst3-iids PRIVATE -w)
-            supple_sanitize(supple-vst3-iids)
-            add_executable(vst3-host-tests ${SUPPLE_FRAMEWORK}/test/vst3_host_test.cpp $<TARGET_OBJECTS:supple-vst3-iids>)
-            target_include_directories(vst3-host-tests SYSTEM PRIVATE ${vst3_sdk})
-            target_include_directories(vst3-host-tests PRIVATE ${SUPPLE_FRAMEWORK}/test)
-            target_link_libraries(vst3-host-tests PRIVATE product-core clap ${CMAKE_DL_LIBS})
+        # the same performance rendered through both. And when it has its host
+        # restart it.
+        include(${SUPPLE_FRAMEWORK}/cmake/Vst3Tests.cmake)
+        supple_vst3_test(vst3-host-tests vst3_host_test.cpp)
+        supple_vst3_test(vst3-restart-tests vst3_restart_test.cpp)
+        if (TARGET vst3-restart-tests)
+            add_test(NAME vst3-restart COMMAND vst3-restart-tests $<TARGET_FILE:product-plugin_vst3>)
+            target_link_libraries(vst3-host-tests PRIVATE product-core clap)
             target_compile_definitions(vst3-host-tests PRIVATE VST3_HOST_PLAIN_PARAM="${PRODUCT_SMOKE_PLAIN_PARAM}")
-            supple_defaults(vst3-host-tests)
-            # The SDK's interfaces have no virtual destructors, by design.
-            target_compile_options(vst3-host-tests PRIVATE -Wno-non-virtual-dtor)
             add_test(NAME vst3-host COMMAND vst3-host-tests $<TARGET_FILE:product-plugin_vst3>
                 $<TARGET_FILE:product-plugin_clap>)
             add_test(NAME vst3-host-kept COMMAND vst3-host-tests $<TARGET_FILE:product-plugin_vst3>

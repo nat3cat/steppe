@@ -155,7 +155,7 @@
         "plugins/template/framework/cmake/patches/clap-wrapper-vst3-all-points.patch",
         "plugins/template/framework/cmake/patches/clap-wrapper-vst3-timer-floor.patch",
         "plugins/template/framework/cmake/patches/clap-wrapper-vst3-self-handle.patch",
-        "plugins/template/framework/cmake/patches/clap-wrapper-vst3-tail-on-main.patch",
+        "plugins/template/framework/cmake/patches/clap-wrapper-vst3-tail-no-restart.patch",
         "plugins/template/framework/cmake/patches/clap-wrapper-vst3-note-capacity.patch",
         "plugins/template/framework/cmake/patches/clap-wrapper-vst3-linux-exit.patch",
         "plugins/template/framework/cmake/patches/clap-wrapper-auv2-state-errors.patch",

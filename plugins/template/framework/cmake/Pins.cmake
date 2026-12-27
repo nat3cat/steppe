@@ -44,7 +44,7 @@ set(SUPPLE_PIN_nanovg_metal_WHEN metal)
 # Patches, by the dependency they apply to (cmake/patches/).
 set(SUPPLE_PATCHES_clap-wrapper
     clap-wrapper-vst3-all-points.patch clap-wrapper-vst3-timer-floor.patch clap-wrapper-vst3-self-handle.patch
-    clap-wrapper-vst3-tail-on-main.patch clap-wrapper-vst3-note-capacity.patch
+    clap-wrapper-vst3-tail-no-restart.patch clap-wrapper-vst3-note-capacity.patch
     clap-wrapper-vst3-linux-exit.patch
     clap-wrapper-auv2-state-errors.patch clap-wrapper-auv2-bypass-sync.patch
     clap-wrapper-auv2-rescan-race.patch clap-wrapper-auv2-notify-on-main.patch

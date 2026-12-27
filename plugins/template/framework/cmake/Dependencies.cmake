@@ -183,9 +183,10 @@ if (SUPPLE_BUILD_PLUGIN)
     #   unmapping it from inside its own static destructors at exit; and it
     #   looks up clap_entry with a null handle, which searches the whole
     #   process and can find another plugin's.
-    # - vst3-tail-on-main: a tail change (CLAP calls it on the audio thread)
-    #   calls the host's IComponentHandler synchronously on that thread;
-    #   patched, it goes from the idle loop on the UI thread.
+    # - vst3-tail-no-restart: a tail change calls the host's IComponentHandler,
+    #   on the audio thread, with kLatencyChanged, for which a host has to
+    #   deactivate and reactivate the plug-in. VST3 has no flag for the tail;
+    #   patched, the host reads it when it wants to know.
     # - vst3-note-capacity: the notes a host leaves sounding are kept in a
     #   vector reserved for 32 that grows on the audio thread; patched, it
     #   holds 1024, made at activation, and recycles a slot when full.

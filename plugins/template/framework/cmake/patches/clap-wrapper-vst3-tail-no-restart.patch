@@ -1,0 +1,21 @@
+diff --git a/src/wrapasvst3.cpp b/src/wrapasvst3.cpp
+index a329f43..3fca60f 100644
+--- a/src/wrapasvst3.cpp
++++ b/src/wrapasvst3.cpp
+@@ -1855,11 +1855,11 @@ void ClapAsVst3::latency_changed()
+ 
+ void ClapAsVst3::tail_changed()
+ {
+-  // TODO: this could also be kIoChanged, we have to check this
+-  // a plugin can report a tail change from within state load(), which a host may
+-  // call before it hands us the component handler - as param_rescan guards for
+-  if (this->componentHandler)
+-    this->componentHandler->restartComponent(Vst::RestartFlags::kLatencyChanged);
++  // Nothing VST3 can do with this, and nothing it needs: no RestartFlag stands for
++  // the tail, and a host reads getTailSamples() when it wants to know. For
++  // kLatencyChanged it would have to deactivate and reactivate the plug-in, which
++  // cuts off what it plays; and one whose tail is endless while a note sounds would
++  // have it do so at every note.
+ }
+ 
+ void ClapAsVst3::mark_dirty()
