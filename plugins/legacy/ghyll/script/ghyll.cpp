@@ -1308,6 +1308,28 @@ struct Ghyll : Effect {
         fitAir.highShelf(airHz(), 0.6, airDb);
         base =
             mid - (fitLow.responseDb(707.0) + fitHigh.responseDb(707.0) + fitAir.responseDb(707.0));
+        // Where the octaves' decays are far apart, the shelves go on past the
+        // outer ones and leave humps between the others. A line that gains
+        // anywhere would grow without end: a hump rings for two minutes at
+        // most, or as long as the room's slowest octave.
+        double before = -200.0, top = -200.0, after = -200.0, last = -200.0;
+        for (int k = 0; k < 22; ++k) {
+            const double hz = min(16.0 * exp2(0.5 * k), 0.45 * rate);
+            const double at =
+                fitLow.responseDb(hz) + fitHigh.responseDb(hz) + fitAir.responseDb(hz);
+            if (at > top) {
+                before = last;
+                top = at;
+                after = -200.0;
+            } else if (after < -199.0) {
+                after = at;
+            }
+            last = at;
+        }
+        const double bow = before - 2.0 * top + after;
+        if (before > -199.0 && after > -199.0 && bow < 0.0)
+            top -= 0.125 * (before - after) * (before - after) / bow;
+        base = min(base, -60.0 * seconds / max(120.0, 1.1 * room.rtLongest()) - top);
         l.lowTo = lowDb;
         l.highTo = highDb;
         l.airTo = airDb;
