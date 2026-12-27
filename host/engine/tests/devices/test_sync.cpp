@@ -9,6 +9,7 @@
 #include <supple/test/result.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -23,6 +24,7 @@
 #include "engine_fixture.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
+#include "supple/base/waitable.h"
 #include "supple/engine/app.h"
 #include "supple/json/parse.h"
 #include "supple/model/audio_warp.h"
@@ -1517,6 +1519,65 @@ TEST_CASE("midi clock: a recording goes on when the master stops only to go on")
                 CHECK(items.size() == 2);
                 for (const auto& [track, count] : items) CHECK(count == (elsewhere ? 2 : 1));
             }
+}
+
+TEST_CASE(
+    "midi clock: a master's Stop ends a recording though nothing else wakes the main thread") {
+    // As in a server without a window: it ticks when it is woken or when what it waits for is due,
+    // here on a clock that goes with the device. The master keeps its clocks going while it stands.
+    for (bool ahead : {false, true})
+        for (bool follow : {false, true}) {
+            CAPTURE(ahead);
+            CAPTURE(follow);
+            Rig rig(ahead);
+            rig.run("track.add", R"({"name": "Guitar"})");
+            rig.run("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1]})");
+            rig.run("sync.set",
+                    std::string(R"({"source": "midi_clock", "midi_input": "Clock In", )") +
+                        R"("follow_tempo": )" + (follow ? "true}" : "false}"));
+            ClockMaster master;
+            master.startFrame = 4800;
+            rig.midi = std::ref(master);
+            rig.seconds(1.0);
+            rig.run("transport.record", "{}");
+            rig.seconds(1.0);
+            const auto clock = [&] { rig.app->setFixedClock(1000 + rig.device * 1000 / 48000); };
+            clock();
+            rig.app->tick();
+            const std::int64_t stop = rig.device + 8;
+            master.stopAt = stop;
+            rig.backend->run(1);
+            rig.device += kBlock;
+            std::array woken{WaitItem{rig.app->serviceWaitable(), kWaitRead}};
+            REQUIRE(waitFor(woken, 60'000) > 0);
+            clock();
+            rig.app->tick();
+            REQUIRE(rig.app->engine()->recording());
+            // One that comes too soon, for a device that is late, looks again.
+            const std::uint64_t early = rig.app->serviceClockMs();
+            rig.app->setFixedClock(early + 1000);
+            rig.app->tick();
+            CHECK(rig.app->engine()->recording());
+            rig.app->setFixedClock(early);
+
+            auto due = rig.app->nextServiceDelayMs();
+            for (std::uint64_t at = early; due && rig.app->engine()->recording();) {
+                CHECK(*due > 0);
+                rig.backend->run(1);
+                rig.device += kBlock;
+                clock();
+                if (rig.app->serviceClockMs() < at + *due) continue;
+                at = rig.app->serviceClockMs();
+                rig.app->tick();
+                due = rig.app->nextServiceDelayMs();
+            }
+            CHECK_FALSE(rig.app->engine()->recording());
+            CHECK(double(rig.device - stop) <= 0.05 * kRate + 2 * kBlock);
+            rig.cycle();  // in which the device pauses
+            CHECK_FALSE(rig.transport().playing);
+            CHECK(rig.status().present);
+            CHECK(rig.app->head().items.size() == 1);
+        }
 }
 
 TEST_CASE("midi clock: a recording's end is where the master stands, and a new setting ends it") {

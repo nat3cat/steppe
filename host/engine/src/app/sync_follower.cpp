@@ -274,10 +274,20 @@ bool SyncFollower::stopsNow(const SyncStatus& now, const SyncStatus& before,
         if (!engine_->recording()) return true;
         if (!held_) held_ = HeldStop{now.device, before.jumps};
     }
-    const double hold = kStopHoldSeconds * engine_->config().sampleRate;
-    if (!held_ || static_cast<double>(now.device - held_->device) < hold) return false;
+    if (!held_ || holdLeft(now) > 0) return false;
     held_.reset();
     return true;
+}
+
+double SyncFollower::holdLeft(const SyncStatus& now) const {
+    return kStopHoldSeconds * engine_->config().sampleRate -
+           static_cast<double>(now.device - held_->device);
+}
+
+std::optional<std::uint64_t> SyncFollower::nextStop() const {
+    if (!engine_ || !held_) return {};
+    const double left = holdLeft(engine_->syncStatus());
+    return env_.serviceMs() + engine_->deviceMs(left / engine_->config().sampleRate);
 }
 
 void SyncFollower::followTimecode(const SyncConfig& config, const SyncStatus& now,

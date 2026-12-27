@@ -48,6 +48,9 @@ class SyncFollower {
     // What the settings are resolved against has changed: the ports' records or the project.
     void apply();
     void service();
+    // When service() will act on a Stop that is held, on AppEnv::serviceMs, as far as the device's
+    // clock says so far.
+    std::optional<std::uint64_t> nextStop() const;
 
   private:
     SyncConfig config(std::vector<std::string>& warnings) const;
@@ -59,6 +62,7 @@ class SyncFollower {
     // Whether a clock master's Stop, new or held, is to be acted on now.
     bool stopsNow(const SyncStatus& now, const SyncStatus& before, const TransportState& transport);
     void locate(double seconds, bool play);
+    double holdLeft(const SyncStatus& now) const;  // of held_, in device frames
 
     // A Stop that came while recording, not acted on yet: more may follow that takes it back.
     struct HeldStop {

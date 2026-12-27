@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/engine/realtime.h"
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "playback/engine_impl.h"
@@ -159,6 +161,12 @@ void Engine::markCaptureCommitted(std::uint64_t version) {
     impl_->launcher().capture().committed(version);
 }
 bool Engine::launchCaptureEnding() const { return impl_->launcher().capture().ending(); }
+std::uint64_t Engine::deviceMs(double seconds) const {
+    if (seconds <= 0) return 0;
+    const BackendConfig device = config();
+    const double block = static_cast<double>(device.blockSize) / device.sampleRate;
+    return static_cast<std::uint64_t>(std::ceil(std::max(seconds, block) * 1000));
+}
 std::uint32_t Engine::outputLatency() const { return impl_->outputLatency(); }
 void Engine::setMidiPreferences(MidiPortPreferences inputs, MidiPortPreferences outputs) {
     impl_->setMidiPreferences(std::move(inputs), std::move(outputs));
