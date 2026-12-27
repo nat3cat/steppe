@@ -402,6 +402,42 @@ TEST_CASE("a preset search that hangs ends when its job is cancelled, and can st
     CHECK(own(r.run("fx.preset.list", args + "}")) == Rows{"Loud|Half", "Soft|Eighth"});
 }
 
+TEST_CASE("each who waits for one preset search is answered for themselves") {
+    PresetRig r;
+    const model::Id fx = r.add("com.suppleaudio.test.bank");
+    using Answer = std::optional<Result<json::Value>>;
+    const auto ask = [&](const std::string& filter) {
+        const auto answer = std::make_shared<Answer>();
+        r.d->execute({"fx.preset.list",
+                      j(R"({"fx":")" + fx.str() + R"(","filter":")" + filter + "\"}"), kTest},
+                     [answer](Result<json::Value> result) { *answer = std::move(result); });
+        return answer;
+    };
+    const auto running = [&] {
+        std::vector<std::string> ids;
+        const json::Value jobs = r.run("job.list");
+        const json::Value* all = jobs.isArray() ? &jobs : jobs.find("jobs");
+        for (const auto& job : all->asArray())
+            if (text(job, "status") == "running") ids.push_back(text(job, "job"));
+        return ids;
+    };
+    // What a search found is taken in between commands, so all of these ask while it runs.
+    const auto first = ask("Half");
+    const auto alone = running();
+    REQUIRE(alone.size() == 1);
+    const auto second = ask("Eighth"), third = ask("Half");
+    CHECK(running().size() == 3);
+    r.run("job.cancel", R"({"job":")" + alone.front() + "\"}");
+    while (!*second || !*third) {
+        r.d->jobs().waitForChange(0.05);
+        r.d->flushJobEvents();
+    }
+    REQUIRE(*first);
+    CHECK(requireError(**first).code == "job.cancelled");
+    CHECK(own(requireValue(**second)) == Rows{"Soft|Eighth"});
+    CHECK(own(requireValue(**third)) == Rows{"Loud|Half"});
+}
+
 TEST_CASE("a plug-in whose settings are a patch is never searched") {
     PresetRig r;
     const model::Id fx = r.add("com.suppleaudio.test.gain");

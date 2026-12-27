@@ -174,7 +174,8 @@ part of a preset.
 
 A plug-in of another maker has [presets of its own](plugin-hosting.md#presets) besides, in thousands for some.
 They are searched when someone first asks for them, as a job, and kept until a rescan of the plug-ins or
-`fx.preset.list {refresh}`. One loads on a separate instance, and the state it has then goes into the project,
+`fx.preset.list {refresh}`. Who asks while a search runs gets its result too, each with their own filter; it stops once
+nobody wants it any more. One loads on a separate instance, and the state it has then goes into the project,
 which does not need the preset any more. Nor does its history: the step records the state's hash, or the patch, and
 [a merge](session-model.md#merging) takes that. Its name may repeat, so `fx.preset.load` also takes the id from the list.
 An edit is one step and can't wait for a job: `fx.preset.load` before any search searches in place.
