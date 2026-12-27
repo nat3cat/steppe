@@ -34,7 +34,8 @@ struct GainControl {
     void (*patchEffect)(const clap_plugin_t*, std::uint32_t);
     // A hand on the editor's gain knob: sets it to `db` at once and reports
     // it at the next block, opening the gesture first (`what` & 1) and
-    // closing it after (`what` & 2); a gesture can span many calls.
+    // closing it after (`what` & 2); a gesture can span many calls. With `what` & 4 the
+    // hand moves nothing: `db` is ignored.
     void (*hand)(const clap_plugin_t*, double db, std::uint32_t what);
 };
 

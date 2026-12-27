@@ -31,9 +31,6 @@ class PluginEdits {
     class Client {
       public:
         virtual InstancePool& instances() = 0;
-        // Whether the running engine plays the head. When a plan could not be made it goes on with
-        // an older one, and what that one's plug-ins report is no edit of the head.
-        virtual bool playsHead() const = 0;
         // Where the project has a place of the engine's, in seconds (TransportControl::shown).
         virtual double shown(double engineSeconds) const = 0;
 
@@ -105,6 +102,7 @@ class PluginEdits {
         std::optional<PluginOutput> latest;
         std::vector<PluginOutput> recording;  // for the envelopes being written
         bool begun = false, ended = false;
+        bool overtaken = false;  // an edit gave the parameter another value after `latest`
         std::optional<std::int64_t> endedAt;  // the timeline sample of the plug-in's gesture end
     };
     // What the engine played when it made a report.
@@ -145,6 +143,10 @@ class PluginEdits {
     void settle(model::Id fx);
     PluginOutputs take();
     void takeReports();
+    void noteLosses(const PluginOutputs& taken);
+    bool overtaken(const Param& param) const;
+    void seen();              // what others edit from here on is news
+    void seen(model::Id fx);  // the project has what an edit of ours gave it
     void dropPending();
     void recover();
     void follow();
@@ -175,7 +177,12 @@ class PluginEdits {
     Client& client_;
     std::deque<PluginOutput> pending_;
     std::map<Param, Movement> movements_;
-    Source source_;  // of what is pending
+    // As of the last look: what the engine played, and what the project gave the plug-ins.
+    Source source_;
+    model::IdMap<model::FxInstance> seenFx_;
+    // An FX that was forgotten while the engine ran, with the last plan that knew it. What plans up
+    // to that one report under its id is not about what has the id now.
+    std::map<model::Id, std::uint64_t> others_;
     Losses lost_;
     std::uint64_t engineDrops_ = 0, voiceDrops_ = 0, ownDrops_ = 0;
     std::uint64_t settledMs_ = 0;       // the last time all were

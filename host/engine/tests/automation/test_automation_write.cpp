@@ -18,10 +18,11 @@ using namespace app_test;
 namespace {
 struct Playing : AppRig {
     DummyBackend backend{{.mode = DummyBackend::Mode::Manual}};
+    bool ahead = false;  // the renderer is 0.1 s ahead at each step of the test
     ~Playing() { app->stopEngine(); }
     void start() {
         REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = 480},
-                                 {.anticipative = false}));
+                                 {.anticipative = ahead, .renderAheadMs = 100}));
     }
     std::vector<model::EnvPoint> points(model::Id env) {
         return app->head().envelopes.find(env)->points;
@@ -45,10 +46,12 @@ struct Performing : Playing {
     }
     void play(double seconds) {
         for (int i = 0; i < static_cast<int>(std::lround(seconds * 100)); ++i) {
+            if (ahead) REQUIRE(app->engine()->awaitRendered(1 << 20));
             backend.run(1);
             app->setFixedClock(now += 10);
             app->tick();
         }
+        if (ahead) REQUIRE(app->engine()->awaitRendered(1 << 20));
     }
     // A mouse on a control of the interface: its moves have a gesture.
     void drag(const char* args, const char* gesture = "mixer:tr_1:1") {
@@ -762,7 +765,8 @@ TEST_CASE("a plug-in's knob still held when the song ends is written up to there
 namespace {
 // A knob of a plug-in's own editor whose lane is written, one second into the song.
 struct Knob : Performing {
-    Knob() {
+    explicit Knob(bool rendersAhead = false) {
+        ahead = rendersAhead;
         run("track.add");
         run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.fixed-gain"})");
         run("env.add",
@@ -807,6 +811,54 @@ TEST_CASE_FIXTURE(Knob, "a plug-in's knob is held on while the project is edited
     playsAs(before, 0, 1 - kEdge);
     plays(1.02, 1.98, kTwenty);
     playsAs(before, 2.04, 8);
+}
+
+TEST_CASE("a plug-in's knob let go just before the project is edited is let go") {
+    // What a hand does is reported with the audio that has it: at once by the callback, and by the
+    // renderer that much before it is heard.
+    for (const bool ahead : {false, true}) {
+        CAPTURE(ahead);
+        Knob k(ahead);
+        const double later = ahead ? 0.1 : 0;
+        const auto before = k.points(k.lane);
+        k.hand(-20, 1);
+        k.play(0.5);
+        k.hand(-30, 0);
+        k.play(0.02);
+        k.run("track.add");  // the move may not have been heard
+        k.play(0.48);
+        k.hand(0, 2 | 4);
+        k.backend.run(1);  // reported, and the app has no turn before the edit
+        k.run("track.add");
+        k.play(1.5);
+        k.run("transport.stop");
+        k.playsAs(before, 0, 1 - kEdge);
+        k.plays(1.03 + later, 1.47 + later, kTwenty);
+        k.plays(1.53 + later, 1.97 + later, 30.0 / 72);
+        k.playsAs(before, 2.04 + later, 8);
+    }
+}
+
+TEST_CASE("a plug-in's knob taken and let go just before the project is edited is written") {
+    for (const bool ahead : {false, true}) {
+        CAPTURE(ahead);
+        Knob k(ahead);
+        const double later = ahead ? 0.1 : 0;
+        const auto before = k.points(k.lane);
+        k.hand(-20, 1);
+        k.backend.run(1);
+        if (ahead) REQUIRE(k.app->engine()->awaitRendered(1 << 20));
+        k.hand(-20, 2);
+        k.backend.run(1);
+        k.run("track.add");
+        k.play(1);
+        k.run("transport.stop");
+        CHECK(std::ranges::any_of(k.points(k.lane), [](const model::EnvPoint& p) {
+            return p.value == doctest::Approx(kTwenty);
+        }));
+        k.playsAs(before, 0, 1 - kEdge);
+        k.playsAs(before, 1.04 + later, 8);
+    }
 }
 
 TEST_CASE_FIXTURE(Knob, "undo while a plug-in's knob is held forgets what was moved") {

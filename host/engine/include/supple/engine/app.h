@@ -677,9 +677,6 @@ class EngineApp : public cmd::Host,
     mutable RefusalInputs refusalInputs_;
     mutable std::uint64_t refusalGeneration_ = 0;
     PluginEdits edits_{env_, host_, history_, automation_, *this};
-    bool playsHead() const override {  // PluginEdits::Client
-        return !loadedHead_ || loadedHead_->version == head().version;
-    }
     PluginFailures failures_{env_};
     std::vector<host::Instance*> serviceInstances() const;
     std::unique_ptr<MidiLearn> learn_;

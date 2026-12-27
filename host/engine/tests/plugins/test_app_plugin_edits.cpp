@@ -533,11 +533,9 @@ TEST_CASE("a bypassed VST3's editor edit is the plug-in's, recorded once") {
     }
 }
 
-TEST_CASE("an editor edit a plan swap drops before it is heard is kept as the plug-in's state") {
-    // The anticipative executor renders ahead: an editor edit rendered under
-    // one plan and drained after another replaced it is dropped with that
-    // plan's outputs. The plug-in's state is captured instead, so the edit
-    // reaches the model and the history.
+TEST_CASE("an editor edit rendered ahead reaches the project whatever comes before it is heard") {
+    // A new plan leaves it to be heard. A seek drops it with the audio, and the plug-in's state is
+    // captured instead.
     Vst3App rig;
     EngineApp& app = rig.app();
     rig.run("track.add");
@@ -551,10 +549,19 @@ TEST_CASE("an editor edit a plan swap drops before it is heard is kept as the pl
     REQUIRE(instance->setParam(2, 0.7));  // the editor moves Level
     blocks.backend.run(4);                // room for the renderer, which takes it
     REQUIRE(app.engine()->awaitRendered(1 << 20));
-    rig.run("track.add");  // a new plan
+    std::string label;
+    SUBCASE("a new plan") {
+        label = "Plug-in parameter edit";
+        rig.run("track.add");
+    }
+    SUBCASE("a seek") {
+        label = "Plug-in state";
+        rig.run("transport.seek", R"({"beat":0})");
+    }
     const auto version = app.head().version;
     blocks.cycles(100);
     CHECK(app.head().version == version + 1);
+    CHECK(app.versions().history(1).front()->txn.label == label);
     CHECK(app.head().fx.find(*model::Id::parse("fx_1"))->state != before);
     REQUIRE(app.transport().stop());
     app.stopEngine();

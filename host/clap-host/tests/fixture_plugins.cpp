@@ -354,7 +354,7 @@ struct Gain {
     std::atomic<int> latencyChoice{0};
     std::atomic<bool> editorPending{false};
     std::atomic<std::uint32_t> editorFlags{0}, hostDeliveries{0};
-    std::atomic<std::uint32_t> hand{0};  // GainControl::hand, pending: 4 | begin 1 | end 2
+    std::atomic<std::uint32_t> hand{0};  // GainControl::hand, pending: 8 | its `what`
     int activeLatency = 0;               // latency in samples at activation
     double gain = 1.0;                   // audio thread
     double gainMod = 0.0;                // audio thread: CLAP param_mod on gain, in CLAP units
@@ -467,7 +467,7 @@ void gainEditorOutput(const clap_plugin_t* pl, const clap_output_events_t* out) 
         value.param_id = 0;
         value.value = params::toClap(kGainTable[0], G(pl)->gainDb);
         value.note_id = value.port_index = value.channel = value.key = -1;
-        out->try_push(out, &value.header);
+        if (!(hand & 4)) out->try_push(out, &value.header);
         gesture.header.type = CLAP_EVENT_PARAM_GESTURE_END;
         if (hand & 2) out->try_push(out, &gesture.header);
     }
@@ -690,8 +690,8 @@ std::uint32_t gainCreates() { return gGainCreates.load(); }
 void gainPatchRescan(const clap_plugin_t* pl, std::uint32_t flags) { G(pl)->patchRescan = flags; }
 void gainPatchEffect(const clap_plugin_t* pl, std::uint32_t effect) { G(pl)->patchEffect = effect; }
 void gainHand(const clap_plugin_t* pl, double db, std::uint32_t what) {
-    G(pl)->gainDb = db;
-    G(pl)->hand = 4 | (what & 3);
+    if (!(what & 4)) G(pl)->gainDb = db;
+    G(pl)->hand = 8 | (what & 7);
     const auto* hp = static_cast<const clap_host_params_t*>(
         G(pl)->host->get_extension(G(pl)->host, CLAP_EXT_PARAMS));
     hp->request_flush(G(pl)->host);

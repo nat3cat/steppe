@@ -68,6 +68,23 @@ struct PluginEdits::Address {
     }
 };
 
+namespace {
+// What the project gives the parameter, in the parameter's own range. None: what the plug-in or
+// its state has.
+std::optional<double> given(const model::FxInstance& fx, std::uint32_t param,
+                            const params::DescribedParam* semantic) {
+    if (!semantic) {
+        const auto own = fx.params.find(param);
+        return own == fx.params.end() ? std::nullopt : std::optional(own->second);
+    }
+    const auto* values = fx.patch && fx.patch->isObject() ? fx.patch->find("params") : nullptr;
+    const auto* value = values && values->isObject() ? values->find(semantic->key) : nullptr;
+    if (!value) return std::nullopt;
+    const auto physical = params::fromJson(semantic->spec, *value);
+    return physical ? std::optional(params::toClap(semantic->spec, *physical)) : std::nullopt;
+}
+}  // namespace
+
 // Nothing for a parameter that is gone or cannot be edited.
 Result<std::optional<PluginEdits::Address>> PluginEdits::address(host::Instance& instance,
                                                                  std::uint32_t id) {
@@ -289,42 +306,83 @@ void PluginEdits::writeHeld() {
 }
 
 void PluginEdits::headJumped() {
+    // What is in the queues by now was reported before it.
+    const PluginOutputs taken = take();
+    noteLosses(taken);
+    for (const auto& output : taken.events)
+        if (history_.head().fx.contains(output.fx) && losesEdit(output)) stateChanged(output.fx);
     dropPending();
-    source_ = source();
+    seen();
 }
 
-void PluginEdits::takeReports() {
-    PluginOutputs taken = take();
-    const Source now = source();
-    if (now != source_) {
-        // An edit of something else leaves the hand on its knob, and what it moved was heard.
-        std::map<Param, Movement> held;
-        if (now.epoch == source_.epoch)
-            for (auto it = movements_.begin(); it != movements_.end();) {
-                const auto next = std::next(it);
-                if (it->second.begun) held.insert(movements_.extract(it));
-                it = next;
-            }
-        dropPending();
-        movements_ = std::move(held);
-        source_ = now;
-    }
-    // A count can grow before the FX it belongs to is named. Then all of them are read again; the
-    // one that is named later is too, whichever call saw its count.
+// A count can grow before the FX it belongs to is named. Then all of them are read again; the one
+// that is named later is too, whichever call saw its count.
+void PluginEdits::noteLosses(const PluginOutputs& taken) {
     lost_.all = lost_.all || taken.droppedAll || taken.voiceDropped != voiceDrops_ ||
                 (taken.dropped != engineDrops_ && taken.droppedFx.empty());
     for (const Id fx : taken.droppedFx) lost_.add(fx);
     engineDrops_ = taken.dropped;
     voiceDrops_ = taken.voiceDropped;
-    if (host_.engine() && !client_.playsHead()) {
+}
+
+void PluginEdits::seen() {
+    source_ = source();
+    seenFx_ = history_.head().fx;
+}
+
+void PluginEdits::seen(Id fx) {
+    if (const auto* own = history_.head().fx.entry(fx))
+        seenFx_ = seenFx_.with(own->id, own->rev, own->value);
+}
+
+// Whether somebody else has given the parameter another value since: theirs is the later one.
+bool PluginEdits::overtaken(const Param& param) const {
+    const auto& [id, number] = param;
+    const auto* before = seenFx_.find(id);
+    const auto* fx = history_.head().fx.find(id);
+    if (!before || !fx || before == fx) return false;
+    host::Instance* instance = client_.instances().find(id);
+    if (!instance) return false;
+    const auto at = address(*instance, number);
+    if (!at || !*at) return false;
+    const auto* semantic = (*at)->semantic.get();
+    // A preset gives an opaque plug-in a state alone, which has all of its values.
+    if (!semantic && fx->params.empty() && fx->state != before->state) return true;
+    return given(*before, number, semantic) != given(*fx, number, semantic);
+}
+
+// What a report says goes into the project if it was made before an edit of something else, too:
+// the audio it came with is heard, and the plug-in has the value.
+void PluginEdits::takeReports() {
+    PluginOutputs taken = take();
+    const Source now = source();
+    std::map<Param, bool> asked;
+    const auto late = [&](const PluginOutput& output) {
+        const Source made{output.planGeneration, output.patchSequence, output.epoch};
+        if (made == now || output.event.kind != Kind::ParamValue) return false;
+        const Param param{output.fx, output.event.paramId};
+        const auto [known, first] = asked.try_emplace(param, false);
+        if (first) known->second = overtaken(param);
+        return known->second;
+    };
+    const auto lose = [&](const PluginOutput& output) {
+        if (losesEdit(output)) stateChanged(output.fx);
+        return true;
+    };
+    if (now.epoch != source_.epoch) {
         dropPending();
-        lost_ = {};
-        return;
+    } else if (now != source_) {
+        std::erase_if(pending_, [&](const auto& output) { return late(output) && lose(output); });
+        for (auto& [param, movement] : movements_)
+            if (movement.latest && late(*movement.latest)) movement.overtaken = true;
     }
+    noteLosses(taken);
     for (const auto& output : taken.events) {
         if (!history_.head().fx.contains(output.fx)) continue;
-        if (Source{output.planGeneration, output.patchSequence, output.epoch} != now) {
-            if (losesEdit(output)) stateChanged(output.fx);
+        const auto other = others_.find(output.fx);
+        if (output.epoch != now.epoch || late(output) ||
+            (other != others_.end() && output.planGeneration <= other->second)) {
+            lose(output);
         } else if (pending_.size() == kPending) {
             ++ownDrops_;
             lost_.add(output.fx);
@@ -332,12 +390,13 @@ void PluginEdits::takeReports() {
             pending_.push_back(output);
         }
     }
+    seen();
 }
 
-// A report of a plan that is gone is dropped, and with it the edit it may have carried: a knob
-// moved in a VST3's editor, in audio that was rendered ahead and never heard. A VST3 does not say
-// that its state changed for an edit in its editor, so its state is read instead, and the edit
-// reaches the project as a state step.
+// A report of another place in the song is dropped, and so is one that an edit has overtaken, and
+// with it the edit it may have carried: a knob moved in a VST3's editor, in audio that was rendered
+// ahead and never heard. A VST3 does not say that its state changed for an edit in its editor, so
+// its state is read instead, and the edit reaches the project as a state step.
 bool PluginEdits::losesEdit(const PluginOutput& output) {
     const host::Instance* instance = client_.instances().find(output.fx);
     if (!instance || instance->info().format != "vst3") return false;
@@ -435,6 +494,7 @@ void PluginEdits::move(const Param& param, const PluginOutput& output) {
     Movement& movement = movements_[param];
     if (movement.begun && played) handTakesOver(param);
     movement.latest = output;
+    movement.overtaken = false;
     const Engine* engine = host_.engine();
     if (engine && !output.idle && played && engine->transport().playing) {
         if (movement.recording.size() < kMovementPoints) {
@@ -488,6 +548,7 @@ void PluginEdits::apply(const Param& param, const Movement& movement) {
     const Source now = source();
     source_.plan = now.plan;
     source_.patches = now.patches;
+    seen(param.first);
 }
 
 // The movement that ends at `value`, in the parameter's own range. None when the plug-in cannot
@@ -579,7 +640,13 @@ Status PluginEdits::commit(const Param& param, const Movement& movement, bool to
         const double range = at.info.max - at.info.min;
         return std::clamp(*plain - offset * range, at.info.min, at.info.max);
     };
-    const auto value = unmodulated(movement.latest->event.value);
+    auto value = unmodulated(movement.latest->event.value);
+    if (movement.overtaken) {
+        // What the edit gave it stays. Only where the hand was before that is news.
+        if (!writes || movement.recording.empty()) return okStatus();
+        const auto theirs = given(*fx, number, at.semantic.get());
+        value = theirs ? Result<double>(*theirs) : instance->paramValue(number);
+    }
     if (!value) return value.error();
 
     model::FxInstance next = *fx;
@@ -759,6 +826,7 @@ Status PluginEdits::capture(Id id) {
     if (history_.commit(*step)) {
         pool.settingsSaved(id, *next.state);
         remember(id, *next.state);
+        seen(id);
     } else {
         pool.acknowledgeOutputState(id, before);
     }
@@ -768,6 +836,7 @@ Status PluginEdits::capture(Id id) {
 // --- what goes -----------------------------------------------------------------------------
 
 void PluginEdits::forget(Id fx) {
+    if (const Engine* engine = host_.engine()) others_[fx] = engine->planGeneration();
     std::erase_if(movements_, [&](const auto& entry) { return entry.first.first == fx; });
     std::erase_if(pending_, [&](const auto& output) { return output.fx == fx; });
     std::erase(changed_, fx);
@@ -781,12 +850,14 @@ void PluginEdits::engineStopped() {
     movements_.clear();
     pending_.clear();
     source_ = {};
+    others_.clear();
     lost_ = {};
     engineDrops_ = voiceDrops_ = ownDrops_ = 0;
 }
 
 void PluginEdits::clear() {
     engineStopped();
+    seenFx_ = {};
     changed_.clear();
     read_.clear();
     visits_.clear();

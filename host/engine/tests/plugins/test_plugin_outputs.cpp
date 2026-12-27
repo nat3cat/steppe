@@ -404,6 +404,76 @@ TEST_CASE_FIXTURE(AppRig,
     app->stopEngine();
 }
 
+TEST_CASE_FIXTURE(AppRig, "a knob let go before another edit reaches the project") {
+    // It was reported before the plan of that edit, and is read after it.
+    run("track.add");
+    run("fx.add", R"({"track":"tr_1","plugin":"Test Gain"})");
+    const auto fx = *model::Id::parse("fx_1");
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    startInCallback(*app, backend);
+    REQUIRE(app->transport().play());
+    backend.run(1);
+    app->tick();
+    const auto* plugin = app->instanceOf(fx)->raw();
+    const auto* control = gainControl(plugin);
+    control->hand(plugin, -12, 1 | 2);
+    backend.run(1);
+    run("track.add");
+    app->tick();
+    CHECK(savedGain(*app, fx) == doctest::Approx(-12));
+    // Begun and heard before one edit, and let go before the next.
+    control->hand(plugin, -9, 1);
+    backend.run(1);
+    app->tick();
+    run("track.add");
+    control->hand(plugin, -7, 2);
+    backend.run(1);
+    run("track.add");
+    app->tick();
+    CHECK(savedGain(*app, fx) == doctest::Approx(-7));
+    app->stopEngine();
+}
+
+TEST_CASE_FIXTURE(AppRig, "an edit of a parameter that a hand holds is the later one") {
+    run("track.add");
+    run("fx.add", R"({"track":"tr_1","plugin":"Test Gain"})");
+    run("fx.patch.merge", R"({"fx":"fx_1","patch":{"params":{"gain":-6}}})");
+    const auto fx = *model::Id::parse("fx_1");
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    startInCallback(*app, backend);
+    REQUIRE(app->transport().play());
+    backend.run(1);
+    app->tick();
+    const auto* plugin = app->instanceOf(fx)->raw();
+    const auto* control = gainControl(plugin);
+    for (const bool read : {true, false}) {
+        CAPTURE(read);
+        control->hand(plugin, -12, 1);
+        backend.run(1);
+        if (read) app->tick();
+        run("fx.patch.merge", R"({"fx":"fx_1","patch":{"params":{"gain":-3}}})");
+        const auto version = app->head().version;
+        backend.run(1);
+        app->tick();
+        control->hand(plugin, 0, 2 | 4);
+        backend.run(1);
+        app->tick();
+        CHECK(savedGain(*app, fx) == doctest::Approx(-3));
+        CHECK(app->head().version == version);
+        CHECK(app->instanceOf(fx)->paramValue(0).value() == doctest::Approx((-3 + 60) / 72.0));
+        // Moved on after it, the hand has the last word.
+        control->hand(plugin, -12, 1);
+        backend.run(1);
+        app->tick();
+        run("fx.patch.merge", R"({"fx":"fx_1","patch":{"params":{"gain":-4}}})");
+        control->hand(plugin, -8, 2);
+        backend.run(1);
+        app->tick();
+        CHECK(savedGain(*app, fx) == doctest::Approx(-8));
+    }
+    app->stopEngine();
+}
+
 TEST_CASE_FIXTURE(AppRig,
                   "app holds anticipative plug-in edits until their stream position has played") {
     run("track.add", R"({"name":"Ahead"})");

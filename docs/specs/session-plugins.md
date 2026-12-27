@@ -111,9 +111,11 @@ and `PluginEdits::service()` turns them into edits.
 - **What was rendered ahead waits until it is heard**, so that recorded automation lands where the hand was.
   The main thread asks to be woken at that frame (`Engine::armOutputWake`), then looks once more, so the frame
   can't pass unseen.
-- **Reports from an older plan, patch or position are dropped.** They would edit a project that has moved on.
-  A VST3 doesn't announce that such an edit changed its state, so its state is read instead, and the edit
-  arrives as a step for the state.
+- **An edit of something else takes nothing from the hand.** What was turned or let go under the plan before it is
+  heard all the same, and counts. If the edit gave the parameter itself another value, that is the later one: it
+  stays, and only the lane gets what was played up to there.
+- **Reports from before a jump are dropped**, and so are those that an edit has overtaken. A VST3 doesn't announce
+  that such a turn changed its state, so its state is read instead, and the turn arrives as a step for the state.
 - **Read-only parameters never enter the project**: meters and displays are not edits. Neither do values for
   single notes.
 - **Lost reports are made up for by looking.** The queues are bounded. When one overflows, open gestures of the
