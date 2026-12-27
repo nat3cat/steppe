@@ -96,6 +96,45 @@ TEST_CASE("a loop's passes end the same on a track whose notes wait in a send") 
             }
 }
 
+TEST_CASE("a new plan loses no note whose end waits in a send" * doctest::description("rt")) {
+    // Notes a few frames long, and long ones that end while the plan is taken, on a track or made
+    // by an effect of it.
+    for (const model::Tap tap : {model::Tap::PreFx, model::Tap::PostFader})
+        for (const bool made : {false, true}) {
+            if (made && tap == model::Tap::PreFx) continue;
+            CAPTURE(int(tap));
+            CAPTURE(made);
+            const auto song = sentLate(true, false);
+            model::EditTxn t(song, song.version + 1);
+            for (const auto& route : song.routes) {
+                if (!route.value->midi) continue;
+                t.modify<model::Route>(route.id, [&](model::Route& r) { r.tap = tap; });
+                if (made)
+                    engine_fixture::addFx(t, *route.value->from.track,
+                                          engine_fixture::fxOf("com.suppleaudio.test.note-echo"));
+            }
+            const auto session = requireValue(t.commit());
+            model::EditTxn more(session, session.version + 1);
+            engine_fixture::addChannel(more);
+            const auto edited = requireValue(more.commit());
+            const auto want = rendered(session, 1.75, 2.5);
+            for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+                INFO(std::string(nameOf(options)));
+                // The notes at 1.9948 s and 1.9974 s are 50 and 750 frames long.
+                for (std::int64_t at = 11680; at < 12160; at += 16) {
+                    CAPTURE(at);
+                    Playing live(session, options, 16, 24000);
+                    live.engine.seek(1.75);
+                    live.engine.play();
+                    live.run(at);
+                    live.load(edited);
+                    live.run(10000);
+                    live.heard(live.began(), want, 20000);
+                }
+            }
+        }
+}
+
 TEST_CASE("a new plan plays the end of a pass that is still to be heard" *
           doctest::description("rt")) {
     const auto session = songSession(loopedSong(Where::Waiting));

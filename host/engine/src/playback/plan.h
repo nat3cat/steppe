@@ -232,7 +232,8 @@ struct Node {
     bool midiBusOn = true;
     std::int32_t midiBusVoices = 0;
     std::vector<PostVoice> midiPostHeld, midiPostBefore;
-    std::vector<std::pair<std::int32_t, std::int32_t>> midiBusRemap;  // adoption: old -> new id
+    // Adoption: old -> new busBase of the note-output stages that go on.
+    std::vector<std::pair<std::int32_t, std::int32_t>> midiBusRemap;
     std::int32_t midiOldPool = 0;                      // adoption: the old plan's pre-FX pool
     std::size_t midiPostRate = 0, midiPostWindow = 0;  // midiEventRate/Window, post-FX
     MidiOrder midiOrder;

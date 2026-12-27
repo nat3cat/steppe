@@ -78,7 +78,7 @@ int remapSlot(const Node& node, int slot) SUPPLE_RT {
 int remapBus(const Node& node, int id) SUPPLE_RT {
     if (id < node.midiOldPool) return remapSlot(node, id);
     for (const auto& [from, to] : node.midiBusRemap)
-        if (from == id) return to;
+        if (id >= from && id - from < static_cast<int>(kBusVoices)) return to + (id - from);
     return -1;
 }
 void freeSlot(Node& node, int slot) SUPPLE_RT {
@@ -394,7 +394,7 @@ Status reserveBus(Node& node, const MidiRoom& room) {
     node.midiPostTimeline.reserve(bus + busVoices);
     node.midiPostHeld.assign(busVoices, {});
     node.midiPostBefore.assign(node.midiSends ? busVoices : 0, {});
-    node.midiBusRemap.reserve(parts * kBusVoices);
+    node.midiBusRemap.reserve(parts);
     // Without note-output plug-ins post-FX is pre-FX. With them, a window of
     // `block` frames may hold two blocks of their output, and the releases of
     // what no longer reaches the end.
@@ -1307,12 +1307,9 @@ void carryBus(Node& node, const Node& old) SUPPLE_RT {
                 os.busHeld.size() != st.busHeld.size())
                 continue;
             st.busControllers = os.busControllers;
-            for (std::size_t g = 0; g < os.busHeld.size(); ++g) {
-                st.busHeld[g] = os.busHeld[g];
-                if (os.busHeld[g].high && node.midiBusRemap.size() < node.midiBusRemap.capacity())
-                    node.midiBusRemap.emplace_back(os.busBase + static_cast<std::int32_t>(g),
-                                                   st.busBase + static_cast<std::int32_t>(g));
-            }
+            std::copy(os.busHeld.begin(), os.busHeld.end(), st.busHeld.begin());
+            if (node.midiBusRemap.size() < node.midiBusRemap.capacity())
+                node.midiBusRemap.emplace_back(os.busBase, st.busBase);
             break;
         }
     }
@@ -1378,8 +1375,18 @@ void carryEdge(Plan& to, Edge& edge, const Plan& from, const Edge& old) SUPPLE_R
     auto& target = to.nodes[edge.to];
     const auto& oldTarget = from.nodes[old.to];
     const bool post = !source.rack && edge.tap != model::Tap::PreFx;
-    const auto voice = [&](int v) {
-        return v < 0 || source.rack ? v : post ? remapBus(source, v) : remapSlot(source, v);
+    const auto& oldPool = from.nodes[old.from].midiHeld;
+    // A note that has ended at the source while its end still waits here keeps its slot's number,
+    // where the source has not given that to another.
+    const auto waits = [&](int v) SUPPLE_RT {
+        const auto s = static_cast<std::size_t>(v);
+        return s < oldPool.size() && !oldPool[s].high && s < source.midiHeld.size() &&
+               !source.midiHeld[s].high;
+    };
+    const auto voice = [&](int v) SUPPLE_RT {
+        if (v < 0 || source.rack) return v;
+        const int to = post ? remapBus(source, v) : remapSlot(source, v);
+        return to < 0 && waits(v) ? v : to;
     };
     edge.midiNextVoice = old.midiNextVoice;
     edge.midiClock = old.midiClock;
@@ -1388,7 +1395,7 @@ void carryEdge(Plan& to, Edge& edge, const Plan& from, const Edge& old) SUPPLE_R
         const auto& v = old.midiVoices[i];
         if (!v.high && !v.delivered) continue;
         const int at = voice(static_cast<int>(i));
-        // Its source voice ended: what it delivered ends as an orphan.
+        // The source lost it: what it delivered ends as an orphan.
         if (at < 0 || static_cast<std::size_t>(at) >= edge.midiVoices.size()) continue;
         auto& carried = edge.midiVoices[static_cast<std::size_t>(at)];
         carried = v;
