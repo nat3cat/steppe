@@ -48,6 +48,18 @@ void prepare() {
 void update() {
     colour.want.read(sampleRate(), lowCut, highCut, tilt);
     times.set(sampleRate(), attack, release, hold, memory);
+    // Only the key's filters ring, and only while they are listened to.
+    Decay rings;
+    rings.integrators(warp(1500.0, sampleRate()), 0.0);
+    if (colour.want.high) rings.integrators(colour.want.hp, 1.4142135623730951);
+    if (colour.want.low) rings.integrators(colour.want.lp, 1.4142135623730951);
+    setTail(monitor.index() == 1 ? lasting(rings.time(abs(tilt.value()))) : 0);
+    // The gain lets go of 36 dB until a millionth is left, slower while the
+    // memory is charged, which empties after it. Makeup matching remembers
+    // the level of what came before.
+    const double back =
+        hold + 18.0 * release * (1.0 + 3.0 * memory) + 18.0 * max(150.0, 2.5 * release) + 2000.0;
+    setSettling(lasting(0.001 * sampleRate() * max(back, match.on() ? 40000.0 : 0.0)));
 }
 
 void record(double input, double amount) {

@@ -5,6 +5,7 @@
 
 #include "../../common/script/blend.h"
 #include "../../common/script/crest.h"
+#include "../../common/script/decay.h"
 #include "../../common/script/entry.h"
 #include "../../common/script/gain_cache.h"
 #include "../../common/script/key_cuts.h"

@@ -161,6 +161,7 @@ struct Sundog : Instrument {
 
     void process(Block& io) {
         const double bpm = io.transport.tempo > 0 ? clamp(io.transport.tempo, 1.0, 990.0) : 120.0;
+        for (int i = 0; i < 4; ++i) sky.phase[i] = fmod(sky.phase[i] + sky.step[i] * io.slept, 1.0);
         for (int i = 0; i < io.frames; ++i) {
             double l = 0.0, r = 0.0;
             for (int v = 0; v < kVoices; ++v) {

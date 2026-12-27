@@ -81,6 +81,14 @@ comes before the host's settings. `plugin.<name>.reset` compares with a new inst
 `reset-stepped` does it again with every switch and choice moved and a signal on the key input, so that a plug-in whose defaults
 pass the input through shows its state as well. Randomness comes from fixed seeds.
 
+**The tail it reports is true.** A second at full scale, or a chord let go, stays below -120 dBFS once the tail and
+the latency are over, at any setting. It follows the settings, with the time constants of `plugins/common/script/decay.h`,
+and is endless while something is frozen, feeds back without loss, hisses or plays by itself. A host may then
+[leave the plug-in out](session-plugins.md#when-it-isnt-called), and what comes after sounds as if it had been called
+throughout: free LFOs go on by the time that went by. What cannot be caught up with keeps a plug-in awake: a turning
+rotor, a wind, a loudness meter that counts silence. `plugin.<name>.tail` compares an instance that rests with one
+that doesn't. With `--patient` the check tries every factory patch and many more values.
+
 **Any saved bytes are safe to load.** A damaged state is refused whole, or accepted and then saves
 and loads the same again. `plugin.<name>.state` damages each state 600 ways.
 

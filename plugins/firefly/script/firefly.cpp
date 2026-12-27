@@ -288,6 +288,19 @@ struct Firefly : Instrument {
         for (int v = 0; v < kPoly; ++v)
             if (voicePlaying(v)) play(v, io.frames);
 
+        if (io.slept > 0.0) {
+            // The lamps went on; the photocells follow them within a tenth of
+            // a second.
+            const int last = toInt(min(io.slept, 0.1 * sampleRate()));
+            const double spread = 0.5 * pi * width;
+            phase = fmod(phase + rate * dt * (io.slept - last), 1.0);
+            for (int i = 0; i < last; ++i) {
+                phase += rate * dt;
+                if (phase >= 1.0) phase -= 1.0;
+                photoL += lampRate * (lamp(twoPi * phase - spread) - photoL);
+                photoR += lampRate * (lamp(twoPi * phase + spread) - photoR);
+            }
+        }
         for (int i = 0; i < io.frames; ++i) {
             double l = 0.0;
             double r = 0.0;

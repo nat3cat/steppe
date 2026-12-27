@@ -51,6 +51,12 @@ void prepare() {
     binEnd.set(last);
 }
 
+// A line lets go of 60 dB until a hundred-thousandth is left, and what it
+// expects around it falls a hundred and twenty.
+void update() {
+    setSettling(lasting(n + .001 * sampleRate() * (20.0 * release + 18.0 * attack + 2000.0)));
+}
+
 void begin(bool have, bool stereo) {
     pair = stereo;
     connected = have;
@@ -289,6 +295,11 @@ void work(int job, bool have, bool stereo) {
 double clean(double x) const { return isFinite(x) ? x : 0.0; }
 void process(Block& io) {
     const bool stereo = io.channels > 1, have = io.sidechainConnected;
+    if (io.slept > 0.0 && !first) {
+        // The frames start where they would have.
+        cursor = toInt(fmod(cursor + io.slept, mask + 1.0));
+        phase = cursor & (hop - 1);
+    }
     for (int i = 0; i < io.frames; ++i) {
         if (!first && (phase & (stride - 1)) == 0) work(idiv(phase, stride), have, stereo);
         const double x = clean(io[0][i]), y = stereo ? clean(io[1][i]) : x;

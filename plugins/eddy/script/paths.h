@@ -5,6 +5,7 @@
 // quarter frame per frame keeps large edits from reversing the transport.
 struct Arc {
     double at = 0.0, inc = 0.0;
+    bool hurried = false;  // it would go faster than it may
     void set(double target, bool now) {
         if (now) at = target;
         inc = (target - at) / quantum;
@@ -13,12 +14,14 @@ struct Arc {
         const double next = max(4.0, samples);
         if (now) at = next;
         const double move = (next - at) * speed;
+        hurried = abs(move) > .25 * quantum;
         inc = clamp(move / quantum, -.25, .25);
     }
     double step() {
         at += inc;
         return at;
     }
+    void land(int frames) { at += inc * frames; }
 };
 
 struct Tape {
@@ -106,6 +109,15 @@ struct Bank {
     void prepare(double sr, int latency) {
         tape.prepare(ceilToInt(.108 * sr) + 16);
         align.prepare(latency);
+    }
+    void land(int frames) {
+        for (auto& head : heads) head.land(frames);
+        comb.land(frames);
+        level.land(frames);
+        for (auto& pair : shift) {
+            pair.a.land(frames);
+            pair.b.land(frames);
+        }
     }
     double phase(double dry, const Array<double, pairs>& taps) {
         double y = dry, z = 0.;

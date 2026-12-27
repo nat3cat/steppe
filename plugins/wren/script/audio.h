@@ -50,6 +50,10 @@ void update() {
         showHz = toneHz;
     } else if (oldDry != dry || oldTone != tone)
         capture = span;
+    // The reference sounds by itself; switched off, it fades.
+    setTail(tone > 0.0 ? -1 : primed ? span : 0);
+    // The longest of the listening windows, over eight octaves.
+    setSettling(lasting(2.0 * sampleRate()));
 }
 void writeHistory(int k, double centsNow) {
     if (ear.now - printed < 0.012) return;

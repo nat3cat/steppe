@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../../common/script/decay.h"
 #include "../../../common/script/palette_earth.h"
 #include "../../../common/script/widgets.h"
 
@@ -598,6 +599,7 @@ struct Yarrow : Effect {
 
     Array<Setting, 8> want;
     Array<Band, 8> band;
+    Array<Sec, 4> scratch;  // a band's sections, to see how long they ring
     double rate = 48000.0;
     double gainScale = 1.0;
     double autoTarget = 0.0, autoNow = 0.0;
@@ -650,6 +652,36 @@ struct Yarrow : Effect {
             autoNow = autoTarget;
             listenMix = listenBand > 0 ? 1.0 : 0.0;
         }
+        last();
+    }
+
+    // How long the bands ring, tuned as they are set, and how long the moving
+    // ones listen on: a dynamic band lifts or lowers up to its gain.
+    void last() {
+        Decay rings;
+        double loudest = max(0.0, output + autoTarget), back = 0.0;
+        for (int b = 0; b < 8; ++b) {
+            const Setting& s = want[b];
+            if (!s.on) continue;
+            const double db = hasGain(s.kind) ? s.db * gainScale : 0.0;
+            loudest += max(0.0, db);
+            const int count = design(scratch, s.kind, s.hz, db, s.q, s.order, rate);
+            for (int k = 0; k < count; ++k) rings.poles(scratch[k].a1, scratch[k].a2);
+            // A moving cut rings longest where it has let go.
+            const bool dynamic = s.dynamic && canBeDynamic(s.kind);
+            if (dynamic) {
+                design(scratch, s.kind, s.hz, db < 0.0 ? -0.01 : 0.01, s.q, s.order, rate);
+                rings.poles(scratch[0].a1, scratch[0].a2);
+            }
+            if (!dynamic && b != listenBand - 1) continue;
+            Decay heard;
+            heard.resonance(clamp(s.hz, 20.0, 0.45 * rate), 1.0 / clamp(s.q, 0.7, 30.0));
+            if (b == listenBand - 1) rings.add(heard.slowest * rate);
+            back = max(back, heard.time(loudest) + 0.09 * 15.0 * max(1.0, 200.0 / s.hz));
+        }
+        const double tail = rings.time(loudest);
+        setTail(lasting(tail));
+        setSettling(lasting(max(tail, (back + 3.0) * rate)));
     }
 
     // The gain that cancels the curve's average effect on a typical mix:

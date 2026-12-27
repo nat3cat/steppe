@@ -17,8 +17,8 @@ stock plugins, DSP scripting suite and plug-in framework).
   extension headers (`suite/semantic/include/supple/clap/`), and Script Player.
 - `common/` exports `supple::semantic-params-abi` from
   `suite/semantic/include/`. It also holds `plugins/common/tests/test_module.h`, test
-  harnesses (`clap-reset-check`, `clap-block-check`, `clap-state-check`,
-  `clap-unload-probe`, `semantic-conformance`), and manual profiling tools
+  harnesses (`clap-reset-check`, `clap-block-check`, `clap-tail-check`,
+  `clap-state-check`, `clap-unload-probe`, `semantic-conformance`), and manual profiling tools
   (`clap-bench`, `clap-worstblock`).
 
 ## Rules
@@ -39,6 +39,9 @@ stock plugins, DSP scripting suite and plug-in framework).
 - **Determinism and reset.** Use seeded randomness only, keep output identical
   across host block sizes, and leave no stale state after `reset()` (checked by
   `clap-reset-check` and `clap-block-check`).
+- **A true tail.** `setTail()` follows the settings, and `setSettling()` says when
+  a rest changes nothing any more. A free LFO moves on by `io.slept`
+  (`clap-tail-check`, with `--patient` after changing a plug-in's sound).
 - **No `trace()` left in.** Committed stock scripts must not call `trace()` or
   define a member named `trace`.
 

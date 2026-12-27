@@ -3,6 +3,7 @@
 #include <supple/script.h>
 
 #include "../../common/script/blend.h"
+#include "../../common/script/decay.h"
 #include "../../common/script/gain_cache.h"
 #include "../../common/script/ring.h"
 
@@ -249,7 +250,10 @@ struct Cavern : Effect {
             relax.aim(1.0 - exp(-1.0 / (spm * recovery)), adjust);
         }
         const double longest = decay * max(1.0, bassTime.value());
-        setTail(hold.on() ? -1 : ceilToInt((2.0 * longest + preDelay + 1300.0) * spm));
+        const double ends = 2.0 * longest + preDelay + 1300.0;
+        setTail(hold.on() ? -1 : ceilToInt(ends * spm));
+        // The ducking lets go of ten decades.
+        setSettling(lasting(max(ends, 24.0 * recovery) * spm));
     }
 
     double send(int c, double x) {
@@ -261,6 +265,18 @@ struct Cavern : Effect {
         const bool stereo = io.channels == 2;
         if (fresh) tail.steer(rate, motion, speed, true);
         fresh = false;
+        if (io.slept > 0.0) {
+            // The wind blew on.
+            const double due = io.slept - untilWind;
+            if (due > 0.0) {
+                const double steps = ceil(due / kWindStep);
+                untilWind = toInt(steps * kWindStep - due);
+                tail.blow(steps, kWindStep - untilWind, rate, motion, speed);
+            } else {
+                untilWind -= toInt(io.slept);
+                for (auto& jet : tail.wind) jet.drift(io.slept);
+            }
+        }
         for (int i = 0; i < io.frames; ++i) {
             // A size edit during Hold must not drain the captured energy.
             if (waiting && cutPosition >= 1.0 && !hold.on()) rebuild();

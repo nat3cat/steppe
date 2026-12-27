@@ -1890,6 +1890,10 @@ struct Hornbeam : Effect {
     }
 
     void update() {
+        // The cabinets' box and room are over well within this. The supply
+        // recovers with a time of up to an eighth of a second.
+        setTail(ceilToInt(0.7 * rate));
+        setSettling(ceilToInt(3.5 * rate));
         if (!unplayed) return;
         apply();
     }

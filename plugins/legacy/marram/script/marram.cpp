@@ -1171,7 +1171,8 @@ struct Marram : Instrument {
     double restFade = 0.99;
     int notes = 0;
     int quiet = 0;
-    int tail = 0;  // the tail last reported, in samples
+    int tail = 0;   // the tail last reported, in samples
+    int still = 0;  // frames since a voice sounded
     Array<FreeLfo, 3> freeLfo;
     double tempo = 120.0;
     double beats = 0.0;
@@ -1865,6 +1866,7 @@ struct Marram : Instrument {
         tempo = io.transport.tempo;
         beats = io.transport.beats;
         playing = io.transport.playing;
+        for (FreeLfo& l : freeLfo) l.advance(io.slept);
         for (int n = 0; n < 3; ++n) runFree(n);
         macro1.set(m1);
         macro2.set(m2);
@@ -1934,13 +1936,15 @@ struct Marram : Instrument {
         bool sounding = false;
         for (int v = 0; v < voiceCount(); ++v)
             if (voice[v].sounding && voicePlaying(v)) sounding = true;
-        reportTail(sounding);
+        // The downsamplers and a stolen voice's fade are over 50 ms later.
+        still = sounding ? 0 : min(still + io.frames, 1 << 30);
+        reportTail(still < 0.05 * sampleRate());
         for (FreeLfo& l : freeLfo) l.advance(io.frames);
         show();
     }
 
     // How long the output goes on once the keys are up: the longest amp
-    // release (a route may lengthen a voice's), and 20 ms for a stolen
+    // release (a route may lengthen a voice's), and 50 ms for a stolen
     // voice's fade and the downsampler. Raised whenever a voice needs more,
     // lowered only with no voice sounding, so the host is not told of every
     // wobble of a routed release.
@@ -1949,7 +1953,7 @@ struct Marram : Instrument {
         for (int v = 0; v < voiceCount(); ++v)
             if (voice[v].sounding && voicePlaying(v))
                 longest = max(longest, ampRelease.forVoice(v));
-        const int want = ceilToInt((longest + 20.0) * 0.001 * sampleRate());
+        const int want = ceilToInt((longest + 50.0) * 0.001 * sampleRate());
         if (want > tail || (!sounding && want != tail)) {
             tail = want;
             setTail(tail);

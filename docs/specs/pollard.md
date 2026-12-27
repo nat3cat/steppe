@@ -31,7 +31,7 @@ out.
   the track becomes 18 channels wide ([decision 0020](../decisions/0020-auxiliary-channels.md)). Each
   output is brought down once; one that has been silent for 4,096 samples rests.
 - The fixed −6 dB leaves room for hits together: factory hits peak at −1 dBFS.
-- The tail is the longest gated release, or what is left of a hit that plays on, plus 20 ms.
+- The tail is the longest gated release, or what is left of a hit that plays on, plus 50 ms.
 
 The cutoff has one default, 20 kHz, which leaves a low-pass open and a high-pass almost closed. A
 patch that turns a filter on sets the cutoff too. The editor moves an untouched cutoff to the open

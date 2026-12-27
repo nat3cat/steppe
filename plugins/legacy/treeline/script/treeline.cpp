@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../../common/script/decay.h"
 #include "../../../common/script/gain_cache.h"
 #include "../../../common/script/history.h"
 #include "../../../common/script/lookahead.h"
@@ -130,7 +131,8 @@ struct Treeline : Effect {
         .description =
             "True-peak limiter that adapts its attack, hold and release to the music, with "
             "loudness metering to BS.1770 and level-matched listening.",
-        .features = {"limiter"}};
+        .features = {"limiter"},
+        .tail = 0};
 
     Param gain =
         decibels("Gain", 0, 24, 0)
@@ -385,6 +387,12 @@ struct Treeline : Effect {
 
     void update() {
         listenMode = listen.index();
+        // The slow stage lets go of 60 dB until a millionth of one is left,
+        // and the short-term loudness of its three seconds. Matched, what is
+        // heard goes by where its tenths of a second fall.
+        const double slowest = clamp(10.0 * release, 400.0, 4000.0);
+        setSettling(
+            listenMode == 1 ? -1 : lasting(0.001 * rate * (18.0 * (slowest + release) + 4000.0)));
         if (release.changed() || unplayed) setRelease(release);
         if (unplayed) deltaMix = listenMode == 2 ? 1.0 : 0.0;
         if (accumulate.on() != accumulating) {

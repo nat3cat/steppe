@@ -321,7 +321,7 @@ struct Pollard : Instrument {
     double peakR = 0.0;
     double peakFall = 1.0;  // a sample's, 62.5 dB a second
     int newest = -1;
-    int tail = 0;
+    int tail = 0, still = 0;  // as last reported, and since a voice sounded, in samples
 
     // --- Hooks ------------------------------------------------------------------------------
 
@@ -718,7 +718,9 @@ struct Pollard : Instrument {
         bool sounding = false;
         for (int v = 0; v < voiceCount(); ++v)
             if (voice[v].sounding && voicePlaying(v)) sounding = true;
-        reportTail(sounding);
+        // The downsamplers and a stolen voice's fade are over 50 ms later.
+        still = sounding ? 0 : min(still + io.frames, 1 << 30);
+        reportTail(still < 0.05 * sampleRate());
         show();
     }
 
@@ -784,7 +786,7 @@ struct Pollard : Instrument {
     }
 
     // How long the output goes on once the keys are up: the longest gated
-    // release, or what is left of a hit that plays on; and 20 ms for a
+    // release, or what is left of a hit that plays on; and 50 ms for a
     // stolen voice's fade and the downsampler. Raised whenever a voice needs
     // more, lowered only with no voice sounding.
     void reportTail(bool sounding) {
@@ -797,7 +799,7 @@ struct Pollard : Instrument {
                 longest = max(longest,
                               (s.span.length() - s.q) / (s.step * factor) / sampleRate() * 1000.0);
         }
-        const int want = ceilToInt((min(longest, 600000.0) + 20.0) * 0.001 * sampleRate());
+        const int want = ceilToInt((min(longest, 600000.0) + 50.0) * 0.001 * sampleRate());
         if (want > tail || (!sounding && want != tail)) {
             tail = want;
             setTail(tail);

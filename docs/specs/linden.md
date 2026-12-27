@@ -71,7 +71,8 @@ the middle of the keyboard. MIDI keys 89 and above on the grand and studio
 upright, and 86 and above on the old upright, have no dampers.
 These strings can ring beyond a short test's five-second release window.
 The response test follows them for ten seconds. The reported tail is
-unbounded because a pedal can keep the dampers raised.
+unbounded while a string moves, because a pedal can keep the dampers raised.
+After the last one it is what the open strings and the room still need.
 
 - Sustain lifts the whole rail. Damper loss varies with the cube of the
   remaining travel. Pressing the pedal again can catch a fading note. Energy

@@ -4,6 +4,7 @@
 #include <supple/script.h>
 
 #include "../../common/script/blend.h"
+#include "../../common/script/decay.h"
 #include "../../common/script/entry.h"
 #include "../../common/script/halfband.h"
 #include "../../common/script/lettering.h"

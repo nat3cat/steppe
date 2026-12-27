@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-// An LFO all voices share, in Coppice and Marram: free-running, or on the
-// beats of a playing song. Included in a script's namespace.
+// LFOs that run on by themselves. Included in a script's namespace.
 
+// A phase from 0 to 1 and the whole cycles before it, so many cycles later.
+void pass(double& phase, int& cycle, double cycles) {
+    const double at = phase + cycles;
+    phase = at - floor(at);
+    cycle += toInt(floor(at));
+}
+
+// An LFO all voices share: free-running, or on the beats of a playing song.
 // It keeps a phase and the whole frames since, so where it is never depends
 // on how the host cuts its blocks.
 struct FreeLfo {
@@ -54,8 +61,8 @@ struct FreeLfo {
         return beatPhase + (beatFrames + i) * tempo / 60.0 / fs / span;
     }
 
-    // At a block's end.
-    void advance(int n) {
+    // At a block's end, and for the frames that went by without one.
+    void advance(double n) {
         frames += n;
         if (synced) beatFrames += n;
     }

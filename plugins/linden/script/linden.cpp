@@ -64,8 +64,7 @@ struct Linden : Instrument {
                                       "Acoustic and prepared piano. A grand, two uprights, three "
                                       "pedals and a movable microphone pair.",
                                   .features = {"com.suppleaudio:piano", "synthesizer", "stereo"},
-                                  .voices = 64,
-                                  .tail = -1};
+                                  .voices = 64};
 
     Param piano = choice("Piano", {"Grand", "Old upright", "Studio upright"}, 0)
                       .keys({"grand", "old", "studio"})
@@ -357,6 +356,7 @@ struct Linden : Instrument {
     bool sostenutoDown = false;
     bool softDown = false;
     bool pedalDown = false;
+    int still = 0;  // frames since the last key's own strings came to rest
     bool moved = true;
     int history = 0;
     int here = 0;
@@ -603,6 +603,19 @@ struct Linden : Instrument {
         moved = false;
     }
 
+    // A pedal may hold a note for ever, so no end is known while a key's own
+    // strings move. After the last of them the open strings, the case and the
+    // room go on, for as long as the pedal lets the strings.
+    void ringOut(int frames) {
+        bool live = false;
+        for (const Key& k : keys) live = live || k.live;
+        const double damped = 1.0 - damperLift;
+        const int left = roundToInt(sr * (4.0 + 18.0 / (1.3 + 48.0 * damped * damped)));
+        still = live ? 0 : min(still + frames, left);
+        setTail(still < left ? -1 : left);
+        setSettling(left);
+    }
+
     void display() {
         double bounce = 0.;
         for (int i = 0; i < 88; ++i) {
@@ -741,6 +754,7 @@ struct Linden : Instrument {
             io[0][i] = l;
             io[1][i] = r;
         }
+        ringOut(io.frames);
         display();
     }
 

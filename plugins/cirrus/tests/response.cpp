@@ -10,6 +10,7 @@
 #include "supple/script_native.h"
 
 namespace supple::script::curves {
+#include "../../common/script/decay.h"
 #include "../../common/script/spectrum.h"
 #include "../script/filter.h"
 }  // namespace supple::script::curves

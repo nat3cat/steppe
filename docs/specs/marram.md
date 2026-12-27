@@ -85,7 +85,7 @@ its phase is the same however the host cuts its blocks:
 
 Choices, switches, unison, glide and the output are not destinations.
 
-The reported tail is the longest release any voice may have, routes included, plus 20 ms.
+The reported tail is the longest release any voice may have, routes included, plus 50 ms.
 
 ## Loudness
 

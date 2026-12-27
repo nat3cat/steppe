@@ -1086,6 +1086,8 @@ struct Larch : Instrument {
         const double fs = sampleRate();
         const double gstep = twoPi * 0.11 / fs;
         const double fstep = twoPi * 4.7 / fs;
+        gwob = fmod(gwob + gstep * io.slept, twoPi);
+        flutter = fmod(flutter + fstep * io.slept, twoPi);
         for (int i = 0; i < frames; ++i) {
             busL[i] = 0.0;
             busR[i] = 0.0;

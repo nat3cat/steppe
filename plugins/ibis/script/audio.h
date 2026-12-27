@@ -49,6 +49,13 @@ void update() {
         ear.reject.weight[j] = band[j].reject.gain();
     }
     ear.match();
+    // Only the key's filters ring, and only while they are listened to.
+    Decay rings;
+    rings.integrators(warp(hp, sampleRate()), 1.4142135623730951);
+    rings.integrators(warp(lp, sampleRate()), 1.4142135623730951);
+    setTail(listen.index() == 1 ? lasting(rings.time()) : 0);
+    // It holds, closes, and in Expand takes on 96 dB until nothing is left.
+    setSettling(lasting(0.001 * sampleRate() * (hold + 28.0 * release + 1000.0)));
 }
 
 void record(double pressure) {

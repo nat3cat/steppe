@@ -4,6 +4,7 @@
 #include <supple/script.h>
 
 #include "../../common/script/blend.h"
+#include "../../common/script/decay.h"
 #include "../../common/script/gain_cache.h"
 #include "face.h"
 #include "heads.h"
@@ -218,13 +219,18 @@ struct Estuary : Effect {
         const double turns = feedback > 0.0 ? log(0.001) / log(feedback) : 0.0;
         span.set(ms);
         decay.set(turns * ms);
-        // Allow 60 dB beyond the decay meter. The diffusers can add about
-        // 122 ms of group delay per pass at full blend. Allow separately for
-        // ringing on the first diffused pass, even at a very low blend.
+        // Allow 60 dB beyond the decay meter, and what the output adds. The
+        // diffusers can add about 122 ms of group delay per pass at full
+        // blend. Allow separately for ringing on the first diffused pass, even
+        // at a very low blend.
         const double lap = samples + blur * 0.14 * sr;
         const double releaseTime = 0.18 + (blur > 0.0 && feedback > 0.0 ? 0.40 : 0.0);
-        setTail(ceilToInt(max(last, fresh ? 0.0 : 0.5 * sr) + kWing + releaseTime * sr +
-                          ceil(2.0 * turns) * lap));
+        const double laps = ceil(turns * (2.0 + max(0.0, output.value() + 3.0) / 60.0));
+        const double ends =
+            max(last, fresh ? 0.0 : 0.5 * sr) + kWing + releaseTime * sr + laps * lap;
+        setTail(ceilToInt(ends));
+        // The ducking lets go within two seconds.
+        setSettling(lasting(max(ends, 2.5 * sr)));
     }
 
     void update() {
@@ -232,7 +238,8 @@ struct Estuary : Effect {
         const int n = steps.index();
         bool levels = fresh || steps.changed();
         bool timing = sync.changed() || time.changed() || division.changed() || swing.changed() ||
-                      feedback.changed() || blur.changed() || depth.changed() || rate.changed();
+                      feedback.changed() || blur.changed() || depth.changed() || rate.changed() ||
+                      output.changed();
         for (int k = 0; k < n; ++k) {
             power += taps[k].level * taps[k].level;
             levels = levels || taps[k].level.changed();
@@ -272,8 +279,15 @@ struct Estuary : Effect {
             tempo = valid;
             schedule();
         }
-        const bool initial = fresh;
+        // The heads may start anywhere when nothing is to be heard.
+        const bool initial = fresh || io.slept > 0.0;
         fresh = false;
+        if (io.slept > 0.0) {
+            // The sweeps went on meanwhile.
+            const double turn = twoPi * rate * io.slept / sr;
+            phase = fmod(phase + turn, twoPi);
+            wander = fmod(wander + 0.61803398875 * turn, twoPi);
+        }
         for (int i = 0; i < io.frames; ++i) {
             const double a = io[0][i];
             const double b = stereo ? io[1][i] : a;

@@ -123,7 +123,8 @@ struct Lichen : Effect {
         .description =
             "Analyser that passes every sample untouched: loudness to BS.1770, true peak, "
             "stereo, spectrum and key, for the ear and for agents.",
-        .features = {"analyzer"}};
+        .features = {"analyzer"},
+        .tail = 0};
 
     // --- settings (none of them touch the sound) ----------------------------------------
 
@@ -415,6 +416,7 @@ struct Lichen : Effect {
 
     void prepare() {
         restoreShared();  // the loudness graph goes on where it was; the readings start anew
+        setSettling(-1);  // silence counts too: it is part of what was measured
         scopeAt = scopeHead.get();
         historyAt = historyHead.get();
         historyFilled = historyCount.get();

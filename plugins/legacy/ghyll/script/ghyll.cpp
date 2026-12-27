@@ -3,6 +3,7 @@
 #include <supple/script.h>
 
 #include "../../../common/script/blend.h"
+#include "../../../common/script/decay.h"
 #include "../../../common/script/gain_cache.h"
 #include "../../../common/script/palette_moss.h"
 #include "../../../common/script/ring.h"
@@ -1103,7 +1104,8 @@ struct Ghyll : Effect {
     double modDepth = 0.0, monoW = 0.0;
     Biquad fitLow, fitHigh, fitAir;  // the fit's own, never heard
     int lossMoving = 0,
-        lossCount = 0;  // the lines' designs: steps still to go, samples to the next
+        lossCount = 0;         // the lines' designs: steps still to go, samples to the next
+    double longestRing = 0.0;  // s: the longest decay of the lines as they are fitted
     double clarityNow = 0.0, definitionNow = 0.0;
     double peakIn0 = 0.0, peakIn1 = 0.0, peakOut0 = 0.0, peakOut1 = 0.0, peakRoom = 0.0,
            peakRoom0 = 0.0, peakRoom1 = 0.0, fall = 0.999;
@@ -1242,8 +1244,10 @@ struct Ghyll : Effect {
             mean += n;
         }
         mean = mean / kLines;
-        if (lossesChanged)
+        if (lossesChanged) {
+            longestRing = 0.0;
             for (int i = 0; i < kLines; ++i) fitLine(lines[i]);
+        }
         lossMoving = 24;
         // The input's diffusion, about a free path long.
         for (int k = 0; k < 4; ++k) {
@@ -1330,6 +1334,7 @@ struct Ghyll : Effect {
         if (before > -199.0 && after > -199.0 && bow < 0.0)
             top -= 0.125 * (before - after) * (before - after) / bow;
         base = min(base, -60.0 * seconds / max(120.0, 1.1 * room.rtLongest()) - top);
+        longestRing = max(longestRing, -60.0 * seconds / (base + top));
         l.lowTo = lowDb;
         l.highTo = highDb;
         l.airTo = airDb;
@@ -1390,15 +1395,23 @@ struct Ghyll : Effect {
         highW = highCut < 19500.0 ? 1.0 : 0.0;
     }
 
-    // The tail the host is told: the slowest octave to -80 dB, after the
-    // reflections and the predelay.
+    // The tail the host is told: the slowest octave or mode, after the
+    // reflections.
     void reportTail() {
         if (freeze.on()) {
             setTail(-1);
             return;
         }
-        const double seconds = room.predelay + room.first + 0.2 + room.rtLongest() * 80.0 / 60.0;
-        setTail(min(roundToInt(seconds * rate), 2000000000));
+        double slowest = 1.02 * max(longestRing, room.rtLongest()) / (0.5 * kToSilence);
+        for (int n = 0; n < room.modes; ++n) slowest = max(slowest, 1.0 / room.modeDecay[n]);
+        Decay rings;
+        rings.add(slowest);
+        if (lowCut > 20.5) rings.resonance(lowCut, 1.4142135623730951);
+        double reach = injectTo;
+        for (auto& receiver : reflected)
+            for (auto& path : receiver.paths) reach = max(reach, path.targetDelay);
+        const double above = max(0.0, max(early.value(), late.value())) + output;
+        setTail(lasting(reach + (0.2 + rings.time(above)) * rate));
     }
 
     void retune(double lc, double hc) {
@@ -1418,6 +1431,14 @@ struct Ghyll : Effect {
         const bool frozenNow = freeze.on();
         const bool toMono = room.mic == 3;
         Array<double, 16> v;
+        if (io.slept > 0.0) {
+            // The lines wandered on.
+            for (Line& l : lines) {
+                const double turn = atan2(l.phaseS, l.phaseC) + io.slept * atan2(l.turnS, l.turnC);
+                l.phaseC = cos(turn);
+                l.phaseS = sin(turn);
+            }
+        }
         for (int i = 0; i < io.frames; ++i) {
             unplayed = false;
             frozenW = frozenNow ? min(1.0, frozenW + freezeStep) : max(0.0, frozenW - freezeStep);

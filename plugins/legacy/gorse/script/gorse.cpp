@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../../common/script/decay.h"
 #include "../../../common/script/gain_cache.h"
 #include "../../../common/script/history.h"
 #include "../../../common/script/lookahead.h"
@@ -294,6 +295,10 @@ struct Gorse : Effect {
     }
 
     void update() {
+        // The clip's filters ring on past their delay.
+        setTail(clip.on() ? roundToInt(0.02 * rate) : 0);
+        // The slow follower comes down 120 dB, to a millionth of one.
+        setSettling(lasting(rate * (0.5 + 0.004 * 19.0 * length)));
         if (focus.index() != focusNow) setFocus(focus.index());
         if (unplayed) clipMix = clip.on() ? 1.0 : 0.0;
     }
