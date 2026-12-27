@@ -59,9 +59,8 @@ constexpr bool racksAsNow(std::optional<int> minor) { return !minor || *minor >=
 // Whether that build played the stretch markers of a loop, made a bundle of the copies of a whole
 // warp bundle, and joined and crossfaded the warped takes of a comp.
 constexpr bool warpsAsNow(std::optional<int> minor) { return !minor || *minor >= 32; }
-// Whether that build played the gain of MIDI on the track's instrument, said which of a plug-in's
-// values its state has as an envelope moved them, and put an instrument that sound goes into
-// after the one it hears.
+// Whether that build played the gain of MIDI on the track's instrument, and said which of a
+// plug-in's values its state has as an envelope moved them.
 constexpr bool valuesAsNow(std::optional<int> minor) { return !minor || *minor >= 33; }
 // Whether in that build an item that was moved or copied took the automation of its takes'
 // plug-ins along, and what was drawn on a take went with the sound under it.

@@ -92,9 +92,8 @@ std::optional<std::int64_t> playingPlace(EngineApp& app, const model::Session& s
     };
     if (noteEffect(plugin)) return 0;
     if (!plugin.instrument) return {};
-    const model::RecordedTxn* step = app.history().replayed();
     const auto ports = app.fx().ports({}, added);
-    const bool hears = (!step || model::valuesAsNow(step->minor)) && ports && ports->in > 0;
+    const bool hears = ports && ports->in > 0;
     std::int64_t at = 0, behind = 0;
     bool leading = true;  // only note effects so far
     for (const Id fx : s.tracks.find(track)->chain) {
