@@ -684,7 +684,7 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
                 out.conflicts.push_back(invalid(kept.error().toString(), step, v.id));
                 return out;
             }
-        if (auto kept = keepOrder(std::span(line).subspan(k), later, made); !kept) {
+        if (auto kept = keepOrder(std::span(line).subspan(k), later, *out.result, made); !kept) {
             out.conflicts.push_back(invalid(kept.error().toString(), step, v.id));
             return out;
         }

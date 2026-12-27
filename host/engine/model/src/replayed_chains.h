@@ -19,10 +19,11 @@ struct PathStep {
 
 // A plug-in that a step put into a chain or moved there gets the place it has on the branch,
 // between the same others: at the end, or at the same number, would be elsewhere in a chain that
-// has more here. What was here already keeps its order. `line` is the step with those after it on
-// its branch, and `made` the step here. What the common ones brought there later is between the
-// same as well; `later` says what that is called here.
-Status keepOrder(std::span<const PathStep> line, const std::map<Id, Id>& later, Version& made);
+// has more here. What was here already, in `state`, keeps its order. `line` is the step with those
+// after it on its branch, and `made` the step here. What the common ones brought there later is
+// between the same as well; `later` says what that is called here.
+Status keepOrder(std::span<const PathStep> line, const std::map<Id, Id>& later,
+                 const Session& state, Version& made);
 
 // The chains in which `made`, the step on `state`, has moved a plug-in that `step` left in its
 // place on its branch, where it had the state `before`: the fields of the target's objects.

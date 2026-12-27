@@ -705,6 +705,34 @@ TEST_CASE("a plug-in that one step has moved and put back stays between the same
     CHECK(factsOf(*h.vs.head("b1")).at("T.chain") == heard);
 }
 
+TEST_CASE("a plug-in that one step put behind a new one stays between the others") {
+    // The budget has joined the two: what they came to is that the new one is before it.
+    Project project;
+    project.historyBudgetBytes = 1;
+    Histories h(1, project, true);
+    INFO(h.log);
+    int number = 0;
+    const auto run = [&](const char* branch, const char* command, const char* args) {
+        REQUIRE(h.vs.switchBranch(branch));
+        json::Value all = requireValue(json::parse(args));
+        all["edit"] = ++number;
+        h.run(branch, number, command, all);
+    };
+    run("main", "track.add", R"({"name":"T"})");
+    run("main", "fx.add", R"({"name":"First","track":"tr_1"})");
+    h.fork("b1", "main");
+    run("b1", "fx.add", R"({"name":"Second","track":"tr_1"})");
+    run("b1", "fx.add", R"({"name":"Third","track":"tr_1"})");
+    run("main", "fx.add", R"({"name":"New","track":"tr_1"})");
+    run("main", "fx.move", R"({"fx":"fx_1","index":1})");
+    h.merge("b1", "main");
+    run("b1", "track.set", R"({"track":"tr_1","mute":true})");
+    h.merge("main", "b1");
+    CHECK(h.conflicts == 0);
+    for (const char* branch : {"main", "b1"})
+        CHECK(factsOf(*h.vs.head(branch)).at("T.chain") == "New First Second Third ");
+}
+
 TEST_CASE("an object that has other names on each of three branches is one object") {
     // T is the third track on b1, the second on b2 and the third again on b3.
     Histories h(1, {}, false);

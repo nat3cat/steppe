@@ -102,7 +102,8 @@ std::optional<Chain> orderOn(std::span<const PathStep> line, const FxChain& at) 
 
 }  // namespace
 
-Status keepOrder(std::span<const PathStep> line, const std::map<Id, Id>& later, Version& made) {
+Status keepOrder(std::span<const PathStep> line, const std::map<Id, Id>& later,
+                 const Session& state, Version& made) {
     const auto& [before, step, common] = line.front();
     const auto here = [&](const auto& all) {
         Chain out;
@@ -118,10 +119,17 @@ Status keepOrder(std::span<const PathStep> line, const std::map<Id, Id>& later, 
         for (const bool input : {false, true}) {
             const FxChain at{c.id, input}, target{named(c.id, made.mergeRemap), input};
             const Chain *was = chainAt(before, at), *is = chainAt(*step.session, at),
-                        *now = chainAt(*made.session, target);
+                        *old = chainAt(state, target), *now = chainAt(*made.session, target);
             if (!was || !is || !now || *was == *is) continue;
             const Chain fx = here(placed(*was, *is, step));
-            Chain as = ordered(*now, here(*orderOn(line, at)), {fx.begin(), fx.end()});
+            const std::set<Id> meant(fx.begin(), fx.end());
+            Chain as = *now;
+            if (old) {  // a number may have moved another one here
+                auto further = placed(*old, *now, made);
+                std::erase_if(further, [&](Id one) { return meant.contains(one); });
+                as = ordered(std::move(as), *old, std::move(further));
+            }
+            as = ordered(std::move(as), here(*orderOn(line, at)), meant);
             if (as != *now) changed.emplace_back(target, std::move(as));
         }
     }
