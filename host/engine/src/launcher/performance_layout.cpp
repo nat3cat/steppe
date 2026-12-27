@@ -118,7 +118,8 @@ class ArrangementCutter {
 
     // Clears [from, to) in running frames. Audio plays on for the switch
     // crossfade where the arrangement was left (fadeOut), and comes back over one
-    // (fadeIn); MIDI is cut at the edges.
+    // (fadeIn); MIDI is cut at the edges, where a take's own instrument has
+    // faded out by then (ClipLayer::layMidi).
     Status clear(std::int64_t from, std::int64_t to, bool fadeOut, bool fadeIn) {
         std::vector<Id> items;
         for (const auto& e : app_.view().items)
@@ -137,6 +138,7 @@ class ArrangementCutter {
         const model::Item& item = *s.items.find(id);
         const model::Take* take = model::activeTake(s, &item);
         const bool audio = take && take->source && take->source->kind == model::Kind::Media;
+        const bool rings = take && !audio && hasInstrument(app_, s, *take);
         const double cut0 =
             double(clock.start() + from + (audio && fadeOut ? clock.switchFade() : 0));
         const double cut1 = double(clock.start() + to);
@@ -157,7 +159,7 @@ class ArrangementCutter {
         if (before) {
             auto parts = split(id, cut0);
             if (!parts) return std::move(parts).error();
-            if (audio && fadeOut) fade(id, &model::Item::fadeOut);
+            if ((audio || rings) && fadeOut) fade(id, &model::Item::fadeOut);
             middle = parts->second;
         }
         return remove(middle);
@@ -407,12 +409,13 @@ class ClipLayer {
     }
 
     // One MIDI item to be: the timeline's beats it covers, where in the clip's period it begins,
-    // whether it repeats its content, and the controllers it needs beside its own, at its start and
-    // at its end.
+    // whether it repeats its content, the controllers it needs beside its own, at its start and at
+    // its end, and whether a switch ends it there.
     struct Part {
         double from, to, phase;
         bool loop;
         std::vector<midi::Control> starts = {}, leaves = {};
+        bool switched = false;
         double span() const { return to - from; }
     };
 
@@ -420,6 +423,7 @@ class ClipLayer {
     // running frame `end`. An item that repeats would play those controllers in every pass: its
     // first or its last then becomes an item of its own.
     Status layPart(Part part, std::optional<std::int64_t> end = {}) {
+        part.switched = edges_.fadeOut && end == stretch().to;
         double pass = part.loop ? content_ - contentPhase(part.phase) : part.span();
         const auto repeats = [&] { return clock_.playsBefore(part.from + pass, part.to); };
         for (;; pass = content_) {
@@ -449,6 +453,7 @@ class ClipLayer {
     Status layHead(Part& part, double span) {
         Part head = part;
         head.to = part.from + span;
+        head.switched = false;
         goThrough(place(), head);
         part.from = head.to;
         part.phase = positiveMod(part.phase + span, clip_.length);
@@ -597,6 +602,8 @@ class ClipLayer {
         p->span = part.span();
         if (part.phase != 0)
             p->envelopePos = [phase = part.phase](double beat) { return beat - phase; };
+        // Past its end an item's instrument isn't heard, so it fades out ahead of it.
+        if (ownPlugins_ && part.switched) p->item.fadeOut = crossfade();
         p->item.loop |= part.loop;
         p->part = &part;
         SUPPLE_TRY(lay(now, *p, clip_.length));
@@ -705,14 +712,13 @@ class ClipLayer {
         p->envelopePos = [map = clock_.map(), startSec, position, at = p->phase](double seconds) {
             return map->beatAt(startSec + seconds - at) - position;
         };
-        const model::Fade crossfade{double(fade()) / rate, model::FadeShape::Linear, 0.0};
         // On a pass's start its own fade-in stands in for the switch's.
         if (phase == 0 && samples_.fadeIn > 0)
             p->item.fadeIn = clip_.fadeIn;
         else if (first && edges_.fadeIn)
-            p->item.fadeIn = crossfade;
+            p->item.fadeIn = crossfade();
         if (ending == Ending::Crossfade)
-            p->item.fadeOut = crossfade;
+            p->item.fadeOut = crossfade();
         else if (samples_.fadeOut > 0 &&
                  (ending == Ending::ClipFade || endPhase == samples_.period))
             p->item.fadeOut = clip_.fadeOut;
@@ -721,6 +727,9 @@ class ClipLayer {
     }
 
     std::int64_t fade() const { return clock_.switchFade(); }
+    model::Fade crossfade() const {
+        return {double(fade()) / clock_.rate(), model::FadeShape::Linear, 0.0};
+    }
 
     enum class Ending { Cut, Crossfade, ClipFade };
     // A switch whose crossfade would reach the pass's fade-out lets that fade

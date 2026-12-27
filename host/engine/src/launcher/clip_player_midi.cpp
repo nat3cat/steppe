@@ -558,6 +558,8 @@ double launchWeight(const Node& n, int player, double clock) SUPPLE_RT {
     const bool fading = L.fade != LaunchState::Fade::None && clock < double(L.fadeStart + F);
     const double x = fading ? std::clamp((clock - double(L.fadeStart)) / double(F), 0.0, 1.0) : 1.0;
     double w = 0;
+    // An instrument was silent before its clip: a fade would only dull its first attack.
+    if (L.plays(player) && n.players[static_cast<std::size_t>(player)].midi) return 1.0;
     // Coming in with a fade-in, or going out inside its fade-out, the clip's
     // own fade stands in for the switch's.
     if (L.plays(player)) w += incomingStandsIn(n) ? 1.0 : x;

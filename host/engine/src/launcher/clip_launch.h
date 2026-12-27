@@ -211,7 +211,8 @@ inline std::int64_t songFrame(const Plan& p, const Node& n, std::int64_t pos) SU
 // in this block (it plays, or fades out).
 bool clipChainHeard(const Node& n, int player, double clock) SUPPLE_RT;
 // `player`'s share of the output at `clock` (launchClock): 1 while it plays,
-// the switch's crossfade at its edges, 0 otherwise (as launchAudio weighs it).
+// the switch's crossfade at its edges, 0 otherwise (as launchAudio weighs it);
+// a MIDI clip comes in without one.
 double launchWeight(const Node& n, int player, double clock) SUPPLE_RT;
 // A clip chain's input audio for the block at timeline `pos` (song `pos -
 // timelineShift`), added on the chain's channels, read `lead` ahead and folded

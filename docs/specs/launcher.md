@@ -103,11 +103,12 @@ launches gives the same samples:
   behind the part goes back where the part ends (`clipControls`).
 
 **Switching.** What was left ends its held notes on the switch's sample. Audio crossfades over 5 ms of song
-samples, so under a master playrate it is heard as 5 ms divided by the rate. Going back to the arrangement
-starts [in the middle of it](midi.md#starting-in-the-middle): with the notes that began earlier and haven't
-ended, and with its controllers. A clip's own fade takes the place of the switch's fade: a clip with a fade-in
-starts at full weight under it, and a clip left just before its fade-out plays on to the end of its pass under
-that.
+samples, so under a master playrate it is heard as 5 ms divided by the rate. A MIDI clip with an instrument of its
+own fades out in the same way, and begins at full weight: nothing sounded there before, and a fade would dull the
+first attack. Going back to the arrangement starts [in the middle of it](midi.md#starting-in-the-middle): with the
+notes that began earlier and haven't ended, and with its controllers. A clip's own fade takes the place of the
+switch's fade: a clip with a fade-in starts at full weight under it, and a clip left just before its fade-out plays
+on to the end of its pass under that.
 
 **A plan that lacks the clip a track plays** (it was removed, its track frozen, or its audio no longer fits)
 puts the track back on the arrangement as it is adopted. Audio still fades out, from a copy of the player that
@@ -372,8 +373,10 @@ the capture's start plus *f*, whatever the loop did.
   period is its whole content, no note lasts past its end and it has no fades, and one item per period otherwise.
   It is split where the loop wrapped.
 - **Crossfades become fades**: a piece fades in over 5 ms, and the piece before it runs 5 ms on and fades out.
-  A clip's own fades take their place as they did while playing. A cut that falls inside a clip's own fade
-  can't be written as an item's fade and is refused with `launch.commit.fade`; the capture is kept.
+  What a take's own instrument plays isn't heard past the end of its item, so there the piece before fades out
+  ahead of the switch, and the next begins without a fade. A clip's own fades take their place as they did while
+  playing. A cut that falls inside a clip's own fade can't be written as an item's fade and is refused with
+  `launch.commit.fade`; the capture is kept.
 - **A scene launched whole becomes a section** with its name and colour, from its frame to the next launch on
   any of its tracks. Clips launched one by one make none.
 - Errors point at `/performance/launches/N`, so that a client can show the place.

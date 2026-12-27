@@ -128,7 +128,7 @@ struct Performance {
     std::vector<Move> moves;
     bool pooled = false;
     double heardFrom = 0;   // compared from here on
-    std::int64_t fade = 0;  // frames after a launch: how the switch fades isn't compared
+    std::int64_t fade = 0;  // frames around a stop, whose fades aren't compared
 };
 
 double songBeat(const Performance& perf, double at) {
@@ -191,18 +191,22 @@ json::Value committed(Stage& stage, const Performance& perf) {
     if (perf.pooled) args["pooled"] = true;
     const json::Value done = p.runArgs("launch.commit", args);
     const Sound laid = sounds(p, perf.start, perf.length);
-    std::vector<std::int64_t> edges = {std::llround(perf.length * kBeat)};
-    for (const LaunchLogEntry& e : log) edges.push_back(e.runningFrame);
+    struct Edge {
+        std::int64_t at, fade = 0;
+    };
+    std::vector<Edge> edges = {{std::llround(perf.length * kBeat)}};
+    for (const LaunchLogEntry& e : log)
+        edges.push_back({e.runningFrame, e.action == LaunchLogEntry::Action::Stop ? perf.fade : 0});
     // A wrap that silences a one-shot is such an edge too.
     const model::Session s = p.app->view();
     if (perf.loop && s.clips.find(id("cl_1"))->mode == model::ClipMode::Once)
-        edges.push_back(std::llround((perf.loop->second - perf.start) * kBeat));
+        edges.push_back({std::llround((perf.loop->second - perf.start) * kBeat)});
     for (const std::size_t side : {0u, 1u}) {
         std::int64_t first = -1;
-        for (std::int64_t t = std::llround(perf.heardFrom * kBeat); t < edges.front() && first < 0;
-             ++t) {
-            if (std::any_of(edges.begin(), edges.end(), [&](std::int64_t edge) {
-                    return t >= edge - kTick && t < edge + perf.fade;
+        for (std::int64_t t = std::llround(perf.heardFrom * kBeat);
+             t < edges.front().at && first < 0; ++t) {
+            if (std::any_of(edges.begin(), edges.end(), [&](const Edge& edge) {
+                    return t >= edge.at - std::max(kTick, edge.fade) && t < edge.at + edge.fade;
                 }))
                 continue;
             if (played[side].at(std::size_t(t)) != laid[side].at(std::size_t(t))) first = t;
@@ -395,8 +399,36 @@ TEST_CASE("a clip with an instrument of its own commits with its controllers") {
             stage.clip({.notes = pedalled(false), .length = length, .ownInstrument = true});
             committed(
                 stage,
-                {.length = 14, .loop = loop, .moves = {{4, "cl_1"}, {13, "stop"}}, .fade = 240});
+                {.length = 14, .loop = loop, .moves = {{4, "cl_1"}, {13.5, "stop"}}, .fade = 240});
+            // Its last piece isn't cut off in what it sounds.
+            const auto left = sounds(stage.p, 0, 14)[0];
+            const auto stop = std::size_t(13.5 * kBeat);
+            CHECK(std::abs(left[stop - 1]) > 0);
+            CHECK(std::abs(left[stop - 1]) < std::abs(left[stop - 241]) / 100);
         }
+}
+
+TEST_CASE("an arrangement's own instrument fades out where a committed clip takes over") {
+    Stage stage(false);
+    stage.edit([&](model::EditTxn& t) {
+        model::Take take = Stage::take(t, arrangement16());
+        take.chain = {t.create(engine_fixture::fxOf(kState))};
+        model::Item item;
+        item.track = id("tr_1");
+        item.length = 16;
+        item.takes = {t.create(take)};
+        item.activeTake = item.takes.front();
+        t.create(item);
+    });
+    stage.clip({.notes = sequence(4, {{0, 900, 0, 60, 100, 0}}, {})});
+    stage.p.runArgs("launch.commit",
+                    json::parse(R"({"performance": {"sample_rate": 48000, "start": 0,
+                        "frames": 192000, "launches": [{"frame": 48000, "track": "tr_1",
+                        "action": "clip", "clip": "cl_1", "anchor": 48000, "anchor_beat": 2}]}})")
+                        .value());
+    const auto left = sounds(stage.p, 0, 2)[0];
+    CHECK(std::abs(left[47999]) > 0);
+    CHECK(std::abs(left[47999]) < std::abs(left[47759]) / 100);
 }
 
 TEST_CASE("a committed clip is written with no more than it needs") {
