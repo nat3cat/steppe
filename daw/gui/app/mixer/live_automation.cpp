@@ -49,9 +49,12 @@ views::AutomatedControls LiveAutomation::read() {
 views::AutomatedControls LiveCurves::read(const std::vector<model::Id>& objects) {
     const engine::EngineApp& app = commands_.app();
     const model::Session& s = app.head();
-    if (s.version != version_ || app.projectGeneration() != generation_ || objects != objects_) {
+    const std::uint64_t loads = app.plugins().overridesVersion();
+    if (s.version != version_ || app.projectGeneration() != generation_ || loads != loads_ ||
+        objects != objects_) {
         version_ = s.version;
         generation_ = app.projectGeneration();
+        loads_ = loads;
         objects_ = objects;
         curves_.clear();
         for (const auto& e : s.envelopes) {

@@ -324,6 +324,59 @@ TEST_CASE("a plug-in parameter's scale follows the plug-in its effect holds") {
     check(50, true);
 }
 
+TEST_CASE("a plug-in parameter gets its scale once the effect can be asked") {
+    for (const bool disabled : {false, true}) {
+        CAPTURE(disabled);
+        Fixture f(true);
+        if (!f.ok) return;
+        const model::Id track = f.addTrack("Away");
+        const std::string fx =
+            f.call("fx.add",
+                   f.args({{"track", track.str()}, {"plugin", "com.suppleaudio.test.gain"}}))
+                .find("fx")
+                ->asString();
+        f.exec("env.add", R"({"fx":")" + fx +
+                              R"(","param":"gain","points":[{"beat":0,"value":-24},)"
+                              R"({"beat":4,"value":-24},{"beat":4,"value":-6}]})");
+        f.exec("item.add", R"({"track":")" + track.str() +
+                               R"(","position":0,"length":4,"notation":"1: C4:w"})");
+        const auto away = [&](bool on) {
+            if (disabled)
+                f.exec("plugin.override",
+                       std::string(R"({"plugin":"com.suppleaudio.test.gain","mode":")") +
+                           (on ? "disable" : "normal") + "\"}");
+            else
+                f.exec(on ? "track.freeze" : "track.unfreeze",
+                       R"({"track":")" + track.str() + "\"}");
+        };
+        away(true);
+        // The arrange view's lane, and the page of parameters open from here on.
+        gui::PluginScales scales(*f.commands);
+        const model::Envelope env = *f.app->head().envelopes.begin()->value;
+        CHECK_FALSE(scales(env));
+        REQUIRE(f.fx->open(track));
+        f.fx->select(*model::Id::parse(fx));
+        f.fx->showParamsTab();
+        const auto pass = [&] {
+            f.fx->tick();
+            f.frame();
+        };
+        pass();
+        away(false);
+        pass();
+        CHECK(scales(env));
+        const auto at = [&](double beat) {
+            f.exec("transport.seek", R"({"beat":)" + std::to_string(beat) + "}");
+            pass();
+            auto* slider = dynamic_cast<ui::Slider*>(f.uiRoot().find("fx.param.gain"));
+            REQUIRE(slider);
+            return slider->value();
+        };
+        const double low = at(1), high = at(6);
+        CHECK(low < high);
+    }
+}
+
 TEST_CASE("the FX chain: browser, bypass/offline, reorder, remove, parameters, favourites") {
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;

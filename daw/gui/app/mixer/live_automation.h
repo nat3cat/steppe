@@ -41,6 +41,7 @@ class LiveCurves {
     UiCommands& commands_;
     PluginScales scales_;
     std::uint64_t version_ = ~std::uint64_t{0}, generation_ = ~std::uint64_t{0};
+    std::uint64_t loads_ = 0;  // PluginLibrary::overridesVersion: a disabled plug-in has no curve
     std::vector<model::Id> objects_;
     std::vector<Curve> curves_;  // of those, in that version
 };
