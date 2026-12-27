@@ -2,11 +2,13 @@
 // Copyright (c) 2026 Supple Audio
 // A launch reader crossfades from the old trajectory to a new one. Only an
 // exact match may reuse a stretch converter primed on the control thread.
+#include <chrono>
 #include <functional>
 #include <limits>
 #include <map>
 #include <optional>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility>
 
@@ -472,6 +474,38 @@ TEST_CASE("a loop set while a trajectory change waits for adoption drops the spa
             CHECK(detail::launchSparesTaken() - taken == (loop && options.anticipative ? 0u : 1u));
             live.stop();
         }
+}
+
+TEST_CASE("a trajectory change after another tempo finds the spare primed for it" *
+          doctest::description("rt")) {
+    // Audio at its own speed lies elsewhere in the song since that tempo: the spare is primed where
+    // the clip is now, or the callback would have to prime one itself.
+    for (const EngineOptions& options : {kInCallback, kAnticipative}) {
+        INFO("anticipative " << options.anticipative);
+        Project p;
+        twoTracks(p);
+        p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
+        AppLive live(p, options, 128, 48000 * 9);
+        REQUIRE(p.app->transport().play());
+        live.until(20 * 128);
+        p.run("launch.clip", R"({"clip": "cl_2"})");  // bar 2
+        live.until(200064);
+        p.run("tempo.set", R"({"points": [{"beat": 0, "bpm": 90}], "audio": "keep"})");
+        // The song goes on in the old tempo until the plan of the new one is there.
+        while (epochForTests(*p.app->engine()) == 1) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            p.app->tick();
+        }
+        live.until(260096);
+        live.settle();
+        const std::uint64_t taken = detail::launchSparesTaken();
+        addEnvelope(p);
+        REQUIRE(preparedSwitchForTests(*p.app->engine()) != INT64_MIN);
+        live.until(360064);
+        CHECK(p.app->engine()->processErrors() == 0);
+        CHECK(detail::launchSparesTaken() - taken == 1);
+        live.stop();
+    }
 }
 
 TEST_CASE("a warming launch placed while a trajectory change is pending waits for its crossfade" *
