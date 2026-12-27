@@ -84,8 +84,9 @@ struct Vst3App {
 };
 
 // The engine started on a backend the test steps by hand, at 48 kHz in
-// blocks of `block`: cycles() runs and ticks blocks, first waiting for the
-// renderer when the executor renders ahead.
+// blocks of `block`: cycles() runs and ticks blocks, first waiting until the
+// renderer is as far ahead as it goes when the executor renders ahead. Then what
+// it renders between two calls does not depend on when its thread runs.
 struct Stepped {
     Stepped(EngineApp& engineApp, std::uint32_t blockSize, const EngineOptions& options)
         : app(engineApp), block(blockSize), anticipative(options.anticipative) {
@@ -93,7 +94,7 @@ struct Stepped {
     }
     void cycles(int n) {
         for (int i = 0; i < n; ++i) {
-            if (anticipative) (void)app.engine()->awaitRendered(4096);
+            if (anticipative) REQUIRE(app.engine()->awaitRendered(1 << 20));
             backend.run(1);
             app.tick();
         }
@@ -105,8 +106,7 @@ struct Stepped {
     bool anticipative;
 };
 
-// Blocks between two moves of a hand that rests in between, wherever the renderer is meanwhile:
-// 0.3 s, where 0.1 s is a rest and the renderer is 0.085 s to 0.2 s ahead.
+// Blocks between two moves of a hand that rests in between: 0.3 s, where 0.1 s is a rest.
 constexpr int kRest = 30;
 
 // Test VST3 Stepped Echo on a new track, its Level on an envelope (at 0.5) in
@@ -399,6 +399,10 @@ TEST_CASE("a VST3 editor's edit of a parameter no lane is sending is one step, i
                 std::vector<double> written =
                     drag ? std::vector{0.5, 0.3, 0.3, 0.5} : std::vector{0.5, 0.7};
                 if (std::string_view(mode) == "touch") written.push_back(0.5);
+                std::string curve;
+                for (const auto& p : now)
+                    curve += std::to_string(p.pos) + ": " + std::to_string(p.value) + "  ";
+                CAPTURE(curve);
                 REQUIRE(now.size() == points + written.size());
                 for (std::size_t i = 0; i < written.size(); ++i)
                     CHECK(now[points + i].value == doctest::Approx(written[i]));
@@ -543,9 +547,10 @@ TEST_CASE("an editor edit a plan swap drops before it is heard is kept as the pl
     auto* instance = app.instanceOf(*model::Id::parse("fx_1"));
     REQUIRE(instance);
     const auto before = app.head().fx.find(*model::Id::parse("fx_1"))->state;
-    REQUIRE(instance->setParam(2, 0.7));      // the editor moves Level
-    (void)app.engine()->awaitRendered(4096);  // rendered, not heard
-    rig.run("track.add");                     // a new plan
+    REQUIRE(instance->setParam(2, 0.7));  // the editor moves Level
+    blocks.backend.run(4);                // room for the renderer, which takes it
+    REQUIRE(app.engine()->awaitRendered(1 << 20));
+    rig.run("track.add");  // a new plan
     const auto version = app.head().version;
     blocks.cycles(100);
     CHECK(app.head().version == version + 1);
