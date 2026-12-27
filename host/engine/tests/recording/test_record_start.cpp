@@ -244,7 +244,7 @@ TEST_CASE("what is still held as a recording ends is let go of there") {
         CHECK(f.controls() == Controls{{64, 480, 127}, {64, 1920, 0}});
         CHECK(f.notes() == Notes{{60, 960, 960}});
     }
-    SUBCASE("in a loop that is added to, before it begins again") {
+    SUBCASE("in a loop that is added to, at its end") {
         f.start({.anticipative = false, .workers = 0},
                 R"("record_midi": "*", "record_mode": "midi_overdub")");
         f.run("item.add",
@@ -255,7 +255,7 @@ TEST_CASE("what is still held as a recording ends is let go of there") {
         f.to(kStart + 4 * kBeat);
         f.run("transport.stop");
         CHECK(f.sequence(0, 1).length == 3840);
-        CHECK(f.controls(0, 1) == Controls{{64, 480, 127}, {64, 3839, 0}});
+        CHECK(f.controls(0, 1) == Controls{{64, 480, 127}, {64, 3840, 0}});
     }
 }
 

@@ -581,6 +581,7 @@ set(_engine_test_sources
   tests/realtime/test_realtime_wakes.cpp
   tests/recording/test_heard_passes.cpp
   tests/recording/test_linked_files.cpp
+  tests/recording/test_overdub_controllers.cpp
   tests/recording/test_realtime_recording.cpp
   tests/recording/test_record_playrate.cpp
   tests/recording/test_record_start.cpp

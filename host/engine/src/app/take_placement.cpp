@@ -41,10 +41,12 @@ namespace {
 struct Stretch {
     std::int64_t from, to;  // of the timeline
     // The parts of one stretch that midi_overdub lays into several items: a note is the part's it
-    // began in. The rest of a stretch leaves out what was held before it, and a note of a part may
+    // began in. The rest of a stretch leaves out the notes held before it, and a note of a part may
     // ring on past its end.
     bool goesOn = false;
     std::int64_t rings = 0;
+    // How much later than the stretch ends what is held is let go of.
+    std::int64_t holds = 0;
 };
 // What a run holds of MIDI: notes paired from their ons and offs (a retrigger ends the previous
 // one, and one still held ends with the run), the other channel messages as controls. At places of
@@ -179,6 +181,16 @@ std::vector<Performance::Control> leftAt(const Performance& played, std::int64_t
     return left;
 }
 
+// Whether a pedal is down at `at` that keeps what was struck sounding.
+bool sustainedAt(const Performance& played, std::int64_t at) {
+    const auto left = leftAt(played, at);
+    return std::any_of(left.begin(), left.end(), [](const Performance::Control& c) {
+        const midi::Control& of = c.control;
+        return of.kind == midi::ControlKind::CC && of.value >= 64 &&
+               (of.number == 64 || of.number == 66 || of.number == 69);
+    });
+}
+
 // What of a note is heard in `in`, if anything.
 std::optional<Stretch> heardOf(const Performance::Note& note, const Stretch& in) {
     if (note.on >= in.to || (in.goesOn && note.on < in.from)) return std::nullopt;
@@ -208,22 +220,32 @@ void appendRecorded(midi::Sequence& seq, const Performance& played, const Stretc
         seq.controls.push_back(of);
         seq.controls.back().tick = fold(at);
     };
-    detail::HeardControls held;
-    // What the notes already there move themselves stays theirs.
-    const std::size_t theirs = seq.controls.size();
+    detail::HeardControls held;  // each with the place it was moved to, not folded
+    const auto hear = [&held](midi::Control c, std::int64_t at) {
+        c.tick = at;
+        held.hear(c);
+    };
+    const std::int64_t begins = played.before ? tick(in.from) : 0;
+    // What the notes already there move themselves stays theirs. A pedal that is held from the item
+    // before into this one goes on until they move it.
+    const std::vector<midi::Control> theirs = seq.controls;
+    const auto stays = [&](const midi::Control& c) {
+        const midi::Control* last = nullptr;
+        for (const midi::Control& own : theirs)
+            if (detail::sameController(own, c) && (!in.goesOn || own.tick <= fold(begins)))
+                last = !last || own.tick >= last->tick ? &own : last;
+        return last && (!in.goesOn || last->tick == fold(begins) ||
+                        !detail::RestingControllers::atRest(detail::controlEvent(*last).midi));
+    };
     for (const Performance::Control& p : leftAt(played, in.from)) {
-        const auto end = seq.controls.begin() + static_cast<std::ptrdiff_t>(theirs);
-        if (std::any_of(seq.controls.begin(), end, [&](const midi::Control& c) {
-                return detail::sameController(c, p.control);
-            }))
-            continue;
-        held.hear(p.control);
-        if (!in.goesOn) add(p.control, tick(in.from));
+        if (stays(p.control)) continue;
+        hear(p.control, begins);
+        add(p.control, begins);
     }
     for (const Performance::Control& p : played.controls) {
         if (p.at < in.from || p.at >= in.to) continue;
-        held.hear(p.control);
         std::int64_t at = tick(p.at);
+        hear(p.control, at);
         // At a note's start a pressure is that note's: one of the note before goes a tick earlier.
         if (played.before && p.again && tick(*p.again) == at &&
             --at < tick(std::max(p.struck, in.from)))
@@ -231,10 +253,21 @@ void appendRecorded(midi::Sequence& seq, const Performance& played, const Stretc
         add(p.control, at);
     }
     // What is still held as it ends is let go of there, as the notes are.
-    if (in.rings > 0 || !played.before) return;
-    for (midi::Control& c : detail::letGo(held.held())) {
-        // (The end of a loop is its beginning.)
-        c.tick = loop > 0 ? fold(tick(in.to) - 1) : tick(in.to);
+    if (!played.before) return;
+    const std::int64_t ends = tick(in.to + in.holds), last = fold(ends - 1);
+    const std::vector<midi::Control> left = held.held();
+    if (loop > 0)
+        // What was still held as the loop came round is down at its beginning, too.
+        for (const midi::Control& c : left) {
+            const auto begun = [&](const midi::Control& own) {
+                return own.tick <= 0 && detail::sameController(own, c);
+            };
+            if (c.tick < ends - 1 - last && std::none_of(theirs.begin(), theirs.end(), begun) &&
+                !detail::letGo({c}).empty())
+                add(c, 0);
+        }
+    for (midi::Control c : detail::letGo(left)) {
+        c.tick = loop > 0 ? last + 1 : ends;  // (the end of a loop is its beginning)
         seq.controls.push_back(c);
     }
 }
@@ -1172,14 +1205,17 @@ std::vector<Place> overdubPlaces(const model::Session& s, const std::vector<Run>
         std::vector<Stretch> notes;
         for (const Pass& pass : ip.takes) {
             Pass part{pass.run, pass.whole, {}};
+            const Performance& played = runs[pass.run].played;
             for (const Stretch& h : pass.heard) {
                 Stretch in{std::max(h.from, at), std::min(h.to, to), h.goesOn || h.from < at, 0};
                 if (in.to <= in.from) continue;
                 in.rings = h.to - in.to;
                 part.heard.push_back(in);
-                for (const auto& note : runs[pass.run].played.notes)
+                for (const auto& note : played.notes)
                     if (const auto heard = heardOf(note, in)) notes.push_back(*heard);
-                const auto& moved = runs[pass.run].played.controls;
+                // What was struck in the part before rings on through this one.
+                controls = controls || (in.goesOn && sustainedAt(played, in.from));
+                const auto& moved = played.controls;
                 for (std::size_t i = 0; i < moved.size() && !controls; ++i)
                     controls = moved[i].at >= in.from && moved[i].at < in.to &&
                                (free != under.end() || lone.counts(pass.run, i, in.from));
@@ -1190,13 +1226,18 @@ std::vector<Place> overdubPlaces(const model::Session& s, const std::vector<Run>
         if (notes.empty() && !controls) continue;
         ItemPlan own = std::move(place.plan);
         for (const Stretch& note : notes) own.end = std::max(own.end, note.to);
+        // Its item lets go at its end of what is still held. If the next part goes on with it, that
+        // begins with it, so nothing comes up in between.
+        for (Pass& pass : own.takes)
+            for (Stretch& h : pass.heard)
+                if (h.rings > 0) h.holds = own.end - h.to;
         if (free != under.end()) {
             place.into = mergeInto(s, free->item);
             place.apart = {own};
             place.plan = std::move(own);
             place.plan.end = to;
             for (Pass& pass : place.plan.takes)
-                for (Stretch& h : pass.heard) h.rings = 0;  // the item cuts its notes
+                for (Stretch& h : pass.heard) h.rings = h.holds = 0;  // the item cuts its notes
         } else {
             place.layered = true;
             place.plan = std::move(own);

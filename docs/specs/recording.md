@@ -161,9 +161,11 @@ still begins where the recording did (`begins`): what came in ahead of that lies
   an item that starts with the punch, begins with what the pass had left before. A take in which no note sounds and no
   controller moves makes no item of all that.
 - **`midi_overdub`** merges into the MIDI items under the pass, as one new take of each for all passes over it, and what
-  lies before, between and past them becomes items of its own. A note goes where it began. Controllers with no note
-  beside them make an item only if a later note of the pass was played with them, or if they let go of what the part
-  before left down, a pedal or a bend. In an item that loops, each repeat plays into the same loop. A piece of a
+  lies before, between and past them becomes items of its own. A note goes where it began. A pedal, a bend or a wheel
+  that is held from one of them into the next is in both: each begins with it and lets go of it at its end, and where they
+  meet nothing comes up. Controllers with no note beside them make an item only if a later note of the pass was played with
+  them, if they let go of what the part before left down, a pedal or a bend, or while a pedal keeps notes from before
+  sounding. In an item that loops, each repeat plays into the same loop. A piece of a
   [comp](session-model.md#comps) gets the take together with the other pieces. An item that is locked
   (`record.stack_skipped`) or whose take [follows the harmony](launcher.md#following-the-harmony) (`record.follow_kept`)
   stays as it is, with the notes beside it, and so does one whose loop would repeat more events than [a track may
