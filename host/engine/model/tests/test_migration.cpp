@@ -654,6 +654,50 @@ TEST_CASE("a 2.32 file: a send that a take's own instrument did not reach stays 
     CHECK(warnings.empty());
 }
 
+TEST_CASE("a 2.32 file: a send that was silent stays so where its mute is drawn") {
+    const auto send = [](int n, const char* mute) {
+        return "\"sd_" + std::to_string(n) +
+               R"(":{"from":{"track":"tr_1"},"to":{"track":"tr_2"},"tap":"pre_fx","mute":)" + mute +
+               "}";
+    };
+    const auto drawn = [](int n, const char* active, const char* points) {
+        return "\"en_" + std::to_string(n) + R"(":{"target":{"object":"sd_)" + std::to_string(n) +
+               R"(","param":"mute"},"timebase":"beats","active":)" + active + R"(,"points":[)" +
+               points + "]}";
+    };
+    const auto sections = sendsBeforeFx(
+        send(1, "false") + "," + send(2, "true") + "," + send(3, "true") + "," + send(4, "true") +
+            "," + send(5, "true"),
+        R"(,"envelopes":{)" + drawn(1, "true", R"({"pos":0,"value":1},{"pos":2,"value":0})") + "," +
+            drawn(2, "true", R"({"pos":0,"value":0})") + "," +
+            drawn(3, "false", R"({"pos":0,"value":0})") + "," +
+            drawn(4, "true", R"({"pos":0,"value":1})") + "," + drawn(5, "true", "") +
+            R"(},"automation_items":{"ai_1":{"envelope":"en_5","position":1,"length":1,
+                "source_length":1,"points":[{"pos":0,"value":0}]}})");
+    const auto playing = [](const Session& s) {
+        std::string out;
+        for (const auto& e : s.envelopes) out += e.value->active ? 'p' : '.';
+        return out;
+    };
+    std::vector<schema::Warning> warnings;
+    const Session old = opened(file("32", sections), &warnings);
+    for (const auto& e : old.routes) CHECK(e.value->mute);
+    // Off where it opened the send; the curve stays, to be turned on again.
+    CHECK(playing(old) == "...p.");
+    CHECK(old.envelopes.find({Kind::Envelope, 1})->points.size() == 2);
+    std::vector<std::string> paths;
+    for (const auto& w : warnings) {
+        CHECK(w.code == "project.pre_fx");
+        paths.push_back(w.path);
+    }
+    CHECK(paths ==
+          std::vector<std::string>{"/routes/sd_1/mute", "/routes/sd_2/mute", "/routes/sd_5/mute"});
+    CHECK(warnings[0].message.find("en_1") != std::string::npos);
+    warnings.clear();
+    CHECK(playing(opened(file("33", sections), &warnings)) == "pp.pp");
+    CHECK(warnings.empty());
+}
+
 TEST_CASE("a 2.32 file: a gain is heard with a take's own instrument, not with its effects") {
     struct Gains {
         double item, midi, audio;

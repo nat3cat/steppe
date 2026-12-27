@@ -6,12 +6,14 @@
 #include <cmath>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <set>
 #include <string>
 
 #include "project_warnings.h"
 #include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
+#include "supple/model/env_curve.h"
 #include "supple/model/follow.h"
 #include "supple/model/stretched_together.h"
 #include "supple/model/take_owner.h"
@@ -499,6 +501,29 @@ std::set<Id> fedTracks(const Session& s) {
     return out;
 }
 
+// Whether a drawn mute, which counts in place of the route's own, lets it sound anywhere. None: no
+// curve plays.
+std::optional<bool> drawnOpen(const Session& s, const EnvTarget& mute) {
+    const auto playing = playingEnvelope(s, mute);
+    const auto points = playing ? effectivePoints(s, *playing) : std::vector<EnvPoint>{};
+    if (points.empty()) return {};
+    return std::any_of(points.begin(), points.end(),
+                       [](const EnvPoint& point) { return point.value < .5; });
+}
+
+// Mutes a route for good: a drawn mute would count in its place, so it is turned off. What was,
+// for the message; empty: nothing was drawn.
+std::string muteDrawn(const Session& s, EditTxn& to, Id route) {
+    to.modify<Route>(route, [](Route& r) { r.mute = true; });
+    std::string off;
+    for (const auto& e : s.envelopes) {
+        if (!e.value->active || e.value->target != EnvTarget{route, "mute"}) continue;
+        to.modify<Envelope>(e.id, [](Envelope& env) { env.active = false; });
+        off += (off.empty() ? "" : ", ") + e.id.str();
+    }
+    return off;
+}
+
 // Before 2.33 a send before a channel's effects carried what plays into the channel, but not its
 // own items and clips. One that was silent for that is muted, so that the song sounds as it did.
 Result<Session> muteUnheardSends(Session s, const ProjectWarnings& warn) {
@@ -510,9 +535,11 @@ Result<Session> muteUnheardSends(Session s, const ProjectWarnings& warn) {
         const Route& r = *e.value;
         const Track* from = r.from.track ? s.tracks.find(*r.from.track) : nullptr;
         const auto items = r.from.track ? own.find(*r.from.track) : own.end();
-        if (!from || from->type != StripType::Channel || r.midi || r.tap != Tap::PreFx || r.mute ||
+        if (!from || from->type != StripType::Channel || r.midi || r.tap != Tap::PreFx ||
             items == own.end())
             continue;
+        const auto drawn = drawnOpen(s, {e.id, "mute"});
+        if (drawn ? !*drawn : r.mute) continue;
         const std::string at = "/routes/" + e.id.str();
         const std::string what = e.id.str() + " takes " + from->name + " (" + r.from.track->str() +
                                  ") before its effects, and did not carry its items";
@@ -527,9 +554,12 @@ Result<Session> muteUnheardSends(Session s, const ProjectWarnings& warn) {
                  at + "/tap");
             continue;
         }
-        migrated.modify<Route>(e.id, [](Route& route) { route.mute = true; });
+        const std::string off = muteDrawn(s, migrated, e.id);
         changed = true;
-        warn("project.pre_fx", what + ": it was silent, and is muted now. Unmute it to hear them",
+        warn("project.pre_fx",
+             what + ": it was silent, and is muted now. " +
+                 (off.empty() ? "Unmute it" : "Turn on its drawn mute (" + off + ")") +
+                 " to hear them",
              at + "/mute");
     }
     if (!changed) return s;
