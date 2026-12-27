@@ -437,7 +437,7 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
     }
     // (d) Publish the epoch it entered, with the loop it begins with.
     x.loopSeen_ = t.startLoopSeq;
-    x.wrappedAt_ = x.wrappedBack_ = 0;
+    x.wrappedAt_ = 0;
     if (args.executor == Executor::Renderer) {
         shared_.rendered.rendererLaunchHeld_.store(
             false, std::memory_order_release);  // re-decided from here

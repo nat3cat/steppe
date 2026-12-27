@@ -72,10 +72,10 @@ const Stereo& edgeSignal(const Plan& p, const Edge& e) SUPPLE_RT {
 }
 
 namespace {
-// A key route's level and mute at `at`, where the key is.
-double keyLevel(Edge& e, std::int64_t at) SUPPLE_RT {
-    const bool muted = e.autoMute.active() ? e.autoMute.at(at) >= .5 : e.muted;
-    return muted ? 0 : dbToGain(e.volumeCurve() ? e.autoVolume.at(at) : e.volumeDb);
+// A key route's level and mute at a frame of the block, where the key is.
+double keyLevel(Edge& e, const SongClock& song, std::uint32_t i) SUPPLE_RT {
+    const bool muted = e.autoMute.active() ? e.autoMute.at(song, i) >= .5 : e.muted;
+    return muted ? 0 : dbToGain(e.volumeCurve() ? e.autoVolume.at(song, i) : e.volumeDb);
 }
 }  // namespace
 
@@ -106,19 +106,18 @@ void streamEdge(Plan& p, Edge& e, SongClock song, std::uint32_t n, Out&& out) SU
     if (!e.autoMute.active() && !e.volumeCurve() && !e.panCurve() &&
         !(e.followPan && e.stripPanCurve()) && !e.extraPanCurve()) {
         // Static controls: one level and one matrix for the block.
-        const double sg = sign * keyLevel(e, song.at(0));
-        const PanMatrix& m = e.panCache.at(e.panSettings(e.pan, song.at(0)));
+        const double sg = sign * keyLevel(e, song, 0);
+        const PanMatrix& m = e.panCache.at(e.panSettings(e.pan, song, 0));
         e.delay.stream(inL, inR, n,
                        [&](std::uint32_t i, float l, float r) SUPPLE_RT { send(i, l, r, sg, m); });
         return;
     }
     e.delay.stream(inL, inR, n, [&](std::uint32_t i, float l, float r) SUPPLE_RT {
-        const auto at = song.at(i);
-        const double g = keyLevel(e, at);
-        const double pan = e.panCurve()                       ? e.autoPan.at(at)
-                           : e.followPan && e.stripPanCurve() ? e.stripPan.at(at)
+        const double g = keyLevel(e, song, i);
+        const double pan = e.panCurve()                       ? e.autoPan.at(song, i)
+                           : e.followPan && e.stripPanCurve() ? e.stripPan.at(song, i)
                                                               : e.pan;
-        send(i, l, r, sign * g, e.panCache.at(e.panSettings(pan, at)));
+        send(i, l, r, sign * g, e.panCache.at(e.panSettings(pan, song, i)));
     });
 }
 
@@ -211,29 +210,29 @@ void stripFader(Node& node, SongClock song, std::uint32_t n, std::uint32_t smoot
                            node.extraPanCurve() || !node.mixMods.empty();
     const bool keyed = node.postKeyed || node.postLinked;
     const auto update = [&](std::uint32_t i) {
-        const auto at = song.at(i);
-        double db = volumeCurve ? node.autoVolume.at(at) : node.volumeDb;
+        double db = volumeCurve ? node.autoVolume.at(song, i) : node.volumeDb;
         // Modulation adds after automation; the sum stays in range.
         if (node.modVolume >= 0 && db > model::kSilenceDb)
             db = std::clamp(db + node.modOffset(node.modVolume, i), model::kSilenceDb, kMixMaxDb);
         PanSettings panSettings = node.panSettings;
-        panSettings.pan = panCurve ? node.autoPan.at(at) : node.pan;
+        panSettings.pan = panCurve ? node.autoPan.at(song, i) : node.pan;
         if (node.modPan >= 0)
             panSettings.pan =
                 std::clamp(panSettings.pan + node.modOffset(node.modPan, i), -100., 100.);
-        if (node.autoWidth.active() && !node.holdWidth) panSettings.width = node.autoWidth.at(at);
+        if (node.autoWidth.active() && !node.holdWidth)
+            panSettings.width = node.autoWidth.at(song, i);
         if (node.modWidth >= 0)
             panSettings.width =
                 std::clamp(panSettings.width + node.modOffset(node.modWidth, i), -100., 100.);
         if (node.autoPanLeft.active() && !node.holdPanLeft)
-            panSettings.left = node.autoPanLeft.at(at);
+            panSettings.left = node.autoPanLeft.at(song, i);
         if (node.autoPanRight.active() && !node.holdPanRight)
-            panSettings.right = node.autoPanRight.at(at);
+            panSettings.right = node.autoPanRight.at(song, i);
         if (node.autoPanBoost.active() && !node.holdPanBoost)
-            panSettings.law.boost = node.autoPanBoost.at(at) >= .5;
+            panSettings.law.boost = node.autoPanBoost.at(song, i) >= .5;
         const PanMatrix& panTarget = node.panCache.at(panSettings);
-        bool ownMuted = node.autoMute.active() ? node.autoMute.at(at) >= .5 : node.mute;
-        node.vcas.evaluate(at, db, ownMuted);
+        bool ownMuted = node.autoMute.active() ? node.autoMute.at(song, i) >= .5 : node.mute;
+        node.vcas.evaluate(song, i, db, ownMuted);
         if (!node.vcas.empty()) db = std::min(db, model::kFaderCeilingDb);
         const bool muted = node.soloSilenced || ownMuted;
         const double g = volumeCurve || node.modVolume >= 0 || !node.vcas.empty()
@@ -313,27 +312,26 @@ void sendFader(Node& node, Edge& e, SongClock song, std::uint32_t n,
                            (e.followPan && stripPanCurve) || e.extraPanCurve() ||
                            ((post || e.followPan) && !node.mixMods.empty());
     const auto update = [&](std::uint32_t i) {
-        const auto at = song.at(i);
-        double sourceDb = stripVolumeCurve ? e.stripVolume.at(at) : node.volumeDb;
-        bool sourceMute = e.stripMute.active() ? e.stripMute.at(at) >= .5 : node.mute;
+        double sourceDb = stripVolumeCurve ? e.stripVolume.at(song, i) : node.volumeDb;
+        bool sourceMute = e.stripMute.active() ? e.stripMute.at(song, i) >= .5 : node.mute;
         if (post) {
             if (node.modVolume >= 0 && sourceDb > model::kSilenceDb)
                 sourceDb = std::clamp(sourceDb + node.modOffset(node.modVolume, i),
                                       model::kSilenceDb, kMixMaxDb);
-            e.vcas.evaluate(at, sourceDb, sourceMute);
+            e.vcas.evaluate(song, i, sourceDb, sourceMute);
             // A post-fader send starts from the member's applied level;
             // attenuation cannot recover gain beyond the member's ceiling.
             if (!e.vcas.empty()) sourceDb = std::min(sourceDb, model::kFaderCeilingDb);
         }
-        double routeDb = volumeCurve ? e.autoVolume.at(at) : e.volumeDb;
+        double routeDb = volumeCurve ? e.autoVolume.at(song, i) : e.volumeDb;
         if (e.modVolume >= 0 && routeDb > model::kSilenceDb)
             routeDb =
                 std::clamp(routeDb + node.modOffset(e.modVolume, i), model::kSilenceDb, kMixMaxDb);
-        const double sourcePan = stripPanCurve ? e.stripPan.at(at) : node.pan;
-        double pan = panCurve ? e.autoPan.at(at) : e.followPan ? sourcePan : e.pan;
+        const double sourcePan = stripPanCurve ? e.stripPan.at(song, i) : node.pan;
+        double pan = panCurve ? e.autoPan.at(song, i) : e.followPan ? sourcePan : e.pan;
         if (modPan >= 0) pan = std::clamp(pan + node.modOffset(modPan, i), -100., 100.);
         const bool muted = node.soloSilenced || (post && sourceMute) ||
-                           (e.autoMute.active() ? e.autoMute.at(at) >= .5 : e.muted);
+                           (e.autoMute.active() ? e.autoMute.at(song, i) >= .5 : e.muted);
         // -inf plus a send boost remains -inf.
         const double db = (routeDb <= model::kSilenceDb || (post && sourceDb <= model::kSilenceDb))
                               ? model::kSilenceDb
@@ -342,7 +340,7 @@ void sendFader(Node& node, Edge& e, SongClock song, std::uint32_t n,
                              ? db <= model::kSilenceDb ? 0.0 : console9::faderGain(db)
                              : e.staticGain;
         // A following send takes the strip's mode, positions and law (ADR-0019).
-        PanSettings panSettings = e.panSettings(pan, at);
+        PanSettings panSettings = e.panSettings(pan, song, i);
         if (modWidth >= 0)
             panSettings.width =
                 std::clamp(panSettings.width + node.modOffset(modWidth, i), -100., 100.);
@@ -384,12 +382,11 @@ void sendLinks(Node& node, Edge& e, SongClock song, std::uint32_t n,
     const bool volumeCurve = e.volumeCurve();
     const bool automated = volumeCurve || e.modVolume >= 0;
     const auto update = [&](std::uint32_t i) SUPPLE_RT {
-        const auto at = song.at(i);
-        double db = volumeCurve ? e.autoVolume.at(at) : e.volumeDb;
+        double db = volumeCurve ? e.autoVolume.at(song, i) : e.volumeDb;
         if (e.modVolume >= 0 && db > model::kSilenceDb)
             db = std::clamp(db + node.modOffset(e.modVolume, i), model::kSilenceDb, kMixMaxDb);
         const bool muted =
-            node.soloSilenced || (e.autoMute.active() ? e.autoMute.at(at) >= .5 : e.muted);
+            node.soloSilenced || (e.autoMute.active() ? e.autoMute.at(song, i) >= .5 : e.muted);
         e.linkFader.set(dbToGain(db), PanMatrix{}, muted, automated, smooth);
     };
     const auto render = [&](std::uint32_t first, std::uint32_t end,
@@ -468,7 +465,7 @@ class NodeBlock {
         : p(plan),
           node(n_),
           pos(at),
-          song(plan.songAt(at, t.playing, n_.live)),
+          song(plan.songAt(at, t.playing, n_)),
           n(frames),
           transport(t),
           self(owner),
@@ -866,7 +863,7 @@ void NodeBlock::keyIn(Stage& st) SUPPLE_RT {
             addEdge(p, e, st.key, song, n);
             if (e.auxLinks.empty()) continue;
             for (std::uint32_t i = 0; i < n; ++i)
-                e.linkGain[i] = static_cast<float>(keyLevel(e, song.at(i)));
+                e.linkGain[i] = static_cast<float>(keyLevel(e, song, i));
             for (Edge::AuxLink& link : e.auxLinks) addLink(p, e, link, st.keyChannel(link.to), n);
         }
     for (std::size_t c = 0; c < st.keyGone.size(); ++c)

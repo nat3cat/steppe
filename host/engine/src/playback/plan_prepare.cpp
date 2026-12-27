@@ -738,8 +738,10 @@ void alignAutomation(Plan& p) {
         n.itemShift = n.postItems ? at : n.timelineShift;
         n.eachCurve([&](Automation& a) { a.shift(at); });
         n.vcas.shift(at);
+        n.heardShift = n.timelineShift;
         for (std::size_t ei : n.in) {
             Edge& e = p.edges[ei];
+            if (e.stage < 0) n.heardShift = std::min(n.heardShift, p.nodes[e.from].heardShift);
             // A rack send's controls act at the rack, on its Out (ADR-0062).
             auto shift = e.rackSend ? p.nodes[e.from].timelineShift + e.rackLatency
                          : e.encode

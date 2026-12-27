@@ -144,6 +144,25 @@ bool runTakeChain(Plan& p, TakeChain& tc, const SongClock& song, std::uint32_t n
     return true;
 }
 
+// Whether a chain whose input runs `ahead` of the song comes to the loop's end before the song.
+bool turnsEarly(const Plan& p, const LoopRange* loop, std::int64_t ahead,
+                std::int64_t pos) SUPPLE_RT {
+    return !p.rateEnabled && loop && loop->active() && ahead > 0 &&
+           ahead < loop->end - loop->start && pos < loop->end;
+}
+
+// Where the song is in a take chain's block, which reads `ahead` of its node.
+SongClock takeClock(const Plan& p, const Node& node, std::int64_t pos, std::int64_t ahead,
+                    const LoopRange* loop) SUPPLE_RT {
+    SongClock song = p.songAt(pos, true, node);
+    song.shift = std::max<std::int64_t>(0, -ahead);
+    if (turnsEarly(p, loop, ahead, pos)) {
+        song.ahead.wrapAt = loop->end;
+        song.ahead.wrapBy = loop->end - loop->start;
+    }
+    return song;
+}
+
 // A take chain's block: its source (the clip, or its MIDI for its instrument)
 // runs `latency` ahead through its stages; the output, cut to the item's span
 // with the item and take gain, pan, fades and the take's envelopes, is added
@@ -223,7 +242,9 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
         modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self,
                       &node.midiSortScratch);
     }
-    if (!runTakeChain(p, tc, pos, n, transport, self)) return false;
+    if (!runTakeChain(p, tc, takeClock(p, node, pos, lead - node.itemShift, loop), n, transport,
+                      self))
+        return false;
     const bool enveloped = tc.volume.active() || tc.pan.active() || tc.mute.active();
     const std::size_t d = tc.delay.l.size();
     Stereo& into = node.postItems ? node.items : node.sum;
@@ -284,8 +305,7 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
     // output wraps, as through the playrate path's timeline phase.
     const std::int64_t ahead = tc.latency - node.itemShift;
     const std::int64_t loopLength = loop ? loop->end - loop->start : 0;
-    const bool early = !p.rateEnabled && loop && loop->active() && ahead > 0 &&
-                       ahead < loopLength && pos < loop->end;
+    const bool early = turnsEarly(p, loop, ahead, pos);
     const std::int64_t wrapAt =
         early ? loop->end - ahead : std::numeric_limits<std::int64_t>::max();
     if (early && pos + n + entry > wrapAt)
@@ -348,11 +368,9 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
                             node.itemShift - tc.latency, pos, n, loop);
     }
     // What its curves are read at, on the way into the loop's next pass.
-    SongClock song(pos);
+    SongClock song = takeClock(p, node, pos, ahead, loop);
     SongClock::Ahead& next = song.ahead;
     if (early) {
-        next.wrapAt = loop->end;
-        next.wrapBy = loopLength;
         next.start = loop->start;
         next.over = tc.end;
     } else if (p.rateEnabled && p.timelines[node.live ? 1 : 0]->looping()) {

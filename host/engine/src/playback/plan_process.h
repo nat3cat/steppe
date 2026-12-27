@@ -82,7 +82,7 @@ void locate(Plan& p, std::int64_t pos, bool restartConsole = true) SUPPLE_RT;
 // nodes (the renderer's, the live ones, or all) to `pos`, keeping delay lines and
 // plugin tails, restarting console seeds; notes held at the wrap get note-offs at
 // the start of the next block.
-void wrapTo(Plan& p, std::int64_t pos, NodeClass cls) SUPPLE_RT;
+void wrapTo(Plan& p, std::int64_t pos, NodeClass cls, std::int64_t back = 0) SUPPLE_RT;
 // A run starts at the plan's next block (ADR-0096, Stage::modRunStart):
 // locates and wraps start one per node; an offline render calls this
 // before its first block.

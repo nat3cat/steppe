@@ -106,6 +106,9 @@ What follows from it:
 - Around the loop's end, a take that runs ahead reaches the end early. It ends its notes and takes those of
   the loop's start there, and its effects follow their envelopes from there, so all of it is heard on time in
   every pass. This needs a loop longer than the take's latency.
+- Behind latency it is the other way round: when the song goes back to the loop's start, a plug-in still hears
+  the end. Ahead or behind, it is told the place of what it hears, and its envelopes, the fader and the sends
+  after it are read there (`SongClock::turned`). Where that goes round inside a block, the plug-in is called twice.
 
 An effect set to `pdc: ignore` is left out of the solve and really is late. Input effects are outside it; the
 recorder removes their latency from the file.

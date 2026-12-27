@@ -560,8 +560,7 @@ bool Engine::Impl::playBlocks(ExecutorState& cx, const float* const* in, float* 
         if (!ok) break;
         start_.hardwareMidi_->collect(plan, cx.pos_, k, midiBase + done, true, callback().rtEpoch_);
         publishPluginOutputs(plan, Side::Callback,
-                             {callback().rtEpoch_, cx.pos_, stream, patchSequence, true,
-                              cx.wrappedAt_, cx.wrappedBack_});
+                             {callback().rtEpoch_, cx.pos_, stream, patchSequence});
         writeDevice(plan, out, done, k);
         smoothDevice(&plan, out, done, k, k, cut);  // before the clicks
         metronome_.play(plan, false, beside(out).from(done), cx.pos_, k);
@@ -574,7 +573,7 @@ bool Engine::Impl::playBlocks(ExecutorState& cx, const float* const* in, float* 
         stream += k;
         const std::int64_t to = cx.pos_ + k;
         cx.pos_ = advance(plan, loop, cx.pos_, k, NodeClass::All);
-        if (cx.pos_ != to || plan.rateEnabled) noteWrap(cx, stream, to - cx.pos_);
+        if (cx.pos_ != to || plan.rateEnabled) noteWrap(cx, stream);
         done += k;
     }
     if (!ok) shared_.counters.processErrors_.fetch_add(1);
@@ -636,7 +635,7 @@ std::int64_t Engine::Impl::advance(detail::Plan& plan, const LoopRange& loop, st
                                    std::uint32_t k, NodeClass cls) SUPPLE_RT {
     const auto next = plan.rateEnabled ? pos + k : loop.next(pos, pos + k);
     if (detail::rateWrapped(plan, pos, pos + k, loop, cls == NodeClass::Live))
-        detail::wrapTo(plan, next, cls);
+        detail::wrapTo(plan, next, cls, pos + k - next);
     return next;
 }
 
@@ -808,7 +807,7 @@ Engine::Impl::Pulled Engine::Impl::pullAhead(float* const* out, std::uint32_t fr
         const auto pos =
             lx.plan_ && lx.plan_->rateEnabled ? end : callback().loopC_.next(end - take, end);
         const auto stream = c->stream + callback().rtOffset_;
-        if (pos != end || (lx.plan_ && lx.plan_->rateEnabled)) noteWrap(lx, stream, end - pos);
+        if (pos != end || (lx.plan_ && lx.plan_->rateEnabled)) noteWrap(lx, stream);
         const double timeline =
             c->timeline.empty() || pos != end ? double(pos) : c->timeline[callback().rtOffset_];
         double rate = c->rates.empty() ? 1. : c->rates[callback().rtOffset_ - 1];
@@ -1066,8 +1065,7 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
     releaseQuarantined(lx);
     if (ok) start_.hardwareMidi_->collect(p, lx.pos_, k, offset, playing, callback().rtEpoch_);
     publishPluginOutputs(p, Side::Callback,
-                         {callback().rtEpoch_, lx.pos_, lx.stream_, patchSequence, playing,
-                          lx.wrappedAt_, lx.wrappedBack_});
+                         {callback().rtEpoch_, lx.pos_, lx.stream_, patchSequence, playing});
     // The callback measures the live nodes it just played, at the position it
     // played them from. While the transport is stopped nothing is rendered
     // ahead, so a monitored input is heard as it is produced.
@@ -1087,7 +1085,7 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
         const std::int64_t to = lx.pos_ + k;
         lx.pos_ = advance(p, callback().loopC_, lx.pos_, k, NodeClass::Live);
         lx.stream_ += k;
-        if (lx.pos_ != to || p.rateEnabled) noteWrap(lx, lx.stream_, to - lx.pos_);
+        if (lx.pos_ != to || p.rateEnabled) noteWrap(lx, lx.stream_);
         publishPlayed(p, lx.pos_, lx.stream_, true);
     }
     return k;

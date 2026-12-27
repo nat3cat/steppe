@@ -337,7 +337,7 @@ struct Engine::Impl {
     void playLoop(ExecutorState& x, const LoopRange& loop, std::uint64_t request) SUPPLE_RT;
     void refuseLoop(Side side, std::uint64_t request) SUPPLE_RT;
     // The callback has played up to frame `stream`, a loop's first.
-    void noteWrap(ExecutorState& x, std::int64_t stream, std::int64_t back) SUPPLE_RT;
+    void noteWrap(ExecutorState& x, std::int64_t stream) SUPPLE_RT;
     // Without live nodes: plays what is rendered. Both return the frames done.
     std::uint32_t playRendered(const float* const* in, float* const* out, std::uint32_t k,
                                std::uint32_t midiAt) SUPPLE_RT;
@@ -1098,10 +1098,9 @@ struct Engine::Impl {
         std::int64_t epochStart_ = 0;  // Renderer: its epoch's start
         LoopRange loop_;               // Renderer: the loop it renders under
         // The latest loop request it acted on, and the frame of its epoch that its
-        // latest wrap led to, that many frames back in the song (0 for a rate plan,
-        // whose positions run on).
+        // latest wrap led to.
         std::uint64_t loopSeen_ = 0;
-        std::int64_t wrappedAt_ = 0, wrappedBack_ = 0;
+        std::int64_t wrappedAt_ = 0;
         bool ready_ = false;    // Live: pos_ is valid for rtEpoch_
         bool entered_ = false;  // Live: the next placement continues the renderer's nodes
         // Live: its strips play through the cut whose placement it waits for.

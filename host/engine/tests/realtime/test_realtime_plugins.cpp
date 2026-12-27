@@ -484,7 +484,7 @@ TEST_CASE("a plug-in's output after a loop's turn is placed where the song it he
         CAPTURE(options.anticipative);
         auto [pool, media, backend, engine] =
             ManualRig(options, {.sampleRate = 48000, .blockSize = 128});
-        // Its gain has 64 frames of latency, and Test Edge says something in every block.
+        // Its gain has 64 frames of latency, and Test Edge says something in every call.
         auto session = synthSession(0, "com.suppleaudio.test.gain");
         model::EditTxn edit(session, 2);
         model::FxInstance fx;
@@ -504,16 +504,19 @@ TEST_CASE("a plug-in's output after a loop's turn is placed where the song it he
             for (const auto& event : engine.takePluginOutputs().events)
                 places.push_back(event.timelineSample);
         }
-        // On a busy machine the renderer still did blocks while the song stood, at its start and
-        // where the seek took it. Playing, no block is at either place.
-        std::erase_if(places, [](std::int64_t place) { return place == 0 || place == 24000; });
-        // The pass began at a standstill, so nothing of the song came before.
-        REQUIRE(places.size() >= 17);
-        CHECK(places[0] == 24000 - 64);
-        for (std::size_t i = 1; i < 17; ++i) {
-            CAPTURE(i);
-            CHECK(places[i] == 24000 + (static_cast<std::int64_t>(i) * 128 - 64) % 1024);
+        // The pass began at a standstill, so nothing of the song came before. In the block whose
+        // middle is the loop's turn it is called for the end, and then for the start.
+        std::vector<std::int64_t> expected{24000 - 64};
+        for (std::int64_t block = 1; block < 17; ++block) {
+            expected.push_back(24000 + (block * 128 - 64) % 1024);
+            if (block % 8 == 0) expected.push_back(24000);
         }
+        // How many blocks the renderer ran before the song started, and how far ahead it is at the
+        // end, is up to its thread.
+        places.erase(places.begin(), std::ranges::find(places, expected.front()));
+        REQUIRE(places.size() >= expected.size());
+        places.resize(expected.size());
+        CHECK(places == expected);
         CHECK(engine.processErrors() == 0);
     }
 }

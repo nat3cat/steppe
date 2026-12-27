@@ -67,19 +67,21 @@ struct Edge {
     // law, a positioned one pan mode with that law.
     PanSettings source;
     PanCache panCache;
-    PanSettings panSettings(double position, std::int64_t at) SUPPLE_RT {
+    PanSettings panSettings(double position, const SongClock& song, std::uint32_t frame) SUPPLE_RT {
         if (followPan) {
             PanSettings s = source;
             s.pan = position;
-            if (stripWidth.active() && !holdStripWidth) s.width = stripWidth.at(at);
-            if (stripPanLeft.active() && !holdStripPanLeft) s.left = stripPanLeft.at(at);
-            if (stripPanRight.active() && !holdStripPanRight) s.right = stripPanRight.at(at);
+            if (stripWidth.active() && !holdStripWidth) s.width = stripWidth.at(song, frame);
+            if (stripPanLeft.active() && !holdStripPanLeft) s.left = stripPanLeft.at(song, frame);
+            if (stripPanRight.active() && !holdStripPanRight)
+                s.right = stripPanRight.at(song, frame);
             if (stripPanBoost.active() && !holdStripPanBoost)
-                s.law.boost = stripPanBoost.at(at) >= .5;
+                s.law.boost = stripPanBoost.at(song, frame) >= .5;
             return s;
         }
         auto law = source.law;
-        if (stripPanBoost.active() && !holdStripPanBoost) law.boost = stripPanBoost.at(at) >= .5;
+        if (stripPanBoost.active() && !holdStripPanBoost)
+            law.boost = stripPanBoost.at(song, frame) >= .5;
         return {model::PanMode::Pan, position, 100, -100, 100, law};
     }
     bool mono = false, invert = false;
@@ -325,6 +327,10 @@ struct Node {
     // Timeline at this node input is processing position - timelineShift.
     // For paths to main: downstream latency = Plan::outputLatency - timelineShift.
     std::int64_t timelineShift = 0;
+    // The least shift of what reaches it, its own if nothing does: a bus behind a chain with
+    // latency hears a loop's turn that much later than the song makes it.
+    std::int64_t heardShift = 0;
+    LoopTurn turn;  // the last since it was located (wrapTo)
     // `preFx` is what the first insert hears. The channels past the pair are kept apart only where
     // a send takes them there (`preFxMore`).
     Stereo sum, preFx, preFader, post, postKey;
@@ -649,8 +655,12 @@ struct Plan {
     std::array<std::int64_t, 2> stood{};
     // Whether each has processed one since it was placed anew: only what was heard can step.
     std::array<bool, 2> ran{};
-    SongClock songAt(std::int64_t pos, bool playing, bool live) const SUPPLE_RT {
-        return {pos, playing, stood[live ? 1 : 0]};
+    // Where the song is in a block of a node.
+    SongClock songAt(std::int64_t pos, bool playing, const Node& node) const SUPPLE_RT {
+        SongClock song(pos, playing, stood[node.live ? 1 : 0]);
+        song.turn = node.turn;
+        song.shift = node.heardShift;
+        return song;
     }
     std::int64_t outputLatency = 0;
     // At unity: how far past the frames it has processed an executor may already

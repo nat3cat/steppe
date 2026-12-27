@@ -216,12 +216,10 @@ class Engine::Impl::RenderLoop {
     void takeLoop();
     // Where it goes on after `n` frames to `pos`; a loop's wrap is noted.
     void moveOn(std::int64_t pos, std::uint32_t n) {
-        const std::int64_t back = rx_.pos_ + n - pos;
+        const bool wrapped = pos != rx_.pos_ + n;
         rx_.pos_ = pos;
         rx_.stream_ += n;
-        if (back == 0) return;
-        rx_.wrappedAt_ = rx_.stream_;
-        rx_.wrappedBack_ = back;
+        if (wrapped) rx_.wrappedAt_ = rx_.stream_;
     }
     // The plan to run in this pass's transport (plan_, queuedRate_). False while
     // a seek's is not here yet.
@@ -573,9 +571,7 @@ void Engine::Impl::RenderLoop::render() {
         e_.notifyMain();
     }
     e_.releaseQuarantined(rx_);
-    e_.publishPluginOutputs(
-        p, Side::Renderer,
-        {seen_, rx_.pos_, rx_.stream_, patchSequence, true, rx_.wrappedAt_, rx_.wrappedBack_});
+    e_.publishPluginOutputs(p, Side::Renderer, {seen_, rx_.pos_, rx_.stream_, patchSequence});
     publishChunks(n, ok);
     // What it just rendered, at the same coordinates as the chunk it just handed
     // over. The reader holds these back until the callback has played them.

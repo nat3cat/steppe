@@ -268,6 +268,7 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
                                [](const TimedEvent& e, std::int64_t x) { return e.sample < x; });
     n.nextEvent = static_cast<std::size_t>(it - n.events.begin());
     if (jumps) {
+        n.turn = {};
         n.chasing.restart();
         n.itemSteps = {};
     }
@@ -383,10 +384,11 @@ void smoothRestart(Plan& p, Node& n) SUPPLE_RT {
             for (RestartTail& tail : e.restartTails) tail.restart(p.rate);
 }
 
-void wrapTo(Plan& p, std::int64_t pos, NodeClass cls) SUPPLE_RT {
+void wrapTo(Plan& p, std::int64_t pos, NodeClass cls, std::int64_t back) SUPPLE_RT {
     const auto restart = [](Automation& a) SUPPLE_RT { a.cursor = 0; };
     for (Node& n : p.nodes) {
         if (!inClass(cls, n.live)) continue;
+        if (back > 0) n.turn.turn(pos, back);
         // Notes held at the wrap end there.
         if (n.rack) locateRack(n, pos, p.rateEnabled ? RackLocate::RateWrap : RackLocate::Wrap);
         if (!p.rateEnabled) locateTakes(n, pos, true);
@@ -819,6 +821,7 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         // A strip that played its print starts its notes and controllers where
         // it comes back; any other plays on.
         if (!old.frozenAudio || n.frozenAudio) n.chasing.carry(old.chasing);
+        n.turn = old.turn;
         carryLaunch(old, n);  // what the channel plays, by clip (ADR-0097)
         retimeLaunch(n, to);
         // A switch's crossfade runs on whole song samples or the rate

@@ -734,7 +734,7 @@ bool sendMuted(const Node& source, Edge& edge, std::int64_t at) SUPPLE_RT {
     if (!source.rack && edge.tap == model::Tap::PostFader) {
         muted = muted || (edge.stripMute.active() ? edge.stripMute.at(at) >= .5 : source.mute);
         double ignored = 0;
-        edge.vcas.evaluate(at, ignored, muted);
+        edge.vcas.evaluate(at, 0, ignored, muted);
     }
     return muted;
 }

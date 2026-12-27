@@ -210,14 +210,11 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
                 initial = false;
             }
         };
-        const std::int64_t from = pos - ln.curve.deviceShift, wrapAt = song.ahead.wrapAt;
-        const auto wrap = from + n > wrapAt
-                              ? static_cast<std::uint32_t>(std::max<std::int64_t>(wrapAt - from, 0))
-                              : n;
-        if (wrap > 0) part(0, wrap, from, std::isnan(ln.lastSent));
-        if (wrap < n)  // the next pass, from its start or on
-            part(wrap, n, from - song.ahead.wrapBy,
-                 std::isnan(ln.lastSent) || from + wrap == wrapAt);
+        const std::int64_t late = ln.curve.deviceShift;
+        const std::uint32_t turn = song.turnsIn(late, n);
+        if (turn > 0) part(0, turn, pos - late + song.turned(pos, late), std::isnan(ln.lastSent));
+        if (turn < n)  // the loop's next pass
+            part(turn, n, pos - late + song.turned(pos + turn, late), true);
     }
     if (st.blockEvents.size() > before) sortEventsByTime(st.blockEvents, sortScratch);
 }
@@ -519,10 +516,12 @@ bool downsampleOutputs(Stage& st, std::uint32_t n) SUPPLE_RT {
     return valid;
 }
 
-// The transport at the stage's input.
+// The transport at the stage's input: where the song is in the sound that comes in there.
 host::Transport stageTransport(const Plan& p, const Stage& st, const host::Transport& transport,
-                               std::int64_t pos) SUPPLE_RT {
-    host::Transport mappedTransport = transportAt(p, pos - st.inputLatency, nullptr, st.rateLive);
+                               const SongClock& song) SUPPLE_RT {
+    const std::int64_t pos = song.pos;
+    host::Transport mappedTransport = transportAt(
+        p, pos - st.inputLatency + song.turned(pos, st.inputLatency), nullptr, st.rateLive);
     mappedTransport.playing = transport.playing;
     mappedTransport.loopActive = transport.loopActive;
     mappedTransport.loopStartSeconds = transport.loopStartSeconds;
@@ -538,6 +537,51 @@ host::Transport stageTransport(const Plan& p, const Stage& st, const host::Trans
             p.timeMap->bpmAt(beat) * p.timelines[st.rateLive ? 1 : 0]->rate(control);
     }
     return mappedTransport;
+}
+
+Stage::Told toldBy(const host::Transport& t) SUPPLE_RT {
+    return {t.playing, t.tempo, t.numerator, t.denominator};
+}
+
+// The rest of the stage's block from frame `first` of the plug-in's on, told another place: the
+// transport holds for a whole call. `in` and `out`: the pair's channels, where the block lists
+// them.
+host::Instance::ProcessResult processRest(Stage& st, host::ProcessBlock block,
+                                          const float* (&in)[2], float* (&out)[2],
+                                          std::uint32_t first,
+                                          const host::Transport& transport) SUPPLE_RT {
+    // The channels move on in the lists, and back again.
+    const auto move = [&](std::ptrdiff_t by) SUPPLE_RT {
+        const auto all = [by](auto& channels) SUPPLE_RT {
+            for (auto*& channel : channels)
+                if (channel) channel += by;
+        };
+        if (st.os > 1) {
+            all(st.osInPtr);
+            all(st.osKeyPtr);
+            all(st.osOutPtr);
+        } else {
+            all(in);
+            all(out);
+            all(st.inPtr);
+            all(st.keyPtr);
+            all(st.auxOutPtr);
+        }
+    };
+    const auto from =
+        std::ranges::find_if(st.blockEvents, [&](const host::Event& e) { return e.time >= first; });
+    for (auto e = from; e != st.blockEvents.end(); ++e) e->time -= first;
+    move(first);
+    block.frames -= first;
+    block.events = {from, st.blockEvents.end()};
+    block.transport = &transport;
+    block.steadyTime += first;
+    const std::size_t said = st.outEvents.count;
+    const auto result = st.instance->processBlock(block, &st.outEvents);
+    for (std::size_t k = said; k < st.outEvents.count; ++k) st.outEvents.storage[k].time += first;
+    move(-std::ptrdiff_t{first});
+    for (auto e = from; e != st.blockEvents.end(); ++e) e->time += first;
+    return result;
 }
 
 // This block's wet level and bypass, from where they were (StageLevels). An instrument has no wet
@@ -675,22 +719,42 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     }
     b.frames = n * os;
     b.events = st.blockEvents;
-    const host::Transport mappedTransport = stageTransport(p, st, transport, song.pos);
+    const host::Transport mappedTransport = stageTransport(p, st, transport, song);
     b.transport = &mappedTransport;
     b.steadyTime = song.pos * os;
     using Result = host::Instance::ProcessResult;
     Result result = Result::Ok;
     // Asleep it isn't called, and its silence takes the way that its sound would have taken. The
     // song's start and another tempo are events to a plug-in, though they come with no block's.
-    const Stage::Told told{mappedTransport.playing, mappedTransport.tempo,
-                           mappedTransport.numerator, mappedTransport.denominator};
+    const Stage::Told told = toldBy(mappedTransport);
     if (st.autoBypassOnSilence && st.sleeping && st.blockEvents.empty() && !requested &&
         told == st.told && !st.instance->needsAudioFlush() && hearsNothing(b)) {
         playNothing(b);
     } else {
         st.told = told;
         noteSentValues(st);
-        result = st.instance->processBlock(b, &st.outEvents);
+        // Where a loop turns in what it hears, which is inside a block behind latency or ahead of
+        // the song, it is called twice.
+        const std::int64_t late = st.inputLatency;
+        const std::uint32_t turn =
+            !song.playing   ? n
+            : p.rateEnabled ? p.timelines[st.rateLive ? 1 : 0]->untilWrap(song.pos - late, n)
+                            : song.turnsIn(late, n);
+        host::ProcessBlock part = b;
+        if (turn > 0 && turn < n) {
+            part.frames = turn * os;
+            part.events = {st.blockEvents.begin(),
+                           std::ranges::find_if(st.blockEvents, [&](const host::Event& e) {
+                               return e.time >= part.frames;
+                           })};
+        }
+        result = st.instance->processBlock(part, &st.outEvents);
+        if (part.frames < b.frames && (result == Result::Ok || result == Result::Late)) {
+            const host::Transport next = stageTransport(p, st, transport, song.after(turn));
+            st.told = toldBy(next);
+            const Result rest = processRest(st, b, in, out, part.frames, next);
+            if (rest != Result::Ok) result = rest;
+        }
     }
     if (os > 1)
         for (host::Event& e : st.blockEvents) e.time /= os;

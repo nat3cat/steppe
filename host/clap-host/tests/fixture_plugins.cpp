@@ -28,6 +28,8 @@
 //     params.flush has been called. Byte 0 = 49: stereo delay, bytes 1..3 =
 //     latency in frames. Byte 0 = 50: an underflow probe, out = (in · 2^-100) · 2^100, exact for
 //     |in| >= 2^-26 and zero below it when process() runs with FTZ/DAZ (ADR-0012).
+//     Byte 0 = 46: left out = an eighth of where in the song it is told to be, in seconds, going
+//     on from the block's start at the tempo's rate to 120.
 //   com.suppleaudio.test.mono-tremolo, mono-split, mono-sum, quad-out, surround,
 //     meter, remote  — the tremolo on other port widths: mono in/out, mono
 //     in/stereo out, stereo in/mono out, a four-channel output, six channels
@@ -939,6 +941,7 @@ struct Edge {
     std::atomic<double> editorValue{0};
     std::vector<std::array<float, 2>> delay;
     std::size_t delayPos = 0;
+    double sampleRate = 48000;
     // Mode 21 rings on for a few hundred frames and says to call it until it is quiet, mode 22
     // echoes what it heard after its tail and says to call it for as long.
     std::array<float, 2> ring{};
@@ -1383,7 +1386,8 @@ const void* CLAP_ABI edgeExt(const clap_plugin_t* pl, const char* id) {
     if (!std::strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &kGainPorts;
     return nullptr;
 }
-bool CLAP_ABI edgeActivate(const clap_plugin_t* pl, double, uint32_t, uint32_t) {
+bool CLAP_ABI edgeActivate(const clap_plugin_t* pl, double rate, uint32_t, uint32_t) {
+    E(pl)->sampleRate = rate;
     if (E(pl)->config[0] == 49) {
         E(pl)->delay.assign(edgeLatency(pl), {});
         E(pl)->delayPos = 0;
@@ -1491,6 +1495,7 @@ clap_process_status CLAP_ABI edgeProcess(const clap_plugin_t* pl, const clap_pro
     // the output shows this thread's FP environment in normal-range audio.
     const bool probe = E(pl)->config[0] == 50;
     const bool tempoProbe = E(pl)->config[0] == 48;
+    const bool placeProbe = E(pl)->config[0] == 46 && p->transport;
     if (E(pl)->config[0] == 21 || E(pl)->config[0] == 22) {
         auto& e = *E(pl);
         for (uint32_t i = 0; i < p->frames_count; ++i) {
@@ -1514,6 +1519,11 @@ clap_process_status CLAP_ABI edgeProcess(const clap_plugin_t* pl, const clap_pro
                 : probe    ? x * 0x1p-100f * 0x1p100f
                            : x;
         }
+    if (placeProbe)
+        for (uint32_t i = 0; i < p->frames_count; ++i)
+            p->audio_outputs[0].data32[0][i] = static_cast<float>(
+                .125 * (double(p->transport->song_pos_seconds) / double(CLAP_SECTIME_FACTOR) +
+                        i * p->transport->tempo / 120 / E(pl)->sampleRate));
     return E(pl)->config[0] == 11 ? CLAP_PROCESS_SLEEP : CLAP_PROCESS_CONTINUE;
 }
 

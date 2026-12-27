@@ -861,7 +861,7 @@ void OfflineRender::render(detail::Workers& workers) {
         reportProgress(pos);
         if (!goesOn) break;
         const std::int64_t after = loop_.next(song, song + n);
-        if (after != song + n) detail::wrapTo(plan_, after, NodeClass::All);
+        if (after != song + n) detail::wrapTo(plan_, after, NodeClass::All, song + n - after);
         song = after;
     }
     for (host::Instance* in : plan_.instances) in->stopProcessing();

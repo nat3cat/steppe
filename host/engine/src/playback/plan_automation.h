@@ -73,6 +73,22 @@ struct Curve {
     }
 };
 
+// The last turn of a loop: at frame `at` the song went `back` frames back, `times` in a row.
+struct LoopTurn {
+    std::int64_t at = 0, back = 0, times = 0;
+    void turn(std::int64_t to, std::int64_t by) SUPPLE_RT {
+        times = by == back && to == at ? times + 1 : 1;
+        at = to;
+        back = by;
+    }
+    // What lies before the turn is the loop's end, as it was played: how much later in the song
+    // `frame` is than it would be had the song gone on evenly.
+    std::int64_t later(std::int64_t frame) const SUPPLE_RT {
+        if (back <= 0 || frame >= at) return 0;
+        return std::min(times, (at - frame + back - 1) / back) * back;
+    }
+};
+
 // Where the song is in a block: what a curve is read at. While the transport stands the blocks go
 // on and the song does not, so every frame of theirs is at the playhead. `grid` is the first
 // frame's place on the grid of what is sent at intervals: modulation goes on, so that does too, by
@@ -91,10 +107,34 @@ struct SongClock {
         // `start`, both as they are drawn.
         std::int64_t over = kNever, again = kNever, end = 0, start = 0;
     } ahead;
+    // What a node hears is `shift` frames behind `pos`, and turns when the song does. What comes
+    // later than that, by the latency before it, is still in the pass before when the song has
+    // turned already.
+    LoopTurn turn;
+    std::int64_t shift = 0;
     SongClock(std::int64_t at, bool plays = true, std::int64_t stood = 0)
         : pos(at), playhead(at), grid(plays ? at : at + stood), playing(plays) {}
     std::int64_t at(std::uint32_t frame) const SUPPLE_RT {
         return playing ? pos + static_cast<std::int64_t>(frame) : playhead;
+    }
+    // The song at a frame of the device, in a sound that comes `late` frames after its place: how
+    // far it is from `device - late`, for a loop turns in there earlier or later than in the song.
+    std::int64_t turned(std::int64_t device, std::int64_t late) const SUPPLE_RT {
+        if (!playing) return 0;
+        if (device - late >= ahead.wrapAt) return -ahead.wrapBy;
+        return turn.later(device - late + shift);
+    }
+    // The frame of the block at which it turns in there, `frames` if none does. (A block ends where
+    // the song turns, so there is one at most.)
+    std::uint32_t turnsIn(std::int64_t late, std::uint32_t frames) const SUPPLE_RT {
+        const std::int64_t here = pos - late;
+        std::int64_t until = frames;
+        if (!playing) return frames;
+        if (ahead.wrapAt != Ahead::kNever && here <= ahead.wrapAt)
+            until = std::min(until, ahead.wrapAt - here);
+        if (const std::int64_t left = turn.at - here - shift; turn.back > 0 && left >= 0)
+            until = std::min(until, left - std::min(left / turn.back, turn.times - 1) * turn.back);
+        return static_cast<std::uint32_t>(until);
     }
     // The part of the block from a frame on.
     SongClock after(std::uint32_t frames) const SUPPLE_RT {
@@ -132,8 +172,7 @@ struct Automation {
     double at(const SongClock& song, std::uint32_t frame) SUPPLE_RT {
         const std::int64_t device = song.at(frame);
         const SongClock::Ahead& ahead = song.ahead;
-        double s = placeAt(device);
-        if (device - deviceShift >= ahead.wrapAt) s -= double(ahead.wrapBy);
+        double s = placeAt(device) + double(song.turned(device, deviceShift));
         if (device >= ahead.over && device < ahead.again) {
             const double drawn = double(deviceShift) + (timeline ? timeline->origin() : 0);
             if (s >= double(ahead.end) + drawn) s = double(ahead.start) + drawn;
@@ -193,13 +232,13 @@ struct VcaControls {
             if (v.curve()) return true;
         return false;
     }
-    void evaluate(std::int64_t at, double& db, bool& muted) SUPPLE_RT {
+    void evaluate(const SongClock& song, std::uint32_t frame, double& db, bool& muted) SUPPLE_RT {
         bool silence = db <= model::kSilenceDb;
         for (auto& v : values) {
-            const double value = v.curve() ? v.volume.at(at) : v.volumeDb;
+            const double value = v.curve() ? v.volume.at(song, frame) : v.volumeDb;
             silence |= value <= model::kSilenceDb;
             db += value;
-            muted |= v.gate.active() ? v.gate.at(at) >= .5 : v.mute;
+            muted |= v.gate.active() ? v.gate.at(song, frame) >= .5 : v.mute;
         }
         if (silence) db = model::kSilenceDb;
     }

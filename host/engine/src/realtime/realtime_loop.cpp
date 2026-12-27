@@ -29,9 +29,8 @@ void Engine::Impl::refuseLoop(Side side, std::uint64_t request) SUPPLE_RT {
     notifyMain();
 }
 
-void Engine::Impl::noteWrap(ExecutorState& x, std::int64_t stream, std::int64_t back) SUPPLE_RT {
+void Engine::Impl::noteWrap(ExecutorState& x, std::int64_t stream) SUPPLE_RT {
     x.wrappedAt_ = stream;
-    x.wrappedBack_ = back;
     callback().wrapLoop_ = callback().loopC_;
 }
 

@@ -561,6 +561,7 @@ set(_engine_test_sources
   tests/realtime/test_realtime_start.cpp
   tests/realtime/test_realtime_threaded.cpp
   tests/realtime/test_realtime_threads.cpp
+  tests/realtime/test_realtime_told.cpp
   tests/realtime/test_realtime_transport.cpp
   tests/realtime/test_realtime_wakes.cpp
   tests/recording/test_heard_passes.cpp
