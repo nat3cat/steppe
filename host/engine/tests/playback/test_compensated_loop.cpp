@@ -14,7 +14,8 @@ using namespace clip_player_test;
 Song loopedSong(Where where) {
     Song song{.where = where};
     song.notes = {{1800, 90, 0, 50, 100, 0}, {1900, 200, 0, 52, 90, 0}, {2400, 480, 0, 60, 100, 0},
-                  {3600, 230, 0, 64, 80, 0}, {3830, 400, 0, 67, 70, 0}, {3835, 2, 0, 69, 60, 0}};
+                  {3600, 230, 0, 64, 80, 0}, {3830, 400, 0, 67, 70, 0}, {3835, 2, 0, 69, 60, 0},
+                  {3839, 30, 0, 71, 50, 0}};
     song.controls = {{1000, midi::ControlKind::CC, 0, 1, 20},
                      {3000, midi::ControlKind::CC, 0, 1, 60},
                      {3836, midi::ControlKind::CC, 0, 1, 90}};
@@ -54,6 +55,45 @@ TEST_CASE("a loop's passes end the same on a track that waits for another's late
                         64) == -1);
         }
     }
+}
+
+namespace {
+
+// loopedSong, sent to the instrument's track from behind an effect that is late (`late`), and to a
+// track that needs it early for its own late effect (`branched`: then the first send waits).
+model::Session sentLate(bool late, bool branched) {
+    const auto session = songSession(loopedSong(Where::Sent));
+    model::EditTxn t(session, session.version + 1);
+    Id from;
+    for (const auto& route : session.routes)
+        if (route.value->midi) from = *route.value->from.track;
+    REQUIRE(from != Id{});
+    if (branched) {
+        const Id other = engine_fixture::addChannel(t);
+        engine_fixture::addFx(t, other, engine_fixture::fxOf("com.suppleaudio.test.gain", late));
+        model::Route send;
+        send.from.track = from;
+        send.to.track = other;
+        send.midi = model::MidiRouting{};
+        t.create(send);
+    } else {
+        engine_fixture::addFx(t, from, engine_fixture::fxOf("com.suppleaudio.test.gain", late));
+    }
+    return requireValue(t.commit());
+}
+
+}  // namespace
+
+TEST_CASE("a loop's passes end the same on a track whose notes wait in a send") {
+    for (const bool branched : {false, true})
+        for (const double from : {0.0, 1.0, 1.5})
+            for (const std::uint32_t block : {512u, 48u}) {
+                CAPTURE(branched);
+                CAPTURE(from);
+                CAPTURE(block);
+                CHECK(apart(looped(sentLate(true, branched), from, 4, block),
+                            looped(sentLate(false, branched), from, 4, block)) == -1);
+            }
 }
 
 TEST_CASE("a new plan plays the end of a pass that is still to be heard" *
