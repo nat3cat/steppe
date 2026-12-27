@@ -191,6 +191,14 @@ Result<GainValues> readGainPatch(const json::Value& patch) {
     return all;
 }
 
+// Made once: plug-ins are loaded from several threads.
+clap_plugin_descriptor_t renamed(clap_plugin_descriptor_t descriptor, const char* id,
+                                 const char* name) {
+    descriptor.id = id;
+    descriptor.name = name;
+    return descriptor;
+}
+
 const clap_plugin_descriptor_t* gainDescriptor() {
     static const char* features[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_STEREO,
                                      nullptr};
@@ -209,12 +217,8 @@ const clap_plugin_descriptor_t* gainDescriptor() {
 
 // A third-party-style CLAP effect: ordinary params and state, no semantic keys.
 const clap_plugin_descriptor_t* rawGainDescriptor() {
-    static const auto descriptor = [] {
-        auto value = *gainDescriptor();
-        value.id = "com.suppleaudio.test.raw-gain";
-        value.name = "Test Raw Gain";
-        return value;
-    }();
+    static const auto descriptor =
+        renamed(*gainDescriptor(), "com.suppleaudio.test.raw-gain", "Test Raw Gain");
     return &descriptor;
 }
 
@@ -235,12 +239,8 @@ const clap_plugin_descriptor_t* heardGainDescriptor() {
 // The raw gain with its gain automatable but not modulatable: modulation
 // reaches it through its envelope.
 const clap_plugin_descriptor_t* fixedGainDescriptor() {
-    static const auto descriptor = [] {
-        auto value = *gainDescriptor();
-        value.id = "com.suppleaudio.test.fixed-gain";
-        value.name = "Test Fixed Gain";
-        return value;
-    }();
+    static const auto descriptor =
+        renamed(*gainDescriptor(), "com.suppleaudio.test.fixed-gain", "Test Fixed Gain");
     return &descriptor;
 }
 
@@ -1549,18 +1549,16 @@ const clap_plugin_descriptor_t* keyMixDescriptor() {
     return &d;
 }
 const clap_plugin_descriptor_t* legacyKeyMixDescriptor() {
-    static clap_plugin_descriptor_t d = *keyMixDescriptor();
-    d.id = "com.suppleaudio.test.legacy-keymix";
-    d.name = "Legacy Key Mix";
-    return &d;
+    static const auto descriptor =
+        renamed(*keyMixDescriptor(), "com.suppleaudio.test.legacy-keymix", "Legacy Key Mix");
+    return &descriptor;
 }
 // The same on six channels: a surround input, key and output, and no other port.
 constexpr uint32_t kWideKeyMix = 6;
 const clap_plugin_descriptor_t* wideKeyMixDescriptor() {
-    static clap_plugin_descriptor_t d = *keyMixDescriptor();
-    d.id = "com.suppleaudio.test.surround-keymix";
-    d.name = "Surround Key Mix";
-    return &d;
+    static const auto descriptor =
+        renamed(*keyMixDescriptor(), "com.suppleaudio.test.surround-keymix", "Surround Key Mix");
+    return &descriptor;
 }
 
 struct KeyMix {
@@ -1691,10 +1689,9 @@ const clap_plugin_descriptor_t* qualityDescriptor() {
     return &d;
 }
 const clap_plugin_descriptor_t* hardwareDescriptor() {
-    static clap_plugin_descriptor_t d = *qualityDescriptor();
-    d.id = "com.suppleaudio.test.hardware";
-    d.name = "Test Hardware";
-    return &d;
+    static const auto descriptor =
+        renamed(*qualityDescriptor(), "com.suppleaudio.test.hardware", "Test Hardware");
+    return &descriptor;
 }
 struct Quality {
     clap_plugin_t plugin{};
@@ -1750,10 +1747,9 @@ const clap_plugin_descriptor_t* multiOutDescriptor() {
 // "Out 49", 0.5 each), more ports than a 16-port host takes (LSP's x48
 // DirectOut multi-sampler has 49).
 const clap_plugin_descriptor_t* multiOut48Descriptor() {
-    static clap_plugin_descriptor_t d = *multiOutDescriptor();
-    d.id = "com.suppleaudio.test.multiout-x48";
-    d.name = "Test Multi-Out x48";
-    return &d;
+    static const auto descriptor =
+        renamed(*multiOutDescriptor(), "com.suppleaudio.test.multiout-x48", "Test Multi-Out x48");
+    return &descriptor;
 }
 struct MultiOut {
     clap_plugin_t plugin{};

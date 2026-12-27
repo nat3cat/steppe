@@ -68,17 +68,21 @@ std::vector<Line> linesOf(const char* path) {
 struct Bank {
     clap_plugin_t plugin{};
     const clap_host_t* host = nullptr;
-    float level = 1;
+    std::atomic<float> level{1};  // the host saves and loads it while the plug-in processes
     // Some plug-ins take a preset over only while they process: those of a file named "late".
     std::atomic<float> next{-1};
 };
 Bank& of(const clap_plugin_t* p) { return *static_cast<Bank*>(p->plugin_data); }
 
 bool CLAP_ABI save(const clap_plugin_t* p, const clap_ostream_t* out) {
-    return out->write(out, &of(p).level, sizeof(float)) == sizeof(float);
+    const float level = of(p).level;
+    return out->write(out, &level, sizeof(float)) == sizeof(float);
 }
 bool CLAP_ABI load(const clap_plugin_t* p, const clap_istream_t* in) {
-    return in->read(in, &of(p).level, sizeof(float)) == sizeof(float);
+    float level = 0;
+    if (in->read(in, &level, sizeof(float)) != sizeof(float)) return false;
+    of(p).level = level;
+    return true;
 }
 const clap_plugin_state_t kState = {save, load};
 
@@ -121,10 +125,10 @@ const clap_plugin_audio_ports_t kPorts = {
 
 clap_process_status CLAP_ABI process(const clap_plugin_t* p, const clap_process_t* block) {
     if (const float next = of(p).next.exchange(-1); next >= 0) of(p).level = next;
+    const float level = of(p).level;
     for (uint32_t c = 0; c < 2; ++c)
         for (uint32_t i = 0; i < block->frames_count; ++i)
-            block->audio_outputs[0].data32[c][i] =
-                block->audio_inputs[0].data32[c][i] * of(p).level;
+            block->audio_outputs[0].data32[c][i] = block->audio_inputs[0].data32[c][i] * level;
     return CLAP_PROCESS_CONTINUE;
 }
 
