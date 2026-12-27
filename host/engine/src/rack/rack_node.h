@@ -65,6 +65,12 @@ struct NotesFeed {
     bool follows = false;                 // its source track has clips: launches reach it
     bool releaseHeld = false;
     bool launchFresh = false;  // as NodeLaunch::fresh
+    // An edit brings it to its source track, and the executor has yet to give it what plays there
+    // (LaunchQueue::joinFeeds). Until then `launch` is what the listener heard of the track when
+    // the plan was published: since the launch that switched at `heardStream` of `heardEpoch`.
+    bool joins = false;
+    std::uint64_t heardEpoch = 0;
+    std::int64_t heardStream = INT64_MIN;
 };
 // A module parameter's envelope, read by the schedule once per grid block.
 struct RackCurve final : rack::ParamCurve {

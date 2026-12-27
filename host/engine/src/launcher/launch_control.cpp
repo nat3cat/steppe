@@ -11,6 +11,7 @@
 #include "launcher/clip_launch.h"
 #include "playback/plan.h"
 #include "playback/plan_mix.h"
+#include "rack/rack_process.h"
 #include "supple/model/session.h"
 
 namespace supple::engine::detail {
@@ -993,6 +994,30 @@ bool LaunchControl::movedBy(const LaunchRetime& retime) {
 const LaunchLogEntry* LaunchControl::playing(model::Id track) const {
     std::optional<LaunchPending> unheard;
     return newestHeard(track, playback_.playedStream(playback_.epoch()), unheard);
+}
+
+void LaunchControl::giveFeeds(Plan& plan) {
+    readAcks();
+    for (Node& n : plan.nodes) {
+        if (!n.rack) continue;
+        for (NotesFeed& feed : n.rack->notes) {
+            const LaunchLogEntry* const heard = feed.follows ? playing(*feed.source) : nullptr;
+            if (!heard) continue;
+            const auto& meta = log_.meta(static_cast<std::size_t>(heard - log_.entries().data()));
+            feed.heardEpoch = heard->epoch;
+            // (A launch at the frame of a return came after it.)
+            feed.heardStream = heard->runningFrame - (meta.isReturn ? 1 : 0);
+            const auto kind = launchKind(heard->action);
+            const int player = kind == LaunchState::Kind::Clip ? playerOf(feed, heard->clip) : -1;
+            if (kind == LaunchState::Kind::Clip && player < 0) continue;  // gone with this edit
+            feed.launch.kind = kind;
+            feed.launch.player = player;
+            feed.launch.anchorSample = heard->anchorSample;
+            feed.launch.anchorBeat = heard->anchorBeat;
+            feed.launch.tempo = meta.tempo;
+            feed.launch.unanchored = true;
+        }
+    }
 }
 
 std::vector<LaunchControl::Start> LaunchControl::startsWith(model::Id track,

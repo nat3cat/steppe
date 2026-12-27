@@ -371,7 +371,9 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
 void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
     feed.players.clear();
     feed.launch = {};
-    feed.follows = false;
+    feed.follows = feed.joins = false;
+    feed.heardEpoch = 0;
+    feed.heardStream = INT64_MIN;
     if (!p.clipPlayers || !feed.source) return;
     const model::Track* track = s.tracks.find(*feed.source);
     if (!track || track->type != model::StripType::Channel || track->freeze) return;
@@ -379,6 +381,7 @@ void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
     feed.follows = std::any_of(s.clips.begin(), s.clips.end(),
                                [&](const auto& e) { return e.value->track == *feed.source; });
     if (!feed.follows) return;
+    feed.joins = true;
     std::int32_t nextId = 0;
     std::size_t voices = 0, window = 0;
     const double sample = sampleBeats(*s.timeMap, p.rate);
@@ -635,8 +638,8 @@ void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
     n.launch.warm.on &= n.launchWarm > 0 && !n.players.empty();
     remapPending(old, n, n.launch);
     carryLaunchUndos(old, n);
-    // A rack's Notes feeds, by module and clip: one whose source changed, or
-    // whose clip the new plan lacks, follows the arrangement again.
+    // A rack's Notes feeds, by module and clip: one whose clip the new plan lacks follows the
+    // arrangement again. One whose source changed joins that track (LaunchQueue::joinFeeds).
     if (!n.rack || !old.rack) return;
     for (NotesFeed& feed : n.rack->notes)
         for (const NotesFeed& was : old.rack->notes) {
@@ -647,6 +650,7 @@ void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
             if (was.source != feed.source) break;
             feed.chasing.carry(was.chasing);
             feed.launch = was.launch;
+            feed.joins = false;
             if (remapState(was, feed, feed.launch)) feed.releaseHeld = feed.chasing.due = true;
             break;
         }

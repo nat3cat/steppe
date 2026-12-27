@@ -31,6 +31,10 @@ model::Id trackOf(const LaunchSlot& s) SUPPLE_RT {
             static_cast<std::uint32_t>(s.track.load(std::memory_order_relaxed))};
 }
 
+ExecutorMask executorMask(NodeClass cls, Side side) SUPPLE_RT {
+    return cls == NodeClass::All ? kBothBits : side == Side::Renderer ? kRendererBit : kLiveBit;
+}
+
 }  // namespace
 
 // A slot's fields as one reading of its state found them. What an executor
@@ -130,9 +134,7 @@ std::int64_t slotKey(const LaunchSlot& s, const Plan* plan) SUPPLE_RT {
 
 std::uint32_t LaunchQueue::switchesAt(Plan& p, NodeClass cls, std::uint64_t epoch,
                                       std::int64_t stream, std::uint32_t k, Side side) SUPPLE_RT {
-    const ExecutorMask mine = cls == NodeClass::All    ? kBothBits
-                              : side == Side::Renderer ? kRendererBit
-                                                       : kLiveBit;
+    const ExecutorMask mine = executorMask(cls, side);
     // The horizon before the queue (sequentially consistent): the main thread
     // publishes a slot, then reads this; so either it sees how far this block
     // may go, or this executor sees the slot.
@@ -169,6 +171,68 @@ std::uint32_t LaunchQueue::switchesAt(Plan& p, NodeClass cls, std::uint64_t epoc
     return k;
 }
 
+LaunchSlot* LaunchQueue::missedBy(const Node& n, const NotesFeed& feed, const Pass& x) SUPPLE_RT {
+    LaunchSlot* first = nullptr;
+    auto since = std::pair{feed.heardEpoch, feed.heardStream};
+    auto best = std::pair{UINT64_MAX, INT64_MAX};
+    for (LaunchSlot& slot : *slots_) {
+        const std::uint64_t st = slot.state.load();
+        if (LaunchSlot::status(st) != LaunchSlot::kApplied) continue;
+        const std::pair at{slot.epoch.load(std::memory_order_relaxed),
+                           slot.target.load(std::memory_order_relaxed)};
+        if (trackOf(slot) != *feed.source || at <= since || at >= best || at.first > x.epoch)
+            continue;
+        // One of an epoch before, unless it was heard there, is placed again.
+        if (at.first < x.epoch &&
+            slot.verdict.load(std::memory_order_acquire) != LaunchSlot::kHeard)
+            continue;
+        // One whose frame here is still to come switches there.
+        const std::int64_t frame = at.second + n.timelineShift;
+        const bool looked =
+            x.before.valid && x.before.epoch == x.epoch && x.before.stream >= x.stream;
+        if (at.first == x.epoch && (frame > x.stream || (frame == x.stream && !looked)) &&
+            !slot.done.load(std::memory_order_acquire).contains(x.mine))
+            continue;
+        if (slot.state.load() != st) continue;  // written anew meanwhile: that comes to it
+        best = at;
+        first = &slot;
+    }
+    return first;
+}
+
+void LaunchQueue::joinFeeds(Plan& p, NodeClass cls, std::uint64_t epoch, std::int64_t stream,
+                            std::int64_t wrappedAt, Side side) SUPPLE_RT {
+    const Pass x{p, cls, side, executorMask(cls, side), epoch, stream, last_[side]};
+    for (Node& n : p.nodes) {
+        if (!n.rack || !inClass(cls, n.live)) continue;
+        for (std::size_t f = 0; f < n.rack->notes.size(); ++f) {
+            NotesFeed& feed = n.rack->notes[f];
+            if (!std::exchange(feed.joins, false)) continue;
+            LaunchState& L = feed.launch;
+            while (LaunchSlot* const slot = missedBy(n, feed, x)) {
+                const SlotView v = SlotView(*slot, slot->state.load()).in(p);
+                if (v.epoch == epoch)
+                    (void)noteUndo(*slot, n, static_cast<int>(f), slotKey(*slot, &p), x);
+                applyFeedLaunch(feed, v.kind, v.clip, v.anchorSample, v.anchorBeat);
+                if (v.lackedBy(feed)) L = LaunchState{};
+                L.tempo = v.tempo;
+                L.unanchored = v.epoch != epoch || v.target + n.timelineShift <= stream;
+                feed.heardEpoch = v.epoch;
+                feed.heardStream = v.target;
+            }
+            if (L.kind == LaunchState::Kind::Clip && L.player >= 0 && feed.heardEpoch == epoch &&
+                feed.heardStream < wrappedAt &&
+                feed.players[static_cast<std::size_t>(L.player)].once) {
+                L.kind = LaunchState::Kind::Held;  // as launchWrapped
+                L.player = -1;
+            }
+            retimeLaunch(n, p);
+            feed.releaseHeld = feed.chasing.due = true;
+            feed.launchFresh = false;
+        }
+    }
+}
+
 std::int64_t LaunchQueue::actOn(LaunchSlot& slot, const SlotView& v, const Pass& x) SUPPLE_RT {
     if (v.epoch != x.epoch) {
         // Applied in an epoch this executor has left, or never ran: what it had
@@ -190,8 +254,10 @@ std::int64_t LaunchQueue::actOn(LaunchSlot& slot, const SlotView& v, const Pass&
         }
         after = std::min(after, f.after(x.stream));
     });
-    if (!any) {  // nothing of it runs here
-        if (v.status == LaunchSlot::kApplied) done(slot, x.mine);
+    if (!any) {
+        // Nothing of it runs here, unless an edit brings a Notes feed to the track before its
+        // frame.
+        if (v.status == LaunchSlot::kApplied && v.target < x.stream) done(slot, x.mine);
         return INT64_MAX;
     }
     // Applied by the other executor while this one passed its frames without

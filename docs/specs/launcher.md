@@ -135,8 +135,9 @@ never repeats a phase, so it does not equal the clip bit for bit, and `launch.co
 (`launch.commit.stretched`). A clip that plays once equals its item.
 
 **A rack's Notes module follows the track it listens to**, clip by clip: it switches with the same launch, on
-the frame of its own node, and is silent under an audio clip. Where an edit takes away what the track plays, both go
-back to the arrangement and strike what is held there.
+the frame of its own node, and is silent under an audio clip. One that comes to the track by an edit plays at once what
+is played there, with the notes that are held. Where an edit takes away what the track plays, both go back to the
+arrangement and strike what is held there.
 
 **The start of every clip is in memory**, whatever its length, so a launch never waits for
 [the disk](disk-audio.md#asking-in-time).

@@ -474,7 +474,10 @@ void Engine::Impl::publishPlan(std::unique_ptr<detail::Plan> plan, const model::
         shared_.rate.rateScheduling_.store(true, std::memory_order_release);
     }
     // The playing clips this plan lacks fade out from copies (ADR-0097).
-    if (!control().plans_.empty()) detail::addRetiring(*plan, *control().plans_.back());
+    if (!control().plans_.empty()) {
+        detail::addRetiring(*plan, *control().plans_.back());
+        launcher().giveFeeds(*plan);
+    }
     prepareDisk(*plan);
     control().latest_ = std::make_shared<const model::Session>(session);
     control().compiled_ = control().latest_;

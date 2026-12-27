@@ -372,3 +372,226 @@ TEST_CASE("a rack's Notes module goes with its track where an edit leaves that" 
                     }
                 }
 }
+
+TEST_CASE("a rack's Notes module that comes to a track plays the clip that is played there" *
+          doctest::description("rt")) {
+    // Either the clip has a note that is held all along and the arrangement none, or the other way
+    // round. Right: the gates of the racks that follow tr_1.
+    using playing_rig::kSecond;
+    constexpr std::int64_t edited = kSecond / 2;
+    struct Edit {
+        const char* name;
+        const char* source;  // of the module that is there before; null: none is
+        std::vector<std::pair<const char*, const char*>> before, edit;
+        int racks = 1;  // that follow tr_1 then
+    };
+    const char* const gate = R"({"from": "mo_2.gate", "to": "mo_1.r"})";
+    const Edit edits[] = {
+        {"added", nullptr, {}, {{"module.add", nullptr}, {"cable.add", gate}}},
+        {"given another source",
+         "tr_3",
+         {},
+         {{"module.set", R"({"module": "mo_2", "source": "tr_1"})"}}},
+        {"its removal undone",
+         "tr_1",
+         {{"module.remove", R"({"module": "mo_2"})"}},
+         {{"history.undo", "{}"}}},
+        {"its addition redone",
+         "tr_1",
+         {{"history.undo", "{}"}, {"history.undo", "{}"}},
+         {{"history.redo", "{}"}, {"history.redo", "{}"}}},
+        {"its track duplicated", "tr_1", {}, {{"track.duplicate", R"({"tracks": ["tr_2"]})"}}, 2},
+        {"pasted",
+         "tr_1",
+         {{"rack.add", R"({"track": "tr_3"})"},
+          {"module.copy", R"({"modules": ["mo_1", "mo_2"]})"}},
+         {{"rack.paste", R"({"rack": "rk_2"})"},
+          {"cable.add", R"({"from": "mo_5.gate", "to": "mo_3.r"})"}},
+         2},
+        {"renumbered by a merge",
+         "tr_1",
+         {},
+         {{"branch.merge", R"({"from": "main", "into": "idea"})"},
+          {"branch.merge", R"({"from": "idea", "into": "main"})"}}},
+    };
+    for (const EngineOptions& options : playing_rig::kExecutors)
+        for (const bool device : {false, true})  // the rack with the callback, not its track
+            for (const double rate : {1., 0.8})
+                for (const bool held : {true, false})  // the clip's note
+                    for (const Edit& edit : edits) {
+                        INFO(std::string(edit.name)
+                             << ", rate " << rate << ", device " << device << ", the note is the "
+                             << (held ? "clip's" : "arrangement's") << ", anticipative "
+                             << options.anticipative << ", workers " << options.workers);
+                        const char* const note = "1: C4:w~ | C4:w~ | C4:w~ | C4:w";
+                        const char* const none = "1: r:w | r:w | r:w | r:w";
+                        const auto notes = [&](const char* source) {
+                            auto args = j(R"({"rack": "rk_1", "type": "notes"})");
+                            args["source"] = source;
+                            if (device) args["device"] = "controller";
+                            return args;
+                        };
+                        playing_rig::Playing f;
+                        f.run("track.add", R"({"name": "Notes"})");
+                        f.run("branch.create", R"({"name": "idea"})");
+                        f.run("branch.switch", R"({"name": "idea"})");
+                        f.run("track.add", R"({"name": "Of the other branch"})");
+                        f.run("rack.add", R"({"track": "tr_2"})");
+                        f.run("module.add", R"({"rack": "rk_1", "type": "lfo"})");
+                        f.run("branch.switch", R"({"name": "main"})");
+                        f.run("track.add", R"({"name": "Gates"})");
+                        f.run("track.add", R"({"name": "Elsewhere"})");
+                        if (rate != 1)
+                            f.run("transport.playrate.set",
+                                  R"({"rate": 0.8, "preserve_pitch": false})");
+                        auto item = j(R"({"track": "tr_1", "position": 0, "length": 16})");
+                        item["notation"] = held ? none : note;
+                        f.run("item.add", item);
+                        item["track"] = "tr_3";
+                        item["notation"] = held ? none : note;
+                        f.run("item.add", item);
+                        f.run("scene.add", "{}");
+                        auto clip = j(R"({"track": "tr_1", "scene": "sc_1"})");
+                        clip["notation"] = held ? note : none;
+                        f.run("clip.add", clip);
+                        f.run("clip.set", R"({"clip": "cl_1", "quantize": "none"})");
+                        f.run("rack.add", R"({"track": "tr_2"})");
+                        if (edit.source) {
+                            f.run("module.add", notes(edit.source));
+                            f.run("cable.add", gate);
+                        }
+                        f.run("transport.seek", R"({"beat": 2.2})");
+                        for (const auto& [command, args] : edit.before) f.run(command, args);
+                        const auto to = [&](std::int64_t frame) {
+                            while (f.backend.cycles() * playing_rig::kBlock < frame) {
+                                f.to((f.backend.cycles() + 2) * playing_rig::kBlock);
+                                f.app->tick();
+                            }
+                        };
+                        f.play(options);
+                        to(kSecond / 10);
+                        f.run("launch.clip", R"({"clip": "cl_1"})");
+                        to(edited);
+                        for (const auto& [command, args] : edit.edit)
+                            f.run(command,
+                                  args ? app_test::Args(args) : app_test::Args(notes("tr_1")));
+                        f.settle();
+                        to(edited + kSecond * 3 / 8);
+                        REQUIRE(f.app->head().tracks.contains(id("tr_1")));
+                        f.stop();
+                        const auto out = f.backend.capture().channels.at(1);
+                        const float level = held ? float(edit.racks) : 0.f;
+                        // Within a block where nothing renders ahead and no rate is prepared.
+                        const auto from =
+                            edited +
+                            (options.anticipative || rate != 1 ? kSecond / 4 : playing_rig::kBlock);
+                        std::int64_t wrong = 0;
+                        for (auto i = from; i < edited + kSecond * 3 / 8; ++i)
+                            wrong += std::abs(out.at(std::size_t(i)) - level) > 1e-6f;
+                        CHECK(wrong == 0);
+                    }
+}
+
+TEST_CASE("a rack's Notes module that comes amid launches plays as one that was there" *
+          doctest::description("rt")) {
+    // Left: the gate of a module that has followed tr_1 all along. Right: that of one an edit adds.
+    using playing_rig::kSecond;
+    constexpr std::int64_t edited = kSecond;
+    enum class Step { Edit, Launch, Seek, Stop, Play };
+    struct Case {
+        const char* name;
+        const char* first;        // the clip that plays before
+        std::vector<Step> steps;  // at the edit, nothing played between them
+        bool loop = false, live = false;
+        double rate = 1;
+    };
+    using enum Step;
+    const Case cases[] = {
+        {"a launch before it", "cl_1", {Launch, Edit}},
+        {"a launch after it", "cl_1", {Edit, Launch}},
+        {"a launch before it, slower", "cl_1", {Launch, Edit}, false, false, 0.8},
+        {"a launch after it, slower", "cl_1", {Edit, Launch}, false, false, 0.8},
+        {"a launch before it on an armed track", "cl_1", {Launch, Edit}, false, true},
+        {"a launch after it on an armed track", "cl_1", {Edit, Launch}, false, true},
+        {"a launch before it and a seek", "cl_1", {Launch, Edit, Seek}},
+        {"a launch before it and a seek, slower", "cl_1", {Launch, Edit, Seek}, false, false, 0.8},
+        {"while stopped", "cl_1", {Stop, Edit, Play}},
+        {"stopped after it", "cl_1", {Edit, Stop, Play}},
+        {"a clip that has played once, in a loop", "cl_3", {Edit}, true},
+        {"a clip in a loop", "cl_1", {Edit}, true},
+    };
+    for (const EngineOptions& options : playing_rig::kExecutors)
+        for (const bool device : {false, true})
+            for (const Case& c : cases) {
+                INFO(std::string(c.name)
+                     << ", device " << device << ", anticipative " << options.anticipative
+                     << ", workers " << options.workers);
+                playing_rig::Playing f;
+                f.run("track.add", R"({"name": "Notes"})");
+                f.run("track.add", R"({"name": "Gates"})");
+                if (c.rate != 1)
+                    f.run("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": false})");
+                f.run("item.add", R"({"track": "tr_1", "position": 0, "length": 16,
+                                      "notation": "1: C4:w~ | C4:w~ | C4:w~ | C4:w"})");
+                const char* const clips[] = {"1: C4:h. r:q", "1: r:e C4:e C4:s r:s r:e C4:h",
+                                             "1: C4:e r:e C4:h r:q"};
+                for (int n = 1; n <= 3; ++n) {
+                    f.run("scene.add", "{}");
+                    auto clip = j(R"({"track": "tr_1"})");
+                    clip["scene"] = "sc_" + std::to_string(n);
+                    clip["notation"] = clips[n - 1];
+                    f.run("clip.add", clip);
+                    auto set = j(R"({"quantize": "none"})");
+                    set["clip"] = "cl_" + std::to_string(n);
+                    if (n == 3) set["mode"] = "once";
+                    f.run("clip.set", set);
+                }
+                f.run("rack.add", R"({"track": "tr_2"})");
+                auto notes = j(R"({"rack": "rk_1", "type": "notes", "source": "tr_1"})");
+                if (device) notes["device"] = "controller";
+                f.run("module.add", notes);
+                f.run("cable.add", R"({"from": "mo_2.gate", "to": "mo_1.l"})");
+                if (c.live)
+                    f.run(
+                        "track.set",
+                        R"({"track": "tr_1", "armed": true, "record_input": [1], "monitor": "on"})");
+                if (c.loop) f.run("transport.loop", R"({"start_beat": 0, "end_beat": 1.5})");
+                f.play(options, c.live ? 1 : 0);
+                const auto to = [&](std::int64_t frame) {
+                    while (f.backend.cycles() * playing_rig::kBlock < frame) {
+                        f.to((f.backend.cycles() + 2) * playing_rig::kBlock);
+                        f.app->tick();
+                    }
+                };
+                to(kSecond / 10);
+                f.run("launch.clip", R"({"clip": ")" + std::string(c.first) + "\"}");
+                to(edited);
+                for (const Step step : c.steps) {
+                    if (step == Edit) {
+                        f.run("module.add", notes);
+                        f.run("cable.add", R"({"from": "mo_3.gate", "to": "mo_1.r"})");
+                    }
+                    if (step == Launch) f.run("launch.clip", R"({"clip": "cl_2"})");
+                    if (step == Seek) f.run("transport.seek", R"({"beat": 1.6})");
+                    if (step == Stop) f.run("transport.stop");
+                    if (step == Play) f.run("transport.play");
+                }
+                f.settle();
+                to(edited + kSecond * 5 / 4);
+                f.stop();
+                const auto out = f.backend.capture();
+                // It holds what is held there as it comes.
+                std::int64_t came = -1, wrong = 0, sounds = 0;
+                for (auto i = edited; i < edited + kSecond * 5 / 4; ++i) {
+                    const auto at = static_cast<std::size_t>(i);
+                    const float there = out.channels[0].at(at), added = out.channels[1].at(at);
+                    if (came < 0 && added != 0) came = i;
+                    wrong += came >= 0 && there != added;
+                    sounds += there != 0;
+                }
+                CHECK(wrong == 0);
+                CHECK((came < 0) == (sounds == 0));
+                CHECK(came < edited + kSecond / 4);
+                CHECK((sounds == 0) == (std::string(c.first) == "cl_3"));
+            }
+}

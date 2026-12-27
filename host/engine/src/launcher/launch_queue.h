@@ -27,6 +27,7 @@ struct EngineTestAccess;
 
 namespace supple::engine::detail {
 struct LaunchUndo;
+struct NotesFeed;
 struct Node;
 struct Plan;
 
@@ -203,6 +204,12 @@ class LaunchQueue {
     // was published since it looked.
     std::uint32_t switchesAt(Plan& p, NodeClass cls, std::uint64_t epoch, std::int64_t stream,
                              std::uint32_t k, Side side) SUPPLE_RT;
+    // An executor of `cls` that has just adopted `p`, before it plays the frame `stream` of
+    // `epoch`: each Notes feed of its that an edit brought to another track (NotesFeed::joins)
+    // takes over what plays there, with the notes that are held. `wrappedAt`: where the song's last
+    // loop pass began in that epoch.
+    void joinFeeds(Plan& p, NodeClass cls, std::uint64_t epoch, std::int64_t stream,
+                   std::int64_t wrappedAt, Side side) SUPPLE_RT;
     // An executor (`mine`) leaving epoch `left` for `entered`, heard up to
     // `end`: what it applied there and the listener did not hear is taken back,
     // while stopped too, so the main thread can place it again. With `judge`
@@ -382,6 +389,8 @@ class LaunchQueue {
     void switchInherited(LaunchSlot& slot, const SlotView& v, const Pass& x) SUPPLE_RT;
     // Its early halves due at `x`'s frame (prelaunch, prewarm).
     void reachEarly(LaunchSlot& slot, const SlotView& v, const Pass& x) SUPPLE_RT;
+    // The first launch of its track that feed `feed` of `n` has missed, being new there.
+    LaunchSlot* missedBy(const Node& n, const NotesFeed& feed, const Pass& x) SUPPLE_RT;
     // Switches `x`'s targets whose frame `when` accepts, and acknowledges it.
     // `relocated`: they play by their phase from here.
     template <class When>

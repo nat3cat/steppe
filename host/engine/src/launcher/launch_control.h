@@ -56,6 +56,10 @@ class LaunchControl {
     std::set<std::uint64_t> versions();  // Engine::launchVersions
     const LaunchPlacer& placer() const { return placer_; }
 
+    // `plan`, about to be published, has its Notes feeds begin with what is heard of their tracks:
+    // those that an edit brings there (LaunchQueue::joinFeeds).
+    void giveFeeds(Plan& plan);
+
     // The clips `track` reads from a play start or a seek to song sample `pos`:
     // the one launched for that start, and what it plays now, which goes on with
     // its anchor or fades out at that launch.

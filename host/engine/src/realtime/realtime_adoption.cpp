@@ -291,6 +291,8 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
             loop = args.executor == Executor::Renderer ? &x.loop_ : &callback().loopC_;
         detail::carryRateSources(*previous, *next, cls, loop);
         detail::carryMix(*previous, *next, cls);
+        shared_.launch.joinFeeds(*next, cls, args.epoch, args.handsOff() ? x.stream_ : args.stream,
+                                 x.wrappedAt_, args.handsOff() ? Side::Renderer : Side::Callback);
         // (The live region has a place in the song once it plays its first block.)
         if (args.executor == Executor::Live ? x.ready_ && wantNow() : x.playing_) {
             detail::smoothItemChanges(*previous, *next, cls, cls, x.pos_);
