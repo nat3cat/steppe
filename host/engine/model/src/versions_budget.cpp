@@ -225,7 +225,7 @@ bool VersionStore::historyTruncated() const {
 }
 
 void squashSteps(std::map<std::uint64_t, Version>& versions, bool rerun,
-                 const std::set<std::uint64_t>& protectedIds,
+                 const std::set<std::uint64_t>& heads, const std::set<std::uint64_t>& protectedIds,
                  const std::function<bool(const Version&)>& exact,
                  const std::function<bool()>& more,
                  const std::function<void(std::uint64_t)>& dropped,
@@ -251,6 +251,8 @@ void squashSteps(std::map<std::uint64_t, Version>& versions, bool rerun,
             for (std::size_t k = 1; k < edits.size(); ++k)
                 follows(edits[k - 1].version, edits[k].version);
             const auto last = edits.empty() ? 0 : edits.back().version;
+            // A branch that ends here may go on otherwise than another, or than what it can redo.
+            if (heads.contains(id)) follows(last, 0);
             bool ends = true;
             for (const auto child : children[id]) {
                 const Version& next = versions.at(child);
@@ -328,8 +330,9 @@ void VersionStore::enforceBudget() {
     for (auto& [id, leases] : metadataLeases_)
         std::erase_if(leases, [](const auto& lease) { return lease.expired(); });
     std::erase_if(metadataLeases_, [](const auto& entry) { return entry.second.empty(); });
-    std::set<std::uint64_t> protectedIds = stillRead(true);
+    std::set<std::uint64_t> protectedIds = stillRead(true), heads;
     for (const auto& [name, b] : branches_) {
+        heads.insert(b.head);
         protectedIds.insert(b.head);
         protectedIds.insert(b.base);
         protectedIds.insert(b.redo.begin(), b.redo.end());
@@ -344,8 +347,9 @@ void VersionStore::enforceBudget() {
     // no merge, and the states of plug-ins are what costs most: kept, they would leave nothing to
     // undo.
     squashSteps(
-        versions_, branches_.size() > 1, protectedIds, leased, [&] { return size.bytes > budget; },
-        [&](std::uint64_t id) { size.drop(id); }, [&](const Version& v) { account(v); });
+        versions_, branches_.size() > 1, heads, protectedIds, leased,
+        [&] { return size.bytes > budget; }, [&](std::uint64_t id) { size.drop(id); },
+        [&](const Version& v) { account(v); });
 }
 
 }  // namespace supple::model

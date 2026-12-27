@@ -864,10 +864,11 @@ TEST_CASE("a merge finds the IDs of replayed steps that budget squashing combine
     run(vs, {inv("track.add", R"({"name": "Main track"})")});
     REQUIRE(vs.switchBranch("topic"));
     const auto created = run(vs, {inv("track.add", R"({"name": "Branch track"})")});
-    REQUIRE(vs.createBranch("leaf", "topic"));
+    const auto kept = vs.pin(created);
     const auto lease = vs.pin(run(vs, {inv("track.set", R"({"track": "tr_1", "name": "B"})")}));
     run(vs, {inv("track.set", R"({"track": "tr_1", "mute": true})")});
     REQUIRE(vs.merge("topic", "main", apply, schemas).conflicts.empty());
+    REQUIRE(vs.createBranchAt("leaf", created));
     bool combined = true;  // the replayed creation step is gone, its effect is not
     vs.forEachVersion([&](const Version& v) { combined = combined && v.replayOf != created; });
     CHECK(combined);
@@ -881,6 +882,34 @@ TEST_CASE("a merge finds the IDs of replayed steps that budget squashing combine
     CHECK(vs.head("main")->tracks.size() == 3);  // no second copy of the branch track
     CHECK(track(vs, "main", "tr_1")->volumeDb == 0.0);
     CHECK(track(vs, "main", "tr_2")->volumeDb == -9.0);
+}
+
+TEST_CASE("steps are not joined where another branch ends between them") {
+    // Of a joined step a merge can only tell that the other has all of it or nothing.
+    for (const bool file : {false, true}) {
+        CAPTURE(file);
+        Project project;
+        if (!file) project.historyBudgetBytes = 1;
+        Tracks t{VersionStore(Session::create(project))};
+        t.add("main", "Shared");
+        REQUIRE(t.vs.createBranch("idea", "main"));
+        t.set("idea", "Shared", "volume_db", -3);
+        REQUIRE(t.vs.createBranch("early", "idea"));
+        t.add("idea", "Idea 1");
+        REQUIRE(t.vs.createBranch("later", "idea"));
+        t.add("idea", "Idea 2");
+        REQUIRE(t.vs.createBranch("other", "main"));
+        t.add("other", "Other");
+        t.add("main", "Main");
+        for (const char* from : {"other", "idea"}) t.merged(from, "main");
+        t.merged("other", "early");
+        if (file) t.reopen();
+        t.set("early", "Shared", "volume_db", -6);
+        t.merged("main", "early");
+        CHECK(t.names("early") ==
+              std::set<std::string>{"Shared", "Idea 1", "Idea 2", "Other", "Main"});
+        CHECK(t.volume("early", "Shared") == -6);
+    }
 }
 
 TEST_CASE("a squashed step reached through a merge of a merge keeps the branch's IDs") {

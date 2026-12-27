@@ -82,9 +82,9 @@ std::set<std::uint64_t> reachableFrom(const std::map<std::uint64_t, Version>& ve
 // combined replay log, changes, created IDs and the fields both touched.
 // Roots, merges and `exact` children (leased snapshots) stay as they are, and a
 // step that a merge ran is not joined with one that was done here.
-// The states that the log names go with it if a merge may `rerun` it.
+// The states that the log names go with it if a merge may `rerun` it. `heads` are the branches'.
 void squashSteps(std::map<std::uint64_t, Version>& versions, bool rerun,
-                 const std::set<std::uint64_t>& protectedIds,
+                 const std::set<std::uint64_t>& heads, const std::set<std::uint64_t>& protectedIds,
                  const std::function<bool(const Version&)>& exact,
                  const std::function<bool()>& more,
                  const std::function<void(std::uint64_t)>& dropped,
