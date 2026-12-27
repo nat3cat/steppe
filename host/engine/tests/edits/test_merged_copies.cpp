@@ -279,6 +279,40 @@ TEST_CASE("a third branch gets the split first and then the other take with its 
           h.app->versions().head("main")->tracks.size() + 1);
 }
 
+TEST_CASE("a merge that would lose a copy one way and lacks one the other way is a conflict") {
+    struct Used {
+        Call by;
+        const char* after;
+    };
+    // The copy is changed, and only named.
+    for (const Used& used :
+         {Used{{"take.set", R"({"take":"tk_4","gain_db":-7})"}, "0: 0 0 0\n2: 0 -7\n"},
+          Used{{"env.add", R"({"take":"tk_4","param":"volume","points":[{"beat":0,"value":-6}]})"},
+               "0: 0 0 0\n2: 0 0\n"}}) {
+        CAPTURE(std::string(used.by.command));
+        // Each got the split after it had recorded a take of its own.
+        Copies h;
+        h.run("branch.create", R"({"name":"late"})");
+        h.branch();
+        h.all({kSplit});
+        for (const char* branch : {"main", "late"}) {
+            h.on(branch);
+            h.all({kAnotherTake});
+            h.merge("idea", branch);
+            CHECK(h.song(branch) == "0: 0 0\n2: 0 0\n");
+        }
+        h.on("main");
+        h.all({used.by});
+        const Error error =
+            requireError(h.call("branch.merge", R"({"from":"main","into":"late"})"));
+        CHECK(error.code == "branch.conflict");
+        CHECK(h.song("late") == "0: 0 0\n2: 0 0\n");
+        // Main gets the take, on the half that it was recorded on.
+        h.merge("late", "main");
+        CHECK(h.song("main") == used.after);
+    }
+}
+
 TEST_CASE("a merged split is undone with the copies that only main has") {
     Copies h;
     h.branch();

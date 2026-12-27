@@ -406,6 +406,7 @@ Conflicts are looked for only in what the target did itself.
 target takes the branch's line over and its own steps run last, as if it had been merged into the branch before; then the
 result has the branch's ids and undo. A merge finds that out by comparing what the common steps and those before them
 changed with what it is on the branch (`host/engine/model/tests/test_random_merges.cpp` merges branches in random order).
+Where the target would lose a copy that only it has, the merge is a conflict instead.
 
 **A merge that takes the branch's line over may give the target's own objects other ids**, and so may a switch to
 another branch. `branch.merge` lists them as `renumbered`. Whoever holds on to an id asks what the object is called now

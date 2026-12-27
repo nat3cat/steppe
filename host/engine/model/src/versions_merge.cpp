@@ -461,6 +461,9 @@ struct VersionStore::Staged {
     // Then what was heard on the source may be heard otherwise: a value of the target followed from
     // one that the source had set before they could.
     bool reordered = false;
+    // Or a step that both have copied something on the source and not on the target, which got the
+    // original later.
+    bool fewer = false;
 };
 
 VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view into,
@@ -577,8 +580,8 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
             if (found != here.end())
                 here.erase(found);
             else  // the source has more of what both have
-                out.reordered |= entryInfo(asThere, copy).exists &&
-                                 entryInfo(*out.result, named(of, out.remap)).exists;
+                out.fewer |= entryInfo(asThere, copy).exists &&
+                             entryInfo(*out.result, named(of, out.remap)).exists;
         }
         return names;
     };
@@ -734,12 +737,15 @@ MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
     const auto startOver = attempt ? attempt() : std::function<void()>();
     Staged staged = stage(from, into, run, timeMs);
     std::uint64_t merged = src->head;
-    if (staged.mixed && (!staged.conflicts.empty() || staged.reordered)) {
+    const auto differs = [](const Staged& one) { return one.reordered || one.fewer; };
+    if (staged.mixed && (!staged.conflicts.empty() || differs(staged))) {
         // The order matters. As it was on the source, the target's own steps come last: it goes
         // on from the source's head, like a target that has nothing of its own.
         if (startOver) startOver();
         Staged turned = stage(into, from, run, timeMs);
-        if (turned.conflicts.empty() && !(staged.reordered && turned.reordered)) {
+        // A copy that the target has made must not go for that.
+        if (turned.conflicts.empty() &&
+            !(staged.conflicts.empty() ? differs(turned) : turned.fewer)) {
             merged = dst.head;
             out.fastForward = true;
             staged = std::move(turned);
@@ -748,7 +754,7 @@ MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
             if (startOver) startOver();
             staged = stage(from, into, run, timeMs);
         } else if (staged.conflicts.front().kind == Conflict::Kind::Invalid &&
-                   turned.conflicts.front().object &&
+                   !turned.conflicts.empty() && turned.conflicts.front().object &&
                    turned.conflicts.front().kind == Conflict::Kind::ConcurrentEdit) {
             // What both changed says more. It is told as for the merge that was asked for: by the
             // target's names, and as the source's step.
