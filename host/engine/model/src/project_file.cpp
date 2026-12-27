@@ -176,6 +176,7 @@ json::Value versionJson(const Version& v, const Session& main) {
                 edit.push_back(i.edit->created);
                 step["edit"] = std::move(edit);
             }
+            if (i.passed) step["passed"] = true;
             list.push_back(std::move(step));
         }
         e["invocations"] = std::move(list);
@@ -386,6 +387,8 @@ Result<Version> versionFrom(const json::Value& e, std::uint64_t id, int minor, c
             // An older file doesn't tell a batch from the moves of one gesture, which come to
             // the same in one transaction as in several.
             step.joined = joined ? joined->asBool() : i > 0 && minor < 32 && !v.squashedSteps;
+            if (const auto* passed = inv.find("passed"))
+                step.passed = passed->isBool() && passed->asBool();
             if (const auto* edit = inv.find("edit")) {
                 const std::string where = "/invocations/" + std::to_string(i) + "/edit";
                 if (!edit->isArray() || edit->size() != 2)

@@ -44,6 +44,9 @@ struct Invocation {
         std::uint64_t version = 0, created = 0;
     };
     std::optional<Edit> edit = {};
+    // A merge that ran the step again passed over it: it had only named what was so on its branch
+    // already. A later merge has to do the same.
+    bool passed = false;
 };
 // Whether the build that recorded a step of this Invocation::minor aligned the racks it made, and
 // refused a send the channels that its destination lacks.

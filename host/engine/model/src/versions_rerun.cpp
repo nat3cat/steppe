@@ -47,6 +47,7 @@ Result<VersionStore::Rerun> VersionStore::rerun(const Version& v, const Session&
         Invocation i = recorded.at(k);
         if (const auto some = left.values.find(k); some != left.values.end())
             for (const std::string& name : some->second) i.args.asObject().erase(name);
+        i.passed |= left.calls.contains(k);
         const json::Value* schema = run.shapes ? run.shapes(i.command).args : nullptr;
         if (schema) i.args = remapIds(i.args, *schema, remap);
         return i;
@@ -69,7 +70,7 @@ Result<VersionStore::Rerun> VersionStore::rerun(const Version& v, const Session&
         std::vector<std::size_t> calls;
         for (last = first; last == first || (last < recorded.size() && recorded[last].joined);
              ++last)
-            if (!left.calls.contains(last)) calls.push_back(last);
+            if (!left.calls.contains(last) && !recorded[last].passed) calls.push_back(last);
         if (calls.empty()) continue;
         std::size_t named = 0;  // how many of the transaction's `created` are in `remap`
         const auto name = [&](const std::vector<Id>& created) -> Status {
@@ -212,9 +213,9 @@ std::map<Id, std::set<std::string>> reachedFurther(const Version& v, const Sessi
 }
 
 // The object whose values a command sets: the first that it has to name, the project if none. None
-// when it was not there `before`.
+// when it is there neither `before` the step nor `after` it.
 std::optional<Id> objectOf(const json::Value& args, const json::Value* schema,
-                           const Session& before) {
+                           const Session& before, const Session& after) {
     const json::Value* required = schema ? schema->find("required") : nullptr;
     bool some = false;
     if (required && required->isArray())
@@ -222,10 +223,30 @@ std::optional<Id> objectOf(const json::Value& args, const json::Value* schema,
             const json::Value* value = args.find(name.asString());
             if (!value || !value->isString()) continue;
             const auto id = Id::parse(value->asString());
-            if (id && entryInfo(before, *id).exists) return id;
+            if (id && (entryInfo(before, *id).exists || entryInfo(after, *id).exists)) return id;
             some = true;
         }
     return some ? std::nullopt : std::optional(kProject);
+}
+
+// Whether a step that was joined from several sets later what an object that it created may have
+// got by itself: that may be otherwise here.
+bool setsWhatItMade(const Version& v, const CommandShapes& shapes, const Session& before) {
+    const auto& calls = v.txn.invocations;
+    if (calls.empty()) return false;
+    const auto later =
+        std::ranges::find(calls.begin() + 1, calls.end(), false, &Invocation::joined);
+    return std::any_of(later, calls.end(), [&](const Invocation& call) {
+        const CommandShape shape = shapes ? shapes(call.command) : CommandShape{};
+        return std::ranges::any_of(shape.values,
+                                   [&](const std::string_view value) {
+                                       const std::string name(value);
+                                       return chosenWhereMade(name) && call.args.find(name);
+                                   }) &&
+               !entryInfo(before,
+                          objectOf(call.args, shape.args, before, *v.session).value_or(kProject))
+                    .exists;
+    });
 }
 }  // namespace
 
@@ -245,6 +266,7 @@ VersionStore::Left VersionStore::leftOut(const Version& v, const Run& run) const
     std::map<Id, std::set<std::string>> changed;
     Left none;
     for (std::size_t k = 0; k < calls.size(); ++k) {
+        if (calls[k].passed) continue;
         const CommandShape shape = run.shapes ? run.shapes(calls[k].command) : CommandShape{};
         if (shape.whole) {
             if (nothingDone || calls.size() > 1) maybe.push_back({k, {}});
@@ -254,15 +276,17 @@ VersionStore::Left VersionStore::leftOut(const Version& v, const Run& run) const
             none.sure = false;
             continue;
         }
-        const auto object = objectOf(calls[k].args, shape.args, before);
+        const auto object = objectOf(calls[k].args, shape.args, before, *v.session);
         if (!object) continue;
+        const bool created = !entryInfo(before, *object).exists;
         const auto [fields, fresh] = changed.try_emplace(*object);
-        if (fresh) fields->second = fieldsOf(v, before, *object);
-        for (const std::string_view name : shape.values) {
+        if (fresh && !created) fields->second = fieldsOf(v, before, *object);
+        for (const std::string_view value : shape.values) {
+            const std::string name(value);
             if (!calls[k].args.find(name)) continue;
             ++given[k];
-            if (!fields->second.contains(std::string(name)))
-                maybe.push_back({k, std::string(name)});
+            if (created ? chosenWhereMade(name) : !fields->second.contains(name))
+                maybe.push_back({k, name});
         }
     }
     const auto leaving = [&](const std::vector<Named>& some) {
@@ -343,7 +367,7 @@ Result<VersionStore::Rerun> VersionStore::rerunStep(const Version& v, const Sess
         return made;
     };
     auto made = again({});
-    if (made && made->further.empty()) return made;
+    if (made && made->further.empty() && !setsWhatItMade(v, run.shapes, before)) return made;
     const Left left = leftOut(v, run);
     if (!left.nothing()) {
         if (undo) undo();

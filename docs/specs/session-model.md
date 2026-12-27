@@ -364,7 +364,8 @@ the target keeps its own, and with it whatever would have followed: an item that
 stays where the target has moved it, and so do its takes' automation and the items of its group. Each command says which
 of its arguments are such values (`cmd::Sets`), or that it does so as a whole, like `fx.move`. If a step reaches further
 on the target than it did on the branch, the merge runs it on the branch's own state without the values that may have
-been so, and leaves out those without which it comes to the same there.
+been so, and leaves out those without which it comes to the same there. A command that is left out whole stays in the
+record as `passed`, so that merging on through another branch leaves it out too.
 
 What was one batch there is one transaction again, since it may do in several commands what
 [the rules](#what-must-hold) allow only together. A step that an older build recorded says so (`minor`, the project
@@ -397,7 +398,7 @@ Conflicts are looked for only in what the target did itself.
 **Such common steps may lie between the branch's own.** On the target they came first. If that makes a difference, the
 target takes the branch's line over and its own steps run last, as if it had been merged into the branch before; then the
 result has the branch's ids and undo. A merge finds that out by comparing what the common steps and those before them
-changed with what it is on the branch (`host/engine/model/tests/test_versions.cpp` merges branches in random order).
+changed with what it is on the branch (`host/engine/model/tests/test_random_merges.cpp` merges branches in random order).
 
 **A merge that takes the branch's line over may give the target's own objects other ids**, and so may a switch to
 another branch. `branch.merge` lists them as `renumbered`. Whoever holds on to an id asks what the object is called now

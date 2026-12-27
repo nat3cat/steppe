@@ -68,6 +68,7 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_music_recipe.cpp
     tests/test_note_turns.cpp
     tests/test_racks.cpp
+    tests/test_random_merges.cpp
     tests/test_session_edits.cpp
     tests/test_stretched_together.cpp
     tests/test_take_owner.cpp

@@ -149,15 +149,22 @@ std::optional<std::string> concurrentEdit(const Version& v, const Session& befor
                                           const MergeTarget& to, Id target) {
     if (!to.knows(c.id)) return {};  // created on the branch itself
     const std::string branch(to.branch);
-    if (!entryInfo(to.head, target).exists) return " was removed on " + branch + " since the fork";
+    const bool gone = !entryInfo(to.head, target).exists;
+    const auto mine = [&] {
+        auto fields = changedFields(before, *v.session, c.id);
+        if (auto touched = v.squashedFields.find(c.id); touched != v.squashedFields.end())
+            fields.insert(touched->second.begin(), touched->second.end());
+        return fields;
+    };
+    if (gone) {
+        if (c.op == Change::Op::Update && mine().empty()) return {};  // only named
+        return " was removed on " + branch + " since the fork";
+    }
     const auto theirs = to.changed(c.id, target);
     if (theirs.empty()) return {};
     if (c.op == Change::Op::Remove) return " was changed on " + branch + " since the fork";
-    auto mine = changedFields(before, *v.session, c.id);
-    if (auto touched = v.squashedFields.find(c.id); touched != v.squashedFields.end())
-        mine.insert(touched->second.begin(), touched->second.end());
     std::string both;
-    for (const auto& field : mine) {
+    for (const auto& field : mine()) {
         if (structural(field) || !theirs.count(field)) continue;
         if (c.id == kProject) {  // both may have set a project field to one value
             const auto ours = objectJson(*v.session, c.id), now = objectJson(to.head, target);
@@ -222,19 +229,19 @@ Status keepTheirs(const Version& v, const Session& before, const Session& state,
     for (const Change& c : made.changes) {
         if (c.op != Change::Op::Update) continue;
         const auto source = onSource(c.id, made.mergeRemap);
-        if (!source || !to.knows(*source)) continue;
-        const auto theirs = to.changed(*source, c.id);
-        if (theirs.empty()) continue;
+        if (!source) continue;
+        const auto theirs = to.knows(*source) ? to.changed(*source, c.id) : std::set<std::string>();
         const auto was = objectJson(state, c.id);
         json::Value now = objectJson(*made.session, c.id);
+        const auto there = withTargetIds(*v.session, *source, made.mergeRemap);
         const auto mine = changedFields(before, *v.session, *source);
-        const auto fromBranch =
-            changedFields(withTargetIds(*v.session, *source, made.mergeRemap), now);
+        const auto fromBranch = changedFields(there, now), notYet = changedFields(there, was);
         bool any = false;
         for (const auto& field : changedFields(was, now)) {
-            // Where it became something else than on the branch, it follows from the rest.
-            if (structural(field) || mine.contains(field) || !theirs.contains(field) ||
-                fromBranch.contains(field))
+            if (structural(field) || mine.contains(field)) continue;
+            // Where it became something else than on the branch, it follows from the rest. Where it
+            // was as it is there after the step, it stays.
+            if (notYet.contains(field) && (!theirs.contains(field) || fromBranch.contains(field)))
                 continue;
             any = true;
             if (const auto* value = was.find(field))
@@ -245,13 +252,10 @@ Status keepTheirs(const Version& v, const Session& before, const Session& state,
         if (any) kept.emplace(c.id, std::move(now));
     }
     if (kept.empty()) return okStatus();
-    EditTxn txn(*made.session, made.id);
-    for (const auto& [id, object] : kept) SUPPLE_TRY(putObject(txn, id, object));
-    made.changes = coalesce(made.changes, txn.changes());
-    auto session = txn.commit();
-    if (!session) return std::move(session).error();
-    made.session = std::make_shared<const Session>(std::move(*session));
-    return okStatus();
+    return amend(made, [&](EditTxn& txn) -> Status {
+        for (const auto& [id, object] : kept) SUPPLE_TRY(putObject(txn, id, object));
+        return okStatus();
+    });
 }
 }  // namespace
 
@@ -371,7 +375,15 @@ VersionStore::Edits VersionStore::edits(std::uint64_t head, const HeldVersions& 
 struct VersionStore::OwnEdits {
     std::map<Id, std::set<std::string>> fields;
     // The last state in which both had the same in a field, where that is later than `common`.
-    std::map<Id, std::map<std::string, const Session*>> agreed;
+    struct Agreed {
+        const Session* made = nullptr;  // that in which a step of both made the object
+        std::map<std::string, const Session*> fields;
+        const Session* of(const std::string& field) const {
+            const auto at = fields.find(field);
+            return at == fields.end() ? made : at->second;
+        }
+    };
+    std::map<Id, Agreed> agreed;
     const Session* common = nullptr;
 
     // The fields that are otherwise now than when both had the same.
@@ -382,27 +394,13 @@ struct VersionStore::OwnEdits {
         const auto later = agreed.find(id);
         std::map<const Session*, std::set<std::string>> since;
         for (const auto& field : touched->second) {
-            const Session* then = common;
-            if (later != agreed.end())
-                if (const auto at = later->second.find(field); at != later->second.end())
-                    then = at->second;
+            const Session* then = later == agreed.end() ? nullptr : later->second.of(field);
+            if (!then) then = common;
             const auto [found, fresh] = since.try_emplace(then);
             if (fresh) found->second = then ? changedFields(*then, now, id) : touched->second;
             if (found->second.contains(field)) out.insert(field);
         }
         return out;
-    }
-    // Takes out of the fields `of` an object those that are still as when both had the same.
-    void dropAgreed(Id id, const Session& now, std::set<std::string>& of) const {
-        const auto later = agreed.find(id);
-        if (later == agreed.end()) return;
-        const auto is = objectJson(now, id);
-        std::map<const Session*, std::set<std::string>> since;
-        for (const auto& [field, then] : later->second) {
-            const auto [found, fresh] = since.try_emplace(then);
-            if (fresh) found->second = changedFields(objectJson(*then, id), is);
-            if (!found->second.contains(field)) of.erase(field);
-        }
     }
 };
 
@@ -422,8 +420,11 @@ VersionStore::OwnEdits VersionStore::ownEdits(std::uint64_t head, const HeldVers
             auto fields = changedFields(*before->session, *step.session, c.id);
             if (const auto more = step.squashedFields.find(c.id); more != step.squashedFields.end())
                 fields.insert(more->second.begin(), more->second.end());
-            if (both)
-                for (const auto& field : fields) out.agreed[c.id][field] = step.session.get();
+            if (both && c.op == Change::Op::Add)
+                out.agreed[c.id] = {step.session.get(), {}};
+            else if (both)
+                for (const auto& field : fields)
+                    out.agreed[c.id].fields[field] = step.session.get();
             else
                 out.fields[c.id].insert(fields.begin(), fields.end());
         }
@@ -530,10 +531,13 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
                                         objectJson(*before, there));
             // A step may have left something else here than on the source, such as a free place or
             // name. Only what the target made of that is its change.
-            if (!fields.empty() && !held.replayed.empty())
-                theirs().dropAgreed(there, *before, fields);
+            if (!fields.empty() && !held.replayed.empty()) {
+                const auto own = theirs().changed(there, *before);
+                std::erase_if(fields, [&](const auto& field) { return !own.contains(field); });
+            }
             return fields;
         }};
+    const Session& asThere = *versions_.at(src.head).session;
     std::size_t common = path.size();  // the steps up to the last one that the target has too
     while (common > 0 && !path[common - 1].there) --common;
     std::map<Id, std::set<std::string>>
@@ -596,7 +600,6 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
     if (!out.steps.empty()) out.steps.back().mergeRemap = out.remap;  // it stands for the head
     // The target had the common steps before the source's own, not between them. What they
     // changed has to come out as on the source, but for what the target did to it.
-    const Session& asThere = *versions_.at(src.head).session;
     std::set<Id> compared;
     for (std::size_t k = 0; k < common; ++k)
         for (const Change& c : path[k].version->changes) {
@@ -605,18 +608,16 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
             const bool here = entryInfo(asThere, c.id).exists;
             bool same = here == entryInfo(*out.result, there).exists;
             if (same && here) {
-                auto own = theirs().changed(there, *before);
-                // A new object is called, coloured and put by what is free where it is made. That
-                // it is still so says nothing.
-                if (c.op == Change::Op::Add) {
-                    const auto since = changedFields(*path[k].version->session, asThere, c.id);
-                    for (const char* chosen : {"name", "color", "x", "y"})
-                        if (!since.contains(chosen)) own.insert(chosen);
-                }
+                const auto own = theirs().changed(there, *before);
+                // What a new object got by itself, and still has, says nothing.
+                const bool added = c.op == Change::Op::Add;
+                const auto since = added ? changedFields(*path[k].version->session, asThere, c.id)
+                                         : std::set<std::string>();
                 const auto source = withTargetIds(asThere, c.id, out.remap),
                            result = objectJson(*out.result, there);
                 for (const auto& field : changedFields(source, result))
-                    same &= structural(field) || own.contains(field);
+                    same &= structural(field) || own.contains(field) ||
+                            (added && chosenWhereMade(field) && !since.contains(field));
             }
             // Where it is not, though it was, the target removed it.
             if (same || (here && target.knows(c.id) && !entryInfo(*before, there).exists)) continue;
