@@ -9,6 +9,7 @@
 #include "launcher/clip_launch.h"
 #include "playback/plan.h"
 #include "playback/plan_process.h"
+#include "playback/plan_takes.h"
 #include "playrate/rate_sources.h"
 #include "supple/dsp/dsp.h"
 #include "supple/model/fade_shape.h"
@@ -241,6 +242,9 @@ std::uint32_t rateUntil(Plan& p, std::int64_t pos, std::uint32_t frames, const L
     prepareRateWindow(p, pos, frames, cls, &loop);
     const PlayrateTimeline& timeline = *p.timelines[cls == NodeClass::Live ? 1 : 0];
     for (const std::int64_t shift : p.passShifts) frames = timeline.untilWrap(pos - shift, frames);
+    if (timeline.looping())
+        for (const Node& n : p.nodes)
+            if (inClass(cls, n.live)) frames = untilLeft(p, n, pos, frames);
     return frames;
 }
 bool rateWrapped(const Plan& p, std::int64_t from, std::int64_t to, bool live) SUPPLE_RT {

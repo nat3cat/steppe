@@ -2014,8 +2014,8 @@ TEST_CASE("modulation: a route into a take FX moves it from the item's first fra
     const auto moved = render(TakeRoute(file, "playing", -0.25).s, 0.5);
     CHECK(plain.left[kOnset - 1] == 0.0f);
     CHECK(double(plain.left[kOnset]) == doctest::Approx(0.5 * gainAt(0)).epsilon(1e-4));
-    // From the onset itself, at every block size: the chain is entered a grid
-    // interval early, so the grid point before the onset sends the sum.
+    // From the onset itself, at every block size: the chain is sent the sum in
+    // its first frame.
     for (const std::uint32_t block : {37u, 128u, 512u}) {
         INFO("block " << block);
         const auto r = render(TakeRoute(file, "playing", -0.25).s, 0.5, block);
@@ -2277,20 +2277,14 @@ TEST_CASE("modulation: a latent take chain's route across a loop's early wrap" *
           doctest::description("rt")) {
     // The loop starts 16 frames before the item's onset (12240) and ends
     // after the item (48000 frames long), so the chain is idle at each wrap
-    // and is entered again around it: its input wraps early (processTake's
-    // early branch), by its 64-sample lead, and the chain must be entered a
-    // grid interval before the onset after each wrap, as before the first,
-    // for the route (on stage 1) to reach it as offline. Loop lengths off
-    // the 32-frame grid start the blocks of each later pass off it too;
-    // these put a block's end (at 128 and at 512, in pass 2 or 3) off the
-    // grid between the entry's frame and the onset's, 80 and 48 frames
-    // before the loop end. The target is the memoryless gain: a stage that
-    // smooths remembers every grid value sent between the chain's entry,
-    // at a block boundary, and the onset, so its output after the onset
-    // depends on the block size and, after an off-grid wrap, on the pass's
-    // alignment, and no pass could equal the span exactly (measured with a gain smoothed over 64
-    // frames, offline at 37 and 512 against 128 differ from the onset; live equals offline at one
-    // alignment).
+    // and is entered again around it, its input 64 samples before the
+    // transport's wrap. The route (on stage 1) reaches it at its first frame
+    // in every pass, as offline. Loop lengths off the 32-frame grid start the
+    // blocks of each later pass off it too; these put a block's end (at 128
+    // and at 512, in pass 2 or 3) off the grid shortly before the onset, 80
+    // and 48 frames before the loop end. The target is the memoryless gain:
+    // after an off-grid wrap the grid falls elsewhere in the pass, which one
+    // that smooths would remember.
     ConstantFile file;
     const TakeRoute route(file, "beat_phase", 0.2, true);
     constexpr std::int64_t kLoopStart = 12224;

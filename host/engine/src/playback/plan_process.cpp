@@ -881,7 +881,7 @@ void NodeBlock::playNoteTarget() SUPPLE_RT {
 void NodeBlock::automate(Stage& st) SUPPLE_RT {
     automateStage(st, song, n, time::samplesAt(p.startSeconds, p.rate), &p, nullptr,
                   &node.midiSortScratch);
-    modulateStage(p, st, song.grid, n, time::samplesAt(p.startSeconds, p.rate), self,
+    modulateStage(p, st, song, n, time::samplesAt(p.startSeconds, p.rate), self,
                   &node.midiSortScratch);
 }
 

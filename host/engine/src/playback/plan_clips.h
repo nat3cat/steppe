@@ -301,12 +301,11 @@ struct PendingSwitch {
 // What launches change on a node, and a take-back restores: what it plays,
 // and the launches that have reached it early. One reaches it Node::launchLead
 // before its switch as `next`, so its clip chains' input takes the new clip;
-// with a modulated clip chain (Node::modClipChain) kAutomationStep before that
-// as `entry`; and an audio clip on a pitch-keeping plan Node::launchWarm
-// before its switch as `warm`, while its converter warms up.
+// and an audio clip on a pitch-keeping plan Node::launchWarm before its switch
+// as `warm`, while its converter warms up.
 struct NodeLaunch {
     LaunchState now;
-    PendingSwitch next, entry, warm;
+    PendingSwitch next, warm;
     // The stream frame of `warm`'s switch (the slot's target, or a replay's
     // running frame), without the node's shift, so a plan that moves the shift
     // during the warm-up keeps it.
@@ -340,8 +339,8 @@ struct LaunchUndo {
     // applyLaunch rotated the node's readers (and swapped in reader 2's
     // warm-up), to be rotated back.
     bool rotated = false, warmSwapped = false;
-    // It only reached the node early (prelaunch, preenter, prewarm): undone, it
-    // restores the pending switches, not what a switch made after it set.
+    // It only reached the node early (prelaunch, prewarm): undone, it restores
+    // the pending switches, not what a switch made after it set.
     bool early = false;
     // The launch slot it applies (an index into the engine's slots), and
     // whether it applied there as a relocation in a later epoch than the

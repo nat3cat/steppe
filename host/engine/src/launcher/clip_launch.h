@@ -86,13 +86,6 @@ bool takeBackLaunches(Node& n, std::uint64_t epoch, std::int64_t heardEnd,
 // Node::launchLead before it applies: its clip chains' input (that much
 // ahead) takes it from here.
 void prelaunch(Node& n, const LaunchAction& a, std::int64_t key = INT64_MIN) SUPPLE_RT;
-// launchEntryLead before it applies, on a node with a modulated clip chain:
-// the incoming clip's chain is entered from here; its input still switches at
-// prelaunch.
-void preenter(Node& n, const LaunchAction& a, std::int64_t key = INT64_MIN) SUPPLE_RT;
-inline std::int64_t launchEntryLead(const Node& n) SUPPLE_RT {
-    return n.launchLead + std::int64_t{kAutomationStep};
-}
 // launchWarmLead before it applies, switching at stream frame `at`
 // (NodeLaunch::warmAt): its converter warms up from here.
 void prewarm(Node& n, const LaunchAction& a, std::int64_t at,
@@ -113,14 +106,9 @@ inline std::int64_t launchWarmLead(const Node& n, LaunchState::Kind kind, int pl
            (n.players[static_cast<std::size_t>(player)].chain >= 0 ? n.launchLead : 0);
 }
 // How early that launch reaches the node: its clip chains' lead, or its
-// warm-up when it has one. MIDI, stops and returns keep the lead alone. A
-// modulated clip chain's entry adds one grid interval to the lead for a clip
-// launch.
+// warm-up when it has one. MIDI, stops and returns keep the lead alone.
 inline std::int64_t launchEarly(const Node& n, LaunchState::Kind kind, int player) SUPPLE_RT {
-    const std::int64_t warm = launchWarmLead(n, kind, player);
-    const std::int64_t lead =
-        n.modClipChain && kind == LaunchState::Kind::Clip ? launchEntryLead(n) : n.launchLead;
-    return lead > warm ? lead : warm;
+    return std::max(n.launchLead, launchWarmLead(n, kind, player));
 }
 // The frame a target takes a launch at `at` with lead `lead`. One before the
 // epoch's first frame (a launch placed while stopped targets the play start) is
@@ -131,19 +119,19 @@ constexpr std::int64_t earlyFrame(std::int64_t at, std::int64_t lead) {
     return at - lead > 0 ? at - lead : 0;
 }
 // The frames of one launch on a node's timeline: its switch, and before it, on a
-// node that takes it early (NodeLaunch), its clip chains' input, the entry of a
-// modulated one and its converter's warm-up (kNone: no such half).
+// node that takes it early (NodeLaunch), its clip chains' input and its
+// converter's warm-up (kNone: no such half).
 struct SwitchFrames {
     static constexpr std::int64_t kNone = INT64_MAX;
-    std::int64_t at = kNone, chain = kNone, entry = kNone, warm = kNone;
-    std::int64_t first() const SUPPLE_RT { return std::min({at, chain, entry, warm}); }
+    std::int64_t at = kNone, chain = kNone, warm = kNone;
+    std::int64_t first() const SUPPLE_RT { return std::min({at, chain, warm}); }
     bool dueAt(std::int64_t frame) const SUPPLE_RT {
-        return at == frame || chain == frame || entry == frame || warm == frame;
+        return at == frame || chain == frame || warm == frame;
     }
     // The first of them past `frame`; kNone: none.
     std::int64_t after(std::int64_t frame) const SUPPLE_RT {
         std::int64_t next = kNone;
-        for (const std::int64_t f : {at, chain, entry, warm})
+        for (const std::int64_t f : {at, chain, warm})
             if (f > frame) next = std::min(next, f);
         return next;
     }
@@ -152,8 +140,6 @@ inline SwitchFrames switchFrames(const Node& n, LaunchState::Kind kind, int play
                                  std::int64_t at) SUPPLE_RT {
     SwitchFrames f{at};
     if (n.launchLead > 0) f.chain = earlyFrame(at, n.launchLead);
-    if (n.modClipChain && kind == LaunchState::Kind::Clip)
-        f.entry = earlyFrame(at, launchEntryLead(n));
     if (launchWarms(n, kind, player)) f.warm = earlyFrame(at, launchWarmLead(n, kind, player));
     return f;
 }

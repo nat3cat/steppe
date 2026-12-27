@@ -486,7 +486,6 @@ void applyLaunch(Node& n, const LaunchAction& a, bool* warmSwapped) SUPPLE_RT {
     // launches closer together than the lead.
     n.launch.warm.taken(a);
     n.launch.next.taken(a);
-    n.launch.entry.taken(a);
     LaunchState& L = n.launch.now;
     using Kind = LaunchState::Kind;
     using Fade = LaunchState::Fade;
@@ -561,7 +560,6 @@ void remapPending(const From& from, const To& to, PendingSwitch& s) SUPPLE_RT {
 template <class From, class To>
 void remapPending(const From& from, const To& to, NodeLaunch& launch) SUPPLE_RT {
     remapPending(from, to, launch.next);
-    remapPending(from, to, launch.entry);
     remapPending(from, to, launch.warm);
 }
 
@@ -624,7 +622,6 @@ void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
     // The launches on their way to it, while the new plan still takes them
     // early.
     n.launch.next.on &= !n.players.empty();
-    n.launch.entry.on &= n.modClipChain && !n.players.empty();
     n.launch.warm.on &= n.launchWarm > 0 && !n.players.empty();
     remapPending(old, n, n.launch);
     carryLaunchUndos(old, n);
@@ -655,7 +652,7 @@ void followSong(Node& n, const Plan& p, std::uint64_t epoch) SUPPLE_RT {
     };
     // A launch on its way switches at the sample it was placed at. (In another epoch it isn't.)
     if (retimes.back()->before && n.launch.now.tempo.retimes < retimes.size())
-        for (PendingSwitch* next : {&n.launch.next, &n.launch.entry, &n.launch.warm})
+        for (PendingSwitch* next : {&n.launch.next, &n.launch.warm})
             next->action.anchorBeat = retimes.back()->beatOf(next->action.anchorSample);
     follow(n.launch.now, n.players);
     if (n.launchUndos)
@@ -720,11 +717,6 @@ void launchRelocated(Node& n) SUPPLE_RT {
 
 void prelaunch(Node& n, const LaunchAction& a, std::int64_t key) SUPPLE_RT {
     n.launch.next = {a, key, true};
-    n.launch.entry.taken(a);  // its input takes it from here
-}
-
-void preenter(Node& n, const LaunchAction& a, std::int64_t key) SUPPLE_RT {
-    n.launch.entry = {a, key, true};
 }
 
 void prewarm(Node& n, const LaunchAction& a, std::int64_t at, std::int64_t key) SUPPLE_RT {
@@ -778,7 +770,6 @@ bool takeBackLaunches(Node& n, std::uint64_t epoch, std::int64_t heardEnd,
             f.releaseHeld = u.releaseHeld;
         } else if (u.early) {
             L.next = u.before.next;
-            L.entry = u.before.entry;
             L.warm = u.before.warm;
             L.warmAt = u.before.warmAt;
         } else {
@@ -795,7 +786,7 @@ bool takeBackLaunches(Node& n, std::uint64_t epoch, std::int64_t heardEnd,
         // A launch that reached the node early and whose switch was heard is no
         // longer coming: its early half, restored with an older record, goes
         // (launches closer together than their lead).
-        for (PendingSwitch* s : {&L.next, &L.entry, &L.warm})
+        for (PendingSwitch* s : {&L.next, &L.warm})
             if (s->key < heardEnd) s->on = false;
         if (inexact && undos.lostEpoch == epoch && undos.lostKey >= heardEnd) *inexact = true;
         launchRelocated(n);

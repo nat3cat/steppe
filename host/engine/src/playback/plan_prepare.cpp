@@ -765,8 +765,7 @@ void alignAutomation(Plan& p) {
                 for (Automation* a : {&tc.volume, &tc.pan, &tc.mute}) a->shift(n.itemShift);
             const std::int64_t ahead = n.inputShift(tc);
             const std::int64_t reads = tc.clipChain ? n.launchLead : -ahead;
-            if (reads > 0)  // from one grid interval before (processTake)
-                p.loopReach = std::max(p.loopReach, reads + std::int64_t{kAutomationStep});
+            p.loopReach = std::max(p.loopReach, reads);
             for (Stage& st : tc.chain) {
                 st.inputLatency = ahead + st.before;
                 alignStage(st);
@@ -795,8 +794,8 @@ void prepareTakeSpans(Plan& p, const Session& s) {
             tc.end = time::samplesAt(span.endSec, p.rate) - origin + n.itemShift;
             tc.level = levelOf(it.gainDb, take, it.fadeIn, it.fadeOut, p.rate);
             silence(p, tc.item, tc.start - n.itemShift, tc.level);
-            // How far ahead of the item the chain is entered depends on the block. What its curves
-            // do there is not to be heard in where the item starts.
+            // The chain is entered before what it plays comes to the item, by its latency. What its
+            // curves do there is not to be heard in where the item starts.
             for (Stage& st : tc.chain)
                 st.levels.eachCurve([&](Automation& a) { a.begins = tc.start - n.itemShift; });
         }

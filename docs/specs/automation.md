@@ -273,13 +273,9 @@ A plug-in may keep an offset across a reset, so the plan remembers what it sent 
 
 ### FX of a take
 
-A take's chain runs ahead of its track, so the edge lines up with the chain. Two consequences:
-
-- **The chain starts one grid step before the item or clip**, whether it is modulated or not. The first sample
-  heard then already has the right value at every block size. A plug-in that smooths its parameters still
-  depends on the block size there, since the chain's start does.
-- **On a channel with a modulated clip chain, launches need 32 samples more notice.** A press that close to
-  the boundary takes the next one.
+A take's chain runs ahead of its track, so the edge lines up with the chain. The chain starts with the item or the
+clip, and in its first frame it is sent every modulated parameter, on the grid or not. So the first sample heard
+already has the right value, and what a plug-in makes of it by smoothing is the same at every block size.
 
 A route into a take that does not play (not the active one, or on a muted item) stays an edge for order but
 carries nothing, and `modulation.list` says `inert: "take"`. Activating another take can therefore change the

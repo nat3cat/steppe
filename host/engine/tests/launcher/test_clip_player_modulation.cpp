@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Modulation routes into a clip's take chain (ADR-0096; automation.md,
-// "Clip chains: two switches"): the incoming clip's chain is entered one grid
-// interval before its input reaches the anchor, so a route moves it from its
-// first frame at any block size, and that early entry changes nothing else:
-// the input switch stays where it was.
+// Modulation routes into a clip's take chain (ADR-0096; automation.md, "FX of
+// a take"): the incoming clip's chain starts with its input, and a route moves
+// it from that frame on at any block size. The route changes nothing else.
 #include <supple/test/result.h>
 #include <cmath>
 
@@ -69,12 +67,11 @@ double gainAt(double clapOffset) {
 }  // namespace
 
 TEST_CASE("a modulated clip chain: a MIDI clip's switch ends its notes where it did") {
-    // Two MIDI clips, each playing through a sine and a gain in its take
-    // chain; a route (disabled: it moves nothing) into the second's gain
-    // makes tr_1 a node with a modulated clip chain. The switch from the
-    // first to the second must end the first's notes at the switch, not a
-    // grid interval before it: the output equals the same launches with no
-    // route at all, at any block size.
+    // Two MIDI clips, each playing through a sine, a gain and a tremolo
+    // counted from its reset in its take chain, and a route (disabled: it
+    // moves nothing) into the second's gain. The switch from the first to the
+    // second ends the first's notes and starts the second's plug-ins where it
+    // does with no route at all, at any block size.
     Project p;
     modulators(p);
     p.run("clip.add", R"({"track": "tr_1", "scene": "sc_1", "notation": "voice a; 1: C3:w"})");
@@ -83,6 +80,7 @@ TEST_CASE("a modulated clip chain: a MIDI clip's switch ends its notes where it 
     for (const char* clip : {"cl_1", "cl_2"}) {
         takeFx(p, clip, "com.suppleaudio.test.sine");
         gain = takeFx(p, clip, "com.suppleaudio.test.gain");  // cl_2's last
+        takeFx(p, clip, "com.suppleaudio.test.tremolo");
     }
     const std::vector<LaunchLogEntry> log = {launch(kBeat + 5, "cl_1"),
                                              launch(3 * kBeat + 11, "cl_2"),
@@ -132,8 +130,7 @@ TEST_CASE("a modulated clip chain: relaunching the playing audio clip leaves no 
 TEST_CASE("a route into a clip's take FX moves it from the launch's first frame") {
     // A clip of constant 0.5 through the gain at -6 dB, launched off the
     // 32-frame grid: the route's offset (Transport playing x -0.25) is on
-    // the plug-in from the anchor itself, at every block size, because the
-    // chain was entered at the grid point before it. The launch fades in
+    // the plug-in from the anchor itself, at every block size. The launch fades in
     // over 5 ms, so its first frames are compared with the same launch
     // unrouted: the ratio is the route's from the first frame that sounds.
     Project p;
@@ -215,10 +212,9 @@ std::string halfClip(Project& p, const char* scene, double depth) {
 TEST_CASE("a modulated clip chain launched live plays as the replay of its log" *
           doctest::description("rt")) {
     // An audio clip launched live on an off-grid bar and relaunched a bar
-    // later: the executors deliver the chain's entry a grid interval before
-    // the switch (launch_queue.cpp, preenter), and the replay of their own
-    // log has it at the same frame, so real time equals the offline render,
-    // in both executors, at 128 and 512.
+    // later: the replay of the executors' own log starts the chain at the same
+    // frame, so real time equals the offline render, in both executors, at 128
+    // and 512.
     Project p;
     modulators(p);
     offGrid(p);
@@ -248,10 +244,8 @@ TEST_CASE("a modulated clip chain launched live plays as the replay of its log" 
 TEST_CASE("a modulated MIDI clip switch plays live as the replay of its log" *
           doctest::description("rt")) {
     // cl_1 to cl_2, each through a sine and a gain, a route on cl_2's gain:
-    // the switch keeps its two moments live (the entry, then the input) as
-    // the replay does. At 112 BPM bars 2 and 3 (102857, 205714) are off the
-    // block grid, and each clip's first note sounds (their anchors round
-    // down).
+    // the switch is live where the replay has it. At 112 BPM bars 2 and 3 (102857, 205714) are off
+    // the block grid, and each clip's first note sounds (their anchors round down).
     Project p;
     modulators(p);
     p.run("tempo.set", R"({"points": [{"beat": 0, "bpm": 112}]})");
@@ -319,28 +313,28 @@ TEST_CASE("a render without launches keeps a node's item-chain route live") {
 namespace {
 
 // A live run at block 32 that launches cl_1 on the next bar and pauses in the
-// block after its clip chain's entry (one grid interval before the switch),
-// before the switch's block; it plays again 300 cycles later and the launch,
-// not heard, is placed again. With `seekTo` (song samples) it seeks there
-// instead, playing on.
-struct StoppedEntry {
+// block after the one in which its clip chain's input has taken it, before the
+// switch's block; it plays again 300 cycles later and the launch, not heard, is
+// placed again. With `seekTo` (song samples) it seeks there instead, playing on.
+struct StoppedEarly {
     std::vector<float> out;
     std::uint32_t latency = 0;
     std::int64_t paused = 0, resumed = 0;  // cycles
     std::int64_t from = 0;                 // the song sample it went on from
     std::vector<LaunchLogEntry> log;
     std::uint64_t epochBefore = 0, misses = 0, errors = 0;
-    // tr_1's node holds the chain's entry just before the stop, and after
+    // The launch is on its way to tr_1's node just before the stop, and after
     // it (stopped, its take-back done).
-    bool entryBefore = false, entryAfter = true;
+    bool comingBefore = false, comingAfter = true;
 };
-bool holdsEntry(const Engine& engine) {
+const detail::Node& firstTrack(const Engine& engine) {
     for (const detail::Node& n : EngineTestAccess::latestPlan(engine).nodes)
-        if (n.id == id("tr_1")) return n.launch.entry.on;
-    return false;
+        if (n.id == id("tr_1")) return n;
+    FAIL("tr_1 isn't played");
+    std::abort();
 }
-StoppedEntry stoppedAtEntry(const model::Session& s, const fs::path& dir,
-                            const EngineOptions& options, std::int64_t seekTo = -1) {
+StoppedEarly stoppedEarly(const model::Session& s, const fs::path& dir,
+                          const EngineOptions& options, std::int64_t seekTo) {
     constexpr std::uint32_t kBlock = 32;
     const std::int64_t frames = 48000 * 6;
     InstancePool pool = makePool();
@@ -364,25 +358,25 @@ StoppedEntry stoppedAtEntry(const model::Session& s, const fs::path& dir,
     const LaunchRequest first = request("tr_1", "cl_1");
     const auto placed =
         requireValue(engine.launch(std::span(&first, 1), model::LaunchQuantize::Bar));
-    // The entry's block (32 frames, a grid interval, before the switch),
-    // then stop: the switch's block has not run.
-    const std::int64_t entry = (placed.stream - 32) / kBlock;
-    REQUIRE(entry < placed.stream / kBlock);
-    StoppedEntry out;
-    out.paused = entry + 1;
+    // The block in which its input takes it, then stop: the switch's has not run.
+    const detail::Node& track = firstTrack(engine);
+    const std::int64_t at = placed.stream + track.timelineShift, taken = at - track.launchLead;
+    REQUIRE(taken / kBlock < at / kBlock);
+    StoppedEarly out;
+    out.paused = taken / kBlock + 1;
     run(out.paused);
-    out.entryBefore = holdsEntry(engine);
+    out.comingBefore = firstTrack(engine).launch.next.on;
     out.epochBefore = EngineTestAccess::epoch(engine);
     if (seekTo >= 0) {
         engine.seek(double(seekTo) / 48000);
         out.resumed = done;
         out.from = seekTo;
         run(done + 1);
-        out.entryAfter = holdsEntry(engine);
+        out.comingAfter = firstTrack(engine).launch.next.on;
     } else {
         engine.pause();
         run(done + 300);
-        out.entryAfter = holdsEntry(engine);
+        out.comingAfter = firstTrack(engine).launch.next.on;
         engine.play();
         out.resumed = done;
         out.from = out.paused * kBlock;
@@ -413,118 +407,47 @@ std::vector<float> mixFrom(Project& p, const model::Session& s, double start, st
 
 }  // namespace
 
-TEST_CASE("a stop between a modulated clip chain's entry and its switch takes the entry back" *
-          doctest::description("rt")) {
-    // cl_1 (constant 0.5 through a gain, routed) launched on an off-grid
-    // bar; the transport paused after the chain's entry, before its switch.
-    // The switch was not heard, so the launch is taken back with its entry
-    // (the undo record carries the entry's state) and placed again while
-    // stopped, so it applies at the play start (unquantized, as any launch
-    // placed while stopped): nothing of the first launch is left coming in.
-    // With the route disabled the output equals the same run with no route
-    // (the entry moves nothing), in both executors, and the two executors
-    // agree; with it enabled, the resumed epoch plays as its log replays.
-    // Without the record's entry, the stale entry stayed on the node.
-    Project p;
-    modulators(p);
-    offGrid(p);
-    halfClip(p, "sc_1", -0.25);  // cl_1, mr_1
-    const model::Session routed = p.app->head();
-    p.run("modulation.set", R"({"modulation": "mr_1", "enabled": false})");
-    const model::Session disabled = p.app->head();
-    p.run("modulation.remove", R"({"modulation": "mr_1"})");
-    const model::Session plain = p.app->head();
-    std::vector<float> withOut[2];
-    std::uint32_t latency[2] = {0, 0};
-    std::string logs[2];
-    for (const bool ahead : {false, true}) {
-        const EngineOptions options = ahead ? EngineOptions{.workers = 0} : kInCallback;
-        INFO(std::string(ahead ? "anticipative" : "in-callback"));
-        const StoppedEntry with = stoppedAtEntry(disabled, p.app->projectDir(), options);
-        const StoppedEntry without = stoppedAtEntry(plain, p.app->projectDir(), options);
-        CHECK(with.errors == 0);
-        CHECK(with.misses == 0);
-        // The entry was made (in-callback: the renderer had switched
-        // already) and is taken back with its record: the stale entry would
-        // run the chain entered on silence (inaudible through this memoryless
-        // gain, so checked on the node).
-        if (!ahead) CHECK(with.entryBefore);
-        CHECK_FALSE(with.entryAfter);
-        // Logged once, in the new epoch: placed again.
-        std::size_t before = 0, after = 0;
-        for (const LaunchLogEntry& e : with.log)
-            (e.epoch <= with.epochBefore ? before : after) += e.clip == id("cl_1");
-        INFO(describe(with.log));
-        CHECK(before == 0);
-        CHECK(after == 1);
-        CHECK(describe(with.log) == describe(without.log));
-        CHECK(
-            std::any_of(without.out.begin(), without.out.end(), [](float v) { return v != 0.0f; }));
-        INFO(differences(with.out, 0, without.out, with.out.size()));
-        CHECK(with.out == without.out);
-        withOut[ahead] = with.out;
-        latency[ahead] = with.latency;
-        logs[ahead] = describe(with.log);
-        // Routed: the resumed epoch as its own log replays, from where it
-        // went on (the frame it paused at), for two seconds.
-        const StoppedEntry live = stoppedAtEntry(routed, p.app->projectDir(), options);
-        std::vector<LaunchLogEntry> resumed;
-        for (const LaunchLogEntry& e : live.log)
-            if (e.epoch > live.epochBefore) resumed.push_back(e);
-        REQUIRE(resumed.size() == 1);
-        const std::size_t n = 96000;
-        const auto offline = mixFrom(p, routed, double(live.paused * 32) / 48000, n, resumed);
-        const std::size_t at = live.latency + std::size_t(live.resumed * 32);
-        INFO("routed, the resumed epoch against its log's replay: " << differences(live.out, at,
-                                                                                   offline, n));
-        CHECK(maxDiff(live.out, at, offline, n) == 0.0);
-    }
-    // The executors agree (but the last render-ahead span).
-    const std::size_t whole = withOut[0].size() - 4096 - std::max(latency[0], latency[1]);
-    const std::vector<float> reference(withOut[0].begin() + latency[0],
-                                       withOut[0].begin() + latency[0] + whole);
-    INFO(differences(withOut[1], latency[1], reference, whole));
-    CHECK(maxDiff(withOut[1], latency[1], reference, whole) == 0.0);
-    CHECK(logs[1] == logs[0]);
-}
-
 TEST_CASE(
-    "a seek between a modulated clip chain's entry and its switch takes the entry back, "
-    "heard through a chain counted from reset" *
+    "a stop or a seek between a clip chain's input and its switch takes the launch back, in both "
+    "executors" *
     doctest::description("rt")) {
-    // As the stop test, but a seek while playing (to song sample 24000, on
-    // the grid): playing goes on, so an entry left on the node would keep the
-    // chain entered, not reset, until the launch placed again enters it; a
-    // memoryless gain cannot show that, so cl_1's chain also holds a tremolo
-    // counted from reset. The epoch after the seek plays as its log replays,
-    // on both executors (without the record's entry the in-callback epoch
-    // differed in 95883 of 96000 frames).
+    // cl_1 (constant 0.5 through a routed gain, a latent one and a tremolo
+    // counted from its reset) launched on an off-grid bar; the transport paused,
+    // or sought to song sample 24000 while playing, after the chain's input has
+    // taken the clip and before its switch. The switch was not heard, so the
+    // launch is taken back (the undo record carries what is on its way) and
+    // placed again: nothing of the first is left coming in, which would keep the
+    // chain running, not reset, until the second. What plays then is its log's
+    // replay, for two seconds.
     Project p;
     modulators(p);
     offGrid(p);
     halfClip(p, "sc_1", -0.25);  // cl_1, mr_1
+    auto latent = j(R"({"patch": {"params": {"latency": "short"}}})");
+    latent["fx"] = takeFx(p, "cl_1", "com.suppleaudio.test.gain");
+    p.runArgs("fx.patch.merge", latent);
     (void)takeFx(p, "cl_1", "com.suppleaudio.test.tremolo");
     const model::Session s = p.app->head();
-    for (const bool ahead : {false, true}) {
-        INFO(std::string(ahead ? "anticipative" : "in-callback"));
-        const StoppedEntry live = stoppedAtEntry(
-            s, p.app->projectDir(), ahead ? EngineOptions{.workers = 0} : kInCallback, 24000);
-        CHECK(live.errors == 0);
-        CHECK(live.misses == 0);
-        CHECK_FALSE(live.entryAfter);
-        std::vector<LaunchLogEntry> resumed;
-        for (const LaunchLogEntry& e : live.log)
-            if (e.epoch > live.epochBefore) resumed.push_back(e);
-        INFO(describe(live.log));
-        REQUIRE(resumed.size() == 1);
-        const std::size_t n = 96000;
-        const auto offline = mixFrom(p, s, double(live.from) / 48000, n, resumed);
-        const std::size_t at = live.latency + std::size_t(live.resumed * 32);
-        CHECK(std::any_of(offline.begin(), offline.end(), [](float v) { return v != 0.0f; }));
-        INFO("the epoch after the seek against its log's replay: " << differences(live.out, at,
-                                                                                  offline, n));
-        CHECK(maxDiff(live.out, at, offline, n) == 0.0);
-    }
+    for (const std::int64_t seekTo : {std::int64_t{-1}, std::int64_t{24000}})
+        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+            INFO("seek to " << seekTo << ", anticipative " << options.anticipative);
+            const StoppedEarly live = stoppedEarly(s, p.app->projectDir(), options, seekTo);
+            CHECK(live.errors == 0);
+            CHECK(live.misses == 0);
+            // (The renderer has switched already.)
+            if (!options.anticipative) CHECK(live.comingBefore);
+            CHECK_FALSE(live.comingAfter);
+            // Logged once, in the new epoch: placed again.
+            INFO(describe(live.log));
+            REQUIRE(live.log.size() == 1);
+            CHECK(live.log[0].epoch > live.epochBefore);
+            const std::size_t n = 96000;
+            const auto offline = mixFrom(p, s, double(live.from) / 48000, n, live.log);
+            const std::size_t at = live.latency + std::size_t(live.resumed * 32);
+            CHECK(std::any_of(offline.begin(), offline.end(), [](float v) { return v != 0.0f; }));
+            INFO(differences(live.out, at, offline, n));
+            CHECK(maxDiff(live.out, at, offline, n) == 0.0);
+        }
 }
 
 namespace {
@@ -637,13 +560,12 @@ bool takeRunStartsConsumed(const Engine& engine) {
 }  // namespace
 
 TEST_CASE(
-    "an item's modulated take chain entered while playing is sent its routes on the grid before "
-    "its onset and plays as offline; a take chain that does not run consumes a run's start" *
+    "an item's modulated take chain entered while playing is sent its routes at its onset and "
+    "plays as offline; a take chain that does not run consumes a run's start" *
     doctest::description("rt")) {
     // At 113 BPM the item on bar 3 starts off the grid (song sample 203894).
-    // Its chain is entered one grid interval before its onset, so the grid
-    // point before the onset is in a block it runs and the onset is routed,
-    // live and offline alike, in both executors. Before the onset, the item's
+    // Its chain starts at its onset, which is routed, live and offline alike, in
+    // both executors. Before the onset, the item's
     // chain and the idle clip cl_1's chain do not run: each consumes the run's
     // start a play start or a seek gives it (skipModulation), so a chain that
     // first runs in a plan an adoption brings keeps to the grid (no test

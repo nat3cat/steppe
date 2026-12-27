@@ -183,20 +183,23 @@ TEST_CASE("a plug-in that rests hears that the song starts, and its tempo" *
 // is told on the way.
 namespace {
 
-enum class Where : std::uint8_t { Strip, Rack, Loop };  // Loop: in a rack, on a cable to itself
+// Loop: in a rack, on a cable to itself. Take, Clip: on the take of an item or of a clip.
+enum class Where : std::uint8_t { Strip, Rack, Loop, Take, Clip };
 
 std::string nameOf(Where where) {
-    return where == Where::Strip ? "strip" : where == Where::Rack ? "rack" : "rack's feedback loop";
+    constexpr std::array names{"strip", "rack", "rack's feedback loop", "take", "clip"};
+    return names[std::size_t(where)];
 }
 
 struct Song {
     engine_fixture::ProcessTempDir folder{"supple-rests-", true};
     model::EditTxn t{model::Session::create(model::Project::linear()), 1};
-    Id track, fx;
+    Id track, fx, clip;
     model::Session s;
+    Where where;
 
     // The edge fixture in `mode`, in which its `bytes` say how it rests.
-    Song(Where where, std::array<std::uint8_t, 4> bytes, bool bridged = false) {
+    Song(Where place, std::array<std::uint8_t, 4> bytes, bool bridged = false) : where(place) {
         track = engine_fixture::addChannel(t);
         model::FxInstance x;
         x.plugin.id = "com.suppleaudio.test.edge";
@@ -206,6 +209,10 @@ struct Song {
                   std::make_shared<const model::Blob>(model::Blob{{bytes.begin(), bytes.end()}}));
         if (where == Where::Strip) {
             fx = engine_fixture::addFx(t, track, x);
+            return;
+        }
+        if (where == Where::Take || where == Where::Clip) {
+            fx = t.create(x);
             return;
         }
         // The track plays into the rack, which another strip hears.
@@ -245,9 +252,22 @@ struct Song {
         const Id route = t.create(listen);
         t.modify<model::Track>(heard, [&](model::Track& strip) { strip.record.input = route; });
     }
-    void item(model::Take take, double beats) {
+    void item(model::Take take, double beats, double position = 0) {
+        if (where == Where::Take || where == Where::Clip) take.chain = {fx};
+        if (where == Where::Clip) {
+            model::Clip loop;
+            loop.track = track;
+            loop.scene = t.create(model::Scene{"A", "", 0});
+            loop.kind = model::ClipKind::Audio;
+            loop.length = beats / 2;
+            loop.activeTake = t.create(take);
+            loop.takes = {*loop.activeTake};
+            clip = t.create(loop);
+            return;
+        }
         model::Item item;
         item.track = track;
+        item.position = position;
         item.length = beats;
         item.activeTake = t.create(take);
         item.takes = {*item.activeTake};
@@ -263,8 +283,8 @@ struct Song {
         take.source = t.create(src);
         item(take, beats);
     }
-    // A short sound at each of these frames.
-    void sounds(const std::vector<std::size_t>& at, std::size_t frames) {
+    // A short sound at each of these frames of an item at `position`.
+    void sounds(const std::vector<std::size_t>& at, std::size_t frames, double position = 0) {
         audio::AudioData sound;
         sound.sampleRate = 48000;
         sound.channels.assign(2, std::vector<float>(frames));
@@ -278,7 +298,7 @@ struct Song {
         model::Take take;
         take.source =
             t.create(model::MediaSource{"sounds.wav", "", "wav", 48000, 2, std::int64_t(frames)});
-        item(take, double(frames) / 24000);
+        item(take, double(frames) / 24000, position);
     }
     // It hears the first device's inputs too, which are silent.
     void monitored() {
@@ -310,6 +330,7 @@ struct Played {
     std::vector<std::vector<float>> channels;
     std::size_t calls = 0;
     std::uint32_t late = 0;  // than a render, by the latency
+    std::vector<LaunchLogEntry> launches;
 };
 
 Played played(
@@ -330,6 +351,16 @@ Played played(
     };
     if (how) {
         how(engine, run);
+    } else if (song.clip.n) {
+        LaunchRequest launch;
+        launch.track = song.track;
+        launch.clip = song.clip;
+        engine.play();
+        run(4096);
+        REQUIRE(engine.launch({&launch, 1}, model::LaunchQuantize::Beat));
+        run(frames - 4096);
+        engine.service();
+        out.launches = engine.launchLog();
     } else {
         engine.play();
         run(frames);
@@ -491,6 +522,14 @@ TEST_CASE("when a plug-in rests doesn't depend on the blocks it is played in" *
         {.what = "at another playrate", .rate = true},
         {.what = "in a rack", .where = Where::Rack},
         {.what = "in a loop of cables", .where = Where::Loop},
+        {.what = "on a take", .where = Where::Take},
+        {.what = "on a take, oversampled",
+         .where = Where::Take,
+         .set = [](model::FxInstance& x) { x.oversampling = 2; }},
+        {.what = "on a take, in a bridge", .where = Where::Take, .bridged = true},
+        {.what = "on a take at another playrate", .where = Where::Take, .rate = true},
+        {.what = "on a clip", .where = Where::Clip},
+        {.what = "on a clip at another playrate", .where = Where::Clip, .rate = true},
     };
     for (const Case& x : cases)
         for (const auto& [answer, hundreds] : {std::pair{CLAP_PROCESS_CONTINUE_IF_NOT_QUIET, 0},
@@ -502,7 +541,9 @@ TEST_CASE("when a plug-in rests doesn't depend on the blocks it is played in" *
             CAPTURE(hundreds);
             Song song(x.where, {26, std::uint8_t(answer), std::uint8_t(hundreds), 0}, x.bridged);
             song.t.modify<model::FxInstance>(song.fx, x.set);
-            song.sounds({1000, 90001, 201234}, kSong);
+            // A take begins between two blocks and two grid points, as a clip does, launched on a
+            // beat.
+            song.sounds({1000, 90001, 201234}, kSong, x.where == Where::Take ? .8135 : 0);
             if (x.tempo) {
                 song.t.create(model::TempoPointObj{3.21, 90, false});
                 song.t.create(model::TempoPointObj{5, 90, true});
@@ -516,11 +557,14 @@ TEST_CASE("when a plug-in rests doesn't depend on the blocks it is played in" *
                 song.t.create(rate);
             }
             song.done();
+            const auto launches = played(song, true, kEither[0], 48000).launches;
+            CHECK(launches.size() == (x.where == Where::Clip ? 1 : 0));
             const auto render = [&](bool rests, std::uint32_t block) {
                 InstancePool pool = makePool();
                 OfflineSettings settings;
                 settings.endSeconds = double(kSong) / 48000;
                 settings.blockSize = block;
+                settings.launches = launches;
                 settings.projectDir = song.folder.path;
                 return requireValue(renderOffline(song.resting(rests), pool, settings))
                     .audio.channels;
@@ -536,6 +580,9 @@ TEST_CASE("when a plug-in rests doesn't depend on the blocks it is played in" *
                     CAPTURE(options.anticipative);
                     CAPTURE(block);
                     const Played live = played(song, true, options, kSong, block);
+                    REQUIRE(live.launches.size() == launches.size());
+                    for (std::size_t i = 0; i < launches.size(); ++i)
+                        CHECK(live.launches[i].runningFrame == launches[i].runningFrame);
                     const std::size_t frames = std::min(offline[0].size(), kSong) - live.late;
                     for (const std::size_t side : {0u, 1u})
                         CHECK(maxDiff(live.channels[side], live.late, offline[side], frames) == 0);

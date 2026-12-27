@@ -1243,10 +1243,8 @@ void dropClipChains(Plan& p) {
         me.takeChain = me.takeStage = -1;
         me.unplayed = true;
     }
-    for (Node& n : p.nodes) {
+    for (Node& n : p.nodes)
         std::erase_if(n.takeChains, [](const TakeChain& tc) { return tc.clipChain; });
-        n.modClipChain = false;
-    }
     p.instances.clear();
     for (const Node& n : p.nodes)
         forEachStage(n, [&](const Stage& st) {

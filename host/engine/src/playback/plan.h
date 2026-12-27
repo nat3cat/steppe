@@ -384,11 +384,6 @@ struct Node {
     // The most latency among its clips' chains: how early a launch reaches
     // them (NodeLaunch::next).
     std::int64_t launchLead = 0;
-    // A route edge into a stage of one of its clip chains, enabled or not,
-    // decided at compile: the incoming clip's chain is entered
-    // (NodeLaunch::entry) and runs on silence until its input switches, so its
-    // first grid point falls before the onset at any block size.
-    bool modClipChain = false;
     // carryLaunch returned it to the arrangement at this adoption (its clip
     // lost): the adopting executor acks it once and clears it.
     bool launchReturned = false;

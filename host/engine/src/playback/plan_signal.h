@@ -196,6 +196,11 @@ struct ChainAudio {
         pair.clear(n);
         for (auto& x : more) std::fill_n(x.begin(), n, 0.0f);
     }
+    // Without its first `skipped` frames: the `n` behind them come to its start.
+    void skip(std::uint32_t skipped, std::uint32_t n) const SUPPLE_RT {
+        for (int c = 0; skipped > 0 && c < channels(); ++c)
+            std::copy(channel(c) + skipped, channel(c) + skipped + n, channel(c));
+    }
 };
 
 }  // namespace supple::engine::detail

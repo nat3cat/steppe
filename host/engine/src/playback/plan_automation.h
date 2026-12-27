@@ -81,6 +81,9 @@ struct Curve {
 struct SongClock {
     std::int64_t pos = 0, playhead = 0, grid = 0;
     bool playing = true;
+    // How far behind the start of its node's block this one starts: what modulation has worked out
+    // for that (ModEdge::values) begins there.
+    std::uint32_t skipped = 0;
     // Of a take's chain, whose input comes to a loop's next pass ahead of the song (processTake).
     // In frames [over, again) of the device its item is over in this pass, so what it plays is for
     // the next: past the item's `end`, its curves have what they have at the loop's `start`, both
@@ -99,6 +102,7 @@ struct SongClock {
         SongClock part = *this;
         part.pos += frames;
         part.grid += frames;
+        part.skipped += frames;
         return part;
     }
 };

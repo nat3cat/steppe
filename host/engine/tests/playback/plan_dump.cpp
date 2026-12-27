@@ -556,20 +556,19 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   preFader, post, postKey, preFxMore, rackInput, events, nextEvent,
                                   chase, chasing, held, releaseHeld, releaseLive, releaseSong,
                                   controls, ownControls, clips, takeChains, players, retiring,
-                                  launch, launchUndos, launchLead, modClipChain, launchReturned,
-                                  skipLive, launchFadeFrames, arrangementGain, arrangementGains,
-                                  launchBuf, launchReaders, launchSpares, launchWarm, clipVoices,
-                                  clipWindow, postItems, itemShift, items, mix, silent, dropItems,
-                                  heard, chainEnd, inputEnd, printSteps, cutsItems, itemTails,
-                                  itemSteps, sounding, noteTarget, volumeDb, pan, staticGain,
-                                  panSettings, panCache, type, mute, master, decodeInput,
-                                  phaseInvert, mono, utility, soloSilenced, postKeyed, postLinked,
-                                  stageSlot, decoder, encoder, fader, keyEncoder, keyFader,
-                                  monitorInputs, tapeAuto, midiIn, liveHeld, live, autoVolume,
-                                  autoPan, autoMute, autoWidth, autoPanLeft, autoPanRight,
-                                  autoPanBoost, holdWidth, holdPanLeft, holdPanRight, holdPanBoost,
-                                  holdVolume, holdPan, vcas, postLink, played, meterSlot,
-                                  meterGeneration, meterPeak, meterSumSq] = n;
+                                  launch, launchUndos, launchLead, launchReturned, skipLive,
+                                  launchFadeFrames, arrangementGain, arrangementGains, launchBuf,
+                                  launchReaders, launchSpares, launchWarm, clipVoices, clipWindow,
+                                  postItems, itemShift, items, mix, silent, dropItems, heard,
+                                  chainEnd, inputEnd, printSteps, cutsItems, itemTails, itemSteps,
+                                  sounding, noteTarget, volumeDb, pan, staticGain, panSettings,
+                                  panCache, type, mute, master, decodeInput, phaseInvert, mono,
+                                  utility, soloSilenced, postKeyed, postLinked, stageSlot, decoder,
+                                  encoder, fader, keyEncoder, keyFader, monitorInputs, tapeAuto,
+                                  midiIn, liveHeld, live, autoVolume, autoPan, autoMute, autoWidth,
+                                  autoPanLeft, autoPanRight, autoPanBoost, holdWidth, holdPanLeft,
+                                  holdPanRight, holdPanBoost, holdVolume, holdPan, vcas, postLink,
+                                  played, meterSlot, meterGeneration, meterPeak, meterSumSq] = n;
     d.put(a, "id", n.id);
     d.put(a, "type", n.type);
     d.put(a, "master", n.master);
@@ -608,8 +607,6 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
     }
     // Its clip chains' lead; what is on its way is state.
     d.put(a, "launchLead", n.launchLead);
-    // Whether its launches enter a modulated clip chain early.
-    d.put(a, "modClipChain", n.modClipChain);
     // Its readers on the playrate path: whether the plan made them.
     d.put(a, "launchReaders", n.launchReaders[0].state != nullptr);
     // A pitch-keeping plan's warm-up lead; the warm-up is state.

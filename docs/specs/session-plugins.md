@@ -66,7 +66,8 @@ the scan that is running.
   anything for as long, and wakes at the very frame at which something comes. Its calls end there and behind the last
   frame at which it hears something (`processOrRest` in `host/engine/src/playback/plan_stage.cpp`). That is as exact
   as its own answer: one that depends on how long its calls are can still differ by a multiple. On a take it starts over
-  with the block in which the item begins, so there its oscillators depend on the block size, resting or not.
+  with the frame at which the item or the clip begins in what it hears, wherever that is in a block (`ItemRun` in
+  `host/engine/src/playback/plan_takes.cpp`), so its oscillators are the same there as well.
   What it plays meanwhile is silence, mixed like its sound (`host/engine/tests/plugins/test_resting_plugins.cpp`). The
   [stock plug-ins](stock-plugins.md#what-all-of-them-promise) answer `SLEEP`; VST3 has no such answer.
 - **Restarting.** One plan leaves it out and the next has it back

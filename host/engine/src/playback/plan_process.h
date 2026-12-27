@@ -99,9 +99,9 @@ void forgetPasses(Plan& p, NodeClass cls) SUPPLE_RT;
 // before its first block.
 void startModulationRun(Plan& p) SUPPLE_RT;
 // One stage's modulation events for a block (plan_process.cpp): after its
-// automation, at each point of the absolute grid, on which it starts at `from`
-// (SongClock::grid); `origin` is the plan's first sample. Exposed for tests.
-void modulateStage(Plan& p, Stage& st, std::int64_t from, std::uint32_t n, std::int64_t origin,
+// automation, at each point of the absolute grid (SongClock::grid); `origin` is
+// the plan's first sample. Exposed for tests.
+void modulateStage(Plan& p, Stage& st, const SongClock& song, std::uint32_t n, std::int64_t origin,
                    const void* self, std::vector<host::Event>* sortScratch = nullptr) SUPPLE_RT;
 // The device output for `k` frames (ADR-0056): every output master's main
 // pair at its channels (taps beyond `width` are skipped), the rest silent.

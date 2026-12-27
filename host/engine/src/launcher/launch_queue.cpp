@@ -274,12 +274,10 @@ void LaunchQueue::reachEarly(LaunchSlot& slot, const SlotView& v, const Pass& x)
     forEachTarget(x.p, x.cls, v.track, [&](Node& n, NotesFeed* feed) {
         if (feed || v.lackedBy(n)) return;
         const SwitchFrames f = v.frames(n, feed, v.target);
-        const bool enter = f.entry == x.stream, chain = f.chain == x.stream,
-                   warm = f.warm == x.stream;
-        if (!enter && !chain && !warm) return;
+        const bool chain = f.chain == x.stream, warm = f.warm == x.stream;
+        if (!chain && !warm) return;
         if (LaunchUndo* undo = noteUndo(slot, n, -1, key, x)) undo->early = true;
         const LaunchAction a = v.on(n);
-        if (enter) preenter(n, a, key);
         if (chain) prelaunch(n, a, key);
         if (warm) prewarm(n, a, v.target, key);
     });

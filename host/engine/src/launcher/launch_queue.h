@@ -380,7 +380,7 @@ class LaunchQueue {
     // A launch applied in an epoch before `x`'s: its targets `x` had not
     // switched there.
     void switchInherited(LaunchSlot& slot, const SlotView& v, const Pass& x) SUPPLE_RT;
-    // Its early halves due at `x`'s frame (prelaunch, preenter, prewarm).
+    // Its early halves due at `x`'s frame (prelaunch, prewarm).
     void reachEarly(LaunchSlot& slot, const SlotView& v, const Pass& x) SUPPLE_RT;
     // Switches `x`'s targets whose frame `when` accepts, and acknowledges it.
     // `relocated`: they play by their phase from here.

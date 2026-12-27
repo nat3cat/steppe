@@ -606,8 +606,6 @@ void compileModulations(Plan& p, const Session& s, const std::map<Id, std::size_
                         }
                 }
                 me.unplayed = me.takeChain < 0;
-                if (me.takeChain >= 0 && chains[static_cast<std::size_t>(me.takeChain)].clipChain)
-                    p.nodes[me.to].modClipChain = true;  // its launches enter early
             }
         } else if (s.tracks.contains(*target) && s.tracks.find(*target)->freeze) {
             me.inert = true;  // a frozen track's routes are inert

@@ -205,7 +205,7 @@ class OfflineRender {
     // A launch of the log at a node (NodeLaunch): with its early halves, or a
     // rack Notes feed's.
     struct Switch {
-        enum class What : std::uint8_t { Enter, Input, Warm, Launch };
+        enum class What : std::uint8_t { Input, Warm, Launch };
         std::int64_t at = 0;
         std::size_t node = 0;
         LaunchAction action;
@@ -671,8 +671,7 @@ std::vector<OfflineRender::Switch> OfflineRender::switches() const {
                 if (action.player < 0) continue;
             }
             const SwitchFrames frames = switchFrames(node, kind, action.player, at);
-            for (const auto [frame, what] : {std::pair{frames.entry, Switch::What::Enter},
-                                             std::pair{frames.chain, Switch::What::Input},
+            for (const auto [frame, what] : {std::pair{frames.chain, Switch::What::Input},
                                              std::pair{frames.warm, Switch::What::Warm},
                                              std::pair{frames.at, Switch::What::Launch}})
                 if (frame != SwitchFrames::kNone)
@@ -702,8 +701,6 @@ void OfflineRender::apply(const Switch& s) {
         return;
     }
     switch (s.what) {
-        case Switch::What::Enter:
-            return detail::preenter(node, s.action);
         case Switch::What::Input:
             return detail::prelaunch(node, s.action);
         case Switch::What::Warm:

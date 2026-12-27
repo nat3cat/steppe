@@ -233,7 +233,7 @@ void launchedRuns(const Plan& p, const Node& n, const Window& w, Visit&& visit) 
         play(n.retiring[static_cast<std::size_t>(L.fadePlayer)], L.fadeAnchorSample,
              L.fadeUnanchored,
              L.fadeStart == kFadeAtNext ? INT64_MAX : L.fadeStart + n.launchFadeFrames);
-    for (const PendingSwitch* early : {&n.launch.next, &n.launch.entry, &n.launch.warm})
+    for (const PendingSwitch* early : {&n.launch.next, &n.launch.warm})
         if (early->on && early->action.kind == LaunchState::Kind::Clip && early->action.player >= 0)
             play(n.players[static_cast<std::size_t>(early->action.player)],
                  early->action.anchorSample, false, INT64_MAX);

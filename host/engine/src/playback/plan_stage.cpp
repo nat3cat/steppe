@@ -98,7 +98,7 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
         for (std::uint32_t k = 0; k < ln.modCount; ++k) {
             const ModEdge& me = p->modEdges[st.laneModRoutes[ln.modFirst + k]];
             held = held || p->nodes[me.from].rack->modStale;
-            if (me.enabled) sum += me.values[frame] * me.depth * ln.modRange;
+            if (me.enabled) sum += me.values[song.skipped + frame] * me.depth * ln.modRange;
         }
         if (held) {
             sum = ln.modSum;
@@ -219,7 +219,7 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
 // as it does when the instance or its modulationEpoch() moves. A slot fed
 // by a rack whose modules the other executor still owns sends nothing this
 // block (its Mod Outs hold).
-void modulateStage(Plan& p, Stage& st, std::int64_t from, std::uint32_t n, std::int64_t origin,
+void modulateStage(Plan& p, Stage& st, const SongClock& song, std::uint32_t n, std::int64_t origin,
                    const void* self, std::vector<host::Event>* sortScratch) SUPPLE_RT {
     // A run's start is this block's whatever is sent: a stage with no route
     // yet, or not processing, leaves it, so a route an edit adds later (an
@@ -245,9 +245,9 @@ void modulateStage(Plan& p, Stage& st, std::int64_t from, std::uint32_t n, std::
         in->isolated()
             ? std::min<std::size_t>(st.blockEvents.capacity(), host::Instance::kBridgeBlockEvents)
             : st.blockEvents.capacity();
-    const auto phase =
-        ((from % kAutomationStep + origin % kAutomationStep) % kAutomationStep + kAutomationStep) %
-        kAutomationStep;
+    const auto phase = ((song.grid % kAutomationStep + origin % kAutomationStep) % kAutomationStep +
+                        kAutomationStep) %
+                       kAutomationStep;
     const auto grid = static_cast<std::uint32_t>((kAutomationStep - phase) % kAutomationStep);
     // A run's first frame, then the grid: the plug-in does not keep what it
     // was sent before the locate up to the first grid point (n > 0).
@@ -263,7 +263,7 @@ void modulateStage(Plan& p, Stage& st, std::int64_t from, std::uint32_t n, std::
             for (std::uint32_t k = 0; k < m.count; ++k) {
                 const ModEdge& me = p.modEdges[st.modRoutes[m.first + k]];
                 held = held || p.nodes[me.from].rack->modStale;
-                if (me.enabled) sum += me.values[g] * me.depth * m.range;
+                if (me.enabled) sum += me.values[song.skipped + g] * me.depth * m.range;
             }
             // Telemetry: the sum at every grid point, sent or not (a carried
             // memo may not need to send it again).
