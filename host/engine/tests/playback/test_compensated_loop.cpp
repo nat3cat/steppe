@@ -561,3 +561,51 @@ TEST_CASE("under a playrate a loop's passes end the same where they wait" *
         CHECK(pass == 0.0);
     }
 }
+
+TEST_CASE("a first playrate plays the end of a pass that is still to be heard" *
+          doctest::description("rt")) {
+    // An envelope that is at one everywhere: the song's clock begins, and nothing else changes. The
+    // track waits for 256 frames.
+    model::Session session = songSession(loopedSong(Where::Track));
+    model::EditTxn late(session, session.version + 1);
+    const Id other = engine_fixture::addChannel(late);
+    for (int i = 0; i < 4; ++i)
+        engine_fixture::addFx(late, other, engine_fixture::fxOf("com.suppleaudio.test.gain", true));
+    session = requireValue(late.commit());
+    model::EditTxn t(session, session.version + 1);
+    model::Envelope rate;
+    rate.target = {model::kMaster, "playrate"};
+    rate.points = {{0, 1, model::PointShape::Square}, {100, 1, model::PointShape::Square}};
+    t.create(rate);
+    const auto edited = requireValue(t.commit());
+    constexpr std::int64_t kFrames = 64000;
+    auto pool = makePool();
+    OfflineSettings settings{.startSeconds = 1.0, .endSeconds = 2.5};
+    settings.loop = {1.0, 2.0};
+    const auto want = requireValue(renderOffline(session, pool, settings));
+    for (const EngineOptions& options :
+         {kInCallback, EngineOptions{.renderBlock = 64, .workers = 0}}) {
+        INFO(std::string(nameOf(options)));
+        // Loads the playrate `at` frames into the song; the frame that the clock begins at.
+        const auto rated = [&](Playing& live, std::int64_t at) {
+            live.engine.setLoop(1.0, 2.0, true);
+            live.engine.seek(1.0);
+            live.engine.play();
+            live.run(at);
+            REQUIRE(live.engine.load(edited));
+            return EngineTestAccess::preparedHand(live.engine);
+        };
+        Playing trial(session, options, 64, 0);
+        const std::int64_t ahead = rated(trial, 24000) - 24000;
+        // The loop turns at 48000, and what the track still has to play of the pass is heard until
+        // 48256.
+        for (std::int64_t begins = 48000 - 64; begins <= 48000 + 256; begins += 64) {
+            CAPTURE(begins);
+            Playing live(session, options, 64, kFrames + 8000);
+            CHECK(rated(live, begins - ahead) == begins);
+            live.run(kFrames + 4000 - (begins - ahead));
+            live.engine.service();
+            live.heard(live.began(), want, kFrames);
+        }
+    }
+}
