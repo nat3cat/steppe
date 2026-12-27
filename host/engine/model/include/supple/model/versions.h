@@ -78,7 +78,9 @@ struct Version {
     TxnRecord txn;
     std::uint64_t invocationBytes = 0;  // txn.invocations' share of retainedBytes(); 0: not summed
     std::vector<Change> changes;        // relative to parents[0]
-    std::vector<Id> created;            // IDs this version added, in creation order
+    // IDs this version added, in creation order. In a step that a merge ran, one for each of the
+    // source's: a media file that was here already stands where the source added it.
+    std::vector<Id> created;
     std::uint64_t timeMs = 0;
     std::uint64_t squashedSteps = 0;  // represented by one earlier-history step
     // Fields touched by the combined steps, including edits later reverted.

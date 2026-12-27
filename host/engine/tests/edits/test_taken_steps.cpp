@@ -120,6 +120,38 @@ TEST_CASE("modules that a branch pasted are merged, whatever has been copied sin
         }
 }
 
+TEST_CASE("a step that was taken over is known when its branch is merged again") {
+    Taken h;
+    h.run("rack.add", R"({"track":"tr_1"})");
+    h.run("module.add", kVca);
+    h.branch();
+    h.run("module.copy", R"({"modules":["mo_2"]})");
+    // What it adds first is gone at its end.
+    h.run("batch", R"({"steps":[
+        {"command":"module.add","args":{"rack":"rk_1","type":"lfo"}},
+        {"command":"module.remove","args":{"module":"mo_3"}},
+        {"command":"rack.paste","args":{"rack":"rk_1"}}]})");
+    REQUIRE(h.modules() == 3);
+    h.main();
+    h.run("track.set", R"({"track":"tr_1","name":"Main went on"})");
+    h.merge();
+    CHECK(h.modules() == 3);
+    h.run("module.add", kLfo);
+    h.run("branch.switch", R"({"name":"idea"})");
+    h.run("module.add", kVca);
+    // Neither need take the other's line over for what both have.
+    const auto took = [&](const char* args) {
+        return h.run("branch.merge", args).find("fast_forward")->asBool();
+    };
+    CHECK_FALSE(took(R"({"from":"main","into":"idea"})"));
+    CHECK(h.modules() == 5);
+    h.main();
+    h.run("track.set", R"({"track":"tr_1","volume_db":-3})");
+    CHECK_FALSE(took(R"({"from":"idea"})"));
+    CHECK(h.modules() == 5);
+    CHECK(model::checkInvariants(h.app->head()));
+}
+
 TEST_CASE("knobs that an older branch drew are merged as they are there") {
     Taken h;
     h.run("rack.add", R"({"track":"tr_1"})");

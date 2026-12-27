@@ -78,13 +78,15 @@ class TakenOver {
     void add(Id there, std::vector<Id>& added) {
         withCollection(after_, there.kind, [&]<class T>(const IdMap<T>& map) {
             const T* object = map.find(there);
-            if (!object) return;  // the step removed it again
-            const Id here = txn_.create(T(*object));
+            const Id here = txn_.create(object ? T(*object) : T());
             if (here != there)
                 remap_[there] = here;
             else
                 remap_.erase(there);
-            added.push_back(there);
+            if (object)
+                added.push_back(there);
+            else  // the step removed it again
+                txn_.remove<T>(here);
         });
     }
 

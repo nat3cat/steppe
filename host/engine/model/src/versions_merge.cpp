@@ -319,7 +319,9 @@ Result<Version> VersionStore::replayStep(const Version& v, const Session& state,
                                    v.created.end());
         };
         txn.found = [&](const std::vector<Id>& created, Id here) {
-            if (name(created) && of < v.created.size()) call(remap, v.created[of++], here);
+            if (!name(created) || of == v.created.size()) return;
+            call(remap, v.created[of++], here);
+            result.created.push_back(here);
         };
         txn.namedLater = [&](Id there) {
             return std::any_of(recorded.begin() + static_cast<std::ptrdiff_t>(invocations.size()),
@@ -609,11 +611,11 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
             bool same = here == entryInfo(*out.result, there).exists;
             if (same && here) {
                 auto own = theirs.changed(there, *before);
-                // A new object is called and coloured by what is free where it is made. That it is
-                // still so says nothing.
+                // A new object is called, coloured and put by what is free where it is made. That
+                // it is still so says nothing.
                 if (c.op == Change::Op::Add) {
                     const auto since = changedFields(*path[k].version->session, asThere, c.id);
-                    for (const char* chosen : {"name", "color"})
+                    for (const char* chosen : {"name", "color", "x", "y"})
                         if (!since.contains(chosen)) own.insert(chosen);
                 }
                 for (const auto& field : changedFields(withTargetIds(asThere, c.id, out.remap),

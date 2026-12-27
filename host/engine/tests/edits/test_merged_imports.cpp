@@ -185,6 +185,52 @@ TEST_CASE("a merge brings a file that main has imported too, once") {
         }
 }
 
+TEST_CASE("a file that both branches imported stays one, whichever is merged next") {
+    for (const bool mainFirst : {true, false})
+        for (const bool saved : {true, false}) {
+            CAPTURE(mainFirst);
+            CAPTURE(saved);
+            Imports h;
+            // Whether it took the other's line over.
+            const auto merge = [&](const std::string& from, const std::string& into) {
+                h.run("branch.switch", R"({"name":")" + into + R"("})");
+                const auto merged =
+                    h.run("branch.merge", R"({"from":")" + from + R"(","into":")" + into + R"("})");
+                if (saved) {
+                    h.run("project.save", R"({"path":"song.json"})");
+                    h.run("project.open", R"({"path":"song.json"})");
+                }
+                return merged.find("fast_forward")->asBool();
+            };
+            const std::string one = mainFirst ? "main" : "idea",
+                              other = mainFirst ? "idea" : "main";
+            h.branch();
+            h.run("item.add", R"({"track":"tr_1","position":8,"audio_file":"in/vox.wav"})");
+            h.onMain([&] {
+                h.run("item.add", R"({"track":"tr_2","position":6,"audio_file":"in/vox.wav"})");
+            });
+            CHECK_FALSE(merge(one, other));  // finds the file there
+            h.run("item.add", R"({"track":"tr_2","position":12,"audio_file":"in/vox.wav"})");
+            h.run("branch.switch", R"({"name":")" + one + R"("})");
+            h.run("track.set", R"({"track":"tr_1","name":"Went on"})");
+            CHECK_FALSE(merge(other, one));  // knows what both have
+            h.run("item.add", R"({"track":"tr_2","position":14,"audio_file":"in/vox.wav"})");
+            h.run("branch.switch", R"({"name":")" + other + R"("})");
+            h.run("track.set", R"({"track":"tr_2","name":"Went on too"})");
+            CHECK_FALSE(merge(one, other));
+            CHECK(merge(other, one));               // nothing of its own since
+            CHECK(h.contents("main").size() == 5);  // the song's own item, and four
+            CHECK(h.contents("main") == h.contents("idea"));
+            for (const char* branch : {"main", "idea"}) {
+                const model::Session& s = *h.app->versions().head(branch);
+                CHECK(s.media.size() == 2);
+                CHECK(s.tracks.find({Kind::Track, 1})->name == "Went on");
+                CHECK(s.tracks.find({Kind::Track, 2})->name == "Went on too");
+                CHECK(model::checkInvariants(s));
+            }
+        }
+}
+
 TEST_CASE("notes that a batch imported and changed are merged as they became") {
     for (const Now now : {Now::Same, Now::Others, Now::Gone})
         for (const History history : {History::Kept, History::Read, History::ReadOfNames}) {
