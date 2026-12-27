@@ -127,21 +127,15 @@ TEST_CASE("recording commits before hashing and completes without an undo step")
     Root root;
     std::atomic<bool> entered{false}, release{false};
     std::atomic<int> completed{0}, startedJobs{0};
-    std::atomic<bool> holdFinalizer{false}, finalizeRelease{false};
     AppOptions options;
     options.workdir = root.path;
     options.scratchDir = root.path / "scratch";
     options.pluginPath = {kFixture};
     options.jobStartedHook = [&] {
-        const int number = startedJobs.fetch_add(1) + 1;
-        startedJobs.notify_all();
-        if (number == 1) {
-            entered.store(true);
-            entered.notify_one();
-            release.wait(false);
-        } else if (holdFinalizer.load()) {
-            finalizeRelease.wait(false);
-        }
+        if (startedJobs.fetch_add(1) > 0) return;
+        entered.store(true);
+        entered.notify_one();
+        release.wait(false);
     };
     options.jobFinishedHook = [&] {
         completed.fetch_add(1);
@@ -154,19 +148,16 @@ TEST_CASE("recording commits before hashing and completes without an undo step")
     // Release the barrier even if an assertion unwinds before the job is released.
     struct Release {
         std::atomic<bool>& flag;
-        std::atomic<bool>& finalizer;
         ~Release() {
             flag.store(true);
             flag.notify_all();
-            finalizer.store(true);
-            finalizer.notify_all();
         }
     };
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
     auto app = createApp(std::move(options), model::Project::linear());
     EngineRegistry registry;
     cmd::Dispatcher d(registry, *app);
-    Release unblock{release, finalizeRelease};
+    Release unblock{release};
     auto call = [&](std::string name, json::Value args = json::Value::object()) {
         return requireValue(d.execute({std::move(name), std::move(args), kTest}));
     };
@@ -188,7 +179,7 @@ TEST_CASE("recording commits before hashing and completes without an undo step")
     const auto recordedVersion = app->head().version;
     const auto immutable = app->versions().pin(recordedVersion);
     const auto source = app->head().media.begin()->id;
-    bool dropped = false, saveDuringFinalization = false;
+    bool dropped = false;
     SUBCASE("hash reaches every stored version, including redo and other branches") {
         call("branch.create", j(R"({"name":"copy","switch":false})"));
         call("track.set", j(R"({"track":"tr_1","name":"Edited"})"));
@@ -211,10 +202,6 @@ TEST_CASE("recording commits before hashing and completes without an undo step")
         REQUIRE(reader.execute({"project.open", j(R"({"path":"saved/project.supple"})"), kTest}));
         CHECK(reopened->head().media.find(source)->hash.empty());
     }
-    SUBCASE("a first save during sidecar finalization retries at the relocated path") {
-        holdFinalizer.store(true);
-        saveDuringFinalization = true;
-    }
     SUBCASE("a replaced project drops the old completion") {
         release.store(true);
         release.notify_all();
@@ -227,24 +214,7 @@ TEST_CASE("recording commits before hashing and completes without an undo step")
     release.store(true);
     release.notify_all();
     waitCompleted(1);
-    d.flushJobEvents();  // hash result schedules finalization if the source still exists
-    if (saveDuringFinalization) {
-        for (int value = startedJobs.load(); value < 2; value = startedJobs.load())
-            startedJobs.wait(value);
-        call("project.save", j(R"({"path":"saved/project.supple"})"));
-        CHECK(app->head().media.find(source)->hash.empty());
-        finalizeRelease.store(true);
-        finalizeRelease.notify_all();
-    }
-    if (app->head().media.find(source)) {
-        waitCompleted(2);
-        d.flushJobEvents();
-        if (saveDuringFinalization) {
-            waitCompleted(3);
-            d.flushJobEvents();
-            CHECK_FALSE(fs::exists(root.path / "scratch"));
-        }
-    }
+    d.flushJobEvents();
     CHECK(app->versions().history().size() == history);
     CHECK(app->versions().nextVersion() == next);
     if (!dropped) {
@@ -260,8 +230,6 @@ TEST_CASE("recording commits before hashing and completes without an undo step")
             if (const auto* stored = version.session->media.find(source))
                 CHECK(stored->hash == digest);
         });
-        auto side = requireValue(readTextFile(detail::sidecarPath(file)));
-        CHECK(j(side)["hash"].asString() == digest);
         CHECK(immutable->media.find(source)->hash.empty());  // no reader mutation
         call("history.undo");
         CHECK(app->head().items.empty());

@@ -496,7 +496,7 @@ TEST_CASE("a take's journal that goes while a save copies is not missed") {
 }
 
 TEST_CASE("a save that copies the media itself has a file as it was written meanwhile") {
-    // As the sidecar of a take, which a worker finishes when it has the recording's hash.
+    // As the sidecar of a take, which is finished when the recording ends.
     Rig r;
     REQUIRE(r.app->save(r.song));
     const fs::path sidecar = r.app->mediaDir() / "a.rec.json";

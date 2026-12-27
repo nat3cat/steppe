@@ -42,12 +42,7 @@ EngineApp::EngineApp(AppOptions options) : options_(std::move(options)) {
                              [this](std::string name, auto work) {
                                  commands_->post(std::move(name), std::move(work));
                              },
-                             [this] { return projectGeneration(); },
-                             [this](const model::Session& session) {
-                                 const fs::path folder =
-                                     projectDir().empty() ? options_.workdir : projectDir();
-                                 return folder / session.project->mediaDir;
-                             }});
+                             [this] { return projectGeneration(); }});
     // What reads an unsaved project's media lets go of it when a first save moves it.
     scratchSession_->addReader(
         [this](const fs::path& from, const fs::path& to) { return hashes_->letGo(from, to); });

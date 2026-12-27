@@ -2,7 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
-#include <supple/test/wait.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -10,7 +9,6 @@
 #include <fstream>
 #include <map>
 #include <set>
-#include <thread>
 
 #include "../../../../tests/file_platform.h"
 #include "app/command_fixtures.h"
@@ -423,14 +421,6 @@ TEST_CASE("a replayed merge writes files only inside the project's own folder") 
     };
     app_test::setupFixture(*p.app, d, "recording_interrupted");
     run("project.recover", "{}");  // it_1: an audio item on tr_1
-    // Its hash is finalized in the background, rewriting the sidecar through
-    // a temporary file: wait for it, so no file snapshot below races it.
-    supple::test::waitFor(
-        "the recording's hash", [&] { return !p.app->head().media.begin()->value->hash.empty(); },
-        [&] {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            d.flushJobEvents();
-        });
     REQUIRE(p.app->save("song.json"));
     auto other = run("track.add", R"({"name": "Other"})");
     const std::string otherTrack = other["track"].asString();

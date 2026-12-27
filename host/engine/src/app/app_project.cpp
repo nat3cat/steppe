@@ -14,6 +14,7 @@
 #include "app/plugin_suspects.h"
 #include "app/project_file.h"
 #include "app/project_scripts.h"
+#include "app/recording_hashes.h"
 #include "app/save_job.h"
 #include "app/scratch_session.h"
 #include "commands/param_ref.h"
@@ -157,6 +158,7 @@ Status EngineApp::replaceProject(model::VersionStore store, FileOnDisk file,
         emit("engine.error", json::Value(message));
         if (warnings) warnings->push_back({playing.error().code, message, playing.error().path});
     }
+    if (commands_) hashes_->startMissing(mediaDir());
     return prepared;
 }
 

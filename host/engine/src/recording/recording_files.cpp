@@ -118,7 +118,6 @@ std::filesystem::path sidecarPath(const std::filesystem::path& wav) {
 RecordingInfo recordingInfo(const RecordedTake& take) {
     RecordingInfo info{take.track,    take.startSample, take.sampleRate,
                        take.segments, take.loop.start,  take.loop.end};
-    info.hash = take.hash;
     info.frames = take.frames;
     info.punch = take.punch;
     info.anchors = take.anchors;
@@ -160,7 +159,6 @@ Status writeSidecar(const std::filesystem::path& wav, const RecordingInfo& info)
     v["start_sample"] = static_cast<long long>(info.startSample);
     if (info.begins) v["begins"] = static_cast<long long>(*info.begins);
     v["sample_rate"] = info.sampleRate;
-    if (!info.hash.empty()) v["hash"] = info.hash;
     if (info.segments.size() > 1) {
         json::Value segs = json::Value::array();
         for (const RecordedSegment& sg : info.segments) {

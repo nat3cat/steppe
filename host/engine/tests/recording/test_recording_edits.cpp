@@ -85,7 +85,6 @@ struct Recorded {
     }
     void hash() {
         hashing.open();
-        settle();  // it is known, and goes into the recording's sidecar first
         settle();
         REQUIRE_FALSE(media().hash.empty());
     }
@@ -155,15 +154,26 @@ TEST_CASE("a recording gets its hash where a merge has given its source another 
     r.waitedFor = r.finished;
     r.hashing.open();
     r.settle();
-    r.settle();
     const auto hash = requireValue(sha256File(r.app->mediaDir() / recorded.path));
     CHECK(hashes("main") == std::vector<std::string>{hash});
     CHECK(hashes("idea") == std::vector<std::string>{hash});
     // So has the version that recorded it.
     CHECK(r.app->versions().version(version)->session->media.find(id)->hash == hash);
-    const auto side =
-        requireValue(readTextFile(engine::detail::sidecarPath(r.app->mediaDir() / recorded.path)));
-    CHECK(requireValue(json::parse(side)).find("hash")->asString() == hash);
+}
+
+TEST_CASE("a recording that was saved before its hash was known gets it when it is opened") {
+    Recorded r;
+    const auto song = (r.dir / "saved" / "song.supple").string();
+    r.run("project.save", json::writeCompact(json::Value::object({{"path", song}})));
+    REQUIRE(r.media().hash.empty());
+    // Opening waits for the worker, and drops what it finds: that was for the project before.
+    r.hashing.openDuring(
+        [&] { r.run("project.open", json::writeCompact(json::Value::object({{"path", song}}))); });
+    const auto version = r.app->head().version;
+    while (r.media().hash.empty()) r.settle();
+    CHECK(r.media().hash == requireValue(sha256File(r.app->mediaDir() / r.media().path)));
+    CHECK(r.app->head().version == version);
+    CHECK_FALSE(r.app->projectUnsaved());
 }
 
 TEST_CASE("hits set by hand hold when the recording's hash arrives") {

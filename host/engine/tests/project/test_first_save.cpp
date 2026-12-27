@@ -180,8 +180,6 @@ void firstSaveWithHeldHashWorker(bool midRead) {
     release.notify_all();
     waitCompleted(base + 1);
     d.flushJobEvents();
-    waitCompleted(base + 2);
-    d.flushJobEvents();
     REQUIRE(app->head().media.size() == 1);
     const auto digest = requireValue(sha256File(moved));
     CHECK(app->head().media.begin()->value->hash == digest);

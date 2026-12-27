@@ -34,9 +34,8 @@ struct RecordingInfo {
     // Written when the recording ends (loop passes); empty before.
     std::vector<RecordedSegment> segments;
     std::int64_t loopStart = 0, loopEnd = 0;
-    std::string hash = {};                    // optional; finalized by the background recording job
-    std::optional<std::int64_t> frames = {};  // trusted placement prefix, sidecar 1.1
-    std::optional<RecordedPunch> punch = {};  // sidecar 1.2; old files default disabled
+    std::optional<std::int64_t> frames = {};   // trusted placement prefix, sidecar 1.1
+    std::optional<RecordedPunch> punch = {};   // sidecar 1.2; old files default disabled
     std::vector<RecordedAnchor> anchors = {};  // sidecar 1.3
     std::optional<std::int64_t> begins = {};   // RecordedTake::begins, sidecar 1.3
     bool atPlayrate = false;                   // RecordedTake::atPlayrate, sidecar 1.3

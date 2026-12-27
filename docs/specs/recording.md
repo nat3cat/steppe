@@ -104,7 +104,7 @@ as any edit does while playing.
 | file | holds | schema |
 | --- | --- | --- |
 | `<name>.wav` | float samples; header rewritten every 5 s | WAV, or RF64 above 4 GiB |
-| `<name>.rec.json` | track with the branch and version that call it so, start, where it began in the song, rate, runs, loop, anchors, punch, trusted frames, hash | `supple.recording/1.3` |
+| `<name>.rec.json` | track with the branch and version that call it so, start, where it began in the song, rate, runs, loop, anchors, punch, trusted frames | `supple.recording/1.3` |
 | `<name>.audio.jsonl` | the audio take's journal | `supple.audio-recording/1.2` |
 | `<name>.midi.jsonl` | the MIDI take's journal, and all of it there is until the project is saved | `supple.midi-recording/1.2` |
 
@@ -225,11 +225,11 @@ If that fails too and the track can't take the notes, they are lost, and the war
 everything placement needs, so another branch can repeat it as long as the files are there. If any part of it is
 refused, all of it is rolled back: the project is as it was, and the recording is still on the disk.
 
-- **The hash comes later.** The step is made at once with an empty hash. A worker reads the closed file, finishes the
-  sidecar, and the hash goes into every version that names the file, under whatever id, without making a new one. A
-  save meanwhile writes the empty hash. If the take is undone or the project replaced, the result is dropped. The hash
-  is no change of the sound: an edit that is being rendered from the recording meanwhile holds (`render/made_from.h`),
-  and so do hits that were set by hand.
+- **The hash comes later.** The step is made at once with an empty hash. A worker reads the closed file, and the hash
+  goes into every version that names the file, under whatever id, without making a new one. A save meanwhile writes the
+  empty hash, and the worker starts again when that project is opened. If the take is undone or the project replaced,
+  the result is dropped. The hash is no change of the sound: an edit that is being rendered from the recording
+  meanwhile holds (`render/made_from.h`), and so do hits that were set by hand.
 - **An engine that stops** for any reason (a device lost, a restart, the end of the program) hands its takes over, and
   they are committed the same way. It doesn't save the project.
 - **Journals go once a save or autosave holds the take.** Only a journal this recording created is ever deleted,

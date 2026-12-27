@@ -152,7 +152,7 @@ Result<std::vector<RecordedInfo>> EngineApp::commitTakesNow(const std::vector<Re
         else if (!r.isMidi && !r.journal.empty())
             file_->journals.push_back(r.journal);
     if (commands_)
-        for (auto& [source, take] : unhashed) hashes_->start(source, std::move(take));
+        for (auto& [source, take] : unhashed) hashes_->start(source, std::move(take.file));
     return out;
 }
 

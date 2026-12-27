@@ -4,14 +4,12 @@
 #include <algorithm>
 #include <functional>
 #include <iterator>
-#include <mutex>
 #include <set>
 #include "app/autosave_recovery.h"
 #include "app/autosaves.h"
 #include "app/left_sessions.h"
 #include "app/plugin_suspects.h"
 #include "app/recording_check.h"
-#include "app/recording_hashes.h"
 #include "app/scratch_session.h"
 #include "app/session_lock.h"
 #include "project/media_files.h"
@@ -313,7 +311,6 @@ std::set<std::string> EngineApp::namedMedia() const {
 
 Status EngineApp::moveScratchMedia(MediaStage& stage, const std::function<Status()>& publish,
                                    std::vector<schema::Warning>* warnings) {
-    std::lock_guard sidecars(hashes_->sidecars());
     return scratchSession_->moveMedia(stage, namedMedia(), publish, warnings);
 }
 
