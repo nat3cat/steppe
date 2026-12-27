@@ -1026,33 +1026,39 @@ TEST_CASE("the metronome and the count-in click with the song where it waits for
           doctest::description("rt")) {
     constexpr std::int64_t kFrames = 48000 * 7 / 2;
     // From between two beats into a loop of two, which ends in a click's sound, also where another
-    // loop takes over just as it goes back; or a count and beat 1.
-    enum class Way { Loop, LoopChanged, Count };
-    for (const Way way : {Way::Loop, Way::LoopChanged, Way::Count})
+    // loop takes over just as it goes back; or a count and beat 1, also where the count's last
+    // click is heard only after the song has begun to play.
+    enum class Way { Loop, LoopChanged, Count, LongWait };
+    for (const Way way : {Way::Loop, Way::LoopChanged, Way::Count, Way::LongWait})
         for (const double rate : {1.0, 1.25})
             for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
                 if (way == Way::LoopChanged && rate != 1) continue;  // it relocates
                 CAPTURE(int(way));
                 CAPTURE(rate);
                 CAPTURE(options.anticipative);
+                const int effects = way == Way::LongWait ? 20 : 1, wait = 64 * effects;
                 const auto clicks = [&](bool late) {
                     model::EditTxn t(model::Session::create(model::Project::linear()), 1);
                     auto project = t.project();
                     project.playrate = {rate, false};
                     t.setProject(project);
-                    engine_fixture::addFx(t, engine_fixture::addChannel(t),
-                                          engine_fixture::fxOf("com.suppleaudio.test.gain", late));
+                    const Id track = engine_fixture::addChannel(t);
+                    for (int i = 0; i < effects; ++i)
+                        engine_fixture::addFx(
+                            t, track, engine_fixture::fxOf("com.suppleaudio.test.gain", late));
                     const model::Session s = t.commit().value();
                     auto [rtPool, media, backend, engine] =
                         ManualRig(options, {.sampleRate = 48000, .blockSize = 128},
                                   {.captureFrames = kFrames + 128});
                     REQUIRE(engine.load(s));
                     REQUIRE(engine.awaitPlan());
-                    CHECK(engine.outputLatency() == (late ? 64 : 0));
+                    CHECK(engine.outputLatency() == (late ? wait : 0));
                     engine.setMetronome(true, 0.0);
                     std::int64_t cycles = kFrames / 128 + 1;
                     if (way == Way::Count) {
                         engine.playCountIn(48000, 24000, 4);
+                    } else if (way == Way::LongWait) {  // longer than a beat
+                        engine.playCountIn(4000, 1000, 4);
                     } else {
                         const bool changes = way == Way::LoopChanged;
                         engine.setLoop(0.0, changes ? 48064.0 / 48000 : 1.01, true);
@@ -1071,7 +1077,7 @@ TEST_CASE("the metronome and the count-in click with the song where it waits for
                 };
                 const auto plain = clicks(false), waiting = clicks(true);
                 CHECK(std::ranges::count_if(plain, [](float x) { return std::fabs(x) > .5f; }) > 9);
-                CHECK(maxDiff(waiting, 64, plain, kFrames - 64) == 0.0);
+                CHECK(maxDiff(waiting, wait, plain, kFrames - wait) == 0.0);
             }
 }
 

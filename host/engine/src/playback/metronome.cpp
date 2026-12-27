@@ -38,12 +38,19 @@ float Metronome::sample() SUPPLE_RT {
 void Metronome::count(const SideOutput& out, std::uint32_t k, std::int64_t pos, std::int64_t beat,
                       int bar, double rate, std::int64_t late) SUPPLE_RT {
     const float gain = gain_.load(std::memory_order_relaxed);
-    pos -= late;
-    for (std::uint32_t i = 0; i < k; ++i, ++pos) {
-        if (pos >= 0 && pos % beat == 0) start((pos / beat) % bar == 0, rate);
+    count_ = {pos - late, pos + k, beat, bar};
+    for (std::uint32_t i = 0; i < k; ++i) {
+        countFrame(rate);
         const float v = gain * sample();
         out.add(i, v, v);
     }
+}
+
+void Metronome::countFrame(double rate) SUPPLE_RT {
+    if (count_.at >= count_.end) return;
+    if (count_.at >= 0 && count_.at % count_.beat == 0)
+        start((count_.at / count_.beat) % count_.bar == 0, rate);
+    ++count_.at;
 }
 
 void Metronome::play(const Plan& p, const LoopRange& wrapped, bool anticipative,
@@ -58,7 +65,7 @@ void Metronome::play(const Plan& p, const LoopRange& wrapped, bool anticipative,
     }
     next_ = pos + k;
     const bool on = on_.load(std::memory_order_acquire);
-    if ((!on && age_ < 0) || !p.timeMap) return;
+    if ((!on && age_ < 0 && count_.at >= count_.end) || !p.timeMap) return;
     if (p.rateEnabled) return playOnRate(p, anticipative, on, out, pos, k);
     for (std::uint32_t done = 0; done < k;) {
         const std::int64_t heard = pos + done - p.outputLatency;
@@ -99,6 +106,7 @@ void Metronome::playPass(const Plan& p, bool on, const SideOutput& out, std::int
     const float gain = gain_.load(std::memory_order_relaxed);
     std::size_t next = 0;
     for (std::uint32_t i = 0; i < k; ++i) {
+        countFrame(p.rate);
         for (; next < n && starts[next] == i; ++next) start(accents[next], p.rate);
         if (age_ < 0) continue;
         const float v = gain * sample();
@@ -113,6 +121,7 @@ void Metronome::playOnRate(const Plan& p, bool anticipative, bool on, const Side
     const float gain = gain_.load(std::memory_order_relaxed);
     for (std::uint32_t i = 0; i < k; ++i) {
         const auto device = pos + i - p.outputLatency;
+        countFrame(p.rate);
         const double here = clock.position(device);
         double before = clock.position(device - 1);
         // Wrapped: the window starts at the loop start and includes it, so a
