@@ -110,6 +110,23 @@ TEST_CASE("render settings resolve per member: arguments, project, default, buil
     CHECK(20 * std::log10(peakOf(audio)) == doctest::Approx(-1.0).epsilon(0.01));
 }
 
+TEST_CASE("a track alone renders and freezes beside a master that it has nothing to do with") {
+    const auto stem = [](Rig& r) {
+        const auto made = r.run("render.stems", R"({"tracks":["tr_1"],"end_beat":2})");
+        return requireValue(
+            audio::readAudio(made.find("files")->asArray()[0].find("path")->asString()));
+    };
+    Rig one, two;
+    one.song();
+    two.song();
+    two.run("track.add", R"({"type":"master","name":"Cue"})");
+    const audio::AudioData alone = stem(one);
+    CHECK(peakOf(alone) > 0.01);
+    CHECK(stem(two).channels == alone.channels);
+    two.run("track.freeze", R"({"track":"tr_1"})");
+    CHECK(two.app->head().tracks.find(*model::Id::parse("tr_1"))->freeze);
+}
+
 TEST_CASE("legacy render arguments override the first outputs and the stems members") {
     Rig r;
     r.song();

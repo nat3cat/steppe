@@ -140,6 +140,12 @@ Session upstreamSession(const Session& source, Id target, bool auditionNotes) {
         }
     }
     s.tracks = tracks.build();
+    const auto gone = [&](Id master) { return !keep.count(master); };
+    if (std::ranges::any_of(source.project->masters, gone)) {
+        auto project = std::make_shared<model::Project>(*source.project);
+        std::erase_if(project->masters, gone);
+        s.project = std::move(project);
+    }
     model::IdMap<model::Item>::Builder items(source.items);
     for (const auto& entry : source.items)
         if ((!keep.count(entry.value->track) && !midiSources.count(entry.value->track)) ||
