@@ -679,6 +679,7 @@ namespace {
 // backend that broke its block contract would. Its outputs start at 1.
 class AnyFramesBackend final : public Backend {
   public:
+    ~AnyFramesBackend() override { dismissUsers(); }
     Status start(const BackendConfig& config, Callback callback) override {
         config_ = config;
         callback_ = std::move(callback);

@@ -607,6 +607,7 @@ struct Engine::Impl {
     // Set by the constructor for the engine's life.
     InstancePool& plugins_;
     MediaCache& media_;
+    BackendUser device_{[this] { stop(); }};
 
     // The main thread's (the control thread: commands, load(), service(),
     // start() and stop()). The test hooks are set on it by the tests; two of

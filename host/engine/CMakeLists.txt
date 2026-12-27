@@ -64,6 +64,7 @@ supple_add_library(engine
     src/commands/param_ref.cpp
     src/devices/audition_commands.cpp
     src/devices/audition_output.cpp
+    src/devices/backend.cpp
     src/devices/backend_midi.cpp
     src/devices/device_commands.cpp
     src/devices/dummy_backend.cpp

@@ -552,7 +552,10 @@ Frames JackBackend::Impl::latency(JackPort* port, int mode) const {
 }
 
 JackBackend::JackBackend(Options options) : options_(std::move(options)) {}
-JackBackend::~JackBackend() { stop(); }
+JackBackend::~JackBackend() {
+    dismissUsers();
+    stop();
+}
 
 std::vector<std::string> JackBackend::inputNames() const {
     return impl_ ? impl_->inputNames : std::vector<std::string>(config_.inputs);

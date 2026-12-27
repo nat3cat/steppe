@@ -278,7 +278,10 @@ class BenchBackend final : public Backend {
         return jack_ ? jack_->status() : BackendStatus{.period = config_.blockSize};
     }
     std::uint64_t cycles() const { return jack_ ? jack_->stats().cycles : cycles_.load(); }
-    ~BenchBackend() override { stop(); }
+    ~BenchBackend() override {
+        dismissUsers();
+        stop();
+    }
     std::atomic<bool> recording{false};
     std::uint64_t overBudget = 0, lateWakes = 0;  // read after stop only
     double peak = 0;

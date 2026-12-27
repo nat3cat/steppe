@@ -16,6 +16,7 @@ namespace supple::engine::test {
 
 class StalledBackend : public Backend {
   public:
+    ~StalledBackend() override { dismissUsers(); }
     Status start(const BackendConfig& config, Callback callback) override {
         config_ = config;
         callback_ = std::move(callback);

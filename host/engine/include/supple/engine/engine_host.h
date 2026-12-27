@@ -60,7 +60,7 @@ class EngineHost {
     EngineHost(const EngineHost&) = delete;
     EngineHost& operator=(const EngineHost&) = delete;
 
-    // On the caller's backend, which outlives the engine.
+    // On the caller's backend. If that goes first, the engine stops and is not started on it again.
     Status start(Backend& backend, const BackendConfig& config, const EngineOptions& options = {});
     // On a backend the host owns: "jack" (the audio device, at the graph's rate), "portaudio" or
     // "dummy" (no device, paced like one, at the project's rate).
@@ -131,6 +131,7 @@ class EngineHost {
     Status launch(Backend& backend, const BackendConfig& config, const EngineOptions& options);
     void halt(CaptureEnd why);
     void retire();  // drops the engine and closes what only runs with it
+    void loseSupplied();
     void beginRestart(std::string reason);
     void retryRestart();
     void giveUpRestart();
@@ -152,5 +153,6 @@ class EngineHost {
     std::optional<Restart> restart_;
     std::optional<BackendStatus> polled_;  // this tick's, while the same engine runs
     std::uint64_t retiredPlans_ = 0;
+    BackendUser supplied_{[this] { loseSupplied(); }};  // while the caller's backend is of use here
 };
 }  // namespace supple::engine

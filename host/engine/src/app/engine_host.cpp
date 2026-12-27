@@ -158,6 +158,7 @@ Status EngineHost::start(std::string_view backend, std::uint32_t block, bool ant
                        .hybridScheduling = options.hybridScheduling,
                        .mediaWaitMs = kMediaWaitMs}));
     ownedBackend_ = std::move(device->backend);
+    supplied_.leave();
     // By name: the device may be gone when the engine starts again, and this backend with it.
     recipe_ = OwnedDevice{std::string(backend), block, anticipative, options};
     return okStatus();
@@ -185,7 +186,16 @@ Status EngineHost::launch(Backend& backend, const BackendConfig& config,
     restart_.reset();
     protections_->start();
     faults_->start(*engine_);
+    if (&backend != ownedBackend_.get()) supplied_.use(backend);
     return okStatus();
+}
+
+// The caller's backend goes: nothing may run on it, nor come back to it.
+void EngineHost::loseSupplied() {
+    suspended_.reset();
+    restart_.reset();
+    recipe_ = std::monostate{};
+    if (engine_) halt(CaptureEnd::EngineStop);
 }
 
 void EngineHost::retire() {
