@@ -204,12 +204,16 @@ Id named(Id id, const std::map<Id, Id>& names) {
 
 std::map<Id, Id> compose(const std::map<Id, Id>& inner, const std::map<Id, Id>& outer) {
     std::map<Id, Id> out;
+    std::set<Id> given;
     for (const auto& [a, b] : inner) {
         const auto c = outer.find(b);
         out.emplace(a, c == outer.end() ? b : c->second);
+        given.insert(b);
     }
+    // What `inner` gives to another is not the name of an object that it leaves as it is: that
+    // would make two of what `outer` calls it.
     for (const auto& [b, c] : outer)
-        if (!inner.count(b)) out.emplace(b, c);
+        if (!inner.count(b) && !given.contains(b)) out.emplace(b, c);
     return out;
 }
 

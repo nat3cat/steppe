@@ -704,3 +704,31 @@ TEST_CASE("a plug-in that one step has moved and put back stays between the same
     const auto heard = factsOf(*h.vs.head("main")).at("T.chain");
     CHECK(factsOf(*h.vs.head("b1")).at("T.chain") == heard);
 }
+
+TEST_CASE("an object that has other names on each of three branches is one object") {
+    // T is the third track on b1, the second on b2 and the third again on b3.
+    Histories h(1, {}, false);
+    INFO(h.log);
+    int number = 0;
+    const auto run = [&](const char* branch, const char* command, const char* args) {
+        REQUIRE(h.vs.switchBranch(branch));
+        json::Value all = requireValue(json::parse(args));
+        all["edit"] = ++number;
+        h.run(branch, number, command, all);
+    };
+    run("main", "track.add", R"({"name":"First"})");
+    for (const char* branch : {"b1", "b2", "b3"}) h.fork(branch, "main");
+    run("b2", "track.set", R"({"track":"tr_1","mute":true})");
+    for (const char* branch : {"b1", "b3"}) {
+        run(branch, "track.add", R"({"name":"Undone"})");
+        h.undo(branch);
+    }
+    run("b1", "track.add", R"({"name":"T"})");
+    run("b3", "track.set", R"({"track":"tr_1","volume_db":-3})");
+    h.merge("b1", "b2");
+    h.merge("b2", "b3");
+    run("b1", "track.remove", R"({"track":"tr_3"})");
+    h.merge("b1", "b3");
+    CHECK(h.conflicts == 0);
+    CHECK_FALSE(factsOf(*h.vs.head("b3")).contains("T"));
+}
