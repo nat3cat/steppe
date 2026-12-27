@@ -13,6 +13,7 @@
 #include <cmath>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <optional>
 #include <thread>
 #include <tuple>
@@ -1472,6 +1473,87 @@ TEST_CASE("midi clock: what follows a Stop at once is not lost with it") {
             CHECK(rig.transport().playing == goesOn);
             const double at = goesOn ? after.beatAt(rig.device) : 32.0;
             CHECK(std::abs(rig.beat() - at) < 0.01);
+        }
+}
+
+TEST_CASE("midi clock: a recording goes on when the master stops only to go on") {
+    // As over a cable: the main thread looks between the Stop and the Continue.
+    for (bool ahead : {false, true})
+        for (bool follow : {false, true})
+            for (bool elsewhere : {false, true}) {
+                CAPTURE(ahead);
+                CAPTURE(follow);
+                CAPTURE(elsewhere);
+                Rig rig(ahead);
+                armTwo(rig);
+                rig.run("sync.set",
+                        std::string(R"({"source": "midi_clock", "midi_input": "Clock In", )") +
+                            R"("follow_tempo": )" + (follow ? "true}" : "false}"));
+                ClockMaster master;
+                master.startFrame = 4800;
+                rig.midi = std::ref(master);
+                rig.seconds(1.0);
+                rig.run("transport.record", "{}");
+                rig.seconds(1.0);
+                master.stopAt = rig.device + 8;
+                master.continueAt = rig.device + 4 * kBlock + 8;
+                master.continueBeat = elsewhere ? 32.0 : master.beatAt(*master.continueAt);
+                const auto before = rig.app->head().version;
+                rig.seconds(1.0);
+                CHECK(is(rig.run("transport.get", "{}"), "recording"));
+                CHECK(rig.app->head().version == before);
+                CHECK(std::abs(rig.beat() - master.beatAt(rig.device)) < 0.02);
+
+                // One that is meant ends it, as soon as nothing can take it back.
+                master.stopAt = rig.device + 8;
+                master.continueAt.reset();
+                int cycles = 0;
+                for (; rig.app->engine()->recording() && cycles < 100; ++cycles) rig.cycle();
+                CHECK(cycles * kBlock <= 0.05 * kRate + 2 * kBlock);
+                rig.cycle();  // in which the device pauses
+                CHECK_FALSE(rig.transport().playing);
+                std::map<model::Id, int> items;
+                for (const auto& e : rig.app->head().items) ++items[e.value->track];
+                CHECK(items.size() == 2);
+                for (const auto& [track, count] : items) CHECK(count == (elsewhere ? 2 : 1));
+            }
+}
+
+TEST_CASE("midi clock: a recording's end is where the master stands, and a new setting ends it") {
+    for (bool ahead : {false, true})
+        for (bool off : {false, true}) {
+            CAPTURE(ahead);
+            CAPTURE(off);
+            Rig rig(ahead);
+            armTwo(rig);
+            rig.run("sync.set", R"({"source": "midi_clock", "midi_input": "Clock In"})");
+            ClockMaster master;
+            master.startFrame = 4800;
+            rig.midi = std::ref(master);
+            rig.seconds(1.0);
+            rig.run("transport.record", "{}");
+            rig.seconds(1.0);
+            // The Stop, and in the next cycle where the master has gone.
+            const std::int64_t stop = rig.device;
+            rig.midi = [&](std::int64_t from, std::uint32_t, sync::EventBuffer& out) {
+                if (from == stop) out.push(double(from), std::array<std::uint8_t, 1>{0xFC});
+                if (from == stop + kBlock)
+                    out.push(double(from), std::array<std::uint8_t, 3>{0xF2, 0, 1});
+            };
+            rig.cycle();
+            rig.cycle();
+            CHECK(rig.app->engine()->recording());
+            if (off) {
+                rig.run("sync.set", R"({"source": "off"})");
+                rig.cycle();
+            } else {
+                rig.seconds(0.06);
+                CHECK(std::abs(rig.beat() - 32.0) < 0.01);
+            }
+            CHECK_FALSE(rig.app->engine()->recording());
+            rig.cycle();
+            CHECK_FALSE(rig.transport().playing);
+            CHECK(rig.app->head().items.size() == 2);
         }
 }
 

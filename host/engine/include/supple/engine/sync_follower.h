@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 #include "supple/engine/app_env.h"
@@ -39,7 +41,10 @@ class SyncFollower {
     // --- called by the app ------------------------------------------------------------
     // Before the engine's first plan, so that it syncs from the start.
     void engineStarted(Engine& engine);
-    void engineStopping() { engine_ = nullptr; }
+    void engineStopping() {
+        engine_ = nullptr;
+        held_.reset();
+    }
     // What the settings are resolved against has changed: the ports' records or the project.
     void apply();
     void service();
@@ -51,7 +56,15 @@ class SyncFollower {
                      const TransportState& transport);
     void followTimecode(const SyncConfig& config, const SyncStatus& now, const SyncStatus& before,
                         const TransportState& transport);
+    // Whether a clock master's Stop, new or held, is to be acted on now.
+    bool stopsNow(const SyncStatus& now, const SyncStatus& before, const TransportState& transport);
     void locate(double seconds, bool play);
+
+    // A Stop that came while recording, not acted on yet: more may follow that takes it back.
+    struct HeldStop {
+        std::int64_t device = 0;  // the device frame it was seen at
+        std::uint32_t jumps = 0;  // SyncStatus::jumps before it
+    };
 
     const AppEnv& env_;
     TransportControl& transport_;
@@ -59,7 +72,8 @@ class SyncFollower {
     Engine* engine_ = nullptr;
     SyncSettings settings_;
     std::vector<std::string> warnings_;
-    SyncStatus seen_;              // what service() last acted on
+    SyncStatus seen_;  // what service() last acted on
+    std::optional<HeldStop> held_;
     double locateSeconds_ = 0.05;  // how long a seek takes to be heard, measured
 };
 }  // namespace supple::engine
