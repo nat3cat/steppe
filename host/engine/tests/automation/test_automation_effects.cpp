@@ -247,6 +247,33 @@ TEST_CASE_FIXTURE(Lanes, "wet and bypass lanes go where their effect goes") {
     CHECK(requireValue(app->renderSession(app->head(), settings)).warnings.empty());
 }
 
+TEST_CASE_FIXTURE(Lanes, "an instrument that sound goes into has a wet level") {
+    // Its catalogue entry says instrument, and it turns down what it hears.
+    const auto fx =
+        run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.heard-gain","index":2,
+                                      "patch":{"params":{"gain":-24}}})")
+            .find("fx")
+            ->asString();
+    const auto heard = [&] {
+        OfflineSettings settings;
+        settings.endSeconds = 0.5;
+        const auto r = requireValue(app->renderSession(app->head(), settings));
+        CHECK(r.warnings.empty());
+        double most = 0;
+        for (const float v : r.audio.channels[0]) most = std::max(most, std::fabs(double(v)));
+        return most;
+    };
+    const double wet = heard();
+    REQUIRE(wet > 0);
+    CHECK_FALSE(run("fx.set", R"({"fx":")" + fx + R"(","wet":50})").find("warnings"));
+    CHECK(heard() > 2 * wet);
+    run("fx.learn.set",
+        R"({"fx":")" + fx + R"(","param":"host.wet","midi":{"kind":"cc","channel":1,"number":7}})");
+    run("env.add",
+        R"({"fx":")" + fx + R"(","param":"host.wet","points":[{"beat":0,"value":100}]})");
+    CHECK(heard() == doctest::Approx(wet));
+}
+
 TEST_CASE_FIXTURE(Lanes, "what cannot be heard as a wet or a bypass lane is refused") {
     // An instrument has no dry sound.
     const auto refused = refusal("env.add", R"({"fx":"fx_1","param":"host.wet"})");

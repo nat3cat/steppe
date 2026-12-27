@@ -59,7 +59,7 @@ launcher clip and on the timeline in an item.
 - **A row's wet level and Bypass, and the parameter panel, show what plays**: the curve's value while a drawn one plays
   them (`gui::LiveCurves`), as the mixer's faders do. A control in the hand shows what the hand does until it is let go,
   and a value half typed stays. The right-click menu of a wet level and a Bypass has MIDI learn and the lane. The row of
-  an instrument has no wet level, since there is no dry sound to mix with.
+  an instrument that no sound goes into has no wet level, since there is nothing to mix with.
 - **A failed plug-in** says so in its row, with Restart and, when its process left
   a report, Show report. A disabled one is marked and has Enable. The mixer and the
   rack window mark both the same way (`gui::FxAttention`). One that is both counts as

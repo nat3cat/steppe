@@ -42,8 +42,8 @@ A strip's pan mode decides which of its pan controls are heard. An envelope on o
 named by a warning of the plan, by `env.add` and by the `track.set` that changed the mode (`automation.ignored`).
 
 `host.wet` (0 to 100 percent) and `host.bypass` (on from 0.5) are what `fx.set` sets as `wet` and `bypass`: the host's
-own controls around a plug-in, so they work for every plug-in and stay when it is replaced. An instrument has no wet
-level, and a plug-in that sends notes no bypass lane, because its notes have no other way to go; `env.add` refuses both.
+own controls around a plug-in, so they work for every plug-in and stay when it is replaced. An instrument that no
+sound goes into has no wet level, and a plug-in that sends notes no bypass lane, because its notes have no other way to go; `env.add` refuses both.
 
 Song positions are in the envelope's own timebase. Values are in the unit people read: dB, percent, a ratio, or the
 parameter's own. Between two points the value moves in the parameter's normalized range

@@ -305,8 +305,7 @@ Result<Empty> fxSet(const FxSetArgs& a, Context& ctx) {
         if (a.midiOutput) f.midiOutput = *a.midiOutput;
     });
     if (a.wet) recordMove(ctx, {*id, std::string(model::kWetParam)}, *a.wet);
-    const auto plugin = app.plugins().find(s.fx.find(*id)->plugin.id);
-    if (a.wet && *a.wet != 100 && plugin && plugin->instrument)
+    if (a.wet && *a.wet != 100 && !mixesDry(app, *id, *s.fx.find(*id)))
         ctx.warn("fx.wet",
                  "an instrument has no dry sound to mix with, so its wet level is not heard; "
                  "its track's volume_db is its level",

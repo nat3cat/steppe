@@ -52,6 +52,10 @@ inline std::vector<std::string> idStrings(const std::vector<Id>& ids) {
     return out;
 }
 
+// mixesDry (plugin_layout.h) of an effect. One that can't be asked is taken to: its wet level is
+// then set for when it can.
+bool mixesDry(EngineApp& app, Id id, const model::FxInstance& fx);
+
 schema::Schema<std::string> idArg(const char* kindPrefix, const char* what);
 
 // "track.unknown", "item.unknown"…: one code per kind of object.

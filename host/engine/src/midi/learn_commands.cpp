@@ -256,7 +256,7 @@ Family pluginFamily() {
                  const std::string& param) -> Result<std::string> {
         const model::FxInstance& fx = *s.fx.find(id);
         const auto known = a.plugins().find(fx.plugin.id);
-        if (param == model::kWetParam && known && known->instrument)
+        if (param == model::kWetParam && !mixesDry(a, id, fx))
             return Error("fx.param_unknown", "an instrument has no dry sound to mix with", "/param",
                          "bind its level, or host.bypass");
         if (stripControl(Kind::Fx, param)) return param;

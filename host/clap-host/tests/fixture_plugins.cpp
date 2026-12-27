@@ -215,6 +215,20 @@ const clap_plugin_descriptor_t* rawGainDescriptor() {
     return &descriptor;
 }
 
+// The gain as an instrument that sound goes into, as a vocoder is.
+const clap_plugin_descriptor_t* heardGainDescriptor() {
+    static const char* features[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_STEREO,
+                                     nullptr};
+    static const auto descriptor = [] {
+        auto value = *gainDescriptor();
+        value.id = "com.suppleaudio.test.heard-gain";
+        value.name = "Test Heard Gain";
+        value.features = features;
+        return value;
+    }();
+    return &descriptor;
+}
+
 // The raw gain with its gain automatable but not modulatable: modulation
 // reaches it through its envelope.
 const clap_plugin_descriptor_t* fixedGainDescriptor() {
@@ -2823,7 +2837,7 @@ clap_process_status CLAP_ABI midiStateProcess(const clap_plugin_t* pl, const cla
 }
 
 uint32_t CLAP_ABI factoryCount(const clap_plugin_factory_t*) {
-    return 31 + static_cast<uint32_t>(std::size(kLayouts));
+    return 32 + static_cast<uint32_t>(std::size(kLayouts));
 }
 const clap_plugin_descriptor_t* CLAP_ABI factoryDesc(const clap_plugin_factory_t*, uint32_t i) {
     return i == 0                                    ? gainDescriptor()
@@ -2858,6 +2872,7 @@ const clap_plugin_descriptor_t* CLAP_ABI factoryDesc(const clap_plugin_factory_t
            : i == 28 + std::size(kLayouts)           ? midiStateDescriptor()
            : i == 29 + std::size(kLayouts)           ? wideKeyMixDescriptor()
            : i == 30 + std::size(kLayouts)           ? wideDescriptor()
+           : i == 31 + std::size(kLayouts)           ? heardGainDescriptor()
                                                      : nullptr;
 }
 const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const clap_host_t* host,
@@ -2890,6 +2905,8 @@ const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const 
             (twin ? G(plugin)->twinNames : G(plugin)->noAutomation) = true;
             return plugin;
         }
+    if (!std::strcmp(id, heardGainDescriptor()->id))
+        return make<Gain>(host, heardGainDescriptor(), gainActivate, gainProcess, gainExt);
     if (!std::strcmp(id, rawGainDescriptor()->id)) {
         const auto* plugin =
             make<Gain>(host, rawGainDescriptor(), gainActivate, gainProcess, gainExt);

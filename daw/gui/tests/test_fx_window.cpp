@@ -1091,6 +1091,23 @@ TEST_CASE("an effect's wet level and bypass have a lane, MIDI learn, and follow 
     f.snapshot("fx-host-drawn.png");
 }
 
+TEST_CASE("an instrument that sound goes into has a wet level in its row") {
+    Fixture f(true);
+    if (!f.ok) return;
+    const model::Id track = f.addTrack("Heard");
+    const auto add = [&](const char* plugin) {
+        return f.call("fx.add", f.args({{"track", track.str()}, {"plugin", plugin}}))
+            .find("fx")
+            ->asString();
+    };
+    const auto plays = add("com.suppleaudio.test.sine"),
+               hears = add("com.suppleaudio.test.heard-gain");
+    REQUIRE(f.app->plugins().find("com.suppleaudio.test.heard-gain")->instrument);
+    REQUIRE(f.fx->open(track));
+    CHECK_FALSE(f.uiRoot().find("fx.wet." + plays));
+    CHECK(f.uiRoot().find("fx.wet." + hears));
+}
+
 TEST_CASE("the parameter page shows what a drawn curve plays, and a hand on a control wins") {
     // One with named parameters, one with a slider for each that it has, of which this one's goes
     // from 0 to 1.
