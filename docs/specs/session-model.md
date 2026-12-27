@@ -409,7 +409,7 @@ Reading is not restricted. A step may read a file the user can read, as the proj
 
 A step that can't be run again to the same end is taken over by its result (`host/engine/model/src/step_result.h`): the
 target gets the objects that it made, the fields that it changed, and what it added to a chain or another list or took
-out. The rules for conflicts and [what must hold](#what-must-hold) apply as to any step. A command asks for it where its
+out, with the states of its plug-ins. The rules for conflicts and [what must hold](#what-must-hold) apply as to any step. A command asks for it where its
 result depends on something that its arguments don't say (`EditHistory::unrecorded`):
 
 - `rack.paste` pastes what was copied when it ran.

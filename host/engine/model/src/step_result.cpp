@@ -3,6 +3,7 @@
 #include "step_result.h"
 
 #include <algorithm>
+#include <concepts>
 #include <utility>
 
 #include "supple/model/schemas.h"
@@ -50,6 +51,7 @@ class TakenOver {
         : step_(step),
           before_(before),
           after_(*step.session),
+          target_(target),
           txn_(target, version),
           remap_(remap) {}
 
@@ -131,10 +133,19 @@ class TakenOver {
             auto value = schemaOf<T>().decode(object);
             if (!value)
                 out = std::move(value).error();
-            else if (!txn_.put<T>(here, std::move(*value)))
-                out = gone(here);
+            else {
+                if constexpr (std::same_as<T, FxInstance>) bringState(*value);
+                if (!txn_.put<T>(here, std::move(*value))) out = gone(here);
+            }
         });
         return out;
+    }
+
+    // The branch may have had it before the step, from a plug-in that is gone here or has another.
+    void bringState(const FxInstance& fx) {
+        if (!fx.state || target_.blobs.contains(*fx.state)) return;
+        if (const auto found = after_.blobs.find(*fx.state); found != after_.blobs.end())
+            txn_.putBlob(found->first, found->second);
     }
 
     void remove(Id here) {
@@ -146,7 +157,7 @@ class TakenOver {
     }
 
     const Version& step_;
-    const Session &before_, &after_;
+    const Session &before_, &after_, &target_;
     EditTxn txn_;
     Remap& remap_;
 };

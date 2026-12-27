@@ -152,6 +152,39 @@ TEST_CASE("a step that was taken over is known when its branch is merged again")
     CHECK(model::checkInvariants(h.app->head()));
 }
 
+TEST_CASE("a plug-in that a branch pasted has its state on main, whatever became of the first") {
+    Taken h;
+    h.run("rack.add", R"({"track":"tr_1"})");
+    h.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.raw-gain"})");
+    h.run("fx.param.set", R"({"fx":"fx_1","values":{"gain":0.25}})");
+    h.branch();
+    h.run("module.copy", R"({"modules":["mo_2"]})");
+    h.run("rack.paste", R"({"rack":"rk_1"})");
+    const auto pasted = h.app->head().fx.find({Kind::Fx, 2})->state;
+    REQUIRE(pasted);
+    REQUIRE(h.app->head().blobs.contains(*pasted));
+    h.main();
+    SUBCASE("removed") { h.run("module.remove", R"({"module":"mo_2"})"); }
+    SUBCASE("turned") { h.run("fx.param.set", R"({"fx":"fx_1","values":{"gain":0.75}})"); }
+    REQUIRE_FALSE(h.app->head().blobs.contains(*pasted));
+    h.merge();
+    const auto kept = [&] {
+        const auto& s = h.app->head();
+        const auto* fx = s.fx.find(*Id::parse(h.here("fx_2")));
+        REQUIRE(fx);
+        CHECK(fx->state == pasted);
+        for (const auto& e : s.fx) CHECK(s.blobs.contains(*e.value->state));
+    };
+    kept();
+    h.run("branch.delete", R"({"name":"idea"})");
+    kept();
+    h.run("project.save", R"({"path":"song.json"})");
+    h.run("project.open", R"({"path":"song.json"})");
+    const auto& s = h.app->head();
+    CHECK(s.blobs.contains(*pasted));
+    for (const auto& e : s.fx) CHECK(s.blobs.contains(*e.value->state));
+}
+
 TEST_CASE("knobs that an older branch drew are merged as they are there") {
     Taken h;
     h.run("rack.add", R"({"track":"tr_1"})");
