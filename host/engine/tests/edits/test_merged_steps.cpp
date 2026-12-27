@@ -453,3 +453,68 @@ TEST_CASE("a file that a branch rendered is not merged once main changed what it
             CHECK(refused.toString().find("stale") != std::string::npos);
         }
 }
+
+TEST_CASE("an automation item that an older build made of what played is merged as it is there") {
+    // As v0.7.3 read an S-shape, without it, and a level that nobody drew.
+    const std::vector<model::EnvPoint> knob{{0, -33.75}, {4, -6.25}}, level{{0, 0}, {4, 0}};
+    const auto points = [](const std::vector<model::EnvPoint>& list) {
+        json::Value out = json::Value::array();
+        for (const auto& p : list)
+            out.push_back(json::Value::object({{"pos", p.pos}, {"value", p.value}}));
+        return out;
+    };
+    const auto older = [&](json::Value& song) {
+        song["schema"] = "supple.project/2.24";
+        const std::function<void(json::Value&)> rewrite = [&](json::Value& value) {
+            if (!value.isObject()) return;
+            for (auto& [key, one] : value.asObject()) {
+                // An item by its id, or by where it is in the song.
+                const auto id = Id::parse(key.substr(key.rfind('/') + 1));
+                if (id && id->kind == Kind::AutoItem && one.isObject())
+                    one["points"] = points(id->n == 2 ? level : knob);
+                rewrite(one);
+            }
+        };
+        rewrite(song);
+    };
+    Branched h;
+    h.run("track.set", R"({"track":"tr_1","volume_db":-6})");
+    h.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
+    h.run("env.add", R"({"fx":"fx_1","param":"gain",
+                         "points":[{"beat":0,"value":-40,"shape":"slow"},{"beat":8,"value":0}]})");
+    h.run("env.add", R"({"track":"tr_1","param":"volume","points":[]})");
+    const auto item = [&](unsigned n, const char* branch = "main") {
+        return *h.app->versions().head(branch)->autoItems.find({Kind::AutoItem, n});
+    };
+    h.branch();
+    h.run("autoitem.add", R"({"env":"en_1","position":2,"length":4})");
+    h.run("autoitem.add", R"({"env":"en_2","position":2,"length":4})");
+    h.run("autoitem.duplicate", R"({"item":"ai_1","position":12})");
+    SUBCASE("") {
+        h.age(older);
+        REQUIRE(item(1, "idea").points == knob);
+        h.merge();
+        CHECK(item(1).points == knob);
+        CHECK(item(2).points == level);
+        CHECK(item(3).points == knob);
+    }
+    SUBCASE("unless main drew another curve there") {
+        h.age(older);
+        h.run("env.points.set", R"({"env":"en_1","points":[{"beat":0,"value":-20}]})");
+        h.merge();
+        for (const unsigned n : {1, 3}) {
+            CAPTURE(n);
+            CHECK(item(n).points.front().value == doctest::Approx(-20));
+            CHECK(item(n).points.back().value == doctest::Approx(-20));
+        }
+        CHECK(item(2).points == level);
+    }
+    SUBCASE("while this build's reads what plays") {
+        h.age(thisBuild);
+        h.merge();
+        CHECK(item(1).points == item(1, "idea").points);
+        CHECK(item(1).points != knob);
+        CHECK(item(2).points.front().value == doctest::Approx(-6));
+    }
+    CHECK(model::checkInvariants(h.app->head()));
+}

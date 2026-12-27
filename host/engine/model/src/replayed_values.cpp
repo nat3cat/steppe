@@ -7,6 +7,7 @@
 #include <set>
 #include <utility>
 
+#include "supple/model/env_curve.h"
 #include "supple/model/follow.h"
 #include "version_objects.h"
 
@@ -89,12 +90,34 @@ void keepOwnValues(const ReplayedStep& at, const Session& made, EditTxn& txn) {
                                    [&](FxInstance& fx) { fx.displaced = there.displaced; });
     }
 }
+// An automation item made without points got those that played there. That build read them in the
+// parameter's own unit, and 0 where nothing was drawn. What main has drawn there since counts.
+void keepCaptures(const ReplayedStep& at, const Session& made, EditTxn& txn) {
+    for (const auto& e : at.branchAfter.autoItems) {
+        const AutomationItem& there = *e.value;
+        if (at.branchBefore.autoItems.contains(e.id)) continue;
+        const AutomationItem* now = made.autoItems.find(at.here(e.id));
+        if (!now || now->points == there.points) continue;
+        const bool copy = std::ranges::any_of(at.branchBefore.autoItems, [&](const auto& other) {
+            return other.value->points == there.points;
+        });
+        const double end = there.position + there.sourceLength;
+        const Id env = there.envelope;
+        const bool drawn = at.branchBefore.envelopes.contains(env) &&
+                           playedPiece(at.branchBefore, env, there.position, end, {}) !=
+                               playedPiece(at.before, at.here(env), there.position, end, {});
+        if (copy || drawn) continue;
+        txn.modify<AutomationItem>(at.here(e.id),
+                                   [&](AutomationItem& item) { item.points = there.points; });
+    }
+}
 }  // namespace
 
 Status keepValues(const ReplayedStep& at, Replayed& step) {
     EditTxn txn(step.session, step.session.version);
     keepGains(at, step.session, txn);
     keepOwnValues(at, step.session, txn);
+    keepCaptures(at, step.session, txn);
     if (txn.changes().empty()) return okStatus();
     auto changes = coalesce(step.changes, txn.changes());
     auto session = txn.commit();
