@@ -158,6 +158,11 @@ class EnvelopeCurve {
         bool loop;
         std::vector<model::EnvPoint> points;
     };
+    // On the scale that the curve runs evenly on.
+    double domain(double value) const;
+    // What an item plays `at` beats into its source, on that scale, where `beat` is.
+    double playedAt(const Segment& item, double beat, double at) const;
+
     EnvScale scale_;
     bool normalized_ = false;
     std::shared_ptr<const model::SessionTimeMap> map_;

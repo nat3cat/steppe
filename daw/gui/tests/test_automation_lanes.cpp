@@ -263,6 +263,31 @@ TEST_CASE("plugin automation drawing interpolates logarithmic parameters in norm
     CHECK(plain.valueAt(2, 100) == doctest::Approx(5050));
 }
 
+TEST_CASE("behind an automation item cut short a lane holds the value the item ended with") {
+    model::EditTxn txn(model::Session::create(), 1);
+    model::Envelope env;
+    env.target = {model::kMaster, "volume"};
+    const auto id = txn.create(env);
+    model::AutomationItem item;
+    item.envelope = id;
+    item.position = 4;
+    item.length = 2;
+    item.sourceLength = 4;
+    item.points = {{0, 100}, {4, 10000}};
+    txn.create(item);
+    auto spec = std::make_shared<params::DescribedParam>();
+    spec->spec.min = 100;
+    spec->spec.max = 10000;
+    spec->spec.curve = {params::CurveKind::Log};
+    views::EnvScale scale;
+    scale.kind = views::EnvScale::Kind::Plugin;
+    scale.param = spec;
+    const views::EnvelopeCurve curve(txn.preview(), id, scale);
+    CHECK(curve.valueAt(5.999, 100) == doctest::Approx(1000).epsilon(0.01));
+    CHECK(curve.valueAt(7, 100) == doctest::Approx(1000));
+    CHECK(curve.valueAt(0, 500) == doctest::Approx(100));
+}
+
 TEST_CASE("a plug-in parameter's lane is titled with its effect and the parameter's name") {
     model::EditTxn txn(model::Session::create(), 1);
     model::FxInstance fx;
