@@ -263,11 +263,11 @@ void stripFader(Node& node, SongClock song, std::uint32_t n, std::uint32_t smoot
                 const auto balance = [&](Stereo& out, const FaderControl::Level& f) {
                     out.l[i] = l * static_cast<float>(f.gain * f.pan.ll);
                     out.r[i] = r * static_cast<float>(f.gain * f.pan.rr);
+                    if (&out == &node.post && node.postItems) {
+                        node.mix.l[i] = out.l[i];
+                        node.mix.r[i] = out.r[i];
+                    }
                     if (postItems) {
-                        if (&out == &node.post) {
-                            node.mix.l[i] = out.l[i];
-                            node.mix.r[i] = out.r[i];
-                        }
                         out.l[i] += node.items.l[i] * static_cast<float>(f.gate);
                         out.r[i] += node.items.r[i] * static_cast<float>(f.gate);
                     }

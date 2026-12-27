@@ -2,10 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 // Recording that is switched on and off while the song plays.
 #include <doctest/doctest.h>
+#include <supple/base/sleep.h>
 #include <supple/engine/app.h>
 #include <supple/test/result.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <string>
@@ -159,5 +161,47 @@ TEST_CASE("a count-in belongs to its recording: ended meanwhile, nothing plays")
         CHECK(f.is(now, "playing"));
         CHECK_FALSE(f.is(now, "counting_in"));
         f.run("transport.stop");
+    }
+}
+
+TEST_CASE("a master recorded by hand has none of its own items in the take" *
+          doctest::description("rt")) {
+    for (const auto& options : kExecutors) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        std::vector<float> takes[2], songs[2];
+        for (const bool item : {false, true}) {
+            Hand f;
+            f.start(options);
+            f.run("track.set", R"({"track": "tr_2", "armed": false})");
+            f.run("track.set", R"({"track": "tr_0", "armed": true})");
+            if (item) {
+                audio::AudioData constant;
+                constant.sampleRate = 48000;
+                constant.channels.assign(1, std::vector<float>(std::size_t(4 * kSecond), 0.25f));
+                const auto file = f.app->mediaDir() / "constant.wav";
+                REQUIRE(audio::writeWav(file, constant));
+                auto add = j(R"({"track": "tr_0", "position": 0})");
+                add["audio_file"] = file.string();
+                f.run("item.add", add);
+                while (f.app->preparingAudio()) {
+                    f.app->tick();
+                    supple::sleepFor(std::chrono::milliseconds(1));
+                }
+            }
+            f.run("transport.play");
+            f.to(kSecond);
+            f.run("transport.record");
+            f.to(2 * kSecond);
+            const auto out = f.run("transport.record.stop");
+            REQUIRE(out.find("recorded")->size() == 1);
+            const auto file =
+                f.app->projectDir() / out.find("recorded")->at(0).find("file")->asString();
+            takes[item] = requireValue(audio::readAudio(file)).channels[0];
+            songs[item] = f.heard();
+        }
+        const auto last = std::size_t(kSecond - 1);  // before the recording
+        REQUIRE(songs[1].at(last) - songs[0].at(last) == doctest::Approx(0.25));
+        REQUIRE(takes[0].size() >= std::size_t(kSecond / 2));
+        CHECK((takes[0] == takes[1]));  // too long to print
     }
 }

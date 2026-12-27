@@ -808,9 +808,7 @@ struct Plan {
 };
 
 // What a recorded master records: its output before its own items.
-inline const Stereo& recordSignal(const Node& n) SUPPLE_RT {
-    return n.postItems && n.hasItems() ? n.mix : n.post;
-}
+inline const Stereo& recordSignal(const Node& n) SUPPLE_RT { return n.postItems ? n.mix : n.post; }
 
 const Node* findNode(const Plan& p, Id id) SUPPLE_RT;
 Node* findNode(Plan& p, Id id) SUPPLE_RT;
