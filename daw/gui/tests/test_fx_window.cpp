@@ -1108,12 +1108,17 @@ TEST_CASE("the parameter page shows what a drawn curve plays, and a hand on a co
         pass();
         CHECK(std::pair{slider()->value(), text()} == low);
 
-        if (named) {  // a value half typed stays
+        if (named) {  // a value half typed stays, and Escape takes it back
             f.uiRoot().focus(f.uiRoot().find("fx.param.text.gain"));
             f.key("Ctrl+A");
             f.type("-1");
             CHECK(at(6) == std::pair{high.first, std::string("-1")});
+            const auto version = f.app->head().version;
+            f.key("Escape");
+            CHECK(f.fx->isOpen());
+            CHECK(text() == high.second);
             f.uiRoot().focus(nullptr);
+            CHECK(f.app->head().version == version);
         }
         f.exec("env.remove", R"({"env":"en_1"})");
         pass();

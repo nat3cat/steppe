@@ -168,7 +168,7 @@ void MusicControls::update(const Row& row, double value, const std::map<std::str
         slider.hint.name += "    •    Kept at the default. Double-click to follow the code.";
     if (inSong) slider.hint.name += "    •    Right-click to set in other scores";
     if (!slider.dragging()) slider.setValue(row.normalized(value));
-    if (!row.field->typed()) row.field->setText(number(value, 5));
+    row.field->showText(number(value, 5));
 }
 
 void MusicControls::reveal(std::string_view name) {

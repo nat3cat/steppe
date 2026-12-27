@@ -221,8 +221,8 @@ and the side panel at the right (`daw/gui/app/shell/workspace.h`).
 the main one, with a tree, focus and popups of their own.
 
 - They are made when first opened and kept while hidden. A hidden one draws nothing.
-- Escape closes a popup or ends a gesture first, then the window. Closing one never
-  quits the app.
+- Escape closes a popup, ends a gesture or takes back a value half typed first, then
+  the window. Closing one never quits the app.
 - A key they don't use goes to the app's keymap, so shortcuts work in all of them.
 - A popup brings its window forward only when another window of this app has the
   keyboard. The app never takes it from another program, and a window that has it

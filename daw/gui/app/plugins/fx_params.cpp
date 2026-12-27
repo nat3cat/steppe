@@ -286,7 +286,7 @@ void ParamPanel::semanticRow(ui::Node& parent, const Param& param) {
     shown.show = [&field, control = std::move(shown.show),
                   described = param.described](double value) {
         if (control) control(value);
-        if (!field.typed()) field.setText(params::format(described->spec, value));
+        field.showText(params::format(described->spec, value));
     };
     if (!param.writable) return;
     learnButton(row, "fx.param.learn." + key, param);

@@ -37,6 +37,13 @@ void TextField::setText(std::string text) {
     invalidate();
 }
 
+void TextField::showText(std::string text) {
+    if (typed_)
+        shown_ = std::move(text);
+    else if (text != text_)
+        setText(std::move(text));
+}
+
 void TextField::selectAll() {
     anchor_ = 0;
     caret_ = text_.size();
@@ -152,6 +159,7 @@ void TextField::changed() {
 }
 
 void TextField::replace(std::size_t from, std::size_t to, std::string_view with, bool typing) {
+    if (!typed_) shown_ = text_;
     if (!history_.joins(typing)) history_.begin(typing, {{text_, caret_, anchor_}});
     text_.replace(from, to - from, with);
     caret_ = anchor_ = from + with.size();
@@ -166,6 +174,7 @@ void TextField::undo(bool redo) {
     TextHistory::State now{text_, caret_, anchor_};
     auto to = redo ? history_.redo(std::move(now)) : history_.undo(std::move(now));
     if (!to) return;
+    if (!typed_) shown_ = text_;
     text_ = std::move(to->text);
     caret_ = to->caret;
     anchor_ = to->anchor;
@@ -249,7 +258,9 @@ bool TextField::onKey(const KeyEvent& e) {
                 callback();
                 return true;
             }
-            return false;
+            if (!onBlur || !typed_) return false;
+            setText(std::exchange(shown_, {}));
+            return true;
         default:
             break;
     }

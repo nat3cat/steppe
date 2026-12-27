@@ -85,7 +85,7 @@ void TimecodeDialog::refresh() {
     if (auto* rate = dynamic_cast<ui::Dropdown*>(root_.find("timecode.rate.set")))
         rate->setValue(std::string(sync::rateName(tc.rate)));
     if (auto* field = dynamic_cast<ui::TextField*>(root_.find("timecode.start.set")))
-        if (!field->typed()) field->setText(start);
+        field->showText(start);
 }
 
 }  // namespace supple::gui

@@ -154,6 +154,21 @@ TEST_CASE("a text field says as it is left whether there is an edit to apply") {
     root.key(SDLK_RETURN);
     root.key(SDLK_BACKSPACE);
     CHECK(leave() == Left{"Bass ", true});
+    // Escape goes back to what is there by now, and only then is somebody else's.
+    REQUIRE(root.click("field"));
+    root.key(SDLK_END);
+    root.text("DI");
+    field.showText("Kick");
+    CHECK(field.text() == "Bass DI");
+    int passed = 0;
+    root.onUnhandledKey = [&](const KeyEvent&) { return ++passed > 0; };
+    root.key(SDLK_ESCAPE);
+    CHECK(field.text() == "Kick");
+    CHECK(passed == 0);
+    root.key(SDLK_ESCAPE);
+    CHECK(passed == 1);
+    CHECK(leave() == Left{"Kick", false});
+    field.showText("Bass");
     // A text its owner sets replaces the edit.
     REQUIRE(root.click("field"));
     root.text("x");
