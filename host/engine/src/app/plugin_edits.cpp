@@ -529,8 +529,9 @@ Status PluginEdits::commit(const Param& param, const Movement& movement, bool to
     const model::Session before = history_.head();
     const model::FxInstance* fx = before.fx.find(id);
     host::Instance* instance = pool.find(id);
-    if (!movement.latest || !fx || model::frozenOwner(before, id) || !instance ||
-        instance->failed())
+    // Frozen, its racks' plug-ins are locked too.
+    if (!movement.latest || !fx || model::frozenOwner(before, id) ||
+        model::frozenRackHome(before, id) || !instance || instance->failed())
         return okStatus();
     const auto found = address(*instance, number);
     if (!found) return found.error();
