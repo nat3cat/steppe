@@ -79,6 +79,21 @@ std::vector<Crossfade> crossfadesOf(const model::Session& s, model::Id id) {
 
 std::optional<double>& edge(Fades& fades, bool out) { return out ? fades.out : fades.in; }
 
+Fades ownFades(const model::Session& s, model::Id id) {
+    const model::Item& item = *itemOf(s, id);
+    Fades own{item.fadeIn.length, item.fadeOut.length};
+    for (const Crossfade& c : crossfadesOf(s, id))
+        if (c.own) edge(own, c.out).reset();
+    return own;
+}
+
+// How long an edge fades that overlaps another item for `now` seconds, and did for `before`.
+double fadeOver(const std::optional<double>& own, double before, double now, double frame) {
+    if (!own || std::abs(*own - before) <= frame) return now;
+    if (before > 0 && *own < before) return std::min(*own, now);
+    return std::max(*own, now);
+}
+
 // What an edge of an item fades over when the items in `gone` have left it: the longest of the
 // crossfades it still has there. 0 for none.
 double fadeLeft(const model::Session& s, model::Id item, bool out,
@@ -127,7 +142,8 @@ Placed placedAt(const model::Session& from, const model::Session& to, model::Id 
             .edges =
                 scoreEdges(from, item, 0, to.timeMap->secondsAt(end) - to.timeMap->secondsAt(beat)),
             .fades = hasFades(from, item),
-            .before = crossfadesOf(from, id)};
+            .before = crossfadesOf(from, id),
+            .own = ownFades(from, id)};
 }
 
 Placed trimmed(const model::Session& s, model::Id id, double start, double end, double first,
@@ -141,7 +157,8 @@ Placed trimmed(const model::Session& s, model::Id id, double start, double end, 
             .end = end,
             .edges = scoreEdges(s, item, first, last),
             .fades = hasFades(s, item),
-            .before = crossfadesOf(s, id)};
+            .before = crossfadesOf(s, id),
+            .own = ownFades(s, id)};
 }
 
 std::map<std::string, Fades> crossfades(const model::Session& s,
@@ -197,13 +214,25 @@ std::map<std::string, Fades> crossfades(const model::Session& s,
         const auto edges = scoreEdges(s, item, 0, seconds.endSec - seconds.startSec);
         for (const Placed* p : track->second) {
             const Span at{p->start, p->end};
-            const auto fade = [&](double length, const std::string& from, const std::string& to) {
-                if (!(length > 0)) return;
-                made[from].out = length;
-                made[to].in = length;
+            // `out`: the placed item ends in the overlap, and the other begins there.
+            const auto fade = [&](bool out) {
+                const double seconds = out ? overlap(s, at, its) : overlap(s, its, at);
+                if (!(seconds > 0)) return;
+                double before = 0;
+                if (!p->copy) {
+                    const Span was = spanOf(s, *itemOf(s, p->source));
+                    before = out ? overlap(s, was, its) : overlap(s, its, was);
+                }
+                const auto set = [&](const std::string& ref, Fades own, bool ending) {
+                    const auto& kept = edge(own, ending);
+                    const double length = fadeOver(kept, before, seconds, frame);
+                    if (kept != length) edge(made[ref], ending) = length;
+                };
+                set(p->ref, p->own, out);
+                set(e.id.str(), ownFades(s, e.id), !out);
             };
-            if (!(edges.release && p->edges.attack)) fade(overlap(s, its, at), e.id.str(), p->ref);
-            if (!(p->edges.release && edges.attack)) fade(overlap(s, at, its), p->ref, e.id.str());
+            if (!(edges.release && p->edges.attack)) fade(false);
+            if (!(p->edges.release && edges.attack)) fade(true);
         }
     }
     return made;

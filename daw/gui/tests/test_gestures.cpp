@@ -496,6 +496,55 @@ TEST_CASE("arrange gestures: a crossfade is taken back when its items part") {
     o.check(o.seconds, o.seconds);
 }
 
+TEST_CASE("arrange gestures: a crossfade follows the overlap, and a fade set by hand stays") {
+    Fixture f;
+    if (!f.ok) return;
+    Overlap o(f);
+    const double end = f.item(o.a).position + f.item(o.a).length;
+    const auto over = [&](double beats) {
+        const auto& map = *f.app->head().timeMap;
+        return map.secondsAt(end) - map.secondsAt(end - beats);
+    };
+    SUBCASE("both by itself") {
+        moveTo(f, o.b, end - 6);
+        o.check(over(6), over(6));
+        moveTo(f, o.b, end - 2);
+        o.check(over(2), over(2));
+    }
+    SUBCASE("one of them shorter, as long as the overlap has room for it") {
+        o.set(o.a, "fade_out", over(3));
+        moveTo(f, o.b, end - 6);
+        o.check(over(3), over(6));
+        gui::test::snapshot(*f.root, "crossfade-by-hand.png");
+        moveTo(f, o.b, end - 2);
+        o.check(over(2), over(2));
+    }
+    SUBCASE("one of them longer") {
+        o.set(o.b, "fade_in", over(7));
+        moveTo(f, o.b, end - 6);
+        o.check(over(6), over(7));
+        moveTo(f, o.b, end - 2);
+        o.check(over(2), over(7));
+        moveTo(f, o.b, o.apart);
+        o.check(0, over(7));
+        moveTo(f, o.b, end - 2);
+        o.check(over(2), over(7));
+    }
+    SUBCASE("one of them taken out") {
+        o.set(o.b, "fade_in", 0);
+        moveTo(f, o.b, end - 6);
+        o.check(over(6), 0);
+    }
+    SUBCASE("trimmed") {
+        o.set(o.a, "fade_out", over(2));
+        const ui::Rect r = f.rectOf(o.b);
+        const float y = r.y + r.h / 2, beat = f.beatPx();
+        f.drag({r.x + 2, y}, {r.x + 2 - 2 * beat, y});
+        REQUIRE(f.item(o.b).position == doctest::Approx(end - 6));
+        o.check(over(2), over(6));
+    }
+}
+
 TEST_CASE("arrange gestures: a crossfade that a third item leaves is that of the two that stay") {
     Fixture f;
     if (!f.ok) return;
