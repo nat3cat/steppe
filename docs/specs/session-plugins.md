@@ -59,7 +59,8 @@ the scan that is running.
   its answer to a block allows it: `SLEEP` at once, `CONTINUE_IF_NOT_QUIET` when its output was below -120 dBFS for a
   second, `TAIL` when its tail is over. For the last two its latency has to have run and no key may be down or held by
   a pedal, and one that puts out notes only is never taken for quiet. An event, a waiting parameter, the first
-  sample that isn't zero, the start or stop of the song, another tempo or meter, or its own `request_process` wakes it.
+  sample that isn't zero, the start or stop of the song, a jump in it, the turn of its loop, another tempo or meter, or
+  its own `request_process` wakes it.
   What it plays meanwhile is silence, mixed like its sound (`host/engine/tests/plugins/test_resting_plugins.cpp`). The
   [stock plug-ins](stock-plugins.md#what-all-of-them-promise) answer `SLEEP`; VST3 has no such answer.
 - **Restarting.** One plan leaves it out and the next has it back

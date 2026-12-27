@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -138,13 +139,15 @@ struct Stage {
     bool modRunStart = false;
     bool bypass = false, instrument = false;
     bool autoBypassOnSilence = false, sleeping = false, processed = false;
-    // Of the transport it was last told, what a plug-in that sleeps may be waiting for.
+    // With autoBypassOnSilence, what a plug-in that sleeps may be waiting for though no event says
+    // it: of the transport, and where the song comes in the frame after the last, at its input.
     struct Told {
         bool playing = false;
         double tempo = 0;
         std::uint16_t numerator = 0, denominator = 0;
         bool operator==(const Told&) const = default;
     } told;
+    double songNext = std::numeric_limits<double>::quiet_NaN();
     bool faultCleared = false, badInput = false;
     std::int64_t inputLatency = 0;  // stage input's timeline shift, also corrects output events
     bool rateLive = false;

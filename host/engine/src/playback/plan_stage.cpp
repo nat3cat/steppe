@@ -539,6 +539,14 @@ host::Transport stageTransport(const Plan& p, const Stage& st, const host::Trans
     return mappedTransport;
 }
 
+// The place in the song, in samples, of the sound that comes in at the stage in the block's first
+// frame.
+double placeAt(const Plan& p, const Stage& st, const SongClock& song) SUPPLE_RT {
+    const std::int64_t pos = song.at(0), late = st.inputLatency;
+    return p.rateEnabled ? p.timelines[st.rateLive ? 1 : 0]->absolutePosition(pos - late)
+                         : static_cast<double>(pos - late + song.turned(pos, late));
+}
+
 Stage::Told toldBy(const host::Transport& t) SUPPLE_RT {
     return {t.playing, t.tempo, t.numerator, t.denominator};
 }
@@ -724,22 +732,31 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     b.steadyTime = song.pos * os;
     using Result = host::Instance::ProcessResult;
     Result result = Result::Ok;
+    // Where a loop turns in what it hears, which is inside a block behind latency or ahead of the
+    // song, it is called twice.
+    const std::int64_t late = st.inputLatency;
+    const std::uint32_t turn = !song.playing ? n
+                               : p.rateEnabled
+                                   ? p.timelines[st.rateLive ? 1 : 0]->untilWrap(song.pos - late, n)
+                                   : song.turnsIn(late, n);
     // Asleep it isn't called, and its silence takes the way that its sound would have taken. The
-    // song's start and another tempo are events to a plug-in, though they come with no block's.
+    // song's start, a jump in it and another tempo are events to a plug-in, though they come with
+    // no block's.
     const Stage::Told told = toldBy(mappedTransport);
-    if (st.autoBypassOnSilence && st.sleeping && st.blockEvents.empty() && !requested &&
-        told == st.told && !st.instance->needsAudioFlush() && hearsNothing(b)) {
+    bool goesOn = told == st.told;
+    if (st.autoBypassOnSilence) {
+        const std::uint32_t last = turn < n ? turn : 0;  // where it goes on evenly to the end
+        goesOn = goesOn && last == 0 && std::fabs(placeAt(p, st, song) - st.songNext) < .5;
+        st.songNext = placeAt(p, st, song.after(last));
+        if (song.playing)
+            st.songNext += p.songFrames(song.pos + last - late, n - last, st.rateLive);
+    }
+    if (st.autoBypassOnSilence && st.sleeping && st.blockEvents.empty() && !requested && goesOn &&
+        !st.instance->needsAudioFlush() && hearsNothing(b)) {
         playNothing(b);
     } else {
         st.told = told;
         noteSentValues(st);
-        // Where a loop turns in what it hears, which is inside a block behind latency or ahead of
-        // the song, it is called twice.
-        const std::int64_t late = st.inputLatency;
-        const std::uint32_t turn =
-            !song.playing   ? n
-            : p.rateEnabled ? p.timelines[st.rateLive ? 1 : 0]->untilWrap(song.pos - late, n)
-                            : song.turnsIn(late, n);
         host::ProcessBlock part = b;
         if (turn > 0 && turn < n) {
             part.frames = turn * os;

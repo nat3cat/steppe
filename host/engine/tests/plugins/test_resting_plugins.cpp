@@ -407,3 +407,62 @@ TEST_CASE("a plug-in in a rack's feedback loop is quiet when it has been so for 
         }
     }
 }
+
+TEST_CASE("a plug-in that rests hears that the song starts, jumps and goes round" *
+          doctest::description("rt")) {
+    host::setBridgeExecutable(BRIDGE_PATH);
+    // The song's first 4,800 frames are its own, by where it is told to be; then it sleeps.
+    using Run = std::function<void(std::int64_t)>;
+    struct Way {
+        std::string what;
+        std::function<void(Engine&, const Run&)> how;
+        std::size_t times;  // that they are heard
+    };
+    const Way ways[] = {
+        {"a start",
+         [](Engine& engine, const Run& run) {
+             run(16384);
+             engine.play();
+             run(16384);
+         },
+         1},
+        {"a jump",
+         [](Engine& engine, const Run& run) {
+             engine.play();
+             run(16384);
+             engine.seek(0);
+             run(16384);
+         },
+         2},
+        {"a loop",
+         [](Engine& engine, const Run& run) {
+             engine.setLoop(0, .25, true);
+             engine.play();
+             run(12000 * 4 - 128);
+         },
+         4},
+    };
+    for (const Where where : {Where::Strip, Where::Rack, Where::Loop})
+        for (const bool monitored : {false, true})
+            for (const bool bridged : {false, true}) {
+                if (bridged && where == Where::Loop) continue;  // a call for each frame
+                CAPTURE(nameOf(where));
+                CAPTURE(monitored);
+                CAPTURE(bridged);
+                Song song(where, {27, 0, 0, 0}, bridged);
+                if (monitored) song.monitored();
+                song.done();
+                for (const EngineOptions& options : kEither)
+                    for (const Way& way : ways) {
+                        CAPTURE(options.anticipative);
+                        CAPTURE(way.what);
+                        const Played always = played(song, false, options, 65536, 128, way.how),
+                                     rests = played(song, true, options, 65536, 128, way.how);
+                        std::size_t heard = 0;
+                        for (const float x : always.channels[0]) heard += x > .2f;
+                        CHECK(heard == 4800 * way.times);
+                        CHECK((rests.channels == always.channels));
+                        CHECK(rests.calls < always.calls);
+                    }
+            }
+}
