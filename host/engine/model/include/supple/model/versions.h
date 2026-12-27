@@ -94,6 +94,10 @@ struct Version {
     // merge it continued) has given a different ID so far.
     std::uint64_t replayOf = 0;
     std::map<Id, Id> mergeRemap;
+    // The first move of the gesture this is a later move of, 0 for any other step. A move takes the
+    // place of the one before, which stays here while somebody reads it. A file keeps the last
+    // move alone, so this isn't saved.
+    std::uint64_t gesture = 0;
 };
 
 struct Conflict {
@@ -341,6 +345,9 @@ class VersionStore {
     // does not have and could still be given. With `undo` it is also that of the steps in redo and
     // of merged ones, for a merge undone and made again.
     std::set<std::uint64_t> stillRead(bool undo) const;
+    // The last move of the gesture that version is a move of, else the version itself. A later move
+    // starts from what the one before made: what either has goes by the same ID.
+    std::uint64_t lastMove(std::uint64_t id) const;
     bool descends(std::uint64_t from, std::uint64_t ancestor) const;  // by first parents
     std::uint64_t forkPoint(std::uint64_t a, std::uint64_t b) const;
     // `base`, or if the line to `head` does not pass it, where the two lines part: a branch that

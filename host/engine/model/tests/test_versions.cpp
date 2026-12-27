@@ -1031,6 +1031,51 @@ TEST_CASE("coalescing retains leased old versions without adding an undo step") 
     CHECK_FALSE(vs.version(old));
 }
 
+TEST_CASE("a gesture's next move leaves the ids of what the last one had as they are") {
+    VersionStore vs(Session::create());
+    run(vs, {inv("track.add", R"({"name":"Lead"})")});
+    REQUIRE(vs.createBranch("idea", "main"));
+    const auto move = [&](std::vector<Invocation> invs) { return run(vs, invs, "gesture"); };
+    const auto fader = [&](int db) {
+        return move(
+            {inv("track.set", R"({"track":"tr_1","volume_db":)" + std::to_string(db) + "}")});
+    };
+    const Id made = *Id::parse("tr_2");
+
+    // Each move takes the place of the last one, which somebody still reads.
+    const auto added = move({inv("track.add", R"({"name":"Keys"})")});
+    const auto lease = vs.pin(added);
+    fader(-1);
+    fader(-2);
+    REQUIRE(vs.history().size() == 3);
+    CHECK(vs.sameIds(added));
+    CHECK(vs.correspondence(added).now(*vs.head(), made) == made);
+    // Also when the work went on after the gesture, and when it was undone.
+    run(vs, {inv("track.set", R"({"track":"tr_1","mute":true})")});
+    CHECK(vs.sameIds(added));
+    REQUIRE(vs.undo());
+    REQUIRE(vs.undo());
+    REQUIRE(vs.head()->tracks.size() == 2);
+    CHECK(vs.sameIds(added));
+    CHECK(vs.correspondence(added).now(*vs.head(), made) == made);
+    REQUIRE(vs.redo());
+
+    // A branch from the same step made something else under that id: the parent is shared, the
+    // object isn't.
+    REQUIRE(vs.switchBranch("idea"));
+    run(vs, {inv("track.add", R"({"name":"Strings"})")});
+    REQUIRE(vs.head()->tracks.contains(made));
+    CHECK_FALSE(vs.sameIds(added));
+    CHECK_FALSE(vs.correspondence(added).now(*vs.head(), made));
+
+    // What the gesture became is what a merge took over.
+    REQUIRE(vs.merge("main", "idea", apply, schemas).conflicts.empty());
+    const auto here = vs.correspondence(added).now(*vs.head(), made);
+    REQUIRE(here);
+    CHECK(*here != made);
+    CHECK(vs.head()->tracks.find(*here)->name == "Keys");
+}
+
 TEST_CASE("history budget squashes oldest steps, retains leases and round-trips undo redo") {
     Project project;
     project.historyBudgetBytes = 1;

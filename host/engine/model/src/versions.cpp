@@ -177,6 +177,7 @@ Result<std::uint64_t> VersionStore::commit(Session session, TxnRecord txn,
         collectionNeeded_ = true;
         // Replace the head: same parent, combined changes and invocations.
         v.parents = head.parents;
+        v.gesture = head.gesture ? head.gesture : head.id;
         v.changes = coalesce(head.changes, changes);
         v.created = head.created;
         v.created.insert(v.created.end(), created.begin(), created.end());
@@ -373,6 +374,16 @@ bool VersionStore::descends(std::uint64_t from, std::uint64_t ancestor) const {
         id = v->parents.front();
     }
     return id == ancestor;
+}
+
+std::uint64_t VersionStore::lastMove(std::uint64_t id) const {
+    const Version* v = version(id);
+    if (!v) return id;
+    const std::uint64_t first = v->gesture ? v->gesture : id;
+    // The later one is newer than what it replaced, and a note is mostly of the last step or two.
+    for (auto it = versions_.rbegin(); it != versions_.rend() && it->first > id; ++it)
+        if (it->second.gesture == first) return it->first;
+    return id;
 }
 
 std::uint64_t VersionStore::undoEnd(std::uint64_t head, std::uint64_t base) const {

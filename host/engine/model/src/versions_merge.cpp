@@ -70,8 +70,9 @@ std::optional<Id> VersionStore::Correspondence::now(const Session& head, Id note
 
 bool VersionStore::sameIds(std::uint64_t from) const {
     const auto current = headVersion(current_);
-    if (descends(current, from) || descends(from, current)) return true;
     const auto* then = version(from);
+    if (const auto move = lastMove(from); descends(current, move) || descends(move, current))
+        return true;
     if (!then) return false;
     const auto ids = correspondence(from);
     const Session& now = *versions_.at(current).session;
@@ -91,7 +92,9 @@ VersionStore::Correspondence VersionStore::correspondence(std::uint64_t from) co
         if (!ids) return {};
         return {head(), *ids};
     }
-    if (descends(current, from)) return {versions_.at(from).session, {}};
+    const auto noted = versions_.at(from).session;
+    from = lastMove(from);
+    if (descends(current, from)) return {noted, {}};
     if (descends(from, current)) return {versions_.at(current).session, {}};
 
     Correspondence out;
