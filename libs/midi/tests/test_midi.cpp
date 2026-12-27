@@ -107,6 +107,25 @@ TEST_CASE("a parameter that a file sets at one tick keeps its number before its 
     CHECK((requireValue(readSmf(again)) == read));
 }
 
+TEST_CASE("a bank that a file sets behind a program at one tick stays behind it") {
+    // Bank 2 and program 5, and then the bank of the next program: all at tick 0. At tick 96 that
+    // program, one of another channel, and the bank of one that is still to come.
+    const std::vector<std::uint8_t> smf{
+        'M',  'T', 'h', 'd', 0,    0, 0,    6,    0, 0, 0,    1,  0, 96,   'M',  'T',  'r',
+        'k',  0,   0,   0,   29,   0, 0xb0, 0,    2, 0, 0xc0, 5,  0, 0xb0, 0,    3,    0,
+        0xb0, 32,  1,   96,  0xc0, 6, 0,    0xc1, 7, 0, 0xb0, 32, 4, 0,    0xff, 0x2f, 0};
+    const auto read = requireValue(readSmf(smf));
+    using Kind = ControlKind;
+    const std::vector<Control> want{{0, Kind::CC, 0, 0, 2},
+                                    {0, Kind::ProgramChange, 0, 0, 5},
+                                    {1, Kind::CC, 0, 0, 3},
+                                    {1, Kind::CC, 0, 32, 1},
+                                    {96, Kind::ProgramChange, 0, 0, 6},
+                                    {96, Kind::ProgramChange, 1, 0, 7},
+                                    {97, Kind::CC, 0, 32, 4}};
+    CHECK((read.controls == want));
+}
+
 TEST_CASE("format one merges tracks before pairing notes") {
     const std::vector<std::uint8_t> smf{
         'M', 'T', 'h', 'd', 0,   0, 0,    6,  0,   1,  0,    2,    3,  0xc0, 'M',  'T',  'r',

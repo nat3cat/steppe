@@ -179,13 +179,8 @@ std::vector<midi::Control> changed(const std::vector<midi::Control>& from,
             for (const midi::Control& c : letGo(group)) out.push_back(c);
     for (const auto& [key, group] : is) {
         if (const auto it = was.find(key); it != was.end() && it->second == group) continue;
-        std::int64_t tick = 0;
-        bool program = false;
         for (midi::Control c : group) {
-            // A bank behind a program is for the next one.
-            if (program && c.kind == midi::ControlKind::CC) ++tick;
-            program = c.kind == midi::ControlKind::ProgramChange;
-            c.tick = tick;
+            c.tick = 0;
             out.push_back(c);
         }
     }
