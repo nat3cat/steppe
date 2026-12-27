@@ -526,14 +526,10 @@ TEST_CASE("a hung bridged plug-in on a live track fails within the bound; the re
     Engine::BridgeOverruns overruns;
     host::BridgeTiming::Calls liveCalls;
     // The cycles until the hung plug-in had started, and the late cycles by
-    // then. Its start is asked in the callback with the live deadline; a
-    // loaded machine can answer it cycles later, and until then each cycle
-    // looks for the answer without waiting, so only the first is late. The
-    // cycle that finds the answer also asks its first process() with the live
-    // deadline (startFree runs before the plan), which a loaded machine can
-    // answer late too: one more late cycle.
+    // then: how many a loaded machine has of them decides nothing. (That none
+    // waits for a start that is still unanswered is tested above, with a gate.)
     int started = 0;
-    std::uint64_t lateWhileStarting = 0, lateBeforeHang = 0;
+    std::uint64_t lateBeforeHang = 0;
     auto run = [&](bool hung, InstancePool& pool, Engine*& out, std::uint64_t& late) {
         host::resetBridgeTiming();
         MediaCache media;
@@ -550,10 +546,8 @@ TEST_CASE("a hung bridged plug-in on a live track fails within the bound; the re
                 REQUIRE(started < kStartRoom);
                 backend.run(1);
                 ++started;
-                if (!pool.find(crash)->processing()) {
-                    lateWhileStarting = engine.bridgeLateCycles();
+                if (!pool.find(crash)->processing())
                     std::this_thread::sleep_for(std::chrono::milliseconds(10));
-                }
             }
             // The longest live wait, against the deadline (the larger of the
             // period, 2.67 ms, and 2 ms): a wait past it says the platform's
@@ -566,8 +560,6 @@ TEST_CASE("a hung bridged plug-in on a live track fails within the bound; the re
                                 << (pool.find(crash)->failed() ? pool.find(crash)->failure()
                                                                : std::string("no")));
             lateBeforeHang = engine.bridgeLateCycles();
-            CHECK(lateWhileStarting <= 1);  // its start's first ask's cycle at most
-            CHECK(lateBeforeHang - lateWhileStarting <= 1);  // and its first process()
             REQUIRE(pool.find(crash)->setParam(1, 2));
             backend.run(kCycles);
         } else {
