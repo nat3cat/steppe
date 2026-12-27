@@ -72,8 +72,7 @@ struct Tilt : Effect {
             low[c].lowShelf(pivot, 0.707, -tilt * 0.5);
             high[c].highShelf(pivot, 0.707, tilt * 0.5);
         }
-        // Both shelves are 120 dB down after about six cycles of the pivot.
-        setTail(roundToInt(6.0 / pivot * sampleRate()) + 1);
+        setTail(low[0].tail() + high[0].tail());
     }
 
     void process(Block& io) {
@@ -117,8 +116,9 @@ struct Compressor : Effect {
     void update() {
         follower.set(attack, release);
         // Silence stays silent, but the gain is still on its way back: after
-        // twenty releases the follower holds nothing an attack could show.
-        setSettling(roundToInt(20 * release * 0.001 * sampleRate()));
+        // 25 releases the follower holds nothing an attack could show, even at
+        // the lowest threshold.
+        setSettling(roundToInt(25 * release * 0.001 * sampleRate()));
     }
 
     void process(Block& io) {
@@ -168,11 +168,13 @@ struct Echo : Effect {
     }
 
     void update() {
-        // It sounds until a repeat is 120 dB down. The lines hold two seconds,
-        // which a longer Time may still bring back.
-        const double repeats = 1.0 + ceil(-120.0 / gainToDb(feedback));
+        // It sounds until a repeat is 120 dB down. A steady tone's repeats add
+        // up while it lasts, to 1 / (1 - feedback). The lines still hold the
+        // two seconds before that, which a longer Time would bring back.
+        const double held = gainToDb(1.0 - feedback);
+        const double repeats = 1.0 + ceil((held - 120.0) / gainToDb(feedback));
         setTail(roundToInt(repeats * time * 0.001 * sampleRate()) + 4);
-        setSettling(toInt(max(repeats * time * 0.001, 2.0) * sampleRate()) + 4);
+        setSettling(toInt((repeats * time * 0.001 + 2.0) * sampleRate()) + 4);
     }
 
     void process(Block& io) {
@@ -245,8 +247,9 @@ struct Drive : Effect {
         post = 1.0 / sqrt(pre);
         mode = static_cast<Shape>(shape.index());
         for (auto& f : filters) f.setCutoff(tone);
-        // The oversampler's filter, and the tone's: 120 dB in 2.2 cycles.
-        setTail(over[0].latency() + roundToInt(2.5 / tone * sampleRate()));
+        // The oversampler's filters, and then the tone's: 120 dB in 2.2
+        // cycles, and a third more for what the gain brings up.
+        setTail(over[0].tail() + roundToInt(3.0 / tone * sampleRate()));
     }
 
     double shapeSample(double x) const {
@@ -766,10 +769,8 @@ struct Bell : Effect {
 
     void update() {
         for (int c = 0; c < 2; ++c) bell[c].peak(freq, q(width), gain);
-        // A boost narrows the bell by the same factor; it rings 120 dB down
-        // in about five cycles times how narrow it is.
-        const double narrow = q(width) * dbToGain(0.5 * max(0.0, gain));
-        setTail(roundToInt(5.5 * narrow / freq * sampleRate()) + 1);
+        // The narrower, the lower and the more boosted, the longer it rings.
+        setTail(bell[0].tail());
     }
 
     void process(Block& io) {
