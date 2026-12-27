@@ -210,8 +210,7 @@ Status checkRenderSettings(const rs::Settings& e, rs::Source operation, const Re
                 "a seamless loop cannot have handles" + layerNote(from, "handles_s"), "/handles_s",
                 "set handles_s to 0 for seamless loops");
     }
-    if (operation == rs::Source::Stems && *e.normalize->scope == rs::Scope::Master &&
-        e.limitTruePeakDb)
+    if (operation == rs::Source::Stems && *e.normalize->scope == rs::Scope::Master && e.ceiling())
         return renderArgsError("stems that share the master's gain cannot be limited one by one" +
                                    layerNote(from, "limit_true_peak_db"),
                                "/limit_true_peak_db",

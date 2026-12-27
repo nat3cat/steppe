@@ -35,7 +35,7 @@ double passesOver(const RenderPlan& p, const RenderTask& task) {
     const rs::Settings& e = p.settings;
     double passes = 1 + 2.0 * static_cast<double>(task.outputs.size());
     if (e.normalize->mode != rs::NormalizeMode::None) passes += 2;
-    if (e.limitTruePeakDb) passes += 3;
+    if (e.ceiling()) passes += 3;
     if (p.operation != rs::Source::Mix || p.analyze) passes += 7;
     return passes;
 }
@@ -107,7 +107,7 @@ class PlanRunner {
             checks.loudnessMode = mode;
         checks.target = *e.normalize->target;
         checks.onlyReduce = *e.normalize->onlyReduce;
-        checks.ceiling = e.limitTruePeakDb;
+        checks.ceiling = e.ceiling();
     }
 
     Result<json::Value> all() {
@@ -154,7 +154,7 @@ class PlanRunner {
         if (e.normalize->mode != rs::NormalizeMode::None)
             SUPPLE_TRY(sound.normalize(e.normalize->mode, *e.normalize->target,
                                        *e.normalize->onlyReduce, sharedGain));
-        if (e.limitTruePeakDb) SUPPLE_TRY(sound.limitTruePeak(*e.limitTruePeakDb));
+        if (const auto ceiling = e.ceiling()) SUPPLE_TRY(sound.limitTruePeak(*ceiling));
         const auto trimmed = sound.trimSilence(*e.trim->start, *e.trim->end, *e.trim->thresholdDb);
         if (!trimmed) return trimmed.error();
         if (run.job.cancelled()) return cancelledError();

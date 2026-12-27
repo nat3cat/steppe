@@ -187,7 +187,7 @@ Result<json::Value> renderAb(const AbArgs& a, Context& ctx) {
     opts.settings.addToProject = false;
     opts.settings.pluginQuality = rs::PluginQuality::AsPlayed;
     opts.settings.metadata = rs::Metadata{};
-    opts.settings.limitTruePeakDb.reset();
+    opts.settings.limitTruePeakDb.emplace();  // none, whatever the default says
     if (!a.startBeat && !a.endBeat) opts.settings.bounds = rs::Bounds::Project;
     struct Side {
         std::string branch;

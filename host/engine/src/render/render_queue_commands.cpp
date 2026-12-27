@@ -53,6 +53,9 @@ RenderArgs pinnedArgs(EngineApp& app, const RenderArgs& args, const RenderPlan& 
     pinned.sel.regions = args.sel.regions;
     pinned.sel.analyze = args.sel.analyze;
     pinned.settings = planned.settings;
+    // What nothing gave has no value to keep: a default saved later could give one.
+    if (!pinned.settings.limitTruePeakDb) pinned.settings.limitTruePeakDb.emplace();
+    if (!pinned.settings.metadata) pinned.settings.metadata.emplace();
     if (planned.performance) {
         // The object it resolved to, never "captured" or "launcher",
         // so a queued render does not grow; its range is its own.

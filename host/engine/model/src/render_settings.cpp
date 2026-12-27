@@ -314,7 +314,8 @@ Schema<Settings> settingsSchema() {
                        .doc("1-4 encodings of the same audio [[{format: wav, bit_depth: 32}]]"))
             .field("normalize", &Settings::normalize, normalizeSchema())
             .field("limit_true_peak_db", &Settings::limitTruePeakDb,
-                   schema::number().range(-60, 0).doc("A true-peak ceiling (dBTP)"))
+                   schema::clearable(schema::number().range(-60, 0))
+                       .doc("A true-peak ceiling (dBTP); null: none, whatever your default says"))
             .field("trim", &Settings::trim,
                    schema::object<Trim>("trim")
                        .field("start", &Trim::start)

@@ -73,7 +73,8 @@ result is, bit for bit, what the same steps give over a sound in memory
 (`host/engine/tests/render/test_render_chain.cpp`).
 
 - **Settings come from** the arguments, then the project, then the user's default, then the built-in one. An
-  object is taken whole, never merged. Arguments aren't saved. Settings that contradict each other are refused
+  object is taken whole, never merged. "None" is a setting too: null for the true-peak ceiling, `{}` for the
+  metadata and the matrix. Arguments aren't saved. Settings that contradict each other are refused
   as `render.args`, with the place the wrong one came from. Settings that only concern another kind of source
   are ignored.
 - **What was asked for is checked on what was written.** With a loudness target or a true-peak ceiling, each

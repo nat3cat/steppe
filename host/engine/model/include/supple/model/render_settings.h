@@ -93,7 +93,8 @@ struct Settings {
     std::optional<int> channels;  // 1, 2 or kChannelsPerTrack
     std::optional<std::vector<Output>> outputs;
     std::optional<Normalize> normalize;
-    std::optional<double> limitTruePeakDb;
+    // Null, no ceiling, is a setting as a number is: it goes before the user's default.
+    schema::Clearable<double> limitTruePeakDb;
     std::optional<Trim> trim;
     std::optional<bool> seamlessLoop;
     std::optional<double> handlesS;
@@ -102,6 +103,7 @@ struct Settings {
     std::optional<IfExists> ifExists;
     std::optional<Metadata> metadata;
     std::optional<bool> report, addToProject;
+    std::optional<double> ceiling() const { return limitTruePeakDb.value_or(std::nullopt); }
     bool operator==(const Settings&) const = default;
 };
 

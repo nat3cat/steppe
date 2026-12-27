@@ -127,6 +127,38 @@ TEST_CASE("a track alone renders and freezes beside a master that it has nothing
     CHECK(two.app->head().tracks.find(*model::Id::parse("tr_1"))->freeze);
 }
 
+TEST_CASE("no ceiling and no metadata can be set over the user's default") {
+    Rig r;
+    r.song();
+    constexpr const char* kDefault = R"({"default":true,"settings":{"limit_true_peak_db":-20,
+        "normalize":{"mode":"peak","target":-1},"metadata":{"title":"Demo"}}})";
+    const auto peak = [&](const json::Value& file) {
+        return 20 * std::log10(peakOf(requireValue(audio::readAudio(file.asString()))));
+    };
+    json::Value queued =
+        r.run("render.queue.add", R"({"command":"render.mix","args":{"name":"queued",
+              "normalize":{"mode":"peak","target":-1}}})");
+    r.run("render.preset.save", kDefault);
+    CHECK(peak(r.run("render.mix", "{}")["path"]) < -19.9);
+
+    // As an argument, and as the project's own.
+    auto open = r.run("render.mix", R"({"limit_true_peak_db":null,"metadata":{}})");
+    CHECK(peak(open["path"]) == doctest::Approx(-1).epsilon(0.01));
+    r.run("project.set", R"({"render":{"limit_true_peak_db":null,"metadata":{}}})");
+    CHECK(r.app->head().project->render == j(R"({"limit_true_peak_db":null,"metadata":{}})"));
+    auto settings = r.run("render.settings", "{}");
+    CHECK(settings["from"]["limit_true_peak_db"] == "project");
+    CHECK(settings["effective"].find("limit_true_peak_db")->isNull());
+    CHECK(settings["effective"]["metadata"].size() == 0);
+    CHECK(peak(r.run("render.mix", "{}")["path"]) == doctest::Approx(-1).epsilon(0.01));
+
+    // What was queued when there was no default has none of it.
+    auto done = r.run("render.queue.run", "{}");
+    CHECK(done["renders"].asArray()[0]["id"] == queued["id"]);
+    CHECK(peak(done["renders"].asArray()[0]["files"].asArray()[0]["path"]) ==
+          doctest::Approx(-1).epsilon(0.01));
+}
+
 TEST_CASE("legacy render arguments override the first outputs and the stems members") {
     Rig r;
     r.song();
