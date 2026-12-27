@@ -807,6 +807,67 @@ TEST_CASE("master playrate edits: a change right after a seek or a loop change p
         }
 }
 
+TEST_CASE("master playrate edits: several at once each take over at their own place") {
+    // Their places are closer together than the device's cycle is long.
+    const auto wave = [](std::int64_t k) { return float(0.25 * std::sin(double(k) * .003)); };
+    fs::path root = supple::test::uniqueTempDir("supple-rate-edits-");
+    fs::create_directories(root);
+    audio::AudioData audio;
+    audio.sampleRate = 48000;
+    audio.channels.assign(1, std::vector<float>(96000));
+    for (std::size_t k = 0; k < 96000; ++k) audio.channels[0][k] = wave(std::int64_t(k));
+    REQUIRE(audio::writeWav(root / "wave.wav", audio, {.format = audio::SampleFormat::Float32}));
+    const auto session = [&] {
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
+        auto project = t.project();
+        project.playrate = {0.75, false};
+        t.setProject(project);
+        const Id track = engine_fixture::addChannel(t);
+        model::MediaSource media;
+        media.path = (root / "wave.wav").string();
+        media.sampleRate = 48000;
+        media.channels = 1;
+        media.frames = 96000;
+        model::Take take;
+        take.source = t.create(media);
+        model::Item item;
+        item.track = track;
+        item.length = 4;
+        item.takes = {t.create(take)};
+        item.activeTake = item.takes[0];
+        t.create(item);
+        return requireValue(t.commit());
+    }();
+    for (const bool anticipative : {false, true}) {
+        CAPTURE(anticipative);
+        std::vector<float> heard[2];
+        for (const bool edited : {false, true}) {
+            auto [pool, media, backend, engine] =
+                ManualRig({.anticipative = anticipative, .workers = 0},
+                          {.sampleRate = 48000, .blockSize = 512},
+                          {.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
+            REQUIRE(engine.load(session));
+            engine.play();
+            const auto run = [&](int cycles) {
+                if (anticipative)
+                    runAheadOnState(engine, backend, cycles, 512);
+                else
+                    backend.run(cycles);
+            };
+            run(20);
+            for (int k = 0; edited && k < 3; ++k)
+                REQUIRE(engine.load(recompiled(session, session.version + 1 + std::uint64_t(k))));
+            run(60);
+            CHECK(engine.processErrors() == 0);
+            engine.stop();
+            heard[edited] = backend.capture().channels[0];
+        }
+        CHECK(peakOf(heard[0], 0, 40000) > 0.2);
+        CHECK(maxDiff(heard[1], 0, heard[0], 40000) < 1e-6);
+    }
+    fs::remove_all(root);
+}
+
 TEST_CASE("master playrate edits: one that a pause overtakes is heard while the song stands") {
     // Its plan was made for the epoch the pause ends. It is passed by where it
     // waits: before the renderer took it, or on its way to the callback.

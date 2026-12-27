@@ -366,7 +366,7 @@ void Engine::Impl::cycleBody(const float* const* in, float* const* out, std::uin
     shared_.played.cycles_.fetch_add(1, std::memory_order_release);
 }
 
-void Engine::Impl::callbackCycle(const float* const* in, float* const* out, std::uint32_t frames,
+void Engine::Impl::callbackCycle(const float* const* in, float* const* out, std::uint32_t cycle,
                                  std::uint32_t midiBase) SUPPLE_RT {
     ExecutorState& cx = exec(Executor::Callback);  // every node
     if (shared_.shutdown.shutdownRequested_.load(std::memory_order_acquire)) {
@@ -379,22 +379,13 @@ void Engine::Impl::callbackCycle(const float* const* in, float* const* out, std:
             cx.playing_ = false;
             shared_.shutdown.shutDown_.store(true);
         }
-        silence(out, 0, frames);
+        silence(out, 0, cycle);
         shared_.played.reportedPlaying_.store(false);
         return;
     }
     takeLoop(cx);
-    std::uint32_t first = 0;
-    detail::Plan* plan = nextPlan(frames, first);
-    if (first > 0) {  // a queued plan takes over inside this cycle
-        callbackCycle(in, out, first, midiBase);
-        std::array<const float*, model::kMaxDeviceInputs> input{};
-        for (std::uint32_t c = 0; c < start_.deviceInputs_ && c < input.size(); ++c)
-            input[c] = in && in[c] ? in[c] + first : nullptr;
-        const auto rest = advanced(out, first);
-        callbackCycle(in ? input.data() : nullptr, rest.data(), frames - first, midiBase + first);
-        return;
-    }
+    std::uint32_t frames = cycle;
+    detail::Plan* plan = nextPlan(frames);
     if (plan != cx.plan_)
         adopt(cx, plan,
               {.executor = Executor::Callback,
@@ -432,15 +423,23 @@ void Engine::Impl::callbackCycle(const float* const* in, float* const* out, std:
     }
     shared_.played.reportedPos_.store(cx.pos_);
     shared_.played.reportedPlaying_.store(cx.playing_);
+    if (frames == cycle) return;
+    // The next queued plan takes over inside this cycle.
+    std::array<const float*, model::kMaxDeviceInputs> input{};
+    for (std::uint32_t c = 0; c < start_.deviceInputs_ && c < input.size(); ++c)
+        input[c] = in && in[c] ? in[c] + frames : nullptr;
+    const auto rest = advanced(out, frames);
+    callbackCycle(in ? input.data() : nullptr, rest.data(), cycle - frames, midiBase + frames);
 }
 
-detail::Plan* Engine::Impl::nextPlan(std::uint32_t frames, std::uint32_t& first) SUPPLE_RT {
+detail::Plan* Engine::Impl::nextPlan(std::uint32_t& frames) SUPPLE_RT {
     detail::Plan* plan = exec(Executor::Callback).plan_;
     if (!shared_.rate.rateScheduling_.load(std::memory_order_acquire)) {
         detail::Plan* latest = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
         return latest && callback().xport_.seekSeq < latest->seekSequence ? plan : latest;
     }
     const auto epoch = callback().xport_.epoch;
+    bool taken = false;
     for (detail::Plan* candidate = nullptr; shared_.handoff.planHandoffs_.peek(candidate);) {
         if (candidate->handEpoch < epoch) {
             missedEpoch(*candidate);
@@ -448,13 +447,16 @@ detail::Plan* Engine::Impl::nextPlan(std::uint32_t frames, std::uint32_t& first)
             continue;
         }
         if (candidate->handEpoch > epoch) break;
-        const auto stream = shared_.played.rtStream_.load(std::memory_order_relaxed);
+        const auto stream = playedStream(epoch);
         const bool immediate = !wantNow() || candidate->rateSeekSequence != 0;
         if (!immediate && candidate->handAt > stream) {
-            if (candidate->handAt - stream < frames)
-                first = static_cast<std::uint32_t>(candidate->handAt - stream);
+            // Also the one after a plan that is taken here: edits made at once are prepared for
+            // places closer to each other than a cycle is long.
+            frames = static_cast<std::uint32_t>(
+                std::min<std::int64_t>(frames, candidate->handAt - stream));
             break;
         }
+        if (taken) break;
         // Its timelines wrap by the loop asked for before it was published: the
         // next cycle takes that one first.
         if (candidate->rateEnabled && shared_.xport.loop_.request.load(std::memory_order_relaxed) !=
@@ -463,7 +465,8 @@ detail::Plan* Engine::Impl::nextPlan(std::uint32_t frames, std::uint32_t& first)
         // Each trajectory is prepared against the preceding queued plan; never
         // skip a ready plan and its source transition.
         shared_.handoff.planHandoffs_.consume();
-        return candidate;
+        plan = candidate;
+        taken = true;
     }
     return plan;
 }

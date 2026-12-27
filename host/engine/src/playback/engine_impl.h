@@ -257,11 +257,11 @@ struct Engine::Impl {
     void letGo(ExecutorState& x, const std::vector<rack::Instance*>* modules) SUPPLE_RT;
 
     // In-callback: every node runs here.
-    void callbackCycle(const float* const* in, float* const* out, std::uint32_t frames,
+    void callbackCycle(const float* const* in, float* const* out, std::uint32_t cycle,
                        std::uint32_t midiBase) SUPPLE_RT;
-    // The plan to run now. `first` > 0: the queued next one takes over after so
-    // many of the cycle's `frames`.
-    detail::Plan* nextPlan(std::uint32_t frames, std::uint32_t& first) SUPPLE_RT;
+    // The plan to run now, for as many of the cycle's `frames` as it lets stand: then the next
+    // queued one takes over.
+    detail::Plan* nextPlan(std::uint32_t& frames) SUPPLE_RT;
     void enterEpoch(ExecutorState& cx) SUPPLE_RT;
     void runStopped(ExecutorState& cx, float* const* out, std::uint32_t frames,
                     std::uint32_t midiBase) SUPPLE_RT;
