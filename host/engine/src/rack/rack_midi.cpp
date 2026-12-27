@@ -808,7 +808,7 @@ void tellJoined(const Plan& p, Node& node, std::int64_t pos) SUPPLE_RT {
     past.held.clear();
     gatherPast(p, node, pos, past, false);
     bindPast(past, node.midiHeld, [](std::size_t) { return true; });
-    std::uint32_t order = kBeforeStart;
+    std::uint32_t order = kFirstChased;
     const auto tell = [&](host::Event e, std::int32_t slot) SUPPLE_RT {
         e.time = 0;
         if (slot >= 0)
@@ -816,6 +816,7 @@ void tellJoined(const Plan& p, Node& node, std::int64_t pos) SUPPLE_RT {
         else if (e.noteId == kPlayersController)
             e.noteId = kSongsController;
         markChased(e, ++order);
+        leaveToPlayer(e, node.controls);
         markHeld(e);
         put(node.midiStage.blockEvents, e, node.midiDropped);
     };
@@ -1040,7 +1041,7 @@ void queueTrack(const Plan& p, Node& target, Edge& edge, const Node& source, std
             gatherPast(p, source, pos, past, true);
         bindPast(past, source.midiBefore,
                  [&](std::size_t s) SUPPLE_RT { return pre || source.midiPostBefore[s].high; });
-        std::uint32_t order = kBeforeStart;
+        std::uint32_t order = kFirstChased;
         for (const auto& h : past.held) {
             if (h.slot >= 0 && starts(h.slot)) continue;
             host::Event e = h.event;
@@ -1074,6 +1075,7 @@ void sendController(Node& target, Edge& edge, host::Event e, bool song) SUPPLE_R
     if (e.kind == host::Event::Kind::Midi) {
         PlayerControls& controls = controlsOf(target, edge);
         controls.note(edge.midiMoved, e.midi);
+        if (song) leaveToPlayer(e, controls);
         if (song && putsBack(e)) {
             if (!controls.back(e.midi)) return;
         } else {
@@ -1095,7 +1097,7 @@ void unmuteSend(const Plan& p, Node& target, Edge& edge, const Node& source, std
                 std::uint32_t frame, RestingValues& told) SUPPLE_RT {
     StreamPast& past = target.past;
     if (!sentPast(p, source, edge.tap, at, past)) return;
-    std::uint32_t order = kBeforeStart;
+    std::uint32_t order = kFirstChased;
     for (const auto& h : past.held) {
         host::Event e = h.event;
         if (!throughSend(edge, e)) continue;

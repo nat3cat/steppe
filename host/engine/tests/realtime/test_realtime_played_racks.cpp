@@ -323,6 +323,63 @@ TEST_CASE("played: a cut puts the song's controllers back in a rack played by a 
         }
 }
 
+TEST_CASE("played: what the song has let go of before a start stays where a rack's player has it" *
+          doctest::description("rt")) {
+    // Of the track that the rack follows, and of one that sends to it. Left: the bend, right: the
+    // mod wheel, which the player holds.
+    for (const bool sent : {false, true})
+        for (const double rate : {1.0, 1.25})
+            for (const EngineOptions& options : kExecutors) {
+                INFO("anticipative " << options.anticipative << ", sent " << sent << ", rate "
+                                     << rate);
+                RackBuilder b;
+                auto project = b.t.project();
+                project.playrate = {rate, false};
+                b.t.setProject(project);
+                std::optional<Id> on;
+                if (sent) {
+                    on = engine_fixture::addChannel(b.t);
+                    model::Route send;
+                    send.from.track = *on;
+                    send.to.module = b.notes;
+                    send.midi = model::MidiRouting{};
+                    b.t.create(send);
+                }
+                b.song(8, {{0, 100, 0, 60, 100, 0}},
+                       {{10, midi::ControlKind::CC, 0, 1, 90},
+                        {10, midi::ControlKind::PitchBend, 0, 0, -4000},
+                        {800, midi::ControlKind::CC, 0, 1, 0},
+                        {800, midi::ControlKind::PitchBend, 0, 0, 0}},
+                       on);
+                b.cable(b.notes, "bend", b.out, "l");
+                b.cable(b.notes, "modwheel", b.out, "r");
+                Player p{70000, options, {{200, 0xb0, 1, 32}}};
+                p.engine.seek(1.0);
+                p.load(b.done());
+                const auto at = [&](std::int64_t frame) {
+                    p.runTo(frame);
+                    const auto& channels = p.rig.backend.capture().channels;
+                    const auto last = std::size_t(p.at() - 1);
+                    return std::array{channels[0][last], channels[1][last]};
+                };
+                const std::array players{0.f, 32.f / 127.f}, rests{0.f, 0.f};
+                CHECK(at(1000) == players);
+                p.engine.play();
+                CHECK(at(12000) == players);
+                p.engine.seek(2.0);
+                CHECK(at(20000) == players);
+                p.engine.setLoop(1.0, 1.1, true);
+                p.engine.seek(1.0);
+                CHECK(at(40000) == players);
+                p.engine.setLoop(1.0, 1.1, false);
+                p.engine.seek(0.3);
+                CHECK(at(60000) == rests);  // the song itself has just let go of it
+                p.engine.pause();
+                CHECK(at(65000) == players);
+                p.finish();
+            }
+}
+
 TEST_CASE("played: what a rack times by the song begins where the song does" *
           doctest::description("rt")) {
     // Two walks, one by a clock and one by the song itself, play what the render from

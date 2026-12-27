@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 #include "midi/midi_message.h"
+#include "playback/chase.h"
 #include "playback/time_sort.h"
 #include "supple/base/rt.h"
 
@@ -60,7 +61,7 @@ inline bool validNoteEndAddress(std::int16_t port, std::int16_t channel, std::in
 inline constexpr int kReleaseRank = 0, kPressureRank = std::numeric_limits<int>::max(),
                      kOnsetRank = kPressureRank - 1, kControllerRank = kOnsetRank - 1;
 inline int chasedRank(std::uint32_t mark) SUPPLE_RT {
-    return static_cast<int>(std::min<std::uint32_t>(mark, kControllerRank - 1));
+    return static_cast<int>(std::min<std::uint32_t>(mark & ~kGoesBack, kControllerRank - 1));
 }
 
 // The notes that an event strikes, or concerns once they are struck: the key's of its channel, or

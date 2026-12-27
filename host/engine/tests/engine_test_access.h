@@ -324,6 +324,11 @@ struct EngineTestAccess {
     static const detail::Plan& latestPlan(const Engine& e) {
         return *e.impl_->shared_.handoff.latestPlan_.load();
     }
+    // The one that the callback plays the live tracks of: behind the latest until it takes that.
+    static const detail::Plan& livePlan(const Engine& e) {
+        const detail::Plan* live = exec(e, Executor::Live).plan_;
+        return live && live->split ? *live : latestPlan(e);
+    }
     // How far the renderer is ahead of what the callback played.
     static std::int64_t lead(const Engine& e) {
         return e.impl_->shared_.rendered.renderedStream_.load() -

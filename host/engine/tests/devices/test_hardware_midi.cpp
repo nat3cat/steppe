@@ -2322,6 +2322,74 @@ TEST_CASE("hardware MIDI: a stop puts the song's controllers back where the play
                 }
 }
 
+TEST_CASE(
+    "hardware MIDI: what the song has let go of before a start stays where the player has it") {
+    using enum midi::ControlKind;
+    const std::vector<midi::Control> pedalled{
+        {10, CC, 2, 64, 127}, {10, CC, 2, 1, 80}, {600, CC, 2, 64, 0}, {600, CC, 2, 1, 0}};
+    for (const bool anticipative : {false, true})
+        for (const bool reset : {false, true})
+            for (const bool another : {false, true}) {  // another track of the channel moves them
+                CAPTURE(anticipative);
+                CAPTURE(reset);
+                CAPTURE(another);
+                const auto played = Session(model::Tap::PreFx, false, false);
+                const auto silent = played.value;
+                model::EditTxn edit(another ? withSecondTrack(silent, pedalled, {})
+                                            : withControls(silent, pedalled),
+                                    3);
+                model::Route input;
+                input.from.midiDevice = "Keyboard";
+                input.to.track = played.track;
+                input.midi = model::MidiRouting{0, 3};
+                const auto id = edit.create(input);
+                edit.modify<model::Track>(played.track, [&](auto& t) {
+                    t.record.armed = true;
+                    t.record.monitor = model::Monitor::On;
+                    t.record.input = t.record.midiInput = id;
+                });
+                const auto session = requireValue(edit.commit());
+                auto [pool, media, backend, engine] =
+                    ManualRig({.anticipative = anticipative,
+                               .renderBlock = 64,
+                               .renderAheadMs = 10,
+                               .workers = 0},
+                              {.blockSize = 64, .midiInputs = true, .midiOutputs = true},
+                              {.midiOutputPorts = {"Synth"},
+                               .midiPorts = {"Keyboard"},
+                               .midi = [](auto& events, unsigned, std::int64_t frame) {
+                                   if (frame != 640) return;
+                                   events.push_back({0, 0, 3, {0xb0, 1, 50}});
+                                   events.push_back({0, 0, 3, {0xb0, 64, 100}});
+                               }});
+                engine.setMidiPreferences({}, outputSettings(0, true, reset));
+                engine.seek(.5);
+                REQUIRE(engine.load(session));
+                REQUIRE(engine.awaitPlan());
+                run(engine, backend, anticipative, 50);
+                const Controllers players{{{0xb4, 1}, 50}, {{0xb4, 64}, 100}};
+                CHECK(controllersNow(backend) == players);
+                engine.play();
+                run(engine, backend, anticipative, 100);
+                CHECK(controllersNow(backend) == players);
+                engine.seek(.75);
+                run(engine, backend, anticipative, 100);
+                CHECK(controllersNow(backend) == players);
+                engine.setLoop(.5, .55, true);
+                engine.seek(.5);
+                run(engine, backend, anticipative, 200);
+                CHECK(controllersNow(backend) == players);
+                engine.setLoop(.5, .55, false);
+                engine.seek(.2);
+                run(engine, backend, anticipative, 200);
+                CHECK(controllersNow(backend) == Controllers{{{0xb4, 1}, 0}, {{0xb4, 64}, 0}});
+                engine.pause();
+                run(engine, backend, anticipative, 50);
+                CHECK(controllersNow(backend) == players);
+                engine.stop();
+            }
+}
+
 TEST_CASE("hardware MIDI: a mute, a port switched off and a removed route put controllers back") {
     // At once, and a wrap, a stop or a start after it leaves them there, also on a port that
     // doesn't reset.

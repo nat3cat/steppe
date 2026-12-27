@@ -507,8 +507,8 @@ void ChaseState::hear(Moved& moved, const host::Event& e) SUPPLE_RT {
     if (place == Resting::kPlaces) return;
     auto& bits = moved[place / Resting::kKinds];
     const auto bit = static_cast<std::uint16_t>(1u << (place % Resting::kKinds));
-    bits =
-        static_cast<std::uint16_t>(RestingControllers::atRest(e.midi) ? bits & ~bit : bits | bit);
+    const bool rests = putsBack(e) || RestingControllers::atRest(e.midi);
+    bits = static_cast<std::uint16_t>(rests ? bits & ~bit : bits | bit);
 }
 
 }  // namespace supple::engine::detail

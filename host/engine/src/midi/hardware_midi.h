@@ -151,13 +151,14 @@ class HardwareMidiRuntime {
     bool putBack(std::size_t port, std::size_t channel, std::size_t k, Controllers::Value value,
                  std::uint32_t by = 0) SUPPLE_RT;
     const PortPlayers& playersOf(const Plan& plan, std::size_t port) SUPPLE_RT;
+    bool yields(const Plan& plan, const RouteState& state, const MidiOutputEvent& event) SUPPLE_RT;
     Held heldBeside(const RouteState& state, std::size_t channel, std::size_t k) const SUPPLE_RT;
     void noteSent(const MidiOutputEvent& event, std::uint32_t route) SUPPLE_RT;
 
     void collectRoute(Plan& plan, HardwareRoute& route, std::size_t slot, std::int64_t pos,
                       std::uint32_t frames, std::uint32_t offset, bool playing) SUPPLE_RT;
-    void tellHeld(std::size_t slot, const HardwareRoute& route, const StreamPast& past,
-                  std::uint32_t frame, std::uint32_t offset) SUPPLE_RT;
+    void tellHeld(const Plan& plan, std::size_t slot, const HardwareRoute& route,
+                  const StreamPast& past, std::uint32_t frame, std::uint32_t offset) SUPPLE_RT;
     void startSounding(RouteState& state, const HardwareRoute& route, const Node& source,
                        bool playing) SUPPLE_RT;
     void takeBack() SUPPLE_RT;

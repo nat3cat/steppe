@@ -54,10 +54,11 @@ struct TimelineStream {
     // `heard` (a note that has ended by then is over).
     template <class Send>
     void start(std::size_t cursor, double heard, std::uint32_t at, Send&& send) const SUPPLE_RT {
-        std::uint32_t order = kBeforeStart;
+        std::uint32_t order = kFirstChased;
         const auto put = [&](host::Event e) SUPPLE_RT {
             e.time = at;
             markChased(e, ++order);
+            chasing.yield(e);
             send(e);
         };
         const auto back = [&](host::Event e) SUPPLE_RT {

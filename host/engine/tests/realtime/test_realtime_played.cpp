@@ -48,7 +48,7 @@ model::Session sentOn(const model::Session& session) {
 // What the note target of the track "Keys" was sent in the latest block.
 std::vector<std::array<int, 3>> controllersSent(Engine& engine) {
     std::vector<std::array<int, 3>> out;
-    for (const auto& node : EngineTestAccess::latestPlan(engine).nodes) {
+    for (const auto& node : EngineTestAccess::livePlan(engine).nodes) {
         if (node.noteTarget < 0) continue;
         for (const auto& e : node.chain[std::size_t(node.noteTarget)].blockEvents)
             if (e.kind == host::Event::Kind::Midi) out.push_back({e.midi[0], e.midi[1], e.midi[2]});
@@ -90,7 +90,7 @@ Left leftBy(Player& p, std::int64_t frame) {
                                                               : numbered   ? data2
                                                                            : data1;
         }
-        for (const auto& node : EngineTestAccess::latestPlan(p.engine).nodes)
+        for (const auto& node : EngineTestAccess::livePlan(p.engine).nodes)
             if (node.noteTarget >= 0)
                 for (const auto& e : node.chain[std::size_t(node.noteTarget)].blockEvents)
                     out.onsets += e.kind == host::Event::Kind::NoteOn;
@@ -295,6 +295,114 @@ TEST_CASE("played: a cut puts the song's controllers back on a synth played by a
                                                   {{0xd0, 0}, 0},
                                                   {{0xe0, 0}, 8192}});
                     }
+}
+
+TEST_CASE("played: what the song has let go of before a start stays where the player has it" *
+          doctest::description("rt")) {
+    // Every take under a pedal ends with letting go of it. Somebody plays along with a pedal, a
+    // wheel and a bend of their own: on the song's track, on the track that it sends to, or
+    // through its send. A start behind that finds them where they were, also at a loop's wraps
+    // and where the clip launcher plays the same.
+    enum class Way { Track, Through, Target };
+    using Controllers = std::map<std::array<int, 2>, int>;
+    const model::Session controlled = controlledSession();
+    model::EditTxn u(controlled, controlled.version + 1);
+    for (const auto& e : controlled.midi)
+        u.modify<model::MidiSource>(e.id, [](model::MidiSource& m) {
+            using enum midi::ControlKind;
+            m.sequence.notes = {{0, 100, 0, 60, 100, 0}};
+            m.sequence.controls = {{10, CC, 0, 64, 127},        {10, CC, 0, 1, 90},
+                                   {10, PitchBend, 0, 0, 2000}, {800, CC, 0, 64, 0},
+                                   {800, CC, 0, 1, 0},          {800, PitchBend, 0, 0, 0}};
+        });
+    const model::Session base = u.commit().value();
+    // The same as a clip that goes round every second.
+    model::EditTxn v(base, base.version + 1);
+    model::Clip made;
+    made.scene = v.create(model::Scene{"A", "", 0});
+    made.length = 2;
+    made.kind = model::ClipKind::Midi;
+    for (const auto& e : base.items) {
+        made.track = e.value->track;
+        made.takes = e.value->takes;
+        made.activeTake = e.value->activeTake;
+        v.remove<model::Item>(e.id);
+    }
+    const Id clip = v.create(made);
+    const model::Session launched = v.commit().value();
+    const Controllers players{{{0xb0, 1}, 32}, {{0xb0, 64}, 100}, {{0xe0, 0}, 80 << 7 | 5}};
+    const Controllers rests{{{0xb0, 1}, 0}, {{0xb0, 64}, 0}, {{0xe0, 0}, 8192}};
+    for (const EngineOptions& options : kExecutors)
+        for (const Way way : {Way::Track, Way::Through, Way::Target})
+            for (const double rate : {1.0, 1.25})
+                for (const int what : {0, 1, 2}) {
+                    const bool plays = what > 0, launches = what == 2;
+                    INFO("anticipative " << options.anticipative << ", way " << int(way)
+                                         << ", rate " << rate << ", what " << what);
+                    const model::Session& from = launches ? launched : base;
+                    model::Session session = way == Way::Track ? from : sentOn(from);
+                    model::EditTxn t(session, session.version + 1);
+                    auto project = t.project();
+                    project.playrate = {rate, false};
+                    t.setProject(project);
+                    if (way == Way::Target) {  // the keyboard at the synth instead
+                        model::RecordSettings keys;
+                        Id synth;
+                        for (const auto& e : session.tracks)
+                            if (e.value->name == "Keys") {
+                                keys = e.value->record;
+                                t.modify<model::Track>(e.id, [](auto& x) { x.record = {}; });
+                            } else if (e.value->chain.size()) {
+                                synth = e.id;
+                            }
+                        t.modify<model::Track>(synth, [&](auto& x) { x.record = keys; });
+                        t.modify<model::Route>(*keys.input, [&](auto& r) { r.to.track = synth; });
+                    }
+                    session = t.commit().value();
+                    std::vector<std::array<int, 4>> keys;
+                    if (plays)
+                        keys = {{200, 0xb0, 64, 100}, {200, 0xb0, 1, 32}, {200, 0xe0, 5, 80}};
+                    Player p{90000, options, keys};
+                    p.engine.seek(1.0);
+                    p.load(session);
+                    Controllers now = plays ? Controllers{} : rests;
+                    const auto playedTo = [&](std::int64_t frame) {
+                        for (const auto& [which, value] : leftBy(p, frame).controllers)
+                            now[which] = value;
+                        return now;
+                    };
+                    const Controllers& stays = plays ? players : rests;
+                    CHECK(playedTo(1000) == stays);
+                    if (launches) {
+                        LaunchRequest request;
+                        request.track = made.track;
+                        request.clip = clip;
+                        REQUIRE(p.engine.launch({&request, 1}, model::LaunchQuantize::None));
+                        p.engine.play();
+                        CHECK(playedTo(34000) == rests);  // in its first pass
+                        p.engine.seek(2.8);
+                        CHECK(playedTo(40000) == stays);
+                        p.engine.pause();
+                        CHECK(playedTo(44000) == stays);
+                        p.engine.stop();
+                        continue;
+                    }
+                    p.engine.play();
+                    CHECK(playedTo(12000) == stays);
+                    p.engine.seek(2.0);
+                    CHECK(playedTo(24000) == stays);
+                    p.engine.setLoop(1.0, 1.1, true);
+                    p.engine.seek(1.0);
+                    CHECK(playedTo(48000) == stays);
+                    // What the song itself lets go of as it plays is let go of.
+                    p.engine.setLoop(1.0, 1.1, false);
+                    p.engine.seek(0.2);
+                    CHECK(playedTo(80000) == rests);
+                    p.engine.pause();
+                    CHECK(playedTo(90000) == stays);
+                    CHECK(p.engine.processErrors() == 0);
+                    p.engine.stop();
+                }
 }
 
 TEST_CASE("played: a pedal that is down where its send is muted comes up at the synth" *

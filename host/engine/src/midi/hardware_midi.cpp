@@ -518,7 +518,7 @@ void HardwareMidiRuntime::oweAtStart(const Plan& plan) SUPPLE_RT {
                 continue;
             const auto converted = convert(e, state.key.from);
             const auto event = routed(converted.event, state.key.from, state.key.to);
-            if (converted.kind == ConvertedKind::Valid && event.size)
+            if (converted.kind == ConvertedKind::Valid && event.size && !yields(plan, state, event))
                 sets[static_cast<std::size_t>(state.key.port)][event.bytes[0] & 15] |=
                     Controllers::moves(event.bytes);
         }
@@ -529,6 +529,16 @@ void HardwareMidiRuntime::oweAtStart(const Plan& plan) SUPPLE_RT {
             controls_[p].owed[c] |= static_cast<std::uint16_t>(Controllers::kAll & ~sets[p][c]);
         controlsOwed_ = true;
     }
+}
+
+// Whether `event`, which the song has left at rest in front of a start, is somewhere else for who
+// plays through the port (leaveToPlayer).
+bool HardwareMidiRuntime::yields(const Plan& plan, const RouteState& state,
+                                 const MidiOutputEvent& event) SUPPLE_RT {
+    if (!Controllers::atRest(event.bytes)) return false;
+    const auto k = static_cast<std::size_t>(Controllers::place(event.bytes));
+    return playersOf(plan, static_cast<std::size_t>(state.key.port)).at[event.bytes[0] & 15][k] !=
+           Controllers::kRest[k];
 }
 
 void HardwareMidiRuntime::putControllersBack(const Plan& plan) SUPPLE_RT {
@@ -664,7 +674,8 @@ void HardwareMidiRuntime::collectRoute(Plan& plan, HardwareRoute& route, std::si
         if (converted.kind == ConvertedKind::Malformed) dropOutput(state.key.port);
         if (converted.kind != ConvertedKind::Valid) return;
         const auto event = routed(converted.event, state.key.from, state.key.to);
-        if (back) return putBackInStream(event);
+        if (back || (chased && timeline && yields(plan, state, event)))
+            return putBackInStream(event);
         if (cutByStop(event, timeline, voice) || (chased && timeline && goesOn(event))) return;
         sound(state, event, timeline);
         // Where nobody is heard, a controller that a plug-in or a rack sends is the song's too.
@@ -697,7 +708,7 @@ void HardwareMidiRuntime::collectRoute(Plan& plan, HardwareRoute& route, std::si
             if (!playing || starts || !sentPast(plan, source, route.tap, at, past))
                 past.held.clear();
             if (!state.started) hearPast(past, f);
-            if (!silent) tellHeld(slot, route, past, f, offset);
+            if (!silent) tellHeld(plan, slot, route, past, f, offset);
         }
         state.started = true;
         state.muted = silent;
@@ -721,7 +732,7 @@ void HardwareMidiRuntime::collectRoute(Plan& plan, HardwareRoute& route, std::si
 
 // A route is heard from `frame` on, in the middle of what it taps: the port gets what the song
 // holds there (`past`), then the pedals, wheels and notes that somebody plays or holds.
-void HardwareMidiRuntime::tellHeld(std::size_t slot, const HardwareRoute& route,
+void HardwareMidiRuntime::tellHeld(const Plan& plan, std::size_t slot, const HardwareRoute& route,
                                    const StreamPast& past, std::uint32_t frame,
                                    std::uint32_t offset) SUPPLE_RT {
     const RouteState& state = routes_[slot];
@@ -736,7 +747,7 @@ void HardwareMidiRuntime::tellHeld(std::size_t slot, const HardwareRoute& route,
             ++struck[key];
         }
         told.hear(event.bytes, true);
-        schedule(slot, event, route.delay, offset, true);
+        if (!yields(plan, state, event)) schedule(slot, event, route.delay, offset, true);
     }
     state.values.since(told, [&](std::uint8_t status, std::uint8_t data1, std::uint8_t data2,
                                  bool song) SUPPLE_RT {

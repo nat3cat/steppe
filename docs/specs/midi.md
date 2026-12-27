@@ -69,6 +69,9 @@ On the start's first frame, after what ends there and before what plays there:
   (`RestingControllers`: bend, pressure, modulation, breath, expression and the pedals), that the stream has moved and
   that nothing sets before that place, go back to it. A pedal held at the loop's end is so not held for good. At a play
   or a seek the plug-ins are reset, and so are a device's [controllers](#to-a-device).
+- **Where somebody plays the instrument too,** these go to where the player has them (`PlayerControls`), and so does one
+  that the song itself has left at rest before that place. Almost every take with a pedal ends by letting go of it, and a
+  start behind it leaves the pedal of the one who plays along. Events that the song comes to while it plays move it.
 - **A track that waits for another's [latency](engine.md#latency-compensation)** begins that much earlier in the song, so
   its instrument has already sounded that long when the start is heard.
 - **Not brought:** system exclusive messages, single steps (increment, decrement, portamento control), notes that only the

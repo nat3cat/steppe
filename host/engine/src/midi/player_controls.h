@@ -104,6 +104,12 @@ class PlayerControls {
             midi[2] = value[1];
         }
     }
+    // Whether `midi` leaves at rest what the player has away from it.
+    bool away(const std::uint8_t (&midi)[3]) const SUPPLE_RT {
+        const int k = Controllers::place(midi);
+        return Controllers::atRest(midi) &&
+               player_[channelOf(midi)][std::size_t(k)] != Controllers::kRest[std::size_t(k)];
+    }
     Controllers::Value player(std::size_t channel, std::size_t k) const SUPPLE_RT {
         return player_[channel][k];
     }
