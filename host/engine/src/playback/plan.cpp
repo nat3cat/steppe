@@ -678,8 +678,9 @@ void carryHeldNotes(Node& n, const Node& old) SUPPLE_RT {
     if (const host::Instance* plugin = target(n); plugin && plugin == target(old)) {
         for (std::size_t k = 0; k < n.held.size(); ++k)
             n.held[k] = static_cast<std::uint8_t>(std::min(255, n.held[k] + old.held[k]));
-        n.releaseHeld = n.releaseHeld || old.releaseHeld;
     }
+    // The end of a pass, for its own instrument or for what its sends hold down.
+    n.releaseHeld = n.releaseHeld || old.releaseHeld;
     n.releaseLive = n.releaseLive || old.releaseLive;
     n.releaseSong = n.releaseSong || old.releaseSong;
     n.controls = old.controls;
@@ -801,6 +802,7 @@ void carryMoved(std::vector<Stage>& chain, const std::vector<Stage>& oldChain) S
 void carryTake(const Node& n, TakeChain& tc, const Node& old, TakeChain& otc) SUPPLE_RT {
     tc.active = otc.active;
     tc.held = otc.held;
+    tc.releaseHeld = otc.releaseHeld;
     tc.chasing.carry(otc.chasing);
     // Past an early wrap, in the old chain's coordinates: a new latency or
     // item shift wraps afresh.

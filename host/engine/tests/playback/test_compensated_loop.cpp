@@ -135,26 +135,80 @@ TEST_CASE("a new plan loses no note whose end waits in a send" * doctest::descri
         }
 }
 
-TEST_CASE("a new plan plays the end of a pass that is still to be heard" *
-          doctest::description("rt")) {
-    const auto session = songSession(loopedSong(Where::Waiting));
+namespace {
+
+// loopedSong as a clip of its track, on the track's instrument or on one of its own.
+struct Launched {
+    model::Session session;
+    LaunchRequest request;
+};
+Launched launchedSong(bool ownInstrument) {
+    const auto song = songSession(loopedSong(ownInstrument ? Where::Take : Where::Track));
+    model::EditTxn t(song, song.version + 1);
+    const auto& item = *song.items.begin();
+    model::Clip clip;
+    clip.track = item.value->track;
+    clip.scene = t.create(model::Scene{"A", "", 0});
+    clip.length = 4;
+    clip.takes = item.value->takes;
+    clip.activeTake = item.value->activeTake;
+    t.remove<model::Item>(item.id);
+    const Id made = t.create(clip);
+    return {requireValue(t.commit()), {.track = clip.track, .clip = made}};
+}
+
+// A plan taken in the loop's second pass or shortly before it, on the wrap itself too, changes
+// nothing in what is heard of `session`.
+void newPlanAtWrap(const model::Session& session, const LaunchRequest* launched = nullptr) {
     model::EditTxn t(session, session.version + 1);
     engine_fixture::addChannel(t);
     const auto edited = requireValue(t.commit());
-    const auto want = looped(session, 1.0, 2.2, 512);
+    constexpr std::int64_t kFrames = 64000;
+    std::optional<OfflineResult> want;
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
-        CAPTURE(nameOf(options));
+        INFO(std::string(nameOf(options)));
         for (std::int64_t after = -32; after < 80; after += 16) {
             CAPTURE(after);
-            Playing live(session, options, 16, 3 * 48000);
+            Playing live(session, options, 16, kFrames + 4000);
             live.engine.setLoop(1.0, 2.0, true);
             live.engine.seek(1.0);
+            if (launched)
+                REQUIRE(live.engine.launch(std::span(launched, 1), model::LaunchQuantize::None));
             live.engine.play();
             live.run(48000 + after);
             live.load(edited);
-            live.run(60000);
-            live.heard(live.began(), want, 2 * 48000);
+            live.run(kFrames - 48000 + 2000);
+            live.engine.service();
+            if (!want) {
+                auto pool = makePool();
+                OfflineSettings settings{.startSeconds = 1.0, .endSeconds = 2.5};
+                settings.loop = {1.0, 2.0};
+                settings.launches = live.engine.launchLog();
+                CHECK(settings.launches.size() == (launched ? 1 : 0));
+                want = requireValue(renderOffline(session, pool, settings));
+            }
+            live.heard(live.began(), *want, kFrames);
         }
+    }
+}
+
+}  // namespace
+
+TEST_CASE("a new plan plays the end of a pass that is still to be heard" *
+          doctest::description("rt")) {
+    for (const Where where : {Where::Track, Where::Take, Where::LateTake, Where::Sent,
+                              Where::Relayed, Where::Waiting}) {
+        CAPTURE(int(where));
+        newPlanAtWrap(songSession(loopedSong(where)));
+    }
+    for (const bool branched : {false, true}) {
+        CAPTURE(branched);
+        newPlanAtWrap(sentLate(true, branched));
+    }
+    for (const bool ownInstrument : {false, true}) {
+        CAPTURE(ownInstrument);
+        const Launched song = launchedSong(ownInstrument);
+        newPlanAtWrap(song.session, &song.request);
     }
 }
 
