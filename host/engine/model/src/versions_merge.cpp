@@ -198,6 +198,48 @@ Status keepTheirs(const Version& v, const Session& before, const Session& state,
 }
 }  // namespace
 
+namespace {
+// An object's ID without its number, or a rack module's knob or port without the module's.
+std::string unnumbered(const std::string& text) {
+    const auto end = text.find('.');
+    const auto id = Id::parse(text.substr(0, end));
+    return !id ? text : text.substr(0, 3) + (end == std::string::npos ? "" : text.substr(end));
+}
+
+// Whether two commands' arguments may be the same but for what each branch calls its objects. One
+// may lack some (VersionStore::leftOut).
+bool alike(const json::Value& a, const json::Value& b) {
+    if (a.isString() && b.isString()) return unnumbered(a.asString()) == unnumbered(b.asString());
+    if (a.isArray() && b.isArray()) return std::ranges::equal(a.asArray(), b.asArray(), alike);
+    if (!a.isObject() || !b.isObject()) return a == b;
+    return std::ranges::all_of(a.asObject(), [&](const auto& member) {
+        const auto* other = b.find(member.key);
+        return !other || alike(member.value, *other);
+    });
+}
+bool sameCall(const Invocation& a, const Invocation& b) {
+    return a.command == b.command && alike(a.args, b.args);
+}
+
+// Whether `joined`, which stands for several steps, may have `step` among them.
+bool mayHold(const Version& joined, const Version& step) {
+    const auto& all = joined.txn.invocations;
+    auto at = all.begin();
+    for (const Invocation& call : step.txn.invocations) {
+        at = std::find_if(at, all.end(), [&](const auto& one) { return sameCall(one, call); });
+        if (at == all.end()) return false;
+        ++at;
+    }
+    return true;
+}
+bool mayShare(const Version& a, const Version& b) {
+    return std::ranges::any_of(a.txn.invocations, [&](const auto& call) {
+        return std::ranges::any_of(b.txn.invocations,
+                                   [&](const auto& other) { return sameCall(call, other); });
+    });
+}
+}  // namespace
+
 // The edits on a branch's line, for what another has of them.
 struct VersionStore::Edits {
     struct Made {
@@ -207,16 +249,28 @@ struct VersionStore::Edits {
     };
     const std::map<std::uint64_t, Version>& versions;
     std::map<std::uint64_t, Made> made;
-    // Among the steps that the other branch may lack is one of whose edits nothing is known, and
-    // one that a merge ran.
-    bool unknown = false, merged = false;
+    // The steps since the two lines parted, and whether a merge ran any of them. Which edits they
+    // were is not known of those that an older build joined.
+    struct Own {
+        const Version* step;
+        bool known;
+    };
+    std::vector<Own> steps;
+    bool merged = false;
 
     enum class Has : std::uint8_t { None, All, Unclear };
     // Whether the branch has what `step` of another did, and what it calls the objects that the
     // step created.
     Has has(const Version& step, std::map<Id, Id>* names = nullptr) const {
         const auto edits = editsOf(versions, step);
-        if (edits.empty()) return merged || step.replayOf ? Has::Unclear : Has::None;
+        if (edits.empty()) {
+            // The two can have the same only from a merge, which ran the same commands.
+            const bool some =
+                (merged || step.replayOf) && std::ranges::any_of(steps, [&](const Own& own) {
+                    return own.known ? mayHold(step, *own.step) : mayShare(step, *own.step);
+                });
+            return some ? Has::Unclear : Has::None;
+        }
         std::size_t found = 0, at = 0;
         for (const auto& edit : edits) {
             const auto here = made.find(edit.version);
@@ -229,18 +283,22 @@ struct VersionStore::Edits {
             at += edit.created;
         }
         if (found == edits.size()) return Has::All;
-        return found || (unknown && step.replayOf) ? Has::Unclear : Has::None;
+        if (found) return Has::Unclear;
+        const bool some = step.replayOf && std::ranges::any_of(steps, [&](const Own& own) {
+                              return !own.known && mayHold(*own.step, step);
+                          });
+        return some ? Has::Unclear : Has::None;
     }
 };
 
 VersionStore::Edits VersionStore::edits(std::uint64_t head, const HeldVersions& other) const {
-    Edits out{versions_, {}};
-    bool shared = false;
+    Edits out{versions_, {}, {}};
+    bool parted = true;
     for (const Version* v = version(head); v; v = previous(*v)) {
-        shared = shared || other.remap(*this, v->id);
+        parted = parted && (!other.versions.contains(v->id) || other.replayed.contains(v->id));
         const auto of = editsOf(versions_, *v);
-        if (!shared) {
-            out.unknown |= of.empty();
+        if (parted) {
+            out.steps.push_back({v, !of.empty()});
             out.merged |= v->replayOf != 0;
         }
         std::size_t first = 0;
@@ -361,7 +419,15 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
         path.push_back({base, {}});
         if (has == Edits::Has::All) path.back().there = std::move(names);
         out.mixed |= has != Edits::Has::None;
-        base = has == Edits::Has::Unclear ? nullptr : previous(*base);
+        if (has == Edits::Has::Unclear) {
+            const std::string source(from), here(into);
+            out.conflicts.push_back(invalid(
+                "cannot tell which steps of " + source + " are on " + here +
+                    " already: an older build joined some; continue on a new branch from " + here,
+                0, base->id));
+            return out;
+        }
+        base = previous(*base);
         if (!base) {
             out.mixed = true;
             unmatched();

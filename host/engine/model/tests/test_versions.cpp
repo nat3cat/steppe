@@ -393,6 +393,19 @@ struct Tracks {
                         (out.conflicts.empty() ? "" : out.conflicts[0].message));
     }
     void reopen() { vs = requireValue(VersionStore::restore(vs.saved(false))); }
+    // Saved and opened as by a build that did not say yet which edits a step was.
+    void age() {
+        auto doc = json::parse(serializeProjectFile(vs)).value();
+        std::size_t named = 0;
+        for (auto& v : doc["branches"]["versions"].asObject())
+            if (v.value.find("invocations"))
+                for (auto& call : v.value["invocations"].asArray())
+                    named += call.asObject().erase("edit");
+        REQUIRE(named > 0);
+        auto opened = requireValue(projectFileFromJson(doc));
+        REQUIRE_FALSE(opened.branchesDropped);
+        vs = std::move(opened.store);
+    }
 };
 }  // namespace
 
@@ -1493,25 +1506,41 @@ TEST_CASE("a file from before steps said which edits they are is merged all the 
     t.merged("main", "idea");
     t.add("main", "Main 4");
     t.set("idea", "Main 1", "volume_db", -3);
-    auto doc = json::parse(serializeProjectFile(t.vs)).value();
-    std::size_t named = 0;
-    for (auto& v : doc["branches"]["versions"].asObject())
-        if (v.value.find("invocations"))
-            for (auto& call : v.value["invocations"].asArray()) {
-                json::Value old = json::Value::object();
-                for (const auto& m : call.asObject())
-                    if (m.key != "edit") old[m.key] = m.value;
-                named += old.asObject().size() != call.asObject().size();
-                call = std::move(old);
-            }
-    REQUIRE(named > 0);
-    auto opened = requireValue(projectFileFromJson(doc));
-    REQUIRE_FALSE(opened.branchesDropped);
-    t.vs = std::move(opened.store);
+    t.age();
     t.merged("idea", "main");
     CHECK(t.names("main") ==
           std::set<std::string>{"Shared", "Idea 1", "Main 1", "Main 2", "Main 3", "Main 4"});
     CHECK(t.volume("main", "Main 1") == -3);
+}
+
+TEST_CASE("a branch of such a file that merged another is merged into main, which did not") {
+    Tracks t;
+    t.add("main", "Shared");
+    for (const char* branch : {"agent", "idea"}) REQUIRE(t.vs.createBranch(branch, "main"));
+    t.add("agent", "Agent 1");
+    t.set("agent", "Agent 1", "volume_db", -2);
+    t.add("idea", "Idea 1");
+    t.merged("agent", "idea");
+    for (const char* name : {"Main 1", "Main 2"}) t.add("main", name);  // joined in the file
+    bool there = false;
+    SUBCASE("") {}
+    SUBCASE("unless it may have, before they were joined") {
+        t.add("main", "Agent 1");
+        t.set("main", "Agent 1", "volume_db", -2);
+        t.add("main", "Main 3");
+        there = true;
+    }
+    t.age();
+    REQUIRE(t.vs.version(t.vs.headVersion("main"))->squashedSteps > 0);
+    const auto out = t.merge("idea", "main");
+    REQUIRE(out.conflicts.empty() == !there);
+    if (there) {
+        CHECK(out.conflicts[0].message.starts_with("cannot tell which steps of "));
+        return;
+    }
+    CHECK(t.names("main") ==
+          std::set<std::string>{"Shared", "Agent 1", "Idea 1", "Main 1", "Main 2"});
+    CHECK(t.volume("main", "Agent 1") == -2);
 }
 
 TEST_CASE("after reopening, a merge still finds both sides' edits of one object") {
