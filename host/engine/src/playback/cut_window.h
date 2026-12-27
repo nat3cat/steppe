@@ -5,6 +5,8 @@
 // click (realtime.md). Not a public interface.
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 
 #include "realtime/sample_safety.h"
@@ -12,13 +14,38 @@
 
 namespace supple::engine::detail {
 
+// The curve of a fade, 0 to 1, tabled.
+struct FadeCurve {
+    static constexpr std::uint32_t kSegments = 256;
+    std::array<float, kSegments + 1> points{};
+    float at(float x) const noexcept SUPPLE_RT {  // `x`: in segments
+        const float f = std::min(x, static_cast<float>(kSegments));
+        const auto i = std::min(static_cast<std::uint32_t>(f), kSegments - 1);
+        const float frac = f - static_cast<float>(i);
+        return points[i] + (points[i + 1] - points[i]) * frac;
+    }
+};
+
 // The gains of one part of a callback in which the transport cuts what plays,
 // or still fades from a cut: a signal x plays as x * up + held * down, where
 // `held` is what it last played before the cut (CutTail). CutFade
 // (realtime/device_smoothing.h) makes it before the plan's nodes run.
 struct CutWindow {
-    const float* down = nullptr;  // one gain per frame, both
-    const float* up = nullptr;
+    const float* down = nullptr;  // one gain per frame
+    // What plays after the cut rises over `length` frames from where the song's first frame
+    // arrives, which is `late` frames after the song was started: so long the latency on the way
+    // there. `risen`: the song's frames before the part. Its first `valid` frames are the song's.
+    const FadeCurve* curve = nullptr;  // null: nothing rises
+    std::int64_t risen = 0, length = 0;
+    std::uint32_t valid = 0;
+    float up(std::uint32_t i, std::int64_t late) const noexcept SUPPLE_RT {
+        if (!curve || i >= valid) return 1;
+        const std::int64_t at = risen + i - late;
+        if (at < 0) return 0;
+        if (at + 1 >= length) return 1;
+        return curve->at(static_cast<float>(at + 1) *
+                         (static_cast<float>(FadeCurve::kSegments) / static_cast<float>(length)));
+    }
     // Up to two fades meet in a part: `first` in the frames before `split`,
     // `second` from there. Each has a number of its own.
     std::uint32_t split = 0;
@@ -34,11 +61,12 @@ struct CutTail {
     float last = 0, held = 0;
     std::uint64_t fade = 0;  // the fade `held` belongs to
 
-    // Frame `i` of the part, `x` as it plays. Frames come in order from 0.
-    float at(const CutWindow& cut, std::uint32_t i, float x) noexcept SUPPLE_RT {
+    // Frame `i` of the part, `x` as it plays, `late` as CutWindow::up has it. Frames come in order
+    // from 0.
+    float at(const CutWindow& cut, std::uint32_t i, float x, std::int64_t late) noexcept SUPPLE_RT {
         if (i == 0) enter(cut.first, cut.firstStarts);
         if (i == cut.split) enter(cut.second, true);
-        return last = held * cut.down[i] + x * cut.up[i];
+        return last = held * cut.down[i] + x * cut.up(i, late);
     }
 
   private:

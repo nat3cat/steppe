@@ -20,9 +20,10 @@ namespace supple::engine::detail {
 // epoch while playing, a gap the renderer left), the last program sample is
 // held and decays to silence over kSeconds under whatever plays next; the
 // first valid program audio after the cut rises from silence over the same
-// span, however many callbacks or parts of one the pre-roll or gap took. One
-// raised cosine shapes both, tabled here off the audio path and read by
-// linear interpolation for the device's rate. Nothing fades before the first
+// span, however many callbacks or parts of one the pre-roll or gap took, and
+// from where it arrives behind the latency on its way: until then what plays is
+// silence. One raised cosine shapes both, tabled here off the audio path and
+// read by linear interpolation for the device's rate. Nothing fades before the first
 // cut (the first play after start()), nor across a loop wrap, a plan swap or
 // playback that goes on.
 //
@@ -33,16 +34,16 @@ namespace supple::engine::detail {
 class CutFade {
   public:
     static constexpr double kSeconds = 0.003;
-    static constexpr std::uint32_t kSegments = 256;  // of the tabled curve
     static constexpr std::uint32_t kMaxLength = 1u << 16;
 
     // Main thread: the curve, 0 -> 1. `series` 0 or 1 keeps the numbers of two
     // clocks apart, so that a signal that goes from one to the other never
     // takes the other's fade for its own.
     explicit CutFade(std::uint64_t series = 0) noexcept : number_(series) {
-        for (std::uint32_t i = 0; i <= kSegments; ++i)
-            curve_[i] = static_cast<float>(
-                0.5 - 0.5 * std::cos(std::numbers::pi * static_cast<double>(i) / kSegments));
+        for (std::uint32_t i = 0; i <= FadeCurve::kSegments; ++i)
+            curve_.points[i] =
+                static_cast<float>(0.5 - 0.5 * std::cos(std::numbers::pi * static_cast<double>(i) /
+                                                        FadeCurve::kSegments));
     }
 
     // Main thread, before the backend runs (Engine::start): nothing sounds,
@@ -50,12 +51,14 @@ class CutFade {
     void reset(bool enabled, std::uint32_t most) {
         enabled_ = enabled;
         idle();
-        downAt_ = upAt_ = 0;
+        downAt_ = 0;
+        upAt_ = 0;
         setLength(48000);
         down_.assign(most, 0.0f);
-        up_.assign(most, 1.0f);
     }
-    std::uint32_t most() const noexcept SUPPLE_RT { return static_cast<std::uint32_t>(up_.size()); }
+    std::uint32_t most() const noexcept SUPPLE_RT {
+        return static_cast<std::uint32_t>(down_.size());
+    }
 
     // Audio thread: what plays from the next part on does not continue what
     // played (a new transport epoch). A cut while nothing sounds fades
@@ -81,11 +84,11 @@ class CutFade {
     // Audio thread: the gains of the next `frames` (1 to most()) frames. The
     // first `valid` are program audio the transport plays; the rest are not
     // (pre-roll, a gap, a count-in's hold, stopped output) and pass at full
-    // gain under the decay. `rate`: the device's, for a fade begun here. The
-    // window lasts until the next call.
-    const CutWindow& window(std::uint32_t frames, std::uint32_t valid,
+    // gain under the decay. `late`: the longest way there, in frames. `rate`: the
+    // device's, for a fade begun here. The window lasts until the next call.
+    const CutWindow& window(std::uint32_t frames, std::uint32_t valid, std::int64_t late,
                             double rate) noexcept SUPPLE_RT {
-        window_ = {.down = down_.data(), .up = up_.data(), .split = frames};
+        window_ = {.down = down_.data(), .split = frames};
         if (!enabled_ || frames == 0) return window_;
         valid = std::min(valid, frames);
         window_.continues = fading() || (sounding_ && (cutPending_ || valid == 0));
@@ -97,14 +100,22 @@ class CutFade {
         window_.first = window_.second = number_;
         const bool stops = valid > 0 && valid < frames;
         window_.fades = decaying_ || (rising_ && valid > 0) || stops;
-        if (window_.fades) fill(0, valid, true);
+        if (rising_ && valid > 0) {
+            window_.curve = &curve_;
+            window_.risen = upAt_;
+            window_.length = length_;
+            window_.valid = valid;
+            upAt_ += valid;
+            rising_ = upAt_ < length_ + late;
+        }
+        if (window_.fades) decay(0, valid);
         if (valid > 0) sounding_ = true;
         if (stops) {
             begin(rate);  // the program stops here
             window_.split = valid;
             window_.second = number_;
         }
-        if (window_.fades) fill(valid, frames - valid, false);
+        if (window_.fades) decay(valid, frames - valid);
         return window_;
     }
 
@@ -119,7 +130,7 @@ class CutFade {
             frames >= 1.0
                 ? static_cast<std::uint32_t>(std::min(frames, static_cast<double>(kMaxLength)))
                 : 1u;
-        scale_ = static_cast<float>(kSegments) / static_cast<float>(length_);
+        scale_ = static_cast<float>(FadeCurve::kSegments) / static_cast<float>(length_);
     }
 
     // The program stopped after the last frame: that decays, and the next
@@ -127,44 +138,34 @@ class CutFade {
     void begin(double rate) noexcept SUPPLE_RT {
         setLength(rate);
         number_ += 2;
-        downAt_ = upAt_ = 0;
+        downAt_ = 0;
+        upAt_ = 0;
         decaying_ = rising_ = true;
         sounding_ = false;
     }
 
-    // The curve at j / length_ (0 at 0, 1 at length_).
-    float gain(std::uint32_t j) const noexcept SUPPLE_RT {
-        const float f = std::min(static_cast<float>(j) * scale_, static_cast<float>(kSegments));
-        const auto i = std::min(static_cast<std::uint32_t>(f), kSegments - 1);
-        const float frac = f - static_cast<float>(i);
-        return curve_[i] + (curve_[i + 1] - curve_[i]) * frac;
-    }
-
-    // `n` frames' gains from frame `at`. `valid`: whether the rise applies.
-    void fill(std::uint32_t at, std::uint32_t n, bool valid) noexcept SUPPLE_RT {
+    // The held sample's gains in `n` frames from frame `at`.
+    void decay(std::uint32_t at, std::uint32_t n) noexcept SUPPLE_RT {
         const std::uint32_t down = decaying_ ? std::min(n, length_ - downAt_) : 0;
-        for (std::uint32_t i = 0; i < down; ++i) down_[at + i] = gain(length_ - 1 - downAt_ - i);
+        for (std::uint32_t i = 0; i < down; ++i)
+            down_[at + i] = curve_.at(static_cast<float>(length_ - 1 - downAt_ - i) * scale_);
         std::fill(down_.begin() + at + down, down_.begin() + at + n, 0.0f);
         downAt_ += down;
         decaying_ = decaying_ && downAt_ < length_;
-        const std::uint32_t up = valid && rising_ ? std::min(n, length_ - upAt_) : 0;
-        for (std::uint32_t i = 0; i < up; ++i) up_[at + i] = gain(upAt_ + i + 1);
-        std::fill(up_.begin() + at + up, up_.begin() + at + n, 1.0f);
-        upAt_ += up;
-        rising_ = rising_ && upAt_ < length_;
     }
 
-    std::array<float, kSegments + 1> curve_{};
-    std::vector<float> down_, up_;
+    FadeCurve curve_;
+    std::vector<float> down_;
     CutWindow window_;
     std::uint64_t number_ = 0;  // of the last fade begun
-    std::uint32_t length_ = 1, downAt_ = 0, upAt_ = 0;
-    float scale_ = static_cast<float>(kSegments);
+    std::uint32_t length_ = 1, downAt_ = 0;
+    std::int64_t upAt_ = 0;
+    float scale_ = static_cast<float>(FadeCurve::kSegments);
     bool enabled_ = false;
     bool cutPending_ = false;
     bool sounding_ = false;  // the last frame of the last window was program audio
     bool decaying_ = false;  // the held sample decays (downAt_ of length_ frames done)
-    bool rising_ = false;    // the next program audio rises (upAt_ of length_ done)
+    bool rising_ = false;    // the next program audio rises (upAt_ frames of it went by)
 };
 
 // The device's channels, faded at cuts on the finished output. Channels a
@@ -185,16 +186,17 @@ class DeviceSmoother {
 
     // Audio thread: the gains of the next part, for what the plan fades itself
     // (CutTail) and then for apply(). Null: the part is longer than a window.
-    const CutWindow* window(std::uint32_t frames, std::uint32_t valid,
+    const CutWindow* window(std::uint32_t frames, std::uint32_t valid, std::int64_t late,
                             double rate) noexcept SUPPLE_RT {
-        return frames <= fade_.most() ? &fade_.window(frames, valid, rate) : nullptr;
+        return frames <= fade_.most() ? &fade_.window(frames, valid, late, rate) : nullptr;
     }
 
     // Audio thread: shapes the `frames` frames at out[c] + offset of the
     // first `channels` device channels the executor has just written, except
     // those in `exclude` (bit c: channel c), with the window of this part.
+    // `late`: how far behind the song they play.
     void apply(float* const* out, std::uint32_t channels, std::uint32_t offset,
-               std::uint32_t frames, std::uint64_t exclude,
+               std::uint32_t frames, std::uint64_t exclude, std::int64_t late,
                const CutWindow& cut) noexcept SUPPLE_RT {
         if (frames == 0) return;
         // A plan can change the routing exactly at the cut. The held sample
@@ -204,7 +206,7 @@ class DeviceSmoother {
         for (std::uint32_t c = 0; c < std::min(channels, kChannels); ++c) {
             float* x = out[c] + offset;
             if (cut.fades && !((exclude_ >> c) & 1u))
-                for (std::uint32_t i = 0; i < frames; ++i) x[i] = tails_[c].at(cut, i, x[i]);
+                for (std::uint32_t i = 0; i < frames; ++i) x[i] = tails_[c].at(cut, i, x[i], late);
             else
                 tails_[c].last = x[frames - 1];
         }
@@ -212,12 +214,12 @@ class DeviceSmoother {
 
     // The same for a part no window was made for, of any length.
     void apply(float* const* out, std::uint32_t channels, std::uint32_t offset,
-               std::uint32_t frames, std::uint32_t valid, std::uint64_t exclude,
+               std::uint32_t frames, std::uint32_t valid, std::uint64_t exclude, std::int64_t late,
                double rate) noexcept SUPPLE_RT {
         for (std::uint32_t done = 0; done < frames && fade_.most() > 0;) {
             const std::uint32_t k = std::min(frames - done, fade_.most());
-            apply(out, channels, offset + done, k, exclude,
-                  fade_.window(k, valid > done ? valid - done : 0, rate));
+            apply(out, channels, offset + done, k, exclude, late,
+                  fade_.window(k, valid > done ? valid - done : 0, late, rate));
             done += k;
         }
     }

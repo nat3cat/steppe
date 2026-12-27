@@ -131,6 +131,7 @@ struct Edge {
     // still be told from the input.
     bool cutsHere = false;
     std::array<CutTail, 2> tails{};
+    std::int64_t late = 0;  // how far behind the song what it brings gets here
     // From a rack someone is heard through: it has no fade of its own where a
     // cut starts it afresh.
     bool restartsHere = false;
@@ -706,6 +707,8 @@ struct Plan {
         return {pos, playing, stood[live ? 1 : 0]};
     }
     std::int64_t outputLatency = 0;
+    // The farthest behind the song that anything of the plan plays.
+    std::int64_t latest = 0;
     // At unity: how far past the frames it has processed an executor may already
     // have followed the loop, for the chains that run ahead of the song.
     std::int64_t loopReach = 0;

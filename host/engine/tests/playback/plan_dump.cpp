@@ -769,7 +769,7 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
                                   followPan, muted, holdVolume, holdPan, holdStripVolume,
                                   holdStripPan, holdStripWidth, holdStripPanLeft, holdStripPanRight,
                                   holdStripPanBoost, encoder, fader, encoded, delay,
-                                  preserveDelayOnLocate, cutsHere, tails, restartsHere,
+                                  preserveDelayOnLocate, cutsHere, tails, late, restartsHere,
                                   restartTails, goesOn, auxLinks, auxOnly, auxTmp, linkGain,
                                   linkFader, rackIn, rackOut, rackLatency, rackSend, homeMute,
                                   homeSilenced, rackHome, modVolume, midi, rackNotes, midiNotes,
@@ -812,6 +812,7 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
     dumpConsole(d, at(a, "encoder"), e.encoder);
     d.size(a, "encoded", e.encoded.l);
     d.put(a, "delay", e.delay.length);
+    d.put(a, "late", e.late);
     for (std::size_t i = 0; i < e.auxLinks.size(); ++i) {
         const Edge::AuxLink& l = e.auxLinks[i];
         [[maybe_unused]] const auto& [lfrom, lto, ldelay, lpreserve, ltail, lrestart] = l;
@@ -884,7 +885,7 @@ std::string dumpPlan(const Plan& p) {
                                   rateControlsChanged, scalarPublication, scalarHistory,
                                   requestedScalar, folds, passShifts, rate, smoothFrames, mix,
                                   startSeconds, silenced, stood, ran, placing, outputLatency,
-                                  loopReach, block, timeMap, warnings, clipPlayers, follow,
+                                  latest, loopReach, block, timeMap, warnings, clipPlayers, follow,
                                   gestureHolds, projectDir, preparedSources, awaitsMedia, media,
                                   streams, diskMiss, instances, graph, anyLive, heldLive,
                                   rendererNodes, liveNodes, rendererGraph, liveGraph,
@@ -913,6 +914,7 @@ std::string dumpPlan(const Plan& p) {
     d.put(a, "smoothFrames", p.smoothFrames);
     d.put(a, "startSeconds", p.startSeconds);
     d.put(a, "outputLatency", p.outputLatency);
+    d.put(a, "latest", p.latest);
     d.put(a, "loopReach", p.loopReach);
     d.put(a, "consoleEncode", static_cast<unsigned>(p.consoleEncode));
     d.put(a, "consoleDecode", static_cast<unsigned>(p.consoleDecode));

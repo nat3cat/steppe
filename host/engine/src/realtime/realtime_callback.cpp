@@ -705,8 +705,9 @@ const detail::CutWindow* Engine::Impl::prepareCut(detail::Plan& p, std::uint32_t
                                                   std::uint32_t valid,
                                                   std::uint32_t own) SUPPLE_RT {
     const double rate = start_.deviceRate_.load(std::memory_order_relaxed);
-    const detail::CutWindow* ahead = callback().smoother_->window(k, valid, rate);
-    const detail::CutWindow* mine = ahead ? &callback().ownFade_->window(k, own, rate) : nullptr;
+    const detail::CutWindow* ahead = callback().smoother_->window(k, valid, p.latest, rate);
+    const detail::CutWindow* mine =
+        ahead ? &callback().ownFade_->window(k, own, p.latest, rate) : nullptr;
     // What is recorded of it equals the render.
     const bool hold = own > 0 && p.recordsPlayback && p.deviceRecording;
     p.cutAhead = ahead && ahead->fades && !hold ? ahead : nullptr;
@@ -718,10 +719,11 @@ void Engine::Impl::smoothDevice(const detail::Plan* p, float* const* out, std::u
                                 std::uint32_t k, std::uint32_t valid,
                                 const detail::CutWindow* cut) SUPPLE_RT {
     const std::uint64_t monitored = p ? p->monitoredOutputs : 0;
+    const std::int64_t late = p ? p->outputLatency : 0;
     if (cut)
-        callback().smoother_->apply(out, start_.deviceOutputs_, offset, k, monitored, *cut);
+        callback().smoother_->apply(out, start_.deviceOutputs_, offset, k, monitored, late, *cut);
     else
-        callback().smoother_->apply(out, start_.deviceOutputs_, offset, k, valid, monitored,
+        callback().smoother_->apply(out, start_.deviceOutputs_, offset, k, valid, monitored, late,
                                     start_.deviceRate_.load(std::memory_order_relaxed));
 }
 

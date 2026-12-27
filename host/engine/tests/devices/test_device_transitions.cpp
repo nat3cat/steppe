@@ -13,6 +13,7 @@
 // samples it fades) cannot change what these checks see.
 #include <doctest/doctest.h>
 #include <supple/audio/audio_file.h>
+#include <supple/base/sha256.h>
 #include <supple/engine/offline.h>
 #include <supple/engine/realtime.h>
 
@@ -69,6 +70,7 @@ struct Layout {
     bool own = false;       // the item is on the monitoring track itself
     bool empty = false;     // no item
     std::int64_t at = 0;    // the item's first frame
+    enum class Late : std::uint8_t { None, Track, Master } late = Late::None;  // by 512 frames
 };
 
 // A track playing `file` from `layout.at` to its end, at unity.
@@ -117,6 +119,17 @@ model::Session dcSession(const fs::path& file, Layout layout = {}) {
             x.record.monitor = model::Monitor::On;
             x.record.armed = true;
         });
+    }
+    if (layout.late != Layout::Late::None) {
+        // Mode 49: a delay that says how long it is.
+        const std::vector<std::uint8_t> state{49, 512 % 256, 512 / 256, 0};
+        model::FxInstance fx;
+        fx.plugin.id = "com.suppleaudio.test.edge";
+        fx.state = "sha256:" + sha256Hex(state);
+        t.putBlob(*fx.state, std::make_shared<const model::Blob>(model::Blob{state}));
+        const Id made = t.create(fx);
+        const Id on = layout.late == Layout::Late::Master ? master : layout.own ? mic : play;
+        t.modify<model::Track>(on, [&](model::Track& x) { x.chain.push_back(made); });
     }
     return t.commit().value();
 }
@@ -227,11 +240,11 @@ TEST_CASE("a monitor route removed at a cut leaves no held input on the new outp
     std::array<float, kBlock> signal{};
     float* out[] = {signal.data()};
     signal.fill(.75f);
-    smoother.apply(out, 1, 0, kBlock, kBlock, 1, 48000);
+    smoother.apply(out, 1, 0, kBlock, kBlock, 1, 0, 48000);
     smoother.cut();
     for (int block = 0; block < 4; ++block) {
         signal.fill(0);
-        smoother.apply(out, 1, 0, kBlock, kBlock, 0, 48000);
+        smoother.apply(out, 1, 0, kBlock, kBlock, 0, 0, 48000);
         CHECK(std::all_of(signal.begin(), signal.end(), [](float x) { return x == 0; }));
     }
 }
@@ -399,6 +412,44 @@ TEST_CASE("ordinary play, a fresh onset and a loop wrap are heard unramped" *
         CHECK(jumps >= 5);  // three onsets and two wraps
         if (rig.anticipative) CHECK(rig.engine.anticipationMisses() == 0);
     }
+}
+
+TEST_CASE("what plays after a jump rises from where it arrives behind a plug-in's latency" *
+          doctest::description("rt")) {
+    // Until then the device plays silence, for longer than the ramp is.
+    engine_fixture::ProcessTempDir dir("supple-transitions-", true);
+    const fs::path file = dcFile(dir.path, kFile);
+    using Late = Layout::Late;
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        for (const Layout& layout :
+             {Layout{.late = Late::Track}, Layout{.monitor = true, .late = Late::Track},
+              Layout{.monitor = true, .late = Late::Master},
+              Layout{.monitor = true, .own = true, .late = Late::Track},
+              Layout{.monitor = true, .own = true, .late = Late::Master}}) {
+            CAPTURE(options.anticipative);
+            CAPTURE(layout.monitor);
+            CAPTURE(layout.own);
+            CAPTURE(int(layout.late));
+            Rig rig(smoothing(options, true), dcSession(file, layout));
+            REQUIRE(rig.engine.awaitPlan());
+            rig.run(4800);  // stopped: the input is heard
+            rig.play();
+            rig.run(9600);
+            REQUIRE(rig.engine.outputLatency() == 512);
+            const std::int64_t mark = rig.frame();
+            rig.engine.seek(2.0);
+            rig.run(9600);
+            rig.pause();
+            rig.run(4800);
+            const auto input = double(rig.out(0).back());
+            rig.play();
+            rig.run(9600);
+            const auto x = rig.out(0);
+            const double level = std::fabs(double(x[std::size_t(mark - 1)]) - input);
+            CHECK(level > 0.1);
+            CHECK(double(x.back()) == doctest::Approx(double(x[std::size_t(mark - 1)])));
+            CHECK(largestStep(x, mark) <= kSmoothStep * level);
+        }
 }
 
 TEST_CASE("live monitoring is heard unchanged beside playback that stops and seeks" *

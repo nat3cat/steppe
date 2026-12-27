@@ -739,14 +739,18 @@ void alignStage(Stage& st) {
 // Automation lines up with the signal where it is applied: the fader sees
 // the track's input and chain latency, a route's gain its target's input.
 void alignAutomation(Plan& p) {
+    p.latest = p.outputLatency;
     for (Node& n : p.nodes) {
         const std::int64_t at = n.timelineShift + n.latChain;
         // Items play at the input on channels, after the chain on masters.
         n.itemShift = n.postItems ? at : n.timelineShift;
         n.eachCurve([&](Automation& a) { a.shift(at); });
         n.vcas.shift(at);
+        p.latest = std::max(p.latest, at);
         for (std::size_t ei : n.in) {
             Edge& e = p.edges[ei];
+            e.late = n.timelineShift +
+                     (e.stage >= 0 ? n.chain[static_cast<std::size_t>(e.stage)].before : 0);
             // A rack send's controls act at the rack, on its Out (ADR-0062).
             auto shift = e.rackSend ? p.nodes[e.from].timelineShift + e.rackLatency
                          : e.encode

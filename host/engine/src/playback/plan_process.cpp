@@ -136,8 +136,8 @@ void addEdge(Plan& p, Edge& e, Stereo& into, SongClock song, std::uint32_t n) SU
         streamEdge(p, e, song, n, [&](std::uint32_t i, float l, float r) SUPPLE_RT {
             l = stepL.at(l);
             r = stepR.at(r);
-            outL[i] += cut ? e.tails[0].at(*cut, i, l) : l;
-            outR[i] += cut ? e.tails[1].at(*cut, i, r) : r;
+            outL[i] += cut ? e.tails[0].at(*cut, i, l, e.late) : l;
+            outR[i] += cut ? e.tails[1].at(*cut, i, r, e.late) : r;
         });
     } else {
         float lastL = 0, lastR = 0;
@@ -176,7 +176,7 @@ void addLink(Plan& p, Edge& e, Edge::AuxLink& link, float* to, std::uint32_t n) 
     if (e.stage >= 0) level();
     link.restart.run(x.data(), n);
     if (e.cutsHere && p.cut) {
-        for (std::uint32_t i = 0; i < n; ++i) to[i] += link.tail.at(*p.cut, i, x[i]);
+        for (std::uint32_t i = 0; i < n; ++i) to[i] += link.tail.at(*p.cut, i, x[i], e.late);
         return;
     }
     for (std::uint32_t i = 0; i < n; ++i) to[i] += x[i];
@@ -670,7 +670,7 @@ void NodeBlock::cutItems() SUPPLE_RT {
                               };
                               if (p.cut)
                                   for (std::uint32_t i = 0; i < n; ++i)
-                                      x[i] = below(i) + tail.at(*p.cut, i, x[i] - below(i));
+                                      x[i] = below(i) + tail.at(*p.cut, i, x[i] - below(i), node.itemShift);
                               else
                                   tail.last = x[n - 1] - below(n - 1);
                           };
