@@ -133,6 +133,8 @@ class PluginWindows {
     bool rescale(Editor& editor);
     bool reattach(Editor& editor);  // the effect's current instance, in the same window
     void drop(std::size_t index);
+    std::optional<model::Id> locked(model::Id fx) const;
+    void closeLocked();
     void restoreContext() const {
         if (owner_) owner_->forceCurrent();
     }
@@ -140,6 +142,8 @@ class PluginWindows {
     const Window* owner_ = nullptr;
     engine::EngineApp& app_;
     std::vector<Editor> editors_;
+    // The project and version whose frozen tracks were looked through for them.
+    std::pair<std::uint64_t, std::uint64_t> lockedFor_{~std::uint64_t{0}, 0};
     std::uint64_t nextSerial_ = 1;
     std::uint64_t nextServiceSerial_ = 4;  // even; editors have odd serials
     struct ServiceWatch {

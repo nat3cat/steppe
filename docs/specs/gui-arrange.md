@@ -441,8 +441,9 @@ A group links attributes of its tracks and may have a VCA strip ([session-model]
 
 Freeze is a background job ([ADR-0054](../decisions/0054-freeze.md)). A frozen channel keeps its fader, pan, mute,
 solo and sends; its plug-ins, polarity, mono, arm and monitor are off, and its
-items cannot be edited. The engine enforces this, so an agent meets the same
-refusals. The interface shows a refusal to start, no progress and no later
+items cannot be edited. Its racks run on for their sends but are locked, so the
+windows of their plug-ins close too. The engine enforces this, so an agent meets
+the same refusals. The interface shows a refusal to start, no progress and no later
 failure.
 
 ## Routing matrix

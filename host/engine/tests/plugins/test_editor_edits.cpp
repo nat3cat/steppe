@@ -332,6 +332,7 @@ TEST_CASE("a frozen channel's rack keeps its values, also when a plug-in's own e
         CHECK(rig.app->head().version == version + (frozen ? 0 : 1));
         const auto after = *rig.app->head().fx.find(kFx);
         CHECK((after.params == before.params && after.state == before.state) == frozen);
+        for (const auto& [topic, payload] : rig.app->takeEvents()) CHECK(topic != "engine.error");
         rig.app->stopEngine();
     }
 }
