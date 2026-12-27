@@ -203,8 +203,11 @@ void mixInputs(Plan& p, Node& n, SongClock song, std::uint32_t frames) SUPPLE_RT
         r.ins[k]->bind(n.rackIns[k].l.data(), n.rackIns[k].r.data());
     for (std::size_t ei : n.in) {
         Edge& e = p.edges[ei];
-        if (e.rackIn >= 0 && static_cast<std::size_t>(e.rackIn) < n.rackIns.size())
-            addEdge(p, e, n.rackIns[static_cast<std::size_t>(e.rackIn)], song, frames);
+        if (e.rackIn < 0 || static_cast<std::size_t>(e.rackIn) >= n.rackIns.size()) continue;
+        Stereo& in = n.rackIns[static_cast<std::size_t>(e.rackIn)];
+        if (!e.auxOnly) addEdge(p, e, in, song, frames);
+        for (Edge::AuxLink& link : e.auxLinks)
+            addLink(p, e, link, link.to == 0 ? in.l.data() : in.r.data(), frames);
     }
 }
 

@@ -423,7 +423,7 @@ void sizeNodeBuffers(Node& n, std::size_t block) {
     n.post.init(block);
     n.items.init(n.postItems ? block : 0);
     n.mix.init(n.postItems ? block : 0);
-    if (!n.vcas.empty()) zeroed(n.auxPostGain, block);
+    if (n.postLinked) n.postLink.init(block);
     if (n.postKeyed) n.postKey.init(block);
 }
 
@@ -680,6 +680,7 @@ void solveLatencies(Plan& p) {
             if (e.rackPadding) e.delay.init(e.delay.length + e.rackPadding);
             if (e.encode || e.rackSend) e.encoded.init(block);
             zeroed(e.auxTmp, e.auxLinks.empty() ? 0 : block);
+            zeroed(e.linkGain, e.auxLinks.empty() ? 0 : block);
         }
     }
     // A route into a take the plan does not play holds no delay: it sends

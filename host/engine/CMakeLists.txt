@@ -467,6 +467,7 @@ set(_engine_test_sources
   tests/music/test_music_voice_file.cpp
   tests/music/test_music_voice_revision.cpp
   tests/music/test_music_word_edit.cpp
+  tests/playback/test_channel_links.cpp
   tests/playback/test_chase.cpp
   tests/playback/test_dsp.cpp
   tests/playback/test_item_edges.cpp

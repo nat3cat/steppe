@@ -277,8 +277,9 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
         if (afresh) {
             e.encoder.reset();
             e.fader.reset();
+            e.linkFader.reset();
         } else if (jumps) {
-            e.fader.catchUp = p.smoothFrames;
+            e.fader.catchUp = e.linkFader.catchUp = p.smoothFrames;
         }
         e.eachCurve(restart);
         e.vcas.reset();
@@ -606,6 +607,8 @@ void carryStrip(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_RT 
             Edge& e = to.edges[ei];
             const Edge& oe = from.edges[oi];
             if (e.route == oe.route && e.tap == oe.tap) {
+                e.linkFader = oe.linkFader;
+                if (e.encode != oe.encode) break;  // the other never ran
                 e.fader = oe.fader;
                 e.encoder.carry(oe.encoder, to.smoothFrames);
                 break;

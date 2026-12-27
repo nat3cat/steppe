@@ -240,7 +240,8 @@ level. From that follow:
 ### What the target gets
 
 - **Mixer targets** (level, pan, width, a send's level) move linearly between grid points. Level adds dB, pan
-  and width percent. A level of −∞ stays there. A modulated send always gets its own encoder.
+  and width percent. A level of −∞ stays there. A modulated send always gets its own encoder. What moves a
+  fader or pan moves the sends that take it.
 - **A CLAP parameter that supports modulation** gets one modulation event for each grid point where the sum of
   its routes changed: signal × depth × range. Its base is untouched.
 - **Any other automatable, continuous parameter** gets modulation through its envelope: the lane sends base

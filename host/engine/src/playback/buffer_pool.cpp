@@ -121,6 +121,7 @@ void visitPooledBuffers(Plan& p, BufferVisitor& v) {
         for (auto& link : e.auxLinks) v.floats(link.delay.buf);
         stereo(e.frontierBuf);
         v.floats(e.auxTmp);
+        v.floats(e.linkGain);
     }
     for (Node& n : p.nodes) {
         forEachStage(n, [&](Stage& st) {
@@ -162,7 +163,7 @@ void visitPooledBuffers(Plan& p, BufferVisitor& v) {
         stereo(n.items);
         stereo(n.mix);
         for (auto& buffer : n.aux) v.floats(buffer);
-        v.floats(n.auxPostGain);
+        stereo(n.postLink);
         for (Stereo& out : n.rackOuts) stereo(out);
         for (Stereo& in : n.rackIns) stereo(in);
         // A rack's plug-in bindings: only when no one else holds the rack.

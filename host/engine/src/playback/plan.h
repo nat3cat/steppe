@@ -133,11 +133,10 @@ struct Edge {
     bool restartsHere = false;
     std::array<RestartTail, 2> restartTails{};
     // Channel pairs that touch a strip's auxiliary channels (0-based channels:
-    // 0/1 the main pair): linear, at the route's level, mute and polarity (its
-    // envelopes act on the main pair). A source's auxiliary channel is read
-    // after its chain; a main channel at the route's tap (post fader: before
-    // the encode, at the strip's level). `auxOnly`: the route maps nothing
-    // between main pairs.
+    // 0/1 the main pair): linear, at the route's level, mute and polarity, but
+    // not panned. A source's auxiliary channel is read after its chain; a main
+    // channel at the route's tap (post fader: Node::postLink). `auxOnly`: the
+    // route maps nothing between main pairs.
     struct AuxLink {
         int from = 0, to = 0;
         MonoDelay delay;
@@ -147,6 +146,10 @@ struct Edge {
     std::vector<AuxLink> auxLinks;
     bool auxOnly = false;
     std::vector<float> auxTmp;
+    // The links' level over the block: a send's from its source, which `linkFader`
+    // takes there as `fader` takes the main pair's, a key's as addEdge reads it.
+    std::vector<float> linkGain;
+    FaderControl linkFader;
     // Racks: a send into the target rack's In module `rackIn` (linear: its encoder
     // runs without a console curve), or the source rack's Out module `rackOut`
     // into a channel (its record input). -1: neither.
@@ -418,7 +421,7 @@ struct Node {
     bool phaseInvert = false, mono = false;
     UtilityControl utility;
     bool soloSilenced = false;
-    bool postKeyed = false;
+    bool postKeyed = false, postLinked = false;  // who reads postKey and postLink
     std::uint32_t stageSlot = 0;  // its first stage's MixSlots::stages entry (forEachStage order)
     ConsoleDecode decoder;
     ConsoleEncode encoder;
@@ -457,7 +460,9 @@ struct Node {
     bool volumeCurve() const SUPPLE_RT { return autoVolume.active() && !holdVolume; }
     bool panCurve() const SUPPLE_RT { return autoPan.active() && !holdPan; }
     VcaControls vcas;
-    std::vector<float> auxPostGain;  // source-owned main-to-aux post-fader gain
+    // The main pair behind the fader as links take it (Edge::auxLinks): at the level of
+    // `keyFader`, before pan and encode. A master's with its items.
+    Stereo postLink;
     // Metering (realtime.md): the bank slot this strip's post signal
     // is measured into (0xFFFF: unmetered), and the last block's measurements,
     // written by processNode on whichever executor processed it.

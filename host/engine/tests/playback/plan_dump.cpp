@@ -545,12 +545,12 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   heard, restartTails, cutsItems, itemTails, silence, silenceTails,
                                   noteTarget, volumeDb, pan, staticGain, panSettings, panCache,
                                   type, mute, master, decodeInput, phaseInvert, mono, utility,
-                                  soloSilenced, postKeyed, stageSlot, decoder, encoder, fader,
-                                  keyEncoder, keyFader, monitorInputs, tapeAuto, midiIn, liveHeld,
-                                  live, autoVolume, autoPan, autoMute, autoWidth, autoPanLeft,
-                                  autoPanRight, autoPanBoost, holdWidth, holdPanLeft, holdPanRight,
-                                  holdPanBoost, holdVolume, holdPan, vcas, auxPostGain, meterSlot,
-                                  meterGeneration, meterPeak, meterSumSq] = n;
+                                  soloSilenced, postKeyed, postLinked, stageSlot, decoder, encoder,
+                                  fader, keyEncoder, keyFader, monitorInputs, tapeAuto, midiIn,
+                                  liveHeld, live, autoVolume, autoPan, autoMute, autoWidth,
+                                  autoPanLeft, autoPanRight, autoPanBoost, holdWidth, holdPanLeft,
+                                  holdPanRight, holdPanBoost, holdVolume, holdPan, vcas, postLink,
+                                  meterSlot, meterGeneration, meterPeak, meterSumSq] = n;
     d.put(a, "id", n.id);
     d.put(a, "type", n.type);
     d.put(a, "master", n.master);
@@ -692,7 +692,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
           std::array{n.holdVolume, n.holdPan, n.holdWidth, n.holdPanLeft, n.holdPanRight,
                      n.holdPanBoost});
     dumpVcas(d, a, n.vcas);
-    d.size(a, "auxPostGain", n.auxPostGain);
+    d.size(a, "postLink", n.postLink.l);
     d.put(a, "meterSlot", n.meterSlot);
 }
 
@@ -730,13 +730,13 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
                                   holdStripPan, holdStripWidth, holdStripPanLeft, holdStripPanRight,
                                   holdStripPanBoost, encoder, fader, encoded, delay,
                                   preserveDelayOnLocate, cutsHere, tails, restartsHere,
-                                  restartTails, auxLinks, auxOnly, auxTmp, rackIn, rackOut,
-                                  rackLatency, rackPadding, rackSend, homeMute, homeSilenced,
-                                  rackHome, modVolume, midi, rackNotes, midiNotes, midiFrom, midiTo,
-                                  midiSourceBase, midiQueue, midiHead, midiCount, midiClock,
-                                  midiVoices, midiAddresses, midiReconcile, midiNextVoice,
-                                  midiEpoch, midiStarted, midiRelease, midiMuted, midiMoved,
-                                  midiPlayed, frontier, ring, frontierBuf] = e;
+                                  restartTails, auxLinks, auxOnly, auxTmp, linkGain, linkFader,
+                                  rackIn, rackOut, rackLatency, rackPadding, rackSend, homeMute,
+                                  homeSilenced, rackHome, modVolume, midi, rackNotes, midiNotes,
+                                  midiFrom, midiTo, midiSourceBase, midiQueue, midiHead, midiCount,
+                                  midiClock, midiVoices, midiAddresses, midiReconcile,
+                                  midiNextVoice, midiEpoch, midiStarted, midiRelease, midiMuted,
+                                  midiMoved, midiPlayed, frontier, ring, frontierBuf] = e;
     d.put(a, "from", static_cast<std::uint64_t>(e.from));
     d.put(a, "to", static_cast<std::uint64_t>(e.to));
     d.put(a, "fromId", e.fromId);
@@ -778,6 +778,7 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
     }
     d.put(a, "auxOnly", e.auxOnly);
     d.size(a, "auxTmp", e.auxTmp);
+    d.size(a, "linkGain", e.linkGain);
     d.put(a, "rack",
           std::array<std::int64_t, 4>{e.rackIn, e.rackOut, e.rackLatency, e.rackPadding});
     d.put(a, "rackSend", e.rackSend);

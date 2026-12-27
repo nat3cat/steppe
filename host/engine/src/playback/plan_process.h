@@ -20,6 +20,8 @@ bool runModuleStage(Plan& p, Stage& st, const ChainAudio& audio, std::uint32_t o
                     const void* self, std::vector<host::Event>* sortScratch = nullptr) SUPPLE_RT;
 // An edge's signal summed into `into` through its compensation delay.
 void addEdge(Plan& p, Edge& e, Stereo& into, SongClock song, std::uint32_t n) SUPPLE_RT;
+// One link of `e` (ADR-0020), linear, at its `linkGain`, added to `to` in the same way.
+void addLink(Plan& p, Edge& e, Edge::AuxLink& link, float* to, std::uint32_t n) SUPPLE_RT;
 
 const Stereo& edgeSignal(const Plan& p, const Edge& e) SUPPLE_RT;
 

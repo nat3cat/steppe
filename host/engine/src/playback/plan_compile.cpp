@@ -931,7 +931,6 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
             e.stripPanBoost = p.nodes[e.from].autoPanBoost;
             continue;
         }
-        if (e.auxOnly) continue;  // nothing reaches the main pair
         if (e.midi) {
             e.stripMute = p.nodes[e.from].autoMute;
             if (e.tap == model::Tap::PostFader) {
@@ -958,12 +957,15 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
             e.route && std::any_of(s.modulations.begin(), s.modulations.end(), [&](const auto& m) {
                 return m.value->target.object == *e.route && m.value->target.param == "volume";
             });
-        e.encode = e.rackIn >= 0 || e.tap != model::Tap::PostFader || e.volumeDb != 0 ||
-                   !e.followPan || e.mono || e.invert || e.mapped || e.muted ||
-                   e.autoVolume.active() || e.autoPan.active() || e.autoMute.active() || modulated;
-        if (!e.encode) continue;
+        e.encode =
+            !e.auxOnly &&  // else nothing reaches the main pair
+            (e.rackIn >= 0 || e.tap != model::Tap::PostFader || e.volumeDb != 0 || !e.followPan ||
+             e.mono || e.invert || e.mapped || e.muted || e.autoVolume.active() ||
+             e.autoPan.active() || e.autoMute.active() || modulated);
+        if (!e.encode && e.auxLinks.empty()) continue;
         Node& source = p.nodes[e.from];
         source.out.push_back(static_cast<std::size_t>(&e - p.edges.data()));
+        if (!e.encode) continue;
         if (e.tap == model::Tap::PostFader) e.vcas = source.vcas;
         e.stripVolume = source.autoVolume;
         e.stripPan = source.autoPan;
@@ -1074,9 +1076,14 @@ Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, 
     compileLiveRegion(p, s, keepLive, sync);
     std::map<Id, VcaControl> controls;
     SUPPLE_TRY(compileControls(p, s, origin, controls));
-    for (const Edge& edge : p.edges)
-        if (edge.stage >= 0 && edge.tap == model::Tap::PostFader)
-            p.nodes[edge.from].postKeyed = true;
+    for (const Edge& edge : p.edges) {
+        if (edge.tap != model::Tap::PostFader) continue;
+        Node& source = p.nodes[edge.from];
+        source.postKeyed = source.postKeyed || edge.stage >= 0;
+        source.postLinked = source.postLinked ||
+                            std::any_of(edge.auxLinks.begin(), edge.auxLinks.end(),
+                                        [](const Edge::AuxLink& link) { return link.from < 2; });
+    }
     SUPPLE_TRY(checkStrips(p));
     fillMixSlots(p, controls);
     indexForCarry(p);
@@ -1114,8 +1121,8 @@ Status checkStrips(const Plan& p) {
             if (e.rackOut >= 0 || e.rackIn >= 0) {
                 // A channel takes an Out as its input; a summing strip, as
                 // a rack send after its decode.
-                if ((e.rackOut >= 0) == e.encode || (e.rackIn >= 0) != bool(n.rack) ||
-                    (e.rackOut >= 0 && !p.nodes[e.from].rack) ||
+                if ((e.rackOut >= 0) == (e.encode || e.auxOnly) ||
+                    (e.rackIn >= 0) != bool(n.rack) || (e.rackOut >= 0 && !p.nodes[e.from].rack) ||
                     (e.rackOut >= 0 && e.rackSend != n.decodeInput) ||
                     (e.rackSend && e.rackOut < 0))
                     return Error("engine.strip_edge", "a rack's edges are its In and Out modules'",

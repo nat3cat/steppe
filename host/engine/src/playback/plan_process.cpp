@@ -70,6 +70,14 @@ const Stereo& edgeSignal(const Plan& p, const Edge& e) SUPPLE_RT {
                                            : src.post;
 }
 
+namespace {
+// A key route's level and mute at `at`, where the key is.
+double keyLevel(Edge& e, std::int64_t at) SUPPLE_RT {
+    const bool muted = e.autoMute.active() ? e.autoMute.at(at) >= .5 : e.muted;
+    return muted ? 0 : dbToGain(e.volumeCurve() ? e.autoVolume.at(at) : e.volumeDb);
+}
+}  // namespace
+
 // Audio edges carry only the encoded signal and PDC; key controls are conventional.
 void addEdge(Plan& p, Edge& e, Stereo& into, SongClock song, std::uint32_t n) SUPPLE_RT {
     if (e.midi) return;
@@ -109,7 +117,7 @@ void addEdge(Plan& p, Edge& e, Stereo& into, SongClock song, std::uint32_t n) SU
         });
         return;
     }
-    // A key send at `sg` (polarity times level) through `m`.
+    // A key route at `sg` (polarity times level) through `m`.
     const auto send = [&e, outL, outR](std::uint32_t i, float l, float r, double sg,
                                        const PanMatrix& m) SUPPLE_RT {
         if (e.mono) l = r = .5f * (l + r);
@@ -125,7 +133,7 @@ void addEdge(Plan& p, Edge& e, Stereo& into, SongClock song, std::uint32_t n) SU
     if (!e.autoMute.active() && !e.volumeCurve() && !e.panCurve() &&
         !(e.followPan && e.stripPanCurve()) && !e.extraPanCurve()) {
         // Static controls: one level and one matrix for the block.
-        const double sg = sign * (e.muted ? 0 : dbToGain(e.volumeDb));
+        const double sg = sign * keyLevel(e, song.at(0));
         const PanMatrix& m = e.panCache.at(e.panSettings(e.pan, song.at(0)));
         e.delay.stream(inL, inR, n,
                        [&](std::uint32_t i, float l, float r) SUPPLE_RT { send(i, l, r, sg, m); });
@@ -133,13 +141,40 @@ void addEdge(Plan& p, Edge& e, Stereo& into, SongClock song, std::uint32_t n) SU
     }
     e.delay.stream(inL, inR, n, [&](std::uint32_t i, float l, float r) SUPPLE_RT {
         const auto at = song.at(i);
-        const bool muted = e.autoMute.active() ? e.autoMute.at(at) >= .5 : e.muted;
-        const double g = muted ? 0 : dbToGain(e.volumeCurve() ? e.autoVolume.at(at) : e.volumeDb);
+        const double g = keyLevel(e, at);
         const double pan = e.panCurve()                       ? e.autoPan.at(at)
                            : e.followPan && e.stripPanCurve() ? e.stripPan.at(at)
                                                               : e.pan;
         send(i, l, r, sign * g, e.panCache.at(e.panSettings(pan, at)));
     });
+}
+
+// A send's level is on what waits in the delay line, as its main pair's is; a key route's on what
+// comes out of it.
+void addLink(Plan& p, Edge& e, Edge::AuxLink& link, float* to, std::uint32_t n) SUPPLE_RT {
+    const Node& src = p.nodes[e.from];
+    const Stereo& main = e.tap == model::Tap::PreFx      ? src.preFx
+                         : e.tap == model::Tap::PreFader ? src.preFader
+                                                         : src.postLink;
+    const auto& more = e.tap == model::Tap::PreFx ? src.preFxMore : src.aux;
+    const float* from = link.from >= 2   ? more[static_cast<std::size_t>(link.from - 2)].data()
+                        : link.from == 0 ? main.l.data()
+                                         : main.r.data();
+    std::vector<float>& x = e.auxTmp;
+    std::copy_n(from, n, x.begin());
+    const float sign = e.invert ? -1.0f : 1.0f;
+    const auto level = [&]() SUPPLE_RT {
+        for (std::uint32_t i = 0; i < n; ++i) x[i] *= sign * e.linkGain[i];
+    };
+    if (e.stage < 0) level();
+    link.delay.process(x.data(), n);
+    if (e.stage >= 0) level();
+    if (e.cutsHere && p.cut) {
+        for (std::uint32_t i = 0; i < n; ++i) to[i] += link.tail.at(*p.cut, i, x[i]);
+        return;
+    }
+    for (std::uint32_t i = 0; i < n; ++i) to[i] += x[i];
+    link.tail.last = x[n - 1];
 }
 
 namespace {
@@ -167,6 +202,7 @@ void stripFader(Node& node, SongClock song, std::uint32_t n, std::uint32_t smoot
     const bool volumeCurve = node.volumeCurve(), panCurve = node.panCurve();
     const bool automated = volumeCurve || node.vcas.automated() || panCurve ||
                            node.extraPanCurve() || !node.mixMods.empty();
+    const bool keyed = node.postKeyed || node.postLinked;
     const auto update = [&](std::uint32_t i) {
         const auto at = song.at(i);
         double db = volumeCurve ? node.autoVolume.at(at) : node.volumeDb;
@@ -197,7 +233,7 @@ void stripFader(Node& node, SongClock song, std::uint32_t n, std::uint32_t smoot
                              ? stripGain(node.master, db)
                              : node.staticGain;
         node.fader.set(g, panTarget, muted, automated, smooth);
-        if (node.postKeyed) node.keyFader.set(g, panTarget, ownMuted, automated, smooth);
+        if (keyed) node.keyFader.set(g, panTarget, ownMuted, automated, smooth);
     };
 
     StripMeter meter;
@@ -205,8 +241,16 @@ void stripFader(Node& node, SongClock song, std::uint32_t n, std::uint32_t smoot
     const auto render = [&](std::uint32_t first, std::uint32_t end,
                             const FaderControl::Level& level) {
         for (auto i = first; i < end; ++i) {
-            if (!node.vcas.empty()) node.auxPostGain[i] = static_cast<float>(level.gain);
             const float l = node.sum.l[i], r = node.sum.r[i];
+            const FaderControl::Level key = keyed ? node.keyFader.next() : FaderControl::Level{};
+            if (node.postLinked) {
+                node.postLink.l[i] = l * static_cast<float>(key.gain);
+                node.postLink.r[i] = r * static_cast<float>(key.gain);
+                if (postItems) {
+                    node.postLink.l[i] += node.items.l[i] * static_cast<float>(key.gate);
+                    node.postLink.r[i] += node.items.r[i] * static_cast<float>(key.gate);
+                }
+            }
             if (node.master) {
                 // A balance (pan mode, 0 dB law): one gain per side. Items on
                 // the master are already mixed, so only the mute ramps them.
@@ -223,7 +267,7 @@ void stripFader(Node& node, SongClock song, std::uint32_t n, std::uint32_t smoot
                     }
                 };
                 balance(node.post, level);
-                if (node.postKeyed) balance(node.postKey, node.keyFader.next());
+                if (node.postKeyed) balance(node.postKey, key);
                 if (metered) meter.add(double(node.post.l[i]), double(node.post.r[i]));
             } else {
                 double pl, pr;
@@ -232,7 +276,6 @@ void stripFader(Node& node, SongClock song, std::uint32_t n, std::uint32_t smoot
                 node.post.r[i] = static_cast<float>(pr);
                 if (metered) meter.add(pl * level.gain, pr * level.gain);
                 if (node.postKeyed) {
-                    const auto key = node.keyFader.next();
                     applyPan(key.pan, l, r, pl, pr);
                     node.keyEncoder.sample(static_cast<float>(pl), static_cast<float>(pr),
                                            node.postKey.l[i], node.postKey.r[i], key.gain);
@@ -254,14 +297,22 @@ void sendFader(Node& node, Edge& e, SongClock song, std::uint32_t n,
     const bool post = e.tap == model::Tap::PostFader;
     const bool volumeCurve = e.volumeCurve(), panCurve = e.panCurve();
     const bool stripVolumeCurve = e.stripVolumeCurve(), stripPanCurve = e.stripPanCurve();
+    // What modulates the source's fader and pan moves a send that takes them.
+    const bool sourceMoves = post && (stripVolumeCurve || node.modVolume >= 0 || !e.vcas.empty());
+    const int modPan = e.followPan && !panCurve ? node.modPan : -1;
+    const int modWidth = e.followPan ? node.modWidth : -1;
     const bool automated = volumeCurve || panCurve || e.modVolume >= 0 ||
                            (post && (stripVolumeCurve || e.vcas.automated())) ||
-                           (e.followPan && stripPanCurve) || e.extraPanCurve();
+                           (e.followPan && stripPanCurve) || e.extraPanCurve() ||
+                           ((post || e.followPan) && !node.mixMods.empty());
     const auto update = [&](std::uint32_t i) {
         const auto at = song.at(i);
         double sourceDb = stripVolumeCurve ? e.stripVolume.at(at) : node.volumeDb;
         bool sourceMute = e.stripMute.active() ? e.stripMute.at(at) >= .5 : node.mute;
         if (post) {
+            if (node.modVolume >= 0 && sourceDb > model::kSilenceDb)
+                sourceDb = std::clamp(sourceDb + node.modOffset(node.modVolume, i),
+                                      model::kSilenceDb, kMixMaxDb);
             e.vcas.evaluate(at, sourceDb, sourceMute);
             // A post-fader send starts from the member's applied level;
             // attenuation cannot recover gain beyond the member's ceiling.
@@ -272,19 +323,23 @@ void sendFader(Node& node, Edge& e, SongClock song, std::uint32_t n,
             routeDb =
                 std::clamp(routeDb + node.modOffset(e.modVolume, i), model::kSilenceDb, kMixMaxDb);
         const double sourcePan = stripPanCurve ? e.stripPan.at(at) : node.pan;
-        const double pan = panCurve ? e.autoPan.at(at) : e.followPan ? sourcePan : e.pan;
+        double pan = panCurve ? e.autoPan.at(at) : e.followPan ? sourcePan : e.pan;
+        if (modPan >= 0) pan = std::clamp(pan + node.modOffset(modPan, i), -100., 100.);
         const bool muted = node.soloSilenced || (post && sourceMute) ||
                            (e.autoMute.active() ? e.autoMute.at(at) >= .5 : e.muted);
         // -inf plus a send boost remains -inf.
         const double db = (routeDb <= model::kSilenceDb || (post && sourceDb <= model::kSilenceDb))
                               ? model::kSilenceDb
                               : routeDb + (post ? sourceDb : 0);
-        const double g =
-            volumeCurve || e.modVolume >= 0 || (post && (stripVolumeCurve || !e.vcas.empty()))
-                ? db <= model::kSilenceDb ? 0.0 : console9::faderGain(db)
-                : e.staticGain;
+        const double g = volumeCurve || e.modVolume >= 0 || sourceMoves
+                             ? db <= model::kSilenceDb ? 0.0 : console9::faderGain(db)
+                             : e.staticGain;
         // A following send takes the strip's mode, positions and law (ADR-0019).
-        const PanMatrix& panTarget = e.panCache.at(e.panSettings(pan, at));
+        PanSettings panSettings = e.panSettings(pan, at);
+        if (modWidth >= 0)
+            panSettings.width =
+                std::clamp(panSettings.width + node.modOffset(modWidth, i), -100., 100.);
+        const PanMatrix& panTarget = e.panCache.at(panSettings);
         e.fader.set(g, panTarget, muted, automated, smooth);
     };
     const auto render = [&](std::uint32_t first, std::uint32_t end,
@@ -313,6 +368,29 @@ void sendFader(Node& node, Edge& e, SongClock song, std::uint32_t n,
     // The channel map moves the encoded channels, after the pan.
     if (e.mapped)
         for (std::uint32_t i = 0; i < n; ++i) e.applyMap(e.encoded.l[i], e.encoded.r[i]);
+}
+
+// The level of a send's links (Edge::auxLinks): the route's own, and silent where the source is
+// silenced by a solo, as the main pair of a send is.
+void sendLinks(Node& node, Edge& e, SongClock song, std::uint32_t n,
+               std::uint32_t smooth) SUPPLE_RT {
+    const bool volumeCurve = e.volumeCurve();
+    const bool automated = volumeCurve || e.modVolume >= 0;
+    const auto update = [&](std::uint32_t i) SUPPLE_RT {
+        const auto at = song.at(i);
+        double db = volumeCurve ? e.autoVolume.at(at) : e.volumeDb;
+        if (e.modVolume >= 0 && db > model::kSilenceDb)
+            db = std::clamp(db + node.modOffset(e.modVolume, i), model::kSilenceDb, kMixMaxDb);
+        const bool muted =
+            node.soloSilenced || (e.autoMute.active() ? e.autoMute.at(at) >= .5 : e.muted);
+        e.linkFader.set(dbToGain(db), PanMatrix{}, muted, automated, smooth);
+    };
+    const auto render = [&](std::uint32_t first, std::uint32_t end,
+                            const FaderControl::Level& level) SUPPLE_RT {
+        std::fill(e.linkGain.begin() + first, e.linkGain.begin() + end,
+                  static_cast<float>(level.gain));
+    };
+    e.linkFader.run(n, automated || e.autoMute.active(), update, render);
 }
 
 // A node's mixer targets (ADR-0096): at each grid point of the absolute
@@ -383,8 +461,6 @@ class NodeBlock {
     void deviceMidi() SUPPLE_RT;
     void playNoteTarget() SUPPLE_RT;
     void automate(Stage& st) SUPPLE_RT;
-    template <class Channel>
-    void addAuxLinks(Edge& e, Channel&& channel) SUPPLE_RT;
     void keyIn(Stage& st) SUPPLE_RT;
     bool runChain() SUPPLE_RT;
     void playPrint() SUPPLE_RT;
@@ -482,49 +558,12 @@ void NodeBlock::hearDevice() SUPPLE_RT {
         for (std::uint32_t i = 0; i < n; ++i) node.sum.r[i] += r[i];
 }
 
-// The links of `e` that touch auxiliary channels (ADR-0020), linear, each added to
-// `channel(its destination)`.
-template <class Channel>
-void NodeBlock::addAuxLinks(Edge& e, Channel&& channel) SUPPLE_RT {
-    if (e.auxLinks.empty() || (p.split && e.frontier)) return;
-    Node& src = p.nodes[e.from];
-    const bool post = e.tap == model::Tap::PostFader;
-    const double routeGain = e.muted ? 0.0 : dbToGain(e.volumeDb);
-    for (Edge::AuxLink& link : e.auxLinks) {
-        const float* from = nullptr;
-        double g = routeGain * (e.invert ? -1.0 : 1.0);
-        if (link.from >= 2) {
-            const bool before = e.tap == model::Tap::PreFx;
-            from =
-                (before ? src.preFxMore : src.aux)[static_cast<std::size_t>(link.from - 2)].data();
-        } else {
-            const Stereo& tap = e.tap == model::Tap::PreFx ? src.preFx : src.preFader;
-            from = link.from == 0 ? tap.l.data() : tap.r.data();
-            if (post && src.vcas.empty())
-                g *= src.mute || src.soloSilenced ? 0.0 : dbToGain(src.volumeDb);
-        }
-        std::copy_n(from, n, e.auxTmp.begin());
-        if (post && link.from < 2 && !src.vcas.empty())
-            for (std::uint32_t i = 0; i < n; ++i) e.auxTmp[i] *= src.auxPostGain[i];
-        link.delay.process(e.auxTmp.data(), n);
-        float* to = channel(link.to);
-        const auto gain = static_cast<float>(g);
-        if (e.cutsHere && p.cut)
-            for (std::uint32_t i = 0; i < n; ++i)
-                to[i] += link.tail.at(*p.cut, i, e.auxTmp[i] * gain);
-        else {
-            for (std::uint32_t i = 0; i < n; ++i) to[i] += e.auxTmp[i] * gain;
-            link.tail.last = e.auxTmp[n - 1] * gain;
-        }
-    }
-}
-
-// Those into the strip, after the decode.
+// The links into the strip, after the decode.
 void NodeBlock::sumAuxLinks() SUPPLE_RT {
     for (auto& a : node.aux) std::fill_n(a.begin(), n, 0.0f);
     for (std::size_t ei : node.in)
-        if (p.edges[ei].stage < 0)
-            addAuxLinks(p.edges[ei], [this](int c) SUPPLE_RT { return node.channel(c); });
+        if (Edge& e = p.edges[ei]; e.stage < 0)
+            for (Edge::AuxLink& link : e.auxLinks) addLink(p, e, link, node.channel(link.to), n);
 }
 
 // The audio items and launched clips, before the chain (not when stopped); a
@@ -779,7 +818,10 @@ void NodeBlock::keyIn(Stage& st) SUPPLE_RT {
     for (std::size_t ei : node.in)
         if (Edge& e = p.edges[ei]; e.stage == stageIndex) {
             addEdge(p, e, st.key, song, n);
-            addAuxLinks(e, [&st](int c) SUPPLE_RT { return st.keyChannel(c); });
+            if (e.auxLinks.empty()) continue;
+            for (std::uint32_t i = 0; i < n; ++i)
+                e.linkGain[i] = static_cast<float>(keyLevel(e, song.at(i)));
+            for (Edge::AuxLink& link : e.auxLinks) addLink(p, e, link, st.keyChannel(link.to), n);
         }
     addKeyPins(st, node.audio(), n);  // track channels into the detector (a key on 3/4)
 }
@@ -887,7 +929,11 @@ bool NodeBlock::run() SUPPLE_RT {
     node.preFader.copyFrom(node.sum, n);
     stripFader(node, song, n, p.smoothFrames, postItems);
     // Independent encoders run at the source, before PDC and frontier publication.
-    for (std::size_t ei : node.out) sendFader(node, p.edges[ei], song, n, p.smoothFrames);
+    for (std::size_t ei : node.out) {
+        Edge& e = p.edges[ei];
+        if (e.encode) sendFader(node, e, song, n, p.smoothFrames);
+        if (!e.auxLinks.empty()) sendLinks(node, e, song, n, p.smoothFrames);
+    }
     if (p.rateEnabled)
         for (const auto& clip : node.clips)
             if (clip.rateState->failed ||
