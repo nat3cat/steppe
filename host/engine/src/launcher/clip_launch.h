@@ -13,6 +13,8 @@
 
 namespace supple::engine::detail {
 
+struct NotesFeed;
+
 // --- The clip launcher (clip_player.cpp) ---
 // A channel's `clips` as players, after its timeline events (whose ids its
 // clip notes continue from). Main thread, at compile.
@@ -40,6 +42,12 @@ enum class ClipWindow : std::uint8_t { After, Here, Anchor };
 void rateLaunchMidi(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames) SUPPLE_RT;
 // What the playing MIDI clip's stream holds at song sample `song`, into `past`.
 void clipPast(const Plan& p, const Node& n, double song, StreamPast& past) SUPPLE_RT;
+// The same for a Notes module of the rack `n` that follows the clip's track, and for the instrument
+// of the clip's own chain `tc` as its frame `device` begins.
+void clipPast(const Plan& p, const Node& n, const NotesFeed& feed, double song,
+              StreamPast& past) SUPPLE_RT;
+void clipChainPast(const Plan& p, const Node& n, const TakeChain& tc, std::int64_t device,
+                   StreamPast& past) SUPPLE_RT;
 // A transport wrap: a `once` clip falls silent until launched again.
 void launchWrapped(Node& n) SUPPLE_RT;
 // A relocation (a seek, a play start, a wrap) reached the node: the song may

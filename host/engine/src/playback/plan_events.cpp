@@ -360,19 +360,39 @@ void rateEvents(Plan& p, bool live, const TimelineStream& stream, Stage& stage, 
     }
 }
 
+namespace {
+// What events hold at `at` on their own clock.
+void timelinePast(std::span<const TimedEvent> events, const ChaseIndex& chase, double at,
+                  StreamPast& past) SUPPLE_RT {
+    const std::size_t cursor = TimelineStream{events, chase, past.chasing}.cursorAt(at);
+    past.chasing.controllers(chase, cursor,
+                             [&](std::size_t i) SUPPLE_RT { past.add(events[i].event, false); });
+    past.chasing.notes(
+        chase, cursor, [&](std::size_t end) SUPPLE_RT { return double(events[end].sample) <= at; },
+        [&](std::size_t i) SUPPLE_RT { past.add(events[i].event, true); });
+}
+}  // namespace
+
 void ownPast(const Plan& p, const Node& node, std::int64_t device, StreamPast& past) SUPPLE_RT {
     const double at = mappedAt(p, node.live, device, node.timelineShift);
     if (node.launch.now.kind != LaunchState::Kind::Arrangement)
         return clipPast(p, node, at - double(node.timelineShift), past);
-    const TimelineStream stream{node.events, node.chase, past.chasing};
-    const std::size_t cursor = stream.cursorAt(at);
-    past.chasing.controllers(node.chase, cursor, [&](std::size_t i) SUPPLE_RT {
-        past.add(node.events[i].event, false);
-    });
-    past.chasing.notes(
-        node.chase, cursor,
-        [&](std::size_t end) SUPPLE_RT { return double(node.events[end].sample) <= at; },
-        [&](std::size_t i) SUPPLE_RT { past.add(node.events[i].event, true); });
+    timelinePast(node.events, node.chase, at, past);
+}
+
+void takePast(const Plan& p, const Node& node, const TakeChain& tc, std::int64_t device,
+              StreamPast& past) SUPPLE_RT {
+    if (tc.clipChain) return clipChainPast(p, node, tc, device, past);
+    timelinePast(tc.events, tc.chase, mappedAt(p, node.live, device, node.itemShift - tc.latency),
+                 past);
+}
+
+void feedPast(const Plan& p, const Node& node, const NotesFeed& feed, std::int64_t device,
+              StreamPast& past) SUPPLE_RT {
+    const double at = mappedAt(p, node.live, device, node.timelineShift);
+    if (feed.launch.kind != LaunchState::Kind::Arrangement)
+        return clipPast(p, node, feed, at - double(node.timelineShift), past);
+    timelinePast(feed.events, feed.chase, at, past);
 }
 
 // The unity path's notes for a take chain's instrument (`stage`) this

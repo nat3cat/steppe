@@ -276,11 +276,17 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
             loop = args.executor == Executor::Renderer ? &x.loop_ : &callback().loopC_;
         detail::carryRateSources(*previous, *next, cls, loop);
         detail::carryMix(*previous, *next, cls);
+        // (The live region takes its place in the song with its first block that plays.)
+        if (args.executor == Executor::Live ? x.ready_ && wantNow() : x.playing_)
+            detail::carryPast(*previous, *next, cls, cls, x.pos_);
         // A node moving into the live region: the callback may continue it
         // from the handoff, where this renderer stopped, with its voices,
         // delay lines, console state and plug-in state (not reset). Its share
         // of `next` is untouched until the handoff is published (adoptSettle).
-        if (continuable) detail::carryMix(*previous, *next, NodeClass::Live, NodeClass::Rendered);
+        if (continuable) {
+            detail::carryMix(*previous, *next, NodeClass::Live, NodeClass::Rendered);
+            detail::carryPast(*previous, *next, NodeClass::Live, NodeClass::Rendered, x.pos_);
+        }
     }
     if (next && args.handsOff()) next->handContinuable = next->liveCarried = continuable;
     // (b) Its rack modules, then its share of the instances.

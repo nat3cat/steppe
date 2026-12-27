@@ -187,6 +187,24 @@ TEST_CASE("racks: a send muted within a block leaves Notes the wheel of the trac
     }
 }
 
+TEST_CASE("racks: an edit leaves Notes the wheel where the song has it") {
+    for (const double rate : {1.0, 1.25})
+        for (const bool sent : {false, true}) {
+            CAPTURE(rate);
+            CAPTURE(sent);
+            const auto up = rackSession(rate, false, false, sent);
+            model::EditTxn t(up, up.version + 1);
+            t.modify<model::MidiSource>(up.midi.begin()->id, [](model::MidiSource& source) {
+                std::erase_if(source.sequence.controls, [](const midi::Control& c) {
+                    return c.kind == midi::ControlKind::CC;
+                });
+            });
+            const auto down = t.commit().value();
+            becomes(up, down);
+            becomes(down, up);
+        }
+}
+
 TEST_CASE("racks: each pass of a loop gives Notes the voices held at its start" *
           doctest::description("rt")) {
     // 1.3 s to 2.2 s, a whole number of frames at both rates. At the second one the wrap falls

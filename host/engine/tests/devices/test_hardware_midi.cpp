@@ -1029,6 +1029,46 @@ TEST_CASE("hardware MIDI: a port has what the song holds where its send is heard
             }
 }
 
+TEST_CASE("hardware MIDI: a port is told what an edit changes of the song's controllers") {
+    // At 0.45 s, where the pedal is down or, edited, was never pressed. Nothing else is sent again.
+    for (const bool anticipative : {false, true})
+        for (const auto tap : {model::Tap::PreFx, model::Tap::PostFader})
+            for (const bool pressed : {false, true}) {
+                CAPTURE(anticipative);
+                CAPTURE(int(tap));
+                CAPTURE(pressed);
+                const auto with = movedSession(Session(tap));
+                model::EditTxn edit(with, with.version + 1);
+                edit.modify<model::MidiSource>(
+                    with.midi.begin()->id, [](model::MidiSource& source) {
+                        std::erase_if(source.sequence.controls,
+                                      [](const midi::Control& c) { return c.number == 64; });
+                    });
+                const auto without = requireValue(edit.commit());
+                auto [pool, media, backend, engine] = ManualRig(
+                    {.anticipative = anticipative,
+                     .renderBlock = 64,
+                     .renderAheadMs = 10,
+                     .workers = 0},
+                    {.blockSize = 64, .midiOutputs = true}, {.midiOutputPorts = {"Synth"}});
+                REQUIRE(engine.load(pressed ? without : with));
+                engine.play();
+                run(engine, backend, anticipative, 337);
+                const auto before = backend.midiCapture().size();
+                REQUIRE(engine.load(pressed ? with : without));
+                REQUIRE(engine.awaitPlan());
+                run(engine, backend, anticipative, 30);
+                const auto& sent = backend.midiCapture();
+                std::vector<std::vector<int>> told;
+                for (std::size_t i = before; i < sent.size(); ++i)
+                    if (sent[i].event.bytes[0] < 0xf0)
+                        told.push_back({sent[i].event.bytes[0], sent[i].event.bytes[1],
+                                        sent[i].event.bytes[2]});
+                CHECK(told == std::vector<std::vector<int>>{{0xb4, 64, pressed ? 127 : 0}});
+                engine.stop();
+            }
+}
+
 TEST_CASE("hardware MIDI: a start before a wheel was moved finds it at rest") {
     // The port's instrument isn't reset by a seek, as a plug-in is.
     for (const bool anticipative : {false, true})

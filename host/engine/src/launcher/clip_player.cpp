@@ -401,6 +401,9 @@ void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
         feed.players.push_back(std::move(pl));
     }
     const std::size_t starts = reserveStarts(feed.chasing, feed.chase, feed.players);
+    std::size_t most = 0;
+    for (const ClipPlayer& pl : feed.players) most = std::max(most, pl.chase.most());
+    feed.past.reserve(feed.chase.most() + 2 * most);
     feed.clipEvents.reserve(window + 1 + starts);
     feed.block.reserve(feed.block.capacity() + window + 1 + starts);
     if (p.rateEnabled) {  // the playrate path plays them through its stage (feedRateMidi)

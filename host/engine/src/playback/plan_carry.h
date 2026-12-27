@@ -36,6 +36,11 @@ void carryMix(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT;
 // renderer hands a node moving into the live region over with its state
 // (toClass Live, fromClass Rendered), where the callback continues it.
 void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT;
+// After it, with `from` left at frame `device`: what the streams of notes and controllers that play
+// on have told those that hear them, who hear then what an edit has changed of it
+// (StreamPast::mend).
+void carryPast(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
+               std::int64_t device) SUPPLE_RT;
 // The carries' lookups. The compile indexes a plan last
 // (indexForCarry, main thread); on the audio thread the lookups only read
 // it: binary searches, no allocation, whichever earlier plan is `from`.

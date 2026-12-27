@@ -132,9 +132,18 @@ bool takeJoins(TakeChain& tc, const void* self) SUPPLE_RT {
     return true;
 }
 
+// What an edit has changed of the controllers that a take chain's instrument stands at.
+void mendTake(const Plan& p, const Node& node, TakeChain& tc, std::int64_t pos) SUPPLE_RT {
+    InputNotes held(tc.chain[static_cast<std::size_t>(tc.noteTarget)], tc.chasing);
+    tc.past.mend(
+        tc.chasing, [&](StreamPast& past) SUPPLE_RT { takePast(p, node, tc, pos, past); },
+        [&](const host::Event& e) SUPPLE_RT { held.add(e); });
+}
+
 // A take chain entered (again): its stages start fresh, as if they had never run.
 void restartTakeChain(TakeChain& tc, const void* self) SUPPLE_RT {
     tc.active = true;
+    tc.past.edited = false;
     for (Stage& st : tc.chain) {
         st.voices.clear();
         st.sleeping = false;
@@ -227,6 +236,7 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
             const ClipWindow from = switched                       ? ClipWindow::Anchor
                                     : starting || wrapped || joins ? ClipWindow::Here
                                                                    : ClipWindow::After;
+            if (from == ClipWindow::After) mendTake(p, node, tc, pos);
             clipChainMidi(p, node, tc, in, pos, lead, n, target, from);
         }
     }
@@ -359,6 +369,7 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
                 static_cast<std::int64_t>(mappedAt(p, node.live, pos, node.itemShift - tc.latency));
             releaseVoices(tc.chain[static_cast<std::size_t>(tc.noteTarget)], true, true, at);
         }
+        mendTake(p, node, tc, pos);
         if (p.rateEnabled)
             rateEvents(p, node.live, streamOf(tc),
                        tc.chain[static_cast<std::size_t>(tc.noteTarget)], pos, n,

@@ -184,7 +184,8 @@ as the effect's plug-in and isolation are the same.
 - ramps of faders, wet levels, bypasses and console stages, and what a knob or an envelope sent last;
 - held notes and voices, by source;
 - histories of delays, if both ends and the length are the same. If the length changed, it starts empty;
-- converters of the playrate, and what the launcher plays.
+- converters of the playrate, and what the launcher plays;
+- the controllers its song held there, so that those the edit has changed [follow it](midi.md#starting-in-the-middle).
 
 So an edit elsewhere in the project is not heard at all. A structural change, such as an effect put into a
 chain, switches at the block without a crossfade. A new instrument is told

@@ -241,11 +241,22 @@ void releaseSource(NotesFeed& feed) SUPPLE_RT {
     feed.releaseHeld = false;
 }
 
+// What an edit has changed of the controllers that the source track holds.
+void mendFeed(const Plan& p, const Node& n, NotesFeed& feed, std::int64_t pos) SUPPLE_RT {
+    feed.past.mend(
+        feed.chasing, [&](StreamPast& past) SUPPLE_RT { feedPast(p, n, feed, pos, past); },
+        [&](const host::Event& e) SUPPLE_RT {
+            append(feed, e, e.time);
+            feed.chasing.hear(e);
+        });
+}
+
 // The timeline's MIDI for a Notes module, while playing. While a clip, a stop
 // or a held clip holds the source track, the timeline's events pass unplayed
 // and the clip's play instead.
 void timelineMidi(Plan& p, Node& n, NotesFeed& feed, std::int64_t pos,
                   std::uint32_t frames) SUPPLE_RT {
+    mendFeed(p, n, feed, pos);
     const bool arrangement = feed.launch.kind == LaunchState::Kind::Arrangement;
     if (!arrangement) {
         feedClipMidi(p, n, feed, pos, frames);
@@ -274,6 +285,7 @@ void ratedTimelineMidi(Plan& p, Node& n, NotesFeed& feed, std::int64_t pos, std:
     if (feed.releaseHeld) feed.midiStage.voices.clear();
     releaseSource(feed);
     if (!playing) return;
+    mendFeed(p, n, feed, pos);
     rackTimelineEvents(p, n, feed, pos, frames);
     for (const auto& e : feed.midiStage.blockEvents) append(feed, e, e.time);
 }

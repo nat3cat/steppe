@@ -825,12 +825,15 @@ void carryTake(const Node& n, TakeChain& tc, const Node& old, TakeChain& otc) SU
     carryStages(tc.chain, otc.chain);
 }
 
+// The take chain of `node` that runs the take of `tc`; null: none.
+template <class Of>
+auto* chainOf(Of& node, const TakeChain& tc) SUPPLE_RT {
+    const auto it = std::find_if(node.takeChains.begin(), node.takeChains.end(),
+                                 [&](const TakeChain& x) { return x.take == tc.take; });
+    return it == node.takeChains.end() ? nullptr : &*it;
+}
+
 void carryTakes(Node& n, Plan& from, Node& old, NodeClass fromClass) SUPPLE_RT {
-    const auto chainOf = [](auto& node, const TakeChain& tc) {
-        const auto it = std::find_if(node.takeChains.begin(), node.takeChains.end(),
-                                     [&](const TakeChain& x) { return x.take == tc.take; });
-        return it == node.takeChains.end() ? nullptr : &*it;
-    };
     for (TakeChain& tc : n.takeChains) {
         if (TakeChain* otc = chainOf(old, tc)) {
             carryTake(n, tc, old, *otc);
@@ -897,6 +900,32 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         carryTakes(n, from, old, fromClass);
     }
     carryRackMidi(to, from, toClass, fromClass);
+}
+
+void carryPast(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
+               std::int64_t device) SUPPLE_RT {
+    for (Node& n : to.nodes) {
+        if (!inClass(toClass, n.live)) continue;
+        Node* const old = carriedNode(from, n, fromClass);
+        if (!old) continue;
+        if (n.rack && old->rack) {
+            for (NotesFeed& feed : n.rack->notes)
+                for (NotesFeed& was : old->rack->notes)
+                    if (was.id == feed.id && was.source == feed.source)
+                        feed.past.carry(was.past, was.chasing, [&](StreamPast& past) SUPPLE_RT {
+                            feedPast(from, *old, was, device, past);
+                        });
+            continue;
+        }
+        n.past.carry(old->past, old->chasing,
+                     [&](StreamPast& past) SUPPLE_RT { ownPast(from, *old, device, past); });
+        for (TakeChain& tc : n.takeChains)
+            if (TakeChain* const was = chainOf(*old, tc);
+                was && was->active && tc.noteTarget >= 0 && was->noteTarget >= 0)
+                tc.past.carry(was->past, was->chasing, [&](StreamPast& past) SUPPLE_RT {
+                    takePast(from, *old, *was, device, past);
+                });
+    }
 }
 
 double stripGain(bool master, double db) SUPPLE_RT {

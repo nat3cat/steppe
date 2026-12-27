@@ -382,7 +382,7 @@ void dumpLevel(Dump& d, std::string_view a, const ItemLevel& level) {
 
 void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
     [[maybe_unused]] const auto& [item, take, level, start, end, latency, clip, events, nextEvent,
-                                  aheadFrom, aheadLoop, chase, chasing, noteTarget, held,
+                                  aheadFrom, aheadLoop, chase, chasing, past, noteTarget, held,
                                   releaseHeld, chain, volume, pan, mute, buf, more, active,
                                   clipChain, player, delay, delayAt, inputPlayer, inputAnchor,
                                   clipReader, clipWarm] = tc;
@@ -455,10 +455,10 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
     for (std::size_t i = 0; i < r.notes.size(); ++i) {
         const NotesFeed& f = r.notes[i];
         [[maybe_unused]] const auto& [fnotes, id, routes, source, events, next, chase, chasing,
-                                      controls, ownControls, left, midiStage, block, sortScratch,
-                                      order, device, ports, sourceDevice, sourcePorts, fromChannel,
-                                      toChannel, sourceAuto, liveGeneration, launch, players,
-                                      clipEvents, follows, releaseHeld, launchFresh] = f;
+                                      past, controls, ownControls, left, midiStage, block,
+                                      sortScratch, order, device, ports, sourceDevice, sourcePorts,
+                                      fromChannel, toChannel, sourceAuto, liveGeneration, launch,
+                                      players, clipEvents, follows, releaseHeld, launchFresh] = f;
         const auto fa = at(a, "notes", i);
         d.put(fa, "id", f.id);
         d.put(fa, "routes", f.routes);

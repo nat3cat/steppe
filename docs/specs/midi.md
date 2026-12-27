@@ -72,12 +72,17 @@ On the start's first frame, after what ends there and before what plays there:
   its instrument has already sounded that long when the start is heard.
 - **Not brought:** system exclusive messages, single steps (increment, decrement, portamento control), notes that only the
   sustain pedal keeps, and the sound a note had made by then: an instrument starts it with its attack.
-- **An edit is no start.** A note that is drawn under the playhead of a running strip sounds the next time it is reached.
+- **An edit strikes no notes.** A note that is drawn under the playhead of a running strip sounds the next time it is
+  reached. The controllers do follow: a pedal, a wheel or a sound that the edit has changed behind the playhead goes to
+  where the song has it now, and what the song no longer moves goes to its rest (`StreamPast::mend`). The ones that stay
+  aren't sent again, since some instruments load a sound anew. What has no rest and is no longer set, a volume or a
+  parameter, stays where it was.
 - A device that wasn't [reset](#to-a-device) and still sounds a note isn't struck again: the note goes on to its own end.
 
 The past isn't played again. An index built with the plan finds each controller's last value and the held notes in about as
 many steps as their number, however long the song before is. A plan holds room for what the fullest place holds.
-`host/engine/tests/playback/test_chase.cpp` compares it with a receiver that heard everything from the start.
+`host/engine/tests/playback/test_chase.cpp` compares it with a receiver that heard everything from the start, and
+`test_edited_controllers.cpp` beside it an edited song that plays with a render of it.
 
 ## The edges of an item
 

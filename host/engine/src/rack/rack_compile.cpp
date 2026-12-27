@@ -390,6 +390,7 @@ void prepareFeed(const Plan& p, const Node& n, NotesFeed& feed, const Session& s
     feed.chase = chaseIndexOf(feed.events);
     feed.next = streamOf(feed).cursorAt(0);
     const std::size_t starts = reserveStarts(feed.chasing, feed.chase);
+    feed.past.reserve(feed.chase.most());
     const auto block = static_cast<std::int64_t>(p.block);
     // The playrate path (rackTimelineEvents): up to four blocks' events and a
     // release per held note, as a track's stream.

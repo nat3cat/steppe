@@ -324,6 +324,7 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
                 const std::int64_t ahead = n.itemShift - tc.latency;
                 for (auto& ev : tc.events) ev.sample += ahead;
                 tc.chase = chaseIndexOf(tc.events);
+                tc.past.reserve(tc.chase.most());
                 tc.nextEvent = streamOf(tc).cursorAt(double(std::min<std::int64_t>(0, ahead)));
             }
             // Reserve every block's events (processing never allocates): notes
@@ -365,6 +366,7 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
             if (tc.clipChain && tc.player >= 0 && tc.noteTarget >= 0) {
                 Stage& st = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
                 const ClipPlayer& pl = n.players[static_cast<std::size_t>(tc.player)];
+                tc.past.reserve(2 * pl.chase.most());
                 st.blockEvents.reserve(st.blockEvents.capacity() + 2 * n.clipWindow +
                                        st.voices.capacity() + 2 +
                                        reserveStarts(tc.chasing, tc.chase, {&pl, 1}));

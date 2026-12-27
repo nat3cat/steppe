@@ -13,6 +13,8 @@
 
 namespace supple::engine::detail {
 
+struct NotesFeed;
+
 // The timeline notes a stage's input holds as its block is put together, by
 // their compiled ids: those from before the block, then the block's. A wrap
 // ends them. Kept in the stage's pendingVoices, which prepareNoteIds refills.
@@ -79,6 +81,12 @@ TimelineStream streamOf(Of& of) SUPPLE_RT {
 // What `node`'s own notes and controllers, the arrangement's or its clip's, hold as its frame
 // `device` begins, into `past`: an onset under its compiled id.
 void ownPast(const Plan& p, const Node& node, std::int64_t device, StreamPast& past) SUPPLE_RT;
+// The same of what the instrument of `node`'s take chain `tc` hears, and of what a Notes module of
+// the rack `node` plays of the track it follows.
+void takePast(const Plan& p, const Node& node, const TakeChain& tc, std::int64_t device,
+              StreamPast& past) SUPPLE_RT;
+void feedPast(const Plan& p, const Node& node, const NotesFeed& feed, std::int64_t device,
+              StreamPast& past) SUPPLE_RT;
 
 // Updates what `st` holds from the block it processed; `held` and `liveHeld`
 // (the device's) are counted by channel and key.

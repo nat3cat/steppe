@@ -683,6 +683,14 @@ void NodeBlock::songMidi() SUPPLE_RT {
         node.chasing.due = true;
         return;
     }
+    const auto send = [&](const host::Event& e) SUPPLE_RT {
+        auto& target = node.midiStage.blockEvents;
+        if (target.size() == target.capacity()) return;  // never allocate here
+        target.push_back(e);
+        node.chasing.hear(e);
+    };
+    node.past.mend(
+        node.chasing, [&](StreamPast& past) SUPPLE_RT { ownPast(p, node, pos, past); }, send);
     // While a clip holds the track, its timeline notes pass unplayed.
     const bool arrangementMidi = node.launch.now.kind == LaunchState::Kind::Arrangement;
     if (p.rateEnabled) {
@@ -692,12 +700,6 @@ void NodeBlock::songMidi() SUPPLE_RT {
             rateLaunchMidi(p, node, pos, n);  // the clip's, by the rate timeline
         return;
     }
-    const auto send = [&](const host::Event& e) SUPPLE_RT {
-        auto& target = node.midiStage.blockEvents;
-        if (target.size() == target.capacity()) return;  // never allocate here
-        target.push_back(e);
-        node.chasing.hear(e);
-    };
     const std::int64_t at = p.clockAt(pos, node.timelineShift, node.live);
     if (arrangementMidi && node.chasing.due)
         streamOf(node).start(node.nextEvent, double(at), 0, send);

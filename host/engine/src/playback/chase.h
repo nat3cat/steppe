@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <span>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "midi/player_controls.h"
@@ -195,9 +196,13 @@ struct ChaseState {
     // Puts back to rest what it has moved and events [0, cursor) don't set, through `send(event)`.
     template <class Send>
     void rest(const ChaseIndex& index, std::size_t cursor, Send&& send) SUPPLE_RT {
+        rest([&](std::size_t place) SUPPLE_RT { return index.sets(place, cursor); }, send);
+    }
+    // The same for each place that stays(place) isn't true of.
+    template <class Stays, class Send>
+    void rest(Stays&& stays, Send&& send) SUPPLE_RT {
         for (std::size_t at = 0; at < Resting::kPlaces; ++at)
-            if ((moved[at / Resting::kKinds] >> (at % Resting::kKinds) & 1) &&
-                !index.sets(at, cursor)) {
+            if ((moved[at / Resting::kKinds] >> (at % Resting::kKinds) & 1) && !stays(at)) {
                 host::Event e = Resting::event(at);
                 if (player && e.noteId != kTakesController) player->hold(e.midi);
                 send(e);
@@ -236,7 +241,16 @@ struct OwnControllers {
     }
 };
 
-// What a stream's past holds at one place, for one that begins to hear it there while it plays on.
+// The first place is for what goes before a start's own events: the controllers that a cut or a
+// start puts back (PlayerControls, ChaseState::rest), which the song may move again there.
+inline constexpr std::uint32_t kBeforeStart = 1;
+// A chased event's place among those of its start, from 1, in the field only a parameter's event is
+// read for: a stream keeps the start's events together and in their own order, after what ends at
+// their frame and before what plays there (MidiOrder), and a send passes that on.
+inline void markChased(host::Event& e, std::uint32_t order) SUPPLE_RT { e.paramId = order; }
+
+// What a stream's past holds at one place, for one that begins to hear it there while it plays on,
+// and for all that hear it where an edit has changed that past.
 struct StreamPast {
     struct Held {
         host::Event event;
@@ -246,6 +260,9 @@ struct StreamPast {
     };
     std::vector<Held> held;  // reserved
     ChaseState chasing;      // room to look things up
+    // What the plan before held where it was left, until its listeners know the difference.
+    std::vector<Held> told;
+    bool edited = false;
 
     void reserve(std::size_t room) {
         held.reserve(room);
@@ -263,20 +280,70 @@ struct StreamPast {
     bool holds(std::int32_t slot) const SUPPLE_RT {
         return std::any_of(held.begin(), held.end(), [&](const Held& h) { return h.slot == slot; });
     }
+    // The stream of `was`, whose state is `state` there, plays on in another plan: gather(past)
+    // finds what it holds as that is left.
+    template <class Gather>
+    void carry(StreamPast& was, const ChaseState& state, Gather&& gather) SUPPLE_RT {
+        if (state.due) return;  // it starts, whatever it held
+        if (!was.edited) {
+            was.held.clear();
+            gather(was);
+        }
+        std::swap(told, was.edited ? was.told : was.held);
+        edited = true;
+    }
+    // Then, before anything of the stream is sent: the controllers that stand elsewhere now, as a
+    // start would tell them, and only those. A sound is loaded anew by a program that is sent
+    // twice.
+    template <class Gather, class Send>
+    void mend(ChaseState& stream, Gather&& gather, Send&& send) SUPPLE_RT {
+        if (!std::exchange(edited, false) || stream.due) return;
+        held.clear();
+        gather(*this);
+        keepControllers(held);
+        keepControllers(told);
+        // What neither has set stays: a clip leaves the controllers of the one before as they are.
+        stream.rest([&](std::size_t place)
+                        SUPPLE_RT { return sets(held, place) || !sets(told, place); },
+                    [&](host::Event e) SUPPLE_RT {
+                        markChased(e, kBeforeStart);
+                        send(e);
+                    });
+        keepChanges();
+        std::uint32_t order = kBeforeStart;
+        const auto tell = [&](host::Event e) SUPPLE_RT {
+            e.time = 0;
+            markChased(e, ++order);
+            send(e);
+        };
+        for (const Held& h : held) {
+            if (!RestingControllers::resetsAll(h.event.midi)) {
+                tell(h.event);
+                continue;
+            }
+            // Of a reset only the parameter it leaves unselected is still to be told.
+            for (const std::uint8_t half : {std::uint8_t(101), std::uint8_t(100)}) {
+                host::Event none = h.event;
+                none.midi[1] = half;
+                none.midi[2] = 127;
+                tell(none);
+            }
+        }
+    }
+
+  private:
+    // Leaves of `list` the controllers in force, each kind of a channel together.
+    static void keepControllers(std::vector<Held>& list) SUPPLE_RT;
+    // Leaves of those in `held` the ones that `told` has otherwise.
+    void keepChanges() SUPPLE_RT;
+    static bool sets(const std::vector<Held>& list, std::size_t place) SUPPLE_RT;
 };
 
-// A chased event's place among those of its start, from 1, in the field only a parameter's event is
-// read for: a stream keeps the start's events together and in their own order, after what ends at
-// their frame and before what plays there (MidiOrder), and a send passes that on.
-inline void markChased(host::Event& e, std::uint32_t order) SUPPLE_RT { e.paramId = order; }
 inline constexpr std::uint32_t kStreamHolds = 1u << 31;
 inline std::uint32_t chasedMark(const host::Event& e) SUPPLE_RT {
     using Kind = host::Event::Kind;
     return e.kind == Kind::Midi || e.kind == Kind::NoteOn ? e.paramId & ~kStreamHolds : 0;
 }
-// The first place is for what goes before a start's own events: the controllers that a cut or a
-// start puts back (PlayerControls, ChaseState::rest), which the song may move again there.
-inline constexpr std::uint32_t kBeforeStart = 1;
 inline bool putsBack(const host::Event& e) SUPPLE_RT {
     return e.kind == host::Event::Kind::Midi && chasedMark(e) == kBeforeStart;
 }

@@ -38,6 +38,7 @@ struct NotesFeed {
     std::size_t next = 0;
     ChaseIndex chase;    // over its events
     ChaseState chasing;  // the starts of what its source track plays
+    StreamPast past;     // and what an edit changed of its controllers
     PlayerControls controls{true};
     OwnControllers ownControls;
     RestingControllers::Marks left{};  // as Node::midiLeft

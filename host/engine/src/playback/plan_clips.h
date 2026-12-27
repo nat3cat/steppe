@@ -378,6 +378,7 @@ struct TakeChain {
     std::pair<std::int64_t, std::int64_t> aheadLoop{0, 0};
     ChaseIndex chase;    // over its events
     ChaseState chasing;  // its instrument's starts
+    StreamPast past;     // what an edit changed of its controllers
     int noteTarget = -1;
     std::array<std::uint8_t, 16 * 128> held{};
     bool releaseHeld = false;

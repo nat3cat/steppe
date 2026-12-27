@@ -94,32 +94,6 @@ model::Session before(const model::Session& session, Join join) {
     return requireValue(t.commit());
 }
 
-constexpr std::int64_t kTotal = 4 * 48000;
-constexpr std::int64_t kAt = 48000;
-// Past what was rendered ahead (under a master playrate, the place prepared for the change) and the
-// change's fade.
-constexpr std::int64_t kSettled = kAt + 24000;
-
-const EngineOptions kExecutors[] = {kInCallback, EngineOptions{.renderBlock = 64, .workers = 0}};
-
-// What the device hears of `was`, which becomes `is` a second in, is `is` from there.
-void joins(const model::Session& was, const model::Session& is, int sides = 2) {
-    const auto offline = rendered(is, 0, 5);
-    for (const auto& options : kExecutors) {
-        CAPTURE(nameOf(options));
-        Playing live(was, options, 64, kTotal + 9600);
-        live.engine.play();
-        live.run(kAt);
-        REQUIRE(live.engine.load(is));
-        // A change of a playrate plan waits for its place in the song.
-        if (is.project->playrate.rate == 1.0) REQUIRE(live.engine.awaitPlan());
-        live.run(kTotal - kAt);
-        CHECK(live.engine.processErrors() == 0);
-        live.heard(live.engine.outputLatency() + kSettled, offline, kTotal - kSettled - 9600,
-                   kSettled, sides);
-    }
-}
-
 }  // namespace
 
 TEST_CASE("an instrument that joins a playing song has its held notes and controllers") {
@@ -132,7 +106,7 @@ TEST_CASE("an instrument that joins a playing song has its held notes and contro
             CAPTURE(int(where));
             CAPTURE(int(join));
             const auto session = songSession(joinedSong(where));
-            joins(before(session, join), session);
+            becomes(before(session, join), session);
         }
 }
 
@@ -142,7 +116,7 @@ TEST_CASE("an instrument joins at the place in the song under a master playrate"
             CAPTURE(int(where));
             CAPTURE(int(join));
             const auto session = songSession(joinedSong(where, 1.25));
-            joins(before(session, join), session);
+            becomes(before(session, join), session);
         }
 }
 
@@ -159,18 +133,18 @@ TEST_CASE("an instrument behind a plug-in that makes its notes joins with those 
     off.modify<model::FxInstance>(echo, [](model::FxInstance& fx) { fx.bypass = true; });
     const auto passed = requireValue(off.commit());
     // Only the notes: a maker's controllers are its own affair.
-    joins(before(made, Join::Replaced), made, 1);
+    becomes(before(made, Join::Replaced), made, 1);
     SUBCASE("the maker is bypassed: the track's own notes reach the instrument again") {
-        joins(made, passed, 1);
+        becomes(made, passed, 1);
     }
-    SUBCASE("the maker is back") { joins(passed, made, 1); }
-    SUBCASE("the maker is new: it is told the track's notes") { joins(song, made, 1); }
+    SUBCASE("the maker is back") { becomes(passed, made, 1); }
+    SUBCASE("the maker is new: it is told the track's notes") { becomes(song, made, 1); }
 }
 
 TEST_CASE("an instrument that joins while a launched clip plays has the clip's notes") {
     // A clip of two beats, launched at bar 2 over the song, whose controllers stay as they were
     // there. One of the clip's notes and its bend last across its repeats.
-    constexpr std::int64_t kLaunch = 2 * 48000;
+    constexpr std::int64_t kAt = 48000, kLaunch = 2 * 48000;
     for (const Where where : {Where::Track, Where::Take, Where::Sent}) {
         CAPTURE(int(where));
         const auto song = songSession(joinedSong(where));
@@ -214,7 +188,7 @@ TEST_CASE("an instrument that joins while a launched clip plays has the clip's n
         auto pool = makePool();
         const auto offline = requireValue(
             renderOffline(is, pool, {.startSeconds = 0, .endSeconds = 6, .launches = {launched}}));
-        for (const auto& options : kExecutors) {
+        for (const auto& options : {kInCallback, EngineOptions{.renderBlock = 64, .workers = 0}}) {
             CAPTURE(nameOf(options));
             Playing live(was, options, 64, 6 * 48000);
             live.engine.play();
