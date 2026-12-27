@@ -353,8 +353,9 @@ target lacks run again on the target, one by one:
 
 1. **Ids that both sides gave out are renumbered.** Only arguments that a command's schema declares as ids are
    rewritten. A track that is *named* `tr_1` keeps its name.
-2. **The step is a conflict** (`concurrent_edit`) if it touches an object that the target changed too, unless both
-   made the same change. For the project's own fields, only the same field counts.
+2. **The step is a conflict** (`concurrent_edit`) if it changes a field that the target changed too, or an object that
+   the target removed, unless both made the same change; and if it removes something that the target changed or added,
+   as an item on a track that the branch removed.
 3. **It runs, and a failure is a conflict** (`invalid`), unless [its result is taken over](#steps-taken-over).
    A step whose plug-in on this side has another parameter under the same name is a conflict too.
 

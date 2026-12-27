@@ -194,8 +194,8 @@ void addBranchMerge(cmd::Registry& registry) {
     c.description =
         "Fast-forwards when the target has nothing the branch lacks. Otherwise replays the edits "
         "the target lacks; IDs may change (see remapped, renumbered). Works both ways, any number "
-        "of times. If both sides changed a field of an object, nothing is merged; the error lists "
-        "each conflict.";
+        "of times. If both sides changed a field of an object, or one removed what the other "
+        "changed or added to, nothing is merged; the error lists each conflict.";
     c.tags = {"branch"};
     c.args = schema::object<BranchMergeArgs>("branch_merge_args")
                  .field("from", &BranchMergeArgs::from, branchName())

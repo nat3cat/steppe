@@ -182,6 +182,36 @@ void addConcurrentEdits(std::vector<Conflict>& conflicts, std::size_t step, cons
     }
 }
 
+// What the source calls an object of the target. None: the target alone has it.
+std::optional<Id> onSource(Id target, const std::map<Id, Id>& remap) {
+    const auto renamed = std::ranges::find(remap, target, &std::map<Id, Id>::value_type::second);
+    if (renamed != remap.end()) return renamed->first;
+    return remap.contains(target) ? std::nullopt : std::optional(target);
+}
+
+// What a step removes takes along what is on it, on the target also what the source never had
+// there. `made` is the step on the target.
+void addTakenAlong(std::vector<Conflict>& conflicts, std::size_t step, const Version& v,
+                   const MergeTarget& to, const Version& made) {
+    for (const Change& c : made.changes) {
+        if (c.op != Change::Op::Remove || !entryInfo(to.head, c.id).exists) continue;
+        const auto source = onSource(c.id, made.mergeRemap);
+        const bool known = source && to.knows(*source);
+        if (known && to.changed(*source, c.id).empty()) continue;
+        conflicts.push_back(
+            {Conflict::Kind::ConcurrentEdit, step, v.id, c.id,
+             c.id.str() + " was " + (known ? "changed" : "added") + " on " +
+                 std::string(to.branch) +
+                 " since the fork, and the other branch removed what it belongs to"});
+    }
+    // An item or a clip stands for its takes and what they play.
+    const auto part = [](const Conflict& one) {
+        const Kind kind = one.object->kind;
+        return kind == Kind::Take || kind == Kind::Media || kind == Kind::Midi;
+    };
+    if (!std::ranges::all_of(conflicts, part)) std::erase_if(conflicts, part);
+}
+
 // What a step sets may be as it was on the source, although it is not known that it only names it
 // (VersionStore::leftOut): what the target made of it stays. `v` is a step of the source, `before`
 // the state it changed; `made` is the step on `state` of the target.
@@ -190,16 +220,15 @@ Status keepTheirs(const Version& v, const Session& before, const Session& state,
     std::map<Id, json::Value> kept;
     for (const Change& c : made.changes) {
         if (c.op != Change::Op::Update) continue;
-        const auto renamed =
-            std::ranges::find(made.mergeRemap, c.id, &std::map<Id, Id>::value_type::second);
-        const Id source = renamed == made.mergeRemap.end() ? c.id : renamed->first;
-        const auto theirs = to.knows(source) ? to.changed(source, c.id) : std::set<std::string>();
+        const auto source = onSource(c.id, made.mergeRemap);
+        if (!source || !to.knows(*source)) continue;
+        const auto theirs = to.changed(*source, c.id);
         if (theirs.empty()) continue;
         const auto was = objectJson(state, c.id);
         json::Value now = objectJson(*made.session, c.id);
-        const auto mine = changedFields(before, *v.session, source);
+        const auto mine = changedFields(before, *v.session, *source);
         const auto fromBranch =
-            changedFields(withTargetIds(*v.session, source, made.mergeRemap), now);
+            changedFields(withTargetIds(*v.session, *source, made.mergeRemap), now);
         bool any = false;
         for (const auto& field : changedFields(was, now)) {
             // Where it became something else than on the branch, it follows from the rest.
@@ -532,6 +561,8 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
         }
         Version& made = again->made;
         out.remap = made.mergeRemap;
+        addTakenAlong(out.conflicts, step, v, target, made);
+        if (!out.conflicts.empty()) return out;
         if (k < common)
             for (auto& [id, fields] : again->further) further[id].merge(fields);
         if (!again->sure)
@@ -662,13 +693,11 @@ MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
                    turned.conflicts.front().kind == Conflict::Kind::ConcurrentEdit) {
             // What both changed says more. It is told as for the merge that was asked for: by the
             // target's names, and as the source's step.
-            std::map<Id, Id> back;
-            for (const auto& [here, there] : turned.remap) back.emplace(there, here);
             staged.conflicts = std::move(turned.conflicts);
             for (Conflict& c : staged.conflicts) {
                 const Id there = *c.object;
-                c.object = named(there, back);
-                c.message.replace(0, there.str().size(), c.object->str());
+                c.object = onSource(there, turned.remap);
+                if (c.object) c.message.replace(0, there.str().size(), c.object->str());
                 const auto step = std::ranges::find_if(staged.lacked, [&](const Version* v) {
                     return std::ranges::find(v->changes, there, &Change::id) != v->changes.end();
                 });
