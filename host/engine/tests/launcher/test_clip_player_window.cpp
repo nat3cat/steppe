@@ -185,3 +185,53 @@ TEST_CASE("a note longer than the clip's loop sounds through every pass") {
     for (std::int64_t t = 4 * kBeat; t < 10 * kBeat; ++t) REQUIRE(clip[0][std::size_t(t)] == held);
     CHECK(clip[0][std::size_t(10 * kBeat)] == 0);
 }
+
+TEST_CASE("an audio clip that loops its content from inside it sounds as its item") {
+    // One second from its middle on, around its end, at unity and under a playrate; as a plan reads
+    // it from memory and from a disk.
+    for (const double rate : {1.0, 1.25})
+        for (const double length : {1.0, 2.5}) {
+            CAPTURE(rate);
+            CAPTURE(length);
+            Project p;
+            auto args = j(R"({"track": "tr_1", "scene": "sc_1"})");
+            args["audio_file"] = p.ramp("second.wav", 48000).string();
+            p.runArgs("clip.add", args);
+            auto set = j(R"({"clip": "cl_1", "loop": {"on": true, "start": 0, "length": 1}})");
+            set["length"] = length;
+            p.runArgs("clip.set", set);
+            auto txn = requireValue(p.app->beginTransaction(kOrigin, "Offset"));
+            p.app->txn().modify<model::Take>(id(takeOf(p, "cl_1").c_str()),
+                                             [](model::Take& x) { x.startOffset = .375; });
+            REQUIRE(p.app->commitTransaction(txn));
+            if (rate != 1)
+                p.run("transport.playrate.set", R"({"rate": 1.25, "preserve_pitch": false})");
+            const double pass = 2 * length, to = 4 + 3 * pass - 0.25;
+            auto log = played(4, to);
+            for (LaunchLogEntry& entry : log)  // (its running frames are the device's)
+                entry.runningFrame = std::llround(double(entry.runningFrame) / rate);
+            const Sound clip = sounds(p, 40, log);
+            if (rate == 1) {
+                // Before the content's end, and after it.
+                CHECK(clip[0][96000 + 1000] == rampAt(18000 + 1000));
+                CHECK(clip[0][96000 + 29999] == rampAt(47999));
+                CHECK(clip[0][96000 + 30000] == rampAt(0));
+            }
+            // (Over a launch's fade.)
+            const double from = 4 / rate + .02;
+            p.run("item.add", R"({"track": "tr_1", "bar": 2, "clip": "cl_1"})");
+            const Sound item = sounds(p, 40);
+            // (A playrate's converter reads both to within a rounding.)
+            const auto begin = std::llround(from * kBeat),
+                       end = std::llround((4 + pass) / rate * kBeat);
+            float most = 0;
+            for (std::int64_t f = begin; f < end; ++f)
+                most = std::max(most,
+                                std::abs(clip[0].at(std::size_t(f)) - item[0].at(std::size_t(f))));
+            CHECK(most <= (rate == 1 ? 0 : 1e-7f));
+            if (rate != 1) continue;
+            p.run("history.undo", "{}");
+            commit(p, 4, to);
+            CHECK(apart(clip, sounds(p, 40), from, to) == to);
+        }
+}
