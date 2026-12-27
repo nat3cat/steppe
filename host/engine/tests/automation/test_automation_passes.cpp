@@ -188,6 +188,7 @@ TEST_CASE_FIXTURE(
 TEST_CASE("automation timebases govern evaluation erasure guards and stop holds") {
     for (auto timebase : {model::Timebase::Beats, model::Timebase::Time})
         for (auto mode : {model::EnvMode::Touch, model::EnvMode::Latch, model::EnvMode::Write}) {
+            DummyBackend backend({.mode = DummyBackend::Mode::Manual});
             AppRig rig;
             auto& app = rig.app;
             rig.run("track.add", "{}");
@@ -203,7 +204,6 @@ TEST_CASE("automation timebases govern evaluation erasure guards and stop holds"
             });
             REQUIRE(app->commitTransaction(setup));
             app->setFixedClock(10'000);
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual});
             REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = 480},
                                      {.anticipative = false}));
             rig.run("transport.play", "{}");
@@ -360,6 +360,7 @@ TEST_CASE("a touch over a moving plug-in lane records the hand's values, modulat
         for (const char* mode : {"touch", "latch"}) {
             CAPTURE(modulated);
             CAPTURE(mode);
+            DummyBackend backend({.mode = DummyBackend::Mode::Manual});
             AppRig rig;
             auto& app = rig.app;
             cmd::Dispatcher& bus = rig.d;
@@ -370,7 +371,6 @@ TEST_CASE("a touch over a moving plug-in lane records the hand's values, modulat
                 R"({"fx":"fx_1","param":"0","points":[{"beat":0,"value":0.2},{"beat":16,"value":0.9}]})");
             rig.run("env.set", std::string(R"({"env":"en_1","mode":")") + mode + "\"}");
             const model::Id fx{model::Kind::Fx, 1}, env{model::Kind::Envelope, 1};
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual});
             startInCallback(*app, backend);
             REQUIRE(app->transport().play());
             backend.run(1);
@@ -422,6 +422,7 @@ TEST_CASE("a touch over a moving plug-in lane records the hand's values, modulat
 TEST_CASE("an envelope added by id on a semantic plug-in is stored by its key and recorded into") {
     for (const bool byGesture : {false, true}) {
         CAPTURE(byGesture);
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
         AppRig rig;
         auto& app = rig.app;
         cmd::Dispatcher& bus = rig.d;
@@ -458,7 +459,6 @@ TEST_CASE("an envelope added by id on a semantic plug-in is stored by its key an
             requireError(bus.execute({"env.add", j(R"({"fx":"fx_1","param":"Gain"})"), kTest}));
         CHECK(again.code == "env.exists");
         rig.run("env.set", R"({"env":"en_1","mode":"latch"})");
-        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
         startInCallback(*app, backend);
         REQUIRE(app->transport().play());
         backend.run(1);

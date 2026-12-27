@@ -29,9 +29,9 @@ TEST_CASE("without an audio device, what an editor sets is one undo step") {
     // The engine has never run, or stopped with the plug-in active in it.
     for (const bool ran : {false, true}) {
         CAPTURE(ran);
+        DummyBackend backend{DummyBackend::Options{.mode = DummyBackend::Mode::Manual}};
         AppRig rig;
         EngineApp& app = *rig.app;
-        DummyBackend backend{DummyBackend::Options{.mode = DummyBackend::Mode::Manual}};
         rig.run("track.add");
         rig.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.edge"})");
         setEdgeMode(app, kFx, kPolls);
@@ -272,8 +272,8 @@ TEST_CASE("a drawn wet level changes nothing in a plug-in: what is edited meanwh
 
 TEST_CASE("what a rack's cable does to a plug-in is nobody's edit") {
     // An LFO moves a parameter that takes no modulation, also while the transport is stopped.
-    AppRig rig;
     DummyBackend backend{DummyBackend::Options{.mode = DummyBackend::Mode::Manual}};
+    AppRig rig;
     rig.run("rack.add");
     rig.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.fixed-gain"})");
     rig.run("module.add", R"({"rack":"rk_1","type":"lfo","params":{"rate":7}})");
@@ -341,8 +341,8 @@ TEST_CASE("an edit made in the editor of a rack's plug-in is heard at any block 
     // runs, ends it in the next and says nothing in the others.
     for (const std::uint32_t block : {32u, 128u, 1024u}) {
         CAPTURE(block);
-        AppRig rig;
         DummyBackend backend{DummyBackend::Options{.mode = DummyBackend::Mode::Manual}};
+        AppRig rig;
         rig.run("rack.add");
         rig.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.edge"})");
         setEdgeMode(*rig.app, kFx, kPolls);

@@ -176,8 +176,8 @@ TEST_CASE_FIXTURE(Knobs, "a choice is written as steps, with nothing between its
 }
 
 TEST_CASE("write mode writes a plug-in's own value from where the pass begins") {
-    AppRig rig;
     DummyBackend backend{{.mode = DummyBackend::Mode::Manual}};
+    AppRig rig;
     setupFixture(*rig.app, rig.d, "song_with_fx");
     rig.run("fx.param.set", R"({"fx":"fx_2","values":{"gain":-6}})");
     rig.run(

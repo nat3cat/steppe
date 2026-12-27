@@ -92,6 +92,7 @@ struct Stepped {
         : app(engineApp), block(blockSize), anticipative(options.anticipative) {
         REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = block}, options));
     }
+    ~Stepped() { app.stopEngine(); }  // also when a test ends early: the backend goes first
     void cycles(int n) {
         for (int i = 0; i < n; ++i) {
             if (anticipative) REQUIRE(app.engine()->awaitRendered(1 << 20));
