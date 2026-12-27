@@ -61,8 +61,9 @@ range is refused before any audio is allocated.
 does not link the DAW's encoder. `include_audio` hands the file to an MCP client,
 up to 16 MiB.
 
-`RenderRequest::sidechain` feeds a key to the first plug-in of the chain. Only
-`dsp.test` uses it.
+`RenderRequest::sidechain` feeds a key to the first plug-in of the chain.
+`dsp.test` and `dsp.preview` use it. Both render the plug-in alone, so the key
+always reaches the one that is tested.
 
 ## Parameters and patches
 
