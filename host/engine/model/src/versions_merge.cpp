@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/model/versions.h"
 
+#include "replayed_chains.h"
 #include "version_objects.h"
 #include "versions_rerun.h"
 
@@ -537,6 +538,12 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
     while (common > 0 && !path[common - 1].there) --common;
     std::map<Id, std::set<std::string>>
         further;  // what those before it did more than on the source
+    std::vector<PathStep> line;
+    std::map<Id, Id> later;  // what the common steps to come have created is called
+    for (const Step& step : path) {
+        line.push_back({*previous(*step.version)->session, *step.version, step.there.has_value()});
+        if (step.there) later.insert(step.there->begin(), step.there->end());
+    }
     for (std::size_t k = 0; k < path.size(); ++k) {
         const Version& v = *path[k].version;
         if (path[k].there) {
@@ -571,6 +578,10 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
                 out.conflicts.push_back(invalid(kept.error().toString(), step, v.id));
                 return out;
             }
+        if (auto kept = keepOrder(std::span(line).subspan(k), later, made); !kept) {
+            out.conflicts.push_back(invalid(kept.error().toString(), step, v.id));
+            return out;
+        }
         if (run.check)
             if (auto safe = run.check(v, *made.session, out.remap); !safe) {
                 out.conflicts.push_back({Conflict::Kind::ConcurrentEdit, step, v.id, std::nullopt,

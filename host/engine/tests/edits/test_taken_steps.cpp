@@ -308,7 +308,7 @@ TEST_CASE("a vocoder that an older branch added before the synth is merged there
         h.merge();
         const auto& chain = h.app->head().tracks.find(Id{Kind::Track, 1})->chain;
         const Id synth{Kind::Fx, 1}, vocoder{Kind::Fx, 2};
-        CHECK(chain == (older ? std::vector<Id>{vocoder, synth} : std::vector<Id>{synth, vocoder}));
+        CHECK(chain == std::vector<Id>{vocoder, synth});  // the step alone doesn't say it
     }
 }
 

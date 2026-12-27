@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "versions_rerun.h"
 
+#include "replayed_chains.h"
 #include "replayed_places.h"
 #include "replayed_values.h"
 #include "replayed_warps.h"
@@ -28,17 +29,6 @@ void call(std::map<Id, Id>& remap, Id original, Id here) {
         remap[original] = here;
     else
         remap.erase(original);
-}
-
-// Whether a command's arguments name an object.
-bool names(const json::Value& args, const std::string& id) {
-    if (args.isString()) return args.asString() == id;
-    if (args.isArray())
-        return std::ranges::any_of(args.asArray(), [&](const auto& v) { return names(v, id); });
-    if (!args.isObject()) return false;
-    return std::ranges::any_of(args.asObject(), [&](const auto& member) {
-        return member.key == id || names(member.value, id);
-    });
 }
 }  // namespace
 
@@ -217,6 +207,7 @@ std::map<Id, std::set<std::string>> reachedFurther(const Version& v, const Sessi
         for (const auto& field : fieldsOf(v, before, named(c.id, back))) here.erase(field);
         if (!here.empty()) out.emplace(c.id, std::move(here));
     }
+    for (auto& [id, fields] : movedFurther(before, v, state, made)) out[id].merge(fields);
     return out;
 }
 

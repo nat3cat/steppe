@@ -28,6 +28,8 @@ EntryInfo entryInfo(const Session& s, Id id);
 json::Value objectJson(const Session& s, Id id);
 // Makes the object `id` of the transaction's session what objectJson() says.
 Status putObject(EditTxn& txn, Id id, const json::Value& object);
+// Changes the state that a version stands for, as a part of its step.
+Status amend(Version& made, const std::function<Status(EditTxn&)>& change);
 std::set<std::string> changedFields(const json::Value& a, const json::Value& b);
 std::set<std::string> changedFields(const Session& before, const Session& after, Id id);
 
@@ -35,6 +37,13 @@ std::set<std::string> changedFields(const Session& before, const Session& after,
 // added on each side appends to the parent's children on both): never a
 // conflict by themselves.
 bool structural(const std::string& field);
+
+// What a command that creates an object chooses by what is free where it runs: in a merge that says
+// nothing until somebody sets it.
+bool chosenWhereMade(const std::string& field);
+
+// Whether a command's arguments name an object.
+bool names(const json::Value& args, const std::string& id);
 
 // What `id` is called by `names`, which has only what changes its name.
 Id named(Id id, const std::map<Id, Id>& names);

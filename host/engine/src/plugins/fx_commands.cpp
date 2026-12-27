@@ -106,6 +106,14 @@ std::optional<std::int64_t> playingPlace(EngineApp& app, const model::Session& s
     return at;
 }
 
+// Where a step that a merge runs again puts a plug-in: its number counts on its own branch, and the
+// chain may be shorter here. The merge puts it between the same others (model::keepOrder).
+std::optional<std::int64_t> placeIn(EngineApp& app, const model::FxChain& chain,
+                                    std::optional<std::int64_t> index) {
+    if (!index || !app.history().replayed()) return index;
+    return std::min(*index, static_cast<std::int64_t>(model::chainFx(app.txn(), chain).size()));
+}
+
 // The chain fx.add names: a track's main or input chain, or a take's own.
 Result<model::FxChain> chainOf(const model::Session& s, const FxAddArgs& a) {
     if (a.track.has_value() == a.take.has_value())
@@ -179,7 +187,8 @@ Result<FxAddResult> fxAdd(const FxAddArgs& a, Context& ctx) {
         fx.pins.out = auxiliaryPins(app, fx, std::max(s.tracks.find(chain->owner)->channels, 2));
         if (!fx.pins.out.empty()) channels = *std::ranges::max_element(fx.pins.out);
     }
-    const auto index = main && !a.index ? playingPlace(app, s, chain->owner, *info, fx) : a.index;
+    const auto index = main && !a.index ? playingPlace(app, s, chain->owner, *info, fx)
+                                        : placeIn(app, *chain, a.index);
     model::EditTxn& t = app.txn();
     const Id id = t.create(std::move(fx));
     SUPPLE_TRY(model::insertFx(t, *chain, id, index));
@@ -424,7 +433,7 @@ Result<Empty> fxMove(const FxMoveArgs& a, Context& ctx) {
         to.owner = *track;
     }
     model::takeOutFx(txn, *id);
-    SUPPLE_TRY(model::insertFx(txn, to, *id, a.index));
+    SUPPLE_TRY(model::insertFx(txn, to, *id, placeIn(app(ctx), to, a.index)));
     // The pins name channels of the old place.
     if (to != *from)
         txn.modify<model::FxInstance>(*id, [](model::FxInstance& fx) { fx.pins = {}; });
@@ -513,7 +522,7 @@ Result<FxCopyResult> fxCopy(const FxCopyArgs& a, cmd::Context& ctx) {
     if (model::chainOf(s, *source) != chain) copy.fx.pins = {};  // they name channels of its place
     SUPPLE_TRY(detail::captureLiveState(app, *source, copy.fx, copy.blob));
     const Id id = detail::installEffect(app, copy);
-    SUPPLE_TRY(model::insertFx(app.txn(), chain, id, a.index));
+    SUPPLE_TRY(model::insertFx(app.txn(), chain, id, placeIn(app, chain, a.index)));
     if (*a.automation) copyAutomation(ctx, s, *source, id, chain);
     return FxCopyResult{id.str(), idStrings(model::chainFx(app.txn(), chain))};
 }

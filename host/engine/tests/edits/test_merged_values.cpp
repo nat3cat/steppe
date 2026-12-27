@@ -289,3 +289,95 @@ TEST_CASE(
     CHECK(h.track(2).volumeDb == 0);
     CHECK(h.track(2).name == "Main went on");
 }
+
+TEST_CASE("main plays a chain in the order in which its branch does") {
+    // As the window adds them, at the end; or both at the start.
+    for (const bool input : {false, true})
+        for (const bool first : {false, true}) {
+            CAPTURE(input);
+            CAPTURE(first);
+            Values h;
+            std::string place = R"("track":"tr_1")";
+            if (input) place += R"(,"chain":"input")";
+            if (first) place += R"(,"index":0)";
+            h.branch();
+            h.add("Idea", place);
+            h.on("main");
+            h.add("Main", place);
+            h.into("main", "idea");
+            const auto heard = h.chain(1, "idea", input);
+            CHECK(heard == (first ? std::vector<std::string>{"Main", "Idea"}
+                                  : std::vector<std::string>{"Idea", "Main"}));
+            h.run("track.set", R"({"track":"tr_1","name":"Main went on"})");
+            h.merge();
+            CHECK(h.chain(1, "main", input) == heard);
+            CHECK(h.track(1).name == "Main went on");
+        }
+}
+
+TEST_CASE("a plug-in goes between the same others as on its branch") {
+    // By its number alone it would be elsewhere: main has one more at the start.
+    for (const bool input : {false, true}) {
+        CAPTURE(input);
+        Values h;
+        const std::string place = input ? R"("track":"tr_1","chain":"input")" : R"("track":"tr_1")";
+        h.add("First", place);
+        const auto last = h.add("Last", place);
+        h.branch();
+        h.add("New", place + R"(,"index":1)");
+        h.on("main");
+        h.add("Main", place + R"(,"index":0)");
+        h.merge();
+        CHECK(h.chain(1, "main", input) ==
+              std::vector<std::string>{"Main", "First", "New", "Last"});
+        h.on("idea");
+        h.run("fx.move", R"({"fx":")" + last + R"(","index":1})");
+        CHECK(h.chain(1, "idea", input) == std::vector<std::string>{"First", "Last", "New"});
+        h.merge();
+        CHECK(h.chain(1, "main", input) ==
+              std::vector<std::string>{"Main", "First", "Last", "New"});
+    }
+}
+
+TEST_CASE("a plug-in is put in or moved also where main has fewer in the chain by then") {
+    for (const bool moved : {false, true}) {
+        CAPTURE(moved);
+        Values h;
+        const auto first = h.add("First", R"("track":"tr_1")");
+        const auto last = h.add("Last", R"("track":"tr_1")");
+        if (moved) h.add("New", R"("track":"tr_1","index":0)");
+        h.branch();
+        if (moved)
+            h.run("fx.move", R"({"fx":")" + h.track(1).chain.front().str() + R"(","index":2})");
+        else
+            h.add("New", R"("track":"tr_1","index":2)");
+        h.on("main");
+        h.run("fx.remove", R"({"fx":")" + last + "\"}");
+        h.merge();
+        CHECK(h.chain(1) == std::vector<std::string>{"First", "New"});
+        CHECK(h.track(1).chain.front().str() == first);
+    }
+}
+
+TEST_CASE("a merge leaves main's own plug-ins in their order") {
+    // Main goes over to the branch's line, since both had touched the level, and its own steps come
+    // last there.
+    Values h;
+    h.branch();
+    h.add("Idea", R"("track":"tr_1")");
+    h.on("main");
+    h.fork("other");
+    h.run("track.set", R"({"track":"tr_1","volume_db":-3})");
+    h.run("track.set", R"({"track":"tr_1","volume_db":0})");
+    h.on("main");
+    h.run("track.set", R"({"track":"tr_1","volume_db":-6})");
+    h.add("Main", R"("track":"tr_1")");
+    h.into("idea", "main");
+    h.into("idea", "other");
+    const auto heard = h.chain(1);
+    CHECK(heard == std::vector<std::string>{"Main", "Idea"});
+    const auto merged = h.into("other", "main");
+    CHECK(merged.find("fast_forward")->asBool());
+    CHECK(h.chain(1) == heard);
+    CHECK(h.track(1).volumeDb == -6);
+}

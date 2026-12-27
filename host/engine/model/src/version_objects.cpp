@@ -127,9 +127,23 @@ Status putObject(EditTxn& txn, Id id, const json::Value& object) {
     return out;
 }
 
+Status amend(Version& made, const std::function<Status(EditTxn&)>& change) {
+    EditTxn txn(*made.session, made.id);
+    SUPPLE_TRY(change(txn));
+    made.changes = coalesce(made.changes, txn.changes());
+    auto session = txn.commit();
+    if (!session) return std::move(session).error();
+    made.session = std::make_shared<const Session>(std::move(*session));
+    return okStatus();
+}
+
 bool structural(const std::string& field) {
     return field == "masters" || field == "children" || field == "chain" ||
            field == "input_chain" || field == "takes" || field == "items";
+}
+
+bool chosenWhereMade(const std::string& field) {
+    return field == "name" || field == "color" || field == "x" || field == "y";
 }
 
 std::set<std::string> changedFields(const json::Value& a, const json::Value& b) {
@@ -172,6 +186,16 @@ std::string remapped(const std::string& text, const std::map<Id, Id>& remap) {
 // `inner` (A's IDs -> B's) followed by `outer` (B's IDs -> C's): A's IDs -> C's.
 // An ID that `inner` keeps names the same object on B.
 }  // namespace
+
+bool names(const json::Value& args, const std::string& id) {
+    if (args.isString()) return args.asString() == id;
+    if (args.isArray())
+        return std::ranges::any_of(args.asArray(), [&](const auto& v) { return names(v, id); });
+    if (!args.isObject()) return false;
+    return std::ranges::any_of(args.asObject(), [&](const auto& member) {
+        return member.key == id || names(member.value, id);
+    });
+}
 
 Id named(Id id, const std::map<Id, Id>& names) {
     const auto found = names.find(id);
