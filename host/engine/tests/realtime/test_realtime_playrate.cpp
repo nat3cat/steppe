@@ -3,6 +3,8 @@
 // Real time equals offline when arming under a master playrate.
 #include <doctest/doctest.h>
 
+#include <atomic>
+
 #include "engine_test_access.h"
 #include "realtime/realtime_support.h"
 
@@ -251,4 +253,58 @@ TEST_CASE("a playrate plan the engine refuses leaves what it says of the playing
     CHECK(EngineTestAccess::exec(engine, Executor::Callback).plan_->generation ==
           engine.planGeneration());
     EngineTestAccess::planQueueFull(engine, false);
+}
+
+TEST_CASE("a seek under a playrate: the live tracks wait for the plan of their seek" *
+          doctest::description("rt")) {
+    // The device's cycles between the renderer getting there and the plan it hands over: the one
+    // they have reads the song from the seek before.
+    const model::Session base =
+        heldNoteSession(true, model::Monitor::On, "com.suppleaudio.test.sine");
+    model::EditTxn t(base, base.version + 1);
+    auto project = t.project();
+    project.playrate = {1.25, false};
+    t.setProject(project);
+    const model::Session session = t.commit().value();
+    constexpr std::uint32_t kBlock = 64;
+    // The renderer asks it until the engine is gone.
+    struct Between {
+        engine_fixture::ManualRig* rig = nullptr;
+        std::int64_t played = -1;
+        std::atomic<bool> armed{false};
+        std::atomic<bool> done{false};
+    } between;
+    engine_fixture::ManualRig rig{EngineOptions{.workers = 0},
+                                  {.sampleRate = 48000, .blockSize = kBlock, .midiInputs = true},
+                                  keyboard({}, 48000)};
+    between.rig = &rig;
+    using PassStep = EngineTestAccess::PassStep;
+    EngineTestAccess::whileItMoves(
+        rig.engine,
+        [](void* context, PassStep at) {
+            auto& b = *static_cast<Between*>(context);
+            if (at != PassStep::Placing || !b.armed.load() || b.done.load()) return;
+            b.rig->backend.run(3);
+            b.played = EngineTestAccess::playedStream(b.rig->engine);
+            b.done.store(true);
+            b.done.notify_one();
+        },
+        nullptr, &between);
+    REQUIRE(rig.engine.load(session));
+    REQUIRE(rig.engine.awaitPlan());
+    rig.engine.seek(1.0);
+    rig.engine.play();
+    rig.backend.run(1);
+    runFrames(rig.engine, rig.backend, EngineOptions{.workers = 0}, 6400, kBlock);
+    between.armed.store(true);
+    rig.engine.seek(0.25);
+    between.done.wait(false);
+    CHECK(between.played == 0);
+    // It is played from there then.
+    runFrames(rig.engine, rig.backend, EngineOptions{.workers = 0}, 6400, kBlock);
+    const auto at = rig.engine.transport().seconds;
+    CHECK(at > 0.25);
+    CHECK(at < 0.5);
+    CHECK(rig.engine.processErrors() == 0);
+    rig.engine.stop();
 }

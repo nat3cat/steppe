@@ -64,6 +64,8 @@ void PlayrateTimeline::reset(std::int64_t device, double timeline) SUPPLE_RT {
 }
 
 PlayrateClock PlayrateTimeline::clockAt(std::int64_t device) const SUPPLE_RT {
+    // Before its anchor it hasn't run: a seek can be asked for before the plan of it is here.
+    device = std::max(device, anchor_);
     const auto at = device - static_cast<std::int64_t>(static_cast<std::size_t>(device) & 63);
     const auto start = std::max(at, anchor_);
     auto copy =
