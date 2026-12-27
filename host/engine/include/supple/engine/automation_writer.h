@@ -99,6 +99,9 @@ class AutomationWriter final : public EditHistory::Companion {
     bool updateHolds(bool compile = true);
     // When the next touch ends by itself, on the service clock.
     std::optional<std::uint64_t> nextRelease() const;
+    // When service() must have looked at the song again, on AppEnv::serviceMs, while what is
+    // written goes round a loop: it counts the rounds by where it sees the song.
+    std::optional<std::uint64_t> nextRound() const;
 
     // EditHistory::Companion
     std::function<void()> saved() override;
@@ -159,7 +162,8 @@ class AutomationWriter final : public EditHistory::Companion {
     std::optional<Place> ended_;                  // where an engine that went stopped the pass
     std::map<model::Id, Written> pass_;           // by envelope
     double start_ = 0;                            // where it began, or a seek sent it
-    double followed_ = 0;                         // where the transport was last seen
+    double followed_ = 0;                         // where the transport was last seen,
+    std::uint64_t followedMs_ = 0;                // and when
     std::shared_ptr<const time::TimeMap> under_;  // the tempo all these places are in
 };
 }  // namespace supple::engine

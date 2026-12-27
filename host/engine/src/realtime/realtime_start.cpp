@@ -347,11 +347,11 @@ void Engine::Impl::stop() {
         wakeRenderer();
         notifyMain();
         control().renderer_.join();
-        unfollowDisk();
 #if SUPPLE_ENGINE_OWNER_CHECKS
         owners_.renderer.store(std::thread::id{}, std::memory_order_relaxed);
 #endif
     }
+    unfollowDisk();
     shared_.recording.recorder_.store(nullptr, std::memory_order_release);
     control().backend_->stop();
 #if SUPPLE_ENGINE_OWNER_CHECKS

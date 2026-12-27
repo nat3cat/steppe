@@ -7,6 +7,7 @@
 #include <cmath>
 #include <exception>
 #include <map>
+#include <utility>
 
 #include "launcher/clip_launch.h"
 #include "playback/plan.h"
@@ -80,6 +81,12 @@ void Engine::Impl::publishRateClock(detail::Plan& p, std::int64_t device, std::i
     for (std::size_t i = 0; i < words.size(); ++i)
         shared_.played.rateClockWords_[i].store(words[i], std::memory_order_relaxed);
     shared_.played.rateClockSequence_.store(seq + 2, std::memory_order_release);
+    // Where a glide has ended, service() may have a better plan for the rate (reloadIfNeeded).
+    if (p.rateEnabled && device >= p.rateHandDevice && clock.scalar == clock.target &&
+        clock.rampAt >= clock.rampFrames && clock.waitFrames == 0) {
+        const CallbackState::RateRest rest{p.generation, epoch, clock.scalar};
+        if (std::exchange(callback().rateRest_, rest) != rest) notifyMain();
+    }
 }
 
 double Engine::Impl::effectivePlayrate() const {

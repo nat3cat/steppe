@@ -2,12 +2,15 @@
 // Copyright (c) 2026 Supple Audio
 // Playing long audio while the disk is slow, stops or fails: what is heard is
 // what plays from memory, with time held wherever the audio had not come.
+#include <array>
+
 #include "disk/disk_audio.h"
 #include "disk/slow_disk.h"
 #include "engine_test_access.h"
 #include "launcher/clip_player_support.h"
 #include "realtime/realtime_common.h"
 #include "supple/base/files.h"
+#include "supple/base/waitable.h"
 #include "supple/engine/app.h"
 #include "supple/engine/offline.h"
 #include "supple/model/schemas.h"
@@ -394,7 +397,7 @@ TEST_CASE("audio that can no longer be read is reported once, silent, and holds 
 namespace {
 // An app that plays a project from a disk of the test's.
 struct PlayingApp {
-    PlayingApp(SlowDisk& from, const model::Session& project) : disk(from) {
+    PlayingApp(SlowDisk& from, const model::Session& project, bool ahead = false) : disk(from) {
         // The app makes its media cache itself, with the defaults.
         MediaCacheTestAccess::defaults() = disk.streamed();
         MediaCacheTestAccess::defaults().holdAtMost = 0;  // from the disk or not at all
@@ -405,7 +408,7 @@ struct PlayingApp {
         app = engine_fixture::createApp(options);
         REQUIRE(app->open(folder / "song.json"));
         REQUIRE(app->startEngine(backend, {.sampleRate = kRate, .blockSize = kBlock},
-                                 {.anticipative = false}));
+                                 {.anticipative = ahead}));
         prepared();
         REQUIRE(app->transport().play());
     }
@@ -468,6 +471,33 @@ TEST_CASE("the app says once that audio can no longer be read, and tries again a
     REQUIRE(playing.app->commitTransaction(*edit));
     CHECK(playing.play(2).empty());
     CHECK(playing.peak(7.5, 8.5) > .1);
+}
+
+TEST_CASE("audio that can no longer be read wakes the main thread, which nothing else does") {
+    for (const bool ahead : {false, true}) {
+        CAPTURE(ahead);
+        SlowDisk disk("supple-disk-wakes-");
+        PlayingApp playing(disk, session(disk.folder.path, {{"a.wav", 12}}), ahead);
+        CHECK(playing.play(.5).empty());
+        const fs::path file = disk.folder.path / "media" / "a.wav";
+        fs::last_write_time(file, fs::last_write_time(file) + std::chrono::hours(1));
+        // As in a server without a window, which ticks when it is woken.
+        std::vector<std::string> errors;
+        std::array woken{WaitItem{playing.app->serviceWaitable(), kWaitRead}};
+        for (int i = 0; i < static_cast<int>(6 * kRate / kBlock); ++i) {
+            if (ahead) REQUIRE(playing.app->engine()->awaitRendered(kBlock));
+            playing.backend.run(1);
+            disk.settle();
+        }
+        while (errors.empty()) {
+            REQUIRE(waitFor(woken, 60'000) > 0);
+            playing.app->tick();
+            for (const auto& [topic, payload] : playing.app->takeEvents())
+                if (topic == "engine.error") errors.push_back(json::writeCompact(payload));
+        }
+        REQUIRE(errors.size() == 1);
+        CHECK(errors[0].find("engine.media_changed") != std::string::npos);
+    }
 }
 
 TEST_CASE("converted audio that somebody deletes while it plays is made again") {

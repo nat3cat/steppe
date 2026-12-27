@@ -468,7 +468,7 @@ TEST_CASE("a read that takes long ends when files are to move, and is made again
 TEST_CASE("each page is told to who listens for it") {
     Rig rig;
     std::atomic<int> pages{0};
-    const auto id = rig.reader->onPage([&] { ++pages; });
+    const auto id = rig.reader->onPage([&](bool read) { pages += read; });
     rig.bring(0, 3);
     rig.reader->removeOnPage(id);  // none is being told once it returns
     CHECK(pages == 3);

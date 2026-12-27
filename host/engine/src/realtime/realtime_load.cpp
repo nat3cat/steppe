@@ -510,10 +510,13 @@ void Engine::Impl::publishPlan(std::unique_ptr<detail::Plan> plan, const model::
 void Engine::Impl::prepareDisk(detail::Plan& plan) {
     detail::prepareStreams(plan);
     if (!plan.streams.reader) return;
-    if (start_.options_.anticipative && plan.streams.reader != control().diskReader_) {
+    if (plan.streams.reader != control().diskReader_) {
         unfollowDisk();
         control().diskReader_ = plan.streams.reader;
-        control().diskListener_ = control().diskReader_->onPage([this] { wakeRenderer(); });
+        control().diskListener_ = control().diskReader_->onPage([this](bool read) {
+            if (start_.options_.anticipative) wakeRenderer();
+            if (!read) notifyMain();  // noteDiskFailure()
+        });
     }
     // Longer than a disk takes to answer; one that takes longer holds playback
     // up after it.

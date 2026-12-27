@@ -190,9 +190,9 @@ class DiskReader {
     void pause();
     void resume(const std::filesystem::path& from, const std::filesystem::path& to);
 
-    // Called on a disk thread after each page, with the reader locked: it may
-    // only wake somebody.
-    std::uint64_t onPage(std::function<void()> call);
+    // Called on a disk thread after each page, with the reader locked, with
+    // whether the page could be read: it may only wake somebody.
+    std::uint64_t onPage(std::function<void(bool read)> call);
     void removeOnPage(std::uint64_t id);
 
     struct Stats {
@@ -250,7 +250,7 @@ class DiskReader {
     std::vector<PageSlot*> pending_, resident_;
     std::vector<Retired> retired_;
     std::vector<std::weak_ptr<StreamPages>> open_;  // whose files are open, oldest use first
-    std::vector<std::pair<std::uint64_t, std::function<void()>>> listeners_;
+    std::vector<std::pair<std::uint64_t, std::function<void(bool read)>>> listeners_;
     std::uint64_t era_ = 0, nextListener_ = 1, pagesRead_ = 0;
     std::size_t held_ = 0;
     int paused_ = 0, busy_ = 0;

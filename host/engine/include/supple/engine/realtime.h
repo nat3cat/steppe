@@ -456,6 +456,9 @@ class Engine {
     // Main thread: a running capture waits for a quantized end's boundary
     // (launch.state's capture_ends), whoever asked for it.
     bool launchCaptureEnding() const;
+    // ... and how many seconds are left until that is heard. service() ends it
+    // then: what is edited later is not in it.
+    std::optional<double> launchCaptureLeft() const;
     // How long to wait until the device has gone on by `seconds`, in milliseconds: at least a
     // block, as its clock counts in those and may be late, and nothing once it has.
     std::uint64_t deviceMs(double seconds) const;

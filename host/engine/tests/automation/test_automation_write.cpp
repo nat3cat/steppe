@@ -262,6 +262,27 @@ TEST_CASE_FIXTURE(Performing, "a touch over the loop's end writes both sides and
     run("transport.stop");
 }
 
+TEST_CASE_FIXTURE(Performing, "a pass over several rounds is whole though nobody draws a window") {
+    lane120(R"([{"beat":0,"value":-6},{"beat":12,"value":-6}])");
+    run("env.set", R"({"env":"en_1","mode":"latch"})");
+    run("transport.loop", R"({"start_seconds":1,"end_seconds":3})");
+    // The app ticks when it says that something is due.
+    const auto served = [&](double seconds) {
+        for (int i = 0; i < static_cast<int>(std::lround(seconds * 100)); ++i) {
+            backend.run(1);
+            app->setFixedClock(now += 10);
+            if (app->nextServiceDelayMs() == 0) app->tick();
+        }
+    };
+    served(1.5);
+    run("track.set", R"({"track":"tr_1","volume_db":-20})");
+    served(4.3);  // to 1.8 s in the third round
+    run("transport.stop");
+    plays(1, 3 - kEdge, -20);
+    CHECK(at(points(lane), .9) == doctest::Approx(-6));
+    CHECK(at(points(lane), 3.1) == doctest::Approx(-6));
+}
+
 TEST_CASE_FIXTURE(Performing, "a seek in a latch pass leaves what it jumps over") {
     lane120(
         R"([{"beat":0,"value":-6},{"beat":6,"value":-10},{"beat":10,"value":-2},{"beat":20,"value":-6}])");

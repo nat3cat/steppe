@@ -273,7 +273,7 @@ DiskReader::Stats DiskReader::stats() const {
     return stats;
 }
 
-std::uint64_t DiskReader::onPage(std::function<void()> call) {
+std::uint64_t DiskReader::onPage(std::function<void(bool read)> call) {
     std::lock_guard lock(mutex_);
     listeners_.emplace_back(nextListener_, std::move(call));
     return nextListener_++;
@@ -536,7 +536,7 @@ void DiskReader::run(Thread& self) {
             }
         }
         changed_.notify_all();
-        for (const auto& listener : listeners_) listener.second();
+        for (const auto& listener : listeners_) listener.second(read.ok());
     }
 }
 

@@ -116,6 +116,11 @@ void LaunchCapturer::endWhenHeard() {
     if (ending() && heardSong() >= c_.end->song) endHere(c_.end->song);
 }
 
+std::optional<std::int64_t> LaunchCapturer::left() const {
+    if (!ending()) return {};
+    return std::max<std::int64_t>(c_.end->song - heardSong(), 0);
+}
+
 void LaunchCapturer::service() {
     endWhenHeard();
     settleStart(false);

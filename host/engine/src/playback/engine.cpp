@@ -161,6 +161,11 @@ void Engine::markCaptureCommitted(std::uint64_t version) {
     impl_->launcher().capture().committed(version);
 }
 bool Engine::launchCaptureEnding() const { return impl_->launcher().capture().ending(); }
+std::optional<double> Engine::launchCaptureLeft() const {
+    const auto frames = impl_->launcher().capture().left();
+    if (!frames) return {};
+    return static_cast<double>(*frames) / (config().sampleRate * effectivePlayrate());
+}
 std::uint64_t Engine::deviceMs(double seconds) const {
     if (seconds <= 0) return 0;
     const BackendConfig device = config();

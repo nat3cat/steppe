@@ -7,6 +7,7 @@
 #include <supple/test/result.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -20,6 +21,7 @@
 #include "playback/playback_fixture.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
+#include "supple/base/waitable.h"
 #include "supple/engine/offline.h"
 
 using namespace supple;
@@ -560,13 +562,13 @@ TEST_CASE("a take sounds as it was played at the playrate it was recorded at" *
         f.play(.5);
         CHECK_FALSE(own(.05));
         f.playrate(rate);
-        bool back = false;
-        for (int n = 0; n < 60 && !back; ++n) {
-            f.settle();
+        // The app ticks when it is woken, as it does without a window.
+        std::array woken{WaitItem{f.app->serviceWaitable(), kWaitRead}};
+        for (int n = 0; n < 60 && !own(.05); ++n) {
             f.play(.05);
-            back = own(.05);
+            while (waitFor(woken, f.app->preparingAudio() ? 60'000 : 10) > 0) f.app->tick();
         }
-        CHECK(back);
+        CHECK(own(.05));
         CHECK(f.app->engine()->transport().seconds < 6.6);
         f.run("transport.stop");
         CHECK(f.app->engine()->processErrors() == 0);

@@ -157,7 +157,8 @@ that stretch the old curve plays as it did:
 - Inside the stretch the old points go, and moves less than 100 ms apart are joined by straight lines. A longer
   gap is a rest: the value holds, and the next move is a step.
 - The loop's end and a seek end the stretch as letting go does, and a new one begins where playback goes on. So
-  a control held through a loop writes the loop, and what lies outside it stays.
+  a control held through a loop writes the loop, and what lies outside it stays. The main thread counts the rounds by
+  where it sees the song, and looks twice in each (`AutomationWriter::nextRound`).
 - Letting go belongs to the drag's undo step, or is a step of its own where nothing was dragged (a learned
   controller, a command).
 - **An engine that stops by itself ends the pass where a stop would have.** What was written is in the project, in one

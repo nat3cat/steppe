@@ -181,11 +181,14 @@ std::optional<std::uint64_t> EngineApp::nextServiceDelayMs() const {
     if (const auto retry = host_.nextRetry()) at(*retry);
     if (const auto passes = transport_.nextPasses()) at(*passes);
     if (const auto stop = sync_.nextStop()) at(*stop);
+    if (const auto left = engine() ? engine()->launchCaptureLeft() : std::nullopt)
+        at(now + engine()->deviceMs(*left));
     if (const auto settle = edits_.nextSettle()) at(*settle);
     if (!history_.open())
         if (const auto due = learn_->nextCommitMs()) at(*due);
     if (!history_.open())
-        if (const auto release = automation_.nextRelease()) at(*release);
+        for (const auto& next : {automation_.nextRelease(), automation_.nextRound()})
+            if (next) at(*next);
     for (auto* instance : serviceInstances()) {
         if (instance->isolated()) continue;
         const int timer = instance->nextTimerMs();

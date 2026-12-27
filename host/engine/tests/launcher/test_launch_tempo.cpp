@@ -473,6 +473,37 @@ TEST_CASE("a capture is laid on the beats it was played on, whatever the tempo i
                 }
 }
 
+TEST_CASE("a capture ends at its bar though nobody draws a window, and holds no later edit" *
+          doctest::description("rt")) {
+    for (const EngineOptions& options : kExecutors) {
+        INFO("anticipative " << options.anticipative);
+        Project p;
+        barClips(p);
+        AppLive live(p, options, kBlock, 48000 * 6);
+        std::uint64_t now = 10'000;
+        p.app->setFixedClock(now);
+        p.run("launch.capture", R"({"on": true})");
+        REQUIRE(p.app->transport().play());
+        live.until(9600);
+        launchBoth(p);
+        live.until(5 * kBeat);
+        p.run("launch.capture", R"({"on": false, "quantize": "bar"})");
+        CHECK(p.run("launch.state", "{}")["capturing"].asBool());
+        // The app ticks when it says that something is due.
+        while (live.cycles * kBlock < 9 * kBeat) {
+            live.advance((live.cycles + 1) * kBlock);
+            p.app->setFixedClock(now += kBlock / 48);
+            if (p.app->nextServiceDelayMs() == 0) p.app->tick();
+        }
+        p.run("track.set", R"({"track": "tr_1", "name": "Bass"})");
+        const auto view = p.app->captures().current();
+        REQUIRE(view);
+        CHECK(view->endBeat == doctest::Approx(8));
+        CHECK_FALSE(view->capture.facts.edited);
+        (void)live.stop();
+    }
+}
+
 TEST_CASE("a captured clip at its own speed begins as it was heard to in another tempo" *
           doctest::description("rt")) {
     for (const double from : {0., 6.25})

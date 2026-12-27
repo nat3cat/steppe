@@ -29,6 +29,8 @@ class LaunchCapturer {
     std::optional<LaunchCapture> read();
     bool on() const { return c_.on; }
     bool ending() const { return c_.on && c_.end.has_value(); }
+    // Frames of the song until the end is heard, which service() is to notice.
+    std::optional<std::int64_t> left() const;
     void committed(std::uint64_t version) { c_.committedIn = version; }
 
     // A pending start is placed once the clock reads.

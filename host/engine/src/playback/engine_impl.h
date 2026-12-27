@@ -1064,8 +1064,14 @@ struct Engine::Impl {
         std::unique_ptr<detail::CutFade> ownFade_;
         std::uint64_t clickSeekSeen_ = 0;
         double rateEpochStart_ = 0;  // callback-only, unity trajectory before activation
-        LoopRange loopC_;            // audio thread: the loop it plays
-        LoopRange wrapLoop_;         // audio thread: the loop of its latest wrap
+        // Audio thread: the playrate that the main thread was last told rests, and in what.
+        struct RateRest {
+            std::uint64_t generation = 0, epoch = 0;
+            double rate = 0;
+            bool operator==(const RateRest&) const = default;
+        } rateRest_;
+        LoopRange loopC_;     // audio thread: the loop it plays
+        LoopRange wrapLoop_;  // audio thread: the loop of its latest wrap
         // Audio thread: it refused a loop the renderer plays, so no later one of
         // the epoch fits either.
         bool loopLost_ = false;

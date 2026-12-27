@@ -337,6 +337,9 @@ of the window, the socket server or the MCP server waits for three things: one s
 - A tick serves the device and the plug-ins, takes what they and the controllers sent, reports failures, captures
   changed plug-in states, saves automatically, and last delivers what jobs, commands and scripts wait for.
 - Work that edits the project waits while a transaction is open.
+- **What the main thread waits for has a signal or a deadline**, also where it is only a time that passes: a Stop that a
+  recording holds, a touch that ends, a round of the loop that a written pass counts. Without either a window would still
+  see it, because it ticks for its frames, and a server would not.
 - A client drops its wait on a descriptor before the plug-in that owns it can go. `serviceFdReady()` checks that it
   is still there.
 - Deadlines run on a steady clock, times in the history on the wall clock. `setFixedClock()` sets both for a test.

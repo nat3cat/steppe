@@ -159,7 +159,18 @@ void AutomationWriter::beginPass(double seconds) {
 double AutomationWriter::follow(double seconds) {
     if (seconds < followed_ - kFrame && place().loops)
         for (auto& [id, written] : pass_) ++written.wraps;
+    followedMs_ = env_.serviceMs();
     return followed_ = seconds;
+}
+
+std::optional<std::uint64_t> AutomationWriter::nextRound() const {
+    if (!engine_ || pass_.empty() || !playing()) return {};
+    const LoopRange loop = engine_->transport().loop;
+    if (!loop.active()) return {};
+    // Two looks in each round: from one to the next the song never gets as far as it was.
+    const double round = static_cast<double>(loop.end - loop.start) /
+                         (engine_->config().sampleRate * engine_->effectivePlayrate());
+    return followedMs_ + static_cast<std::uint64_t>(std::max(10., round * 500));
 }
 
 std::optional<Id> AutomationWriter::record(const model::EnvTarget& target, double value) {
