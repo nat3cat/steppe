@@ -115,8 +115,8 @@ TEST_CASE("launcher: a clip that repeats a part of its content shows what is hea
         f.sync();
         return pane.stats.notes;
     };
-    CHECK(loop(R"({"on":true,"start":0,"length":1})") == 4);      // C C C C
-    CHECK(loop(R"({"on":true,"start":0,"length":1.5})") == 5);    // C D' C D' C
+    CHECK(loop(R"({"on":true,"start":0,"length":1})") == 4);    // C C C C
+    CHECK(loop(R"({"on":true,"start":0,"length":1.5})") == 5);  // C D' C D' C
     f.snapshot("launcher-loop-part.png");
     CHECK(loop(R"({"on":true,"start":2.5,"length":1.5})") == 3);  // the last D, three times
     CHECK(loop(R"({"on":true,"start":0,"length":4})") == 4);      // all of it
