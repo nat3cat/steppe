@@ -26,7 +26,6 @@ namespace {
 class Commands {
   public:
     Commands(EditTxn& t, const json::Value& args) : t_(t), args_(args) {}
-    std::vector<Id> created;
 
     Status run(std::string_view command) {
         if (command == "track.add") {
@@ -37,12 +36,13 @@ class Commands {
             pair.links = {"volume"};
             for (const char* half : {"a", "b"})
                 pair.members.push_back(addStrip(text("name") + half));
-            created.push_back(t_.create(std::move(pair)));
+            t_.create(std::move(pair));
         } else if (command == "rack.add") {
+            SUPPLE_TRY(there<Track>("track"));
             Rack rack;
             rack.track = id("track");
             rack.name = text("name");
-            created.push_back(t_.create(std::move(rack)));
+            t_.create(std::move(rack));
         } else if (command == "track.remove") {
             SUPPLE_TRY(there<Track>("track"));
             removeStrip();
@@ -50,22 +50,52 @@ class Commands {
             SUPPLE_TRY(there<Track>("track"));
             setTrack();
         } else if (command == "fx.add") {
+            SUPPLE_TRY(there<Track>("track"));
             FxInstance fx;
             fx.plugin.id = fx.plugin.name = text("name");
-            created.push_back(t_.create(std::move(fx)));
-            SUPPLE_TRY(insertFx(t_, {id("track")}, created.back()));
+            SUPPLE_TRY(insertFx(t_, {id("track")}, t_.create(std::move(fx))));
         } else if (command == "fx.move") {
             SUPPLE_TRY(moveFx());
         } else if (command == "fx.remove") {
             SUPPLE_TRY(there<FxInstance>("fx"));
             removeFx(t_, id("fx"));
         } else if (command == "item.add") {
+            SUPPLE_TRY(there<Track>("track"));
             addItem();
         } else if (command == "item.set") {
             SUPPLE_TRY(there<Item>("item"));
             SUPPLE_TRY(setItem());
+        } else if (command == "item.remove") {
+            SUPPLE_TRY(there<Item>("item"));
+            const auto levels = t_.all<AutomationItem>();
+            const auto level = std::ranges::find_if(levels, [&](const auto& one) {
+                return one.value->name == t_.get<Item>(id("item"))->notes;
+            });
+            if (level != levels.end()) t_.remove<AutomationItem>(level->id);
+            removeItem(t_, id("item"));
+        } else if (command == "item.split") {
+            SUPPLE_TRY(there<Item>("item"));
+            SUPPLE_TRY(splitInTwo());
+        } else if (command == "take.add") {
+            SUPPLE_TRY(there<Item>("item"));
+            Take take;
+            take.name = text("name");
+            const Id added = t_.create(std::move(take));
+            t_.modify<Item>(id("item"), [&](Item& item) {
+                item.takes.push_back(added);
+                if (!item.activeTake) item.activeTake = added;
+            });
+        } else if (command == "take.set") {
+            SUPPLE_TRY(there<Take>("take"));
+            t_.modify<Take>(id("take"), [&](Take& take) { take.gainDb = number("gain"); });
+        } else if (command == "take.remove") {
+            SUPPLE_TRY(there<Take>("take"));
+            removeTake();
         } else if (command == "module.add" || command == "module.paste") {
             SUPPLE_TRY(addModule());
+        } else if (command == "module.remove") {
+            SUPPLE_TRY(there<RackModule>("module"));
+            t_.remove<RackModule>(id("module"));
         } else if (command == "module.set") {
             SUPPLE_TRY(there<RackModule>("module"));
             t_.modify<RackModule>(id("module"), [&](RackModule& m) {
@@ -85,6 +115,7 @@ class Commands {
             "track": {"type": "string", "pattern": "^tr_[0-9]+$"},
             "fx": {"type": "string", "pattern": "^fx_[0-9]+$"},
             "item": {"type": "string", "pattern": "^it_[0-9]+$"},
+            "take": {"type": "string", "pattern": "^tk_[0-9]+$"},
             "rack": {"type": "string", "pattern": "^rk_[0-9]+$"},
             "module": {"type": "string", "pattern": "^mo_[0-9]+$"},
             "name": {"type": "string"}}})")
@@ -117,15 +148,13 @@ class Commands {
     static Result<Replayed> replay(const Session& base, const RecordedTxn& recorded,
                                    std::uint64_t version) {
         EditTxn t(base, version);
-        std::vector<Id> created;
         for (std::size_t k = 0; k < recorded.size; ++k) {
-            const auto call = recorded.at(k, created);
+            const auto call = recorded.at(k, t.created());
             if (!call) return call.error();
-            Commands commands(t, call->args);
-            SUPPLE_TRY(commands.run(call->command));
-            created.insert(created.end(), commands.created.begin(), commands.created.end());
+            SUPPLE_TRY(Commands(t, call->args).run(call->command));
         }
         auto changes = t.changes();
+        auto created = t.created();
         auto after = t.commit();
         if (!after) return std::move(after).error();
         return Replayed{std::move(*after), std::move(changes), std::move(created)};
@@ -148,7 +177,7 @@ class Commands {
         const Id strip = addTrack(t_, std::move(track));
         Envelope level;
         level.target = {strip, "volume"};
-        created.insert(created.end(), {strip, t_.create(std::move(level))});
+        t_.create(std::move(level));
         return strip;
     }
     void removeStrip() {
@@ -189,8 +218,33 @@ class Commands {
         level.envelope = levelOf(item.track);
         level.position = item.position;
         level.name = item.notes;
-        created.push_back(t_.create(std::move(item)));
-        created.push_back(t_.create(std::move(level)));
+        t_.create(std::move(item));
+        t_.create(std::move(level));
+    }
+    // The right half and its takes are named after their originals and the edit.
+    Status splitInTwo() {
+        auto halves = splitItem(t_, id("item"), number("at"));
+        if (!halves) return std::move(halves).error();
+        const std::string by = "/" + std::to_string(args_.find("edit")->asInt());
+        t_.modify<Item>(halves->second, [&](Item& item) { item.notes += by; });
+        for (const Id take : std::vector(t_.get<Item>(halves->second)->takes))
+            t_.modify<Take>(take, [&](Take& copy) { copy.name += by; });
+        return okStatus();
+    }
+    void removeTake() {
+        const Id take = id("take");
+        for (const auto& item : t_.all<Item>()) {
+            if (std::ranges::find(item.value->takes, take) == item.value->takes.end()) continue;
+            Item without = *item.value;
+            std::erase(without.takes, take);
+            if (without.activeTake == take) {
+                without.activeTake.reset();
+                if (!without.takes.empty()) without.activeTake = without.takes.front();
+            }
+            t_.put(item.id, std::move(without));
+            break;
+        }
+        removeTakes(t_, {&take, 1});
     }
     Status setItem() {
         Item to = *t_.get<Item>(id("item"));
@@ -227,7 +281,7 @@ class Commands {
         for (const auto& other : t_.all<RackModule>())
             if (other.value->rack == module.rack) occupied.insert(other.value->x);
         for (module.x = module.y = 0; occupied.contains(module.x);) module.x += 10;
-        created.push_back(t_.create(std::move(module)));
+        t_.create(std::move(module));
         return okStatus();
     }
 
@@ -242,6 +296,7 @@ using Facts = std::map<std::string, std::string>;
 std::string nameOf(const Session& s, Id id) {
     if (const auto* track = s.tracks.find(id)) return track->name;
     if (const auto* item = s.items.find(id)) return item->notes;
+    if (const auto* take = s.takes.find(id)) return take->name;
     if (const auto* fx = s.fx.find(id)) return fx->plugin.name;
     if (const auto* rack = s.racks.find(id)) return rack->name;
     return s.modules.find(id)->label;
@@ -275,7 +330,15 @@ Facts factsOf(const Session& s) {
     for (const auto& [id, rev, item] : s.items) {
         put(item->notes, "");
         put(item->notes + ".position", text(item->position));
+        put(item->notes + ".length", text(16 * item->length));
         put(item->notes + ".track", nameOf(s, item->track));
+        put(item->notes + ".active", item->activeTake ? nameOf(s, *item->activeTake) : "");
+        for (const Id played : item->takes) {
+            const Take& take = *s.takes.find(played);
+            put(take.name, "");
+            put(take.name + ".item", item->notes);
+            put(take.name + ".gain", text(take.gainDb));
+        }
     }
     for (const auto& [id, rev, level] : s.autoItems) {
         put(level->name + ".level.position", text(level->position));
@@ -302,6 +365,8 @@ struct Histories {
         std::set<std::string> changed, used;  // facts; what is gone was changed
         Facts after;                          // those it changed, but for what went
         std::string moved;                    // a plug-in in its chain
+        std::string split;                    // an item
+        bool removes = false;
     };
     VersionStore vs;
     std::map<int, Edit> edits;
@@ -313,15 +378,18 @@ struct Histories {
     // Without, it is also undone in part, but nothing is put back: halfway through a merge that
     // can hide what the other branch did later.
     bool joins;
+    bool takes;                      // whether most edits are of items and their takes
     std::set<std::uint64_t> within;  // steps of a merge after its first
     int conflicts = 0, merges = 0, tookOver = 0, both = 0;
+    int beside = 0, lacking = 0;  // copies that a step made on one side only
     std::string log;
 
     Histories(std::uint64_t seed, const Project& project, bool joined)
         : vs(Session::create(project)),
           has{{vs.headVersion("main"), {}}},
           random(seed * 7919),
-          joins(joined) {}
+          joins(joined),
+          takes(seed % 2 == 0) {}
     std::uint64_t pick(std::uint64_t below) {
         random = random * 6364136223846793005u + 1442695040888963407u;
         return (random >> 33) % below;
@@ -334,12 +402,48 @@ struct Histories {
         return &*it;
     }
 
+    // Something that another branch has removed, by the name that all of them have for it.
+    template <class T>
+    const typename IdMap<T>::Entry* removedElsewhere(const Session& s, const IdMap<T>& all,
+                                                     std::size_t from = 0) {
+        const std::string& other = branches[pick(branches.size())];
+        const Facts there = factsOf(*vs.head(other));
+        const std::set<int>& known = has.at(vs.headVersion(other));
+        std::vector<const typename IdMap<T>::Entry*> out;
+        auto it = all.begin();
+        std::advance(it, static_cast<std::ptrdiff_t>(std::min(from, all.size())));
+        for (; it != all.end(); ++it) {
+            const std::string name = nameOf(s, it->id);
+            bool had = !there.contains(name);
+            for (std::size_t at = 1; had && at < name.size(); ++at)
+                if (std::isdigit(name[at]) && !std::isdigit(name[at - 1]))
+                    had = known.contains(std::stoi(name.substr(at)));
+            if (had) out.push_back(&*it);
+        }
+        return out.empty() ? nullptr : out[pick(out.size())];
+    }
+    std::optional<std::pair<std::string, json::Value>> sameRemoval(const Session& s,
+                                                                   json::Value args) {
+        const auto removal = [&](const char* arg, const auto* found) {
+            args[arg] = found->id.str();
+            return std::pair{std::string(arg) + ".remove", args};
+        };
+        if (const auto* track = removedElsewhere(s, s.tracks, 1)) return removal("track", track);
+        if (const auto* item = removedElsewhere(s, s.items)) return removal("item", item);
+        if (const auto* take = removedElsewhere(s, s.takes)) return removal("take", take);
+        if (const auto* fx = removedElsewhere(s, s.fx)) return removal("fx", fx);
+        if (const auto* module = removedElsewhere(s, s.modules)) return removal("module", module);
+        return {};
+    }
+
     // One command on things of the song: what it names and what it is to be.
     std::pair<std::string, json::Value> command(const Session& s, int number) {
         json::Value args = json::Value::object({{"edit", number}});
         const auto of = [&](const char* arg, Id id) { args[arg] = id.str(); };
         const std::string n = std::to_string(number);
-        const auto kind = pick(20);
+        if (branches.size() > 1 && pick(8) == 0)
+            if (auto removal = sameRemoval(s, args)) return *std::move(removal);
+        const auto kind = takes && pick(4) != 0 ? 20 + pick(6) : pick(26);
         const auto* track = any(s.tracks, 1);  // after the master
         if (!track || kind < 3) return {"track.add", (args["name"] = "T" + n, args)};
         if (kind == 3) return {"pair.add", (args["name"] = "P" + n, args)};
@@ -348,8 +452,32 @@ struct Histories {
             return {"track.remove", args};
         }
         const auto* item = any(s.items);
+        if (takes && item && pick(2) == 0) item = &*s.items.begin();  // which all branches have
         const auto* module = any(s.modules);
         const auto* fx = any(s.fx);
+        const auto* take = any(s.takes);
+        if (kind == 20 && item && item->value->length > 0.5) {
+            of("item", item->id);
+            args["at"] = item->value->position + item->value->length / 2;
+            return {"item.split", args};
+        }
+        if (kind < 23 && kind > 20 && item) {
+            of("item", item->id);
+            return {"take.add", (args["name"] = "K" + n, args)};
+        }
+        if (kind == 23 && take) {
+            of("take", take->id);
+            args["gain"] = -number;
+            return {"take.set", args};
+        }
+        if (kind == 24 && take) {
+            of("take", take->id);
+            return {"take.remove", args};
+        }
+        if (kind == 25 && item && pick(2) == 0) {
+            of("item", item->id);
+            return {"item.remove", args};
+        }
         if (kind < 8 && kind > 5 && item) {
             // Both, as a drag does that went to one side only.
             of("item", item->id);
@@ -360,7 +488,7 @@ struct Histories {
             of("track", on);
             return {"item.set", args};
         }
-        if (kind == 8) {
+        if (kind == 8 || kind > 19) {
             of("track", track->id);
             args["name"] = "I" + n;
             args["position"] = 8 * number;
@@ -388,6 +516,7 @@ struct Histories {
                 return {"rack.add", (args["name"] = "R" + n, args)};
             }
             of("module", module->id);
+            if (kind == 14 && pick(4) == 0) return {"module.remove", args};
             if (kind == 14) {
                 const auto gain = module->value->params.find("gain");
                 args["gain"] = gain ? gain->asDouble() : 0;
@@ -424,8 +553,17 @@ struct Histories {
         for (auto& [arg, value] : said.asObject())
             if (const auto id = value.isString() ? Id::parse(value.asString()) : std::nullopt) {
                 value = nameOf(*head, *id);
-                edit.used.insert(value.asString());
+                // A copy is there where its original was.
+                for (std::string used = value.asString();; used.erase(used.rfind('/'))) {
+                    edit.used.insert(used);
+                    if (used.find('/') == std::string::npos) break;
+                }
             }
+        edit.removes = name.ends_with(".remove");
+        if (name == "item.split") {
+            edit.split = said.find("item")->asString();
+            edit.used.insert({edit.split + ".position", edit.split + ".length"});
+        }
         log += branch + ": " + name + " " + json::writeCompact(said) + "\n";
         const std::vector<Invocation> calls{{name, args}};
         auto made = requireValue(Commands::replay(*head, calls, vs.nextVersion()));
@@ -433,6 +571,7 @@ struct Histories {
             requireValue(vs.commit(std::move(made.session), {name, "test", calls, {}},
                                    std::move(made.changes), std::move(made.created)));
         const Facts before = factsOf(*head), after = factsOf(*vs.head());
+        if (!edit.split.empty()) edit.used.insert(before.at(edit.split + ".track"));
         for (const auto& [fact, is] : after)
             if (in(before, fact) != is) {
                 edit.changed.insert(fact);
@@ -468,6 +607,19 @@ struct Histories {
         return out;
     }
 
+    // The edits of a branch, as they follow each other there.
+    std::vector<int> line(const std::string& branch) const {
+        std::vector<int> out;
+        for (const Version* v = vs.version(vs.headVersion(branch)); v;
+             v = v->parents.empty() ? nullptr : vs.version(v->parents.front())) {
+            const auto& calls = v->txn.invocations;
+            for (auto it = calls.rbegin(); it != calls.rend(); ++it)
+                out.push_back(static_cast<int>(it->args.find("edit")->asInt()));
+        }
+        std::ranges::reverse(out);
+        return out;
+    }
+
     // What one side has that the other hasn't.
     struct Side {
         std::set<int> own;
@@ -485,20 +637,111 @@ struct Histories {
         }
         return out;
     }
-    static bool meet(const std::set<std::string>& a, const std::set<std::string>& b) {
-        return std::ranges::any_of(a, [&](const auto& fact) { return b.contains(fact); });
+
+    // The song after `some` edits of a branch in their order. The right half of an item is what
+    // its left one is by then, with a copy of each take.
+    Facts after(Facts song, const std::vector<int>& line, const std::set<int>& some) const {
+        for (const int number : line) {
+            if (!some.contains(number)) continue;
+            const Edit& edit = edits.at(number);
+            const std::string by = "/" + std::to_string(number);
+            const auto isCopy = [&](const std::string& fact) {
+                return !edit.split.empty() && fact.substr(0, fact.find('.')).ends_with(by);
+            };
+            if (const Facts was = song; !edit.split.empty() && was.contains(edit.split)) {
+                const std::string right = edit.split + by;
+                song[right] = "";
+                song[right + ".track"] = was.at(edit.split + ".track");
+                for (const char* placed : {".position", ".length"})
+                    song[right + placed] = edit.after.at(right + placed);
+                for (const auto& [fact, is] : was) {
+                    if (is != edit.split || !fact.ends_with(".item")) continue;
+                    const std::string take = fact.substr(0, fact.size() - 5);
+                    song[take + by] = "";
+                    song[take + by + ".item"] = right;
+                    song[take + by + ".gain"] = was.at(take + ".gain");
+                }
+            }
+            for (const auto& fact : edit.changed) {
+                if (isCopy(fact)) continue;
+                if (const auto is = in(edit.after, fact))
+                    song[fact] = *is;
+                else
+                    song.erase(fact);
+            }
+        }
+        return song;
+    }
+
+    // Whether the two sides may stand in each other's way: if not, they have to be merged.
+    bool clash(const Side& came, const Side& own, const Facts& source, const Facts& target,
+               const std::set<int>& common) const {
+        const auto gone = [&](const std::string& fact) {
+            return !source.contains(fact) && !target.contains(fact);
+        };
+        // Both changed it. One may have removed what it is about if the other only took something
+        // out as well.
+        for (const auto& fact : came.changed) {
+            if (!own.changed.contains(fact) || gone(fact)) continue;
+            if (source.contains(fact) && target.contains(fact)) return true;
+            for (const int number : (source.contains(fact) ? came : own).own)
+                if (edits.at(number).changed.contains(fact) && !edits.at(number).removes)
+                    return true;
+        }
+        // One used what the other changed. If both have removed it, that is over, but for what
+        // became of it.
+        const auto uses = [&](const Side& side, const Side& other) {
+            return std::ranges::any_of(side.own, [&](int number) {
+                const Edit& edit = edits.at(number);
+                return std::ranges::any_of(edit.used, [&](const std::string& used) {
+                    return other.changed.contains(used) &&
+                           (!gone(used) || !std::ranges::all_of(edit.changed, gone));
+                });
+            });
+        };
+        // Or a copy that the other did not get from the same edit.
+        const auto lacks = [&](const Side& side, const Facts& there) {
+            return std::ranges::any_of(side.used, [&](const std::string& used) {
+                const auto by = used.rfind('/');
+                return by != std::string::npos && common.contains(std::stoi(used.substr(by + 1))) &&
+                       !there.contains(used);
+            });
+        };
+        // Or one edit made something else of it on each: a copy of what was changed, or not yet.
+        const bool apart = std::ranges::any_of(source, [&](const auto& fact) {
+            return in(target, fact.first).value_or(fact.second) != fact.second &&
+                   (fact.first.find('/') != std::string::npos || fact.first.ends_with(".active"));
+        });
+        // Or an item had a copy of a take on one side only when the other removed it.
+        const auto takesAlong = [&](const Side& side, const Facts& there) {
+            return std::ranges::any_of(there, [&](const auto& fact) {
+                return fact.first.ends_with(".item") && side.changed.contains(fact.second) &&
+                       !side.changed.contains(fact.first);
+            });
+        };
+        return apart || uses(came, own) || uses(own, came) || lacks(came, target) ||
+               lacks(own, source) || takesAlong(came, target) || takesAlong(own, source);
     }
 
     // Whether a song has what both sides made of it. `mine` came to `theirs`.
     void compare(const Facts& result, const Facts& mine, const Facts& theirs, const Side& came,
-                 const Side& own, const std::set<int>& common, bool ahead) {
+                 const Side& own, const std::set<int>& common, bool ahead, const Facts& copies) {
         std::set<std::string> all;
         for (const Facts* facts : {&result, &mine, &theirs})
             for (const auto& [fact, is] : *facts) all.insert(fact);
         for (const std::string& fact : all) {
             const auto here = in(mine, fact), there = in(theirs, fact), is = in(result, fact);
+            if (fact.ends_with(".active")) {  // which one is, follows from the takes that are left
+                CHECK((!is || is->empty() ||
+                       in(result, *is + ".item") == fact.substr(0, fact.size() - 7)));
+                continue;
+            }
             const bool cameIn = came.changed.contains(fact), stood = own.changed.contains(fact);
             CAPTURE(fact);
+            if (fact.find('/') != std::string::npos && !(cameIn && stood && here && there)) {
+                CHECK(is == in(copies, fact));
+                continue;
+            }
             if (fact.ends_with(".chain") && here && there && is) {
                 compareChains(names(*is), names(*here), names(*there), came, own, ahead);
                 continue;
@@ -517,6 +760,10 @@ struct Histories {
                     CHECK((is == here || is == there));
                     continue;
                 }
+            }
+            if (cameIn && stood && (!here || !there)) {  // one took away what the other took from
+                CHECK(!is);
+                continue;
             }
             if (cameIn && stood) {  // one of the two has put it back
                 const auto was = asLeft(common, fact);
@@ -573,8 +820,9 @@ struct Histories {
         want.insert(mine.begin(), mine.end());
         const Facts source = factsOf(*vs.head(from)), target = factsOf(*vs.head(into));
         const bool ahead = !vs.ancestors(vs.headVersion(from)).contains(before);
-        const bool meets = meet(came.changed, own.changed) || meet(came.changed, own.used) ||
-                           meet(came.used, own.changed);
+        const bool meets = clash(came, own, source, target, common);
+        const Facts here = after(target, line(from), came.own),
+                    there = after(source, line(into), own.own);
         std::optional<VersionStore> other;  // to merge the other way
         if (ahead && pick(4) == 0) other = vs;
         const auto out = vs.merge(from, into, Commands::replay, Commands::shape);
@@ -588,13 +836,17 @@ struct Histories {
         ++merges;
         tookOver += ahead && out.fastForward;
         const Facts result = factsOf(*vs.head(into));
-        compare(result, source, target, came, own, common, out.fastForward);
+        compare(result, source, target, came, own, common, out.fastForward,
+                out.fastForward ? there : here);
         // The steps on the way to it.
         std::vector<const Version*> steps;
         for (const Version* v = vs.version(vs.headVersion(into)); !has.contains(v->id);
              v = vs.version(v->parents.front()))
             steps.push_back(v);
         for (auto it = steps.rbegin(); it != steps.rend(); ++it) {
+            for (const auto& call : (*it)->txn.invocations)
+                for (const auto& [copy, of] : call.extra) beside += !isAbsent(copy);
+            lacking += static_cast<int>(std::ranges::count_if((*it)->created, isAbsent));
             std::set<int> next = has.at((*it)->parents.front());
             for (const auto& call : (*it)->txn.invocations)
                 CHECK(next.insert(static_cast<int>(call.args.find("edit")->asInt())).second);
@@ -611,7 +863,8 @@ struct Histories {
         }
         ++both;
         INFO("the other way");
-        compare(factsOf(*other->head(from)), target, source, own, came, common, back.fastForward);
+        compare(factsOf(*other->head(from)), target, source, own, came, common, back.fastForward,
+                back.fastForward ? here : there);
     }
 
     void fork(const std::string& name, const std::string& from) {
@@ -658,6 +911,7 @@ struct Histories {
 
 TEST_CASE("branches merged in any order have every edit once") {
     int conflicts = 0, merges = 0, tookOver = 0, both = 0;
+    int beside = 0, lacking = 0;
     for (std::uint64_t seed = 1; seed <= 120; ++seed) {
         Project project;
         if (seed % 3 == 0) project.historyBudgetBytes = 1;  // joins steps all the time
@@ -668,12 +922,16 @@ TEST_CASE("branches merged in any order have every edit once") {
         merges += h.merges;
         tookOver += h.tookOver;
         both += h.both;
+        beside += h.beside;
+        lacking += h.lacking;
     }
     // It meets all of them.
     CHECK(conflicts > 100);
     CHECK(merges > 500);
     CHECK(tookOver > 0);
     CHECK(both > 50);
+    CHECK(beside > 0);
+    CHECK(lacking > 0);
 }
 
 TEST_CASE("a plug-in that one step has moved and put back stays between the same others") {
