@@ -3,6 +3,7 @@
 #pragma once
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -55,6 +56,10 @@ class PluginEdits {
     // Somebody else has edited the project, or a merge has. What the plug-ins have reported so far
     // was before that. While an engine runs, its reports say so themselves.
     void headEdited();
+    // `before`'s effects have other ids in the head from here on (EditHistory::Client::lineChanged,
+    // InstancePool::renamed): a movement, and all else about one, goes on under its new id.
+    void renamed(const model::Session& before,
+                 const std::function<std::optional<model::Id>(model::Id)>& now);
     // While no engine plays, a plug-in with its editor open, or one that asked for it, processes
     // a moment of silence at a time: many take what was set in their editor over only then.
     // service() does so when it is due; none is while an engine plays (serviceMs() time).
@@ -133,6 +138,16 @@ class PluginEdits {
         Moment at;
     };
     struct Address;
+    // The effects that a merge gave other ids: in the reports of the plans up to `plan` they have
+    // those from before. None: another one has its id now, and it is gone.
+    struct Renaming {
+        std::uint64_t plan = 0;
+        std::map<model::Id, std::optional<model::Id>> ids;
+        std::optional<model::Id> now(model::Id id) const {
+            const auto it = ids.find(id);
+            return it == ids.end() ? id : it->second;
+        }
+    };
 
     Source source() const;
     Moment now(model::Id fx) const;
@@ -147,6 +162,10 @@ class PluginEdits {
     void settleEdited();
     PluginOutputs take();
     void takeReports(bool edited = false);  // `edited`: an edit has just come after all of them
+    std::optional<model::Id> named(
+        const PluginOutput& output) const;  // as the project names it now
+    template <class F>
+    void eachName(model::Id fx, F&& f) const;  // of one that may be named as before a merge
     void noteLosses(const PluginOutputs& taken);
     bool overtaken(const Param& param) const;
     void seen();              // what others edit from here on is news
@@ -187,7 +206,8 @@ class PluginEdits {
     // An FX that was forgotten while the engine ran, with the last plan that knew it. What plans up
     // to that one report under its id is not about what has the id now.
     std::map<model::Id, std::uint64_t> others_;
-    bool ownStep_ = false;  // the edit being committed is a plug-in's
+    std::vector<Renaming> renamings_;  // while this engine runs, oldest first
+    bool ownStep_ = false;             // the edit being committed is a plug-in's
     Losses lost_;
     std::uint64_t engineDrops_ = 0, voiceDrops_ = 0, ownDrops_ = 0;
     std::uint64_t settledMs_ = 0;       // the last time all were

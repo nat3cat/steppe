@@ -115,6 +115,8 @@ and `PluginEdits::service()` turns them into edits.
 - **An edit of something else takes nothing from the hand.** What was turned or let go under the plan before it is
   heard all the same, and counts. If the edit gave the parameter itself another value, that is the later one: it
   stays, and only the lane gets what was played up to there.
+- **A merge that renumbers an effect takes it out of nobody's hand**: the gesture goes on under the new number, and so
+  does what was turned but is not heard yet.
 - **Reports from before a jump are dropped**, and so are those that an edit has overtaken. A VST3 doesn't announce
   that such a turn changed its state, so its state is read instead, and the turn arrives as a step for the state.
 - **Read-only parameters never enter the project**: meters and displays are not edits. Neither do values for

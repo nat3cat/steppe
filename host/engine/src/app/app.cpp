@@ -302,11 +302,22 @@ void EngineApp::lineChanged(const model::Session& before) {
     returnRenamed(ids);
     const auto now = [&](Id id) { return ids.now(head(), id); };
     for (const auto& fx : before.fx)
-        if (now(fx.id) != fx.id) {
-            edits_.forget(fx.id);
-            failures_.forget(fx.id);
-        }
+        if (now(fx.id) != fx.id) failures_.forget(fx.id);
+    edits_.renamed(before, now);
     pool_->renamed(head(), now);
+    // headChanged() compares each effect with what it was, whatever it was called.
+    const auto rename = [&](model::IdMap<model::FxInstance>& fx) {
+        model::IdMap<model::FxInstance>::Builder renamed({});
+        for (const auto& e : fx)
+            if (const auto is = now(e.id)) renamed.put(*is, e.rev, e.value);
+        fx = renamed.build();
+    };
+    rename(observedFx_);
+    if (loadedHead_) {
+        auto loaded = *loadedHead_;
+        rename(loaded.fx);
+        loadedHead_ = std::make_shared<const model::Session>(std::move(loaded));
+    }
 }
 
 // What was launched is played by its ids. Where these name something else from now on, its track

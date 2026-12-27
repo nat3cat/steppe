@@ -253,7 +253,8 @@ void PluginEdits::followVisits() {
 PluginOutputs PluginEdits::take() {
     if (Engine* engine = host_.engine()) {
         auto taken = engine->takePluginOutputs();
-        for (const Id fx : engine->takeDirtyStates()) stateChanged(fx);
+        for (const Id dirty : engine->takeDirtyStates())
+            eachName(dirty, [&](Id fx) { stateChanged(fx); });
         return taken;
     }
     PluginOutputs taken;
@@ -336,7 +337,7 @@ void PluginEdits::headJumped() {
 void PluginEdits::noteLosses(const PluginOutputs& taken) {
     lost_.all = lost_.all || taken.droppedAll || taken.voiceDropped != voiceDrops_ ||
                 (taken.dropped != engineDrops_ && taken.droppedFx.empty());
-    for (const Id fx : taken.droppedFx) lost_.add(fx);
+    for (const Id lost : taken.droppedFx) eachName(lost, [&](Id fx) { lost_.add(fx); });
     engineDrops_ = taken.dropped;
     voiceDrops_ = taken.voiceDropped;
 }
@@ -367,10 +368,29 @@ bool PluginEdits::overtaken(const Param& param) const {
     return given(*before, number, semantic) != given(*fx, number, semantic);
 }
 
+std::optional<Id> PluginEdits::named(const PluginOutput& output) const {
+    std::optional<Id> fx = output.fx;
+    for (const Renaming& renaming : renamings_)
+        if (fx && output.planGeneration <= renaming.plan) fx = renaming.now(*fx);
+    return fx;
+}
+
+template <class F>
+void PluginEdits::eachName(Id fx, F&& f) const {
+    f(fx);
+    if (renamings_.empty()) return;
+    if (const auto now = renamings_.back().now(fx); now && *now != fx) f(*now);
+}
+
 // What a report says goes into the project if it was made before an edit of something else, too:
 // the audio it came with is heard, and the plug-in has the value.
 void PluginEdits::takeReports(bool edited) {
     PluginOutputs taken = take();
+    std::erase_if(taken.events, [&](PluginOutput& output) {
+        const auto fx = named(output);
+        if (fx) output.fx = *fx;
+        return !fx;
+    });
     const Source now = source();
     std::map<Param, bool> asked;
     const auto late = [&](const PluginOutput& output) {
@@ -867,11 +887,67 @@ void PluginEdits::forget(Id fx) {
     if (touched_ && touched_->fx == fx) touched_.reset();
 }
 
+namespace {
+template <class Entries, class Name>
+void rename(Entries& entries, Name&& name) {
+    Entries renamed;
+    while (!entries.empty()) {
+        auto entry = entries.extract(entries.begin());
+        if (name(entry)) renamed.insert(std::move(entry));
+    }
+    entries = std::move(renamed);
+}
+}  // namespace
+
+void PluginEdits::renamed(const model::Session& before,
+                          const std::function<std::optional<Id>(Id)>& now) {
+    Renaming to;
+    const auto note = [&](Id id) {
+        if (const auto is = now(id); is != id) to.ids.emplace(id, is);
+    };
+    for (const auto& fx : before.fx) note(fx.id);
+    for (const auto& [id, plan] : others_) note(id);
+    if (to.ids.empty()) return;
+    const auto move = [&](Id& id) {
+        const auto is = to.now(id);
+        if (is) id = *is;
+        return is.has_value();
+    };
+    const auto byKey = [&](auto& entry) { return move(entry.key()); };
+    rename(movements_, [&](auto& entry) { return move(entry.key().first); });
+    for (auto& [param, movement] : movements_) {
+        if (movement.latest) movement.latest->fx = param.first;
+        for (PluginOutput& output : movement.recording) output.fx = param.first;
+    }
+    rename(read_, byKey);
+    rename(visits_, byKey);
+    rename(left_, [&](auto& entry) { return move(entry.value()); });
+    std::erase_if(pending_, [&](PluginOutput& output) { return !move(output.fx); });
+    std::erase_if(changed_, [&](Id& fx) { return !move(fx); });
+    std::erase_if(lost_.fx, [&](Id& fx) { return !move(fx); });
+    if (touched_ && !move(touched_->fx)) touched_.reset();
+    model::IdMap<model::FxInstance>::Builder seen({});
+    for (const auto& fx : seenFx_)
+        if (const auto is = to.now(fx.id)) seen.put(*is, fx.rev, fx.value);
+    seenFx_ = seen.build();
+    // (What they said of an id that has come to another effect, the renaming says from here on.)
+    std::erase_if(others_, [&](const auto& other) {
+        return to.ids.contains(other.first) || std::ranges::any_of(to.ids, [&](const auto& moved) {
+                   return moved.second == other.first;
+               });
+    });
+    if (const Engine* engine = host_.engine()) {
+        to.plan = engine->planGeneration();
+        renamings_.push_back(std::move(to));
+    }
+}
+
 void PluginEdits::engineStopped() {
     movements_.clear();
     pending_.clear();
     source_ = {};
     others_.clear();
+    renamings_.clear();
     lost_ = {};
     engineDrops_ = voiceDrops_ = ownDrops_ = 0;
 }

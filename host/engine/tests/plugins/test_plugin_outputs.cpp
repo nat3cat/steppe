@@ -535,6 +535,63 @@ TEST_CASE_FIXTURE(AppRig,
     CHECK(savedGain(*app, fx) == doctest::Approx(-10));
 }
 
+TEST_CASE("a knob that is held as a merge renumbers its effect moves that effect") {
+    for (const bool playing : {true, false})
+        for (const bool read : {true, false}) {
+            CAPTURE(playing);
+            CAPTURE(read);
+            AppRig rig;
+            EngineApp& app = *rig.app;
+            rig.run("track.add");
+            rig.run("branch.create", R"({"name":"idea"})");
+            rig.run("branch.switch", R"({"name":"idea"})");
+            rig.run("fx.add", R"({"track":"tr_1","plugin":"Test Gain"})");
+            rig.run("fx.patch.merge", R"({"fx":"fx_1","patch":{"params":{"gain":-1}}})");
+            rig.run("branch.switch", R"({"name":"main"})");
+            rig.run("fx.add", R"({"track":"tr_1","plugin":"Test Gain"})");
+            rig.run("fx.patch.merge", R"({"fx":"fx_1","patch":{"params":{"gain":-6}}})");
+            const auto was = *model::Id::parse("fx_1"), is = *model::Id::parse("fx_2");
+            DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+            startInCallback(app, backend);
+            REQUIRE(app.transport().play());
+            backend.run(1);
+            app.tick();
+            if (!playing) {
+                app.stopEngine();
+                app.instanceOf(was)->deactivate();
+            }
+            const auto block = [&](bool look = true) {
+                if (playing) backend.run(1);
+                if (look) app.tick();
+            };
+            const auto* plugin = app.instanceOf(was)->raw();
+            const auto* control = gainControl(plugin);
+            control->hand(plugin, -12, 1);
+            block(read);
+            // Main goes over to the line of idea, where the effect it had is another one.
+            rig.run("branch.merge", R"({"from":"main","into":"idea"})");
+            rig.run("branch.merge", R"({"from":"idea","into":"main"})");
+            REQUIRE(app.head().fx.contains(is));
+            REQUIRE(savedGain(app, was) == -1);
+            REQUIRE(savedGain(app, is) == -6);
+            REQUIRE(app.instanceOf(is));
+            REQUIRE(app.instanceOf(is)->raw() == plugin);
+            const auto version = app.head().version;
+            block();
+            CHECK(app.head().version == version);  // it is held
+            control->hand(plugin, 0, 2 | 4);
+            block();
+            CHECK(savedGain(app, is) == doctest::Approx(-12));
+            CHECK(savedGain(app, was) == -1);
+            CHECK(app.head().version == version + 1);
+            const auto touched = app.pluginEdits().lastTouched();
+            REQUIRE(touched);
+            CHECK(touched->fx == is);
+            CHECK(app.instanceOf(is)->raw() == plugin);
+            app.stopEngine();
+        }
+}
+
 TEST_CASE_FIXTURE(AppRig,
                   "app holds anticipative plug-in edits until their stream position has played") {
     run("track.add", R"({"name":"Ahead"})");
