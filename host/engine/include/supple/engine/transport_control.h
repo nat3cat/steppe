@@ -164,6 +164,9 @@ class TransportControl {
     // The followed machine runs: the song starts where it stands, never after a count-in (one that
     // runs ends), and with it a recording that waits.
     Status startWithMaster();
+    // As pause(). Nobody gave a command that could answer with why a recording it ends isn't laid,
+    // so that is a record.error.
+    void pauseWithMaster();
     bool waitingForSync() const { return waiting_; }
 
   private:

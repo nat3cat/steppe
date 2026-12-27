@@ -326,6 +326,12 @@ Status TransportControl::startWithMaster() {
     return engine_->awaitTransport();
 }
 
+void TransportControl::pauseWithMaster() {
+    const bool recording = engine_ && engine_->recording();
+    const auto paused = pause();
+    if (!paused && recording) env_.emit("record.error", errorEvent(paused.error()));
+}
+
 Status TransportControl::start(int countInBars) {
     SUPPLE_TRY(requireEngine());
     // Already playing: the write pass and the point stop() returns to stay.

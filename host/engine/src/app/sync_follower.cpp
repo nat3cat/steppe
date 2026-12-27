@@ -46,7 +46,7 @@ Status SyncFollower::set(const SyncSettings& settings) {
     SUPPLE_TRY(validateSyncSettings(settings));
     settings_ = settings;
     // No other machine will start it any more.
-    if (settings_.source == "off" && transport_.waitingForSync()) (void)transport_.pause();
+    if (settings_.source == "off" && transport_.waitingForSync()) transport_.pauseWithMaster();
     apply();
     return okStatus();
 }
@@ -211,7 +211,7 @@ void SyncFollower::follow(const SyncConfig& config, const SyncStatus& now,
         followClock(config, now, before, transport);
     else
         followTimecode(config, now, before, transport);
-    if (now.losses != before.losses && engine_->transport().playing) (void)transport_.pause();
+    if (now.losses != before.losses && engine_->transport().playing) transport_.pauseWithMaster();
     // The chase rate, while the transport plays with the master.
     engine_->setSyncRate(engine_->transport().playing ? now.chaseRate : 1.0);
 }
@@ -240,7 +240,7 @@ void SyncFollower::followClock(const SyncConfig& config, const SyncStatus& now,
     }
     // (One that starts again goes on until the first clock says where.)
     const bool stops = now.stops != before.stops && !now.starting && transport.playing;
-    if (stops) (void)transport_.pause();
+    if (stops) transport_.pauseWithMaster();
     if (!now.running && now.jumps != before.jumps && (stops || !transport.playing)) {
         (void)transport_.seek(std::max(0.0, secondsAt(now.songPosition)));  // SPP while stopped
     } else if (config.followTempo && transport.playing && !stops &&
@@ -256,7 +256,7 @@ void SyncFollower::followTimecode(const SyncConfig& config, const SyncStatus& no
         !(before.running && now.losses != before.losses)) {
         locate(now.relocateSeconds + ahead, true);
     } else if (transport.playing && now.direction < 0) {
-        (void)transport_.pause();  // the master runs backwards, which the transport cannot
+        transport_.pauseWithMaster();  // the master runs backwards, which the transport cannot
     } else if (transport.playing && now.relocates != before.relocates) {
         locate(now.relocateSeconds + ahead, false);
     } else if (config.source == SyncSource::Mtc && !transport.playing && !now.running &&

@@ -683,6 +683,26 @@ TEST_CASE("a recording that is refused takes nothing with it that was written me
     CHECK(f.app->transport().loop().end == doctest::Approx(1.5));
 }
 
+TEST_CASE("a recording that the followed machine ends is reported if it is refused") {
+    StackFixture f(2.0, true);
+    f.run("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1]})");
+    struct Device : DummyBackend {
+        EngineApp& app;
+        explicit Device(EngineApp& a) : DummyBackend({.mode = Mode::Manual}), app(a) {}
+        ~Device() { app.stopEngine(); }
+    } backend(*f.app);
+    REQUIRE(f.app->startEngine(backend, {.sampleRate = kRate, .blockSize = 480, .inputs = 1},
+                               {.anticipative = false}));
+    f.run("transport.record");
+    backend.run(50);
+    (void)f.app->takeEvents();
+    f.app->transport().pauseWithMaster();
+    CHECK_FALSE(f.app->engine()->recording());
+    int errors = 0;
+    for (const auto& [topic, payload] : f.app->takeEvents()) errors += topic == "record.error";
+    CHECK(errors == 1);
+}
+
 namespace {
 // Three channels with an item each (tr_2 and tr_3 beside the fixture's tr_1), tr_2 frozen.
 void threeTracksMiddleFrozen(StackFixture& f) {
