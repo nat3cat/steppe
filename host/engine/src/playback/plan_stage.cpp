@@ -77,9 +77,9 @@ void clearStageFault(Stage& st) SUPPLE_RT {
 
 }  // namespace
 
-// Plugin parameter automation: an initial value, the absolute timeline
-// kAutomationStep grid and each point, in time order (the lane's
-// cursor only moves forward), merged into the block's sorted events.
+// Plugin parameter automation: an initial value (ParamLane::resend after a
+// new plan, else the curve's), the absolute timeline kAutomationStep grid and each point, in time
+// order (the lane's cursor only moves forward), merged into the block's sorted events.
 void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t origin, const Plan* p,
                    const ClipLaneSource* clip, std::vector<host::Event>* sortScratch) SUPPLE_RT {
     if (st.lanes.empty() || stageQuarantined(st)) return;
@@ -130,10 +130,12 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
     for (ParamLane& ln : st.lanes) {
         // Held by a write pass: the plug-in keeps the hand's value. Released, the
         // lane sends its value at once.
+        const double resend = std::exchange(ln.resend, std::numeric_limits<double>::quiet_NaN());
         if (ln.holding()) {
             ln.lastSent = std::numeric_limits<double>::quiet_NaN();
             continue;
         }
+        if (std::isnan(ln.lastSent) && !std::isnan(resend)) send(ln, resend, 0);
         if (ln.clipTime) {
             // Clip time: the clip position its input will be heard at, at
             // each point it crosses, on the absolute grid, and afresh at each

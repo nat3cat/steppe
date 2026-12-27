@@ -292,6 +292,10 @@ struct ParamLane {
     Automation curve;
     std::shared_ptr<const params::DescribedParam> spec;  // null: plain CLAP values
     double lastSent = std::numeric_limits<double>::quiet_NaN();
+    // What the plan before sent the same plug-in last. A new plan sends it again in its first
+    // block, since the plug-in may have been changed with the edit: the value of where the song is
+    // by then would come between two points of the grid, and a plan that changes nothing be heard.
+    double resend = std::numeric_limits<double>::quiet_NaN();
     // The stage block (Stage::blocks) in which it last sent the plug-in a
     // value; 0, never. What the plug-in reports for this parameter outside
     // its own gesture, in that block or the next, is the host's value
@@ -319,6 +323,12 @@ struct ParamLane {
     bool gesture = false, latched = false, held = false;
     std::uint32_t holdReleaseGen = 0;  // last MixSlots::LaneValue::releaseGen seen
     bool holding() const { return gesture || latched || held; }
+    // It sends its value in the next block whatever it sent last: with `continues` what a plan
+    // before this one did, else where the song is by then.
+    void forget(bool continues) SUPPLE_RT {
+        lastSent = std::numeric_limits<double>::quiet_NaN();
+        if (!continues) resend = lastSent;
+    }
     // On a clip's take FX (ADR-0097): the curve is in clip time, from the
     // clip's start (clipChainTicks' domain), and follows where the clip is on
     // its stage's input side; `clipLast`, the position it last read (runtime:

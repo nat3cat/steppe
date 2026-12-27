@@ -146,7 +146,7 @@ void resendLanes(std::vector<Stage>& stages, bool endHolds) SUPPLE_RT {
     for (Stage& st : stages)
         for (ParamLane& ln : st.lanes) {
             ln.curve.cursor = 0;
-            ln.lastSent = std::numeric_limits<double>::quiet_NaN();
+            ln.forget(!endHolds);
             if (endHolds) ln.gesture = ln.latched = false;
         }
 }
@@ -393,7 +393,7 @@ void beginPass(Plan& p, Node& n, std::int64_t pos) SUPPLE_RT {
 // A pass begins at a stage's input: its envelopes and its modulation send at the first frame (the
 // sums carry over it: the rack keeps its modules, the routes their delays).
 void beginPass(Stage& st) SUPPLE_RT {
-    for (ParamLane& ln : st.lanes) ln.lastSent = std::numeric_limits<double>::quiet_NaN();
+    for (ParamLane& ln : st.lanes) ln.forget(false);
     st.modRunStart = true;
     for (ModParam& m : st.mods) m.stale = true;
 }
@@ -717,6 +717,8 @@ void carrySent(Stage& st, const Stage& os) SUPPLE_RT {
         for (const ParamLane& ol : os.lanes)
             if (ol.clapId == ln.clapId) {
                 ln.modSum = ol.modSum;
+                if (st.instance == os.instance && ol.envelope == ln.envelope)
+                    ln.resend = std::isnan(ol.lastSent) ? ol.resend : ol.lastSent;
                 ln.sentBlock = ol.sentBlock;
                 ln.gesture = ln.writes && ol.gesture;
                 if (ol.envelope == ln.envelope) {

@@ -98,6 +98,38 @@ double offMix(const std::vector<float>& x, const std::vector<float>& wet,
 }
 }  // namespace
 
+TEST_CASE("a new plan goes on with a plug-in's ramp between two of its values" *
+          doctest::description("rt")) {
+    // Blocks of 48 frames begin between the frames at which a parameter is sent, and so do the
+    // plans that are loaded there.
+    const Effect e;
+    const auto ramp = e.automated("gain", {{0, -20}, {4, 0}}, e.wet);
+    for (const bool ahead : {false, true}) {
+        CAPTURE(ahead);
+        std::vector<float> heard[2];
+        for (const bool reloaded : {false, true}) {
+            auto [pool, media, backend, engine] =
+                ManualRig(withoutDeviceFades(ahead ? EngineOptions{.renderBlock = 48, .workers = 0}
+                                                   : kInCallback),
+                          {.sampleRate = 48000, .blockSize = 48},
+                          {.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
+            REQUIRE(engine.load(ramp));
+            engine.play();
+            for (int part = 0; part < 8; ++part) {
+                if (reloaded && part) REQUIRE(engine.load(ramp));
+                if (ahead)
+                    runAheadOnState(engine, backend, 105, 48);
+                else
+                    backend.run(105);
+            }
+            engine.stop();
+            heard[reloaded] = backend.capture().channels[0];
+        }
+        CHECK(peakOf(heard[0], 0, 40000) > 0.01);
+        CHECK(maxDiff(heard[1], 0, heard[0], 40000) == 0);
+    }
+}
+
 TEST_CASE("a wet lane mixes the effect sample for sample, offline as in real time" *
           doctest::description("rt")) {
     const Effect e;
