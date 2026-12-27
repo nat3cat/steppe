@@ -608,6 +608,8 @@ class EngineApp : public cmd::Host,
                                    const model::EnvTarget& target) override;
     bool stepped(const model::Session& s, const model::EnvTarget& target) override;
     void takeBack(const model::Session& s, const model::EnvTarget& target) override;
+    double shown(double engineSeconds) const override { return transport_.shown(engineSeconds); }
+    bool keepsBeat() const override { return transport_.keepsBeat(); }
     TransportControl transport_{env_, automation_, *this};
     SyncFollower sync_{env_, transport_, *this};
     // TransportControl::Client

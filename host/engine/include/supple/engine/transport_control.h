@@ -111,8 +111,14 @@ class TransportControl {
     // recording began with, that is a stop.
     Result<TransportInfo> punchOut();
     Result<TransportInfo> state();
-    // Where the song is, without servicing the engine: also from paint.
+    // Where the song is, in the project's seconds. The engine is not serviced, so that a frame of
+    // the GUI may ask while it is painted.
     double position() const;
+    // Where the project has a place of the engine's: elsewhere while a new tempo is not played yet,
+    // in a transaction or for want of its media.
+    double shown(double engineSeconds) const;
+    // Whether the position goes on at its beat when the tempo changes. Else at its second.
+    bool keepsBeat() const { return engine_ && positionKeepsBeat(client_.view()); }
 
     // The loop reaches the engine now and on every start. The punch range trims what is recorded;
     // changing it is refused where a recording under way cannot follow.
@@ -178,13 +184,10 @@ class TransportControl {
     // A take or a capture that runs counts in the seconds it began with.
     bool capturing() const;
     bool positionKeepsBeat(const model::Session& session) const;
-    // Where the project has a place of the engine's, and back: elsewhere while a new tempo is not
-    // played yet, in a transaction or for want of its media.
-    double shown(double engineSeconds) const;
-    double played(double seconds) const;
-    void returnTo(double seconds);  // sets playStart_
-    void keepPlaces();              // where the head's tempo puts them
-    void giveLoop();                // to the engine, if keepPlaces() moved it
+    double played(double seconds) const;  // the reverse of shown()
+    void returnTo(double seconds);        // sets playStart_
+    void keepPlaces();                    // where the head's tempo puts them
+    void giveLoop();                      // to the engine, if keepPlaces() moved it
 
     const AppEnv& env_;
     AutomationWriter& automation_;

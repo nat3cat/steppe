@@ -34,6 +34,8 @@ class PluginEdits {
         // Whether the running engine plays the head. When a plan could not be made it goes on with
         // an older one, and what that one's plug-ins report is no edit of the head.
         virtual bool playsHead() const = 0;
+        // Where the project has a place of the engine's, in seconds (TransportControl::shown).
+        virtual double shown(double engineSeconds) const = 0;
 
       protected:
         ~Client() = default;

@@ -598,7 +598,7 @@ Status PluginEdits::commit(const Param& param, const Movement& movement, bool to
                 automation_.setLevel(e.id, inUnit(*value));
     if (const Engine* engine = host_.engine(); engine && writes) {
         const auto secondsAt = [&](std::int64_t sample) {
-            return static_cast<double>(sample) / engine->config().sampleRate;
+            return client_.shown(static_cast<double>(sample) / engine->config().sampleRate);
         };
         for (const auto& output : movement.recording) {
             const auto recorded = unmodulated(output.event.value);

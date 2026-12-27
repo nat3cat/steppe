@@ -214,7 +214,7 @@ Result<TrackList> trackList(const TrackListArgs& args, Context& ctx) {
         e.parent = t.parent ? t.parent->str() : "";
         e.depth = depth;
         e.volumeDb = t.volumeDb;
-        e.at = args.at.value_or(app(ctx).engine() ? app(ctx).engine()->transport().seconds : 0);
+        e.at = args.at.value_or(app(ctx).transport().position());
         e.groups = model::trackGroups(s, id);
         e.vcas = model::vcaControllers(s, id);
         if (t.type == model::StripType::Master) {

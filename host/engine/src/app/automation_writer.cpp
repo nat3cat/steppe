@@ -87,19 +87,27 @@ bool AutomationWriter::stepped(const model::Session& s, const model::EnvTarget& 
 
 bool AutomationWriter::playing() const { return engine_ && engine_->transport().playing; }
 
+double AutomationWriter::now() const { return client_.shown(engine_->transport().seconds); }
+
 void AutomationWriter::engineStopping() {
     dropPass();
     engine_ = nullptr;
 }
 
 std::function<void()> AutomationWriter::saved() {
-    return [this, pass = pass_] { pass_ = pass; };
+    return [this, pass = pass_, start = start_, followed = followed_, under = under_] {
+        pass_ = pass;
+        start_ = start;
+        followed_ = followed;
+        under_ = under;
+    };
 }
 
 void AutomationWriter::beginPass(double seconds) {
     pass_.clear();
     followed_ = start_ = seconds;
     const model::Session s = history_.view();
+    under_ = s.timeMap;
     const model::FrozenObjects frozen(s);
     for (const auto& e : s.envelopes) {
         const model::EnvTarget& target = e.value->target;
@@ -127,13 +135,14 @@ std::optional<Id> AutomationWriter::record(const model::EnvTarget& target, doubl
     // A replayed step's writes come from its logged env.write.commit, not
     // from where the live transport is now (nor into the live pass).
     if (history_.replaying() || !history_.open()) return std::nullopt;
-    if (playing() && move(target, value, follow(engine_->transport().seconds), true))
-        return std::nullopt;
+    retime();
+    if (playing() && move(target, value, follow(now()), true)) return std::nullopt;
     const auto envelope = model::playingEnvelope(history_.view(), target);
     return envelope && setLevel(*envelope, value) ? std::nullopt : envelope;
 }
 
 void AutomationWriter::recordAt(const model::EnvTarget& target, double value, double seconds) {
+    retime();
     move(target, value, seconds, false);
 }
 
@@ -268,7 +277,8 @@ void AutomationWriter::fill(Id id, Written& w, double seconds) {
 void AutomationWriter::rest(Id id, Written& w, double seconds) {
     const LoopRange loop = engine_->transport().loop;
     const double rate = engine_->config().sampleRate;
-    const double start = double(loop.start) / rate, end = double(loop.end) / rate;
+    const double start = client_.shown(double(loop.start) / rate),
+                 end = client_.shown(double(loop.end) / rate);
     const double from = w.seconds;
     const int wraps = std::max(std::exchange(w.wraps, 0), seconds < from - kFrame ? 1 : 0);
     if (wraps > 0 && loop.active() && from <= end + kSame) {
@@ -312,6 +322,7 @@ void AutomationWriter::leave(Id id, const Written& w) {
 // --- how it ends -------------------------------------------------------------------------------
 
 void AutomationWriter::letGo(Id envelope, double seconds) {
+    retime();
     const auto entry = pass_.find(envelope);
     if (entry == pass_.end()) return;
     Written& w = entry->second;
@@ -367,6 +378,7 @@ std::vector<Id> AutomationWriter::written() {
 }
 
 std::vector<Id> AutomationWriter::played(double seconds) {
+    retime();
     follow(seconds);
     auto envelopes = written();
     std::erase_if(envelopes, [&](Id id) { return waits(pass_.at(id), seconds); });
@@ -393,8 +405,11 @@ Status AutomationWriter::relocated(double from, double to) {
     return finished;
 }
 
-void AutomationWriter::retimed(const time::TimeMap& from, const model::Session& session) {
-    const auto kept = [&](double seconds) { return detail::keptPlace(seconds, from, session); };
+void AutomationWriter::retime() {
+    const model::Session session = history_.view();
+    const auto from = std::exchange(under_, session.timeMap);
+    if (!from || from == session.timeMap || !engine_ || !client_.keepsBeat()) return;
+    const auto kept = [&](double seconds) { return detail::keptPlace(seconds, *from, session); };
     for (auto& [id, w] : pass_) {
         const auto* env = session.envelopes.find(id);
         // A lane in seconds stays where it is: what is written of it goes on elsewhere.
@@ -413,7 +428,8 @@ bool AutomationWriter::held(const Written& w) const {
 
 void AutomationWriter::service() {
     if (!engine_ || pass_.empty() || !playing()) return;
-    const double now = follow(engine_->transport().seconds);
+    retime();
+    const double now = follow(this->now());
     auto envelopes = written();
     std::erase_if(envelopes, [&](Id id) {
         const Written& w = pass_.at(id);
@@ -474,7 +490,7 @@ void AutomationWriter::writeStep(Id env, double after, double through,
 
 void AutomationWriter::restartPass() {
     if (playing())
-        beginPass(engine_->transport().seconds);
+        beginPass(now());
     else
         dropPass();
 }

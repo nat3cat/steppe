@@ -1206,3 +1206,43 @@ TEST_CASE("faders, pans and mutes show what their automation plays at the playhe
     REQUIRE(edit.set(json::Value::object({{"track", "tr_1"}, {"volume_db", -13.0}}), "drag:1"));
     CHECK(a->app->head().tracks.find(*model::Id::parse("tr_2"))->volumeDb == doctest::Approx(-9));
 }
+
+TEST_CASE(
+    "the playhead and what acts at it keep their beat while a new tempo waits for its audio") {
+    WholeApp a("waiting-tempo");
+    if (!a) return;
+    a.exec("track.add", R"({"name":"Loop"})");
+    audio::AudioData tone;
+    tone.sampleRate = 48000;
+    tone.channels.assign(1, std::vector<float>(48000 * 8, 0.25f));
+    const auto file = a.scratch.path / "tone.wav";
+    REQUIRE(audio::writeWav(file, tone));
+    auto item = json::Value::object({{"track", "tr_1"}, {"position", 0}});
+    item["audio_file"] = file.string();
+    a.exec("item.add", json::writeCompact(item));
+    engine::DummyBackend backend{{.mode = engine::DummyBackend::Mode::Manual}};
+    const gui::test::EngineStop stop{*a->app};
+    REQUIRE(a->app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
+                                {.anticipative = false}));
+    while (a->app->preparingAudio()) a.frame();
+    a.exec("transport.seek", R"({"beat":8})");
+    a->selection.selectItems(ids({"it_1"}));
+
+    // Only the app's tick brings the new tempo in, and only the view asks for the position here.
+    const auto run = [&](const char* command, const char* args) {
+        return requireValue(a->dispatcher.execute(
+            {command, json::parse(args).value(), {cmd::Origin::Type::Test, "whole-app", {}}}));
+    };
+    run("tempo.set", R"({"audio":"stretch","points":[{"beat":0,"bpm":60}]})");
+    a->arrange().show(a->app->head());
+    (void)a->arrange().poll(true, {});
+    REQUIRE(a->app->preparingAudio());
+    const auto beatAt = [&](double seconds) { return a->app->head().timeMap->beatAt(seconds); };
+    CHECK(run("transport.get", "{}").find("beat")->asDouble() == doctest::Approx(8));
+    CHECK(beatAt(a->arrange().playhead()) == doctest::Approx(8));
+    CHECK(beatAt(a->commands.playhead()) == doctest::Approx(8));
+    REQUIRE(a->actions.run("item.split:playhead"));
+    REQUIRE(itemIds(a).size() == 2);
+    CHECK(a->app->head().items.find(*model::Id::parse(itemIds(a)[1]))->position ==
+          doctest::Approx(8));
+}

@@ -108,6 +108,7 @@ void TransportControl::projectReplaced() {
 
 void TransportControl::headChanged() {
     keepPlaces();
+    automation_.retime();
     const model::Session& head = client_.head();
     const auto envelope = model::activePlayrateEnvelope(head);
     if (!envelope) {
@@ -130,6 +131,10 @@ bool TransportControl::positionKeepsBeat(const model::Session& session) const {
     const SyncSource source = engine_->syncConfig().source;
     return client_.followedMaster() != FollowedMaster::Running ||
            (source != SyncSource::Mtc && source != SyncSource::Ltc);
+}
+
+double TransportControl::position() const {
+    return engine_ ? shown(engine_->transport().seconds) : playStart_;
 }
 
 double TransportControl::shown(double engineSeconds) const {
@@ -185,7 +190,6 @@ Status TransportControl::load(const model::Session& session, const std::filesyst
     }
     SUPPLE_TRY(engine_->loadOnBeats(session, folder, loop_.start, loop_.end, loop_.enabled));
     loopMoved_ = false;
-    automation_.retimed(*heard->timeMap, session);
     return okStatus();
 }
 
@@ -328,7 +332,7 @@ Status TransportControl::start(int countInBars) {
     if (engine_->playRequested()) return okStatus();
     if (waiting_) renewWait();  // a batch may have changed it since the last service
     SUPPLE_TRY(engine_->preparePlay());
-    returnTo(shown(engine_->transport().seconds));
+    returnTo(position());
     playsToRecord_ = false;
     waiting_ = false;
     beginPass();
@@ -342,6 +346,7 @@ Result<TransportInfo> TransportControl::stop() { return halt(true); }
 Result<TransportInfo> TransportControl::halt(bool rewind) {
     SUPPLE_TRY(requireEngine());
     const TransportState before = engine_->transport();
+    const double end = shown(before.seconds);
     engine_->pause();
     // What cannot be laid, written or restored is reported once the take and the automation pass
     // are safe and the transport stands.
@@ -357,7 +362,7 @@ Result<TransportInfo> TransportControl::halt(bool rewind) {
     }
     Status written;
     if (before.playing && !before.countingIn)
-        written = automation_.finishPass(before.seconds);
+        written = automation_.finishPass(end);
     else
         automation_.dropPass();
     if (automation_.updateHolds()) client_.reloadPlan();  // the pass is over: its curves play
@@ -379,7 +384,7 @@ Result<TransportInfo> TransportControl::seek(double seconds) {
     const TransportState before = engine_->transport();
     const double to = played(seconds);
     SUPPLE_TRY(engine_->prepareSeek(to));
-    if (before.playing) SUPPLE_TRY(automation_.relocated(before.seconds, to));
+    if (before.playing) SUPPLE_TRY(automation_.relocated(shown(before.seconds), seconds));
     if (!before.playing || before.countingIn) returnTo(seconds);  // it hasn't begun
     return settled();
 }
@@ -387,10 +392,6 @@ Result<TransportInfo> TransportControl::seek(double seconds) {
 Result<TransportInfo> TransportControl::settled() {
     SUPPLE_TRY(engine_->awaitTransport());
     return state();
-}
-
-double TransportControl::position() const {
-    return engine_ ? shown(engine_->transport().seconds) : playStart_;
 }
 
 Result<TransportInfo> TransportControl::state() {
@@ -452,7 +453,7 @@ Result<TransportInfo> TransportControl::record() {
     if (engine_->recording()) return detail::alreadyRecording();
     SUPPLE_TRY(openRecording());
     if (engine_->playRequested()) return settled();  // punched in: the song goes on as it does
-    returnTo(shown(engine_->transport().seconds));
+    returnTo(position());
     const FollowedMaster master = client_.followedMaster();
     waiting_ = master == FollowedMaster::Standing;
     playsToRecord_ = !waiting_;
