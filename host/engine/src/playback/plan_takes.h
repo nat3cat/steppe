@@ -23,7 +23,6 @@ void playClip(Plan& p, Clip& c, const ChainAudio& into, std::int64_t pos, std::u
 std::uint32_t untilLeft(const Plan& p, const Node& node, std::int64_t pos,
                         std::uint32_t n) SUPPLE_RT;
 bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint32_t n,
-                 const host::Transport& transport, const void* self,
-                 const LoopRange* loop) SUPPLE_RT;
+                 const host::Transport& transport, const void* self) SUPPLE_RT;
 
 }  // namespace supple::engine::detail

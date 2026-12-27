@@ -461,15 +461,13 @@ void smoothBehind(const Plan& p, std::vector<Stage>& chain, std::vector<ChainSte
 class NodeBlock {
   public:
     NodeBlock(Plan& plan, Node& n_, std::int64_t at, std::uint32_t frames, const host::Transport& t,
-              const void* owner, const LoopRange* l) SUPPLE_RT
-        : p(plan),
-          node(n_),
-          pos(at),
-          song(plan.songAt(at, t.playing, n_.live)),
-          n(frames),
-          transport(t),
-          self(owner),
-          loop(l) {}
+              const void* owner) SUPPLE_RT : p(plan),
+                                             node(n_),
+                                             pos(at),
+                                             song(plan.songAt(at, t.playing, n_.live)),
+                                             n(frames),
+                                             transport(t),
+                                             self(owner) {}
 
     // False on a plug-in or a source that failed offline.
     bool run() SUPPLE_RT;
@@ -505,7 +503,6 @@ class NodeBlock {
     const std::uint32_t n;
     const host::Transport& transport;
     const void* const self;
-    const LoopRange* const loop;
     bool hearInput = false;  // the device input is heard
     bool inputFx = false;    // the input chain ran, into inputBuf
     bool postItems = false;  // a master's items, joined after its plain stage
@@ -982,7 +979,7 @@ bool NodeBlock::run() SUPPLE_RT {
     playItems();
     // Takes with chains or envelopes: through their chains, into the sum.
     for (TakeChain& tc : node.takeChains)
-        if (!processTake(p, node, tc, pos, n, transport, self, loop)) return false;
+        if (!processTake(p, node, tc, pos, n, transport, self)) return false;
     silencePunch();
     smoothItems();
     cutItems();
@@ -1024,13 +1021,12 @@ bool NodeBlock::run() SUPPLE_RT {
 }  // namespace
 
 bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
-                 const host::Transport& transport, const void* self,
-                 const LoopRange* loop) SUPPLE_RT {
+                 const host::Transport& transport, const void* self) SUPPLE_RT {
     // ADR-0012: FTZ/DAZ for the whole node, on whichever thread runs it; the
     // thread's own MXCSR is back when the node returns.
     dsp::DenormalGuard denormals;
     Node& node = p.nodes[index];
-    NodeBlock block(p, node, pos, n, transport, self, loop);
+    NodeBlock block(p, node, pos, n, transport, self);
     block.modulationIn();
     if (node.rack) return processRack(p, node, pos, n, transport, self);
     return block.run();
@@ -1058,7 +1054,7 @@ bool processBlock(Plan& p, std::int64_t pos, std::uint32_t n, bool playing,
     host::Transport transport = transportAt(p, pos, loop);
     transport.playing = playing;
     for (std::size_t i = 0; i < p.nodes.size(); ++i)
-        if (!processNode(p, i, pos, n, transport, nullptr, loop)) return false;
+        if (!processNode(p, i, pos, n, transport, nullptr)) return false;
     countStanding(p, NodeClass::All, n, playing);
     return true;
 }
@@ -1072,14 +1068,13 @@ struct BlockRun {
     const host::Transport* transport;
     const std::vector<std::size_t>* nodes = nullptr;  // task -> node; null: identity
     const void* self = nullptr;
-    const LoopRange* loop = nullptr;
     std::atomic<bool> ok{true};
 };
 
 void runNode(void* ctx, std::uint32_t task) SUPPLE_RT {
     auto* b = static_cast<BlockRun*>(ctx);
     const std::size_t index = b->nodes ? (*b->nodes)[task] : task;
-    if (!processNode(*b->plan, index, b->pos, b->frames, *b->transport, b->self, b->loop))
+    if (!processNode(*b->plan, index, b->pos, b->frames, *b->transport, b->self))
         b->ok.store(false, std::memory_order_relaxed);
 }
 
@@ -1093,7 +1088,7 @@ bool processCallbackBlock(LiveWorkers* workers, Plan& p, std::int64_t pos, std::
     syncMix(p, split ? NodeClass::Live : NodeClass::All);
     host::Transport transport = transportAt(p, pos, loop, split);
     transport.playing = playing;
-    BlockRun run{&p, pos, n, &transport, split ? &p.liveNodes : nullptr, self, loop};
+    BlockRun run{&p, pos, n, &transport, split ? &p.liveNodes : nullptr, self};
     TaskGraph& graph = split ? *p.liveGraph : *p.graph;
     if (workers)
         workers->run(graph, &runNode, &run);
@@ -1112,12 +1107,11 @@ bool processRendererBlock(Workers* workers, Plan& p, std::int64_t pos, std::uint
     transport.playing = playing;
     if (!workers || workers->helpers() == 0) {
         bool ok = true;
-        for (std::size_t i : p.rendererNodes)
-            ok = processNode(p, i, pos, n, transport, self, loop) && ok;
+        for (std::size_t i : p.rendererNodes) ok = processNode(p, i, pos, n, transport, self) && ok;
         countStanding(p, NodeClass::Rendered, n, playing);
         return ok;
     }
-    BlockRun run{&p, pos, n, &transport, &p.rendererNodes, self, loop};
+    BlockRun run{&p, pos, n, &transport, &p.rendererNodes, self};
     workers->run(*p.rendererGraph, &runNode, &run);
     countStanding(p, NodeClass::Rendered, n, playing);
     return run.ok.load(std::memory_order_relaxed);
@@ -1129,7 +1123,7 @@ bool processBlockOn(Workers& workers, Plan& p, std::int64_t pos, std::uint32_t n
     prepareRateWindow(p, pos, n, NodeClass::All, loop);
     syncMix(p, NodeClass::All);
     const host::Transport transport = transportAt(p, pos, loop);
-    BlockRun run{&p, pos, n, &transport, nullptr, nullptr, loop};
+    BlockRun run{&p, pos, n, &transport, nullptr, nullptr};
     workers.run(*p.graph, &runNode, &run);
     countStanding(p, NodeClass::All, n, true);
     return run.ok.load(std::memory_order_relaxed);

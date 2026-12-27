@@ -377,6 +377,11 @@ void wait(Project& p, int effects = 1) {
     while (effects-- > 0) p.runArgs("fx.add", fx);
 }
 
+// Loops shorter than what waits is late, by several passes. (Multiples of a step of an effect's
+// envelopes, whose grid is the transport's.)
+const std::vector<std::pair<double, double>> kShorterLoops{{1.0, 1.0 + 32.0 / 48000},
+                                                           {1.0, 1.0 + 320.0 / 48000}};
+
 }  // namespace
 
 TEST_CASE("whatever a loop repeats is the same where it waits for another's latency") {
@@ -386,15 +391,19 @@ TEST_CASE("whatever a loop repeats is the same where it waits for another's late
         content.build(p);
         const auto plain = looped(p, content, 4, 512);
         CHECK(std::ranges::any_of(plain.audio.channels[0], [](float x) { return x != 0; }));
-        // A loop shorter than the wait: several passes are still to come. (As long as a step of an
-        // effect's envelopes, whose grid is the transport's.)
-        const std::pair shortLoop{1.0, 1.0 + 32.0 / 48000};
-        const auto shortest = looped(p, content, 1.5, 512, shortLoop);
-        wait(p);
-        for (const std::uint32_t block : {512u, 48u}) {
-            CAPTURE(block);
-            CHECK(apart(looped(p, content, 4, block), plain) == -1);
-            CHECK(apart(looped(p, content, 1.5, block, shortLoop), shortest) == -1);
+        std::vector<OfflineResult> shorter;
+        for (const auto& loop : kShorterLoops)
+            shorter.push_back(looped(p, content, 1.1, 512, loop));
+        for (const int effects : {1, 9}) {  // 64 frames, then 640
+            wait(p, effects);
+            for (const std::uint32_t block : {512u, 48u}) {
+                CAPTURE(effects);
+                CAPTURE(block);
+                if (effects == 1) CHECK(apart(looped(p, content, 4, block), plain) == -1);
+                for (std::size_t i = 0; i < shorter.size(); ++i)
+                    CHECK(apart(looped(p, content, 1.1, block, kShorterLoops[i]), shorter[i]) ==
+                          -1);
+            }
         }
     }
 }
@@ -407,19 +416,61 @@ TEST_CASE("a loop is the same where a take's or a clip's own effect is late") {
         if (clip) content.launches = {launch(30000, "cl_1")};
         content.build(p);
         const std::string take = clip ? takeOf(p, "cl_1") : "tk_1";
-        const std::string first = takeEffect(p, take), late = takeEffect(p, take);
+        const std::string first = takeEffect(p, take);
+        std::vector<std::string> late(10);
+        for (std::string& fx : late) fx = takeEffect(p, take);
         if (!clip) p.runArgs("env.add", envelope(j(R"({"fx": ")" + first + "\"}"), "gain"));
         const auto plain = looped(p, content, 4, 512);
-        p.run("fx.patch.merge",
-              R"({"fx": ")" + late + R"(", "patch": {"params": {"latency": "short"}}})");
+        std::vector<OfflineResult> shorter;
+        for (const auto& loop : kShorterLoops)
+            shorter.push_back(looped(p, content, 1.1, 512, loop));
+        for (const std::string& fx : late)
+            p.run("fx.patch.merge",
+                  R"({"fx": ")" + fx + R"(", "patch": {"params": {"latency": "short"}}})");
         for (const bool waiting : {false, true}) {
             CAPTURE(waiting);
             if (waiting) wait(p);
             for (const std::uint32_t block : {512u, 48u}) {
                 CAPTURE(block);
                 // (Before the start nothing has gone into it.)
-                CHECK(apart(looped(p, content, 4, block), plain, 64) == -1);
+                CHECK(apart(looped(p, content, 4, block), plain, 640) == -1);
+                for (std::size_t i = 0; i < shorter.size(); ++i)
+                    CHECK(apart(looped(p, content, 1.1, block, kShorterLoops[i]), shorter[i],
+                                640) == -1);
             }
+        }
+    }
+}
+
+TEST_CASE("an item's envelopes are the same in a short loop, however late its effects are") {
+    // The item fills only a part of a loop of 640 frames: a pass of it is over while the passes
+    // that follow are on their way through its effects.
+    const std::pair<double, double> loop{1.0, 1.0 + 640.0 / 48000};
+    for (const auto& [from, to] : {std::pair{0, 416}, {192, 640}, {192, 416}, {-4800, 9600}}) {
+        CAPTURE(from);
+        CAPTURE(to);
+        Project p;
+        p.runArgs("item.add",
+                  json::Value::object({{"track", "tr_1"},
+                                       {"position", 2 + from / 24000.0},
+                                       {"length", (to - from) / 24000.0},
+                                       {"audio_file", p.ramp("ramp.wav", 48000).string()}}));
+        const std::string first = takeEffect(p, "tk_1");
+        std::vector<std::string> late(30);
+        for (std::string& fx : late) fx = takeEffect(p, "tk_1");
+        auto args = json::Value::object({{"fx", first}, {"param", "gain"}});
+        args["points"] = j(R"([{"beat": 1.9, "value": -3}, {"beat": 2, "value": -12},
+                               {"beat": 2.01, "value": 0}, {"beat": 2.0266, "value": -9}])");
+        p.runArgs("env.add", args);
+        const Content content{"", {}, {}};
+        const auto plain = looped(p, content, 1.2, 512, loop);
+        CHECK(std::ranges::any_of(plain.audio.channels[0], [](float x) { return x != 0; }));
+        for (const std::string& fx : late)
+            p.run("fx.patch.merge",
+                  R"({"fx": ")" + fx + R"(", "patch": {"params": {"latency": "short"}}})");
+        for (const std::uint32_t block : {512u, 48u}) {
+            CAPTURE(block);
+            CHECK(apart(looped(p, content, 1.2, block, loop), plain, 30 * 64) == -1);
         }
     }
 }

@@ -496,6 +496,7 @@ set(_engine_test_sources
   tests/playback/test_plan_dump.cpp
   tests/playback/test_playrate.cpp
   tests/playback/test_routing_change.cpp
+  tests/playback/test_short_loop.cpp
   tests/playback/test_stage_levels.cpp
   tests/playback/test_strips.cpp
   tests/playback/test_take_onset.cpp

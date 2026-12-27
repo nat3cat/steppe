@@ -355,7 +355,6 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
                 for (auto& ev : tc.events) ev.sample += ahead;
                 tc.chase = chaseIndexOf(tc.events);
                 tc.past.reserve(tc.chase.most());
-                tc.nextEvent = streamOf(tc).cursorAt(double(std::min<std::int64_t>(0, ahead)));
             }
             // Reserve every block's events (processing never allocates): notes
             // and their releases for its instrument, parameter automation.

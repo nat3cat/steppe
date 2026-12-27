@@ -382,19 +382,14 @@ struct TakeChain {
     std::int64_t latency = 0;         // the chain's
     int clip = -1;                    // its audio (an index into Node::clips), or -1
     std::vector<TimedEvent> events;   // a MIDI take's, for its instrument, input side
-    std::size_t nextEvent = 0;
-    // Unity, looping, a chain running ahead: past its look-ahead wrap (the
-    // loop end, `latency` early), the input-side sample from which it takes
-    // the loop start's notes; INT64_MIN before it. `aheadLoop` is the loop
-    // (start, end) it wrapped for: any other is a locate (processTake).
-    std::int64_t aheadFrom = INT64_MIN;
-    std::pair<std::int64_t, std::int64_t> aheadLoop{0, 0};
+    // On a unity plan, where in the song its input goes on, as long as it runs: it finds itself
+    // before that where a pass of the loop has begun there.
+    std::int64_t inputNext = INT64_MIN;
     ChaseIndex chase;    // over its events
     ChaseState chasing;  // its instrument's starts
     StreamPast past;     // what an edit changed of its controllers
     int noteTarget = -1;
     std::array<std::uint8_t, 16 * 128> held{};
-    bool releaseHeld = false;
     std::vector<Stage> chain;
     Automation volume, pan, mute;  // the take's envelopes (dB, %, 0/1), output side
     Stereo buf;

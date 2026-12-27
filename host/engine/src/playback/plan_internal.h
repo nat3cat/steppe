@@ -61,10 +61,4 @@ void bindModulation(Plan& p, std::map<host::Instance*, json::Value>& schemas);
 // Clears what a stage carries from block to block outside its plug-in.
 void clearStageDelays(Stage& st) SUPPLE_RT;
 
-// Take chains after a seek (`wrap` false: fresh at the next entry) or a loop
-// wrap (held notes end; delay lines and tails kept; a chain running ahead
-// ended them at its own, earlier wrap: unityTakeEvents).
-void locateTake(const Plan& p, Node& n, TakeChain& tc, std::int64_t pos, bool wrap,
-                bool keepPlaying) SUPPLE_RT;
-
 }  // namespace supple::engine::detail

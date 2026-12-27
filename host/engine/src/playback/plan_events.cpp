@@ -399,53 +399,33 @@ void feedPast(const Plan& p, const Node& node, const NotesFeed& feed, std::int64
     timelinePast(feed.events, feed.chase, at, past);
 }
 
-// The unity path's notes for a take chain's instrument (`stage`) this
-// block, input side at `shift`. A chain running ahead (shift < 0) reaches a
-// loop's end that much early, at `wrap`: there it ends the timeline notes it
-// holds and takes the loop start's notes, so they sound on time after the
-// output wraps, as the playrate path's look-ahead does (rateEvents), with
-// what the song holds there from before; the output's wrap then leaves them
-// playing (locateTakes).
+// The unity path's notes for a take chain's instrument (`stage`) this block, whose input side is at
+// `shift`: ahead of the song by the chain's latency, past the loop's end by as many passes as that
+// holds, or behind it. The block is in one pass there (untilPasses). `again`: the song has gone
+// back there, so what is held ends, and what the song holds where it goes on starts.
 void unityTakeEvents(const Plan& p, bool live, TakeChain& tc, Stage& stage, std::int64_t shift,
-                     std::int64_t pos, std::uint32_t n, const LoopRange* loop) SUPPLE_RT {
-    const std::int64_t length = loop ? loop->end - loop->start : 0;
-    const bool looping = loop && loop->active() && shift < 0 && -shift < length && pos < loop->end;
-    const std::int64_t wrap =
-        looping ? loop->end + shift : std::numeric_limits<std::int64_t>::max();
+                     std::int64_t pos, std::uint32_t n, bool again) SUPPLE_RT {
+    const LoopFold& fold = p.fold(live);
+    const std::int64_t input = pos - shift;
+    const std::int64_t here = fold.song(input) + shift;
+    const TimelineStream stream = streamOf(tc);
     InputNotes held(stage, tc.chasing);
     const auto send = [&](const host::Event& e) SUPPLE_RT { held.add(e); };
-    const TimelineStream stream = streamOf(tc);
-    const std::int64_t here = p.clockAt(pos, std::max<std::int64_t>(shift, 0), live);
-    if (tc.chasing.due) {
-        const bool wrapped = tc.aheadFrom != std::numeric_limits<std::int64_t>::min();
-        stream.start(wrapped ? stream.cursorAt(double(tc.aheadFrom)) : tc.nextEvent,
-                     double(wrapped ? pos - length : here), 0, send);
-    }
-    const std::int64_t stop = std::min<std::int64_t>(here + n, wrap);
-    while (tc.nextEvent < tc.events.size() && tc.events[tc.nextEvent].sample < stop) {
-        const TimedEvent& te = tc.events[tc.nextEvent++];
-        host::Event e = te.event;
-        e.time = static_cast<std::uint32_t>(std::max<std::int64_t>(0, te.sample - here));
+    std::int64_t from = here;
+    if (again)
+        held.endAll(0);
+    else if (tc.chasing.due && shift < 0 && !tc.chasing.joins)
+        // A start: what lies between the song and the chain's look-ahead, in the pass that has come
+        // to, is due, and plays at once, late, as on a playrate plan (rateEvents).
+        from = (fold.together(pos, input) ? pos : *fold.next(pos)) + shift;
+    std::size_t next = stream.cursorAt(double(from));
+    if (tc.chasing.due) stream.start(next, double(here), 0, send);
+    for (; next < tc.events.size() && tc.events[next].sample < here + n; ++next) {
+        host::Event e = tc.events[next].event;
+        e.time =
+            static_cast<std::uint32_t>(std::max<std::int64_t>(0, tc.events[next].sample - here));
         held.add(e);
     }
-    if (!looping || pos + n <= wrap) return;
-    const auto at = static_cast<std::uint32_t>(std::max<std::int64_t>(0, wrap - pos));
-    if (tc.aheadFrom == std::numeric_limits<std::int64_t>::min()) {
-        held.endAll(at);  // the look-ahead wraps
-        tc.aheadFrom = loop->start + shift;
-        tc.aheadLoop = {loop->start, loop->end};
-        stream.start(stream.cursorAt(double(tc.aheadFrom)), double(pos + at - length), at, send);
-    }
-    // The loop start's notes, taken `length` later than their own time.
-    const std::int64_t upto = pos + n - length;
-    auto it = std::lower_bound(tc.events.begin(), tc.events.end(), tc.aheadFrom,
-                               [](const TimedEvent& e, std::int64_t x) { return e.sample < x; });
-    for (; it != tc.events.end() && it->sample < upto; ++it) {
-        host::Event e = it->event;
-        e.time = static_cast<std::uint32_t>(std::max<std::int64_t>(at, it->sample + length - pos));
-        held.add(e);
-    }
-    tc.aheadFrom = std::max(tc.aheadFrom, upto);
 }
 
 void rackTimelineEvents(Plan& p, Node& node, NotesFeed& feed, std::int64_t pos,

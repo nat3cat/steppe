@@ -293,7 +293,6 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
         tc.delayAt = 0;
         tc.inputPlayer = -1;
         tc.inputAnchor = INT64_MIN;
-        tc.releaseHeld = false;
     }
     const bool joins = takeJoins(tc, self) && !starting;
     if (joins) tc.chasing.restart();
@@ -307,22 +306,19 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
     if (tc.noteTarget >= 0 && pl.midi) {
         Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
         if (!stageQuarantined(target)) {
-            // What it held ends where its input switched (heard at the switch),
-            // or at a wrap it did not run ahead of.
-            const bool wrapped = tc.releaseHeld && node.inputShift(tc) >= 0;
-            if ((switched && tc.inputPlayer >= 0) || wrapped) {
+            // What it held ends where its input switched (heard at the switch).
+            if (switched && tc.inputPlayer >= 0) {
                 releaseVoices(target, true);
                 tc.held.fill(0);
             }
             // On a playrate plan its first frame reaches back to a new anchor.
-            const ClipWindow from = switched                       ? ClipWindow::Anchor
-                                    : starting || wrapped || joins ? ClipWindow::Here
-                                                                   : ClipWindow::After;
+            const ClipWindow from = switched            ? ClipWindow::Anchor
+                                    : starting || joins ? ClipWindow::Here
+                                                        : ClipWindow::After;
             if (from == ClipWindow::After) mendTake(p, node, tc, pos);
             clipChainMidi(p, node, tc, in, pos, lead, n, target, from);
         }
     }
-    tc.releaseHeld = false;
     tc.inputPlayer = inputPlayer;
     tc.inputAnchor = inputAnchor;
     // Its plug-ins' envelopes, in clip time, on each stage's input side, then
@@ -384,8 +380,7 @@ std::uint32_t untilLeft(const Plan& p, const Node& node, std::int64_t pos,
 }
 
 bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint32_t n,
-                 const host::Transport& transport, const void* self,
-                 const LoopRange* loop) SUPPLE_RT {
+                 const host::Transport& transport, const void* self) SUPPLE_RT {
     if (tc.clipChain) return processClipChain(p, node, tc, pos, n, transport, self);
     for (Stage& st : tc.chain) {
         st.blockEvents.clear();
@@ -399,13 +394,6 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
     };
     // The converters of a playrate plan are to read each of the device's frames.
     if (p.rateEnabled && transport.playing) playItem();
-    // Wrapped early for a loop that is gone before the output reached its
-    // end (the callback's executor takes a loop edit without a locate; the
-    // anticipative one restarts its epoch): a locate here, which also ends
-    // the loop start's notes it took.
-    if (!p.rateEnabled && tc.aheadFrom != INT64_MIN &&
-        !(loop && loop->active() && tc.aheadLoop == std::pair{loop->start, loop->end}))
-        locateTake(p, node, tc, pos, false, false);
     const auto rest = [&] {
         skipModulation(tc.chain);
         tc.active = false;
@@ -429,25 +417,23 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
         tc.chasing.restart();
     }
     if (tc.noteTarget >= 0) {
-        if (tc.releaseHeld) {  // a loop wrap: what is held ends first
-            tc.releaseHeld = false;
-            releaseVoices(tc.chain[static_cast<std::size_t>(tc.noteTarget)], true);
-            tc.held.fill(0);
+        Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
+        const std::int64_t shift = node.inputShift(tc);
+        const double at = mappedAt(p, node.live, pos, shift);
+        // A note is over when its input side has left the note's span.
+        releaseVoices(target, true, true, static_cast<std::int64_t>(at));
+        if (p.rateEnabled) {
+            tc.inputNext = INT64_MIN;
+            mendTake(p, node, tc, pos);
+            rateEvents(p, node.live, streamOf(tc), target, pos, n, shift);
         } else {
-            // A note is over when its input side has left the note's span, which past an early
-            // wrap (unityTakeEvents) is in the next pass.
-            const auto at =
-                static_cast<std::int64_t>(mappedAt(p, node.live, pos, node.itemShift - tc.latency));
-            releaseVoices(tc.chain[static_cast<std::size_t>(tc.noteTarget)], true, true, at);
+            const std::int64_t song = static_cast<std::int64_t>(at) - shift;
+            const bool again = !starting && song < tc.inputNext;
+            tc.inputNext = song + n;
+            if (starting || again) tc.chasing.due = true;
+            mendTake(p, node, tc, pos);
+            unityTakeEvents(p, node.live, tc, target, shift, pos, n, again);
         }
-        mendTake(p, node, tc, pos);
-        if (p.rateEnabled)
-            rateEvents(p, node.live, streamOf(tc),
-                       tc.chain[static_cast<std::size_t>(tc.noteTarget)], pos, n,
-                       node.itemShift - tc.latency);
-        if (!p.rateEnabled)
-            unityTakeEvents(p, node.live, tc, tc.chain[static_cast<std::size_t>(tc.noteTarget)],
-                            node.itemShift - tc.latency, pos, n, loop);
     }
     // What its curves are read at, on the way into the loop's next pass.
     SongClock song = p.songAt(pos - from, true, node.live).after(from);

@@ -586,13 +586,13 @@ void clipChainMidi(const Plan& p, const Node& n, TakeChain& tc, const ClipChainI
                      tl.cycle(tl.phase(pos - n.timelineShift)), from, target, tc.chasing);
         return;
     }
-    // Its input in the next pass of the loop already: where that begins, what it holds ends (its
-    // compiled ids, resolved by prepareNoteIds against what this block started), as a take
-    // chain's does (unityTakeEvents). No block crosses it (untilPasses).
+    // Where a pass of the loop begins at its input, what it holds ends (its compiled ids, resolved
+    // by prepareNoteIds against what this block started), as a take chain's does
+    // (unityTakeEvents). No block crosses it (untilPasses).
     std::int64_t song = 0;
     const LoopFold& fold = p.fold(n.live);
     const bool later = foldInput(fold, pos - n.timelineShift, lead, song);
-    const bool begins = later && fold.begins(pos - n.timelineShift + lead);
+    const bool begins = fold.begins(pos - n.timelineShift + lead);
     InputNotes held(target, tc.chasing);
     if (begins) held.endAll(0);
     L.unanchored = in.unanchored || later;

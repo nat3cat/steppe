@@ -111,7 +111,7 @@ What follows from it:
   (`untilPasses`), so none has to be told of two.
 - Around the loop's end, a take that runs ahead reaches the end early. It ends its notes and takes those of
   the loop's start there, and its effects follow their envelopes from there, so all of it is heard on time in
-  every pass. This needs a loop longer than the take's latency.
+  every pass. A take that is late by several passes runs as many passes ahead.
 
 An effect set to `pdc: ignore` is left out of the solve and really is late. Input effects are outside it; the
 recorder removes their latency from the file.

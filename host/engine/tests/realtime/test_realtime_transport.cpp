@@ -1028,16 +1028,17 @@ TEST_CASE("the metronome and the count-in click with the song where it waits for
     constexpr std::int64_t kFrames = 48000 * 7 / 2;
     // From between two beats into a loop of two, which ends in a click's sound, also where another
     // loop takes over just as it goes back; or a count and beat 1, also where the count's last
-    // click is heard only after the song has begun to play.
-    enum class Way { Loop, LoopChanged, Count, LongWait };
-    for (const Way way : {Way::Loop, Way::LoopChanged, Way::Count, Way::LongWait})
+    // click is heard only after the song has begun to play. The last loop is shorter than the wait.
+    enum class Way { Loop, LoopChanged, Count, LongWait, ShortLoop };
+    for (const Way way : {Way::Loop, Way::LoopChanged, Way::Count, Way::LongWait, Way::ShortLoop})
         for (const double rate : {1.0, 1.25})
             for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
                 if (way == Way::LoopChanged && rate != 1) continue;  // it relocates
                 CAPTURE(int(way));
                 CAPTURE(rate);
                 CAPTURE(options.anticipative);
-                const int effects = way == Way::LongWait ? 20 : 1, wait = 64 * effects;
+                const int effects = way == Way::LongWait || way == Way::ShortLoop ? 20 : 1;
+                const int wait = 64 * effects;
                 const auto clicks = [&](bool late) {
                     model::EditTxn t(model::Session::create(model::Project::linear()), 1);
                     auto project = t.project();
@@ -1060,6 +1061,10 @@ TEST_CASE("the metronome and the count-in click with the song where it waits for
                         engine.playCountIn(48000, 24000, 4);
                     } else if (way == Way::LongWait) {  // longer than a beat
                         engine.playCountIn(4000, 1000, 4);
+                    } else if (way == Way::ShortLoop) {  // around beat 1
+                        engine.setLoop(23900.0 / 48000, 24500.0 / 48000, true);
+                        engine.seek(0.3);
+                        engine.play();
                     } else {
                         const bool changes = way == Way::LoopChanged;
                         engine.setLoop(0.0, changes ? 48064.0 / 48000 : 1.01, true);

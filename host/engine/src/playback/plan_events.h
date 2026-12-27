@@ -102,6 +102,6 @@ double mappedAt(const Plan& p, bool live, std::int64_t device, std::int64_t shif
 void rateEvents(Plan& p, bool live, const TimelineStream& stream, Stage& stage, std::int64_t pos,
                 std::uint32_t frames, std::int64_t shift) SUPPLE_RT;
 void unityTakeEvents(const Plan& p, bool live, TakeChain& tc, Stage& stage, std::int64_t shift,
-                     std::int64_t pos, std::uint32_t n, const LoopRange* loop) SUPPLE_RT;
+                     std::int64_t pos, std::uint32_t n, bool again) SUPPLE_RT;
 
 }  // namespace supple::engine::detail

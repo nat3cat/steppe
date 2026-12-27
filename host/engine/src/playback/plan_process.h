@@ -29,11 +29,9 @@ const Stereo& edgeSignal(const Plan& p, const Edge& e) SUPPLE_RT;
 // must have been processed for this block). The node, its plug-ins included,
 // runs with FTZ/DAZ set; the caller's MXCSR is restored (ADR-0012). `self`:
 // with several executors, only stages whose instance this executor owns are
-// processed (the rest pass through); null: no ownership check. `loop`: the
-// executor's loop (take chains running ahead wrap early in it).
+// processed (the rest pass through); null: no ownership check.
 bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t frames,
-                 const host::Transport& transport, const void* self = nullptr,
-                 const LoopRange* loop = nullptr) SUPPLE_RT;
+                 const host::Transport& transport, const void* self = nullptr) SUPPLE_RT;
 // Audio thread: one block of every node at plan sample `pos`, in order.
 // `playing` false: the transport is stopped — plugins and monitored inputs
 // run, items and MIDI do not play (and `pos` should not advance).

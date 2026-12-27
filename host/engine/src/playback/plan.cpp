@@ -137,54 +137,42 @@ void locateEdge(Edge& edge, bool empties, bool carried) SUPPLE_RT {
         link.preserveDelayOnLocate = false;
     }
 }
-}  // namespace
 
-void locateTake(const Plan& p, Node& n, TakeChain& tc, std::int64_t pos, bool wrap,
-                bool keepPlaying) SUPPLE_RT {
-    // Where its input is, one that runs ahead of the transport at the transport.
-    pos = p.clockAt(pos, std::max<std::int64_t>(0, n.inputShift(tc)), n.live);
-    // A seek (not a wrap, nor a handoff that keeps playing) also takes
-    // the notes between it and the chain's look-ahead (its events run
-    // `latency` early): they are due, and play at once, late, as the
-    // rate path's first window takes them (rateEvents).
-    const std::int64_t ahead = std::min<std::int64_t>(0, n.inputShift(tc));
-    const auto it = std::lower_bound(
-        tc.events.begin(), tc.events.end(), !wrap && !keepPlaying ? pos + ahead : pos,
-        [](const TimedEvent& e, std::int64_t x) { return e.sample < x; });
-    tc.nextEvent = static_cast<std::size_t>(it - tc.events.begin());
-    if (!wrap && !keepPlaying) tc.chasing.restart();
-    for (Automation* a : {&tc.volume, &tc.pan, &tc.mute}) a->cursor = 0;
-    for (Stage& st : tc.chain) {
-        if (!wrap && !keepPlaying) {
-            st.voices.clear();
-            st.sleeping = false;
-            st.levels.restart();
-        }
-        if (!wrap && !st.preserveDryOnLocate) clearStageDelays(st);
-        st.preserveDryOnLocate = false;
+// The envelopes of a chain's or a rack's plug-ins at a locate: each sends its value at once.
+// `endHolds`: a start or a seek ends this executor's own write holds (ADR-0061); a stopped
+// renderer never ran the stage to see the stop. The main thread's hold (`held`) stands until it
+// lets go.
+void resendLanes(std::vector<Stage>& stages, bool endHolds) SUPPLE_RT {
+    for (Stage& st : stages)
         for (ParamLane& ln : st.lanes) {
             ln.curve.cursor = 0;
             ln.lastSent = std::numeric_limits<double>::quiet_NaN();
-            if (!wrap && !keepPlaying) ln.gesture = ln.latched = false;  // see locateNode
+            if (endHolds) ln.gesture = ln.latched = false;
         }
-    }
-    if (wrap) {
-        // Wrapped early (unityTakeEvents): what it held ended there, and
-        // the loop start's notes it took since play on.
-        tc.releaseHeld = tc.aheadFrom == INT64_MIN;
-        if (tc.releaseHeld) tc.chasing.due = true;
-        tc.aheadFrom = INT64_MIN;
-    } else if (!keepPlaying) {  // a seek: fresh at the next entry
+}
+
+// Its events are looked up where its input is (unityTakeEvents, rateEvents).
+void locateTakes(Node& n, bool keepPlaying) SUPPLE_RT {
+    for (TakeChain& tc : n.takeChains) {
+        for (Automation* a : {&tc.volume, &tc.pan, &tc.mute}) a->cursor = 0;
+        for (Stage& st : tc.chain) {
+            if (!keepPlaying) {
+                st.voices.clear();
+                st.sleeping = false;
+                st.levels.restart();
+            }
+            if (!st.preserveDryOnLocate) clearStageDelays(st);
+            st.preserveDryOnLocate = false;
+        }
+        resendLanes(tc.chain, !keepPlaying);
+        if (keepPlaying) continue;
+        // A seek: fresh at the next entry.
+        tc.chasing.restart();
         tc.held.fill(0);
         tc.active = false;
-        tc.aheadFrom = INT64_MIN;
     }
 }
 
-namespace {
-void locateTakes(const Plan& p, Node& n, std::int64_t pos, bool keepPlaying) SUPPLE_RT {
-    for (TakeChain& tc : n.takeChains) locateTake(p, n, tc, pos, false, keepPlaying);
-}
 // A run starts (ADR-0096): the node's next block sends every modulated
 // slot at its first frame. Not on a handoff or an adoption, which continue
 // in place as the grid does.
@@ -199,19 +187,6 @@ void restartModulation(Node& n) SUPPLE_RT {
     restart(n.chain);
     // Its take chains too.
     for (TakeChain& tc : n.takeChains) restart(tc.chain);
-}
-
-// The envelopes of a chain's or a rack's plug-ins at a locate: each sends its value at once.
-// `endHolds`: a start or a seek ends this executor's own write holds (ADR-0061); a stopped
-// renderer never ran the stage to see the stop. The main thread's hold (`held`) stands until it
-// lets go.
-void resendLanes(std::vector<Stage>& stages, bool endHolds) SUPPLE_RT {
-    for (Stage& st : stages)
-        for (ParamLane& ln : st.lanes) {
-            ln.curve.cursor = 0;
-            ln.lastSent = std::numeric_limits<double>::quiet_NaN();
-            if (endHolds) ln.gesture = ln.latched = false;
-        }
 }
 
 // A rack's plug-in stages at a locate, as a chain's: what they hold outside
@@ -264,7 +239,7 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
     const auto empties = [&](std::size_t from, bool preserve) SUPPLE_RT {
         return afresh || (jumps ? !p.nodes[from].heard : !preserve);
     };
-    locateTakes(p, n, pos, !jumps);  // adoption keeps takes playing
+    locateTakes(n, !jumps);  // adoption keeps takes playing
     const std::int64_t at = p.clockAt(pos, n.timelineShift, n.live);
     if (n.rack)
         locateRack(n, at,
@@ -473,12 +448,6 @@ std::int64_t passOn(Plan& p, const LoopRange& loop, std::int64_t pos, std::uint3
     const LoopFold& fold = p.fold(cls == NodeClass::Live);
     const auto begins = [&](std::int64_t shift) SUPPLE_RT { return fold.begins(next - shift); };
     if (std::none_of(p.passShifts.begin(), p.passShifts.end(), begins)) return next;
-    // (A take's notes look after the passes ahead of the transport, and end them here.)
-    for (Node& n : p.nodes)
-        if (inClass(cls, n.live))
-            for (TakeChain& tc : n.takeChains)
-                if (begins(std::max<std::int64_t>(n.inputShift(tc), 0)))
-                    locateTake(p, n, tc, next, true, false);
     beginPasses(p, cls, begins, [&](Node& n) SUPPLE_RT {
         beginPass(p, n, p.clockAt(next, n.timelineShift, n.live));
     });
@@ -832,14 +801,10 @@ void carryMoved(std::vector<Stage>& chain, const std::vector<Stage>& oldChain) S
 void carryTake(const Node& n, TakeChain& tc, const Node& old, TakeChain& otc) SUPPLE_RT {
     tc.active = otc.active;
     tc.held = otc.held;
-    tc.releaseHeld = otc.releaseHeld;
+    // With other latencies its input goes on elsewhere, which is not another pass.
+    if (otc.inputNext != INT64_MIN)
+        tc.inputNext = otc.inputNext + old.inputShift(otc) - n.inputShift(tc);
     tc.chasing.carry(otc.chasing);
-    // Past an early wrap, in the old chain's coordinates: a new latency or
-    // item shift wraps afresh.
-    if (tc.latency == otc.latency && n.itemShift == old.itemShift) {
-        tc.aheadFrom = otc.aheadFrom;
-        tc.aheadLoop = otc.aheadLoop;
-    }
     // A clip chain: what its input last read, and its delay back to the
     // switch while that keeps its length.
     tc.inputPlayer = otc.inputPlayer >= 0 ? tc.player : -1;

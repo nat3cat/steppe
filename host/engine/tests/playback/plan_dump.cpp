@@ -391,11 +391,10 @@ void dumpLevel(Dump& d, std::string_view a, const ItemLevel& level) {
 }
 
 void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
-    [[maybe_unused]] const auto& [item, take, level, start, end, latency, clip, events, nextEvent,
-                                  aheadFrom, aheadLoop, chase, chasing, past, noteTarget, held,
-                                  releaseHeld, chain, volume, pan, mute, buf, more, active,
-                                  clipChain, player, delay, delayAt, inputPlayer, inputAnchor,
-                                  clipReader, clipWarm] = tc;
+    [[maybe_unused]] const auto& [item, take, level, start, end, latency, clip, events, inputNext,
+                                  chase, chasing, past, noteTarget, held, chain, volume, pan, mute,
+                                  buf, more, active, clipChain, player, delay, delayAt, inputPlayer,
+                                  inputAnchor, clipReader, clipWarm] = tc;
     d.put(a, "item", tc.item);
     d.put(a, "take", tc.take);
     d.put(a, "span", std::array{tc.start, tc.end});
