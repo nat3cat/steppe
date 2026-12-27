@@ -239,6 +239,7 @@ void Engine::Impl::cycle(const float* const* in, float* const* out,
         shared_.sync.syncFarewells_.fetch_add(1, std::memory_order_release);
     }
     const double timelineBefore = shared_.played.rtTimeline_.load(std::memory_order_relaxed);
+    const std::int64_t streamBefore = shared_.played.rtStream_.load(std::memory_order_relaxed);
     const auto epochBefore = shared_.played.timelineEpoch_.load(std::memory_order_acquire);
     cycleTransport(in, out, frames);
     // After the project's output, before LTC (runSync) and the hardware
@@ -248,7 +249,7 @@ void Engine::Impl::cycle(const float* const* in, float* const* out,
     if (audition_.mix(beside(out), frames, start_.deviceRate_.load(std::memory_order_relaxed),
                       audible))
         notifyMain();
-    runSync(in, out, frames, timelineBefore, epochBefore, callback().syncPlayed_);
+    runSync(in, out, frames, timelineBefore, streamBefore, epochBefore, callback().syncPlayed_);
     hearPlayer(frames);
     callback().syncDevice_ += frames;
     // The last line, after the audition and LTC and before the hardware MIDI

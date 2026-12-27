@@ -162,8 +162,8 @@ void SyncRuntime::feedLtc(const SyncCycle& c) SUPPLE_RT {
 
 double SyncRuntime::slope(const SyncCycle& c) const SUPPLE_RT {
     if (c.frames == 0) return 1.0 / sampleRate_;
-    const double run = c.wrapped ? (c.loopEnd - c.timelineStart) + (c.timelineEnd - c.loopStart)
-                                 : c.timelineEnd - c.timelineStart;
+    const double run =
+        c.timelineEnd - c.timelineStart + static_cast<double>(c.wraps) * (c.loopEnd - c.loopStart);
     return run > 0.0 ? run / c.frames : 1.0 / sampleRate_;
 }
 
@@ -183,24 +183,16 @@ void SyncRuntime::remember(const SyncCycle& c) SUPPLE_RT {
         spanHead_ = (spanHead_ + 1) % spans_.size();
         spanCount_ = std::min(spanCount_ + 1, spans_.size());
     };
-    loopActive_ = c.loopActive;
-    loopStart_ = c.loopStart;
-    loopEnd_ = c.loopEnd;
-    if (!c.playing) {  // where it stands
+    if (!c.playing)  // where it stands
         push({c.device, c.frames, c.timelineEnd, 0.0, false});
-        return;
-    }
-    const double k = slope(c);
-    if (!c.wrapped) {
-        push({c.device, c.frames, c.timelineStart, k, true});
-        return;
-    }
-    // Split at the wrap: the frames that reached the loop's end, then the rest.
-    const auto before = std::clamp<std::int64_t>(std::llround((c.loopEnd - c.timelineStart) / k), 0,
-                                                 static_cast<std::int64_t>(c.frames));
-    push({c.device, before, c.timelineStart, k, true});
-    push({c.device + before, c.frames - before, c.loopStart, k, true});
+    else if (c.loopActive)
+        push({c.device, c.frames, c.timelineStart, slope(c), true, c.loopStart, c.loopEnd});
+    else
+        push({c.device, c.frames, c.timelineStart, slope(c), true});
 }
+
+// Less than this part of a frame past a boundary is what adding seconds up has lost of it.
+constexpr double kFrameSlack = 1e-3;
 
 template <typename Visit>
 void SyncRuntime::pieces(std::int64_t from, std::int64_t to, Visit&& visit) const SUPPLE_RT {
@@ -213,6 +205,30 @@ void SyncRuntime::pieces(std::int64_t from, std::int64_t to, Visit&& visit) cons
         visit(Piece{at, until - at, 0.0, 0.0, false, false});
         at = until;
     };
+    // What `s` plays from `at` on, or would if it went on: around its loop as the transport.
+    auto run = [&](const Span& s, std::int64_t until) {
+        const double length = s.loopEnd - s.loopStart;
+        const bool loops = s.playing && s.slope > 0.0 && length > 0.0 && s.start < s.loopEnd;
+        while (at < until) {
+            const double gone = s.slope * static_cast<double>(at - s.device);
+            double start = s.start + gone;
+            std::int64_t end = until;
+            if (loops) {
+                // The first frame of a pass is the first at the loop's end or past it, but for what
+                // the seconds have lost of it.
+                const double toEnd = s.loopEnd - s.start;
+                const double passes =
+                    std::floor((gone - toEnd) / length + 1.0 + kFrameSlack * s.slope / length);
+                start -= std::max(passes, 0.0) * length;
+                const double rest = (s.loopEnd - start) / s.slope;
+                end = std::min(
+                    until, at + std::max<std::int64_t>(
+                                    1, static_cast<std::int64_t>(std::ceil(rest - kFrameSlack))));
+            }
+            visit(Piece{at, end - at, start, s.slope, s.playing, true});
+            at = end;
+        }
+    };
     std::size_t first = spanCount_;
     while (first > 0 && span(first - 1).device > from) --first;
     if (first > 0) --first;
@@ -222,39 +238,11 @@ void SyncRuntime::pieces(std::int64_t from, std::int64_t to, Visit&& visit) cons
         if (end <= at) continue;
         if (s.device >= to) break;
         unknown(std::min(s.device, to));  // before the oldest span kept
-        visit(Piece{at, end - at, s.start + s.slope * static_cast<double>(at - s.device), s.slope,
-                    s.playing, true});
-        at = end;
+        run(s, end);
     }
     if (at >= to) return;
-    if (spanCount_ == 0) {
-        unknown(to);
-        return;
-    }
-    // Beyond the newest span (a negative delay): predicted at its speed,
-    // wrapping at the loop's end as the transport will.
-    const Span& last = span(spanCount_ - 1);
-    double position = last.start + last.slope * static_cast<double>(at - last.device);
-    if (!last.playing) {
-        visit(Piece{at, to - at, last.start, 0.0, false, true});
-        return;
-    }
-    const double length = loopEnd_ - loopStart_;
-    const bool loops = loopActive_ && length > 0.0 && last.slope > 0.0;
-    for (int guard = 0; at < to && guard < 64; ++guard) {
-        if (loops && position >= loopEnd_)
-            position = loopStart_ + std::fmod(position - loopStart_, length);
-        std::int64_t end = to;
-        if (loops) {
-            const auto reach =
-                static_cast<std::int64_t>(std::ceil((loopEnd_ - position) / last.slope));
-            end = std::min(to, at + std::max<std::int64_t>(reach, 1));
-        }
-        visit(Piece{at, end - at, position, last.slope, true, true});
-        position += last.slope * static_cast<double>(end - at);
-        at = end;
-    }
-    if (at < to) visit(Piece{at, to - at, position, last.slope, true, true});
+    if (spanCount_ == 0) return unknown(to);
+    run(span(spanCount_ - 1), to);  // beyond the newest (a negative delay): predicted
 }
 
 void SyncRuntime::writeLtc(const SyncCycle& c) SUPPLE_RT {
@@ -363,19 +351,21 @@ void SyncRuntime::emit(std::size_t index, const SyncOutput& out, const Piece& pi
     const BeatMap beats(seconds, a, piece.start, piece.slope, map);
     const bool jump = p.known && std::abs(piece.start - p.expected) > kJumpSeconds;
     const std::size_t mark = events.size();
+    // What is on the edge is the next piece's: at a loop's end, the clock of its start.
+    const double end = b - kFrameSlack;
     if (clocks) {
         if (!p.clock.running())
             p.clock.start(a, beats, events);
         else if (jump)
             p.clock.locate(a, beats, events);
-        p.clock.run(a, b, beats, events);
+        p.clock.run(a, end, beats, events);
     }
     if (out.mtc) {
         if (!p.mtc.running())
             p.mtc.start(a, seconds, events);
         else if (jump)
             p.mtc.locate(a, seconds, events);
-        p.mtc.run(a, b, seconds, events);
+        p.mtc.run(a, end, seconds, events);
     }
     for (std::size_t i = events.size(); i > mark; --i)
         if (events.events()[i - 1].size == 1 && events.events()[i - 1].bytes[0] == 0xF8) {
@@ -575,7 +565,7 @@ bool SyncRuntime::process(const SyncCycle& c) SUPPLE_RT {
     const double processedSpeed = c.playing && c.frames > 0 ? slope(c) * sampleRate_ : 0.0;
     // At a loop wrap, as if the cycle had played up to its end from the start.
     const double processed =
-        c.wrapped ? c.timelineEnd - slope(c) * static_cast<double>(c.frames) : c.timelineStart;
+        c.wraps > 0 ? c.timelineEnd - slope(c) * static_cast<double>(c.frames) : c.timelineStart;
     const double heard = processed - static_cast<double>(c.outputLatency) / sampleRate_ *
                                          std::max(processedSpeed, 0.0);
     const bool chasing =

@@ -240,7 +240,8 @@ struct Engine::Impl {
     // External sync: the runtime the main thread published, the one the
     // callback adopted, every one the main thread still owns.
     void runSync(const float* const* in, float* const* out, std::uint32_t frames,
-                 double timelineBefore, std::uint64_t epochBefore, bool playingBefore) SUPPLE_RT;
+                 double timelineBefore, std::int64_t streamBefore, std::uint64_t epochBefore,
+                 bool playingBefore) SUPPLE_RT;
     void publishSyncStatus(const SyncStatus& status) SUPPLE_RT;
     Status startSync();            // main thread: a runtime for the running device
     void sayFarewell() SUPPLE_RT;  // audio thread: the current runtime's

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <type_traits>
 
@@ -25,8 +26,8 @@ void Engine::Impl::sayFarewell() SUPPLE_RT {
 // its channel after the masters are written, and the tracker sees the
 // timeline this cycle played.
 void Engine::Impl::runSync(const float* const* in, float* const* out, std::uint32_t frames,
-                           double timelineBefore, std::uint64_t epochBefore,
-                           bool playingBefore) SUPPLE_RT {
+                           double timelineBefore, std::int64_t streamBefore,
+                           std::uint64_t epochBefore, bool playingBefore) SUPPLE_RT {
     detail::SyncRuntime* rt = callback().syncRt_;
     if (!rt) return;
     const double rate = start_.deviceRate_.load(std::memory_order_relaxed);
@@ -37,15 +38,23 @@ void Engine::Impl::runSync(const float* const* in, float* const* out, std::uint3
         callback().xport_.want && !shared_.count.counting_.load(std::memory_order_relaxed) &&
         epochAfter == callback().rtEpoch_ && (after != timelineBefore || epochAfter != epochBefore);
     double before = timelineBefore;
-    // A loop wrap inside the cycle: the timeline ran from `before` to the
-    // loop's end, then from its start to `after`. (That loop's: another may have
-    // been taken since, within the cycle.)
+    // Wraps inside the cycle: the timeline ran from `before` to the loop's end, and
+    // so often from its start on, that all of it is as long as the song that was
+    // played. (That loop's: another may have been taken since, within the cycle.)
     const LoopRange& last = callback().wrapLoop_;
-    const bool wrapped = playing && playingBefore && epochAfter == epochBefore && after < before &&
-                         last.active() && before <= static_cast<double>(last.end) &&
-                         after >= static_cast<double>(last.start);
-    const LoopRange& loop = wrapped ? last : callback().loopC_;
-    if (!wrapped && (!playingBefore || epochAfter != epochBefore || !(after >= before)))
+    const bool goesOn = playing && playingBefore && epochAfter == epochBefore;
+    std::int64_t wraps = 0;
+    if (goesOn && last.active() && before <= static_cast<double>(last.end) &&
+        after >= static_cast<double>(last.start)) {
+        const std::int64_t stream = shared_.played.rtStream_.load(std::memory_order_relaxed);
+        const double song = static_cast<double>(stream - streamBefore) *
+                            shared_.played.effectivePlayrate_.load(std::memory_order_relaxed);
+        wraps = std::max<std::int64_t>(
+            std::llround((song - (after - before)) / static_cast<double>(last.end - last.start)),
+            after < before ? 1 : 0);
+    }
+    const LoopRange& loop = wraps > 0 ? last : callback().loopC_;
+    if (wraps == 0 && (!goesOn || !(after >= before)))
         before = after - static_cast<double>(frames);  // a start or seek
     detail::SyncCycle c;
     c.in = in;
@@ -58,7 +67,7 @@ void Engine::Impl::runSync(const float* const* in, float* const* out, std::uint3
     c.playing = playing;
     c.timelineStart = playing ? before / rate : after / rate;
     c.timelineEnd = after / rate;
-    c.wrapped = wrapped;
+    c.wraps = wraps;
     c.loopActive = loop.active();
     c.loopStart = static_cast<double>(loop.start) / rate;
     c.loopEnd = static_cast<double>(loop.end) / rate;

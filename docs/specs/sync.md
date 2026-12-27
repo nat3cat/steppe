@@ -103,10 +103,10 @@ if it is one of the two, else the measured length of two seconds. Drop-frame is 
 
 ## Leading
 
-**The runtime remembers what it processed,** as spans of device frames with their song position and speed, two at a loop
-wrap. For what leaves now it reads the spans one latency back. A port that plays later than the audio needs more delay, and
-one that plays earlier less; if that goes below zero, [all audio waits](midi.md#to-a-device). LTC goes into the audio
-output, so the device delays both.
+**The runtime remembers what it processed,** as spans of device frames with their song position, their speed and the loop
+they go round in, as often as it takes. For what leaves now it reads the spans one latency back. A port that plays later
+than the audio needs more delay, and one that plays earlier less; if that goes below zero,
+[all audio waits](midi.md#to-a-device). LTC goes into the audio output, so the device delays both.
 
 **MIDI clock**
 

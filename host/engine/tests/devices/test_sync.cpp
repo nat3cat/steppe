@@ -2050,6 +2050,63 @@ TEST_CASE("midi clock output: a loop changed while the song plays goes out at it
     }
 }
 
+TEST_CASE("sync outputs: a loop shorter than the latency and the device's block sends every pass") {
+    // What goes out is what the device's smallest blocks send, in which no two passes meet.
+    struct Out {
+        std::vector<std::tuple<std::int64_t, std::uint8_t, std::uint8_t, std::uint8_t>> midi;
+        std::vector<float> ltc;
+    };
+    for (const auto& [from, to] : {std::pair{0.5, 0.5 + 2000 / kRate}, {0.52, 0.62}}) {
+        const auto play = [&](bool ahead, std::uint32_t block) {
+            Rig rig(ahead, 4, static_cast<std::int64_t>(kRate * 4), {0, 0}, 0.0, block);
+            rig.latency(40);  // 2560 frames
+            rig.run("midi.outputs.set", R"({"port": "Synth", "clock": true, "transport": true,
+                                            "spp": true, "mtc": true})");
+            rig.run("sync.set", R"({"ltc_output": true, "ltc_output_channel": 3})");
+            auto loop = json::Value::object({{"start_seconds", from}, {"end_seconds", to}});
+            REQUIRE(rig.bus->execute({"transport.loop", loop, kOrigin}));
+            rig.seconds((98304 - double(rig.device)) / kRate);
+            const std::int64_t began = rig.device;
+            rig.run("transport.play", "{}");
+            rig.seconds(1.5);
+            rig.app->stopEngine();
+            // From its Start on, which the renderer may keep waiting for a cycle.
+            const auto sent = sentTo(rig, 0);
+            const auto* start = first(sent, 0xFA, began);
+            REQUIRE(start);
+            const std::int64_t origin = start->frame;
+            constexpr std::int64_t kFrames = 60000;
+            Out out;
+            for (const auto& m : sent)
+                if (m.frame >= origin && m.frame < origin + kFrames)
+                    out.midi.emplace_back(m.frame - origin, m.event.bytes[0], m.event.bytes[1],
+                                          m.event.bytes[2]);
+            const auto& ltc = rig.backend->capture().channels[2];
+            out.ltc.assign(ltc.begin() + origin, ltc.begin() + origin + kFrames);
+            return out;
+        };
+        const Out want = play(false, 64);
+        const auto count = [&](std::uint8_t status) {
+            return std::ranges::count(want.midi, status,
+                                      [](const auto& e) { return std::get<1>(e); });
+        };
+        // Every 1000 frames a clock, also around a loop that ends on one.
+        const auto length = std::llround((to - from) * kRate), ends = std::llround(to * kRate);
+        CHECK(count(0xF2) == (60000 - ends + length - 1) / length);
+        if (from == 0.5) CHECK(count(0xF8) == 60);
+        for (const bool ahead : {false, true}) {
+            CAPTURE(from);
+            CAPTURE(ahead);
+            const Out got = play(ahead, 4096);
+            CHECK(got.midi == want.midi);
+            float most = 0;
+            for (std::size_t i = 0; i < want.ltc.size(); ++i)
+                most = std::max(most, std::abs(got.ltc[i] - want.ltc[i]));
+            CHECK(most < 1e-3f);
+        }
+    }
+}
+
 TEST_CASE("midi clock output: Song Position and Continue from mid-bar, a locate, a count-in") {
     Rig rig(false, 2, static_cast<std::int64_t>(kRate * 10));
     rig.run("midi.outputs.set",

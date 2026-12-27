@@ -38,8 +38,8 @@ struct SyncCycle {
     bool playing = false;     // the transport played (part of) this cycle
     // Timeline seconds the callback processed at the cycle's start and end.
     double timelineStart = 0.0, timelineEnd = 0.0;
-    // The timeline wrapped at the loop's end to its start inside the cycle.
-    bool wrapped = false;
+    // How often the timeline wrapped at the loop's end to its start inside the cycle.
+    std::int64_t wraps = 0;
     bool loopActive = false;  // the transport loops (output predicted ahead wraps too)
     double loopStart = 0.0, loopEnd = 0.0;
     std::int64_t planLatency = 0;  // frames from processing to the device outputs
@@ -114,12 +114,11 @@ class SyncRuntime {
         double start = 0.0;  // timeline seconds at `device`
         double slope = 0.0;  // timeline seconds per frame
         bool playing = false;
+        // The loop it goes round in, as often as it is long; none where they are the same.
+        double loopStart = 0.0, loopEnd = 0.0;
     };
     std::vector<Span> spans_;
     std::size_t spanHead_ = 0, spanCount_ = 0;
-    // The loop of the latest cycle, for output predicted beyond the newest span.
-    bool loopActive_ = false;
-    double loopStart_ = 0.0, loopEnd_ = 0.0;
     // One piece of the timeline, by processed device frame: from the history,
     // or predicted ahead of it at the newest span's speed. `known`: false
     // before the oldest span kept (nothing to tell a receiver).
@@ -131,7 +130,8 @@ class SyncRuntime {
         bool playing = false;
         bool known = true;
     };
-    // Calls visit(Piece) for [from, to), in order.
+    // Calls visit(Piece) for [from, to), in order. A span that goes round in its loop is a piece
+    // for each pass.
     template <typename Visit>
     void pieces(std::int64_t from, std::int64_t to, Visit&& visit) const SUPPLE_RT;
 
