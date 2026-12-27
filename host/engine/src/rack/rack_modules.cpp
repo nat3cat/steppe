@@ -69,28 +69,13 @@ std::shared_ptr<const rack::ModuleType> pluginModuleType() {
         port("out_more", "Out 3+", Signal::Audio, true,
              "Its other channels, one voice each: a surround plug-in's from the third on, then its "
              "further outputs. Unpack separates them.");
-        // Hidden: cables into the plug-in's parameters ride these (rack.md#plug-ins).
         std::vector<sd::ParamModel> params;
-        for (int k = 1; k <= detail::kPluginMods; ++k) {
-            sd::ParamModel p;
-            p.key = "mod_" + std::to_string(k);
-            p.member = p.key;
-            p.id = static_cast<std::uint32_t>(k);
-            p.name = "Mod " + std::to_string(k);
-            p.min = -1;
-            p.max = 1;
-            p.def = 0;
-            p.hidden = true;
-            p.automatable = false;
-            p.description = "A cable into the plug-in's parameters.";
-            params.push_back(std::move(p));
-        }
         // Hidden and off by default: a saved patch plays as it did. On, each
         // voice is its own CLAP note (music-racks.md#play-a-voice-note-by-note).
         {
             sd::ParamModel p;
             p.key = p.member = std::string(detail::kPerVoiceKey);
-            p.id = static_cast<std::uint32_t>(detail::kPluginMods + 1);
+            p.id = 1;
             p.name = "Per voice";
             p.kind = sd::ParamModel::Kind::Toggle;
             p.min = 0;

@@ -4,8 +4,11 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -21,26 +24,33 @@ namespace supple::engine::detail {
 // at key_l/key_r likewise, a plug-in's further channels one voice each in
 // in_more, key_more and out_more; poly pitch and gate cables play notes to an
 // instrument (velocity 0..1).
-// A plugin module's hidden knobs mod_1..mod_32: each cable into one of its
-// plug-in's parameters moves one (rack.md#plug-ins). With every voice's own
-// amounts for all of them, twice over in a grid interval, a block's events
-// still fit what a bridge carries (Instance::kBridgeBlockEvents).
-inline constexpr int kPluginMods = 32;
+// How many cables go into the parameters of one plug-in (rack.md#plug-ins): more than anybody
+// patches, and few enough that a grid point at which all of them move still fits into what a bridge
+// carries, with every voice's notes (Instance::kBridgeBlockEvents).
+inline constexpr std::size_t kPluginCables = 1024;
 // Its ports for the channels past the pair and for the key, after the others (pluginModuleType).
 // The key's come last: a bypassed module passes its first inputs on.
 inline constexpr int kMoreInput = 6, kMoreOutput = 2;
 inline constexpr int kKeyLeft = 7, kKeyRight = 8, kMoreKey = 9;
-// The plugin module's own switch, after its mod_N knobs (music-racks.md#play-a-voice-note-by-note).
+// The plugin module's own switch (music-racks.md#play-a-voice-note-by-note).
 inline constexpr std::string_view kPerVoiceKey = "per_voice";
-inline constexpr int kPerVoiceParam = kPluginMods;
+inline constexpr int kPerVoiceParam = 0;
 // Its note ids: below the engine's routed and bus ids (plan.h).
 inline constexpr std::int32_t kPluginNoteIds = 1 << 30;
 
-// A cable into a plug-in's parameter: its slot (mod_<slot + 1>), the CLAP
-// parameter, and the scale from the slot's -1..1 to the parameter's CLAP range.
+// A plug-in's parameters, in the order of their ids: where in ModMemory each one is.
+struct ModTargets {
+    std::vector<std::uint32_t> ids;
+    bool voices = false;  // a voice can have its own amount of some of them
+    bool operator==(const ModTargets&) const = default;
+};
+
+// A cable into a plug-in's parameter: the CLAP parameter, where it is in ModTargets, and the scale
+// from what the cable carries, -1..1, to the parameter's CLAP range. The module reads it by its
+// place in PluginBinding::mods (rack::HostContext::own).
 struct PluginMod {
-    int slot = 0;
     std::uint32_t param = 0;
+    int target = 0;
     double scale = 0;
     // CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID: per voice, each voice's amount
     // (music-racks.md#play-a-voice-note-by-note); otherwise the first voice's, for the plug-in.
@@ -51,6 +61,69 @@ struct PluginMod {
     bool envelope = false;
     model::Id cable{};
     int lane = -1;
+};
+
+// The amounts that a plugin module has sent to its plug-in's parameters: those of the whole
+// plug-in, and those of each voice. It has a place for every parameter, so that one whose cables
+// are gone is told 0 whatever is patched next. Made on the main thread, with the first plan that
+// has cables into parameters, and handed to the module with it (PluginModule::takeMemory).
+class ModMemory {
+  public:
+    static constexpr int kPlugin = 0;  // whose amounts: the plug-in's, or voice c's at 1 + c
+
+    ModMemory() = default;
+    explicit ModMemory(std::shared_ptr<const ModTargets> targets);
+    const std::shared_ptr<const ModTargets>& targets() const { return targets_; }
+
+    // What the cables want, one after another: several may move one parameter.
+    void want(int target, double amount) SUPPLE_RT;
+    // Brings what `whose` was sent to what is wanted, and forgets that. First 0, once, to every
+    // parameter that nothing moves any more, then each of `order` that changed. A parameter not
+    // sent yet stands at `unmoved`. `send(param, amount)` is false when there was no room; that
+    // amount is tried again at the next update.
+    template <class Send>
+    void update(int whose, std::span<const int> order, double unmoved, Send&& send) SUPPLE_RT {
+        if (whose > voices_) return;
+        double* const sent = sent_.data() + at(whose) * size();
+        for (const int k : active_)
+            if (!wanted_[at(k)].asked && !untold(sent[at(k)]) && send(targets_->ids[at(k)], 0.0))
+                sent[at(k)] = kUntold;
+        for (const int k : order) {
+            const Wanted& want = wanted_[at(k)];
+            if (!want.asked) continue;
+            const double was = untold(sent[at(k)]) ? unmoved : sent[at(k)];
+            if (was != want.amount && send(targets_->ids[at(k)], want.amount))
+                sent[at(k)] = want.amount;
+        }
+        for (const int k : active_) wanted_[at(k)] = {};
+    }
+    // The plug-in did not get what `whose` was sent last: all of it is sent again.
+    void resend(int whose) SUPPLE_RT;
+    // `whose` has been sent nothing: a new note, or a plug-in that has forgotten.
+    void clear(int whose) SUPPLE_RT;
+    // Takes over what `before` holds, of the parameters that are still there. Then only those are
+    // gone through that were sent something, or are asked for again.
+    void carry(ModMemory& before) SUPPLE_RT;
+    void settle() SUPPLE_RT;
+
+    static constexpr double kUnsent = std::numeric_limits<double>::quiet_NaN();
+
+  private:
+    static constexpr double kUntold = std::numeric_limits<double>::infinity();
+    static bool untold(double amount) SUPPLE_RT { return amount == kUntold; }
+    static std::size_t at(int k) SUPPLE_RT { return static_cast<std::size_t>(k); }
+    std::size_t size() const SUPPLE_RT { return wanted_.size(); }
+
+    struct Wanted {
+        double amount = 0;
+        bool asked = false;
+    };
+    std::shared_ptr<const ModTargets> targets_;
+    int voices_ = -1;           // the last that has amounts of its own: -1 without targets
+    std::vector<double> sent_;  // by whose, then by target
+    std::vector<Wanted> wanted_;
+    std::vector<int> active_;  // the targets that were sent something or asked for; room for all
+    std::vector<char> listed_;
 };
 
 class PluginModule;
@@ -65,66 +138,13 @@ struct PluginBinding {
     // What in_more brings and out_more takes, as many as the plug-in has and a cable is there for.
     std::vector<std::vector<float>> more;
     ChainAudio audio() SUPPLE_RT { return {io, more}; }
-    std::array<PluginMod, kPluginMods> mods{};
-    int modCount = 0;
+    std::vector<PluginMod> mods;  // at most kPluginCables
+    std::vector<int> order;       // the targets of those without an envelope, each once
+    std::size_t perNote = 0;      // how many of `order` a voice can have its own amount of
+    // Of `mods`, and the memory for them unless the module has it already.
+    std::shared_ptr<const ModTargets> targets;
+    std::unique_ptr<ModMemory> memory;
     std::string cables;  // those cables as the model has them, for InstancePool::modulationDisabled
-};
-
-// The modulation of a plug-in's parameters, for the whole plug-in or for one
-// of its voices: what its cables ask for, or what was last sent.
-class ModAmounts {
-  public:
-    // Moves `param` by a further `amount`: several cables may move one.
-    void add(std::uint32_t param, double amount) SUPPLE_RT {
-        if (Amount* a = find(param))
-            a->amount += amount;
-        else if (count_ < kPluginMods)
-            amounts_[static_cast<std::size_t>(count_++)] = {param, amount};
-    }
-    // Brings what was sent to `wanted`: 0, once, to a parameter no cable
-    // moves any more, then every amount that changed. A parameter not sent
-    // yet stands at `unmoved`. `send(param, amount)` is false when there was
-    // no room; that amount is tried again at the next update.
-    template <class Send>
-    void update(const ModAmounts& wanted, double unmoved, Send&& send) SUPPLE_RT {
-        for (int k = 0; k < count_;) {
-            Amount& sent = amounts_[static_cast<std::size_t>(k)];
-            if (wanted.find(sent.param) || !send(sent.param, 0.0))
-                ++k;
-            else
-                sent = amounts_[static_cast<std::size_t>(--count_)];
-        }
-        for (int k = 0; k < wanted.count_; ++k) {
-            const Amount& want = wanted.amounts_[static_cast<std::size_t>(k)];
-            Amount* sent = find(want.param);
-            if ((sent ? sent->amount : unmoved) == want.amount) continue;
-            if ((!sent && count_ == kPluginMods) || !send(want.param, want.amount)) continue;
-            if (!sent) sent = &amounts_[static_cast<std::size_t>(count_++)];
-            *sent = want;
-        }
-    }
-    // The plug-in did not get what was sent last: all of it is sent again.
-    void resend() SUPPLE_RT {
-        for (Amount& a : amounts_) a.amount = kUnsent;
-    }
-    static constexpr double kUnsent = std::numeric_limits<double>::quiet_NaN();
-
-  private:
-    struct Amount {
-        std::uint32_t param = 0;
-        double amount = 0;
-    };
-    const Amount* find(std::uint32_t param) const SUPPLE_RT {
-        for (int k = 0; k < count_; ++k)
-            if (amounts_[static_cast<std::size_t>(k)].param == param)
-                return &amounts_[static_cast<std::size_t>(k)];
-        return nullptr;
-    }
-    Amount* find(std::uint32_t param) SUPPLE_RT {
-        return const_cast<Amount*>(std::as_const(*this).find(param));
-    }
-    std::array<Amount, kPluginMods> amounts_{};
-    int count_ = 0;
 };
 
 class PluginModule final : public rack::HostModule {
@@ -138,6 +158,9 @@ class PluginModule final : public rack::HostModule {
     const void* self = nullptr;
     std::int64_t pos = 0;  // the host block's plan sample
     bool failed = false;
+    // Main thread: the parameters of `plugin` for a plan's binding, with memory for them unless the
+    // module has it by now.
+    void giveTargets(const host::Instance& plugin, PluginBinding& to);
 
   private:
     struct Voice {
@@ -146,13 +169,12 @@ class PluginModule final : public rack::HostModule {
         int key = -1;
         // Per voice (music-racks.md#play-a-voice-note-by-note): the note id of the sounding
         // note (-1: none, or a legacy keyed note), and what it was last sent:
-        // its tuning, its pressure and its amounts.
+        // its tuning and its pressure. (Its amounts are in memory_.)
         std::int32_t noteId = -1;
         double tuning = 0, pressure = 0;
         // This note was sent a pressure (so a skipped block resends it, and
         // its cable going sends 0).
         bool pressed = false;
-        ModAmounts amounts{};
     };
     // The module's jacks and its plug-in's stage, for one call.
     struct Block {
@@ -172,11 +194,12 @@ class PluginModule final : public rack::HostModule {
     void watchGates(const Block& b) SUPPLE_RT;
     void startOver(const Block& b) SUPPLE_RT;
     void adoptAddressing(const Block& b) SUPPLE_RT;
+    void takeMemory() SUPPLE_RT;
     void playGates(const Block& b) SUPPLE_RT;
     void strike(Voice& v, int c, int frame, const Block& b) SUPPLE_RT;
     void release(Voice& v, int frame, Stage& stage) SUPPLE_RT;
-    void sendVoice(Voice& v, int c, int frame, const Block& b) SUPPLE_RT;
-    ModAmounts wanted(const Block& b, bool perNote, int frame, int c) const SUPPLE_RT;
+    bool sendVoice(Voice& v, int c, int frame, const Block& b) SUPPLE_RT;
+    void want(const Block& b, bool perNote, int frame, int c) SUPPLE_RT;
     void sendModulation(const Block& b) SUPPLE_RT;
     void moveLanes(const Block& b) SUPPLE_RT;
     bool run(const Block& b) SUPPLE_RT;
@@ -189,7 +212,14 @@ class PluginModule final : public rack::HostModule {
     // sound"): each voice's modulation, tuning and pressure by note id, or
     // by key and for the plug-in as a whole.
     bool perVoice_ = false;
-    ModAmounts sent_;  // to the plug-in as a whole
+    // The voice that is told its amounts first: the one that found no room at the last grid point,
+    // so that each gets its turn when more of them move than a block carries.
+    int firstVoice_ = 0;
+    ModMemory memory_;
+    std::uint64_t memoryFor_ = 0;  // the plan it was last looked at for (Plan::generation)
+    bool modulated_ = false;       // this block: the binding's cables can be played
+    std::atomic<const ModTargets*> held_{nullptr};  // memory_'s, for the main thread
+    std::shared_ptr<const ModTargets> targets_;     // main thread: the last given
     // The plug-in that heard the notes and modulation above, and its reset()
     // count: a replaced or reset plug-in has forgotten them.
     const host::Instance* heard_ = nullptr;

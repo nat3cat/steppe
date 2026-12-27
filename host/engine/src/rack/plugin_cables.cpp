@@ -14,11 +14,11 @@ std::size_t cablesInto(const model::Session& s, model::Id fx) {
 }
 
 Status checkPluginCables(const std::string& fx, std::size_t count, const std::string& path) {
-    if (count <= std::size_t{kPluginMods}) return {};
+    if (count <= kPluginCables) return {};
     return Error(
         "rack.limit",
-        fx + " takes at most " + std::to_string(kPluginMods) + " cables into its parameters", path,
-        "remove one, or sum sources in a mixer module first");
+        fx + " takes at most " + std::to_string(kPluginCables) + " cables into its parameters",
+        path, "remove one, or sum sources in a mixer module first");
 }
 
 }  // namespace supple::engine::detail

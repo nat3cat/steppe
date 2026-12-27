@@ -4,18 +4,30 @@
 
 #include <algorithm>
 #include <cmath>
-#include <span>
+#include <utility>
 
 #include "playback/plan_process.h"
 #include "playback/plan_stage_run.h"
 
 namespace supple::engine::detail {
 
-static_assert(2 * rack::kChannels * (4 + kPluginMods) + kPluginMods <=
-                  int{host::Instance::kBridgeBlockEvents},
-              "two notes for every voice in a block, with all they are sent, cross a bridge");
-
 namespace {
+
+// Room kept for every voice's note-off and note-on: an expression or an amount never crowds out a
+// note.
+constexpr std::size_t kNoteRoom = 2 * std::size_t{rack::kChannels} + 1;
+static_assert(kPluginCables + 2 * std::size_t{rack::kChannels} + kNoteRoom <
+                  std::size_t{host::Instance::kBridgeBlockEvents},
+              "every cable's amount crosses a bridge at one grid point, with every voice's notes, "
+              "tuning and pressure");
+
+// Whether `more` events still fit, with `kept` after them. What a bridge carries bounds every
+// plug-in alike, so that one sounds the same in its own process.
+bool fits(const std::vector<host::Event>& events, std::size_t more, std::size_t kept) SUPPLE_RT {
+    const std::size_t most =
+        std::min<std::size_t>(events.capacity(), host::Instance::kBridgeBlockEvents);
+    return events.size() + more + kept <= most;
+}
 
 bool quarantined(const Stage& stage) SUPPLE_RT {
     return stage.instance && stage.instance->processFault() != host::Instance::ProcessFault::None;
@@ -49,6 +61,98 @@ void readEach(const script::Input& from, std::vector<std::vector<float>>& to,
 
 }  // namespace
 
+// --- what was sent -------------------------------------------------------------------------
+
+ModMemory::ModMemory(std::shared_ptr<const ModTargets> targets)
+    : targets_(std::move(targets)), voices_(targets_->voices ? rack::kChannels : 0) {
+    const std::size_t count = targets_->ids.size();
+    sent_.assign(count * at(voices_ + 1), kUntold);
+    wanted_.assign(count, {});
+    listed_.assign(count, 0);
+    active_.reserve(count);
+}
+
+void ModMemory::want(int target, double amount) SUPPLE_RT {
+    Wanted& w = wanted_[at(target)];
+    w.amount += amount;
+    w.asked = true;
+    if (!std::exchange(listed_[at(target)], char{1})) active_.push_back(target);
+}
+
+void ModMemory::resend(int whose) SUPPLE_RT {
+    if (whose > voices_) return;
+    double* const sent = sent_.data() + at(whose) * size();
+    for (const int k : active_)
+        if (!untold(sent[at(k)])) sent[at(k)] = kUnsent;
+}
+
+void ModMemory::clear(int whose) SUPPLE_RT {
+    if (whose > voices_) return;
+    double* const sent = sent_.data() + at(whose) * size();
+    for (const int k : active_) sent[at(k)] = kUntold;
+}
+
+void ModMemory::carry(ModMemory& before) SUPPLE_RT {
+    if (!before.targets_) return;
+    const auto& ids = targets_->ids;
+    for (const int k : before.active_) {
+        const std::uint32_t id = before.targets_->ids[at(k)];
+        const auto now = std::lower_bound(ids.begin(), ids.end(), id);
+        if (now == ids.end() || *now != id) continue;
+        const auto to = static_cast<std::size_t>(now - ids.begin());
+        for (int whose = 0; whose <= std::min(voices_, before.voices_); ++whose)
+            sent_[at(whose) * size() + to] = before.sent_[at(whose) * before.size() + at(k)];
+        listed_[to] = 1;
+        active_.push_back(static_cast<int>(to));
+    }
+}
+
+void ModMemory::settle() SUPPLE_RT {
+    std::size_t kept = 0;
+    for (const int k : active_) {
+        bool told = false;
+        for (int whose = 0; whose <= voices_ && !told; ++whose)
+            told = !untold(sent_[at(whose) * size() + at(k)]);
+        if (told)
+            active_[kept++] = k;
+        else
+            listed_[at(k)] = 0;
+    }
+    active_.resize(kept);
+}
+
+// --- the module ----------------------------------------------------------------------------
+
+void PluginModule::giveTargets(const host::Instance& plugin, PluginBinding& to) {
+    ModTargets now;
+    for (const auto& info : plugin.params()) {
+        now.ids.push_back(info.id);
+        now.voices |= (info.flags & CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID) != 0;
+    }
+    std::sort(now.ids.begin(), now.ids.end());
+    now.ids.erase(std::unique(now.ids.begin(), now.ids.end()), now.ids.end());
+    if (!targets_ || *targets_ != now)
+        targets_ = std::make_shared<const ModTargets>(std::move(now));
+    to.targets = targets_;
+    // A plan that never plays takes its memory with it, so the audio thread says what it has.
+    if (held_.load(std::memory_order_acquire) != targets_.get())
+        to.memory = std::make_unique<ModMemory>(targets_);
+}
+
+// The module outlives its plans. What it has told the plug-in goes into the memory of the first one
+// whose cables it has none for yet, and that plan frees the old.
+void PluginModule::takeMemory() SUPPLE_RT {
+    PluginBinding& b = *binding;
+    if (b.targets && b.targets != memory_.targets() && b.memory &&
+        b.memory->targets() == b.targets) {
+        b.memory->carry(memory_);
+        std::swap(memory_, *b.memory);
+        held_.store(memory_.targets().get(), std::memory_order_release);
+    }
+    if (std::exchange(memoryFor_, plan->generation) != plan->generation) memory_.settle();
+    modulated_ = !b.order.empty() && b.targets == memory_.targets();
+}
+
 void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
     rack::Instance& in = *ctx.instance;
     for (int k = 0; k <= kMoreOutput; ++k) in.outputMember(k).setChannels(1);
@@ -70,6 +174,7 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
                   .moreKey = in.inputMember(kMoreKey),
                   .onGrid = ((ctx.position % rack::kGrid) + rack::kGrid) % rack::kGrid == 0};
     readAudio(b);
+    takeMemory();
     b.stage.blockEvents.clear();
     if (!available(b.stage)) {
         // The stage's compensated bypass delivers no events, so the gates are
@@ -182,11 +287,15 @@ void PluginModule::adoptAddressing(const Block& b) SUPPLE_RT {
 void PluginModule::playGates(const Block& b) SUPPLE_RT {
     const auto& events = b.stage.blockEvents;
     const int voices = std::min(b.gate.channels(), rack::kChannels);
-    if (b.onGrid)
-        for (int c = 0; c < voices; ++c) {
+    if (b.onGrid) {
+        const int first = std::exchange(firstVoice_, 0);
+        for (int k = 0; k < voices; ++k) {
+            const int c = (first + k) % voices;
             Voice& v = voices_[static_cast<std::size_t>(c)];
-            if (v.key >= 0 && !v.pending) sendVoice(v, c, 0, b);
+            if (v.key >= 0 && !v.pending && !sendVoice(v, c, 0, b) && firstVoice_ == 0)
+                firstVoice_ = c;
         }
+    }
     for (int c = 0; c < voices; ++c) {
         Voice& v = voices_[static_cast<std::size_t>(c)];
         for (int i = 0; i < b.ctx.frames; ++i) {
@@ -235,20 +344,21 @@ void PluginModule::strike(Voice& v, int c, int frame, const Block& b) SUPPLE_RT 
     b.stage.blockEvents.push_back(on);
     // A new note starts neutral: no tuning, pressure or amounts.
     v = {.high = true, .key = on.key, .noteId = on.noteId};
+    memory_.clear(1 + c);
     sendVoice(v, c, frame, b);
 }
 
 // Voice c's pressure (by key when not per voice) and, per voice, its tuning
 // and per-note amounts, each sent when it changed from what the voice last
 // heard, read at `frame`. A full block keeps what it could not send for the
-// next grid point.
-void PluginModule::sendVoice(Voice& v, int c, int frame, const Block& b) SUPPLE_RT {
+// next grid point; false then.
+bool PluginModule::sendVoice(Voice& v, int c, int frame, const Block& b) SUPPLE_RT {
     auto& events = b.stage.blockEvents;
-    // Room kept for every voice's note-off and note-on: an expression or an
-    // amount never crowds out a note.
-    const std::size_t room = 2 * static_cast<std::size_t>(rack::kChannels) + 1;
+    // Notes come first, and what moves the whole plug-in.
+    const std::size_t kept = kNoteRoom + binding->order.size() - (perVoice_ ? binding->perNote : 0);
+    bool all = true;
     auto push = [&](host::Event::Kind kind, std::uint32_t id, double value) {
-        if (events.size() + room > events.capacity()) return false;
+        if (!fits(events, 0, kept)) return all = false;
         host::Event e;
         e.kind = kind;
         e.time = static_cast<std::uint32_t>(frame);
@@ -271,56 +381,58 @@ void PluginModule::sendVoice(Voice& v, int c, int frame, const Block& b) SUPPLE_
         v.pressure = pressure;
         v.pressed = true;
     }
-    if (!perVoice_ || v.noteId < 0) return;
+    if (!perVoice_ || v.noteId < 0) return all;
     // The pitch past the key it struck, in semitones (CLAP's tuning range).
     const double tuning = std::clamp(60.0 + 12.0 * b.pitch[c][frame] - v.key, -120.0, 120.0);
     if (tuning != v.tuning && push(Kind::NoteExpression, CLAP_NOTE_EXPRESSION_TUNING, tuning))
         v.tuning = tuning;
     // A new note starts at 0: nothing to send for a 0.
-    v.amounts.update(wanted(b, true, frame, c), 0.0, [&](std::uint32_t param, double amount) {
+    want(b, true, frame, c);
+    memory_.update(1 + c, binding->order, 0.0, [&](std::uint32_t param, double amount) {
         return push(Kind::ParamMod, param, amount);
     });
+    return all;
 }
 
 // The amounts the cables into the plug-in's parameters ask for, at `frame` of
 // channel `c`: the parameters each voice takes for itself, or the rest.
-ModAmounts PluginModule::wanted(const Block& b, bool perNote, int frame, int c) const SUPPLE_RT {
-    ModAmounts amounts;
-    for (int k = 0; k < binding->modCount; ++k) {
-        const PluginMod& m = binding->mods[static_cast<std::size_t>(k)];
+void PluginModule::want(const Block& b, bool perNote, int frame, int c) SUPPLE_RT {
+    if (!modulated_ || (perNote && binding->perNote == 0)) return;
+    for (std::size_t k = 0; k < binding->mods.size(); ++k) {
+        const PluginMod& m = binding->mods[k];
         if (!m.envelope && (perVoice_ && m.perNote) == perNote)
-            amounts.add(m.param, b.ctx.instance->paramMember(m.slot).at(frame, c) * m.scale);
+            memory_.want(m.target, b.ctx.own(static_cast<int>(k), frame, c) * m.scale);
     }
-    return amounts;
 }
 
 // The plug-in's own modulation, at the block's start.
 void PluginModule::sendModulation(const Block& b) SUPPLE_RT {
-    sent_.update(wanted(b, false, 0, 0), ModAmounts::kUnsent,
-                 [&](std::uint32_t param, double amount) {
-                     auto& events = b.stage.blockEvents;
-                     if (events.size() >= events.capacity()) return false;
-                     host::Event e;
-                     e.kind = host::Event::Kind::ParamMod;
-                     e.time = 0;
-                     e.paramId = param;
-                     e.value = amount;
-                     events.push_back(e);
-                     return true;
-                 });
+    want(b, false, 0, 0);
+    memory_.update(ModMemory::kPlugin, binding->order, ModMemory::kUnsent,
+                   [&](std::uint32_t param, double amount) {
+                       auto& events = b.stage.blockEvents;
+                       if (!fits(events, 1, 0)) return false;
+                       host::Event e;
+                       e.kind = host::Event::Kind::ParamMod;
+                       e.time = 0;
+                       e.paramId = param;
+                       e.value = amount;
+                       events.push_back(e);
+                       return true;
+                   });
 }
 
 // What the cables add to the envelopes that carry them, for the lanes to send (automateStage). A
 // plug-in new to the module hears its first value with the amount in it, on the grid or not.
 void PluginModule::moveLanes(const Block& b) SUPPLE_RT {
-    const auto mods = std::span(binding->mods).first(static_cast<std::size_t>(binding->modCount));
+    const auto& mods = binding->mods;
     auto& lanes = b.stage.lanes;
     for (const PluginMod& m : mods)
         if (m.lane >= 0) lanes[static_cast<std::size_t>(m.lane)].modSum = 0.0;
-    for (const PluginMod& m : mods)
-        if (m.lane >= 0)
+    for (std::size_t k = 0; k < mods.size(); ++k)
+        if (const PluginMod& m = mods[k]; m.lane >= 0)
             lanes[static_cast<std::size_t>(m.lane)].modSum +=
-                b.ctx.instance->paramMember(m.slot).at(0, 0) * m.scale;
+                b.ctx.own(static_cast<int>(k), 0, 0) * m.scale;
     for (const PluginMod& m : mods)
         if (m.lane >= 0) {
             const ParamLane& lane = lanes[static_cast<std::size_t>(m.lane)];
@@ -343,11 +455,12 @@ void PluginModule::settle(const Stage& stage) SUPPLE_RT {
     if (quarantined(stage)) {
         forget();
     } else if (!stage.processed && !stage.blockEvents.empty()) {
-        sent_.resend();
-        for (Voice& v : voices_) {
-            v.tuning = ModAmounts::kUnsent;
-            if (v.pressed) v.pressure = ModAmounts::kUnsent;
-            v.amounts.resend();
+        memory_.resend(ModMemory::kPlugin);
+        for (int c = 0; c < rack::kChannels; ++c) {
+            Voice& v = voices_[static_cast<std::size_t>(c)];
+            v.tuning = ModMemory::kUnsent;
+            if (v.pressed) v.pressure = ModMemory::kUnsent;
+            memory_.resend(1 + c);
         }
     }
 }
@@ -355,7 +468,7 @@ void PluginModule::settle(const Stage& stage) SUPPLE_RT {
 // Nothing the plug-in heard from us holds: the next one hears it all.
 void PluginModule::forget() SUPPLE_RT {
     voices_ = {};
-    sent_ = {};
+    for (int whose = 0; whose <= rack::kChannels; ++whose) memory_.clear(whose);
     heard_ = nullptr;
     heardResets_ = 0;
 }

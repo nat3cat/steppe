@@ -37,8 +37,8 @@ delete its line.
 
 ## Racks and modulation
 
-- Up to 32 cables reach one plug-in's parameters. A parameter the plug-in cannot
-  modulate per note, as in every VST3, follows the first voice.
+- A cable into a parameter that the plug-in cannot modulate per note, as in every
+  VST3, follows the first voice.
 - A voice inside a rack has no words on the piano roll, since gates play it. Put
   it on the track to use them; **Try a word…** says so.
 
