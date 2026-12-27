@@ -36,9 +36,10 @@ struct NotesFeed {
     std::optional<Id> source;
     std::vector<TimedEvent> events;  // plan samples at the rack's input, sorted
     std::size_t next = 0;
-    ChaseIndex chase;    // over its events
-    ChaseState chasing;  // the starts of what its source track plays
-    StreamPast past;     // and what an edit changed of its controllers
+    ChaseIndex chase;            // over its events
+    ChaseState chasing;          // the starts of what its source track plays
+    StreamPast past;             // and what an edit changed of its controllers
+    std::vector<int> heldNotes;  // of an edited song, for the module; reserved
     PlayerControls controls{true};
     OwnControllers ownControls;
     RestingControllers::Marks left{};  // as Node::midiLeft

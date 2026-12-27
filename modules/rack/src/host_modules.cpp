@@ -418,11 +418,13 @@ void Notes::playStacked(int mode) {
     v.noteId = chosen.noteId;
 }
 
-// Lets go of a held key; without a note id, of its first note.
+// Lets go of a held key; without a note id, of its first note. An id alone names a note: an edit of
+// the harmony may have moved its note-off to another key.
 bool Notes::unstack(int key, std::uint64_t source, std::optional<int> noteId) {
     const auto end = stack_.begin() + stacked_;
+    const bool named = noteId && *noteId >= 0;
     const auto at = std::find_if(stack_.begin(), end, [&](const Voice& v) {
-        return v.key == key && v.source == source && (!noteId || v.noteId == *noteId);
+        return (named || v.key == key) && v.source == source && (!noteId || v.noteId == *noteId);
     });
     if (at == end) return false;
     std::copy(at + 1, end, at);
@@ -491,8 +493,22 @@ void Notes::off(int key, int mode, std::uint64_t source, int noteId) {
         return;
     }
     for (Voice& v : voice_)
-        if (v.key == key && v.held && v.source == source && (noteId < 0 || v.noteId == noteId))
+        if (v.held && v.source == source && (noteId < 0 ? v.key == key : v.noteId == noteId))
             release(v);
+}
+
+void Notes::endOthers(std::span<const int> notes) SUPPLE_RT {
+    const auto gone = [&](const Voice& v) SUPPLE_RT {
+        return v.source == 0 && std::find(notes.begin(), notes.end(), v.noteId) == notes.end();
+    };
+    if (lastMode_ >= 3) {
+        for (int i = stacked_; i-- > 0;)
+            if (const Voice v = stack_[static_cast<std::size_t>(i)]; gone(v))
+                off(v.key, lastMode_, v.source, v.noteId);
+        return;
+    }
+    for (Voice& v : voice_)
+        if (v.held && gone(v)) release(v);
 }
 
 void Notes::handle(const MidiEvent& e, int voices, int mode) {
@@ -509,8 +525,16 @@ void Notes::handle(const MidiEvent& e, int voices, int mode) {
     } else if (type == 0x80 || type == 0x90) {
         off(key, mode, e.source, e.noteId);
     } else if (type == 0xA0) {
+        // By its key, or where its note has kept another through an edit, by its id.
+        const auto holds = [&](const Voice& v) {
+            return v.source == e.source && (v.held || v.sustained);
+        };
+        const bool named =
+            e.noteId >= 0 && std::any_of(voice_.begin(), voice_.end(), [&](const Voice& v) {
+                return holds(v) && v.noteId == e.noteId && v.key != key;
+            });
         for (Voice& v : voice_)
-            if (v.key == key && v.source == e.source && (v.held || v.sustained))
+            if (holds(v) && (named ? v.noteId == e.noteId : v.key == key))
                 v.pressure = (e.data2 & 0x7F) / 127.0;
     } else if (type == 0xB0) {
         if (key == 1) {

@@ -15,7 +15,8 @@ using namespace chase_fixture;
 // the bend, and the mod wheel. (Keys an octave apart and a bend of half an octave, so that sums are
 // exact in any order.) `delayed`: an effect with 64 frames of latency on another channel makes the
 // rack wait for it. `sent`: the notes are another channel's, and reach Notes by a send.
-model::Session rackSession(double rate, bool triggers, bool delayed, bool sent = false) {
+model::Session rackSession(double rate, bool triggers, bool delayed, bool sent = false,
+                           const std::string& mode = "rotate") {
     auto project = model::Project::linear();
     project.playrate = {rate, false};
     model::EditTxn t(model::Session::create(project), 1);
@@ -24,7 +25,7 @@ model::Session rackSession(double rate, bool triggers, bool delayed, bool sent =
         engine_fixture::addFx(t, engine_fixture::addChannel(t),
                               engine_fixture::fxOf("com.suppleaudio.test.gain", true));
     const Id rack = t.create(model::Rack{channel, ""});
-    const auto module = [&](std::string type, const char* params = "{}") {
+    const auto module = [&](std::string type, const std::string& params = "{}") {
         model::RackModule m;
         m.rack = rack;
         m.type = std::move(type);
@@ -35,7 +36,8 @@ model::Session rackSession(double rate, bool triggers, bool delayed, bool sent =
     const auto cable = [&](Id from, const char* output, Id to, const char* input) {
         t.create(model::Cable{{from, output}, {to, input}, std::nullopt, ""});
     };
-    const Id notes = module(std::string(model::kNotesModule), R"({"bend_range": 12})");
+    const Id notes = module(std::string(model::kNotesModule),
+                            R"({"bend_range": 12, "mode": ")" + mode + R"("})");
     const Id counted = module("com.suppleaudio.rack.vca"),
              sung = module("com.suppleaudio.rack.vca");
     const Id out = module("com.suppleaudio.rack.out");
@@ -205,6 +207,95 @@ TEST_CASE("racks: an edit leaves Notes the wheel where the song has it") {
         }
 }
 
+TEST_CASE("racks: an edit of the notes leaves those held in Notes to their own ends") {
+    using Notes = std::vector<midi::Note>;
+    const auto edited = [](const model::Session& s, auto&& change) {
+        model::EditTxn t(s, s.version + 1);
+        t.modify<model::MidiSource>(
+            s.midi.begin()->id, [&](model::MidiSource& source) { change(source.sequence.notes); });
+        return t.commit().value();
+    };
+    for (const double rate : {1.0, 1.25})
+        for (const bool sent : {false, true})
+            for (const char* mode : {"rotate", "mono_last"}) {
+                CAPTURE(rate);
+                CAPTURE(sent);
+                CAPTURE(std::string(mode));
+                // One that is held at the edit ends in what is compared.
+                const auto one =
+                    edited(rackSession(rate, false, false, sent, mode), [](Notes& notes) {
+                        notes.insert(notes.begin() + 1, midi::Note{960, 3000, 0, 60, 127, 0});
+                    });
+                // Another comes in ahead of those that are held, and goes again.
+                const auto two = edited(one, [](Notes& notes) {
+                    notes.insert(notes.begin(), midi::Note{0, 200, 0, 36, 127, 0});
+                });
+                becomes(one, two);
+                becomes(two, one);
+                // It is made shorter, to where it hasn't ended yet.
+                const auto shorter = edited(one, [](Notes& notes) { notes[1].length = 2400; });
+                becomes(one, shorter);
+                becomes(shorter, one);
+                // Or to where it has, or it is taken out.
+                becomes(one, edited(one, [](Notes& notes) { notes[1].length = 480; }));
+                becomes(one, edited(one, [](Notes& notes) { notes.erase(notes.begin() + 1); }));
+            }
+}
+
+TEST_CASE("racks: an edit of the harmony leaves the notes held in Notes to their own ends") {
+    // Their gates are compared: they keep their keys.
+    const auto song = [](const char* tonic, double rate) {
+        const auto point = [](const char* key, const char* scale) {
+            return model::ContextPoint{0, model::ContextType::Key, key, scale, {}};
+        };
+        const auto made = rackSession(rate, false, false);
+        model::EditTxn t(made, made.version + 1);
+        t.create(point(tonic, "minor"));
+        t.modify<model::Take>(made.takes.begin()->id, [&](model::Take& take) {
+            take.context = {point("C", "major")};
+            take.follow = model::ClipFollow::Key;
+        });
+        t.modify<model::MidiSource>(made.midi.begin()->id, [](model::MidiSource& source) {
+            auto& notes = source.sequence.notes;
+            notes.insert(notes.begin() + 1, midi::Note{960, 3000, 0, 60, 127, 0});
+        });
+        return t.commit().value();
+    };
+    for (const double rate : {1.0, 1.25}) {
+        CAPTURE(rate);
+        becomes(song("C", rate), song("E", rate), 1);
+    }
+}
+
+TEST_CASE("racks: an edit of a launched clip leaves the notes held in Notes to their own ends") {
+    for (const double rate : {1.0, 1.25}) {
+        CAPTURE(rate);
+        const auto item = rackSession(rate, false, false);
+        model::EditTxn t(item, item.version + 1);
+        model::Clip clip;
+        clip.track = item.items.begin()->value->track;
+        clip.scene = t.create(model::Scene{"A", "", 0});
+        clip.length = item.items.begin()->value->length;
+        clip.takes = item.items.begin()->value->takes;
+        clip.activeTake = item.items.begin()->value->activeTake;
+        t.remove<model::Item>(item.items.begin()->id);
+        const LaunchRequest launch{.track = clip.track, .clip = t.create(clip)};
+        t.modify<model::MidiSource>(item.midi.begin()->id, [](model::MidiSource& source) {
+            auto& notes = source.sequence.notes;
+            notes.insert(notes.begin() + 1, midi::Note{960, 3000, 0, 60, 127, 0});
+        });
+        const auto one = t.commit().value();
+        model::EditTxn more(one, one.version + 1);
+        more.modify<model::MidiSource>(one.midi.begin()->id, [](model::MidiSource& source) {
+            auto& notes = source.sequence.notes;
+            notes.insert(notes.begin(), midi::Note{0, 200, 0, 36, 127, 0});
+        });
+        const auto two = more.commit().value();
+        becomes(one, two, 2, &launch);
+        becomes(two, one, 2, &launch);
+    }
+}
+
 TEST_CASE("racks: each pass of a loop gives Notes the voices held at its start" *
           doctest::description("rt")) {
     // 1.3 s to 2.2 s, a whole number of frames at both rates. At the second one the wrap falls
@@ -250,4 +341,48 @@ TEST_CASE("racks: each pass of a loop gives Notes the voices held at its start" 
                     }
             }
         }
+}
+
+TEST_CASE("racks: a loop's end ends the notes held in Notes through an edit") {
+    for (const double rate : {1.0, 1.25}) {
+        const auto was = rackSession(rate, true, false);
+        model::EditTxn t(was, was.version + 1);
+        t.modify<model::MidiSource>(was.midi.begin()->id, [](model::MidiSource& source) {
+            auto& notes = source.sequence.notes;
+            notes.insert(notes.begin(), midi::Note{0, 200, 0, 36, 127, 0});
+        });
+        const auto is = t.commit().value();
+        const auto want = rendered(is, 1.3, 2.2);
+        const std::int64_t length = rate == 1.0 ? 43200 : 34560, cycles = 4 * length / 256;
+        for (const EngineOptions& options : kBothExecutors) {
+            CAPTURE(rate);
+            CAPTURE(options.anticipative);
+            CAPTURE(options.workers);
+            auto pool = makePool();
+            MediaCache media;
+            DummyBackend backend(keyboard({}, 5 * length));
+            Engine engine(pool, media, withoutDeviceFades(options));
+            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256}).ok());
+            REQUIRE(engine.load(was));
+            REQUIRE(engine.awaitPlan());
+            engine.setLoop(1.3, 2.2, true);
+            engine.seek(1.3);
+            engine.play();
+            runCycles(engine, backend, options, cycles / 8, 256);
+            REQUIRE(engine.load(is));
+            if (rate == 1.0) REQUIRE(engine.awaitPlan());
+            runCycles(engine, backend, options, cycles - cycles / 8, 256);
+            const std::int64_t began =
+                cycles * 256 - EngineTestAccess::playedStream(engine) + engine.outputLatency();
+            CHECK(engine.processErrors() == 0);
+            engine.stop();
+            for (std::int64_t k = 1; k < 3; ++k)
+                for (std::size_t side = 0; side < 2; ++side) {
+                    CAPTURE(k);
+                    CAPTURE(side);
+                    CHECK(firstDifference(backend.capture().channels[side], began + k * length,
+                                          want.audio.channels[side], 0, length) == length);
+                }
+        }
+    }
 }

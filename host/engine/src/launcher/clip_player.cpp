@@ -370,7 +370,6 @@ void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
                                [&](const auto& e) { return e.value->track == *feed.source; });
     if (!feed.follows) return;
     std::int32_t nextId = 0;
-    for (const TimedEvent& e : feed.events) nextId = std::max(nextId, e.event.noteId + 1);
     std::size_t voices = 0, window = 0;
     const double sample = sampleBeats(*s.timeMap, p.rate);
     const double blockBeats =
@@ -391,6 +390,8 @@ void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
         if (src)
             midiEvents(pl, s, clip, e.id, *take, *src, model::noteGain(clip.gainDb, *take), sample,
                        nextId);
+        NoteNames names;
+        for (ClipEvent& ev : pl.events) names.name(ev.event, ev.origin);
         pl.chase = chaseIndexOf(pl.events);
         // The feed takes the notes as the track sounds them: the same tables
         // as its player (compileClipPlayers, which warns of the budget).
@@ -404,6 +405,7 @@ void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
     std::size_t most = 0;
     for (const ClipPlayer& pl : feed.players) most = std::max(most, pl.chase.most());
     feed.past.reserve(feed.chase.most() + 2 * most);
+    feed.heldNotes.reserve(feed.chase.most() + 2 * most);
     feed.clipEvents.reserve(window + 1 + starts);
     feed.block.reserve(feed.block.capacity() + window + 1 + starts);
     if (p.rateEnabled) {  // the playrate path plays them through its stage (feedRateMidi)

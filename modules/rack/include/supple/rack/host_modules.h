@@ -161,6 +161,9 @@ class Notes final : public HostModule {
         }
     }
     void endSource(std::uint64_t source) SUPPLE_RT;
+    // The timeline was edited: its held notes that aren't among `notes`, by
+    // their ids, end as by their note-offs. The others wait for theirs.
+    void endOthers(std::span<const int> notes) SUPPLE_RT;
     // endSource() where the source goes on elsewhere at once while other notes
     // play on: a voice it leaves drops its gate for a frame, so that what
     // plays on it next, a new note or in the mono modes one that was held

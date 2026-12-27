@@ -455,10 +455,11 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
     for (std::size_t i = 0; i < r.notes.size(); ++i) {
         const NotesFeed& f = r.notes[i];
         [[maybe_unused]] const auto& [fnotes, id, routes, source, events, next, chase, chasing,
-                                      past, controls, ownControls, left, midiStage, block,
-                                      sortScratch, order, device, ports, sourceDevice, sourcePorts,
-                                      fromChannel, toChannel, sourceAuto, liveGeneration, launch,
-                                      players, clipEvents, follows, releaseHeld, launchFresh] = f;
+                                      past, heldNotes, controls, ownControls, left, midiStage,
+                                      block, sortScratch, order, device, ports, sourceDevice,
+                                      sourcePorts, fromChannel, toChannel, sourceAuto,
+                                      liveGeneration, launch, players, clipEvents, follows,
+                                      releaseHeld, launchFresh] = f;
         const auto fa = at(a, "notes", i);
         d.put(fa, "id", f.id);
         d.put(fa, "routes", f.routes);

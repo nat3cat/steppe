@@ -1084,6 +1084,52 @@ TEST_CASE("rack: Notes keeps equal-pitch MIDI sources independent in every alloc
     }
 }
 
+TEST_CASE("rack: Notes knows a note held through an edit of the song by its id") {
+    for (int mode = 0; mode < 6; ++mode) {
+        CAPTURE(mode);
+        auto notes = host::make(host::notesType(), Instance::Setup{});
+        notes->setParam(1, mode);
+        Patch patch;
+        patch.modules = {{1, notes.get(), false, {}}};
+        auto schedule = Schedule::build(patch);
+        REQUIRE(schedule);
+        auto* module = static_cast<host::Notes*>(notes->host());
+        const auto sum = [&](int port) {
+            double total = 0;
+            for (int voice = 0; voice < schedule->outputChannels(0, port); ++voice)
+                total += schedule->output(0, port)[voice * kGrid + kGrid - 1];
+            return total;
+        };
+        const bool mono = mode >= 3;
+        // Two notes of the song and a player's between them.
+        const std::array<host::MidiEvent, 3> struck{{{0, 0x90, 60, 100, false, 0, 5},
+                                                     {1, 0x90, 48, 100, true, 1},
+                                                     {2, 0x90, 62, 100, false, 0, 6}}};
+        FixedClock clock;
+        module->bind(struck);
+        schedule->process(0, kGrid, clock);
+        CHECK(sum(1) == (mono ? 1 : 3));
+        // The song has the second one still.
+        module->endOthers(std::array{6});
+        module->bind({});
+        schedule->process(kGrid, kGrid, clock);
+        CHECK(sum(1) == (mono ? 1 : 2));
+        CHECK(module->holds(0));
+        // Written elsewhere now, it keeps the key that it sounds with, and its pressure and its end
+        // come to it. (With the lowest key the player's note sounds.)
+        const std::array<host::MidiEvent, 1> pressed{{{0, 0xA0, 65, 127, false, 0, 6}}};
+        module->bind(pressed);
+        schedule->process(2 * kGrid, kGrid, clock);
+        CHECK(sum(3) == (mode == 4 ? 0 : 1));
+        const std::array<host::MidiEvent, 1> ended{{{0, 0x80, 65, 0, false, 0, 6}}};
+        module->bind(ended);
+        schedule->process(3 * kGrid, kGrid, clock);
+        CHECK_FALSE(module->holds(0));
+        CHECK(module->holds(1));
+        CHECK(sum(1) == 1);
+    }
+}
+
 TEST_CASE("rack: Notes source off releases the track while preserving route inputs") {
     for (int mode : {0, 3, 4, 5}) {
         CAPTURE(mode);

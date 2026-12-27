@@ -7,8 +7,11 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <set>
 #include <span>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "midi/midi_order.h"
@@ -204,6 +207,20 @@ struct TimedEvent {
     std::uint32_t sourceRow = 0;  // one-based original note, or zero for a non-strike
     bool turned = false;
     bool withOnset = false;  // a key's pressure where its note is struck: it comes after that
+};
+
+// Ids for the notes of a stream that a rack's Notes module hears. The module outlives the plans and
+// knows a held note by its id alone, so a note has the same one in each, whatever an edit changes
+// around it. A key's pressure gets that of its note.
+class NoteNames {
+  public:
+    // The stream's events in their order.
+    void name(host::Event& e, const NoteOrigin& origin);
+
+  private:
+    std::map<std::int32_t, std::int32_t> names_;        // by the compiled id
+    std::map<std::pair<int, int>, std::int32_t> last_;  // by channel and written key
+    std::set<std::int32_t> taken_;
 };
 
 inline void sortEventsByTime(std::vector<host::Event>& events,

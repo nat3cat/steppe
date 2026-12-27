@@ -138,7 +138,9 @@ too. Otherwise it is rendered ahead.
 
 **Notes modules** play the MIDI of their source track (items, clips, sends into it, the device it monitors), the sends that
 go to them, and the device they name. They never hear their own rack's Note Outs through the track, so an arpeggiator can
-sit on the track it plays. A changed input ends only the notes that came through it.
+sit on the track it plays. A changed input ends only the notes that came through it. The module plays on through an edit of
+the song, so it knows each held note by an id that says where it is written (`NoteNames`): the note keeps its voice to its
+own end, and one that the song no longer holds there ends at once.
 
 **A Note Out plays while the song stands** only in a rack that someone plays into. What a patch does by itself, with a
 clock of its own say, plays other tracks and devices with the song.

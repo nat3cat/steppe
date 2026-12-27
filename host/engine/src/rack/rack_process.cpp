@@ -241,10 +241,32 @@ void releaseSource(NotesFeed& feed) SUPPLE_RT {
     feed.releaseHeld = false;
 }
 
-// What an edit has changed of the controllers that the source track holds.
+// The module plays on through a new plan: of the notes that it holds, the song has these still.
+void keepHeld(NotesFeed& feed, const StreamPast& past) SUPPLE_RT {
+    feed.heldNotes.clear();
+    feed.midiStage.voices.clear();  // what a loop's end ends on a playrate plan
+    for (const StreamPast::Held& h : past.held) {
+        if (h.event.kind != host::Event::Kind::NoteOn) continue;
+        if (feed.heldNotes.size() < feed.heldNotes.capacity())
+            feed.heldNotes.push_back(h.event.noteId);
+        if (feed.midiStage.voices.size() == feed.midiStage.voices.capacity()) continue;
+        HeldVoice voice;
+        voice.sourceId = h.event.noteId;
+        voice.channel = h.event.channel;
+        voice.key = h.event.key;
+        feed.midiStage.voices.push_back(voice);
+    }
+    feed.notes->endOthers(feed.heldNotes);
+}
+
+// What an edit has changed of the notes and the controllers that the source track holds.
 void mendFeed(const Plan& p, const Node& n, NotesFeed& feed, std::int64_t pos) SUPPLE_RT {
     feed.past.mend(
-        feed.chasing, [&](StreamPast& past) SUPPLE_RT { feedPast(p, n, feed, pos, past); },
+        feed.chasing,
+        [&](StreamPast& past) SUPPLE_RT {
+            feedPast(p, n, feed, pos, past);
+            keepHeld(feed, past);
+        },
         [&](const host::Event& e) SUPPLE_RT {
             append(feed, e, e.time);
             feed.chasing.hear(e);

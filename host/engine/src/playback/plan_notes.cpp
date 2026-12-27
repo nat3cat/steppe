@@ -61,6 +61,33 @@ host::Event controlEvent(const midi::Control& c) {
     return ev;
 }
 
+void NoteNames::name(host::Event& e, const NoteOrigin& origin) {
+    if (isKeyPressure(e)) {
+        if (const auto note = last_.find({e.midi[0] & 15, e.key}); note != last_.end())
+            e.noteId = note->second;
+        return;
+    }
+    if (e.kind == host::Event::Kind::Midi || e.noteId < 0) return;
+    const int written = origin.addressKey(e.key);
+    const auto [at, unnamed] = names_.try_emplace(e.noteId, 0);
+    if (unnamed) {
+        std::uint64_t hash = 0xcbf29ce484222325u;
+        for (const std::uint64_t part :
+             {origin.item, origin.take, origin.source, static_cast<std::uint64_t>(origin.tick),
+              static_cast<std::uint64_t>(origin.pass), static_cast<std::uint64_t>(e.channel),
+              static_cast<std::uint64_t>(written)}) {
+            hash = (hash ^ part) * 0x9e3779b97f4a7c15u;
+            hash ^= hash >> 32;
+        }
+        // (Equal strikes count up: they are told apart by their order alone.)
+        auto id = static_cast<std::int32_t>(hash % static_cast<std::uint64_t>(kRoutedNoteBase));
+        while (!taken_.insert(id).second) id = (id + 1) % kRoutedNoteBase;
+        at->second = id;
+    }
+    e.noteId = at->second;
+    if (e.kind == host::Event::Kind::NoteOn) last_[{e.channel, written}] = e.noteId;
+}
+
 midi::Control controlOf(const std::uint8_t (&bytes)[3]) {
     midi::Control c;
     c.channel = static_cast<std::uint8_t>(bytes[0] & 0x0f);
