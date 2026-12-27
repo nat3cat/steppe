@@ -494,6 +494,7 @@ set(_engine_test_sources
   tests/plugins/test_plugin_outputs.cpp
   tests/plugins/test_plugin_presets.cpp
   tests/plugins/test_preset_store.cpp
+  tests/plugins/test_resting_plugins.cpp
   tests/plugins/test_suspects.cpp
   tests/plugins/test_take_channels.cpp
   tests/plugins/test_wide_oversampling.cpp

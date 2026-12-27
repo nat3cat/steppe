@@ -661,6 +661,37 @@ TEST_CASE("a plug-in that asks to rest is asleep, in process and in a bridge") {
     }
 }
 
+TEST_CASE("a plug-in is asleep once it is quiet or its tail is over, where it says so") {
+    setBridgeExecutable(BRIDGE_PATH);
+    const auto info = nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge");
+    for (const bool isolated : {false, true}) {
+        CAPTURE(isolated);
+        const auto instance = requireValue(Instance::create(info, {}, isolated));
+        // A block with sound, then silent ones: when it says that it may rest.
+        const auto awake = [&](std::array<std::uint8_t, 4> mode, bool event = false) {
+            REQUIRE(instance->loadState(mode));
+            activateAndStart(*instance);
+            Audio sound(.5f), silence;
+            REQUIRE(instance->process(sound.block()));
+            CHECK_FALSE(instance->sleeping());
+            int blocks = 0;
+            Event note;
+            note.kind = Event::Kind::NoteOn;
+            for (; !instance->sleeping() && blocks < 100; ++blocks) {
+                ProcessBlock b = silence.block();
+                if (event && blocks == 2) b.events = {&note, 1};
+                REQUIRE(instance->process(b));
+            }
+            stopAndDeactivate(*instance);
+            return blocks;
+        };
+        // It rings: .5 / (1 - .95) falls below -120 dBFS after 315 frames.
+        CHECK(awake({21, 0, 0, 0}) == 6);
+        CHECK(awake({22, 200, 0, 0}) == 4);  // 200 frames of tail
+        CHECK(awake({22, 200, 0, 0}, true) == 3 + 4);
+    }
+}
+
 TEST_CASE("a destroyed bridged instance is not named by the next ACK") {
     setBridgeExecutable(BRIDGE_PATH);
     auto process = requireValue(createBridgeProcess());

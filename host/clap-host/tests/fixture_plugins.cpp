@@ -924,6 +924,9 @@ struct Edge {
     std::atomic<double> editorValue{0};
     std::vector<std::array<float, 2>> delay;
     std::size_t delayPos = 0;
+    // Mode 21 rings on for a few hundred frames and says to call it until it is quiet, mode 22
+    // echoes what it heard after its tail and says to call it for as long.
+    std::array<float, 2> ring{};
     clap_id timers[2] = {CLAP_INVALID_ID, CLAP_INVALID_ID};
     // A display-free editor (gap log #39): it records the parent window it is
     // given (read back as parameter 8) and asks for a resize when shown.
@@ -1369,6 +1372,11 @@ bool CLAP_ABI edgeActivate(const clap_plugin_t* pl, double, uint32_t, uint32_t) 
         E(pl)->delay.assign(edgeLatency(pl), {});
         E(pl)->delayPos = 0;
     }
+    E(pl)->ring = {};
+    if (E(pl)->config[0] == 22) {
+        E(pl)->delay.assign(edgeTail(pl), {});
+        E(pl)->delayPos = 0;
+    }
     return ++E(pl)->activations == 1 || E(pl)->config[0] != 5;
 }
 bool CLAP_ABI edgeStart(const clap_plugin_t* pl) {
@@ -1382,7 +1390,7 @@ bool CLAP_ABI edgeStart(const clap_plugin_t* pl) {
 void CLAP_ABI edgeStop(const clap_plugin_t* pl) { E(pl)->processing = false; }
 clap_process_status CLAP_ABI edgeProcess(const clap_plugin_t* pl, const clap_process_t* p) {
     const auto calls = ++E(pl)->processCalls;
-    if (!E(pl)->delay.empty()) {
+    if (!E(pl)->delay.empty() && E(pl)->config[0] != 22) {
         auto& e = *E(pl);
         for (uint32_t i = 0; i < p->frames_count; ++i) {
             for (uint32_t c = 0; c < 2; ++c) {
@@ -1423,7 +1431,8 @@ clap_process_status CLAP_ABI edgeProcess(const clap_plugin_t* pl, const clap_pro
         param.header.size = sizeof(param);
         p->out_events->try_push(p->out_events, &param.header);
     }
-    if (E(pl)->config[0] == 11) param.value = calls;
+    const bool rests = E(pl)->config[0] == 11 || E(pl)->config[0] == 21 || E(pl)->config[0] == 22;
+    if (rests) param.value = calls;
     if (E(pl)->config[0] == 13) {
         param.note_id = 4;
         param.port_index = 1;
@@ -1465,6 +1474,21 @@ clap_process_status CLAP_ABI edgeProcess(const clap_plugin_t* pl, const clap_pro
     // the output shows this thread's FP environment in normal-range audio.
     const bool probe = E(pl)->config[0] == 50;
     const bool tempoProbe = E(pl)->config[0] == 48;
+    if (E(pl)->config[0] == 21 || E(pl)->config[0] == 22) {
+        auto& e = *E(pl);
+        for (uint32_t i = 0; i < p->frames_count; ++i) {
+            for (uint32_t c = 0; c < 2; ++c) {
+                const float x = p->audio_inputs[0].data32[c][i];
+                float& y = p->audio_outputs[0].data32[c][i];
+                if (e.config[0] == 21)
+                    y = e.ring[c] = x + .95f * e.ring[c];
+                else
+                    y = x + std::exchange(e.delay[e.delayPos][c], x);
+            }
+            if (e.config[0] == 22) e.delayPos = (e.delayPos + 1) % e.delay.size();
+        }
+        return e.config[0] == 21 ? CLAP_PROCESS_CONTINUE_IF_NOT_QUIET : CLAP_PROCESS_TAIL;
+    }
     for (uint32_t c = 0; c < 2; ++c)
         for (uint32_t i = 0; i < p->frames_count; ++i) {
             const float x = p->audio_inputs[0].data32[c][i];

@@ -55,9 +55,11 @@ the scan that is running.
 
 - **Bypassed and faded out.** It is still called while events or a flush wait, so note-offs and parameters
   reach it.
-- **Asleep.** With `auto_bypass_on_silence`, a plug-in that answered `CLAP_PROCESS_SLEEP` rests while its input
-  and key are exactly zero. An event, a waiting parameter, the first sample that isn't zero, or its own
-  `request_process` wakes it.
+- **Asleep.** With `auto_bypass_on_silence`, a CLAP plug-in rests while its input and key are exactly zero, once
+  its answer to a block allows it: `SLEEP` at once, `CONTINUE_IF_NOT_QUIET` when its output is below -120 dBFS, `TAIL`
+  when its tail is over, the last two not before its latency has run. An event, a waiting parameter, the first
+  sample that isn't zero, or its own `request_process` wakes it. What it plays meanwhile is silence, mixed like its
+  sound (`host/engine/tests/plugins/test_resting_plugins.cpp`). VST3 has no such answer.
 - **Restarting.** One plan leaves it out and the next has it back
   ([engine](engine.md#latency-compensation)).
 

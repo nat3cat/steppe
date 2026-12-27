@@ -239,6 +239,8 @@ Status ClapBackend::activate(const Activation& how) {
             "\"" + id_ + "\" refused to activate at " + std::to_string(how.sampleRate) + " Hz", {},
             "try another sample rate or block size");
     active_ = true;
+    delay_ = latency();
+    unheardFor_ = 0;
     return okStatus();
 }
 

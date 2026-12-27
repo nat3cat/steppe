@@ -232,9 +232,34 @@ Instance::ProcessResult ClapBackend::process(const ProcessBlock& block,
     const clap_process_status status = plugin_->process(plugin_, &p);
     sink_ = nullptr;
     eventCount_ = 0;
-    sleeping_.store(status == CLAP_PROCESS_SLEEP, std::memory_order_relaxed);
+    sleeping_.store(mayRest(status, block), std::memory_order_relaxed);
     return status == CLAP_PROCESS_ERROR ? Instance::ProcessResult::Fault
                                         : Instance::ProcessResult::Ok;
+}
+
+bool ClapBackend::mayRest(clap_process_status answer, const ProcessBlock& block) SUPPLE_RT {
+    const auto below = [&](float level, const float* const* channels, std::uint32_t count)
+                           SUPPLE_RT {
+                               for (std::uint32_t c = 0; channels && c < count; ++c)
+                                   for (std::uint32_t i = 0; channels[c] && i < block.frames; ++i)
+                                       if (!(std::fabs(channels[c][i]) <= level)) return false;
+                               return true;
+                           };
+    if (answer == CLAP_PROCESS_SLEEP) return true;
+    const bool untilQuiet = answer == CLAP_PROCESS_CONTINUE_IF_NOT_QUIET;
+    if (!untilQuiet && answer != CLAP_PROCESS_TAIL) {
+        unheardFor_ = 0;
+        return false;
+    }
+    // What it holds back it hasn't played yet, however quiet it is.
+    const bool unheard = block.events.empty() && below(0, block.inputs, block.inputChannels) &&
+                         below(0, block.sidechain, block.sidechainChannels);
+    unheardFor_ = unheard ? unheardFor_ + block.frames : 0;
+    if (unheardFor_ < delay_) return false;
+    if (!untilQuiet) return tail() != UINT32_MAX && unheardFor_ - delay_ >= tail();
+    constexpr float kQuiet = 1e-6f;  // -120 dBFS
+    return unheard && below(kQuiet, block.outputs, block.outputChannels) &&
+           below(kQuiet, block.auxOutputs, block.auxOutputChannels);
 }
 
 bool ClapBackend::startProcessing() SUPPLE_RT {
@@ -249,6 +274,7 @@ void ClapBackend::stopProcessing() SUPPLE_RT {
 
 void ClapBackend::reset() SUPPLE_RT {
     const ClapAudioThread scope;
+    unheardFor_ = 0;
     plugin_->reset(plugin_);
 }
 

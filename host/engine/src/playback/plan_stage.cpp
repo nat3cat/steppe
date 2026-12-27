@@ -453,19 +453,24 @@ void clearStageDelays(Stage& st) SUPPLE_RT {
 
 namespace {
 
-// Whether a stage that sleeps in silence (autoBypassOnSilence) hears any: its
-// input, with what is pinned past its pair, or its key.
-bool silentInput(const Stage& st, const Stereo& sum, std::uint32_t n) SUPPLE_RT {
-    for (std::size_t c = 2; c < st.inPtr.size(); ++c)
-        for (std::uint32_t i = 0; st.inPtr[c] && i < n; ++i)
-            if (st.inPtr[c][i] != 0) return false;
-    for (std::uint32_t i = 0; i < n; ++i)
-        if (sum.l[i] != 0 || sum.r[i] != 0 || (st.keyed && (st.key.l[i] != 0 || st.key.r[i] != 0)))
-            return false;
-    for (const auto& channel : st.keyMore)
-        for (std::uint32_t i = 0; i < n; ++i)
-            if (channel[i] != 0) return false;
-    return true;
+// Whether a plug-in would hear nothing in this block, neither in its input nor in its key.
+bool hearsNothing(const host::ProcessBlock& b) SUPPLE_RT {
+    const auto silent = [&](const float* const* channels, std::uint32_t count) SUPPLE_RT {
+        for (std::uint32_t c = 0; channels && c < count; ++c)
+            for (std::uint32_t i = 0; channels[c] && i < b.frames; ++i)
+                if (channels[c][i] != 0) return false;
+        return true;
+    };
+    return silent(b.inputs, b.inputChannels) && silent(b.sidechain, b.sidechainChannels);
+}
+
+void playNothing(const host::ProcessBlock& b) SUPPLE_RT {
+    const auto clear = [&](float* const* channels, std::uint32_t count) SUPPLE_RT {
+        for (std::uint32_t c = 0; channels && c < count; ++c)
+            if (channels[c]) std::fill_n(channels[c], b.frames, 0.0f);
+    };
+    clear(b.outputs, b.outputChannels);
+    clear(b.auxOutputs, b.auxOutputChannels);
 }
 
 // `from`'s channels at the oversampled rate (none where nothing is connected); false when a
@@ -620,11 +625,6 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
         st.dry.process(sum.l.data(), sum.r.data(), n);
         return StageRun::Ran;
     }
-    if (st.autoBypassOnSilence && st.sleeping && st.blockEvents.empty() && !requested &&
-        !st.instance->needsAudioFlush() && silentInput(st, sum, n)) {
-        st.dry.process(sum.l.data(), sum.r.data(), n);
-        return StageRun::Ran;
-    }
     const auto os = static_cast<std::uint32_t>(st.os);
     const float* in[2] = {sum.l.data(), sum.r.data()};
     float* out[2] = {st.out.l.data(), st.out.r.data()};
@@ -661,9 +661,16 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     const host::Transport mappedTransport = stageTransport(p, st, transport, song.pos);
     b.transport = &mappedTransport;
     b.steadyTime = song.pos * os;
-    noteSentValues(st);
     using Result = host::Instance::ProcessResult;
-    const Result result = st.instance->processBlock(b, &st.outEvents);
+    Result result = Result::Ok;
+    // Asleep it isn't called, and its silence takes the way that its sound would have taken.
+    if (st.autoBypassOnSilence && st.sleeping && st.blockEvents.empty() && !requested &&
+        !st.instance->needsAudioFlush() && hearsNothing(b)) {
+        playNothing(b);
+    } else {
+        noteSentValues(st);
+        result = st.instance->processBlock(b, &st.outEvents);
+    }
     if (os > 1)
         for (host::Event& e : st.blockEvents) e.time /= os;
     // Its output not taken: its compensated input (no instrument sound, no
