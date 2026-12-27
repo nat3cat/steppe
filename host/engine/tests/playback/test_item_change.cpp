@@ -189,7 +189,7 @@ TEST_CASE("an edit of the audio under the playhead makes no step" * doctest::des
             double beside = 0;
             for (std::int64_t i = kSecond / 2; i < kSecond * 3 / 2; ++i) {
                 step = std::max(step, std::fabs(out[std::size_t(i)] - out[std::size_t(i - 1)]));
-                const auto [low, high] = std::minmax(edit.from(at(i)), edit.to(at(i)));
+                const auto [low, high] = std::minmax({edit.from(at(i)), edit.to(at(i))});
                 beside = std::max({beside, low - double(out[std::size_t(i)]),
                                    double(out[std::size_t(i)]) - high});
             }
