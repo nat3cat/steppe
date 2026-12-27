@@ -84,7 +84,8 @@ void locate(Plan& p, std::int64_t pos, bool restartConsole = true) SUPPLE_RT;
 std::int64_t passOn(Plan& p, const LoopRange& loop, std::int64_t pos, std::uint32_t frames,
                     NodeClass cls) SUPPLE_RT;
 // Of the block [pos, pos + frames) of a unity plan, the frames before one where a pass of `loop`
-// begins, at the transport or at something behind or ahead of it: a block ends there.
+// begins, at the transport or at something behind or ahead of it, or where a take chain is left
+// that the next pass enters again (untilLeft): a block ends there.
 std::uint32_t untilPasses(Plan& p, const LoopRange& loop, std::int64_t pos, std::uint32_t frames,
                           NodeClass cls) SUPPLE_RT;
 // The transport goes on from `pos` in `loop`: the passes of `cls` know what comes (LoopFold).

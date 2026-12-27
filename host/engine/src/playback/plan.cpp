@@ -7,6 +7,7 @@
 #include "playback/plan_internal.h"
 #include "playback/plan_mix.h"
 #include "playback/plan_process.h"
+#include "playback/plan_takes.h"
 
 #include <algorithm>
 #include <atomic>
@@ -416,6 +417,9 @@ std::uint32_t untilPasses(Plan& p, const LoopRange& loop, std::int64_t pos, std:
     loopWithin(p, loop, pos, cls);
     const LoopFold& fold = p.fold(cls == NodeClass::Live);
     for (const std::int64_t shift : p.passShifts) frames = fold.until(pos - shift, frames);
+    if (loop.active())
+        for (const Node& n : p.nodes)
+            if (inClass(cls, n.live)) frames = untilLeft(p, n, pos, frames);
     return frames;
 }
 

@@ -57,6 +57,37 @@ TEST_CASE("a loop's passes end the same on a track that waits for another's late
     }
 }
 
+TEST_CASE("a take's instrument is fresh in every pass of a loop that has a gap for it") {
+    // The volume, which nothing but a reset puts back, is turned down in each pass. An item ends
+    // before the loop does, or begins after it, or both, by less than a block or by more.
+    struct Gap {
+        double before, after;  // ticks
+        bool fresh = true;
+    };
+    for (const Where where : {Where::Take, Where::LateTake})
+        for (const Gap gap : {Gap{0, 12}, Gap{12, 0}, Gap{3, 5}, Gap{0, 60}, Gap{0, 0, false}}) {
+            CAPTURE(int(where));
+            CAPTURE(gap.before);
+            CAPTURE(gap.after);
+            Song song{.where = where};
+            song.position = gap.before ? 2 + gap.before / 960 : 0;
+            song.length = 4 - gap.after / 960 - song.position;
+            song.offset = song.position;
+            song.notes = {{2400, 480, 0, 60, 100, 0}, {3600, 300, 0, 64, 80, 0}};
+            song.controls = {{3000, midi::ControlKind::CC, 0, 7, 30}};
+            const auto session = songSession(song);
+            const auto want = looped(session, 1.0, 2.2, 512);
+            // At a beat and a half in the second pass, before the volume goes down again.
+            CHECK((want.audio.channels[1][48000 + 20000] == want.audio.channels[1][20000]) ==
+                  gap.fresh);
+            CHECK(want.audio.channels[1][40000] != want.audio.channels[1][20000]);
+            for (const std::uint32_t block : {1024u, 48u, 16u}) {
+                CAPTURE(block);
+                CHECK(apart(looped(session, 1.0, 2.2, block), want) == -1);
+            }
+        }
+}
+
 namespace {
 
 // loopedSong, sent to the instrument's track from behind an effect that is late (`late`), and to a
