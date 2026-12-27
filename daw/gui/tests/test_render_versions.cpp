@@ -5,6 +5,7 @@
 #include <doctest/doctest.h>
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -387,6 +388,29 @@ TEST_CASE("what the render dialog said of an action stays while the project move
     }
 }
 
+TEST_CASE("after a render the preview says that its file exists") {
+    Branched f;
+    if (!f.ok) return;
+    f.open(From::Master);
+    f.render->setField("render.pattern", "again");
+    const auto render = [&] {
+        f.render->run();
+        f.finishRender();
+        f.pass();
+        CHECK(f.previews("again.wav"));
+        CHECK(f.previews("exists"));
+        CHECK(f.render->statusText() == "1 file rendered");
+    };
+    render();
+    // The settings are in the project now, so the next one makes no step that asks again.
+    REQUIRE(std::filesystem::remove(f.render->resultFiles().at(0)));
+    f.render->refreshPreview();
+    REQUIRE_FALSE(f.previews("exists"));
+    const auto before = f.head();
+    render();
+    CHECK(f.head() == before);
+}
+
 TEST_CASE("the render dialog offers every earlier version, by its number and step") {
     Branched f;
     if (!f.ok) return;
@@ -404,6 +428,19 @@ TEST_CASE("the render dialog offers every earlier version, by its number and ste
     f.frame();
     CHECK(f.list("render.stems.tracks") == Texts{"+Drums", "+Bass", "+Keys"});
     CHECK(f.text("render.version") == before.label);
+}
+
+TEST_CASE("the render dialog's list of earlier versions opens at its field") {
+    Branched f;
+    if (!f.ok) return;
+    f.open(From::Stems);
+    const ui::Rect field = f.at<ui::Dropdown>("render.version").bounds();
+    f.at<ui::Dropdown>("render.version").choose("earlier");
+    f.frame();
+    const ui::Rect menu = f.at<ui::Node>("render.version.menu").bounds();
+    CHECK(menu.x < field.x + field.w);
+    CHECK(menu.x + menu.w > field.x);
+    CHECK(menu.y >= field.y + field.h);
 }
 
 TEST_CASE("the render dialog in another project starts again") {

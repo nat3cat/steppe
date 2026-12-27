@@ -146,6 +146,13 @@ TEST_CASE("render replies: the files to write, and those written, a line each") 
         "measured":-0.2}}}]})"));
     CHECK(mix.lines == "a.wav  (12.00 s)  -14.2 LUFS  -1.0 dBTP\n    a.mp3  FAIL -0.2 dBTP");
     CHECK(mix.paths == std::vector<std::string>{"/r/a.wav"});
+    // The first output is the file itself: it is one line, with what its check measured.
+    const auto pair = gui::renderedFiles(*json::parse(
+        R"({"files":[{"path":"/r/a.wav","seconds":2.0,"analysis":{"loudness":{
+        "integrated_lufs":-14.2,"true_peak_dbtp":-1.0}},"outputs":[{"path":"/r/a.wav","checks":{
+        "loudness":{"ok":true,"measured":-14.1}}},{"path":"/r/a.mp3"}]}]})"));
+    CHECK(pair.lines == "a.wav  (2.00 s)  ok -14.1 LUFS  -1.0 dBTP\n    a.mp3");
+    CHECK(pair.paths == std::vector<std::string>{"/r/a.wav"});
     const auto queue = gui::renderedFiles(*json::parse(
         R"({"renders":[{"files":[{"path":"/r/a.wav","seconds":1.0}],
         "skipped":[{"path":"/r/c.wav","reason":"exists"}]},

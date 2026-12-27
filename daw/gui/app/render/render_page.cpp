@@ -252,9 +252,12 @@ void RenderDialog::chooseVersion() {
                          .checked = choice == version_.choice()});
     }
     if (items.empty()) items.push_back({.label = "No earlier versions", .enabled = false});
-    rebuild();  // the dropdown shows the choice again until one is made
-    if (const auto* anchor = root_.find("render.version"))
-        root_.openMenu("render.version.menu", std::move(items), anchor->bounds());
+    // The dropdown shows the choice again until one is made. The one that takes
+    // its place has no bounds before the next layout; the menu opens under this.
+    const auto* anchor = root_.find("render.version");
+    const ui::Rect at = anchor ? anchor->bounds() : ui::Rect{};
+    rebuild();
+    root_.openMenu("render.version.menu", std::move(items), at);
 }
 
 // What the mix or stems play (render.md). Regions render the arrangement,

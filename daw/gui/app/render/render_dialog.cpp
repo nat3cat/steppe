@@ -694,6 +694,8 @@ void RenderDialog::showResults(const json::Value& reply, bool cancelled) {
         root_.relayout();
     }
     root_.damageAll();
+    edited();  // the next preview finds the files there
+    aside_ = true;
 }
 
 void RenderDialog::clearResults() {

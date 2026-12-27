@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <tuple>
 #include <utility>
 
 #include "supple/json/get.h"
@@ -28,25 +29,38 @@ std::string fileLine(const json::Value& file) {
            formatted("  (%.2f s)", json::number(file, "seconds"));
 }
 
-// A file written: its loudness, then its other formats with their checks, and what went
-// wrong beside it.
-std::string writtenLine(const json::Value& file) {
-    std::string line = fileLine(file);
-    if (const json::Value* analysis = file.find("analysis"))
-        if (const json::Value* loudness = analysis->find("loudness"))
-            for (const auto& [key, unit] :
-                 {std::pair{"integrated_lufs", "LUFS"}, std::pair{"true_peak_dbtp", "dBTP"}})
-                if (const json::Value* v = loudness->find(key); v && v->isNumber())
-                    line += formatted("  %.1f %s", v->asDouble(), unit);
-    for (const json::Value& output : json::items(file, "outputs")) {
-        line += "\n    " + fileName(json::text(output, "path"));
-        if (const json::Value* checks = output.find("checks"))
-            for (const auto& [key, unit] :
-                 {std::pair{"loudness", "LUFS"}, std::pair{"true_peak", "dBTP"}})
-                if (const json::Value* c = checks->find(key))
-                    line += formatted("  %s %.1f %s", json::flag(*c, "ok") ? "ok" : "FAIL",
-                                      json::number(*c, "measured", -1000), unit);
+// The two readings of a file: as the check of what was written has them, with its verdict, or
+// else as the render's analysis does.
+std::string readings(const json::Value* checks, const json::Value* loudness) {
+    std::string out;
+    for (const auto& [check, reading, unit] : {std::tuple{"loudness", "integrated_lufs", "LUFS"},
+                                               std::tuple{"true_peak", "true_peak_dbtp", "dBTP"}}) {
+        if (const json::Value* c = checks ? checks->find(check) : nullptr)
+            out += formatted("  %s %.1f %s", json::flag(*c, "ok") ? "ok" : "FAIL",
+                             json::number(*c, "measured", -1000), unit);
+        else if (const json::Value* v = loudness ? loudness->find(reading) : nullptr;
+                 v && v->isNumber())
+            out += formatted("  %.1f %s", v->asDouble(), unit);
     }
+    return out;
+}
+
+// A file written with its readings, then its other formats with their checks, and what went
+// wrong beside it. The first of its outputs is the file itself.
+std::string writtenLine(const json::Value& file) {
+    const std::string path = json::text(file, "path");
+    const json::Value* checks = nullptr;
+    std::string others;
+    for (const json::Value& output : json::items(file, "outputs")) {
+        const std::string name = json::text(output, "path");
+        if (name == path)
+            checks = output.find("checks");
+        else
+            others += "\n    " + fileName(name) + readings(output.find("checks"), nullptr);
+    }
+    const json::Value* analysis = file.find("analysis");
+    std::string line =
+        fileLine(file) + readings(checks, analysis ? analysis->find("loudness") : nullptr) + others;
     for (const json::Value& warning : json::items(file, "warnings"))
         if (warning.isString()) line += "\n    " + warning.asString();
     return line;
