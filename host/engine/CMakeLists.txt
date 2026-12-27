@@ -86,6 +86,7 @@ supple_add_library(engine
     src/items/recording_link_commands.cpp
     src/items/take_bake_command.cpp
     src/items/take_commands.cpp
+    src/items/take_curves.cpp
     src/items/take_hits_commands.cpp
     src/items/take_stretch_commands.cpp
     src/items/transients.cpp
@@ -382,6 +383,7 @@ set(_engine_test_sources
   tests/edits/test_merged_steps.cpp
   tests/edits/test_quantize_hits.cpp
   tests/edits/test_take_copy.cpp
+  tests/edits/test_take_lanes.cpp
   tests/edits/test_taken_steps.cpp
   tests/edits/test_tempo_follow.cpp
   tests/edits/test_track_commands.cpp

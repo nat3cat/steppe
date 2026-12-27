@@ -10,10 +10,11 @@
 #include "commands/grid_args.h"
 #include "commands/owner_args.h"
 #include "items/audio_args.h"
+#include "items/take_curves.h"
 #include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/clip_window.h"
-#include "supple/model/env_shape.h"
+#include "supple/model/follow.h"
 #include "supple/model/take_owner.h"
 
 namespace supple::engine {
@@ -397,6 +398,7 @@ class HitQuantizer {
         }
         SUPPLE_TRY(model::validateWarpMap(warped, "/items"));
         app_.txn().put(*ownerActiveTake(s_, id), std::move(warped));
+        carryTakeCurves(app_, s_, *ownerActiveTake(s_, id));
         if (clips_) keepClipLoop(app_.txn(), s_, id);
         changed_.push_back(id.str());
         return {};
@@ -424,36 +426,27 @@ class HitQuantizer {
             to.push_back(targets_[i]);
         }
         from.push_back(length_);
-        if (from.front() > 0) SUPPLE_TRY(cutStart(original, from.front()));
+        if (from.front() > 0) rebase(*s_.items.find(original), 0, from.front(), true);
         for (std::size_t i = 0; i < pieces.size(); ++i) SUPPLE_TRY(place(pieces[i], i, from, to));
         return {};
     }
 
-    // The item's takes `seconds` further in, with the curves on them.
-    Status cutStart(Id piece, double seconds) {
+    // The item's takes `seconds` further in, or out if negative, seen from `at` seconds into the
+    // item that was, with the curves on them (`always`: shiftTakeCurves).
+    void rebase(const model::Item& item, double at, double seconds, bool always = false) {
         const auto now = app_.view();
-        const auto& item = *now.items.find(piece);
-        const double beats = clock_->beatAt(start_ + seconds) - clock_->beatAt(start_);
         for (Id id : item.takes) {
+            const bool midi = model::takeIsMidi(*now.takes.find(id));
             app_.txn().modify<model::Take>(id, [&](model::Take& t) {
-                if (t.source && t.source->kind == model::Kind::Midi)
-                    t.startOffset += beats * t.playrate;
+                if (midi)
+                    t.startOffset +=
+                        (clock_->beatAt(start_ + at + seconds) - clock_->beatAt(start_ + at)) *
+                        t.playrate;
                 else
                     model::rebaseAudioTake(t, seconds, model::loopSeconds(now, item, t));
             });
-            for (const auto& e : now.envelopes) {
-                if (e.value->target.object != id) continue;
-                app_.txn().modify<model::Envelope>(e.id, [&](model::Envelope& env) {
-                    for (auto& p : env.points) p.pos -= beats;
-                    model::startAtZero(env.points);
-                });
-                for (const auto& a : now.autoItems)
-                    if (a.value->envelope == e.id)
-                        app_.txn().modify<model::AutomationItem>(
-                            a.id, [&](model::AutomationItem& each) { each.position -= beats; });
-            }
+            shiftTakeCurves(app_, id, start_ + at, start_ + at + seconds, always);
         }
-        return {};
     }
 
     // How far before its hit piece `i` starts.
@@ -475,15 +468,7 @@ class HitQuantizer {
         if (!(end > start))
             return Error("audio.slice_range", "slice movement removes its duration", "/strength",
                          "lower quantization strength");
-        for (Id take : item.takes)
-            app_.txn().modify<model::Take>(take, [&](model::Take& t) {
-                if (t.source && t.source->kind == model::Kind::Midi)
-                    t.startOffset += (clock_->beatAt(start_ + from[i] - lead) -
-                                      clock_->beatAt(start_ + from[i])) *
-                                     t.playrate;
-                else
-                    model::rebaseAudioTake(t, -lead, model::loopSeconds(now, item, t));
-            });
+        if (lead > 0) rebase(item, from[i], -lead);
         model::placeItemSeconds(now, item, start, end);
         if (i) {
             const double before = start_ + std::min(to[i - 1] + from[i] - from[i - 1], to[i]);

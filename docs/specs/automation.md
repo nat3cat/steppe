@@ -35,7 +35,7 @@ An envelope belongs to the one parameter it moves. Commands keep at most one for
 | a rack's knob | that knob | song |
 | the main master | the master playrate, 0.25 to 4 ([playrate](playrate.md)) | song |
 | an FX of a strip or of an item's take | any [parameter](session-model.md#plug-in-parameter-references), its wet level (`host.wet`), its bypass (`host.bypass`) | song |
-| an item's take | level, pan, mute | beats from the item's start; they move with it |
+| an item's take | level, pan, mute | beats from the item's start; they [stay on its sound](#going-along-with-items) |
 | a clip's take, and its FX | level, pan, mute; any parameter | from the clip's start: beats in a MIDI clip, seconds in an audio clip |
 
 A strip's pan mode decides which of its pan controls are heard. An envelope on one of the others keeps its points and is
@@ -105,6 +105,12 @@ branch where the original is gone.
 
 The lanes of a take's plug-ins belong to its item. Every command that moves or copies a whole item takes them along
 (`carryTakeLanes`), and a trim leaves them where they are.
+
+**What is drawn on a take itself stays on its sound.** Whatever changes what the take plays when takes the points
+along (`host/engine/src/items/take_curves.h`): a trimmed start, another offset or speed, stretch markers, quantized hits.
+What the item then leaves out keeps its points too, before beat 0 or after the end, and it is there again when the item is
+drawn out. So a split gives both pieces the whole curve, and they join again without a trace. Only such a lane can have
+points before 0.
 
 ### In a plan
 

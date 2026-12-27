@@ -4,6 +4,7 @@
 #include <supple/audio/audio_file.h>
 #include <supple/engine/offline.h>
 #include <supple/model/audio_warp.h>
+#include <supple/model/env_shape.h>
 #include <supple/model/schemas.h>
 
 #include <algorithm>
@@ -106,8 +107,8 @@ TEST_CASE("a hit that belongs on the item's start is put there") {
         const auto lane = std::ranges::find_if(
             s.envelopes, [](const auto& e) { return e.value->target.object.str() == "tk_2"; });
         REQUIRE(lane != s.envelopes.end());
-        CHECK(lane->value->points.front().pos == 0);
-        CHECK(lane->value->points.front().value == doctest::Approx(16));
+        CHECK(lane->value->points.front().pos == doctest::Approx(-.016));
+        CHECK(model::pointsValueAt(lane->value->points, 0, 0) == doctest::Approx(16));
         CHECK(lane->value->points[1].pos == doctest::Approx(.016));
     }
     SUBCASE("half way") {

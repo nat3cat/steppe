@@ -799,13 +799,17 @@ Status validateNumbers(const Session& s) {
             }
         }
     }
+    // `early`: what is drawn on a take also lies on what its item leaves out before its start.
     auto points = [&](const std::vector<EnvPoint>& pts, const Extent& x, Timebase tb,
-                      const std::string& p) -> Status {
-        if (x.empty || (x.finite && position(x.first, tb, p) && position(x.last, tb, p))) return {};
+                      const std::string& p, bool early = false) -> Status {
+        const auto placed = [&](double pos, const std::string& path) {
+            return position(early ? std::abs(pos) : pos, tb, path);
+        };
+        if (x.empty || (x.finite && placed(x.first, p) && placed(x.last, p))) return {};
         // Something is wrong: the walk names the point.
         for (std::size_t i = 0; i < pts.size(); ++i) {
             const auto at = p + "/" + std::to_string(i);
-            SUPPLE_TRY(position(pts[i].pos, tb, at + "/beat"));
+            SUPPLE_TRY(placed(pts[i].pos, at + "/beat"));
             if (!std::isfinite(pts[i].value) || !std::isfinite(pts[i].tension) ||
                 (i && !std::isfinite(pts[i].value - pts[i - 1].value)))
                 return numericError(at + "/value");
@@ -839,7 +843,8 @@ Status validateNumbers(const Session& s) {
     for (const auto& e : s.envelopes) {
         const std::string p = "/envelopes/" + e.id.str() + "/points";
         const Extent x = extentOf(e.value->points);
-        SUPPLE_TRY(points(e.value->points, x, e.value->timebase, p));
+        SUPPLE_TRY(points(e.value->points, x, e.value->timebase, p,
+                          e.value->target.object.kind == Kind::Take));
         for (const double value : x.values()) SUPPLE_TRY(curveOutput(e.value.get(), value, p));
         const auto [low, high] =
             curveBounds[e.id] = {std::min(0., x.value[0]), std::max(0., x.value[1])};

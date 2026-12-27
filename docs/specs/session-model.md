@@ -364,8 +364,9 @@ Before 2.30 `modulate` made racks that weren't aligned, and a plug-in that moved
 Before 2.32 a loop didn't play its stretch markers, the copies of a warp bundle were no bundle, each part of a warped take
 that was cut was stretched by itself, and a comp cut warped takes hard. Before 2.33 a take that didn't keep its pitch
 didn't play its stretch markers either, a gain on MIDI that the track's instrument plays wasn't heard, a plug-in's state
-didn't say which of its values an envelope had moved, an automation item made of what played had other points, and an
-item that was moved or copied left the automation of its takes' plug-ins where it was
+didn't say which of its values an envelope had moved, an automation item made of what played had other points, an
+item that was moved or copied left the automation of its takes' plug-ins where it was, and what was drawn on a take
+stayed where it was when the sound under it moved
 (`host/engine/tests/edits/test_merged_steps.cpp`). Module types have other sizes and ranges in other builds, so a module
 that a step of an older one placed stays where the branch has it, while the rest of the rack is as it was there, and a
 cable that was made without an amount keeps the one it got.

@@ -72,9 +72,7 @@ FxEnvelopeMap fxEnvelopesFromClip(const model::Session& s, model::ClipKind kind,
         if (period > 0 && !env.points.empty() && reach >= period - tolerance) {
             // The passes the item spans, in clip time from the first pass's start.
             std::vector<model::EnvPoint> one = env.points;
-            std::stable_sort(
-                one.begin(), one.end(),
-                [](const model::EnvPoint& a, const model::EnvPoint& b) { return a.pos < b.pos; });
+            model::startAtZero(one);
             // The curve's value at the period, approached from before it.
             double atEnd = one.back().value;
             for (std::size_t k = 0; k + 1 < one.size(); ++k)

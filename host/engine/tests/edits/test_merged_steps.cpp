@@ -418,6 +418,26 @@ TEST_CASE("the automation of a take's plug-in is merged where the branch has it"
     }
 }
 
+TEST_CASE("the automation of a take is merged where the branch has it") {
+    const auto older = [](json::Value& song) { song["schema"] = "supple.project/2.32"; };
+    for (const bool then : {true, false}) {
+        CAPTURE(then);
+        Branched h;
+        h.run("env.add", R"({"take":"tk_1","param":"volume",
+                             "points":[{"beat":1,"value":-12},{"beat":3,"value":0}]})");
+        h.branch();
+        h.run("take.set", R"({"take":"tk_1","start_offset":0.25})");  // half a beat
+        h.age(then ? std::function(older) : std::function(thisBuild));
+        h.merge();
+        const auto start = [&] {
+            return h.app->head().envelopes.find({Kind::Envelope, 1})->points.front().pos;
+        };
+        CHECK(start() == doctest::Approx(then ? 1 : .5));
+        h.run("take.set", R"({"take":"tk_1","start_offset":0.5})");
+        CHECK(start() == doctest::Approx(then ? .5 : 0));
+    }
+}
+
 TEST_CASE("a file that a branch rendered is merged with it") {
     enum class Made { OfWhatBothHave, DescribedOtherwise, CalledOtherwise };
     for (const Print& print : kPrints)

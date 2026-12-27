@@ -6,7 +6,6 @@
 #include <set>
 
 #include "supple/model/audio_warp.h"
-#include "supple/model/env_shape.h"
 #include "supple/model/recordings.h"
 #include "supple/model/stretched_together.h"
 #include "supple/model/take_owner.h"
@@ -65,31 +64,8 @@ Result<Id> copyTake(const Session& source, EditTxn& txn, Id original, Take copy,
         Envelope env = *e.value;
         env.target.object = to->second;
         const bool relative = to->first == original;
-        if (relative && shift != 0 && !env.points.empty()) {
-            const auto& points = e.value->points;
-            auto boundary = points.front();
-            for (std::size_t i = 0; i + 1 < points.size(); ++i)
-                if (points[i].pos <= shift && shift < points[i + 1].pos) {
-                    boundary = points[i];
-                    const double t = (shift - points[i].pos) / (points[i + 1].pos - points[i].pos);
-                    boundary.value += (points[i + 1].value - points[i].value) *
-                                      shapeCurve(boundary.shape, boundary.tension, t);
-                }
-            if (shift >= points.back().pos) boundary = points.back();
-            boundary.pos = 0;
-            env.points = {boundary};
-            for (const auto& point : points)
-                if (point.pos > shift) {
-                    auto right = point;
-                    right.pos -= shift;
-                    env.points.push_back(right);
-                }
-            auto left = points;
-            boundary.pos = shift;
-            std::erase_if(left, [&](const auto& point) { return point.pos >= shift; });
-            left.push_back(boundary);
-            txn.modify<Envelope>(e.id, [&](auto& lane) { lane.points = left; });
-        }
+        if (relative)
+            for (EnvPoint& point : env.points) point.pos -= shift;
         const auto lane = txn.create(std::move(env));
         for (const auto& ai : source.autoItems)
             if (ai.value->envelope == e.id) {

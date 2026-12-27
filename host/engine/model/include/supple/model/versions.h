@@ -47,7 +47,7 @@ constexpr bool warpsAsNow(std::optional<int> minor) { return !minor || *minor >=
 // plug-in's values its state has as an envelope moved them.
 constexpr bool valuesAsNow(std::optional<int> minor) { return !minor || *minor >= 33; }
 // Whether in that build an item that was moved or copied took the automation of its takes'
-// plug-ins along.
+// plug-ins along, and what was drawn on a take went with the sound under it.
 constexpr bool lanesAsNow(std::optional<int> minor) { return !minor || *minor >= 33; }
 
 // A step that pastes items as they were in the version its `version` argument names. A merge that

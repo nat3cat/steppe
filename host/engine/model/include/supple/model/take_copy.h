@@ -13,7 +13,8 @@
 namespace supple::model {
 
 // Clones a take and its owned FX/envelopes/automation. `copy` may already
-// have a new source/offset; `shift` clips its item-relative envelopes for a split.
+// have a new source/offset, and start `shift` beats later over the same sound, as the right side of
+// a split does: what is drawn on it stays there, also on what the copy leaves out.
 // The modulation routes into its FX are copied onto the copies,
 // after the envelopes, in the originals' id order, and noted on the
 // transaction (EditTxn::copiedRoute) for settleCopiedRoutes. The copy has no

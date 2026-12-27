@@ -35,10 +35,11 @@ Result<model::EnvPoint> envPoint(const EnvDomain& domain, double pos, const json
                                  std::optional<model::PointShape> shape,
                                  std::optional<double> tension, const std::string& path);
 
-// The points as the envelope stores them, in order. Each says its place once,
-// in a way `unit` can hold.
+// The points as `env` stores them, in order. Each says its place once, in a way its unit can hold:
+// what is drawn on a take also before its start, on what its item leaves out there.
 Result<std::vector<model::EnvPoint>> envPoints(const model::Session& s, const EnvDomain& domain,
-                                               PointUnit unit, const std::vector<EnvPointArg>& in,
+                                               const model::Envelope& env,
+                                               const std::vector<EnvPointArg>& in,
                                                const std::string& path);
 
 void sortPoints(std::vector<model::EnvPoint>& points);

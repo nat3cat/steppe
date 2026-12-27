@@ -19,6 +19,7 @@
 #include <supple/base/sha256.h>
 #include <supple/engine/app.h>
 #include <supple/host/app_paths.h>
+#include <supple/model/env_shape.h>
 #include <supple/model/schemas.h>
 
 #include "commands/param_ref.h"
@@ -2009,7 +2010,7 @@ TEST_CASE_FIXTURE(
     // The item renders through its take chain (the track has no instrument).
     const auto mix = run(bus, "render.mix", R"({"name":"take","end_beat":4})");
     CHECK(peak(mix.find("path")->asString()) > 0.01);
-    // A split's right side gets copies: its take FX and its envelope, from its start.
+    // A split's right side gets copies: its take FX and its envelope, which stays on the sound.
     const auto split = run(bus, "item.split", R"({"item":"it_1","at":2})");
     const model::Id right = *model::Id::parse(split.find("right")->asString());
     const model::Session& s = app->head();
@@ -2021,9 +2022,10 @@ TEST_CASE_FIXTURE(
         if (e.value->target.object == rightTake) copied = e.value.get();
     REQUIRE(copied);
     REQUIRE(copied->points.size() == 2);
-    CHECK(copied->points[0].pos == doctest::Approx(0.0));
-    CHECK(copied->points[0].value == doctest::Approx(-6.0));  // halfway down the ramp
+    CHECK(copied->points[0].pos == doctest::Approx(-2.0));
+    CHECK(copied->points[0].value == doctest::Approx(0.0));
     CHECK(copied->points[1].pos == doctest::Approx(2.0));
+    CHECK(model::pointsValueAt(copied->points, 0, 0) == doctest::Approx(-6.0));  // half way down
     std::size_t fxEnvelopes = 0;
     for (const auto& e : s.envelopes) fxEnvelopes += e.value->target.object.kind == model::Kind::Fx;
     CHECK(fxEnvelopes == 2);  // the take FX envelope was copied with its plug-in
@@ -2195,7 +2197,7 @@ TEST_CASE_FIXTURE(Commands, "MIDI extreme numbers and automation expansions refu
 }
 
 TEST_CASE_FIXTURE(Commands,
-                  "take copies clone FX envelopes and pooled items and split shaped boundaries") {
+                  "take copies clone FX envelopes and pooled items and keep a split curve whole") {
     run(bus, "track.add", "{}");
     run(bus, "item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:w"})");
     const auto source = app->head();
@@ -2226,14 +2228,16 @@ TEST_CASE_FIXTURE(Commands,
     run(bus, "item.split", R"({"item":"it_1","at":2})");
     CHECK(app->head().fx.size() == 3);
     CHECK(app->head().autoItems.size() == 3);
-    CHECK(app->head().envelopes.find(envId)->points.back().value == doctest::Approx(boundary));
-    CHECK(app->head().envelopes.find(envId)->points.back().shape == model::PointShape::FastStart);
+    // Neither side cuts the shaped segment, so each plays it as it was, and shows more of it when
+    // it is made longer again.
+    CHECK(app->head().envelopes.find(envId)->points == env.points);
     int right = 0;
     for (const auto& e : app->head().envelopes)
-        if (e.value->target.object.kind == model::Kind::Take &&
-            e.value->points.front().value == boundary) {
-            CHECK(e.value->points.front().pos == 0);
+        if (e.value->target.object.kind == model::Kind::Take && e.value->points.front().pos == -2) {
+            CHECK(e.value->points.front().value == -12);
             CHECK(e.value->points.front().shape == model::PointShape::FastStart);
+            CHECK(e.value->points.back().pos == 2);
+            CHECK(model::pointsValueAt(e.value->points, 0, 0) == doctest::Approx(boundary));
             ++right;
         }
     CHECK(right == 1);

@@ -156,7 +156,7 @@ Result<EnvAddResult> envAdd(const EnvAddArgs& a, Context& ctx) {
     SUPPLE_TRY(checkNotAutomated(app, s, env.target, *domain));
     if (clipKindOfFx(s, *object) == model::ClipKind::Audio) env.timebase = model::Timebase::Time;
     if (a.points) {
-        auto points = envPoints(s, *domain, pointUnit(s, env), *a.points, "/points");
+        auto points = envPoints(s, *domain, env, *a.points, "/points");
         if (!points) return std::move(points).error();
         env.points = std::move(*points);
     }
@@ -330,14 +330,15 @@ Result<EnvCount> envPointsSet(const EnvPointsSetArgs& a, Context& ctx) {
     auto domain = envDomain(app, s, env.target, "/env");
     if (!domain) return std::move(domain).error();
     const PointUnit unit = pointUnit(s, env);
-    auto points = envPoints(s, *domain, unit, a.points, "/points");
+    auto points = envPoints(s, *domain, env, a.points, "/points");
     if (!points) return std::move(points).error();
     if (a.fromBeat || a.toBeat) {
         const auto position = [&](double beat) {
             return unit == PointUnit::SongSeconds ? s.timeMap->secondsAt(beat) : beat;
         };
-        const double from = a.fromBeat ? position(*a.fromBeat) : 0.0;
-        const double to = a.toBeat ? position(*a.toBeat) : std::numeric_limits<double>::infinity();
+        constexpr double kEnd = std::numeric_limits<double>::infinity();
+        const double from = a.fromBeat ? position(*a.fromBeat) : -kEnd;
+        const double to = a.toBeat ? position(*a.toBeat) : kEnd;
         std::vector<model::EnvPoint> kept;
         for (const auto& point : env.points)
             if (point.pos < from || point.pos >= to) kept.push_back(point);
@@ -363,8 +364,8 @@ void addEnvPointsSet(cmd::Registry& registry) {
     c.args = schema::object<EnvPointsSetArgs>("env_points_set_args")
                  .field("env", &EnvPointsSetArgs::env, idArg("en", "Envelope"))
                  .field("points", &EnvPointsSetArgs::points, schema::arrayOf(envPointSchema()))
-                 .field("from_beat", &EnvPointsSetArgs::fromBeat, schema::number().min(0))
-                 .field("to_beat", &EnvPointsSetArgs::toBeat, schema::number().min(0))
+                 .field("from_beat", &EnvPointsSetArgs::fromBeat)
+                 .field("to_beat", &EnvPointsSetArgs::toBeat)
                  .build();
     c.result = schema::object<EnvCount>("env_count").field("points", &EnvCount::points).build();
     c.examples = {
