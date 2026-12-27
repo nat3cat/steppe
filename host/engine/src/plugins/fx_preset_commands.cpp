@@ -569,6 +569,7 @@ Result<PresetLoadResult> fxPresetLoad(const PresetArgs& a, cmd::Context& ctx) {
         SUPPLE_TRY(loadRecorded(app, id, *fx, a));
         return PresetLoadResult{a.name.value_or(""), a.source.value_or("")};
     }
+    SUPPLE_TRY(app.history().unrecorded("the preset"));
     auto loaded = loadPreset(app, id, *fx, a, ctx);
     if (!loaded) return loaded;
     PresetArgs recorded = a;

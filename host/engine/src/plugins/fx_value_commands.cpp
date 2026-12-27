@@ -316,6 +316,7 @@ Result<FxPatchResult> fxPatchSet(const FxPatchSetArgs& a, Context& ctx) {
     const auto s = app.view();
     const auto id = existing<model::FxInstance>(s, a.fx, "/fx");
     if (!id) return id.error();
+    if (a.name) SUPPLE_TRY(app.history().unrecorded("the patch"));
     const auto document = a.patch ? Result<json::Value>(*a.patch) : factoryPatch(app, *id, *a.name);
     if (!document) return document.error();
     auto patch = app.fx().mergedPatch(*s.fx.find(*id), *document, true);

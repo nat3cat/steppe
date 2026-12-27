@@ -210,14 +210,9 @@ std::optional<midi::Sequence> notesOnBranch(const model::RecordedTxn& step,
     return there->sequence;
 }
 
-const model::RecordedTxn* mergedStep(const EngineApp& app) {
-    const model::RecordedTxn* step = app.history().replayed();
-    return step && step->to ? step : nullptr;
-}
-
 Result<AudioImport> importKept(EngineApp& app, model::EditTxn& t, const model::Session& s,
                                const model::MediaSource& kept) {
-    const model::RecordedTxn* step = mergedStep(app);
+    const model::RecordedTxn* step = app.history().merged();
     if (!step) SUPPLE_TRY(checkedMedia(app, kept));
     AudioImport out;
     if (kept.sampleRate > 0) out.seconds = static_cast<double>(kept.frames) / kept.sampleRate;
@@ -242,7 +237,7 @@ Result<AudioImport> importKept(EngineApp& app, model::EditTxn& t, const model::S
 
 Result<AudioImport> importAudioFile(EngineApp& app, model::EditTxn& t, const model::Session& s,
                                     const std::string& file, ImportedFile& kept) {
-    if (const model::RecordedTxn* step = mergedStep(app); step && !kept.media)
+    if (const model::RecordedTxn* step = app.history().merged(); step && !kept.media)
         kept.media = mediaOnBranch(*step, t.created());
     if (kept.media) return importKept(app, t, s, *kept.media);
     const fs::path path = app.resolve(file);
@@ -371,7 +366,7 @@ Result<MidiFileImport> readMidiFile(EngineApp& app, const model::Session& s,
                                     const std::string& path, std::optional<double> atBeat,
                                     const midi::SmfReadOptions& part, ImportedFile& kept) {
     MidiFileImport out;
-    if (const model::RecordedTxn* step = mergedStep(app); step && !kept.midi)
+    if (const model::RecordedTxn* step = app.history().merged(); step && !kept.midi)
         if (auto notes = notesOnBranch(*step, app.txn().created())) {
             out.beats = static_cast<double>(notes->length) / notes->ppq;
             out.source.sequence = std::move(*notes);

@@ -37,9 +37,11 @@ struct Invocation {
     // the command does otherwise now. None: this build.
     std::optional<int> minor = {};
 };
-// Whether the build that recorded a step of this Invocation::minor played the stretch
-// markers of a loop, made a bundle of the copies of a whole warp bundle, and joined and
-// crossfaded the warped takes of a comp.
+// Whether the build that recorded a step of this Invocation::minor aligned the racks it made, and
+// refused a send the channels that its destination lacks.
+constexpr bool racksAsNow(std::optional<int> minor) { return !minor || *minor >= 30; }
+// Whether that build played the stretch markers of a loop, made a bundle of the copies of a whole
+// warp bundle, and joined and crossfaded the warped takes of a comp.
 constexpr bool warpsAsNow(std::optional<int> minor) { return !minor || *minor >= 32; }
 // Whether that build played the gain of MIDI on the track's instrument, and said which of a
 // plug-in's values its state has as an envelope moved them.
@@ -149,6 +151,10 @@ struct Replayed {
 };
 using Replayer = std::function<Result<Replayed>(const Session& base, const RecordedTxn& recorded,
                                                 std::uint64_t version)>;
+// A Replayer's error for a command that can't be run again to the same end, since what it used is
+// not recorded or not there. On a merge the target then gets what the whole step left on its
+// branch.
+inline constexpr std::string_view kTakeResult = "branch.take_result";
 // A command's argument JSON Schema (the command layer provides it; null for an
 // unknown command). Merges rewrite only what these schemas declare as IDs.
 using ArgSchemas = std::function<const json::Value*(std::string_view command)>;

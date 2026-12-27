@@ -7,6 +7,7 @@
 #include <supple/model/versions.h>
 #include <supple/test/result.h>
 #include <algorithm>
+#include <random>
 
 #if defined(__linux__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
 #if defined(__has_feature)
@@ -502,6 +503,52 @@ TEST_CASE("merges compare names as text and remove unchanged remapped objects") 
         CHECK(track(vs, "main", "tr_1"));
         CHECK_FALSE(track(vs, "main", "tr_2"));
     }
+}
+
+TEST_CASE("a step that can't be run again is merged with what it left, as if it had been run") {
+    const auto takes = [](const Session&, const RecordedTxn&, std::uint64_t) -> Result<Replayed> {
+        return Error(std::string(kTakeResult), "what it used is not there");
+    };
+    int merged = 0;
+    for (std::uint32_t seed = 0; seed < 200; ++seed) {
+        CAPTURE(seed);
+        std::mt19937 draw(seed);
+        VersionStore vs(Session::create());
+        const auto one = [&] {
+            std::vector<std::string> ids;
+            for (const auto& t : vs.head()->tracks)
+                if (t.id != kMaster) ids.push_back(t.id.str());
+            const auto n = std::to_string(draw() % 100);
+            if (ids.empty() || draw() % 3 == 0)
+                return inv("track.add", R"({"name": ")" + n + "\"}");
+            const std::string to = R"({"track": ")" + ids[draw() % ids.size()] + "\"";
+            if (draw() % 5 == 0) return inv("track.remove", to + "}");
+            return inv("track.set", to + (draw() % 2 ? R"(, "volume_db": -)" + n + "}"
+                                                     : R"(, "name": ")" + n + "\"}"));
+        };
+        const auto steps = [&](std::size_t count) {
+            while (count-- > 0) run(vs, {one()});
+        };
+        steps(3);
+        REQUIRE(vs.createBranch("topic", "main"));
+        steps(2);
+        REQUIRE(vs.switchBranch("topic"));
+        steps(5);
+        run(vs, {inv("track.add", R"({"name": "Both"})"), one()});
+        REQUIRE(vs.switchBranch("main"));
+        VersionStore taken = vs;
+        const auto again = vs.merge("topic", "main", apply, schemas),
+                   result = taken.merge("topic", "main", takes, schemas);
+        CHECK(result.conflicts.size() == again.conflicts.size());
+        CHECK(result.remap == again.remap);
+        CHECK(serializeProject(*taken.head()) == serializeProject(*vs.head()));
+        merged += again.conflicts.empty();
+        if (!again.conflicts.empty()) continue;
+        CHECK(taken.version(taken.head()->version)->changes.size() ==
+              vs.version(vs.head()->version)->changes.size());
+        CHECK(taken.merge("topic", "main", takes, schemas).upToDate);
+    }
+    CHECK(merged > 50);
 }
 
 TEST_CASE("merge conflicts: same field, removed object, failed replay; target untouched") {

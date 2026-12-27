@@ -107,6 +107,14 @@ class EditHistory {
     bool replaying() const { return replaying_ != nullptr; }
     // What it runs, else null.
     const model::RecordedTxn* replayed() const { return replaying_; }
+    // The same when a merge runs it, which knows what the step did on its branch.
+    const model::RecordedTxn* merged() const {
+        return replaying_ && replaying_->to ? replaying_ : nullptr;
+    }
+    // For a command whose result depends on `what`, which its arguments don't say: what lies on a
+    // clipboard, or in a preset of which an older build recorded only the name. An error when a
+    // merge runs it, which then takes what the step left on its branch (model::kTakeResult).
+    Status unrecorded(std::string_view what) const;
     // A file or folder a replayed edit is about to create. A merge that fails removes them, newest
     // first.
     void noteCreated(const std::filesystem::path& path) {

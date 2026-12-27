@@ -36,6 +36,7 @@ supple_add_library(model
     src/session_edits.cpp
     src/session_queries.cpp
     src/stretched_together.cpp
+    src/step_result.cpp
     src/strips.cpp
     src/take_copy.cpp
     src/take_owner.cpp

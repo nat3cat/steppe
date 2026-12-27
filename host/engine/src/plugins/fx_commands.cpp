@@ -151,6 +151,7 @@ Result<FxAddResult> fxAdd(const FxAddArgs& a, Context& ctx) {
     auto info = app.plugins().find(a.plugin);
     if (!info) return std::move(info).error().at("/plugin");
     if (a.plugin != info->id) {  // a name may mean another plug-in later
+        SUPPLE_TRY(app.history().unrecorded("the plug-in's id"));
         FxAddArgs recorded = a;
         recorded.plugin = info->id;
         ctx.setResolvedArgs(fxAddSchema().encode(recorded));

@@ -172,6 +172,7 @@ const schema::Schema<LoadArgs>& loadSchema() {
 
 Result<std::vector<detail::PreparedFx>> effectsToLoad(EngineApp& app, const LoadArgs& a) {
     if (a.effects) return detail::recordedEffects(app, *a.effects, "/effects");
+    SUPPLE_TRY(app.history().unrecorded("the chain"));
     if (a.name.has_value() == a.path.has_value())
         return Error("chain.source", "give exactly one of name or path", "/name",
                      "use fx.chain.list to find a saved name");

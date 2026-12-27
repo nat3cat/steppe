@@ -101,6 +101,7 @@ Result<json::Value> rackPaste(const PasteArgs& a, cmd::Context& ctx) {
     const auto s = app.view();
     auto rack = existing<model::Rack>(s, a.rack, "/rack");
     if (!rack) return std::move(rack).error();
+    SUPPLE_TRY(app.history().unrecorded("what was copied"));
     const auto clip = app.rackClipboard();
     if (!clip || clip->modules.empty())
         return Error("rack.clip_empty", "the module clipboard is empty", "/rack",

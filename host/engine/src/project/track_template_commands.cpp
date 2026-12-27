@@ -167,6 +167,7 @@ const schema::Schema<TemplateLoadArgs>& templateLoadSchema() {
 
 Result<TemplateDoc> templateToLoad(EngineApp& app, const TemplateLoadArgs& a) {
     if (a.document) return *a.document;
+    SUPPLE_TRY(app.history().unrecorded("the template"));
     if (a.name.has_value() == a.path.has_value())
         return Error("template.source", "give exactly one of name or path", "/name",
                      "use track.template.list to find a saved name");

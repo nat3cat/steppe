@@ -162,6 +162,24 @@ Status EditHistory::replayable(const cmd::Registry& registry, const model::Invoc
     return okStatus();
 }
 
+Status EditHistory::unrecorded(std::string_view what) const {
+    if (!merged()) return okStatus();
+    return Error(std::string(model::kTakeResult), std::string(what) + " is not recorded");
+}
+
+namespace {
+// Whether a command of a branch's step failed for something that says nothing against the step:
+// it needs a module type or a plug-in that is not installed, which the branch has all the same, or
+// an older build did what is refused by now.
+bool failsOnlyHere(const model::RecordedTxn& step, std::string_view code) {
+    if (code == "rack.unknown_type" || code == "plugin.unknown" || code == "fx.unknown_plugin" ||
+        code == "chain.plugin_missing")
+        return true;
+    // Before 2.30 a send kept channels that its new destination does not have.
+    return code == "route.channels" && !model::racksAsNow(step.minor);
+}
+}  // namespace
+
 Result<model::Replayed> EditHistory::replay(const cmd::Registry& registry,
                                             const model::Session& base,
                                             const model::RecordedTxn& recorded,
@@ -197,6 +215,7 @@ Result<model::Replayed> EditHistory::replay(const cmd::Registry& registry,
             if (!done) {
                 Error e = std::move(done).error();
                 e.message = step.command + ": " + e.message;
+                if (merged() && failsOnlyHere(recorded, e.code)) e.code = model::kTakeResult;
                 return e;
             }
         }

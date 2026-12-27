@@ -13,7 +13,7 @@
 #include <string>
 
 #include "edits/warp_host.h"
-#include "supple/base/sha256.h"
+#include "project/saved_song.h"
 #include "supple/model/schemas.h"
 
 namespace warp_test {
@@ -58,9 +58,7 @@ struct Branched : WarpHost {
         auto song = requireValue(json::parse(text.str()));
         song["schema"] = "supple.project/2.31";
         if (edit) edit(song);
-        json::Value main = song;
-        for (const char* apart : {"branches", "autosaved_through"}) main.asObject().erase(apart);
-        song["branches"]["main_hash"] = "sha256:" + sha256Hex(json::writeCanonical(main));
+        saved_song::signMain(song);
         std::ofstream(root / "older.json") << json::writeCompact(song);
         const auto opened = json::writeCompact(run("project.open", R"({"path":"older.json"})"));
         CAPTURE(opened);

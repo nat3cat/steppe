@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "app_rig.h"
+#include "project/saved_song.h"
 #include "realtime/realtime_support.h"
 
 using namespace supple;
@@ -94,11 +95,7 @@ struct Opened : AppRig {
         const std::string text = model::serializeProjectFile(store);
         auto song = requireValue(json::parse(text));
         song["schema"] = schema;
-        if (auto* branches = song.asObject().find("branches")) {
-            json::Value main = song;
-            main.asObject().erase("branches");
-            (*branches)["main_hash"] = "sha256:" + sha256Hex(json::writeCanonical(main));
-        }
+        saved_song::signMain(song);
         REQUIRE(writeFileAtomic(root.path / name, json::writeCompact(song)));
     }
     std::string open(const Pieces& pieces, const std::string& schema = "supple.project/2.24") {

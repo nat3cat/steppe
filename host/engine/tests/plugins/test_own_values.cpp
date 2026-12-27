@@ -4,18 +4,17 @@
 // back at its own value: what the project has for it, a render plays and a hand last set
 // (session-plugins.md#state-it-changes-by-itself).
 #include <doctest/doctest.h>
-#include <supple/base/sha256.h>
 #include <supple/base/sleep.h>
 #include <supple/test/result.h>
 
 #include "../../../clap-host/tests/gain_control.h"
 #include "plugins/bridge_patience.h"
 #include "plugins/fx_presets.h"
+#include "project/saved_song.h"
 #include "rack/rack_app.h"
 
 #include <chrono>
 #include <fstream>
-#include <functional>
 #include <set>
 #include <span>
 #include <sstream>
@@ -473,17 +472,8 @@ TEST_CASE("an older branch's plug-in state is merged with the plug-in's own valu
     text << std::ifstream(file).rdbuf();
     auto song = requireValue(json::parse(text.str()));
     song["schema"] = "supple.project/2.32";
-    const std::function<void(json::Value&)> unsay = [&](json::Value& value) {
-        if (value.isArray())
-            for (json::Value& one : value.asArray()) unsay(one);
-        if (!value.isObject()) return;
-        value.asObject().erase("displaced");
-        for (auto& [key, one] : value.asObject()) unsay(one);
-    };
-    unsay(song);
-    json::Value main = song;
-    for (const char* apart : {"branches", "autosaved_through"}) main.asObject().erase(apart);
-    song["branches"]["main_hash"] = "sha256:" + sha256Hex(json::writeCanonical(main));
+    saved_song::forEachObject(song, [](json::Value& v) { v.asObject().erase("displaced"); });
+    saved_song::signMain(song);
     std::ofstream(file) << json::writeCompact(song);
     RackApp later;
     REQUIRE(later.call("project.open", path));

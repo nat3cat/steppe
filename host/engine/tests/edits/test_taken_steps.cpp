@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Steps of a branch that can't be run again to the same end: a merge takes over what they left
+// there.
+#include <functional>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "edits/branched_host.h"
+
+using namespace warp_test;
+
+namespace {
+
+struct Taken : Branched {
+    // Runs a command whose step left more than today's does.
+    template <class Change>
+    void ran(const char* command, std::string_view args, const Change& change) {
+        const cmd::Origin origin{cmd::Origin::Type::Test, "warp", "", "one step"};
+        requireValue(bus->execute({command, *json::parse(args), origin}));
+        const auto step = requireValue(app->beginTransaction(origin, command));
+        change(app->txn());
+        REQUIRE(app->commitTransaction(step));
+    }
+    // As v0.7.3 saved it, or this build.
+    void saved(bool older, const std::function<void(json::Value&)>& edit = {}) {
+        age([&](json::Value& song) {
+            song["schema"] = older ? "supple.project/2.24" : std::string(model::kProjectSchema);
+            if (edit) edit(song);
+        });
+    }
+    std::string refused() {
+        const auto merged = call("branch.merge", R"({"from":"idea"})");
+        REQUIRE_FALSE(merged);
+        return merged.error().toString();
+    }
+    // What the branch's object is called on main.
+    std::string here(const std::string& id) const {
+        const auto& ids = app->versions().version(app->head().version)->mergeRemap;
+        const auto found = ids.find(*Id::parse(id));
+        return found == ids.end() ? id : found->second.str();
+    }
+    json::Value asHere(json::Value value) const {
+        if (value.isArray())
+            for (json::Value& one : value.asArray()) one = asHere(std::move(one));
+        if (value.isObject())
+            for (auto& [key, one] : value.asObject()) one = asHere(std::move(one));
+        if (!value.isString()) return value;
+        const std::string text = value.asString();  // an id, or a port: mo_2.out
+        const auto id = text.substr(0, text.find('.'));
+        return Id::parse(id) ? json::Value(here(id) + text.substr(id.size())) : value;
+    }
+    static json::Value objects(const model::Session& s, const char* of) {
+        const auto song = requireValue(json::parse(model::serializeProject(s)));
+        const json::Value* all = song.find(of);
+        return all ? *all : json::Value::object();
+    }
+    // The branch's objects are on main as they are there.
+    void same(const char* of) {
+        CAPTURE(std::string(of));
+        const auto now = objects(app->head(), of),
+                   branch = objects(*app->versions().head("idea"), of);
+        for (const auto& [id, there] : branch.asObject()) {
+            CAPTURE(id);
+            const json::Value* found = now.find(here(id));
+            REQUIRE(found);
+            CHECK(json::writeCompact(*found) == json::writeCompact(asHere(there)));
+        }
+    }
+    void main() { run("branch.switch", R"({"name":"main"})"); }
+    std::size_t modules() const { return app->head().modules.size(); }
+};
+
+// Has the song name a module type and a plug-in that nobody has.
+void notInstalled(json::Value& song) {
+    saved_song::forEachObject(song, [](json::Value& one) {
+        for (const auto& [key, was, gone] :
+             {std::tuple{"type", "com.suppleaudio.rack.vca", "granulator"},
+              std::tuple{"id", "com.suppleaudio.test.gain", "com.example.gone"},
+              std::tuple{"plugin", "com.suppleaudio.test.gain", "com.example.gone"}})
+            if (const json::Value* name = one.find(key);
+                name && name->isString() && name->asString() == was)
+                one[key] = gone;
+    });
+}
+
+const std::string kVca = R"({"rack":"rk_1","type":"vca"})",
+                  kLfo = R"({"rack":"rk_1","type":"lfo"})";
+
+}  // namespace
+
+TEST_CASE("modules that a branch pasted are merged, whatever has been copied since") {
+    for (const bool older : {false, true})
+        for (const bool wentOn : {false, true}) {
+            CAPTURE(older);
+            CAPTURE(wentOn);
+            Taken h;
+            h.run("rack.add", R"({"track":"tr_1"})");
+            h.run("module.add", kVca);
+            h.run("module.add", kLfo);
+            h.run("cable.add", R"({"from":"mo_3.out","to":"mo_2.level","amount":3})");
+            h.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.gain"})");
+            h.run("fx.param.set", R"({"fx":"fx_1","values":{"gain":-7}})");
+            h.branch();
+            h.run("module.copy", R"({"modules":["mo_2","mo_3","mo_4"]})");
+            h.run("rack.paste", R"({"rack":"rk_1"})");
+            h.run("module.set", R"({"module":"mo_5","params":{"level":-6}})");
+            h.main();
+            if (wentOn) h.run("module.add", kLfo);  // which is called mo_5 too
+            h.run("module.copy", R"({"modules":["mo_1"]})");
+            h.saved(older);
+            h.merge();
+            CHECK(h.modules() == (wentOn ? 8 : 7));
+            CHECK(h.here("mo_5") == (wentOn ? "mo_6" : "mo_5"));
+            for (const char* of : {"modules", "cables", "fx"}) h.same(of);
+            CHECK(model::checkInvariants(h.app->head()));
+        }
+}
+
+TEST_CASE("knobs that an older branch drew are merged as they are there") {
+    Taken h;
+    h.run("rack.add", R"({"track":"tr_1"})");
+    h.run("module.add", kLfo);
+    h.branch();
+    h.run("track.set", R"({"track":"tr_1","volume_db":-3})");
+    h.run("module.randomize", R"({"module":"mo_2","amount":1})");
+    h.saved(true, [](json::Value& song) {
+        saved_song::forEachStep(song, "module.randomize",
+                                [](json::Value& args) { args.asObject().erase("seed"); });
+    });
+    REQUIRE(h.app->versions().head("idea")->modules.find({Kind::Module, 2})->params.size() > 1);
+    h.merge();
+    h.same("modules");
+}
+
+TEST_CASE("a module or a plug-in that is not installed is merged as the branch has it") {
+    for (const bool older : {false, true}) {
+        CAPTURE(older);
+        Taken h;
+        h.run("rack.add", R"({"track":"tr_1"})");
+        h.run("module.add", kLfo);
+        h.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.edge"})");
+        h.branch();
+        h.run("module.add", R"({"rack":"rk_1","type":"vca","params":{"level":-9}})");
+        h.run("cable.add", R"({"from":"mo_2.out","to":"mo_3.level"})");
+        h.run("module.set", R"({"module":"mo_3","params":{"level":-5}})");
+        h.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain","index":0,
+                            "patch":{"params":{"gain":-9}}})");
+        h.run("fx.param.set", R"({"fx":"fx_2","values":{"gain":-5}})");
+        h.run("env.add", R"({"fx":"fx_2","param":"gain","points":[{"beat":0,"value":-3}]})");
+        h.main();
+        h.run("module.add", R"({"rack":"rk_1","type":"lfo"})");
+        h.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.edge"})");
+        h.saved(older, notInstalled);
+        h.merge();
+        for (const char* of : {"modules", "cables", "fx", "envelopes"}) h.same(of);
+        CHECK(h.modules() == 4);
+        // Main's own effect stays, behind the one that was put first.
+        const auto& chain = h.app->head().tracks.find({Kind::Track, 1})->chain;
+        REQUIRE(chain.size() == 3);
+        CHECK(chain[0].str() == h.here("fx_2"));
+        CHECK(chain[1].str() == "fx_1");
+        CHECK(chain[2].str() == "fx_2");
+        CHECK(h.here("fx_2") == "fx_3");
+        CHECK(model::checkInvariants(h.app->head()));
+    }
+}
+
+TEST_CASE("what is taken over from a branch does not go past what main has done") {
+    Taken h;
+    h.run("rack.add", R"({"track":"tr_1"})");
+    h.run("module.add", kVca);
+    h.branch();
+    std::string expected;
+    std::function<void(json::Value&)> edit;
+    SUBCASE("main froze the track of what was pasted") {
+        h.run("module.copy", R"({"modules":["mo_2"]})");
+        h.run("rack.paste", R"({"rack":"rk_1"})");
+        expected = "frozen";
+    }
+    SUBCASE("main froze the track of a plug-in that is not installed") {
+        h.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
+        edit = notInstalled;
+        expected = "frozen";
+    }
+    SUBCASE("main removed the rack") {
+        h.run("module.copy", R"({"modules":["mo_2"]})");
+        h.run("rack.paste", R"({"rack":"rk_1"})");
+        expected = "rk_1";
+    }
+    h.main();
+    if (expected == "frozen")
+        h.finish("track.freeze", *json::parse(R"({"track":"tr_1","job":true})"));
+    else
+        h.run("rack.remove", R"({"rack":"rk_1"})");
+    h.saved(false, edit);
+    const auto before = h.app->versions().headVersion("main");
+    const auto why = h.refused();
+    CAPTURE(why);
+    CHECK(why.find(expected) != std::string::npos);
+    CHECK(h.app->versions().headVersion("main") == before);
+}
+
+TEST_CASE("a send that an older branch gave another track keeps its channels") {
+    Taken h;
+    h.run("track.add", R"({"name":"Wide","type":"buss","channels":4})");
+    h.run("track.add", R"({"name":"Narrow","type":"buss"})");
+    h.run("route.add", R"({"from":"tr_1","to":"tr_2","channels":{"from":[1,2],"to":[3,4]}})");
+    h.branch();
+    const auto map = h.app->head().routes.begin()->value->channels;
+    h.ran("route.set", R"({"route":"sd_1","to":"tr_3","channels":{"from":[1,2],"to":[1,2]}})",
+          [&](model::EditTxn& t) {
+              t.modify<model::Route>({Kind::Route, 1}, [&](auto& r) { r.channels = map; });
+          });
+    h.saved(true, [](json::Value& song) {
+        saved_song::forEachStep(song, "route.set",
+                                [](json::Value& args) { args.asObject().erase("channels"); });
+    });
+    h.merge();
+    h.same("routes");
+}

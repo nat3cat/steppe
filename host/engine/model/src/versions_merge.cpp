@@ -4,6 +4,7 @@
 
 #include "replayed_values.h"
 #include "replayed_warps.h"
+#include "step_result.h"
 #include "version_objects.h"
 
 #include <algorithm>
@@ -217,6 +218,8 @@ Result<Version> VersionStore::replayStep(const Version& v, const Session& state,
     // What was one transaction is one again: a batch may do in several commands what the rules
     // of the session allow only together. A step that was joined from several has several.
     std::size_t of = 0;  // how many of `v.created` those of the replay stand for
+    const std::map<Id, Id> remapBefore = remap;
+    bool taken = false;
     for (std::size_t first = 0, last = 0; !idle && first < recorded.size(); first = last) {
         for (last = first + 1; last < recorded.size() && recorded[last].joined;) ++last;
         std::size_t named = 0;  // how many of the transaction's `created` are in `remap`
@@ -257,14 +260,25 @@ Result<Version> VersionStore::replayStep(const Version& v, const Session& state,
                                [&](const Invocation& i) { return names(i.args, there.str()); });
         };
         auto next = replay(result.session, txn, id);
+        if (!next && next.error().code == kTakeResult) {
+            taken = true;
+            break;
+        }
         if (!next) return std::move(next).error();
         SUPPLE_TRY(name(next->created));
         result.changes = coalesce(result.changes, next->changes);
         result.session = std::move(next->session);
     }
-    if (of != v.created.size())
+    if (taken) {
+        remap = remapBefore;
+        auto whole = resultOf(v, before, state, id, remap);
+        if (!whole) return std::move(whole).error();
+        result = std::move(*whole);
+        invocations.clear();
+        std::ranges::transform(recorded, std::back_inserter(invocations), resolved);
+    } else if (of != v.created.size())
         return Error("branch.replay", "replay creation count differs from the original");
-    if (older) {
+    if (older && !taken) {
         const ReplayedStep at{before, *v.session, state, remap, oldest};
         SUPPLE_TRY(keepWarps(at, result));
         SUPPLE_TRY(keepValues(at, result));

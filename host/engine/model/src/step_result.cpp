@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "step_result.h"
+
+#include <algorithm>
+#include <utility>
+
+#include "supple/model/schemas.h"
+#include "version_objects.h"
+
+namespace supple::model {
+namespace {
+
+using Remap = std::map<Id, Id>;
+
+Id called(const Remap& remap, Id there) {
+    const auto found = remap.find(there);
+    return found == remap.end() ? there : found->second;
+}
+
+// `here` with what the step added to such a list and without what it took out. What it put at the
+// end goes there, and else behind what it follows on the branch.
+json::Value listWith(const json::Value* here, const json::Value* was, const json::Value* now) {
+    const auto rows = [](const json::Value* list) {
+        return list && list->isArray() ? list->asArray() : json::Array{};
+    };
+    const auto before = rows(was), after = rows(now);
+    auto out = rows(here);
+    const auto has = [](const auto& list, const json::Value& row) {
+        return std::ranges::find(list, row) != list.end();
+    };
+    if (out == before) return json::Value(after);  // in its order too
+    std::erase_if(out, [&](const auto& row) { return has(before, row) && !has(after, row); });
+    std::size_t end = after.size();  // from here on all is new
+    while (end > 0 && !has(before, after[end - 1])) --end;
+    for (std::size_t i = 0; i < after.size(); ++i) {
+        if (has(before, after[i]) || has(out, after[i])) continue;
+        auto at = out.end();
+        if (i < end) at = i == 0 ? out.begin() : std::ranges::find(out, after[i - 1]);
+        if (i > 0 && at != out.end()) ++at;
+        out.insert(at, after[i]);
+    }
+    return json::Value(std::move(out));
+}
+
+class TakenOver {
+  public:
+    TakenOver(const Version& step, const Session& before, const Session& target,
+              std::uint64_t version, Remap& remap)
+        : step_(step),
+          before_(before),
+          after_(*step.session),
+          txn_(target, version),
+          remap_(remap) {}
+
+    Result<Replayed> run() {
+        for (const auto& [hash, blob] : after_.blobs)
+            if (!before_.blobs.contains(hash)) txn_.putBlob(hash, blob);
+        std::vector<Id> added;
+        for (const Id there : step_.created) add(there, added);
+        // Once all of them have a name here, for they name each other.
+        for (const Id there : added)
+            SUPPLE_TRY(change(there, withTargetIds(after_, there, remap_)));
+        for (const Change& c : step_.changes)
+            if (c.op == Change::Op::Update) SUPPLE_TRY(change(c.id, edited(c.id)));
+        for (const Change& c : step_.changes)
+            if (c.op == Change::Op::Remove) remove(called(remap_, c.id));
+        Replayed out;
+        out.changes = txn_.changes();
+        out.created = txn_.created();
+        auto session = txn_.commit(EditTxn::Source::Command);
+        if (!session) return std::move(session).error();
+        out.session = std::move(*session);
+        return out;
+    }
+
+  private:
+    void add(Id there, std::vector<Id>& added) {
+        withCollection(after_, there.kind, [&]<class T>(const IdMap<T>& map) {
+            const T* object = map.find(there);
+            if (!object) return;  // the step removed it again
+            const Id here = txn_.create(T(*object));
+            if (here != there)
+                remap_[there] = here;
+            else
+                remap_.erase(there);
+            added.push_back(there);
+        });
+    }
+
+    json::Value objectHere(Id here) const {
+        if (here.kind == Kind::Project) return toJson(txn_.project());
+        json::Value out;
+        withCollection(before_, here.kind, [&]<class T>(const IdMap<T>&) {
+            if (const T* object = txn_.get<T>(here)) out = toJson(*object);
+        });
+        return out;
+    }
+
+    // The target's object with the fields that the step changed.
+    json::Value edited(Id there) const {
+        const auto was = withTargetIds(before_, there, remap_),
+                   now = withTargetIds(after_, there, remap_);
+        json::Value out = objectHere(called(remap_, there));
+        if (!out.isObject()) return out;
+        for (const auto& field : changedFields(was, now)) {
+            const json::Value* value = now.find(field);
+            if (structural(field))
+                out[field] = listWith(out.find(field), was.find(field), value);
+            else if (value)
+                out[field] = *value;
+            else
+                out.asObject().erase(field);
+        }
+        return out;
+    }
+
+    Status change(Id there, const json::Value& object) {
+        const Id here = called(remap_, there);
+        if (!object.isObject()) return gone(here);
+        if (there.kind == Kind::Project) {
+            auto project = schemaOf<Project>().decode(object);
+            if (!project) return std::move(project).error();
+            txn_.setProject(std::move(*project));
+            return okStatus();
+        }
+        Status out = okStatus();
+        withCollection(after_, there.kind, [&]<class T>(const IdMap<T>&) {
+            auto value = schemaOf<T>().decode(object);
+            if (!value)
+                out = std::move(value).error();
+            else if (!txn_.put<T>(here, std::move(*value)))
+                out = gone(here);
+        });
+        return out;
+    }
+
+    void remove(Id here) {
+        withCollection(before_, here.kind, [&]<class T>(const IdMap<T>&) { txn_.remove<T>(here); });
+    }
+
+    static Error gone(Id here) {
+        return Error("branch.replay", here.str() + " is not there to take the step's result");
+    }
+
+    const Version& step_;
+    const Session &before_, &after_;
+    EditTxn txn_;
+    Remap& remap_;
+};
+
+}  // namespace
+
+Result<Replayed> resultOf(const Version& step, const Session& before, const Session& target,
+                          std::uint64_t version, std::map<Id, Id>& remap) {
+    return TakenOver(step, before, target, version, remap).run();
+}
+
+}  // namespace supple::model

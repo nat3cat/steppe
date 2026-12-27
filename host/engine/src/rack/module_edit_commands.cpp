@@ -215,10 +215,11 @@ Status setKnobs(EngineApp& e, model::RackModule& m, const std::optional<json::Va
     }
     const auto type = typeOfModule(e, m);
     if (!type)
-        return Error("rack.param", "its type " + m.type + " is not installed",
+        return Error("rack.unknown_type", "its type " + m.type + " is not installed",
                      params ? "/params" : "/preset", "module.list");
     if (preset) {
         if (!presetParams) {
+            SUPPLE_TRY(e.history().unrecorded("what the preset sets"));
             auto values = engine::presetParams(*type, *preset, "/preset");
             if (!values) return std::move(values).error();
             presetParams = std::move(*values);
@@ -597,8 +598,12 @@ void addModuleRandomize(cmd::Registry& registry) {
         const model::RackModule& m = *s.modules.find(*id);
         const auto type = typeOfModule(e, m);
         if (!type)
-            return Error("rack.param", "its knobs are not known", "/module",
+            return Error(m.fx ? "rack.param" : "rack.unknown_type", "its knobs are not known",
+                         "/module",
                          m.fx ? "a plugin module's knobs are its plug-in's" : "module.list");
+        // An older build drew for the knobs that the type had then.
+        if (const auto* step = e.history().merged(); !a.seed || (step && step->minor))
+            SUPPLE_TRY(e.history().unrecorded("what was drawn"));
         const double amount = a.amount.value_or(0.25);
         // The seed is recorded, so a replay on another branch gives the same
         // knobs; the standard's distributions differ between platforms.

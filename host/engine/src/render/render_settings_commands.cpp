@@ -210,6 +210,7 @@ const schema::Schema<PresetLoadArgs>& presetLoadSchema() {
 
 Result<rs::Settings> settingsToLoad(EngineApp& app, const PresetLoadArgs& a) {
     if (a.settings) return *a.settings;
+    SUPPLE_TRY(app.history().unrecorded("the preset"));
     SUPPLE_TRY(presetTarget(a.name, a.isDefault));
     if (a.name) return findRenderPreset(app, *a.name);
     auto user = loadRenderDefault(app);

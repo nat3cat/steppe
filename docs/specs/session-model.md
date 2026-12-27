@@ -354,8 +354,8 @@ run again on the target, one by one:
    rewritten. A track that is *named* `tr_1` keeps its name.
 2. **The step is a conflict** (`concurrent_edit`) if it touches an object that the target changed too, unless both
    made the same change. For the project's own fields, only the same field counts.
-3. **It runs, and a failure is a conflict** (`invalid`). That includes a step whose plug-in on this side has another
-   parameter under the same name.
+3. **It runs, and a failure is a conflict** (`invalid`), unless [its result is taken over](#steps-taken-over).
+   A step whose plug-in on this side has another parameter under the same name is a conflict too.
 
 **A step does what it did on the branch.** What was one batch there is one transaction again, since it may do in several
 commands what [the rules](#what-must-hold) allow only together. A step that an older build recorded says so (`minor`,
@@ -386,6 +386,20 @@ user's libraries. A merge that fails removes the files it made. A test pins the 
 has to be looked at.
 
 Reading is not restricted. A step may read a file the user can read, as the project's media do.
+
+#### Steps taken over
+
+A step that can't be run again to the same end is taken over by its result (`host/engine/model/src/step_result.h`): the
+target gets the objects that it made, the fields that it changed, and what it added to a chain or another list or took
+out. The rules for conflicts and [what must hold](#what-must-hold) apply as to any step. A command asks for it where its
+result depends on something that its arguments don't say (`EditHistory::unrecorded`):
+
+- `rack.paste` pastes what was copied when it ran.
+- An older build recorded a preset, a chain or a template only by its name, and a random draw without its seed.
+
+A step is also taken over if a module type or a plug-in that it needs is not installed, which the branch has all the
+same, or if an older build let it do what is refused by now: before 2.30 a send kept channels that its new destination
+lacks (`host/engine/tests/edits/test_taken_steps.cpp`, `host/engine/tests/project/test_merge_names.cpp`).
 
 ## The project file
 
