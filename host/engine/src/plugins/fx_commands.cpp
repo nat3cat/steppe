@@ -304,6 +304,12 @@ Result<Empty> fxSet(const FxSetArgs& a, Context& ctx) {
         if (a.midiOutput) f.midiOutput = *a.midiOutput;
     });
     if (a.wet) recordMove(ctx, {*id, std::string(model::kWetParam)}, *a.wet);
+    const auto plugin = app.plugins().find(s.fx.find(*id)->plugin.id);
+    if (a.wet && *a.wet != 100 && plugin && plugin->instrument)
+        ctx.warn("fx.wet",
+                 "an instrument has no dry sound to mix with, so its wet level is not heard; "
+                 "its track's volume_db is its level",
+                 "/wet");
     if (a.bypass) recordMove(ctx, {*id, std::string(model::kBypassParam)}, *a.bypass ? 1.0 : 0.0);
     return Empty{};
 }
@@ -354,7 +360,7 @@ void addFxSet(cmd::Registry& registry) {
             .field("midi_output", &FxSetArgs::midiOutput, model::schemaOf<model::MidiOutputMode>())
             .build();
     c.examples = {
-        {"Half wet", j(R"({"fx": "fx_1", "wet": "50%"})"), j("{}"), "song_with_fx"},
+        {"Half wet", j(R"({"fx": "fx_2", "wet": "50%"})"), j("{}"), "song_with_fx"},
         {"Key the plugin from channels 3/4", j(R"({"fx": "fx_1", "pins": {"key": [3, 4]}})"),
          j("{}"), "song_with_keymix_4ch"},
         {"Run it at four times the rate, beside the effect before it",

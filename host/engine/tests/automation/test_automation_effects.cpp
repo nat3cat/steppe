@@ -252,6 +252,10 @@ TEST_CASE_FIXTURE(Lanes, "what cannot be heard as a wet or a bypass lane is refu
     const auto refused = refusal("env.add", R"({"fx":"fx_1","param":"host.wet"})");
     CHECK(refused.code == "env.param");
     CHECK(refused.path == "/args/param");
+    const auto unheard = run("fx.set", R"({"fx":"fx_1","wet":50})");
+    REQUIRE(unheard.find("warnings"));
+    CHECK(unheard.find("warnings")->asArray()[0].find("code")->asString() == "fx.wet");
+    CHECK_FALSE(run("fx.set", R"({"fx":"fx_1","wet":100})").find("warnings"));
     run("env.add", R"({"fx":"fx_1","param":"host.bypass","points":[{"beat":0,"value":true}]})");
     CHECK(refusal("env.add", R"({"fx":"fx_1","param":"host.dry"})").code != "env.exists");
     const auto wet = [&](const std::string& value) {

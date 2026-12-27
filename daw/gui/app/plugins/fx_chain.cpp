@@ -279,7 +279,10 @@ void FxWindow::buildRowState(ui::Node& state, const std::string& prefix, model::
     // Room for the longest: "shared bridge (default) · offline · failed".
     badge->layout.width =
         ui::SizeRule::fraction(mark == FxAttention::Mark::Disabled ? 1.6f : 1.15f);
-    buildWet(state, prefix, fx, inst.wet);
+    if (instrument(fx, inst.plugin))  // no dry sound to mix with: the place stays empty
+        state.emplace<ui::Node>(prefix + "nowet." + id).layout.width = ui::SizeRule::fraction();
+    else
+        buildWet(state, prefix, fx, inst.wet);
 
     const auto chain = model::chainOf(app_.head(), fx);
     if (!chain) return;
@@ -300,6 +303,14 @@ void FxWindow::buildRowState(ui::Node& state, const std::string& prefix, model::
                                                merge ? "MIDI out: merge" : "MIDI out: replace");
         midi.onClick = [this, fx, at = &midi] { openMidiOutputMenu(fx, at->bounds()); };
     }
+}
+
+// By the plug-in that runs, else as the last scan found it.
+bool FxWindow::instrument(model::Id fx, const model::PluginRef& plugin) const {
+    if (const host::Instance* running = app_.instanceOf(fx)) return running->info().instrument;
+    return std::ranges::any_of(app_.plugins().known(), [&](const host::PluginInfo& known) {
+        return known.id == plugin.id && known.instrument;
+    });
 }
 
 void FxWindow::buildWet(ui::Node& state, const std::string& prefix, model::Id fx, double wet) {

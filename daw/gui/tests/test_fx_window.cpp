@@ -1013,10 +1013,11 @@ TEST_CASE("an effect's wet level and bypass have a lane, MIDI learn, and follow 
     CHECK(lanes.begin()->value->target == model::EnvTarget{gain, "host.wet"});
     CHECK(lanes.begin()->value->points == std::vector<model::EnvPoint>{{0, 100}});
     CHECK(std::next(lanes.begin())->value->target == model::EnvTarget{gain, "host.bypass"});
-    // An instrument has no wet level to draw.
-    const auto items = menuOf("fx.wet." + synth.str());
-    CHECK_FALSE(std::ranges::find(items, "Show lane: Wet level", &ui::MenuItem::label)->enabled);
-    f.key("Escape");
+    // An instrument has no dry sound to mix with: its row has no wet level, and the rest of it
+    // stands where that of an effect does.
+    CHECK_FALSE(f.uiRoot().find("fx.wet." + synth.str()));
+    CHECK(f.uiRoot().find("fx.bypass." + synth.str())->bounds().x ==
+          f.uiRoot().find("fx.bypass." + gain.str())->bounds().x);
     // Drawn, the row shows what plays at the playhead.
     f.call("env.points.set",
            json::parse(R"({"env":")" + lanes.begin()->id.str() +

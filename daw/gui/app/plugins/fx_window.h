@@ -186,6 +186,7 @@ class FxWindow {
                       const model::FxInstance& inst, bool input);
     void buildRowState(ui::Node& state, const std::string& prefix, model::Id fx,
                        const model::FxInstance& inst);
+    bool instrument(model::Id fx, const model::PluginRef& plugin) const;
     void buildWet(ui::Node& state, const std::string& prefix, model::Id fx, double wet);
     // What a drawn curve plays now for the effect's wet level or bypass.
     std::optional<double> playedLevel(model::Id fx, std::string_view param) const;
