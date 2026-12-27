@@ -609,3 +609,85 @@ TEST_CASE("a first playrate plays the end of a pass that is still to be heard" *
         }
     }
 }
+
+TEST_CASE("arming what waits as a loop turns is not heard" * doctest::description("rt")) {
+    // The track goes to the live executor, or comes back from there, with the end of the pass still
+    // to play. So do its notes and controllers, and its audio with what plays through effects of
+    // its own.
+    const auto check = [](const model::Session& song, const std::filesystem::path& folder,
+                          Id track) {
+        model::EditTxn keyed(song, song.version + 1);
+        model::Route keys;
+        keys.from.midiDevice = "key";
+        keys.to.track = track;
+        keys.midi = model::MidiRouting{1, 0};
+        const Id input = keyed.create(keys);
+        keyed.modify<model::Track>(track, [&](model::Track& x) {
+            x.record.input = input;
+            x.record.monitor = model::Monitor::On;
+        });
+        const auto free = requireValue(keyed.commit());
+        model::EditTxn t(free, free.version + 1);
+        t.modify<model::Track>(track, [](model::Track& x) { x.record.armed = true; });
+        const auto armed = requireValue(t.commit());
+        constexpr std::int64_t kFrames = 52000;
+        auto pool = makePool();
+        OfflineSettings settings{.startSeconds = 1.0, .endSeconds = 2.25};
+        settings.loop = {1.0, 2.0};
+        settings.projectDir = folder;
+        const auto want = requireValue(renderOffline(free, pool, settings));
+        CHECK(peakOf(want.audio.channels[1], 47000, 48000) > 0);
+        for (const bool back : {false, true}) {
+            CAPTURE(back);
+            const model::Session& was = back ? armed : free;
+            model::Session is = back ? free : armed;
+            is.version = was.version + 1;
+            // Loads the new plan `at` frames into the song; the frame that the track moves at.
+            const auto turned = [&](Playing& live, std::int64_t at) {
+                REQUIRE(live.engine.load(was, folder));
+                REQUIRE(live.engine.awaitPlan());
+                live.engine.setLoop(1.0, 2.0, true);
+                live.engine.seek(1.0);
+                live.engine.play();
+                live.run(at);
+                engine_fixture::settle(live.engine);
+                REQUIRE(live.engine.load(is, folder));
+                REQUIRE(live.engine.awaitPlan());
+                return EngineTestAccess::latestHandAt(live.engine);
+            };
+            const EngineOptions options{.renderBlock = 64, .workers = 0};
+            const auto nothing = model::Session::create(model::Project::linear());
+            Playing trial(nothing, options, 64, 0);
+            const std::int64_t ahead = turned(trial, 24000) - 24000;
+            for (std::int64_t moves = 48000 - 64; moves <= 48000 + 256; moves += 64) {
+                CAPTURE(moves);
+                Playing live(nothing, options, 64, kFrames + 4000);
+                CHECK(turned(live, moves - ahead) == moves);
+                live.run(kFrames + 2000 - (moves - ahead));
+                live.engine.service();
+                live.heard(live.began(), want, kFrames);
+            }
+        }
+    };
+    for (const Where where : {Where::Track, Where::LateTake, Where::Sent}) {
+        CAPTURE(int(where));
+        const auto song = songSession(loopedSong(where));
+        const Id track = (*song.items.begin()).value->track;
+        model::EditTxn t(song, song.version + 1);
+        const Id other = engine_fixture::addChannel(t);
+        for (int i = 0; i < 4; ++i)
+            engine_fixture::addFx(t, other,
+                                  engine_fixture::fxOf("com.suppleaudio.test.gain", true));
+        check(requireValue(t.commit()), {}, track);
+    }
+    for (const Content& content : kContents) {
+        if (content.name != "an item with its own effect" &&
+            content.name != "envelopes of an effect and a send")
+            continue;
+        CAPTURE(content.name);
+        Project p;
+        content.build(p);
+        wait(p, 4);
+        check(p.app->head(), p.app->projectDir(), id("tr_1"));
+    }
+}
