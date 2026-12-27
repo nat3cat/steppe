@@ -80,6 +80,13 @@ struct ProcessBlock {
     std::span<const Event> events;         // sorted by time
     const Transport* transport = nullptr;  // null: no transport info
     std::int64_t steadyTime = -1;          // the place in the song in samples, or -1
+    // Of a host that leaves a plug-in out while it has nothing to do (Instance::restsFor()), and
+    // only of one, since it takes a look at every sample:
+    bool askRest = false;
+    // It is told something here that is no event: the song starts, jumps or takes another tempo. Or
+    // it asked to be called.
+    bool stirred = false;
+    std::uint64_t leftOut = 0;  // for how many frames before this block it was not called
 };
 
 // Events the plugin emits in process() or params.flush(). Flags retain CLAP's

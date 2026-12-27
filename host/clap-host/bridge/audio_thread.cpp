@@ -224,13 +224,16 @@ bool AudioThread::process(Instance& instance) {
                     std::min(header_->eventCount, kMaxEvents)};
     block.transport = header_->hasTransport ? &header_->transport : nullptr;
     block.steadyTime = header_->steadyTime;
+    block.askRest = header_->askRest != 0;
+    block.stirred = header_->stirred != 0;
+    block.leftOut = header_->leftOut;
     // As much room as the host's sink has, so that the same events are kept, dropped and
     // counted as in one process.
     OutputEvents sink{std::span(reinterpret_cast<OutputEvent*>(base + layout_.outEvents),
                                 std::min(header_->outEventCapacity, kMaxOutEvents))};
     const dsp::DenormalGuard denormals;  // as the engine's nodes have it (ADR-0012)
     const bool ok = instance.process(block, header_->outSink ? &sink : nullptr);
-    header_->sleeping = instance.sleeping() ? 1 : 0;
+    header_->restsFor = instance.restsFor();
     header_->outEventCount = static_cast<std::uint32_t>(sink.count);
     header_->outEventsDropped = static_cast<std::uint32_t>(sink.dropped);
     header_->outEventsUnsupported = static_cast<std::uint32_t>(sink.unsupported);

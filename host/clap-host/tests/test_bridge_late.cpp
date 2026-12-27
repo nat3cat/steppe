@@ -102,7 +102,7 @@ struct GatedPeer {
             }
             header->processing = processing ? 1 : 0;
             header->result = 1;
-            header->sleeping = rests.load() ? 1 : 0;
+            header->restsFor = rests.load() ? header->frames : 0;
             header->seenNs = header->postedNs;
             header->finishedNs = steadyNanoseconds();
             header->cpu = 0;
@@ -426,10 +426,10 @@ TEST_CASE("a bridged plug-in does not sleep while the host still carries values 
     Patient patient;
     CHECK(peer.instance->process(buf.block(64, own), nullptr) == Outcome::Ok);
     CHECK(delivered() == 100);
-    CHECK_FALSE(peer.instance->sleeping());
+    CHECK(peer.instance->restsFor() == 0);
     CHECK(peer.instance->process(buf.block(64), nullptr) == Outcome::Ok);
     CHECK(delivered() == kSkipped);
-    CHECK(peer.instance->sleeping());
+    CHECK(peer.instance->restsFor() == 64);
 }
 
 TEST_CASE("a late bridge's carry full of parameters still takes a later value of one") {

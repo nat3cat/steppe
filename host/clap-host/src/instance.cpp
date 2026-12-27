@@ -558,7 +558,7 @@ bool Instance::takeProcessRequest() SUPPLE_RT {
     return backend_->takeProcessRequest() || edits;
 }
 
-bool Instance::sleeping() const SUPPLE_RT { return backend_->sleeping(); }
+std::uint64_t Instance::restsFor() const SUPPLE_RT { return backend_->restsFor(); }
 
 void Instance::setAudioWake(std::atomic<std::uint32_t>* word) { signals_->setAudio(word); }
 

@@ -259,7 +259,8 @@ void ClapBackend::followKeys(const clap_event_header_t& event) SUPPLE_RT {
 
 std::int64_t ClapBackend::steadyTime(const ProcessBlock& block) SUPPLE_RT {
     if (block.steadyTime < 0) return -1;
-    const std::int64_t at = std::max(steadyFrom_, block.steadyTime);
+    const std::int64_t at =
+        std::max(steadyFrom_ + static_cast<std::int64_t>(block.leftOut), block.steadyTime);
     steadyFrom_ = at + block.frames;
     return at;
 }
@@ -272,6 +273,8 @@ Instance::ProcessResult ClapBackend::process(const ProcessBlock& block,
     takeQueuedEdits(block.events.size());
     for (const host::Event& event : block.events) addEvent(event, block.frames);
     for (std::uint32_t i = 0; i < eventCount_; ++i) followKeys(events_[i].header);
+    const std::uint32_t heardUntil = eventCount_ ? events_[eventCount_ - 1].header.time + 1 : 0;
+    if (block.stirred) unheardFor_ = 0;
 
     clap_process_t p{};
     p.steady_time = steadyTime(block);
@@ -302,41 +305,43 @@ Instance::ProcessResult ClapBackend::process(const ProcessBlock& block,
     const clap_process_status status = plugin_->process(plugin_, &p);
     sink_ = nullptr;
     eventCount_ = 0;
-    sleeping_.store(mayRest(status, block), std::memory_order_relaxed);
+    if (!block.askRest) unheardFor_ = quietFor_ = 0;  // nobody has looked
+    restsFor_.store(block.askRest ? mayRest(status, block, heardUntil) : 0,
+                    std::memory_order_relaxed);
     return status == CLAP_PROCESS_ERROR ? Instance::ProcessResult::Fault
                                         : Instance::ProcessResult::Ok;
 }
 
-bool ClapBackend::mayRest(clap_process_status answer, const ProcessBlock& block) SUPPLE_RT {
-    const auto below = [&](float level, const float* const* channels, std::uint32_t count)
-                           SUPPLE_RT {
-                               for (std::uint32_t c = 0; channels && c < count; ++c)
-                                   for (std::uint32_t i = 0; channels[c] && i < block.frames; ++i)
-                                       if (!(std::fabs(channels[c][i]) <= level)) return false;
-                               return true;
-                           };
-    if (answer == CLAP_PROCESS_SLEEP) return true;
-    const bool untilQuiet = answer == CLAP_PROCESS_CONTINUE_IF_NOT_QUIET;
-    if (!untilQuiet && answer != CLAP_PROCESS_TAIL) {
-        unheardFor_ = quietFor_ = 0;
-        return false;
-    }
-    // What it holds back it hasn't played yet, however quiet it is. A key that is down goes on.
-    const bool unheard = block.events.empty() && keysDown_.empty() &&
-                         below(0, block.inputs, block.inputChannels) &&
-                         below(0, block.sidechain, block.sidechainChannels);
-    unheardFor_ = unheard ? unheardFor_ + block.frames : 0;
+std::uint64_t ClapBackend::mayRest(clap_process_status answer, const ProcessBlock& block,
+                                   std::uint32_t heardUntil) SUPPLE_RT {
+    // The frame behind the last at which a channel is louder than `level`, if that is past `until`.
+    // Looked for from the end, so that a plug-in that sounds costs one look.
+    const auto louder = [&](float level, const float* const* channels, std::uint32_t count,
+                            std::uint32_t until) SUPPLE_RT {
+        for (std::uint32_t c = 0; channels && c < count; ++c)
+            for (std::uint32_t i = block.frames; channels[c] && i > until; --i)
+                if (!(std::fabs(channels[c][i - 1]) <= level)) until = i;
+        return until;
+    };
+    heardUntil = louder(0, block.inputs, block.inputChannels, heardUntil);
+    heardUntil = louder(0, block.sidechain, block.sidechainChannels, heardUntil);
     constexpr float kQuiet = 1e-6f;  // -120 dBFS
-    const bool quiet = unheard && unheardFor_ >= delay_ && untilQuiet &&
-                       below(kQuiet, block.outputs, block.outputChannels) &&
-                       below(kQuiet, block.auxOutputs, block.auxOutputChannels);
-    quietFor_ = quiet ? quietFor_ + block.frames : 0;
-    if (unheardFor_ < delay_) return false;
-    if (!untilQuiet) return tail() != UINT32_MAX && unheardFor_ - delay_ >= tail();
+    std::uint32_t playedUntil = louder(kQuiet, block.outputs, block.outputChannels, 0);
+    playedUntil = louder(kQuiet, block.auxOutputs, block.auxOutputChannels, playedUntil);
+    unheardFor_ = block.frames - heardUntil + (heardUntil ? 0 : unheardFor_);
+    quietFor_ = block.frames - playedUntil + (playedUntil ? 0 : quietFor_);
+    const std::uint64_t idle = std::min(unheardFor_, quietFor_);
+    if (answer == CLAP_PROCESS_SLEEP) return idle;
+    // The other two are about what goes on after it was last given something, which a key that is
+    // down goes on to. What it holds back it hasn't played yet, however quiet it is.
+    if (!keysDown_.empty() || unheardFor_ < delay_) return 0;
+    const std::uint64_t since = unheardFor_ - delay_;
+    if (answer == CLAP_PROCESS_TAIL) return tail() != UINT32_MAX && since >= tail() ? idle : 0;
+    if (answer != CLAP_PROCESS_CONTINUE_IF_NOT_QUIET) return 0;
     // Quiet is a second of it: an oscillator crosses zero and an echo leaves gaps. Where notes are
     // all that it puts out, nothing says how long its next one takes.
-    if (ports_.outputsNotes && ports_.out == 0 && ports_.aux.empty()) return false;
-    return quietFor_ >= second_;
+    if (ports_.outputsNotes && ports_.out == 0 && ports_.aux.empty()) return 0;
+    return std::min(since, quietFor_) >= second_ ? idle : 0;
 }
 
 bool ClapBackend::startProcessing() SUPPLE_RT {

@@ -98,7 +98,7 @@ class Backend {
     virtual void reset() SUPPLE_RT = 0;  // while active
     virtual bool processRequested() const SUPPLE_RT = 0;
     virtual bool takeProcessRequest() SUPPLE_RT = 0;
-    virtual bool sleeping() const SUPPLE_RT { return false; }
+    virtual std::uint64_t restsFor() const SUPPLE_RT { return 0; }
 
     // --- the main thread's servicing ---
     // The host has a main-thread wake now; Signals already rings it.

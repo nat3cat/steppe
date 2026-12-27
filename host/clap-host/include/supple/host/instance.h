@@ -371,7 +371,10 @@ class Instance {
     // consumes it to wake a sleeping stage.
     bool processRequested() const SUPPLE_RT;
     bool takeProcessRequest() SUPPLE_RT;
-    bool sleeping() const SUPPLE_RT;
+    // Of the last block, if that asked (ProcessBlock::askRest): for how many frames at its end the
+    // plug-in neither heard nor played anything, where what it answered lets the host leave it out
+    // from there on, else 0. A VST3 has no such answer.
+    std::uint64_t restsFor() const SUPPLE_RT;
     // Main thread: subscribe an executor's futex sequence to process/flush
     // requests, queued parameter edits, and ownership release. Null detaches
     // and joins in-flight notifications before the word may be destroyed.

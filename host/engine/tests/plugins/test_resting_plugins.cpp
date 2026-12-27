@@ -4,6 +4,7 @@
 // called, and that is all: what is heard is what it would have played.
 #include <doctest/doctest.h>
 #include <supple/audio/audio_file.h>
+#include <supple/host/scan.h>
 #include <supple/test/result.h>
 
 #include <array>
@@ -242,7 +243,7 @@ struct Song {
         listen.from.module = out;
         listen.to.track = heard;
         const Id route = t.create(listen);
-        t.modify<model::Track>(heard, [&](model::Track& x) { x.record.input = route; });
+        t.modify<model::Track>(heard, [&](model::Track& strip) { strip.record.input = route; });
     }
     void item(model::Take take, double beats) {
         model::Item item;
@@ -308,6 +309,7 @@ std::size_t callsIn(const PluginOutputs& said) {
 struct Played {
     std::vector<std::vector<float>> channels;
     std::size_t calls = 0;
+    std::uint32_t late = 0;  // than a render, by the latency
 };
 
 Played played(
@@ -334,6 +336,7 @@ Played played(
     }
     CHECK(engine.bridgeLateCycles() == 0);
     CHECK(engine.processErrors() == 0);
+    out.late = engine.outputLatency();
     engine.stop();
     out.channels = backend.capture().channels;
     return out;
@@ -465,4 +468,142 @@ TEST_CASE("a plug-in that rests hears that the song starts, jumps and goes round
                         CHECK(rests.calls < always.calls);
                     }
             }
+}
+
+TEST_CASE("when a plug-in rests doesn't depend on the blocks it is played in" *
+          doctest::description("rt")) {
+    host::setBridgeExecutable(BRIDGE_PATH);
+    // A sine that only goes on while the plug-in is called says how long it rested. Its answer to
+    // each block: to be called until it is quiet, while its tail lasts, or that it sleeps, the last
+    // once it has counted so many hundred frames of calls in which it heard nothing.
+    constexpr std::size_t kSong = 240000;
+    struct Case {
+        std::string what;
+        Where where = Where::Strip;
+        std::function<void(model::FxInstance&)> set = [](model::FxInstance&) {};
+        bool bridged = false, tempo = false, rate = false;
+    };
+    const Case cases[] = {
+        {.what = "as it is"},
+        {.what = "oversampled", .set = [](model::FxInstance& x) { x.oversampling = 2; }},
+        {.what = "in a bridge", .bridged = true},
+        {.what = "through a new tempo", .tempo = true},
+        {.what = "at another playrate", .rate = true},
+        {.what = "in a rack", .where = Where::Rack},
+        {.what = "in a loop of cables", .where = Where::Loop},
+    };
+    for (const Case& x : cases)
+        for (const auto& [answer, hundreds] : {std::pair{CLAP_PROCESS_CONTINUE_IF_NOT_QUIET, 0},
+                                               {CLAP_PROCESS_TAIL, 8},
+                                               {CLAP_PROCESS_SLEEP, 0},
+                                               {CLAP_PROCESS_SLEEP, 40}}) {
+            CAPTURE(x.what);
+            CAPTURE(int(answer));
+            CAPTURE(hundreds);
+            Song song(x.where, {26, std::uint8_t(answer), std::uint8_t(hundreds), 0}, x.bridged);
+            song.t.modify<model::FxInstance>(song.fx, x.set);
+            song.sounds({1000, 90001, 201234}, kSong);
+            if (x.tempo) {
+                song.t.create(model::TempoPointObj{3.21, 90, false});
+                song.t.create(model::TempoPointObj{5, 90, true});
+                song.t.create(model::TempoPointObj{5.5, 60, false});
+            }
+            if (x.rate) {
+                model::Envelope rate;
+                rate.target = {model::kMaster, "playrate"};
+                rate.timebase = model::Timebase::Time;
+                rate.points = {{0, 1.25, model::PointShape::Square}, {3, .8}};
+                song.t.create(rate);
+            }
+            song.done();
+            const auto render = [&](bool rests, std::uint32_t block) {
+                InstancePool pool = makePool();
+                OfflineSettings settings;
+                settings.endSeconds = double(kSong) / 48000;
+                settings.blockSize = block;
+                settings.projectDir = song.folder.path;
+                return requireValue(renderOffline(song.resting(rests), pool, settings))
+                    .audio.channels;
+            };
+            const auto offline = render(true, 512);
+            CHECK((offline != render(false, 512)));  // it did rest
+            for (const std::uint32_t block : {37u, 128u, 1024u, 4096u}) {
+                CAPTURE(block);
+                CHECK((render(true, block) == offline));
+            }
+            for (const EngineOptions& options : kEither)
+                for (const std::uint32_t block : {128u, 1024u}) {
+                    CAPTURE(options.anticipative);
+                    CAPTURE(block);
+                    const Played live = played(song, true, options, kSong, block);
+                    const std::size_t frames = std::min(offline[0].size(), kSong) - live.late;
+                    for (const std::size_t side : {0u, 1u})
+                        CHECK(maxDiff(live.channels[side], live.late, offline[side], frames) == 0);
+                }
+        }
+}
+
+TEST_CASE("a plug-in that rests in a loop does so at the same frames in every executor" *
+          doctest::description("rt")) {
+    // 62,401 frames, which no block and no grid divides, and a sound in each pass.
+    constexpr std::int64_t kSong = 240000;
+    const auto loop = [](Engine& engine, const std::function<void(std::int64_t)>& run) {
+        engine.setLoop(0, 62401 / 48000., true);
+        engine.play();
+        run(kSong);
+    };
+    for (const Where where : {Where::Strip, Where::Rack})
+        for (const std::uint8_t answer :
+             {std::uint8_t{CLAP_PROCESS_CONTINUE_IF_NOT_QUIET}, std::uint8_t{CLAP_PROCESS_SLEEP}}) {
+            CAPTURE(nameOf(where));
+            CAPTURE(int(answer));
+            Song song(where, {26, answer, 0, 0});
+            song.sounds({1000}, std::size_t{kSong});
+            song.done();
+            const Played first = played(song, true, kEither[0], kSong, 128, loop);
+            CHECK((first.channels != played(song, false, kEither[0], kSong, 128, loop).channels));
+            for (const EngineOptions& options : kEither)
+                for (const std::uint32_t block : {128u, 480u, 1024u}) {
+                    CAPTURE(options.anticipative);
+                    CAPTURE(block);
+                    CHECK((played(song, true, options, kSong, block, loop).channels ==
+                           first.channels));
+                }
+        }
+}
+
+TEST_CASE("a stock plug-in that rested goes on the same in blocks of every size") {
+    // They count the time that they slept, for an oscillator that nothing in the song moves.
+    constexpr std::size_t kSong = 960000;
+    for (const std::string name : {"Eddy", "Estuary", "Scree", "Cirrus"}) {
+        CAPTURE(name);
+        const std::filesystem::path file[] = {std::filesystem::path(STOCK_CLAP_DIR) /
+                                              (name + ".clap")};
+        const auto found = requireValue(host::scan(file));
+        REQUIRE(found.size() == 1);
+        const host::PluginInfo& info = found.front();
+        Song song(Where::Strip, {});
+        song.t.modify<model::FxInstance>(song.fx, [&](model::FxInstance& x) {
+            x.plugin.id = info.id;
+            x.state.reset();
+        });
+        song.sounds({1000, 900001}, kSong);
+        song.done();
+        const auto render = [&](bool rests, std::uint32_t block) {
+            InstancePool pool(
+                [&](const model::PluginRef&) { return Result<host::PluginInfo>(info); });
+            OfflineSettings settings;
+            settings.endSeconds = double(kSong) / 48000;
+            settings.blockSize = block;
+            settings.projectDir = song.folder.path;
+            return requireValue(renderOffline(song.resting(rests), pool, settings)).audio.channels;
+        };
+        const auto rests = render(true, 512), always = render(false, 512);
+        for (const std::size_t side : {0u, 1u})
+            CHECK(maxDiff(rests[side], 0, always[side], kSong) < 1e-6);
+        for (const std::uint32_t block : {37u, 1024u, 4096u}) {
+            CAPTURE(block);
+            CHECK((render(true, block) == rests));
+        }
+    }
 }

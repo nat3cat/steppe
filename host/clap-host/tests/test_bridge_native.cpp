@@ -647,61 +647,59 @@ struct Resting {
         activateAndStart(*plugin);
     }
     ~Resting() { stopAndDeactivate(*plugin); }
-    // Whether it may after so many frames of a level, or of an event and nothing.
-    bool after(std::uint32_t frames, float level = 0, std::span<const Event> events = {}) {
+    // After so many frames of a level, or of an event and nothing: for how long it may rest.
+    std::uint64_t after(std::uint32_t frames, float level = 0, std::span<const Event> events = {}) {
         Audio audio(level);
         ProcessBlock b = audio.block();
         b.frames = frames;
         b.events = events;
+        b.askRest = true;
         REQUIRE(plugin->process(b));
-        return plugin->sleeping();
+        return plugin->restsFor();
     }
     // The blocks of 64 silent frames until it may.
     int blocks(int most = 1000) {
         int n = 1;
-        while (!after(64) && n < most) ++n;
+        while (after(64) == 0 && n < most) ++n;
         return n;
     }
 };
 
-TEST_CASE("a plug-in that asks to rest is asleep, in process and in a bridge") {
+TEST_CASE("a plug-in that asks to rest may, in process and in a bridge") {
     setBridgeExecutable(BRIDGE_PATH);
-    const auto info = nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge");
     for (const bool isolated : {false, true}) {
         CAPTURE(isolated);
-        const auto instance = requireValue(Instance::create(info, {}, isolated));
-        const auto rests = [&](std::uint8_t mode) {
-            REQUIRE(instance->loadState(std::array<std::uint8_t, 4>{mode, 0, 0, 0}));
-            activateAndStart(*instance);
-            Audio audio;
-            REQUIRE(instance->process(audio.block()));
-            const bool asleep = instance->sleeping();
-            stopAndDeactivate(*instance);
-            return asleep;
-        };
-        CHECK(rests(11));  // answers CLAP_PROCESS_SLEEP
-        CHECK_FALSE(rests(0));
+        Resting sleeps({11, 0, 0, 0}, isolated);  // it answers CLAP_PROCESS_SLEEP
+        CHECK(sleeps.after(64) == 64);
+        CHECK(sleeps.after(32) == 96);
+        CHECK(sleeps.after(64, .5f) == 0);
+        CHECK(sleeps.after(16) == 16);
+        Resting other({0, 0, 0, 0}, isolated);
+        CHECK(other.after(64) == 0);
+        // Nobody asked.
+        Audio audio;
+        REQUIRE(sleeps.plugin->process(audio.block()));
+        CHECK(sleeps.plugin->restsFor() == 0);
     }
 }
 
-TEST_CASE(
-    "a plug-in is asleep once it was quiet for a second or its tail is over, where it says so") {
+TEST_CASE("a plug-in may rest once it was quiet for a second or its tail is over, as it says") {
     setBridgeExecutable(BRIDGE_PATH);
     for (const bool isolated : {false, true}) {
         CAPTURE(isolated);
         // It rings: .5 / (1 - .95) falls below -120 dBFS after 315 frames.
         Resting rings({21, 0, 0, 0}, isolated);
-        CHECK_FALSE(rings.after(64, .5f));
+        CHECK(rings.after(64, .5f) == 0);
         CHECK(rings.blocks() == (315 + 48000 + 63) / 64);
         Resting echoes({22, 200, 0, 0}, isolated);  // 200 frames of tail
-        CHECK_FALSE(echoes.after(64, .5f));
+        CHECK(echoes.after(64, .5f) == 0);
         CHECK(echoes.blocks() == 4);
-        CHECK_FALSE(echoes.after(64, .5f));
-        CHECK_FALSE(echoes.after(64));
+        CHECK(echoes.after(64, .5f) == 0);
+        CHECK(echoes.after(64) == 0);
         Event release;
         release.kind = Event::Kind::NoteOff;
-        CHECK_FALSE(echoes.after(64, 0, {&release, 1}));
-        CHECK(echoes.blocks() == 4);
+        CHECK(echoes.after(64, 0, {&release, 1}) == 0);
+        CHECK(echoes.blocks() == 3);  // it came with the first frame
     }
 }
 
@@ -757,8 +755,8 @@ TEST_CASE("a plug-in doesn't rest while a key is down that it may still sound fo
                 echoes.after(64, 0, {&e, 1});
                 CHECK(echoes.blocks(50) == 50);
             }
-            CHECK_FALSE(echoes.after(64, 0, x.up));
-            CHECK(echoes.blocks() == 4);  // 200 frames of tail
+            CHECK(echoes.after(64, 0, x.up) == 0);
+            CHECK(echoes.blocks() == 3);  // 200 frames of tail since the block's first
             // It was reset with a key down.
             echoes.after(64, 0, {&down, 1});
             echoes.plugin->reset();
@@ -766,7 +764,7 @@ TEST_CASE("a plug-in doesn't rest while a key is down that it may still sound fo
         }
     // One that says that it sleeps is done with the key.
     Resting sleeps({11, 0, 0, 0}, false);
-    CHECK(sleeps.after(64, 0, {&down, 1}));
+    CHECK(sleeps.after(64, 0, {&down, 1}) == 63);
 }
 
 TEST_CASE("how long a plug-in was quiet is a time, however short the calls") {
@@ -775,9 +773,21 @@ TEST_CASE("how long a plug-in was quiet is a time, however short the calls") {
     for (const bool isolated : {false, true}) {
         CAPTURE(isolated);
         Resting rings({28, 0, 0, 0}, isolated);
-        CHECK_FALSE(rings.after(64, .5f));
-        for (int i = 0; i < 300; ++i) REQUIRE_FALSE(rings.after(1));
+        CHECK(rings.after(64, .5f) == 0);
+        for (int i = 0; i < 300; ++i) REQUIRE(rings.after(1) == 0);
     }
+    std::vector<std::uint64_t> may;
+    for (const std::uint32_t frames : {1u, 7u, 64u}) {
+        Resting rings({28, 0, 0, 0}, false);
+        rings.after(64, .5f);
+        std::uint64_t rest = 0;
+        for (std::uint32_t at = 0; at < 90000; at += frames)
+            rest = rings.after(std::min(frames, 90000 - at));
+        may.push_back(rest);
+    }
+    CHECK(may[0] > 48000);
+    CHECK(may[1] == may[0]);
+    CHECK(may[2] == may[0]);
 }
 
 TEST_CASE("a CLAP plug-in's sample counter goes back only when it is reset") {
@@ -808,6 +818,16 @@ TEST_CASE("a CLAP plug-in's sample counter goes back only when it is reset") {
         CHECK(at(5192) == 5192);
         CHECK(at(-64) == -1);  // the song hasn't begun: CLAP has no such time
         CHECK(at(0) == 5256);
+        const auto rested = [&](std::int64_t place, std::uint64_t frames) {
+            ProcessBlock b = audio.block();
+            b.steadyTime = place;
+            b.leftOut = frames;
+            out.clear();
+            REQUIRE(instance->process(b, &out));
+            return std::int64_t(events[0].value);
+        };
+        CHECK(rested(200, 1000) == 6320);  // it was not called for so long, and the song went round
+        CHECK(rested(7384, 1000) == 7384);
         instance->reset();
         CHECK(at(200) == 200);
         stopAndDeactivate(*instance);

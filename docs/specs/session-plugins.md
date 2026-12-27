@@ -61,6 +61,12 @@ the scan that is running.
   a pedal, and one that puts out notes only is never taken for quiet. An event, a waiting parameter, the first
   sample that isn't zero, the start or stop of the song, a jump in it, the turn of its loop, another tempo or meter, or
   its own `request_process` wakes it.
+  An oscillator of its own stands still while it rests, so when it does is the same in every executor and at every
+  block size. It falls asleep only at multiples of 1024 frames of the song, once it has neither heard nor played
+  anything for as long, and wakes at the very frame at which something comes. Its calls end there and behind the last
+  frame at which it hears something (`processOrRest` in `host/engine/src/playback/plan_stage.cpp`). That is as exact
+  as its own answer: one that depends on how long its calls are can still differ by a multiple. On a take it starts over
+  with the block in which the item begins, so there its oscillators depend on the block size, resting or not.
   What it plays meanwhile is silence, mixed like its sound (`host/engine/tests/plugins/test_resting_plugins.cpp`). The
   [stock plug-ins](stock-plugins.md#what-all-of-them-promise) answer `SLEEP`; VST3 has no such answer.
 - **Restarting.** One plan leaves it out and the next has it back

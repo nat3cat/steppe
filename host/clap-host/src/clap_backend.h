@@ -81,7 +81,9 @@ class ClapBackend final : public Backend {
     bool takeProcessRequest() SUPPLE_RT override {
         return processRequested_.exchange(false, std::memory_order_acq_rel);
     }
-    bool sleeping() const SUPPLE_RT override { return sleeping_.load(std::memory_order_relaxed); }
+    std::uint64_t restsFor() const SUPPLE_RT override {
+        return restsFor_.load(std::memory_order_relaxed);
+    }
 
     bool service() override;
     void dropRequests() override;
@@ -197,7 +199,7 @@ class ClapBackend final : public Backend {
     std::atomic<std::uint32_t> rescanFlags_{0};
     std::atomic<bool> guiResize_{false}, guiClosed_{false}, guiShow_{false}, guiHide_{false};
     std::atomic<std::uint64_t> guiSize_{0};  // width above height
-    std::atomic<bool> sleeping_{false};      // its last process() said so
+    std::atomic<std::uint64_t> restsFor_{0};
     // Main thread only.
     std::vector<Instance::Notifications::ParamClear> paramsClear_;
     std::string presetError_;  // what it said of the preset it could not load
@@ -230,11 +232,15 @@ class ClapBackend final : public Backend {
     // The channels on which these pedals are down, a bit for each.
     std::uint16_t sustained_ = 0, sostenuto_ = 0;
     void followKeys(const clap_event_header_t& event) SUPPLE_RT;
-    // Whether it needs no call until something new comes, by its answer to a block's.
-    bool mayRest(clap_process_status answer, const ProcessBlock& block) SUPPLE_RT;
+    // For how long at the block's end it has neither heard nor played anything, if its answer lets
+    // the host leave it out from there on, else 0. But for the answer that is a matter of the
+    // samples and of where the events are, never of how the time is cut into blocks.
+    std::uint64_t mayRest(clap_process_status answer, const ProcessBlock& block,
+                          std::uint32_t heardUntil) SUPPLE_RT;
     std::uint32_t delay_ = 0;   // its latency, as it was activated
     std::uint64_t second_ = 0;  // in frames
-    // Frames without input or events, for those it waits out, and of quiet since.
+    // The frames since it last heard something, an event too, and since it was last louder than
+    // -120 dBFS.
     std::uint64_t unheardFor_ = 0, quietFor_ = 0;
     // The place in the song, as long as that goes on. A loop and a stop take it back or hold it,
     // which CLAP lets its counter do only with a reset: it counts on from the last block then.

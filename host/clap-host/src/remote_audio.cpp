@@ -446,7 +446,7 @@ static_assert(kMaxEvents == Instance::kBridgeBlockEvents, "the engine plans arou
 Instance::ProcessResult RemoteInstance::process(const ProcessBlock& b,
                                                 OutputEvents* out) SUPPLE_RT {
     const std::uint32_t frames = std::min(b.frames, layout_.maxFrames);
-    sleeping_.store(false, std::memory_order_relaxed);  // unless this block says so
+    restsFor_.store(0, std::memory_order_relaxed);  // unless this block says otherwise
     auto silence = [&] {
         for (std::uint32_t c = 0; c < b.outputChannels; ++c)
             std::fill_n(b.outputs[c], b.frames, 0.0f);
@@ -505,6 +505,9 @@ Instance::ProcessResult RemoteInstance::process(const ProcessBlock& b,
     hdr_->eventCount = lead + own;
     hdr_->frames = frames;
     hdr_->steadyTime = b.steadyTime;
+    hdr_->askRest = b.askRest ? 1 : 0;
+    hdr_->stirred = b.stirred ? 1 : 0;
+    hdr_->leftOut = b.leftOut;
     hdr_->hasTransport = b.transport ? 1 : 0;
     if (b.transport) hdr_->transport = *b.transport;
     const std::uint32_t room = out ? static_cast<std::uint32_t>(std::min<std::size_t>(
@@ -555,7 +558,7 @@ Instance::ProcessResult RemoteInstance::process(const ProcessBlock& b,
         out->unsupported += hdr_->outEventsUnsupported;
     }
     // What is still carried goes with the next block, so there has to be one.
-    sleeping_.store(hdr_->sleeping != 0 && carriedCount_ == 0, std::memory_order_relaxed);
+    restsFor_.store(carriedCount_ ? 0 : hdr_->restsFor, std::memory_order_relaxed);
     // The bridge's word for the plug-in's call (Header::result): 1 processed,
     // 0 its error (the bridge's instance is local, never late).
     return hdr_->result != 0 ? Instance::ProcessResult::Ok : Instance::ProcessResult::Fault;

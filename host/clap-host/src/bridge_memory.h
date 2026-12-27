@@ -46,7 +46,9 @@ struct Header {
     alignas(64) std::uint32_t cmd;
     std::uint32_t frames;
     std::int64_t steadyTime;
-    std::uint32_t result;  // 1: ok
+    std::uint64_t leftOut;           // this and the next two: ProcessBlock's of these names
+    std::uint32_t askRest, stirred;  // 1: so
+    std::uint32_t result;            // 1: ok
     std::uint32_t hasTransport;
     std::uint32_t hasKey;  // this block carries a key (else the plug-in gets silence)
     Transport transport;
@@ -57,7 +59,7 @@ struct Header {
     std::uint32_t outSink, outEventCapacity;
     std::uint32_t outEventCount, outEventsDropped, outEventsUnsupported;
     std::uint32_t processing;  // the plugin's processing state after the command
-    std::uint32_t sleeping;    // Process: it asked to rest until something new comes
+    std::uint64_t restsFor;    // Process: Instance::restsFor()
     // Every command: the class the audio thread runs it in (ADR-0012,
     // ADR-0081). audioClass 1: background, ThreadPolicy kind and priority in
     // audioPolicy/audioPriority (kind 0, None, keeps the current one); 2: live,

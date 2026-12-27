@@ -9,7 +9,7 @@
 // Each setting of a plug-in (its defaults, some factory patches, seeded random values and seeded
 // extremes) plays a second at full scale, or notes, and then hears nothing. What comes after the
 // tail that it reports has to be silence. While it hears nothing, a host may let it rest once its
-// answer to a block allows that (host::Instance::sleeping()). Playing again after that, it has to
+// answer to a block allows that (host::Instance::restsFor()). Playing again after that, it has to
 // sound like an instance that was called throughout; and after some of its parameters were moved
 // while it rested, as loud as one that heard them move.
 //
@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <utility>
 
 #include "clap_tool.h"
 #include "supple/json/json.h"
@@ -38,6 +39,8 @@ constexpr std::int64_t kSecond = 48000;
 // Tails longer than this are long.
 constexpr std::int64_t kLong = 10 * kSecond;
 constexpr std::size_t kPatches = 4;
+// A host lets a plug-in rest from multiples of this on, once it has been idle for as long.
+constexpr std::int64_t kRestGrid = 1024;
 
 bool listing = false, patient = false;
 
@@ -87,6 +90,8 @@ struct Run {
     std::vector<const float*> inputs, keys;
     std::int64_t at = 0;
     std::int64_t unheard = 0;  // frames since anything came in
+    bool asleep = false;
+    std::uint64_t leftOut = 0;  // frames since it was last called
     bool processed = true;
 
     bool start(const host::PluginInfo& info, const Setting& s, std::string& problem) {
@@ -142,10 +147,11 @@ struct Run {
         song.beat = song.seconds * 2.0;
         song.bar = static_cast<std::int32_t>(song.beat / 4.0);
         song.barStartBeat = song.bar * 4.0;
-        const bool rests = mayRest && silent && plugin->sleeping() &&
-                           !plugin->takeProcessRequest() && !plugin->needsAudioFlush();
+        const bool rests = mayRest && silent && asleep && !plugin->takeProcessRequest() &&
+                           !plugin->needsAudioFlush();
         if (rests) {
             for (auto& c : out) std::ranges::fill(c, 0.0f);
+            leftOut += kBlock;
         } else {
             host::ProcessBlock call;
             call.inputs = inputs.empty() ? nullptr : inputs.data();
@@ -161,7 +167,10 @@ struct Run {
             call.events = events;
             call.transport = &song;
             call.steadyTime = at;
+            call.askRest = true;
+            call.leftOut = std::exchange(leftOut, 0);
             processed = plugin->process(call) && processed;
+            asleep = (at + kBlock) % kRestGrid == 0 && plugin->restsFor() >= kRestGrid;
         }
         at += kBlock;
         return !rests;

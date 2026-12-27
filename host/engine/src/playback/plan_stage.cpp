@@ -467,26 +467,6 @@ void clearStageDelays(Stage& st) SUPPLE_RT {
 
 namespace {
 
-// Whether a plug-in would hear nothing in this block, neither in its input nor in its key.
-bool hearsNothing(const host::ProcessBlock& b) SUPPLE_RT {
-    const auto silent = [&](const float* const* channels, std::uint32_t count) SUPPLE_RT {
-        for (std::uint32_t c = 0; channels && c < count; ++c)
-            for (std::uint32_t i = 0; channels[c] && i < b.frames; ++i)
-                if (channels[c][i] != 0) return false;
-        return true;
-    };
-    return silent(b.inputs, b.inputChannels) && silent(b.sidechain, b.sidechainChannels);
-}
-
-void playNothing(const host::ProcessBlock& b) SUPPLE_RT {
-    const auto clear = [&](float* const* channels, std::uint32_t count) SUPPLE_RT {
-        for (std::uint32_t c = 0; channels && c < count; ++c)
-            if (channels[c]) std::fill_n(channels[c], b.frames, 0.0f);
-    };
-    clear(b.outputs, b.outputChannels);
-    clear(b.auxOutputs, b.auxOutputChannels);
-}
-
 // `from`'s channels at the oversampled rate (none where nothing is connected); false when a
 // resampler made samples invalid (zeroed).
 bool upsampleAll(const Stage& st, const float* const* from, std::vector<OversampledChannel>& to,
@@ -547,16 +527,11 @@ double placeAt(const Plan& p, const Stage& st, const SongClock& song) SUPPLE_RT 
                          : static_cast<double>(pos - late + song.turned(pos, late));
 }
 
-Stage::Told toldBy(const host::Transport& t) SUPPLE_RT {
-    return {t.playing, t.tempo, t.numerator, t.denominator};
-}
-
-// The rest of the stage's block from frame `first` of the plug-in's on, told another place: the
-// transport holds for a whole call. `in` and `out`: the pair's channels, where the block lists
-// them.
-host::Instance::ProcessResult processRest(Stage& st, host::ProcessBlock block,
+// Frames [from, to) of the stage's block, all of it or a part, as a call of its own: the transport
+// holds for a whole call. `in` and `out`: the pair's channels, where the block lists them.
+host::Instance::ProcessResult processPart(Stage& st, host::ProcessBlock block,
                                           const float* (&in)[2], float* (&out)[2],
-                                          std::uint32_t first,
+                                          std::uint32_t from, std::uint32_t to,
                                           const host::Transport& transport) SUPPLE_RT {
     // The channels move on in the lists, and back again.
     const auto move = [&](std::ptrdiff_t by) SUPPLE_RT {
@@ -576,19 +551,157 @@ host::Instance::ProcessResult processRest(Stage& st, host::ProcessBlock block,
             all(st.auxOutPtr);
         }
     };
-    const auto from =
-        std::ranges::find_if(st.blockEvents, [&](const host::Event& e) { return e.time >= first; });
-    for (auto e = from; e != st.blockEvents.end(); ++e) e->time -= first;
-    move(first);
-    block.frames -= first;
-    block.events = {from, st.blockEvents.end()};
+    const auto eventAt = [&](std::uint32_t time) SUPPLE_RT {
+        return std::ranges::find_if(st.blockEvents,
+                                    [&](const host::Event& e) { return e.time >= time; });
+    };
+    const auto first = eventAt(from), end = to < block.frames ? eventAt(to) : st.blockEvents.end();
+    block.frames = to - from;
+    block.events = {first, end};
     block.transport = &transport;
-    block.steadyTime += first;
+    if (from == 0) return st.instance->processBlock(block, &st.outEvents);
+    for (auto e = first; e != end; ++e) e->time -= from;
+    move(from);
+    block.steadyTime += from;
     const std::size_t said = st.outEvents.count;
     const auto result = st.instance->processBlock(block, &st.outEvents);
-    for (std::size_t k = said; k < st.outEvents.count; ++k) st.outEvents.storage[k].time += first;
-    move(-std::ptrdiff_t{first});
-    for (auto e = from; e != st.blockEvents.end(); ++e) e->time += first;
+    for (std::size_t k = said; k < st.outEvents.count; ++k) st.outEvents.storage[k].time += from;
+    move(-std::ptrdiff_t{from});
+    for (auto e = first; e != end; ++e) e->time += from;
+    return result;
+}
+
+// A plug-in goes to sleep at multiples of this in the song (or, while that stands, in the frames
+// since), and once it has been idle for as long. So it does at the same frame in blocks of every
+// size: the calls end there, and what it answered to the last was about frames in which nothing
+// happened, however many of them that had.
+constexpr std::uint32_t kRestGrid = 1024;
+
+// The first of the plug-in's frames [from, to) at which it hears something: `to` if none.
+std::uint32_t firstHeard(const host::ProcessBlock& b, std::uint32_t from,
+                         std::uint32_t to) SUPPLE_RT {
+    for (const host::Event& e : b.events)
+        if (const std::uint32_t at = std::min(e.time, b.frames - 1); at >= from) {
+            to = std::min(to, at);
+            break;
+        }
+    const auto look = [&](const float* const* channels, std::uint32_t count) SUPPLE_RT {
+        for (std::uint32_t c = 0; channels && c < count; ++c)
+            for (std::uint32_t i = from; channels[c] && i < to; ++i)
+                if (channels[c][i] != 0) to = i;
+    };
+    look(b.inputs, b.inputChannels);
+    look(b.sidechain, b.sidechainChannels);
+    return to;
+}
+
+// The frame behind the last of them at which it does: `from` if none.
+std::uint32_t lastHeard(const host::ProcessBlock& b, std::uint32_t from,
+                        std::uint32_t to) SUPPLE_RT {
+    for (const host::Event& e : b.events)
+        if (const std::uint32_t at = std::min(e.time, b.frames - 1); at >= from && at < to)
+            from = at + 1;
+    const auto look = [&](const float* const* channels, std::uint32_t count) SUPPLE_RT {
+        for (std::uint32_t c = 0; channels && c < count; ++c)
+            for (std::uint32_t i = to; channels[c] && i > from; --i)
+                if (channels[c][i - 1] != 0) from = i;
+    };
+    look(b.inputs, b.inputChannels);
+    look(b.sidechain, b.sidechainChannels);
+    return from;
+}
+
+void playNothing(const host::ProcessBlock& b, std::uint32_t from, std::uint32_t to) SUPPLE_RT {
+    const auto clear = [&](float* const* channels, std::uint32_t count) SUPPLE_RT {
+        for (std::uint32_t c = 0; channels && c < count; ++c)
+            if (channels[c]) std::fill(channels[c] + from, channels[c] + to, 0.0f);
+    };
+    clear(b.outputs, b.outputChannels);
+    clear(b.auxOutputs, b.auxOutputChannels);
+}
+
+// The block of a plug-in that may rest (FxInstance::autoBypassOnSilence). Asleep it isn't called,
+// and its silence takes the way that its sound would have taken. One that runs on by itself, an
+// oscillator, stands still meanwhile, so when it sleeps is heard: that is to be the same in every
+// executor and in blocks of every size. It goes to sleep on kRestGrid and wakes at the very frame
+// at which something comes. `turn`: the frame at which the song goes round, in what it hears.
+host::Instance::ProcessResult processOrRest(const Plan& p, Stage& st, const host::ProcessBlock& b,
+                                            const float* (&in)[2], float* (&out)[2],
+                                            std::uint32_t n, std::uint32_t turn,
+                                            const host::Transport& transport, const SongClock& song,
+                                            bool requested) SUPPLE_RT {
+    using Result = host::Instance::ProcessResult;
+    const auto os = static_cast<std::uint32_t>(st.os);
+    const std::int64_t phase = song.grid + time::samplesAt(p.startSeconds, p.rate);
+    const auto next = [&](std::uint32_t at) SUPPLE_RT {  // the grid's next frame, past `at`
+        const std::int64_t past = (phase + at) % kRestGrid;
+        return at + static_cast<std::uint32_t>(past < 0 ? -past : kRestGrid - past);
+    };
+    const auto onGrid = [&](std::uint32_t at) SUPPLE_RT { return next(at) == at + kRestGrid; };
+    const auto transportIn = [&](std::uint32_t at) SUPPLE_RT {
+        return at == 0 ? *b.transport : stageTransport(p, st, transport, song.after(at));
+    };
+    const auto told = [](const host::Transport& t) SUPPLE_RT {
+        return Stage::Told{t.playing, t.tempo, t.numerator, t.denominator};
+    };
+    const auto place = [&](std::uint32_t at) SUPPLE_RT { return placeAt(p, st, song.after(at)); };
+    // Whether nothing comes in these frames of the block, as far as they are in it.
+    const auto still = [&](std::int64_t from, std::int64_t to) SUPPLE_RT {
+        const auto first = static_cast<std::uint32_t>(std::max<std::int64_t>(from, 0)) * os;
+        const auto end = static_cast<std::uint32_t>(std::min<std::int64_t>(to, n)) * os;
+        return firstHeard(b, first, end) == end;
+    };
+    Result result = Result::Ok;
+    bool played = false;
+    for (std::uint32_t at = 0, to = 0; at < n; at = to) {
+        const host::Transport here = transportIn(at);
+        const bool jumps =
+            here.playing != st.told.playing || !(std::fabs(place(at) - st.songNext) < .5);
+        bool stirred = jumps;
+        if (jumps || onGrid(at)) {  // another tempo is looked for there, wherever the blocks begin
+            const Stage::Told now = told(here);
+            stirred |= now != st.told;
+            st.told = now;
+        }
+        const std::uint32_t most = at < turn ? std::min(n, turn) : n;
+        to = std::min(most, next(at));
+        std::uint32_t from = at;
+        if (st.sleeping) {
+            requested = st.instance->takeProcessRequest() || requested;
+            if (!stirred && !requested && !st.instance->needsAudioFlush())
+                from = firstHeard(b, at * os, to * os) / os;
+            playNothing(b, at * os, from * os);
+            st.slept += from - at;
+        }
+        if (from < to) {
+            // While it hears something it can't go to sleep, and gets the block in one.
+            while (to < most && !still(std::int64_t{to} - kRestGrid, to) &&
+                   !still(to, std::int64_t{to} + kRestGrid) && told(transportIn(to)) == st.told)
+                to = std::min(most, next(to));
+            // A call ends where what it hears does, for it may count those in which it hears
+            // nothing.
+            if (stirred || requested) to = from + 1;
+            if (const auto heard = lastHeard(b, from * os, to * os); heard > from * os)
+                to = (heard + os - 1) / os;
+            if (!played) noteSentValues(st);
+            played = true;
+            host::ProcessBlock part = b;
+            part.askRest = true;
+            part.stirred = stirred || requested;
+            part.leftOut = st.sleeping ? st.slept * os : 0;
+            const Result called = processPart(st, part, in, out, from * os, to * os,
+                                              from == at ? here : transportIn(from));
+            if (called != Result::Ok) result = called;
+            if (called != Result::Ok && called != Result::Late) return result;
+            st.sleeping = onGrid(to) && called == Result::Ok &&
+                          st.instance->restsFor() >= std::uint64_t{kRestGrid} * os;
+            st.slept = 0;
+            requested = false;
+        }
+        st.songNext = place(at);
+        if (song.playing)
+            st.songNext += p.songFrames(song.pos + at - st.inputLatency, to - at, st.rateLive);
+    }
     return result;
 }
 
@@ -739,37 +852,16 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
                                : p.rateEnabled
                                    ? p.timelines[st.rateLive ? 1 : 0]->untilWrap(song.pos - late, n)
                                    : song.turnsIn(late, n);
-    // Asleep it isn't called, and its silence takes the way that its sound would have taken. The
-    // song's start, a jump in it and another tempo are events to a plug-in, though they come with
-    // no block's.
-    const Stage::Told told = toldBy(mappedTransport);
-    bool goesOn = told == st.told;
     if (st.autoBypassOnSilence) {
-        const std::uint32_t last = turn < n ? turn : 0;  // where it goes on evenly to the end
-        goesOn = goesOn && last == 0 && std::fabs(placeAt(p, st, song) - st.songNext) < .5;
-        st.songNext = placeAt(p, st, song.after(last));
-        if (song.playing)
-            st.songNext += p.songFrames(song.pos + last - late, n - last, st.rateLive);
-    }
-    if (st.autoBypassOnSilence && st.sleeping && st.blockEvents.empty() && !requested && goesOn &&
-        !st.instance->needsAudioFlush() && hearsNothing(b)) {
-        playNothing(b);
+        result = processOrRest(p, st, b, in, out, n, turn, transport, song, requested);
     } else {
-        st.told = told;
+        st.sleeping = false;
         noteSentValues(st);
-        host::ProcessBlock part = b;
-        if (turn > 0 && turn < n) {
-            part.frames = turn * os;
-            part.events = {st.blockEvents.begin(),
-                           std::ranges::find_if(st.blockEvents, [&](const host::Event& e) {
-                               return e.time >= part.frames;
-                           })};
-        }
-        result = st.instance->processBlock(part, &st.outEvents);
-        if (part.frames < b.frames && (result == Result::Ok || result == Result::Late)) {
-            const host::Transport next = stageTransport(p, st, transport, song.after(turn));
-            st.told = toldBy(next);
-            const Result rest = processRest(st, b, in, out, part.frames, next);
+        const std::uint32_t first = turn > 0 && turn < n ? turn : n;
+        result = processPart(st, b, in, out, 0, first * os, mappedTransport);
+        if (first < n && (result == Result::Ok || result == Result::Late)) {
+            const Result rest = processPart(st, b, in, out, first * os, b.frames,
+                                            stageTransport(p, st, transport, song.after(first)));
             if (rest != Result::Ok) result = rest;
         }
     }
@@ -812,7 +904,6 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     dropEchoes(st);
     holdGestures(st, transport.playing);
     st.processed = true;  // a late block's events reach the plug-in with its next
-    st.sleeping = st.autoBypassOnSilence && st.instance->sleeping();
     if (result == Result::Late) return passDry();  // its output never came
     st.auxWritten = true;
     // Its dry signal, delayed by its latency in place (the plug-in is done

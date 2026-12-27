@@ -712,7 +712,8 @@ bypassed one is dimmed and struck through.
   distortion. It takes that much more work and adds a little latency.
 - **Rest while it hears nothing**, in the same menu, leaves a plug-in out where nothing comes in, no key is down and it
   has nothing left to play, which saves its work. The plug-in has to say when that is. The stock plug-ins do and other
-  CLAP plug-ins can; VST3 has no way to.
+  CLAP plug-ins can; VST3 has no way to. An LFO of its own may stand still meanwhile, by as much in an export as in what
+  you heard.
 - A mono plug-in hears both sides mixed and plays on both.
 - A surround plug-in plays left and right only until the others are connected, and its row says so. **All 6 channels**,
   in the menu of its **pins** button, gives the channel as many as the plug-in has and connects them. On a take or an

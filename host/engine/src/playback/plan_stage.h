@@ -148,6 +148,7 @@ struct Stage {
         bool operator==(const Told&) const = default;
     } told;
     double songNext = std::numeric_limits<double>::quiet_NaN();
+    std::uint64_t slept = 0;  // the frames since it was last called, asleep
     bool faultCleared = false, badInput = false;
     std::int64_t inputLatency = 0;  // stage input's timeline shift, also corrects output events
     bool rateLive = false;

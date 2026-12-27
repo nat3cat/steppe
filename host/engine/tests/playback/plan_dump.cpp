@@ -227,18 +227,18 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
                                   busBase, busHeld, busControllers, instance, fx, lanes,
                                   laneModRoutes, laneSlot, mods, modRoutes, modEvents, modHeard,
                                   modEpoch, modRunStart, bypass, instrument, autoBypassOnSilence,
-                                  sleeping, processed, told, songNext, faultCleared, badInput,
-                                  inputLatency, rateLive, wet, stageLevels, preserveDryOnLocate,
-                                  latency, dry, out, keyed, keyChannels, key, keyMore, keyGone,
-                                  keyPtr, inPin, outPin, inPins, outPins, unpinnedHint, inMore,
-                                  inPtr, keyPins, pinned, chanDelay, pinBuf, auxOutPin, wetOuts,
-                                  auxOut, auxOutPtr, auxWritten, blockEvents, voices, pendingVoices,
-                                  noteSources, noteSourceIndex, turns, sourceIds, nextNoteId,
-                                  ownNoteIds, releases, voiceDropped, modDeferred, outStorage,
-                                  outEvents, blocks, openGesture, openGestures, pdcIgnore, parallel,
-                                  group, groupEnd, before, branch, groupChannels, steps, arrives,
-                                  groupIn, groupOut, os, osPad, osIn, osKey, osOut, osInPtr,
-                                  osKeyPtr, osOutPtr] = st;
+                                  sleeping, processed, told, songNext, slept, faultCleared,
+                                  badInput, inputLatency, rateLive, wet, stageLevels,
+                                  preserveDryOnLocate, latency, dry, out, keyed, keyChannels, key,
+                                  keyMore, keyGone, keyPtr, inPin, outPin, inPins, outPins,
+                                  unpinnedHint, inMore, inPtr, keyPins, pinned, chanDelay, pinBuf,
+                                  auxOutPin, wetOuts, auxOut, auxOutPtr, auxWritten, blockEvents,
+                                  voices, pendingVoices, noteSources, noteSourceIndex, turns,
+                                  sourceIds, nextNoteId, ownNoteIds, releases, voiceDropped,
+                                  modDeferred, outStorage, outEvents, blocks, openGesture,
+                                  openGestures, pdcIgnore, parallel, group, groupEnd, before,
+                                  branch, groupChannels, steps, arrives, groupIn, groupOut, os,
+                                  osPad, osIn, osKey, osOut, osInPtr, osKeyPtr, osOutPtr] = st;
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);
