@@ -48,6 +48,14 @@ void dropUnusedStates(Session& s, const Session* before = nullptr);
 // `folded` goes into `step`, which takes its invocations over, and with them the states they name.
 void takeNamedStates(Version& step, const Version& folded);
 
+// The edits that `step` stands for, oldest first. None: an older build joined them, and which they
+// were is not known.
+std::vector<Invocation::Edit> editsOf(const std::map<std::uint64_t, Version>& versions,
+                                      const Version& step);
+// Writes them on the step's invocations, before these go into another step.
+void nameEdits(const std::map<std::uint64_t, Version>& versions, const Version& step,
+               std::vector<Invocation>& invocations);
+
 // `from` and every version they descend from, by any parent. An id `versions` no longer holds is
 // included, and ends its line.
 std::set<std::uint64_t> reachableFrom(const std::map<std::uint64_t, Version>& versions,
@@ -56,7 +64,8 @@ std::set<std::uint64_t> reachableFrom(const std::map<std::uint64_t, Version>& ve
 // Combines each unprotected linear step into its only child, oldest first,
 // while `more()` holds. The child keeps its end snapshot and takes the
 // combined replay log, changes, created IDs and the fields both touched.
-// Roots, merges and `exact` children (leased snapshots) stay as they are.
+// Roots, merges and `exact` children (leased snapshots) stay as they are, and a
+// step that a merge ran is not joined with one that was done here.
 // The states that the log names go with it if a merge may `rerun` it.
 void squashSteps(std::map<std::uint64_t, Version>& versions, bool rerun,
                  const std::set<std::uint64_t>& protectedIds,

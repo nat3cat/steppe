@@ -154,7 +154,7 @@ Result<std::uint64_t> VersionStore::commit(Session session, TxnRecord txn,
     v.timeMs = timeMs;
     v.session = std::make_shared<const Session>(std::move(session));
     // The head may only be replaced when nothing else points at it: another
-    // branch's head, base or redo stack, or a version built on it.
+    // branch's head, base or redo stack, or a version built on it or run again from it.
     auto referencedElsewhere = [&](std::uint64_t id) {
         for (const auto& [name, other] : branches_) {
             if (name == current_) continue;
@@ -163,7 +163,8 @@ Result<std::uint64_t> VersionStore::commit(Session session, TxnRecord txn,
                 return true;
         }
         for (const auto& [vid, ver] : versions_)
-            if (std::find(ver.parents.begin(), ver.parents.end(), id) != ver.parents.end())
+            if (ver.replayOf == id ||
+                std::find(ver.parents.begin(), ver.parents.end(), id) != ver.parents.end())
                 return true;
         return false;
     };
@@ -315,47 +316,48 @@ std::set<std::uint64_t> VersionStore::ancestors(std::uint64_t start) const {
 
 std::set<std::uint64_t> VersionStore::stillRead(bool undo) const {
     std::set<std::uint64_t> read;
-    const auto addThose = [&](const Version& step) {
+    std::map<std::uint64_t, std::set<std::uint64_t>> edits;  // of the lines to these heads
+    const auto has = [&](std::uint64_t head, const Version& step) {
+        const auto [line, fresh] = edits.try_emplace(head);
+        for (const Version* v = fresh ? version(head) : nullptr; v; v = previous(*v))
+            for (const auto& edit : editsOf(versions_, *v)) line->second.insert(edit.version);
+        const auto own = editsOf(versions_, step);
+        return !own.empty() && std::ranges::all_of(own, [&](const auto& edit) {
+            return line->second.contains(edit.version);
+        });
+    };
+    // Unless the line to `other` has what the step did.
+    const auto addThose = [&](const Version& step, std::uint64_t other = 0) {
         for (const Invocation& call : step.txn.invocations) {
             if (call.command != kPasteStep) continue;
             const json::Value* named = call.args.find("version");
             if (!named || !named->isInt()) continue;
             const auto id = static_cast<std::uint64_t>(named->asInt());
-            if (versions_.contains(id)) read.insert(id);
+            if (versions_.contains(id) && !(other && has(other, step))) read.insert(id);
         }
     };
     const Branch& main = branches_.at("main");
     const auto ofMain = ancestors(main.head);
-    // Whether main has what a step of a branch did: a merge of main ran main's own step again.
-    const auto fromMain = [&](const Version& step) {
-        for (std::uint64_t of = step.replayOf, last = step.id; of && of < last;) {
-            if (ofMain.contains(of)) return true;
-            const Version* v = version(of);
-            last = std::exchange(of, v ? v->replayOf : 0);
-        }
-        return false;
-    };
-    std::optional<std::uint64_t> lacked;  // from there on some branch lacks main's steps
     for (const auto& [name, b] : branches_) {
         if (name == "main") continue;
         // A branch of a branch may have unmerged steps from before its own base.
-        const std::uint64_t fork = forkPoint(b.head, main.head);
-        const std::uint64_t last = undo ? std::min(fork, b.base) : fork;
-        for (const Version* v = version(b.head); v && v->id > last; v = previous(*v))
-            if (undo || !fromMain(*v)) addThose(*v);
-        if (undo)
-            for (const std::uint64_t id : b.redo) addThose(versions_.at(id));
-        // Main's steps can be merged into the branch if it left on main's own line. It need not
-        // have steps of its own yet: once it has, they are run again. If main took the branch over
-        // by running its steps again, it no longer does, until that is undone.
-        const std::uint64_t left = undo ? forkPoint(b.base, main.head) : fork;
-        if (descends(main.head, left)) lacked = std::min(left, lacked.value_or(left));
-    }
-    if (!lacked) return read;
-    for (const Version* v = version(main.head); v && v->id > *lacked; v = previous(*v))
-        addThose(*v);
-    if (undo)
+        bool merged = false, past = false;
+        for (const Version* v = version(b.head); v; v = previous(*v)) {
+            merged |= ofMain.contains(v->id);
+            past |= merged && v->id <= b.base;
+            if (undo ? past : merged) break;
+            addThose(*v, undo ? 0 : main.head);
+        }
+        // The branch can be given main's steps after the last that it has. It need not have steps
+        // of its own yet: once it has, they are run again.
+        const auto ofBranch = ancestors(undo ? b.base : b.head);
+        for (const Version* v = version(main.head); v && !ofBranch.contains(v->id);
+             v = previous(*v))
+            addThose(*v, undo ? 0 : b.head);
+        if (!undo) continue;
+        for (const std::uint64_t id : b.redo) addThose(versions_.at(id));
         for (const std::uint64_t id : main.redo) addThose(versions_.at(id));
+    }
     return read;
 }
 

@@ -7,10 +7,11 @@
 //
 // Branches (`main`, `agent/<agent>/<topic>`, user branches) each have a head,
 // the version they started from (undo stops there) and a redo stack.
-// Merging replays the source branch's transactions onto the target: IDs the
-// branch created are remapped to whatever the replay created (matched by
-// creation order), and an object the target changed since the fork is a
-// concurrent-edit conflict. On any conflict the target is left untouched.
+// Merging replays those of the source branch's transactions that the target
+// lacks onto the target: IDs the branch created are remapped to whatever the
+// replay created (matched by creation order), and an object that the target
+// changed otherwise is a concurrent-edit conflict. On any conflict the target
+// is left untouched.
 #pragma once
 
 #include <cstdint>
@@ -36,6 +37,13 @@ struct Invocation {
     // The minor version of the project format when an older build recorded it, for what
     // the command does otherwise now. None: this build.
     std::optional<int> minor = {};
+    // On the first invocation of each edit in a step that ran edits of other branches again or
+    // was joined from several: the version that the edit made when it was done, and how many
+    // objects it created. By these a merge knows what both branches have.
+    struct Edit {
+        std::uint64_t version = 0, created = 0;
+    };
+    std::optional<Edit> edit = {};
 };
 // Whether the build that recorded a step of this Invocation::minor aligned the racks it made, and
 // refused a send the channels that its destination lacks.
@@ -85,16 +93,16 @@ struct Version {
 struct Conflict {
     enum class Kind : std::uint8_t { Invalid, ConcurrentEdit };
     Kind kind;
-    std::size_t step = 0;       // index into the replayed transactions (0 = first after the fork)
+    std::size_t step = 0;       // index into the replayed transactions
     std::uint64_t version = 0;  // the branch version being replayed
     std::optional<Id> object;   // the contested object (on the target), if any
     std::string message;
 };
 
 struct MergeOutcome {
-    bool fastForward = false;
-    bool upToDate = false;   // nothing to merge
-    std::uint64_t head = 0;  // the target's head afterwards (unchanged on conflicts)
+    bool fastForward = false;  // the target is on the source's line now, with what it had itself
+    bool upToDate = false;     // nothing to merge
+    std::uint64_t head = 0;    // the target's head afterwards (unchanged on conflicts)
     std::vector<Conflict> conflicts;
     std::map<Id, Id> remap;  // branch ID -> ID on the target, including earlier merges'
 };
@@ -109,8 +117,8 @@ struct SavedBranch {
 
 // What a project file keeps of a VersionStore: the versions, oldest first,
 // every branch and the current one. Without full history this is every
-// branch head, the unmerged steps of each branch since it left main (exact)
-// and what merges still need behind them, squashed.
+// branch head, the steps of each branch since the last that main has too
+// (exact) and what merges still need behind them, squashed.
 struct SavedHistory {
     std::map<std::uint64_t, Version> versions;
     std::vector<SavedBranch> branches;  // main first
@@ -247,9 +255,10 @@ class VersionStore {
     };
     Correspondence correspondence(std::uint64_t from) const;
 
+    // `startOver` is called when what was replayed so far is dropped and other steps follow.
     MergeOutcome merge(std::string_view from, std::string_view into, const Replayer& replay,
                        const ArgSchemas& schemas, std::uint64_t timeMs = 0,
-                       const ReplayCheck& check = {});
+                       const ReplayCheck& check = {}, const std::function<void()>& startOver = {});
 
   private:
     struct HeldVersions {
@@ -258,6 +267,14 @@ class VersionStore {
         const std::map<Id, Id>* remap(const VersionStore&, std::uint64_t source) const;
     };
     HeldVersions heldVersions(std::uint64_t head) const;
+    struct Edits;
+    Edits edits(std::uint64_t head, const HeldVersions& other) const;
+    struct OwnEdits;
+    OwnEdits ownEdits(std::uint64_t head, const HeldVersions& other, const Edits& has) const;
+    struct Staged;
+    // The steps of `from` that `into` lacks, run on the head of `into`.
+    Staged stage(std::string_view from, std::string_view into, const Replayer& replay,
+                 const ArgSchemas& schemas, std::uint64_t timeMs, const ReplayCheck& check) const;
     Result<Version> replayStep(const Version& step, const Session& state, std::uint64_t id,
                                const Replayer& replay, const ArgSchemas& schemas,
                                std::map<Id, Id>& remap) const;

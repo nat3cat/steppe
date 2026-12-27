@@ -236,6 +236,11 @@ model::MergeOutcome EditHistory::merge(const cmd::Registry& registry, std::strin
                                        std::string_view into) {
     const bool current = store_->branch() == into;
     std::vector<fs::path> created;
+    const auto removeCreated = [&] {  // files, then the folders made for them, deepest first
+        std::error_code ec;
+        for (auto it = created.rbegin(); it != created.rend(); ++it) fs::remove(*it, ec);
+        created.clear();
+    };
     created_ = &created;
     auto outcome = store_->merge(
         from, into,
@@ -249,11 +254,10 @@ model::MergeOutcome EditHistory::merge(const cmd::Registry& registry, std::strin
         [&](const model::Version& source, const model::Session& replayed,
             const std::map<model::Id, model::Id>& remap) {
             return client_.replayFits(source, replayed, remap);
-        });
+        },
+        removeCreated);
     created_ = nullptr;
-    std::error_code ec;
-    if (!outcome.conflicts.empty())  // files, then the folders made for them, deepest first
-        for (auto it = created.rbegin(); it != created.rend(); ++it) fs::remove(*it, ec);
+    if (!outcome.conflicts.empty()) removeCreated();
     if (outcome.conflicts.empty() && !outcome.upToDate && current)
         client_.headMoved(HeadMove::Merge);
     return outcome;

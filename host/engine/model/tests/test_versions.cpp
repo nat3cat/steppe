@@ -344,29 +344,395 @@ TEST_CASE("a later merge compares against the branch's own fork state") {
     CHECK(track(vs, "main", "tr_1")->volumeDb == -1.0);
 }
 
-TEST_CASE("a branch that took over main's steps says how it is merged when main went on") {
-    VersionStore vs(Session::create());
-    const auto add = [&](const char* branch, const char* name) {
+namespace {
+// Branches of tracks with names of their own, by which a branch's tracks are found.
+struct Tracks {
+    VersionStore vs{Session::create()};
+    void on(const std::string& branch, const std::string& command, json::Value args) {
         REQUIRE(vs.switchBranch(branch));
-        run(vs, {{"track.add", json::Value::object({{"name", name}})}});
+        run(vs, {{command, std::move(args)}});
+    }
+    void add(const std::string& branch, const std::string& name) {
+        on(branch, "track.add", json::Value::object({{"name", name}}));
+    }
+    std::string id(const std::string& branch, const std::string& name) const {
+        std::string found;
+        for (const auto& e : vs.head(branch)->tracks)
+            if (e.value->name == name) {
+                CHECK_MESSAGE(found.empty(), name << " is there twice");
+                found = e.id.str();
+            }
+        REQUIRE_MESSAGE(!found.empty(), branch << " has no " << name);
+        return found;
+    }
+    void set(const std::string& branch, const std::string& name, const char* key, json::Value to) {
+        on(branch, "track.set", json::Value::object({{"track", id(branch, name)}, {key, to}}));
+    }
+    double volume(const std::string& branch, const std::string& name) const {
+        return track(vs, branch, id(branch, name))->volumeDb;
+    }
+    std::set<std::string> names(const std::string& branch) const {
+        std::set<std::string> out;
+        for (const auto& e : vs.head(branch)->tracks)
+            if (e.id != kMaster) CHECK(out.insert(e.value->name).second);
+        return out;
+    }
+    int startedOver = 0;
+    MergeOutcome merge(const std::string& from, const std::string& into) {
+        return vs.merge(from, into, apply, schemas, 0, {}, [&] { ++startedOver; });
+    }
+    void merged(const std::string& from, const std::string& into) {
+        const auto out = merge(from, into);
+        REQUIRE_MESSAGE(out.conflicts.empty(),
+                        (out.conflicts.empty() ? "" : out.conflicts[0].message));
+    }
+    void reopen() { vs = requireValue(VersionStore::restore(vs.saved(false))); }
+};
+}  // namespace
+
+TEST_CASE("a branch that merged main is merged into main when main went on") {
+    Tracks t;
+    t.add("main", "Shared");
+    REQUIRE(t.vs.createBranch("idea", "main"));
+    t.add("idea", "Idea 1");
+    t.add("main", "Main 1");  // both are tr_2
+    t.merged("main", "idea");
+    t.set("idea", "Main 1", "volume_db", -3);
+    t.set("idea", "Idea 1", "volume_db", -4);
+    t.add("idea", "Idea 2");
+    t.add("main", "Main 2");
+    const std::set<std::string> all{"Shared", "Idea 1", "Idea 2", "Main 1", "Main 2"};
+    SUBCASE("") {}
+    SUBCASE("in a file") { t.reopen(); }
+    const std::string main1 = t.id("main", "Main 1"), main2 = t.id("main", "Main 2");
+    const auto before = t.vs.headVersion("main");
+    SUBCASE("only what the branch did itself") {
+        const auto out = t.merge("idea", "main");
+        REQUIRE(out.conflicts.empty());
+        CHECK_FALSE(out.fastForward);
+        CHECK(t.startedOver == 0);
+        CHECK(t.names("main") == all);
+        // Main's tracks are called what they were, and undo goes back to where it was.
+        CHECK(t.id("main", "Main 1") == main1);
+        CHECK(t.id("main", "Main 2") == main2);
+        CHECK(t.volume("main", "Main 1") == -3);
+        CHECK(t.volume("main", "Idea 1") == -4);
+        CHECK(out.remap.at(*Id::parse(t.id("idea", "Main 1"))) == *Id::parse(main1));
+        CHECK(t.merge("idea", "main").upToDate);
+        REQUIRE(t.vs.switchBranch("main"));
+        for (int i = 0; i < 4; ++i) REQUIRE(t.vs.undo());
+        CHECK(t.vs.headVersion("main") == before);
+        for (int i = 0; i < 4; ++i) REQUIRE(t.vs.redo());
+        // And on, in both directions.
+        t.add("idea", "Idea 3");
+        t.set("main", "Idea 2", "volume_db", -5);
+        t.merged("main", "idea");
+        CHECK(t.volume("idea", "Idea 2") == -5);
+        t.add("main", "Main 3");
+        t.set("idea", "Main 2", "volume_db", -6);
+        t.merged("idea", "main");
+        CHECK(t.volume("main", "Main 2") == -6);
+        CHECK(t.names("main").size() == 7);
+        CHECK(t.id("main", "Main 1") == main1);
+    }
+    SUBCASE("unless both changed the same since") {
+        t.set("main", "Main 1", "volume_db", -1);
+        const auto head = t.vs.headVersion("main");
+        const auto out = t.merge("idea", "main");
+        REQUIRE(out.conflicts.size() == 1);
+        CHECK(out.conflicts[0].kind == Conflict::Kind::ConcurrentEdit);
+        CHECK(out.conflicts[0].object == Id::parse(main1));
+        CHECK(out.conflicts[0].message == main1 + ": both branches changed volume_db");
+        CHECK(t.vs.headVersion("main") == head);
+    }
+    SUBCASE("unless main removed what the branch changed") {
+        t.on("main", "track.remove", json::Value::object({{"track", main1}}));
+        const auto out = t.merge("idea", "main");
+        REQUIRE(out.conflicts.size() == 1);
+        CHECK(out.conflicts[0].message == main1 + " was removed on main since the fork");
+    }
+}
+
+TEST_CASE("main is merged into a branch that main merged, when both went on") {
+    Tracks t;
+    REQUIRE(t.vs.createBranch("idea", "main"));
+    t.add("main", "Main 1");
+    t.add("idea", "Idea 1");
+    t.merged("idea", "main");
+    t.add("idea", "Idea 2");
+    t.set("main", "Idea 1", "volume_db", -3);
+    t.add("main", "Main 2");
+    const std::string idea1 = t.id("idea", "Idea 1");
+    SUBCASE("") {}
+    SUBCASE("in a file") { t.reopen(); }
+    CHECK_FALSE(t.merge("main", "idea").fastForward);
+    CHECK(t.names("idea") == std::set<std::string>{"Idea 1", "Idea 2", "Main 1", "Main 2"});
+    CHECK(t.volume("idea", "Idea 1") == -3);
+    CHECK(t.id("idea", "Idea 1") == idea1);
+}
+
+TEST_CASE("what two branches both merged from a third is no news to either") {
+    Tracks t;
+    t.add("main", "Shared");
+    REQUIRE(t.vs.createBranch("agent", "main"));
+    t.add("agent", "Agent 1");
+    t.set("agent", "Shared", "volume_db", -2);
+    REQUIRE(t.vs.switchBranch("main"));
+    t.add("main", "Main 1");
+    REQUIRE(t.vs.createBranch("idea", "main"));
+    t.add("idea", "Idea 1");
+    t.merged("agent", "idea");
+    t.merged("agent", "main");
+    t.add("main", "Main 2");
+    t.set("idea", "Agent 1", "volume_db", -7);
+    t.set("idea", "Shared", "volume_db", -8);
+    bool conflict = false;
+    SUBCASE("") {}
+    SUBCASE("in a file") { t.reopen(); }
+    SUBCASE("though the third is gone") {
+        REQUIRE(t.vs.deleteBranch("agent"));
+        t.reopen();
+    }
+    SUBCASE("but what one of them changed there is") {
+        t.set("main", "Agent 1", "volume_db", -9);
+        conflict = true;
+    }
+    const auto out = t.merge("idea", "main");
+    REQUIRE(out.conflicts.empty() != conflict);
+    if (conflict) return;
+    CHECK(t.names("main") ==
+          std::set<std::string>{"Shared", "Agent 1", "Main 1", "Main 2", "Idea 1"});
+    CHECK(t.volume("main", "Agent 1") == -7);
+    CHECK(t.volume("main", "Shared") == -8);
+}
+
+TEST_CASE("a branch that changed what it then took over from main keeps main's") {
+    Tracks t;
+    t.add("main", "Shared");
+    t.add("main", "Other");
+    REQUIRE(t.vs.createBranch("idea", "main"));
+    // Tried, and put back: nothing that main's change comes in the way of.
+    t.set("idea", "Shared", "volume_db", -3);
+    t.set("idea", "Shared", "volume_db", 0);
+    t.add("idea", "Idea 1");
+    t.set("main", "Shared", "volume_db", -6);
+    t.merged("main", "idea");
+    REQUIRE(t.volume("idea", "Shared") == -6);
+    t.add("main", "Main 1");
+    t.set("idea", "Other", "volume_db", -5);
+    SUBCASE("in one go") {
+        const auto out = t.merge("idea", "main");
+        REQUIRE(out.conflicts.empty());
+        CHECK(out.fastForward);  // main has gone over to the branch's line
+        CHECK(t.startedOver == 1);
+        CHECK(t.volume("main", "Shared") == -6);
+        CHECK(t.volume("main", "Other") == -5);
+        CHECK(t.names("main") == std::set<std::string>{"Shared", "Other", "Idea 1", "Main 1"});
+        CHECK_FALSE(t.names("idea").contains("Main 1"));
+        CHECK(t.merge("main", "idea").fastForward);
+        CHECK(t.names("idea").contains("Main 1"));
+        // Its undo ends where the lines part, and the file can be opened.
+        REQUIRE(t.vs.switchBranch("main"));
+        while (t.vs.canUndo()) REQUIRE(t.vs.undo());
+        CHECK(VersionStore::restore(t.vs.saved(true)));
+    }
+    SUBCASE("or not at all") {
+        t.set("main", "Other", "volume_db", -1);
+        const auto before = t.vs.headVersion("main");
+        const auto out = t.merge("idea", "main");
+        REQUIRE(out.conflicts.size() == 1);
+        CHECK(out.conflicts[0].message.find("both branches changed volume_db") !=
+              std::string::npos);
+        CHECK(t.vs.headVersion("main") == before);
+    }
+}
+
+namespace {
+// What the branches should have after any mix of edits and merges: every edit once. Each edit has
+// a number, which its command carries along.
+struct Histories {
+    struct State {
+        std::map<std::string, std::set<int>> edits;  // of each track, by its name
+        std::map<std::string, double> volumes;       // of those that are there
+        std::optional<double> volume(const std::string& name) const {
+            const auto found = volumes.find(name);
+            return found == volumes.end() ? std::nullopt : std::optional(found->second);
+        }
+        void set(const std::string& name, std::optional<double> to) {
+            if (to)
+                volumes[name] = *to;
+            else
+                volumes.erase(name);
+        }
     };
-    REQUIRE(vs.createBranch("idea", "main"));
-    add("idea", "Idea 1");
-    add("main", "Main 1");
-    REQUIRE(vs.merge("main", "idea", apply, schemas).conflicts.empty());
-    add("idea", "Idea 2");
-    add("main", "Main 2");
-    const auto before = vs.headVersion("main");
-    const auto refused = vs.merge("idea", "main", apply, schemas);
-    REQUIRE(refused.conflicts.size() == 1);
-    CHECK(refused.conflicts[0].message.find("merge main into idea again") != std::string::npos);
-    CHECK(vs.headVersion("main") == before);
-    // And so it is.
-    REQUIRE(vs.merge("main", "idea", apply, schemas).conflicts.empty());
-    CHECK(vs.merge("idea", "main", apply, schemas).conflicts.empty());
-    std::set<std::string> names;
-    for (const auto& e : vs.head("main")->tracks) names.insert(e.value->name);
-    for (const char* name : {"Idea 1", "Idea 2", "Main 1", "Main 2"}) CHECK(names.contains(name));
+    VersionStore vs;
+    std::map<std::uint64_t, State> expected;
+    std::vector<std::string> branches{"main"};
+    std::map<int, std::optional<double>> after;  // the track's volume after each edit
+    std::uint64_t random;
+    // Whether old steps are joined, by the budget or by a file. Then a merge is undone as a whole:
+    // what it ran may be one step by now, of which a part would count as a change of its own.
+    // Without, it is also undone in part, but nothing is put back: halfway through a merge that
+    // can hide what the other branch did later.
+    bool joins;
+    std::set<std::uint64_t> within;  // steps of a merge after its first
+    int conflicts = 0, merges = 0, tookOver = 0;
+    std::string log;
+
+    Histories(std::uint64_t seed, const Project& project, bool joined)
+        : vs(Session::create(project)),
+          expected{{vs.headVersion("main"), {}}},
+          random(seed * 7919),
+          joins(joined) {}
+    std::uint64_t pick(std::uint64_t below) {
+        random = random * 6364136223846793005u + 1442695040888963407u;
+        return (random >> 33) % below;
+    }
+    const State& at(const std::string& branch) const { return expected.at(vs.headVersion(branch)); }
+    std::map<std::string, double> volumes(const std::string& branch) const {
+        std::map<std::string, double> out;
+        for (const auto& e : vs.head(branch)->tracks)
+            if (e.id != kMaster)
+                CHECK_MESSAGE(out.emplace(e.value->name, e.value->volumeDb).second,
+                              e.value->name << " is there twice");
+        return out;
+    }
+    void edit(const std::string& branch) {
+        REQUIRE(vs.switchBranch(branch));
+        State next = at(branch);
+        const int number = static_cast<int>(after.size()) + 1;
+        auto args = json::Value::object({{"edit", number}});
+        const auto what = pick(9);
+        std::string name = "T" + std::to_string(number), command = "track.add";
+        if (next.volumes.empty() || what < 5) {
+            args["name"] = name;
+            next.volumes[name] = 0;
+        } else {
+            name = std::next(next.volumes.begin(),
+                             static_cast<std::ptrdiff_t>(pick(next.volumes.size())))
+                       ->first;
+            for (const auto& e : vs.head()->tracks)
+                if (e.value->name == name) args["track"] = e.id.str();
+            // Sometimes back to what it was, as if nothing had been.
+            const bool back = what == 7 && joins && next.volumes[name] != 0;
+            command = what == 8 ? "track.remove" : "track.set";
+            if (what != 8) args["volume_db"] = back ? 0 : -number;
+            next.set(name, what == 8 ? std::nullopt : std::optional<double>(back ? 0 : -number));
+        }
+        log += branch + ": " + command + " " + name + " (" + std::to_string(number) + ")\n";
+        run(vs, {{command, args}});
+        next.edits[name].insert(number);
+        after[number] = next.volume(name);
+        expected[vs.headVersion(branch)] = std::move(next);
+        CHECK(volumes(branch) == at(branch).volumes);
+    }
+    void merge(const std::string& from, const std::string& into) {
+        log += from + " into " + into + "\n";
+        const State mine = at(from), theirs = at(into);
+        State want = theirs;
+        std::vector<std::string> both;  // tracks that both have changed since
+        for (const auto& [name, edits] : mine.edits) {
+            auto& there = want.edits[name];
+            if (std::ranges::includes(there, edits)) continue;
+            if (!std::ranges::includes(edits, there)) both.push_back(name);
+            there.insert(edits.begin(), edits.end());
+            want.set(name, mine.volume(name));
+        }
+        const auto before = vs.headVersion(into);
+        const auto own = vs.version(before);
+        const bool ahead = !vs.ancestors(vs.headVersion(from)).contains(own->id);
+        const auto out = vs.merge(from, into, apply, schemas);
+        if (!out.conflicts.empty()) {
+            INFO(out.conflicts[0].message);
+            CHECK_FALSE(both.empty());
+            CHECK(vs.headVersion(into) == before);
+            ++conflicts;
+            return;
+        }
+        ++merges;
+        tookOver += ahead && out.fastForward;
+        const auto result = volumes(into);
+        for (const auto& name : both) {
+            // One of the two has put it back.
+            std::vector<int> common;
+            std::ranges::set_intersection(mine.edits.at(name), theirs.edits.at(name),
+                                          std::back_inserter(common));
+            const auto here = mine.volume(name), there = theirs.volume(name),
+                       was = common.empty() ? std::nullopt : after.at(common.back());
+            CAPTURE(name);
+            CHECK((here == there || here == was || there == was));
+            want.set(name, here == was ? there : here);
+        }
+        CHECK(result == want.volumes);
+        // The steps on the way to it.
+        std::vector<const Version*> steps;
+        for (const Version* v = vs.version(vs.headVersion(into)); !expected.contains(v->id);
+             v = vs.version(v->parents.front()))
+            steps.push_back(v);
+        for (auto it = steps.rbegin(); it != steps.rend(); ++it) {
+            State next = expected.at((*it)->parents.front());
+            next.volumes.clear();
+            for (const auto& e : (*it)->session->tracks)
+                if (e.id != kMaster) next.volumes[e.value->name] = e.value->volumeDb;
+            for (const auto& call : (*it)->txn.invocations) {
+                const int number = static_cast<int>(call.args.find("edit")->asInt());
+                for (const auto& [name, edits] : want.edits)
+                    if (edits.contains(number)) next.edits[name].insert(number);
+            }
+            expected[(*it)->id] = std::move(next);
+            if (it != steps.rbegin()) within.insert((*it)->id);
+        }
+        CHECK(at(into).edits == want.edits);
+    }
+    void step() {
+        const std::string branch = branches[pick(branches.size())];
+        const auto what = pick(20);
+        if (what == 0 && branches.size() < 4) {
+            branches.push_back("b" + std::to_string(branches.size()));
+            log += branches.back() + " from " + branch + "\n";
+            REQUIRE(vs.createBranch(branches.back(), branch));
+        } else if (what == 1) {
+            log += branch + ": undo\n";
+            REQUIRE(vs.switchBranch(branch));
+            for (bool more = true; more && vs.canUndo();) {
+                more = joins && within.contains(vs.headVersion(branch));
+                REQUIRE(vs.undo());
+            }
+        } else if (what == 2) {
+            const bool history = !joins || pick(2) == 0;
+            log += history ? "reopened with its history\n" : "reopened\n";
+            auto opened = requireValue(parseProjectFile(serializeProjectFile(vs, history)));
+            REQUIRE_FALSE(opened.branchesDropped);
+            const State head = at("main");
+            vs = std::move(opened.store);
+            if (branches.size() == 1 && !history)  // main alone is a state without a past
+                expected = {{vs.headVersion("main"), head}};
+        } else if (what < 10) {
+            const std::string into = branches[pick(branches.size())];
+            if (into != branch) merge(branch, into);
+        } else {
+            edit(branch);
+        }
+    }
+};
+}  // namespace
+
+TEST_CASE("branches merged in any order have every edit once") {
+    int conflicts = 0, merges = 0, tookOver = 0;
+    for (std::uint64_t seed = 1; seed <= 120; ++seed) {
+        Project project;
+        if (seed % 3 == 0) project.historyBudgetBytes = 1;  // joins steps all the time
+        Histories h(seed, project, seed % 3 != 1);
+        INFO("seed " << seed << "\n" << h.log);
+        for (int k = 0; k < 60; ++k) h.step();
+        conflicts += h.conflicts;
+        merges += h.merges;
+        tookOver += h.tookOver;
+    }
+    // It meets all three.
+    CHECK(conflicts > 100);
+    CHECK(merges > 500);
+    CHECK(tookOver > 0);
 }
 
 TEST_CASE("merging a branch into a branch that merged it through another keeps identities") {
@@ -1069,6 +1435,36 @@ TEST_CASE("a project file keeps every branch head, its unmerged steps and the cu
     CHECK(headText(back, "main") == headText(vs, "main"));
 }
 
+TEST_CASE("a file from before steps said which edits they are is merged all the same") {
+    Tracks t;
+    t.add("main", "Shared");
+    REQUIRE(t.vs.createBranch("idea", "main"));
+    t.add("idea", "Idea 1");
+    for (const char* name : {"Main 1", "Main 2", "Main 3"}) t.add("main", name);  // joined there
+    t.merged("main", "idea");
+    t.add("main", "Main 4");
+    t.set("idea", "Main 1", "volume_db", -3);
+    auto doc = json::parse(serializeProjectFile(t.vs)).value();
+    std::size_t named = 0;
+    for (auto& v : doc["branches"]["versions"].asObject())
+        if (v.value.find("invocations"))
+            for (auto& call : v.value["invocations"].asArray()) {
+                json::Value old = json::Value::object();
+                for (const auto& m : call.asObject())
+                    if (m.key != "edit") old[m.key] = m.value;
+                named += old.asObject().size() != call.asObject().size();
+                call = std::move(old);
+            }
+    REQUIRE(named > 0);
+    auto opened = requireValue(projectFileFromJson(doc));
+    REQUIRE_FALSE(opened.branchesDropped);
+    t.vs = std::move(opened.store);
+    t.merged("idea", "main");
+    CHECK(t.names("main") ==
+          std::set<std::string>{"Shared", "Idea 1", "Main 1", "Main 2", "Main 3", "Main 4"});
+    CHECK(t.volume("main", "Main 1") == -3);
+}
+
 TEST_CASE("after reopening, a merge still finds both sides' edits of one object") {
     VersionStore vs = diverged();
     REQUIRE(vs.switchBranch("agent/claude/bass"));
@@ -1251,6 +1647,25 @@ TEST_CASE("a file keeps the version a branch pasted from until the paste is merg
     CHECK_FALSE(reopen(vs).version(copied));
 }
 
+TEST_CASE("a file keeps the version a branch pasted from though the branch merged main since") {
+    VersionStore vs(Session::create());
+    run(vs, {inv("track.add", R"({"name": "Copied"})")});
+    REQUIRE(vs.createBranch("idea", "main"));
+    const auto copied = run(vs, {inv("track.set", R"({"track": "tr_1", "mute": true})")});
+    const auto clipboard = vs.pin(copied);
+    REQUIRE(vs.undo());
+    REQUIRE(vs.switchBranch("idea"));
+    paste(vs, copied);
+    REQUIRE(vs.switchBranch("main"));
+    run(vs, {inv("track.add", R"({"name": "Later"})")});
+    replay(vs, "main", "idea");
+    run(vs, {inv("track.add", R"({"name": "Later still"})")});
+    VersionStore back = reopen(vs);
+    REQUIRE(back.version(copied));
+    replay(back);
+    CHECK_FALSE(reopen(back).version(copied));
+}
+
 TEST_CASE("a file keeps the version main pasted from until no branch lacks the paste") {
     VersionStore vs(Session::create());
     run(vs, {inv("track.add", R"({"name": "Copied"})")});
@@ -1313,9 +1728,13 @@ TEST_CASE("a file keeps the version main pasted from until no branch lacks the p
         replay(back, "main", "waiting");
         CHECK(back.version(later));
     }
-    SUBCASE("the branch is merged into main") {
+    SUBCASE("the branch is merged into main, and goes on") {
         replay(vs);
-        CHECK_FALSE(reopen(vs).version(copied));
+        idea("Own again");
+        VersionStore back = reopen(vs);
+        REQUIRE(back.version(copied));
+        replay(back, "main", "idea");
+        CHECK_FALSE(reopen(back).version(copied));
     }
     SUBCASE("the branch is deleted") {
         REQUIRE(vs.deleteBranch("idea"));
@@ -1595,6 +2014,15 @@ TEST_CASE("a damaged or stale branches section opens main alone") {
                 return a.size() != b.size() ? a.size() < b.size() : a < b;
             });
         versions.begin()->value["replay_of"] = json::parse(newest).value();
+        CHECK(open(damaged) == "history.saved");
+    }
+    SUBCASE("a command that names no edit where it says which it is") {
+        auto damaged = doc;
+        for (auto& v : damaged["branches"]["versions"].asObject())
+            if (auto* list = v.value.find("invocations"); list && list->size()) {
+                v.value["invocations"].asArray()[0]["edit"] = json::parse("[3]").value();
+                break;
+            }
         CHECK(open(damaged) == "history.saved");
     }
     SUBCASE("a redo step that does not continue the head") {

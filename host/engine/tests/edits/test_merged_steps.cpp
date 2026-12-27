@@ -4,6 +4,7 @@
 // batches, and what was made with a file that was rendered from the branch.
 #include <algorithm>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -477,6 +478,64 @@ TEST_CASE("a file that a branch rendered is merged with it") {
             CHECK(rendered() == 1);
             CHECK(model::checkInvariants(h.app->head()));
         }
+}
+
+TEST_CASE("a branch that merged main goes back into main, which went on") {
+    Branched h;
+    const auto named = [&](const char* branch) {
+        std::map<std::string, Id> out;
+        for (const auto& track : h.app->versions().head(branch)->tracks)
+            CHECK(out.emplace(track.value->name, track.id).second);
+        return out;
+    };
+    const auto position = [&](const char* branch, const char* track) {
+        const auto& s = *h.app->versions().head(branch);
+        const Id on = named(branch).at(track);
+        for (const auto& item : s.items)
+            if (item.value->track == on) return item.value->position;
+        FAIL("no item on " << track);
+        return 0.0;
+    };
+    const auto on = [&](const char* branch) {
+        h.run("branch.switch", std::string(R"({"name":")") + branch + "\"}");
+    };
+    const auto add = [&](const char* name, double at) {
+        const auto track = h.run("track.add", std::string(R"({"name":")") + name + "\"}");
+        h.run("item.paste", R"({"items":[{"item":"it_1","track":")" +
+                                track.find("track")->asString() + R"(","position":)" +
+                                std::to_string(at) + "}]}");
+    };
+    h.branch();
+    add("Idea", 8);
+    on("main");
+    add("Main", 4);
+    // The branch's item was put where it is before the tempo changed, which moves it on.
+    SUBCASE("the tempo as it was") {}
+    SUBCASE("in another tempo") { h.run("tempo.set", R"({"points":[{"beat":0,"bpm":90}]})"); }
+    SUBCASE("in a tempo that main sets later") {
+        h.run("branch.merge", R"({"from":"main","into":"idea"})");
+        h.run("tempo.set", R"({"points":[{"beat":0,"bpm":90}]})");
+    }
+    h.run("branch.merge", R"({"from":"main","into":"idea"})");
+    on("idea");
+    const std::string mains = named("idea").at("Main").str();
+    h.run("track.set", R"({"track":")" + mains + R"(","volume_db":-7})");
+    const double there = position("idea", "Idea");
+    on("main");
+    add("Later", 12);
+    const auto ids = named("main");
+    const auto merged = h.run("branch.merge", R"({"from":"idea"})");
+    CAPTURE(json::writeCompact(merged));
+    const auto after = named("main");
+    CHECK(after.size() == ids.size() + 1);
+    CHECK(position("main", "Idea") == doctest::Approx(there));
+    CHECK(h.app->head().tracks.find(after.at("Main"))->volumeDb == -7);
+    CHECK(model::checkInvariants(h.app->head()));
+    CHECK_FALSE(merged.find("fast_forward")->asBool());
+    for (const auto& [name, id] : ids) CHECK(after.at(name) == id);
+    CHECK_FALSE(named("idea").contains("Later"));
+    h.run("branch.merge", R"({"from":"main","into":"idea"})");
+    CHECK(named("idea").contains("Later"));
 }
 
 TEST_CASE("a file that a branch rendered is not merged once main changed what it was made of") {

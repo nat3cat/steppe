@@ -62,26 +62,23 @@ SavedHistory VersionStore::saved(bool fullHistory) const {
         return out;
     }
 
-    // Each branch's steps since it left main stay exact and undoable: they
-    // are its proposal. Its base moves up to that fork when it was below it
+    // Each branch's steps since the last that main has stay exact and undoable: they
+    // are its proposal. Its base moves up to there when it was below it
     // (the part behind was merged already).
     std::set<std::uint64_t> keep;
+    const auto ofMain = ancestors(main.head);
     for (auto& sb : out.branches) {
         keep.insert(sb.head);
         if (sb.name == "main") continue;
         const Branch& b = branches_.at(sb.name);
-        const std::uint64_t fork = forkPoint(b.head, main.head);
-        std::uint64_t last = b.head;
         bool baseOnPath = false;
-        for (std::uint64_t id = b.head; id >= fork;) {
-            keep.insert(id);
-            last = id;
-            if (id == b.base) baseOnPath = true;
-            const Version& v = versions_.at(id);
-            if (id == fork || v.parents.empty()) break;
-            id = v.parents.front();
+        const Version* v = version(b.head);
+        for (;; v = previous(*v)) {
+            keep.insert(v->id);
+            baseOnPath |= v->id == b.base;
+            if (ofMain.contains(v->id) || !previous(*v)) break;
         }
-        sb.base = baseOnPath ? b.base : last;
+        sb.base = baseOnPath ? b.base : v->id;
     }
     // A merge's source parent matters only while a branch still continues
     // from it without holding the merge (the next merge of that branch starts

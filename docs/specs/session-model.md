@@ -338,7 +338,8 @@ who made it.
 
 **History has a budget** (`history_budget_bytes`). Beyond it the oldest steps are joined into "earlier history".
 Heads, points where branches part, redo steps, versions that a render or a clipboard holds, and those that a paste
-copied from which some branch or `main` still lacks stay exact, even if the budget is passed. Shared data is counted
+copied from which some branch or `main` still lacks stay exact, even if the budget is passed. Two steps are joined only
+if every branch that has one of them has both. Shared data is counted
 once. While `main` is the only branch, no merge can ask for the states that only the joined steps named, and they go.
 
 ## Branches
@@ -347,8 +348,8 @@ A branch is a name for a version. It has its own head, its own undo and its own 
 
 ### Merging
 
-If the target has not moved since the branch left it, it takes over the branch's head. Otherwise the branch's steps
-run again on the target, one by one:
+If the target has nothing that the branch lacks, it takes over the branch's head. Otherwise the branch's steps that the
+target lacks run again on the target, one by one:
 
 1. **Ids that both sides gave out are renumbered.** Only arguments that a command's schema declares as ids are
    rewritten. A track that is *named* `tr_1` keeps its name.
@@ -371,8 +372,19 @@ stayed where it was when the sound under it moved
 that a step of an older one placed stays where the branch has it, while the rest of the rack is as it was there, and a
 cable that was made without an amount keeps the one it got.
 
-A conflict stops the merge and leaves the target as it was. Merging again continues after the steps that the target
-already has, with the same numbers, also through merges of merges.
+A conflict stops the merge and leaves the target as it was.
+
+**Branches can be merged in any order and as often as one likes, and have every step once.** A step that ran again says
+which version made the edit first (`edit`, with the number of objects it created). So a merge knows the steps that both
+have, also where each had them from a third branch or from the other, and keeps the names they have on the target.
+Conflicts are looked for only in what the target did itself.
+
+**Such common steps may lie between the branch's own.** On the target they came first. If that makes a difference, the
+target takes the branch's line over and its own steps run last, as if it had been merged into the branch before; then the
+result has the branch's ids and undo. A merge finds that out by comparing what the common steps and those before them
+changed with what it is on the branch (`host/engine/model/tests/test_versions.cpp` merges branches in random order).
+
+**Undo takes a merge back step by step**, as it was run.
 
 A command whose result depends on more than the session records what it decided: a random choice records its values, a
 pass of automation its points, a recording its takes and punch range. **A name whose meaning lies outside the project is
@@ -429,8 +441,8 @@ cannot lose it by saving.
 
 **What a file keeps of the history:**
 
-- By default it keeps every branch's head and its steps since it left `main`, with the versions they pasted from, so
-  that it can still be merged and undone. Of `main` it keeps the steps that a branch lacks, in the same way, so that
+- By default it keeps every branch's head and its steps since the last that `main` has too, with the versions they
+  pasted from, so that it can still be merged and undone. Of `main` it keeps the steps that a branch lacks, in the same way, so that
   they can be merged into it. `main`'s own undo is dropped, unless the save asks for it (`history: true`).
 - If the section is damaged, or `main` was changed by another program (its hash is stored), `main` opens alone with a
   `project.history` warning. The first save over that file keeps a copy of it (`<file>.pre-branches.bak`).

@@ -261,6 +261,35 @@ json::Value withTargetIds(const Session& s, Id id, const std::map<Id, Id>& remap
     return out;
 }
 
+std::vector<Invocation::Edit> editsOf(const std::map<std::uint64_t, Version>& versions,
+                                      const Version& step) {
+    std::vector<Invocation::Edit> out;
+    for (const Invocation& i : step.txn.invocations)
+        if (i.edit) out.push_back(*i.edit);
+    const auto& calls = step.txn.invocations;
+    if (out.empty() || !calls.front().edit) {
+        out.clear();
+        if (step.squashedSteps) return out;
+        // Older builds say only which step it ran again, itself perhaps one that did.
+        const auto source = versions.find(step.replayOf);
+        if (step.replayOf && step.replayOf < step.id && source != versions.end())
+            return editsOf(versions, source->second);
+        return {{step.replayOf ? step.replayOf : step.id, step.created.size()}};
+    }
+    std::uint64_t created = 0;
+    for (const auto& edit : out) created += std::min<std::uint64_t>(edit.created, 1u << 30);
+    if (created != step.created.size()) out.clear();
+    return out;
+}
+
+void nameEdits(const std::map<std::uint64_t, Version>& versions, const Version& step,
+               std::vector<Invocation>& invocations) {
+    if (invocations.empty() || invocations.front().edit) return;
+    // One that stands for several has them on its invocations, or they are not known.
+    if (const auto edits = editsOf(versions, step); edits.size() == 1)
+        invocations.front().edit = edits.front();
+}
+
 std::set<std::uint64_t> reachableFrom(const std::map<std::uint64_t, Version>& versions,
                                       std::vector<std::uint64_t> from) {
     std::set<std::uint64_t> reached;

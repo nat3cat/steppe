@@ -189,11 +189,10 @@ void addBranchMerge(cmd::Registry& registry) {
                                                   cmd::Exposure::McpTool);
     c.summary = "Merge a branch into another (default: main) by replaying its edits.";
     c.description =
-        "Fast-forwards when the target has not moved. Otherwise replays the branch's edits; "
-        "IDs it "
-        "created are renumbered where needed (see remapped). If both sides changed the same "
-        "field "
-        "of an object, nothing is merged and the error lists each conflict.";
+        "Fast-forwards when the target has nothing the branch lacks. Otherwise replays the edits "
+        "that the target lacks; IDs the branch created are renumbered where needed (see "
+        "remapped). Works in either direction, any number of times. If both sides changed the "
+        "same field of an object, nothing is merged and the error lists each conflict.";
     c.tags = {"branch"};
     c.args = schema::object<BranchMergeArgs>("branch_merge_args")
                  .field("from", &BranchMergeArgs::from, branchName())
