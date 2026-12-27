@@ -209,11 +209,13 @@ class ControlLayer {
         const double start = clock.beatOfFrame(from), span = clock.beatOfFrame(to) - start;
         midi::Sequence seq;
         const auto length = static_cast<std::int64_t>(std::ceil(span * seq.ppq));
+        std::int64_t end = length - 1;  // the last tick that plays
+        while (end > 0 && !clock.playsBefore(start + double(end) / seq.ppq, start + span)) --end;
         ControlTrail::Place& now = trail_.now;
         const auto put = [&](const std::vector<midi::Control>& controls, std::int64_t tick) {
             for (midi::Control c : controls) {
                 now.laid.hear(c);
-                c.tick = std::clamp<std::int64_t>(tick + c.tick, 0, length - 1);
+                c.tick = std::clamp<std::int64_t>(tick + c.tick, 0, end);
                 seq.controls.push_back(c);
             }
         };
@@ -226,7 +228,7 @@ class ControlLayer {
                 std::llround((clock.beatOfFrame(wrap) - start) * seq.ppq));
         }
         const auto left = leaving(trail_, now, next, to);
-        put(left, length - 1 - lastTick(left));
+        put(left, end - lastTick(left));
         if (seq.controls.empty()) return;
         seq.length = length;
         midi::spreadParameters(seq.controls);
@@ -373,6 +375,11 @@ class ClipLayer {
             }
         }
         playedTo_ = to;
+        // Of a pass that begins less than a sample before the end, nothing was heard.
+        if (const double pass = launch.anchorBeat +
+                                std::floor((end - launch.anchorBeat) / clip_.length) * clip_.length;
+            pass > start && !clock_.playsBefore(pass, end))
+            end = pass;
         double phase = positiveMod(played, clip_.length);
         double pass = std::floor(played / clip_.length);
         if (clip_.length - phase <= kBeatSlack) phase = 0, ++pass;
@@ -414,7 +421,7 @@ class ClipLayer {
     // first or its last then becomes an item of its own.
     Status layPart(Part part, std::optional<std::int64_t> end = {}) {
         double pass = part.loop ? content_ - contentPhase(part.phase) : part.span();
-        const auto repeats = [&] { return pass < part.span() - kBeatSlack; };
+        const auto repeats = [&] { return clock_.playsBefore(part.from + pass, part.to); };
         for (;; pass = content_) {
             part.starts = lacking(part);
             if (part.starts.empty() || !repeats() || recurs(part)) break;
@@ -429,8 +436,9 @@ class ClipLayer {
         part.leaves = leavingAt(after, *end);
         if (!part.leaves.empty() && repeats()) {
             part.leaves.clear();
-            const double passes = std::ceil((part.span() - pass) / content_ - kBeatSlack) - 1;
-            SUPPLE_TRY(layHead(part, pass + passes * content_));
+            double head = pass;
+            while (clock_.playsBefore(part.from + head + content_, part.to)) head += content_;
+            SUPPLE_TRY(layHead(part, head));
             return layPart(part, end);
         }
         for (const midi::Control& c : part.leaves) after.laid.hear(c);
@@ -607,12 +615,15 @@ class ClipLayer {
         midi::Sequence& seq = w.controls;
         // The ticks it plays: from the first at its start or after it to the last before its end.
         constexpr double kTickSlack = 1e-4;
-        const double length = double(seq.length) / seq.ppq;
+        const double length = double(seq.length) / seq.ppq, perBeat = playrate() * seq.ppq;
         double whole = part.loop ? std::floor(w.offset / length) * length : 0;
-        const double begins = (w.offset - whole) * seq.ppq,
-                     ends = begins + part.span() * playrate() * seq.ppq;
+        const double begins = (w.offset - whole) * seq.ppq;
         auto first = static_cast<std::int64_t>(std::ceil(begins - kTickSlack));
-        auto last = std::max(first, static_cast<std::int64_t>(std::ceil(ends - kTickSlack)) - 1);
+        auto last = static_cast<std::int64_t>(std::ceil(begins + part.span() * perBeat)) - 1;
+        while (last > first &&
+               !clock_.playsBefore(part.from + (double(last) - begins) / perBeat, part.to))
+            --last;
+        last = std::max(first, last);
         const bool onTick = std::abs(begins - double(first)) <= kTickSlack;
         if (part.loop && first >= seq.length) {
             first = 0;

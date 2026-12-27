@@ -329,6 +329,62 @@ TEST_CASE("a once clip's pedal goes up where playing left the clip") {
     }
 }
 
+TEST_CASE("a clip's pedal goes up at whatever sample playing leaves the clip") {
+    // A tick may lie less than a sample before the end, or on it but for a rounding, and there an
+    // item plays nothing. Beats at tempos that round so, and all the samples of a tick.
+    std::vector<std::pair<int, std::int64_t>> stops;
+    for (const int bpm : {76, 113, 174})
+        stops.emplace_back(bpm, std::llround(12 * 48000 * 60.0 / bpm));
+    for (std::int64_t k = 0; k < 24; ++k)
+        stops.emplace_back(130, std::llround(12 * 48000 * 60.0 / 130) + k);
+    for (const auto& [bpm, ends] : stops)
+        // A clip that has played out, and one that leaves on what a clip before it did.
+        for (const bool once : {true, false}) {
+            INFO("once " << once << ", to sample " << ends << " at " << bpm << " bpm");
+            const double beat = 48000 * 60.0 / bpm;
+            const midi::Sequence note = sequence(4, {{0, 900, 0, 60, 100, 0}}, {});
+            midi::Sequence pedal = note;
+            pedal.controls = {{100, Kind::CC, 0, 1, 99}, {200, Kind::CC, 0, 64, 127}};
+            Stage stage(false);
+            stage
+                .clip(
+                    {.notes = pedal, .mode = once ? model::ClipMode::Once : model::ClipMode::Loop})
+                .clip({.notes = note});
+            Project& p = stage.p;
+            p.run("tempo.set", R"({"points": [{"beat": 0, "bpm": )" + std::to_string(bpm) + "}]}");
+            auto args = j(R"({"performance": {"sample_rate": 48000, "start": 0}})");
+            json::Value launches = json::Value::array();
+            const auto move = [&](std::int64_t frame, const char* action, const char* clip) {
+                auto one = json::Value::object({{"frame", frame},
+                                                {"track", "tr_1"},
+                                                {"action", action},
+                                                {"anchor", frame},
+                                                {"anchor_beat", double(frame) / beat}});
+                if (clip) one["clip"] = clip;
+                launches.push_back(std::move(one));
+            };
+            move(std::llround(4 * beat), "clip", "cl_1");
+            if (!once) move(std::llround(8 * beat), "clip", "cl_2");
+            move(ends, "stop", nullptr);
+            args["performance"]["launches"] = launches;
+            args["performance"]["frames"] = ends + 24000;
+            p.runArgs("launch.commit", args);
+            // Also at a rate that the project has only later.
+            for (const double rate : {48000.0, 44100.0}) {
+                CAPTURE(rate);
+                stage.edit([&](model::EditTxn& t) {
+                    auto project = t.project();
+                    project.sampleRate = rate;
+                    t.setProject(project);
+                });
+                const Sound laid = sounds(p, 0, double(ends + 9600) / 24000);
+                const auto at = std::size_t(std::llround(double(ends) / 48000 * rate));
+                CHECK(laid[1][at - 200] != 0.f);
+                CHECK(laid[1][at + 10] == 0.f);
+            }
+        }
+}
+
 TEST_CASE("a clip with an instrument of its own commits with its controllers") {
     for (const auto& loop :
          {std::optional<std::pair<double, double>>{}, std::optional{std::pair{0.0, 6.5}}})
