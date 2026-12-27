@@ -354,6 +354,9 @@ so an undo makes it uncommitted again. That version is pinned, so squashing the 
 A capture that holds only returns to the arrangement has no performance in it (`holdsLaunches`) and is never
 reported as uncommitted.
 
+**It stays on its beats when the tempo changes after it,** as an item would that had been laid before. What is laid or
+rendered then is what the same launches would have played in the new tempo (`performanceOf`).
+
 ## Committing it
 
 `launch.commit` lays a capture into the arrangement in a straight line: a launch at running frame *f* lands at

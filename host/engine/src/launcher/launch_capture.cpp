@@ -99,6 +99,7 @@ Status LaunchCapturer::set(bool on, std::optional<model::LaunchQuantize> quantiz
 
 void LaunchCapturer::endHere(std::int64_t song) {
     c_.endSong = song;
+    c_.endedIn = playback_.sharedSession();
     c_.end.reset();
     c_.on = false;
     if (!c_.pending && c_.placed && !c_.closed) {
@@ -300,6 +301,7 @@ std::optional<LaunchCapture> LaunchCapturer::read() {
     out.placed = c_.placed;
     out.committedIn = c_.committedIn;
     out.version = c_.version;
+    out.heardIn = c_.on ? playback_.sharedSession() : c_.endedIn;
     out.startSample = c_.startSample;
     out.loop = c_.loop;
     if (c_.pending) return out;

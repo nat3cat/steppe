@@ -30,6 +30,7 @@ class PlaybackView {
     std::uint64_t oldestPlan() const;
     std::uint64_t planGeneration() const;
     const model::Session* session() const;
+    std::shared_ptr<const model::Session> sharedSession() const;
 
     bool anticipative() const;
     double sampleRate() const;

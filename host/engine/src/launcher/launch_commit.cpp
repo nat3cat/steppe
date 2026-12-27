@@ -6,13 +6,93 @@
 #include <cmath>
 #include <map>
 
+#include "app/song_place.h"
 #include "commands/command_helpers.h"
 #include "launcher/performance_layout.h"
 #include "supple/model/audio_warp.h"
 
 namespace supple::engine {
 
-CapturedPerformance performanceOf(const LaunchCapture& c, double rate) {
+namespace {
+
+// Gives the launches of `p`, which stays at its seconds, their beats in `now` for those in `was`.
+void atSeconds(CapturedPerformance& p, const std::shared_ptr<const time::TimeMap>& was,
+               const std::shared_ptr<const time::TimeMap>& now) {
+    const PerformanceClock then(p, was), clock(p, now);
+    for (CapturedLaunch& e : p.launches) {
+        const std::int64_t song = clock.song(e.frame);
+        if (song != e.anchor)
+            e.anchorBeat += clock.beatAt(double(song)) - then.beatAt(double(song));
+        else if (time::samplesAt(now->secondsAt(e.anchorBeat), p.sampleRate) != e.anchor)
+            e.anchorBeat = clock.beatAt(double(song));
+    }
+}
+
+// A performance on the beats it was heard on, in another tempo.
+class OnBeats {
+  public:
+    OnBeats(const CapturedPerformance& perf, const model::Session& was, const model::Session& now)
+        : perf_(perf), was_(was), now_(now), clock_(perf, was.timeMap) {
+        for (const CapturedLaunch& e : perf.launches)
+            if (samplesAt(*was.timeMap, e.anchorBeat) == e.anchor) exact_[e.anchor] = e.anchorBeat;
+    }
+
+    CapturedPerformance moved() const {
+        CapturedPerformance p = perf_;
+        p.start = start();
+        p.frames = std::max<std::int64_t>(1, frame(perf_.frames));
+        if (p.loop) p.loop = CapturedLoop{sample(p.loop->start), sample(p.loop->end)};
+        for (CapturedLaunch& e : p.launches) {
+            const std::int64_t song = clock_.song(e.frame);
+            const std::int64_t into = song - e.anchor;
+            e.frame = std::min(frame(e.frame), p.frames - 1);
+            if (into != 0 && playsOn(e)) {
+                // Audio at its own speed is as far into the clip as it was where it is first heard.
+                e.anchor = sample(song) - into;
+                e.anchorBeat = now_.timeMap->beatAt(double(e.anchor) / p.sampleRate);
+            } else {
+                e.anchor = samplesAt(*now_.timeMap, e.anchorBeat);
+            }
+        }
+        return p;
+    }
+
+  private:
+    std::int64_t samplesAt(const time::TimeMap& map, double beat) const {
+        return time::samplesAt(map.secondsAt(beat), perf_.sampleRate);
+    }
+    // Where a song sample goes. One that a launch is anchored at has that launch's beat, which its
+    // rounding to a sample would lose.
+    std::int64_t sample(std::int64_t song) const {
+        const auto it = exact_.find(song);
+        return samplesAt(*now_.timeMap,
+                         it != exact_.end() ? it->second : clock_.beatAt(double(song)));
+    }
+    std::int64_t start() const { return sample(perf_.start); }
+    std::int64_t frame(std::int64_t f) const {
+        const std::int64_t wrap = clock_.nextWrap(0);
+        if (f < wrap) return sample(perf_.start + f) - start();
+        const std::int64_t from = sample(perf_.loop->start), to = sample(perf_.loop->end);
+        const std::int64_t passes = (f - wrap) / (perf_.loop->end - perf_.loop->start);
+        return to - start() + passes * (to - from) + sample(clock_.song(f)) - from;
+    }
+    // Whether `e` plays audio that the new tempo did not stretch.
+    bool playsOn(const CapturedLaunch& e) const {
+        const auto id = e.clip ? Id::parse(*e.clip) : std::nullopt;
+        const model::Clip* then = id ? was_.clips.find(*id) : nullptr;
+        const model::Clip* clip = id ? now_.clips.find(*id) : nullptr;
+        return then && clip && clip->kind == model::ClipKind::Audio && then->length == clip->length;
+    }
+
+    const CapturedPerformance& perf_;
+    const model::Session &was_, &now_;
+    PerformanceClock clock_;
+    std::map<std::int64_t, double> exact_;
+};
+
+}  // namespace
+
+CapturedPerformance performanceOf(const LaunchCapture& c, double rate, const model::Session& in) {
     CapturedPerformance p;
     p.sampleRate = rate;
     p.start = c.startSample;
@@ -29,6 +109,13 @@ CapturedPerformance performanceOf(const LaunchCapture& c, double rate) {
         l.anchorBeat = e.anchorBeat;
         p.launches.push_back(std::move(l));
     }
+    if (!c.heardIn) return p;
+    const auto& was = c.heardIn->timeMap;
+    // A tempo that came in while it ran left the song at its seconds.
+    atSeconds(p, was, was);
+    if (was == in.timeMap) return p;
+    if (detail::keepsBeats(in)) return OnBeats(p, *c.heardIn, in).moved();
+    atSeconds(p, was, in.timeMap);
     return p;
 }
 
@@ -48,7 +135,8 @@ bool holdsLaunches(const CapturedPerformance& perf) {
 }
 
 schema::Schema<CapturedPerformance> capturedPerformanceSchema() {
-    const auto sample = schema::integer().range(0, 140737488355328.0);  // 2^47
+    constexpr double kFurthest = 140737488355328.0;  // 2^47
+    const auto sample = schema::integer().range(0, kFurthest);
     auto launch =
         schema::object<CapturedLaunch>("captured_launch")
             .field("frame", &CapturedLaunch::frame, sample)
@@ -58,8 +146,10 @@ schema::Schema<CapturedPerformance> capturedPerformanceSchema() {
                        {{"clip", "clip"}, {"arrangement", "arrangement"}, {"stop", "stop"}}))
             .field("clip", &CapturedLaunch::clip, idArg("cl", "Clip"))
             .field("scene", &CapturedLaunch::scene, idArg("sc", "Scene"))
-            .field("anchor", &CapturedLaunch::anchor, sample)
-            .field("anchor_beat", &CapturedLaunch::anchorBeat, schema::number().min(0))
+            // Before the song's start where a tempo came in that audio did not follow.
+            .field("anchor", &CapturedLaunch::anchor,
+                   schema::integer().range(-kFurthest, kFurthest))
+            .field("anchor_beat", &CapturedLaunch::anchorBeat, schema::number())
             .build();
     auto loop = schema::object<CapturedLoop>("captured_loop")
                     .field("start", &CapturedLoop::start, sample)

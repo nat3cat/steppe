@@ -4,12 +4,17 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <vector>
 
 #include "supple/engine/transport.h"
 #include "supple/model/ids.h"
+
+namespace supple::model {
+struct Session;
+}
 
 namespace supple::engine {
 
@@ -138,6 +143,8 @@ struct LaunchCapture {
     // commit makes it uncommitted.
     std::uint64_t committedIn = 0;
     std::uint64_t version = 0;  // the session version playing as it began
+    // The session playing as it ended, or now: its tempo is the one the samples here count in.
+    std::shared_ptr<const model::Session> heardIn;
     std::int64_t startSample = 0, frames = 0;
     LoopRange loop;
     std::vector<LaunchLogEntry> launches;

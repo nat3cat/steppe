@@ -69,6 +69,7 @@ class LaunchCapturer {
         std::int64_t startSong = 0, endSong = 0, startSample = 0, startStream = 0;
         LoopRange loop;
         std::uint64_t version = 0, committedIn = 0;
+        std::shared_ptr<const model::Session> endedIn;  // once it has
         // What is known against its replay, and the counters as it began; fixed
         // once it ended (`closed`).
         CaptureFacts facts;

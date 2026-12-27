@@ -27,6 +27,9 @@ std::uint64_t PlaybackView::oldestPlan() const {
 std::uint64_t PlaybackView::planGeneration() const { return engine_.control().publishedGen_; }
 
 const model::Session* PlaybackView::session() const { return engine_.control().latest_.get(); }
+std::shared_ptr<const model::Session> PlaybackView::sharedSession() const {
+    return engine_.control().latest_;
+}
 
 bool PlaybackView::anticipative() const { return engine_.start_.options_.anticipative; }
 double PlaybackView::sampleRate() const { return engine_.start_.config_.sampleRate; }

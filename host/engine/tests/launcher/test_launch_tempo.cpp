@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Launched clips, and a capture of them, when the tempo changes while they play.
+#include <algorithm>
+#include <compare>
+#include <functional>
 #include <thread>
 
 #include "launcher/clip_player_support.h"
@@ -272,4 +275,134 @@ TEST_CASE("a tempo change does not end a capture of launches, and moves the loop
     CHECK(p.app->engine()->loop().start == std::llround(32 * .6 * 48000));
     p.run("launch.commit", "{}");
     (void)live.stop();
+}
+
+namespace {
+// An item of a track, with where in what it plays it begins: in beats, or for audio in seconds
+// as it is played.
+struct Laid {
+    std::string track;
+    double from = 0, length = 0, into = 0;
+    auto operator<=>(const Laid&) const = default;
+};
+std::vector<Laid> laid(Project& p) {
+    std::vector<Laid> out;
+    const model::Session s = p.app->head();
+    for (const auto& e : s.items) {
+        const model::Take& take = *s.takes.find(*e.value->activeTake);
+        out.push_back({e.value->track.str(), e.value->position, e.value->length,
+                       take.startOffset / take.playrate});
+    }
+    std::ranges::sort(out);
+    return out;
+}
+// Both clips launched on beat 4 and on beat 9 the second one stopped, captured from beat
+// `from` to beat 19.3, with a loop of beats 3 to 11 or without one. `then` comes while the engine
+// still runs.
+void captured(Project& p, const EngineOptions& options, double from, bool loop,
+              const std::function<void()>& then = {}) {
+    AppLive live(p, options, kBlock, 48000 * 11);
+    if (loop) p.run("transport.loop", R"({"start_beat": 3, "end_beat": 11})");
+    if (from == 0) p.run("launch.capture", R"({"on": true})");
+    REQUIRE(p.app->transport().play());
+    live.until(std::llround(3.5 * kBeat));
+    launchBoth(p);
+    if (from > 0) {
+        live.until(std::llround(from * kBeat));
+        p.run("launch.capture", R"({"on": true})");
+    }
+    live.until(std::llround(8.5 * kBeat));
+    p.run("launch.stop", R"({"track": "tr_2"})");
+    live.until(std::llround(19.3 * kBeat));
+    p.run("launch.capture", R"({"on": false})");
+    REQUIRE(p.app->transport().stop());
+    if (then) then();
+    (void)live.stop();
+}
+}  // namespace
+
+TEST_CASE("a capture is laid on the beats it was played on, whatever the tempo is by then" *
+          doctest::description("rt")) {
+    for (const EngineOptions& options : kExecutors)
+        for (const bool loop : {false, true})
+            for (const double from : {0., 6.25})
+                for (const double bpm : {60., 97.3, 200.}) {
+                    INFO("anticipative " << options.anticipative << ", loop " << loop << ", from "
+                                         << from << ", " << bpm << " bpm");
+                    std::vector<Laid> items[2];
+                    double starts[2], ends[2];
+                    for (const bool tempoFirst : {false, true}) {
+                        Project p;
+                        barClips(p);
+                        p.run("clip.set", R"({"clip": "cl_1", "quantize": "bar"})");
+                        captured(p, options, from, loop);
+                        if (tempoFirst) tempo(p, bpm);
+                        const auto view = p.app->captures().current();
+                        REQUIRE(view);
+                        auto done = p.run("launch.commit", "{}");
+                        CHECK(view->startBeat == doctest::Approx(done["from"].asDouble()));
+                        CHECK(view->endBeat == doctest::Approx(done["to"].asDouble()));
+                        starts[tempoFirst] = done["from"].asDouble();
+                        ends[tempoFirst] = done["to"].asDouble();
+                        if (!tempoFirst) tempo(p, bpm);
+                        items[tempoFirst] = laid(p);
+                    }
+                    CHECK(std::fabs(starts[0] - starts[1]) < 1e-3);
+                    CHECK(std::fabs(ends[0] - ends[1]) < 1e-3);
+                    REQUIRE(items[0].size() == items[1].size());
+                    CHECK(items[0].size() >= 2);
+                    // A clip that was stopped fades for 5 ms, which are a hundredth of a beat at
+                    // 120.
+                    const double fade = .01 * std::fabs(bpm / 120 - 1);
+                    for (std::size_t i = 0; i < items[0].size(); ++i) {
+                        const Laid &a = items[0][i], &b = items[1][i];
+                        CAPTURE(i);
+                        CHECK(a.track == b.track);
+                        CHECK(std::fabs(a.from - b.from) < 1e-3);
+                        CHECK(std::fabs(a.length - b.length) < 1e-3 + fade);
+                        CHECK(std::fabs(a.into - b.into) < 1e-3);
+                    }
+                }
+}
+
+TEST_CASE("a captured clip at its own speed begins as it was heard to in another tempo" *
+          doctest::description("rt")) {
+    for (const double from : {0., 6.25})
+        for (const double bpm : {60., 200.}) {
+            INFO("from " << from << ", " << bpm << " bpm");
+            Project p;
+            barClips(p);
+            p.run("clip.set", R"({"clip": "cl_1", "quantize": "bar"})");
+            captured(p, kInCallback, from, false, [&] { tempo(p, point(bpm), "keep"); });
+            p.run("launch.commit", "{}");
+            const auto items = laid(p);
+            const auto audio = std::ranges::find(items, "tr_2", &Laid::track);
+            REQUIRE(audio != items.end());
+            // Launched on beat 4, or 2.25 beats into it at 120.
+            CHECK(std::fabs(audio->from - std::max(from, 4.)) < 1e-2);
+            CHECK(std::fabs(audio->into - std::max(from - 4, 0.) / 2) < 1e-2);
+        }
+}
+
+TEST_CASE("a capture through a change of tempo lays each launch at the second it was heard") {
+    Project p;
+    barClips(p);
+    AppLive live(p, kInCallback, kBlock, 48000 * 8);
+    p.run("launch.capture", R"({"on": true})");
+    REQUIRE(p.app->transport().play());
+    live.until(kBeat + 12000);
+    launchBoth(p);  // on beat 2, a second in
+    live.until(48000 * 2);
+    tempo(p, 60);
+    live.until(48000 * 4);
+    REQUIRE(p.app->transport().stop());
+    (void)live.stop();
+    p.run("launch.commit", "{}");
+    const auto items = laid(p);
+    REQUIRE(items.size() == 2);
+    for (const Laid& item : items) {
+        CHECK(item.from == doctest::Approx(1));
+        CHECK(item.length == doctest::Approx(3).epsilon(.02));
+        CHECK(item.into == doctest::Approx(0));
+    }
 }

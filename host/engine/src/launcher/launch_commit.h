@@ -37,9 +37,10 @@ struct CapturedPerformance {
     std::vector<CapturedLaunch> launches;
 };
 schema::Schema<CapturedPerformance> capturedPerformanceSchema();
-// The engine's capture as launch.commit records it, at the rate it ran at
-// (launch.commit and a render's "captured").
-CapturedPerformance performanceOf(const LaunchCapture& c, double rate);
+// The engine's capture as launch.commit records it, at the rate it ran at (launch.commit and a
+// render's "captured"), for a session `in`: under another tempo than it was heard in, as if the
+// same launches had been made on the same beats.
+CapturedPerformance performanceOf(const LaunchCapture& c, double rate, const model::Session& in);
 
 // What `perf` lays down: of a track's launches at one frame the last given
 // (a later one there takes it over), in track then frame order, less the

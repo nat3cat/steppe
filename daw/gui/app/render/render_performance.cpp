@@ -35,8 +35,10 @@ bool wrapsLoop(const engine::CaptureView& v) {
 // covers the song up to the loop's end, which it plays as wraps.
 std::pair<double, double> span(const engine::CaptureView& v, const time::TimeMap& tm) {
     double last = v.endBeat;
-    if (v.sampleRate > 0 && wrapsLoop(v))
-        last = std::min(last, tm.beatAt(static_cast<double>(v.capture.loop.end) / v.sampleRate));
+    if (v.sampleRate > 0 && wrapsLoop(v)) {
+        const time::TimeMap& heard = v.capture.heardIn ? *v.capture.heardIn->timeMap : tm;
+        last = std::min(last, heard.beatAt(static_cast<double>(v.capture.loop.end) / v.sampleRate));
+    }
     return {v.startBeat, last};
 }
 
@@ -216,8 +218,7 @@ std::string RenderPerformance::rangeLine() const {
     if (run_)
         run = *run_;
     else if (!range_ && capture && capture->sampleRate > 0)
-        run = {static_cast<double>(capture->capture.frames) / capture->sampleRate,
-               wrapsLoop(*capture)};
+        run = {capture->seconds, wrapsLoop(*capture)};
     return "Bars " + barsText(first, tm) + " \u2013 " + barsText(last, tm) +
            (run.looped ? ", looped" : "") + " \u00b7 " + timeText(std::max(0.0, run.seconds)) +
            (growing() ? " so far" : "");

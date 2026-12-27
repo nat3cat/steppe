@@ -177,7 +177,7 @@ Result<RenderPerformance> resolvePerformance(EngineApp& app, const PerformanceRe
             if (!c || !c->capture.placed || c->capture.frames <= 0)
                 return Error("launch.capture", "no performance has been captured", "/performance",
                              "launch.capture {on: true}, play and launch clips, then render");
-            out.perf = performanceOf(c->capture, c->sampleRate);
+            out.perf = performanceOf(c->capture, c->sampleRate, s);
             const CaptureFacts& f = c->capture.facts;
             auto& why = out.notHeardBecause;
             if (!f.fromPlayStart) why.push_back("began_mid_run");
