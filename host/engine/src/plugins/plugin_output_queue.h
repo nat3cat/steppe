@@ -35,6 +35,9 @@ class PluginOutputQueue {
         std::int64_t pos = 0, stream = 0;
         std::uint64_t patchSequence = 0;
         bool playing = true;  // else the song stands at `pos` for the whole block
+        // The frame of its stream that the latest turn of a loop led to, and how
+        // far back in the song that was. 0: none.
+        std::int64_t turnedAt = 0, turnedBack = 0;
     };
     // Queues what the nodes `side` runs in `p` reported in it, and counts what
     // they dropped. True when there is something for the main thread. `split`:

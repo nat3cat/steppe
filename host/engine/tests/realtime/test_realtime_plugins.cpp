@@ -478,6 +478,43 @@ TEST_CASE("plug-in output timeline samples subtract the latency ahead of the sta
     CHECK(outputs.events[0].timelineSample == 24000 - 64);
 }
 
+TEST_CASE("a plug-in's output after a loop's turn is placed where the song it heard was") {
+    for (const EngineOptions& options :
+         {kInCallback, EngineOptions{.renderBlock = 128, .workers = 0}}) {
+        CAPTURE(options.anticipative);
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 128});
+        // Its gain has 64 frames of latency, and Test Edge says something in every block.
+        auto session = synthSession(0, "com.suppleaudio.test.gain");
+        model::EditTxn edit(session, 2);
+        model::FxInstance fx;
+        fx.plugin.id = "com.suppleaudio.test.edge";
+        const auto outputFx = edit.create(fx);
+        for (const auto& track : session.tracks)
+            if (!track.value->chain.empty())
+                edit.modify<model::Track>(track.id, [&](auto& t) { t.chain.push_back(outputFx); });
+        REQUIRE(engine.load(edit.commit().value()));
+        engine.setLoop(.5, .5 + 1024. / 48000, true);
+        engine.seek(.5);
+        engine.play();
+        std::vector<std::int64_t> places;
+        for (int i = 0; i < 24; ++i) {
+            if (options.anticipative) REQUIRE(engine.awaitRendered(128));
+            backend.run(1);
+            for (const auto& event : engine.takePluginOutputs().events)
+                places.push_back(event.timelineSample);
+        }
+        // The pass began at a standstill, so nothing of the song came before.
+        REQUIRE(places.size() >= 17);
+        CHECK(places[0] == 24000 - 64);
+        for (std::size_t i = 1; i < 17; ++i) {
+            CAPTURE(i);
+            CHECK(places[i] == 24000 + (static_cast<std::int64_t>(i) * 128 - 64) % 1024);
+        }
+        CHECK(engine.processErrors() == 0);
+    }
+}
+
 TEST_CASE("a bypassed note target still receives note releases before it resumes") {
     auto [pool, media, backend, engine] = ManualRig(
         {.anticipative = false}, {.sampleRate = 48000, .blockSize = 64}, {.captureFrames = 32000});
