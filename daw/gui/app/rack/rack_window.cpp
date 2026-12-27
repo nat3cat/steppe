@@ -448,14 +448,27 @@ bool RackWindow::tick(std::chrono::steady_clock::time_point now) {
     return shown;
 }
 
-// The knobs show what drawn curves play, as the faders do.
+// The knobs and the plug-ins' bypasses show what drawn curves play, as the faders do.
 bool RackWindow::followCurves() {
     std::vector<RackScene::Module>& modules = space_->scene().modules;
     std::vector<model::Id> ids;
     for (const auto& m : modules) ids.push_back(m.id);
     const auto now = liveCurves_.read(ids);
+    const auto levels = liveAutomation_.read();
     bool changed = false;
     for (auto& m : modules) {
+        const model::FxInstance* fx = m.fx ? app_.head().fx.find(*m.fx) : nullptr;
+        const model::RackModule* own = fx ? app_.head().modules.find(m.id) : nullptr;
+        if (own) {
+            bool bypass = fx->bypass;
+            if (const auto at = levels.find(*m.fx); at != levels.end())
+                if (const auto drawn = at->second.find(model::kBypassParam);
+                    drawn != at->second.end())
+                    bypass = drawn->second >= .5;
+            bypass = bypass || own->bypass;
+            changed = changed || bypass != m.bypass;
+            m.bypass = bypass;
+        }
         std::map<int, double> played;
         if (const auto at = now.find(m.id); at != now.end() && m.type)
             for (const auto& [key, value] : at->second)

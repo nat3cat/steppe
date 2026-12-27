@@ -203,6 +203,8 @@ RackScene RackScene::build(const model::Session& s, model::Id rackId, const rack
             v.type = engine::pluginModuleType();
             v.title = moduleTitle(s, catalog, e.id);
             if (fx) {
+                v.bypass = v.bypass || fx->bypass;
+                v.offline = fx->offline;
                 v.instrument = instrument(fx->plugin);
                 v.mark = attention.markOf(*m.fx, *fx);
                 v.subtitle = v.mark == FxAttention::Mark::Disabled ? "disabled"

@@ -51,7 +51,10 @@ struct RackScene {
         std::vector<double> values;     // each parameter's knob, physical
         std::map<int, double> played;   // … that a drawn curve plays, with what it plays now
         std::set<std::string> learned;  // the knobs a MIDI controller turns (keys)
-        bool bypass = false, plugin = false, out = false;
+        bool plugin = false, out = false;
+        // The module's own bypass, or its plug-in's: set, or what a drawn curve plays now.
+        bool bypass = false, offline = false;
+        bool rests() const { return bypass || offline; }
         FxAttention::Mark mark = FxAttention::Mark::None;
         bool instrument = false;      // a plugin module's plug-in plays notes
         std::optional<model::Id> fx;  // a plugin module's

@@ -673,7 +673,12 @@ json::Value moduleJson(EngineApp& a, const model::Session& s, Id id, ModuleDetai
     if (m.device) e["device"] = *m.device;
     if (m.fx) {
         e["fx"] = m.fx->str();
-        if (const model::FxInstance* fx = s.fx.find(*m.fx)) e["plugin"] = fx->plugin.name;
+        if (const model::FxInstance* fx = s.fx.find(*m.fx)) {
+            e["plugin"] = fx->plugin.name;
+            // What fx.set says of it, which has the same effect as the module's own bypass.
+            if (fx->offline) e["plugin_offline"] = true;
+            if (model::staysBypassed(s, *m.fx)) e["plugin_bypassed"] = true;
+        }
     }
     if (!type) e["problem"] = "its type " + m.type + " is not installed: it is silent";
     if (detail == ModuleDetail::Full && type) {

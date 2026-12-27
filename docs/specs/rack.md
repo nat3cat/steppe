@@ -179,7 +179,8 @@ Their ports and knobs are in [the generated reference](../../skill/generated/rac
 
 ### Plug-ins
 
-A plugin module runs its plug-in on the rack's grid, with oversampling, bypass and wet as in a chain.
+A plugin module runs its plug-in on the rack's grid, with oversampling, bypass and wet as in a chain. A plug-in that
+`fx.set` or a drawn curve bypasses, or that is offline, is shown like a bypassed module, and `rack.get` says so.
 
 - **`in_l`, `in_r`, `out_l` and `out_r` are its pair.** What it has past that goes through `in_more` and `out_more`, a voice
   for each channel, 16 at most: a surround plug-in's third channel and those after it, then the other outputs of an

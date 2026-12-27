@@ -120,6 +120,40 @@ TEST_CASE_FIXTURE(AppRig, "session.describe calls an effect bypassed that no env
     CHECK(bypassed());
 }
 
+TEST_CASE_FIXTURE(AppRig, "session.describe and rack.get say what fx.set left out") {
+    run("track.add");
+    run("rack.add", R"({"track":"tr_1"})");
+    run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.gain"})");
+    run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
+    const auto text = [&] { return run("session.describe")["text"].asString(); };
+    const auto module = [&](const char* detail) {
+        auto rack = run("rack.get", R"({"rack":"rk_1","detail":")" + std::string(detail) + "\"}");
+        if (rack["modules"].isArray())
+            for (const auto& m : rack["modules"].asArray())
+                if (m.find("fx")) return m;
+        if (rack["modules"].isObject())
+            for (const auto& m : rack["modules"].asObject())
+                if (m.value.find("fx")) return m.value;
+        FAIL("no plug-in in the rack");
+        return json::Value();
+    };
+    CHECK(text().find("offline") == std::string::npos);
+    CHECK_FALSE(module("brief").find("plugin_offline"));
+    CHECK_FALSE(module("brief").find("plugin_bypassed"));
+    run("fx.set", R"({"fx":"fx_2","offline":true})");
+    CHECK(text().find("fx_2 Test Gain (offline)") != std::string::npos);
+    run("fx.set", R"({"fx":"fx_1","offline":true,"bypass":true})");
+    CHECK(text().find("fx_1 Test Gain (offline)") != std::string::npos);
+    for (const char* detail : {"brief", "graph"}) {
+        const json::Value m = module(detail);
+        REQUIRE(m.find("plugin_offline"));
+        CHECK(m.find("plugin_offline")->asBool());
+        REQUIRE(m.find("plugin_bypassed"));
+        CHECK(m.find("plugin_bypassed")->asBool());
+        CHECK_FALSE(m.find("bypass"));  // the module's own
+    }
+}
+
 TEST_CASE_FIXTURE(AppRig, "fx.copy takes the running plugin's state, not the model's") {
     run("track.add", R"({"name":"A"})");
     run("track.add", R"({"name":"B"})");
