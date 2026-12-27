@@ -404,6 +404,15 @@ struct TakeChain {
     // two holds the reading it reads (clipChainAudio).
     PlayerReader clipWarm;
 };
+
+// What an item adds to its track at one frame of the song (smoothItemChanges).
+struct SoundingItem {
+    const Clip* audio = nullptr;  // null: a take of notes, with an instrument of its own
+    const std::vector<Stage>* chain = nullptr;  // the take's plug-ins, if it has any
+    double frame = 0;                           // of its audio
+    double left = 0, right = 0;                 // its gains
+    bool taken = false;                         // the other plan has it too
+};
 // Positions of a MIDI clip chain's take envelopes: clip-relative beats, scaled.
 inline constexpr double kClipBeatTicks = 1 << 20;
 

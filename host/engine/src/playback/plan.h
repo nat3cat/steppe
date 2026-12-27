@@ -423,7 +423,8 @@ struct Node {
     // Where a new plan plays other audio at the playhead, the step this leaves in what the items
     // and the launched clip add is taken off here (smoothItemChanges).
     std::array<RestartTail, 2> itemSteps{};
-    int noteTarget = -1;  // chain index receiving note events
+    std::vector<SoundingItem> sounding;  // room for each of them, there
+    int noteTarget = -1;                 // chain index receiving note events
     double volumeDb = 0.0, pan = 0.0;
     double staticGain = 1;
     PanSettings panSettings;  // its pan comes from `pan` or its envelope

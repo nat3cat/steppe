@@ -121,8 +121,11 @@ TEST_CASE("an edit of a launched clip that plays makes no step" * doctest::descr
     struct Edit {
         const char *command, *args;
         double (*to)(double);
+        bool withFx = false;  // on its take
     };
     const Edit edits[] = {
+        {"clip.remove", R"({"clip": "cl_1"})", [](double) { return 0.; }},
+        {"clip.remove", R"({"clip": "cl_1"})", [](double) { return 0.; }, true},
         {"clip.set", R"({"clip": "cl_1", "gain_db": -12})",
          [](double at) { return wave(at) * std::pow(10, -12 / 20.); }},
         {"clip.set", R"({"clip": "cl_1", "mute": true})", [](double) { return 0.; }},
@@ -132,7 +135,9 @@ TEST_CASE("an edit of a launched clip that plays makes no step" * doctest::descr
     };
     for (const EngineOptions& options : kExecutors)
         for (const Edit& edit : edits) {
-            INFO(std::string(edit.args) << ", anticipative " << options.anticipative);
+            INFO(std::string(edit.command)
+                 << " " << std::string(edit.args) << ", plug-in " << edit.withFx
+                 << ", anticipative " << options.anticipative);
             Playing f;
             f.run("track.add", "{}");
             f.run("scene.add", "{}");
@@ -140,6 +145,8 @@ TEST_CASE("an edit of a launched clip that plays makes no step" * doctest::descr
             clip["audio_file"] = f.file("wave.wav", wave);
             f.run("clip.add", clip);
             f.run("clip.set", R"({"clip": "cl_1", "quantize": "none"})");
+            if (edit.withFx)
+                f.run("fx.add", R"({"take": "tk_1", "plugin": "com.suppleaudio.test.gain"})");
             f.play(options);
             f.run("transport.seek", R"({"beat": 0})");
             f.run("launch.clip", R"({"clip": "cl_1"})");
@@ -250,5 +257,128 @@ TEST_CASE("notes that sound through their take's instrument are taken away witho
             for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
                 step = std::max(step, std::fabs(out[i] - out[i - 1]));
             CHECK(step < held * 1.6f / 144);
+        }
+}
+
+TEST_CASE("an edit of one of many items that sound at once makes no step" *
+          doctest::description("rt")) {
+    for (const EngineOptions& options : kExecutors)
+        for (const bool heard : {true, false}) {
+            INFO("anticipative " << options.anticipative << ", workers " << options.workers
+                                 << (heard ? ", muted" : ", renamed"));
+            std::vector<float> outs[2];
+            for (const bool edited : {false, true}) {
+                Playing f;
+                f.run("track.add", "{}");
+                f.add("tr_1", 0);
+                for (int i = 0; i < 48; ++i) f.add("tr_1", 0.01 * (i + 1), other, "other.wav");
+                f.run("track.set", R"({"track": "tr_1", "volume_db": -30})");
+                f.play(options);
+                f.to(kSecond);
+                if (edited)
+                    f.run("item.set", heard ? R"({"item": "it_1", "mute": true})"
+                                            : R"({"item": "it_1", "name": "Voice"})");
+                f.settle();
+                f.to(kSecond * 3 / 2);
+                outs[edited] = f.stop();
+            }
+            if (!heard) {
+                CHECK((outs[0] == outs[1]));
+                continue;
+            }
+            const double level = std::pow(10, -30 / 20.);
+            const auto last = std::size_t(kSecond * 3 / 2 - 1);
+            CHECK(std::fabs(double(outs[0][last]) - double(outs[1][last]) -
+                            level * wave(double(last) / kSecond)) < 1e-4);
+            float step = 0;  // of the item alone
+            const auto item = [&](std::size_t i) { return outs[1][i] - outs[0][i]; };
+            for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                step = std::max(step, std::fabs(item(i) - item(i - 1)));
+            CHECK(step < level * 0.5 * 1.6 / 144);
+        }
+}
+
+TEST_CASE("another playrate begins and ends without a step" * doctest::description("rt")) {
+    for (const EngineOptions& options : kExecutors)
+        for (const auto& [from, to] : {std::pair(1., .8), std::pair(.8, 1.), std::pair(1.25, .8)})
+            for (const bool preserved : {false, true})
+                for (const bool muted : {false, true}) {
+                    INFO("from " << from << " to " << to << (preserved ? ", at its pitch" : "")
+                                 << (muted ? ", and its item muted" : "") << ", anticipative "
+                                 << options.anticipative << ", workers " << options.workers);
+                    const auto rate = [&](double value) {
+                        return json::Value::object(
+                            {{"rate", value}, {"preserve_pitch", preserved}});
+                    };
+                    Playing f;
+                    f.run("track.add", "{}");
+                    f.add("tr_1", 0);
+                    f.run("transport.playrate.set", rate(from));
+                    f.play(options);
+                    f.to(kSecond);
+                    json::Value steps = json::Value::array();
+                    steps.push_back(json::Value::object(
+                        {{"command", "transport.playrate.set"}, {"args", rate(to)}}));
+                    if (muted)
+                        steps.push_back(
+                            json::parse(
+                                R"({"command": "item.set", "args": {"item": "it_1", "mute": true}})")
+                                .value());
+                    f.run("batch", json::Value::object({{"steps", steps}}));
+                    f.settle();
+                    f.to(kSecond * 3 / 2);
+                    const auto out = f.stop();
+                    const double before = double(out.at(std::size_t(kSecond - 1)));
+                    if (preserved)  // (Too low a note for a stretch to know where it is in it.)
+                        CHECK(std::fabs(before) > .05);
+                    else
+                        CHECK(std::fabs(before - wave(from)) < 1e-2);
+                    if (muted) CHECK(out.at(std::size_t(kSecond * 3 / 2 - 1)) == 0);
+                    float step = 0;
+                    for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                        step = std::max(step, std::fabs(out[i] - out[i - 1]));
+                    CHECK(step < 0.5 * 1.6 / 144);
+                }
+}
+
+TEST_CASE("a freeze under the playhead, an edit of it and its end make no step" *
+          doctest::description("rt")) {
+    struct Edit {
+        const char* name;
+        std::vector<std::pair<const char*, const char*>> before, edit;
+        double from, to;
+    };
+    const char* const track = R"({"track": "tr_1"})";
+    const Edit edits[] = {
+        {"frozen", {}, {{"track.freeze", track}}, 1, 1},
+        {"thawed", {{"track.freeze", track}}, {{"track.unfreeze", track}}, 1, 1},
+        {"thawed by an undo", {{"track.freeze", track}}, {{"history.undo", "{}"}}, 1, 1},
+        {"removed", {{"track.freeze", track}}, {{"track.remove", track}}, 1, 0},
+    };
+    for (const EngineOptions& options : kExecutors)
+        for (const Edit& edit : edits) {
+            INFO(std::string(edit.name)
+                 << ", anticipative " << options.anticipative << ", workers " << options.workers);
+            Playing f;
+            f.run("track.add", "{}");
+            f.add("tr_1", 0);
+            f.run("fx.add", R"({"track": "tr_1", "plugin": "Test Gain"})");
+            for (const auto& [name, args] : edit.before) f.run(name, args);
+            f.play(options);
+            f.to(kSecond);
+            for (const auto& [name, args] : edit.edit) f.run(name, args);
+            f.settle();
+            f.to(kSecond * 3 / 2);
+            const auto out = f.stop();
+            const auto off = [&](std::int64_t i, double times) {
+                return std::fabs(double(out.at(std::size_t(i))) -
+                                 times * wave(double(i) / kSecond));
+            };
+            CHECK(off(kSecond - 1, edit.from) < 1e-3);
+            CHECK(off(kSecond * 3 / 2 - 1, edit.to) < 1e-3);
+            float step = 0;
+            for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                step = std::max(step, std::fabs(out[i] - out[i - 1]));
+            CHECK(step < 0.5 * 1.6 / 144);
         }
 }

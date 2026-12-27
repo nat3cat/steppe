@@ -106,8 +106,9 @@ that.
 
 **A plan that lacks the clip a track plays** (it was removed, its track frozen, or its audio no longer fits)
 puts the track back on the arrangement as it is adopted. Audio still fades out, from a copy of the player that
-the new plan carries (`Node::retiring`); a clip with take FX stops at once, because its plug-ins leave with
-the old plan. This counts as a launch of the arrangement and is logged as one.
+the new plan carries (`Node::retiring`). The plug-ins of a clip with take FX leave with the old plan, so there only
+the step is [taken off](engine.md#from-one-plan-to-the-next). This counts as a launch of the arrangement and is
+logged as one.
 
 **A clip whose take has FX or a moving envelope plays through a chain of its own** (`TakeChain::clipChain`),
 as an item's take does. The channel's `launchLead` is the greatest latency among those chains. Every chain
