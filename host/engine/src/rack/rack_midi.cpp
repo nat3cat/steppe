@@ -1425,8 +1425,8 @@ void carryEdge(Plan& to, Edge& edge, const Plan& from, const Edge& old) SUPPLE_R
     };
     const auto voice = [&](int v) SUPPLE_RT {
         if (v < 0 || source.rack) return v;
-        const int to = post ? remapBus(source, v) : remapSlot(source, v);
-        return to < 0 && waits(v) ? v : to;
+        const int now = post ? remapBus(source, v) : remapSlot(source, v);
+        return now < 0 && waits(v) ? v : now;
     };
     edge.midiNextVoice = old.midiNextVoice;
     edge.midiClock = old.midiClock;
