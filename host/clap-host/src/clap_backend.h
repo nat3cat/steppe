@@ -218,6 +218,18 @@ class ClapBackend final : public Backend {
     clap_output_events_t outEvents_{};
     OutputEvents* sink_ = nullptr;  // of the block being processed
     std::uint32_t blockFrames_ = 0;
+    // The keys that are down, each as it was named when it was struck.
+    struct Key {
+        std::int32_t port, channel, key, noteId;
+        bool letGo = false;  // but a pedal holds it
+        // Whether a release names it: -1 names all.
+        bool is(const Key& released) const SUPPLE_RT;
+    };
+    static constexpr std::size_t kMostKeys = 1024;
+    std::vector<Key> keysDown_;
+    // The channels on which these pedals are down, a bit for each.
+    std::uint16_t sustained_ = 0, sostenuto_ = 0;
+    void followKeys(const clap_event_header_t& event) SUPPLE_RT;
     // Whether it needs no call until something new comes, by its answer to a block's.
     bool mayRest(clap_process_status answer, const ProcessBlock& block) SUPPLE_RT;
     std::uint32_t delay_ = 0;       // its latency, as it was activated
@@ -225,7 +237,8 @@ class ClapBackend final : public Backend {
     // The place in the song, as long as that goes on. A loop and a stop take it back or hold it,
     // which CLAP lets its counter do only with a reset: it counts on from the last block then.
     std::int64_t steadyTime(const ProcessBlock& block) SUPPLE_RT;
-    std::int64_t steadyFrom_ = 0;  // the least that the next block may have
+    std::int64_t steadyFrom_ = 0;   // the least that the next block may have
+    void forgetPlayed() SUPPLE_RT;  // it was reset, and all of this starts over
     // What flushes put out, for the main thread, which never clears the ring. One thread
     // flushes at a time: main while inactive, the audio thread while active.
     SpscRing<OutputEvent, Instance::IdleOutputs::kCapacity> idleOutputs_;

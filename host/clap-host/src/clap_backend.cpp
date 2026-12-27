@@ -240,8 +240,8 @@ Status ClapBackend::activate(const Activation& how) {
             "try another sample rate or block size");
     active_ = true;
     delay_ = latency();
-    unheardFor_ = 0;
-    steadyFrom_ = 0;
+    keysDown_.reserve(kMostKeys);
+    forgetPlayed();
     return okStatus();
 }
 

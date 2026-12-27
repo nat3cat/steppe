@@ -195,6 +195,68 @@ const clap_event_transport_t* ClapBackend::transportOf(const ProcessBlock& block
     return &to;
 }
 
+bool ClapBackend::Key::is(const Key& released) const SUPPLE_RT {
+    const auto names = [](std::int32_t one, std::int32_t other)
+                           SUPPLE_RT { return one < 0 || other < 0 || one == other; };
+    return names(released.port, port) && names(released.channel, channel) &&
+           names(released.key, key) && names(released.noteId, noteId);
+}
+
+// By what the plug-in is sent, notes or MIDI.
+void ClapBackend::followKeys(const clap_event_header_t& event) SUPPLE_RT {
+    const auto down = [&](const Key& key) SUPPLE_RT {
+        if (keysDown_.size() < kMostKeys) keysDown_.push_back(key);
+    };
+    const auto silenced = [&](const Key& key) SUPPLE_RT {
+        std::erase_if(keysDown_, [&](const Key& held) { return held.is(key); });
+    };
+    const auto dropLetGo = [&]() SUPPLE_RT {
+        const int pedals = sustained_ | sostenuto_;
+        std::erase_if(keysDown_, [&](const Key& held) {
+            return held.letGo && !(pedals >> std::clamp(held.channel, 0, 15) & 1);
+        });
+    };
+    const auto up = [&](const Key& key) SUPPLE_RT {
+        for (Key& held : keysDown_) held.letGo |= held.is(key);
+        dropLetGo();
+    };
+    if (event.type == CLAP_EVENT_NOTE_ON || event.type == CLAP_EVENT_NOTE_OFF ||
+        event.type == CLAP_EVENT_NOTE_CHOKE) {
+        const auto& note = reinterpret_cast<const clap_event_note_t&>(event);
+        const Key key{note.port_index, note.channel, note.key, note.note_id};
+        if (event.type == CLAP_EVENT_NOTE_ON) down(key);
+        if (event.type == CLAP_EVENT_NOTE_OFF) up(key);
+        if (event.type == CLAP_EVENT_NOTE_CHOKE) silenced(key);
+        return;
+    }
+    if (event.type != CLAP_EVENT_MIDI) return;
+    const auto& midi = reinterpret_cast<const clap_event_midi_t&>(event);
+    const int status = midi.data[0] & 0xf0, channel = midi.data[0] & 0x0f;
+    const int first = midi.data[1], second = midi.data[2];
+    const Key key{midi.port_index, channel, first, -1}, all{midi.port_index, channel, -1, -1};
+    const auto pedal = [&](std::uint16_t& channels, bool pressed) SUPPLE_RT {
+        const int bit = 1 << channel;
+        channels = static_cast<std::uint16_t>(pressed ? channels | bit : channels & ~bit);
+        dropLetGo();
+    };
+    if (status == 0x90 && second > 0) {
+        down(key);
+    } else if (status == 0x80 || status == 0x90) {
+        up(key);
+    } else if (status == 0xb0 && first == 64) {
+        pedal(sustained_, second >= 64);
+    } else if (status == 0xb0 && first == 66) {
+        pedal(sostenuto_, second >= 64);
+    } else if (status == 0xb0 && first == 121) {  // all controllers as they were
+        pedal(sustained_, false);
+        pedal(sostenuto_, false);
+    } else if (status == 0xb0 && first == 120) {  // all sound off
+        silenced(all);
+    } else if (status == 0xb0 && first >= 123) {  // all notes off
+        up(all);
+    }
+}
+
 std::int64_t ClapBackend::steadyTime(const ProcessBlock& block) SUPPLE_RT {
     if (block.steadyTime < 0) return -1;
     const std::int64_t at = std::max(steadyFrom_, block.steadyTime);
@@ -209,6 +271,7 @@ Instance::ProcessResult ClapBackend::process(const ProcessBlock& block,
     flushRequested_.store(false);  // processing flushes too
     takeQueuedEdits(block.events.size());
     for (const host::Event& event : block.events) addEvent(event, block.frames);
+    for (std::uint32_t i = 0; i < eventCount_; ++i) followKeys(events_[i].header);
 
     clap_process_t p{};
     p.steady_time = steadyTime(block);
@@ -258,12 +321,15 @@ bool ClapBackend::mayRest(clap_process_status answer, const ProcessBlock& block)
         unheardFor_ = 0;
         return false;
     }
-    // What it holds back it hasn't played yet, however quiet it is.
-    const bool unheard = block.events.empty() && below(0, block.inputs, block.inputChannels) &&
+    // What it holds back it hasn't played yet, however quiet it is. A key that is down goes on.
+    const bool unheard = block.events.empty() && keysDown_.empty() &&
+                         below(0, block.inputs, block.inputChannels) &&
                          below(0, block.sidechain, block.sidechainChannels);
     unheardFor_ = unheard ? unheardFor_ + block.frames : 0;
     if (unheardFor_ < delay_) return false;
     if (!untilQuiet) return tail() != UINT32_MAX && unheardFor_ - delay_ >= tail();
+    // Where notes are all that it puts out, nothing says how long its next one takes.
+    if (ports_.outputsNotes && ports_.out == 0 && ports_.aux.empty()) return false;
     constexpr float kQuiet = 1e-6f;  // -120 dBFS
     return unheard && below(kQuiet, block.outputs, block.outputChannels) &&
            below(kQuiet, block.auxOutputs, block.auxOutputChannels);
@@ -281,9 +347,15 @@ void ClapBackend::stopProcessing() SUPPLE_RT {
 
 void ClapBackend::reset() SUPPLE_RT {
     const ClapAudioThread scope;
+    forgetPlayed();
+    plugin_->reset(plugin_);
+}
+
+void ClapBackend::forgetPlayed() SUPPLE_RT {
+    keysDown_.clear();
+    sustained_ = sostenuto_ = 0;
     unheardFor_ = 0;
     steadyFrom_ = 0;
-    plugin_->reset(plugin_);
 }
 
 void ClapBackend::flushParams() SUPPLE_RT {

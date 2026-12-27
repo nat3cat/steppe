@@ -637,6 +637,33 @@ TEST_CASE("a publication from a bridged audio thread reaches its instance throug
     stopAndDeactivate(*x);
 }
 
+// The edge fixture in a mode that says how it may rest, asked about it in every block.
+struct Resting {
+    std::unique_ptr<Instance> plugin;
+    Resting(std::array<std::uint8_t, 4> mode, bool isolated)
+        : plugin(requireValue(Instance::create(
+              nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge"), {}, isolated))) {
+        REQUIRE(plugin->loadState(mode));
+        activateAndStart(*plugin);
+    }
+    ~Resting() { stopAndDeactivate(*plugin); }
+    // Whether it may after so many frames of a level, or of an event and nothing.
+    bool after(std::uint32_t frames, float level = 0, std::span<const Event> events = {}) {
+        Audio audio(level);
+        ProcessBlock b = audio.block();
+        b.frames = frames;
+        b.events = events;
+        REQUIRE(plugin->process(b));
+        return plugin->sleeping();
+    }
+    // The blocks of 64 silent frames until it may.
+    int blocks(int most = 1000) {
+        int n = 1;
+        while (!after(64) && n < most) ++n;
+        return n;
+    }
+};
+
 TEST_CASE("a plug-in that asks to rest is asleep, in process and in a bridge") {
     setBridgeExecutable(BRIDGE_PATH);
     const auto info = nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge");
@@ -659,33 +686,86 @@ TEST_CASE("a plug-in that asks to rest is asleep, in process and in a bridge") {
 
 TEST_CASE("a plug-in is asleep once it is quiet or its tail is over, where it says so") {
     setBridgeExecutable(BRIDGE_PATH);
-    const auto info = nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge");
     for (const bool isolated : {false, true}) {
         CAPTURE(isolated);
-        const auto instance = requireValue(Instance::create(info, {}, isolated));
-        // A block with sound, then silent ones: when it says that it may rest.
-        const auto awake = [&](std::array<std::uint8_t, 4> mode, bool event = false) {
-            REQUIRE(instance->loadState(mode));
-            activateAndStart(*instance);
-            Audio sound(.5f), silence;
-            REQUIRE(instance->process(sound.block()));
-            CHECK_FALSE(instance->sleeping());
-            int blocks = 0;
-            Event note;
-            note.kind = Event::Kind::NoteOn;
-            for (; !instance->sleeping() && blocks < 100; ++blocks) {
-                ProcessBlock b = silence.block();
-                if (event && blocks == 2) b.events = {&note, 1};
-                REQUIRE(instance->process(b));
-            }
-            stopAndDeactivate(*instance);
-            return blocks;
-        };
         // It rings: .5 / (1 - .95) falls below -120 dBFS after 315 frames.
-        CHECK(awake({21, 0, 0, 0}) == 6);
-        CHECK(awake({22, 200, 0, 0}) == 4);  // 200 frames of tail
-        CHECK(awake({22, 200, 0, 0}, true) == 3 + 4);
+        Resting rings({21, 0, 0, 0}, isolated);
+        CHECK_FALSE(rings.after(64, .5f));
+        CHECK(rings.blocks() == 6);
+        Resting echoes({22, 200, 0, 0}, isolated);  // 200 frames of tail
+        CHECK_FALSE(echoes.after(64, .5f));
+        CHECK(echoes.blocks() == 4);
+        CHECK_FALSE(echoes.after(64, .5f));
+        CHECK_FALSE(echoes.after(64));
+        Event release;
+        release.kind = Event::Kind::NoteOff;
+        CHECK_FALSE(echoes.after(64, 0, {&release, 1}));
+        CHECK(echoes.blocks() == 4);
     }
+}
+
+TEST_CASE("a plug-in doesn't rest while a key is down that it may still sound for") {
+    setBridgeExecutable(BRIDGE_PATH);
+    const auto note = [](Event::Kind kind, std::int16_t channel, std::int16_t key,
+                         std::int32_t id) {
+        Event e;
+        e.kind = kind;
+        e.channel = channel;
+        e.key = key;
+        e.noteId = id;
+        return e;
+    };
+    const auto midi = [](std::uint8_t status, std::uint8_t first, std::uint8_t second) {
+        Event e;
+        e.kind = Event::Kind::Midi;
+        e.midi[0] = status;
+        e.midi[1] = first;
+        e.midi[2] = second;
+        return e;
+    };
+    using Kind = Event::Kind;
+    const Event down = note(Kind::NoteOn, 0, 60, 7), up = note(Kind::NoteOff, 0, 60, 7);
+    struct Case {
+        std::string what;
+        std::vector<Event> down, stays, up;  // `stays`: it is still down after these
+    };
+    const Case cases[] = {
+        {"a note", {down}, {note(Kind::NoteOff, 0, 61, -1), note(Kind::NoteOff, 1, 60, -1)}, {up}},
+        {"by its number", {down}, {note(Kind::NoteOff, 0, 60, 8)}, {up}},
+        {"two of them",
+         {down, note(Kind::NoteOn, 0, 64, 8)},
+         {up},
+         {note(Kind::NoteOff, 0, 64, 8)}},
+        {"all let go", {down, note(Kind::NoteOn, 3, 64, 8)}, {}, {note(Kind::NoteOff, -1, -1, -1)}},
+        {"choked", {down}, {}, {note(Kind::NoteChoke, -1, -1, -1)}},
+        {"MIDI", {midi(0x92, 60, 1)}, {midi(0x81, 60, 0), midi(0x92, 61, 0)}, {midi(0x82, 60, 64)}},
+        {"MIDI at velocity 0", {midi(0x92, 60, 1)}, {}, {midi(0x92, 60, 0)}},
+        {"MIDI's all notes off", {midi(0x92, 60, 1)}, {midi(0xb1, 123, 0)}, {midi(0xb2, 123, 0)}},
+        {"a pedal", {down, midi(0xb0, 64, 127)}, {up, midi(0xb1, 64, 0)}, {midi(0xb0, 64, 0)}},
+        {"a pedal, and choked", {down, midi(0xb0, 64, 127)}, {up}, {midi(0xb0, 120, 0)}},
+        {"sostenuto", {down, midi(0xb0, 66, 127)}, {up}, {midi(0xb0, 121, 0)}},
+    };
+    for (const bool isolated : {false, true})
+        for (const Case& x : cases) {
+            CAPTURE(isolated);
+            CAPTURE(x.what);
+            Resting echoes({22, 200, 0, 0}, isolated);
+            echoes.after(64, 0, x.down);
+            CHECK(echoes.blocks(50) == 50);
+            for (const Event& e : x.stays) {
+                echoes.after(64, 0, {&e, 1});
+                CHECK(echoes.blocks(50) == 50);
+            }
+            CHECK_FALSE(echoes.after(64, 0, x.up));
+            CHECK(echoes.blocks() == 4);  // 200 frames of tail
+            // It was reset with a key down.
+            echoes.after(64, 0, {&down, 1});
+            echoes.plugin->reset();
+            CHECK(echoes.blocks() == 4);
+        }
+    // One that says that it sleeps is done with the key.
+    Resting sleeps({11, 0, 0, 0}, false);
+    CHECK(sleeps.after(64, 0, {&down, 1}));
 }
 
 TEST_CASE("a CLAP plug-in's sample counter goes back only when it is reset") {

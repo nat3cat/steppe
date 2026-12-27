@@ -57,7 +57,8 @@ the scan that is running.
   reach it.
 - **Asleep.** With `auto_bypass_on_silence`, a CLAP plug-in rests while its input and key are exactly zero, once
   its answer to a block allows it: `SLEEP` at once, `CONTINUE_IF_NOT_QUIET` when its output is below -120 dBFS, `TAIL`
-  when its tail is over, the last two not before its latency has run. An event, a waiting parameter, the first
+  when its tail is over. For the last two its latency has to have run and no key may be down or held by
+  a pedal, and one that puts out notes only is never taken for quiet. An event, a waiting parameter, the first
   sample that isn't zero, the start or stop of the song, another tempo or meter, or its own `request_process` wakes it.
   What it plays meanwhile is silence, mixed like its sound (`host/engine/tests/plugins/test_resting_plugins.cpp`). The
   [stock plug-ins](stock-plugins.md#what-all-of-them-promise) answer `SLEEP`; VST3 has no such answer.

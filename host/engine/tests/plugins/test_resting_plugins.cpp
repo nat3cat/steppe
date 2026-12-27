@@ -14,6 +14,8 @@
 #include <vector>
 
 #include "engine_fixture.h"
+#include "playback/playback_fixture.h"
+#include "plugins/bridge_patience.h"
 #include "realtime/realtime_support.h"
 
 namespace {
@@ -170,4 +172,214 @@ TEST_CASE("a plug-in that rests hears that the song starts, and its tempo" *
     engine.play();
     CHECK(calls(20) > 0);
     engine.stop();
+}
+
+// What becomes of a plug-in that may rest over a song: where it is, how it is played, and what it
+// is told on the way.
+namespace {
+
+enum class Where : std::uint8_t { Strip, Rack, Loop };  // Loop: in a rack, on a cable to itself
+
+std::string nameOf(Where where) {
+    return where == Where::Strip ? "strip" : where == Where::Rack ? "rack" : "rack's feedback loop";
+}
+
+struct Song {
+    engine_fixture::ProcessTempDir folder{"supple-rests-", true};
+    model::EditTxn t{model::Session::create(model::Project::linear()), 1};
+    Id track, fx;
+    model::Session s;
+
+    // The edge fixture in `mode`, in which its `bytes` say how it rests.
+    Song(Where where, std::array<std::uint8_t, 4> bytes, bool bridged = false) {
+        track = engine_fixture::addChannel(t);
+        model::FxInstance x;
+        x.plugin.id = "com.suppleaudio.test.edge";
+        x.state = "sha256:rests";
+        x.isolation = bridged ? model::Isolation::Dedicated : model::Isolation::InProcess;
+        t.putBlob(*x.state,
+                  std::make_shared<const model::Blob>(model::Blob{{bytes.begin(), bytes.end()}}));
+        if (where == Where::Strip) {
+            fx = engine_fixture::addFx(t, track, x);
+            return;
+        }
+        // The track plays into the rack, which another strip hears.
+        const Id heard = engine_fixture::addChannel(t);
+        const Id rack = t.create(model::Rack{heard, ""});
+        const auto module = [&](const char* type) {
+            return engine_fixture::addModule(t, rack, type);
+        };
+        fx = t.create(x);
+        model::RackModule plugin;
+        plugin.rack = rack;
+        plugin.type = std::string(model::kPluginModule);
+        plugin.version = "1.0.0";
+        plugin.fx = fx;
+        const Id in = module("com.suppleaudio.rack.in"),
+                 notes = module("com.suppleaudio.rack.notes"),
+                 out = module("com.suppleaudio.rack.out"), it = t.create(plugin);
+        t.modify<model::RackModule>(notes, [&](auto& m) { m.source = track; });
+        const auto cable = [&](Id from, const char* a, Id to, const char* b) {
+            t.create(model::Cable{{from, a}, {to, b}, std::nullopt, ""});
+        };
+        cable(in, "l", it, "in_l");
+        cable(in, "r", it, "in_r");
+        cable(notes, "gate", it, "gate");
+        cable(notes, "pitch", it, "pitch");
+        cable(it, "out_l", out, "l");
+        cable(it, "out_r", out, "r");
+        // A new note would hear it, and there is none.
+        if (where == Where::Loop) cable(it, "out_l", it, "velocity");
+        model::Route send;
+        send.from.track = track;
+        send.to.module = in;
+        t.create(send);
+        model::Route listen;
+        listen.from.module = out;
+        listen.to.track = heard;
+        const Id route = t.create(listen);
+        t.modify<model::Track>(heard, [&](model::Track& x) { x.record.input = route; });
+    }
+    void item(model::Take take, double beats) {
+        model::Item item;
+        item.track = track;
+        item.length = beats;
+        item.activeTake = t.create(take);
+        item.takes = {*item.activeTake};
+        t.create(item);
+    }
+    // A key is down over these frames of the song.
+    void key(std::int64_t from, std::int64_t to, double beats) {
+        model::MidiSource src;
+        src.sequence.ppq = 960;
+        src.sequence.length = std::int64_t(beats * 960);
+        src.sequence.notes = {{from / 25, (to - from) / 25, 0, 60, 100, 0}};
+        model::Take take;
+        take.source = t.create(src);
+        item(take, beats);
+    }
+    // A short sound at each of these frames.
+    void sounds(const std::vector<std::size_t>& at, std::size_t frames) {
+        audio::AudioData sound;
+        sound.sampleRate = 48000;
+        sound.channels.assign(2, std::vector<float>(frames));
+        for (const std::size_t from : at)
+            for (std::size_t i = 0; i < 1000; ++i) {
+                sound.channels[0][from + i] = float(.4 * std::sin(.1 * double(i)));
+                sound.channels[1][from + i] = float(.3 * std::cos(.13 * double(i)));
+            }
+        std::filesystem::create_directories(folder.path / "media");
+        REQUIRE(audio::writeWav(folder.path / "media" / "sounds.wav", sound));
+        model::Take take;
+        take.source =
+            t.create(model::MediaSource{"sounds.wav", "", "wav", 48000, 2, std::int64_t(frames)});
+        item(take, double(frames) / 24000);
+    }
+    // It hears the first device's inputs too, which are silent.
+    void monitored() {
+        model::Route in;
+        in.from.hwChannels = std::vector<int>{1, 2};
+        in.to.track = track;
+        const Id route = t.create(in);
+        t.modify<model::Track>(track, [&](model::Track& x) {
+            x.record.input = route;
+            x.record.monitor = model::Monitor::On;
+            x.record.armed = true;
+        });
+    }
+    void done() { s = requireValue(t.commit()); }
+    model::Session resting(bool rests) const {
+        model::EditTxn edit(s, s.version + 1);
+        edit.modify<model::FxInstance>(fx, [&](auto& x) { x.autoBypassOnSilence = rests; });
+        return requireValue(edit.commit());
+    }
+};
+
+std::size_t callsIn(const PluginOutputs& said) {
+    std::size_t calls = 0;
+    for (const auto& e : said.events) calls += e.event.kind == host::OutputEvent::Kind::ParamValue;
+    return calls;
+}
+
+struct Played {
+    std::vector<std::vector<float>> channels;
+    std::size_t calls = 0;
+};
+
+Played played(
+    const Song& song, bool rests, const EngineOptions& options, std::int64_t frames,
+    std::uint32_t block = 128,
+    const std::function<void(Engine&, const std::function<void(std::int64_t)>&)>& how = {}) {
+    auto [pool, media, backend, engine] =
+        ManualRig(engine::test::patient(withoutDeviceFades(options)),
+                  {.sampleRate = 48000, .blockSize = block}, {.captureFrames = frames});
+    Played out;
+    REQUIRE(engine.load(song.resting(rests), song.folder.path));
+    const auto run = [&](std::int64_t n) {
+        for (std::int64_t part = 0; n > 0; n -= part) {
+            part = std::min<std::int64_t>(n, 4096);
+            runFrames(engine, backend, options, part, block);
+            out.calls += callsIn(engine.takePluginOutputs());
+        }
+    };
+    if (how) {
+        how(engine, run);
+    } else {
+        engine.play();
+        run(frames);
+    }
+    CHECK(engine.bridgeLateCycles() == 0);
+    CHECK(engine.processErrors() == 0);
+    engine.stop();
+    out.channels = backend.capture().channels;
+    return out;
+}
+
+const std::array<EngineOptions, 2> kEither = {kInCallback, EngineOptions{.workers = 1}};
+
+}  // namespace
+
+TEST_CASE("a plug-in doesn't rest under a key that is down, however long it is quiet" *
+          doctest::description("rt")) {
+    host::setBridgeExecutable(BRIDGE_PATH);
+    // It is to be called until it is quiet (24), or while its tail lasts (25), and sounds 60,000
+    // frames after the key went down at frame 4,800.
+    constexpr std::int64_t kSong = 240000;
+    for (const std::uint8_t mode : {std::uint8_t{24}, std::uint8_t{25}})
+        for (const Where where : {Where::Strip, Where::Rack})
+            for (const bool bridged : {false, true}) {
+                CAPTURE(int(mode));
+                CAPTURE(nameOf(where));
+                CAPTURE(bridged);
+                Song song(where, {mode, 100, 0, 0}, bridged);
+                song.key(4800, 96000, 10);
+                song.done();
+                for (const EngineOptions& options : kEither) {
+                    CAPTURE(options.anticipative);
+                    const Played always = played(song, false, options, kSong),
+                                 rests = played(song, true, options, kSong);
+                    CHECK(engine_fixture::peakOf(always.channels[0], 70000, 90000) > .1);
+                    CHECK((rests.channels == always.channels));
+                    CHECK(rests.calls < always.calls * 3 / 4);  // the key is up, and it rests
+                }
+            }
+}
+
+TEST_CASE("a plug-in that puts out notes and no audio is not taken for quiet" *
+          doctest::description("rt")) {
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
+    const Id track = engine_fixture::addChannel(t);
+    const Id gen =
+        engine_fixture::addFx(t, track, engine_fixture::fxOf("com.suppleaudio.test.note-gen"));
+    engine_fixture::addFx(t, track, engine_fixture::fxOf("com.suppleaudio.test.sine"));
+    Song song(Where::Strip, {});
+    song.s = requireValue(t.commit());
+    song.fx = gen;
+    for (const EngineOptions& options : kEither) {
+        CAPTURE(options.anticipative);
+        const Played always = played(song, false, options, 48000),
+                     rests = played(song, true, options, 48000);
+        CHECK(engine_fixture::peakOf(always.channels[0], 38400, 43200) > .01);
+        CHECK((rests.channels == always.channels));
+    }
 }

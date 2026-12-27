@@ -29,7 +29,8 @@
 //     latency in frames. Byte 0 = 50: an underflow probe, out = (in · 2^-100) · 2^100, exact for
 //     |in| >= 2^-26 and zero below it when process() runs with FTZ/DAZ (ADR-0012).
 //     Byte 0 = 46: left out = an eighth of where in the song it is told to be, in seconds, going
-//     on from the block's start at the tempo's rate to 120.
+//     on from the block's start at the tempo's rate to 120. Bytes 0 = 24 to 28: for a host that
+//     lets a plug-in rest (see edgeRests).
 //   com.suppleaudio.test.mono-tremolo, mono-split, mono-sum, quad-out, surround,
 //     meter, remote  — the tremolo on other port widths: mono in/out, mono
 //     in/stereo out, stereo in/mono out, a four-channel output, six channels
@@ -945,6 +946,10 @@ struct Edge {
     // Mode 21 rings on for a few hundred frames and says to call it until it is quiet, mode 22
     // echoes what it heard after its tail and says to call it for as long.
     std::array<float, 2> ring{};
+    // Of the modes that edgeRests plays: the frames since it was reset, the key that is down, the
+    // frames since it was struck, and those of the calls without input since the last with some.
+    std::uint64_t played = 0, heldFor = 0, unheard = 0;
+    int heldKey = -1;
     clap_id timers[2] = {CLAP_INVALID_ID, CLAP_INVALID_ID};
     // A display-free editor (gap log #39): it records the parent window it is
     // given (read back as parameter 8) and asks for a resize when shown.
@@ -1408,6 +1413,65 @@ bool CLAP_ABI edgeStart(const clap_plugin_t* pl) {
     return E(pl)->processing;
 }
 void CLAP_ABI edgeStop(const clap_plugin_t* pl) { E(pl)->processing = false; }
+// What a plug-in that may rest plays where that is hard to tell, none of it by the length of the
+// calls. Modes 24 and 25: nothing for kEdgeLate frames after a key goes down, then a constant until
+// it is let go; 24 says to call it until it is quiet, 25 while its tail lasts. Mode 26: its input
+// times a sine that runs on by itself, a cycle in 9,600 frames; byte 1 is its answer to every
+// block, but that it sleeps (4) it says once it was called for more than byte 2 times 100 frames
+// without input in any of the calls. Mode 27: the song's first 4,800 frames, a constant, by where
+// it is told to be; it sleeps outside them. Mode 28: as 21, for longer, with every other frame 0.
+constexpr std::uint64_t kEdgeLate = 60000;
+bool edgeRestMode(int mode) { return mode >= 24 && mode <= 28; }
+clap_process_status edgeRests(const clap_plugin_t* pl, const clap_process_t* p) {
+    Edge& e = *E(pl);
+    const int mode = e.config[0];
+    const float* const* in = p->audio_inputs[0].data32;
+    float* const* out = p->audio_outputs[0].data32;
+    const double from =
+        p->transport ? double(p->transport->song_pos_seconds) / double(CLAP_SECTIME_FACTOR) : 0;
+    const bool playing = p->transport && (p->transport->flags & CLAP_TRANSPORT_IS_PLAYING) != 0;
+    bool heard = false, sounds = false;
+    uint32_t next = 0;
+    for (uint32_t i = 0; i < p->frames_count; ++i, ++e.played) {
+        for (; next < p->in_events->size(p->in_events); ++next) {
+            const auto* h = p->in_events->get(p->in_events, next);
+            if (h->time > i) break;
+            if (h->space_id != CLAP_CORE_EVENT_SPACE_ID) continue;
+            if (h->type == CLAP_EVENT_NOTE_ON) {
+                e.heldKey = reinterpret_cast<const clap_event_note_t*>(h)->key;
+                e.heldFor = 0;
+            } else if (h->type == CLAP_EVENT_NOTE_OFF || h->type == CLAP_EVENT_NOTE_CHOKE) {
+                e.heldKey = -1;
+            }
+        }
+        const double at = (from + i / e.sampleRate) * e.sampleRate + .5;
+        const bool first = playing && at >= 0 && at < 4800;
+        sounds |= first;
+        for (uint32_t c = 0; c < 2; ++c) {
+            const float x = in[c][i];
+            heard |= x != 0;
+            float y = 0;
+            if (mode <= 25)
+                y = e.heldKey >= 0 && e.heldFor >= kEdgeLate ? .25f : 0.f;
+            else if (mode == 26)
+                y = static_cast<float>(double(x) *
+                                       std::sin(2 * M_PI * double(e.played % 9600) / 9600));
+            else if (mode == 27)
+                y = first ? .25f : 0.f;
+            else if (e.ring[c] = x + .9995f * e.ring[c]; e.played % 2)
+                y = e.ring[c];
+            out[c][i] = y;
+        }
+        ++e.heldFor;
+    }
+    e.unheard = heard ? 0 : e.unheard + p->frames_count;
+    if (mode == 26)
+        return e.config[1] == CLAP_PROCESS_SLEEP && e.unheard <= std::uint64_t{e.config[2]} * 100
+                   ? CLAP_PROCESS_CONTINUE
+                   : clap_process_status(e.config[1].load());
+    if (mode == 27) return sounds ? CLAP_PROCESS_CONTINUE : CLAP_PROCESS_SLEEP;
+    return mode == 25 ? CLAP_PROCESS_TAIL : CLAP_PROCESS_CONTINUE_IF_NOT_QUIET;
+}
 clap_process_status CLAP_ABI edgeProcess(const clap_plugin_t* pl, const clap_process_t* p) {
     const auto calls = ++E(pl)->processCalls;
     if (!E(pl)->delay.empty() && E(pl)->config[0] != 22) {
@@ -1451,7 +1515,8 @@ clap_process_status CLAP_ABI edgeProcess(const clap_plugin_t* pl, const clap_pro
         param.header.size = sizeof(param);
         p->out_events->try_push(p->out_events, &param.header);
     }
-    const bool rests = E(pl)->config[0] == 11 || E(pl)->config[0] == 21 || E(pl)->config[0] == 22;
+    const bool rests = E(pl)->config[0] == 11 || E(pl)->config[0] == 21 || E(pl)->config[0] == 22 ||
+                       edgeRestMode(E(pl)->config[0]);
     if (rests) param.value = calls;
     if (E(pl)->config[0] == 23) param.value = double(p->steady_time);
     if (E(pl)->config[0] == 13) {
@@ -1491,6 +1556,7 @@ clap_process_status CLAP_ABI edgeProcess(const clap_plugin_t* pl, const clap_pro
         }
         p->out_events->try_push(p->out_events, &end.header);
     }
+    if (edgeRestMode(E(pl)->config[0])) return edgeRests(pl, p);
     // Mode 50: the scaled-down intermediate is subnormal for |x| < 2^-26, so
     // the output shows this thread's FP environment in normal-range audio.
     const bool probe = E(pl)->config[0] == 50;
@@ -2430,7 +2496,8 @@ clap_process_status CLAP_ABI noteEchoProcess(const clap_plugin_t*, const clap_pr
 }
 
 // A note generator: it hears nothing and plays key 50 for 4800 frames of
-// every 9600, counting frames from activation or reset.
+// every 9600, counting frames from activation or reset. It has no output that
+// could be quiet, and says to call it until it is.
 const clap_plugin_descriptor_t* noteGenDescriptor() {
     static const char* features[] = {CLAP_PLUGIN_FEATURE_NOTE_EFFECT, nullptr};
     static const clap_plugin_descriptor_t d = {CLAP_VERSION_INIT,
@@ -2472,7 +2539,7 @@ clap_process_status CLAP_ABI noteGenProcess(const clap_plugin_t* p, const clap_p
         if (frames % 9600 == 0 || frames % 9600 == 4800)
             pushNote(pr->out_events, frames % 9600 ? CLAP_EVENT_NOTE_OFF : CLAP_EVENT_NOTE_ON, i, 0,
                      50, 1, 0.5);
-    return CLAP_PROCESS_CONTINUE;
+    return CLAP_PROCESS_CONTINUE_IF_NOT_QUIET;
 }
 
 // --- tremolo (state counted from reset) -------------------------------------------
@@ -3021,6 +3088,11 @@ const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const 
         const_cast<clap_plugin_t*>(p)->reset = [](const clap_plugin_t* pl) {
             std::fill(E(pl)->delay.begin(), E(pl)->delay.end(), std::array<float, 2>{});
             E(pl)->delayPos = 0;
+            if (edgeRestMode(E(pl)->config[0])) {
+                E(pl)->ring = {};
+                E(pl)->played = E(pl)->unheard = 0;
+                E(pl)->heldKey = -1;
+            }
         };
         const_cast<clap_plugin_t*>(p)->on_main_thread = edgeMain;
         const_cast<clap_plugin_t*>(p)->start_processing = edgeStart;
