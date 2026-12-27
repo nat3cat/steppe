@@ -110,7 +110,8 @@ void renderLoop(Job& j) SUPPLE_RT {
         // Each block runs as an engine node does (ADR-0012), so a chain renders
         // here as it does in a session.
         dsp::DenormalGuard denormals;
-        const std::int64_t end = endNow();
+        // A block ends where the music does: a meter tells of its whole block.
+        const std::int64_t end = pos < musicalEnd ? std::min(endNow(), musicalEnd) : endNow();
         const auto n = static_cast<std::uint32_t>(std::min<std::int64_t>(s.blockSize, end - pos));
         // Chain input for this block.
         const bool haveInput = input && pos < inputFrames;
