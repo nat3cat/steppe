@@ -236,26 +236,34 @@ model::MergeOutcome EditHistory::merge(const cmd::Registry& registry, std::strin
                                        std::string_view into) {
     const bool current = store_->branch() == into;
     std::vector<fs::path> created;
-    const auto removeCreated = [&] {  // files, then the folders made for them, deepest first
-        std::error_code ec;
-        for (auto it = created.rbegin(); it != created.rend(); ++it) fs::remove(*it, ec);
-        created.clear();
+    // Files, then the folders made for them, deepest first.
+    const auto attempt = [&]() -> std::function<void()> {
+        return [&created, kept = created.size()] {
+            std::error_code ec;
+            for (; created.size() > kept; created.pop_back()) fs::remove(created.back(), ec);
+        };
     };
+    const auto removeCreated = attempt();
     created_ = &created;
     auto outcome = store_->merge(
         from, into,
         [&](const model::Session& base, const model::RecordedTxn& recorded, std::uint64_t version)
             -> Result<model::Replayed> { return replay(registry, base, recorded, version); },
-        [&](std::string_view command) -> const json::Value* {
-            const cmd::CommandInfo* info = registry.find(command);
-            return info ? &info->argsSchema : nullptr;
+        [&](std::string_view command) {
+            model::CommandShape shape;
+            if (const cmd::CommandInfo* info = registry.find(command)) {
+                shape = &info->argsSchema;
+                shape.values = info->values();
+                shape.whole = info->sets == cmd::Sets::Together;
+            }
+            return shape;
         },
         env_.clockMs(),
         [&](const model::Version& source, const model::Session& replayed,
             const std::map<model::Id, model::Id>& remap) {
             return client_.replayFits(source, replayed, remap);
         },
-        removeCreated, [&](const model::RackModule& module) { return client_.moduleSize(module); });
+        attempt, [&](const model::RackModule& module) { return client_.moduleSize(module); });
     created_ = nullptr;
     if (!outcome.conflicts.empty()) removeCreated();
     if (outcome.conflicts.empty() && !outcome.upToDate && current)

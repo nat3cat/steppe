@@ -167,6 +167,7 @@ void addFxPatchMerge(cmd::Registry& registry) {
     c.examples = {{"Turn the gain down",
                    j(R"({"fx": "fx_2", "patch": {"params": {"gain": "-6 dB"}}})"),
                    j(R"({"changed": "<any>", "description": "<any>"})"), "song_with_fx"}};
+    c.sets = cmd::Sets::Together;
     c.run = fxPatchMerge;
     addChecked(registry, std::move(c));
 }
@@ -219,6 +220,7 @@ void addFxParamSet(cmd::Registry& registry) {
     c.result = mergeResultSchema();
     c.examples = {{"Set the gain", j(R"({"fx": "fx_2", "values": {"gain": -3}})"),
                    j(R"({"changed": "<any>", "description": "<any>"})"), "song_with_fx"}};
+    c.sets = cmd::Sets::Together;
     c.run = fxParamSet;
     addChecked(registry, std::move(c));
 }
@@ -345,6 +347,7 @@ void addFxPatchSet(cmd::Registry& registry) {
         {"Replace gain",
          j(R"({"fx":"fx_2","patch":{"schema":"supple.test-gain-patch/1.0","params":{"gain":-6}}})"),
          j(R"({"patch":"<any>"})"), "song_with_fx"}};
+    c.sets = cmd::Sets::Together;
     c.run = fxPatchSet;
     addChecked(registry, std::move(c));
 }

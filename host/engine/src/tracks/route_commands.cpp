@@ -527,6 +527,7 @@ void addRouteSet(cmd::Registry& registry) {
                  "pan, polarity and channel routing belong in the rack or on the buss"},
                 {"route.in_use", "sd_1 is tr_1's input, not a send",
                  "keep sd_1 as tr_1's input; add a rack send with route.add"}};
+    c.sets = cmd::Sets::Values;
     c.run = routeSet;
     addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
 }

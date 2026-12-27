@@ -2,11 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/model/versions.h"
 
-#include "replayed_places.h"
-#include "replayed_values.h"
-#include "replayed_warps.h"
-#include "step_result.h"
 #include "version_objects.h"
+#include "versions_rerun.h"
 
 #include <algorithm>
 #include <functional>
@@ -103,11 +100,6 @@ VersionStore::Correspondence VersionStore::correspondence(std::uint64_t from) co
 }
 
 namespace {
-Id named(Id id, const std::map<Id, Id>& names) {
-    const auto found = names.find(id);
-    return found == names.end() ? id : found->second;
-}
-
 Conflict invalid(std::string message, std::size_t step = 0, std::uint64_t version = 0) {
     return {Conflict::Kind::Invalid, step, version, std::nullopt, std::move(message)};
 }
@@ -163,54 +155,30 @@ void addConcurrentEdits(std::vector<Conflict>& conflicts, std::size_t step, cons
     }
 }
 
-// For each of the steps that `v` ran again, the fields in which `now` is not what the object `id`
-// was after it. In the others it is what the command sets, also where a merge kept that away.
-std::vector<std::set<std::string>> notAsFirstRun(const std::map<std::uint64_t, Version>& versions,
-                                                 const Version& v, Id id, const json::Value& now) {
-    std::vector<std::set<std::string>> out;
-    for (const Version* at = &v; at->replayOf && at->replayOf < at->id;) {
-        const auto from =
-            std::ranges::find(at->mergeRemap, id, &std::map<Id, Id>::value_type::second);
-        if (from != at->mergeRemap.end()) id = from->first;
-        const auto source = versions.find(at->replayOf);
-        if (source == versions.end()) break;
-        at = &source->second;
-        out.push_back(changedFields(objectJson(*at->session, id), now));
-    }
-    return out;
-}
-
-// A command may also set what it leaves as it was, with all of a dialog's values for instance. That
-// changed nothing on the branch, and so what the target made of it stays. `v` is a step of the
-// source, `before` the state it changed; `made` is the step on `state` of the target.
-Status keepTheirs(const std::map<std::uint64_t, Version>& versions, const Version& v,
-                  const Session& before, const Session& state, const MergeTarget& to,
-                  Version& made) {
+// What a step sets may be as it was on the source, although it is not known that it only names it
+// (VersionStore::leftOut): what the target made of it stays. `v` is a step of the source, `before`
+// the state it changed; `made` is the step on `state` of the target.
+Status keepTheirs(const Version& v, const Session& before, const Session& state,
+                  const MergeTarget& to, Version& made) {
     std::map<Id, json::Value> kept;
     for (const Change& c : made.changes) {
         if (c.op != Change::Op::Update) continue;
         const auto renamed =
-            std::ranges::find(to.remap, c.id, &std::map<Id, Id>::value_type::second);
-        const Id source = renamed == to.remap.end() ? c.id : renamed->first;
+            std::ranges::find(made.mergeRemap, c.id, &std::map<Id, Id>::value_type::second);
+        const Id source = renamed == made.mergeRemap.end() ? c.id : renamed->first;
         const auto theirs = to.knows(source) ? to.changed(source, c.id) : std::set<std::string>();
-        if (theirs.empty() && !v.replayOf) continue;
-        const auto was = objectJson(state, c.id),
-                   there = withTargetIds(*v.session, source, to.remap);
+        if (theirs.empty()) continue;
+        const auto was = objectJson(state, c.id);
         json::Value now = objectJson(*made.session, c.id);
         const auto mine = changedFields(before, *v.session, source);
-        const auto fromBranch = changedFields(there, now), wasOther = changedFields(there, was);
-        const auto first = notAsFirstRun(versions, v, source, now);
+        const auto fromBranch =
+            changedFields(withTargetIds(*v.session, source, made.mergeRemap), now);
         bool any = false;
         for (const auto& field : changedFields(was, now)) {
-            if (structural(field) || mine.contains(field)) continue;
-            // Where it became something else than on the branch, it follows from the rest. But a
-            // step that was kept from it in an earlier merge still has the command.
-            const bool undone =
-                theirs.contains(field) &&
-                (!fromBranch.contains(field) || std::ranges::any_of(first, [&](const auto& other) {
-                    return !other.contains(field);
-                }));
-            if (!undone && !(v.replayOf && !wasOther.contains(field))) continue;
+            // Where it became something else than on the branch, it follows from the rest.
+            if (structural(field) || mine.contains(field) || !theirs.contains(field) ||
+                fromBranch.contains(field))
+                continue;
             any = true;
             if (const auto* value = was.find(field))
                 now[field] = *value;
@@ -229,149 +197,6 @@ Status keepTheirs(const std::map<std::uint64_t, Version>& versions, const Versio
     return okStatus();
 }
 }  // namespace
-
-RecordedTxn::RecordedTxn(std::vector<Invocation> invocations)
-    : size(invocations.size()), minor(size ? invocations.front().minor : std::nullopt) {
-    at = [all = std::move(invocations)](std::size_t k, const std::vector<Id>&) {
-        return Result<Invocation>(all.at(k));
-    };
-}
-
-namespace {
-void call(std::map<Id, Id>& remap, Id original, Id here) {
-    if (original != here)
-        remap[original] = here;
-    else
-        remap.erase(original);
-}
-
-// Whether a command's arguments name an object.
-bool names(const json::Value& args, const std::string& id) {
-    if (args.isString()) return args.asString() == id;
-    if (args.isArray())
-        return std::ranges::any_of(args.asArray(), [&](const auto& v) { return names(v, id); });
-    if (!args.isObject()) return false;
-    return std::ranges::any_of(args.asObject(), [&](const auto& member) {
-        return member.key == id || names(member.value, id);
-    });
-}
-}  // namespace
-
-// Runs one step's commands on `state`. `remap` follows what the source's objects are called on the
-// target. An error is why the step does not apply.
-Result<Version> VersionStore::replayStep(const Version& v, const Session& state, std::uint64_t id,
-                                         const Replayer& replay, const ArgSchemas& schemas,
-                                         std::map<Id, Id>& remap,
-                                         const ModuleSize& moduleSize) const {
-    Replayed result{state, {}, {}};
-    std::vector<Invocation> invocations;
-    const Session& before = *previous(v)->session;
-    const auto& recorded = v.txn.invocations;
-    const auto resolved = [&](Invocation i) {
-        if (const json::Value* schema = schemas ? schemas(i.command) : nullptr)
-            i.args = remapIds(i.args, *schema, remap);
-        return i;
-    };
-    std::optional<int> oldest;
-    for (const Invocation& i : recorded)
-        if (i.minor && (!oldest || *i.minor < *oldest)) oldest = i.minor;
-    const bool older = !valuesAsNow(oldest);
-    const bool idle = older && editedNothing(before, v);
-    if (idle) {
-        std::ranges::transform(recorded, std::back_inserter(invocations), resolved);
-        auto same = EditTxn(state, id).commit();
-        if (!same) return std::move(same).error();
-        result.session = std::move(*same);
-    }
-    // What was one transaction is one again: a batch may do in several commands what the rules
-    // of the session allow only together. A step that was joined from several has several.
-    std::size_t of = 0;  // how many of `v.created` those of the replay stand for
-    const std::map<Id, Id> remapBefore = remap;
-    bool taken = false;
-    for (std::size_t first = 0, last = 0; !idle && first < recorded.size(); first = last) {
-        for (last = first + 1; last < recorded.size() && recorded[last].joined;) ++last;
-        std::size_t named = 0;  // how many of the transaction's `created` are in `remap`
-        const auto name = [&](const std::vector<Id>& created) -> Status {
-            for (; named < created.size(); ++named) {
-                if (of == v.created.size())
-                    return Error("branch.replay", "replay created more objects than the original");
-                call(remap, v.created[of++], created[named]);
-                result.created.push_back(created[named]);
-            }
-            return okStatus();
-        };
-        RecordedTxn txn;
-        txn.size = last - first;
-        txn.minor = recorded[first].minor;
-        txn.from = &before;
-        txn.to = v.session.get();
-        txn.original = [&remap](Id here) {
-            const auto renamed =
-                std::ranges::find(remap, here, &std::map<Id, Id>::value_type::second);
-            return renamed == remap.end() ? here : renamed->first;
-        };
-        txn.at = [&](std::size_t k, const std::vector<Id>& created) -> Result<Invocation> {
-            SUPPLE_TRY(name(created));
-            return invocations.emplace_back(resolved(recorded.at(first + k)));
-        };
-        txn.made = [&](const std::vector<Id>& created) {
-            if (!name(created)) return std::vector<Id>();
-            return std::vector<Id>(v.created.begin() + static_cast<std::ptrdiff_t>(of),
-                                   v.created.end());
-        };
-        txn.found = [&](const std::vector<Id>& created, Id here) {
-            if (!name(created) || of == v.created.size()) return;
-            call(remap, v.created[of++], here);
-            result.created.push_back(here);
-        };
-        txn.namedLater = [&](Id there) {
-            return std::any_of(recorded.begin() + static_cast<std::ptrdiff_t>(invocations.size()),
-                               recorded.end(),
-                               [&](const Invocation& i) { return names(i.args, there.str()); });
-        };
-        auto next = replay(result.session, txn, id);
-        if (!next && next.error().code == kTakeResult) {
-            taken = true;
-            break;
-        }
-        if (!next) return std::move(next).error();
-        SUPPLE_TRY(name(next->created));
-        result.changes = coalesce(result.changes, next->changes);
-        result.session = std::move(next->session);
-    }
-    if (taken) {
-        remap = remapBefore;
-        auto whole = resultOf(v, before, state, id, remap, moduleSize);
-        if (!whole) return std::move(whole).error();
-        result = std::move(*whole);
-        invocations.clear();
-        std::ranges::transform(recorded, std::back_inserter(invocations), resolved);
-    } else if (of != v.created.size())
-        return Error("branch.replay", "replay creation count differs from the original");
-    if (older && !taken) {
-        const ReplayedStep at{before, *v.session, state, remap, oldest};
-        SUPPLE_TRY(keepWarps(at, result));
-        SUPPLE_TRY(keepValues(at, result));
-        SUPPLE_TRY(keepPlaces(at, result));
-    }
-    Version out;
-    out.id = id;
-    out.txn = v.txn;
-    nameEdits(versions_, v, invocations);
-    out.txn.invocations = std::move(invocations);
-    out.txn.coalesceKey.clear();  // a later edit never folds into a merged step
-    out.squashedSteps = v.squashedSteps;
-    for (const auto& [object, fields] : v.squashedFields)
-        out.squashedFields[named(object, remap)] = fields;
-    out.replayOf = v.id;
-    out.mergeRemap = remap;
-    out.changes = std::move(result.changes);
-    out.created = std::move(result.created);
-    out.session = std::make_shared<const Session>(std::move(result.session));
-    // It is run again when this branch is merged, and the one it is from may be gone by then.
-    keepNamedStates(out, out.txn.invocations, *v.session);
-    return out;
-}
 
 // The edits on a branch's line, for what another has of them.
 struct VersionStore::Edits {
@@ -488,12 +313,13 @@ struct VersionStore::Staged {
     // The source has steps between its own that the target has too, or its line does not lead
     // to one that the target has.
     bool mixed = false;
+    // Then what was heard on the source may be heard otherwise: a value of the target followed from
+    // one that the source had set before they could.
+    bool reordered = false;
 };
 
 VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view into,
-                                         const Replayer& replay, const ArgSchemas& schemas,
-                                         std::uint64_t timeMs, const ReplayCheck& check,
-                                         const ModuleSize& moduleSize) const {
+                                         const Run& run, std::uint64_t timeMs) const {
     Staged out;
     const Branch &src = *lookup(from), &dst = *lookup(into);
     const auto held = heldVersions(dst.head);
@@ -562,11 +388,13 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
             return changedFields(withTargetIds(*base->session, here, out.remap),
                                  objectJson(*before, there));
         }};
-    std::size_t common = 0;  // the steps up to the last one that the target has too
+    std::size_t common = path.size();  // the steps up to the last one that the target has too
+    while (common > 0 && !path[common - 1].there) --common;
+    std::map<Id, std::set<std::string>>
+        further;  // what those before it did more than on the source
     for (std::size_t k = 0; k < path.size(); ++k) {
         const Version& v = *path[k].version;
         if (path[k].there) {
-            common = k + 1;
             for (const auto& [here, name] : *path[k].there) {
                 taken.insert(here);
                 if (here != name)
@@ -579,29 +407,33 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
         const std::size_t step = out.steps.size();
         addConcurrentEdits(out.conflicts, step, v, *previous(v)->session, target);
         if (!out.conflicts.empty()) return out;
-        auto made =
-            replayStep(v, *out.result, next_ + step, replay, schemas, out.remap, moduleSize);
-        if (!made) {
-            const Error& why = made.error();
+        auto again = rerunStep(v, *out.result, next_ + step, run, out.remap);
+        if (!again) {
+            const Error& why = again.error();
             out.conflicts.push_back(
                 invalid(why.code == "branch.replay" ? why.message : why.toString(), step, v.id));
             return out;
         }
-        if (auto kept = keepTheirs(versions_, v, *previous(v)->session, *out.result, target, *made);
-            !kept) {
-            out.conflicts.push_back(invalid(kept.error().toString(), step, v.id));
-            return out;
-        }
-        if (check)
-            if (auto safe = check(v, *made->session, out.remap); !safe) {
+        Version& made = again->made;
+        out.remap = made.mergeRemap;
+        if (k < common)
+            for (auto& [id, fields] : again->further) further[id].merge(fields);
+        if (!again->sure)
+            if (auto kept = keepTheirs(v, *previous(v)->session, *out.result, target, made);
+                !kept) {
+                out.conflicts.push_back(invalid(kept.error().toString(), step, v.id));
+                return out;
+            }
+        if (run.check)
+            if (auto safe = run.check(v, *made.session, out.remap); !safe) {
                 out.conflicts.push_back({Conflict::Kind::ConcurrentEdit, step, v.id, std::nullopt,
                                          safe.error().toString()});
                 return out;
             }
-        made->parents = {out.steps.empty() ? dst.head : out.steps.back().id};
-        made->timeMs = timeMs;
-        out.result = made->session;
-        out.steps.push_back(std::move(*made));
+        made.parents = {out.steps.empty() ? dst.head : out.steps.back().id};
+        made.timeMs = timeMs;
+        out.result = made.session;
+        out.steps.push_back(std::move(made));
     }
     if (!out.steps.empty()) out.steps.back().mergeRemap = out.remap;  // it stands for the head
     // The target had the common steps before the source's own, not between them. What they
@@ -623,8 +455,9 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
                     for (const char* chosen : {"name", "color", "x", "y"})
                         if (!since.contains(chosen)) own.insert(chosen);
                 }
-                for (const auto& field : changedFields(withTargetIds(asThere, c.id, out.remap),
-                                                       objectJson(*out.result, there)))
+                const auto source = withTargetIds(asThere, c.id, out.remap),
+                           result = objectJson(*out.result, there);
+                for (const auto& field : changedFields(source, result))
                     same &= structural(field) || own.contains(field);
             }
             // Where it is not, though it was, the target removed it.
@@ -636,14 +469,23 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
             out.conflicts.back().object = there;
             return out;
         }
+    std::map<Id, Id> back;
+    for (const auto& [a, b] : out.remap) back.emplace(b, a);
+    for (const auto& [there, fields] : further) {
+        const Id here = named(there, back);
+        if (!target.knows(here) || !entryInfo(asThere, here).exists) continue;
+        const auto own = theirs.changed(there, *before);
+        for (const auto& field :
+             changedFields(withTargetIds(asThere, here, out.remap), objectJson(*out.result, there)))
+            out.reordered |= fields.contains(field) && !structural(field) && !own.contains(field);
+    }
     return out;
 }
 
 MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
-                                 const Replayer& replay, const ArgSchemas& schemas,
+                                 const Replayer& replay, const CommandShapes& shapes,
                                  std::uint64_t timeMs, const ReplayCheck& check,
-                                 const std::function<void()>& startOver,
-                                 const ModuleSize& moduleSize) {
+                                 const Attempt& attempt, const ModuleSize& moduleSize) {
     MergeOutcome out;
     const Branch* src = lookup(from);
     const Branch* dstc = lookup(into);
@@ -673,18 +515,23 @@ MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
         out.fastForward = true;
         return out;
     }
-    Staged staged = stage(from, into, replay, schemas, timeMs, check, moduleSize);
+    const Run run{replay, shapes, check, attempt, moduleSize};
+    const auto startOver = attempt ? attempt() : std::function<void()>();
+    Staged staged = stage(from, into, run, timeMs);
     std::uint64_t merged = src->head;
-    if (staged.mixed && !staged.conflicts.empty()) {
+    if (staged.mixed && (!staged.conflicts.empty() || staged.reordered)) {
         // The order matters. As it was on the source, the target's own steps come last: it goes
         // on from the source's head, like a target that has nothing of its own.
         if (startOver) startOver();
-        Staged turned = stage(into, from, replay, schemas, timeMs, check, moduleSize);
-        if (turned.conflicts.empty()) {
+        Staged turned = stage(into, from, run, timeMs);
+        if (turned.conflicts.empty() && !(staged.reordered && turned.reordered)) {
             merged = dst.head;
             out.fastForward = true;
             staged = std::move(turned);
             staged.remap.clear();
+        } else if (staged.conflicts.empty()) {  // neither has it all as it was
+            if (startOver) startOver();
+            staged = stage(from, into, run, timeMs);
         } else if (staged.conflicts.front().kind == Conflict::Kind::Invalid) {
             staged.conflicts = std::move(turned.conflicts);
         }

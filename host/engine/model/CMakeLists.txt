@@ -47,6 +47,7 @@ supple_add_library(model
     src/versions.cpp
     src/versions_budget.cpp
     src/versions_merge.cpp
+    src/versions_rerun.cpp
     src/versions_saved.cpp
   DEPS supple::core-base supple::core-json supple::core-schema supple::midi supple::harmony supple::timeline supple::sync)
 supple_precompile(model supple/model/session.h)

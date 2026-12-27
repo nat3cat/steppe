@@ -479,6 +479,7 @@ void addMidiEdit(cmd::Registry& registry) {
             if (op.op == OpKind::Quantize) resolveGridFrom(op.gridFrom, ctx);
         return {};
     };
+    c.sets = cmd::Sets::Together;
     c.run = [args = c.args](const EditArgs& request, Context& ctx) -> Result<json::Value> {
         const model::Session s = app(ctx).view();
         auto t = midiTarget(s, request.item);

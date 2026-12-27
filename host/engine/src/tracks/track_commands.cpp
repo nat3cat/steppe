@@ -370,6 +370,7 @@ void addTrackMove(cmd::Registry& registry) {
     c.errors = {{"track.cycle", "the destination is inside the track", "choose another parent"}};
     c.examples = {
         {"Move a track to the master", j(R"({"track":"tr_1","parent":"tr_0"})"), j("{}"), "song"}};
+    c.sets = cmd::Sets::Together;
     c.run = trackMove;
     addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
 }

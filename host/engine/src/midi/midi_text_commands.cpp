@@ -272,6 +272,7 @@ void addMidiWrite(cmd::Registry& registry) {
     c.examples = {{"Rewrite the bass line",
                    j(R"({"item": "it_1", "notation": "voice bass; 1: C2:e C2:e r:q G1:h"})"),
                    j("{}"), "song_with_item"}};
+    c.sets = cmd::Sets::Together;
     c.run = midiWrite;
     addChecked(registry, std::move(c));
 }

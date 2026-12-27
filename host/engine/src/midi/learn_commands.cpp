@@ -113,6 +113,7 @@ void registerSet(cmd::Registry& registry, const Family& f, const schema::Schema<
                    .field("param", &LearnSetResult::param)
                    .field("control", &LearnSetResult::control)
                    .build();
+    c.sets = cmd::Sets::Together;
     c.run = [f](const LearnArgs& a, Context& ctx) -> Result<LearnSetResult> {
         EngineApp& engine = app(ctx);
         const model::Session s = engine.view();

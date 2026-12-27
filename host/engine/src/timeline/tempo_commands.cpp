@@ -44,10 +44,22 @@ Result<CountResult> tempoSet(const TempoSetArgs& a, Context& ctx) {
                          "/points/" + std::to_string(i) + "/beat",
                          "sort points by increasing beat and remove duplicate beat positions");
     std::vector<Id> old;
+    std::vector<model::TempoPointObj> points, now;
+    for (const auto& p : a.points) points.push_back({p.beat, p.bpm, p.ramp});
     const auto current = app(ctx).view();
-    for (const auto& e : current.tempo) old.push_back(e.id);
+    for (const auto& e : current.tempo) {
+        old.push_back(e.id);
+        now.push_back(*e.value);
+    }
+    std::ranges::sort(now, {}, &model::TempoPointObj::beat);
+    // The tempo is what it was, and keeps its points: a merge would otherwise take this for a
+    // change. An older build made them anew, which a merge of its step has to do too.
+    const model::RecordedTxn* merged = app(ctx).history().merged();
+    const auto made = merged ? merged->made(t.created()) : std::vector<Id>();
+    if (now == points && (made.empty() || made.front().kind != model::Kind::TempoPoint))
+        return CountResult{static_cast<std::int64_t>(points.size())};
     for (Id id : old) t.remove<model::TempoPointObj>(id);
-    for (const auto& p : a.points) t.create(model::TempoPointObj{p.beat, p.bpm, p.ramp});
+    for (const auto& p : points) t.create(p);
     followNewTempo(ctx, current, a.audio);
     return CountResult{static_cast<std::int64_t>(a.points.size())};
 }
@@ -81,6 +93,7 @@ void addTempoSet(cmd::Registry& registry) {
         {"A new tempo, with the audio in time",
          j(R"({"points": [{"beat": 0, "bpm": 126}], "audio": "stretch"})"), j(R"({"count": 1})"),
          "song_with_audio"}};
+    c.sets = cmd::Sets::Together;
     c.run = tempoSet;
     addChecked(registry, std::move(c));
 }
@@ -113,6 +126,7 @@ void addTimesigSet(cmd::Registry& registry) {
                         schema::string().pattern("^[0-9]{1,2}/[0-9]{1,2}$", "N/D"))
                  .build();
     c.examples = {{"Waltz from bar 9", j(R"({"bar": 9, "meter": "3/4"})"), j("{}"), "empty"}};
+    c.sets = cmd::Sets::Together;
     c.run = timesigSet;
     addChecked(registry, std::move(c));
 }

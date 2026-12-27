@@ -376,6 +376,7 @@ void addFxSet(cmd::Registry& registry) {
          j("{}"), "song_with_keymix_4ch"},
         {"Run it at four times the rate, beside the effect before it",
          j(R"({"fx": "fx_1", "oversampling": 4, "parallel": true})"), j("{}"), "song_with_fx"}};
+    c.sets = cmd::Sets::Values;
     c.run = fxSet;
     addChecked(registry, std::move(c));
 }
@@ -443,6 +444,7 @@ void addFxMove(cmd::Registry& registry) {
                  .field("index", &FxMoveArgs::index, schema::integer().min(0))
                  .build();
     c.examples = {{"Move a gain first", j(R"({"fx":"fx_2","index":0})"), j("{}"), "song_with_fx"}};
+    c.sets = cmd::Sets::Together;
     c.run = fxMove;
     addChecked(registry, std::move(c));
 }

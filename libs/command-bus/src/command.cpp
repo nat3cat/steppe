@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <supple/cmd/bus.h>
+#include <algorithm>
 
 namespace supple::cmd {
 json::Value encodeError(const Error& error, ErrorFormat format) {
@@ -29,6 +30,23 @@ Status CommandInfo::validate(const json::Value& input) const {
     auto call = prepare(input);
     if (!call) return std::move(call).error();
     return {};
+}
+
+std::vector<std::string_view> CommandInfo::values() const {
+    std::vector<std::string_view> out;
+    const json::Value* properties = argsSchema.find("properties");
+    if (sets != Sets::Values || !properties) return out;
+    const json::Value* required = argsSchema.find("required");
+    const auto needed = [&](const std::string& key) {
+        return required && std::ranges::any_of(required->asArray(), [&](const json::Value& one) {
+                   return one.asString() == key;
+               });
+    };
+    for (const auto& argument : properties->asObject())
+        if (!argument.value.find("default") && !needed(argument.key) &&
+            std::ranges::find(details, argument.key) == details.end())
+            out.push_back(argument.key);
+    return out;
 }
 
 Result<json::Value> CommandInfo::invoke(const json::Value& input, Context& context) const {

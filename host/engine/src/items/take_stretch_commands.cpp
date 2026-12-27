@@ -136,6 +136,7 @@ void addTakeStretchMove(cmd::Registry& registry) {
                  .build();
     c.examples = {{"Edit an anchor", j(R"({"take":"tk_1","index":1,"item_pos":0.26})"),
                    j(R"("<any>")"), "song_with_warp"}};
+    c.sets = cmd::Sets::Together;
     c.run = [](const MarkerArgs& a, Context& ctx) {
         return editMarkers(
             a.take, ctx, [&](model::Take& take, const model::Take&, const Warped& where) -> Status {

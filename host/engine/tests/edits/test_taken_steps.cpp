@@ -240,6 +240,58 @@ TEST_CASE("modules that a branch pasted lie beside those that main has put there
         }
 }
 
+TEST_CASE("what a merge put or called otherwise than its branch is changed on by the branch") {
+    // Main has not touched it since: the merge itself chose what was free.
+    for (const bool reopened : {false, true}) {
+        CAPTURE(reopened);
+        Taken h;
+        h.run("rack.add", R"({"track":"tr_1"})");
+        h.run("module.add", kVca);
+        h.run("module.add", kLfo);
+        h.branch();
+        h.run("module.copy", R"({"modules":["mo_2","mo_3"]})");
+        h.run("rack.paste", R"({"rack":"rk_1"})");
+        h.run("module.add", kVca);  // mo_6, where there is room
+        h.run("track.add");         // tr_2 with the next name and colour
+        h.main();
+        for (int i = 0; i < 3; ++i) h.run("module.add", kVca);
+        h.run("track.add");
+        h.merge();
+        const auto at = [&](const char* branch, const std::string& id) {
+            const auto* m = h.app->versions().head(branch)->modules.find(*Id::parse(id));
+            REQUIRE(m);
+            return std::pair{m->x, m->y};
+        };
+        const auto pasted = h.here("mo_4"), added = h.here("mo_6"), track = h.here("tr_2");
+        REQUIRE(at("main", pasted) != at("idea", "mo_4"));
+        REQUIRE(at("main", added) != at("idea", "mo_6"));
+        const auto named = [&](const char* branch, const std::string& id) {
+            return h.app->versions().head(branch)->tracks.find(*Id::parse(id))->name;
+        };
+        REQUIRE(named("main", track) != named("idea", "tr_2"));
+        if (reopened) h.saved(false);
+        h.run("branch.switch", R"({"name":"idea"})");
+        h.run("module.set", R"({"module":"mo_4","x":900,"y":700})");
+        h.run("module.set", R"({"module":"mo_6","x":1100,"y":700})");
+        h.run("track.set", R"({"track":"tr_2","name":"Keys","color":"red"})");
+        h.main();
+        SUBCASE("") {
+            h.merge();
+            CHECK(at("main", pasted) == std::pair{900., 700.});
+            CHECK(at("main", added) == std::pair{1100., 700.});
+            CHECK(named("main", track) == "Keys");
+            h.run("branch.switch", R"({"name":"idea"})");
+            h.run("track.set", R"({"track":"tr_2","name":"Organ"})");
+            h.merge();
+            CHECK(named("main", track) == "Organ");
+        }
+        SUBCASE("unless main has changed it since") {
+            h.run("module.set", R"({"module":")" + pasted + R"(","x":40})");
+            CHECK(h.refused().find(pasted + ": both branches changed x") != std::string::npos);
+        }
+    }
+}
+
 TEST_CASE("a vocoder that an older branch added before the synth is merged there") {
     for (const bool older : {true, false}) {
         CAPTURE(older);

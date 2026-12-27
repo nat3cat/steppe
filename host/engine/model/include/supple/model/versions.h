@@ -166,9 +166,22 @@ using Replayer = std::function<Result<Replayed>(const Session& base, const Recor
 // not recorded or not there. On a merge the target then gets what the whole step left on its
 // branch.
 inline constexpr std::string_view kTakeResult = "branch.take_result";
-// A command's argument JSON Schema (the command layer provides it; null for an
-// unknown command). Merges rewrite only what these schemas declare as IDs.
-using ArgSchemas = std::function<const json::Value*(std::string_view command)>;
+// What the command layer says of a command.
+struct CommandShape {
+    // Its arguments' JSON Schema, null for an unknown command. Merges rewrite only what it declares
+    // as IDs.
+    const json::Value* args = nullptr;
+    // For one that says how something is to be. What a step names that was so on its branch already
+    // is left out when a merge runs it again: the target may have changed it since. These arguments
+    // say one thing each, and a command without them leaves it as it is.
+    std::vector<std::string_view> values = {};
+    // Its arguments say one thing together: all of them are left out, or none.
+    bool whole = false;
+
+    CommandShape() = default;
+    CommandShape(const json::Value* a) : args(a) {}  // NOLINT(google-explicit-constructor)
+};
+using CommandShapes = std::function<CommandShape(std::string_view command)>;
 // A step can replay successfully against an object with a different meaning
 // (for instance, a plug-in with a different knob under the same key). Let
 // the host compare the resolved objects before making any step permanent.
@@ -260,10 +273,12 @@ class VersionStore {
     };
     Correspondence correspondence(std::uint64_t from) const;
 
-    // `startOver` is called when what was replayed so far is dropped and other steps follow.
+    // Steps may be run whose result is dropped. Before that `attempt` is called, and then what it
+    // returned, to undo what they made outside of the model since.
+    using Attempt = std::function<std::function<void()>()>;
     MergeOutcome merge(std::string_view from, std::string_view into, const Replayer& replay,
-                       const ArgSchemas& schemas, std::uint64_t timeMs = 0,
-                       const ReplayCheck& check = {}, const std::function<void()>& startOver = {},
+                       const CommandShapes& shapes, std::uint64_t timeMs = 0,
+                       const ReplayCheck& check = {}, const Attempt& attempt = {},
                        const ModuleSize& moduleSize = {});
 
   private:
@@ -278,13 +293,24 @@ class VersionStore {
     struct OwnEdits;
     OwnEdits ownEdits(std::uint64_t head, const HeldVersions& other, const Edits& has) const;
     struct Staged;
+    // What a merge runs steps with.
+    struct Run {
+        const Replayer& replay;
+        const CommandShapes& shapes;
+        const ReplayCheck& check;
+        const Attempt& attempt;
+        const ModuleSize& moduleSize;
+    };
     // The steps of `from` that `into` lacks, run on the head of `into`.
-    Staged stage(std::string_view from, std::string_view into, const Replayer& replay,
-                 const ArgSchemas& schemas, std::uint64_t timeMs, const ReplayCheck& check,
-                 const ModuleSize& moduleSize) const;
-    Result<Version> replayStep(const Version& step, const Session& state, std::uint64_t id,
-                               const Replayer& replay, const ArgSchemas& schemas,
-                               std::map<Id, Id>& remap, const ModuleSize& moduleSize) const;
+    Staged stage(std::string_view from, std::string_view into, const Run& run,
+                 std::uint64_t timeMs) const;
+    struct Left;
+    struct Rerun;
+    Result<Rerun> rerun(const Version& step, const Session& state, std::uint64_t id, const Run& run,
+                        const std::map<Id, Id>& names, const Left& left) const;
+    Result<Rerun> rerunStep(const Version& step, const Session& state, std::uint64_t id,
+                            const Run& run, const std::map<Id, Id>& names) const;
+    Left leftOut(const Version& step, const Run& run) const;
     friend struct VersionStoreAccountingTest;
     VersionStore() = default;  // restore() fills it
     struct Branch {

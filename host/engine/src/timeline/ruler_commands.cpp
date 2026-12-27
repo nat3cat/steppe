@@ -175,6 +175,7 @@ void addRulerSet(cmd::Registry& registry) {
     c.examples = {{"Rename",
                    j(std::string("{\"id\":\"") + kRulerId<Object> + "\",\"name\":\"Bridge\"}"),
                    j("{}"), kRulerFixture<Object>}};
+    c.sets = cmd::Sets::Values;
     c.run = [](const RulerSetArgs& a, Context& ctx) -> Result<Empty> {
         const auto s = app(ctx).view();
         auto id = existing<Object>(s, a.id, "/id");

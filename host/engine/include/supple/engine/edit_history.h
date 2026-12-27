@@ -117,8 +117,8 @@ class EditHistory {
     // clipboard, or in a preset of which an older build recorded only the name. An error when a
     // merge runs it, which then takes what the step left on its branch (model::kTakeResult).
     Status unrecorded(std::string_view what) const;
-    // A file or folder a replayed edit is about to create. A merge that fails removes them, newest
-    // first.
+    // A file or folder a replayed edit is about to create. A merge removes them, newest first, if
+    // it fails or drops what that edit made.
     void noteCreated(const std::filesystem::path& path) {
         if (created_) created_->push_back(path);
     }

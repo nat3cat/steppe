@@ -483,6 +483,8 @@ void addModuleSet(cmd::Registry& registry) {
         {"Turn the VCA down", j(R"({"module": "mo_3", "params": {"level": -12}})"), j("{}"),
          "song_with_rack"},
         {"Name the Out", j(R"({"module": "mo_1", "label": "Bells"})"), j("{}"), "song_with_rack"}};
+    c.sets = cmd::Sets::Values;
+    c.details = {"preset_params"};
     c.run = moduleSet;
     addChecked(registry, std::move(c));
 }

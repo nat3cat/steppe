@@ -172,6 +172,7 @@ void addGroupSet(cmd::Registry& registry) {
                  .build();
     c.examples = {{"Suspend linked edits", j(R"({"group":"gr_1","active":false})"), j("{}"),
                    "song_with_group"}};
+    c.sets = cmd::Sets::Values;
     c.run = groupSet;
     addChecked(registry, std::move(c));
 }
@@ -185,6 +186,7 @@ void addGroupMembersSet(cmd::Registry& registry) {
                  .build();
     c.examples = {{"Assign a track", j(R"({"group":"gr_1","members":["tr_1"]})"), j("{}"),
                    "song_with_group"}};
+    c.sets = cmd::Sets::Together;
     c.run = [](const Members& a, cmd::Context& ctx) -> Result<Empty> {
         auto& app = ctx.service<EngineApp>();
         auto id = group(app.view(), a.group);
@@ -226,6 +228,7 @@ void addVcaMembersSet(cmd::Registry& registry) {
                  .build();
     c.examples = {{"Assign tracks", j(R"({"group":"gr_1","tracks":["tr_1"],"vcas":[]})"), j("{}"),
                    "song_with_vca"}};
+    c.sets = cmd::Sets::Values;
     c.run = vcaMembersSet;
     addChecked(registry, std::move(c));
 }
@@ -405,6 +408,7 @@ void registerGroupCommands(cmd::Registry& registry) {
             "top. Group suspension only suspends linked editing. Use vca.members.set to nest VCAs.";
         c.examples = {{"Lower the group", j(R"({"group":"gr_1","volume_db":-3})"), j("{}"),
                        create ? "song_with_group" : "song_with_vca"}};
+        if (!create) c.sets = cmd::Sets::Values;
         c.run = [create](const VcaArgs& a, cmd::Context& ctx) -> Result<Empty> {
             auto& app = ctx.service<EngineApp>();
             auto id = group(app.view(), a.group, !create);

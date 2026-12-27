@@ -372,6 +372,7 @@ void addEnvPointsSet(cmd::Registry& registry) {
         {"Three points",
          j(R"({"env": "en_1", "points": [{"beat": 0, "value": -6}, {"beat": 2, "value": 0, "shape": "square"}, {"beat": 3, "value": "-3 dB"}]})"),
          j(R"({"points": 3})"), "song_with_env"}};
+    c.sets = cmd::Sets::Together;
     c.run = envPointsSet;
     addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
 }
@@ -411,6 +412,7 @@ void addEnvSet(cmd::Registry& registry) {
                  .build();
     c.examples = {{"Mute the automation", j(R"({"env": "en_1", "active": false})"), j("{}"),
                    "song_with_env"}};
+    c.sets = cmd::Sets::Values;
     c.run = envSet;
     addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
 }

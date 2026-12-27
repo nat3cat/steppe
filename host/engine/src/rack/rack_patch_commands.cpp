@@ -111,6 +111,7 @@ void addRackArrange(cmd::Registry& registry) {
                    "mo_2": {"x": 40, "y": 40}, "mo_3": {"x": 184, "y": 92}}})"),
                    "song_with_rack"}};
     c.errors = {{"rack.module", "a module that is not in the rack", "name modules of this rack"}};
+    c.sets = cmd::Sets::Together;
     c.run = arrangeRack;
     addChecked(registry, std::move(c));
 }

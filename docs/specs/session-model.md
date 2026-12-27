@@ -359,7 +359,13 @@ target lacks run again on the target, one by one:
    A step whose plug-in on this side has another parameter under the same name is a conflict too.
 
 **A step does what it did on the branch.** A value that its command set to what it was there already changed nothing, so
-the target keeps its own. What was one batch there is one transaction again, since it may do in several commands what
+the target keeps its own, and with it whatever would have followed: an item that `item.set` names with its old position
+stays where the target has moved it, and so do its takes' automation and the items of its group. Each command says which
+of its arguments are such values (`cmd::Sets`), or that it does so as a whole, like `fx.move`. If a step reaches further
+on the target than it did on the branch, the merge runs it on the branch's own state without the values that may have
+been so, and leaves out those without which it comes to the same there.
+
+What was one batch there is one transaction again, since it may do in several commands what
 [the rules](#what-must-hold) allow only together. A step that an older build recorded says so (`minor`, the project
 version of that build), and where a command does something else by now, the merge keeps what the branch has.
 Before 2.30 `modulate` made racks that weren't aligned, and a plug-in that moved to another track kept its pins.

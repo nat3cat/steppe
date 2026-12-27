@@ -251,6 +251,7 @@ void addAutoItemSet(cmd::Registry& registry) {
                  .build();
     c.examples = {{"Two beats later", j(R"({"item": "ai_1", "position": 2})"), j(R"("<any>")"),
                    "song_with_autoitem"}};
+    c.sets = cmd::Sets::Values;
     c.run = autoItemSet;
     addChecked(registry, std::move(c));
 }

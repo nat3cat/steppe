@@ -658,6 +658,7 @@ void addFxPresetLoad(cmd::Registry& registry) {
          "load the preset by its name or id"}};
     c.examples = {{"Load a saved preset", j(R"({"fx":"fx_2","name":"Quiet"})"),
                    j(R"({"name":"Quiet","source":"user"})"), "song_with_preset"}};
+    c.sets = cmd::Sets::Together;
     c.run = fxPresetLoad;
     addChecked(registry, std::move(c));
 }

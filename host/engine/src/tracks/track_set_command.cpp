@@ -598,6 +598,7 @@ void registerTrackSetCommand(cmd::Registry& registry) {
          j(R"({"track": "tr_1", "chain_midi": "instrument"})"), j("{}"), "song"}};
     c.errors = {{"track.record_input", "choose one input: audio, MIDI or rack",
                  "provide one non-null input field; it replaces the previous input"}};
+    c.sets = cmd::Sets::Values;
     c.run = trackSet;
     addChecked(registry, std::move(c),
                {.frozen = EditPolicy::Frozen::Strip,

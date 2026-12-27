@@ -100,6 +100,7 @@ void addPlayrateSet(cmd::Registry& registry) {
     c.examples = {
         {"Store double speed with pitch preservation", j(R"({"rate":2,"preserve_pitch":true})"),
          j(R"({"requested_rate":2.0,"effective_rate":1.0,"preserve_pitch":true})"), "empty"}};
+    c.sets = cmd::Sets::Values;
     c.run = setPlayrate;
     addChecked(registry, std::move(c));
 }

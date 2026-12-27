@@ -70,6 +70,7 @@ void addTakeHitsSet(cmd::Registry& registry) {
                  .build();
     c.examples = {{"Mark attacks", j(R"({"take":"tk_1","positions":[0.1,0.3]})"), j(R"("<any>")"),
                    "song_with_audio"}};
+    c.sets = cmd::Sets::Together;
     c.run = takeHitsSet;
     addAudioCommand(registry, std::move(c));
 }

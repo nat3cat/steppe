@@ -87,17 +87,23 @@ Result<Replayed> apply(const Session& base, const RecordedTxn& recorded, std::ui
     return Replayed{std::move(*s), std::move(changes), std::move(created)};
 }
 
-// The toy commands' argument schemas: "track" is an ID, "name" is text.
-const json::Value* schemas(std::string_view command) {
+// The toy commands' argument schemas: "track" is an ID, "name" is text. track.set sets each of its
+// values on its own.
+CommandShape schemas(std::string_view command) {
     static const json::Value add =
         json::parse(R"({"type": "object", "properties": {"name": {"type": "string"}}})").value();
     static const json::Value set = json::parse(R"({"type": "object", "properties": {
         "track": {"type": "string", "pattern": "^tr_[0-9]+$"}, "name": {"type": "string"},
-        "volume_db": {"type": "number"}, "mute": {"type": "boolean"}}})")
+        "volume_db": {"type": "number"}, "mute": {"type": "boolean"}}, "required": ["track"]})")
                                        .value();
     if (command == "track.add") return &add;
-    if (command == "track.set" || command == "track.remove") return &set;
-    return nullptr;
+    if (command == "track.remove") return &set;
+    CommandShape shape;
+    if (command == "track.set") {
+        shape = &set;
+        shape.values = {"name", "volume_db", "mute"};
+    }
+    return shape;
 }
 
 Invocation inv(std::string command, std::string_view args) {
@@ -379,7 +385,7 @@ struct Tracks {
     }
     int startedOver = 0;
     MergeOutcome merge(const std::string& from, const std::string& into) {
-        return vs.merge(from, into, apply, schemas, 0, {}, [&] { ++startedOver; });
+        return vs.merge(from, into, apply, schemas, 0, {}, [&] { return [&] { ++startedOver; }; });
     }
     void merged(const std::string& from, const std::string& into) {
         const auto out = merge(from, into);
@@ -574,6 +580,19 @@ TEST_CASE("a branch that changed what it then took over from main keeps main's")
         CHECK(out.conflicts[0].message.find("both branches changed volume_db") !=
               std::string::npos);
         CHECK(t.vs.headVersion("main") == before);
+    }
+    SUBCASE("or not at all, in the words of the merge that was asked for") {
+        // Both have it, by another id on each.
+        t.merged("main", "idea");
+        const auto here = t.id("main", "Main 1");
+        REQUIRE(t.id("idea", "Main 1") != here);
+        t.set("idea", "Main 1", "volume_db", -2);
+        t.set("main", "Main 1", "volume_db", -1);
+        t.add("main", "Main 2");
+        const auto out = t.merge("idea", "main");
+        REQUIRE(out.conflicts.size() == 1);
+        CHECK(out.conflicts[0].message == here + ": both branches changed volume_db");
+        CHECK(out.conflicts[0].object == Id::parse(here));
     }
 }
 

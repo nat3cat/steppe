@@ -235,6 +235,7 @@ void addCableSet(cmd::Registry& registry) {
                  .build();
     c.examples = {
         {"Colour it", j(R"({"cable": "cb_1", "color": "violet"})"), j("{}"), "song_with_rack"}};
+    c.sets = cmd::Sets::Values;
     c.run = cableSet;
     addChecked(registry, std::move(c));
 }

@@ -1,0 +1,364 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "versions_rerun.h"
+
+#include "replayed_places.h"
+#include "replayed_values.h"
+#include "replayed_warps.h"
+#include "step_result.h"
+#include "version_objects.h"
+
+#include <algorithm>
+#include <iterator>
+#include <optional>
+#include <utility>
+
+namespace supple::model {
+
+RecordedTxn::RecordedTxn(std::vector<Invocation> invocations)
+    : size(invocations.size()), minor(size ? invocations.front().minor : std::nullopt) {
+    at = [all = std::move(invocations)](std::size_t k, const std::vector<Id>&) {
+        return Result<Invocation>(all.at(k));
+    };
+}
+
+namespace {
+void call(std::map<Id, Id>& remap, Id original, Id here) {
+    if (original != here)
+        remap[original] = here;
+    else
+        remap.erase(original);
+}
+
+// Whether a command's arguments name an object.
+bool names(const json::Value& args, const std::string& id) {
+    if (args.isString()) return args.asString() == id;
+    if (args.isArray())
+        return std::ranges::any_of(args.asArray(), [&](const auto& v) { return names(v, id); });
+    if (!args.isObject()) return false;
+    return std::ranges::any_of(args.asObject(), [&](const auto& member) {
+        return member.key == id || names(member.value, id);
+    });
+}
+}  // namespace
+
+// Runs a step's commands on `state`, where its branch's objects have other `names`. An error is why
+// the step does not apply.
+Result<VersionStore::Rerun> VersionStore::rerun(const Version& v, const Session& state,
+                                                std::uint64_t id, const Run& run,
+                                                const std::map<Id, Id>& from,
+                                                const Left& left) const {
+    std::map<Id, Id> remap = from;
+    Replayed result{state, {}, {}};
+    std::vector<Invocation> invocations;
+    const Session& before = *previous(v)->session;
+    const auto& recorded = v.txn.invocations;
+    const auto resolved = [&](std::size_t k) {
+        Invocation i = recorded.at(k);
+        if (const auto some = left.values.find(k); some != left.values.end())
+            for (const std::string& name : some->second) i.args.asObject().erase(name);
+        const json::Value* schema = run.shapes ? run.shapes(i.command).args : nullptr;
+        if (schema) i.args = remapIds(i.args, *schema, remap);
+        return i;
+    };
+    std::optional<int> oldest;
+    for (const Invocation& i : recorded)
+        if (i.minor && (!oldest || *i.minor < *oldest)) oldest = i.minor;
+    const bool older = !valuesAsNow(oldest);
+    const bool idle = older && editedNothing(before, v);
+    // The commands before the k-th that are not run stay in the record: they say which edits the
+    // step stands for.
+    const auto passOver = [&](std::size_t k) {
+        while (invocations.size() < k) invocations.push_back(resolved(invocations.size()));
+    };
+    // What was one transaction is one again: a batch may do in several commands what the rules
+    // of the session allow only together. A step that was joined from several has several.
+    std::size_t of = 0;  // how many of `v.created` those of the replay stand for
+    bool taken = false;
+    for (std::size_t first = 0, last = 0; !idle && first < recorded.size(); first = last) {
+        std::vector<std::size_t> calls;
+        for (last = first; last == first || (last < recorded.size() && recorded[last].joined);
+             ++last)
+            if (!left.calls.contains(last)) calls.push_back(last);
+        if (calls.empty()) continue;
+        std::size_t named = 0;  // how many of the transaction's `created` are in `remap`
+        const auto name = [&](const std::vector<Id>& created) -> Status {
+            for (; named < created.size(); ++named) {
+                if (of == v.created.size())
+                    return Error("branch.replay", "replay created more objects than the original");
+                call(remap, v.created[of++], created[named]);
+                result.created.push_back(created[named]);
+            }
+            return okStatus();
+        };
+        RecordedTxn txn;
+        txn.size = calls.size();
+        txn.minor = recorded[first].minor;
+        txn.from = &before;
+        txn.to = v.session.get();
+        txn.original = [&remap](Id here) {
+            const auto renamed =
+                std::ranges::find(remap, here, &std::map<Id, Id>::value_type::second);
+            return renamed == remap.end() ? here : renamed->first;
+        };
+        txn.at = [&](std::size_t k, const std::vector<Id>& created) -> Result<Invocation> {
+            SUPPLE_TRY(name(created));
+            passOver(calls.at(k));
+            return invocations.emplace_back(resolved(calls[k]));
+        };
+        txn.made = [&](const std::vector<Id>& created) {
+            if (!name(created)) return std::vector<Id>();
+            return std::vector<Id>(v.created.begin() + static_cast<std::ptrdiff_t>(of),
+                                   v.created.end());
+        };
+        txn.found = [&](const std::vector<Id>& created, Id here) {
+            if (!name(created) || of == v.created.size()) return;
+            call(remap, v.created[of++], here);
+            result.created.push_back(here);
+        };
+        txn.namedLater = [&](Id there) {
+            return std::any_of(recorded.begin() + static_cast<std::ptrdiff_t>(invocations.size()),
+                               recorded.end(),
+                               [&](const Invocation& i) { return names(i.args, there.str()); });
+        };
+        auto next = run.replay(result.session, txn, id);
+        if (!next && next.error().code == kTakeResult) {
+            taken = true;
+            break;
+        }
+        if (!next) return std::move(next).error();
+        SUPPLE_TRY(name(next->created));
+        result.changes = coalesce(result.changes, next->changes);
+        result.session = std::move(next->session);
+    }
+    if (taken) {
+        remap = from;
+        auto whole = resultOf(v, before, state, id, remap, run.moduleSize);
+        if (!whole) return std::move(whole).error();
+        result = std::move(*whole);
+        invocations.clear();
+    } else if (of != v.created.size() && !idle) {
+        return Error("branch.replay", "replay creation count differs from the original");
+    }
+    passOver(recorded.size());
+    if (result.session.version != id) {  // none of it was run
+        auto same = EditTxn(state, id).commit();
+        if (!same) return std::move(same).error();
+        result.session = std::move(*same);
+    }
+    if (older && !taken) {
+        const ReplayedStep at{before, *v.session, state, remap, oldest};
+        SUPPLE_TRY(keepWarps(at, result));
+        SUPPLE_TRY(keepValues(at, result));
+        SUPPLE_TRY(keepPlaces(at, result));
+    }
+    Rerun out;
+    out.taken = taken;
+    Version& made = out.made;
+    made.id = id;
+    made.txn = v.txn;
+    nameEdits(versions_, v, invocations);
+    made.txn.invocations = std::move(invocations);
+    made.txn.coalesceKey.clear();  // a later edit never folds into a merged step
+    made.squashedSteps = v.squashedSteps;
+    for (const auto& [object, fields] : v.squashedFields)
+        made.squashedFields[named(object, remap)] = fields;
+    made.replayOf = v.id;
+    made.changes = std::move(result.changes);
+    made.created = std::move(result.created);
+    made.session = std::make_shared<const Session>(std::move(result.session));
+    // It is run again when this branch is merged, and the one it is from may be gone by then.
+    keepNamedStates(made, made.txn.invocations, *v.session);
+    made.mergeRemap = std::move(remap);
+    return out;
+}
+
+namespace {
+// What was done to `from`: the state it became, and the objects that differ.
+struct Done {
+    const Session& after;
+    const std::vector<Change>& changes;
+};
+
+std::map<Id, Id> reversed(const std::map<Id, Id>& names) {
+    std::map<Id, Id> out;
+    for (const auto& [a, b] : names) out.emplace(b, a);
+    return out;
+}
+
+// Whether both came to the same from one state. `names`: what the objects of `a` are called in `b`.
+bool same(const Done& a, const Done& b, const std::map<Id, Id>& names) {
+    std::set<Id> objects;
+    for (const Change& c : a.changes) objects.insert(c.id);
+    const auto back = reversed(names);
+    for (const Change& c : b.changes) objects.insert(named(c.id, back));
+    return std::ranges::all_of(objects, [&](Id id) {
+        return withTargetIds(a.after, id, names) == objectJson(b.after, named(id, names));
+    });
+}
+
+// The fields of an object that a step changed, with those that it changed and put back.
+std::set<std::string> fieldsOf(const Version& v, const Session& before, Id id) {
+    auto fields = changedFields(before, *v.session, id);
+    if (const auto more = v.squashedFields.find(id); more != v.squashedFields.end())
+        fields.insert(more->second.begin(), more->second.end());
+    return fields;
+}
+
+// What a step changed on `state` of a merge's target that it left alone on its branch.
+std::map<Id, std::set<std::string>> reachedFurther(const Version& v, const Session& before,
+                                                   const Session& state, const Version& made) {
+    std::map<Id, std::set<std::string>> out;
+    const auto back = reversed(made.mergeRemap);
+    for (const Change& c : made.changes) {
+        if (c.op == Change::Op::Add) continue;
+        auto here = changedFields(state, *made.session, c.id);
+        if (here.empty()) continue;
+        for (const auto& field : fieldsOf(v, before, named(c.id, back))) here.erase(field);
+        if (!here.empty()) out.emplace(c.id, std::move(here));
+    }
+    return out;
+}
+
+// The object whose values a command sets: the first that it has to name, the project if none. None
+// when it was not there `before`.
+std::optional<Id> objectOf(const json::Value& args, const json::Value* schema,
+                           const Session& before) {
+    const json::Value* required = schema ? schema->find("required") : nullptr;
+    bool some = false;
+    if (required && required->isArray())
+        for (const auto& name : required->asArray()) {
+            const json::Value* value = args.find(name.asString());
+            if (!value || !value->isString()) continue;
+            const auto id = Id::parse(value->asString());
+            if (id && entryInfo(before, *id).exists) return id;
+            some = true;
+        }
+    return some ? std::nullopt : std::optional(kProject);
+}
+}  // namespace
+
+// What the commands of `v` name that was so on its branch already. That is known by running them
+// there without it: the branch gets the same, also in what follows from a value and lies elsewhere.
+VersionStore::Left VersionStore::leftOut(const Version& v, const Run& run) const {
+    const Session& before = *previous(v)->session;
+    const auto& calls = v.txn.invocations;
+    const bool nothingDone = std::ranges::all_of(
+        v.changes, [&](const Change& c) { return fieldsOf(v, before, c.id).empty(); });
+    struct Named {
+        std::size_t call;
+        std::string value;  // empty: the whole command
+    };
+    std::vector<Named> maybe;
+    std::map<std::size_t, std::size_t> given;  // how many values a command names
+    std::map<Id, std::set<std::string>> changed;
+    Left none;
+    for (std::size_t k = 0; k < calls.size(); ++k) {
+        const CommandShape shape = run.shapes ? run.shapes(calls[k].command) : CommandShape{};
+        if (shape.whole) {
+            if (nothingDone || calls.size() > 1) maybe.push_back({k, {}});
+            continue;
+        }
+        if (shape.values.empty()) {
+            none.sure = false;
+            continue;
+        }
+        const auto object = objectOf(calls[k].args, shape.args, before);
+        if (!object) continue;
+        const auto [fields, fresh] = changed.try_emplace(*object);
+        if (fresh) fields->second = fieldsOf(v, before, *object);
+        for (const std::string_view name : shape.values) {
+            if (!calls[k].args.find(name)) continue;
+            ++given[k];
+            if (!fields->second.contains(std::string(name)))
+                maybe.push_back({k, std::string(name)});
+        }
+    }
+    const auto leaving = [&](const std::vector<Named>& some) {
+        Left left = none;
+        for (const Named& n : some)
+            if (n.value.empty())
+                left.calls.insert(n.call);
+            else
+                left.values[n.call].insert(n.value);
+        for (const auto& [k, values] : given)  // a command that has nothing left to say
+            if (const auto of = left.values.find(k);
+                of != left.values.end() && of->second.size() == values) {
+                left.values.erase(of);
+                left.calls.insert(k);
+            }
+        return left;
+    };
+    if (maybe.empty()) return none;
+    if (nothingDone && none.sure) return leaving(maybe);
+
+    const auto without = [&](const std::vector<Named>& some) {
+        const auto undo = run.attempt ? run.attempt() : std::function<void()>();
+        auto made = rerun(v, before, v.id, run, {}, leaving(some));
+        if (undo) undo();
+        return made && !made->taken ? std::optional(std::move(made->made)) : std::nullopt;
+    };
+    std::optional<Version> now;  // what the whole step comes to, where it is not what it was
+    const auto idle = [&](const std::vector<Named>& some) {
+        const auto made = without(some);
+        if (!made) return false;
+        const Done done{*made->session, made->changes};
+        if (now)
+            return now->created == made->created && same({*now->session, now->changes}, done, {});
+        return same({*v.session, v.changes}, done, made->mergeRemap);
+    };
+    if (idle(maybe)) return leaving(maybe);
+    // An older build's commands may have done something else, and what they used may be gone.
+    if (!idle({})) {
+        none.sure = false;
+        if (!(now = without({})) || idle(maybe)) return now ? leaving(maybe) : none;
+    }
+    // One of them did something after all: by halves, as often as it is worth it.
+    std::size_t tries = std::clamp<std::size_t>(2000 / calls.size(), 2, 32);
+    std::vector<Named> left;
+    const std::function<void(std::span<const Named>)> leave = [&](std::span<const Named> some) {
+        if (tries == 0) {
+            none.sure = false;
+            return;
+        }
+        --tries;
+        std::vector<Named> more = left;
+        more.insert(more.end(), some.begin(), some.end());
+        if (idle(more)) {
+            left = std::move(more);
+        } else if (some.size() > 1) {
+            leave(some.first(some.size() / 2));
+            leave(some.subspan(some.size() / 2));
+        }
+    };
+    if (maybe.size() > 1) {
+        const std::span<const Named> all(maybe);
+        leave(all.first(all.size() / 2));
+        leave(all.subspan(all.size() / 2));
+    }
+    return leaving(left);
+}
+
+// As a merge does it: without what the step names that was so on its branch already, if that would
+// change more of the target than the step did there.
+Result<VersionStore::Rerun> VersionStore::rerunStep(const Version& v, const Session& state,
+                                                    std::uint64_t id, const Run& run,
+                                                    const std::map<Id, Id>& names) const {
+    const Session& before = *previous(v)->session;
+    const auto undo = run.attempt ? run.attempt() : std::function<void()>();
+    const auto again = [&](const Left& left) {
+        auto made = rerun(v, state, id, run, names, left);
+        if (made && !made->taken) made->further = reachedFurther(v, before, state, made->made);
+        return made;
+    };
+    auto made = again({});
+    if (made && made->further.empty()) return made;
+    const Left left = leftOut(v, run);
+    if (!left.nothing()) {
+        if (undo) undo();
+        made = again(left);
+    }
+    if (made) made->sure = left.sure;
+    return made;
+}
+}  // namespace supple::model

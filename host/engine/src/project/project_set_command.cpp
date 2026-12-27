@@ -212,6 +212,7 @@ void addProjectSet(cmd::Registry& registry) {
     c.errors = {{"project.console_conflict",
                  "console9 was given with console_encode or console_decode",
                  "send console_encode/console_decode, or console9 alone"}};
+    c.sets = cmd::Sets::Values;
     c.run = setProject;
     addChecked(registry, std::move(c));
 }

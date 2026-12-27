@@ -188,6 +188,16 @@ void addTakeAdd(cmd::Registry& registry) {
     addChecked(registry, std::move(c), {.copies = "from"});
 }
 
+const schema::Schema<TakeActivateArgs>& takeActivateSchema() {
+    static const auto value =
+        schema::object<TakeActivateArgs>("take_activate_args")
+            .field("item", &TakeActivateArgs::item, ownerIdArg())
+            .field("take", &TakeActivateArgs::take, idArg("tk", "Take"))
+            .field("index", &TakeActivateArgs::index, schema::integer().min(0))
+            .build();
+    return value;
+}
+
 Result<Empty> takeActivate(const TakeActivateArgs& a, Context& ctx) {
     const auto s = app(ctx).view();
     auto item = existingOwner(s, a.item, "/item");
@@ -212,6 +222,8 @@ Result<Empty> takeActivate(const TakeActivateArgs& a, Context& ctx) {
     }
     modifyOwnerTakes(app(ctx).txn(), *item,
                      [&](std::vector<Id>&, std::optional<Id>& active) { active = *take; });
+    // Another take may have that place on a branch that this is merged into.
+    if (a.index) ctx.setResolvedArgs(takeActivateSchema().encode({a.item, take->str(), {}}));
     return Empty{};
 }
 
@@ -223,12 +235,9 @@ void addTakeActivate(cmd::Registry& registry) {
         "after item.split, which copies the takes in order: comping splits an item and "
         "picks a take by index on the piece).";
     c.tags = {"take"};
-    c.args = schema::object<TakeActivateArgs>("take_activate_args")
-                 .field("item", &TakeActivateArgs::item, ownerIdArg())
-                 .field("take", &TakeActivateArgs::take, idArg("tk", "Take"))
-                 .field("index", &TakeActivateArgs::index, schema::integer().min(0))
-                 .build();
+    c.args = takeActivateSchema();
     c.examples = {{"Activate", j(R"({"item":"it_1","take":"tk_1"})"), j("{}"), "song_with_item"}};
+    c.sets = cmd::Sets::Together;
     c.run = takeActivate;
     addChecked(registry, std::move(c));
 }
@@ -421,6 +430,7 @@ void addTakeSet(cmd::Registry& registry) {
          "write bars as context.write does, e.g. \"1: key A minor {Am}:w\""},
         {"take.context_range", "a point lies at or past the context's period",
          "move it earlier, inside the period"}};
+    c.sets = cmd::Sets::Values;
     c.run = takeSet;
     addChecked(registry, std::move(c));
 }

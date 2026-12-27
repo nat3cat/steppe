@@ -596,6 +596,7 @@ void addClipSet(cmd::Registry& registry) {
     c.examples = {{"Play once, on the beat",
                    j(R"({"clip": "cl_1", "mode": "once", "quantize": "beat"})"), j("{}"),
                    "song_with_clip"}};
+    c.sets = cmd::Sets::Values;
     c.run = clipSet;
     addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
 }
@@ -657,6 +658,7 @@ void addClipMove(cmd::Registry& registry) {
                 {"clip.track", "the track is not a channel", "choose a channel"}};
     c.examples = {
         {"To the chorus", j(R"({"clip": "cl_1", "scene": "sc_2"})"), j("{}"), "song_with_clip"}};
+    c.sets = cmd::Sets::Values;
     c.run = clipMove;
     addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
 }

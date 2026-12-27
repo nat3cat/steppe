@@ -173,6 +173,11 @@ std::string remapped(const std::string& text, const std::map<Id, Id>& remap) {
 // An ID that `inner` keeps names the same object on B.
 }  // namespace
 
+Id named(Id id, const std::map<Id, Id>& names) {
+    const auto found = names.find(id);
+    return found == names.end() ? id : found->second;
+}
+
 std::map<Id, Id> compose(const std::map<Id, Id>& inner, const std::map<Id, Id>& outer) {
     std::map<Id, Id> out;
     for (const auto& [a, b] : inner) {

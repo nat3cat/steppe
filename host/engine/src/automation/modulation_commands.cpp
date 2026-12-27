@@ -405,6 +405,7 @@ void addModulationSet(cmd::Registry& registry) {
         {"Deepen", j(R"({"modulation": "mr_1", "depth": 0.5})"), j("{}"), "song_with_modulation"}};
     c.errors = routeErrors(false);
     c.errors.push_back({"modulation.unknown", "no such route", "use modulation.list"});
+    c.sets = cmd::Sets::Values;
     c.run = modulationSet;
     addChecked(registry, std::move(c), {.editsRoutes = true});
 }

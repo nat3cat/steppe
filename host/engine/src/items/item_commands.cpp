@@ -377,6 +377,7 @@ void addItemMove(cmd::Registry& registry) {
                  .build();
     c.examples = {
         {"Two bars later", j(R"({"item": "it_1", "bar": 3})"), j("{}"), "song_with_item"}};
+    c.sets = cmd::Sets::Values;
     c.run = itemMove;
     addChecked(registry, std::move(c), {.linked = EditPolicy::Linked{.own = {"track"}}});
 }
@@ -474,6 +475,7 @@ void addItemSet(cmd::Registry& registry) {
         {"Lower an item", j(R"({"item":"it_1","gain_db":"-3 dB"})"), j("{}"), "song_with_item"},
         {"Keep an item at its time when the tempo changes",
          j(R"({"item":"it_1","timebase":"time"})"), j("{}"), "song_with_item"}};
+    c.sets = cmd::Sets::Values;
     c.run = itemSet;
     addChecked(registry, std::move(c),
                {.linked = EditPolicy::Linked{

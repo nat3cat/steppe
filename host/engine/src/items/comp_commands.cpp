@@ -451,6 +451,28 @@ Status checkMembers(const model::Session& s, const std::vector<Member>& members,
     return {};
 }
 
+const schema::Schema<CompArgs>& compArgsSchema() {
+    static const auto span =
+        schema::object<SpanArg>("take_comp_span")
+            .field("from", &SpanArg::from, schema::number().min(0).unit(units::Unit::beats))
+            .field("to", &SpanArg::to, schema::number().min(0).unit(units::Unit::beats))
+            .field("take", &SpanArg::take, idArg("tk", "Take"))
+            .field("index", &SpanArg::index, schema::integer().min(0))
+            .build();
+    static const auto args =
+        schema::object<CompArgs>("take_comp_args")
+            .field("item", &CompArgs::item, timelineItemArg())
+            .field("items", &CompArgs::items, schema::arrayOf(timelineItemArg()).maxItems(4096))
+            .field("spans", &CompArgs::spans, schema::arrayOf(span).minItems(1).maxItems(4096))
+            .field("crossfade", &CompArgs::crossfade, schema::number().min(0).doc("Seconds."))
+            .field("crossfade_shape", &CompArgs::shape,
+                   schema::enumeration<std::string>({{"cos", "cos"}, {"linear", "linear"}}))
+            .field("bypass_groups", &CompArgs::bypassGroups)
+            .defaultValue(false)
+            .build();
+    return args;
+}
+
 // The named run and, without bypass_groups, the run of every other member of its
 // edit group, with the same spans and take indices. Everything is checked before
 // anything is written.
@@ -468,6 +490,15 @@ Result<CompResult> takeComp(const CompArgs& a, Context& ctx) {
     }
     auto spans = resolveSpans(s, *run, a.spans);
     if (!spans) return std::move(spans).error();
+    // Another take may have an index on a branch that this is merged into.
+    CompArgs meant = a;
+    const auto& takes = s.items.find(run->front().item)->takes;
+    for (std::size_t i = 0; i < meant.spans.size(); ++i)
+        if (meant.spans[i].index) {
+            meant.spans[i].index.reset();
+            meant.spans[i].take = takes[(*spans)[i].index].str();
+        }
+    ctx.setResolvedArgs(compArgsSchema().encode(meant));
     std::vector<SkippedOut> skipped;
     std::vector<Member> members;
     if (!a.bypassGroups) {
@@ -533,25 +564,7 @@ void addTakeComp(cmd::Registry& registry) {
         "bass grouped with drums), is left alone and named in skipped_tracks with its reason "
         "(no_item, one_take). bypass_groups true comps only the named item.";
     c.tags = {"take"};
-    auto spanSchema =
-        schema::object<SpanArg>("take_comp_span")
-            .field("from", &SpanArg::from, schema::number().min(0).unit(units::Unit::beats))
-            .field("to", &SpanArg::to, schema::number().min(0).unit(units::Unit::beats))
-            .field("take", &SpanArg::take, idArg("tk", "Take"))
-            .field("index", &SpanArg::index, schema::integer().min(0))
-            .build();
-    c.args =
-        schema::object<CompArgs>("take_comp_args")
-            .field("item", &CompArgs::item, timelineItemArg())
-            .field("items", &CompArgs::items, schema::arrayOf(timelineItemArg()).maxItems(4096))
-            .field("spans", &CompArgs::spans,
-                   schema::arrayOf(spanSchema).minItems(1).maxItems(4096))
-            .field("crossfade", &CompArgs::crossfade, schema::number().min(0).doc("Seconds."))
-            .field("crossfade_shape", &CompArgs::shape,
-                   schema::enumeration<std::string>({{"cos", "cos"}, {"linear", "linear"}}))
-            .field("bypass_groups", &CompArgs::bypassGroups)
-            .defaultValue(false)
-            .build();
+    c.args = compArgsSchema();
     c.result = resultSchema();
     c.errors = {
         {"comp.item", "neither or both of item and items, or an empty items",

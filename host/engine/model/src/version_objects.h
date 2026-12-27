@@ -36,6 +36,8 @@ std::set<std::string> changedFields(const Session& before, const Session& after,
 // conflict by themselves.
 bool structural(const std::string& field);
 
+// What `id` is called by `names`, which has only what changes its name.
+Id named(Id id, const std::map<Id, Id>& names);
 // `inner`, then `outer`.
 std::map<Id, Id> compose(const std::map<Id, Id>& inner, const std::map<Id, Id>& outer);
 

@@ -313,6 +313,7 @@ void addKeySet(cmd::Registry& registry) {
     c.result = idResultSchema();
     c.examples = {{"E-flat major from the start", j(R"({"at":0,"tonic":"Eb","scale":"major"})"),
                    j(R"({"id":"cx_1"})"), "empty"}};
+    c.sets = cmd::Sets::Values;
     c.run = [](const KeySetArgs& a, Context& ctx) -> Result<IdResult> {
         auto set = keySet(app(ctx).view(), app(ctx).txn(), a);
         if (set) warnFollowingNoKey(ctx, app(ctx).view());
@@ -355,6 +356,7 @@ void addChordSet(cmd::Registry& registry) {
     c.result = idResultSchema();
     c.examples = {{"C minor seventh at bar 2", j(R"({"at":4,"symbol":"Cm7"})"),
                    j(R"({"id":"cx_1"})"), "empty"}};
+    c.sets = cmd::Sets::Values;
     c.run = [](const ChordSetArgs& a, Context& ctx) -> Result<IdResult> {
         auto set = chordSet(app(ctx).view(), app(ctx).txn(), a);
         if (set) warnFollowingNoKey(ctx, app(ctx).view());
@@ -660,6 +662,7 @@ void addContextWrite(cmd::Registry& registry) {
                    j(R"({"first_bar":1,"last_bar":2,"added":4,"replaced":0,"removed":0,
                              "unchanged":0})"),
                    "empty"}};
+    c.sets = cmd::Sets::Together;
     c.run = contextWrite;
     addChecked(registry, std::move(c));
 }

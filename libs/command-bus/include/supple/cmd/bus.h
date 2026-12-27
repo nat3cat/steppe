@@ -163,6 +163,14 @@ class Context {
 struct NoArgs {};
 struct Empty {};
 
+// Which of its arguments an edit only sets to what they say. Where that was so on a branch already,
+// a merge leaves them out, since the other side may have changed it (docs/specs/session-model.md).
+enum class Sets : std::uint8_t {
+    Nothing,  // it does something, or adds something
+    Values,   // each optional argument without a default, which leaves its value as it is if absent
+    Together,  // all of them say one thing
+};
+
 // A typed handler and its registry entry share all descriptive fields.
 struct CommandMetadata {
     CommandMetadata() = default;
@@ -180,6 +188,8 @@ struct CommandMetadata {
     std::vector<std::string> tags;
     std::vector<ErrorSpec> errors;
     std::vector<Example> examples;
+    Sets sets = Sets::Nothing;
+    std::vector<std::string> details;  // of Sets::Values: arguments that only add to another one
 };
 
 // Common wire shapes have a canonical schema. A command can override it,
@@ -212,6 +222,7 @@ struct CommandInfo : CommandMetadata {
     using CommandMetadata::CommandMetadata;
     CommandInfo() = default;
     json::Value argsSchema, resultSchema;
+    std::vector<std::string_view> values() const;  // the arguments of Sets::Values
     Status validate(const json::Value&) const;
     Result<json::Value> invoke(const json::Value&, Context&) const;
     std::function<Status(const json::Value&)> validateResult;

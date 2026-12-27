@@ -265,6 +265,7 @@ void addRackSet(cmd::Registry& registry) {
                  .build();
     c.examples = {
         {"Name it", j(R"({"rack": "rk_1", "name": "Bells"})"), j("{}"), "song_with_rack"}};
+    c.sets = cmd::Sets::Values;
     c.run = rackSet;
     addChecked(registry, std::move(c));
 }

@@ -106,6 +106,7 @@ void addSceneSet(cmd::Registry& registry) {
                  .build();
     c.examples = {
         {"Rename", j(R"({"scene": "sc_1", "name": "Verse 1"})"), j("{}"), "song_with_clip"}};
+    c.sets = cmd::Sets::Values;
     c.run = [](const SceneSetArgs& a, Context& ctx) -> Result<Empty> {
         EngineApp& app = engine::app(ctx);
         const model::Session s = app.view();
@@ -183,6 +184,7 @@ void addSceneMove(cmd::Registry& registry) {
                  .build();
     c.errors = {{"scene.index", "to is past the last column", "use 0 to the count minus 1"}};
     c.examples = {{"Chorus first", j(R"({"scene": "sc_2", "to": 0})"), j("{}"), "song_with_clip"}};
+    c.sets = cmd::Sets::Together;
     c.run = sceneMove;
     addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Allow});
 }
