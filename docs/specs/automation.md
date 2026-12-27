@@ -92,7 +92,8 @@ they play over a stretch somewhere else, as an item over it goes (`model::Automa
   began.
 - **Automation items make room where it is laid.** One inside goes, one that reaches in is cut at the edge, and one that
   reaches over both leaves a part on either side. What is left plays what it did: a loop keeps its whole passes, and a
-  part of a pass becomes an item with points of its own.
+  part of a pass becomes an item with points of its own. A segment that the item's end cuts is part of the whole
+  segment there too.
 - `keeps: time` holds the points to their seconds where the tempo differs, as an item in seconds is held. Stretches that
   touch are then moved each by itself.
 - On another track the strip's own lanes go, and `automation.not_moved` counts those that have no control there. It also

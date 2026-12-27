@@ -133,6 +133,62 @@ std::vector<bool> alongWith(const auto& items, double from, double to) {
     return out;
 }
 
+// The points of one pass of an automation item in the song, those before beat `end` and the one
+// that the curve is on its way to there: an item that ends inside a segment plays the beginning of
+// the whole one.
+Points passOf(const AutomationItem& item, double pass, double end) {
+    const auto played = [&](double value) {
+        return item.baseline + item.amplitude * (value - item.baseline);
+    };
+    const EnvPoint held{pass + item.sourceLength,
+                        played(pointsValueAt(item.points, item.sourceLength, item.baseline))};
+    EnvPoint next = held;
+    Points out;
+    for (EnvPoint p : item.points) {
+        const bool source = p.pos <= item.sourceLength;
+        p.pos += pass;
+        p.value = played(p.value);
+        if (p.pos >= held.pos || p.pos >= end) {
+            if (source) next = {p.pos, p.value};
+            break;
+        }
+        out.push_back(p);
+    }
+    out.push_back(next);
+    if (next.pos >= held.pos && next.value != held.value) out.push_back(held);
+    return out;
+}
+
+// What the item plays between two beats, the first of them inside it: the passes that begin there,
+// which are still the item's own, and before them the rest of the one that is under way.
+std::vector<AutomationItem> behind(const AutomationItem& item, double start, double end,
+                                   const time::TimeMap& map, const EvenScale& scale) {
+    std::vector<AutomationItem> out;
+    double pass = item.position, passEnd = end;
+    if (item.loop) {
+        pass += std::floor((start - pass + kSame) / item.sourceLength) * item.sourceLength;
+        const bool whole = start - pass <= kSame;
+        const double next = whole ? start : pass + item.sourceLength;
+        if (next < end - kSame) {
+            AutomationItem& passes = out.emplace_back(item);
+            passes.position = next;
+            passes.length = end - next;
+        }
+        if (whole) return out;
+        passEnd = std::min(next, end);
+    }
+    const Points points = passOf(item, pass, passEnd);
+    AutomationItem& rest = out.emplace_back(item);
+    rest.position = start;
+    rest.length = rest.sourceLength = passEnd - start;
+    rest.loop = false;
+    rest.pool = 0;
+    rest.amplitude = 1;
+    rest.points = EnvCurve(points, map, Timebase::Beats, scale).piece(start, passEnd);
+    for (EnvPoint& p : rest.points) p.pos -= start;
+    return out;
+}
+
 }  // namespace
 
 std::optional<Id> automationTrack(const Session& s, const EnvTarget& target) {
@@ -290,50 +346,6 @@ void AutomationMove::clear(const EnvTarget& target, double start, double end) {
     l.changed = true;
 }
 
-// What the item plays between two beats, the first of them inside it: the passes that begin there,
-// which are still the item's own, and before them the rest of the one that is under way.
-std::vector<AutomationItem> AutomationMove::behind(const Lane& l, const AutomationItem& item,
-                                                   double start, double end) const {
-    std::vector<AutomationItem> out;
-    double pass = item.position, passEnd = end;
-    if (item.loop) {
-        pass += std::floor((start - pass + kSame) / item.sourceLength) * item.sourceLength;
-        const bool whole = start - pass <= kSame;
-        const double next = whole ? start : pass + item.sourceLength;
-        if (next < end - kSame) {
-            AutomationItem& passes = out.emplace_back(item);
-            passes.position = next;
-            passes.length = end - next;
-        }
-        if (whole) return out;
-        passEnd = std::min(next, end);
-    }
-    const auto played = [&](double value) {
-        return item.baseline + item.amplitude * (value - item.baseline);
-    };
-    Points points;
-    for (EnvPoint p : item.points) {
-        if (p.pos >= item.sourceLength || pass + p.pos >= passEnd) break;
-        p.pos += pass;
-        p.value = played(p.value);
-        points.push_back(p);
-    }
-    points.push_back(
-        {passEnd, played(pointsValueAt(item.points, std::min(passEnd - pass, item.sourceLength),
-                                       item.baseline))});
-    AutomationItem& rest = out.emplace_back(item);
-    rest.position = start;
-    rest.length = rest.sourceLength = passEnd - start;
-    rest.loop = false;
-    rest.pool = 0;
-    rest.amplitude = 1;
-    rest.points =
-        EnvCurve(points, *s_.timeMap, Timebase::Beats, scaleFor(scaleOf_, l.envelope.target))
-            .piece(start, passEnd);
-    for (EnvPoint& p : rest.points) p.pos -= start;
-    return out;
-}
-
 // Takes the lane's automation items away between two beats.
 void AutomationMove::makeRoom(Lane& l, double start, double end) {
     std::vector<PlacedItem> kept;
@@ -351,7 +363,8 @@ void AutomationMove::makeRoom(Lane& l, double start, double end) {
             parts.back().length = edge - item.position;
         }
         if (until > end + kSame)
-            for (AutomationItem& part : behind(l, item, end, until))
+            for (AutomationItem& part :
+                 behind(item, end, until, *s_.timeMap, scaleFor(scaleOf_, l.envelope.target)))
                 parts.push_back(std::move(part));
         if (parts.empty() && placed.id) gone_.insert(*placed.id);
         for (std::size_t k = 0; k < parts.size(); ++k) {
@@ -458,14 +471,15 @@ void moveTakeLanes(EditTxn& txn, const Session& s, const std::vector<Id>& takes,
         const bool time = e.value->timebase == Timebase::Time;
         const auto beatOf = [&](double pos) { return time ? was.beatAt(pos) : pos; };
         Points points = e.value->points;
+        const EvenScale scale = scaleFor(scaleOf, e.value->target);
         // What comes to lie before the song's start is cut off there.
+        const auto edge = [&] {
+            return keeps == Timebase::Beats ? start - to
+                                            : was.beatAt(was.secondsAt(start) - now.secondsAt(to));
+        };
         if (!points.empty() && moved(beatOf(points.front().pos)) < 0) {
-            const double edge = keeps == Timebase::Beats
-                                    ? start - to
-                                    : was.beatAt(was.secondsAt(start) - now.secondsAt(to));
-            const EnvCurve curve(e.value->points, was, e.value->timebase,
-                                 scaleFor(scaleOf, e.value->target));
-            points = from(e.value->points, curve, time ? was.secondsAt(edge) : edge);
+            const EnvCurve curve(e.value->points, was, e.value->timebase, scale);
+            points = from(e.value->points, curve, time ? was.secondsAt(edge()) : edge());
         }
         for (EnvPoint& p : points) {
             const double beat = std::max(0.0, moved(beatOf(p.pos)));
@@ -475,14 +489,27 @@ void moveTakeLanes(EditTxn& txn, const Session& s, const std::vector<Id>& takes,
             txn.modify<Envelope>(e.id, [&](Envelope& env) { env.points = std::move(points); });
         for (const auto& item : s.autoItems) {
             if (item.value->envelope != e.id) continue;
-            const double at = moved(item.value->position);
-            if (at + item.value->length <= 0)
-                txn.remove<AutomationItem>(item.id);
-            else if (at != item.value->position)
-                txn.modify<AutomationItem>(item.id, [&](AutomationItem& ai) {
-                    ai.length += std::min(0.0, at);
-                    ai.position = std::max(0.0, at);
-                });
+            const AutomationItem& ai = *item.value;
+            const double at = moved(ai.position);
+            if (at == ai.position) continue;
+            if (at >= 0) {
+                txn.modify<AutomationItem>(item.id, [&](AutomationItem& x) { x.position = at; });
+                continue;
+            }
+            const double cut = edge(), end = ai.position + ai.length;
+            std::vector<AutomationItem> parts;
+            if (end > cut + kSame) parts = behind(ai, cut, end, was, scale);
+            if (parts.empty()) txn.remove<AutomationItem>(item.id);
+            for (std::size_t k = 0; k < parts.size(); ++k) {
+                AutomationItem& part = parts[k];
+                part.position = std::max(0.0, moved(part.position));
+                if (k == 0) {
+                    txn.put(item.id, std::move(part));
+                } else {
+                    part.music.reset();
+                    txn.create(std::move(part));
+                }
+            }
         }
     }
 }

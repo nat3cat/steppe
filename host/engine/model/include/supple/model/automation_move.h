@@ -79,8 +79,6 @@ class AutomationMove {
     double position(const Lane& lane, double beat) const;
     void smoothEdges(const Lane& lane, std::vector<EnvPoint>& points, double from, double to) const;
     void makeRoom(Lane& lane, double from, double to);
-    std::vector<AutomationItem> behind(const Lane& lane, const AutomationItem& item, double from,
-                                       double to) const;
 
     const Session& s_;
     ScaleOf scaleOf_;

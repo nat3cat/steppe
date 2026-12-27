@@ -357,6 +357,100 @@ struct Lane {
 };
 }  // namespace
 
+TEST_CASE("what is left of an automation item that ends inside a segment plays on as it did") {
+    std::function<void(Lane&, const std::vector<EnvPoint>&)> items;
+    SUBCASE("its edge was dragged in") {
+        items = [](Lane& lane, const auto& curve) { lane.item(0, 3, 4, curve); };
+    }
+    SUBCASE("a later one cuts it") {
+        items = [](Lane& lane, const auto& curve) {
+            lane.item(0, 4, 4, curve);
+            lane.item(3, 4, 4, {{0, 5}});
+        };
+    }
+    SUBCASE("the last pass of a loop") {
+        items = [](Lane& lane, const auto& curve) {
+            lane.item(0, 7, 4, curve, true);
+            lane.lay(5, 6, 3);
+        };
+    }
+    SUBCASE("it has a point behind its end") {
+        items = [](Lane& lane, auto curve) {
+            curve.back().pos = 5;
+            lane.item(0, 3, 4, curve);
+        };
+    }
+    SUBCASE("it goes on behind its source") {
+        items = [](Lane& lane, const auto& curve) {
+            lane.item(0, 8, 2, curve);
+            lane.lay(5, 6, 3);
+        };
+    }
+    for (const auto shape : {PointShape::Linear, PointShape::Square, PointShape::Slow,
+                             PointShape::FastStart, PointShape::Bezier})
+        for (const bool logarithmic : {false, true}) {
+            CAPTURE(static_cast<int>(shape));
+            CAPTURE(logarithmic);
+            Lane lane({{0, 1}, {40, 1}});
+            lane.near = 0.18;
+            if (logarithmic) {
+                lane.scale = [](const EnvTarget&) {
+                    return EvenScale{[](double v) { return std::log(v); },
+                                     [](double v) { return std::exp(v); }};
+                };
+                lane.near = 0.0046 * 2;
+            }
+            items(lane, {{0, 1, shape, 0.6}, {4, 100}});
+            lane.lay(1, 2, 2);
+            lane.lay(2.2, 2.5, 3);  // into what the first left
+        }
+}
+
+TEST_CASE("an automation item of a take plays on where the song's start cuts it") {
+    Song song;
+    Id take, env, ai;
+    song.edit([&](EditTxn& txn) {
+        FxInstance fx;
+        fx.plugin.id = "test.synth";
+        Take t;
+        t.chain = {txn.create(fx)};
+        Item item;
+        item.track = song.track;
+        item.position = 4;
+        item.length = 8;
+        take = txn.create(t);
+        item.takes = {take};
+        item.activeTake = take;
+        txn.create(item);
+        env = txn.create(Envelope{.target = {t.chain[0], "clap:0"}, .points = {}});
+        AutomationItem lane;
+        lane.envelope = env;
+        lane.position = 2;
+        lane.length = 7;
+        lane.sourceLength = 4;
+        lane.points = {{0, -20, PointShape::Slow}, {4, -4}};
+        lane.loop = true;
+        return ai = txn.create(lane);
+    });
+    const auto played = [&](double beat) {
+        return EnvCurve(playedPiece(song.session, env, 0, 11, {}), *song.session.timeMap,
+                        Timebase::Beats)
+            .at(beat, 99);
+    };
+    std::vector<double> was;
+    for (double beat = 3.25; beat < 9; beat += 0.5) was.push_back(played(beat));
+    song.edit([&](EditTxn& txn) {
+        const Session before = song.session;
+        moveTakeLanes(txn, before, {take}, 4, 1, Timebase::Beats, *before.timeMap, {});
+        return Id{};
+    });
+    CHECK(song.session.autoItems.find(ai)->position == 3);  // the passes that begin after it
+    for (std::size_t i = 0; i < was.size(); ++i) {
+        CAPTURE(i);
+        CHECK(std::abs(played(0.25 + 0.5 * static_cast<double>(i)) - was[i]) < 0.02);
+    }
+}
+
 TEST_CASE("what a later automation item hides stays hidden when that is taken away") {
     Lane lane({{0, -10}, {40, -10}});
     lane.item(0, 12, 12, {{0, -30}});
