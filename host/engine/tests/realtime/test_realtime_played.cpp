@@ -780,3 +780,42 @@ TEST_CASE("played: what is held on a keyboard that is gone is let go of" *
                 p.engine.stop();
             }
 }
+
+TEST_CASE("played: a key held just before its send is muted sounds once while the song stands" *
+          doctest::description("rt")) {
+    // Every block of a stopped song begins at the same place, and the mute is within it.
+    const model::Session base = sentOn(keyboardSession());
+    Id send, keys;
+    for (const auto& e : base.routes)
+        if (e.value->to.track && e.value->from.track) send = e.id;
+    for (const auto& e : base.tracks)
+        if (e.value->name == "Keys") keys = e.id;
+    for (const Id muted : {send, keys})
+        for (const double rate : {1.0, 1.25})
+            for (const EngineOptions& options : kExecutors) {
+                INFO("anticipative " << options.anticipative << ", muted " << muted.str()
+                                     << ", rate " << rate);
+                model::EditTxn t(base, base.version + 1);
+                auto project = t.project();
+                project.playrate = {rate, false};
+                t.setProject(project);
+                model::Envelope mute;
+                mute.target = {muted, "mute"};
+                mute.points = {{0, 0, model::PointShape::Square},
+                               {2, 1, model::PointShape::Square}};
+                t.create(mute);
+                Player p{12000, options, {{200, 0x90, 60, 100}, {8000, 0x80, 60, 0}}};
+                p.load(t.commit().value());
+                p.engine.seek(1.0 - double(kBlock / 2) / 48000);
+                CHECK(leftBy(p, 7000).onsets == 1);
+                const auto& heard = p.rig.backend.capture().channels[0];
+                // It goes on without a break, as a sine does: no block of it is silent.
+                float quietest = 1;
+                for (std::int64_t at = 2000; at + kBlock <= 7000; at += kBlock)
+                    quietest = std::min(
+                        quietest, *std::max_element(heard.begin() + at, heard.begin() + at + 200));
+                CHECK(quietest > 0.01f);
+                CHECK(leftBy(p, 12000).onsets == 0);
+                p.engine.stop();
+            }
+}

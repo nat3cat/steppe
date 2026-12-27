@@ -394,3 +394,90 @@ TEST_CASE("what a keyboard moved comes back with its muted send" * doctest::desc
         }
     }
 }
+
+TEST_CASE("a muted send that moved a pedal in an earlier run leaves it down in the next" *
+          doctest::description("rt")) {
+    // Two tracks hold the pedal of one instrument. The first run ends where both have it down;
+    // the first track's is muted then.
+    using Kind = midi::ControlKind;
+    for (const double rate : {1.0, 1.25})
+        for (const bool stops : {true, false}) {
+            CAPTURE(rate);
+            CAPTURE(stops);
+            const Song song{.notes = {{0, 3000, 0, 60, 100, 0}},
+                            .controls = {{100, Kind::CC, 0, 64, 127}, {3840, Kind::CC, 0, 64, 0}},
+                            .rate = rate,
+                            .where = Where::Sent};
+            const auto first = songSession(song);
+            const Id send = lastSend(first);
+            const auto open =
+                beside(first, {{50, Kind::CC, 0, 64, 90}, {7680, Kind::CC, 0, 64, 0}}, true);
+            const auto closed = edited(open, [&](model::EditTxn& t) {
+                t.modify<model::Route>(send, [](model::Route& r) { r.mute = true; });
+            });
+            const auto want = rendered(closed, 0, 3);
+            for (const auto& options : kExecutors) {
+                CAPTURE(nameOf(options));
+                Playing live(open, options, 64, 6 * 48000);
+                live.engine.play();
+                live.run(48000);
+                if (stops) live.engine.pause();
+                live.engine.seek(0);
+                live.run(9600);
+                live.load(closed);
+                if (stops)
+                    live.engine.play();
+                else
+                    live.engine.seek(0);
+                live.run(3 * 48000);
+                live.heard(live.began(), want, 110000);
+            }
+        }
+}
+
+TEST_CASE("a muted send puts nothing back that another track holds" * doctest::description("rt")) {
+    // Its track plays a clip with the pedal down, unheard, and stops it or goes back to its items,
+    // while another holds the pedal of the same instrument.
+    using Kind = midi::ControlKind;
+    const Song song{.controls = {}, .where = Where::Sent};
+    const auto plain = songSession(song);
+    const Id send = lastSend(plain), track = *plain.routes.find(send)->from.track;
+    const auto other = beside(plain, {{50, Kind::CC, 0, 64, 90}, {60, Kind::CC, 0, 1, 40}}, true);
+    Id clip;
+    const auto session = edited(other, [&](model::EditTxn& t) {
+        t.modify<model::Route>(send, [](model::Route& r) { r.mute = true; });
+        model::MidiSource source;
+        source.sequence.ppq = 960;
+        source.sequence.length = 4 * 960;
+        source.sequence.notes = {{0, 3000, 0, 60, 100, 0}};
+        source.sequence.controls = {{10, Kind::CC, 0, 64, 127}, {10, Kind::CC, 0, 1, 90}};
+        model::Take take;
+        take.source = t.create(source);
+        model::Clip made;
+        made.scene = t.create(model::Scene{"A", "", 0});
+        made.track = track;
+        made.length = 4;
+        made.kind = model::ClipKind::Midi;
+        made.takes = {t.create(take)};
+        made.activeTake = made.takes.front();
+        clip = t.create(made);
+    });
+    const auto want = rendered(session, 0, 3);  // the other track alone
+    REQUIRE(want.audio.channels[1][48000] != want.audio.channels[1][10]);
+    for (const auto action : {LaunchLogEntry::Action::Stop, LaunchLogEntry::Action::Arrangement})
+        for (const auto& options : kExecutors) {
+            CAPTURE(int(action));
+            CAPTURE(nameOf(options));
+            Playing live(session, options, 64, 4 * 48000);
+            LaunchRequest request{.track = track, .clip = clip};
+            REQUIRE(live.engine.launch({&request, 1}, model::LaunchQuantize::None));
+            live.engine.play();
+            live.run(24000);
+            request = {.track = track, .action = action};
+            REQUIRE(live.engine.launch({&request, 1}, model::LaunchQuantize::None));
+            live.run(2 * 48000);
+            live.engine.service();
+            CHECK(live.engine.launchLog().size() == 2);
+            live.heard(live.began(), want, 2 * 48000);
+        }
+}

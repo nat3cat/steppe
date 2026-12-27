@@ -599,6 +599,51 @@ TEST_CASE("hardware MIDI: existing channel input monitoring reaches output while
             }
 }
 
+TEST_CASE("hardware MIDI: a key held just before its route is muted sounds once while stopped") {
+    // Every block of a stopped song begins at the same place, and the mute is within it.
+    for (const bool anticipative : {false, true})
+        for (const bool route : {true, false}) {
+            CAPTURE(anticipative);
+            CAPTURE(route);
+            Session base(model::Tap::PostFader, false, false);
+            model::EditTxn edit(base.value, 2);
+            model::Route input;
+            input.from.midiDevice = "Keyboard";
+            input.to.track = base.track;
+            input.midi = model::MidiRouting{0, 3};
+            const auto id = edit.create(input);
+            edit.modify<model::Track>(base.track, [&](auto& t) {
+                t.record.armed = true;
+                t.record.monitor = model::Monitor::On;
+                t.record.input = id;
+                t.record.midiInput = id;
+            });
+            model::Envelope mute;
+            mute.target = {route ? base.route : base.track, "mute"};
+            mute.points = {{0, 0, model::PointShape::Square}, {4, 1, model::PointShape::Square}};
+            edit.create(mute);
+            auto pool = makePool();
+            MediaCache media;
+            DummyBackend backend({.midiOutputPorts = {"Synth"},
+                                  .midiPorts = {"Keyboard"},
+                                  .midi = [](auto& events, unsigned, std::int64_t frame) {
+                                      if (frame == 640)
+                                          events.push_back({7, 0, 3, {0x90, 60, 100}});
+                                      if (frame == 6400) events.push_back({9, 0, 3, {0x80, 60, 0}});
+                                  }});
+            Engine engine(pool, media,
+                          {.anticipative = anticipative, .renderBlock = 64, .workers = 0});
+            REQUIRE(
+                engine.start(backend, {.blockSize = 64, .midiInputs = true, .midiOutputs = true}));
+            REQUIRE(engine.load(requireValue(edit.commit())));
+            REQUIRE(engine.awaitPlan());
+            engine.seek(2.0 - 32.0 / 48000);
+            run(engine, backend, anticipative, 150);
+            CHECK(events(backend, 0x94) == std::vector<std::int64_t>{647});
+            CHECK(events(backend, 0x84) == std::vector<std::int64_t>{6409});
+            engine.stop();
+        }
+}
 TEST_CASE("hardware MIDI: negative lead preserves the audio tail across a seek") {
     for (bool anticipative : {false, true}) {
         Session session(model::Tap::PreFx, false, false);
