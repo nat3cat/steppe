@@ -375,6 +375,7 @@ std::string FxWindow::badgeText(const model::FxInstance& fx, model::Isolation ef
     if (fx.isolation == model::Isolation::Inherit) text += " (default)";
     if (fx.oversampling > 1) text += " · " + std::to_string(fx.oversampling) + "×";
     if (fx.parallel) text += " · parallel";
+    if (fx.autoBypassOnSilence) text += " · rests";
     if (fx.offline) text += " · offline";
     if (failed) text += " · failed";
     return text;

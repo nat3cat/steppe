@@ -40,7 +40,7 @@ struct FxAddResult {
 
 struct FxSetArgs {
     std::string fx;
-    std::optional<bool> bypass, offline, parallel;
+    std::optional<bool> bypass, offline, parallel, autoBypassOnSilence;
     std::optional<double> wet;
     std::optional<std::string> label;
     std::optional<model::Isolation> isolation;
@@ -300,6 +300,7 @@ Result<Empty> fxSet(const FxSetArgs& a, Context& ctx) {
         if (a.parallel) f.parallel = *a.parallel;
         if (a.oversampling) f.oversampling = *a.oversampling;
         if (a.pdc) f.pdc = *a.pdc;
+        if (a.autoBypassOnSilence) f.autoBypassOnSilence = *a.autoBypassOnSilence;
         if (a.pins) f.pins = *a.pins;
         if (a.midiOutput) f.midiOutput = *a.midiOutput;
     });
@@ -338,7 +339,10 @@ void addFxSet(cmd::Registry& registry) {
         "the one before it in the chain: both hear what reached that one, and what each plays "
         "is summed on the channels it writes. oversampling: 2, 4 or 8 runs it at so many times "
         "the rate, on every channel, for less aliasing; it adds latency. pdc: ignore leaves its "
-        "latency out of the compensation, so that it sounds late (compensate: the default).";
+        "latency out of the compensation, so that it sounds late (compensate: the default). "
+        "auto_bypass_on_silence: true leaves a plugin out while it hears nothing, once it says "
+        "that it may rest, which saves its work. Only CLAP plugins can say so, and the stock "
+        "ones don't.";
     c.tags = {"fx"};
     c.errors = {{"fx.pins", "a pin names a channel that its place does not have",
                  "track.set channels gives a track more"},
@@ -356,6 +360,7 @@ void addFxSet(cmd::Registry& registry) {
             .field("parallel", &FxSetArgs::parallel)
             .field("oversampling", &FxSetArgs::oversampling, model::oversamplingSchema())
             .field("pdc", &FxSetArgs::pdc, model::schemaOf<model::PdcMode>())
+            .field("auto_bypass_on_silence", &FxSetArgs::autoBypassOnSilence)
             .field("pins", &FxSetArgs::pins, model::pinMapSchema())
             .field("midi_output", &FxSetArgs::midiOutput, model::schemaOf<model::MidiOutputMode>())
             .build();
@@ -511,7 +516,8 @@ void addFxCopy(cmd::Registry& registry) {
     c.description =
         "Adds a new instance of fx's plugin to track's main (default) or input chain, at index "
         "(default: the end), with the source's options (label, bypass, offline, wet, "
-        "isolation, oversampling, parallel, pdc) and its settings as they are now: the "
+        "isolation, oversampling, parallel, pdc, auto_bypass_on_silence) and its settings as "
+        "they are now: the "
         "running plugin's own state when the engine has one (editor edits included), else the "
         "model's patch or state. Its envelopes, the modulation routes into it and the key routes "
         "into its sidechain come too, so don't add them again; automation: false leaves them "

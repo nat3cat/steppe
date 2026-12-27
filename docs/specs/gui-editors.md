@@ -66,7 +66,7 @@ launcher clip and on the timeline in an item.
   disabled, since its old failure is still reported.
 - A row says where its plug-in runs, also when the preference decided it ([ADR-0081](../decisions/0081-waiting-for-bridged-plugins.md)).
   A click offers the other places, on a failed one too. Without an installed bridge those that need it are off.
-  The same menu oversamples the plug-in and runs it in parallel with the one above.
+  The same menu oversamples the plug-in, lets it rest in silence and runs it in parallel with the one above.
 - A row also says when a surround plug-in has channels that nothing is connected to, those of its key only while
   something keys it. "All 6 channels" in its pins menu connects them, and gives the strip the channels for it, in one
   undo step. On a take or an input, which have the channels they have, it can be "The take's 4 channels", and a stereo

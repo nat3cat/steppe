@@ -1496,6 +1496,11 @@ TEST_CASE("an effect's badge oversamples it and runs it beside the one above, an
     CHECK(badge(chain[1]) == "in-process (default) · 4× · parallel");
     CHECK(row(chain[1], "Oversample 4×")->checked);
     CHECK_FALSE(row(chain[1], "Oversample 2×")->checked);
+    constexpr std::string_view kRest = "Rest while it hears nothing";
+    choose(chain[0], kRest);
+    CHECK(f.app->head().fx.find(chain[0])->autoBypassOnSilence);
+    CHECK(badge(chain[0]) == "in-process (default) · rests");
+    choose(chain[0], kRest);
     REQUIRE(f.click("fx.badge." + chain[1].str()));
     f.snapshot("fx-how-it-runs.png");
     f.uiRoot().closePopup();
@@ -1504,6 +1509,19 @@ TEST_CASE("an effect's badge oversamples it and runs it beside the one above, an
     choose(chain[1], "Oversample 4×");
     CHECK(badge(chain[1]) == "in-process (default)");
     CHECK(badge(chain[0]) == "in-process (default)");
+}
+
+TEST_CASE("the stock plug-ins, which never say that they may rest, don't offer it") {
+    Fixture f;
+    if (!f.ok || !f.stockPlugins()) return;
+    const model::Id track = f.addTrack("Stock");
+    const auto fx = f.addFx(track, "Hickory");
+    REQUIRE(f.fx->open(track));
+    f.frame();
+    REQUIRE(f.click("fx.badge." + fx.str()));
+    const auto rows = ui::menuItems(*f.uiRoot().find("fx.isolation.menu"));
+    CHECK(std::ranges::count(rows, "Oversample 2×", &ui::MenuItem::label) == 1);
+    CHECK(std::ranges::count(rows, "Rest while it hears nothing", &ui::MenuItem::label) == 0);
 }
 
 TEST_CASE("a disabled plug-in is marked in the FX chain, with Enable on its row") {

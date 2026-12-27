@@ -88,6 +88,23 @@ TEST_CASE_FIXTURE(AppRig, "fx.set oversamples an effect, runs it in parallel or 
         CHECK(refusal("fx.set", args).code == "fx.chain_only");
 }
 
+TEST_CASE_FIXTURE(AppRig, "fx.set lets a plug-in rest in silence, and a copy may too") {
+    run("track.add");
+    run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
+    const auto rests = [&](const char* fx) {
+        return app->head().fx.find(*model::Id::parse(fx))->autoBypassOnSilence;
+    };
+    CHECK_FALSE(rests("fx_1"));
+    run("fx.set", R"({"fx":"fx_1","auto_bypass_on_silence":true})");
+    CHECK(rests("fx_1"));
+    run("fx.set", R"({"fx":"fx_1","wet":50})");
+    CHECK(rests("fx_1"));
+    run("fx.copy", R"({"fx":"fx_1","track":"tr_1"})");
+    CHECK(rests("fx_2"));
+    run("fx.set", R"({"fx":"fx_1","auto_bypass_on_silence":false})");
+    CHECK_FALSE(rests("fx_1"));
+}
+
 TEST_CASE_FIXTURE(AppRig, "fx.copy takes the running plugin's state, not the model's") {
     run("track.add", R"({"name":"A"})");
     run("track.add", R"({"name":"B"})");
