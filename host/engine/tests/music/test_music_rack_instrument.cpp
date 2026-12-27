@@ -236,6 +236,46 @@ TEST_CASE("music rack instruments: a revision keeps the effect and respects its 
     CHECK(k.probe(made)["peak"].asDouble() > .01);
 }
 
+TEST_CASE("music instruments: a revision moves a level lane and says what a drawn curve hides") {
+    if (!hasPlayer()) return;
+    Studio k;
+    k.rack();
+    auto fx = k.run("music.instrument", k.install())["fx"];
+    const auto lane = [&](const char* knob, const char* points) {
+        const auto made =
+            k.run("env.add",
+                  Value::object({{"fx", fx}, {"param", knob}, {"points", *json::parse(points)}}));
+        return *model::Id::parse(made.find("env")->asString());
+    };
+    const auto level = lane("Ring", R"([{"beat":0,"value":0.25}])");
+    const auto drawn = lane("Tone", R"([{"beat":0,"value":0.1},{"beat":4,"value":0.9}])");
+    const auto points = [&](model::Id id) { return k.app->head().envelopes.find(id)->points; };
+    // The lanes a revision says are not heard. Its other warnings are text.
+    const auto revise = [&](const std::string& before, const std::string& after) {
+        auto voice = k.run("music.check", Value::object({{"fx", fx}}));
+        auto revised =
+            k.run("music.instrument",
+                  Value::object(
+                      {{"target", "fx"},
+                       {"fx", fx},
+                       {"fx_hash", voice["fx_hash"]},
+                       {"patch", json::Array{Value::object({{"old", before}, {"new", after}})}}}));
+        std::vector<std::string> hidden;
+        if (const auto* warnings = revised.find("warnings"))
+            for (const auto& w : warnings->asArray())
+                if (w.isObject() && w.find("code")->asString() == "automation.overrides")
+                    hidden.push_back(w.find("path")->asString());
+        return hidden;
+    };
+    CHECK(revise("knob(\"Ring\", 0.25, 0.05, 0.8)", "knob(\"Ring\", 0.5, 0.05, 0.8)").empty());
+    REQUIRE(points(level).size() == 1);
+    CHECK(points(level)[0].value == doctest::Approx(.5));
+    CHECK(revise("knob(\"Tone\", 0.3, 0, 1)", "knob(\"Tone\", 0.7, 0, 1)") ==
+          std::vector<std::string>{"/envelopes/" + drawn.str()});
+    CHECK(points(drawn).size() == 2);
+    CHECK(points(level)[0].value == doctest::Approx(.5));
+}
+
 TEST_CASE("music rack instruments: refuse an unclear or missing rack before installing") {
     Studio k(fs::exists(kPlayer));
     k.rack();
