@@ -403,9 +403,9 @@ TEST_CASE("a captured clip at its own speed begins as it was heard to in another
 }
 
 namespace {
-// As captured(), but with the clips launched on beat 4, the second one stopped on beat 16 and the
-// tempo at `bpm` from beat 7.3 and again from beat 12.6 on. What was heard, and the frame of it
-// that the capture ended at.
+// As captured(), but with the clips launched on beat 4, the first one again on beat 10, the second
+// one stopped on beat 16 and the tempo at `bpm` from beat 7.3 and again from beat 12.6 on. What was
+// heard, and the frame of it that the capture ended at.
 struct Through {
     std::vector<float> heard;
     std::int64_t end = 0;
@@ -433,6 +433,8 @@ Through through(Project& p, const EngineOptions& options, double from, bool loop
     }
     until(7.3);
     turn(bpm.first);
+    until(9.3);
+    p.run("launch.clip", R"({"clip": "cl_1"})");
     until(12.6);
     turn(bpm.second);
     until(14.5);
@@ -498,7 +500,7 @@ TEST_CASE("what a capture through new tempos lays plays what was heard" *
                 REQUIRE(sections);
                 REQUIRE(sections->asArray().size() == 1);
                 CHECK(sections->at(0).find("start")->asDouble() == doctest::Approx(4));
-                CHECK(sections->at(0).find("end")->asDouble() == doctest::Approx(16));
+                CHECK(sections->at(0).find("end")->asDouble() == doctest::Approx(10));
                 const auto laidOut = arrangement(p, 19.3 * .75);
                 const std::int64_t end = std::llround(view->endBeat * .75 * 48000);
                 const double beat = 36000;

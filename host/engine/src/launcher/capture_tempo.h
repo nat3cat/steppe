@@ -32,6 +32,6 @@ LaunchCapture onBeats(const LaunchCapture& c, double rate, const model::Session&
 // `parts` as one capture in the tempo of the last: a new one came between each two, with the song
 // on its beat. Where the audio of a clip was not stretched with it, and so went on at another place
 // than its launch leads to, that is listed as a launch there.
-LaunchCapture joined(const std::vector<LaunchCapture>& parts, double rate);
+LaunchCapture joined(std::vector<LaunchCapture> parts, double rate);
 
 }  // namespace supple::engine::detail

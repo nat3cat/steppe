@@ -369,7 +369,7 @@ std::optional<LaunchCapture> LaunchCapturer::read() {
         parts.push_back(std::move(before));
     }
     parts.push_back(std::move(out));
-    return joined(parts, playback_.sampleRate());
+    return joined(std::move(parts), playback_.sampleRate());
 }
 
 void LaunchCapturer::list(LaunchCapture& out, const Part& part, std::int64_t end) const {

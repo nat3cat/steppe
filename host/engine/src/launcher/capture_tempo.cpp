@@ -128,22 +128,27 @@ LaunchCapture onBeats(const LaunchCapture& c, double rate, const model::Session&
     return OnBeats(c, rate, now, loop).moved();
 }
 
-LaunchCapture joined(const std::vector<LaunchCapture>& parts, double rate) {
+LaunchCapture joined(std::vector<LaunchCapture> parts, double rate) {
+    // Each on its beats through every tempo that came after it.
+    for (std::size_t k = 0; k + 1 < parts.size(); ++k) {
+        LaunchCapture& part = parts[k];
+        const auto was = part.heardIn->timeMap;
+        part = atSeconds(std::move(part), rate, was, was);
+        for (std::size_t next = k + 1; next < parts.size(); ++next) {
+            part = onBeats(part, rate, *parts[next].heardIn, parts[next].loop);
+            part.heardIn = parts[next].heardIn;
+        }
+    }
     LaunchCapture out = parts.back();
     out.launches.clear();
+    out.startSample = parts.front().startSample;
     std::map<model::Id, LaunchLogEntry> plays;
     std::int64_t from = 0;  // where the part begins, in running frames of them all
     for (std::size_t k = 0; k < parts.size(); ++k) {
-        const LaunchCapture& heard = parts[k];
-        const bool last = k + 1 == parts.size();
-        const LaunchCapture part =
-            last ? heard
-                 : onBeats(atSeconds(heard, rate, heard.heardIn->timeMap, heard.heardIn->timeMap),
-                           rate, *out.heardIn, out.loop);
-        if (k == 0) out.startSample = part.startSample;
+        const LaunchCapture& part = parts[k];
         out.facts.launchUnsettled |= part.facts.launchUnsettled;
         std::int64_t to = from + part.frames;
-        if (!last)
+        if (k + 1 < parts.size())
             to = std::max(from + 1, countAt(out.startSample + to, out.startSample, out.loop,
                                             parts[k + 1].startSample) -
                                         out.startSample);
@@ -159,10 +164,8 @@ LaunchCapture joined(const std::vector<LaunchCapture>& parts, double rate) {
             plays[e.track] = e;
             out.launches.push_back(e);
         }
-        if (last) {
-            out.frames = to;
-            if (part.endsFrame) out.endsFrame = from + *part.endsFrame;
-        }
+        out.frames = to;
+        if (part.endsFrame) out.endsFrame = from + *part.endsFrame;
         from = to;
     }
     return out;
