@@ -85,7 +85,7 @@ struct Drawn : WarpHost {
     }
 };
 
-void near(const std::vector<double>& now, const std::vector<double>& wanted) {
+void atBeats(const std::vector<double>& now, const std::vector<double>& wanted) {
     REQUIRE(now.size() == wanted.size());
     for (std::size_t i = 0; i < now.size(); ++i) {
         CAPTURE(i);
@@ -123,11 +123,11 @@ TEST_CASE_FIXTURE(Drawn,
     REQUIRE(apart(before, std::vector<float>(before.size()), 1.1, end - .1) > .1);
 
     trimStart(2.25);
-    near(beats(), {drawn[0] - 1.25, drawn[1] - 1.25, drawn[2] - 1.25, drawn[3] - 1.25});
+    atBeats(beats(), {drawn[0] - 1.25, drawn[1] - 1.25, drawn[2] - 1.25, drawn[3] - 1.25});
     CHECK(apart(before, heard(), 2.26, end - .01) < 2e-3);
     // The part that was cut comes back with what was drawn on it.
     trimStart(1);
-    near(beats(), drawn);
+    atBeats(beats(), drawn);
     CHECK(apart(before, heard(), 1.01, end - .01) < 2e-3);
     CHECK(model::checkInvariants(app->head()));
 }
@@ -136,15 +136,15 @@ TEST_CASE_FIXTURE(Drawn, "a take's automation goes with its sound when that is s
     draw();
     SUBCASE("at its own speed") {
         run("take.set", R"({"take":"tk_1","start_offset":0.25})");  // half a beat
-        near(beats(), {0, 1, 1.5, 3});
+        atBeats(beats(), {0, 1, 1.5, 3});
         run("take.set", R"({"take":"tk_1","start_offset":-0.5})");
-        near(beats(), {1.5, 2.5, 3, 4.5});
+        atBeats(beats(), {1.5, 2.5, 3, 4.5});
     }
     SUBCASE("faster, as a tape is") {
         run("take.set", R"({"take":"tk_1","playrate":2,"preserve_pitch":false})");
-        near(beats(), {.25, .75, 1, 1.75});
+        atBeats(beats(), {.25, .75, 1, 1.75});
         run("take.set", R"({"take":"tk_1","start_offset":0.5})");
-        near(beats(), {-.25, .25, .5, 1.25});
+        atBeats(beats(), {-.25, .25, .5, 1.25});
     }
     SUBCASE("with stretch markers") {
         // The second quarter second lasts half a second. A slip goes by the source.
@@ -168,24 +168,24 @@ TEST_CASE_FIXTURE(Drawn, "a take's automation is stretched with its sound") {
     draw();
     SUBCASE("by the speed of the take") {
         run("take.set", R"({"take":"tk_1","playrate":0.5})");
-        near(beats(), {1, 3, 4, 7});
+        atBeats(beats(), {1, 3, 4, 7});
     }
     SUBCASE("by the pitch of a tape") {
         run("take.set", R"({"take":"tk_1","preserve_pitch":false,"pitch":12})");
-        near(beats(), {.25, .75, 1, 1.75});
+        atBeats(beats(), {.25, .75, 1, 1.75});
     }
     SUBCASE("but not by the pitch of a take that keeps its length") {
         run("take.set", R"({"take":"tk_1","pitch":12})");
-        near(beats(), {.5, 1.5, 2, 3.5});
+        atBeats(beats(), {.5, 1.5, 2, 3.5});
     }
     SUBCASE("by a stretch marker") {
         run("take.stretch.add", R"({"take":"tk_1","item_pos":1})");
-        near(beats(), {.5, 1.5, 2, 3.5});
+        atBeats(beats(), {.5, 1.5, 2, 3.5});
         // Beat 2 goes to 2.5: twice .5 s of the source, over 1.25 s and .75 s.
         run("take.stretch.move", R"({"take":"tk_1","index":1,"item_pos":1.25})");
-        near(beats(), {.625, 1.875, 2.5, 3.625});
+        atBeats(beats(), {.625, 1.875, 2.5, 3.625});
         run("take.stretch.remove", R"({"take":"tk_1","index":1})");
-        near(beats(), {.5, 1.5, 2, 3.5});
+        atBeats(beats(), {.5, 1.5, 2, 3.5});
     }
     SUBCASE("by quantizing it") {
         run("take.hits.set", R"({"take":"tk_1","positions":[0.9]})");
@@ -213,11 +213,11 @@ TEST_CASE_FIXTURE(Drawn, "a MIDI take's automation stays on its notes") {
     };
     run("item.set", R"({"item":")" + item.str() + R"(","position":6,"length":2})");
     run("take.set", R"({"take":")" + take.str() + R"(","start_offset":2})");
-    near(at(), {-1, 1});
+    atBeats(at(), {-1, 1});
     run("take.set", R"({"take":")" + take.str() + R"(","playrate":2})");
-    near(at(), {-.5, .5});
+    atBeats(at(), {-.5, .5});
     run("take.set", R"({"take":")" + take.str() + R"(","start_offset":0})");
-    near(at(), {.5, 1.5});
+    atBeats(at(), {.5, 1.5});
 }
 
 TEST_CASE_FIXTURE(Drawn, "a clip's take has its automation on its sound too") {
@@ -272,7 +272,7 @@ TEST_CASE_FIXTURE(Drawn, "points before a take's start can be written, on nothin
     draw();
     run("env.points.set",
         R"({"env":"en_1","points":[{"beat":-1,"value":-6},{"beat":2,"value":0}]})");
-    near(beats(), {-1, 2});
+    atBeats(beats(), {-1, 2});
     run("env.add", R"({"track":"tr_1","param":"volume"})");
     const auto refused =
         requireError(call("env.points.set", R"({"env":"en_2","points":[{"beat":-1,"value":-6}]})"));
@@ -280,5 +280,5 @@ TEST_CASE_FIXTURE(Drawn, "points before a take's start can be written, on nothin
     // A file keeps them.
     run("project.save", R"({"path":"early.json"})");
     run("project.open", R"({"path":"early.json"})");
-    near(beats(), {-1, 2});
+    atBeats(beats(), {-1, 2});
 }
