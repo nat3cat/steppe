@@ -11,7 +11,6 @@
 #include "arrange/typed_values.h"
 #include "supple/base/chars.h"
 #include "supple/json/get.h"
-#include "supple/json/write.h"
 
 namespace supple::gui {
 
@@ -66,64 +65,90 @@ std::optional<std::string> renamed(const std::string& id, const views::Selection
     return here ? std::optional(here->str()) : std::nullopt;
 }
 
-json::Value renamed(const json::Array& ids, const views::Selection::Renamed& now) {
-    json::Value out = json::Value::array();
-    for (const auto& id : ids)
-        if (auto here = renamed(id.asString(), now)) out.push_back(std::move(*here));
-    return out;
-}
+bool same(const json::Value* a, const json::Value* b) { return a && b ? *a == *b : a == b; }
 
 }  // namespace
 
+json::Value renamedTicks(const json::Value& ticks, const views::Selection::Renamed& now) {
+    if (ticks.isArray()) {
+        json::Value out = json::Value::array();
+        for (const auto& id : ticks.asArray())
+            if (auto here = renamed(id.asString(), now)) out.push_back(std::move(*here));
+        return out;
+    }
+    if (!ticks.isObject()) return ticks;
+    json::Value rows = json::Value::object();
+    for (const auto& [region, tracks] : ticks.asObject()) {
+        const auto row = region == "project" ? std::optional(region) : renamed(region, now);
+        json::Value cells = renamedTicks(tracks, now);
+        if (row && cells.size() > 0) rows[*row] = std::move(cells);
+    }
+    return rows;
+}
+
 void RenderSettings::rename(const views::Selection::Renamed& now) {
     for (json::Value* settings : {&all_, &saved_}) {
-        const auto set = [&](const char* member, json::Value value) {
-            if (value.size() > 0)
-                (*settings)[member] = std::move(value);
+        for (const char* member : {"masters", "matrix"}) {
+            const json::Value* ticks = settings->find(member);
+            if (!ticks) continue;
+            json::Value here = renamedTicks(*ticks, now);
+            if (here.size() > 0)
+                (*settings)[member] = std::move(here);
             else
                 settings->asObject().erase(member);
-        };
-        if (settings->find("masters"))
-            set("masters", renamed(json::items(*settings, "masters"), now));
-        if (const json::Value* matrix = settings->find("matrix")) {
-            json::Value rows = json::Value::object();
-            for (const auto& [region, tracks] : matrix->asObject()) {
-                const auto row = region == "project" ? std::optional(region) : renamed(region, now);
-                json::Value cells = renamed(tracks.asArray(), now);
-                if (row && cells.size() > 0) rows[*row] = std::move(cells);
-            }
-            set("matrix", std::move(rows));
         }
         // An empty list of stems stays: none is ticked, where no list is all of them.
         if (json::Value* stems = settings->asObject().find("stems"); stems && stems->find("tracks"))
-            (*stems)["tracks"] = renamed(json::items(*stems, "tracks"), now);
+            (*stems)["tracks"] = renamedTicks(*stems->find("tracks"), now);
     }
 }
 
-void RenderSettings::load(const json::Value& answer, bool preset) {
+void RenderSettings::read(const json::Value& answer, std::string_view owner) {
     all_ = *answer.find("effective");
     from_ = *answer.find("from");
+    const json::Value* usual = answer.find("default");
+    default_ = usual ? *usual : json::Value();
     owned_.clear();
     for (const auto& [member, layer] : from_.asObject())
-        if (layer.isString() && layer.asString() == (preset ? "args" : "project"))
-            owned_.insert(member);
+        if (layer.isString() && layer.asString() == owner) owned_.insert(member);
+}
+
+void RenderSettings::load(const json::Value& answer, bool preset) {
+    read(answer, preset ? "args" : "project");
     if (!preset) written();
     typed_.clear();
     problems_.clear();
     tab_ = 0;
 }
 
-void RenderSettings::written() {
-    saved_ = all_;
-    savedOwned_ = owned_;
-}
+void RenderSettings::written() { saved_ = project(); }
 
-bool RenderSettings::changed() const {
-    return owned_ != savedOwned_ || std::ranges::any_of(owned_, [&](const std::string& member) {
-               const auto* now = all_.find(member);
-               const auto* before = saved_.find(member);
-               return !now || !before || json::writeCompact(*now) != json::writeCompact(*before);
-           });
+bool RenderSettings::changed() const { return project() != saved_; }
+
+bool RenderSettings::follow(const json::Value& answer) {
+    const json::Value mine = project();
+    std::set<std::string> changed;
+    for (const json::Value* side : {&mine, &std::as_const(saved_)})
+        for (const auto& [member, value] : side->asObject())
+            if (!same(mine.find(member), saved_.find(member))) changed.insert(member);
+    const json::Value all = all_;
+    const std::set<std::string> owned = owned_;
+    read(answer, "project");
+    written();
+    for (const std::string& member : changed) {
+        if (const json::Value* value = all.find(member))
+            all_[member] = *value;
+        else
+            all_.asObject().erase(member);
+        if (owned.contains(member))
+            owned_.insert(member);
+        else
+            owned_.erase(member);
+    }
+    tab_ = std::min(tab_, outputs() - 1);
+    if (owned == owned_ && all == all_) return false;
+    std::erase_if(typed_, [&](const auto& field) { return !problems_.contains(field.first); });
+    return true;
 }
 
 json::Value RenderSettings::project() const {
@@ -137,11 +162,18 @@ bool RenderSettings::fromDefault(const std::string& member) const {
     return !owned_.contains(member) && json::text(from_, member) == "default";
 }
 
+std::optional<std::int64_t> RenderSettings::sampleRate() const {
+    if (!owned_.contains("sample_rate") && !fromDefault("sample_rate")) return std::nullopt;
+    return json::integer(all_, "sample_rate");
+}
+
 void RenderSettings::set(const std::string& member, json::Value value) {
-    if (value.isNull())
-        all_.asObject().erase(member);
-    else
+    if (!value.isNull())
         all_[member] = std::move(value);
+    else if (default_.find(member))  // left out, it would be the default's
+        all_[member] = member == "metadata" ? json::Value::object() : json::Value();
+    else
+        all_.asObject().erase(member);
     owned_.insert(member);
 }
 
@@ -279,8 +311,12 @@ void RenderSettings::typeNumber(const NumberField& field, const std::string& tex
     if (text.empty()) {
         if (field.empty) value = *field.empty;
         if (id == "render.sample_rate") {  // the project's own rate
-            all_[member] = static_cast<std::int64_t>(session.project->sampleRate);
-            owned_.erase(member);
+            set(member, static_cast<std::int64_t>(session.project->sampleRate));
+            // Left out, it would be the default's.
+            if (!default_.find(member)) {
+                owned_.erase(member);
+                from_[member] = "built-in";
+            }
             return;
         }
     } else {
@@ -332,6 +368,17 @@ bool RenderSettings::typePosition(const std::string& id, const std::string& text
     const bool custom = json::text(all_, "bounds") == "custom";
     set("bounds", "custom");
     return !custom;
+}
+
+void RenderSettings::retime(const model::Session& session) {
+    for (const char* id : {"render.start", "render.end"}) {
+        const auto typed = typed_.find(id);
+        if (typed == typed_.end()) continue;
+        if (problems_.contains(id))
+            (void)type(id, std::string(typed->second), session);
+        else
+            typed_.erase(typed);
+    }
 }
 
 void RenderSettings::typeMetadata(const std::string& id, const std::string& text) {

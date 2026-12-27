@@ -48,6 +48,8 @@ class TextField : public Node {
     void showText(std::string text);
     bool typed() const { return typed_; }  // whether the text is an edit under way (onBlur)
     void selectAll();
+    // The selection, and the caret at its end: that of the field this one takes the place of.
+    void select(std::size_t from, std::size_t to);
     std::pair<std::size_t, std::size_t> selection() const {
         return {std::min(anchor_, caret_), std::max(anchor_, caret_)};
     }

@@ -258,6 +258,7 @@ add_library(gui-app STATIC
   app/render/render_performance.cpp
   app/render/render_replies.cpp
   app/render/render_settings.cpp
+  app/render/render_version.cpp
   app/render/render_words.cpp
   app/settings/action_controls.cpp
   app/settings/appearance.cpp
@@ -427,6 +428,7 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_racks.cpp
     tests/test_render_dialog.cpp
     tests/test_render_settings.cpp
+    tests/test_render_versions.cpp
     tests/test_routing.cpp
     tests/test_ruler.cpp
     tests/test_safe_load.cpp

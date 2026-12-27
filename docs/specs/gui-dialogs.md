@@ -162,8 +162,15 @@ It is a form over `render.settings` and `render.dry-run`; what a render does is 
 
 - **The project changes only with Render or Add to queue**, by one "Render settings" step,
   and only when something is different. A dialog that was closed leaves nothing behind.
-- The version, the ticked regions, what Plays and an answer to "Ask" are for this
-  render alone and are not saved.
+- The version, what is ticked in another version than the current one, the ticked regions,
+  what Plays and an answer to "Ask" are for this render alone and are not saved.
+- **The dialog shows the version that is chosen**, another branch or an earlier one: its
+  tracks, masters, regions, bars, length and sample rate
+  (`daw/gui/app/render/render_version.h`). What is ticked is ticked there too where it is
+  the same object, and is as it was when the choice goes back. The settings stay the
+  project's. Where that version has other ones of its own, those shown are sent.
+- **It follows the project while it is open**, and a chosen branch. What was edited stays,
+  and so does the keyboard. A branch that is deleted stays as the version it had last.
 - A setting that comes from the user's defaults and not from the project is shown
   quieter.
 - **The preview is `render.dry-run`** of what Render would send, shortly after the last
@@ -175,8 +182,9 @@ It is a form over `render.settings` and `render.dry-run`; what a render does is 
 - A field with text that is no value says how to write one, changes nothing, and stops
   the render until it is put right.
 - **Plays** chooses a [performance](render.md#a-performance). The last capture is played
-  on the version it was made on, and is not offered at another sample rate. A
-  performance has a range of its own and no seamless loop.
+  on the version it was made on, which is then the one shown, and is not offered at
+  another sample rate than that version's. A performance has a range of its own and no
+  seamless loop.
 - A damaged preset is offered as damaged, so that it can be deleted.
 - **One render runs at a time**, as a [job](command-bus.md#jobs) that goes on when the
   dialog is closed. **File > Mix** is `render.mix` without arguments: what the project says.

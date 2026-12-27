@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <tuple>
+#include <utility>
 
 #include "arrange/typed_values.h"
 #include "render/render_words.h"
@@ -69,7 +70,8 @@ void RenderPerformance::forgetAnswer() {
 std::string RenderPerformance::unavailable() const {
     const auto capture = app_.captures().current();
     if (!capture || capture->capture.frames <= 0) return "No capture";
-    const double project = app_.head().project->sampleRate;
+    const auto played = app_.versions().pin(capture->capture.version);
+    const double project = (played ? *played : app_.head()).project->sampleRate;
     if (project > 0 && capture->sampleRate > 0 && std::abs(capture->sampleRate - project) > 0.5) {
         char line[200];
         std::snprintf(line, sizeof line,
@@ -108,6 +110,10 @@ std::optional<RenderPerformance::Capture> RenderPerformance::captureNow() const 
     return c;
 }
 
+std::optional<std::uint64_t> RenderPerformance::playedOn() const {
+    return captured() && capture_ ? std::optional(capture_->version) : std::nullopt;
+}
+
 bool RenderPerformance::clipsHeld() const {
     return std::ranges::any_of(app_.launchState(), [](const engine::TrackLaunch& t) {
         return t.plays != engine::TrackLaunch::Plays::Arrangement;
@@ -117,7 +123,7 @@ bool RenderPerformance::clipsHeld() const {
 void RenderPerformance::type(const std::string& id, const std::string& text) {
     typed_[id] = text;
     problems_.erase(id);
-    const auto beat = parseBars(text, *app_.head().timeMap);
+    const auto beat = parseBars(text, *shown_.session().timeMap);
     if (!beat) {
         problems_[id] = (id == kStart ? "Start: " : "End: ") + beat.error().message;
         return;
@@ -137,6 +143,11 @@ std::optional<std::string> RenderPerformance::problem() const {
     return std::nullopt;
 }
 
+void RenderPerformance::retime() {
+    for (const auto& [id, text] : std::exchange(typed_, {}))
+        if (problems_.contains(id)) type(id, text);
+}
+
 void RenderPerformance::settle() {
     typed_.clear();
     problems_.clear();
@@ -144,8 +155,7 @@ void RenderPerformance::settle() {
 }
 
 void RenderPerformance::defaultRange() {
-    const model::Session& s = app_.head();
-    const time::TimeMap& tm = *s.timeMap;
+    const time::TimeMap& tm = *shown_.session().timeMap;
     const auto transport = app_.transport().state();
     const int firstBar = tm.barBeat(transport ? std::max(0.0, transport->beat) : 0.0).bar;
     const double start = tm.beatOfBar(firstBar);
@@ -155,7 +165,7 @@ void RenderPerformance::defaultRange() {
     for (const auto& t : app_.launchState()) {
         using Playing = engine::TrackLaunch::Plays;
         if (t.plays != Playing::Clip && t.plays != Playing::Held) continue;
-        const model::Clip* clip = s.clips.find(t.clip);
+        const model::Clip* clip = app_.head().clips.find(t.clip);
         if (!clip || clip->length <= 0) continue;
         longest = std::max(longest, clip->kind == model::ClipKind::Midi
                                         ? clip->length
@@ -206,7 +216,7 @@ std::optional<RenderPerformance::Heard> RenderPerformance::heard(const json::Val
 }
 
 std::string RenderPerformance::rangeLine() const {
-    const time::TimeMap& tm = *app_.head().timeMap;
+    const time::TimeMap& tm = *shown_.session().timeMap;
     const auto capture = app_.captures().current();
     // The dry run's once it has answered; the capture's own until then.
     double first = 0, last = 0;
@@ -230,7 +240,7 @@ std::string RenderPerformance::version() const {
 }
 
 std::string RenderPerformance::queueName() const {
-    const time::TimeMap& tm = *app_.head().timeMap;
+    const time::TimeMap& tm = *shown_.session().timeMap;
     double first = start(), last = end_.value_or(first);
     std::string what = "launcher";
     if (captured()) {

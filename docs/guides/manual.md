@@ -908,7 +908,7 @@ stems, a game loop.
 | **Stems** | Each ticked track as its own file: without the master's effects or through them, after the fader or before |
 | **Regions** | Each region as a file; **Matrix…** chooses tracks for each |
 | **Plays** | The arrangement, the last captured performance as you heard it, or the clips playing now |
-| **Version** | The song as it is, another branch, or any earlier step |
+| **Version** | The song as it is, another branch, or any earlier step. The window then lists what is in that one |
 | **Range** | All of it, the selection on the ruler, or from bar to bar. A tail lets reverbs ring out |
 
 **The files.** One render can write up to four formats: WAV, AIFF, FLAC, MP3 and Ogg Vorbis. **Choose folder…** sets one

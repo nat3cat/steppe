@@ -51,6 +51,11 @@ void TextField::selectAll() {
     invalidate();
 }
 
+void TextField::select(std::size_t from, std::size_t to) {
+    moveTo(from, false);
+    moveTo(to, true);
+}
+
 Size TextField::measure(const Canvas& canvas, Size) {
     const float w = canvas.textWidth(text_.empty() ? placeholder_ : text_, Font::Ui,
                                      canvas.theme().type("body"));

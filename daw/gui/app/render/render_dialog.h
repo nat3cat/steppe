@@ -4,7 +4,8 @@
 // front end to the project's render settings and
 // render.mix/stems/regions/dry-run. It opens on render.settings, edits a copy
 // (RenderSettings), and writes it to the project with one "Render settings"
-// step only when Render or Add to queue runs and something changed. The preview
+// step only when Render or Add to queue runs and something changed. What it
+// lists is of the version that is chosen (RenderVersion). The preview
 // is a live dry run (coalesced per frame); renders run as jobs that the dialog
 // polls. File → Mix runs through mixJob() and reports in the status bar.
 #pragma once
@@ -21,6 +22,7 @@
 
 #include "render/render_performance.h"
 #include "render/render_settings.h"
+#include "render/render_version.h"
 #include "render/render_words.h"
 #include "settings/preferences.h"
 #include "shell/command_job.h"
@@ -63,6 +65,8 @@ class RenderDialog {
     void followCapture();
     // For tests: 0 runs the preview on the next tick without a wait.
     void setDebounceMs(int ms) { debounce_ = std::chrono::milliseconds(std::max(0, ms)); }
+    // What is rendered: "current", "branch:<name>" or "version:<n>".
+    void setVersion(const std::string& choice);
 
     void setSource(Source source);
     Source source() const { return settings_.source(); }
@@ -83,7 +87,7 @@ class RenderDialog {
 
     // The settings the dialog would render with, those of them it would write
     // to the project, and the arguments Render would pass (the settings with
-    // the one-off choices: version, checked regions, what plays).
+    // the one-off choices: version, what is checked there, what plays).
     const json::Value& settings() const { return settings_.effective(); }
     json::Value projectSettings() const { return settings_.project(); }
     json::Value renderArguments() const;
@@ -167,12 +171,21 @@ class RenderDialog {
     void buildAfter(ui::Node& body);
     void chooseVersion();
 
+    void begin();  // the project as it is, with nothing edited
     // render.settings with `args` into the dialog; a refusal shows on the
     // red line unless `show` is false (the caller words it).
     Status load(const json::Value& args, bool show = true);
     // An edit of the settings: the preview runs again, and the page is built
     // again when controls come or go with it.
     void edited(bool controls = false);
+    // The version that is shown.
+    const model::Session& shown() const { return version_.session(); }
+    // Goes on with a project that has moved: what is shown, and the settings that were not edited.
+    void follow();
+    // The preview again for what moved in the project, and what the page `lists`.
+    void restate(bool lists);
+    // The page, and the matrix if it is open, for other objects to choose from.
+    void relist();
     // The tracks and regions chosen, in the page and an open matrix, go on under their new ids.
     void idsMoved(const NotedIds& ids);
     // A performance applies: Last capture or Launcher, and not Regions.
@@ -184,11 +197,13 @@ class RenderDialog {
     std::optional<std::string> problem() const;
     const char* command() const;
     json::Value dryRunArguments() const;
-    Status writeSettings();  // to the project, when something changed
-    bool ready();            // the fields are in order and the settings written; else says why
+    Status writeSettings();              // to the project, when something changed
+    json::Value presetSettings() const;  // the settings, as a preset keeps them
+    bool ready();  // the fields are in order and the settings written; else says why
     void start(const std::string& command, json::Value args);
     void pollJob();
     void showResults(const json::Value& reply, bool cancelled);
+    void clearResults();
     void showPreview(const json::Value& reply);
     void refreshQueueButton();
     void removeFromQueue(json::Value args, bool all);
@@ -220,15 +235,20 @@ class RenderDialog {
     PreferencesStore& preferences_;
     ui::Root& root_;
     RenderSettings settings_;
-    RenderPerformance performance_{app_};
+    RenderVersion version_{app_, settings_};
+    RenderPerformance performance_{app_, version_};
     CommandJob job_{commands_};
     bool mixing_ = false;  // the job is File → Mix
 
     // The one-off choices.
-    bool ask_ = false;                                 // if_exists "Ask"
-    std::string versionChoice_ = "current";            // "current", "branch:<name>", "version:<n>"
-    std::optional<std::vector<std::string>> regions_;  // the checked ones, when not all are
-    std::optional<std::string> performancePattern_;    // as typed
+    bool ask_ = false;                               // if_exists "Ask"
+    std::optional<std::string> performancePattern_;  // as typed
+
+    // The project that is open in it, its settings as they were read, and the map of the bars it
+    // shows.
+    std::uint64_t project_ = 0;
+    std::shared_ptr<const model::Project> settingsOf_;
+    std::shared_ptr<const time::TimeMap> bars_;
 
     std::string presetName_;
     std::string previewText_, statusText_, refusalText_, folderText_;
@@ -240,6 +260,10 @@ class RenderDialog {
 
     using Clock = std::chrono::steady_clock;
     bool dirty_ = true;
+    // The next preview is for what moved in the project and not for an edit here: what an action
+    // said stays.
+    bool aside_ = false;
+    bool statusOfPreview_ = false;  // the status line counts the preview's files
     std::chrono::milliseconds debounce_{40};
     Clock::time_point edited_{}, previewed_{}, followed_{};
 

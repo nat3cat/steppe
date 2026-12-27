@@ -14,20 +14,22 @@
 
 namespace supple::gui {
 
-// The part of the arrangement the settings' bounds render, in beats and in
-// seconds by the same map.
+// The part of a version's arrangement the settings' bounds render, in beats and
+// in seconds by the same map.
 struct RenderSpan {
     double first = 0, last = 0, startSec = 0, endSec = 0;
     std::string duration() const;  // "Length 16 beats · 0:08.000"
 };
-RenderSpan renderSpan(const engine::EngineApp& app, const json::Value& settings);
+RenderSpan renderSpan(const engine::EngineApp& app, const model::Session& s,
+                      const json::Value& settings);
 
 // A time-accurate miniature of the arrangement with the range on it. Not for a
 // performance or regions, whose files have timelines of their own.
 class RangeStrip : public ui::Node {
   public:
-    RangeStrip(const model::Session& s, double start, double end);
-    void setRange(double first, double last, bool current);
+    explicit RangeStrip(const model::Session& s);
+    void show(const model::Session& s);
+    void setRange(double first, double last);
     void paint(ui::Canvas& c) override;
 
   private:
@@ -39,7 +41,7 @@ class RangeStrip : public ui::Node {
         std::vector<Span> spans;
     };
     std::vector<Lane> lanes_;
-    double project_ = 0, first_, last_;
+    double project_ = 0, first_ = 0, last_ = 0;
 };
 
 // The dialog's two groups of settings, side by side when there is room, in one

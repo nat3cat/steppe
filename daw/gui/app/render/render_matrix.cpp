@@ -70,7 +70,7 @@ class OutputGrid : public ui::Node {
 
   public:
     OutputGrid(std::vector<AxisEntry> rows, std::vector<AxisEntry> tracks,
-               const json::Value* matrix, ui::Label& status)
+               const json::Value& matrix, ui::Label& status)
         : Node("render.matrix.grid", ui::Role::List),
           rows_(std::move(rows)),
           tracks_(std::move(tracks)),
@@ -84,12 +84,9 @@ class OutputGrid : public ui::Node {
             relayout();
             invalidate();
         };
-        if (matrix && matrix->isObject()) {
-            for (const auto& [row, group] : matrix->asObject())
-                if (group.isArray())
-                    for (const auto& track : group.asArray())
-                        if (track.isString()) chosen_.emplace(row, track.asString());
-        }
+        if (matrix.isObject())
+            for (const auto& [row, group] : matrix.asObject())
+                for (const auto& track : group.asArray()) chosen_.emplace(row, track.asString());
         describe();
     }
 
@@ -270,7 +267,8 @@ class OutputGrid : public ui::Node {
 }  // namespace
 
 void RenderDialog::openMatrix() {
-    const model::Session& s = app_.head();
+    using Ticks = RenderVersion::Ticks;
+    const model::Session& s = shown();
     std::vector<AxisEntry> rows{{"project", "Project", {}}}, tracks;
     for (const auto& e : s.regions) rows.push_back({e.id.str(), views::objectName(s, e.id), {}});
     for (const auto id : views::stripOrder(s)) {
@@ -287,14 +285,19 @@ void RenderDialog::openMatrix() {
         bar.emplace<ui::Label>("render.matrix.status", "", ui::Font::Ui, "small", "ink-quiet");
     status.layout.width = ui::SizeRule::fraction();
     auto& grid = panel->body().emplace<OutputGrid>(std::move(rows), std::move(tracks),
-                                                   settings().find("matrix"), status);
+                                                   version_.ticked(Ticks::Matrix), status);
     grid.onChange = [this](const std::string& region, const std::string& track, bool checked) {
+        json::Value matrix = version_.ticked(Ticks::Matrix);
+        if (matrix.isNull()) matrix = json::Value::object();
         auto kept = json::Value::array();
-        if (const json::Value* matrix = settings().find("matrix"))
-            for (const auto& value : json::items(*matrix, region))
-                if (value.isString() && value.asString() != track) kept.push_back(value);
+        for (const auto& value : json::items(matrix, region))
+            if (value.asString() != track) kept.push_back(value);
         if (checked) kept.push_back(track);
-        settings_.set("matrix", region, kept.size() ? std::move(kept) : json::Value());
+        if (kept.size() > 0)
+            matrix[region] = std::move(kept);
+        else
+            matrix.asObject().erase(region);
+        version_.tick(Ticks::Matrix, matrix.size() > 0 ? std::move(matrix) : json::Value());
         edited();
     };
     auto& done =

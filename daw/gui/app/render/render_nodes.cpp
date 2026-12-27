@@ -21,8 +21,8 @@ std::string RenderSpan::duration() const {
     return "Length " + std::string(beats) + " beats · " + timeText(std::max(0., endSec - startSec));
 }
 
-RenderSpan renderSpan(const engine::EngineApp& app, const json::Value& settings) {
-    const auto& s = app.head();
+RenderSpan renderSpan(const engine::EngineApp& app, const model::Session& s,
+                      const json::Value& settings) {
     const auto& loop = app.transport().loop();
     const auto bounds = json::text(settings, "bounds", "project");
     double first = 0, last = model::lastItemBeat(s);
@@ -36,9 +36,14 @@ RenderSpan renderSpan(const engine::EngineApp& app, const json::Value& settings)
     return {first, last, s.timeMap->secondsAt(first), s.timeMap->secondsAt(last)};
 }
 
-RangeStrip::RangeStrip(const model::Session& s, double start, double end)
-    : Node("render.overview"), first_(start), last_(end) {
+RangeStrip::RangeStrip(const model::Session& s) : Node("render.overview") {
     layout.height = ui::SizeRule::fixed(72);
+    show(s);
+}
+
+void RangeStrip::show(const model::Session& s) {
+    lanes_.clear();
+    project_ = 0;
     std::map<model::Id, std::vector<Span>> tracks;
     for (const auto& e : s.items) {
         const auto& item = *e.value;
@@ -54,18 +59,17 @@ RangeStrip::RangeStrip(const model::Session& s, double start, double end)
                   [](const Span& a, const Span& b) { return a.start < b.start; });
         lanes_.push_back({s.tracks.find(id)->color, std::move(spans)});
     }
-    visible = !lanes_.empty();
-}
-
-void RangeStrip::setRange(double first, double last, bool current) {
-    const bool show = current && !lanes_.empty();
-    if (show == visible && first_ == first && last_ == last) return;
-    first_ = first;
-    last_ = last;
-    if (show != visible) {
-        visible = show;
+    if (visible == lanes_.empty()) {
+        visible = !lanes_.empty();
         relayout();
     }
+    invalidate();
+}
+
+void RangeStrip::setRange(double first, double last) {
+    if (first_ == first && last_ == last) return;
+    first_ = first;
+    last_ = last;
     invalidate();
 }
 

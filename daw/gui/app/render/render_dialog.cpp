@@ -3,6 +3,7 @@
 #include "render/render_dialog.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <tuple>
@@ -48,13 +49,7 @@ RenderDialog::~RenderDialog() = default;
 
 void RenderDialog::open() {
     if (page_) return;
-    performance_.open();
-    (void)load(json::Value::object());  // a refusal is on the red line
-    presetName_.clear();
-    versionChoice_ = "current";
-    regions_.reset();
-    performancePattern_.reset();
-    ask_ = false;
+    begin();
     followed_ = Clock::now();
     root_.openPopup(buildPage(), {}, ui::Placement::Center, [this] {
         page_ = body_ = resultsRow_ = nullptr;
@@ -68,6 +63,16 @@ void RenderDialog::open() {
     refreshPreview();
 }
 
+void RenderDialog::begin() {
+    project_ = app_.projectGeneration();
+    version_.open();
+    performance_.open();
+    (void)load(json::Value::object());  // a refusal is on the red line
+    presetName_.clear();
+    performancePattern_.reset();
+    ask_ = false;
+}
+
 void RenderDialog::close() {
     if (page_) root_.closePopup();
 }
@@ -75,6 +80,7 @@ void RenderDialog::close() {
 void RenderDialog::tick() {
     if (job_.running()) pollJob();
     if (!page_) return;
+    follow();
     // The note follows the launcher; the page stays, with the field being typed in.
     if (const bool held = performance_.clipsHeld() && !performs();
         clipsNote_ && clipsNote_->visible != held) {
@@ -114,6 +120,7 @@ Status RenderDialog::load(const json::Value& args, bool show) {
         return std::move(answer).error();
     }
     settings_.load(*answer, args.size() > 0);
+    settingsOf_ = app_.head().project;
     // The launcher's fields lost what was wrong in them with the others.
     if (plays() == Plays::Launcher) performance_.settle();
     return {};
@@ -121,23 +128,56 @@ Status RenderDialog::load(const json::Value& args, bool show) {
 
 void RenderDialog::edited(bool controls) {
     dirty_ = true;
+    aside_ = false;
     edited_ = Clock::now();
     if (controls) rebuild();
 }
 
 void RenderDialog::idsMoved(const NotedIds& ids) {
     if (!page_) return;  // opening reads the settings again
-    settings_.rename([&ids](model::Id id) { return ids.now(id); });
-    if (regions_) {
-        std::vector<std::string> here;
-        for (const std::string& region : *regions_)
-            if (const auto id = ids.now(*model::Id::parse(region))) here.push_back(id->str());
-        regions_ = std::move(here);
+    version_.rename([&ids](model::Id id) { return ids.now(id); });
+    (void)version_.follow();
+    restate(true);
+}
+
+void RenderDialog::follow() {
+    if (app_.projectGeneration() != project_) {
+        begin();
+        clearResults();  // their versions are the other project's
+        return relist();
     }
+    const RenderVersion::Moved moved = version_.follow();
+    bool settings = false;
+    if (const auto before = std::exchange(settingsOf_, app_.head().project);
+        before != settingsOf_ && before->render != settingsOf_->render)
+        if (const auto answer = commands_.tryRun("render.settings"))
+            settings = settings_.follow(*answer);
+    if (settings || moved == RenderVersion::Moved::Outline) return restate(true);
+    if (moved == RenderVersion::Moved::No) return;
+    if (auto* overview = dynamic_cast<RangeStrip*>(root_.find("render.overview")))
+        overview->show(shown());
+    restate(false);
+}
+
+void RenderDialog::restate(bool lists) {
+    const bool edits = dirty_ && !aside_;
+    if (lists)
+        relist();
+    else
+        edited();
+    aside_ = !edits;
+}
+
+void RenderDialog::relist() {
     const bool matrix = root_.find("render.matrix.panel") != nullptr;
     while (root_.find("render.matrix.panel")) root_.closePopup();
     edited(true);
-    if (matrix) openMatrix();  // its rows and columns are of the project as it opens
+    if (matrix) openMatrix();  // its rows and columns are those of when it opens
+}
+
+void RenderDialog::setVersion(const std::string& choice) {
+    version_.choose(choice);
+    edited(true);
 }
 
 void RenderDialog::setSource(Source source) {
@@ -175,7 +215,7 @@ void RenderDialog::setField(const std::string& id, const std::string& typed) {
             performancePattern_ = typed;
         edited();
     } else {
-        edited(settings_.type(id, typed, app_.head()));
+        edited(settings_.type(id, typed, shown()));
     }
     if (id == "render.pattern" && patternField_ && !typed.empty() && patternField_->text() != typed)
         patternField_->setText(typed);
@@ -204,15 +244,38 @@ const char* RenderDialog::command() const {
 }
 
 json::Value RenderDialog::renderArguments() const {
+    using Ticks = RenderVersion::Ticks;
     json::Value args = settings();
-    if (versionChoice_.starts_with("branch:"))
-        args["branch"] = versionChoice_.substr(7);
-    else if (versionChoice_.starts_with("version:"))
-        args["version"] = static_cast<std::int64_t>(std::stoll(versionChoice_.substr(8)));
-    if (regions_ && source() == Source::Regions) {
-        json::Value ids = json::Value::array();
-        for (const auto& id : *regions_) ids.push_back(id);
-        args["regions"] = std::move(ids);
+    const std::string& version = version_.choice();
+    if (version.starts_with("branch:"))
+        args["branch"] = version.substr(7);
+    else if (version.starts_with("version:"))
+        args["version"] = static_cast<std::int64_t>(std::stoll(version.substr(8)));
+    // What is left out the engine takes from the settings of the version that it renders. Those
+    // are others than the dialog's in another version, and once a member was taken out here.
+    const auto say = [&](const char* member, json::Value value) {
+        if (!args.find(member) && (!version_.isHead() || settings_.owns(member)))
+            args[member] = std::move(value);
+    };
+    const auto ticks = [&](json::Value& in, const char* member, Ticks of) {
+        in.asObject().erase(member);
+        if (json::Value ticked = version_.ticked(of); !ticked.isNull())
+            in[member] = std::move(ticked);
+    };
+    ticks(args, "masters", Ticks::Masters);
+    say("masters", json::Array{model::kMaster.str()});
+    ticks(args, "matrix", Ticks::Matrix);
+    say("matrix", json::Value::object());
+    if (json::Value* stems = args.asObject().find("stems")) ticks(*stems, "tracks", Ticks::Stems);
+    if (source() == Source::Regions) ticks(args, "regions", Ticks::Regions);
+    say("metadata", json::Value::object());
+    say("limit_true_peak_db", json::Value());
+    args["sample_rate"] = settings_.sampleRate().value_or(
+        static_cast<std::int64_t>(std::llround(shown().project->sampleRate)));
+    if (json::text(args, "bounds") == "custom") {
+        const RenderSpan span = renderSpan(app_, shown(), args);
+        say("start_beat", span.first);
+        if (span.last > 0) say("end_beat", span.last);
     }
     if (performs()) {
         // It renders a range of its own, once: the commands refuse bounds and
@@ -251,6 +314,7 @@ Status RenderDialog::writeSettings() {
 }
 
 bool RenderDialog::ready() {
+    follow();
     if (const auto wrong = problem()) {
         showRefusal(*wrong);
         return false;
@@ -260,6 +324,12 @@ bool RenderDialog::ready() {
         return false;
     }
     return true;
+}
+
+json::Value RenderDialog::presetSettings() const {
+    json::Value out = settings();
+    if (!settings_.sampleRate()) out.asObject().erase("sample_rate");
+    return out;
 }
 
 // ------------------------------------------------------------------ the lines
@@ -293,7 +363,8 @@ void RenderDialog::showRefusal(std::string text, bool ofPreview) {
 }
 
 void RenderDialog::setStatus(std::string text) {
-    statusText_ = views::objectNames(app_.head(), text);
+    statusOfPreview_ = false;
+    statusText_ = views::objectNames(shown(), text);
     if (status_) status_->setText(statusText_);
 }
 
@@ -351,8 +422,9 @@ Status RenderDialog::loadPreset(const std::string& name) {
 }
 
 Status RenderDialog::savePreset(const std::string& name) {
-    SUPPLE_TRY(commands_.tryRun("render.preset.save",
-                                json::Value::object({{"name", name}, {"settings", settings()}})));
+    SUPPLE_TRY(
+        commands_.tryRun("render.preset.save",
+                         json::Value::object({{"name", name}, {"settings", presetSettings()}})));
     presetName_ = name;
     rebuild();
     actionDone("saved preset " + name);
@@ -361,8 +433,9 @@ Status RenderDialog::savePreset(const std::string& name) {
 }
 
 Status RenderDialog::saveAsDefault() {
-    SUPPLE_TRY(commands_.tryRun(
-        "render.preset.save", json::Value::object({{"default", true}, {"settings", settings()}})));
+    SUPPLE_TRY(
+        commands_.tryRun("render.preset.save",
+                         json::Value::object({{"default", true}, {"settings", presetSettings()}})));
     actionDone("saved as your default");
     // It repairs a default that could not be read, which every other render
     // command reads: the presets are listed again, and so is the preview.
@@ -454,7 +527,10 @@ void RenderDialog::refreshPreview() {
     dirty_ = false;
     previewOfDefault_ = false;
     if (const auto wrong = problem()) return showRefusal(*wrong, true);
-    showRefusal("");
+    if (aside_ && !refusalOfPreview_)
+        previewRefusal_.clear();
+    else
+        showRefusal("");
     auto reply = commands_.tryRun("render.dry-run", dryRunArguments());
     previewed_ = Clock::now();
     if (reply) return showPreview(*reply);
@@ -475,15 +551,18 @@ void RenderDialog::showPreview(const json::Value& reply) {
     if (captureRange_) captureRange_->setText(performance_.rangeLine());
     if (asHeard_) asHeard_->setText(performance_.asHeard());
     if (root_.find("render.length")) {
-        const RenderSpan span = renderSpan(app_, settings());
+        const RenderSpan span = renderSpan(app_, shown(), settings());
         if (auto* overview = dynamic_cast<RangeStrip*>(root_.find("render.overview")))
-            overview->setRange(span.startSec, span.endSec, versionChoice_ == "current");
+            overview->setRange(span.startSec, span.endSec);
         for (const auto& [id, text] : {std::pair{"render.start.time", timeText(span.startSec)},
                                        {"render.end.time", timeText(span.endSec)},
                                        {"render.length", span.duration()}})
             if (auto* label = dynamic_cast<ui::Label*>(root_.find(id))) label->setText(text);
     }
-    setStatus(filesText(files.files));
+    if (!aside_ || statusOfPreview_ || (statusText_.empty() && refusalText_.empty())) {
+        setStatus(filesText(files.files));
+        statusOfPreview_ = true;
+    }
     if (renderButton_) renderButton_->setText("Render " + filesText(files.files));
     root_.damageAll();
 }
@@ -492,6 +571,7 @@ void RenderDialog::showPreview(const json::Value& reply) {
 
 void RenderDialog::run() {
     if (job_.running()) return showRefusal(kBusy);
+    follow();
     if (ask_) {
         if (const auto wrong = problem()) return showRefusal(*wrong);
         json::Value args = dryRunArguments();
@@ -616,6 +696,15 @@ void RenderDialog::showResults(const json::Value& reply, bool cancelled) {
     root_.damageAll();
 }
 
+void RenderDialog::clearResults() {
+    resultFiles_.clear();
+    results_.clear();
+    if (resultsBlock_) resultsBlock_->setText("");
+    if (!resultsRow_) return;
+    root_.releaseWithin(resultsRow_);
+    resultsRow_->clear();
+}
+
 void RenderDialog::openResultMenu(std::size_t index, const ui::Rect& anchor) {
     if (index >= results_.size()) return;
     const json::Value file = results_[index];
@@ -726,6 +815,9 @@ void RenderDialog::openQueue() {
             q.label.find(version) == std::string::npos)
             head.emplace<ui::Label>(prefix + ".version", version, ui::Font::Mono, "small",
                                     "ink-quiet");
+        if (q.branch != app_.versions().branch())
+            head.emplace<ui::Label>(prefix + ".branch", "Branch " + q.branch, ui::Font::Ui,
+                                    "caption", "ink-quiet");
         head.emplace<ui::Button>(
                 prefix + ".remove", "Remove " + q.id,
                 [this, id = q.id] { removeFromQueue(json::Value::object({{"id", id}}), false); })

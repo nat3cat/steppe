@@ -12,6 +12,7 @@
 #include <string>
 #include <utility>
 
+#include "render/render_version.h"
 #include "supple/engine/app.h"
 #include "supple/json/value.h"
 
@@ -21,7 +22,9 @@ class RenderPerformance {
   public:
     enum class Plays { Arrangement, Capture, Launcher };
 
-    explicit RenderPerformance(engine::EngineApp& app) : app_(app) {}
+    // `shown` is the version it is rendered on, whose bars it is written in.
+    RenderPerformance(engine::EngineApp& app, const RenderVersion& shown)
+        : app_(app), shown_(shown) {}
 
     // The choice is kept while the app runs; a capture that is gone gives the
     // arrangement again.
@@ -39,6 +42,8 @@ class RenderPerformance {
     bool follow();
     // A track plays a launcher clip, or holds one that stopped: not the arrangement.
     bool clipsHeld() const;
+    // The version that the capture which is chosen played on.
+    std::optional<std::uint64_t> playedOn() const;
     // The capture is still running, so its range grows.
     bool growing() const { return capture_ && capture_->running; }
 
@@ -48,6 +53,7 @@ class RenderPerformance {
     void type(const std::string& id, const std::string& text);
     std::string shown(const std::string& id, std::string value) const;
     std::optional<std::string> problem() const;
+    void retime();  // as RenderSettings::retime()
     // The default again when the range is incomplete or out of order: from the
     // playhead's bar for the longest clip playing, in whole bars (four when
     // none plays).
@@ -96,6 +102,7 @@ class RenderPerformance {
     void defaultRange();
 
     engine::EngineApp& app_;
+    const RenderVersion& shown_;
     Plays plays_ = Plays::Arrangement;
     std::optional<double> start_, end_;
     std::map<std::string, std::string> typed_, problems_;

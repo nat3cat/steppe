@@ -4,6 +4,7 @@
 // footer with the files and the commands.
 #include <algorithm>
 #include <cstdio>
+#include <limits>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -28,6 +29,7 @@ namespace supple::gui {
 namespace {
 
 using ui::Choice;
+using Ticks = RenderVersion::Ticks;
 
 std::string compact(double v) {
     char text[32];
@@ -55,6 +57,16 @@ json::Value listOf(const std::vector<std::string>& texts) {
     json::Value out = json::Value::array();
     for (const auto& text : texts) out.push_back(text);
     return out;
+}
+
+// What is ticked, or what is by default.
+std::vector<std::string> listed(const json::Value& ticked, const std::vector<std::string>& usual) {
+    return ticked.isArray() ? strings(ticked.asArray()) : usual;
+}
+
+// "v12  Add track", as the history lists it.
+std::string versionName(const model::Version& v) {
+    return "v" + std::to_string(v.id) + "  " + (v.txn.label.empty() ? "(edit)" : v.txn.label);
 }
 
 void quietNote(ui::Node& parent, const std::string& id, const std::string& text) {
@@ -97,8 +109,26 @@ std::unique_ptr<ui::Node> RenderDialog::buildPage() {
 }
 
 void RenderDialog::rebuild() {
+    version_.play(performs() ? performance_.playedOn() : std::nullopt);
+    if (const auto& bars = shown().timeMap; bars != bars_) {
+        bars_ = bars;
+        settings_.retime(shown());
+        performance_.retime();
+    }
     if (!body_) return;
     const float scrolled = scroll_->scroll();
+    // The keyboard and what was folded open stay.
+    std::string keyboard;
+    std::pair<std::size_t, std::size_t> selection;
+    for (const ui::Node* at = root_.focused(); at; at = at->parent())
+        if (at == body_) keyboard = root_.focused()->id();
+    if (const auto* field = dynamic_cast<const ui::TextField*>(root_.focused()))
+        selection = field->selection();
+    std::vector<std::string> open;
+    for (const char* id : {"render.loudness", "render.processing", "render.metadata"})
+        if (const auto* fold = dynamic_cast<const ui::FoldSection*>(body_->find(id));
+            fold && fold->isOpen())
+            open.push_back(id);
     root_.releaseWithin(body_);
     body_->clear();
     patternField_ = nullptr;
@@ -112,6 +142,14 @@ void RenderDialog::rebuild() {
     buildProcessing(columns.encoding());
     buildMetadata(columns.encoding());
     buildAfter(columns.encoding());
+    for (const std::string& id : open)
+        if (auto* fold = dynamic_cast<ui::FoldSection*>(body_->find(id))) fold->setOpen(true);
+    if (ui::Node* control = keyboard.empty() ? nullptr : body_->find(keyboard);
+        control && control->enabled) {
+        root_.focus(control);
+        if (auto* field = dynamic_cast<ui::TextField*>(control))
+            field->select(selection.first, selection.second);
+    }
     showFolder();
     refreshQueueButton();
     root_.relayout();
@@ -179,32 +217,40 @@ void RenderDialog::buildVersion(ui::Node& row) {
                                "caption", "ink");
         return;
     }
-    std::vector<Choice> versions{{"current", "Current"}};
-    for (const auto& name : app_.versions().branches())
-        if (name != app_.versions().branch())
-            versions.push_back({"branch:" + name, "Branch " + name});
-    if (versionChoice_.starts_with("version:"))
-        versions.push_back({versionChoice_, "Version " + versionChoice_.substr(8)});
-    versions.push_back({"earlier", "Earlier version…"});
-    auto& version = row.emplace<ui::Dropdown>("render.version", versions, versionChoice_);
+    const auto& versions = app_.versions();
+    const auto branches = versions.branches();
+    const std::string& chosen = version_.choice();
+    std::vector<Choice> choices{
+        {"current", branches.size() > 1 ? "Current (" + versions.branch() + ")" : "Current"}};
+    for (const auto& name : branches)
+        if (const std::string choice = "branch:" + name;
+            name != versions.branch() || choice == chosen)
+            choices.push_back({choice, "Branch " + name});
+    if (chosen.starts_with("version:")) {
+        const std::string name = versionName(*versions.version(shown().version));
+        choices.push_back({chosen, version_.wasBranch().empty()
+                                       ? name
+                                       : "Branch " + version_.wasBranch() + ", deleted: " + name});
+    }
+    choices.push_back({"earlier", "Earlier version…"});
+    auto& version = row.emplace<ui::Dropdown>("render.version", std::move(choices), chosen);
     version.layout.width = ui::SizeRule::fraction();
     version.onChange = [this](const std::string& v) {
         if (v == "earlier") return chooseVersion();
-        versionChoice_ = v;
-        edited();
+        setVersion(v);
     };
 }
 
 void RenderDialog::chooseVersion() {
     std::vector<ui::MenuItem> items;
-    if (const auto history = commands_.tryRun("history.list"))
-        for (const auto& v : json::items(*history, "versions")) {
-            const std::string n = std::to_string(json::integer(v, "version"));
-            items.push_back({.label = "v" + n + "  " + json::text(v, "label"), .run = [this, n] {
-                                 versionChoice_ = "version:" + n;
-                                 edited(true);
-                             }});
-        }
+    for (const model::Version* v :
+         app_.versions().history(std::numeric_limits<std::size_t>::max())) {
+        if (v->id == app_.head().version) continue;
+        const std::string choice = "version:" + std::to_string(v->id);
+        items.push_back({.label = versionName(*v),
+                         .run = [this, choice] { setVersion(choice); },
+                         .checked = choice == version_.choice()});
+    }
     if (items.empty()) items.push_back({.label = "No earlier versions", .enabled = false});
     rebuild();  // the dropdown shows the choice again until one is made
     if (const auto* anchor = root_.find("render.version"))
@@ -239,41 +285,40 @@ void RenderDialog::buildPlays(ui::Node& body) {
 
 // Several masters (ADR-0056): which of them the mix renders, a file each.
 void RenderDialog::buildMasters(ui::Node& body) {
-    const model::Session& s = app_.head();
+    const model::Session& s = shown();
     if (s.project->masters.size() <= 1) return;
     std::vector<Choice> masters;
     for (model::Id id : s.project->masters) masters.push_back({id.str(), views::objectName(s, id)});
-    std::vector<std::string> on = strings(json::items(settings(), "masters"));
-    std::erase_if(on, [&](const std::string& id) {
-        return std::ranges::find(masters, id, &Choice::value) == masters.end();
-    });
-    if (on.empty()) on.push_back(model::kMaster.str());
+    const std::vector<std::string> usual{model::kMaster.str()};
     auto& list = body.emplace<ui::Checklist>("render.masters");
-    list.setItems(masters, on);
-    list.onChange = [this](const std::vector<std::string>& checked) {
-        // None checked, or the main master alone: the default.
-        const bool main =
-            checked.empty() || checked == std::vector<std::string>{model::kMaster.str()};
-        settings_.set("masters", main ? json::Value() : listOf(checked));
+    list.setItems(masters, listed(version_.ticked(Ticks::Masters), usual));
+    list.onChange = [this, usual](const std::vector<std::string>& checked) {
+        // None checked is the main master too.
+        version_.tick(Ticks::Masters,
+                      checked.empty() || checked == usual ? json::Value() : listOf(checked));
         edited(checked.empty());
     };
 }
 
 void RenderDialog::buildStems(ui::Node& body) {
-    const model::Session& s = app_.head();
+    const model::Session& s = shown();
     const json::Value& stems = member(settings(), "stems");
     std::vector<Choice> tracks;
-    std::vector<std::string> on;
+    std::vector<std::string> usual;
+    const auto add = [&](model::Id id) { tracks.push_back({id.str(), views::objectName(s, id)}); };
     for (const auto& e : s.tracks)
         if (e.value->parent == model::kMaster) {
-            tracks.push_back({e.id.str(), views::objectName(s, e.id)});
-            on.push_back(e.id.str());
+            add(e.id);
+            usual.push_back(e.id.str());
         }
-    if (stems.find("tracks")) on = strings(json::items(stems, "tracks"));
+    // The settings may name one inside a folder or on another master too.
+    const std::vector<std::string> on = listed(version_.ticked(Ticks::Stems), usual);
+    for (const std::string& id : on)
+        if (std::ranges::find(usual, id) == usual.end()) add(*model::Id::parse(id));
     auto& list = body.emplace<ui::Checklist>("render.stems.tracks");
     list.setItems(tracks, on);
-    list.onChange = [this, all = tracks.size()](const std::vector<std::string>& checked) {
-        settings_.set("stems", "tracks", checked.size() == all ? json::Value() : listOf(checked));
+    list.onChange = [this, usual](const std::vector<std::string>& checked) {
+        version_.tick(Ticks::Stems, checked == usual ? json::Value() : listOf(checked));
         edited();
     };
     auto& line = body.emplace<SettingPair>("render.stems.row", 362);
@@ -301,21 +346,17 @@ void RenderDialog::buildStems(ui::Node& body) {
 }
 
 void RenderDialog::buildRegions(ui::Node& body) {
-    const model::Session& s = app_.head();
+    const model::Session& s = shown();
     std::vector<Choice> regions;
-    std::vector<std::string> on;
+    std::vector<std::string> all;
     for (const auto& e : s.regions) {
         regions.push_back({e.id.str(), views::objectName(s, e.id)});
-        if (!regions_ || std::ranges::find(*regions_, e.id.str()) != regions_->end())
-            on.push_back(e.id.str());
+        all.push_back(e.id.str());
     }
     auto& list = body.emplace<ui::Checklist>("render.regions.list");
-    list.setItems(regions, on);
-    list.onChange = [this, all = regions.size()](const std::vector<std::string>& checked) {
-        if (checked.size() == all)
-            regions_.reset();
-        else
-            regions_ = checked;
+    list.setItems(regions, listed(version_.ticked(Ticks::Regions), all));
+    list.onChange = [this, all](const std::vector<std::string>& checked) {
+        version_.tick(Ticks::Regions, checked == all ? json::Value() : listOf(checked));
         edited();
     };
     auto& row = renderRow(body, "render.regions.row");
@@ -328,7 +369,7 @@ void RenderDialog::buildRegions(ui::Node& body) {
     row.emplace<ui::Button>("render.matrix", "Matrix…", [this] { openMatrix(); }).icon =
         ui::Icon::Grid;
     std::size_t cells = 0;
-    if (const json::Value& matrix = member(settings(), "matrix"); matrix.isObject())
+    if (const json::Value matrix = version_.ticked(Ticks::Matrix); matrix.isObject())
         for (const auto& [region, tracks] : matrix.asObject()) cells += tracks.size();
     quietNote(row, "render.matrix.note",
               cells ? std::to_string(cells) + (cells == 1 ? " track chosen" : " tracks chosen") +
@@ -366,8 +407,9 @@ void RenderDialog::buildRange(ui::Node& body) {
         edited();
     };
     if (performs()) return;
-    auto& length = row.emplace<ui::Label>("render.length", renderSpan(app_, settings()).duration(),
-                                          ui::Font::Ui, "caption", "ink-quiet");
+    auto& length =
+        row.emplace<ui::Label>("render.length", renderSpan(app_, shown(), settings()).duration(),
+                               ui::Font::Ui, "caption", "ink-quiet");
     length.align = ui::kRight | ui::kMiddle;
     length.layout.width = ui::SizeRule::fraction();
 }
@@ -390,10 +432,10 @@ void RenderDialog::buildBounds(ui::Node& body) {
         settings_.set("bounds", v);
         edited(true);
     };
-    const model::Session& s = app_.head();
-    const RenderSpan span = renderSpan(app_, settings());
-    if (source() != Source::Regions && versionChoice_ == "current")
-        body.emplace<RangeStrip>(s, span.startSec, span.endSec);
+    const model::Session& s = shown();
+    const RenderSpan span = renderSpan(app_, s, settings());
+    if (source() != Source::Regions)
+        body.emplace<RangeStrip>(s).setRange(span.startSec, span.endSec);
     // Bars and beats in the field, as the transport writes them and as they
     // are typed back; the time beside it.
     const bool custom = bounds == "custom";
@@ -422,7 +464,7 @@ void RenderDialog::buildPerformanceRange(ui::Node& body) {
                                             heard == "As heard" ? "ink" : "ink-quiet");
         return;
     }
-    const time::TimeMap& tm = *app_.head().timeMap;
+    const time::TimeMap& tm = *shown().timeMap;
     for (const auto& [name, label, beat] :
          {std::tuple{"render.perf.start", "Start", performance_.start()},
           std::tuple{"render.perf.end", "End", performance_.end()}}) {
@@ -598,11 +640,10 @@ void RenderDialog::buildRates(ui::Node& body) {
         suffix.onChange = [this](const std::string& t) { setField("render.suffix", t); };
         return;
     }
-    const auto project = static_cast<std::int64_t>(app_.head().project->sampleRate);
-    const std::int64_t rate = json::integer(settings(), "sample_rate", project);
-    const bool own = settings_.owns("sample_rate") && rate != project;
-    rateField("render.sample_rate", own ? rate : 0, "Project (" + std::to_string(project) + ")",
-              170);
+    const auto project = static_cast<std::int64_t>(shown().project->sampleRate);
+    const std::int64_t rate = settings_.sampleRate().value_or(project);
+    rateField("render.sample_rate", rate != project ? rate : 0,
+              "Project (" + std::to_string(project) + ")", 170);
     renderCaption(line.second, "render.channels.label", "Channels", 56);
     std::vector<Choice> widths{{"2", "Stereo"}, {"1", "Mono"}};
     if (source() == Source::Stems) widths.push_back({"track", "Mono tracks as mono"});
