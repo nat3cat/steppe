@@ -180,6 +180,66 @@ TEST_CASE("a port hears no seam where one piece of a split item has an instrumen
             }
 }
 
+TEST_CASE("the sends of a track hear a launched clip that has an instrument of its own" *
+          doctest::description("rt")) {
+    using namespace clip_player_test;
+    for (const double rate : {1.0, 1.25})
+        for (const bool behind : {false, true}) {  // the send: from behind the track's effects
+            CAPTURE(rate);
+            CAPTURE(behind);
+            clip_player_test::Project p;
+            p.run("track.add", R"({"name": "Synth"})");
+            p.run("fx.add", R"({"track": "tr_2", "plugin": "com.suppleaudio.test.midi-state"})");
+            auto send = j(R"({"from": "tr_1", "to": "tr_2", "midi": {}})");
+            if (behind) send["tap"] = "post_fader";
+            p.runArgs("route.add", send);
+            // Notes and controllers on one side, the one that a live run keeps.
+            p.run("track.set", R"({"track": "tr_2", "pan_mode": "width", "width": 0})");
+            p.run("item.add", R"({"track": "tr_1", "position": 0, "length": 16, "notation":
+                "voice a; 1: C4:w | D4:w | E4:w | F4:w\nlane cc sustain ch 1\n1.1 127; 4.4 0"})");
+            p.run("clip.add", R"({"track": "tr_1", "scene": "sc_1", "notation":
+                "voice a; 1: E4:q G4:q r:q B4:q\nlane cc sustain ch 1\n1.2 127; 1.4 0"})");
+            p.run("clip.set", R"({"clip": "cl_1", "gain_db": -6})");
+            if (rate != 1)
+                p.run("transport.playrate.set", R"({"rate": 1.25, "preserve_pitch": false})");
+            const std::vector<Step> steps{
+                {250, {request("tr_1", "cl_1")}, model::LaunchQuantize::Beat},
+                {900, {backTo("tr_1")}, model::LaunchQuantize::Beat}};
+            constexpr std::int64_t kFrames = 4 * 48000;
+            const auto played = [&](const EngineOptions& options) {
+                auto live =
+                    playLive(p.app->head(), p.app->projectDir(), options, 128, kFrames, steps);
+                CHECK(live.log.size() == 2);
+                return live;
+            };
+            const model::Session plain = p.app->head();
+            const std::vector<LaunchLogEntry> log = played(kInCallback).log;
+            const auto wanted = stem(plain, id("tr_2"), 0, 4, log);
+            // An instrument that is as good as silent: only the send's is heard.
+            auto own = j(R"({"plugin": "com.suppleaudio.test.midi-state"})");
+            own["take"] = takeOf(p, "cl_1");
+            p.runArgs("fx.add", own);
+            auto off = j(R"({"plugin": "com.suppleaudio.test.gain", "patch": {"schema":
+                "supple.test-gain-patch/1.0", "params": {"gain": -60}}})");
+            off["take"] = takeOf(p, "cl_1");
+            p.runArgs("fx.add", off);
+            CHECK((stem(p.app->head(), id("tr_2"), 0, 4, log) == wanted));
+            for (const EngineOptions& options : kBothExecutors) {
+                const Live got = played(options);
+                auto pool = makePool();
+                const auto want = requireValue(renderOffline(
+                    plain, pool, {.startSeconds = 0, .endSeconds = 4 * rate, .launches = got.log}));
+                std::int64_t i = 0;
+                while (i < kFrames - got.latency &&
+                       std::abs(got.left[std::size_t(i + got.latency)] -
+                                want.audio.channels[0][std::size_t(i)]) < 1e-6f)
+                    ++i;
+                CAPTURE(options.anticipative);
+                CHECK(i == kFrames - got.latency);
+            }
+        }
+}
+
 TEST_CASE("a clip with its own instrument leaves the arrangement's notes to the track's") {
     using namespace clip_player_test;
     clip_player_test::Project p;

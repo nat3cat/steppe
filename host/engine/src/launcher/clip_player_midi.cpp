@@ -11,6 +11,7 @@
 #include "playback/plan_events.h"
 #include "playrate/rate_sources.h"
 #include "rack/rack_process.h"
+#include "supple/model/note_gain.h"
 
 namespace supple::engine::detail {
 
@@ -33,6 +34,37 @@ void followEvent(const Plan& p, const ClipPlayer& pl, const ClipEvent& ce, doubl
 
 bool playsNotes(const ClipPlayer* pl) SUPPLE_RT {
     return pl && pl->midi && !pl->muted && !pl->events.empty() && pl->periodBeats > 0;
+}
+
+// The player of a node's launched clip.
+const ClipPlayer* launchedPlayer(const Node& n) SUPPLE_RT {
+    const LaunchState& L = n.launch.now;
+    return L.kind == LaunchState::Kind::Clip && L.player >= 0
+               ? &n.players[static_cast<std::size_t>(L.player)]
+               : nullptr;
+}
+
+// The notes of `n`'s clip `pl` in `events` from `first` on, as the track's sends hear them.
+template <class Events, class EventOf>
+void strikeForSends(const Node& n, const ClipPlayer* pl, Events& events, std::size_t first,
+                    EventOf&& eventOf) SUPPLE_RT {
+    if (!pl || !pl->ownInstrument || pl->sentGain == 1) return;
+    std::size_t kept = first;
+    for (std::size_t i = first; i < events.size(); ++i) {
+        host::Event& e = eventOf(events[i]);
+        // (Of a silent clip only what an edit has silenced ends.)
+        if (pl->sentGain == 0 && e.noteId >= 0 &&
+            (e.kind == host::Event::Kind::NoteOn ||
+             n.midiInput[static_cast<std::size_t>(e.noteId)] < 0))
+            continue;
+        if (e.kind == host::Event::Kind::NoteOn) {
+            e.velocity =
+                model::noteStrength(static_cast<int>(std::lround(e.velocity * 127)), pl->sentGain);
+        }
+        if (kept != i) events[kept] = events[i];
+        ++kept;
+    }
+    events.resize(kept);
 }
 
 const ChaseIndex kNothing;
@@ -250,35 +282,28 @@ void rateClipMidi(const Plan& p, const PlayrateTimeline& tl, const ClipPlayer* p
 
 void rateLaunchMidi(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames) SUPPLE_RT {
     const LaunchState& L = n.launch.now;
-    const ClipPlayer* pl = nullptr;
-    if (L.kind == LaunchState::Kind::Clip && L.player >= 0) {
-        pl = &n.players[static_cast<std::size_t>(L.player)];
-        // An instrument in its take chain plays its notes there.
-        if (pl->chain >= 0 && n.takeChains[static_cast<std::size_t>(pl->chain)].noteTarget >= 0)
-            pl = nullptr;
-    }
+    const ClipPlayer* const pl = launchedPlayer(n);
     const PlayrateTimeline& tl = *p.timelines[n.live ? 1 : 0];
     const std::int64_t dev0 = pos - n.timelineShift;
     const ClipWindow from = n.launch.fresh  ? ClipWindow::Anchor
                             : n.chasing.due ? ClipWindow::Here
                                             : ClipWindow::After;
     n.launch.fresh = false;
+    auto& events = n.midiStage.blockEvents;
+    const std::size_t before = events.size();
     rateClipMidi(p, tl, pl, L, dev0, frames, tl.cycle(tl.phase(dev0)), from, n.midiStage,
                  n.chasing);
+    strikeForSends(n, pl, events, before,
+                   [](host::Event& e) SUPPLE_RT -> host::Event& { return e; });
 }
 
 void launchMidi(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames) SUPPLE_RT {
     const LaunchState& L = n.launch.now;
     if (L.kind == LaunchState::Kind::Arrangement) return;
-    const ClipPlayer* pl = nullptr;
-    if (L.kind == LaunchState::Kind::Clip && L.player >= 0) {
-        pl = &n.players[static_cast<std::size_t>(L.player)];
-        // An instrument in its take chain plays its notes there (clipChainMidi).
-        if (pl->chain >= 0 && n.takeChains[static_cast<std::size_t>(pl->chain)].noteTarget >= 0)
-            pl = nullptr;
-    }
+    const ClipPlayer* const pl = launchedPlayer(n);
+    auto& target = n.midiStage.blockEvents;
+    const std::size_t before = target.size();
     const auto send = [&](const host::Event& e) SUPPLE_RT {
-        auto& target = n.midiStage.blockEvents;
         if (target.size() == target.capacity()) return;  // never allocate here
         target.push_back(e);
         n.chasing.hear(e);
@@ -288,6 +313,8 @@ void launchMidi(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames) SUPPLE
         startClip(p, pl, L, L.unanchored && !(pl && pl->once), double(song), double(song),
                   n.launch.fresh, 0, n.chasing, send);
     if (pl) clipMidi(p, *pl, L, song, frames, send);
+    strikeForSends(n, pl, target, before,
+                   [](host::Event& e) SUPPLE_RT -> host::Event& { return e; });
 }
 
 namespace {
@@ -332,9 +359,11 @@ void clipPast(const Plan& p, const Node& n, double song, StreamPast& past) SUPPL
     const LaunchState& L = n.launch.now;
     if (L.kind != LaunchState::Kind::Clip || L.player < 0) return;
     pastAtLaunch(n, L, n.timelineShift, past);
-    const ClipPlayer& pl = n.players[static_cast<std::size_t>(L.player)];
-    if (pl.chain >= 0 && n.takeChains[static_cast<std::size_t>(pl.chain)].noteTarget >= 0) return;
-    playerPast(p, pl, L, song, past);
+    const ClipPlayer* const pl = launchedPlayer(n);
+    const std::size_t before = past.held.size();
+    playerPast(p, *pl, L, song, past);
+    strikeForSends(n, pl, past.held, before,
+                   [](StreamPast::Held& h) SUPPLE_RT -> host::Event& { return h.event; });
 }
 
 void clipPast(const Plan& p, const Node& n, const NotesFeed& feed, double song,

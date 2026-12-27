@@ -235,14 +235,24 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
                 take && take->source && take->source->kind == model::Kind::Midi
                     ? s.midi.find(*take->source)
                     : nullptr;
-            // An instrument in its take's chain is given the gain after the chain.
-            const bool own =
+            pl.ownInstrument =
                 std::any_of(n.takeChains.begin(), n.takeChains.end(), [&](const TakeChain& tc) {
                     return tc.clipChain && tc.item == id && tc.noteTarget >= 0;
                 });
-            if (src)
-                midiEvents(pl, s, clip, id, *take, *src,
-                           own ? 1 : model::noteGain(clip.gainDb, *take), sample, nextId);
+            if (src) {
+                const double gain = model::noteGain(clip.gainDb, *take);
+                if (pl.ownInstrument) pl.sentGain = gain;
+                midiEvents(pl, s, clip, id, *take, *src, pl.ownInstrument ? 1 : gain, sample,
+                           nextId);
+            }
+            if (pl.ownInstrument) {
+                n.midiTakeSources.resize(static_cast<std::size_t>(nextId));
+                for (ClipEvent& e : pl.events)
+                    if (e.event.noteId < 0)
+                        e.event.noteId = kSendsController;
+                    else
+                        n.midiTakeSources[static_cast<std::size_t>(e.event.noteId)] = true;
+            }
             pl.chase = chaseIndexOf(pl.events);
             // Following live: what placement would follow, by tables within the
             // budget, else by its key, else as written.
