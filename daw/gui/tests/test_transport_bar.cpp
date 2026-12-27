@@ -20,6 +20,7 @@
 #include "shell/ui_persistence.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
+#include "supple/base/sleep.h"
 #include "supple/engine/app.h"
 #include "supple/engine/dummy_backend.h"
 #include "supple/json/parse.h"
@@ -818,6 +819,69 @@ TEST_CASE("the record key and button punch in and out while the song plays") {
         CHECK(record->hint == usual);
         CHECK(a.app->head().items.size() == takes);
     }
+    a.root->setContent(std::make_unique<ui::Node>("detached"));
+    a.app->stopEngine();
+}
+
+TEST_CASE("the record button shows that a recording waits for a new tempo's audio") {
+    engine::DummyBackend backend(
+        {.mode = engine::DummyBackend::Mode::Manual,
+         .input = [](float* const*, std::uint32_t, std::uint32_t, std::int64_t) {}});
+    App a;
+    REQUIRE(a.ok);
+    gui::TransportBar bar(*a.actions, *a.root);
+    a.root->setContent(bar.build());
+    a.exec("track.add", R"({"name": "Voice"})");
+    a.exec("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1]})");
+    a.exec("track.add", R"({"name": "Loop"})");
+    audio::AudioData tone;
+    tone.sampleRate = 48000;
+    tone.channels.assign(1, std::vector<float>(96000, .1f));
+    const auto file = a.dir / "tone.wav";
+    REQUIRE(audio::writeWav(file, tone));
+    REQUIRE(a.exec("item.add",
+                   R"({"track":"tr_2","position":0,"audio_file":")" + file.generic_string() + "\"}")
+                .isObject());
+    REQUIRE(a.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
+                               {.anticipative = false}));
+    const auto audioArrives = [&] {
+        while (a.app->preparingAudio()) {
+            a.app->tick();
+            sleepFor(std::chrono::milliseconds(1));
+        }
+    };
+    audioArrives();
+    auto* record = a.root->find("transport.record");
+    REQUIRE(record);
+    auto state = [&] {
+        bar.sync();
+        a.root->frame(false);
+        return *a.app->transport().state();
+    };
+    state();
+    const ui::Hint usual = record->hint;
+    double bpm = 60;
+    const auto waits = [&] {
+        REQUIRE(a.exec("tempo.set", R"({"audio": "stretch", "points": [{"beat": 0, "bpm": )" +
+                                        std::to_string(bpm += 10) + "}]}")
+                    .isObject());
+        REQUIRE(a.root->click("transport.record"));
+        CHECK(state().waitingForAudio);
+        CHECK(record->valueText() == "wait");
+        CHECK(record->hint.name.find("audio is ready") != std::string::npos);
+    };
+    waits();
+    REQUIRE(a.root->click("transport.record"));  // given up
+    CHECK_FALSE(state().recording);
+    CHECK(record->valueText() == "rec");
+    CHECK(record->hint == usual);
+    audioArrives();
+    CHECK_FALSE(state().recording);
+    waits();
+    audioArrives();
+    CHECK(state().recording);
+    CHECK_FALSE(state().waitingForAudio);
+    CHECK(record->valueText() == "rec");
     a.root->setContent(std::make_unique<ui::Node>("detached"));
     a.app->stopEngine();
 }

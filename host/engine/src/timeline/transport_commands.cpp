@@ -25,6 +25,9 @@ schema::Schema<TransportInfo> transportSchema() {
         .field("waiting_for_sync", &TransportInfo::waitingForSync,
                schema::boolean().doc("a recording is armed and begins as the machine that is "
                                      "followed (sync.set) starts"))
+        .field("waiting_for_audio", &TransportInfo::waitingForAudio,
+               schema::boolean().doc("a recording is asked for and begins once the audio of the "
+                                     "new tempo is prepared (engine.status preparing_audio)"))
         .field("seconds", &TransportInfo::seconds)
         .field("beat", &TransportInfo::beat)
         .field("sample", &TransportInfo::sample)
@@ -55,7 +58,7 @@ Command<NoArgs, TransportInfo> playback(const char* name, const char* summary,
                    j(std::string("{") + after +
                      R"(, "seconds": "<any>", "beat": "<any>", "sample": "<any>",)"
                      R"( "loop": "<any>", "punch": "<any>", "counting_in": false,)"
-                     R"( "waiting_for_sync": false})"),
+                     R"( "waiting_for_sync": false, "waiting_for_audio": false})"),
                    fixture}};
     c.run = [perform](const NoArgs&, Context& ctx) -> Result<TransportInfo> {
         return (app(ctx).transport().*perform)();
@@ -99,9 +102,13 @@ void addRecord(cmd::Registry& registry) {
         "While sync.set follows a machine that stands still, the recording "
         "waits for it (waiting_for_sync) and begins with the song as that machine starts, "
         "with the tracks armed then: transport.play begins it at once, transport.stop gives it "
-        "up and leaves nothing.";
-    c.errors.push_back({"record.running", "a recording runs, or waits for the followed machine",
+        "up and leaves nothing. After a change of tempo whose stretched audio is still being "
+        "prepared it waits for that (waiting_for_audio) and then begins by itself, where the song "
+        "stands or plays, so that the take lies on its beats in the new tempo.";
+    c.errors.push_back({"record.running", "a recording runs, or waits to begin",
                         "transport.record.stop or transport.stop ends it"});
+    c.errors.push_back({"record.tempo", "the audio of the new tempo can't be prepared",
+                        "put right what engine.status names, or undo the change of tempo"});
     c.errors.push_back({"record.rack_input",
                         "the loaded plan has no armed rack input for the target",
                         "select an Out with track.set {record_rack, armed: true} and load "
@@ -119,7 +126,7 @@ void addRecord(cmd::Registry& registry) {
     stop.description =
         "The takes are committed as transport.stop does it, and transport.record begins the next "
         "recording. During the count-in before a recording it stops the transport, and a recording "
-        "that waits for a followed machine is given up.";
+        "that waits to begin is given up.";
     stop.errors.push_back(
         {"record.stopped", "nothing is being recorded", "transport.record begins a recording"});
     addChecked(registry, std::move(stop));
@@ -176,7 +183,8 @@ void addSeek(cmd::Registry& registry) {
     c.examples = {
         {"To bar 2 (120 BPM, 4/4)", j(R"({"bar": 2})"),
          j(R"({"playing": false, "recording": false, "seconds": 2.0, "beat": 4.0, "sample": 96000,
-                "loop": "<any>", "punch": "<any>", "counting_in": false, "waiting_for_sync": false})"),
+                "loop": "<any>", "punch": "<any>", "counting_in": false, "waiting_for_sync": false,
+                "waiting_for_audio": false})"),
          "engine_running"}};
     c.run = seek;
     addChecked(registry, std::move(c));
@@ -193,7 +201,7 @@ void addGet(cmd::Registry& registry) {
          j(R"({"playing": false, "recording": false, "seconds": 0.0, "beat": 0.0, "sample": 0,
                 "loop": {"enabled": false, "start_seconds": 0.0, "end_seconds": 0.0},
                 "punch": {"enabled": false, "start_seconds": 0.0, "end_seconds": 0.0},
-                "counting_in": false, "waiting_for_sync": false})"),
+                "counting_in": false, "waiting_for_sync": false, "waiting_for_audio": false})"),
          "engine_running"}};
     c.run = [](const NoArgs&, Context& ctx) -> Result<TransportInfo> {
         return app(ctx).transport().state();

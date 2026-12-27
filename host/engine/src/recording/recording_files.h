@@ -183,6 +183,7 @@ Result<RecordingInfo> readPlacement(const std::filesystem::path& wav,
 // Why no second recording starts.
 Error alreadyRecording();
 Error notRecording();
+Error nothingArmed();
 // Why a take stops where its segment ring overflowed.
 Error segmentOverflowError();
 

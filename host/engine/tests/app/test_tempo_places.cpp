@@ -31,9 +31,10 @@ struct Places : AppRig {
     bool ahead = false;
     ~Places() { app->stopEngine(); }
 
-    void start(const EngineOptions& options = kExecutors[0]) {
+    void start(const EngineOptions& options = kExecutors[0], std::uint32_t inputs = 0) {
         ahead = options.anticipative;
-        REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = kBlock}, options));
+        REQUIRE(app->startEngine(
+            backend, {.sampleRate = 48000, .blockSize = kBlock, .inputs = inputs}, options));
     }
     void cycles(std::int64_t left) {
         while (left > 0) {
@@ -83,9 +84,57 @@ struct Places : AppRig {
             app->tick();
             supple::sleepFor(std::chrono::milliseconds(1));
         }
+        stretched(bpm);
+    }
+    void stretched(double bpm) {
         run("tempo.set",
             R"({"audio": "stretch", "points": [{"beat": 0, "bpm": )" + std::to_string(bpm) + "}]}");
         REQUIRE(app->preparingAudio());
+    }
+    // ... until the tick that brings it in, in which nothing plays.
+    void audioArrives() {
+        while (app->preparingAudio()) {
+            app->tick();
+            supple::sleepFor(std::chrono::milliseconds(1));
+        }
+    }
+    static bool is(const json::Value& state, const char* what) {
+        const json::Value* value = state.find(what);
+        return value && value->asBool();
+    }
+    bool is(const char* what) { return is(run("transport.get"), what); }
+    // tr_1 armed for the device's input.
+    void arm(const EngineOptions& options) {
+        run("track.add", R"({"name": "Vocal"})");
+        run("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1]})");
+        start(options, 1);
+    }
+    // ... at beat 8 of a song at 120, and a new tempo that waits; `plays` for a second by then.
+    void vocal(const EngineOptions& options, bool plays, double bpm = 60) {
+        arm(options);
+        run("transport.seek", plays ? R"({"beat": 6})" : R"({"beat": 8})");
+        if (plays) run("transport.play");
+        if (plays) play(1);
+        waitingTempo(bpm);
+        CHECK(beat() == doctest::Approx(8));
+    }
+    std::vector<std::string> errors() {
+        std::vector<std::string> codes;
+        for (const auto& [topic, payload] : app->takeEvents())
+            if (topic == "record.error") codes.push_back(payload.find("code")->asString());
+        return codes;
+    }
+    // The only take on tr_1.
+    void took(double from, double beats) {
+        REQUIRE(taken().size() == 1);
+        CHECK(taken()[0].position == doctest::Approx(from).epsilon(1e-3));
+        CHECK(taken()[0].length == doctest::Approx(beats).epsilon(1e-2));
+    }
+    std::vector<model::Item> taken() const {
+        std::vector<model::Item> all;
+        for (const auto& e : app->head().items)
+            if (e.value->track == model::Id{model::Kind::Track, 1}) all.push_back(*e.value);
+        return all;
     }
     // The frames at which the output rises from silence that lasted 2000 frames.
     std::vector<std::int64_t> onsets(std::int64_t from = 0) const {
@@ -487,5 +536,220 @@ TEST_CASE_FIXTURE(Places, "tempo: levels at the playhead are those heard while a
          {run("track.describe", R"({"track": "tr_1"})"), run("track.list").find("tracks")->at(1)}) {
         CHECK(track.find("effective_volume_db")->asDouble() == doctest::Approx(-12));
         CHECK(track.find("at")->asDouble() == doctest::Approx(8));
+    }
+}
+
+TEST_CASE("tempo: a recording asked for while a new one waits lies where the song stood") {
+    for (const auto& options : kExecutors) {
+        INFO("anticipative " << options.anticipative);
+        Places f;
+        f.vocal(options, false);
+        const auto version = f.app->head().version;
+        const auto asked = f.run("transport.record");
+        CHECK(f.is(asked, "recording"));
+        CHECK(f.is(asked, "waiting_for_audio"));
+        CHECK_FALSE(f.is(asked, "playing"));
+        CHECK(asked.find("beat")->asDouble() == doctest::Approx(8));
+        CHECK(f.refusal("transport.record", "{}").code == "record.running");
+        f.play(.1);
+        CHECK(f.beat() == doctest::Approx(8));
+        f.audioArrives();
+        CHECK(f.is("recording"));
+        CHECK_FALSE(f.is("waiting_for_audio"));
+        CHECK(f.beat() == doctest::Approx(8));
+        f.play(1);
+        CHECK(f.beat() == doctest::Approx(9).epsilon(1e-3));
+        const auto stopped = f.run("transport.stop");
+        CHECK(stopped.find("recorded")->size() == 1);
+        CHECK(stopped.find("beat")->asDouble() == doctest::Approx(8));
+        f.took(8, 1);
+        CHECK(f.app->head().version == version + 1);
+        CHECK(f.errors().empty());
+    }
+}
+
+TEST_CASE("tempo: a recording punched in while a new one waits begins as the song plays in it") {
+    for (const auto& options : kExecutors) {
+        INFO("anticipative " << options.anticipative);
+        Places f;
+        f.vocal(options, true);
+        const auto asked = f.run("transport.record");
+        CHECK(f.is(asked, "waiting_for_audio"));
+        CHECK(f.is(asked, "playing"));
+        f.play(.5);  // in the old tempo still
+        CHECK(f.beat() == doctest::Approx(9));
+        f.audioArrives();
+        CHECK(f.is("playing"));
+        CHECK_FALSE(f.is("waiting_for_audio"));
+        CHECK(f.beat() == doctest::Approx(9).epsilon(1e-3));
+        f.play(2);
+        CHECK(f.run("transport.record.stop").find("recorded")->size() == 1);
+        CHECK(f.is("playing"));
+        CHECK(f.beat() == doctest::Approx(11).epsilon(1e-3));
+        f.took(9, 2);
+        CHECK(f.run("transport.stop").find("beat")->asDouble() == doctest::Approx(6));
+    }
+}
+
+TEST_CASE("tempo: a recording that waits for a new one is given up without a trace") {
+    for (const auto& options : kExecutors)
+        for (const bool plays : {false, true})
+            for (const std::string how :
+                 {"transport.stop", "transport.pause", "transport.record.stop", "engine.stop"}) {
+                INFO("anticipative " << options.anticipative);
+                CAPTURE(plays);
+                CAPTURE(how);
+                Places f;
+                f.vocal(options, plays);
+                const auto version = f.app->head().version;
+                CHECK(f.is(f.run("transport.record"), "waiting_for_audio"));
+                const auto end = f.run(how);
+                if (const auto* recorded = end.find("recorded")) CHECK(recorded->size() == 0);
+                if (how != "engine.stop") f.cycles(1);
+                CHECK(f.is("playing") == (plays && how == "transport.record.stop"));
+                CHECK_FALSE(f.is("recording"));
+                CHECK_FALSE(f.is("waiting_for_audio"));
+                f.audioArrives();
+                CHECK_FALSE(f.is("recording"));
+                CHECK(f.app->head().version == version);
+                CHECK(f.errors().empty());
+            }
+}
+
+TEST_CASE("tempo: a recording that waits begins at once when the change is undone") {
+    for (const auto& options : kExecutors) {
+        INFO("anticipative " << options.anticipative);
+        Places f;
+        f.vocal(options, false);
+        CHECK(f.is(f.run("transport.record"), "waiting_for_audio"));
+        f.run("transport.seek", R"({"beat": 4})");
+        CHECK(f.beat() == doctest::Approx(4));
+        f.run("history.undo");
+        f.app->tick();
+        CHECK(f.is("recording"));
+        CHECK_FALSE(f.is("waiting_for_audio"));
+        f.play(1);
+        f.run("transport.stop");
+        f.took(4, 2);
+    }
+}
+
+TEST_CASE("tempo: a recording with nothing armed is refused, also while a new one waits") {
+    Places f;
+    f.vocal(kExecutors[0], false);
+    f.run("track.set", R"({"track": "tr_1", "armed": false})");
+    CHECK(f.refusal("transport.record", "{}").code == "record.nothing_armed");
+    CHECK_FALSE(f.is("recording"));
+    f.run("track.set", R"({"track": "tr_1", "armed": true})");
+    CHECK(f.is(f.run("transport.record"), "waiting_for_audio"));
+    f.run("track.set", R"({"track": "tr_1", "armed": false})");
+    f.audioArrives();
+    CHECK_FALSE(f.is("recording"));
+    CHECK_FALSE(f.is("playing"));
+    CHECK(f.errors() == std::vector<std::string>{"record.nothing_armed"});
+}
+
+TEST_CASE("tempo: a recording that waits begins after its count-in, which is in the new one") {
+    for (const auto& options : kExecutors) {
+        INFO("anticipative " << options.anticipative);
+        Places f;
+        f.vocal(options, false);
+        f.run("transport.metronome", R"({"count_in_bars": 1})");
+        CHECK_FALSE(f.is(f.run("transport.record"), "counting_in"));
+        f.audioArrives();
+        CHECK(f.is("counting_in"));
+        f.play(3.9);
+        CHECK(f.is("counting_in"));
+        CHECK(f.beat() == doctest::Approx(8));
+        f.play(1.1);
+        CHECK_FALSE(f.is("counting_in"));
+        CHECK(f.beat() == doctest::Approx(9).epsilon(1e-3));
+        f.run("transport.stop");
+        f.took(8, 1);
+    }
+}
+
+TEST_CASE("tempo: one that changes in the count-in of a recording has it counted in anew") {
+    for (const auto& options : kExecutors)
+        for (const bool waits : {false, true}) {
+            INFO("anticipative " << options.anticipative);
+            CAPTURE(waits);
+            Places f;
+            if (waits) {
+                f.vocal(options, false, 100);
+                f.audioArrives();
+            } else {
+                f.arm(options);
+                f.tempo(100);
+                f.run("transport.seek", R"({"beat": 8})");
+            }
+            f.run("transport.metronome", R"({"count_in_bars": 1})");
+            f.run("transport.record");
+            f.play(1);  // of 2.4
+            CHECK(f.is("counting_in"));
+            CHECK(f.beat() == doctest::Approx(8));
+            if (waits)
+                f.stretched(60);
+            else
+                f.tempo(60);
+            f.app->tick();
+            CHECK(f.beat() == doctest::Approx(8));
+            CHECK(f.is("recording"));
+            if (waits) f.audioArrives();
+            CHECK(f.is("counting_in"));
+            f.play(3.9);
+            CHECK(f.is("counting_in"));
+            f.play(1.1);
+            CHECK_FALSE(f.is("counting_in"));
+            CHECK(f.beat() == doctest::Approx(9).epsilon(1e-3));
+            f.run("transport.stop");
+            f.took(8, 1);
+            CHECK(f.errors().empty());
+        }
+}
+
+TEST_CASE("tempo: a recording that waits has its punch range and its loop on their beats") {
+    for (const auto& options : kExecutors)
+        for (const bool loops : {false, true}) {
+            INFO("anticipative " << options.anticipative);
+            CAPTURE(loops);
+            Places f;
+            if (loops)
+                f.run("transport.loop", R"({"start_beat": 8, "end_beat": 10})");
+            else
+                f.run("transport.punch", R"({"start_beat": 9, "end_beat": 10})");
+            f.vocal(options, false);
+            f.run("transport.record");
+            f.audioArrives();
+            f.play(4);
+            f.run("transport.stop");
+            f.took(loops ? 8 : 9, loops ? 2 : 1);
+            CHECK(f.taken()[0].takes.size() == (loops ? 2 : 1));
+        }
+}
+
+TEST_CASE("tempo: what is written with a recording that waits lies on the same beats") {
+    for (const auto& options : kExecutors) {
+        INFO("anticipative " << options.anticipative);
+        Places f;
+        f.vocal(options, false);
+        f.run("env.add", R"({"track": "tr_1", "param": "volume",
+                             "points": [{"beat": 0, "value": -6}, {"beat": 64, "value": -6}]})");
+        f.run("track.set", R"({"track": "tr_1", "volume_db": -20})");
+        f.run("env.set", R"({"env": "en_1", "mode": "write"})");
+        REQUIRE(f.app->preparingAudio());
+        f.run("transport.record");
+        f.audioArrives();
+        f.play(1);
+        f.run("transport.stop");
+        const auto& env = *f.app->head().envelopes.find(model::Id{model::Kind::Envelope, 1});
+        const auto at = [&](double beat) {
+            return model::EnvCurve(env.points, *f.app->head().timeMap, env.timebase).at(beat, 99);
+        };
+        CHECK(at(7.9) == doctest::Approx(-6));
+        CHECK(at(8.1) == doctest::Approx(-20));
+        CHECK(at(8.9) == doctest::Approx(-20));
+        CHECK(at(9.1) == doctest::Approx(-6));
+        f.took(8, 1);
     }
 }

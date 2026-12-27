@@ -60,7 +60,8 @@ length. One begun by hand ends there.
 recording and leaves the song standing; the start that begins the song begins the take. `waiting_for_sync` in the
 transport's state says so. `transport.play` begins both by hand, `transport.stop`, `transport.pause` and
 `transport.record.stop` give it up, and so does turning following off. When the master runs already, or its input isn't
-there, the recording begins at once. What a waiting recording takes down is what is armed when it begins
+there, the recording begins at once. What a waiting recording takes down is what is armed when it begins, and if the
+master starts before a new tempo is heard, the recording joins the song when it is
 ([recording](recording.md#from-the-callback-to-the-disk)).
 
 **While following, nothing is rendered ahead.** Every node is live, so that a relocation is heard at once. If the

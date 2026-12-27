@@ -68,7 +68,7 @@ void addTransport(AppActions& a) {
     actions::Action record = *add.find("transport.record");
     record.description +=
         " Again while it records: ends the recording, and the song plays on. A recording that "
-        "still waits for the followed machine is given up.";
+        "still waits, for the followed machine or for the audio of a new tempo, is given up.";
     record.builtin = doing([&a]() -> Result<Value> {
         const auto now = a.app().transport().state();
         const bool on = now && now->recording;

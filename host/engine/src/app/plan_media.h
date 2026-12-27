@@ -31,7 +31,7 @@ class PlanMedia {
     // Takes what the worker finished: true when the media asked for last has arrived, or when it
     // has to be asked for again (resume()).
     bool service();
-    bool preparing() const { return !pending_.empty(); }
+    bool preparing() const { return !pending_.empty() || again_; }
     const std::string& error() const { return error_; }
 
     // Around moving files the worker may be reading: pause() returns once it has let go of them and

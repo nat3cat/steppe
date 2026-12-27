@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -59,6 +60,7 @@ struct Rig {
     // How many of a period's MIDI output events another writer takes first, on "Clock Out".
     std::size_t otherMidi = 0;
     static constexpr std::size_t kAllButReserve = kMaxMidiOutputEvents - kMidiReleaseReserve;
+    std::atomic<bool> holdMedia{false};  // while it is set no audio of a plan is prepared
     bool anticipative;
     const std::uint32_t block;
 
@@ -76,6 +78,7 @@ struct Rig {
         // A manual device's time stands still while the app seeks: its locate
         // time is fixed, whatever the wall clock (and a sanitizer) says.
         options.syncLocateSeconds = locate;
+        options.mediaHook = [this] { holdMedia.wait(true); };
         app = createApp(options, model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
         DummyBackend::Options o;
@@ -122,6 +125,7 @@ struct Rig {
                     .ok());
     }
     ~Rig() {
+        releaseMedia();
         app->stopEngine();
         bus.reset();
         app.reset();
@@ -182,6 +186,25 @@ struct Rig {
         }
         REQUIRE_FALSE(app->preparingAudio());
         REQUIRE(app->engine()->awaitPlan());
+    }
+    void releaseMedia() {
+        holdMedia = false;
+        holdMedia.notify_all();
+    }
+    // A tempo that is not heard before audioArrives(), for want of the stretched audio of item().
+    void waitingTempo(double bpm) {
+        holdMedia = true;
+        run("tempo.set",
+            R"({"audio": "stretch", "points": [{"beat": 0, "bpm": )" + std::to_string(bpm) + "}]}");
+        REQUIRE(app->preparingAudio());
+    }
+    void audioArrives() {
+        releaseMedia();
+        while (app->preparingAudio()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            app->tick();
+        }
+        if (anticipative) REQUIRE(app->engine()->awaitRendered(block));
     }
     int items = 0;
 };
@@ -1168,6 +1191,122 @@ TEST_CASE("sync: a recording begins at once beside a master that runs, and witho
         CHECK(rig.run("transport.stop", "{}")["recorded"].size() == 0);
         CHECK(recordings(rig) == files);
         CHECK(rig.app->head().version == before);
+    }
+}
+
+namespace {
+// Song audio on tr_1, a guitar armed on tr_2, and a machine to follow. Then a tempo that waits.
+void armUnderAudio(Rig& rig) {
+    rig.run("project.set", R"({"timecode": {"rate": "30", "start": "00:00:00:00"}})");
+    rig.item(clicks(8, {}));
+    rig.run("track.add", R"({"name": "Guitar"})");
+    rig.run("track.set", R"({"track": "tr_2", "armed": true, "record_input": [1]})");
+}
+double shownBeat(Rig& rig) { return rig.run("transport.get", "{}")["beat"].asDouble(); }
+// The only take on tr_2.
+void took(Rig& rig, double from, double to) {
+    std::vector<model::Item> taken;
+    for (const auto& e : rig.app->head().items)
+        if (e.value->track == model::Id{model::Kind::Track, 2}) taken.push_back(*e.value);
+    REQUIRE(taken.size() == 1);
+    // A timecode is read for a few of its frames before the song goes.
+    CHECK(std::fabs(taken[0].position - from) < .15);
+    CHECK(std::fabs(taken[0].position + taken[0].length - to) < .15);
+}
+}  // namespace
+
+TEST_CASE("sync: a recording asked for before a new tempo is heard waits for the master too") {
+    for (const bool ahead : {false, true})
+        for (const Machine& machine : machines()) {
+            CAPTURE(ahead);
+            CAPTURE(machine.name);
+            Rig rig(ahead);
+            armUnderAudio(rig);
+            rig.run("sync.set", machine.settings);
+            rig.waitingTempo(100);
+            const auto asked = rig.run("transport.record", "{}");
+            CHECK(is(asked, "waiting_for_audio"));
+            CHECK_FALSE(is(asked, "waiting_for_sync"));
+            rig.seconds(0.2);
+            CHECK(is(rig.run("transport.get", "{}"), "waiting_for_audio"));
+            rig.audioArrives();
+            const auto now = rig.run("transport.get", "{}");
+            CHECK_FALSE(is(now, "waiting_for_audio"));
+            CHECK(is(now, "waiting_for_sync"));
+            machine.start(rig);
+            rig.seconds(2);
+            CHECK(rig.app->engine()->recording());
+            const double end = shownBeat(rig);
+            CHECK(end > 2);
+            rig.run("transport.stop", "{}");
+            took(rig, 0, end);
+        }
+}
+
+TEST_CASE("sync: a master that starts before a new tempo is heard has the recording follow it") {
+    // The song starts with the master, the recording once the song plays in the new tempo.
+    for (const bool ahead : {false, true})
+        for (const bool asksFirst : {false, true})
+            for (const Machine& machine : machines()) {
+                CAPTURE(ahead);
+                CAPTURE(asksFirst);
+                CAPTURE(machine.name);
+                Rig rig(ahead);
+                armUnderAudio(rig);
+                rig.run("sync.set", machine.settings);
+                if (asksFirst) CHECK(is(rig.run("transport.record", "{}"), "waiting_for_sync"));
+                rig.waitingTempo(100);
+                if (!asksFirst) rig.run("transport.record", "{}");
+                machine.start(rig);
+                rig.seconds(1);
+                const auto now = rig.run("transport.get", "{}");
+                CHECK(is(now, "playing"));
+                CHECK(is(now, "recording"));
+                CHECK(is(now, "waiting_for_audio"));
+                CHECK_FALSE(is(now, "waiting_for_sync"));
+                CHECK_FALSE(rig.app->engine()->recording());
+                rig.audioArrives();
+                CHECK(rig.app->engine()->recording());
+                CHECK_FALSE(is(rig.run("transport.get", "{}"), "waiting_for_audio"));
+                const double from = shownBeat(rig);
+                CHECK(from > 1);
+                rig.seconds(2);
+                const double to = shownBeat(rig);
+                CHECK(to > from + 3);
+                rig.run("transport.stop", "{}");
+                took(rig, from, to);
+            }
+}
+
+TEST_CASE("midi clock: a recording that waits for a new tempo outlives a Stop only to go on") {
+    for (const bool ahead : {false, true}) {
+        CAPTURE(ahead);
+        Rig rig(ahead);
+        armUnderAudio(rig);
+        rig.run("sync.set", machines()[0].settings);
+        ClockMaster master;
+        master.startFrame = 4800;
+        rig.midi = std::ref(master);
+        rig.seconds(1);
+        rig.waitingTempo(100);
+        CHECK(is(rig.run("transport.record", "{}"), "waiting_for_audio"));
+        master.stopAt = rig.device + 8;
+        master.continueAt = rig.device + 4 * kBlock + 8;
+        master.continueBeat = 32;
+        rig.seconds(.5);
+        const auto now = rig.run("transport.get", "{}");
+        CHECK(is(now, "playing"));
+        CHECK(is(now, "waiting_for_audio"));
+        CHECK(now.find("beat")->asDouble() > 32);
+        // One that is meant gives it up.
+        master.stopAt = rig.device + 8;
+        master.continueAt.reset();
+        rig.seconds(.1);
+        const auto stopped = rig.run("transport.get", "{}");
+        CHECK_FALSE(is(stopped, "playing"));
+        CHECK_FALSE(is(stopped, "recording"));
+        rig.audioArrives();
+        CHECK_FALSE(rig.app->engine()->recording());
     }
 }
 

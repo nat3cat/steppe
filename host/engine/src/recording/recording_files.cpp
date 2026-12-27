@@ -85,6 +85,12 @@ Error notRecording() {
         "start recording with transport.record after arming a track and assigning its input");
 }
 
+Error nothingArmed() {
+    return Error("record.nothing_armed", "no track is armed with an input", {},
+                 "use track.list for a channel id, then track.set {track, armed: true, "
+                 "record_input: [1, 2]}, or arm a master to record its output");
+}
+
 Error segmentOverflowError() {
     return Error("recording.loop_runs_full",
                  "recording stopped adding input because its segment transition ring overflowed",

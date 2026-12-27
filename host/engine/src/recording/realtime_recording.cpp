@@ -101,10 +101,7 @@ Status Engine::Impl::startRecording(std::vector<RecordTarget> targets, RecordedP
         // taken.
         if (control().backend_->ownsThread()) SUPPLE_TRY(awaitTransport());
     }
-    if (targets.empty())
-        return Error("record.nothing_armed", "no track is armed with an input", {},
-                     "use track.list for a channel id, then track.set {track, armed: true, "
-                     "record_input: [1, 2]}, or arm a master to record its output");
+    if (targets.empty()) return detail::nothingArmed();
     SUPPLE_TRY(alignRendered(shared_.handoff.latestPlan_.load(std::memory_order_acquire), targets));
     auto setup = recordingSetup(targets, punch);
     auto rec = std::make_unique<detail::Recorder>(

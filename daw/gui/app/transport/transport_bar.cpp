@@ -445,6 +445,21 @@ std::unique_ptr<ui::Node> TransportBar::build() {
     return bar;
 }
 
+ui::Hint TransportBar::recordHint(Press press) {
+    switch (press) {
+        case Press::ForgetsMachine:
+            return {"Recording starts with the other machine. Play: start now. Record: cancel", {}};
+        case Press::ForgetsTempo:
+            return {"Recording starts once the audio is ready in the new tempo. Record: cancel",
+                    {}};
+        case Press::PunchesOut:
+            return {"Record: end the recording and play on. Stop: end both", {}};
+        case Press::Records:
+            break;
+    }
+    return {{}, "transport.record"};
+}
+
 void TransportBar::sync(bool event, std::chrono::steady_clock::time_point now) {
     const model::Session& s = app_.head();
     if (project_ && app_.projectPath() != displayedPath_) {
@@ -480,25 +495,19 @@ void TransportBar::sync(bool event, std::chrono::steady_clock::time_point now) {
         play_->show(info.playing ? Symbol::Stop : Symbol::Play, info.playing ? "stop" : "play",
                     info.playing ? "meter" : "");
     if (record_) {
-        record_->show(info.waitingForSync ? Symbol::Waiting
-                      : info.countingIn   ? Symbol::CountingIn
-                                          : Symbol::Record,
-                      info.waitingForSync ? "wait"
-                      : info.countingIn   ? "count"
-                                          : "rec",
+        const bool waits = info.waitingForSync || info.waitingForAudio;
+        record_->show(waits             ? Symbol::Waiting
+                      : info.countingIn ? Symbol::CountingIn
+                                        : Symbol::Record,
+                      waits             ? "wait"
+                      : info.countingIn ? "count"
+                                        : "rec",
                       info.recording || info.countingIn ? "armed" : "");
-        const Press press = info.waitingForSync                  ? Press::GivesUp
+        const Press press = info.waitingForSync                  ? Press::ForgetsMachine
+                            : info.waitingForAudio               ? Press::ForgetsTempo
                             : info.recording && !info.countingIn ? Press::PunchesOut
                                                                  : Press::Records;
-        if (std::exchange(press_, press) != press)
-            record_->hint =
-                press == Press::GivesUp
-                    ? ui::Hint{"Recording starts with the other machine. Play: start now. "
-                               "Record: cancel",
-                               {}}
-                : press == Press::PunchesOut
-                    ? ui::Hint{"Record: end the recording and play on. Stop: end both", {}}
-                    : ui::Hint{{}, "transport.record"};
+        if (std::exchange(press_, press) != press) record_->hint = recordHint(press);
     }
     if (count_) {
         const int bars = app_.transport().metronome().countInBars;

@@ -373,6 +373,7 @@ TEST_CASE("the media a plan plays is prepared off the model thread and arrives c
     CHECK_FALSE(media.preparing());
     CHECK_FALSE(media.service());
     media.resume();
+    CHECK(media.preparing());
     woken.store(false);
     CHECK_FALSE(ready());
     woken.wait(false);

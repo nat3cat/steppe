@@ -54,7 +54,8 @@ enum class FollowedMaster { None, Standing, Running };
 struct TransportInfo {
     bool playing = false, recording = false;
     bool countingIn = false;
-    bool waitingForSync = false;  // the recording begins as the followed machine starts
+    bool waitingForSync = false;   // the recording begins as the followed machine starts
+    bool waitingForAudio = false;  // ... once the song plays in its new tempo
     double seconds = 0, beat = 0;
     std::int64_t sample = 0;
     TransportRange loop, punch;
@@ -87,6 +88,9 @@ class TransportControl {
         // What plays has changed though the head has not: give the engine a plan of it.
         virtual void reloadPlan() = 0;
         virtual FollowedMaster followedMaster() const = 0;
+        // Whether the head waits for its media before it plays, and why it can't.
+        virtual bool preparingAudio() const = 0;
+        virtual const std::string& preparationError() const = 0;
         // Whether a pass over an item becomes a take of it (record.set).
         virtual bool stacksTakes() const = 0;
         // The song is about to stop or jump: what hands that hold a plug-in's knob have moved so
@@ -108,12 +112,15 @@ class TransportControl {
     // Plays and records every armed track's input or master's output. Nothing is created when the
     // recording is refused. While the followed machine stands still the recording waits for it,
     // with what is armed then; stop() and pause() give it up. While the song plays it goes on, and
-    // the recording begins at once.
+    // the recording begins at once. A new tempo that waits for its audio is not played yet, and a
+    // take of the old one would lie at the wrong beats: the recording waits for it as well.
     Result<TransportInfo> record();
     // Ends a recording, or one that waits, while the song plays on. During the count-in that the
     // recording began with, that is a stop.
     Result<TransportInfo> punchOut();
     Result<TransportInfo> state();
+    // Whether there is a recording, or one that waits.
+    bool records() const { return asked_ || (engine_ && engine_->recording()); }
     // Where the song is, in the project's seconds. The engine is not serviced, so that a frame of
     // the GUI may ask while it is painted.
     double position() const;
@@ -176,6 +183,9 @@ class TransportControl {
     Status requireEngine() const;
     Result<TransportInfo> settled();  // state(), once the device has acted
     Result<TransportInfo> halt(bool rewind);
+    Result<TransportInfo> beginRecording();
+    void beginAsked();
+    void countAnew();  // if the tempo is another than the one a recording is counted in with
     Status openRecording();
     Result<std::vector<RecordedInfo>> endRecording();
     void renewWait();
@@ -187,8 +197,9 @@ class TransportControl {
     Status start(int countInBars);
     void beginPass();  // of automation, at playStart_
     void startPlaying(int countInBars);
-    // It counts in the seconds it began with.
+    // It counts in the seconds it began with, once it has.
     bool recordingTake() const;
+    bool playsTempo() const;  // the head's: else that waits for its media
     bool positionKeepsBeat(const model::Session& session) const;
     double played(double seconds) const;  // the reverse of shown()
     void returnTo(double seconds);        // sets playStart_
@@ -221,6 +232,8 @@ class TransportControl {
     std::size_t replacedRuns_ = 0;
     bool replacedStacks_ = false;
     bool waiting_ = false;  // a recording is open and the followed machine starts it
+    bool asked_ = false;    // one is to begin once playsTempo()
+    std::shared_ptr<const time::TimeMap> countsIn_;  // what the last one was counted in with
     // heardSession(): how much of the recording it was last made from, when, and whether it was
     // more than the head.
     RecordedMidiProgress heard_;

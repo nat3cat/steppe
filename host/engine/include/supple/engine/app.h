@@ -387,8 +387,8 @@ class EngineApp : public cmd::Host,
     // The clip launcher's capture that launch.commit writes.
     LaunchCaptures& captures() { return captures_; }
     EngineStatus engineStatus();
-    bool preparingAudio() const;  // an edit waits for its media before it plays
-    const std::string& preparationError() const;
+    bool preparingAudio() const override;  // an edit waits for its media before it plays
+    const std::string& preparationError() const override;
     // The meters: one reading per strip of the newest plan, covering
     // the audio heard since the last call. Call it from this (the model)
     // thread, the way the GUI's tick does; empty when the engine is stopped.

@@ -271,7 +271,7 @@ bool SyncFollower::stopsNow(const SyncStatus& now, const SyncStatus& before,
     if (now.stops != before.stops) {
         // The song can stop and go on again. A recording can't: it would end here, at a place
         // that depends on when the main thread looked.
-        if (!engine_->recording()) return true;
+        if (!transport_.records()) return true;
         if (!held_) held_ = HeldStop{now.device, before.jumps};
     }
     if (!held_ || holdLeft(now) > 0) return false;

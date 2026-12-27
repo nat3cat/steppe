@@ -270,6 +270,9 @@ their faders, and has mute, solo and automation.
 **To record part of the song**, press `R` while it plays, and again where the part ends. The song goes on as if nothing
 had happened, so you can do that as often as you like. Each time gives a take of its own.
 
+If you have just changed the tempo of a song with audio, that audio is prepared for it first. The record button then
+shows **wait**, and the recording begins by itself, at its beat and in the new tempo. `R` again gives it up.
+
 A note you strike a hair before the count-in ends begins on the first beat, and a pedal you hold by then is in the take.
 
 For latency you can play with, use a small buffer. Effects on the way from this input to the master add to it;

@@ -68,6 +68,14 @@ while it [waits for another machine](sync.md#following). Its files are open all 
 start. Each change to what would be recorded, a track armed, a route, a latency, the loop or the punch, opens it anew
 (`renewWait`).
 
+**A recording waits for the tempo that was set.** While audio is prepared for a new tempo the song goes on in the old
+one, and a take that counts in its seconds would lie at the wrong beats. `transport.record` is noted then
+(`waiting_for_audio` in the transport's state), nothing is opened, and the recording begins by itself once the song plays
+in the new tempo (`TransportControl::beginAsked`): where it stands, after the count-in, with the followed machine, or
+punched in if it plays by then. A machine that starts meanwhile, or `transport.play`, begins the song without it. What
+would end the recording gives it up. If the new tempo can't be played, that is `record.tempo`. A tempo that changes in
+the count-in of a recording has it counted in anew (`host/engine/tests/app/test_tempo_places.cpp`).
+
 - **Frames that didn't fit** become silence of the same length, so what follows stays in place. They are counted
   in `overflow_frames`.
 - **If the ring of runs is full,** recording stops taking input, keeps what it has, and reports

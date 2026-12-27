@@ -29,8 +29,9 @@ void PlanMedia::ask(const model::Session& s, const fs::path& folder, double rate
         auto own = std::make_shared<MediaCache>();
         if (const auto& played = cache_.sources()) own->reuse(*played);
         job_ = std::make_unique<Job>(
-            env_.wake,
-            [cache = std::move(own)](const Request& r, const std::function<bool()>& cancelled) {
+            env_.wake, [cache = std::move(own), hook = env_.options.mediaHook](
+                           const Request& r, const std::function<bool()>& cancelled) {
+                if (hook) hook();
                 auto prepared = cache->prepareSources(r.session, r.folder, r.rate, cancelled);
                 cache->trimVariants();
                 return prepared;
@@ -48,7 +49,7 @@ bool PlanMedia::ready(const model::Session& s, const fs::path& folder, double ra
     const bool there = sources && sources->serve(memo_->key, s, folder);
     if (there && !sources->pending) {
         // What an undone edit asked for is not to replace them.
-        if (preparing() && pending_ != memo_->key) {
+        if (!pending_.empty() && pending_ != memo_->key) {
             job_->cancel();
             pending_.clear();
         }

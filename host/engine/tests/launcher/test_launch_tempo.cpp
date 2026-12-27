@@ -473,6 +473,54 @@ TEST_CASE("a capture is laid on the beats it was played on, whatever the tempo i
                 }
 }
 
+TEST_CASE(
+    "a capture begun while a tempo waits for its audio is laid on the beats it was played on" *
+    doctest::description("rt")) {
+    for (const EngineOptions& options : kExecutors)
+        for (const bool arrives : {false, true}) {
+            INFO("anticipative " << options.anticipative << ", the tempo arrives " << arrives);
+            Project p;
+            barClips(p);
+            AppLive live(p, options, kBlock, 48000 * 8);
+            REQUIRE(p.app->transport().play());
+            live.until(std::llround(3.5 * kBeat));
+            launchBoth(p);  // on beat 4
+            live.until(5 * kBeat);
+            // Only a tick brings the new tempo in.
+            p.run("tempo.set", R"({"audio": "stretch", "points": [)" + point(60) + "]}");
+            REQUIRE(p.app->preparingAudio());
+            p.run("launch.capture", R"({"on": true})");
+            live.advance(6 * kBeat);
+            double end = 8;
+            if (arrives) {
+                while (p.app->preparingAudio()) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    p.app->tick();
+                }
+                live.until(8 * kBeat);  // a second, and so a beat
+                end = 7;
+            } else {
+                live.advance(8 * kBeat);
+                REQUIRE(p.app->preparingAudio());
+            }
+            p.run("launch.capture", R"({"on": false})");
+            const auto view = p.app->captures().current();
+            REQUIRE(view);
+            CHECK(view->startBeat == doctest::Approx(5).epsilon(1e-3));
+            CHECK(view->endBeat == doctest::Approx(end).epsilon(1e-3));
+            p.run("transport.stop", "{}");
+            p.run("launch.commit", "{}");
+            const auto items = laid(p);
+            REQUIRE(items.size() == 2);
+            for (const Laid& item : items) {
+                CAPTURE(item.track);
+                CHECK(item.from == doctest::Approx(5).epsilon(1e-3));
+                CHECK(item.length == doctest::Approx(end - 5).epsilon(1e-2));
+            }
+            (void)live.stop();
+        }
+}
+
 TEST_CASE("a capture ends at its bar though nobody draws a window, and holds no later edit" *
           doctest::description("rt")) {
     for (const EngineOptions& options : kExecutors) {

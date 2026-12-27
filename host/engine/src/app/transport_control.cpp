@@ -45,6 +45,14 @@ json::Value errorEvent(const Error& error) {
                                 {"hint", error.hint}});
 }
 
+// Why nothing is recorded: the engine still plays the old tempo, at whose seconds it would lie.
+Error tempoNotPlayed(const std::string& why) {
+    return Error("record.tempo",
+                 "the new tempo can't be played" + (why.empty() ? std::string() : ": " + why), {},
+                 "engine.status says what is missing; put that right or undo the change of tempo, "
+                 "then record again");
+}
+
 json::Value failureEvent(const RecordingError& failure) {
     const Error& error = failure.error;
     return json::Value::object(
@@ -92,7 +100,7 @@ void TransportControl::engineStopped(Result<std::vector<RecordedTake>> takes) {
     recordingFiles_.clear();
     laying_.clear();
     replaced_ = {};
-    recordingMasters_ = heardMore_ = waiting_ = false;
+    recordingMasters_ = heardMore_ = waiting_ = asked_ = false;
     keepPlaces();
     if (!takes || takes->empty()) return;
     if (auto committed = client_.commitRecording(*takes); !committed)
@@ -122,7 +130,12 @@ void TransportControl::headChanged() {
 // --- the places, when the tempo changes -----------------------------------------------------
 
 bool TransportControl::recordingTake() const {
-    return engine_ && engine_->recording() && !waiting_;
+    return engine_ && engine_->recording() && !waiting_ && !engine_->transport().countingIn;
+}
+
+bool TransportControl::playsTempo() const {
+    const auto& heard = engine_->latestSession();
+    return !heard || heard->timeMap == client_.head().timeMap;
 }
 
 bool TransportControl::positionKeepsBeat(const model::Session& session) const {
@@ -174,6 +187,9 @@ void TransportControl::keepPlaces() {
     keep(punch_.start, punchBeats_.start);
     keep(punch_.end, punchBeats_.end);
     loopMoved_ = beats && loop_.end > loop_.start;
+    if (!engine_ || !engine_->recording()) return;
+    if (const auto punch = punchFrames(punch_, engine_->config().sampleRate))
+        (void)engine_->setRecordingPunch(*punch);
 }
 
 void TransportControl::giveLoop() {
@@ -200,6 +216,8 @@ void TransportControl::service() {
         giveLoop();
     }
     for (const RecordingError& failure : engine_->takeRecordingErrors()) reportFailure(failure);
+    countAnew();
+    if (asked_) beginAsked();
     if (waiting_) renewWait();
     if (!laying_.empty()) {
         // One at the start, and then for each pass and seek.
@@ -336,6 +354,10 @@ Status TransportControl::start(int countInBars) {
     SUPPLE_TRY(requireEngine());
     // Already playing: the write pass and the point stop() returns to stay.
     if (engine_->playRequested()) return okStatus();
+    if (waiting_ && !playsTempo()) {  // it joins the song once that plays in the new one
+        SUPPLE_TRY(endRecording());
+        asked_ = true;
+    }
     if (waiting_) renewWait();  // a batch may have changed it since the last service
     SUPPLE_TRY(engine_->preparePlay());
     returnTo(position());
@@ -359,6 +381,7 @@ Result<TransportInfo> TransportControl::halt(bool rewind) {
     // are safe and the transport stands.
     const Status moved = rewind ? engine_->prepareSeek(played(playStart_)) : okStatus();
     std::optional<std::vector<RecordedInfo>> recorded;
+    if (std::exchange(asked_, false)) recorded.emplace();
     Status laid;
     if (engine_->recording()) {
         auto ended = endRecording();
@@ -411,9 +434,10 @@ Result<TransportInfo> TransportControl::state() {
         engine_->service();
         const TransportState now = engine_->transport();
         info.playing = now.playing;
-        info.recording = engine_->recording();
+        info.recording = records();
         info.countingIn = now.countingIn;
         info.waitingForSync = waiting_;
+        info.waitingForAudio = asked_;
         info.seconds = shown(now.seconds);
         info.sample = info.seconds == now.seconds
                           ? now.sample
@@ -458,7 +482,39 @@ Result<TransportInfo> TransportControl::record() {
         return Error("record.running", "a recording waits for the machine that is followed", {},
                      "start that machine, begin at once with transport.play, or give it up with "
                      "transport.stop");
+    if (asked_)
+        return Error("record.running", "a recording waits for the audio of the new tempo", {},
+                     "it begins as soon as that is prepared; give it up with "
+                     "transport.record.stop, or with transport.stop to stop the song too");
     if (engine_->recording()) return detail::alreadyRecording();
+    if (playsTempo()) return beginRecording();
+    if (!client_.preparingAudio()) return tempoNotPlayed(client_.preparationError());
+    if (armedTargets(client_.view(), engine_->midiPorts()).empty()) return detail::nothingArmed();
+    asked_ = true;
+    return settled();
+}
+
+void TransportControl::countAnew() {
+    if (!playsToRecord_ || !engine_->recording() || !engine_->transport().countingIn ||
+        countsIn_ == client_.head().timeMap)
+        return;
+    const auto stopped = halt(false);
+    asked_ = stopped.ok();
+    if (!stopped) env_.emit("record.error", errorEvent(stopped.error()));
+}
+
+void TransportControl::beginAsked() {
+    const bool plays = playsTempo();
+    if (!plays && client_.preparingAudio()) return;
+    asked_ = false;
+    // The song has just gone to its beat in the new tempo: nothing of the old one is recorded.
+    Status begun = plays ? engine_->awaitTransport() : tempoNotPlayed(client_.preparationError());
+    if (begun)
+        if (auto started = beginRecording(); !started) begun = std::move(started).error();
+    if (!begun) env_.emit("record.error", errorEvent(begun.error()));
+}
+
+Result<TransportInfo> TransportControl::beginRecording() {
     SUPPLE_TRY(openRecording());
     if (engine_->playRequested()) return settled();  // punched in: the song goes on as it does
     returnTo(position());
@@ -467,12 +523,18 @@ Result<TransportInfo> TransportControl::record() {
     playsToRecord_ = !waiting_;
     if (waiting_) return settled();
     beginPass();
+    countsIn_ = client_.head().timeMap;
     startPlaying(master == FollowedMaster::None ? metronome_.countInBars : 0);
     return settled();
 }
 
 Result<TransportInfo> TransportControl::punchOut() {
     SUPPLE_TRY(requireEngine());
+    if (std::exchange(asked_, false)) {
+        auto info = settled();
+        if (info) info->recorded.emplace();
+        return info;
+    }
     if (!engine_->recording()) return detail::notRecording();
     // The song was to play for the recording alone, and hasn't begun.
     if (playsToRecord_ && engine_->transport().countingIn) return halt(true);
