@@ -80,6 +80,10 @@ class HardwareMidiRuntime {
         bool active = false, ending = false;
         bool reset = true;  // its port's resetOnStop
         bool started = false, muted = false;
+        // Where what it taps leaves the controllers that go back to rest, muted or not. One that is
+        // `gone` lets go of those that it has moved.
+        RestingValues values;
+        bool gone = false;
         // Notes on the port that this route has not ended yet, and the channels it used.
         std::array<std::uint16_t, kKeys> held{};
         std::uint32_t heldCount = 0;
@@ -102,7 +106,7 @@ class HardwareMidiRuntime {
             for (auto& channel : at) channel = Controllers::kRest;
         }
         ControllerValues at;
-        // The route that moved it there; 0: none, it was put back.
+        // The route that moved it there or has it there; 0: none, it was put back.
         std::array<std::array<std::uint32_t, Controllers::kCount>, 16> by{};
         Controllers::Marks owed{};  // to be put back as soon as the period has room
     };
@@ -110,6 +114,11 @@ class HardwareMidiRuntime {
     struct PortPlayers {
         ControllerValues at;
         std::uint16_t channels = 0;  // that someone plays on, a bit each
+    };
+    // Where a route has a controller away from rest; `by` 0: at rest, none has.
+    struct Held {
+        Controllers::Value value{};
+        std::uint32_t by = 0;
     };
     struct ActiveRoute {
         std::uint16_t planIndex = 0, slot = 0;
@@ -131,6 +140,7 @@ class HardwareMidiRuntime {
     void endRoutesNotIn(const Plan& plan) SUPPLE_RT;
     bool endRoutes(bool boundary) SUPPLE_RT;
     bool placeRoutes(const Plan& plan, bool boundary) SUPPLE_RT;
+    static bool staysIn(const Plan& plan, const RouteKey& key) SUPPLE_RT;
     void end(RouteState& state) SUPPLE_RT;
     void freeSlotAt(std::size_t index) SUPPLE_RT;
     void resetChannels(const Channels& channels) SUPPLE_RT;
@@ -138,13 +148,16 @@ class HardwareMidiRuntime {
     void oweControllers(const Plan& plan, bool boundary) SUPPLE_RT;
     void oweAtStart(const Plan& plan) SUPPLE_RT;
     void putControllersBack(const Plan& plan) SUPPLE_RT;
-    bool putBack(std::size_t port, std::size_t channel, std::size_t k,
-                 Controllers::Value value) SUPPLE_RT;
+    bool putBack(std::size_t port, std::size_t channel, std::size_t k, Controllers::Value value,
+                 std::uint32_t by = 0) SUPPLE_RT;
     const PortPlayers& playersOf(const Plan& plan, std::size_t port) SUPPLE_RT;
+    Held heldBeside(const RouteState& state, std::size_t channel, std::size_t k) const SUPPLE_RT;
     void noteSent(const MidiOutputEvent& event, std::uint32_t route) SUPPLE_RT;
 
-    void collectRoute(const Plan& plan, HardwareRoute& route, std::size_t slot, std::int64_t pos,
+    void collectRoute(Plan& plan, HardwareRoute& route, std::size_t slot, std::int64_t pos,
                       std::uint32_t frames, std::uint32_t offset, bool playing) SUPPLE_RT;
+    void tellHeld(std::size_t slot, const HardwareRoute& route, const StreamPast& past,
+                  std::uint32_t frame, std::uint32_t offset) SUPPLE_RT;
     void startSounding(RouteState& state, const HardwareRoute& route, const Node& source,
                        bool playing) SUPPLE_RT;
     void takeBack() SUPPLE_RT;
@@ -158,7 +171,7 @@ class HardwareMidiRuntime {
                   std::uint32_t offset, bool timeline = false, bool back = false) SUPPLE_RT;
 
     void send(const Scheduled& scheduled, std::uint32_t frame) SUPPLE_RT;
-    bool release(RouteState& state, std::uint32_t at = 0) SUPPLE_RT;
+    bool release(RouteState& state, bool letsGo, std::uint32_t at = 0) SUPPLE_RT;
     bool write(RouteState& state, MidiOutputEvent event) SUPPLE_RT;
     void close() SUPPLE_RT;
 

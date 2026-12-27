@@ -176,8 +176,10 @@ work while no port needs it. Monitoring gets later by as much.
   someone who is heard through the port has them. Only what the port was sent away from there is sent back, once for all
   the tracks on a channel. Where `reset_on_stop` is off, the notes that ring on keep theirs until the song starts again,
   unless someone plays on that channel. A volume or a program has no rest and stays.
-- Switching a port off ends its notes with the next block, ahead of everything rendered in advance.
-- Muting a route, its track or its VCA works without a new plan, as on every other send.
+- Switching a port off ends its notes with the next block, ahead of everything rendered in advance, and lets go of its
+  pedals and wheels.
+- Muting a route, its track or its VCA works without a new plan. A route that is muted, heard again, new or gone does at
+  the device what every other [send](#sends) does at its target.
 
 Limits: 256 routes, 65,536 waiting messages, a delay of ten seconds.
 `host/engine/tests/devices/test_hardware_midi.cpp` covers these cases, `host/engine/tests/midi/test_midi_bus.cpp` and `host/engine/tests/rack/test_racks.cpp` the others.

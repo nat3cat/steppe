@@ -944,6 +944,146 @@ TEST_CASE("hardware MIDI: a note left ringing ends where the song starts without
                     }
 }
 
+namespace {
+// What the port's channel 5 is left with before `frame`: the notes held (keys from 0) and each
+// controller's last value (from 1000, the bend 2000, a key's pressure from 3000).
+std::map<int, int> leftBefore(const DummyBackend& backend, std::int64_t frame) {
+    std::map<int, int> left;
+    for (const auto& e : backend.midiCapture()) {
+        const auto* b = e.event.bytes;
+        if (e.frame >= frame || (b[0] & 15) != 4 || b[0] >= 0xf0) continue;
+        if ((b[0] & 0xf0) == 0x90)
+            left[b[1]] = b[2];
+        else if ((b[0] & 0xf0) == 0x80)
+            left.erase(b[1]);
+        else if ((b[0] & 0xf0) == 0xb0)
+            left[1000 + b[1]] = b[2];
+        else if ((b[0] & 0xf0) == 0xe0)
+            left[2000] = b[1] | b[2] << 7;
+        else if ((b[0] & 0xf0) == 0xa0)
+            left[3000 + b[1]] = b[2];
+    }
+    return left;
+}
+
+// `base` with controllers and notes around half a second, on the send's channel.
+model::Session movedSession(const Session& base) {
+    model::EditTxn edit(base.value, 2);
+    edit.modify<model::MidiSource>(base.value.midi.begin()->id, [](model::MidiSource& source) {
+        using Kind = midi::ControlKind;
+        source.sequence.notes = {{0, 1900, 2, 60, 100, 0}, {600, 1300, 2, 64, 90, 0}};
+        source.sequence.controls = {
+            {100, Kind::CC, 2, 1, 90},      {120, Kind::PitchBend, 2, 0, 2048},
+            {140, Kind::CC, 2, 7, 80},      {300, Kind::CC, 2, 64, 127},
+            {500, Kind::CC, 2, 74, 33},     {620, Kind::PolyPressure, 2, 64, 50},
+            {700, Kind::PitchBend, 2, 0, 0}};
+        source.sequence.canonicalize();
+    });
+    return requireValue(edit.commit());
+}
+}  // namespace
+
+TEST_CASE("hardware MIDI: a port has what the song holds where its send is heard again") {
+    // Muted, or gone, from 0.15 s to 0.45 s.
+    enum class Way { Muted, Gone };
+    for (const bool anticipative : {false, true})
+        for (const auto tap : {model::Tap::PreFx, model::Tap::PostFader})
+            for (const Way way : {Way::Muted, Way::Gone}) {
+                CAPTURE(anticipative);
+                CAPTURE(int(tap));
+                CAPTURE(int(way));
+                Session base(tap);
+                const auto open = movedSession(base);
+                model::EditTxn edit(open, open.version + 1);
+                if (way == Way::Muted)
+                    edit.modify<model::Route>(base.route, [](auto& r) { r.mute = true; });
+                else
+                    edit.remove<model::Route>(base.route);
+                const auto closed = requireValue(edit.commit());
+                std::map<int, int> left[2][2];
+                for (const bool cuts : {false, true}) {
+                    auto [pool, media, backend, engine] = ManualRig(
+                        {.anticipative = anticipative,
+                         .renderBlock = 64,
+                         .renderAheadMs = 10,
+                         .workers = 0},
+                        {.blockSize = 64, .midiOutputs = true}, {.midiOutputPorts = {"Synth"}});
+                    REQUIRE(engine.load(open));
+                    engine.play();
+                    run(engine, backend, anticipative, 112);
+                    if (cuts) REQUIRE(engine.load(closed));
+                    if (cuts) REQUIRE(engine.awaitPlan());
+                    run(engine, backend, anticipative, 225);
+                    left[cuts][0] = leftBefore(backend, 64 * 337);
+                    if (cuts) REQUIRE(engine.load(open));
+                    if (cuts) REQUIRE(engine.awaitPlan());
+                    run(engine, backend, anticipative, 30);
+                    left[cuts][1] = leftBefore(backend, 64 * 367);
+                    engine.stop();
+                }
+                CHECK(left[0][1].size() == 8);
+                CHECK(left[1][1] == left[0][1]);
+                // It has let go of the notes, the pedal and the wheels.
+                CHECK(left[1][0] ==
+                      std::map<int, int>{{1001, 0}, {1007, 80}, {1064, 0}, {2000, 8192}});
+            }
+}
+
+TEST_CASE("hardware MIDI: a start before a wheel was moved finds it at rest") {
+    // The port's instrument isn't reset by a seek, as a plug-in is.
+    for (const bool anticipative : {false, true})
+        for (const bool reset : {false, true})
+            for (const bool relayed : {false, true})
+                for (const bool stopped : {false, true}) {
+                    CAPTURE(anticipative);
+                    CAPTURE(reset);
+                    CAPTURE(relayed);
+                    CAPTURE(stopped);
+                    Session base;
+                    auto session = movedSession(base);
+                    if (relayed) {
+                        model::EditTxn edit(session, session.version + 1);
+                        const auto second = addChannel(edit);
+                        model::Route send;
+                        send.from.track = base.track;
+                        send.to.track = second;
+                        send.midi = model::MidiRouting{};
+                        edit.create(send);
+                        edit.modify<model::Route>(base.route,
+                                                  [&](auto& r) { r.from.track = second; });
+                        session = requireValue(edit.commit());
+                    }
+                    auto [pool, media, backend, engine] = ManualRig(
+                        {.anticipative = anticipative,
+                         .renderBlock = 64,
+                         .renderAheadMs = 10,
+                         .workers = 0},
+                        {.blockSize = 64, .midiOutputs = true}, {.midiOutputPorts = {"Synth"}});
+                    engine.setMidiPreferences({}, outputSettings(0, true, reset));
+                    REQUIRE(engine.load(session));
+                    engine.play();
+                    run(engine, backend, anticipative, 100);
+                    CHECK(leftBefore(backend, 6400)[1001] == 90);
+                    CHECK(leftBefore(backend, 6400)[2000] == 10240);
+                    if (stopped) engine.pause();
+                    engine.seek(0.0);
+                    engine.play();
+                    const auto from = std::int64_t(backend.midiCapture().back().frame);
+                    run(engine, backend, anticipative, 100);
+                    // Before the song comes to them again.
+                    std::int64_t again = std::numeric_limits<std::int64_t>::max();
+                    for (const auto& e : backend.midiCapture())
+                        if (e.frame > from && e.event.bytes[0] == 0xb4 && e.event.bytes[1] == 1 &&
+                            e.event.bytes[2] == 90)
+                            again = std::min(again, std::int64_t(e.frame));
+                    const auto left = leftBefore(backend, again);
+                    CHECK(left.at(1001) == 0);
+                    CHECK(left.at(2000) == 8192);
+                    CHECK(leftBefore(backend, 64 * 200)[1001] == 90);
+                    engine.stop();
+                }
+}
+
 TEST_CASE("hardware MIDI: startup skips malformed preference records and reports each warning") {
     const auto dir = std::filesystem::temp_directory_path() /
                      ("midi-bad-record-" + std::to_string(test::processId()));
@@ -2088,8 +2228,8 @@ TEST_CASE("hardware MIDI: a stop puts the song's controllers back where the play
 }
 
 TEST_CASE("hardware MIDI: a mute, a port switched off and a removed route put controllers back") {
-    // Muted: with the loop's wrap or the stop that puts back what came before the mute. A route
-    // that is gone: at the next stop or seek, also on a port that doesn't reset.
+    // At once, and a wrap, a stop or a start after it leaves them there, also on a port that
+    // doesn't reset.
     enum class Way { MutedWrap, MutedStop, Off, Removed };
     for (const bool anticipative : {false, true})
         for (const bool reset : {false, true})
@@ -2120,7 +2260,9 @@ TEST_CASE("hardware MIDI: a mute, a port switched off and a removed route put co
                 if (way == Way::Off) engine.setMidiPreferences({}, outputSettings(0, false, reset));
                 REQUIRE(engine.load(way == Way::Off ? session : requireValue(edit.commit())));
                 REQUIRE(engine.awaitPlan(10));
-                run(engine, backend, anticipative, way == Way::MutedWrap ? 480 : 50);
+                run(engine, backend, anticipative, 50);
+                CHECK(controllersNow(backend) == kRested);
+                if (way == Way::MutedWrap) run(engine, backend, anticipative, 430);
                 if (way == Way::MutedStop || way == Way::Removed) {
                     engine.pause();
                     run(engine, backend, anticipative, 20);
@@ -2168,8 +2310,60 @@ TEST_CASE("hardware MIDI: a mute leaves the pedal down that another track holds 
         }
 }
 
-TEST_CASE("hardware MIDI: a bend that ends while its send is muted ends at the device") {
-    // What else moves under the mute stays there, and what the mute has put back isn't sent again.
+TEST_CASE(
+    "hardware MIDI: a route that is muted or gone leaves a wheel to the track that holds it") {
+    using midi::ControlKind;
+    for (const bool anticipative : {false, true})
+        for (const bool reset : {false, true})
+            for (const bool gone : {false, true}) {
+                CAPTURE(anticipative);
+                CAPTURE(reset);
+                CAPTURE(gone);
+                const Session base(model::Tap::PreFx, false, false);
+                const auto both = withSecondTrack(
+                    withControls(base.value, {{480, ControlKind::CC, 2, 1, 90},
+                                              {480, ControlKind::PitchBend, 2, 0, 3000}}),
+                    {{240, ControlKind::CC, 2, 1, 40}, {240, ControlKind::CC, 2, 64, 127}}, {});
+                const auto without = [&](const model::Session& session, bool second) {
+                    model::EditTxn edit(session, session.version + 1);
+                    for (const auto& r : session.routes) {
+                        if ((r.id == base.route) == second) continue;
+                        if (gone)
+                            edit.remove<model::Route>(r.id);
+                        else
+                            edit.modify<model::Route>(r.id, [](auto& x) { x.mute = true; });
+                    }
+                    return requireValue(edit.commit());
+                };
+                auto [pool, media, backend, engine] = ManualRig(
+                    {.anticipative = anticipative,
+                     .renderBlock = 64,
+                     .renderAheadMs = 10,
+                     .workers = 0},
+                    {.blockSize = 64, .midiOutputs = true}, {.midiOutputPorts = {"Synth"}});
+                engine.setMidiPreferences({}, outputSettings(0, true, reset));
+                REQUIRE(engine.load(both));
+                engine.play();
+                run(engine, backend, anticipative, 220);
+                CHECK(controllersNow(backend) ==
+                      Controllers{{{0xb4, 1}, 90}, {{0xb4, 64}, 127}, {{0xe4, 0}, 3000}});
+                const auto one = without(both, false);
+                REQUIRE(engine.load(one));
+                REQUIRE(engine.awaitPlan(10));
+                run(engine, backend, anticipative, 50);
+                CHECK(controllersNow(backend) ==
+                      Controllers{{{0xb4, 1}, 40}, {{0xb4, 64}, 127}, {{0xe4, 0}, 0}});
+                REQUIRE(engine.load(without(one, true)));
+                REQUIRE(engine.awaitPlan(10));
+                run(engine, backend, anticipative, 50);
+                CHECK(controllersNow(backend) ==
+                      Controllers{{{0xb4, 1}, 0}, {{0xb4, 64}, 0}, {{0xe4, 0}, 0}});
+                engine.stop();
+            }
+}
+
+TEST_CASE("hardware MIDI: what moves while its send is muted stays there") {
+    // The mute has put back what was moved before it, once.
     using midi::ControlKind;
     for (const bool anticipative : {false, true}) {
         CAPTURE(anticipative);
@@ -2193,11 +2387,11 @@ TEST_CASE("hardware MIDI: a bend that ends while its send is muted ends at the d
         REQUIRE(engine.load(requireValue(edit.commit())));
         REQUIRE(engine.awaitPlan(10));
         run(engine, backend, anticipative, 50);
-        CHECK(controllersNow(backend) == Controllers{{{0xb4, 64}, 0}, {{0xe4, 0}, 3000}});
+        CHECK(controllersNow(backend) == Controllers{{{0xb4, 64}, 0}, {{0xe4, 0}, 0}});
         const auto before = backend.midiCapture().size();
         run(engine, backend, anticipative, 200);
         CHECK(controllersNow(backend) == Controllers{{{0xb4, 64}, 0}, {{0xe4, 0}, 0}});
-        CHECK(backend.midiCapture().size() == before + 1);
+        CHECK(backend.midiCapture().size() == before);
         engine.stop();
     }
 }

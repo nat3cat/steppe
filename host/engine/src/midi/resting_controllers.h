@@ -113,6 +113,11 @@ class RestingValues {
             at_[c][std::size_t(k)] = {midi[1], midi[2]};
         player_[c] = static_cast<std::uint16_t>(song ? player_[c] & ~moves : player_[c] | moves);
     }
+    // Where one is, and whether that is away from rest.
+    Controllers::Value at(std::size_t c, std::size_t k) const SUPPLE_RT { return at_[c][k]; }
+    bool away(std::size_t c, std::size_t k) const SUPPLE_RT {
+        return at_[c][k] != Controllers::kRest[k];
+    }
     // One of them, as a message: send(status, data1, data2, song).
     template <class F>
     void tell(std::size_t c, std::size_t k, F&& send) const SUPPLE_RT {
