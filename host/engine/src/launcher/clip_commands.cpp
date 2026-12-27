@@ -35,6 +35,8 @@ struct ClipAddArgs {
     std::optional<std::string> context;
     std::optional<ContextAtArg> contextAt;
     std::optional<model::ClipFollow> follow;
+    std::optional<model::MediaSource> media;  // what the file held (ImportedFile)
+    std::optional<std::string> midiData;
 };
 
 struct ClipAddResult {
@@ -115,6 +117,8 @@ schema::Schema<ClipAddArgs> clipAddArgsSchema() {
                                     "\"1: key D minor {Dm}:w\". \"\" is none."))
         .field("context_at", &ClipAddArgs::contextAt, contextAtSchema())
         .field("follow", &ClipAddArgs::follow, clipFollowArgSchema())
+        .field("media", &ClipAddArgs::media, importedMediaArg())
+        .field("midi_data", &ClipAddArgs::midiData, importedMidiArg())
         .build();
 }
 
@@ -249,13 +253,19 @@ Status checkFollow(const model::Clip& clip, model::ClipFollow follow) {
 class ClipAdder {
   public:
     ClipAdder(const ClipAddArgs& args, Context& ctx)
-        : args_(args), ctx_(ctx), app_(app(ctx)), txn_(app_.txn()), s_(app_.view()) {}
+        : args_(args),
+          ctx_(ctx),
+          app_(app(ctx)),
+          txn_(app_.txn()),
+          s_(app_.view()),
+          kept_{args.media, args.midiData} {}
 
     Result<ClipAddResult> run() {
         SUPPLE_TRY(checkPlace());
         SUPPLE_TRY(checkSource());
         SUPPLE_TRY(args_.item ? readItem() : args_.audioFile ? readAudio() : readMidi());
         SUPPLE_TRY(applyContext());
+        record();
         const Id id = txn_.create(clip_);
         const model::Session after = txn_.preview();
         result_.clip = id.str();
@@ -293,6 +303,10 @@ class ClipAdder {
         if ((args_.midiTrack || args_.midiChannel) && !args_.midiFile)
             return Error("clip.source", "a MIDI track or channel is one of a midi_file",
                          args_.midiTrack ? "/midi_track" : "/midi_channel", "give midi_file too");
+        if ((args_.media && !args_.audioFile) || (args_.midiData && !args_.midiFile))
+            return Error("clip.source", "what a file held goes with the file",
+                         args_.media && !args_.audioFile ? "/media" : "/midi_data",
+                         "leave it out, or give audio_file or midi_file too");
         if (args_.pooled && !args_.item)
             return Error("clip.source", "pooled applies to a copy of an item", "/pooled",
                          "give item with pooled, or leave pooled out");
@@ -327,7 +341,7 @@ class ClipAdder {
     }
 
     Status readAudio() {
-        auto imported = importAudioFile(app_, txn_, s_, *args_.audioFile);
+        auto imported = importAudioFile(app_, txn_, s_, *args_.audioFile, kept_);
         if (!imported) return std::move(imported).error().at("/audio_file");
         clip_.kind = model::ClipKind::Audio;
         clip_.length = imported->seconds;
@@ -348,7 +362,7 @@ class ClipAdder {
             symbols_ = std::move(compiled->chords);
         } else if (args_.midiFile) {
             auto file = readMidiFile(app_, s_, *args_.midiFile, {},
-                                     midiPart(args_.midiTrack, args_.midiChannel));
+                                     midiPart(args_.midiTrack, args_.midiChannel), kept_);
             if (!file)
                 return std::move(file).error().at(
                     file.error().code == "midi.track_range" ? "/midi_track" : "/midi_file");
@@ -392,15 +406,21 @@ class ClipAdder {
         clip_.follow = follow;
         warnNotes(ctx_, notes);
         warnFit(ctx_, model::fitClipContext(clip_));
-        // History replays the context the user saw: context_at names a place, so the
-        // text read there is recorded. An item is re-read, notes and context together.
-        if (args_.contextAt) {
-            ClipAddArgs resolved = args_;
-            resolved.contextAt.reset();
-            resolved.context = stated->text;
-            ctx_.setResolvedArgs(clipAddArgsSchema().encode(resolved));
-        }
+        if (args_.contextAt) contextThere_ = stated->text;
         return {};
+    }
+    // History replays what the user saw: the text that context_at read, and what a file held. An
+    // item is re-read, notes and context together.
+    void record() {
+        if (!contextThere_ && !args_.audioFile && !args_.midiFile) return;
+        ClipAddArgs resolved = args_;
+        if (contextThere_) {
+            resolved.contextAt.reset();
+            resolved.context = contextThere_;
+        }
+        resolved.media = kept_.media;
+        resolved.midiData = kept_.midi;
+        ctx_.setResolvedArgs(clipAddArgsSchema().encode(resolved));
     }
 
     const ClipAddArgs& args_;
@@ -414,6 +434,8 @@ class ClipAdder {
     std::optional<std::pair<double, double>> under_;               // the item's start and length
     std::optional<std::vector<model::ContextPoint>> takeContext_;  // a following take's
     model::ClipFollow takeFollow_ = model::ClipFollow::None;
+    ImportedFile kept_;
+    std::optional<std::string> contextThere_;  // that context_at read
 };
 
 void addClipAdd(cmd::Registry& registry) {
@@ -454,6 +476,8 @@ void addClipAdd(cmd::Registry& registry) {
          {"clip.source", "more than one source",
           "give one of notation, audio_file, "
           "midi_file or item"},
+         {"media.changed", "a file is not what media or midi_data says",
+          "leave them out, to import what is there"},
          {"clip.mixed", "the item holds MIDI and audio takes", "copy one kind"},
          {"clip.unsupported", "a take's or its effect's envelope has automation items",
           "remove its automation items (autoitem.remove) first"},

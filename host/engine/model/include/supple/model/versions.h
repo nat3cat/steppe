@@ -126,10 +126,19 @@ struct RecordedTxn {
     // it known what the ones it names are called.
     std::function<Result<Invocation>(std::size_t k, const std::vector<Id>& created)> at;
     std::optional<int> minor;  // theirs
-    // On a merge: what the step began with on its own branch, and what an object that it
-    // names here is called there.
+    // On a merge: what the step began with and what it left on its own branch, and what an object
+    // that it names here is called there.
     const Session* from = nullptr;
+    const Session* to = nullptr;
     std::function<Id(Id here)> original;
+    // What the branch made in the step from where this transaction is, which has `created` so far:
+    // first what the command that runs makes, in the same order.
+    std::function<std::vector<Id>(const std::vector<Id>& created)> made;
+    // The first of these is not made again: it is `here`, which the target has already.
+    std::function<void(const std::vector<Id>& created, Id here)> found;
+    // Whether a later command of the step names one of the branch's objects, and so may have
+    // changed what it was when this one was done.
+    std::function<bool(Id there)> namedLater;
 };
 // Re-executes a transaction's invocations on `base` (the command layer
 // provides this), building the result as `version`.

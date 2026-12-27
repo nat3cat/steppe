@@ -29,6 +29,8 @@ struct ItemAddArgs {
     std::optional<std::string> clip;            // a copy of a clip's takes
     std::optional<model::ClipFollow> follow;    // how the clip's notes follow the context
     std::optional<std::string> name;
+    std::optional<model::MediaSource> media;  // what the file held (ImportedFile)
+    std::optional<std::string> midiData;
 };
 
 struct ItemAddResult {
@@ -135,6 +137,31 @@ Result<ItemAddResult> addItemFromClip(Context& ctx, const model::Session& s, mod
     return r;
 }
 
+schema::Schema<ItemAddArgs> itemAddArgsSchema() {
+    return schema::object<ItemAddArgs>("item_add_args")
+        .field("track", &ItemAddArgs::track, idArg("tr", "Track"))
+        .field("position", &ItemAddArgs::position, schema::number().min(0).doc("Beats."))
+        .field("bar", &ItemAddArgs::bar,
+               schema::integer()
+                   .range(1, std::numeric_limits<int>::max())
+                   .doc("Start at this bar (1-based)."))
+        .field("length", &ItemAddArgs::length, schema::number().exclusiveMin(0).doc("Beats."))
+        .field("notation", &ItemAddArgs::notation)
+        .field("audio_file", &ItemAddArgs::audioFile)
+        .field("midi_file", &ItemAddArgs::midiFile)
+        .field("midi_track", &ItemAddArgs::midiTrack, midiTrackArg())
+        .field("midi_channel", &ItemAddArgs::midiChannel, midiChannelArg())
+        .field("clip", &ItemAddArgs::clip,
+               schema::string()
+                   .pattern("^cl_[0-9]+$", "clip id")
+                   .doc("Lay a copy of this clip's takes here."))
+        .field("follow", &ItemAddArgs::follow, detail::followArgSchema())
+        .field("name", &ItemAddArgs::name)
+        .field("media", &ItemAddArgs::media, importedMediaArg())
+        .field("midi_data", &ItemAddArgs::midiData, importedMidiArg())
+        .build();
+}
+
 Result<ItemAddResult> itemAdd(const ItemAddArgs& a, Context& ctx) {
     EngineApp& app = engine::app(ctx);
     const model::Session s = app.view();
@@ -152,6 +179,10 @@ Result<ItemAddResult> itemAdd(const ItemAddArgs& a, Context& ctx) {
     if ((a.midiTrack || a.midiChannel) && !a.midiFile)
         return Error("item.source", "a MIDI track or channel is one of a midi_file",
                      a.midiTrack ? "/midi_track" : "/midi_channel", "give midi_file too");
+    if ((a.media && !a.audioFile) || (a.midiData && !a.midiFile))
+        return Error("item.source", "what a file held goes with the file",
+                     a.media && !a.audioFile ? "/media" : "/midi_data",
+                     "leave it out, or give audio_file or midi_file too");
     if (a.follow && !a.clip)
         return Error("item.follow", "follow applies to a clip's copy", "/follow",
                      "give clip, or leave follow out");
@@ -166,6 +197,7 @@ Result<ItemAddResult> itemAdd(const ItemAddArgs& a, Context& ctx) {
     take.name = a.name.value_or("");
     double length = a.length.value_or(4.0);
     ItemAddResult r;
+    ImportedFile kept{a.media, a.midiData};
     if (a.clip) return addItemFromClip(ctx, s, t, *track, pos, *a.clip, a.follow);
     if (a.notation) {
         auto compiled = compileNotation(s, *a.notation, pos);
@@ -175,7 +207,8 @@ Result<ItemAddResult> itemAdd(const ItemAddArgs& a, Context& ctx) {
         take.source = mi;
         r.source = mi.str();
     } else if (a.midiFile) {
-        auto file = readMidiFile(app, s, *a.midiFile, pos, midiPart(a.midiTrack, a.midiChannel));
+        auto file =
+            readMidiFile(app, s, *a.midiFile, pos, midiPart(a.midiTrack, a.midiChannel), kept);
         if (!file)
             return std::move(file).error().at(
                 file.error().code == "midi.track_range" ? "/midi_track" : "/midi_file");
@@ -188,12 +221,18 @@ Result<ItemAddResult> itemAdd(const ItemAddArgs& a, Context& ctx) {
         take.source = mi;
         r.source = mi.str();
     } else if (a.audioFile) {
-        auto imported = importAudioFile(app, t, s, *a.audioFile);
+        auto imported = importAudioFile(app, t, s, *a.audioFile, kept);
         if (!imported) return std::move(imported).error().at("/audio_file");
         if (!a.length && imported->seconds > 0)
             length = s.timeMap->beatAt(s.timeMap->secondsAt(pos) + imported->seconds) - pos;
         take.source = imported->source;
         r.source = imported->source.str();
+    }
+    if (a.audioFile || a.midiFile) {
+        ItemAddArgs recorded = a;
+        recorded.media = std::move(kept.media);
+        recorded.midiData = std::move(kept.midi);
+        ctx.setResolvedArgs(itemAddArgsSchema().encode(recorded));
     }
     const Id tk = t.create(std::move(take));
     model::Item item;
@@ -239,27 +278,7 @@ void addItemAdd(cmd::Registry& registry) {
         "chord, is not the project's under the item. A master holds "
         "audio items only (prints, played after its fader); busses hold none.";
     c.tags = {"item", "midi"};
-    c.args =
-        schema::object<ItemAddArgs>("item_add_args")
-            .field("track", &ItemAddArgs::track, idArg("tr", "Track"))
-            .field("position", &ItemAddArgs::position, schema::number().min(0).doc("Beats."))
-            .field("bar", &ItemAddArgs::bar,
-                   schema::integer()
-                       .range(1, std::numeric_limits<int>::max())
-                       .doc("Start at this bar (1-based)."))
-            .field("length", &ItemAddArgs::length, schema::number().exclusiveMin(0).doc("Beats."))
-            .field("notation", &ItemAddArgs::notation)
-            .field("audio_file", &ItemAddArgs::audioFile)
-            .field("midi_file", &ItemAddArgs::midiFile)
-            .field("midi_track", &ItemAddArgs::midiTrack, midiTrackArg())
-            .field("midi_channel", &ItemAddArgs::midiChannel, midiChannelArg())
-            .field("clip", &ItemAddArgs::clip,
-                   schema::string()
-                       .pattern("^cl_[0-9]+$", "clip id")
-                       .doc("Lay a copy of this clip's takes here."))
-            .field("follow", &ItemAddArgs::follow, detail::followArgSchema())
-            .field("name", &ItemAddArgs::name)
-            .build();
+    c.args = itemAddArgsSchema();
     c.result = schema::object<ItemAddResult>("item_add")
                    .field("item", &ItemAddResult::item)
                    .field("take", &ItemAddResult::take)
@@ -274,6 +293,8 @@ void addItemAdd(cmd::Registry& registry) {
          {"item.source",
           "more than one source, a length with a clip, or a MIDI track or channel without a file",
           "give one of notation, audio_file, midi_file or clip"},
+         {"media.changed", "a file is not what media or midi_data says",
+          "leave them out, to import what is there"},
          {"item.follow", "follow with a source other than clip",
           "follow applies to a clip's copy: give clip, or leave follow out"},
          {"track.unknown", "no such track", "see track.list"},

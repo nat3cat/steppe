@@ -169,6 +169,26 @@ RecordedTxn::RecordedTxn(std::vector<Invocation> invocations)
     };
 }
 
+namespace {
+void call(std::map<Id, Id>& remap, Id original, Id here) {
+    if (original != here)
+        remap[original] = here;
+    else
+        remap.erase(original);
+}
+
+// Whether a command's arguments name an object.
+bool names(const json::Value& args, const std::string& id) {
+    if (args.isString()) return args.asString() == id;
+    if (args.isArray())
+        return std::ranges::any_of(args.asArray(), [&](const auto& v) { return names(v, id); });
+    if (!args.isObject()) return false;
+    return std::ranges::any_of(args.asObject(), [&](const auto& member) {
+        return member.key == id || names(member.value, id);
+    });
+}
+}  // namespace
+
 // Runs one step's commands on `state`. `remap` follows what the source's objects are called on the
 // target. An error is why the step does not apply.
 Result<Version> VersionStore::replayStep(const Version& v, const Session& state, std::uint64_t id,
@@ -194,19 +214,16 @@ Result<Version> VersionStore::replayStep(const Version& v, const Session& state,
     }
     // What was one transaction is one again: a batch may do in several commands what the rules
     // of the session allow only together. A step that was joined from several has several.
+    std::size_t of = 0;  // how many of `v.created` those of the replay stand for
     for (std::size_t first = 0, last = 0; !idle && first < recorded.size(); first = last) {
         for (last = first + 1; last < recorded.size() && recorded[last].joined;) ++last;
         std::size_t named = 0;  // how many of the transaction's `created` are in `remap`
         const auto name = [&](const std::vector<Id>& created) -> Status {
             for (; named < created.size(); ++named) {
-                if (result.created.size() == v.created.size())
+                if (of == v.created.size())
                     return Error("branch.replay", "replay created more objects than the original");
-                const Id original = v.created[result.created.size()], fresh = created[named];
-                if (original != fresh)
-                    remap[original] = fresh;
-                else
-                    remap.erase(original);
-                result.created.push_back(fresh);
+                call(remap, v.created[of++], created[named]);
+                result.created.push_back(created[named]);
             }
             return okStatus();
         };
@@ -214,6 +231,7 @@ Result<Version> VersionStore::replayStep(const Version& v, const Session& state,
         txn.size = last - first;
         txn.minor = recorded[first].minor;
         txn.from = &before;
+        txn.to = v.session.get();
         txn.original = [&remap](Id here) {
             const auto renamed =
                 std::ranges::find(remap, here, &std::map<Id, Id>::value_type::second);
@@ -223,13 +241,26 @@ Result<Version> VersionStore::replayStep(const Version& v, const Session& state,
             SUPPLE_TRY(name(created));
             return invocations.emplace_back(resolved(recorded.at(first + k)));
         };
+        txn.made = [&](const std::vector<Id>& created) {
+            if (!name(created)) return std::vector<Id>();
+            return std::vector<Id>(v.created.begin() + static_cast<std::ptrdiff_t>(of),
+                                   v.created.end());
+        };
+        txn.found = [&](const std::vector<Id>& created, Id here) {
+            if (name(created) && of < v.created.size()) call(remap, v.created[of++], here);
+        };
+        txn.namedLater = [&](Id there) {
+            return std::any_of(recorded.begin() + static_cast<std::ptrdiff_t>(invocations.size()),
+                               recorded.end(),
+                               [&](const Invocation& i) { return names(i.args, there.str()); });
+        };
         auto next = replay(result.session, txn, id);
         if (!next) return std::move(next).error();
         SUPPLE_TRY(name(next->created));
         result.changes = coalesce(result.changes, next->changes);
         result.session = std::move(next->session);
     }
-    if (result.created.size() != v.created.size())
+    if (of != v.created.size())
         return Error("branch.replay", "replay creation count differs from the original");
     if (older) SUPPLE_TRY(keepWarps({before, *v.session, state, remap}, result));
     if (std::ranges::any_of(recorded, [](const Invocation& i) { return !valuesAsNow(i.minor); }))
