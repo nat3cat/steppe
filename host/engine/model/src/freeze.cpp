@@ -341,10 +341,11 @@ std::vector<Id> touchedTracks(const Session& before, const Session& after, const
 }
 }  // namespace
 
+bool takesBeforeFx(const Route& r) { return r.from.track && !r.midi && r.tap == Tap::PreFx; }
+
 bool heardBeforeFx(const Session& s, Id track) {
     return std::any_of(s.routes.begin(), s.routes.end(), [&](const auto& e) {
-        const Route& r = *e.value;
-        return r.from.track == track && !r.midi && r.tap == Tap::PreFx;
+        return takesBeforeFx(*e.value) && e.value->from.track == track;
     });
 }
 

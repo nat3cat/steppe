@@ -345,6 +345,12 @@ void EdgeCompiler::run() {
     }
     for (const auto& e : s.routes) {
         const model::Route& r = *e.value;
+        // Also for one that gets no edge: a freeze prints them for what the session takes.
+        if (model::takesBeforeFx(r))
+            if (const auto from = index.find(*r.from.track); from != index.end()) {
+                Node& source = p.nodes[from->second];
+                source.preFxMore.resize(static_cast<std::size_t>(source.auxCount));
+            }
         if (r.to.midiDevice && r.midi)
             hardwareMidi(e.id, r);
         else if (r.midi && !r.from.midiDevice)
@@ -493,9 +499,6 @@ void EdgeCompiler::audio(Id id, const model::Route& r) {
         keyed = &st;
     }
     ed.tap = r.tap;
-    Node& source = p.nodes[ed.from];
-    if (ed.tap == model::Tap::PreFx)
-        source.preFxMore.resize(static_cast<std::size_t>(source.auxCount));
     ed.volumeDb = r.volumeDb;
     ed.followPan = !r.pan.percent;
     ed.muted = r.mute;

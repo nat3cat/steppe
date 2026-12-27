@@ -257,6 +257,28 @@ TEST_CASE("pre-FX tap: a frozen track's print also holds what a send takes there
     CHECK(r.offline() == want);
 }
 
+TEST_CASE("pre-FX tap: a print holds what a send takes there though nothing plays it yet") {
+    // The key goes where the plan has no input for it while the track is frozen.
+    for (const std::string away : {"offline", "frozen"}) {
+        CAPTURE(away);
+        TapRig r;
+        r.addItem();
+        r.run("track.set", R"({"track":"tr_1","channels":4})");
+        r.addInserts();
+        r.run("track.add", R"({"name":"Keyed"})");
+        r.run("fx.add", R"({"track":"tr_3","plugin":"com.suppleaudio.test.keymix"})");
+        r.run("route.add", R"({"from":"tr_1","fx":"fx_3","tap":"pre_fx"})");
+        const auto want = r.offline();
+        CHECK(peak(want) > .05);
+        if (away == "offline") r.run("fx.set", R"({"fx":"fx_3","offline":true})");
+        if (away == "frozen") r.run("track.freeze", R"({"track":"tr_3"})");
+        r.run("track.freeze", R"({"track":"tr_1"})");
+        if (away == "offline") r.run("fx.set", R"({"fx":"fx_3","offline":false})");
+        if (away == "frozen") r.run("track.unfreeze", R"({"track":"tr_3"})");
+        CHECK(r.offline() == want);
+    }
+}
+
 TEST_CASE("pre-FX tap: a send that a frozen track gets later says that the print lacks it") {
     TapRig r;
     r.addItem();

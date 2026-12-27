@@ -25,6 +25,8 @@ std::set<Id> freezeObjects(const Session&, Id track);
 // Whether a send, a key or a rack takes the track's sound before its effects. Its print then holds
 // that too, in as many more channels as the track has, each in time with the song.
 bool heardBeforeFx(const Session&, Id track);
+// Whether that is where a route takes a track's sound.
+bool takesBeforeFx(const Route&);
 // Whether the frozen track's print holds it.
 bool printsBeforeFx(const Session&, const Track& frozen);
 // What to say where something takes a frozen track's sound before its effects, and the print holds
