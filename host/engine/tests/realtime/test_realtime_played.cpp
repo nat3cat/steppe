@@ -621,10 +621,12 @@ TEST_CASE("played: a strip's controllers, the song's told from the player's") {
     controls.leave(there);
     CHECK(there == PlayerControls::Marks{});
     CHECK(back() == std::vector<Message>{{0xb2, 64, 0}});
-    // A rack's Notes module hears every channel as one and resets none.
+    // A rack's Notes module hears every channel as one.
     controls = PlayerControls(true);
     played(0xb2, 64, 90);
     sung(0xb5, 64, 1);
     sung(0xb5, 121, 0);
-    CHECK(back() == std::vector<Message>{{0xb0, 64, 90}});
+    const auto omni = back();
+    CHECK(std::find(omni.begin(), omni.end(), Message{0xb0, 64, 90}) != omni.end());
+    CHECK(omni.size() == all.size());
 }

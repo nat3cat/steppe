@@ -1049,6 +1049,40 @@ TEST_CASE("rack: Notes plays a note that follows an all-notes-off on the same fr
     }
 }
 
+TEST_CASE("rack: Notes puts its controllers at rest where they are all reset") {
+    auto notes = host::make(host::notesType(), Instance::Setup{});
+    Patch patch;
+    patch.modules = {{1, notes.get(), false, {}}};
+    auto schedule = Schedule::build(patch);
+    REQUIRE(schedule);
+    auto* module = static_cast<host::Notes*>(notes->host());
+    FixedClock clock;
+    // A key held, one that only the pedal holds, and all that Notes hears of controllers.
+    const std::vector<host::MidiEvent> moved = {
+        {0, 0x90, 60, 100}, {0, 0x90, 64, 100}, {1, 0xB0, 64, 127}, {2, 0x80, 64, 0},
+        {2, 0xB0, 1, 127},  {2, 0xE0, 0, 0},    {2, 0xD0, 90, 0},   {2, 0xA0, 60, 127}};
+    module->bind(moved);
+    schedule->process(0, kGrid, clock);
+    const auto at = [&](std::size_t output, int voice, int frame) {
+        return schedule->output(0, output)[voice * kGrid + frame];
+    };
+    CHECK(at(1, 0, kGrid - 1) == 1.0);
+    CHECK(at(1, 1, kGrid - 1) == 1.0);
+    CHECK(at(3, 0, kGrid - 1) == 1.0);
+    CHECK(at(5, 0, kGrid - 1) == -1.0);
+    CHECK(at(6, 0, kGrid - 1) == 1.0);
+    const std::vector<host::MidiEvent> reset = {{5, 0xB0, 121, 0}};
+    module->bind(reset);
+    schedule->process(kGrid, kGrid, clock);
+    CHECK(at(6, 0, 4) == 1.0);
+    CHECK(at(6, 0, 5) == 0.0);
+    CHECK(at(5, 0, 5) == 0.0);
+    CHECK(at(3, 0, 5) == 0.0);
+    CHECK(at(1, 0, 5) == 1.0);  // the key is down still
+    CHECK(at(1, 1, 5) == 0.0);
+    schedule->process(2 * kGrid, kGrid, clock);
+}
+
 TEST_CASE("rack: Notes keeps equal-pitch MIDI sources independent in every allocation mode") {
     for (int mode = 0; mode < 6; ++mode) {
         CAPTURE(mode);

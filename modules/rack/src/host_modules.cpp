@@ -547,6 +547,15 @@ void Notes::handle(const MidiEvent& e, int voices, int mode) {
             if (!sustain_)
                 for (Voice& v : voice_) v.sustained = false;
         }
+        if (key == 121) {  // all controllers go back to rest
+            bend_ = modwheel_ = channelPressure_ = 0;
+            sustain_ = false;
+            bendLive_ = modwheelLive_ = pressureLive_ = sustainLive_ = e.live;
+            for (Voice& v : voice_) {
+                v.sustained = false;
+                v.pressure = 0;
+            }
+        }
         // At once: a note of the same frame after it plays.
         if (key == 120 || key == 123) endVoices();
     } else if (type == 0xD0) {

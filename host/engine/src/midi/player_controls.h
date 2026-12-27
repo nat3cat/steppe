@@ -23,14 +23,14 @@ class PlayerControls {
     using Marks = Controllers::Marks;
 
     // `omni`: for a rack's Notes module, which hears a controller alike on every
-    // channel and doesn't reset them.
+    // channel.
     explicit PlayerControls(bool omni = false) : omni_(omni) {
         for (auto& channel : player_) channel = Controllers::kRest;
     }
 
     void played(const std::uint8_t (&midi)[3]) SUPPLE_RT {
         const auto channel = channelOf(midi);
-        const std::uint16_t moves = movesOf(midi);
+        const std::uint16_t moves = Controllers::moves(midi);
         if (moves == Controllers::kAll)
             player_[channel] = Controllers::kRest;
         else if (const int k = Controllers::place(midi); k >= 0)
@@ -39,7 +39,9 @@ class PlayerControls {
         moved_[channel] &= there;
         left_[channel] &= there;
     }
-    void sung(const std::uint8_t (&midi)[3]) SUPPLE_RT { moved_[channelOf(midi)] |= movesOf(midi); }
+    void sung(const std::uint8_t (&midi)[3]) SUPPLE_RT {
+        moved_[channelOf(midi)] |= Controllers::moves(midi);
+    }
 
     // Whether the player's device is heard. Nobody hears of a pedal that comes up
     // while it isn't, so what the player had down then goes to rest at the next cut.
@@ -51,11 +53,11 @@ class PlayerControls {
     }
     // Marks in `away` what one of several senders, with `midi`, leaves away from rest here.
     void note(Marks& away, const std::uint8_t (&midi)[3]) const SUPPLE_RT {
-        if (movesOf(midi) != 0) Controllers::note(away, heard(midi).data());
+        if (Controllers::moves(midi) != 0) Controllers::note(away, heard(midi).data());
     }
     // The same for where that sender's events leave them, whether they are heard here or not.
     void note(RestingValues& values, const std::uint8_t (&midi)[3], bool song) const SUPPLE_RT {
-        if (movesOf(midi) != 0) values.hear(heard(midi).data(), song);
+        if (Controllers::moves(midi) != 0) values.hear(heard(midi).data(), song);
     }
     // As `hear` for the marks of a player who isn't heard any more.
     void leave(Marks& played) SUPPLE_RT {
@@ -90,7 +92,7 @@ class PlayerControls {
     // False when the song hasn't moved it here since the player had it. It stays
     // marked: at one frame another track may move it, before this one is read.
     bool back(std::uint8_t (&midi)[3]) const SUPPLE_RT {
-        if ((moved_[channelOf(midi)] & movesOf(midi)) == 0) return false;
+        if ((moved_[channelOf(midi)] & Controllers::moves(midi)) == 0) return false;
         hold(midi);
         return true;
     }
@@ -118,10 +120,6 @@ class PlayerControls {
     std::size_t channelOf(const std::uint8_t (&midi)[3]) const SUPPLE_RT {
         return omni_ ? 0 : std::size_t(midi[0] & 15);
     }
-    std::uint16_t movesOf(const std::uint8_t (&midi)[3]) const SUPPLE_RT {
-        return omni_ && Controllers::resetsAll(midi) ? std::uint16_t{0} : Controllers::moves(midi);
-    }
-
     std::array<std::array<Controllers::Value, Controllers::kCount>, 16> player_;
     Marks moved_{};  // since the player had them
     Marks left_{};   // of these, what a player who left had moved
