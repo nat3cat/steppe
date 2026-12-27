@@ -127,7 +127,7 @@ bool launchedChanges(const Node& old, const Node& n) SUPPLE_RT {
     if (!ours != !theirs || (ours && !samePlugins(*ours, *theirs))) return true;
     if (a.midi && b.midi) return false;
     const auto played = [](const ClipPlayer& p) SUPPLE_RT {
-        return std::tuple(p.midi, p.muted, p.periodFrames, p.loopOn, p.loopsWhole,
+        return std::tuple(p.midi, p.once, p.muted, p.periodFrames, p.loopOn, p.loopsWhole,
                           p.loopStartFrames, p.loopFrames, p.audio.offset, p.audio.mode);
     };
     return played(a) != played(b) || !sameAudio(a.audio.data, b.audio.data) ||

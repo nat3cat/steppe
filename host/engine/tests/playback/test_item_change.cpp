@@ -171,6 +171,43 @@ TEST_CASE("an edit of a launched clip that plays makes no step" * doctest::descr
         }
 }
 
+TEST_CASE("a launched clip that plays once from now on, or goes round again, makes no step" *
+          doctest::description("rt")) {
+    // A second of a constant, which goes round before the edit.
+    const char* const once = R"({"clip": "cl_1", "mode": "once"})";
+    const char* const loop = R"({"clip": "cl_1", "mode": "loop"})";
+    for (const EngineOptions& options : kExecutors)
+        for (const double rate : {1., 0.8})
+            for (const bool ends : {true, false}) {
+                INFO(std::string(ends ? "once" : "round")
+                     << ", rate " << rate << ", anticipative " << options.anticipative
+                     << ", workers " << options.workers);
+                Playing f;
+                f.run("track.add", "{}");
+                f.run("scene.add", "{}");
+                auto clip = j(R"({"track": "tr_1", "scene": "sc_1"})");
+                clip["audio_file"] = f.file("constant.wav", [](double) { return 0.25; });
+                f.run("clip.add", clip);
+                f.run("clip.set", R"({"clip": "cl_1", "quantize": "none", "length": 1})");
+                f.run("clip.set", ends ? loop : once);
+                if (rate != 1)
+                    f.run("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": false})");
+                f.play(options);
+                f.run("launch.clip", R"({"clip": "cl_1"})");
+                f.to(kSecond * 3 / 2);
+                f.run("clip.set", ends ? once : loop);
+                f.settle();
+                f.to(kSecond * 2);
+                const auto out = f.stop();
+                CHECK(std::fabs(out.at(kSecond * 3 / 2 - 1) - (ends ? 0.25f : 0.f)) < 1e-3f);
+                CHECK(std::fabs(out.at(kSecond * 2 - 1) - (ends ? 0.f : 0.25f)) < 1e-3f);
+                float step = 0;
+                for (std::size_t i = kSecond * 3 / 2; i < kSecond * 2; ++i)
+                    step = std::max(step, std::fabs(out[i] - out[i - 1]));
+                CHECK(step < 0.25 * 1.6 / 144);
+            }
+}
+
 TEST_CASE("an edit that leaves the audio under the playhead alone is not heard" *
           doctest::description("rt")) {
     for (const bool plugins : {false, true})
