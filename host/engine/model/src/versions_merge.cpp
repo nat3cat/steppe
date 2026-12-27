@@ -203,8 +203,10 @@ Result<Version> VersionStore::replayStep(const Version& v, const Session& state,
             i.args = remapIds(i.args, *schema, remap);
         return i;
     };
-    const bool older =
-        std::ranges::any_of(recorded, [](const Invocation& i) { return !warpsAsNow(i.minor); });
+    std::optional<int> oldest;
+    for (const Invocation& i : recorded)
+        if (i.minor && (!oldest || *i.minor < *oldest)) oldest = i.minor;
+    const bool older = !valuesAsNow(oldest);
     const bool idle = older && editedNothing(before, v);
     if (idle) {
         std::ranges::transform(recorded, std::back_inserter(invocations), resolved);
@@ -262,9 +264,11 @@ Result<Version> VersionStore::replayStep(const Version& v, const Session& state,
     }
     if (of != v.created.size())
         return Error("branch.replay", "replay creation count differs from the original");
-    if (older) SUPPLE_TRY(keepWarps({before, *v.session, state, remap}, result));
-    if (std::ranges::any_of(recorded, [](const Invocation& i) { return !valuesAsNow(i.minor); }))
-        SUPPLE_TRY(keepValues({before, *v.session, state, remap}, result));
+    if (older) {
+        const ReplayedStep at{before, *v.session, state, remap, oldest};
+        SUPPLE_TRY(keepWarps(at, result));
+        SUPPLE_TRY(keepValues(at, result));
+    }
     Version out;
     out.id = id;
     out.txn = v.txn;

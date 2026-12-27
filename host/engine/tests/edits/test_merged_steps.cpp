@@ -300,6 +300,74 @@ TEST_CASE("a gain that an older branch gave MIDI is merged as it sounds there: n
     CHECK(model::checkInvariants(h.app->head()));
 }
 
+namespace {
+void mergeTapes(const char* build) {
+    Branched h;
+    const auto set = [&](const char* what) {
+        h.run("take.set", std::string(R"({"take":"tk_1",)") + what + "}");
+    };
+    std::size_t markers = 0;
+    h.warp();
+    SUBCASE("") {
+        h.branch();
+        set(R"("preserve_pitch":false)");
+        SUBCASE("") {}
+        SUBCASE("and named later") { set(R"("name":"Again")"); }
+        SUBCASE("and cut") { h.run("item.split", R"({"item":"it_1","at":1.5})"); }
+        SUBCASE("and warped, which nobody hears") {
+            h.run("take.stretch.add", R"({"take":"tk_1","item_pos":0.4})");
+        }
+        SUBCASE("until it keeps its pitch again") {
+            set(R"("preserve_pitch":true)");
+            markers = 3;
+        }
+        SUBCASE("until it keeps its pitch again, having had another") {
+            set(R"("pitch":2)");
+            set(R"("preserve_pitch":true)");
+            markers = 3;
+        }
+    }
+    SUBCASE("whose pitch comes back to where the markers would be heard") {
+        set(R"("preserve_pitch":false,"pitch":2)");
+        h.branch();
+        set(R"("pitch":0)");
+    }
+    SUBCASE("in a clip") {
+        h.run("scene.add");
+        h.run("clip.add", R"({"track":"tr_1","scene":"sc_1","item":"it_1"})");  // tk_2
+        h.branch();
+        h.run("take.set", R"({"take":"tk_2","preserve_pitch":false})");
+        markers = 3;
+    }
+    h.age([&](json::Value& song) { song["schema"] = build; });
+    REQUIRE(h.take(1, "idea").stretchMarkers.size() == markers);
+    h.merge();
+    for (const auto& e : h.app->head().takes) {
+        CAPTURE(e.id.str());
+        CHECK(e.value->stretchMarkers == h.take(e.id.n, "idea").stretchMarkers);
+    }
+    CHECK(model::checkInvariants(h.app->head()));
+}
+}  // namespace
+
+TEST_CASE("a warped take that an older branch made a tape is merged as it sounds there") {
+    mergeTapes("supple.project/2.24");  // v0.7.3
+}
+TEST_CASE("and that of a build which already played the markers of loops") {
+    mergeTapes("supple.project/2.32");
+}
+
+TEST_CASE("a tape that this build warped is merged with its warp") {
+    Branched h;
+    h.warp();
+    h.branch();
+    h.run("take.set", R"({"take":"tk_1","preserve_pitch":false})");
+    h.age(thisBuild);
+    h.merge();
+    CHECK_FALSE(h.take(1).preservePitch);
+    CHECK(h.take(1).stretchMarkers.size() == 3);
+}
+
 TEST_CASE("the automation of a take's plug-in is merged where the branch has it") {
     const auto older = [](json::Value& song) { song["schema"] = "supple.project/2.32"; };
     for (const bool then : {true, false}) {

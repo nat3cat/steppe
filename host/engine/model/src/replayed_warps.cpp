@@ -34,14 +34,16 @@ Status keepWarps(const ReplayedStep& at, Replayed& step) {
         if (!take || take->stretchMarkers.empty() == e.value->stretchMarkers.empty()) continue;
         const auto owner = takeOwner(step.session, here);
         const Item* item = owner ? step.session.items.find(*owner) : nullptr;
-        if (!item || item->loop != e.value->stretchMarkers.empty()) continue;
+        const bool loops = item && item->loop && !warpsAsNow(at.minor);
+        // Else it is without them for another reason.
+        if (e.value->stretchMarkers.empty() ? !loops && keepsPitch(*take) : loops) continue;
         const bool had = !markersOf(at.branchBefore, e.id).empty();
         const auto& before =
             at.branchBefore.takes.contains(e.id) ? markersOf(at.before, here) : none;
         if (e.value->stretchMarkers.empty()) {
             if (had)
                 changed.emplace_back(here, none);
-            else if (take->stretchMarkers != before)  // given to what looped already
+            else if (take->stretchMarkers != before)  // given to what did not play them
                 changed.emplace_back(here, before);
         } else if (!had && before.empty()) {
             Take there = *e.value;
@@ -53,7 +55,7 @@ Status keepWarps(const ReplayedStep& at, Replayed& step) {
     }
     std::vector<Id> unknown;  // files whose takes sound on the branch as that build stretched them
     for (const auto& e : at.branchAfter.media) {
-        if (e.value->recording != kRecordingUnknown) continue;
+        if (warpsAsNow(at.minor) || e.value->recording != kRecordingUnknown) continue;
         const Id here = at.here(e.id);
         const MediaSource* md = step.session.media.find(here);
         if (md && md->recording.empty() && !frozenOwner(step.session, here))

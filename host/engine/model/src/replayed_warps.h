@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The steps of a branch that an older build made, run again by this one: in a build
-// before 2.32 a loop did not play its stretch markers, and each part of a warped take was
-// stretched by itself (warpsAsNow).
+// before 2.33 a take that did not keep its pitch did not play its stretch markers, and in one
+// before 2.32 (warpsAsNow) neither did a loop, and each part of a warped take was stretched by
+// itself.
 #pragma once
 
 #include <map>
@@ -18,18 +19,19 @@ struct ReplayedStep {
     const Session& branchAfter;
     const Session& before;
     const std::map<Id, Id>& remap;
+    std::optional<int> minor;  // Invocation::minor of its oldest command
     // What the branch's `there` is called here.
     Id here(Id there) const {
         const auto found = remap.find(there);
         return found == remap.end() ? there : found->second;
     }
 };
-// Whether the step left its branch as it was: it edited the stretch markers of a loop. Those
-// markers are nowhere any more, and so it cannot run.
+// Whether the step left its branch as it was: it edited stretch markers that nobody heard. Those
+// are nowhere any more, and so it cannot run.
 bool editedNothing(const Session& branchBefore, const Version& step);
 // Makes the takes sound as they do on the branch, whose states are read as an older
-// file's (migration.cpp): takes the stretch markers off those that began to loop with the
-// step, gives them back to those that no longer loop, and marks the files of those that are
+// file's (migration.cpp): takes the stretch markers off those that no longer played them after
+// the step, gives them back to those that play them again, and marks the files of those that are
 // not to be stretched as one (kRecordingUnknown).
 Status keepWarps(const ReplayedStep& at, Replayed& step);
 
