@@ -108,7 +108,8 @@ launches gives the same samples:
   it makes does: a program or a pedal from before the part is set as it is launched, and one whose way back lies
   behind the part goes back where the part ends (`clipControls`).
 
-**Switching.** What was left ends its held notes on the switch's sample. Audio crossfades over 5 ms of song
+**Switching.** What was left ends its held notes on the switch's sample, and the pedals, wheels and bends it left on go
+[back to rest](midi.md#starting-in-the-middle). Audio crossfades over 5 ms of song
 samples, so under a master playrate it is heard as 5 ms divided by the rate. A MIDI clip with an instrument of its
 own fades out in the same way, and begins at full weight: nothing sounded there before, and a fade would dull the
 first attack. Going back to the arrangement starts [in the middle of it](midi.md#starting-in-the-middle): with the
@@ -413,8 +414,8 @@ crossfades. These are the exceptions:
 
 **Controllers are written where the items alone would lack them.** An item
 [brings along](midi.md#the-edges-of-an-item) what its take set before the place it starts at, and lets go of what its
-take would have let go of later. While playing, a clip also has what the clip or the arrangement before it left on,
-and a stop, a return or a wrap puts every pedal and bend back to rest. In the arrangement those are events of the
+take would have let go of later, but not of what its take leaves on. While playing, a launch, a stop, a return or a wrap
+puts every pedal and bend back to rest. In the arrangement those are events of the
 pieces themselves, at a piece's first tick or at its last. Where no notes play (a stopped track, an audio clip, a clip
 with its own instrument) an item without notes named "Controllers" holds them. One pass of a looped item becomes an
 item of its own where only that pass needs them, and a pooled piece that needs them gets a copy of its MIDI. Where

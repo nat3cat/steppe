@@ -300,8 +300,13 @@ TEST_CASE("what a clip left on is put back where playing put it back") {
     SUBCASE("a stop while the arrangement's pedal is down") {
         committed(stage, {.moves = {{4, "stop"}, {5, "arrangement"}, {12, "stop"}, {13, "cl_1"}}});
     }
-    SUBCASE("another clip, which takes over what was left on") {
-        committed(stage, {.moves = {{1, "cl_1"}, {4.9, "cl_2"}, {9.5, "cl_1"}, {13, "stop"}}});
+    SUBCASE("another clip, and its own launch anew") {
+        committed(
+            stage,
+            {.moves = {{1, "cl_1"}, {4.9, "cl_2"}, {9.5, "cl_1"}, {11.75, "cl_1"}, {13, "stop"}}});
+    }
+    SUBCASE("a clip launched while the arrangement's pedal is down, and one after it") {
+        committed(stage, {.moves = {{5, "cl_2"}, {9, "cl_1"}, {13.5, "arrangement"}}});
     }
     SUBCASE("a launch from the arrangement in a later pass of the loop") {
         committed(stage, {.length = 14,
@@ -342,18 +347,14 @@ TEST_CASE("a clip's pedal goes up at whatever sample playing leaves the clip") {
     for (std::int64_t k = 0; k < 24; ++k)
         stops.emplace_back(130, std::llround(12 * 48000 * 60.0 / 130) + k);
     for (const auto& [bpm, ends] : stops)
-        // A clip that has played out, and one that leaves on what a clip before it did.
+        // A clip that has played out, and one that plays there.
         for (const bool once : {true, false}) {
             INFO("once " << once << ", to sample " << ends << " at " << bpm << " bpm");
             const double beat = 48000 * 60.0 / bpm;
-            const midi::Sequence note = sequence(4, {{0, 900, 0, 60, 100, 0}}, {});
-            midi::Sequence pedal = note;
-            pedal.controls = {{100, Kind::CC, 0, 1, 99}, {200, Kind::CC, 0, 64, 127}};
             Stage stage(false);
-            stage
-                .clip(
-                    {.notes = pedal, .mode = once ? model::ClipMode::Once : model::ClipMode::Loop})
-                .clip({.notes = note});
+            stage.clip({.notes = sequence(4, {{0, 900, 0, 60, 100, 0}},
+                                          {{100, Kind::CC, 0, 1, 99}, {200, Kind::CC, 0, 64, 127}}),
+                        .mode = once ? model::ClipMode::Once : model::ClipMode::Loop});
             Project& p = stage.p;
             p.run("tempo.set", R"({"points": [{"beat": 0, "bpm": )" + std::to_string(bpm) + "}]}");
             auto args = j(R"({"performance": {"sample_rate": 48000, "start": 0}})");
@@ -368,7 +369,6 @@ TEST_CASE("a clip's pedal goes up at whatever sample playing leaves the clip") {
                 launches.push_back(std::move(one));
             };
             move(std::llround(4 * beat), "clip", "cl_1");
-            if (!once) move(std::llround(8 * beat), "clip", "cl_2");
             move(ends, "stop", nullptr);
             args["performance"]["launches"] = launches;
             args["performance"]["frames"] = ends + 24000;

@@ -74,15 +74,12 @@ const ChaseIndex kNothing;
 // where the song stands at `heard` (a note that has ended by then is over).
 // Of its pass there; the pass before it leaves its controllers, where the
 // launch has played one. `pl` null: a player without notes, or none.
-// `anywhere`: it plays before its anchor too. A clip that is launched leaves
-// its track's controllers as they are (`launched`), as an item laid out there
-// would; a stop doesn't.
+// `anywhere`: it plays before its anchor too.
 template <class Send>
 void startClip(const Plan& p, const ClipPlayer* pl, const LaunchState& L, bool anywhere,
-               double from, double heard, bool launched, std::uint32_t at, ChaseState& chasing,
+               double from, double heard, std::uint32_t at, ChaseState& chasing,
                Send&& send) SUPPLE_RT {
     chasing.begin(at);
-    launched = launched && L.kind == LaunchState::Kind::Clip;
     std::uint32_t order = kFirstChased;
     const auto put = [&](host::Event e) SUPPLE_RT {
         e.time = at;
@@ -96,7 +93,7 @@ void startClip(const Plan& p, const ClipPlayer* pl, const LaunchState& L, bool a
         send(e);
     };
     if (!playsNotes(pl)) {
-        if (!launched) chasing.rest(kNothing, 0, back);
+        chasing.rest(kNothing, 0, back);
         return;
     }
     const time::TimeMap& tm = *p.timeMap;
@@ -120,7 +117,7 @@ void startClip(const Plan& p, const ClipPlayer* pl, const LaunchState& L, bool a
                     pl->events.begin())
               : 0;
     const bool passBefore = plays && k != 0;
-    if (!launched) chasing.rest(pl->chase, passBefore ? pl->events.size() : cursor, back);
+    chasing.rest(pl->chase, passBefore ? pl->events.size() : cursor, back);
     if (passBefore) {
         const auto left = [&](std::size_t i) SUPPLE_RT { put(pl->events[i].event); };
         chasing.controllers(pl->chase, pl->events.size(), left);
@@ -236,8 +233,7 @@ void rateClipMidi(const Plan& p, const PlayrateTimeline& tl, const ClipPlayer* p
         const bool anywhere = (L.unanchored || c > pass) && !(pl && pl->once);
         if (inclusive || c != c0)
             startClip(p, pl, L, anywhere, c == c0 ? a : tl.loopStart(),
-                      tl.phase(dev0 + start) - offset, c == c0 && from == ClipWindow::Anchor, start,
-                      chasing, send);
+                      tl.phase(dev0 + start) - offset, start, chasing, send);
         if (!notes) continue;
         // The sample decides, (a, b] on the rounded sample: the beat search
         // reaches a whole sample past both ends (an event up to half a
@@ -311,8 +307,8 @@ void launchMidi(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames) SUPPLE
     };
     const std::int64_t song = songFrame(p, n, pos);
     if (n.chasing.due)
-        startClip(p, pl, L, L.unanchored && !(pl && pl->once), double(song), double(song),
-                  n.launch.fresh, 0, n.chasing, send);
+        startClip(p, pl, L, L.unanchored && !(pl && pl->once), double(song), double(song), 0,
+                  n.chasing, send);
     if (pl) clipMidi(p, *pl, L, song, frames, send);
     strikeForSends(n, pl, target, before,
                    [](host::Event& e) SUPPLE_RT -> host::Event& { return e; });
@@ -337,21 +333,25 @@ void playerPast(const Plan& p, const ClipPlayer& pl, const LaunchState& L, doubl
                 StreamPast& past) SUPPLE_RT {
     // Notes and what comes among them follow the controllers.
     bool notes = false;
-    startClip(p, &pl, L, L.unanchored && !pl.once, song, song, true, 0, past.chasing,
+    startClip(p, &pl, L, L.unanchored && !pl.once, song, song, 0, past.chasing,
               [&](const host::Event& e) SUPPLE_RT {
                   notes = notes || e.kind == host::Event::Kind::NoteOn;
                   past.add(e, notes);
               });
 }
 
-// Launched, a clip left the controllers of the arrangement (`of`) as they were there.
+// Launched, a clip put the arrangement's controllers (`of`) back to rest, and left those that have
+// none as they were there.
 template <class Of>
 void pastAtLaunch(const Of& of, const LaunchState& L, std::int64_t shift,
                   StreamPast& past) SUPPLE_RT {
     if (L.unanchored) return;
     const TimelineStream stream{of.events, of.chase, past.chasing};
     past.chasing.controllers(of.chase, stream.cursorAt(double(L.anchorSample + shift)),
-                             [&](std::size_t i) SUPPLE_RT { past.add(of.events[i].event, false); });
+                             [&](std::size_t i) SUPPLE_RT {
+                                 const host::Event& e = of.events[i].event;
+                                 if (Resting::place(e) == Resting::kPlaces) past.add(e, false);
+                             });
 }
 
 }  // namespace
@@ -545,8 +545,8 @@ void feedClipMidi(Plan& p, const Node& rack, NotesFeed& feed, std::int64_t pos,
     };
     const std::int64_t song = songFrame(p, rack, pos);
     if (feed.chasing.due)
-        startClip(p, pl, L, L.unanchored && !(pl && pl->once), double(song), double(song),
-                  feed.launchFresh, 0, feed.chasing, send);
+        startClip(p, pl, L, L.unanchored && !(pl && pl->once), double(song), double(song), 0,
+                  feed.chasing, send);
     if (pl) clipMidi(p, *pl, L, song, frames, send);
 }
 
@@ -635,8 +635,8 @@ void clipChainMidi(const Plan& p, const Node& n, TakeChain& tc, const ClipChainI
     L.unanchored = in.unanchored || later;
     const auto send = [&](const host::Event& e) SUPPLE_RT { held.add(e); };
     if (begins || from != ClipWindow::After)
-        startClip(p, &pl, L, L.unanchored && !pl.once, double(song), double(song),
-                  !later && from == ClipWindow::Anchor, 0, tc.chasing, send);
+        startClip(p, &pl, L, L.unanchored && !pl.once, double(song), double(song), 0, tc.chasing,
+                  send);
     clipMidi(p, pl, L, song, frames, send);
 }
 

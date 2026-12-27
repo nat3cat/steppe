@@ -64,11 +64,12 @@ On the start's first frame, after what ends there and before what plays there:
 
 - **It is the arrangement's or the clip's own past**, not what was heard: a clip by its [phase](launcher.md#what-a-track-plays),
   with the controllers of its previous pass, a take with its own instrument for that instrument, a rack's Notes module for
-  the track it follows. A clip that is launched starts at its beginning and leaves the controllers as they are.
-- **Where the instrument plays on** (a wrap, a return, a stopped track), the controllers that have a rest
+  the track it follows. A clip that is launched starts at its beginning.
+- **Where the instrument plays on** (a wrap, a launch, a return, a stopped track), the controllers that have a rest
   (`RestingControllers`: bend, pressure, modulation, breath, expression and the pedals), that the stream has moved and
-  that nothing sets before that place, go back to it. A pedal held at the loop's end is so not held for good. At a play
-  or a seek the plug-ins are reset, and so are a device's [controllers](#to-a-device).
+  that nothing sets before that place, go back to it. So a pedal held at the loop's end isn't held for good, and one of a
+  clip that is gone isn't held over the next. What has no rest, a volume or a program, stays. At a play or a seek the
+  plug-ins are reset, and so are a device's [controllers](#to-a-device).
 - **Where somebody plays the instrument too,** these go to where the player has them (`PlayerControls`), and so does one
   that the song itself has left at rest before that place. Almost every take with a pedal ends by letting go of it, and a
   start behind it leaves the pedal of the one who plays along. Events that the song comes to while it plays move it.
@@ -118,9 +119,10 @@ there would. The others have heard it and aren't told again. This is:
 - one that the track's own notes reach again, since the plug-in that made other notes of them is bypassed or gone.
 
 It is told the controllers and the notes of the song or of the launched clip as at a start (while a clip plays from its
-launch, also what the arrangement had set where the clip began), what the tracks that send to it hold, and the notes that a
-note-making plug-in ahead of it holds. Of what a rack's Note Out plays, it is told the notes and the pressure on them, and
-of a keyboard being played nothing. `host/engine/tests/playback/test_instrument_joins.cpp` compares it with the render.
+launch, also the volume, the program and whatever else has no rest that the arrangement had set there), what the tracks
+that send to it hold, and the notes that a note-making plug-in ahead of it holds. Of what a rack's Note Out plays, it is
+told the notes and the pressure on them, and of a keyboard being played nothing.
+`host/engine/tests/playback/test_instrument_joins.cpp` compares it with the render.
 
 Before 2.33 an item played only the controllers that lie in it. Opening such a file names the items that begin with a
 controller or a pressure on a held key that their track didn't have there, or let go of one that stayed (`warnItemEdges`).

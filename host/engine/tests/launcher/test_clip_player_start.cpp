@@ -4,6 +4,8 @@
 // the middle"): a track that returns goes on as the arrangement stands there, and a playing clip
 // goes on by its phase wherever the song is taken. The state instrument sounds the notes and the
 // controllers it holds.
+#include <tuple>
+
 #include "playback/chase_fixture.h"
 
 namespace {
@@ -46,11 +48,10 @@ struct Launcher {
     Id track, clip;
 };
 
-// The arrangement, and on its track a clip with its instrument where the arrangement has it.
-Launcher launcher(const Song& song, const Song& clip) {
-    const auto base = songSession(song);
-    const Id track = base.items.begin()->value->track;
-    model::EditTxn t(base, base.version + 1);
+// On `l`'s track a clip more, `clip`, whose take has an instrument of its own where `where` says
+// so.
+Launcher withClip(const Launcher& l, const Song& clip, Where where) {
+    model::EditTxn t(l.session, l.session.version + 1);
     model::MidiSource source;
     source.sequence.ppq = 960;
     source.sequence.length = clip.source;
@@ -59,18 +60,24 @@ Launcher launcher(const Song& song, const Song& clip) {
     source.sequence.canonicalize();
     model::Take take;
     take.source = t.create(source);
-    if (song.where == Where::Take || song.where == Where::LateTake)
+    if (where == Where::Take || where == Where::LateTake)
         take.chain = {t.create(engine_fixture::fxOf("com.suppleaudio.test.midi-state"))};
-    if (song.where == Where::LateTake)
+    if (where == Where::LateTake)
         take.chain.push_back(t.create(engine_fixture::fxOf("com.suppleaudio.test.gain", true)));
     model::Clip c;
-    c.track = track;
-    c.scene = t.create(model::Scene{"A", "", 0});
+    c.track = l.track;
+    c.scene = t.create(model::Scene{"A", "", static_cast<int>(l.session.scenes.size())});
     c.length = clip.length;
     c.takes = {t.create(take)};
     c.activeTake = c.takes.front();
     const Id id = t.create(c);
-    return {t.commit().value(), track, id};
+    return {t.commit().value(), l.track, id};
+}
+
+// The arrangement, and on its track a clip with its instrument where the arrangement has it.
+Launcher launcher(const Song& song, const Song& clip) {
+    const auto base = songSession(song);
+    return withClip({base, base.items.begin()->value->track, {}}, clip, song.where);
 }
 
 LaunchLogEntry launched(const Launcher& l, double anchor, double rate,
@@ -186,6 +193,65 @@ TEST_CASE("a stopped track puts what its clip moved back to rest") {
     same(played, 192000 + kSwitched, silent, 0, 40000);
 }
 
+TEST_CASE("a launched clip has the controllers that it sets, and no other clip's" *
+          doctest::description("rt")) {
+    // The arrangement leaves a pedal down and a bend up, and so does the clip at 2 s, before the
+    // one at 4 s, which plays as if it alone had ever been launched: in the instrument that all
+    // share, or in one of its own beside the track's.
+    Song second;
+    second.length = 3.0;
+    second.source = 3 * 960;
+    second.notes = {{0, 1000, 0, 55, 100, 0}, {1200, 1000, 1, 58, 90, 0}};
+    second.controls = {{500, Kind::CC, 0, 11, 30}};
+    const auto play = [&](Where where, bool own, double rate, bool alone) {
+        Song song = arrangement();
+        song.controls.push_back({2000, Kind::CC, 0, 64, 127});
+        if (alone) song.controls.clear();
+        song.where = where;
+        song.rate = rate;
+        const auto first = launcher(song, clipSong());
+        const auto l = withClip(first, second, own ? Where::Take : where);
+        std::vector<LaunchLogEntry> log = {launched(l, 4, rate)};
+        if (!alone) {
+            log.insert(log.begin(), launched(l, 2, rate));
+            log.front().clip = first.clip;
+        }
+        return std::tuple(l, first.clip, replayed(l, 0, 6, log));
+    };
+    for (const Where where : kEveryWhere)
+        for (const bool own : {false, true})
+            for (const double rate : {1.0, 1.25}) {
+                if (own && where != Where::Track) continue;
+                CAPTURE(int(where));
+                CAPTURE(own);
+                CAPTURE(rate);
+                const auto [l, before, played] = play(where, own, rate, false);
+                const auto alone = std::get<2>(play(where, own, rate, true));
+                const std::int64_t at = std::llround(4 * 48000 / rate);
+                const std::int64_t frames = std::llround(1.8 * 48000 / rate) - kSwitched;
+                same(played, at + kSwitched, alone, at + kSwitched, frames);
+                for (const EngineOptions& options : kBothExecutors) {
+                    CAPTURE(options.workers);
+                    INFO(nameOf(options));
+                    Playing live(l.session, options, 256, 300000);
+                    live.engine.play();
+                    live.run(9600);
+                    launch(live, {l.session, l.track, before}, LaunchLogEntry::Action::Clip);
+                    live.run(std::llround(110000 / rate));
+                    launch(live, l, LaunchLogEntry::Action::Clip);
+                    live.run(std::llround(170000 / rate));
+                    live.engine.service();
+                    const auto log = live.engine.launchLog();
+                    REQUIRE(log.size() == 2);
+                    CHECK(log[0].anchorSample == 96000);
+                    CHECK(log[1].anchorSample == 192000);
+                    live.heard(live.began() + at + kSwitched, alone, frames, at + kSwitched);
+                    CHECK(live.engine.processErrors() == 0);
+                    live.engine.stop();
+                }
+            }
+}
+
 TEST_CASE("a clip carried to a place in the song goes on by its phase there" *
           doctest::description("rt")) {
     constexpr std::int64_t kEach = 26000;
@@ -193,9 +259,9 @@ TEST_CASE("a clip carried to a place in the song goes on by its phase there" *
         for (const double rate : {1.0, 1.25}) {
             CAPTURE(int(where));
             CAPTURE(rate);
-            // (The arrangement's controllers aren't the clip's: a start brings none of them.)
+            // The arrangement's controllers aren't the clip's: neither its launch nor a start
+            // brings any of them.
             Song song = arrangement();
-            song.controls.clear();
             song.where = where;
             song.rate = rate;
             const auto l = launcher(song, clipSong());

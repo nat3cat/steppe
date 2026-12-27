@@ -193,7 +193,7 @@ class ArrangementCutter {
 std::vector<midi::Control> leaving(const ControlTrail& trail, ControlTrail::Place& place,
                                    const Stretch* next, std::int64_t at) {
     if (!next || !next->launch) return trail.returning(place, at);
-    if (next->playsClip()) return {};  // it plays on from what it finds
+    if (next->playsClip()) return {};  // it begins with that itself
     rest(place.played);
     return ControlTrail::lacking(place);
 }
@@ -205,8 +205,8 @@ class ControlLayer {
     ControlLayer(EngineApp& app, const PerformanceTrack& in, ControlTrail& trail, CommitDone& done)
         : app_(app), in_(in), trail_(trail), done_(done) {}
 
-    // Running frames [from, to), then `next`. `stopped`: the track is.
-    void lay(std::int64_t from, std::int64_t to, const Stretch* next, bool stopped) {
+    // Running frames [from, to), then `next`.
+    void lay(std::int64_t from, std::int64_t to, const Stretch* next) {
         const PerformanceClock& clock = in_.clock;
         const double start = clock.beatOfFrame(from), span = clock.beatOfFrame(to) - start;
         midi::Sequence seq;
@@ -221,7 +221,6 @@ class ControlLayer {
                 seq.controls.push_back(c);
             }
         };
-        if (stopped) rest(now.played);
         put(ControlTrail::lacking(now), 0);
         // What the first wrap puts to rest stays there.
         if (const std::int64_t wrap = clock.nextWrap(from); wrap < to) {
@@ -304,7 +303,7 @@ class ClipLayer {
         if (!ownPlugins_ || own_.clip != clipId_) own_ = {};
         if (ownPlugins_) own_.clip = clipId_;
         ControlLayer silent(app_, in_, trail_, done_);
-        if (!heard()) silent.lay(x.from, x.to, next(), false);
+        if (!heard()) silent.lay(x.from, x.to, next());
         if (!(clip_.length > 0) || (!midi_ && samples_.period <= 0)) return {};
         single_ = clipLaysAsOneItem(s_, clip_, take_);
         content_ = model::contentLength(s_, take_);
@@ -324,7 +323,7 @@ class ClipLayer {
         }
         if (once_ && heard() && playedTo_ < x.to) {
             if (ended_) endPeriod(trail_.now.played);
-            silent.lay(playedTo_, x.to, next(), false);
+            silent.lay(playedTo_, x.to, next());
         }
         return {};
     }
@@ -387,7 +386,7 @@ class ClipLayer {
         if (clip_.length - phase <= kBeatSlack) phase = 0, ++pass;
         // What its passes left by here, as a start of its player finds it (launcher.md).
         detail::HeardControls& held = place().played;
-        if (from != stretch().from || launch.anchor > song) rest(held);
+        rest(held);
         if (pass != 0) {
             play(held, 0, clip_.length);
             endPeriod(held);
@@ -892,10 +891,12 @@ class TrackLayer {
                 continue;
             }
             trail.reach(trail.now, x.from);
+            // Whatever is launched, and a stop, begins with nothing of what was played before.
+            rest(trail.now.played);
+            rest(own.now.played);
             if (!x.playsClip()) {
                 ControlLayer(app_, in_, trail, done_)
-                    .lay(x.from, x.to, i + 1 < stretches_.size() ? &stretches_[i + 1] : nullptr,
-                         true);
+                    .lay(x.from, x.to, i + 1 < stretches_.size() ? &stretches_[i + 1] : nullptr);
                 continue;
             }
             const Stretch* before = i ? &stretches_[i - 1] : nullptr;

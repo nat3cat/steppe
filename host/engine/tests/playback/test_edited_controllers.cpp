@@ -213,7 +213,8 @@ TEST_CASE("an edited controller of a playing clip stands where the clip has it")
 }
 
 TEST_CASE("an edit elsewhere leaves what a clip before the playing one has moved") {
-    // The first clip leaves the wheel up, and the second leaves it as it is.
+    // The first clip turns the volume down, which has no rest to go back to, and the second leaves
+    // it as it is.
     for (const Where where : {Where::Track, Where::Sent}) {
         CAPTURE(int(where));
         const auto song = songSession(edited({}, where));
@@ -223,12 +224,12 @@ TEST_CASE("an edit elsewhere leaves what a clip before the playing one has moved
         t.remove<model::Item>(song.items.begin()->id);
         t.remove<model::Take>(take);
         std::vector<Id> clips;
-        for (const int wheel : {90, 0}) {
+        for (const int volume : {90, 0}) {
             model::MidiSource source;
             source.sequence.ppq = 960;
             source.sequence.length = 1920;
-            source.sequence.notes = {{0, 1900, 0, std::uint8_t(60 + wheel / 10), 100, 0}};
-            if (wheel) source.sequence.controls = {{200, Kind::CC, 0, 1, wheel}};
+            source.sequence.notes = {{0, 1900, 0, std::uint8_t(60 + volume / 10), 100, 0}};
+            if (volume) source.sequence.controls = {{200, Kind::CC, 0, 7, volume}};
             model::Take played;
             played.source = t.create(source);
             model::Clip clip;
@@ -263,7 +264,7 @@ TEST_CASE("an edit elsewhere leaves what a clip before the playing one has moved
                 live.run(48000);
                 heard[edits] = live.backend.capture().channels[1];
             }
-            // The wheel of the first clip, long after it.
+            // The volume of the first clip, long after it.
             for (const auto& side : heard)
                 CHECK(std::all_of(side.begin() + 90000, side.begin() + 115000,
                                   [&](float x) { return x != 0 && x == heard[0][90000]; }));

@@ -359,7 +359,7 @@ struct StreamPast {
         }
         keepControllers(held);
         keepControllers(told);
-        // What neither has set stays: a clip leaves the controllers of the one before as they are.
+        // What neither has set isn't the edit's to put back.
         stream.rest([&](std::size_t place)
                         SUPPLE_RT { return sets(held, place) || !sets(told, place); },
                     [&](host::Event e) SUPPLE_RT {

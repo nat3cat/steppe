@@ -805,3 +805,72 @@ TEST_CASE("a capture through new tempos keeps a clip's controllers" * doctest::d
                 }
             }
 }
+
+TEST_CASE("a new tempo finds a clip with the controllers it is laid with" *
+          doctest::description("rt")) {
+    // The clip before it left a pedal down and a bend up. The tempo starts the instrument anew with
+    // what the clip that plays has set.
+    const auto notes = [](std::vector<midi::Control> controls) {
+        midi::Sequence seq;
+        seq.ppq = 960;
+        seq.length = 4 * 960;
+        seq.notes = {{0, 900, 0, 60, 100, 0}};
+        seq.controls = std::move(controls);
+        return seq;
+    };
+    using Kind = midi::ControlKind;
+    for (const EngineOptions& options : kExecutors) {
+        INFO("anticipative " << options.anticipative);
+        Project p;
+        p.run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.midi-state"})");
+        auto txn = requireValue(p.app->beginTransaction(kOrigin, "Setup"));
+        model::EditTxn& t = p.app->txn();
+        for (const auto& controls : {std::vector<midi::Control>{{100, Kind::CC, 0, 64, 127},
+                                                                {200, Kind::PitchBend, 0, 0, 2000}},
+                                     std::vector<midi::Control>{{100, Kind::CC, 0, 11, 30}}}) {
+            model::Take take;
+            take.source = t.create(model::MidiSource{notes(controls), false});
+            model::Clip clip;
+            clip.track = id("tr_1");
+            clip.scene = id(t.preview().clips.size() == 0 ? "sc_1" : "sc_2");
+            clip.length = 4;
+            clip.takes = {t.create(take)};
+            clip.activeTake = clip.takes.front();
+            t.create(clip);
+        }
+        REQUIRE(p.app->commitTransaction(txn));
+        for (const char* clip : {"cl_1", "cl_2"})
+            p.run("clip.set", std::string(R"({"quantize": "bar", "clip": ")") + clip + "\"}");
+        AppLive live(p, options, kBlock, 48000 * 9);
+        p.run("launch.capture", R"({"on": true})");
+        REQUIRE(p.app->transport().play());
+        live.until(9600);
+        p.run("launch.clip", R"({"clip": "cl_1"})");
+        live.until(5 * kBeat);
+        p.run("launch.clip", R"({"clip": "cl_2"})");
+        live.until(10 * kBeat);
+        tempo(p, 100);
+        live.until(10 * kBeat + 48000);
+        p.run("launch.capture", R"({"on": false})");
+        REQUIRE(p.app->transport().stop());
+        (void)live.stop();
+        const std::vector<float> heard = live.backend.capture().channels[1];
+        const float first = heard[7 * kBeat], before = heard[10 * kBeat - 100],
+                    after = heard[10 * kBeat + 47000];
+        CHECK(first != before);
+        CHECK(before != 0.f);
+        CHECK(before == after);
+        p.run("launch.commit", "{}");
+        InstancePool pool = makePool();
+        OfflineSettings settings;
+        settings.endSeconds = 11 * .6;
+        settings.projectDir = p.app->projectDir();
+        const auto laidOut = requireValue(renderOffline(p.app->head(), pool, settings)).audio;
+        const auto at = [&](double beat) {
+            return laidOut.channels[1][std::size_t(std::llround(beat * 28800))];
+        };
+        CHECK(at(7) == first);
+        CHECK(at(9.5) == before);
+        CHECK(at(10.5) == before);
+    }
+}
