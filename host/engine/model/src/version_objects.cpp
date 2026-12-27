@@ -127,6 +127,10 @@ Status putObject(EditTxn& txn, Id id, const json::Value& object) {
     return out;
 }
 
+void removeObject(EditTxn& txn, Id id) {
+    withCollection(txn.preview(), id.kind, [&]<class T>(const IdMap<T>&) { txn.remove<T>(id); });
+}
+
 Status amend(Version& made, const std::function<Status(EditTxn&)>& change) {
     EditTxn txn(*made.session, made.id);
     SUPPLE_TRY(change(txn));
@@ -140,6 +144,29 @@ Status amend(Version& made, const std::function<Status(EditTxn&)>& change) {
 bool structural(const std::string& field) {
     return field == "masters" || field == "children" || field == "chain" ||
            field == "input_chain" || field == "takes" || field == "items";
+}
+
+json::Value listWith(const json::Value* here, const json::Value* was, const json::Value* now) {
+    const auto rows = [](const json::Value* list) {
+        return list && list->isArray() ? list->asArray() : json::Array{};
+    };
+    const auto before = rows(was), after = rows(now);
+    auto out = rows(here);
+    const auto has = [](const auto& list, const json::Value& row) {
+        return std::ranges::find(list, row) != list.end();
+    };
+    if (out == before) return json::Value(after);  // in its order too
+    std::erase_if(out, [&](const auto& row) { return has(before, row) && !has(after, row); });
+    std::size_t end = after.size();  // from here on all is new
+    while (end > 0 && !has(before, after[end - 1])) --end;
+    for (std::size_t i = 0; i < after.size(); ++i) {
+        if (has(before, after[i]) || has(out, after[i])) continue;
+        auto at = out.end();
+        if (i < end) at = i == 0 ? out.begin() : std::ranges::find(out, after[i - 1]);
+        if (i > 0 && at != out.end()) ++at;
+        out.insert(at, after[i]);
+    }
+    return json::Value(std::move(out));
 }
 
 bool chosenWhereMade(const std::string& field) {
@@ -215,6 +242,10 @@ std::set<Id> idsIn(const json::Value& args) {
     };
     look(args);
     return out;
+}
+
+Id lackedBy(std::uint64_t id, std::size_t nth, Kind kind) {
+    return absent(kind, static_cast<std::uint32_t>(2 + (id * 64 + nth) % (INT32_MAX - 1)));
 }
 
 Id named(Id id, const std::map<Id, Id>& names) {

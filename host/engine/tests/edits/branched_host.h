@@ -11,6 +11,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "edits/warp_host.h"
 #include "project/saved_song.h"
@@ -19,6 +20,12 @@
 namespace warp_test {
 using model::Id;
 using model::Kind;
+
+struct Call {
+    const char* command;
+    const char* args;
+};
+using Calls = std::vector<Call>;
 
 struct Branched : WarpHost {
     struct Jobs {
@@ -68,6 +75,32 @@ struct Branched : WarpHost {
         if (app->versions().branch() != "main") run("branch.switch", R"({"name":"main"})");
         run("branch.merge", R"({"from":"idea"})");
         CHECK(app->versions().branch() == "main");
+    }
+    void merge(const char* from, const char* into) {
+        run("branch.merge", std::string(R"({"from":")") + from + R"(","into":")" + into + "\"}");
+    }
+    void on(const char* branch) {
+        run("branch.switch", std::string(R"({"name":")") + branch + "\"}");
+    }
+    void all(const Calls& calls) {
+        for (const auto& [command, args] : calls) run(command, args);
+    }
+    // Without its history the file has fewer steps, each of several edits.
+    void reopen(bool history = true) {
+        run("project.save", history ? R"({"path":"song.json","history":true})"
+                                    : R"({"path":"song.json","history":false})");
+        run("project.open", R"({"path":"song.json"})");
+    }
+    // In what the current branch differs from that of another app, whose files lie in another
+    // folder.
+    std::string differs(const Branched& other) const {
+        std::string out;
+        for (const auto& d : model::diff(other.app->head(), app->head()))
+            if (d.id.kind != Kind::Media)
+                for (const auto& field :
+                     d.fields.empty() ? std::vector<std::string>{"all"} : d.fields)
+                    out += d.id.str() + "." + field + " ";
+        return out;
     }
     model::Take take(unsigned n, const char* branch = "main") const {
         return *app->versions().head(branch)->takes.find({Kind::Take, n});

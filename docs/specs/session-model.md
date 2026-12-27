@@ -354,8 +354,8 @@ target lacks run again on the target, one by one:
 1. **Ids that both sides gave out are renumbered.** Only arguments that a command's schema declares as ids are
    rewritten. A track that is *named* `tr_1` keeps its name.
 2. **The step is a conflict** (`concurrent_edit`) if it changes a field that the target changed too, or an object that
-   the target removed, unless both made the same change; and if it removes something that the target changed or added,
-   as an item on a track that the branch removed.
+   the target removed, unless both made the same change or [both have removed it](#both-removed-it); and if it removes
+   something that the target changed or added, as an item on a track that the branch removed.
 3. **It runs, and a failure is a conflict** (`invalid`), unless [its result is taken over](#steps-taken-over).
    A step whose plug-in on this side has another parameter under the same name is a conflict too.
 
@@ -392,8 +392,10 @@ It may be otherwise where the step runs again, and a later step that sets it doe
 automation, and so do a comp, a duplicate, a paste and a new version of a take that code made. If the target has
 recorded another take by then, that one gets its copy too, and what the target has removed gets none. A merge tells the
 copies by what each is a copy of (`Created::of`), so the branch's later steps find theirs. One that uses a copy that
-this side lacks is a conflict. The step's record names the copies that only this side has (`extra`), and they go along
-when it is merged further (`host/engine/tests/edits/test_merged_copies.cpp`).
+this side lacks is a conflict, unless the branch has removed that copy by now. The step's record names the copies that
+only this side has (`extra`), and they go along when it is merged further. A copy that it lacks has a name there all
+the same (`absent()`), one that no object gets: when the target is merged into a third branch that has the copy, a
+step that removed it does so there (`host/engine/tests/edits/test_merged_copies.cpp`).
 
 A conflict stops the merge and leaves the target as it was. It names objects as the target does.
 
@@ -432,6 +434,18 @@ user's libraries. A merge that fails removes the files it made. A test pins the 
 has to be looked at.
 
 Reading is not restricted. A step may read a file the user can read, as the project's media do.
+
+#### Both removed it
+
+If the branch has removed by now what the target has removed too, the two agree, whatever the branch did to it before.
+Its commands about that object are left out and stay in the record as `passed`. Of a command that names several objects,
+or takes others along, only what the target still has is removed: an item that is linked to the one both removed, the
+rest of a track. What else went with it counts as well, such as the take that is heard after the one that was removed
+(`host/engine/model/src/replayed_removals.h`, `host/engine/tests/edits/test_merged_removals.cpp`).
+
+It stays a conflict where one side has removed what the other goes on using: the right half of an item that the target
+removed and the branch had split before it removed the left one, or an item that the branch moved off a track before
+both removed that.
 
 #### Steps taken over
 

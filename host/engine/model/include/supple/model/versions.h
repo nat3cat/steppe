@@ -46,10 +46,11 @@ struct Invocation {
     };
     std::optional<Edit> edit = {};
     // A merge that ran the step again passed over it: it had only named what was so on its branch
-    // already. A later merge has to do the same.
+    // already, or was about something that both sides have removed. A later merge does the same,
+    // unless it finds a copy that this side never had, and that `args` name as absent().
     bool passed = false;
-    // On the first invocation of a step that a merge ran: the copies that it made here of what its
-    // branch did not have, each with what it is a copy of.
+    // On the first invocation of a step that a merge ran, by what each is a copy of: the copies
+    // that it made here of what its branch did not have, and as absent() those that it did not.
     std::map<Id, Id> extra = {};
 };
 // Whether the build that recorded a step of this Invocation::minor aligned the racks it made, and
@@ -342,8 +343,13 @@ class VersionStore {
     Result<Rerun> rerunCopies(const Version& step, const Session& state, std::uint64_t id,
                               const Run& run, const std::map<Id, Id>& names,
                               const Left& left) const;
+    Result<Rerun> rerunAgreed(const Version& step, const Session& state, std::uint64_t id,
+                              const Run& run, const std::map<Id, Id>& names, const Left& left,
+                              const std::function<bool(Id)>& dead) const;
+    // `dead`: whether the branch does not have an object any more.
     Result<Rerun> rerunStep(const Version& step, const Session& state, std::uint64_t id,
-                            const Run& run, const std::map<Id, Id>& names) const;
+                            const Run& run, const std::map<Id, Id>& names,
+                            const std::function<bool(Id)>& dead) const;
     Left leftOut(const Version& step, const Run& run) const;
     friend struct VersionStoreAccountingTest;
     VersionStore() = default;  // restore() fills it

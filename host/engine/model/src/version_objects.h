@@ -28,6 +28,7 @@ EntryInfo entryInfo(const Session& s, Id id);
 json::Value objectJson(const Session& s, Id id);
 // Makes the object `id` of the transaction's session what objectJson() says.
 Status putObject(EditTxn& txn, Id id, const json::Value& object);
+void removeObject(EditTxn& txn, Id id);
 // Changes the state that a version stands for, as a part of its step.
 Status amend(Version& made, const std::function<Status(EditTxn&)>& change);
 std::set<std::string> changedFields(const json::Value& a, const json::Value& b);
@@ -38,6 +39,11 @@ std::set<std::string> changedFields(const Session& before, const Session& after,
 // conflict by themselves.
 bool structural(const std::string& field);
 
+// `here` with what a step added to such a list and without what it took out: before it was `was`,
+// after it `now`. What the step put at the end goes there, and else behind what it follows on its
+// branch.
+json::Value listWith(const json::Value* here, const json::Value* was, const json::Value* now);
+
 // What a command that creates an object chooses by what is free where it runs: in a merge that says
 // nothing until somebody sets it.
 bool chosenWhereMade(const std::string& field);
@@ -47,6 +53,10 @@ bool names(const json::Value& args, const std::string& id);
 
 // Every ID in a command's arguments, also that of a module in the name of its port.
 std::set<Id> idsIn(const json::Value& args);
+
+// absent() for the `nth` object that the step `id` of a merge does not make: nothing else in the
+// store is called that, so a merge further on knows which it is where that is not absent.
+Id lackedBy(std::uint64_t id, std::size_t nth, Kind kind);
 
 // Said of an object of a branch that has absent() as its name on the target.
 inline constexpr std::string_view kNotCopied =

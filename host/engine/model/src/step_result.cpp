@@ -20,56 +20,35 @@ Id called(const Remap& remap, Id there) {
     return found == remap.end() ? there : found->second;
 }
 
-// `here` with what the step added to such a list and without what it took out. What it put at the
-// end goes there, and else behind what it follows on the branch.
-json::Value listWith(const json::Value* here, const json::Value* was, const json::Value* now) {
-    const auto rows = [](const json::Value* list) {
-        return list && list->isArray() ? list->asArray() : json::Array{};
-    };
-    const auto before = rows(was), after = rows(now);
-    auto out = rows(here);
-    const auto has = [](const auto& list, const json::Value& row) {
-        return std::ranges::find(list, row) != list.end();
-    };
-    if (out == before) return json::Value(after);  // in its order too
-    std::erase_if(out, [&](const auto& row) { return has(before, row) && !has(after, row); });
-    std::size_t end = after.size();  // from here on all is new
-    while (end > 0 && !has(before, after[end - 1])) --end;
-    for (std::size_t i = 0; i < after.size(); ++i) {
-        if (has(before, after[i]) || has(out, after[i])) continue;
-        auto at = out.end();
-        if (i < end) at = i == 0 ? out.begin() : std::ranges::find(out, after[i - 1]);
-        if (i > 0 && at != out.end()) ++at;
-        out.insert(at, after[i]);
-    }
-    return json::Value(std::move(out));
-}
-
 class TakenOver {
   public:
     TakenOver(const Version& step, const Session& before, const Session& target,
-              std::uint64_t version, Remap& remap, const ModuleSize& size)
+              std::uint64_t version, Remap& remap, const ModuleSize& size, const IsGone* dead)
         : step_(step),
           before_(before),
           after_(*step.session),
           target_(target),
+          version_(version),
           txn_(target, version),
           remap_(remap),
-          size_(size) {}
+          size_(size),
+          dead_(dead) {}
 
     Result<Replayed> run() {
         for (const auto& [hash, blob] : after_.blobs)
             if (!before_.blobs.contains(hash)) txn_.putBlob(hash, blob);
         std::vector<Id> added;
         for (const Id there : step_.created)
-            created_.push_back(isAbsent(there) ? there : add(there, added));
+            created_.push_back(isAbsent(there) ? called(remap_, there) : add(there, added));
         for (const auto& [there, of] : extrasOf(step_))
-            created_.of.emplace(add(there, added), called(remap_, of));
+            created_.of.emplace(isAbsent(there) ? called(remap_, there) : add(there, added),
+                                called(remap_, of));
         // Once all of them have a name here, for they name each other.
         for (const Id there : added)
             SUPPLE_TRY(change(there, withTargetIds(after_, there, remap_)));
         for (const Change& c : step_.changes)
-            if (c.op == Change::Op::Update) SUPPLE_TRY(change(c.id, edited(c.id)));
+            if (c.op == Change::Op::Update && !(dead_ && (*dead_)(c.id)))
+                SUPPLE_TRY(change(c.id, edited(c.id)));
         for (const Change& c : step_.changes)
             if (c.op == Change::Op::Remove) remove(called(remap_, c.id));
         if (size_) placeModules(added);
@@ -86,6 +65,8 @@ class TakenOver {
     Id here(Id there) const { return called(remap_, there); }
 
     Id add(Id there, std::vector<Id>& added) {
+        if (dead_ && (*dead_)(there))
+            return remap_[there] = lackedBy(version_, lacked_++, there.kind);
         Id made;
         withCollection(after_, there.kind, [&]<class T>(const IdMap<T>& map) {
             const T* object = map.find(there);
@@ -215,17 +196,21 @@ class TakenOver {
 
     const Version& step_;
     const Session &before_, &after_, &target_;
+    const std::uint64_t version_;
+    std::size_t lacked_ = 0;
     EditTxn txn_;
     Remap& remap_;
     const ModuleSize& size_;
+    const IsGone* dead_;
     Created created_;  // as StepNames::created()
 };
 
 }  // namespace
 
 Result<Replayed> resultOf(const Version& step, const Session& before, const Session& target,
-                          std::uint64_t version, std::map<Id, Id>& remap, const ModuleSize& size) {
-    return TakenOver(step, before, target, version, remap, size).run();
+                          std::uint64_t version, std::map<Id, Id>& remap, const ModuleSize& size,
+                          const IsGone* dead) {
+    return TakenOver(step, before, target, version, remap, size, dead).run();
 }
 
 }  // namespace supple::model

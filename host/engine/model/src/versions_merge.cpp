@@ -137,6 +137,13 @@ Conflict invalid(std::string message, std::size_t step = 0, std::uint64_t versio
     return {Conflict::Kind::Invalid, step, version, std::nullopt, std::move(message)};
 }
 
+// What the source calls an object of the target. None: the target alone has it.
+std::optional<Id> onSource(Id target, const std::map<Id, Id>& remap) {
+    const auto renamed = std::ranges::find(remap, target, &std::map<Id, Id>::value_type::second);
+    if (renamed != remap.end()) return renamed->first;
+    return remap.contains(target) ? std::nullopt : std::optional(target);
+}
+
 // Where a merge applies a step.
 struct MergeTarget {
     const Session& head;
@@ -146,36 +153,73 @@ struct MergeTarget {
     std::function<bool(Id)> knows;
     // The fields of it that the target changed and the source does not have.
     std::function<std::set<std::string>(Id onSource, Id onTarget)> changed;
+    IsGone dead;  // whether the source has removed it by now
+    // It as both had it, by the target's names; null if a step of both made it.
+    std::function<json::Value(Id onSource)> was;
+
+    bool gone(Id there) const { return !entryInfo(head, there).exists; }
+    // What the target changed but for what followed from objects that it has removed.
+    std::set<std::string> kept(Id here, Id there, const IsGone& removed) const {
+        auto fields = changed(here, there);
+        if (fields.empty()) return fields;
+        const json::Value before = was(here), now = objectJson(head, there);
+        if (before.isObject())
+            std::erase_if(fields, [&](const auto& field) {
+                return onlyLost(before.find(field), now.find(field), removed);
+            });
+        return fields;
+    }
 };
 
 // What both branches did to one object: null when that does not conflict. `v` is a step of the
-// source, `before` the state it changed.
+// source, `before` the state it changed. `agreed`: both have removed something that it changed, and
+// what followed from that is no conflict.
 std::optional<std::string> concurrentEdit(const Version& v, const Session& before, const Change& c,
-                                          const MergeTarget& to, Id target) {
+                                          const MergeTarget& to, Id target, bool agreed) {
     if (!to.knows(c.id) && !isAbsent(target)) return {};  // created on the branch itself
     const std::string branch(to.branch);
-    const bool gone = !entryInfo(to.head, target).exists;
     const auto mine = [&] {
         auto fields = changedFields(before, *v.session, c.id);
         if (auto touched = v.squashedFields.find(c.id); touched != v.squashedFields.end())
             fields.insert(touched->second.begin(), touched->second.end());
         return fields;
     };
-    if (gone) {
-        if (c.op == Change::Op::Update && mine().empty()) return {};  // only named
+    // What the step itself removed. From something else that is gone by now it was taken for a
+    // reason.
+    const auto lost = [&](Id id) {
+        return entryInfo(before, id).exists && !entryInfo(*v.session, id).exists && to.dead(id) &&
+               to.gone(named(id, to.remap));
+    };
+    const auto followed = [&](const std::string& field) {
+        return onlyLost(objectJson(before, c.id).find(field),
+                        objectJson(*v.session, c.id).find(field), lost);
+    };
+    if (to.gone(target)) {
+        // Only named, or what both have removed was taken out of it.
+        if (c.op == Change::Op::Update && std::ranges::all_of(mine(), followed)) return {};
         if (isAbsent(target)) return std::string(kNotCopied);
         return " was removed on " + branch + " since the fork";
     }
-    const auto theirs = to.changed(c.id, target);
+    if (c.op == Change::Op::Remove) {
+        if (to.kept(c.id, target, [&](Id id) { return to.gone(id); }).empty()) return {};
+        return " was changed on " + branch + " since the fork";
+    }
+    const auto theirs = agreed ? to.kept(c.id, target,
+                                         [&](Id id) {
+                                             const auto here = onSource(id, to.remap);
+                                             return to.gone(id) && here && to.dead(*here);
+                                         })
+                               : to.changed(c.id, target);
     if (theirs.empty()) return {};
-    if (c.op == Change::Op::Remove) return " was changed on " + branch + " since the fork";
     std::string both;
     for (const auto& field : mine()) {
         if (structural(field) || !theirs.count(field)) continue;
-        if (c.id == kProject) {  // both may have set a project field to one value
-            const auto ours = objectJson(*v.session, c.id), now = objectJson(to.head, target);
+        if (c.id == kProject || agreed) {  // both may have set a project field to one value
+            const auto ours = withTargetIds(*v.session, c.id, to.remap),
+                       now = objectJson(to.head, target);
             const auto *x = ours.find(field), *y = now.find(field);
-            if (x && y && *x == *y) continue;
+            if (x && y ? *x == *y : agreed && !x && !y) continue;
+            if (agreed && followed(field)) continue;
         }
         both += (both.empty() ? "" : ", ") + field;
     }
@@ -184,27 +228,27 @@ std::optional<std::string> concurrentEdit(const Version& v, const Session& befor
 }
 
 // The objects a step changed that the target also changed since the fork, in the same
-// (non-structural) field, or removed; and those it removes that the target changed.
-void addConcurrentEdits(std::vector<Conflict>& conflicts, std::size_t step, const Version& v,
-                        const Session& before, const MergeTarget& to) {
+// (non-structural) field, or removed; and those it removes that the target changed. `agreed` gets
+// those that the source has removed as well by now: they are none unless the step can't do without.
+void addConcurrentEdits(std::vector<Conflict>& conflicts, std::vector<Conflict>& agreed,
+                        std::size_t step, const Version& v, const Session& before,
+                        const MergeTarget& to) {
+    const auto removedToo = [&](const Change& c) {
+        return c.op != Change::Op::Add && to.dead(c.id) && to.gone(named(c.id, to.remap));
+    };
+    const bool any = std::ranges::any_of(v.changes, removedToo);
     for (const Change& c : v.changes) {
         if (c.op == Change::Op::Add) continue;
         const Id target = named(c.id, to.remap);
-        const auto why = concurrentEdit(v, before, c, to, target);
-        if (why && isAbsent(target))
-            conflicts.push_back(
-                {Conflict::Kind::ConcurrentEdit, step, v.id, std::nullopt, c.id.str() + *why});
-        else if (why)
-            conflicts.push_back(
-                {Conflict::Kind::ConcurrentEdit, step, v.id, target, target.str() + *why});
+        const auto why = concurrentEdit(v, before, c, to, target, any);
+        if (!why) continue;
+        Conflict out{Conflict::Kind::ConcurrentEdit, step, v.id, target, target.str() + *why};
+        if (isAbsent(target)) {
+            out.object.reset();
+            out.message = c.id.str() + *why;
+        }
+        (removedToo(c) ? agreed : conflicts).push_back(std::move(out));
     }
-}
-
-// What the source calls an object of the target. None: the target alone has it.
-std::optional<Id> onSource(Id target, const std::map<Id, Id>& remap) {
-    const auto renamed = std::ranges::find(remap, target, &std::map<Id, Id>::value_type::second);
-    if (renamed != remap.end()) return renamed->first;
-    return remap.contains(target) ? std::nullopt : std::optional(target);
 }
 
 // What a step removes takes along what is on it, on the target also what the source never had
@@ -215,7 +259,7 @@ void addTakenAlong(std::vector<Conflict>& conflicts, std::size_t step, const Ver
         if (c.op != Change::Op::Remove || !entryInfo(to.head, c.id).exists) continue;
         const auto source = onSource(c.id, made.mergeRemap);
         const bool known = source && to.knows(*source);
-        if (known && to.changed(*source, c.id).empty()) continue;
+        if (known && to.kept(*source, c.id, [&](Id id) { return to.gone(id); }).empty()) continue;
         conflicts.push_back(
             {Conflict::Kind::ConcurrentEdit, step, v.id, c.id,
              c.id.str() + " was " + (known ? "changed" : "added") + " on " +
@@ -353,8 +397,7 @@ struct VersionStore::Edits {
                 ++found;
                 const Version& in = *here->second.in;
                 for (std::size_t k = 0; same && k < edit.created; ++k)
-                    if (const Id there = step.created[at + k]; !isAbsent(there))
-                        same->names.emplace(there, in.created[here->second.first + k]);
+                    same->names.emplace(step.created[at + k], in.created[here->second.first + k]);
                 if (same) same->in.push_back(&in);
             }
             at += edit.created;
@@ -538,9 +581,15 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
         return *known;
     };
     std::set<Id> taken;  // what the steps that the target has too created
+    const Session& asThere = *versions_.at(src.head).session;
+    const IsGone dead = [&](Id id) { return !entryInfo(asThere, id).exists; };
     const MergeTarget target{
-        *before, into, out.remap,
-        [&](Id id) { return entryInfo(*base->session, id).exists || taken.contains(id); },
+        *before,
+        into,
+        out.remap,
+        [&](Id id) {
+            return isAbsent(id) || entryInfo(*base->session, id).exists || taken.contains(id);
+        },
         [&](Id here, Id there) -> std::set<std::string> {
             if (out.mixed) return theirs().changed(there, *before);
             if (here == there &&
@@ -555,8 +604,9 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
                 std::erase_if(fields, [&](const auto& field) { return !own.contains(field); });
             }
             return fields;
-        }};
-    const Session& asThere = *versions_.at(src.head).session;
+        },
+        dead,
+        [&](Id here) { return withTargetIds(*base->session, here, out.remap); }};
     std::size_t common = path.size();  // the steps up to the last one that the target has too
     while (common > 0 && !path[common - 1].there) --common;
     std::map<Id, std::set<std::string>>
@@ -570,13 +620,22 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
     // What the target calls the copies that a merge made on the source beside those of the step it
     // ran: it may have made them here as well.
     const auto copiesOnBoth = [&](const Version& v, const Edits::Same& same) {
+        const auto beside = [](const Version& step) {
+            auto extras = extrasOf(step);
+            for (const Id id : step.created) extras.erase(id);
+            return extras;
+        };
         std::map<Id, Id> names, here;
-        for (const Version* in : same.in) here.merge(extrasOf(*in));
-        for (const auto& [copy, of] : extrasOf(v)) {
+        for (const Version* in : same.in) here.merge(beside(*in));
+        const auto copies = beside(v);
+        std::size_t lacked = v.created.size() + copies.size();  // after those that `v` lacks
+        for (const auto& [copy, of] : copies) {
             const auto found = std::ranges::find_if(here, [&](const auto& other) {
                 return other.first.kind == copy.kind && other.second == named(of, out.remap);
             });
-            names.emplace(copy, found == here.end() ? absent(copy.kind) : found->first);
+            names.emplace(copy, found != here.end() ? found->first
+                                : isAbsent(copy)    ? copy
+                                                    : lackedBy(v.id, ++lacked, copy.kind));
             if (found != here.end())
                 here.erase(found);
             else  // the source has more of what both have
@@ -599,9 +658,14 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
             continue;
         }
         const std::size_t step = out.steps.size();
-        addConcurrentEdits(out.conflicts, step, v, *previous(v)->session, target);
+        std::vector<Conflict> agreed;
+        addConcurrentEdits(out.conflicts, agreed, step, v, *previous(v)->session, target);
         if (!out.conflicts.empty()) return out;
-        auto again = rerunStep(v, *out.result, next_ + step, run, out.remap);
+        auto again = rerunStep(v, *out.result, next_ + step, run, out.remap, dead);
+        if (!again && !agreed.empty()) {
+            out.conflicts = std::move(agreed);
+            return out;
+        }
         if (!again) {
             const Error& why = again.error();
             out.conflicts.push_back(

@@ -30,6 +30,7 @@ supple_add_library(model
     src/replayed_chains.cpp
     src/replayed_names.cpp
     src/replayed_places.cpp
+    src/replayed_removals.cpp
     src/replayed_values.cpp
     src/replayed_warps.cpp
     src/schemas.cpp

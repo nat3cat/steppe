@@ -6,6 +6,7 @@
 // is a copy of says it (Created::of).
 #pragma once
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <optional>
 #include <vector>
@@ -30,12 +31,16 @@ class StepNames {
   public:
     // `there`: what the step made on its branch. Without it the order counts, and of each kind by
     // itself if a merge made the step, whose `created` has another order. `names` gets what the
-    // branch's objects are called here. The step changes `before` on its branch and `state` here.
-    StepNames(const Version& step, const Session& before, const Session& state,
+    // branch's objects are called here. The step changes `before` on its branch and `state` here,
+    // where it is the version `id`.
+    StepNames(const Version& step, const Session& before, const Session& state, std::uint64_t id,
               const std::vector<MadeObject>* there, std::map<Id, Id>& names);
 
     // What the commands created until now, before the `call`-th runs.
     Status next(const Created& created, std::size_t call);
+    // The `call`-th is left out: what it made on the branch is not here. An error if that is not
+    // known, or there is something of it that is not `dead`.
+    Status leave(std::size_t call, bool only, const std::function<bool(Id)>& dead);
     // What a transaction created. After it another may begin.
     Status end(const Created& created);
     // See RecordedTxn.
@@ -66,16 +71,21 @@ class StepNames {
     Status name(Id here, std::optional<Id> of);
     void call(MadeObject there, Id here, std::optional<Id> of);
     void pairChosen();
+    void lack(const MadeObject& there);  // it is not made here
 
     const Version& step_;
     const Session &before_, &state_;
+    const std::uint64_t id_;
     std::map<Id, Id>& names_;
     By by_;
     std::vector<MadeObject> waiting_;  // what of the branch's has no name here yet
     std::vector<Row> rows_;
-    std::vector<Beside> beside_;  // copies that only this side has
-    std::size_t named_ = 0;       // of the running transaction's
+    std::vector<Beside> beside_;              // copies that only this side has
+    bool left_ = false;                       // some of what the branch made is not here
+    std::map<Id, std::optional<Id>> lacked_;  // with MadeObject::of
+    std::size_t named_ = 0;                   // of the running transaction's
     std::size_t call_ = 0;
+    bool begun_ = false;
 };
 
 }  // namespace supple::model

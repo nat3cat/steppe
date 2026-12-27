@@ -11,19 +11,7 @@ using namespace warp_test;
 
 namespace {
 
-struct Call {
-    const char* command;
-    const char* args;
-};
-using Calls = std::vector<Call>;
-
 struct Copies : Branched {
-    void on(const char* branch) {
-        run("branch.switch", std::string(R"({"name":")") + branch + "\"}");
-    }
-    void all(const Calls& calls) {
-        for (const auto& [command, args] : calls) run(command, args);
-    }
     // The items of a branch, with where they are and the gain of each of their takes.
     std::string song(const char* branch) const {
         std::string out;
@@ -34,24 +22,6 @@ struct Copies : Branched {
                 out += " " + std::to_string(static_cast<int>(s.takes.find(take)->gainDb));
             out += "\n";
         }
-        return out;
-    }
-    using Branched::merge;
-    void merge(const char* from, const char* into) {
-        run("branch.merge", std::string(R"({"from":")") + from + R"(","into":")" + into + "\"}");
-    }
-    void reopen() {
-        run("project.save", R"({"path":"song.json","history":true})");
-        run("project.open", R"({"path":"song.json"})");
-    }
-    // In what main differs from that of another app, whose files lie in another folder.
-    std::string differs(const Copies& other) const {
-        std::string out;
-        for (const auto& d : model::diff(other.app->head(), app->head()))
-            if (d.id.kind != Kind::Media)
-                for (const auto& field :
-                     d.fields.empty() ? std::vector<std::string>{"all"} : d.fields)
-                    out += d.id.str() + "." + field + " ";
         return out;
     }
 };
@@ -356,4 +326,36 @@ TEST_CASE("the takes of an item are laid apart on a branch, and main has removed
     h.merge();
     CHECK(h.song("main") == "0: -2\n");
     CHECK(h.app->head().tracks.size() == 3);  // the master, its own and the later one
+}
+
+TEST_CASE("a branch passes a split on with a copy that it lacks itself") {
+    Branched h;
+    h.all({{"take.add", R"({"item":"it_1","from":"tk_1"})"},
+           {"branch.create", R"({"name":"idea","switch":false})"},
+           {"item.split", R"({"item":"it_1","at":2})"},
+           {"branch.create", R"({"name":"late","switch":false})"},
+           {"item.split", R"({"item":"it_2","at":3})"}});
+    h.on("idea");
+    h.run("take.remove", R"({"take":"tk_2"})");
+    h.merge("main", "idea");
+    const Id last{Kind::Item, 3};
+    CHECK(h.app->head().items.find(last)->takes.size() == 1);
+    // The copy of a copy that was never on the idea.
+    h.on("late");
+    h.run("track.set", R"({"track":"tr_1","mute":true})");
+    h.merge("idea", "late");
+    REQUIRE(h.app->head().items.find(last)->takes.size() == 2);
+    h.on("main");
+    h.all({{"take.set", R"({"take":"tk_6","gain_db":-3})"}});
+    h.on("late");
+    h.merge("main", "late");
+    const auto& takes = h.app->head().items.find(last)->takes;
+    REQUIRE(takes.size() == 2);
+    CHECK(h.app->head().takes.find(takes[0])->gainDb == 0);
+    CHECK(h.app->head().takes.find(takes[1])->gainDb == -3);
+    h.on("main");
+    h.run("take.remove", R"({"take":"tk_6"})");
+    h.on("late");
+    h.merge("main", "late");
+    CHECK(h.app->head().items.find(last)->takes == std::vector<Id>{takes[0]});
 }

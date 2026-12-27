@@ -34,11 +34,22 @@ Result<VersionStore::Rerun> VersionStore::rerun(const Version& v, const Session&
     std::vector<Invocation> invocations;
     const Session& before = *previous(v)->session;
     const auto& recorded = v.txn.invocations;
+    Left less = left;  // with what is found to be about what is gone
+    // A merge may have passed over a command for a copy that its target never had. Here it is.
+    std::set<std::size_t> again;
+    for (std::size_t k = 0; k < recorded.size(); ++k)
+        if (recorded[k].passed && std::ranges::any_of(idsIn(recorded[k].args), [&](Id id) {
+                return isAbsent(id) && entryInfo(state, named(id, remap)).exists;
+            }))
+            again.insert(k);
+    const auto passed = [&](std::size_t k) { return recorded[k].passed && !again.contains(k); };
+    const auto runs = [&](std::size_t k) { return !passed(k) && !less.calls.contains(k); };
     const auto resolved = [&](std::size_t k) {
         Invocation i = recorded.at(k);
-        if (const auto some = left.values.find(k); some != left.values.end())
+        if (const auto args = less.args.find(k); args != less.args.end()) i.args = args->second;
+        if (const auto some = less.values.find(k); some != less.values.end())
             for (const std::string& name : some->second) i.args.asObject().erase(name);
-        i.passed |= left.calls.contains(k);
+        i.passed = !runs(k);
         i.extra.clear();
         const json::Value* schema = run.shapes ? run.shapes(i.command).args : nullptr;
         if (schema) i.args = remapIds(i.args, *schema, remap);
@@ -62,13 +73,37 @@ Result<VersionStore::Rerun> VersionStore::rerun(const Version& v, const Session&
     };
     // What was one transaction is one again: a batch may do in several commands what the rules
     // of the session allow only together. A step that was joined from several has several.
-    StepNames called(v, before, state, there, remap);
+    StepNames called(v, before, state, id, there, remap);
+    const auto isGone = [&](Id id) {
+        const Id here = named(id, remap);
+        return (*less.dead)(id) &&
+               (isAbsent(here) || (!entryInfo(result.session, here).exists &&
+                                   std::ranges::find(v.created, id) == v.created.end()));
+    };
+    // A command about what is gone is left out, and so is one about what that made.
+    const auto leaveGone = [&](std::size_t k, bool alone) -> Status {
+        const json::Value* schema = run.shapes ? run.shapes(recorded[k].command).args : nullptr;
+        if (runs(k) && schema) {
+            const auto given = less.args.find(k);
+            const json::Value& args = given == less.args.end() ? recorded[k].args : given->second;
+            auto rest = withoutGone(args, *schema, isGone);
+            if (!rest)
+                less.calls.insert(k);
+            else if (!(*rest == args))
+                less.args[k] = std::move(*rest);
+        }
+        return less.calls.contains(k) ? called.leave(k, alone, *less.dead) : okStatus();
+    };
+    std::size_t open = 0;
+    for (std::size_t k = 0; k < recorded.size(); ++k) open += runs(k);
     bool taken = false;
     for (std::size_t first = 0, last = 0; !idle && first < recorded.size(); first = last) {
         std::vector<std::size_t> calls;
         for (last = first; last == first || (last < recorded.size() && recorded[last].joined);
-             ++last)
-            if (!left.calls.contains(last) && !recorded[last].passed) calls.push_back(last);
+             ++last) {
+            if (less.dead && !passed(last)) SUPPLE_TRY(leaveGone(last, open < 2));
+            if (runs(last)) calls.push_back(last);
+        }
         if (calls.empty()) continue;
         RecordedTxn txn;
         txn.size = calls.size();
@@ -99,14 +134,17 @@ Result<VersionStore::Rerun> VersionStore::rerun(const Version& v, const Session&
             taken = true;
             break;
         }
-        if (!next) return std::move(next).error();
+        if (!next) {
+            if (less.failed && !invocations.empty()) *less.failed = invocations.size() - 1;
+            return std::move(next).error();
+        }
         SUPPLE_TRY(called.end(next->created));
         result.changes = coalesce(result.changes, next->changes);
         result.session = std::move(next->session);
     }
     if (taken) {
         remap = from;
-        auto whole = resultOf(v, before, state, id, remap, run.moduleSize);
+        auto whole = resultOf(v, before, state, id, remap, run.moduleSize, less.dead);
         if (!whole) return std::move(whole).error();
         result = std::move(*whole);
         invocations.clear();
@@ -129,6 +167,7 @@ Result<VersionStore::Rerun> VersionStore::rerun(const Version& v, const Session&
     Rerun out;
     out.taken = taken;
     out.objects = called.objects();
+    if (less.dead && !taken) out.gone = {.calls = less.calls, .args = less.args};
     Version& made = out.made;
     made.id = id;
     made.txn = v.txn;
@@ -389,15 +428,124 @@ Result<VersionStore::Rerun> VersionStore::rerunCopies(const Version& v, const Se
     return rerun(v, state, id, run, names, left, there);
 }
 
+// Runs a step about objects that the target has removed and its branch by now too (`dead`): only
+// what is about others. What the rest did beside removing them is done as it was on the branch.
+Result<VersionStore::Rerun> VersionStore::rerunAgreed(const Version& v, const Session& state,
+                                                      std::uint64_t id, const Run& run,
+                                                      const std::map<Id, Id>& names,
+                                                      const Left& left, const IsGone& dead) const {
+    const Session& before = *previous(v)->session;
+    const auto& calls = v.txn.invocations;
+    const auto undo = run.attempt ? run.attempt() : std::function<void()>();
+    const auto* there = v.created.empty() ? nullptr : madeThere(v, run);
+    // What the step does on its branch without some of its commands.
+    struct Without {
+        std::shared_ptr<const Session> session;
+        std::map<Id, Id> names;
+        std::vector<Id> objects;  // that it changes there, or the whole step
+    };
+    const auto without = [&](const Left& some) -> Result<Without> {
+        Without out{previous(v)->session, {}, {}};
+        for (const Change& c : v.changes) out.objects.push_back(c.id);
+        bool any = false;
+        for (std::size_t k = 0; k < calls.size(); ++k)
+            any |= !calls[k].passed && !some.calls.contains(k);
+        if (!any) {
+            for (const Id made : madeBy(v)) out.names[made] = absent(made.kind);
+            return out;
+        }
+        auto made = rerun(v, before, v.id, run, {}, some, there);
+        if (undo) undo();
+        if (!made) return std::move(made).error();
+        out.session = made->made.session;
+        out.names = made->made.mergeRemap;
+        for (const Change& c : made->made.changes)
+            if (const auto name =
+                    std::ranges::find(out.names, c.id, [](const auto& n) { return n.second; });
+                name == out.names.end())
+                out.objects.push_back(c.id);
+        std::ranges::sort(out.objects);
+        out.objects.erase(std::ranges::unique(out.objects).begin(), out.objects.end());
+        return out;
+    };
+    std::size_t failed = 0;
+    Left less = left;
+    less.dead = &dead;
+    less.failed = &failed;
+    for (;;) {
+        if (undo) undo();
+        failed = calls.size();
+        auto made = rerun(v, state, id, run, names, less, there);
+        if (!made) {
+            // A command may also say where it is what it removes, such as a chord by its beat.
+            Left some{.calls = less.calls, .values = left.values, .dead = &dead};
+            if (failed == calls.size() || !some.calls.insert(failed).second) return made;
+            const auto rest = without(some);
+            const auto gone = [&](Id object) {
+                return !entryInfo(*v.session, object).exists && dead(object) &&
+                       entryInfo(*rest->session, named(object, rest->names)).exists &&
+                       !entryInfo(state, named(object, names)).exists;
+            };
+            if (!rest || std::ranges::none_of(rest->objects, gone)) return made;
+            less.calls.insert(failed);
+            continue;
+        }
+        if (made->gone.calls.empty() && made->gone.args.empty()) return made;
+        Left some = made->gone;
+        some.values = left.values;
+        some.dead = &dead;
+        const auto rest = without(some);
+        if (!rest) return rest.error();
+        const auto more = lacking({*rest->session, *v.session, rest->names, rest->objects, dead},
+                                  *made->made.session, made->made.mergeRemap);
+        if (!more) return more.error();
+        if (more->empty()) return made;
+        SUPPLE_TRY(doRest(made->made, *more));
+        // A merge further on finds the same again, by what the step was.
+        for (std::size_t k = 0; k < calls.size(); ++k) {
+            if (!made->gone.calls.contains(k) && !made->gone.args.contains(k)) continue;
+            Invocation& call = made->made.txn.invocations.at(k);
+            call.passed = calls[k].passed;
+            call.args = calls[k].args;
+            if (const auto* schema = run.shapes ? run.shapes(call.command).args : nullptr)
+                call.args = remapIds(call.args, *schema, made->made.mergeRemap);
+        }
+        return made;
+    }
+}
+
 // As a merge does it: without what the step names that was so on its branch already, if that would
 // change more of the target than the step did there.
 Result<VersionStore::Rerun> VersionStore::rerunStep(const Version& v, const Session& state,
                                                     std::uint64_t id, const Run& run,
-                                                    const std::map<Id, Id>& names) const {
+                                                    const std::map<Id, Id>& names,
+                                                    const IsGone& dead) const {
     const Session& before = *previous(v)->session;
     const auto undo = run.attempt ? run.attempt() : std::function<void()>();
+    const auto gone = [&](Id object) {
+        return dead(object) && !entryInfo(state, named(object, names)).exists;
+    };
+    // What it made may be gone by now too and still be what others were made from.
+    if (madeBy(v).empty() && std::ranges::any_of(v.changes, [&](const Change& c) {
+            return c.op != Change::Op::Add && gone(c.id);
+        })) {
+        // Often there is nothing else to it.
+        std::vector<Id> objects;
+        for (const Change& c : v.changes) objects.push_back(c.id);
+        if (const auto rest =
+                lacking({before, *v.session, {}, std::move(objects), dead}, state, names);
+            rest && rest->empty()) {
+            Left all;
+            all.dead = &dead;
+            for (std::size_t k = 0; k < v.txn.invocations.size(); ++k) all.calls.insert(k);
+            return rerun(v, state, id, run, names, all, nullptr);
+        }
+    }
     const auto again = [&](const Left& left) {
         auto made = rerunCopies(v, state, id, run, names, left);
+        if (!made)
+            if (auto agreed = rerunAgreed(v, state, id, run, names, left, dead))
+                made = std::move(agreed);
         if (made && !made->taken) made->further = reachedFurther(v, before, state, made->made);
         return made;
     };

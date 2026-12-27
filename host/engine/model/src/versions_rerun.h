@@ -8,6 +8,8 @@
 #include <string>
 
 #include "replayed_names.h"
+#include "replayed_removals.h"
+#include "supple/json/json.h"
 #include "supple/model/versions.h"
 
 namespace supple::model {
@@ -18,6 +20,12 @@ struct VersionStore::Left {
     std::map<std::size_t, std::set<std::string>> values;  // arguments of others
     // The step is known to name nothing else that was so on its branch already.
     bool sure = true;
+    // What the target has removed, and by now the branch too (`dead`): a command about nothing else
+    // is left out as well, and what it made on the branch is dead as it was. Of several objects it
+    // has those that are there.
+    const IsGone* dead = nullptr;
+    std::map<std::size_t, json::Value> args = {};  // of commands without what is gone
+    std::size_t* failed = nullptr;                 // gets the command that did not run
     bool nothing() const { return calls.empty() && values.empty(); }
 };
 
@@ -30,6 +38,7 @@ struct VersionStore::Rerun {
     // What it changed of the target's objects that it left alone on its branch.
     std::map<Id, std::set<std::string>> further = {};
     std::vector<MadeObject> objects = {};  // StepNames::objects
+    Left gone = {};                        // `calls` and `args`, by what was `dead` too
 };
 
 }  // namespace supple::model

@@ -62,9 +62,9 @@ struct Id {
 
 inline constexpr Id kMaster{Kind::Track, 0};
 // What a merge calls an object of one side that the other never had: a copy of something that is
-// not there. No object gets this ID.
-constexpr Id absent(Kind kind) { return {kind, UINT32_MAX}; }
-constexpr bool isAbsent(Id id) { return id.n == UINT32_MAX; }
+// not there. No object gets such an ID. `which`, up to INT32_MAX, tells several apart.
+constexpr Id absent(Kind kind, std::uint32_t which = 0) { return {kind, UINT32_MAX - which}; }
+constexpr bool isAbsent(Id id) { return id.n > INT32_MAX; }
 inline constexpr Id kProject{Kind::Project, 0};
 
 // Per-kind next-ID counters (the file's project.next_ids).
