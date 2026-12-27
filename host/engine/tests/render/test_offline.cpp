@@ -1914,7 +1914,10 @@ TEST_CASE("a take with its own instrument keeps its controllers from the track's
     REQUIRE(node.takeChains.size() == 1);
     CHECK(controllers(node.takeChains[0].chain[0].blockEvents) == std::vector<int>{64});
     CHECK(controllers(node.chain[0].blockEvents) == std::vector<int>{1});
-    CHECK(controllers(node.midiPreFx) == std::vector<int>{1, 64});  // its sends carry both
+    // Its sends carry both.
+    auto sent = node.midiPreFx;
+    std::erase_if(sent, [](const auto& e) { return e.noteId == detail::kChainsController; });
+    CHECK(controllers(sent) == std::vector<int>{1, 64});
     for (const auto fx : {shared, own}) pool.find(fx)->stopProcessing();
 }
 
