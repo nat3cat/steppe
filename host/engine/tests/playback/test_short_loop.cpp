@@ -267,6 +267,24 @@ TEST_CASE("short loop: at another playrate a take or a clip repeats the same how
         }
 }
 
+TEST_CASE("short loop: the device gets every frame, however many latencies there are" *
+          doctest::description("rt")) {
+    // Each effect begins a pass where it gets there itself: here every 64 frames.
+    constexpr std::int64_t kFrames = 80000, kFrom = 9000;
+    const Range loop{24003, 26003};
+    Song song(What::Audio, 64);
+    for (int i = 0; i < 40; ++i) engine_fixture::addFx(song.t, song.track, lateFx(song.t, 64));
+    const model::Session s = song.done();
+    const Sides want = rendered(song, s, kFrom, kFrames, 512, loop, {});
+    for (const EngineOptions& options : kEvery) {
+        CAPTURE(options.anticipative);
+        CAPTURE(options.renderBlock);
+        const Live live = played(song, s, options, 4096, kFrom, kFrames, loop);  // no miss
+        CHECK(live.latency == 40 * 64);
+        CHECK(maxDiff(live.left, live.latency, want[0], want[0].size()) == 0.0);
+    }
+}
+
 namespace {
 
 // Loops of 150 to 1000 frames, each asked for as the one before has gone round two or three

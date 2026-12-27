@@ -236,8 +236,15 @@ class Engine::Impl::RenderLoop {
     bool awaitRoom();
     bool heldForLaunch();
     void render();
-    void fill(detail::Chunk& c, const detail::Stereo& from, std::uint32_t n, bool ok) const;
-    void publishChunks(std::uint32_t n, bool ok);
+    // What the plan has played, `n` frames, into the chunks of this block from frame `at` on, and
+    // then those chunks to the callback.
+    void fillChunks(std::uint32_t at, std::uint32_t n, bool ok);
+    void fill(detail::Chunk& c, const detail::Stereo& from, std::uint32_t at, std::uint32_t n,
+              bool ok) const;
+    void publishChunks();
+    detail::ChunkRing& outputRing() {
+        return rx_.plan_->rateOutput ? *rx_.plan_->rateOutput : *e_.start_.ring_;
+    }
 
     Impl& e_;
     ExecutorState& rx_ = e_.exec(Executor::Renderer);
@@ -552,89 +559,109 @@ void Engine::Impl::RenderLoop::render() {
             static_cast<std::uint32_t>(std::min<std::int64_t>(frames, plan_->handAt - rx_.stream_));
     if (plan_ != &p && plan_ && plan_->rateEnabled && rx_.stream_ % 64 != 0)
         frames = std::min(frames, static_cast<std::uint32_t>(64 - rx_.stream_ % 64));
-    // No chunk crosses a loop wrap, or a launch.
-    std::uint32_t n = detail::rateUntil(p, rx_.pos_, frames, rx_.loop_, NodeClass::Rendered);
-    n = e_.shared_.launch.switchesAt(p, NodeClass::Rendered, seen_, rx_.stream_, n, Side::Renderer);
-    if (n == 0) return;  // the next pass holds
+    // A chunk ends where the transport goes back in its loop, and at a launch. In between, what
+    // plays begins its own passes wherever it gets there: each is a piece of the chunk, since a
+    // ring has room for a number of chunks, and in a short loop such starts can lie close together.
     auto& diskHeld = e_.shared_.rendered.rendererDiskHeld_;
-    if (!detail::streamsReady(p, rx_.pos_, n, NodeClass::Rendered, &rx_.loop_)) {
-        // The next page the disk brings wakes it (prepareDisk).
-        diskHeld.store(true, std::memory_order_release);
-        return await(e_.rendererSafetyTimeout());
+    std::uint32_t done = 0;
+    for (bool ends = false; done < frames && !ends;) {
+        const std::uint32_t piece =
+            detail::rateUntil(p, rx_.pos_, frames - done, rx_.loop_, NodeClass::Rendered);
+        const std::uint32_t n = e_.shared_.launch.switchesAt(p, NodeClass::Rendered, seen_,
+                                                             rx_.stream_, piece, Side::Renderer);
+        if (n == 0) break;  // the next pass holds
+        if (!detail::streamsReady(p, rx_.pos_, n, NodeClass::Rendered, &rx_.loop_)) {
+            if (done > 0) break;
+            // The next page the disk brings wakes it (prepareDisk).
+            diskHeld.store(true, std::memory_order_release);
+            return await(e_.rendererSafetyTimeout());
+        }
+        const auto patchSequence = e_.shared_.handoff.patchSeq_.load(std::memory_order_acquire);
+        const bool ok = [&] {
+            BenchProbe::Timer timer(e_.start_.options_.benchProbe, false, n);
+            return detail::processRendererBlock(e_.start_.workers_.get(), p, rx_.pos_, n,
+                                                &rx_.processing_, &rx_.loop_);
+        }();
+        if (!ok) {
+            e_.shared_.counters.processErrors_.fetch_add(1);
+            e_.notifyMain();
+        }
+        e_.releaseQuarantined(rx_);
+        e_.publishPluginOutputs(p, Side::Renderer, {seen_, rx_.pos_, rx_.stream_, patchSequence});
+        fillChunks(done, n, ok);
+        // What it just rendered, at the coordinates it has in the chunk. The reader holds these
+        // back until the callback has played them.
+        if (ok && e_.shared_.outputs.meters_)
+            pushMeters(*e_.shared_.outputs.meters_, p, p.rendererMeterNodes, seen_, rx_.stream_, n,
+                       true);
+        const std::int64_t from = rx_.pos_;
+        moveOn(advance(p, rx_.loop_, from, n, NodeClass::Rendered), n);
+        done += n;
+        ends = p.rateEnabled || n < piece || rx_.pos_ != from + n;
     }
-    const auto patchSequence = e_.shared_.handoff.patchSeq_.load(std::memory_order_acquire);
-    const bool ok = [&] {
-        BenchProbe::Timer timer(e_.start_.options_.benchProbe, false, n);
-        return detail::processRendererBlock(e_.start_.workers_.get(), p, rx_.pos_, n,
-                                            &rx_.processing_, &rx_.loop_);
-    }();
-    if (!ok) {
-        e_.shared_.counters.processErrors_.fetch_add(1);
-        e_.notifyMain();
-    }
-    e_.releaseQuarantined(rx_);
-    e_.publishPluginOutputs(p, Side::Renderer, {seen_, rx_.pos_, rx_.stream_, patchSequence});
-    publishChunks(n, ok);
-    // What it just rendered, at the same coordinates as the chunk it just handed
-    // over. The reader holds these back until the callback has played them.
-    if (ok && e_.shared_.outputs.meters_)
-        pushMeters(*e_.shared_.outputs.meters_, p, p.rendererMeterNodes, seen_, rx_.stream_, n,
-                   true);
-    moveOn(advance(p, rx_.loop_, rx_.pos_, n, NodeClass::Rendered), n);
+    if (done == 0) return;
+    publishChunks();
     e_.shared_.rendered.renderedStream_.store(rx_.stream_, std::memory_order_release);
     diskHeld.store(false, std::memory_order_release);
 }
 
-void Engine::Impl::RenderLoop::fill(detail::Chunk& c, const detail::Stereo& from, std::uint32_t n,
-                                    bool ok) const {
+void Engine::Impl::RenderLoop::fill(detail::Chunk& c, const detail::Stereo& from, std::uint32_t at,
+                                    std::uint32_t n, bool ok) const {
     const detail::Plan& p = *rx_.plan_;
     if (ok) {
-        std::copy_n(from.l.begin(), n, c.l.begin());
-        std::copy_n(from.r.begin(), n, c.r.begin());
+        std::copy_n(from.l.begin(), n, c.l.begin() + at);
+        std::copy_n(from.r.begin(), n, c.r.begin() + at);
     } else {
-        std::fill(c.l.begin(), c.l.end(), 0.0f);
-        std::fill(c.r.begin(), c.r.end(), 0.0f);
+        std::fill_n(c.l.begin() + at, n, 0.0f);
+        std::fill_n(c.r.begin() + at, n, 0.0f);
     }
-    c.epoch = seen_;
-    c.start = rx_.pos_;
-    c.stream = rx_.stream_;
-    c.frames = n;
+    if (at == 0) {
+        c.epoch = seen_;
+        c.start = rx_.pos_;
+        c.stream = rx_.stream_;
+    }
+    c.frames = at + n;
     if (c.timeline.empty()) return;
     for (std::uint32_t i = 0; i <= n; ++i) {
-        c.timeline[i] = p.rateSample(rx_.pos_ + i);
-        c.rates[i] = p.rateEnabled ? p.timelines[0]->rate(rx_.pos_ + i - p.outputLatency) : 1.;
+        c.timeline[at + i] = p.rateSample(rx_.pos_ + i);
+        c.rates[at + i] = p.rateEnabled ? p.timelines[0]->rate(rx_.pos_ + i - p.outputLatency) : 1.;
     }
 }
 
-void Engine::Impl::RenderLoop::publishChunks(std::uint32_t n, bool ok) {
+void Engine::Impl::RenderLoop::fillChunks(std::uint32_t at, std::uint32_t n, bool ok) {
     detail::Plan& p = *rx_.plan_;
-    // Recorded masters first: the callback that sees this block's frontier or
-    // root chunk then finds their chunk too.
     for (const detail::RecordTap& tap : p.recordTaps)
-        if (tap.ring >= 0) {
-            detail::ChunkRing& ring = *p.recordRings[static_cast<std::size_t>(tap.ring)];
-            fill(*ring.slot(), detail::recordSignal(p.nodes[tap.node]), n, ok);
-            ring.publish();
-        }
+        if (tap.ring >= 0)
+            fill(*p.recordRings[static_cast<std::size_t>(tap.ring)]->slot(),
+                 detail::recordSignal(p.nodes[tap.node]), at, n, ok);
     if (p.split) {  // the frontier taps, for the callback's live nodes
-        for (std::size_t j = 0; j < p.frontier.size(); ++j) {
-            fill(*p.frontierRings[j]->slot(), detail::edgeSignal(p, p.edges[p.frontier[j]]), n, ok);
-            p.frontierRings[j]->publish();
-        }
+        for (std::size_t j = 0; j < p.frontier.size(); ++j)
+            fill(*p.frontierRings[j]->slot(), detail::edgeSignal(p, p.edges[p.frontier[j]]), at, n,
+                 ok);
         return;
     }
     // The device's channels.
-    detail::ChunkRing& output = p.rateOutput ? *p.rateOutput : *e_.start_.ring_;
-    detail::Chunk& c = *output.slot();
-    fill(c, p.nodes[p.mainMaster].post, n, ok);
+    detail::Chunk& c = *outputRing().slot();
+    fill(c, p.nodes[p.mainMaster].post, at, n, ok);
     std::array<float*, model::kMaxDeviceOutputs> channels{};
     const std::uint32_t width = std::min<std::uint32_t>(c.width(), 64);
     for (std::uint32_t ch = 0; ch < width; ++ch) channels[ch] = c.channel(ch);
     if (ok)
-        detail::writeOutputs(p, channels.data(), width, 0, n);
+        detail::writeOutputs(p, channels.data(), width, at, n);
     else
-        for (std::uint32_t ch = 2; ch < width; ++ch) std::fill_n(channels[ch], n, 0.0f);
-    output.publish();
+        for (std::uint32_t ch = 2; ch < width; ++ch) std::fill_n(channels[ch] + at, n, 0.0f);
+}
+
+void Engine::Impl::RenderLoop::publishChunks() {
+    const detail::Plan& p = *rx_.plan_;
+    // Recorded masters first: the callback that sees this block's frontier or
+    // root chunk then finds their chunk too.
+    for (const detail::RecordTap& tap : p.recordTaps)
+        if (tap.ring >= 0) p.recordRings[static_cast<std::size_t>(tap.ring)]->publish();
+    if (p.split)
+        for (std::size_t j = 0; j < p.frontier.size(); ++j) p.frontierRings[j]->publish();
+    else
+        outputRing().publish();
 }
 
 }  // namespace supple::engine
