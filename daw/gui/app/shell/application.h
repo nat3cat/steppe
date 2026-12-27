@@ -214,7 +214,7 @@ class Application {
     Status newMidiItem();
     void exportItem(model::Id item);
     Status pasteClips();
-    void jumpToMark(bool forward);
+    Status jumpToMark(bool forward);
     double playheadBeat();
     // application_state.cpp
     void addStateSections();

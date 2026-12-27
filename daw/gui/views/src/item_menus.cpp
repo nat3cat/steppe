@@ -139,10 +139,7 @@ void ItemMenu::addEdits(bool onItem) {
     const std::string count = n <= 1 ? "" : " " + std::to_string(n) + " items";
     if (onItem) {
         edit("Cut" + count, "ui.item.cut", any, [g] { return g->cutSelection(); });
-        edit("Copy" + count, "ui.item.copy", any, [g] {
-            g->copySelection();
-            return Status{};
-        });
+        edit("Copy" + count, "ui.item.copy", any, [g] { return g->copySelection(); });
     }
     edit("Paste", "ui.item.paste", g_.canPaste(),
          [g, beat = place_.beat, track = place_.track] { return g->paste(beat, track); });
@@ -522,7 +519,7 @@ void ItemGestures::openEnvMenu(model::Id env, ui::Point at) {
         if (const auto added = pressPoints(*this, press, env, {})) added->release(press);
     };
     points.selectAll = [this, env] { selectAllPoints(env); };
-    points.copy = [this] { copyPoints(); };
+    points.copy = [this, report] { report(copyPoints()); };
     points.cut = [this, report] { report(cutPoints()); };
     points.paste = [this, env, beat, report] { report(pastePoints(beat, env)); };
     points.remove = [this, report] { report(deletePoints()); };

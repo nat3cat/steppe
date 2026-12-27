@@ -508,6 +508,7 @@ before you decide where they go.
 | Drop audio or MIDI files on an empty cell | Make clips of them, one in each scene from there on |
 | Drag a clip onto the timeline | Lay down a copy |
 | Drag a clip to another cell; with Ctrl | Move it, copy it |
+| `Ctrl+D` | Copy the selected clips into the next empty cells |
 
 A track plays either its clip or the arrangement, whose items are dimmed meanwhile. A clip starts on the next bar,
 or as **Quantize** in its menu says. A playing clip is green, a waiting one has a dashed outline. A clip that can't

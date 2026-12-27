@@ -30,6 +30,11 @@ struct ClipClipboard {
 // Removes clips in one undo step (the launcher's Delete).
 Status removeClips(UiCommands& commands, const std::vector<model::Id>& clips);
 
+// Copies clips in one undo step, each into the next empty cell to its right on
+// its track, or none of them. The copies, in the clips' order.
+Result<std::vector<model::Id>> duplicateClips(UiCommands& commands,
+                                              const std::vector<model::Id>& clips);
+
 // Pastes clips from a cell on: each lands as far from `cell` as it was from
 // the copied clips' top-left cell, in `channels` order (the view's) and the
 // scenes' order, as copies (clip.duplicate) in one undo step. A clip that is

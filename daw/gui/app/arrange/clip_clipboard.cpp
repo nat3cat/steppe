@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <optional>
+#include <set>
 #include <utility>
 
 #include "supple/views/launcher.h"
@@ -21,6 +22,39 @@ Status removeClips(UiCommands& commands, const std::vector<model::Id>& clips) {
                     commands.tryRun("clip.remove", json::Value::object({{"clip", id.str()}})));
             return {};
         });
+}
+
+Result<std::vector<model::Id>> duplicateClips(UiCommands& commands,
+                                              const std::vector<model::Id>& clips) {
+    const model::Session& s = commands.app().head();
+    const std::vector<model::Id> scenes = views::scenesInOrder(s);
+    std::set<std::pair<model::Id, model::Id>> taken;
+    for (const auto& e : s.clips) taken.insert({e.value->track, e.value->scene});
+    std::vector<json::Value> copies;
+    for (const model::Id id : clips) {
+        const model::Clip* clip = s.clips.find(id);
+        if (!clip) continue;
+        const auto free =
+            std::find_if(std::ranges::find(scenes, clip->scene), scenes.end(),
+                         [&](model::Id scene) { return !taken.contains({clip->track, scene}); });
+        if (free == scenes.end())
+            return Error("clip.occupied", "no empty cell after this clip", "/scene",
+                         "add a scene, or drag the clip with Ctrl");
+        taken.insert({clip->track, *free});
+        copies.push_back(json::Value::object(
+            {{"clip", id.str()}, {"track", clip->track.str()}, {"scene", free->str()}}));
+    }
+    std::vector<model::Id> made;
+    SUPPLE_TRY(commands.tryTransact(
+        copies.size() == 1 ? "Duplicate clip" : "Duplicate clips", [&]() -> Status {
+            for (json::Value& args : copies) {
+                auto one = commands.tryRun("clip.duplicate", std::move(args));
+                if (!one) return std::move(one).error();
+                if (const auto clip = views::idIn(*one, "id")) made.push_back(*clip);
+            }
+            return {};
+        }));
+    return made;
 }
 
 void ClipClipboard::fill(std::vector<model::Id> ids, bool cutting, const engine::EngineApp& app) {

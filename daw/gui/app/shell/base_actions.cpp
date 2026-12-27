@@ -204,7 +204,9 @@ Result<Value> deleteSelection(AppActions& a) {
     switch (a.selection().focus()) {
         case Focus::Envelope:
             return a.tryRun("ui.env.points.delete");
-        case Focus::Clips:  // clips or nothing
+        case Focus::Clips:
+            if (a.selection().clips().empty())
+                return Error("action.selection", "select clips first");
             SUPPLE_TRY(removeClips(a.commands(), a.selection().clips()));
             a.selection().selectClips({});
             return Value::object();
@@ -301,7 +303,7 @@ void addBaseActions(AppActions& actions) {
          .name = "Edit: delete the selection",
          .description =
              "Remove the selected automation points when an automation lane was clicked last, the "
-             "selected clips (or nothing) when a launcher cell was, the selected tracks when "
+             "selected clips when a launcher cell was, the selected tracks when "
              "tracks were selected last, else the selected items.",
          .builtin = doing([&actions] { return deleteSelection(actions); })});
     addProject(actions);

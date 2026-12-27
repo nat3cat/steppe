@@ -79,11 +79,11 @@ MidiEditor::MidiEditor(ui::Root& root, AppActions& actions)
     actions_.addUi("ui.midi.close", "MIDI: close editor", [this] { close(); });
     // Alt+E: hide the editor, or show it on the item it had last (else the
     // selected clip after a launcher click, the selected MIDI item, the first
-    // MIDI item, the first MIDI clip); nothing when there is no MIDI.
-    actions_.addUi("ui.midi.toggle", "MIDI: show or hide the editor", [this] {
+    // MIDI item, the first MIDI clip).
+    actions_.addUi("ui.midi.toggle", "MIDI: show or hide the editor", [this]() -> Status {
         if (isOpen()) {
             close();
-            return;
+            return {};
         }
         const model::Session& s = app_.head();
         // A MIDI take; an audio clip only when it was open last or picked in
@@ -105,7 +105,8 @@ MidiEditor::MidiEditor(ui::Root& root, AppActions& actions)
         for (const auto& e : s.items) candidates.push_back(e.id.str());
         for (const auto& e : s.clips) candidates.push_back(e.id.str());  // none: a clip
         for (const std::string& it : candidates)
-            if (isMidi(it) && open(it)) return;
+            if (isMidi(it) && open(it)) return {};
+        return Error("gui.midi", "there is no MIDI item or clip");
     });
     actions_.addUi("ui.midi.quantize", "MIDI: quantize selected notes (or all)",
                    [this] { quantize(); });
@@ -140,7 +141,7 @@ MidiEditor::MidiEditor(ui::Root& root, AppActions& actions)
     actions_.addUi("ui.midi.hear", "MIDI: hear selected notes or stop",
                    [this] { hearSelection(); });
     actions_.addUi("ui.midi.pressure", "MIDI: show or hide finger pressure", [this] {
-        if (isOpen() && !state_.audio) pressureLane(!pressureShown_);
+        if (notesHere()) pressureLane(!pressureShown_);
     });
     actions_.addUi("ui.midi.words", "MIDI: try a word on selected notes", [this] { openWords(); });
     actions_.addUi("ui.midi.notes.select_none", "MIDI: clear the note selection",
@@ -720,7 +721,7 @@ std::uint64_t MidiEditor::beginGesture() {
 }
 
 Status MidiEditor::edit(json::Value ops, std::optional<std::uint64_t> expectedVersion) {
-    if (state_.audio)  // an audio clip has no notes; the note actions do nothing
+    if (state_.audio)
         return Error("gui.midi.audio", "an audio clip has no notes", "/item",
                      "open a MIDI item or clip to edit notes");
     if (expectedVersion && (*expectedVersion != app_.head().version ||

@@ -346,6 +346,10 @@ right-click on a button (`daw/gui/app/shell/chrome.h`).
   actions the user added to it follow.
 - An entry that does not apply is grey, and one that is on is ticked. Both are asked
   when the menu opens.
+- **What is grey in a menu runs by its key all the same, and says what it needs**:
+  "select items first", "no automation points are copied". In the lanes, the launcher and
+  the piano roll no key does nothing in silence ("the arrange view's commands say what
+  they need where nothing is selected or copied").
 - Menus and tools that do not fit move to **…**. What is wrong with the audio keeps
   its room before the device's format does.
 

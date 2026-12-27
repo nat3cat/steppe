@@ -65,10 +65,10 @@ was selected or pressed last (`Focus`). The app owns it, the arrange view and th
 mixer work on it directly, and a window that shows it compares `revision()` each
 pass.
 
-- **Delete and the clipboard keys take what was pressed last.** Pressing an item,
+- **Delete, duplicate and the clipboard keys take what was pressed last.** Pressing an item,
   a clip, a track or an automation lane moves the focus there, also when it was
   selected already. Pressing an empty launcher cell gives the keys to the
-  launcher with nothing in it, so Delete then removes nothing.
+  launcher with nothing in it, so Delete then removes nothing and says so.
 - Selecting an item takes along the items grouped with it; selecting a track
   takes along the tracks whose group links selection.
 - A press on one of several selected things keeps them all, since it may drag
@@ -81,7 +81,9 @@ pass.
   their selection. Another project starts with nothing selected.
 - **Automation points** are selected by position and value, not by index. Points
   that an edit elsewhere removed simply leave the selection. Those a rectangle
-  took together with items go where the items go.
+  took together with items go where the items go. Copied from one lane, they are pasted
+  into the lane that was pressed last, and without one that is asked for. Those of several
+  lanes go back into theirs.
 - **What a track's automation plays over an item goes along** with it
   ([env.move](automation.md#going-along-with-items)), and so for each item that
   an edit group takes along, unless Item > Automation follows items is off

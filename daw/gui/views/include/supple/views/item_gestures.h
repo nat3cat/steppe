@@ -187,8 +187,10 @@ class ItemGestures {
     // even after a cut. A paste puts the earliest item at `atBeat` and the
     // topmost one on `track` (default: where it was), keeping the others'
     // offsets in time and rows; the pasted items become the selection.
+    // Here and with the points below, an edit that finds nothing selected or
+    // copied is refused.
     void clearClipboard() { clipboard_ = {}; }
-    void copySelection();
+    Status copySelection();
     Status cutSelection();
     Status paste(double atBeat, std::optional<model::Id> track = {});
     Status duplicateSelection();                    // right after the selection, on the same tracks
@@ -250,12 +252,12 @@ class ItemGestures {
     bool mixedSelection() const { return mixed_ && !selection().empty() && !pointSel_.empty(); }
     Status deletePoints();  // in every envelope, one undo step
     Status deleteAll();     // the selected items and points, one undo step
-    void copyPoints();
+    Status copyPoints();
     Status cutPoints();
     // Pastes the copied points at `atBeat`, replacing the points over their
-    // span: one envelope's into `env` (default: the lane clicked last);
-    // several envelopes' back into their own, keeping their offsets, and an
-    // error when none of those is here.
+    // span: one envelope's into `env` (default: the lane clicked last, an
+    // error without one); several envelopes' back into their own, keeping
+    // their offsets, and an error when none of those is here.
     Status pastePoints(double atBeat, std::optional<model::Id> env = {});
     bool canPastePoints() const { return !pointClip_.parts.empty(); }
     Status shapePoints(model::PointShape shape);

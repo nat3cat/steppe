@@ -334,10 +334,10 @@ TEST_CASE("MIDI editor: Alt+E shows and hides it on the item it had last") {
     CHECK(f.actions->keysFor("ui.midi.toggle") == "Alt+E");
     CHECK(f.actions->key(SDLK_E, ui::kAlt, false));
     CHECK(f.editor->isOpen());
-    // With no MIDI item left, it does nothing.
+    // With no MIDI item left, it is refused and opens nothing.
     f.editor->close();
     f.exec("item.remove", R"({"item":")" + f.item + R"("})");
-    REQUIRE(f.actions->run("ui.midi.toggle"));
+    CHECK_FALSE(f.actions->run("ui.midi.toggle"));
     CHECK_FALSE(f.editor->isOpen());
 }
 

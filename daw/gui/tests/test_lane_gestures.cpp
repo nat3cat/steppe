@@ -319,7 +319,7 @@ TEST_CASE("points selected in one rectangle with items go where the items go") {
     }
     g.automationFollows = false;
     select();
-    g.copySelection();
+    REQUIRE(g.copySelection());
     REQUIRE(g.paste(400));
     f.sync();
     REQUIRE(ride.peaks(ride.other).size() == 2);
@@ -1244,7 +1244,7 @@ TEST_CASE("automation points: select, move together, marquee, menu, clipboard, s
     rightClick({at(3).x + 40, area.y + area.h / 2});
     f.menuRow("env.menu", 2);
     CHECK(g.selectedPoints().size() == 4);
-    g.copyPoints();
+    REQUIRE(g.copyPoints());
     REQUIRE(g.canPastePoints());
     REQUIRE(g.pastePoints(16));
     f.sync();

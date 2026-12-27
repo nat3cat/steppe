@@ -42,7 +42,7 @@ TEST_CASE("arrange clipboard: copy, cut, paste onto another channel, duplicate")
     const double len = f.item(a).length;
     g.select({a});
     // Copy, then paste at beat 200 onto row 1's channel: one undo step, selected.
-    g.copySelection();
+    REQUIRE(g.copySelection());
     REQUIRE(g.canPaste());
     const model::Id row1 = f.view->trackLayout().rows()[1].track;
     auto steps = f.steps();
@@ -522,7 +522,7 @@ TEST_CASE("clipboard channel offsets skip envelope rows and report missing targe
     const auto next = f.view->trackLayout().rows()[3].track;
     const auto last = f.view->trackLayout().rows()[5].track;
     gestures.select({a, b});
-    gestures.copySelection();
+    REQUIRE(gestures.copySelection());
     REQUIRE(f.dispatcher->execute(
         {"env.add",
          json::parse(R"({"track":")" + target.str() + R"(","param":"volume","points":[]})").value(),
@@ -552,7 +552,7 @@ TEST_CASE("clipboard keeps a discarded redo version available until replaced") {
     f.sync();
     const auto copiedVersion = f.app->head().version;
     std::weak_ptr<const model::Session> weak = f.app->versions().pin(copiedVersion);
-    g.copySelection();
+    REQUIRE(g.copySelection());
     REQUIRE(f.dispatcher->execute({"history.undo", json::Value::object(), kUser}));
     REQUIRE(f.dispatcher->execute(
         {"track.set", json::parse(R"({"track":"tr_1","name":"new edit"})").value(), kUser}));
@@ -561,7 +561,7 @@ TEST_CASE("clipboard keeps a discarded redo version available until replaced") {
     REQUIRE(g.paste(200));
     f.sync();
     CHECK(f.item(g.selection()[0]).position == 200);
-    g.copySelection();
+    REQUIRE(g.copySelection());
     f.app->history().store().collectUnused();
     CHECK_FALSE(f.app->versions().version(copiedVersion));
     CHECK(weak.expired());

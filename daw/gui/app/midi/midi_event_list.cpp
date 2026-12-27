@@ -459,7 +459,8 @@ void MidiEventList::removeSelected() {
     if (!notes.asArray().empty()) {
         ops.push_back(json::Value::object({{"op", "remove"}, {"notes", std::move(notes)}}));
     }
-    if (ops.asArray().empty()) return;
+    if (ops.asArray().empty())
+        return editor_.notices().error("MIDI: select notes or controls first");
     if (auto result = editor_.edit(std::move(ops)); !result)
         status(result.error().message);
     else {

@@ -18,6 +18,18 @@
 #include "supple/ui/root.h"
 
 namespace supple::views {
+namespace {
+
+Error noItems() { return Error("action.selection", "select items first"); }
+Error noPoints() { return Error("action.selection", "select automation points first"); }
+Error notAtPlayhead(bool audio) {
+    return Error(
+        "gui.item.playhead",
+        std::string("the playhead is not inside a selected ") + (audio ? "audio " : "") + "item",
+        {}, "move the playhead into an item that is selected");
+}
+
+}  // namespace
 
 Result<model::Id> ItemGestures::newMidiItem(model::Id track, double fromBeat,
                                             std::optional<double> toBeat) {
@@ -79,14 +91,17 @@ ItemGestures::Clip ItemGestures::clip() const {
     return c;
 }
 
-void ItemGestures::copySelection() {
+Status ItemGestures::copySelection() {
     Clip c = clip();
-    if (!c.items.empty()) clipboard_ = std::move(c);
+    if (c.items.empty()) return noItems();
+    clipboard_ = std::move(c);
+    return {};
 }
 
 Status ItemGestures::cutSelection() {
     Clip c = clip();
-    if (c.items.empty() || !run) return {};
+    if (c.items.empty()) return noItems();
+    if (!run) return {};
     std::vector<Goes> away;
     std::vector<model::Id> items;
     for (const auto& e : c.items) {
@@ -104,14 +119,18 @@ Status ItemGestures::cutSelection() {
 }
 
 Status ItemGestures::paste(double atBeat, std::optional<model::Id> track) {
-    if (!canPaste()) clearClipboard();
+    if (!canPaste()) {
+        clearClipboard();
+        return Error("gui.clipboard.empty", "no items are copied", {},
+                     "select items and copy them first");
+    }
     return pasteClip(clipboard_, atBeat, track,
                      clipboard_.items.size() == 1 ? "Paste item" : "Paste items");
 }
 
 Status ItemGestures::duplicateSelection() {
     Clip c = clip();
-    if (c.items.empty()) return {};
+    if (c.items.empty()) return noItems();
     double end = 0;
     for (const auto& e : c.items) end = std::max(end, e.end);
     return pasteClip(c, end, std::nullopt,
@@ -120,7 +139,7 @@ Status ItemGestures::duplicateSelection() {
 
 Status ItemGestures::pasteClip(const Clip& c, double atBeat, std::optional<model::Id> track,
                                const std::string& label) {
-    if (c.items.empty() || !run) return {};
+    if (!run) return {};
     std::vector<model::Id> channels;
     std::vector<bool> masters;  // a master's lane takes audio items only
     for (const auto& row : view_.trackLayout().rows())
@@ -194,7 +213,8 @@ Status ItemGestures::pasteClip(const Clip& c, double atBeat, std::optional<model
 }
 
 Status ItemGestures::deleteSelection() {
-    if (selection().empty() || !run) return {};
+    if (selection().empty()) return noItems();
+    if (!run) return {};
     auto r = run(selection().size() == 1 ? "Delete item" : "Delete items", removals(selection()));
     if (!r) return r.error();
     select({});
@@ -211,6 +231,8 @@ void ItemGestures::consolidateSelection() {
     if (onConsolidate) onConsolidate(selection());
 }
 Status ItemGestures::healSelection() {
+    if (selection().size() < 2)
+        return Error("action.selection", "select the items on both sides of a split first");
     if (!run) return {};
     auto args = json::Value::object({{"items", json::Value::array()}});
     for (auto id : selection()) args["items"].push_back(id.str());
@@ -221,6 +243,7 @@ Status ItemGestures::healSelection() {
 }
 
 Status ItemGestures::splitSelection(bool zeroCrossing) {
+    if (selection().empty()) return noItems();
     if (!run) return {};
     const auto& s = view_.session();
     const double seconds = view_.playhead();
@@ -240,13 +263,14 @@ Status ItemGestures::splitSelection(bool zeroCrossing) {
         if (zeroCrossing) args["snap"] = "zero_crossing";
         steps.push_back({"item.split", std::move(args)});
     }
-    if (steps.empty()) return {};
+    if (steps.empty()) return notAtPlayhead(zeroCrossing);
     auto result = run(zeroCrossing ? "Split at prior zero crossing" : "Split at cursor", steps);
     if (!result) return result.error();
     return {};
 }
 
 Status ItemGestures::addStretchMarkerAtCursor() {
+    if (selection().empty()) return noItems();
     if (!run) return {};
     const auto& s = view_.session();
     const double cursor = view_.playhead();
@@ -266,7 +290,7 @@ Status ItemGestures::addStretchMarkerAtCursor() {
             {{"take", item->activeTake->str()}, {"item_pos", cursor - span.startSec}});
         steps.push_back({"take.stretch.add", std::move(args)});
     }
-    if (steps.empty()) return {};
+    if (steps.empty()) return notAtPlayhead(true);
     auto result = run("Add stretch marker at cursor", steps);
     if (!result) return result.error();
     return {};
@@ -394,6 +418,7 @@ ItemGestures::EnvEdits ItemGestures::pointDeletions(std::size_t* count) const {
 Status ItemGestures::deletePoints() {
     std::size_t count = 0;
     const EnvEdits edits = pointDeletions(&count);
+    if (edits.empty()) return noPoints();
     return setPoints(edits, count == 1 ? "Delete envelope point" : "Delete envelope points");
 }
 
@@ -411,7 +436,7 @@ Status ItemGestures::deleteAll() {
     return {};
 }
 
-void ItemGestures::copyPoints() {
+Status ItemGestures::copyPoints() {
     PointClip clip;
     clip.now = view_.noteIds();
     double earliest = 0;
@@ -428,13 +453,14 @@ void ItemGestures::copyPoints() {
                                                 frame->scale, envUnit(*env, frame->scale)),
                               at});
     }
-    if (clip.parts.empty()) return;
+    if (clip.parts.empty()) return noPoints();
     for (auto& part : clip.parts) part.at -= earliest;
     pointClip_ = std::move(clip);
+    return {};
 }
 
 Status ItemGestures::cutPoints() {
-    copyPoints();
+    SUPPLE_TRY(copyPoints());
     return deletePoints();
 }
 
@@ -457,13 +483,15 @@ ItemGestures::EnvEdits ItemGestures::pointPastes(const PointClip& clip, double a
 }
 
 Status ItemGestures::pastePoints(double atBeat, std::optional<model::Id> envId) {
-    std::optional<model::Id> only;
-    if (pointClip_.parts.size() == 1) {
-        only = envId ? envId : pointEnv_;
-        if (!only) return {};
-    }
-    const EnvEdits edits = pointPastes(pointClip_, atBeat, only);
-    if (edits.empty() && !pointClip_.parts.empty())
+    if (pointClip_.parts.empty())
+        return Error("gui.clipboard.empty", "no automation points are copied", {},
+                     "select automation points and copy them first");
+    const bool one = pointClip_.parts.size() == 1;
+    const std::optional<model::Id> only = !one ? std::nullopt : envId ? envId : pointEnv_;
+    const EnvEdits edits = one && !only ? EnvEdits{} : pointPastes(pointClip_, atBeat, only);
+    if (edits.empty() && one)
+        return Error("gui.points.targets", "select an automation lane for the copied points");
+    if (edits.empty())
         return Error("gui.points.targets", "the envelopes of the copied points aren't here", {},
                      "copy one envelope's points, and select the envelope to paste them into");
     std::size_t count = 0;

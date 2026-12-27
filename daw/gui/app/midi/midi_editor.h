@@ -132,6 +132,10 @@ class MidiEditor {
     Notices& notices() const { return commands_.notices(); }
     Status edit(json::Value ops, std::optional<std::uint64_t> expectedVersion =
                                      {});  // midi.edit on the open item, keeping the selection
+    // What a note edit needs: an open item or clip that has notes, and some of them selected. The
+    // status line says what is missing.
+    bool notesHere() const;
+    bool notesSelected() const;
     void selectAll();
     void selectNone();
     void quantize();

@@ -681,7 +681,7 @@ TEST_CASE("arrange gestures: a pasted item crossfades with what it lands on, and
     Overlap o(f);
     const model::Id track = f.item(o.a).track;
     g.select({o.b});
-    g.copySelection();
+    REQUIRE(g.copySelection());
     const auto steps = f.steps();
     const double end = f.item(o.b).position + f.item(o.b).length;
     // Where nothing is, the copy has no fade left of its item's crossfade.

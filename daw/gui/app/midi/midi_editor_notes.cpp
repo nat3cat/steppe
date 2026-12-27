@@ -45,7 +45,21 @@ json::Value addOf(const RollNote& n, double start) {
 
 }  // namespace
 
+bool MidiEditor::notesHere() const {
+    if (isOpen() && !state_.audio) return true;
+    notices().error(isOpen() ? "MIDI: an audio clip has no notes"
+                             : "MIDI: open a MIDI item or clip first");
+    return false;
+}
+
+bool MidiEditor::notesSelected() const {
+    if (!notesHere()) return false;
+    if (state_.selected.empty()) notices().error("MIDI: select notes first");
+    return !state_.selected.empty();
+}
+
 void MidiEditor::selectAll() {
+    if (!notesHere()) return;
     state_.selected.clear();
     for (std::size_t i = 0; i < state_.notes.size(); ++i) state_.selected.insert(i);
     repaint();
@@ -57,13 +71,13 @@ void MidiEditor::selectNone() {
 }
 
 void MidiEditor::editSelected(std::string_view op, const char* key, json::Value value) {
-    if (!isOpen() || state_.selected.empty()) return;
+    if (!notesSelected()) return;
     (void)edit(json::Array{json::Value::object(
         {{"op", std::string(op)}, {"notes", selectionOf(state_)}, {key, std::move(value)}})});
 }
 
 void MidiEditor::quantize() {
-    if (!isOpen()) return;
+    if (!notesHere()) return;
     auto op = json::Value::object({{"op", "quantize"}, {"grid", state_.grid}});
     if (!state_.selected.empty()) op["notes"] = selectionOf(state_);
     (void)edit(json::Array{std::move(op)});
@@ -78,8 +92,7 @@ void MidiEditor::transposeDegrees(int degrees) {
 void MidiEditor::nudge(int steps) { editSelected("move", "beats", steps * state_.grid); }
 
 void MidiEditor::removeSelected() {
-    if (!isOpen()) return;
-    if (!state_.envSel.empty()) {  // a clip-time lane was clicked last
+    if (isOpen() && !state_.envSel.empty()) {  // a clip-time lane was clicked last
         deleteEnvSelection();
         return;
     }
@@ -87,13 +100,13 @@ void MidiEditor::removeSelected() {
         eventList_->removeSelected();
         return;
     }
-    if (state_.selected.empty()) return;
+    if (!notesSelected()) return;
     (void)edit(
         json::Array{json::Value::object({{"op", "remove"}, {"notes", selectionOf(state_)}})});
 }
 
 void MidiEditor::duplicate() {
-    if (!isOpen() || state_.selected.empty()) return;
+    if (!notesSelected()) return;
     double first = 1e18, end = -1e18;
     for (std::size_t i : state_.selected) {
         first = std::min(first, state_.notes[i].start);
@@ -116,12 +129,11 @@ void MidiEditor::duplicate() {
 }
 
 void MidiEditor::copySelected() {
-    if (!isOpen()) return;
-    if (!state_.envSel.empty()) {  // a clip-time lane's points were picked last
+    if (isOpen() && !state_.envSel.empty()) {  // a clip-time lane's points were picked last
         copyEnvSelection();
         return;
     }
-    if (state_.selected.empty()) return;
+    if (!notesSelected()) return;
     double first = 1e18;
     for (std::size_t i : state_.selected) first = std::min(first, state_.notes[i].start);
     clipboard_.clear();
@@ -133,16 +145,18 @@ void MidiEditor::copySelected() {
 }
 
 void MidiEditor::cutSelected() {
+    // The event list may have controls selected alone, which are not copied.
+    if (state_.envSel.empty() && !notesSelected()) return;
     copySelected();
     removeSelected();
 }
 
 void MidiEditor::paste(std::optional<double> itemBeat) {
-    if (!isOpen()) return;
     // After a press on a clip-time lane its copied points paste there, at the
     // clip time they were copied from.
     if (!itemBeat && state_.envLastLane && pasteEnvPoints(*state_.envLastLane)) return;
-    if (clipboard_.empty()) return;
+    if (!notesHere()) return;
+    if (clipboard_.empty()) return notices().error("MIDI: no notes are copied");
     const double at = itemBeat.value_or(
         state_.clip ? std::max(0.0, state_.playheadBeat)
                     : std::max(0.0, actions_.context().playheadBeats - state_.itemPosition));

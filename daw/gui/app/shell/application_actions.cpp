@@ -180,24 +180,29 @@ void Application::addItemActions() {
     auto points = [this] {
         return selection.focusOn(Focus::Envelope) && !gestures().mixedSelection();
     };
-    actions.addUi("ui.item.copy", "Item: copy selected (or automation points)", [this, points] {
-        if (selection.focusOn(Focus::Clips)) {
-            if (!selection.clips().empty()) clipboard.fill(selection.clips(), false, *app);
-        } else if (points()) {
-            gestures().copyPoints();
-        } else {
-            gestures().copySelection();
-        }
-    });
+    const auto clips = [this]() -> Result<std::vector<model::Id>> {
+        if (selection.clips().empty()) return Error("action.selection", "select clips first");
+        return selection.clips();
+    };
+    actions.addUi("ui.item.copy", "Item: copy selected (or automation points)",
+                  [this, points, clips]() -> Status {
+                      if (!selection.focusOn(Focus::Clips))
+                          return points() ? gestures().copyPoints() : gestures().copySelection();
+                      auto copied = clips();
+                      if (!copied) return std::move(copied).error();
+                      clipboard.fill(std::move(*copied), false, *app);
+                      return {};
+                  });
     actions.addUi("ui.item.cut", "Item: cut selected (or automation points)",
-                  [this, points]() -> Status {
+                  [this, points, clips]() -> Status {
                       if (!selection.focusOn(Focus::Clips))
                           return points() ? gestures().cutPoints() : gestures().cutSelection();
                       // A clip has no place to wait in, so a cut clip stays
                       // until the paste moves it.
-                      const std::size_t n = selection.clips().size();
-                      if (n == 0) return {};
-                      clipboard.fill(selection.clips(), true, *app);
+                      auto cut = clips();
+                      if (!cut) return std::move(cut).error();
+                      const std::size_t n = cut->size();
+                      clipboard.fill(std::move(*cut), true, *app);
                       notices.say(n == 1 ? "Cut 1 clip: paste moves it"
                                          : "Cut " + std::to_string(n) + " clips: paste moves them");
                       return {};
@@ -205,7 +210,9 @@ void Application::addItemActions() {
     actions.addUi("ui.item.paste", "Item: paste at the playhead (or automation points)",
                   [this, points]() -> Status {
                       if (selection.focusOn(Focus::Clips)) return pasteClips();
-                      if (points()) return gestures().pastePoints(playheadBeat());
+                      // Points are what is pasted too where nothing else is copied.
+                      if (points() || (gestures().canPastePoints() && !gestures().canPaste()))
+                          return gestures().pastePoints(playheadBeat());
                       std::optional<model::Id> track;
                       if (!selection.tracks().empty()) track = selection.tracks().front();
                       return gestures().paste(playheadBeat(), track);
@@ -217,7 +224,15 @@ void Application::addItemActions() {
     });
 
     actions.addUi("ui.item.duplicate", "Item: duplicate selected after itself",
-                  [this] { return gestures().duplicateSelection(); });
+                  [this, clips]() -> Status {
+                      if (!selection.focusOn(Focus::Clips)) return gestures().duplicateSelection();
+                      const auto from = clips();
+                      if (!from) return from.error();
+                      auto made = duplicateClips(commands, *from);
+                      if (!made) return std::move(made).error();
+                      arrange().selectClips(std::move(*made));
+                      return {};
+                  });
     actions.addUi("ui.item.automation_follows", "Item: automation follows items", [this] {
         const bool on = !gestures().automationFollows;
         gestures().automationFollows = on;
@@ -252,8 +267,12 @@ void Application::addItemActions() {
         actions.setEnabled(print.id,
                            [](const actions::Context& c) { return !c.selectedItems.empty(); });
     }
-    actions.addUi("ui.item.cancel", "Item: cancel what runs in the background",
-                  [this] { audioEdit.cancel(); });
+    actions.addUi("ui.item.cancel", "Item: cancel what runs in the background", [this]() -> Status {
+        if (audioEdit.underway().empty())
+            return Error("gui.item.idle", "nothing runs in the background");
+        audioEdit.cancel();
+        return {};
+    });
     actions.setEnabled("ui.item.cancel",
                        [this](const actions::Context&) { return !audioEdit.underway().empty(); });
     actions.addUi("ui.item.mix-to-track", "Item: mix to new track",
@@ -266,17 +285,19 @@ void Application::addItemActions() {
                   [this] { return gestures().splitSelection(); });
     actions.addUi("ui.item.split-zero", "Item: split selected at prior zero crossing",
                   [this] { return gestures().splitSelection(true); });
-    actions.addUi("ui.item.takes", "Item: show all takes (toggle)", [this] {
+    actions.addUi("ui.item.takes", "Item: show all takes (toggle)", [this]() -> Status {
+        if (selection.items().empty()) return Error("action.selection", "select items first");
         views::TrackLayout& layout = arrange().trackLayout();
         for (model::Id item : selection.items())
             layout.setTakesExpanded(item, !layout.takesExpanded(item));
+        return {};
     });
 
     actions.addUi("ui.env.points.delete", "Envelope: delete the selected points", [this] {
         return gestures().mixedSelection() ? gestures().deleteAll() : gestures().deletePoints();
     });
     actions.addUi("ui.env.points.copy", "Envelope: copy the selected points",
-                  [this] { gestures().copyPoints(); });
+                  [this] { return gestures().copyPoints(); });
     actions.addUi("ui.env.points.cut", "Envelope: cut the selected points",
                   [this] { return gestures().cutPoints(); });
     actions.addUi("ui.env.points.paste", "Envelope: paste points at the playhead",
@@ -284,7 +305,7 @@ void Application::addItemActions() {
 }
 
 // The start of the previous or next marker or region from the playhead.
-void Application::jumpToMark(bool forward) {
+Status Application::jumpToMark(bool forward) {
     const model::Session& s = app->head();
     const double now = commands.playhead();
     std::optional<double> best;
@@ -295,17 +316,27 @@ void Application::jumpToMark(bool forward) {
     };
     for (const auto& m : s.markers) consider(m.value->pos, m.value->timebase);
     for (const auto& r : s.regions) consider(r.value->start, r.value->timebase);
-    if (!best) return;
-    (void)commands.tryRun("transport.seek", json::Value::object({{"seconds", *best}}));
+    if (!best) {
+        notices.say(forward ? "No marker or region starts after the playhead"
+                            : "No marker or region starts before the playhead");
+        return {};
+    }
+    SUPPLE_TRY(commands.tryRun("transport.seek", json::Value::object({{"seconds", *best}})));
+    return {};
 }
 
 void Application::addNavigationActions() {
     actions.addUi("ui.marker.prev", "Marker: go to the previous one",
-                  [this] { jumpToMark(false); });
-    actions.addUi("ui.marker.next", "Marker: go to the next one", [this] { jumpToMark(true); });
+                  [this] { return jumpToMark(false); });
+    actions.addUi("ui.marker.next", "Marker: go to the next one",
+                  [this] { return jumpToMark(true); });
     actions.addUi("ui.marker.add", "Marker: add at playhead", [this] { arrange().addMarker(); });
-    actions.addUi("ui.region.add", "Region: add over loop range",
-                  [this] { arrange().addRegion(); });
+    actions.addUi("ui.region.add", "Region: add over loop range", [this]() -> Status {
+        if (arrange().loopEnd() <= arrange().loopStart())
+            return Error("action.selection", "draw a loop range on the ruler first");
+        arrange().addRegion();
+        return {};
+    });
     actions.addUi("ui.arrange.zoom_in", "View: zoom in (about the playhead)",
                   [this] { arrange().zoomStep(true); });
     actions.addUi("ui.arrange.zoom_out", "View: zoom out (about the playhead)",

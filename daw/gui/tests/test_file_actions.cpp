@@ -1336,10 +1336,10 @@ TEST_CASE("project replacement clears the item clipboard") {
         return a.dispatcher->execute({steps.back().command, steps.back().args, {}});
     };
     gestures.select({item});
-    gestures.copySelection();
+    REQUIRE(gestures.copySelection());
     REQUIRE(a.app->newProject({}));
     CHECK_FALSE(gestures.canPaste());
-    REQUIRE(gestures.paste(8, track));
+    CHECK(requireError(gestures.paste(8, track)).code == "gui.clipboard.empty");
     CHECK(a.app->head().items.empty());
     CHECK(make("NEW PROJECT ITEM") == std::pair{track, item});
     auto edit = json::Value::object({{"track", track.str()}, {"mute", true}});
@@ -1347,7 +1347,7 @@ TEST_CASE("project replacement clears the item clipboard") {
     shell.sync();
     CHECK_FALSE(gestures.canPaste());
     const auto version = a.app->head().version;
-    REQUIRE(gestures.paste(8, track));
+    CHECK(requireError(gestures.paste(8, track)).code == "gui.clipboard.empty");
     CHECK(a.app->head().version == version);
 }
 

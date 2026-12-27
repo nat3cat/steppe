@@ -552,7 +552,7 @@ TEST_CASE("copied automation points go back to their own envelopes only") {
     for (const char* env : {"en_1", "en_2"})
         both[id(env)] = f.head().envelopes.find(id(env))->points;
     gestures.selectPoints(both, id("en_1"));
-    gestures.copyPoints();
+    REQUIRE(gestures.copyPoints());
     SUBCASE("which got other ids") {
         f.merge();
         REQUIRE(gestures.pastePoints(8));

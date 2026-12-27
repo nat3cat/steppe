@@ -139,6 +139,7 @@ void AudioEdit::run(const std::vector<model::Id>& items, const std::string& oper
 }
 
 void AudioEdit::consolidate(const std::vector<model::Id>& items) {
+    if (items.empty()) return commands_.notices().error("Consolidate: select items first");
     start({"", "item.consolidate", "Consolidate", "Consolidating items…", "Items consolidated",
            "Consolidation cancelled"},
           json::Value::object({{"items", idList(items)}}));

@@ -426,6 +426,7 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_rack_browser.cpp
     tests/test_rack_capture.cpp
     tests/test_racks.cpp
+    tests/test_refusals.cpp
     tests/test_render_dialog.cpp
     tests/test_render_settings.cpp
     tests/test_render_versions.cpp
