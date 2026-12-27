@@ -21,6 +21,7 @@
 #include "rack/rack_tabs.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
+#include "supple/json/get.h"
 #include "supple/test/result.h"
 #include "supple/test/smf_files.h"
 #include "supple/ui/forms.h"
@@ -377,6 +378,52 @@ TEST_CASE("a prompt open over a merge asks about the object it was opened for") 
         answer(racks, "rack.tab.rename");
         CHECK(f.head().racks.find(f.now("rk_1"))->name == "Grand");
         CHECK(f.head().racks.find(id("rk_1"))->name != "Grand");
+    }
+}
+
+TEST_CASE("a preset's name that is taken stays while a merge gives its rack another id") {
+    // The rack of Keys has a module more than Idea's.
+    Renumbering f([filled = 0](Renumbering& r) mutable {
+        if (++filled == 2) r.a.exec("module.add", R"({"rack":"rk_1","type":"lfo"})");
+    });
+    if (!f) return;
+    auto& racks = f.openRack();
+    f.a.exec("rack.preset.save", R"({"rack":"rk_1","name":"Grand","modules":["mo_1"]})");
+    const auto modules = [&] {
+        const auto listed = f.a.exec("rack.preset.list", R"({"factory":false})");
+        return json::integer(json::items(listed, "presets").front(), "modules");
+    };
+    REQUIRE(modules() == 1);
+    const auto typed = [&] {
+        const auto* field = dynamic_cast<ui::TextField*>(racks.find("rack.preset.name"));
+        return field ? field->text() : "no field";
+    };
+    f.a->racks.savePreset(std::nullopt);
+    racks.key(SDLK_A, ui::kCtrl);
+    racks.text("Grand");
+    f.enter(racks);
+    REQUIRE(racks.find("rack.preset.replace"));
+    SUBCASE("which ends the question, asked again of the rack by its id then") {
+        f.merge();
+        CHECK_FALSE(racks.find("rack.preset.replace"));
+        CHECK(typed() == "Grand");
+        f.enter(racks);
+        racks.key(SDLK_HOME);  // Replace
+        f.enter(racks);
+        CHECK(modules() == 3);  // with its Out
+        CHECK(typed() == "no field");
+    }
+    SUBCASE("and when the answer is no") {
+        racks.key(SDLK_ESCAPE);
+        CHECK_FALSE(racks.find("rack.preset.replace"));
+        CHECK(typed() == "Grand");
+        racks.key(SDLK_END);
+        racks.text(" 2");
+        f.enter(racks);
+        CHECK(typed() == "no field");
+        CHECK(modules() == 1);
+        CHECK(json::items(f.a.exec("rack.preset.list", R"({"factory":false})"), "presets").size() ==
+              2);
     }
 }
 

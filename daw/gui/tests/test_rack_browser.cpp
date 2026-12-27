@@ -343,6 +343,7 @@ TEST_CASE("rack window: modules saved as a patch load into another rack from the
     f.r().key(SDLK_RETURN);
     f.frame();
     REQUIRE(f.pick("rack.preset.replace", "Replace"));
+    CHECK_FALSE(f.r().find("rack.preset.name"));
     json::Value list = f.exec("rack.preset.list", R"({"factory": false})");
     REQUIRE(list["presets"].size() == 1);
     CHECK(list["presets"].asArray()[0].find("modules")->asInt() == 1);

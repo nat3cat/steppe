@@ -974,21 +974,22 @@ void RackWindow::savePreset(std::optional<std::vector<model::Id>> modules) {
         return commands_.tryRun("rack.preset.save", std::move(args));
     };
     openPrompt(root(), "rack.preset.name", suggestion, where,
-               about(commands_, *rack_, [this, save, where](model::Id of, const std::string& name) {
+               about(commands_, *rack_, [this, save](model::Id of, const std::string& name) {
                    auto r = save(of, name, false);
                    if (!r && r.error().code == "rack.preset_exists") {
-                       root().closePopup();  // the question takes the field's place
+                       // Under the field, which keeps the name for another try unless it is saved.
+                       const auto* field = root().find("rack.preset.name");
                        root().openMenu("rack.preset.replace",
                                        {{.label = "Replace \u201c" + name + "\u201d",
                                          .run =
                                              [this, save, of, name] {
                                                  if (auto again = save(of, name, true); !again)
-                                                     report(again.error());
-                                                 else
-                                                     presetsSaved();
+                                                     return report(again.error());
+                                                 root().closePopup();
+                                                 presetsSaved();
                                              }},
                                         {.label = "Cancel", .shortcut = "Esc", .run = [] {}}},
-                                       where);
+                                       field->bounds());
                        return false;
                    }
                    if (!r) {
