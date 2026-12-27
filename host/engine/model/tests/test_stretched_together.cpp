@@ -176,6 +176,82 @@ TEST_CASE("every file of a recording has a say, whether it is played or not") {
     }
 }
 
+TEST_CASE("a take keeps the files it was warped with") {
+    Mics m;
+    const auto sourceOf = [&](std::size_t i) { return *m.session.takes.find(m.takes[i])->source; };
+    const Id first = sourceOf(0), second = sourceOf(1), stranger = sourceOf(2);
+    const auto edit = [&](const auto& make) {
+        EditTxn t(m.session, m.session.version + 1);
+        const Session before = m.session;
+        make(t, before);
+        m.session = requireValue(t.commit());
+    };
+    const auto kept = [&](std::size_t i) { return m.session.takes.find(m.takes[i])->warpedWith; };
+    const auto files = [&](std::size_t i) {
+        return StretchedTogether(m.session).of(m.takes[i]).files;
+    };
+    using Files = std::vector<StretchedRun::File>;
+    // The first microphone and the stranger are a bundle. The other microphone isn't played along.
+    const std::set<Id> bundle{m.takes[0], m.takes[2]};
+    edit([&](EditTxn& t, const Session&) {
+        for (const Id take : bundle)
+            t.modify<Take>(take, [&](Take& each) {
+                each.stretchMarkers = {{0, 0, 0}, {1, 1.2, 0}, {4, 4, 0}};
+                each.warpPeers = {bundle.begin(), bundle.end()};
+            });
+        t.modify<Take>(m.takes[2], [](Take& each) { slipAudioTake(each, .5); });
+        keepWarpedWith(t, bundle);
+    });
+    CHECK(kept(0) == Files{{stranger, .5}});  // its own recording needs no word
+    CHECK(kept(2) == Files{{first, -.5}, {second, -.5}});
+    const Files all = files(0);
+    CHECK(all == Files{{first}, {second}, {stranger, .5}});
+    const auto leave = [&](std::size_t i) {
+        edit([&](EditTxn& t, const Session&) { removeItem(t, m.items[i]); });
+    };
+    SUBCASE("also when their takes are gone") {
+        const Session both = m.session;
+        const Files others = files(2);
+        leave(2);
+        CHECK(m.session.takes.find(m.takes[0])->warpPeers.empty());
+        CHECK(files(0) == all);
+        m.session = both;
+        leave(0);
+        CHECK(files(2) == others);
+        // Where they were, though it is slipped now.
+        m.edit<Take>(m.takes[2], [](Take& take) { slipAudioTake(take, .1); });
+        CHECK(files(2)[0].offset == doctest::Approx(-.6));
+        const std::string saved = serializeProject(m.session);
+        CHECK(serializeProject(requireValue(parseProject(saved))) == saved);
+    }
+    SUBCASE("where an edit put them") {
+        edit([&](EditTxn& t, const Session& before) {
+            t.modify<Take>(m.takes[0], [](Take& take) { slipAudioTake(take, .1); });
+            keepWarpedWith(t, bundle, &before);
+        });
+        CHECK(files(0) == Files{{first}, {second}, {stranger, .4}});
+        CHECK(kept(2) == Files{{first, -.4}, {second, -.4}});
+    }
+    SUBCASE("as they are linked") {
+        edit([&](EditTxn& t, const Session&) { partRecordings(t, {second}); });
+        CHECK(files(0) == Files{{first}, {stranger, .5}});
+        CHECK(kept(2) == Files{{first, -.5}});
+        edit([&](EditTxn& t, const Session&) { joinRecordings(t, {first, second}); });
+        CHECK(files(0) == all);
+        CHECK(kept(2) == Files{{first, -.5}, {second, -.5}});
+        leave(0);
+        const Files left = files(2);
+        edit([&](EditTxn& t, const Session&) { partRecordings(t, {second}); });
+        CHECK(files(2) == left);
+    }
+    SUBCASE("unless they are as long as no pass of its loop") {
+        m.edit<MediaSource>(stranger, [](MediaSource& md) { md.frames = 96000; });
+        leave(2);
+        m.edit<Item>(m.items[0], [](Item& item) { item.loop = true; });
+        CHECK(files(0) == Files{{first}, {second}});
+    }
+}
+
 TEST_CASE("a file recorded alone is a recording of its own") {
     Mics m;
     const auto name = [&](const char* recording) {

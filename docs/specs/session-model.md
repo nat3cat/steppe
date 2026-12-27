@@ -461,6 +461,7 @@ the head of a branch lost by it, and `main` didn't, is said with the branch's na
 | 2.19 | envelopes on a clip's effects in song time | in the clip's own time |
 | 2.32 | stretch markers that an item that loops did not play | no markers, with a warning |
 | 2.32 | a warped take that was [stretched](playrate.md#stretched-together) otherwise than its recording is now | `recording: unknown` on its file |
+| 2.33 | a warp bundle, whose takes didn't say with which files they are stretched | the files in `warped_with`, by where its takes play them |
 | 2.33 | stretch markers of a take whose pitch follows its speed, which did not play | no markers, with a warning |
 | 2.33 | a gain on MIDI that the track's instrument plays, which was not heard | no gain, with a warning. A take with an effect that may itself play the notes keeps it, with a warning |
 | 2.33 | a plug-in's state read while an envelope moved a parameter | the same, with the parameter in `displaced` |

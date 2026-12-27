@@ -210,11 +210,86 @@ TEST_CASE_FIXTURE(Files, "quantized microphones sound the same when one of them 
         run("track.freeze", R"({"track":"tr_1"})");
         CHECK(furthest(render(room), with) < 1e-6);
     }
-    SUBCASE("but not if they are strangers") {
-        run("audio.recording.detach", R"({"items":["it_1"]})");
-        const Samples with = quantize();
+}
+
+TEST_CASE_FIXTURE(Files,
+                  "files that were quantized together sound the same when one of them is gone") {
+    import({file("drums.wav", voice(1, 1)), file("bass.wav", voice(.6, 5))});
+    REQUIRE(apart());
+    const Id bass{Kind::Track, 2};
+    const Samples unwarped = render(bass);
+    for (const char* take : {"tk_1", "tk_2"})
+        run("take.hits.set", Value::object({{"take", take}, {"positions", j("[0.4,1.1]")}}));
+    run("audio.quantize", R"({"items":["it_1","it_2"],"grid":1})");
+    const Samples with = render(bass);
+    REQUIRE(furthest(with, unwarped) > .1);
+    const auto same = [&] { return furthest(render(bass), with) < 1e-6; };
+    SUBCASE("deleted") {
         run("item.remove", R"({"item":"it_1"})");
-        CHECK(furthest(render(room), with) > .01);
+        CHECK(same());
+        run("history.undo");
+        CHECK(same());
+        CHECK(app->head().takes.find({Kind::Take, 1})->warpPeers.size() == 2);
+        run("history.redo");
+        CHECK(same());
+    }
+    SUBCASE("with its track") {
+        run("track.remove", R"({"track":"tr_1"})");
+        CHECK(same());
+    }
+    SUBCASE("printed") {
+        run("track.freeze", R"({"track":"tr_1"})");
+        CHECK(same());
+    }
+    SUBCASE("after both were cut and slipped") {
+        run("batch", R"({"steps":[
+            {"command":"item.split","args":{"item":"it_1","at":2.9}},
+            {"command":"item.split","args":{"item":"it_2","at":2.9}},
+            {"command":"take.set","args":{"take":"tk_1","start_offset":0.01}},
+            {"command":"take.set","args":{"take":"tk_2","start_offset":0.01}}]})");
+        const Samples cut = render(bass);
+        REQUIRE(furthest(cut, with) > .01);
+        run("track.remove", R"({"track":"tr_1"})");
+        CHECK(furthest(render(bass), cut) < 1e-6);
+    }
+    SUBCASE("after one of them was slipped") {
+        const auto slip = [&](unsigned take) {
+            const double at = app->head().takes.find({Kind::Take, take})->startOffset;
+            run("take.set", Value::object({{"take", "tk_" + std::to_string(take)},
+                                           {"start_offset", at + .02}}));
+        };
+        slip(1);
+        const Samples slipped = render(bass);
+        REQUIRE(furthest(slipped, with) > .001);
+        slip(2);
+        const Samples both = render(bass);
+        run("history.undo");
+        run("item.remove", R"({"item":"it_1"})");
+        CHECK(furthest(render(bass), slipped) < 1e-6);
+        slip(2);  // no matter which came first
+        CHECK(furthest(render(bass), both) < 1e-6);
+    }
+    SUBCASE("taken out of the bundle, which leaves it alone") {
+        run("audio.warp.detach", R"({"items":["it_1"]})");
+        CHECK(same());
+        run("audio.warp.detach", R"({"items":["it_2"]})");
+        CHECK(furthest(render(bass), with) > .01);
+    }
+    SUBCASE("until it is quantized alone") {
+        run("item.remove", R"({"item":"it_1"})");
+        run("audio.quantize", R"({"items":["it_2"],"grid":1})");
+        CHECK(furthest(render(bass), with) > .01);
+    }
+    SUBCASE("saved and opened") {
+        run("item.remove", R"({"item":"it_1"})");
+        run("project.save", Value::object({{"path", (root.path / "song").string()}}));
+        run("project.open", Value::object({{"path", (root.path / "song").string()}}));
+        CHECK(same());
+    }
+    SUBCASE("copied without the other") {
+        run("track.add");
+        run("item.paste", R"({"items":[{"item":"it_2","track":"tr_3","position":0}]})");
+        CHECK(furthest(render(Id{Kind::Track, 3}), with) < 1e-6);
     }
 }
 

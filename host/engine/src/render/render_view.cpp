@@ -228,6 +228,7 @@ std::string upstreamFingerprint(const Session& source, Id target) {
                 json::Value one;
                 if constexpr (!std::is_same_v<T, model::Track>) {
                     one = model::toJson(*e.value);
+                    one.asObject().erase("warped_with");  // told by `stretched` below
                 } else {
                     one = model::toJson(model::soundingTrack(*e.value));
                     // Its children outside the closure are not read.

@@ -9,6 +9,7 @@
 
 #include "supple/model/audio_warp.h"
 #include "supple/model/clip_window.h"
+#include "supple/model/recordings.h"
 
 namespace supple::model {
 
@@ -171,10 +172,19 @@ void StretchedTogether::warpedInScene(Id asked, StretchedRun& run) const {
     readFiles(asked, loopSeconds(session_, clip, *session_.takes.find(asked)), run);
 }
 
-// The files that the takes of `run` play, with the rest of their recordings, and where they
-// are read while `asked` is where it is. If a loop repeats, only files as long as it fit.
+// The files that the takes of `run` play, with those they were warped with and the rest of their
+// recordings, and where they are read while `asked` is where it is. If a loop repeats, only files
+// as long as it fit.
 void StretchedTogether::readFiles(Id asked, double loop, StretchedRun& run) const {
     const Take& own = *session_.takes.find(asked);
+    const auto same = [](const StretchedRun::File& a, const StretchedRun::File& b) {
+        return a.source == b.source && std::abs(a.offset - b.offset) < kSame;
+    };
+    const auto fits = [&](Id id) {
+        const MediaSource* md = session_.media.find(id);
+        return md && (loop == 0 || (md->sampleRate > 0 &&
+                                    static_cast<double>(md->frames) / md->sampleRate == loop));
+    };
     // From the first marker on, or an earlier start: so it doesn't matter to the others
     // where one of the items begins.
     std::vector<StretchedRun::File> files;
@@ -194,19 +204,21 @@ void StretchedTogether::readFiles(Id asked, double loop, StretchedRun& run) cons
         }
     }
     const auto taken = files;
+    for (std::size_t i = 0; run.recording && i < taken.size(); ++i)
+        for (StretchedRun::File file : session_.takes.find(run.takes[i].take)->warpedWith) {
+            file.offset += taken[i].offset;
+            const bool has = std::any_of(files.begin(), files.end(),
+                                         [&](const auto& known) { return same(known, file); });
+            if (!has && fits(file.source)) files.push_back(file);
+        }
+    const auto warpedWith = files;
     for (const auto& [recording, place] : usual)
         for (const Id id : recording->files) {
-            const bool has = std::any_of(taken.begin(), taken.end(),
+            const bool has = std::any_of(warpedWith.begin(), warpedWith.end(),
                                          [&](const auto& file) { return file.source == id; });
-            const MediaSource& md = *session_.media.find(id);
-            const bool fits = loop == 0 || (md.sampleRate > 0 &&
-                                            static_cast<double>(md.frames) / md.sampleRate == loop);
-            if (!has && fits) files.push_back({id, place.offset});
+            if (!has && fits(id)) files.push_back({id, place.offset});
         }
     if (run.recording) std::sort(files.begin(), files.end(), before);
-    const auto same = [](const StretchedRun::File& a, const StretchedRun::File& b) {
-        return a.source == b.source && std::abs(a.offset - b.offset) < kSame;
-    };
     run.files.clear();
     for (const auto& file : files)
         if (std::none_of(run.files.begin(), run.files.end(),
@@ -270,6 +282,39 @@ std::set<Id> StretchedTogether::files(const std::set<Id>& takes) const {
         for (const auto& file : run.files) out.insert(file.source);
     }
     return out;
+}
+
+void keepWarpedWith(EditTxn& txn, const std::set<Id>& takes, const Session* before) {
+    if (before) {
+        const StretchedTogether together(*before);
+        for (const Id id : takes) {
+            const Take* take = txn.get<Take>(id);
+            if (!take || take->warpedWith.empty() || !before->takes.contains(id)) continue;
+            std::set<Id> told;
+            for (const Id each : together.with(id))
+                if (const auto& source = before->takes.find(each)->source)
+                    told.merge(recordedWith(*before, *source));
+            txn.modify<Take>(id, [&](Take& t) {
+                std::erase_if(t.warpedWith,
+                              [&](const auto& file) { return told.contains(file.source); });
+            });
+        }
+    }
+    const Session s = txn.preview();
+    const StretchedTogether together(s);
+    for (const Id id : takes) {
+        const Take* take = s.takes.find(id);
+        const MediaSource* own = take ? mediaOf(s, *take) : nullptr;
+        if (!own || own->recording == kRecordingUnknown || !activeWarp(*take)) continue;
+        std::vector<StretchedFile> kept;
+        for (const auto& file : together.of(id).files)
+            // The rest of its own recording is found by itself, if it is read where this is.
+            if (std::abs(file.offset) >= kSame ||
+                !recordedTogether(s, {*take->source, file.source}))
+                kept.push_back(file);
+        if (kept != take->warpedWith)
+            txn.modify<Take>(id, [&](Take& t) { t.warpedWith = std::move(kept); });
+    }
 }
 
 }  // namespace supple::model

@@ -15,6 +15,7 @@
 #include "supple/base/sha256.h"
 #include "supple/model/project_file.h"
 #include "supple/model/schemas.h"
+#include "supple/model/session_edits.h"
 #include "supple/model/stretched_together.h"
 #include "supple/model/versions.h"
 
@@ -42,18 +43,19 @@ Session opened(const std::string& text, std::vector<schema::Warning>* warnings =
     return s;
 }
 
-// The same sections with tr_1, the only track under tr_0, frozen. They have a md_1.
-std::string frozen(std::string sections) {
+// The same sections with tr_1, the only track under tr_0, frozen. `print` is the next media id.
+std::string frozen(std::string sections, int print = 2) {
+    const std::string source = "\"md_" + std::to_string(print) + '"';
     const auto replace = [&](std::string_view from, const std::string& to) {
         const std::size_t at = sections.find(from);
         REQUIRE(at != std::string::npos);
         sections.replace(at, from.size(), to);
     };
-    replace(R"("parent":"tr_0"})", R"("parent":"tr_0","freeze":{"source":"md_2",
+    replace(R"("parent":"tr_0"})", R"("parent":"tr_0","freeze":{"source":)" + source + R"(,
         "content_frames":48000,"tail_frames":0,"latency_frames":0,"dependency_hash":"sha256:)" +
                                        std::string(64, '1') + R"("}})");
-    replace(R"("md":2)", R"("md":3)");
-    replace(R"("media":{)", R"("media":{"md_2":{"path":"print.wav","hash":"sha256:)" +
+    replace("\"md\":" + std::to_string(print), "\"md\":" + std::to_string(print + 1));
+    replace(R"("media":{)", R"("media":{)" + source + R"(:{"path":"print.wav","hash":"sha256:)" +
                                 std::string(64, '2') + R"(","format":"wav",
         "sample_rate":48000,"channels":2,"frames":48000},)");
     return sections;
@@ -400,6 +402,18 @@ TEST_CASE("a 2.31 file: a warped take that was cut is stretched as it was") {
     CHECK(recordings(older(cut("md_2", "0"))) == Names{"", ""});
     CHECK(recordings(older(cut("md_2", "0", R"(,"warp_peers":["tk_1","tk_2"])"))) == Names{"", ""});
     CHECK(recordings(older(cut("md_2", "0.6"))) == Names{"", "unknown"});
+    // A bundle is known by its files too from now on, also one on a track that plays its print.
+    const auto bundle = cut("md_2", "0", R"(,"warp_peers":["tk_1","tk_2"])");
+    const Session peers = older(bundle);
+    const Id tk1{Kind::Take, 1}, md2{Kind::Media, 2};
+    CHECK(peers.takes.find(tk1)->warpedWith == std::vector<StretchedFile>{{md2}});
+    EditTxn t(peers, peers.version + 1);
+    removeItem(t, {Kind::Item, 2});
+    const Session left = requireValue(t.commit());
+    CHECK(StretchedTogether(left).of(tk1).files == StretchedTogether(peers).of(tk1).files);
+    const Session frozenPeers = older(frozen(bundle, 3));
+    CHECK(frozenPeers.tracks.find({Kind::Track, 1})->freeze);
+    CHECK(frozenPeers.takes.find(tk1)->warpedWith.size() == 1);
     CHECK(warnings.empty());
     CHECK(recordings(opened(file("32", cut("md_1", "0.6")), &warnings)) == Names{"", ""});
 }

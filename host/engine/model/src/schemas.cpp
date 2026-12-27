@@ -754,6 +754,14 @@ const Schema<Take>& schemaOf<Take>() {
         b.field("transients", &Take::transients, hits);
         b.field("warp_peers", &Take::warpPeers, ids().maxItems(128));
         dflt(b, d.warpPeers);
+        const auto file = schema::object<StretchedFile>("stretched_file")
+                              .field("source", &StretchedFile::source, idSchema())
+                              .field("offset", &StretchedFile::offset, num())
+                              .defaultValue(0.0)
+                              .omitIfDefault()
+                              .build();
+        b.field("warped_with", &Take::warpedWith, schema::arrayOf(file));
+        dflt(b, d.warpedWith);
         b.field("take_markers", &Take::takeMarkers, schema::arrayOf(marker));
         dflt(b, d.takeMarkers);
         b.field("chain", &Take::chain, ids());

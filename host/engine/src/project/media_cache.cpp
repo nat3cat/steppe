@@ -602,6 +602,11 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
             key.push_back(e.id.str());
             key.push_back(fileKey(*e.value));
         }
+    // What a take plays, and what it was warped with.
+    const auto addFiles = [&](json::Value& to, const model::Take& take) {
+        to.push_back(fileKey(*s.media.find(*take.source)));
+        for (const auto& file : take.warpedWith) to.push_back(fileKey(*s.media.find(file.source)));
+    };
     const model::TakeOwners owners(s);
     for (const auto& e : s.takes) {
         const auto& t = *e.value;
@@ -620,7 +625,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
             key.push_back(frames.first);
             key.push_back(frames.end);
         }
-        key.push_back(fileKey(*md));
+        addFiles(key, t);
     }
     for (const auto& e : s.tracks)
         if (const auto& freeze = e.value->freeze)
@@ -639,7 +644,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         entry.push_back(e.id.str());
         entry.push_back(clip.activeTake->str());
         entry.push_back(model::toJson(soundOf(*t)));
-        entry.push_back(fileKey(*md));
+        addFiles(entry, *t);
         if (model::activeWarp(*t)) {  // made for the clip's period
             entry.push_back(clip.scene.str());
             entry.push_back(clip.mode == model::ClipMode::Once);

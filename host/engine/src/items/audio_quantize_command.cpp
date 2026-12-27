@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <set>
 #include <utility>
 
 #include "commands/command_helpers.h"
@@ -15,6 +16,7 @@
 #include "supple/model/audio_warp.h"
 #include "supple/model/clip_window.h"
 #include "supple/model/follow.h"
+#include "supple/model/stretched_together.h"
 #include "supple/model/take_owner.h"
 
 namespace supple::engine {
@@ -82,6 +84,11 @@ class HitQuantizer {
             movements.push_back(
                 json::Value::object({{"from", hits_[i] - from_}, {"to", targets_[i] - from_}}));
         for (Id item : items_) SUPPLE_TRY(args_.mode == "warp" ? warp(item) : slice(item));
+        if (args_.mode == "warp" && items_.size() > 1) {
+            std::set<Id> takes;
+            for (Id item : items_) takes.insert(*ownerActiveTake(s_, item));
+            model::keepWarpedWith(app_.txn(), takes);
+        }
         auto left = json::Value::array();
         for (double hit : left_) left.push_back(hit - from_);
         if (!left_.empty())
@@ -391,6 +398,7 @@ class HitQuantizer {
                                  [&](const auto& m) { return m.itemPos > length_ + apart_; });
         if (!warpsLoop()) warped.startOffset = model::audioSourceAt(warped, 0);
         warped.warpPeers.clear();
+        warped.warpedWith.clear();
         // Clips that are warped alike are stretched as one without it.
         if (items_.size() > 1 && !clips_) {
             for (Id each : items_) warped.warpPeers.push_back(*ownerActiveTake(s_, each));

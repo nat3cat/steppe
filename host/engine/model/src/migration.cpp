@@ -371,6 +371,18 @@ Result<Session> keepWarpStarts(Session s) {
     return migrated.commit(EditTxn::Source::Migration);
 }
 
+// Before 2.33 a take was told only by its warp peers what else goes through its stretcher.
+Result<Session> keepWarpPeers(Session s) {
+    std::set<Id> warped;
+    for (const auto& e : s.takes)
+        if (!e.value->warpPeers.empty()) warped.insert(e.id);
+    if (warped.empty()) return s;
+    EditTxn migrated(s, 0);
+    keepWarpedWith(migrated, warped);
+    if (migrated.changes().empty()) return s;
+    return migrated.commit(EditTxn::Source::Migration);
+}
+
 // Whether a plug-in plays the notes of the take it is on.
 enum class PlaysNotes : std::uint8_t { No, Yes, Unknown };
 
@@ -644,6 +656,7 @@ Result<Session> migrateSession(Session s, int minor, std::vector<schema::Warning
     // A tape's markers go first: they are none that keepWarpStarts could hear.
     if (out && minor < 33) out = dropUnheardTapeWarps(std::move(*out), warn);
     if (out && minor < 32) out = keepWarpStarts(std::move(*out));
+    if (out && minor < 33) out = keepWarpPeers(std::move(*out));
     if (out && minor < 33) out = dropUnheardGains(std::move(*out), warn);
     if (out && minor < 33) out = markDisplaced(std::move(*out));
     if (out && minor < 33) out = muteUnheardSends(std::move(*out), warn);

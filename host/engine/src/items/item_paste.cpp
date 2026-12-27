@@ -156,6 +156,13 @@ struct Clipboard {
             if (!next) return next.error();
             tk.source = *next;
         }
+        // What it was warped with is told by the files that this history has.
+        std::erase_if(tk.warpedWith, [&](model::StretchedFile& file) {
+            const auto here = origin(file.source);
+            if (!here || !now.media.contains(*here)) return true;
+            file.source = *here;
+            return false;
+        });
         // A rack capture link (ADR-0156) follows its rack into this history, or is dropped: a
         // copy never renders some other rack that happens to share the id.
         if (tk.rackCapture) {

@@ -4,6 +4,7 @@
 // item's takes onto tracks or one after another.
 #include <algorithm>
 #include <cmath>
+#include <set>
 
 #include "commands/command_helpers.h"
 #include "commands/owner_args.h"
@@ -16,6 +17,7 @@
 #include "supple/model/follow.h"
 #include "supple/model/numeric.h"
 #include "supple/model/schemas.h"
+#include "supple/model/stretched_together.h"
 #include "supple/model/take_copy.h"
 #include "supple/model/take_owner.h"
 
@@ -275,6 +277,19 @@ Result<TakeContext> takeContext(const model::Session& s, const TakeSetArgs& a, I
     return out;
 }
 
+// `take` was slipped: those that it is warped with know where they are read.
+void tellSlip(model::EditTxn& txn, const model::Session& before, Id take) {
+    const model::Take& was = *before.takes.find(take);
+    if (!model::activeWarp(was) || was.startOffset == txn.get<model::Take>(take)->startOffset)
+        return;
+    const auto with = model::StretchedTogether(before).with(std::set<Id>{take});
+    if (std::ranges::any_of(with, [&](Id each) {
+            const model::Take& other = *before.takes.find(each);
+            return !other.warpPeers.empty() || !other.warpedWith.empty();
+        }))
+        model::keepWarpedWith(txn, with, &before);
+}
+
 Result<Empty> takeSet(const TakeSetArgs& a, Context& ctx) {
     auto id = existing<model::Take>(app(ctx).view(), a.take, "/take");
     if (!id) return std::move(id).error();
@@ -327,6 +342,7 @@ Result<Empty> takeSet(const TakeSetArgs& a, Context& ctx) {
         for (const auto& n : context->notes)
             ctx.warn(n.code, n.message, n.code == "take.follow_reset" ? "/follow" : "/context");
     if (validWarp) SUPPLE_TRY(model::validateWarpMap(*app(ctx).view().takes.find(*id), "/take"));
+    if (a.startOffset) tellSlip(app(ctx).txn(), before, *id);
     return Empty{};
 }
 
