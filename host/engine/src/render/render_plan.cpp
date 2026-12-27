@@ -19,6 +19,7 @@
 #include "supple/base/paths.h"
 #include "supple/engine/app.h"
 #include "supple/engine/media_cache.h"
+#include "supple/model/env_curve.h"
 
 namespace supple::engine {
 namespace {
@@ -160,7 +161,7 @@ double fileSeconds(const RenderTask& task) {
     const auto envelope =
         task.settings.applyMasterPlayrate ? model::activePlayrateEnvelope(s) : std::nullopt;
     if (!envelope) return (end - start) / task.playrate();
-    const auto points = model::effectivePoints(s, *envelope);
+    const auto points = model::playedPoints(s, *envelope);
     const bool timed = s.envelopes.find(*envelope)->timebase == model::Timebase::Time;
     const auto steps = static_cast<std::int64_t>(std::ceil((end - start) / 0.005));
     const double step = (end - start) / static_cast<double>(steps);

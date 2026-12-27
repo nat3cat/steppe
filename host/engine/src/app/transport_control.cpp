@@ -8,6 +8,7 @@
 #include "app/song_place.h"
 #include "app/take_placement.h"
 #include "recording/recording_files.h"
+#include "supple/model/env_curve.h"
 #include "supple/model/numeric.h"
 
 namespace supple::engine {
@@ -114,7 +115,7 @@ void TransportControl::headChanged() {
         return;
     }
     playrateCurve_ = PlayrateCurve{*envelope, head.envelopes.find(*envelope)->timebase,
-                                   model::effectivePoints(head, *envelope)};
+                                   model::playedPoints(head, *envelope)};
 }
 
 // --- the places, when the tempo changes -----------------------------------------------------
@@ -591,7 +592,9 @@ PlayrateState TransportControl::playrate() const {
     const double seconds = position();
     const double pos =
         playrateCurve_->timebase == model::Timebase::Time ? seconds : head.timeMap->beatAt(seconds);
-    state.envelopeValue = model::pointsValueAt(playrateCurve_->points, pos, state.requestedRate);
+    state.envelopeValue =
+        model::EnvCurve(playrateCurve_->points, *head.timeMap, playrateCurve_->timebase)
+            .at(pos, state.requestedRate);
     return state;
 }
 }  // namespace supple::engine

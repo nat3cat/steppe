@@ -139,6 +139,17 @@ TEST_CASE("what an envelope plays with its automation items is one curve again")
                               (shape == PointShape::Slow ? most : most * 1e-6));
                     }
                 }
+                if (scale.to) continue;  // points alone are read on a linear scale
+                const auto points = playedPoints(s, id);
+                CHECK(std::ranges::is_sorted(points, {}, &EnvPoint::pos));
+                const EnvCurve whole(points, *s.timeMap, timebase);
+                for (double beat = 0.03; beat < 20; beat += 0.1) {
+                    CAPTURE(beat);
+                    const double pos =
+                        timebase == Timebase::Time ? s.timeMap->secondsAt(beat) : beat;
+                    CHECK(std::abs(whole.at(pos, 0) - played(beat)) <
+                          (shape == PointShape::Slow ? 0.35 : 0.35e-6));
+                }
             }
 }
 

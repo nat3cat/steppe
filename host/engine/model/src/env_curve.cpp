@@ -110,6 +110,30 @@ std::vector<EnvPoint> EnvCurve::piece(double from, double to) const {
     return out;
 }
 
+std::vector<EnvPoint> playedPoints(const Session& s, Id envelope) {
+    std::vector<EnvelopeCut> cuts;
+    std::vector<EnvPoint> played = effectivePoints(s, envelope, &cuts);
+    if (cuts.empty()) return played;
+    const Timebase timebase = s.envelopes.find(envelope)->timebase;
+    std::vector<EnvPoint> out;
+    std::size_t next = 0;
+    for (const EnvelopeCut& cut : cuts) {
+        if (cut.segment < next || cut.segment + 1 >= played.size()) continue;
+        out.insert(out.end(), played.begin() + static_cast<std::ptrdiff_t>(next),
+                   played.begin() + static_cast<std::ptrdiff_t>(cut.segment));
+        const std::vector<EnvPoint> whole{cut.from, cut.to};
+        EnvPoint& right = played[cut.segment + 1];
+        auto piece =
+            EnvCurve(whole, *s.timeMap, timebase).piece(played[cut.segment].pos, right.pos);
+        // Before the end of the whole one its right edge has the value the curve comes to there.
+        if (right.pos < cut.to.pos) right.value = piece.back().value;
+        out.insert(out.end(), piece.begin(), std::prev(piece.end()));
+        next = cut.segment + 1;
+    }
+    out.insert(out.end(), played.begin() + static_cast<std::ptrdiff_t>(next), played.end());
+    return out;
+}
+
 std::vector<EnvPoint> playedPiece(const Session& s, Id envelope, double from, double to,
                                   const EvenScale& scale) {
     std::vector<EnvelopeCut> cuts;

@@ -16,6 +16,7 @@
 
 #include "midi/hardware_midi.h"
 #include "rack/rack_compile.h"
+#include "supple/model/env_curve.h"
 #include "supple/model/freeze.h"
 #include "supple/model/groups.h"
 #include "supple/model/session_edits.h"
@@ -649,10 +650,9 @@ Automation compileEnvelope(const Session& s, Id id, const model::Envelope& env, 
         return Curve::Pt{time::samplesAt(sec, rate) - origin, pt.value, pt.shape, pt.tension};
     };
     std::vector<model::EnvelopeCut> cuts;
-    const auto played =
-        env.target.object.kind == Kind::Take
-            ? env.points
-            : model::effectivePoints(s, id, model::mixerEnvelope(env.target) ? &cuts : nullptr);
+    const auto played = env.target.object.kind == Kind::Take ? env.points
+                        : model::mixerEnvelope(env.target)   ? model::effectivePoints(s, id, &cuts)
+                                                             : model::playedPoints(s, id);
     Curve curve;
     curve.points.reserve(played.size());
     for (const auto& pt : played) curve.points.push_back(anchor(pt));
