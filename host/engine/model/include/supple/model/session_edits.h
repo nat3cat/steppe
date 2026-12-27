@@ -39,8 +39,10 @@ void removeTrack(EditTxn& t, Id track);
 Result<std::pair<Id, Id>> splitItem(EditTxn& t, Id item, double at);
 
 // A new strip, at `index` among its parent's (by default the last); one without
-// a parent joins the masters. Without a name it gets the next free one.
-Id addTrack(EditTxn& t, Track track, std::optional<std::int64_t> index = {});
+// a parent joins the masters. Without a name it gets the next free one. `of`: as for
+// EditTxn::create.
+Id addTrack(EditTxn& t, Track track, std::optional<std::int64_t> index = {},
+            std::optional<Id> of = {});
 
 // A chain of plug-ins: a track's, its input chain, or a take's.
 struct FxChain {

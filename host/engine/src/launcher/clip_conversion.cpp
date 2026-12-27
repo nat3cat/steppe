@@ -358,9 +358,10 @@ bool repeatsAsOneItem(const model::Session& s, const model::Clip& clip, const mo
 
 }  // namespace
 
-Result<std::vector<Id>> layClipOnTimeline(model::EditTxn& t, const model::Session& s,
-                                          const model::Clip& clip, double startBeat, double endBeat,
-                                          bool pooled, const std::string& path) {
+Result<std::vector<Id>> layClipOnTimeline(model::EditTxn& t, const model::Session& s, Id clipId,
+                                          double startBeat, double endBeat, bool pooled,
+                                          const std::string& path) {
+    const model::Clip& clip = *s.clips.find(clipId);
     const std::string name = "a clip of " + s.tracks.find(clip.track)->name;
     if (clip.takes.empty() || !clip.activeTake)
         return Error("item.source", name + " has no take to lay on the timeline", path,
@@ -417,7 +418,7 @@ Result<std::vector<Id>> layClipOnTimeline(model::EditTxn& t, const model::Sessio
         for (std::size_t k = 0; k < clip.takes.size(); ++k)
             if (clip.activeTake == clip.takes[k]) item.activeTake = item.takes[k];
         nameItemFromClip(t, clip, item);
-        laid.push_back(t.create(std::move(item)));
+        laid.push_back(t.create(std::move(item), clipId));
         return {};
     };
 

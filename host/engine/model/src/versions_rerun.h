@@ -7,6 +7,7 @@
 #include <set>
 #include <string>
 
+#include "replayed_names.h"
 #include "supple/model/versions.h"
 
 namespace supple::model {
@@ -28,6 +29,7 @@ struct VersionStore::Rerun {
     bool sure = true;  // Left::sure
     // What it changed of the target's objects that it left alone on its branch.
     std::map<Id, std::set<std::string>> further = {};
+    std::vector<MadeObject> objects = {};  // StepNames::objects
 };
 
 }  // namespace supple::model

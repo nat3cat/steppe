@@ -31,6 +31,7 @@ class SectionItems {
     Status read(bool pooled);
 
     const model::Session& pieces() const { return pieces_; }
+    const model::Created& made() const { return work_.created(); }  // what of them is new
     const std::vector<SectionItem>& items() const { return items_; }
     double start() const { return start_; }
     double length() const { return end_ - start_; }

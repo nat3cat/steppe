@@ -197,6 +197,26 @@ bool names(const json::Value& args, const std::string& id) {
     });
 }
 
+std::set<Id> idsIn(const json::Value& args) {
+    std::set<Id> out;
+    const auto add = [&](const std::string& text) {
+        if (const auto id = Id::parse(std::string_view(text).substr(0, text.find('.'))))
+            out.insert(*id);
+    };
+    const std::function<void(const json::Value&)> look = [&](const json::Value& v) {
+        if (v.isString()) add(v.asString());
+        if (v.isArray())
+            for (const auto& x : v.asArray()) look(x);
+        if (v.isObject())
+            for (const auto& x : v.asObject()) {
+                add(x.key);
+                look(x.value);
+            }
+    };
+    look(args);
+    return out;
+}
+
 Id named(Id id, const std::map<Id, Id>& names) {
     const auto found = names.find(id);
     return found == names.end() ? id : found->second;

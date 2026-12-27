@@ -380,7 +380,8 @@ bool AutomationMove::makeRoom(Lane& l, double start, double end) {
         if (parts.empty() && placed.id) gone_.insert(*placed.id);
         for (std::size_t k = 0; k < parts.size(); ++k) {
             if (k > 0) parts[k].music.reset();  // one of them is what the program made
-            kept.push_back({k == 0 ? placed.id : std::nullopt, std::move(parts[k]), true});
+            kept.push_back({k == 0 ? placed.id : std::nullopt, std::move(parts[k]), true,
+                            placed.id ? placed.id : placed.of});
         }
     }
     l.items = std::move(kept);
@@ -432,7 +433,9 @@ bool AutomationMove::lay(const AutomationPiece& piece, double at) {
     for (std::size_t i = 0; i < piece.items.size(); ++i) {
         PlacedItem placed{std::nullopt, piece.items[i], true};
         placed.item.position = beat(placed.item.position);
-        if (i < piece.itemIds.size()) {
+        if (piece.copies && i < piece.itemIds.size()) {
+            placed.of = piece.itemIds[i];
+        } else if (i < piece.itemIds.size()) {
             placed.id = piece.itemIds[i];
             gone_.erase(*placed.id);
         }
@@ -482,7 +485,7 @@ void AutomationMove::commit(EditTxn& txn) {
         for (PlacedItem& placed : l->items)
             if (!placed.id) {
                 placed.item.envelope = *l->id;
-                txn.create(std::move(placed.item));
+                txn.create(std::move(placed.item), placed.of);
             }
     }
     for (const Id id : gone_) txn.remove<AutomationItem>(id);
@@ -550,7 +553,7 @@ void moveTakeLanes(EditTxn& txn, const Session& s, const std::vector<Id>& takes,
                     txn.put(item.id, std::move(part));
                 } else {
                     part.music.reset();
-                    txn.create(std::move(part));
+                    txn.create(std::move(part), item.id);
                 }
             }
         }

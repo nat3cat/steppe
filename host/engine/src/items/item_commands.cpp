@@ -518,7 +518,7 @@ Result<ItemDuplicateResult> itemDuplicate(const ItemDuplicateArgs& a, Context& c
         if (s.items.find(*id)->activeTake == oldId) copy.activeTake = fresh;
     }
     carryTakeLanes(app(ctx), s, *s.items.find(*id), copy.takes, to);
-    return ItemDuplicateResult{txn.create(std::move(copy)).str(), {}};
+    return ItemDuplicateResult{txn.create(std::move(copy), *id).str(), {}};
 }
 
 void addItemDuplicate(cmd::Registry& registry) {

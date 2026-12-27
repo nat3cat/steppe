@@ -168,6 +168,7 @@ class SceneLayer {
     Status writeContexts(const std::vector<Placement>& placements,
                          std::vector<std::optional<ContextWritten>>& notes) {
         std::vector<model::ContextPoint> written;
+        std::vector<Id> scenes;  // whose they are
         for (std::size_t i = 0; i < placements.size(); ++i) {
             const Placement& p = placements[i];
             auto context = sectionContext(s_, clipsOf(p.scene), start(p), end(p), written);
@@ -177,13 +178,15 @@ class SceneLayer {
                 return e;
             }
             written.insert(written.end(), context->points.begin(), context->points.end());
+            scenes.resize(written.size(), p.scene);
             const ContextWritten& note = context->note;
             if (note.reason == "present" || note.reason == "disagree")
                 ctx_.warn("context.not_written", p.scene.str() + ": " + *note.message,
                           p.path + "/scene");
             notes[i] = std::move(context->note);
         }
-        for (auto& point : written) txn_.create(std::move(point));
+        for (std::size_t i = 0; i < written.size(); ++i)
+            txn_.create(std::move(written[i]), scenes[i]);
         s_ = app(ctx_).view();
         return {};
     }
@@ -239,7 +242,7 @@ class SceneLayer {
     Status layClip(const Placement& p, Id id, Segment& out) {
         const std::string path = p.path + "/scene";
         const model::Clip& clip = *s_.clips.find(id);
-        auto items = layClipOnTimeline(txn_, s_, clip, out.start, out.end, pooled_, path);
+        auto items = layClipOnTimeline(txn_, s_, id, out.start, out.end, pooled_, path);
         if (!items) return std::move(items).error();
         std::set<std::string> given;  // one note of a kind, however many items the passes are
         for (Id item : *items) {

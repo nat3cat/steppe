@@ -65,7 +65,7 @@ class StripCopier {
     Result<Id> copyFx(Id id) {
         detail::PreparedFx copy{*s_.fx.find(id), {}};
         SUPPLE_TRY(detail::captureLiveState(app_, id, copy.fx, copy.blob));
-        return copies_[id] = detail::installEffect(app_, copy);
+        return copies_[id] = detail::installEffect(app_, copy, id);
     }
 
     Result<std::vector<Id>> copyChain(const std::vector<Id>& from) {
@@ -95,7 +95,7 @@ class StripCopier {
         const bool inside = copied(original.parent);
         follow(copy.parent);
         const Id parent = *copy.parent;
-        const Id fresh = copies_[strip] = txn_.create(std::move(copy));
+        const Id fresh = copies_[strip] = txn_.create(std::move(copy), strip);
         txn_.modify<model::Track>(parent, [&](model::Track& p) {
             const auto at =
                 inside ? p.children.end() : std::find(p.children.begin(), p.children.end(), strip);
@@ -117,7 +117,7 @@ class StripCopier {
             if (!copied(r.value->track)) continue;
             model::Rack rack = *r.value;
             follow(rack.track);
-            copies_[r.id] = txn_.create(std::move(rack));
+            copies_[r.id] = txn_.create(std::move(rack), r.id);
         }
         for (const auto& m : s_.modules) {
             if (!copied(m.value->rack)) continue;
@@ -129,14 +129,14 @@ class StripCopier {
                 if (!fx) return std::move(fx).error();
                 module.fx = *fx;
             }
-            copies_[m.id] = txn_.create(std::move(module));
+            copies_[m.id] = txn_.create(std::move(module), m.id);
         }
         for (const auto& c : s_.cables) {
             if (!copied(c.value->from.object)) continue;
             model::Cable cable = *c.value;
             follow(cable.from.object);
             follow(cable.to.object);
-            txn_.create(std::move(cable));
+            txn_.create(std::move(cable), c.id);
         }
         return {};
     }
@@ -178,7 +178,7 @@ class StripCopier {
                 follow(end->fx);
                 follow(end->module);
             }
-            const Id copy = copies_[r.id] = txn_.create(std::move(route));
+            const Id copy = copies_[r.id] = txn_.create(std::move(route), r.id);
             if (!input) continue;
             inputs_.insert(r.id);
             txn_.modify<model::Track>(copies_.at(*to.track), [&](model::Track& t) {
@@ -205,7 +205,7 @@ class StripCopier {
                 item.takes.push_back(*copy);
                 if (e.value->activeTake == id) item.activeTake = *copy;
             }
-            copies_[e.id] = txn_.create(std::move(item));
+            copies_[e.id] = txn_.create(std::move(item), e.id);
         }
         return {};
     }
@@ -216,7 +216,7 @@ class StripCopier {
         const auto it = itemGroups_.find(group);
         if (it != itemGroups_.end()) return it->second;
         // The token is an id that nothing has: a merge renumbers it with the others.
-        const Id fresh = txn_.create(model::TrackGroup{});
+        const Id fresh = txn_.create(model::TrackGroup{}, group);
         txn_.remove<model::TrackGroup>(fresh);
         return itemGroups_[group] = fresh;
     }
@@ -239,7 +239,7 @@ class StripCopier {
             for (std::size_t i = 0; i < takes->size(); ++i)
                 if (e.value->activeTake == e.value->takes[i]) clip.activeTake = (*takes)[i];
             clip.takes = std::move(*takes);
-            copies_[e.id] = txn_.create(std::move(clip));
+            copies_[e.id] = txn_.create(std::move(clip), e.id);
         }
         return {};
     }
@@ -262,7 +262,7 @@ class StripCopier {
             reach(g.id, groups, tracks);
             if (!tracks.empty() &&
                 std::all_of(tracks.begin(), tracks.end(), [&](Id t) { return copied(t); }))
-                copies_[g.id] = txn_.create(*g.value);
+                copies_[g.id] = txn_.create(*g.value, g.id);
         }
         const auto mapAll = [&](std::vector<Id>& ids) {
             for (Id& id : ids) follow(id);

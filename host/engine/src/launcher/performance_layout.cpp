@@ -816,7 +816,7 @@ class ClipLayer {
         if (p.part && !(p.part->starts.empty() && p.part->leaves.empty()))
             writeControls(*p.item.activeTake, *p.part);
         nameItemFromClip(app_.txn(), clip_, p.item);
-        done_.items.push_back(app_.txn().create(std::move(p.item)).str());
+        done_.items.push_back(app_.txn().create(std::move(p.item), clipId_).str());
         return {};
     }
 

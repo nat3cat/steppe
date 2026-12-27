@@ -135,6 +135,22 @@ Status EditTxn::updateViews() const {
     return {};
 }
 
+void EditTxn::copiedThrough(std::size_t first, const Created& prepared) {
+    for (std::size_t k = first; k < created_.size(); ++k) {
+        const auto copy = created_.of.find(created_[k]);
+        if (copy == created_.of.end()) continue;
+        std::optional<Id> of = copy->second;
+        while (of && std::ranges::find(prepared, *of) != prepared.end()) {
+            const auto from = prepared.of.find(*of);
+            of = from == prepared.of.end() ? std::nullopt : std::optional(from->second);
+        }
+        if (of)
+            copy->second = *of;
+        else
+            created_.of.erase(copy);
+    }
+}
+
 Session EditTxn::preview() const {
     // An incomplete tempo edit still previews against the base timeline.
     if (!updateViews()) draft_.timeMap = base_.timeMap;

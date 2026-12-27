@@ -43,7 +43,8 @@ struct AutomationPiece {
     double length = 0.0;
     std::vector<EnvPoint> points;  // from 0 to `length`; none where automation items alone play
     std::vector<AutomationItem> items;  // those that lie wholly within the stretch
-    std::vector<Id> itemIds;            // which they are, where they are to move
+    std::vector<Id> itemIds;            // which they are in the session, if they are from it
+    bool copies = false;                // they stay there, and copies of them are laid
 };
 std::vector<AutomationPiece> automationOver(const Session& s, const AutomationStretch& stretch,
                                             const ScaleOf& scaleOf);
@@ -59,7 +60,7 @@ class AutomationMove {
     // Lays the piece down from beat `at` on, in place of the curve and the automation items there.
     // What those play outside it stays. A control without an envelope gets one that is at the
     // control's own value outside, and nothing is laid (false) where that is not known. The items
-    // that `piece.itemIds` names were cleared before.
+    // that `piece.itemIds` names were cleared before, if they are not copied.
     [[nodiscard]] bool lay(const AutomationPiece& piece, double at);
     void commit(EditTxn& txn);
 
@@ -68,6 +69,7 @@ class AutomationMove {
         std::optional<Id> id;  // none: a new one
         AutomationItem item;
         bool changed = false;
+        std::optional<Id> of = {};  // what a new one is a copy or a part of
     };
     struct Lane {
         std::optional<Id> id;

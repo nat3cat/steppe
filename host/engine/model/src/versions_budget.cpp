@@ -120,7 +120,8 @@ std::uint64_t VersionStore::invocationBytes(const Version& version) {
     if (version.invocationBytes) return version.invocationBytes;
     std::uint64_t bytes = 0;
     for (const auto& invocation : version.txn.invocations)
-        bytes += sizeof(invocation) + invocation.command.size() + jsonBytes(invocation.args);
+        bytes += sizeof(invocation) + invocation.command.size() + jsonBytes(invocation.args) +
+                 invocation.extra.size() * sizeof(std::pair<const Id, Id>);
     return bytes;
 }
 

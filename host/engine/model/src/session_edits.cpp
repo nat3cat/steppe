@@ -97,13 +97,13 @@ Result<std::pair<Id, Id>> splitItem(EditTxn& t, Id item, double at) {
         if (old.activeTake == id) right.activeTake = *copy;
     }
     t.put<Item>(item, std::move(left));
-    return std::pair{item, t.create(std::move(right))};
+    return std::pair{item, t.create(std::move(right), item)};
 }
 
-Id addTrack(EditTxn& t, Track track, std::optional<std::int64_t> index) {
+Id addTrack(EditTxn& t, Track track, std::optional<std::int64_t> index, std::optional<Id> of) {
     if (track.name.empty()) track.name = nextTrackName(t.preview(), track.type);
     const std::optional<Id> parent = track.parent;
-    const Id id = t.create(std::move(track));
+    const Id id = t.create(std::move(track), of);
     if (!parent) {
         Project project = t.project();
         project.masters.push_back(id);

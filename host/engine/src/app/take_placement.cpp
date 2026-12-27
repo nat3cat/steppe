@@ -661,7 +661,7 @@ Result<std::vector<RecordedInfo>> overdubMidi(model::EditTxn& t, const model::Se
         model::MidiSource src;
         src.sequence = seq;
         music_code::preserveMidi(s, *s.takes.find(was), previous, src);
-        const auto read = [&, source = t.create(std::move(src))](model::Take& x) {
+        const auto read = [&, source = t.create(std::move(src), was)](model::Take& x) {
             x.source = source;
             // Later in the source by as much as that begins earlier in the song.
             const double beats = static_cast<double>(earlier) / ppq;
@@ -735,8 +735,8 @@ RecordedInfo infoOf(const RecordedTake& r, const ItemPlan& ip, double rate) {
     return info;
 }
 
-// Makes the take of a pass (into ItemPlan::takes) for `piece`, or for a new item (null).
-using MakeTake = std::function<model::Take(std::size_t pass, const model::Item* piece)>;
+// Makes the take of a pass (into ItemPlan::takes) for the item `piece`, or for a new one (none).
+using MakeTake = std::function<model::Take(std::size_t pass, std::optional<Id> piece)>;
 
 // The passes as new takes of every piece of `st`: each reads the recording by the same timeline
 // mapping, so before the pass starts and after it ends a take is silent, and the pieces of a run
@@ -752,7 +752,8 @@ Result<RecordedInfo> stackPasses(model::EditTxn& t, const model::Session& s, con
     std::vector<std::vector<Id>> made(st.pieces.size());
     for (std::size_t m = 0; m < st.pieces.size(); ++m) {
         const model::Item& it = *s.items.find(st.pieces[m]);
-        for (std::size_t k = 0; k < ip.takes.size(); ++k) made[m].push_back(t.create(make(k, &it)));
+        for (std::size_t k = 0; k < ip.takes.size(); ++k)
+            made[m].push_back(t.create(make(k, st.pieces[m]), st.pieces[m]));
         const auto [from, to] = itemSamples(s, it, rate);
         if (r.isMidi && from < ip.end && to > ip.start && it.activeTake)
             if (const model::Take* was = s.takes.find(*it.activeTake))
@@ -798,7 +799,7 @@ RecordedInfo addItem(model::EditTxn& t, const model::Session& s, const RecordedT
     RecordedInfo info = infoOf(r, ip, rate);
     std::optional<Id> active;
     for (std::size_t k = 0; k < ip.takes.size(); ++k) {
-        const Id take = t.create(make(k, nullptr));
+        const Id take = t.create(make(k, {}));
         item.takes.push_back(take);
         info.takes.push_back(take.str());
         if (ip.takes[k].whole) active = take;  // the newest whole pass...
@@ -1044,10 +1045,10 @@ MakeTake audioTakes(const model::Session& s, const RecordedTake& r, const std::v
     std::vector<Reading> readings;
     for (const Pass& pass : ip.takes) readings.push_back(readingOf(runs[pass.run], rate, r));
     return
-        [&, rate, source, readings = std::move(readings)](std::size_t k, const model::Item* piece) {
+        [&, rate, source, readings = std::move(readings)](std::size_t k, std::optional<Id> piece) {
             const Reading& reading = readings[k];
-            const auto start =
-                static_cast<double>(piece ? itemSamples(s, *piece, rate).first : ip.start);
+            const auto start = static_cast<double>(
+                piece ? itemSamples(s, *s.items.find(*piece), rate).first : ip.start);
             model::Take take;
             take.source = source;
             take.playrate = reading.speed;
@@ -1095,12 +1096,12 @@ MakeTake midiTakes(model::EditTxn& t, const model::Session& s, const RecordedTak
     const std::string& track = s.tracks.find(r.track)->name;
     return [&, played = std::move(played), origin,
             name = (track.empty() ? r.track.str() : track) + " MIDI"](std::size_t k,
-                                                                      const model::Item* piece) {
+                                                                      std::optional<Id> piece) {
         model::MidiSource source;
         source.sequence = played[k];
         model::Take take;
-        take.source = t.create(std::move(source));
-        if (piece) take.startOffset = model::itemSpan(s, *piece).startBeat - origin;
+        take.source = t.create(std::move(source), piece);
+        if (piece) take.startOffset = model::itemSpan(s, *s.items.find(*piece)).startBeat - origin;
         take.name = passName(name, ip, k);
         return take;
     };

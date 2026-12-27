@@ -264,10 +264,8 @@ Result<EnvMoveResult> envMove(const EnvMoveArgs& a, Context& ctx) {
                 }
             }
             ++out.lanes;
-            if (a.copy)
-                piece.itemIds.clear();
-            else
-                move.clear(from, goes.stretch.from, goes.stretch.to);
+            piece.copies = a.copy;
+            if (!a.copy) move.clear(from, goes.stretch.from, goes.stretch.to);
             if (goes.at) lays.push_back({std::move(piece), *goes.at});
         }
         const std::string path = "/stretches/" + std::to_string(goes.given);

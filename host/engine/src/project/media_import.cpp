@@ -180,7 +180,7 @@ namespace {
 // The file that a step of an older build imported, which recorded only its path: as the branch has
 // it.
 std::optional<model::MediaSource> mediaOnBranch(const model::RecordedTxn& step,
-                                                const std::vector<model::Id>& created) {
+                                                const model::Created& created) {
     const std::vector<model::Id> made = step.made(created);
     if (made.empty()) return std::nullopt;
     model::Id source = made.front();
@@ -199,7 +199,7 @@ std::optional<model::MediaSource> mediaOnBranch(const model::RecordedTxn& step,
 
 // The notes of a MIDI file as the branch has them, if nothing has changed them in the same step.
 std::optional<midi::Sequence> notesOnBranch(const model::RecordedTxn& step,
-                                            const std::vector<model::Id>& created) {
+                                            const model::Created& created) {
     const std::vector<model::Id> made = step.made(created);
     if (made.empty()) return std::nullopt;
     const model::MidiSource* there = step.to->midi.find(made.front());

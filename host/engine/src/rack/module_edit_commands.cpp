@@ -527,11 +527,11 @@ Result<json::Value> moduleDuplicate(const ModuleDuplicate& a, Context& ctx) {
             std::shared_ptr<const model::Blob> blob;
             SUPPLE_TRY(detail::captureLiveState(e, original, fx, blob));
             if (blob) t.putBlob(*fx.state, std::move(blob));
-            m.fx = t.create(std::move(fx));
+            m.fx = t.create(std::move(fx), original);
             copies[original] = *m.fx;
         }
         if (!m.label.empty() && m.type == model::kOutModule) m.label += " copy";
-        copies[id] = t.create(m);
+        copies[id] = t.create(m, id);
         made.push_back(copies[id].str());
     }
     json::Value envelopes = json::Value::array();
@@ -549,9 +549,11 @@ Result<json::Value> moduleDuplicate(const ModuleDuplicate& a, Context& ctx) {
                 carrier && carried.insert(carrier).second) {
                 model::Envelope envelope = *carrier;
                 envelope.target.object = to->second;
-                envelopes.push_back(t.create(std::move(envelope)).str());
+                const auto lane = std::ranges::find_if(
+                    s.envelopes, [&](const auto& e) { return e.value.get() == carrier; });
+                envelopes.push_back(t.create(std::move(envelope), (*lane).id).str());
             }
-            cables.push_back(t.create(copy).str());
+            cables.push_back(t.create(copy, cb.id).str());
         }
     auto out = json::Value::object({{"modules", std::move(made)}, {"cables", std::move(cables)}});
     if (envelopes.size() > 0) out["envelopes"] = std::move(envelopes);

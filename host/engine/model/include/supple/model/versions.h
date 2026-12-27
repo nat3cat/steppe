@@ -9,7 +9,8 @@
 // the version they started from (undo stops there) and a redo stack.
 // Merging replays those of the source branch's transactions that the target
 // lacks onto the target: IDs the branch created are remapped to whatever the
-// replay created (matched by creation order), and an object that the target
+// replay created (matched by creation order, or by what each is a copy of
+// where the target has more to copy, or less), and an object that the target
 // changed otherwise is a concurrent-edit conflict. On any conflict the target
 // is left untouched.
 #pragma once
@@ -47,6 +48,9 @@ struct Invocation {
     // A merge that ran the step again passed over it: it had only named what was so on its branch
     // already. A later merge has to do the same.
     bool passed = false;
+    // On the first invocation of a step that a merge ran: the copies that it made here of what its
+    // branch did not have, each with what it is a copy of.
+    std::map<Id, Id> extra = {};
 };
 // Whether the build that recorded a step of this Invocation::minor aligned the racks it made, and
 // refused a send the channels that its destination lacks.
@@ -83,7 +87,8 @@ struct Version {
     std::uint64_t invocationBytes = 0;  // txn.invocations' share of retainedBytes(); 0: not summed
     std::vector<Change> changes;        // relative to parents[0]
     // IDs this version added, in creation order. In a step that a merge ran, one for each of the
-    // source's: a media file that was here already stands where the source added it.
+    // source's: a media file that was here already stands where the source added it, and absent()
+    // where the source copied what is not here. Invocation::extra has what it added beside them.
     std::vector<Id> created;
     std::uint64_t timeMs = 0;
     std::uint64_t squashedSteps = 0;  // represented by one earlier-history step
@@ -91,7 +96,7 @@ struct Version {
     std::map<Id, std::set<std::string>> squashedFields;
     // On the steps a merge replays: the source version this step replays,
     // and source ID -> target ID for every object the merge (and the earlier
-    // merge it continued) has given a different ID so far.
+    // merge it continued) has given a different ID so far. absent(): the target has none.
     std::uint64_t replayOf = 0;
     std::map<Id, Id> mergeRemap;
     // The first move of the gesture this is a later move of, 0 for any other step. A move takes the
@@ -147,7 +152,7 @@ struct RecordedTxn {
     std::size_t size = 0;
     // The k-th, asked for when those before it have run and `created` objects: only then is
     // it known what the ones it names are called.
-    std::function<Result<Invocation>(std::size_t k, const std::vector<Id>& created)> at;
+    std::function<Result<Invocation>(std::size_t k, const Created& created)> at;
     std::optional<int> minor;  // theirs
     // On a merge: what the step began with and what it left on its own branch, and what an object
     // that it names here is called there.
@@ -156,9 +161,9 @@ struct RecordedTxn {
     std::function<Id(Id here)> original;
     // What the branch made in the step from where this transaction is, which has `created` so far:
     // first what the command that runs makes, in the same order.
-    std::function<std::vector<Id>(const std::vector<Id>& created)> made;
+    std::function<std::vector<Id>(const Created& created)> made;
     // The first of these is not made again: it is `here`, which the target has already.
-    std::function<void(const std::vector<Id>& created, Id here)> found;
+    std::function<void(const Created& created, Id here)> found;
     // Whether a later command of the step names one of the branch's objects, and so may have
     // changed what it was when this one was done.
     std::function<bool(Id there)> namedLater;
@@ -168,7 +173,7 @@ struct RecordedTxn {
 struct Replayed {
     Session session;
     std::vector<Change> changes;
-    std::vector<Id> created;  // in creation order
+    Created created;
 };
 using Replayer = std::function<Result<Replayed>(const Session& base, const RecordedTxn& recorded,
                                                 std::uint64_t version)>;
@@ -199,6 +204,8 @@ using ReplayCheck = std::function<Status(const Version& source, const Session& r
                                          const std::map<Id, Id>& remap)>;
 // How wide and high a rack module is, which its type says and the model doesn't know.
 using ModuleSize = std::function<std::pair<double, double>(const RackModule&)>;
+
+struct MadeObject;
 
 class VersionStore {
   public:
@@ -320,6 +327,8 @@ class VersionStore {
         const ReplayCheck& check;
         const Attempt& attempt;
         const ModuleSize& moduleSize;
+        // madeThere() of the steps that were asked for.
+        std::map<std::uint64_t, std::optional<std::vector<MadeObject>>>& made;
     };
     // The steps of `from` that `into` lacks, run on the head of `into`.
     Staged stage(std::string_view from, std::string_view into, const Run& run,
@@ -327,7 +336,12 @@ class VersionStore {
     struct Left;
     struct Rerun;
     Result<Rerun> rerun(const Version& step, const Session& state, std::uint64_t id, const Run& run,
-                        const std::map<Id, Id>& names, const Left& left) const;
+                        const std::map<Id, Id>& names, const Left& left,
+                        const std::vector<MadeObject>* there) const;
+    const std::vector<MadeObject>* madeThere(const Version& step, const Run& run) const;
+    Result<Rerun> rerunCopies(const Version& step, const Session& state, std::uint64_t id,
+                              const Run& run, const std::map<Id, Id>& names,
+                              const Left& left) const;
     Result<Rerun> rerunStep(const Version& step, const Session& state, std::uint64_t id,
                             const Run& run, const std::map<Id, Id>& names) const;
     Left leftOut(const Version& step, const Run& run) const;

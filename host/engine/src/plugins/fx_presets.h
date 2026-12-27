@@ -83,8 +83,9 @@ std::shared_ptr<const model::Blob> settleState(EngineApp& app, model::FxInstance
 // The arguments of fx.state.capture that give the FX `id` the opaque settings of `fx`.
 json::Value stateCaptureArgs(model::Id id, const model::FxInstance& fx);
 
-// Creates a prepared effect, in no chain, in the open transaction; its id.
-model::Id installEffect(EngineApp& app, PreparedFx& prepared);
+// Creates a prepared effect, in no chain, in the open transaction; its id. `of`: as for
+// EditTxn::create.
+model::Id installEffect(EngineApp& app, PreparedFx& prepared, std::optional<model::Id> of = {});
 
 // Creates prepared effects and appends them to `chain`; their ids.
 std::vector<std::string> installEffects(EngineApp& app, std::vector<PreparedFx>& prepared,

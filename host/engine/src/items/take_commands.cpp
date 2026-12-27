@@ -585,7 +585,13 @@ Result<ItemResult> takeExtract(const TakeExtractArgs& a, Context& ctx) {
     SUPPLE_TRY(model::checkedBeat(s, at, "/position"));
     model::EditTxn& t = app(ctx).txn();
     carryTakeLanes(app(ctx), s, from, {*take}, at);
-    if (from.takes.size() == 1) {
+    // A merge does what its branch did, where the item may have had more takes, or fewer.
+    bool stays = from.takes.size() > 1;
+    if (const model::RecordedTxn* step = app(ctx).history().merged()) {
+        const auto made = step->made(t.created());
+        stays = !made.empty() && made.front().kind == model::Kind::Item;
+    }
+    if (!stays) {
         t.modify<model::Item>(*item, [&](model::Item& it) {
             it.group.reset();
             model::moveItem(s, it, *track, at);
@@ -593,8 +599,11 @@ Result<ItemResult> takeExtract(const TakeExtractArgs& a, Context& ctx) {
         return ItemResult{item->str()};
     }
     const Id made = t.create(itemWith(s, from, *take, *track, at));
-    t.modify<model::Item>(*item,
-                          [&](model::Item& it) { dropTake(it.takes, it.activeTake, *take); });
+    if (from.takes.size() == 1)
+        t.remove<model::Item>(*item);
+    else
+        t.modify<model::Item>(*item,
+                              [&](model::Item& it) { dropTake(it.takes, it.activeTake, *take); });
     return ItemResult{made.str()};
 }
 
@@ -633,7 +642,8 @@ Result<ExplodeResult> itemExplodeTakes(const ExplodeArgs& a, Context& ctx) {
     if (!item) return std::move(item).error();
     SUPPLE_TRY(checkUnlocked(s, *item));
     const model::Item from = *s.items.find(*item);
-    if (from.takes.size() < 2)
+    // (A branch had more when it did this. The one that a merge finds stays where it is.)
+    if (from.takes.size() < 2 && !app(ctx).history().merged())
         return Error("take.single", a.item + " has only one take", "/item",
                      "record or add more takes first (take.add)");
     const model::Track& home = *s.tracks.find(from.track);
@@ -656,11 +666,11 @@ Result<ExplodeResult> itemExplodeTakes(const ExplodeArgs& a, Context& ctx) {
             if (lane.name.empty()) lane.name = home.name + " take " + std::to_string(k + 1);
             lane.channels = home.channels;
             lane.parent = parent;
-            track = model::addTrack(t, std::move(lane), index + static_cast<std::int64_t>(k));
+            track = model::addTrack(t, std::move(lane), index + static_cast<std::int64_t>(k), take);
             out.tracks.push_back(track.str());
             at = start;
         }
-        out.items.push_back(t.create(itemWith(app(ctx).view(), from, take, track, at)).str());
+        out.items.push_back(t.create(itemWith(app(ctx).view(), from, take, track, at), take).str());
     }
     t.modify<model::Item>(*item, [&](model::Item& it) {
         it.takes = {from.takes.front()};

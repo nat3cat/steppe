@@ -512,7 +512,8 @@ TEST_CASE("music processing: edits to the copies follow them through a merge") {
 
 // The merge makes the take again from what main holds. If main has since changed what there is to
 // copy, the branch's ids could pair up with other objects, and its edits land on the wrong knob.
-// Stopping is fine, and so is arriving intact. Changing something else without a word is not.
+// It stops where the branch has edited a copy of what main removed. Else the take arrives intact,
+// with a copy of what main has added.
 TEST_CASE("music processing: a merge never moves an edit to another FX or envelope") {
     for (const std::string change : {"reordered", "replaced FX", "added FX", "removed FX",
                                      "replaced envelope", "removed envelope"}) {
@@ -553,6 +554,7 @@ TEST_CASE("music processing: a merge never moves an edit to another FX or envelo
 
         const auto merged = r.call("branch.merge", R"({"from":"variation"})");
         CHECK(r.processing(first) == onMain);
+        CHECK(static_cast<bool>(merged) == (change == "reordered" || change == "added FX"));
         if (!merged) {
             CHECK(merged.error().code == "branch.conflict");
             CHECK(r.app->head().version == version);
@@ -563,6 +565,7 @@ TEST_CASE("music processing: a merge never moves an edit to another FX or envelo
         const auto& song = r.app->head();
         const auto arrived = mapped(*merged, second);
         CHECK(r.active(item) == arrived);
+        CHECK(r.chain(arrived).size() == r.chain(first).size());
         r.checkSeparate(first, arrived);
         for (const auto& [fx, held] : fxs) {
             CAPTURE(held.label);

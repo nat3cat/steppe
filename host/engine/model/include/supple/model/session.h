@@ -184,6 +184,17 @@ struct CopiedPeer {
 };
 using CopiedPeers = std::map<Id, CopiedPeer>;
 
+// Objects in the order in which an edit created them.
+struct Created : std::vector<Id> {
+    Created() = default;
+    Created(std::vector<Id> ids)  // NOLINT(google-explicit-constructor)
+        : std::vector<Id>(std::move(ids)) {}
+    // What those are copies of that it made because something was there: how many a split makes
+    // depends on what its item has. A merge that runs the edit again on another state knows them
+    // by it.
+    std::map<Id, Id> of;
+};
+
 // The only way to build a new session version. Reads see the transaction's
 // own edits. IDs come from the session's counters; every touched object is
 // stamped with the new version as its revision. commit() validates the
@@ -209,13 +220,15 @@ class EditTxn {
     const IdMap<T>& all() const {
         return Traits<T>::map(draft_);
     }
-    // Creates an object with the next ID of its kind.
+    // Creates an object with the next ID of its kind. `of`: what it is a copy of, or was made for,
+    // where the command makes one for each that is there (Created::of).
     template <class T>
-    Id create(T value) {
+    Id create(T value, std::optional<Id> of = {}) {
         const Id id{Traits<T>::kind, draft_.next[Traits<T>::kind]++};
         Traits<T>::map(draft_).put(id, draft_.version, std::make_shared<const T>(std::move(value)));
         record(Change::Op::Add, id);
         created_.push_back(id);
+        if (of) created_.of.emplace(id, *of);
         return id;
     }
     // Adds an object under an explicit ID (the master, loaders, merge replay);
@@ -275,9 +288,12 @@ class EditTxn {
 
     // Changes so far, coalesced per object (add+update = add, add+remove = none).
     std::vector<Change> changes() const;
-    // IDs created so far, in creation order (removed ones included: replay
-    // merges match creations by order).
-    const std::vector<Id>& created() const { return created_; }
+    // IDs created so far, in creation order (removed ones included), and what the
+    // copies among them are copies of. Replay merges match creations by both.
+    const Created& created() const { return created_; }
+    // What was created from the `first` on was copied from a session that another transaction had
+    // prepared, and `prepared` is what that one created: it is copied from what that is a copy of.
+    void copiedThrough(std::size_t first, const Created& prepared);
     // The session as it would be committed now, without validation (queries
     // inside a batch read their earlier steps' effects through this).
     Session preview() const;
@@ -321,7 +337,7 @@ class EditTxn {
     Session base_;
     mutable Session draft_;  // only the derived views change on read
     std::map<Id, Change::Op> changes_;
-    std::vector<Id> created_;
+    Created created_;
     std::vector<std::pair<Id, Id>> copiedRoutes_;  // (made, original)
     std::vector<Id> routesLivingOn_;
     CopiedPeers copiedPeers_;

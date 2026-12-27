@@ -279,7 +279,7 @@ class ItemPaster {
             if (original.activeTake == id) copy.activeTake = *fresh;
         }
         carryTakeLanes(app_, source_, original, copy.takes, p.position);
-        return txn_.create(std::move(copy));
+        return txn_.create(std::move(copy), clipboard_ ? std::nullopt : std::optional(*item));
     }
 
   private:

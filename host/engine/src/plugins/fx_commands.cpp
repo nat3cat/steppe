@@ -484,7 +484,7 @@ void copyKeys(Context& ctx, const model::Session& s, Id source, const model::FxC
         } else {
             model::Route key = *r.value;
             key.to.fx = copy;
-            copies[r.id] = txn.create(std::move(key));
+            copies[r.id] = txn.create(std::move(key), r.id);
         }
     }
 }

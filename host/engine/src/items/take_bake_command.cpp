@@ -147,7 +147,7 @@ class TakeBaker {
         if (!original.pooled) return source;
         model::MidiSource own = original;
         own.pooled = false;
-        const Id copy = app_.txn().create(std::move(own));
+        const Id copy = app_.txn().create(std::move(own), source);
         app_.txn().modify<model::Take>(take, [&](model::Take& k) { k.source = copy; });
         replaced_.push_back(source);
         return copy;

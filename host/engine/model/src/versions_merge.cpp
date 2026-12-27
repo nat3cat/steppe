@@ -53,7 +53,8 @@ const std::map<Id, Id>* VersionStore::HeldVersions::remap(const VersionStore& st
 }
 
 std::optional<Id> VersionStore::Correspondence::match(Id original) const {
-    if (auto it = remap.find(original); it != remap.end()) return it->second;
+    if (auto it = remap.find(original); it != remap.end())
+        return isAbsent(it->second) ? std::nullopt : std::optional(it->second);
     if (!shared) return {};
     // First-parent branches never allocate an old item number again. Keep
     // the missing status of a recording removed before the clipboard copy,
@@ -116,6 +117,7 @@ VersionStore::Correspondence VersionStore::correspondence(std::uint64_t from) co
                     for (const auto& entry : map) {
                         auto it = ids->find(entry.id);
                         const auto mapped = it == ids->end() ? entry.id : it->second;
+                        if (isAbsent(mapped)) continue;
                         auto a = entry.id, b = mapped;
                         if (inverse) std::swap(a, b);
                         if (!out.match(a)) out.remap.emplace(a, b);
@@ -150,7 +152,7 @@ struct MergeTarget {
 // source, `before` the state it changed.
 std::optional<std::string> concurrentEdit(const Version& v, const Session& before, const Change& c,
                                           const MergeTarget& to, Id target) {
-    if (!to.knows(c.id)) return {};  // created on the branch itself
+    if (!to.knows(c.id) && !isAbsent(target)) return {};  // created on the branch itself
     const std::string branch(to.branch);
     const bool gone = !entryInfo(to.head, target).exists;
     const auto mine = [&] {
@@ -161,6 +163,7 @@ std::optional<std::string> concurrentEdit(const Version& v, const Session& befor
     };
     if (gone) {
         if (c.op == Change::Op::Update && mine().empty()) return {};  // only named
+        if (isAbsent(target)) return std::string(kNotCopied);
         return " was removed on " + branch + " since the fork";
     }
     const auto theirs = to.changed(c.id, target);
@@ -187,7 +190,11 @@ void addConcurrentEdits(std::vector<Conflict>& conflicts, std::size_t step, cons
     for (const Change& c : v.changes) {
         if (c.op == Change::Op::Add) continue;
         const Id target = named(c.id, to.remap);
-        if (auto why = concurrentEdit(v, before, c, to, target))
+        const auto why = concurrentEdit(v, before, c, to, target);
+        if (why && isAbsent(target))
+            conflicts.push_back(
+                {Conflict::Kind::ConcurrentEdit, step, v.id, std::nullopt, c.id.str() + *why});
+        else if (why)
             conflicts.push_back(
                 {Conflict::Kind::ConcurrentEdit, step, v.id, target, target.str() + *why});
     }
@@ -323,9 +330,13 @@ struct VersionStore::Edits {
     bool merged = false;
 
     enum class Has : std::uint8_t { None, All, Unclear };
-    // Whether the branch has what `step` of another did, and what it calls the objects that the
-    // step created.
-    Has has(const Version& step, std::map<Id, Id>* names = nullptr) const {
+    // What a branch has of a step that another has too.
+    struct Same {
+        std::map<Id, Id> names;          // of the objects that the step created
+        std::vector<const Version*> in;  // the branch's steps that did it
+    };
+    // Whether the branch has what `step` of another did.
+    Has has(const Version& step, Same* same = nullptr) const {
         const auto edits = editsOf(versions, step);
         if (edits.empty()) {
             // The two can have the same only from a merge, which ran the same commands.
@@ -340,9 +351,11 @@ struct VersionStore::Edits {
             const auto here = made.find(edit.version);
             if (here != made.end() && here->second.created == edit.created) {
                 ++found;
-                for (std::size_t k = 0; names && k < edit.created; ++k)
-                    names->emplace(step.created[at + k],
-                                   here->second.in->created[here->second.first + k]);
+                const Version& in = *here->second.in;
+                for (std::size_t k = 0; same && k < edit.created; ++k)
+                    if (const Id there = step.created[at + k]; !isAbsent(there))
+                        same->names.emplace(there, in.created[here->second.first + k]);
+                if (same) same->in.push_back(&in);
             }
             at += edit.created;
         }
@@ -467,7 +480,7 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
     // The source's transactions since the newest that the target has (first-parent chain).
     struct Step {
         const Version* version;
-        std::optional<std::map<Id, Id>> there;  // the target has it, and calls what it made so
+        std::optional<Edits::Same> there;  // the target has it
     };
     std::vector<Step> path;
     const Version* base = version(src.head);
@@ -475,11 +488,11 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
     const auto heldHere = heldVersions(src.head);
     const Edits onTarget = edits(dst.head, heldHere);
     while (!(seed = held.remap(*this, base->id))) {
-        std::map<Id, Id> names;
-        const auto has = onTarget.has(*base, &names);
+        Edits::Same same;
+        const auto has = onTarget.has(*base, &same);
         if (has == Edits::Has::None && base->id == fork) break;
         path.push_back({base, {}});
-        if (has == Edits::Has::All) path.back().there = std::move(names);
+        if (has == Edits::Has::All) path.back().there = std::move(same);
         out.mixed |= has != Edits::Has::None;
         if (has == Edits::Has::Unclear) {
             const std::string source(from), here(into);
@@ -549,18 +562,37 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
     std::map<Id, Id> later;  // what the common steps to come have created is called
     for (const Step& step : path) {
         line.push_back({*previous(*step.version)->session, *step.version, step.there.has_value()});
-        if (step.there) later.insert(step.there->begin(), step.there->end());
+        if (step.there) later.insert(step.there->names.begin(), step.there->names.end());
     }
+    // What the target calls the copies that a merge made on the source beside those of the step it
+    // ran: it may have made them here as well.
+    const auto copiesOnBoth = [&](const Version& v, const Edits::Same& same) {
+        std::map<Id, Id> names, here;
+        for (const Version* in : same.in) here.merge(extrasOf(*in));
+        for (const auto& [copy, of] : extrasOf(v)) {
+            const auto found = std::ranges::find_if(here, [&](const auto& other) {
+                return other.first.kind == copy.kind && other.second == named(of, out.remap);
+            });
+            names.emplace(copy, found == here.end() ? absent(copy.kind) : found->first);
+            if (found != here.end())
+                here.erase(found);
+            else  // the source has more of what both have
+                out.reordered |= entryInfo(asThere, copy).exists &&
+                                 entryInfo(*out.result, named(of, out.remap)).exists;
+        }
+        return names;
+    };
     for (std::size_t k = 0; k < path.size(); ++k) {
         const Version& v = *path[k].version;
         if (path[k].there) {
-            for (const auto& [here, name] : *path[k].there) {
-                taken.insert(here);
-                if (here != name)
-                    out.remap[here] = name;
-                else
-                    out.remap.erase(here);
-            }
+            for (const auto& names : {path[k].there->names, copiesOnBoth(v, *path[k].there)})
+                for (const auto& [here, name] : names) {
+                    taken.insert(here);
+                    if (here != name)
+                        out.remap[here] = name;
+                    else
+                        out.remap.erase(here);
+                }
             continue;
         }
         const std::size_t step = out.steps.size();
@@ -601,6 +633,15 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
         out.steps.push_back(std::move(made));
     }
     if (!out.steps.empty()) out.steps.back().mergeRemap = out.remap;  // it stands for the head
+    // A step may have made copies on one of the two that the other lacks. A field that names one,
+    // such as the take that is heard, is otherwise there.
+    const auto namesLacking = [&](const json::Value& object, const std::string& field) {
+        const auto* value = object.find(field);
+        return value && std::ranges::any_of(idsIn(*value), [&](Id id) {
+                   const auto there = onSource(id, out.remap);
+                   return isAbsent(id) || !there || !entryInfo(asThere, *there).exists;
+               });
+    };
     // The target had the common steps before the source's own, not between them. What they
     // changed has to come out as on the source, but for what the target did to it.
     std::set<Id> compared;
@@ -620,6 +661,7 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
                            result = objectJson(*out.result, there);
                 for (const auto& field : changedFields(source, result))
                     same &= structural(field) || own.contains(field) ||
+                            namesLacking(source, field) || namesLacking(result, field) ||
                             (added && chosenWhereMade(field) && !since.contains(field));
             }
             // Where it is not, though it was, the target removed it.
@@ -676,7 +718,8 @@ MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
     // source's line.
     const auto renumber = [&](const std::map<Id, Id>& names) {
         for (const auto& [was, is] : names)
-            if (was != is && entryInfo(*versions_.at(dst.head).session, was).exists)
+            if (was != is && !isAbsent(is) &&
+                entryInfo(*versions_.at(dst.head).session, was).exists)
                 out.renumbered.emplace(was, is);
     };
     if (fork == dst.head) {
@@ -686,7 +729,8 @@ MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
         out.fastForward = true;
         return out;
     }
-    const Run run{replay, shapes, check, attempt, moduleSize};
+    std::map<std::uint64_t, std::optional<std::vector<MadeObject>>> objects;
+    const Run run{replay, shapes, check, attempt, moduleSize, objects};
     const auto startOver = attempt ? attempt() : std::function<void()>();
     Staged staged = stage(from, into, run, timeMs);
     std::uint64_t merged = src->head;
@@ -723,6 +767,7 @@ MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
         }
     }
     out.remap = std::move(staged.remap);
+    std::erase_if(out.remap, [](const auto& name) { return isAbsent(name.second); });
     out.conflicts = std::move(staged.conflicts);
     if (!out.conflicts.empty()) return out;
     if (staged.steps.empty()) {

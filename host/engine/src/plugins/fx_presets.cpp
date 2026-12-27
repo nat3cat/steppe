@@ -227,9 +227,9 @@ Status captureLiveState(EngineApp& app, Id id, model::FxInstance& fx,
     return {};
 }
 
-Id installEffect(EngineApp& app, PreparedFx& prepared) {
+Id installEffect(EngineApp& app, PreparedFx& prepared, std::optional<Id> of) {
     if (prepared.blob) app.txn().putBlob(*prepared.fx.state, prepared.blob);
-    return app.txn().create(std::move(prepared.fx));
+    return app.txn().create(std::move(prepared.fx), of);
 }
 
 std::vector<std::string> installEffects(EngineApp& app, std::vector<PreparedFx>& prepared,

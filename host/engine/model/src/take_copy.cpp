@@ -23,12 +23,18 @@ std::vector<Id> bundleOf(const Session& s, Id id, const Take& take) {
     for (const Id each : together) files.insert(*s.takes.find(each)->source);
     return together.size() > 1 && !recordedTogether(s, files) ? together : std::vector<Id>{};
 }
+
+// What a copy of `original` of `source` is a copy of (Created::of). A clipboard's version is read
+// again as it was, so of what it has there are always as many.
+std::optional<Id> copyOf(const Session& source, const EditTxn& txn, Id original) {
+    return source.version == txn.version() ? std::optional(original) : std::nullopt;
+}
 }  // namespace
 
 void unpoolCopiedSource(Take& take, const Session& s, EditTxn& txn) {
     if (!take.source || take.source->kind != Kind::Midi) return;
     const MidiSource* source = s.midi.find(*take.source);
-    if (source && !source->pooled) take.source = txn.create(*source);
+    if (source && !source->pooled) take.source = txn.create(*source, copyOf(s, txn, *take.source));
 }
 
 Result<Id> copyTake(const Session& source, EditTxn& txn, Id original, Take copy, double shift) {
@@ -51,11 +57,11 @@ Result<Id> copyTake(const Session& source, EditTxn& txn, Id original, Take copy,
         if (fx->state)
             if (const auto blob = source.blobs.find(*fx->state); blob != source.blobs.end())
                 txn.putBlob(blob->first, blob->second);
-        const auto fresh = txn.create(*fx);
+        const auto fresh = txn.create(*fx, copyOf(source, txn, id));
         ids[id] = fresh;
         copy.chain.push_back(fresh);
     }
-    const auto fresh = txn.create(std::move(copy));
+    const auto fresh = txn.create(std::move(copy), copyOf(source, txn, original));
     txn.copiedPeer(fresh, original, bundleOf(source, original, *old));
     ids[original] = fresh;
     for (const auto& e : source.envelopes) {
@@ -66,13 +72,13 @@ Result<Id> copyTake(const Session& source, EditTxn& txn, Id original, Take copy,
         const bool relative = to->first == original;
         if (relative)
             for (EnvPoint& point : env.points) point.pos -= shift;
-        const auto lane = txn.create(std::move(env));
+        const auto lane = txn.create(std::move(env), copyOf(source, txn, e.id));
         for (const auto& ai : source.autoItems)
             if (ai.value->envelope == e.id) {
                 auto item = *ai.value;
                 item.envelope = lane;
                 if (relative) item.position -= shift;
-                txn.create(std::move(item));
+                txn.create(std::move(item), copyOf(source, txn, ai.id));
             }
     }
     // A copy keeps its routes (ADR-0096). Whether the destination can
@@ -88,12 +94,12 @@ void copyEnvelopesInto(const Session& source, EditTxn& txn, const std::map<Id, I
         if (to == copies.end()) continue;
         Envelope envelope = *e.value;
         envelope.target.object = to->second;
-        const Id lane = txn.create(std::move(envelope));
+        const Id lane = txn.create(std::move(envelope), copyOf(source, txn, e.id));
         for (const auto& ai : source.autoItems) {
             if (ai.value->envelope != e.id) continue;
             AutomationItem item = *ai.value;
             item.envelope = lane;
-            txn.create(std::move(item));
+            txn.create(std::move(item), copyOf(source, txn, ai.id));
         }
     }
 }
@@ -104,7 +110,7 @@ void copyRoutesInto(const Session& source, EditTxn& txn, const std::map<Id, Id>&
         if (to == copies.end()) continue;
         Modulation route = *e.value;
         route.target.object = to->second;
-        txn.copiedRoute(txn.create(std::move(route)), e.id);
+        txn.copiedRoute(txn.create(std::move(route), copyOf(source, txn, e.id)), e.id);
     }
 }
 

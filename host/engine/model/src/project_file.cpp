@@ -177,6 +177,11 @@ json::Value versionJson(const Version& v, const Session& main) {
                 step["edit"] = std::move(edit);
             }
             if (i.passed) step["passed"] = true;
+            if (!i.extra.empty()) {
+                json::Value extra = json::Value::object();
+                for (const auto& [copy, of] : i.extra) extra[copy.str()] = of.str();
+                step["extra"] = std::move(extra);
+            }
             list.push_back(std::move(step));
         }
         e["invocations"] = std::move(list);
@@ -249,6 +254,22 @@ Result<std::vector<Id>> idsAt(const json::Value* v, const std::string& path) {
         auto id = idAt(v->at(i), path + "/" + std::to_string(i));
         if (!id) return std::move(id).error();
         out.push_back(*id);
+    }
+    return out;
+}
+
+Result<std::map<Id, Id>> idMapAt(const json::Value& v, const std::string& path) {
+    std::map<Id, Id> out;
+    if (!v.isObject())
+        return Error("history.saved", "expected an object", path,
+                     "the branches section is damaged; main still opens without it");
+    for (const auto& m : v.asObject()) {
+        const std::string where = json::pointerJoin(path, m.key);
+        auto from = idAt(json::Value(m.key), where);
+        auto to = idAt(m.value, where);
+        if (!from) return std::move(from).error();
+        if (!to) return std::move(to).error();
+        out[*from] = *to;
     }
     return out;
 }
@@ -399,6 +420,11 @@ Result<Version> versionFrom(const json::Value& e, std::uint64_t id, int minor, c
                 if (!count) return std::move(count).error();
                 step.edit = {*first, *count};
             }
+            if (const auto* extra = inv.find("extra")) {
+                auto ids = idMapAt(*extra, r.base + "/invocations/" + std::to_string(i) + "/extra");
+                if (!ids) return std::move(ids).error();
+                step.extra = std::move(*ids);
+            }
             if (check)
                 if (Status allowed = check(step); !allowed)
                     return Error("history.command", allowed.error().message,
@@ -448,15 +474,9 @@ Result<Version> versionFrom(const json::Value& e, std::uint64_t id, int minor, c
         }
     }
     if (const auto* remap = e.find("merge_remap")) {
-        if (!remap->isObject()) return r.fail("expected an object", "/merge_remap");
-        for (const auto& m : remap->asObject()) {
-            const std::string where = json::pointerJoin(r.base + "/merge_remap", m.key);
-            auto from = idAt(json::Value(m.key), where);
-            auto to = idAt(m.value, where);
-            if (!from) return std::move(from).error();
-            if (!to) return std::move(to).error();
-            v.mergeRemap[*from] = *to;
-        }
+        auto ids = idMapAt(*remap, r.base + "/merge_remap");
+        if (!ids) return std::move(ids).error();
+        v.mergeRemap = std::move(*ids);
     }
     return v;
 }

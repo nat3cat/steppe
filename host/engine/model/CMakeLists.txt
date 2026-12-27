@@ -28,6 +28,7 @@ supple_add_library(model
     src/recordings.cpp
     src/render_settings.cpp
     src/replayed_chains.cpp
+    src/replayed_names.cpp
     src/replayed_places.cpp
     src/replayed_values.cpp
     src/replayed_warps.cpp

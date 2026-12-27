@@ -99,13 +99,15 @@ Result<SceneCaptureResult> sceneCapture(const SceneCaptureArgs& a, Context& ctx)
     const Id sceneId = t.create(std::move(scene));
     SceneCaptureResult r;
     r.scene = sceneId.str();
+    const std::size_t first = t.created().size();
     for (const SectionItem& piece : section.items()) {
         auto clip = captureItem(ctx, section, piece, a.pooled);
         if (!clip) return std::move(clip).error();
         clip->scene = sceneId;
-        const std::string track = clip->track.str();
-        r.clips.push_back({t.create(std::move(*clip)).str(), piece.from.str(), track});
+        const Id track = clip->track;
+        r.clips.push_back({t.create(std::move(*clip), track).str(), piece.from.str(), track.str()});
     }
+    t.copiedThrough(first, section.made());
     if (!section.onMasters().empty())
         ctx.warn("scene.capture.skipped",
                  "items on a master are not captured (clips live on channels): " +

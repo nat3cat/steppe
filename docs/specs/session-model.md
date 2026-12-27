@@ -388,6 +388,13 @@ more on the target. What the target had keeps its order (`host/engine/model/src/
 **What the program chose for a new object is not a change**: a free place for a rack module, a track's name and color.
 It may be otherwise where the step runs again, and a later step that sets it does so there.
 
+**A step that copies, copies what is there.** A split takes every take of its item along, with its effects and
+automation, and so do a comp, a duplicate, a paste and a new version of a take that code made. If the target has
+recorded another take by then, that one gets its copy too, and what the target has removed gets none. A merge tells the
+copies by what each is a copy of (`Created::of`), so the branch's later steps find theirs. One that uses a copy that
+this side lacks is a conflict. The step's record names the copies that only this side has (`extra`), and they go along
+when it is merged further (`host/engine/tests/edits/test_merged_copies.cpp`).
+
 A conflict stops the merge and leaves the target as it was. It names objects as the target does.
 
 **Branches can be merged in any order and as often as one likes, and have every step once.** A step that ran again says

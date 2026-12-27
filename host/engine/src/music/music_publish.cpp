@@ -139,7 +139,7 @@ Result<json::Value> attach(const Commit& result, cmd::Context& ctx) {
         // it. Record the allocation so branch replay does the same work.
         (void)txn.create(*result.material);
     }
-    auto placed = putTake(s, txn, result);
+    auto placed = putTake(s, txn, result, host.history().merged() != nullptr);
     if (!placed) return placed.error();
     const auto item = *placed;
     const auto tk = *txn.get<model::Item>(item)->activeTake;
@@ -267,7 +267,7 @@ Result<Performance> stageTake(Request& work, const music::Program& program,
     return output;
 }
 
-Result<Id> putTake(const model::Session& s, model::EditTxn& tx, const Commit& result) {
+Result<Id> putTake(const model::Session& s, model::EditTxn& tx, const Commit& result, bool merged) {
     // Replay can combine an independent move or detach with this new take.
     // The strict snapshot check belongs to the action, before publication.
     const auto* oldItem = result.item ? s.items.find(*result.item) : nullptr;
@@ -284,6 +284,7 @@ Result<Id> putTake(const model::Session& s, model::EditTxn& tx, const Commit& re
     if (result.playedHash && (!result.basisHash || !result.midi || !result.midi->musicBase))
         return invalid();
     model::Take take;
+    bool clone = result.processing && !result.processing->objects.empty();
     if (result.previous) {
         const auto* previous = s.takes.find(*result.previous);
         if (!previous || !previous->source) return invalid();
@@ -295,10 +296,14 @@ Result<Id> putTake(const model::Session& s, model::EditTxn& tx, const Commit& re
                 return Error("music.stale", "the previous MIDI performance has changed", "/item",
                              "compare the two performances before choosing the active take");
         }
-        if (result.processing && processing(s, *result.previous) != *result.processing)
+        const bool sameKind =
+            (previous->source->kind == model::Kind::Media) == result.audio.has_value();
+        if (result.processing && !(merged && sameKind) &&
+            processing(s, *result.previous) != *result.processing)
             return Error("music.stale", "the take's effects or envelopes have changed", "/item",
                          "check the active take's processing before revising it");
-        if ((previous->source->kind == model::Kind::Media) == result.audio.has_value()) {
+        clone |= result.processing && merged && sameKind;
+        if (sameKind) {
             // Preserve how the source is read. The private processing
             // chain is cloned below. Analysis and what it is warped with
             // belong to this particular recording.
@@ -315,7 +320,7 @@ Result<Id> putTake(const model::Session& s, model::EditTxn& tx, const Commit& re
                         take.stretchMarkers[i].sourcePos = (*result.anchors)[i];
                 }
             }
-        } else if (result.processing && !result.processing->objects.empty())
+        } else if (clone)
             return invalid();
         else if (previous->startOffset != 0 || !previous->stretchMarkers.empty())
             return Error("music.kind", "a trimmed or warped take cannot change source type",
@@ -341,7 +346,6 @@ Result<Id> putTake(const model::Session& s, model::EditTxn& tx, const Commit& re
         take.source = tx.create(midi);
     }
     Id tk;
-    const bool clone = result.processing && !result.processing->objects.empty();
     if (clone) {
         auto copy = copyTake(s, tx, *result.previous, std::move(take));
         if (!copy) return copy.error();

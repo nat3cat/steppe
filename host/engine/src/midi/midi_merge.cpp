@@ -304,7 +304,8 @@ class MidiMerger {
         model::Take result = take(heard_);
         result.music.reset();  // the merged notes have several sources
         result.rackCapture.reset();
-        result.source = txn_.create(model::MidiSource{std::move(merged), false});
+        result.source =
+            txn_.create(model::MidiSource{std::move(merged), false}, take(heard_).source);
         result.startOffset = leadIn_;
         result.playrate = 1;
         // Without a follow the notes sit at places the old context did not describe.

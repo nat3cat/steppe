@@ -95,9 +95,9 @@ SourceLocation sourceLocation(const Request& work, const music::Score& score, do
 std::function<double(double)> scoreClock(const Request& work, const music::Score& score,
                                          std::optional<int> event);
 
-// Branch replay pairs copied objects by creation order. Guard that
-// order and the plug-in identity, while allowing a newer setting on
-// the same knob to follow its take.
+// What of the previous take a new one copies. While a performance is
+// made, a newer setting on the same knob may follow its take, but no
+// other plug-in or envelope: TakeState::index counts on the order.
 struct Processing {
     std::vector<Id> objects;
     std::vector<std::string> plugins;
@@ -144,7 +144,10 @@ struct Performance {
 std::size_t publicationMemory(std::int64_t frames);
 Result<Performance> stageTake(Request& work, const music::Program& program,
                               const std::function<bool()>& cancelled);
-Result<Id> putTake(const model::Session& session, model::EditTxn& txn, const Commit& result);
+// `merged`: a branch did it, and the previous take may have other effects and envelopes here. The
+// new one gets a copy of those.
+Result<Id> putTake(const model::Session& session, model::EditTxn& txn, const Commit& result,
+                   bool merged = false);
 
 json::Value keyboardInfo(const music::Keyboard& keyboard);
 struct Live {

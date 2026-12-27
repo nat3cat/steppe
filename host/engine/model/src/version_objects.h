@@ -45,6 +45,13 @@ bool chosenWhereMade(const std::string& field);
 // Whether a command's arguments name an object.
 bool names(const json::Value& args, const std::string& id);
 
+// Every ID in a command's arguments, also that of a module in the name of its port.
+std::set<Id> idsIn(const json::Value& args);
+
+// Said of an object of a branch that has absent() as its name on the target.
+inline constexpr std::string_view kNotCopied =
+    " of its branch, a copy of something that is not here";
+
 // What `id` is called by `names`, which has only what changes its name.
 Id named(Id id, const std::map<Id, Id>& names);
 // `inner`, then `outer`.

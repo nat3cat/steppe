@@ -6,6 +6,7 @@
 #include <concepts>
 #include <utility>
 
+#include "replayed_names.h"
 #include "supple/model/schemas.h"
 #include "version_objects.h"
 
@@ -60,7 +61,10 @@ class TakenOver {
         for (const auto& [hash, blob] : after_.blobs)
             if (!before_.blobs.contains(hash)) txn_.putBlob(hash, blob);
         std::vector<Id> added;
-        for (const Id there : step_.created) add(there, added);
+        for (const Id there : step_.created)
+            created_.push_back(isAbsent(there) ? there : add(there, added));
+        for (const auto& [there, of] : extrasOf(step_))
+            created_.of.emplace(add(there, added), called(remap_, of));
         // Once all of them have a name here, for they name each other.
         for (const Id there : added)
             SUPPLE_TRY(change(there, withTargetIds(after_, there, remap_)));
@@ -71,7 +75,7 @@ class TakenOver {
         if (size_) placeModules(added);
         Replayed out;
         out.changes = txn_.changes();
-        out.created = txn_.created();
+        out.created = std::move(created_);
         auto session = txn_.commit(EditTxn::Source::Command);
         if (!session) return std::move(session).error();
         out.session = std::move(*session);
@@ -81,10 +85,11 @@ class TakenOver {
   private:
     Id here(Id there) const { return called(remap_, there); }
 
-    void add(Id there, std::vector<Id>& added) {
+    Id add(Id there, std::vector<Id>& added) {
+        Id made;
         withCollection(after_, there.kind, [&]<class T>(const IdMap<T>& map) {
             const T* object = map.find(there);
-            const Id here = txn_.create(object ? T(*object) : T());
+            const Id here = made = txn_.create(object ? T(*object) : T());
             if (here != there)
                 remap_[there] = here;
             else
@@ -94,6 +99,7 @@ class TakenOver {
             else  // the step removed it again
                 txn_.remove<T>(here);
         });
+        return made;
     }
 
     json::Value objectHere(Id here) const {
@@ -212,6 +218,7 @@ class TakenOver {
     EditTxn txn_;
     Remap& remap_;
     const ModuleSize& size_;
+    Created created_;  // as StepNames::created()
 };
 
 }  // namespace

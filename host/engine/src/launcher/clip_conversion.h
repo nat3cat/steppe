@@ -110,8 +110,7 @@ void nameItemFromClip(model::EditTxn& t, const model::Clip& clip, const model::I
 // no fade), else as one item per pass, the last cut at the span's end. Takes are
 // copied as for item.add {clip}. The items laid, in order.
 Result<std::vector<model::Id>> layClipOnTimeline(model::EditTxn& t, const model::Session& s,
-                                                 const model::Clip& clip, double startBeat,
-                                                 double endBeat, bool pooled,
-                                                 const std::string& path);
+                                                 model::Id clip, double startBeat, double endBeat,
+                                                 bool pooled, const std::string& path);
 
 }  // namespace supple::engine
