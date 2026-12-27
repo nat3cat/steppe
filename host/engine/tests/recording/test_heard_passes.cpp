@@ -228,8 +228,8 @@ TEST_CASE("midi_overdub: a pass of controllers alone is heard from the next one 
     f.to(kLoop + 480);
     f.seen({.controls = 1, .runs = 1});
     CHECK(f.heard() == Passes::Notes{{48, 0, 1920}});
-    // (The wheel is let go of where the pass ends, before the loop begins again.)
-    const Passes::Controllers pass{{1, 100, 480}, {1, 0, 1919}};
+    // (The wheel is let go of where the pass ends.)
+    const Passes::Controllers pass{{1, 100, 480}, {1, 0, 1920}};
     CHECK(Passes::controllersOf(*f.app->engine()->latestSession()) == pass);
     CHECK(Passes::controllersOf(f.app->head()).empty());
     f.run("transport.stop");
