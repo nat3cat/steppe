@@ -62,6 +62,14 @@ struct Renumbering : gui::test::UiDriver {
     explicit operator bool() const { return static_cast<bool>(a); }
 
     void merge() { renumbered = a.exec("branch.merge", R"({"from":"idea"})")["renumbered"]; }
+    // As a client's command or a click in the history does it: no window has heard of it yet.
+    json::Value unheard(const std::string& command, json::Value args) {
+        return requireValue(a->dispatcher.execute(
+            {command, std::move(args), {cmd::Origin::Type::Test, "ids", {}}}));
+    }
+    void mergeUnheard() {
+        renumbered = unheard("branch.merge", json::Value::object({{"from", "idea"}}))["renumbered"];
+    }
     // What the object that was called so when the branches were made is called now.
     model::Id now(const std::string& was) const {
         const auto* to = renumbered.find(was);
@@ -894,6 +902,54 @@ TEST_CASE("the knob of the send touched last moves that send") {
     CHECK(level(f.now("sd_2")) < before);
 }
 
+TEST_CASE("a controller heard right after a merge moves the track that is selected") {
+    Renumbering f;
+    if (!f) return;
+    auto& controls = f.a->actions.controls();
+    gui::ActionControl binding;
+    binding.action = "control.track.volume";
+    binding.control = {model::ControlKind::Cc, 1, 31, ""};
+    binding.mode = model::ControlMode::Relative1;
+    controls.map().bind(binding);
+    f.a->selection.selectTracks({id("tr_2")});
+    f.a.frame();
+    f.mergeUnheard();
+    const auto level = [&](model::Id track) { return f.head().tracks.find(track)->volumeDb; };
+    const double keys = level(f.now("tr_2")), idea = level(id("tr_2"));
+    engine::EngineApp::ControlEvent down;
+    down.midi.bytes[0] = 0xb0;
+    down.midi.bytes[1] = 31;
+    down.midi.bytes[2] = 126;  // two steps
+    f.a->app->onControl({down});
+    f.a.frame();
+    CHECK(level(id("tr_2")) == idea);
+    CHECK(level(f.now("tr_2")) < keys);
+}
+
+TEST_CASE("a click that waited while a merge ran leaves what has its item's id alone") {
+    Renumbering f([](Renumbering& r) {
+        if (r.trackName(id("tr_2")) == "Keys")
+            r.a.exec("item.set", R"({"item":"it_1","position":16})");
+    });
+    if (!f) return;
+    auto& view = f.a->arrange();
+    view.setLauncherShown(false);  // it grows by the branch's scene, and the lanes move
+    f.a.frame();
+    const auto place = [&](const char* item) {
+        const auto& it = *f.head().items.find(id(item));
+        return Renumbering::centre(
+            view.lanes().itemRect(*view.trackLayout().indexOf(it.track), it));
+    };
+    const ui::Point keys = place("it_1");
+    f.click(keys);
+    REQUIRE(f.a->selection.items() == std::vector{id("it_1")});
+    f.mergeUnheard();
+    f.a->loop.beforeInput();
+    f.click(keys);  // Idea is there now, and has its item elsewhere
+    REQUIRE(place("it_1").x < keys.x);
+    CHECK(f.a->selection.items().empty());
+}
+
 TEST_CASE("an audio edit that waited for its item's hits leaves another item alone") {
     // The same file on both branches: only the track, and that Idea's hits are known, tell the
     // items apart.
@@ -914,16 +970,12 @@ TEST_CASE("an audio edit that waited for its item's hits leaves another item alo
         r.a.exec("job.wait", json::writeCompact(job));
     });
     if (!f) return;
-    const auto execute = [&](const std::string& command, json::Value args) {
-        return requireValue(f.a->dispatcher.execute(
-            {command, std::move(args), {cmd::Origin::Type::Test, "ids", {}}}));
-    };
     f.a->audioEdit.run({audio}, "slice", .25);
     // The hits are known and the ids others before the window hears of either.
-    const json::Value jobs = execute("job.list", json::Value::object())["jobs"];
+    const json::Value jobs = f.unheard("job.list", json::Value::object())["jobs"];
     REQUIRE(jobs.size() > 0);
-    execute("job.wait", json::Value::object({{"job", *jobs.asArray().back().find("job")}}));
-    f.renumbered = execute("branch.merge", json::Value::object({{"from", "idea"}}))["renumbered"];
+    f.unheard("job.wait", json::Value::object({{"job", *jobs.asArray().back().find("job")}}));
+    f.mergeUnheard();
     f.finish();
     CHECK(f.items(id("tr_2")) == 2);
     CHECK(f.items(f.now("tr_2")) == 2);

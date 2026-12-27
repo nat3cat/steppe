@@ -1043,7 +1043,8 @@ TEST_CASE("what is selected and open stays with its objects when a merge gives t
     REQUIRE(a->fx.open(id("tr_2")));
     a->fx.press(id("fx_2"), 0);
     REQUIRE(a->editors.open(id("fx_2")));
-    REQUIRE(a->music.create(id("tr_2"), 4, 4));
+    REQUIRE(a->music.create(id("tr_1"), 4, 4));
+    REQUIRE(a->music.create(id("tr_2"), 4, 4));  // one in place of the other, with no edit between
     const auto target = [&] { return a->musicPanel.root().find("music.target")->valueText(); };
     a->racks.open(id("rk_1"));
     a.frame();

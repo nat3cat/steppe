@@ -648,6 +648,7 @@ void Application::joinSettings() {
 // and the windows.
 void Application::joinLearn() {
     app->onControl = [this](const std::vector<engine::EngineApp::ControlEvent>& events) {
+        loop.beforeInput();
         actions.controls().hear(events);
     };
     app->learnGate = [this](model::Id id, const model::ParamLearn& learn) {
@@ -667,8 +668,10 @@ void Application::joinLoop() {
                    return panel->isOpen() && panel->root().captures();
                });
     };
+    // Events wait while a merge runs. The pointer is then on a picture whose ids are other
+    // objects' by now, so the windows show the project as it is before one reaches them.
     loop.beforeInput = [this] {
-        commands.heldIds().check();
+        if (commands.heldIds().check()) loop.sync(false);
         fx.syncProject();
     };
     loop.onEvent = [this](const SDL_Event& event) { return windowEvent(event); };

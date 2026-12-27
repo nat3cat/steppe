@@ -28,7 +28,7 @@ class NotedIds {
     bool moved();
     // What is noted from here on is of the head.
     void restart() {
-        kept_.reset();
+        project_ = ~std::uint64_t{0};
         (void)moved();
     }
     // What the object is called now. None for one that isn't here while something else has its id.
@@ -59,8 +59,8 @@ class HeldIds {
     // Calls `follow` when ids have moved, for as long as the caller keeps what it is given. What
     // is held is to be renamed first: a field that loses the focus then writes to its object.
     [[nodiscard]] std::shared_ptr<void> add(Follow follow);
-    // Before anything that is held is used: each pass and each event.
-    void check();
+    // Before anything that is held is used: each pass and each event. True when ids had moved.
+    bool check();
 
   private:
     NotedIds ids_;

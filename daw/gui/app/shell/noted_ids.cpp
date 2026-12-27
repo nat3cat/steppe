@@ -44,13 +44,14 @@ std::shared_ptr<void> HeldIds::add(Follow follow) {
     return held;
 }
 
-void HeldIds::check() {
-    if (!ids_.moved()) return;
+bool HeldIds::check() {
+    if (!ids_.moved()) return false;
     std::erase_if(followers_, [](const auto& follower) { return follower.expired(); });
     // One may close another, or write what was typed in it.
     const auto followers = followers_;
     for (const auto& follower : followers)
         if (const auto follow = follower.lock()) (*follow)(ids_);
+    return true;
 }
 
 namespace {
