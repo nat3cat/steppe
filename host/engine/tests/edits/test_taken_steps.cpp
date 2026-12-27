@@ -240,6 +240,26 @@ TEST_CASE("modules that a branch pasted lie beside those that main has put there
         }
 }
 
+TEST_CASE("a vocoder that an older branch added before the synth is merged there") {
+    for (const bool older : {true, false}) {
+        CAPTURE(older);
+        Taken h;
+        h.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.sine"})");
+        h.branch();
+        h.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.heard-gain","index":0})");
+        h.saved(older, [](json::Value& song) {
+            saved_song::forEachStep(song, "fx.add",
+                                    [](json::Value& args) { args.asObject().erase("index"); });
+        });
+        h.main();
+        h.run("track.set", R"({"track":"tr_1","name":"Main went on"})");
+        h.merge();
+        const auto& chain = h.app->head().tracks.find(Id{Kind::Track, 1})->chain;
+        const Id synth{Kind::Fx, 1}, vocoder{Kind::Fx, 2};
+        CHECK(chain == (older ? std::vector<Id>{vocoder, synth} : std::vector<Id>{synth, vocoder}));
+    }
+}
+
 TEST_CASE("knobs that an older branch drew are merged as they are there") {
     Taken h;
     h.run("rack.add", R"({"track":"tr_1"})");

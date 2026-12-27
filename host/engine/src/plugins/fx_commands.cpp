@@ -80,21 +80,28 @@ schema::Schema<FxRef> fxRefSchema() {
 }
 
 // Where a plug-in goes in a track's chain when the caller does not say:
-// a note effect to the front, an instrument after the note effects there, and
-// anything else to the end (none).
+// a note effect to the front, an instrument after the note effects there, one
+// that sound goes into (a vocoder) right after the last instrument, which it
+// would not hear from before it, and anything else to the end (none).
 std::optional<std::int64_t> playingPlace(EngineApp& app, const model::Session& s, Id track,
-                                         const host::PluginInfo& plugin) {
+                                         const host::PluginInfo& plugin,
+                                         const model::FxInstance& added) {
     const auto noteEffect = [](const host::PluginInfo& p) {
         return std::find(p.features.begin(), p.features.end(), CLAP_PLUGIN_FEATURE_NOTE_EFFECT) !=
                p.features.end();
     };
     if (noteEffect(plugin)) return 0;
     if (!plugin.instrument) return {};
-    std::int64_t at = 0;
+    const model::RecordedTxn* step = app.history().replayed();
+    const auto ports = app.fx().ports({}, added);
+    const bool hears = (!step || model::valuesAsNow(step->minor)) && ports && ports->in > 0;
+    std::int64_t at = 0, behind = 0;
+    bool leading = true;  // only note effects so far
     for (const Id fx : s.tracks.find(track)->chain) {
+        ++behind;
         const auto known = app.plugins().find(s.fx.find(fx)->plugin.id);
-        if (!known || !noteEffect(*known)) break;
-        ++at;
+        leading = leading && known && noteEffect(*known);
+        if (leading || (hears && known && known->instrument)) at = behind;
     }
     return at;
 }
@@ -172,9 +179,9 @@ Result<FxAddResult> fxAdd(const FxAddArgs& a, Context& ctx) {
         fx.pins.out = auxiliaryPins(app, fx, std::max(s.tracks.find(chain->owner)->channels, 2));
         if (!fx.pins.out.empty()) channels = *std::ranges::max_element(fx.pins.out);
     }
+    const auto index = main && !a.index ? playingPlace(app, s, chain->owner, *info, fx) : a.index;
     model::EditTxn& t = app.txn();
     const Id id = t.create(std::move(fx));
-    const auto index = main && !a.index ? playingPlace(app, s, chain->owner, *info) : a.index;
     SUPPLE_TRY(model::insertFx(t, *chain, id, index));
     if (channels)
         t.modify<model::Track>(chain->owner, [&](model::Track& tr) { tr.channels = channels; });
@@ -198,7 +205,8 @@ void addFxAdd(cmd::Registry& registry) {
         "pins.out sends each output there; route.matrix lists them and route.add "
         "{channels: {from: [3, 4]}} sends one to a buss. Without index, a note effect "
         "(an arpeggiator) goes to the front of the track's chain, ahead of what it plays, and "
-        "an instrument after the note effects there.";
+        "an instrument after the note effects there, or after the last instrument if it "
+        "takes audio in (a vocoder).";
     c.tags = {"fx"};
     c.args = fxAddSchema();
     c.result = schema::object<FxAddResult>("fx_add")

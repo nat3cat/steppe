@@ -578,6 +578,29 @@ TEST_CASE_FIXTURE(Commands, "MIDI bus: fx.set chooses a note-output plug-in's re
     CHECK(app->head().fx.find(id)->midiOutput == model::MidiOutputMode::Replace);
 }
 
+TEST_CASE_FIXTURE(Commands, "an instrument that sound goes into is put where it hears the others") {
+    run(bus, "track.add", R"({"name":"Vocoded"})");
+    const auto add = [&](const char* plugin) {
+        run(bus, "fx.add",
+            R"({"track":"tr_1","plugin":"com.suppleaudio.test.)" + std::string(plugin) + R"("})");
+    };
+    const auto chain = [&] {
+        std::vector<std::uint32_t> out;
+        for (const auto& fx : app->head().tracks.find(*model::Id::parse("tr_1"))->chain)
+            out.push_back(fx.n);
+        return out;
+    };
+    add("gain");
+    add("heard-gain");  // it hears the track's items
+    CHECK(chain() == std::vector<std::uint32_t>{2, 1});
+    run(bus, "history.undo", "{}");
+    add("sine");
+    add("note-echo");
+    add("heard-gain");
+    // After the instrument, and the effects stay on what comes out.
+    CHECK(chain() == std::vector<std::uint32_t>{4, 3, 5, 1});
+}
+
 TEST_CASE_FIXTURE(Commands,
                   "MIDI bus: track.set chain_midi turns a chain's bus off and on, with templates") {
     run(bus, "track.add", R"({"name":"Layers"})");
