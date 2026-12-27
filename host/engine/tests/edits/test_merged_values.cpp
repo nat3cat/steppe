@@ -272,3 +272,20 @@ TEST_CASE("a step is merged alike whichever way it takes") {
         CHECK(h.start(2) == 8);
     }
 }
+
+TEST_CASE(
+    "main gets the levels that a branch has, though a group that it took over came first on main") {
+    Values h;
+    h.run("track.add");
+    h.branch();
+    h.run("track.set", R"({"track":"tr_1","volume_db":-6})");
+    h.on("main");
+    h.run("group.add", kLinkedVolume);
+    h.into("main", "idea");
+    REQUIRE(h.track(2, "idea").volumeDb == 0);
+    h.run("track.set", R"({"track":"tr_2","name":"Main went on"})");
+    h.merge();
+    CHECK(h.track(1).volumeDb == -6);
+    CHECK(h.track(2).volumeDb == 0);
+    CHECK(h.track(2).name == "Main went on");
+}

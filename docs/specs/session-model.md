@@ -380,6 +380,9 @@ items nor its channels past the pair from there
 that a step of an older one placed stays where the branch has it, while the rest of the rack is as it was there, and a
 cable that was made without an amount keeps the one it got.
 
+**What the program chose for a new object is not a change**: a free place for a rack module, a track's name and color.
+It may be otherwise where the step runs again, and a later step that sets it does so there.
+
 A conflict stops the merge and leaves the target as it was.
 
 **Branches can be merged in any order and as often as one likes, and have every step once.** A step that ran again says
