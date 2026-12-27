@@ -186,6 +186,60 @@ TEST_CASE("a note longer than the clip's loop sounds through every pass") {
     CHECK(clip[0][std::size_t(10 * kBeat)] == 0);
 }
 
+TEST_CASE("each pass of a clip's loop presses the notes that it strikes") {
+    // A note that began before the loop's window is pressed in every pass where the content presses
+    // it, also with another note of its key behind it.
+    struct Case {
+        const char* what;
+        model::ClipLoop loop;
+        std::vector<midi::Note> notes;
+        std::vector<midi::Control> presses;
+        // Of one pass, from its start.
+        std::vector<midi::Note> passNotes;
+        std::vector<midi::Control> passPresses;
+    };
+    const auto press = [](std::int64_t tick, int value) {
+        return midi::Control{tick, Kind::PolyPressure, 0, 60, value};
+    };
+    const Case cases[] = {{"a long note",
+                           {true, 2, 1},
+                           {{0, 3840, 0, 60, 100, 0}},
+                           {press(2400, 55), press(2640, 0)},
+                           {{0, 960, 0, 60, 100, 0}},
+                           {press(480, 55), press(720, 0)}},
+                          {"pressed before the window",
+                           {true, 1, 2},
+                           {{0, 2400, 0, 60, 100, 0}, {2496, 384, 0, 60, 90, 0}},
+                           {press(480, 55)},
+                           {{0, 1440, 0, 60, 100, 0}, {1536, 384, 0, 60, 90, 0}},
+                           {press(0, 55)}}};
+    for (const Case& c : cases) {
+        INFO(std::string(c.what));
+        midi::Sequence seq = content();
+        seq.notes = c.notes;
+        seq.controls = c.presses;
+        Project p;
+        addClip(p, {"", 4, c.loop}, seq);
+        const auto pass = std::llround(c.loop.length * 960);
+        seq.notes.clear();
+        seq.controls.clear();
+        for (std::int64_t at = 0; at < 3840; at += pass) {
+            for (midi::Note n : c.passNotes) {
+                n.start += at;
+                seq.notes.push_back(n);
+            }
+            for (midi::Control x : c.passPresses) {
+                x.tick += at;
+                seq.controls.push_back(x);
+            }
+        }
+        seq.canonicalize();
+        Project written;
+        addClip(written, {"", 4}, seq);
+        CHECK(apart(sounds(p, 14, played(4, 12)), sounds(written, 14, played(4, 12)), 0, 12) == 12);
+    }
+}
+
 TEST_CASE("an audio clip that loops its content from inside it sounds as its item") {
     // One second from its middle on, around its end, at unity and under a playrate; as a plan reads
     // it from memory and from a disk.

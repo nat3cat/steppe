@@ -62,7 +62,8 @@ std::vector<ClipControl> clipControls(const model::Session& s, const model::Clip
     for (const PlayedControl& p : played) {
         if (p.item >= count) continue;
         const bool first = periods > 1 && p.item == 0 && p.moves == Moves::Held;
-        out.push_back({p.beat, p.control, p.moves, first && !setAgain(p.control)});
+        out.push_back(
+            {p.beat, p.control, p.moves, first && !setAgain(p.control), static_cast<int>(p.item)});
     }
     return out;
 }

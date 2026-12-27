@@ -17,6 +17,8 @@ struct ClipControl {
     Moves moves = Moves::Own;
     // Only the clip's first period plays it: a later one finds it set by the one before.
     bool firstPeriod = false;
+    // Of a clip that repeats a part of its content, the pass it comes in (model::ClipWindow).
+    int pass = 0;
 };
 
 // What `take`, whose notes are `seq`, moves in a period of `clip`, in playing order: as the items

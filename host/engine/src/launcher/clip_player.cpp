@@ -77,7 +77,9 @@ void midiEvents(ClipPlayer& pl, const Session& s, const model::Clip& clip, Id cl
                             a.event.key = n.pitch;
                             a.event.noteId = nextId++;
                             a.event.velocity = model::noteStrength(n.velocity, gain);
-                            struck.add(n.channel, n.pitch, begins, pl.events.size());
+                            // (A content that repeats as a whole is one item, all its passes.)
+                            struck.add(n.channel, n.pitch, begins, pl.events.size(),
+                                       window.begins ? 0 : pass);
                             pl.events.push_back(a);
                             ClipEvent b = a;
                             b.sourceRow = 0;
@@ -95,7 +97,7 @@ void midiEvents(ClipPlayer& pl, const Session& s, const model::Clip& clip, Id cl
         ev.withOnset = c.moves == Moves::OnNotes;
         ev.firstPeriod = c.firstPeriod;
         if (c.control.kind == midi::ControlKind::PolyPressure) {
-            if (const auto note = struck.at(c.control.channel, c.control.number, c.beat)) {
+            if (const auto note = struck.at(c.control.channel, c.control.number, c.beat, c.pass)) {
                 const ClipEvent& of = pl.events[*note];
                 ev.begins = of.begins;
                 ev.context = of.context;
