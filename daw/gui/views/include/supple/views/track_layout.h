@@ -18,6 +18,7 @@
 #include "supple/model/take_owner.h"
 #include "supple/views/automated_controls.h"
 #include "supple/views/envelope_lane.h"
+#include "supple/views/selection.h"
 #include "supple/views/tcp_geometry.h"
 
 namespace supple::views {
@@ -136,6 +137,8 @@ class TrackLayout {
     bool takesExpanded(model::Id item) const { return expanded_.contains(item); }
     const std::set<model::Id>& expandedItems() const { return expanded_; }
     void clearTakesExpanded();
+    // The heights and the spread items of a session with other ids, to show() next.
+    void rename(const Selection::Renamed& now);
     float heightOf(std::size_t row) const { return rowHeights_[row]; }
     float yOf(std::size_t row) const { return yOffsets_[row]; }  // content space
     std::optional<std::size_t> rowAt(float y) const;             // content space

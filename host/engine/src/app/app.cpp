@@ -285,6 +285,7 @@ void EngineApp::headMoved(HeadMove move) {
         automation_.restartPass();
         edits_.headJumped();
     }
+    if (move != HeadMove::Project) captures_.headMoved();
     // What an edit gives an effect is what it gets, whatever a plug-in made of the same state once.
     if (move == HeadMove::Edit && !observedFx_.sameStorage(head().fx))
         for (const auto& e : head().fx) {
@@ -296,6 +297,38 @@ void EngineApp::headMoved(HeadMove move) {
     emit("session.changed",
          json::Value::object({{"version", head().version}, {"branch", versions().branch()}}));
     headChanged();
+}
+
+void EngineApp::lineChanged(const model::Session& before) {
+    if (versions().sameIds(before.version)) return;
+    const auto ids = versions().correspondence(before.version);
+    returnRenamed(ids);
+    const auto now = [&](Id id) { return ids.now(head(), id); };
+    for (const auto& fx : before.fx)
+        if (now(fx.id) != fx.id) {
+            edits_.forget(fx.id);
+            failures_.forget(fx.id);
+        }
+    pool_->renamed(head(), now);
+}
+
+// What was launched is played by its ids. Where these name something else from now on, its track
+// goes back to the arrangement, so that no other track goes on with a clip nobody launched there.
+void EngineApp::returnRenamed(const model::VersionStore::Correspondence& ids) {
+    if (!engine()) return;
+    std::vector<LaunchRequest> back;
+    for (const TrackLaunch& launch : engine()->launchState()) {
+        const bool clip =
+            launch.plays == TrackLaunch::Plays::Clip || launch.plays == TrackLaunch::Plays::Held;
+        if (!clip && launch.plays != TrackLaunch::Plays::Stopped && !launch.queued) continue;
+        const auto moved = [&](Id id) { return ids.now(head(), id) != id; };
+        if (moved(launch.track) || (clip && moved(launch.clip)) ||
+            (launch.queued && launch.queued->request.action == LaunchLogEntry::Action::Clip &&
+             moved(launch.queued->request.clip)))
+            back.push_back({launch.track, LaunchLogEntry::Action::Arrangement, {}, {}});
+    }
+    for (const LaunchRequest& request : back)
+        (void)engine()->launch(std::span(&request, 1), model::LaunchQuantize::None);
 }
 
 void EngineApp::log(cmd::LogRecord record) {

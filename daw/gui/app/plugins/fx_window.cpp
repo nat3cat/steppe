@@ -337,6 +337,7 @@ std::string FxWindow::nameOf(model::Id fx) const { return views::objectName(app_
 void FxWindow::tick() {
     const bool replaced = app_.projectGeneration() != projectGeneration_;
     if (replaced) projectReplaced();
+    if (ids_.moved()) idsMoved();
     followPlugins();
     mainBrowser_->tick();
     sideBrowser_->tick();
@@ -371,6 +372,25 @@ void FxWindow::projectReplaced() {
     chainPrompt_->dismiss();
     presetPrompt_->dismiss();
     root().releaseWithin(page_);
+}
+
+void FxWindow::idsMoved() {
+    followed_ = app_.head().fx;
+    latency_.clear();
+    ports_.clear();
+    ids_.follow(track_);
+    ids_.follow(selected_);
+    ids_.follow(anchor_);
+    ids_.follow(picked_);
+    ids_.follow(take_);
+    gesture_.clear();
+    touchedSerial_ = ~std::uint64_t{0};  // the last touched parameter's name
+    if (!page_) return;
+    root().closeMenus();
+    if (!ids_.now(presetFx_)) presetPrompt_->dismiss();
+    ids_.follow(presetFx_);
+    root().releaseWithin(page_);
+    refresh();
 }
 
 void FxWindow::showTouched() {

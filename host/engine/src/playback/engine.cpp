@@ -97,6 +97,9 @@ void Engine::setRecordingMasters(std::vector<RecordingMaster> masters) {
     impl_->setRecordingMasters(std::move(masters));
 }
 void Engine::setReplacedItems(ReplacedItems items) { impl_->setReplacedItems(std::move(items)); }
+void Engine::setRecordedTracks(std::optional<std::vector<RecordedTrack>> tracks) {
+    impl_->setRecordedTracks(std::move(tracks));
+}
 Status Engine::startRecording(std::vector<RecordTarget> targets, RecordedPunch punch) {
     return impl_->startRecording(std::move(targets), punch);
 }
@@ -155,6 +158,7 @@ Status Engine::captureLaunches(bool on, std::optional<model::LaunchQuantize> qua
     return impl_->launcher().capture().set(on, quantize);
 }
 std::optional<LaunchCapture> Engine::launchCapture() { return impl_->launcher().capture().read(); }
+std::set<std::uint64_t> Engine::launchVersions() { return impl_->launcher().versions(); }
 bool Engine::launchCapturing() const { return impl_->launcher().capture().on(); }
 bool Engine::launchesUnlogged() const { return impl_->launcher().unlogged(); }
 void Engine::markCaptureCommitted(std::uint64_t version) {

@@ -22,6 +22,7 @@
 #include "mixer/routing_model.h"
 #include "panels/floating_panel.h"
 #include "shell/app_actions.h"
+#include "shell/noted_ids.h"
 #include "shell/ui_commands.h"
 #include "supple/ui/controls.h"
 #include "supple/ui/popup.h"
@@ -157,6 +158,8 @@ class RoutingMatrix {
     MatrixModel model_;
     std::set<std::string> audioSplits_;  // the signals shown as an L and an R
     // What the model was read at.
+    NotedIds ids_{app_};
+    void idsMoved();  // the objects have other ids now
     std::uint64_t version_ = 0;
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
     std::uint64_t midiPreferencesRevision_ = 0;

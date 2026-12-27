@@ -465,14 +465,16 @@ Status prepareStages(Plan& p, const Session& s) {
         if (n.rack) prepareRackLatencies(n, s);
         sizeNodeBuffers(n, block);
         sizeSteps(n);
+        if (!n.recordedAs) continue;
         if (!n.inputChain.empty() && !n.recordInputs.empty()) {
-            ProcessedInput in{n.id, {n.inputBuf.l.data(), n.inputBuf.r.data()}, n.inputLatency};
+            ProcessedInput in{
+                *n.recordedAs, {n.inputBuf.l.data(), n.inputBuf.r.data()}, n.inputLatency};
             for (const auto& buffer : n.inputMore) in.channels.push_back(buffer.data());
             p.processedInputs.push_back(std::move(in));
         }
         if (n.recordRack)
             p.processedInputs.push_back(
-                {n.id, {n.rackInput.l.data(), n.rackInput.r.data()}, n.inputLatency});
+                {*n.recordedAs, {n.rackInput.l.data(), n.rackInput.r.data()}, n.inputLatency});
     }
     for (RecordTap& tap : p.recordTaps) tap.pulled.init(block);
     return okStatus();

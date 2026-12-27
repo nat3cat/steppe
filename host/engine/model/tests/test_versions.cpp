@@ -472,6 +472,24 @@ TEST_CASE("a branch that merged main is merged into main when main went on") {
     }
 }
 
+TEST_CASE("main goes over to a branch that merged it, and learns what is called otherwise there") {
+    Tracks t;
+    REQUIRE(t.vs.createBranch("idea", "main"));
+    t.add("idea", "Idea 1");
+    t.add("main", "Main 1");
+    t.add("main", "Main 2");
+    t.merged("main", "idea");
+    std::map<Id, Id> expected;
+    for (const char* name : {"Main 1", "Main 2"})
+        expected.emplace(*Id::parse(t.id("main", name)), *Id::parse(t.id("idea", name)));
+    const auto out = t.merge("idea", "main");
+    REQUIRE(out.fastForward);
+    CHECK(out.renumbered == expected);
+    for (const auto& [was, is] : expected) CHECK(was != is);
+    t.add("idea", "Idea 2");
+    CHECK(t.merge("idea", "main").renumbered.empty());
+}
+
 TEST_CASE("main is merged into a branch that main merged, when both went on") {
     Tracks t;
     REQUIRE(t.vs.createBranch("idea", "main"));
@@ -570,9 +588,12 @@ TEST_CASE("a branch that changed what it then took over from main keeps main's")
     t.add("main", "Main 1");
     t.set("idea", "Other", "volume_db", -5);
     SUBCASE("in one go") {
+        const auto was = *Id::parse(t.id("main", "Main 1"));
         const auto out = t.merge("idea", "main");
         REQUIRE(out.conflicts.empty());
         CHECK(out.fastForward);  // main has gone over to the branch's line
+        CHECK(out.renumbered == std::map<Id, Id>{{was, *Id::parse(t.id("main", "Main 1"))}});
+        CHECK(was == *Id::parse(t.id("main", "Idea 1")));
         CHECK(t.startedOver == 1);
         CHECK(t.volume("main", "Shared") == -6);
         CHECK(t.volume("main", "Other") == -5);

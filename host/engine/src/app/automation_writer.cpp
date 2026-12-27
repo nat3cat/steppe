@@ -125,6 +125,23 @@ void AutomationWriter::engineStopped() {
                                      why.path, why.hint)));
 }
 
+void AutomationWriter::renumbered(const std::map<Id, Id>& ids) {
+    const auto now = [&](Id id) {
+        const auto it = ids.find(id);
+        return it == ids.end() ? id : it->second;
+    };
+    std::map<Id, Written> pass;
+    for (auto& [id, w] : pass_) {
+        if (w.before) {
+            auto before = std::make_shared<model::Envelope>(*w.before);
+            before->target.object = now(before->target.object);
+            w.before = std::move(before);
+        }
+        pass.emplace(now(id), std::move(w));
+    }
+    pass_ = std::move(pass);
+}
+
 std::function<void()> AutomationWriter::saved() {
     return [this, pass = pass_, start = start_, followed = followed_, under = under_] {
         pass_ = pass;

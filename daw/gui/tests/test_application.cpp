@@ -13,11 +13,14 @@
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
+#include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "app_fixture.h"
@@ -1001,6 +1004,108 @@ TEST_CASE("the track list's heading adds tracks and toggles the mixer, racks, ch
     a->root.pointer(move);
     a.frame();
     CHECK(a->root.find("status")->valueText().find("View: chord row") != std::string::npos);
+}
+
+TEST_CASE("what is selected and open stays with its objects when a merge gives them other ids") {
+    WholeApp a("whole-app", 1500, 1200);
+    if (!a) return;
+    gui::test::installScanned(*a->app, {FIXTURE_CLAP_PATH});
+    a->editors.parentOf = [](const gui::Window&) {
+        return NativeWindow{nativeWindowKind(), 0x1234};  // offscreen none can take a view
+    };
+    const auto id = [](const char* text) { return *model::Id::parse(text); };
+    // The same ids on both branches, for other things.
+    const auto fill = [&](const std::string& name) {
+        a.exec("track.add", R"({"name":")" + name + "\"}");
+        a.exec("item.add", R"({"track":"tr_2","bar":1,"notation":"1: C4:q E4:q G4:h"})");
+        for (int k = 0; k < 2; ++k)
+            a.exec("fx.add", R"({"track":"tr_2","plugin":"com.suppleaudio.test.edge"})");
+        a.exec("env.add", R"({"track":"tr_2","param":"volume","points":[{"beat":0,"value":-3}]})");
+        a.exec("rack.add", R"({"track":"tr_2"})");
+        a.exec("module.add", R"({"rack":"rk_1","type":"lfo"})");
+    };
+    a.exec("track.add", R"({"name":"Both"})");
+    a.exec("branch.create", R"({"name":"empty","switch":false})");
+    a.exec("branch.create", R"({"name":"idea"})");
+    fill("Idea");
+    a.exec("branch.switch", R"({"name":"main"})");
+    fill("Keys");
+    a.exec("branch.merge", R"({"from":"main","into":"idea"})");
+
+    a->selection.selectTracks({id("tr_2")});
+    a->selection.selectItems({id("it_1")});
+    auto& view = a->arrange();
+    view.trackLayout().setTrackHeight(id("tr_2"), 90);
+    const auto& points = a->app->head().envelopes.find(id("en_1"))->points;
+    view.gestures().selectPoints(id("en_1"), points);
+    REQUIRE(a->midi.open("it_1"));
+    a->midi.state().selected = {1};
+    REQUIRE(a->fx.open(id("tr_2")));
+    a->fx.press(id("fx_2"), 0);
+    REQUIRE(a->editors.open(id("fx_2")));
+    REQUIRE(a->music.create(id("tr_2"), 4, 4));
+    const auto target = [&] { return a->musicPanel.root().find("music.target")->valueText(); };
+    a->racks.open(id("rk_1"));
+    a.frame();
+    a->racks.space()->select({id("mo_1")});
+    a->routing.open();
+    const auto cell = [&](const std::string& from) {
+        const auto& model = a->routing.model();
+        const auto row = std::ranges::find(model.sources, from, &gui::MatrixModel::Source::id);
+        const auto col =
+            std::ranges::find(model.destinations, "tr_1", &gui::MatrixModel::Destination::id);
+        REQUIRE(row != model.sources.end());
+        REQUIRE(col != model.destinations.end());
+        return std::pair(static_cast<std::size_t>(row - model.sources.begin()),
+                         static_cast<std::size_t>(col - model.destinations.begin()));
+    };
+    const auto [row, column] = cell("tr_2");
+    REQUIRE(a->routing.clickCell(row, column));
+    a.frame();
+    REQUIRE(a->racks.space()->selection() == std::set{id("mo_1")});
+    REQUIRE(a->fx.selected() == id("fx_2"));
+    const auto shown = target();
+    REQUIRE(shown.find("Keys") != std::string::npos);
+
+    const auto merged = a.exec("branch.merge", R"({"from":"idea"})");
+    a->editors.service();
+    const auto now = [&](const char* was) {
+        const auto* ids = merged.find("renumbered");
+        const auto* to = ids ? ids->find(was) : nullptr;
+        REQUIRE_MESSAGE(to, was);
+        return id(to->asString().c_str());
+    };
+    const auto& head = a->app->head();
+    REQUIRE(head.tracks.find(id("tr_2"))->name == "Idea");
+    REQUIRE(head.tracks.find(now("tr_2"))->name == "Keys");
+    CHECK(a->selection.tracks() == std::vector{now("tr_2")});
+    CHECK(a->selection.items() == std::vector{now("it_1")});
+    CHECK(view.trackLayout().heights() == std::map<model::Id, float>{{now("tr_2"), 90.f}});
+    CHECK(view.gestures().selectedPoints(now("en_1")) == points);
+    CHECK(a->midi.state().item == now("it_1").str());
+    CHECK(a->midi.state().selected == std::set<std::size_t>{1});
+    CHECK(a->fx.track() == now("tr_2"));
+    CHECK(a->fx.selected() == now("fx_2"));
+    CHECK(a->editors.isOpen(now("fx_2")));
+    CHECK_FALSE(a->editors.isOpen(id("fx_2")));
+    CHECK(target() == shown);
+    CHECK(a->racks.rack() == now("rk_1"));
+    REQUIRE(a->racks.space());
+    CHECK(a->racks.space()->selection() == std::set{now("mo_1")});
+    const auto [keys, both] = cell(now("tr_2").str());
+    CHECK(a->routing.isSelected(keys, both));
+    CHECK(a->routing.selectedCells() == 1);
+
+    // A branch without any of it.
+    a.exec("branch.switch", R"({"name":"empty"})");
+    a->editors.service();
+    CHECK(a->selection.tracks().empty());
+    CHECK(a->selection.items().empty());
+    CHECK_FALSE(a->midi.isOpen());
+    CHECK(a->fx.selected().n == 0);
+    CHECK_FALSE(a->editors.isOpen(now("fx_2")));
+    CHECK(target() == "Changed");
+    CHECK_FALSE(a->routing.selectedCells());
 }
 
 TEST_CASE("a hidden arrangement leaves no selection outline on the mixer after a resize") {

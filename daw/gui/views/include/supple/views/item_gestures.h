@@ -22,6 +22,7 @@
 #include "supple/ui/geometry.h"
 #include "supple/views/envelope_edit.h"
 #include "supple/views/mouse_map.h"
+#include "supple/views/selection.h"
 
 namespace supple::ui {
 class Root;
@@ -243,6 +244,7 @@ class ItemGestures {
     void selectAllPoints(model::Id env);
     void togglePoint(model::Id env, const model::EnvPoint& point);  // in or out
     void clearPoints();
+    void renamePoints(const Selection::Renamed& now);  // selected and copied ones
     // A marquee took items and points: a drag of an item, the clipboard keys and Delete
     // (deleteAll) take both.
     bool mixedSelection() const { return mixed_ && !selection().empty() && !pointSel_.empty(); }

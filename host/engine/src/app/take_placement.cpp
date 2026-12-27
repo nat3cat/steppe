@@ -485,17 +485,24 @@ RecordedInfo notPlaced(const model::Session& s, const RecordedTake& r) {
     RecordedInfo info;
     info.warnings = recordingWarnings(r);
     const std::string id = r.track.str(), file = r.file.string();
-    const bool frozen = s.tracks.contains(r.track);
+    const bool frozen = !r.elsewhere && s.tracks.contains(r.track);
     const std::string why = frozen ? id + " (" + model::trackLabel(s, r.track) + ") is frozen"
-                                   : id + " was removed while it recorded";
+                            : r.elsewhere
+                                ? id + " of branch '" + r.in.branch + "' is not on this branch"
+                                : id + " was removed while it recorded";
     std::string kept, hint;
     if (!file.empty()) {
         kept = "; it is kept: " + file;
         hint = frozen ? "track.unfreeze " + id +
                             ", then project.recover places it where it was played "
                             "(project.recoverable lists it)"
-                      : "project.recover {files, track} places it on another track "
-                        "(project.recoverable lists it)";
+               : r.elsewhere
+                   ? "branch.switch {name: \"" + r.in.branch +
+                         "\"}, then project.recover places it where it was played, or here "
+                         "project.recover {files, track} on another track "
+                         "(project.recoverable lists it)"
+                   : "project.recover {files, track} places it on another track "
+                     "(project.recoverable lists it)";
     } else {
         kept = ", and no file holds it";
         hint = frozen ? "track.unfreeze " + id + ", then record again"
@@ -1305,7 +1312,7 @@ Result<PlacedTakes> placeTakes(model::EditTxn& t, const model::Session& s,
     PlacedTakes out;
     StackEnv env{how.comp, {}};
     for (const auto& r : takes)
-        if (const model::Track* tr = s.tracks.find(r.track); tr && !tr->freeze)
+        if (const model::Track* tr = s.tracks.find(r.track); tr && !tr->freeze && !r.elsewhere)
             env.recorded.push_back(r.track);
     for (const RecordedTake& r : takes) {
         const double rate = r.sampleRate > 0 ? r.sampleRate : s.project->sampleRate;
@@ -1313,7 +1320,7 @@ Result<PlacedTakes> placeTakes(model::EditTxn& t, const model::Session& s,
         // A track removed since has nowhere to put it, and a frozen one takes no new items
         // (validateFrozenEdit refuses the whole commit): leave its recording out with a warning,
         // keep the file, and place every other track's.
-        const model::Track* track = s.tracks.find(r.track);
+        const model::Track* track = r.elsewhere ? nullptr : s.tracks.find(r.track);
         if (!track || track->freeze) {
             out.infos.push_back(notPlaced(s, r));
             continue;

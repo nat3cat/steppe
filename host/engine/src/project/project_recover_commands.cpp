@@ -48,17 +48,21 @@ void addProjectRecoverable(cmd::Registry& registry) {
         schema::object<RecoverableList>("recoverable_list")
             .field("warnings", &RecoverableList::warnings,
                    schema::arrayOf(recordingWarningSchema()))
-            .field("recordings", &RecoverableList::recordings,
-                   schema::arrayOf(schema::object<RecoverableInfo>("recoverable_recording")
-                                       .field("file", &RecoverableInfo::file)
-                                       .field("track", &RecoverableInfo::track)
-                                       .field("start_seconds", &RecoverableInfo::startSeconds)
-                                       .field("seconds", &RecoverableInfo::seconds)
-                                       .field("channels", &RecoverableInfo::channels)
-                                       .field("midi_events", &RecoverableInfo::midiEvents,
-                                              schema::integer().doc(
-                                                  "A MIDI take's journal: the events it holds"))
-                                       .build()))
+            .field(
+                "recordings", &RecoverableList::recordings,
+                schema::arrayOf(
+                    schema::object<RecoverableInfo>("recoverable_recording")
+                        .field("file", &RecoverableInfo::file)
+                        .field("track", &RecoverableInfo::track,
+                               schema::string().doc(
+                                   "As this branch calls it. Empty: it was recorded on "
+                                   "a track that only another branch has"))
+                        .field("start_seconds", &RecoverableInfo::startSeconds)
+                        .field("seconds", &RecoverableInfo::seconds)
+                        .field("channels", &RecoverableInfo::channels)
+                        .field("midi_events", &RecoverableInfo::midiEvents,
+                               schema::integer().doc("A MIDI take's journal: the events it holds"))
+                        .build()))
             .field("sessions", &RecoverableList::sessions,
                    schema::arrayOf(
                        schema::object<RecoverableSession>("recoverable_session")

@@ -283,6 +283,7 @@ add_library(gui-app STATIC
   app/shell/generate.cpp
   app/shell/locate_media.cpp
   app/shell/native_dialogs.cpp
+  app/shell/noted_ids.cpp
   app/shell/options.cpp
   app/shell/question.cpp
   app/shell/recovery.cpp

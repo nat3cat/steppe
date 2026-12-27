@@ -22,6 +22,7 @@
 
 #include "midi/midi_roll.h"
 #include "shell/app_actions.h"
+#include "shell/noted_ids.h"
 #include "supple/ui/edge_scroll.h"
 #include "supple/ui/root.h"
 #include "supple/ui/text_area.h"
@@ -239,7 +240,12 @@ class MidiEditor {
     engine::EngineApp& app_;
     const views::Selection& selected_;
     RollState state_;
-    std::string lastItem_;             // the item opened last (ui.midi.toggle reopens it)
+    std::string lastItem_;  // the item opened last (ui.midi.toggle reopens it)
+    NotedIds ids_{app_};
+    void idsMoved();  // the objects have other ids now
+    // What the version last read called the item, and what its take is called now.
+    std::string readItem_;
+    std::optional<model::Id> readTake_;
     views::EnvClip envClip_;           // the clip-time lanes' copied points
     double envClipAt_ = 0;             // where the first of them was
     std::vector<RollNote> clipboard_;  // starts from the earliest copied note

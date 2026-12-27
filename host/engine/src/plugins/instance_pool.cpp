@@ -507,6 +507,41 @@ void InstancePool::renew(Id id) {
     drop(id);
 }
 
+void InstancePool::renamed(const Session& session,
+                           const std::function<std::optional<Id>(Id)>& now) {
+    std::map<Id, Entry> moved;
+    std::vector<Id> elsewhere;
+    for (auto it = instances_.begin(); it != instances_.end();) {
+        const auto at = it++;
+        const auto to = now(at->first);
+        if (!to) elsewhere.push_back(at->first);
+        if (!to || *to == at->first) continue;
+        auto entry = instances_.extract(at);
+        entry.key() = *to;
+        moved.insert(std::move(entry));
+    }
+    // Two of one plug-in with the same settings in the project are the same to get(), and what
+    // only the running one holds would go to the other.
+    const auto alike = [&](Id id, const std::string& plugin, const std::string& state) {
+        const auto* other = session.fx.find(id);
+        return other && !other->patch && other->plugin.id == plugin && settingsKey(*other) == state;
+    };
+    for (const Id id : elsewhere) {
+        const Entry& entry = instances_.at(id);
+        const bool same = alike(id, entry.pluginId, entry.appliedState);
+        if (!same && !moved.contains(id)) continue;  // get() keeps its settings and replaces it
+        if (!same) (void)keepSettings(id, entry);
+        drop(id);
+    }
+    instances_.merge(moved);
+    std::erase_if(kept_, [&](Kept& kept) {
+        const auto to = now(kept.fx);
+        if (!to) return alike(kept.fx, kept.plugin, kept.state);
+        kept.fx = *to;
+        return false;
+    });
+}
+
 void InstancePool::drop(Id id) {
     if (auto it = instances_.find(id); it != instances_.end()) {
         if (it->second.instance) retire(std::move(it->second.instance));

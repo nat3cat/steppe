@@ -72,7 +72,10 @@ Engine::Impl::RecordingSetup Engine::Impl::recordingSetup(std::vector<RecordTarg
     // The device's latencies now (takeDevice: sync and the horizon take them
     // too), fixed for the take.
     takeDevice(control().backend_->status());
-    for (RecordTarget& target : targets) target.file.clear();
+    for (RecordTarget& target : targets) {
+        target.file.clear();
+        target.in = {};
+    }
     return {std::move(targets),
             static_cast<std::int64_t>(outputLatency()) + control().device_.outputLatency +
                 control().device_.inputLatency,

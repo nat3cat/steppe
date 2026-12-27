@@ -264,6 +264,8 @@ struct Node {
     std::vector<FadingStep> gone;
     std::array<FadingStep, 2> goneEncoded{};
     std::vector<std::array<FadingStep, 2>> goneIn;
+    // What the recording under way calls the track; none if it is another that it means by this id.
+    std::optional<Id> recordedAs;
     // `in` by the source node's id, ties in `in` order (indexForCarry): an
     // adoption's candidates for an in-edge's predecessor (inEdgesFrom).
     std::vector<std::uint32_t> inBySource;

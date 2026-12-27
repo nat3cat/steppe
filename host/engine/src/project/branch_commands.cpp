@@ -37,6 +37,7 @@ struct BranchMergeResult {
     bool fastForward = false, upToDate = false;
     std::int64_t version = 0;
     json::Value remapped;
+    std::optional<json::Value> renumbered;
 };
 
 auto branchName() {
@@ -181,6 +182,8 @@ Result<BranchMergeResult> branchMerge(const BranchMergeArgs& a, Context& ctx) {
     r.version = static_cast<std::int64_t>(out.head);
     r.remapped = json::Value::object();
     for (const auto& [from, to] : out.remap) r.remapped[from.str()] = to.str();
+    if (!out.renumbered.empty()) r.renumbered = json::Value::object();
+    for (const auto& [before, now] : out.renumbered) (*r.renumbered)[before.str()] = now.str();
     return r;
 }
 
@@ -190,20 +193,25 @@ void addBranchMerge(cmd::Registry& registry) {
     c.summary = "Merge a branch into another (default: main) by replaying its edits.";
     c.description =
         "Fast-forwards when the target has nothing the branch lacks. Otherwise replays the edits "
-        "that the target lacks; IDs the branch created are renumbered where needed (see "
-        "remapped). Works in either direction, any number of times. If both sides changed the "
-        "same field of an object, nothing is merged and the error lists each conflict.";
+        "the target lacks; IDs may change (see remapped, renumbered). Works both ways, any number "
+        "of times. If both sides changed a field of an object, nothing is merged; the error lists "
+        "each conflict.";
     c.tags = {"branch"};
     c.args = schema::object<BranchMergeArgs>("branch_merge_args")
                  .field("from", &BranchMergeArgs::from, branchName())
                  .field("into", &BranchMergeArgs::into, branchName())
                  .build();
-    c.result = schema::object<BranchMergeResult>("branch_merge")
-                   .field("fast_forward", &BranchMergeResult::fastForward)
-                   .field("up_to_date", &BranchMergeResult::upToDate)
-                   .field("version", &BranchMergeResult::version)
-                   .field("remapped", &BranchMergeResult::remapped)
-                   .build();
+    c.result =
+        schema::object<BranchMergeResult>("branch_merge")
+            .field("fast_forward", &BranchMergeResult::fastForward)
+            .field("up_to_date", &BranchMergeResult::upToDate)
+            .field("version", &BranchMergeResult::version)
+            .field("remapped", &BranchMergeResult::remapped,
+                   schema::any().doc("Objects of the branch: their ID there -> in the target"))
+            .field("renumbered", &BranchMergeResult::renumbered,
+                   schema::any().doc("The target's own objects that have another ID now: "
+                                     "before -> now. Absent when none has"))
+            .build();
     c.errors = {{"branch.conflict", "both sides changed the same thing",
                  "details: one per conflict with the object"}};
     c.examples = {

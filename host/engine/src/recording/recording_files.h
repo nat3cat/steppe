@@ -40,6 +40,7 @@ struct RecordingInfo {
     std::vector<RecordedAnchor> anchors = {};  // sidecar 1.3
     std::optional<std::int64_t> begins = {};   // RecordedTake::begins, sidecar 1.3
     bool atPlayrate = false;                   // RecordedTake::atPlayrate, sidecar 1.3
+    ProjectVersion in = {};                    // which has `track`; older builds don't say
 };
 // A take's, with its length and punch.
 RecordingInfo recordingInfo(const RecordedTake& take);
@@ -76,6 +77,7 @@ struct MidiCapture {
     std::int64_t audioFrames = 0;  // audio journal: complete physical prefix
     std::uint32_t channels = 0;
     RecordedPunch punch;
+    ProjectVersion in;  // which has `track`; older builds don't say
 };
 // The clock a MIDI target's events are captured on: the device round trip,
 // or a Note Out destination's input shift.

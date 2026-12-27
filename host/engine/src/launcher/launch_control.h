@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <vector>
 
@@ -52,6 +53,7 @@ class LaunchControl {
     LaunchCapturer& capture() { return capture_; }
     const LaunchCapturer& capture() const { return capture_; }
     const LaunchLog& log() const { return log_; }
+    std::set<std::uint64_t> versions();  // Engine::launchVersions
     const LaunchPlacer& placer() const { return placer_; }
 
     // The clips `track` reads from a play start or a seek to song sample `pos`:
@@ -233,6 +235,8 @@ class LaunchControl {
     std::vector<model::Id> tracksLosingLaunch(const Plan* plan) const;
     // Where an immediate launch.arrangement of `track` would land now.
     std::optional<LaunchPlaced> immediateReturn(model::Id track) const;
+    // LaunchLogEntry::version of its newest entry.
+    std::optional<std::uint64_t> versionOf(model::Id track) const;
     void logReturn(const LaunchAck& ack);
     void logLostReturns();
     void placeReturns();

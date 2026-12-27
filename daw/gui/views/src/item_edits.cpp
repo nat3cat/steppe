@@ -331,6 +331,20 @@ void ItemGestures::clearPoints() {
     if (root_) root_->requestAnimationFrame();
 }
 
+void ItemGestures::renamePoints(const Selection::Renamed& now) {
+    PointSelection points;
+    for (auto& [env, selected] : pointSel_)
+        if (const auto to = now(env)) points.emplace(*to, std::move(selected));
+    const bool mixed = mixed_;
+    selectPoints(std::move(points), pointEnv_ ? now(*pointEnv_) : std::nullopt);
+    mixed_ = mixed;
+    std::erase_if(pointClip_.parts, [&](PointClip::Part& part) {
+        const auto to = now(part.env);
+        if (to) part.env = *to;
+        return !to;
+    });
+}
+
 std::vector<model::Id> ItemGestures::shownEnvelopes() const {
     const model::Session& s = view_.session();
     std::vector<model::Id> out;

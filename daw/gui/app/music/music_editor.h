@@ -23,6 +23,7 @@
 #include "music/music_words.h"
 #include "panels/floating_panel.h"
 #include "shell/app_actions.h"
+#include "shell/noted_ids.h"
 #include "supple/ui/text_area.h"
 #include "supple/views/selection.h"
 
@@ -286,6 +287,8 @@ class MusicEditor {
     MusicVoiceFiles voiceFiles_{panel_};
     MusicInspector inspector_;
     Draft draft_;
+    NotedIds ids_{app_};  // the draft's, looked at while its branch is the open one
+    void followIds();
     std::shared_ptr<LibraryFile> file_ = std::make_shared<LibraryFile>();
     music_draft::History<Request> history_;
     std::string alert_;

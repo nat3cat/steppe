@@ -105,6 +105,8 @@ class AutomationWriter final : public EditHistory::Companion {
 
     // EditHistory::Companion
     std::function<void()> saved() override;
+    // The pass goes on in the same envelopes.
+    void renumbered(const std::map<model::Id, model::Id>& ids) override;
 
   private:
     // An envelope the pass writes. What it wrote runs from where it `entered` the curve to

@@ -410,7 +410,21 @@ void RackWindow::show(std::optional<model::Id> rack) {
     reload();
 }
 
+void RackWindow::idsMoved() {
+    ids_.follow(rack_);
+    std::map<model::Id, RackSpace::View> views;
+    for (const auto& [rack, view] : views_)
+        if (const auto now = ids_.now(rack)) views.emplace(*now, view);
+    views_ = std::move(views);
+    if (capture_) ids_.follow(capture_->track);
+    if (!isOpen()) return;
+    root().closeMenus();
+    watchers_.set({});
+    space_->rename([&](model::Id id) { return ids_.now(id); });
+}
+
 void RackWindow::sync() {
+    if (ids_.moved()) idsMoved();
     if (!isOpen()) return;
     const bool marks = attention_.poll();  // an override, a failure or a recovery
     if (app_.projectGeneration() == projectGeneration_ && app_.head().version == version_ && !marks)

@@ -124,8 +124,24 @@ RecordingInfo recordingInfo(const RecordedTake& take) {
     info.anchors = take.anchors;
     info.begins = take.begins;
     info.atPlayrate = take.atPlayrate;
+    info.in = take.in;
     return info;
 }
+
+namespace {
+void writeVersion(json::Value& v, const ProjectVersion& in) {
+    if (in.branch.empty()) return;
+    v["branch"] = in.branch;
+    v["version"] = static_cast<long long>(in.version);
+}
+// Without one, or with one that nobody can have written, the track's id is all there is to go by.
+ProjectVersion readVersion(const json::Value& v) {
+    const auto *branch = v.find("branch"), *version = v.find("version");
+    if (!branch || !branch->isString() || !version || !version->isInt() || version->asInt() < 0)
+        return {};
+    return {branch->asString(), static_cast<std::uint64_t>(version->asInt())};
+}
+}  // namespace
 
 Status writeSidecar(const std::filesystem::path& wav, const RecordingInfo& info) {
     json::Value v = json::Value::object();
@@ -140,6 +156,7 @@ Status writeSidecar(const std::filesystem::path& wav, const RecordingInfo& info)
     if (info.punch || loops) v["punch"] = punchJson(info.punch.value_or(RecordedPunch{}));
     if (info.frames) v["frames"] = static_cast<long long>(*info.frames);
     v["track"] = info.track.str();
+    writeVersion(v, info.in);
     v["start_sample"] = static_cast<long long>(info.startSample);
     if (info.begins) v["begins"] = static_cast<long long>(*info.begins);
     v["sample_rate"] = info.sampleRate;
@@ -200,6 +217,7 @@ Result<RecordingInfo> readSidecar(const std::filesystem::path& wav,
     if (!rate || !rate->isNumber() || !std::isfinite(rate->asDouble()) || rate->asDouble() <= 0)
         return invalid("/sample_rate", "expected a positive finite rate");
     RecordingInfo info{*id, start->asInt(), rate->asDouble(), {}, 0, 0};
+    info.in = readVersion(*v);
     if (version >= 2) {
         info.punch = parsePunch(v->find("punch"));
         if (!info.punch) return invalid("/punch", "expected a bounded punch range");
@@ -348,6 +366,7 @@ void beginNotes(RecordedTake& r, std::int64_t early) {
 RecordedTake placeMidi(const MidiCapture& c) {
     RecordedTake r;
     r.track = c.track;
+    r.in = c.in;
     r.isMidi = true;
     r.punch = c.punch;
     r.startSample = c.start;
@@ -524,6 +543,7 @@ Status readHeader(const std::filesystem::path& file, const json::Value& v, Journ
     const auto range = parseLoop(loop->at(0), loop->at(1));
     if (!range) return journalError(file, "/0/loop", "expected [0, 0] or an increasing loop range");
     c.track = *id;
+    c.in = readVersion(v);
     c.rate = rate->asDouble();
     c.midi.ports = device ? 1 : 0;
     c.loop = *range;
@@ -669,6 +689,7 @@ Result<RecordingInfo> readAudioJournal(const std::filesystem::path& wav,
     if (!capture) return std::move(capture).error();
     const auto& c = *capture;
     RecordingInfo info{c.track, c.start, c.rate, {}, c.loop.start, c.loop.end};
+    info.in = c.in;
     info.frames = c.audioFrames;
     info.punch = c.punch;
     auto runs =
@@ -731,6 +752,7 @@ std::string RecordingJournal::lines(const Take& take, const Progress& now) {
              {"start_sample", static_cast<long long>(take.start)},
              {"latency", static_cast<long long>(take.latency)},
              {"stood", take.stood}});
+        writeVersion(h, target.in);
         if (audio)
             h["channels"] = static_cast<int>(recordedChannels(target));
         else {

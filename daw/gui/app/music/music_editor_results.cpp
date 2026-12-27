@@ -280,6 +280,7 @@ void MusicEditor::written(const Job& job, const Value& result) {
     const bool newer = !jobs_.current(job);
     if (newer) music_draft::keepNewer(draft_, *next);
     draft_ = std::move(*next);
+    ids_.restart();
     rackNotes_.reset();
     cover_ = false;
     if (gesture) drawings_ = app_.head().autoItems;

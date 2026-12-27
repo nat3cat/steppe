@@ -120,6 +120,22 @@ std::function<void()> EditHistory::savepoint() {
     };
 }
 
+ProjectVersion EditHistory::viewed() const {
+    const bool edited = open_ && !open_->txn.changes().empty();
+    return {store_->branch(), edited ? store_->nextVersion() : head().version};
+}
+
+model::VersionStore::Correspondence EditHistory::idsOf(const ProjectVersion& in) const {
+    if (in.branch.empty()) return store_->correspondence(head().version);
+    auto ids = store_->correspondence(in.version);
+    if (ids.shared || !ids.remap.empty()) return ids;
+    // The edit is still open, or the version was never saved, or is part of a later one by now:
+    // its branch has gone on from it.
+    const auto branches = store_->branches();
+    const bool known = std::ranges::find(branches, in.branch) != branches.end();
+    return store_->correspondence(store_->headVersion(known ? in.branch : store_->branch()));
+}
+
 void EditHistory::record(std::string command, json::Value args) {
     if (!open_) return;
     auto& steps = open_->record.invocations;
@@ -143,7 +159,9 @@ Status EditHistory::redo() {
 }
 
 Status EditHistory::switchBranch(std::string_view name) {
+    const auto before = store_->pin(head().version);
     SUPPLE_TRY(store_->switchBranch(name));
+    client_.lineChanged(*before);
     client_.headMoved(HeadMove::Jump);
     return okStatus();
 }
@@ -245,6 +263,7 @@ model::MergeOutcome EditHistory::merge(const cmd::Registry& registry, std::strin
     };
     const auto removeCreated = attempt();
     created_ = &created;
+    const auto before = store_->pin(head().version);
     auto outcome = store_->merge(
         from, into,
         [&](const model::Session& base, const model::RecordedTxn& recorded, std::uint64_t version)
@@ -266,8 +285,12 @@ model::MergeOutcome EditHistory::merge(const cmd::Registry& registry, std::strin
         attempt, [&](const model::RackModule& module) { return client_.moduleSize(module); });
     created_ = nullptr;
     if (!outcome.conflicts.empty()) removeCreated();
-    if (outcome.conflicts.empty() && !outcome.upToDate && current)
+    if (outcome.conflicts.empty() && !outcome.upToDate && current) {
+        if (!outcome.renumbered.empty())
+            for (Companion* companion : companions_) companion->renumbered(outcome.renumbered);
+        client_.lineChanged(*before);
         client_.headMoved(HeadMove::Merge);
+    }
     return outcome;
 }
 }  // namespace supple::engine

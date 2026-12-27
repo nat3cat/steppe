@@ -295,6 +295,7 @@ class PopupFrame : public Node {
         const auto owner = owner_.lock();
         return !owner || owner->root() != &root || !owner->visibleInTree();
     }
+    bool anchored() const { return placement_ != Placement::Center; }
     Node& content() { return *content_; }
     std::function<void()> onClose;
     std::weak_ptr<Node> restoreFocus;
@@ -368,6 +369,11 @@ Point menuRowCentre(const Node& menu, std::size_t index) {
         return {row.x + row.w / 2, row.y + row.h / 2};
     }
     return {};
+}
+
+void Root::closeMenus() {
+    const auto anchored = [](Node* frame) { return static_cast<PopupFrame*>(frame)->anchored(); };
+    while (std::ranges::any_of(popups_, anchored)) closePopup();
 }
 
 void Root::closePopups() {

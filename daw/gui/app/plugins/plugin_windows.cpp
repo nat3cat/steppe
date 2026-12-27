@@ -322,6 +322,7 @@ void PluginWindows::closeLocked() {
 }
 
 Status PluginWindows::open(model::Id fx) {
+    followIds();
     if (const auto track = locked(fx)) return model::frozenError(app_.head(), *track, "/fx");
     for (std::size_t index = 0; index < editors_.size(); ++index) {
         Editor& e = editors_[index];
@@ -438,6 +439,28 @@ void PluginWindows::drop(std::size_t index) {
     restoreContext();
 }
 
+// An editor stays with its effect. One of an effect that isn't on the branch goes.
+void PluginWindows::followIds() {
+    if (!ids_.moved()) return;
+    for (std::size_t i = editors_.size(); i-- > 0;) {
+        Editor& editor = editors_[i];
+        if (!editor.fx) continue;
+        const auto now = ids_.now(*editor.fx);
+        if (!now) {
+            drop(i);
+        } else if (*now != *editor.fx) {
+            remember(editor);
+            editor.fx = *now;
+            if (editor.window) editor.window->setTitle(editorTitle(app_.head(), *now));
+            app_.pluginEdits().editorEntered(*now);
+        }
+    }
+    std::map<model::Id, Placement> placements;
+    for (const auto& [fx, placement] : placements_)
+        if (const auto now = ids_.now(fx)) placements.emplace(*now, placement);
+    placements_ = std::move(placements);
+}
+
 bool PluginWindows::runKeys() {
     const auto keys = std::exchange(keys_, {});
     if (onKey)
@@ -446,6 +469,7 @@ bool PluginWindows::runKeys() {
 }
 
 Status PluginWindows::toggle(model::Id fx) {
+    followIds();
     if (isOpen(fx)) {
         close(fx);
         return {};
@@ -454,6 +478,7 @@ Status PluginWindows::toggle(model::Id fx) {
 }
 
 void PluginWindows::close(model::Id fx) {
+    followIds();
     for (std::size_t i = 0; i < editors_.size(); ++i)
         if (editors_[i].fx == fx) return drop(i);
 }
@@ -469,6 +494,7 @@ bool PluginWindows::handle(const SDL_Event& e) {
     // that comes to the window is one no view of the plug-in's has asked for.
     SDL_Window* target = SDL_GetWindowFromEvent(&e);
     if (!target) return false;
+    followIds();
     for (std::size_t i = 0; i < editors_.size(); ++i) {
         Editor& ed = editors_[i];
         if (!ed.window || ed.window->sdl() != target) continue;
@@ -546,6 +572,7 @@ int PluginWindows::service() {
                 !editors_[i].instance->watchedFds().empty())
                 drop(i);
     }
+    followIds();
     closeLocked();
     // The engine closed the editor of an instance it replaced (fx.restart, a
     // VST3 key change): it reopens in the same window on the new instance.

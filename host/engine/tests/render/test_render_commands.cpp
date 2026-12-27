@@ -14,6 +14,7 @@
 #include <optional>
 
 #include "app_rig.h"
+#include "job_gate.h"
 #include "render/analysis_commands.h"
 #include "render/render_chain.h"
 #include "render/render_names.h"
@@ -231,6 +232,43 @@ TEST_CASE("a caller who waits for a render hears when it is of a branch that was
     REQUIRE(at != std::string::npos);
     CHECK(fs::exists(root.path / error.message.substr(at + before.size())));
     CHECK(app->head().tracks.size() == tracks);
+}
+
+TEST_CASE("a job's result does not go to what a merge calls as its target was called") {
+    Root root;
+    engine_fixture::JobGate gate;
+    AppOptions options;
+    options.workdir = root.path;
+    options.pluginPath = {kFixture};
+    options.jobStartedHook = gate.hook();
+    auto app = createApp(std::move(options));
+    EngineRegistry registry;
+    cmd::Dispatcher d(registry, *app);
+    setupFixture(*app, d, "song_with_item");
+    const auto run = [&](const char* command, std::string_view args) {
+        return requireValue(d.execute({command, j(args), kTest}));
+    };
+    // Main's tr_2 is tr_3 on the branch that main takes over.
+    run("branch.create", R"({"name":"idea"})");
+    run("track.add", R"({"name":"Idea"})");
+    run("branch.switch", R"({"name":"main"})");
+    run("track.add", R"({"name":"Main"})");
+    run("branch.merge", R"({"from":"main","into":"idea"})");
+    gate.close();
+    std::optional<Result<json::Value>> answer;
+    d.execute({"render.mix", j(R"({"end_beat":2,"name":"mix","add_to_project":true})"), kTest},
+              [&](Result<json::Value> r) { answer = std::move(r); });
+    gate.awaitHeld();
+    const auto merged = run("branch.merge", R"({"from":"idea"})");
+    REQUIRE(merged.find("renumbered"));
+    gate.open();
+    while (d.nextAnswerDue()) {
+        d.jobs().waitForChange(0.01);
+        d.flushJobEvents();
+    }
+    REQUIRE(answer);
+    CHECK(requireError(*answer).code == "render.stale_target");
+    CHECK(app->head().tracks.size() == 4);
 }
 
 TEST_CASE_FIXTURE(AppRig,

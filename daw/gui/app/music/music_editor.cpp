@@ -234,6 +234,7 @@ void MusicEditor::load(Draft draft, bool keepFile) {
     strike_ = {Action::Preview};
     ++revision_;
     draft_ = std::move(draft);
+    ids_.restart();
     locate_.reset();
     lanes_.forget();
     cover_ = false;
@@ -273,7 +274,21 @@ bool MusicEditor::valid() const {
                               [this](const Instrument& target) { return matches(target); });
 }
 
+void MusicEditor::followIds() {
+    if (!song().holds(draft_) || !ids_.moved()) return;
+    const auto now = [&](model::Id id) {
+        ids_.follow(id);
+        return id;
+    };
+    music_draft::rename(draft_, now);
+    history_.apply(draft_, [&](music_draft::Sources& x) { music_draft::rename(x, now); }, true);
+    if (rackNotes_) ids_.follow(rackNotes_->module);
+    takeRev_ = itemRev_ = sourceRev_ = 0;
+    panel_.root().closeMenus();
+}
+
 void MusicEditor::follow() {
+    followIds();
     const auto& s = app_.head();
     const bool invalid = !valid();
     if (invalid == conflict_ && s.version == version_) return;
@@ -412,6 +427,7 @@ void MusicEditor::fresh() {
     draft_.dirty = false;
     panel_.close();
     draft_ = {};
+    ids_.restart();
     rackNotes_.reset();
 }
 

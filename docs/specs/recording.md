@@ -63,6 +63,11 @@ Every 20 ms the writer thread empties the rings, writes audio, and then appends 
 journal never claims frames the system doesn't have. Every 5 s, and at stop, it syncs audio and header first, then
 the journal. Creating the files is the writer's work too, and `open()` waits for it.
 
+**A recording stays with its track.** A merge or a switch of the branch may give the track another id while it records, and
+its id to another track. Monitoring, the items that are silent under the take and the take itself follow the track
+(`TransportControl::nameRecorded`). If the branch at the end doesn't have the track, the file stays, with a warning that
+names the branch: `project.recover` places it there, or here on a track that it is given.
+
 **A recording that captured nothing leaves nothing:** no file, no take and no step. It is what ends during a count-in, or
 while it [waits for another machine](sync.md#following). Its files are open all that time, so that nothing holds up the
 start. Each change to what would be recorded, a track armed, a route, a latency, the loop or the punch, opens it anew
@@ -97,7 +102,7 @@ as any edit does while playing.
 | file | holds | schema |
 | --- | --- | --- |
 | `<name>.wav` | float samples; header rewritten every 5 s | WAV, or RF64 above 4 GiB |
-| `<name>.rec.json` | track, start, where it began in the song, rate, runs, loop, anchors, punch, trusted frames, hash | `supple.recording/1.3` |
+| `<name>.rec.json` | track with the branch and version that call it so, start, where it began in the song, rate, runs, loop, anchors, punch, trusted frames, hash | `supple.recording/1.3` |
 | `<name>.audio.jsonl` | the audio take's journal | `supple.audio-recording/1.2` |
 | `<name>.midi.jsonl` | the MIDI take's journal, and all of it there is until the project is saved | `supple.midi-recording/1.2` |
 

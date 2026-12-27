@@ -118,6 +118,8 @@ class ArrangeView : public ui::Node {
                 Selection* selection = nullptr);
     ~ArrangeView() override;
 
+    // Before show() of a session in which the objects have other ids: a drag ends.
+    void rename(const Selection::Renamed& now);
     // Takes the session to show (cheap: sessions share structure) and
     // updates only the affected rows/items; history hints are relative to the
     // currently displayed snapshot (forward or backward).

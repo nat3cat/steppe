@@ -137,12 +137,17 @@ Result<OfflineResult> renderSnapshot(const model::Session& session, OfflineSetti
 }
 
 RenderTarget renderTarget(const EngineApp& app) {
-    return {app.projectGeneration(), app.versions().branch()};
+    const auto& versions = app.versions();
+    return {app.projectGeneration(), versions.branch(), versions.pin(app.head().version)};
 }
 Status checkRenderTarget(const EngineApp& app, const RenderTarget& target) {
     if (app.projectGeneration() != target.generation || app.versions().branch() != target.branch)
         return Error("render.stale_target", "the render target project or branch changed", {},
                      "files remain on disk; import them into the intended project manually");
+    if (target.began && !app.versions().sameIds(target.began->version))
+        return Error("render.stale_target",
+                     "a merge gave the objects of the branch other ids meanwhile", {},
+                     "run it again; files remain on disk");
     return {};
 }
 

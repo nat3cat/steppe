@@ -27,6 +27,7 @@
 #include "rack/rack_controls.h"
 #include "rack/rack_device.h"
 #include "rack/rack_plugin_params.h"
+#include "shell/noted_ids.h"
 #include "shell/ui_commands.h"
 #include "supple/engine/app.h"
 #include "supple/model/ids.h"
@@ -113,10 +114,9 @@ class FxWindow {
     // project or an effect's plug-in earlier in the same SDL event batch,
     // before the next frame's regular tick.
     void syncProject() {
-        if (app_.projectGeneration() != projectGeneration_)
-            tick();
-        else
-            followPlugins();
+        if (app_.projectGeneration() != projectGeneration_) return tick();
+        if (ids_.moved()) idsMoved();
+        followPlugins();
     }
     void refresh();
     void setStatus(std::string message);
@@ -174,6 +174,7 @@ class FxWindow {
     void showTouched();  // the last touched parameter
     void showLatencies();
     void projectReplaced();  // its ids are other things now
+    void idsMoved();         // the objects have other ids now
     void followPlugins();    // drops what was made for a plug-in its effect no longer holds
     void followRacks();      // the Rack devices' knobs follow their Macros
     // --- the chain page
@@ -293,6 +294,7 @@ class FxWindow {
     model::IdMap<model::FxInstance> followed_;  // the effects from the last refresh
     std::uint64_t shownVersion_ = ~std::uint64_t{0};
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
+    NotedIds ids_{app_};
 };
 
 }  // namespace supple::gui

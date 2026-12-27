@@ -53,6 +53,32 @@ void LaunchCaptures::clear() {
     pins_.clear();
 }
 
+void LaunchCaptures::headMoved() {
+    if (!engine_ && !kept_) return;
+    prunePins(engine_ ? engine_->launchCapture() : std::nullopt);
+    // What is launched from now on is this version's.
+    const std::uint64_t version = history_.head().version;
+    if (engine_) pins_.try_emplace(version, history_.versions().pin(version));
+}
+
+void LaunchCaptures::nameLaunches(LaunchCapture& capture) const {
+    std::map<std::uint64_t, model::VersionStore::Correspondence> known;
+    for (LaunchLogEntry& e : capture.launches) {
+        if (!e.version) continue;
+        auto it = known.find(*e.version);
+        if (it == known.end())
+            it = known.emplace(*e.version, history_.versions().correspondence(*e.version)).first;
+        const auto& ids = it->second;
+        const auto track = ids.match(e.track), clip = ids.match(e.clip);
+        e.elsewhere = !track || (e.action == LaunchLogEntry::Action::Clip && !clip);
+        if (e.elsewhere) continue;
+        e.track = *track;
+        if (e.action == LaunchLogEntry::Action::Clip) e.clip = *clip;
+        if (e.scene) e.scene = ids.match(*e.scene);
+        e.version = history_.head().version;
+    }
+}
+
 // Every reader of the capture comes here, and keepRunning checks the same
 // rule, so the kept capture is dropped the first time anyone looks after a
 // newer one has begun: when that is asked does not change what is kept.
@@ -67,6 +93,7 @@ std::optional<CaptureView> LaunchCaptures::current() {
 }
 
 CaptureView LaunchCaptures::described(CaptureView view) const {
+    nameLaunches(view.capture);
     view.commit = commitOf(view.capture);
     const model::Session session = history_.view();  // holds the time map
     const time::TimeMap& tm = *session.timeMap;
@@ -129,10 +156,18 @@ void LaunchCaptures::committed(std::uint64_t version) {
 }
 
 void LaunchCaptures::prunePins(const std::optional<LaunchCapture>& running) {
-    std::erase_if(pins_, [&](const auto& pin) {
-        return !(running && running->committedIn == pin.first) &&
-               !(kept_ && kept_->capture.committedIn == pin.first);
-    });
+    std::set<std::uint64_t> wanted;
+    if (engine_) {
+        wanted = engine_->launchVersions();
+        wanted.insert(history_.head().version);
+    }
+    if (running) wanted.insert(running->committedIn);
+    if (kept_) {
+        wanted.insert(kept_->capture.committedIn);
+        for (const LaunchLogEntry& e : kept_->capture.launches)
+            if (e.version) wanted.insert(*e.version);
+    }
+    std::erase_if(pins_, [&](const auto& pin) { return !wanted.contains(pin.first); });
 }
 
 void LaunchCaptures::keepRunning(CaptureEnd endedBy) {

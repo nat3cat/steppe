@@ -82,8 +82,8 @@ void pullRecordTaps(detail::Plan& p, std::uint64_t e, std::int64_t stream,
 void captureRoutedMidi(detail::Recorder& recorder, const detail::Plan& plan,
                        std::uint32_t frames) SUPPLE_RT {
     for (const auto& node : plan.nodes)
-        if ((!plan.split || node.live) && !node.routedMidi.empty())
-            recorder.captureRoutedMidi(node.id, node.routedMidi, frames);
+        if ((!plan.split || node.live) && node.recordedAs && !node.routedMidi.empty())
+            recorder.captureRoutedMidi(*node.recordedAs, node.routedMidi, frames);
 }
 
 }  // namespace

@@ -573,6 +573,7 @@ set(_engine_test_sources
   tests/recording/test_record_targets.cpp
   tests/recording/test_recorded_over.cpp
   tests/recording/test_punch_by_hand.cpp
+  tests/recording/test_recorded_through_merges.cpp
   tests/recording/test_recorded_together.cpp
   tests/recording/test_recording_commit.cpp
   tests/recording/test_recording_edits.cpp

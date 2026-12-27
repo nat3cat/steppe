@@ -49,6 +49,26 @@ void RackSpace::setScene(RackScene scene) {
     invalidate();
 }
 
+void RackSpace::rename(const views::Selection::Renamed& now) {
+    const auto renamed = [&](const std::set<model::Id>& ids) {
+        std::set<model::Id> out;
+        for (const model::Id id : ids)
+            if (const auto to = now(id)) out.insert(*to);
+        return out;
+    };
+    drag_.reset();
+    hot_.reset();
+    displayHot_.reset();
+    wheelModule_.reset();
+    selection_ = renamed(selection_);
+    revealOnLayout_ = renamed(revealOnLayout_);
+    // What it draws is of the old ids, but the place it is seen at stays with the rack.
+    RackScene kept;
+    if (const auto rack = now(scene_.rack)) kept.rack = *rack;
+    scene_ = std::move(kept);
+    faces_.clear();
+}
+
 void RackSpace::arrange(const ui::Canvas& canvas, const ui::Rect& b) {
     Node::arrange(canvas, b);
     if (frameOnLayout_ && !b.empty()) {

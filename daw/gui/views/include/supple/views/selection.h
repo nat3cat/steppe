@@ -59,6 +59,10 @@ class Selection {
     // An item was pressed that may be selected already.
     void focusItems() { set(focus_, Focus::Items); }
 
+    // The project's objects have other ids from here on, those that `now` gives; none: that one
+    // isn't there.
+    using Renamed = std::function<std::optional<model::Id>(model::Id)>;
+    void rename(const Renamed& now);
     // Drops what `session` no longer holds, and what is on a track that
     // `hidden` says cannot be seen.
     void keepShown(const model::Session& session, const std::function<bool(model::Id)>& hidden);

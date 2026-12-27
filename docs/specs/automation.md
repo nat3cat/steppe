@@ -192,7 +192,8 @@ reads beside the value, so neither starting one nor adding points under it compi
 - **Letting go compiles**, and the written curve plays from there. The value glides over the usual smoothing
   time.
 - **Undo, redo or another branch in the middle of a pass starts the pass again** at that point. What was
-  written belongs to the version left behind, and gets no tail when the transport stops.
+  written belongs to the version left behind, and gets no tail when the transport stops. A merge doesn't: the pass
+  goes on in the envelopes that it began in, whatever they are called now.
 - A hold never outlives the pass that made it, and never exists while stopped.
 
 A plug-in's own knob needs more, because the renderer is ahead of the main thread:

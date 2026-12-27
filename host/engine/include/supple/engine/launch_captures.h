@@ -51,6 +51,9 @@ class LaunchCaptures final : public EditHistory::Companion {
     // Ends a running capture at the heard position and keeps it.
     void engineStopping(CaptureEnd why);
     void clear();  // another project
+    // Keeps the versions whose ids the launches have, so that an edit, a merge or another branch
+    // leaves them known.
+    void headMoved();
 
     // The engine's once it has begun (or when none is kept), else the kept one.
     std::optional<CaptureView> current();
@@ -86,6 +89,8 @@ class LaunchCaptures final : public EditHistory::Companion {
         bool kept = false;  // on kept_, else on the engine's
     };
     void keepRunning(CaptureEnd endedBy);
+    // As the head calls its tracks, clips and scenes.
+    void nameLaunches(LaunchCapture& capture) const;
     CaptureView described(CaptureView view) const;
     void prunePins(const std::optional<LaunchCapture>& running);
 
@@ -93,7 +98,7 @@ class LaunchCaptures final : public EditHistory::Companion {
     Engine* engine_ = nullptr;
     std::optional<CaptureView> kept_;
     std::optional<Mark> pending_;
-    // The versions captures were committed in, leased.
+    // The versions captures were committed in, and those that have their launches' ids, leased.
     std::map<std::uint64_t, std::shared_ptr<const model::Session>> pins_;
 };
 }  // namespace supple::engine

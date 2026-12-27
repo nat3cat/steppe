@@ -213,6 +213,12 @@ void ArrangeView::mediaChanged() {
     damageViews();
 }
 
+void ArrangeView::rename(const Selection::Renamed& now) {
+    if (root()) root()->releaseWithin(this);
+    layout_.rename(now);
+    gestures_->renamePoints(now);
+}
+
 void ArrangeView::show(const model::Session& session, const std::vector<model::Change>* changes,
                        std::uint64_t generation) {
     const auto before = layout_.session();

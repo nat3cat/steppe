@@ -25,6 +25,7 @@
 #include "rack/rack_plugin_params.h"
 #include "rack/rack_space.h"
 #include "shell/app_actions.h"
+#include "shell/noted_ids.h"
 #include "shell/ui_commands.h"
 #include "supple/ui/root.h"
 #include "supple/views/selection.h"
@@ -247,6 +248,8 @@ class RackWindow final : private RackSpace::Host {
     LiveAutomation liveAutomation_{commands_};  // of plug-ins' bypasses
     FxAttention attention_{app_};               // disabled and failed plug-ins, as drawn
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
+    NotedIds ids_{app_};
+    void idsMoved();  // the objects have other ids now
     std::optional<model::Id> rack_;
     std::map<model::Id, RackSpace::View> views_;
     bool browserVisible_ = true;

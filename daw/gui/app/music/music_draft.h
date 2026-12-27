@@ -109,6 +109,10 @@ bool valid(const Draft& d, const Song& song, const InstrumentCheck& matches);
 // Drop every binding to the old target before using the code elsewhere.
 // Leaving the project or branch also forgets selectors that name its items.
 void moveToProject(Draft& d, std::uint64_t project, std::string_view branch);
+// The objects of the draft's branch have other ids from here on, those that `now` gives. One that
+// isn't there leaves an id that nothing has.
+void rename(Draft& d, const std::function<model::Id(model::Id)>& now);
+void rename(Sources& x, const std::function<model::Id(model::Id)>& now);
 // Carry the sources to a reread draft, except saved copies that have gone.
 void keepSources(const Draft& from, Draft& next, const model::Session& s);
 // "Use this code on the active take": keep the code, settings and the

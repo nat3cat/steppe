@@ -380,7 +380,7 @@ std::vector<RecoverableInfo> EngineApp::recoverable(std::vector<RecordingWarning
         const detail::RecordingInfo* side = &*check.side;
         RecoverableInfo r;
         r.file = f.lexically_relative(media).generic_string();
-        r.track = side->track.str();
+        if (const auto now = history_.idsOf(side->in).match(side->track)) r.track = now->str();
         r.startSeconds = static_cast<double>(side->startSample) / side->sampleRate;
         if (check.midi) {
             r.seconds = static_cast<double>(check.midi->frames) / check.midi->sampleRate;
@@ -462,11 +462,18 @@ Result<std::vector<RecordedInfo>> EngineApp::recover(const std::vector<std::stri
                 }
         }
         t.punch = side->punch.value_or(RecordedPunch{});
-        t.track = track.value_or(side->track);
-        if (!s.tracks.find(t.track))
-            return Error("recover.no_track",
-                         r->file + " was recorded on " + t.track.str() + ", which is gone",
-                         "/track", "give a track to put it on");
+        const auto now = track ? track : history_.idsOf(side->in).match(side->track);
+        if (!now || !s.tracks.find(*now))
+            return Error(
+                "recover.no_track",
+                r->file + " was recorded on " + (now ? *now : side->track).str() +
+                    (now || side->in.branch.empty() || side->in.branch == versions().branch()
+                         ? ", which is gone"
+                         : " of branch '" + side->in.branch + "', which is not on this branch"),
+                "/track", "give a track to put it on");
+        t.track = *now;
+        // What the file says stays as it is while it is true.
+        t.in = !track && t.track == side->track ? side->in : history_.viewed();
         // A master's own recordings recover onto it (audio items).
         if (s.tracks.find(t.track)->type == model::StripType::Buss)
             return Error("track.strip_type", "recover recordings onto a channel or master",

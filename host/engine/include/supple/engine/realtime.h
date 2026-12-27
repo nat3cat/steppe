@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <thread>
@@ -325,6 +326,9 @@ class Engine {
     void setRecordingMasters(std::vector<RecordingMaster> masters);
     // The next load() leaves these silent, until none are given.
     void setReplacedItems(ReplacedItems items);
+    // Main thread: what the sessions of the next load()s call the tracks of a recording under way.
+    // None: as when it began.
+    void setRecordedTracks(std::optional<std::vector<RecordedTrack>> tracks);
     Status startRecording(std::vector<RecordTarget> targets, RecordedPunch punch = {});
     Status setRecordingPunch(RecordedPunch punch);  // model thread only, never the callback
     // Whether the recording that runs is what one started now with `targets`
@@ -446,6 +450,9 @@ class Engine {
     // first. Collects the executors' acknowledgements first.
     std::optional<LaunchCapture> launchCapture();
     bool launchCapturing() const;  // main thread
+    // Main thread: the versions whose ids a capture that runs or begins from here on has
+    // (LaunchLogEntry::version).
+    std::set<std::uint64_t> launchVersions();
     // Main thread: this engine has lost a launch ack (a full ring), so the
     // launch log, and launch.state's tracks, may miss a launch that was
     // heard; sticky for the engine's life.

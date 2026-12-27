@@ -76,8 +76,8 @@ class ScratchSession;
 // was never committed, or committed but never saved), and where its sidecar
 // says it belongs.
 struct RecoverableInfo {
-    std::string file;  // relative to the project's media directory ("rec/Vocal-1.wav")
-    std::string track;
+    std::string file;   // relative to the project's media directory ("rec/Vocal-1.wav")
+    std::string track;  // as the head calls it; empty if it hasn't got it
     double startSeconds = 0, seconds = 0;
     std::int64_t channels = 0;
     // A MIDI take's journal: how many events it holds (channels 0).
@@ -563,7 +563,8 @@ class EngineApp : public cmd::Host,
     model::Monitor defaultMonitor_ = model::Monitor::On;
     explicit EngineApp(AppOptions options);
     bool inRecordDir(const std::filesystem::path& file) const;
-    void headChanged();       // reload the real-time engine
+    void headChanged();  // reload the real-time engine
+    void returnRenamed(const model::VersionStore::Correspondence& ids);
     void noteUnplayedEdit();  // a deferred edit failed to compile: engine.error
     // EngineHost::Client
     std::unique_ptr<Engine> makeEngine(const EngineOptions& options) override;
@@ -613,10 +614,8 @@ class EngineApp : public cmd::Host,
     TransportControl transport_{env_, automation_, *this};
     SyncFollower sync_{env_, transport_, *this};
     // TransportControl::Client
-    Result<std::vector<RecordedInfo>> commitRecording(
-        const std::vector<RecordedTake>& takes) override {
-        return commitTakes(takes);
-    }
+    Result<std::vector<RecordedInfo>> commitRecording(std::vector<RecordedTake> takes) override;
+    const EditHistory& editHistory() const override { return history_; }
     void reloadPlan() override { headChanged(); }
     FollowedMaster followedMaster() const override { return sync_.master(); }
     bool stacksTakes() const override { return stackRecordedTakes_; }
@@ -632,6 +631,7 @@ class EngineApp : public cmd::Host,
     Status replayFits(const model::Version& source, const model::Session& replayed,
                       const std::map<model::Id, model::Id>& remap) override;
     std::pair<double, double> moduleSize(const model::RackModule& module) override;
+    void lineChanged(const model::Session& before) override;
     void headMoved(HeadMove move) override;
     std::atomic<std::uint64_t> projectGeneration_{0};
     cmd::Dispatcher* commands_ = nullptr;

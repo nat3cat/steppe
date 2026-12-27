@@ -108,6 +108,9 @@ struct MergeOutcome {
     std::uint64_t head = 0;    // the target's head afterwards (unchanged on conflicts)
     std::vector<Conflict> conflicts;
     std::map<Id, Id> remap;  // branch ID -> ID on the target, including earlier merges'
+    // The target's own objects that are called otherwise since it went over to the source's line:
+    // ID before -> ID now.
+    std::map<Id, Id> renumbered;
 };
 
 // A branch as a project file keeps it.
@@ -270,8 +273,15 @@ class VersionStore {
         std::shared_ptr<const Session> shared;
         std::map<Id, Id> remap;
         std::optional<Id> match(Id original) const;
+        // For an ID that somebody holds on to: what `head`, the current branch's session, calls
+        // the object. One that is gone keeps its ID, as an undo brings it back; there is none
+        // where something else has it.
+        std::optional<Id> now(const Session& head, Id noted) const;
     };
     Correspondence correspondence(std::uint64_t from) const;
+    // Whether every object of that version that the current branch has is called the same there,
+    // and nothing else has the ID of one that it hasn't: IDs noted then need no translating.
+    bool sameIds(std::uint64_t from) const;
 
     // Steps may be run whose result is dropped. Before that `attempt` is called, and then what it
     // returned, to undo what they made outside of the model since.

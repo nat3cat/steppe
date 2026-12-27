@@ -26,6 +26,7 @@
 #include "plugins/fx_attention.h"
 #include "rack/modulation_status.h"
 #include "shell/app_actions.h"
+#include "shell/noted_ids.h"
 #include "shell/ui_commands.h"
 #include "shell/workspace.h"
 #include "supple/engine/app.h"
@@ -125,6 +126,7 @@ class Shell {
     peaks::PeakService& peaks_;
     MeterFeed& meters_;
     StripMenus::InputsSource inputsSource_;
+    NotedIds ids_{app_};
     std::uint64_t shownVersion_ = ~std::uint64_t{0};
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
     // From build():

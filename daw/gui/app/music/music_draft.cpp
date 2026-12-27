@@ -60,6 +60,20 @@ void moveToProject(Draft& d, std::uint64_t project, std::string_view branch) {
     d.modified = false;
 }
 
+void rename(Draft& d, const std::function<Id(Id)>& now) {
+    for (auto* id : {&d.track, &d.item, &d.take, &d.env, &d.drawing})
+        if (*id) *id = now(**id);
+    if (d.instrument) d.instrument->fx = now(d.instrument->fx);
+}
+
+void rename(Sources& x, const std::function<Id(Id)>& now) {
+    for (std::string* selector : {&x.input, &x.part}) {
+        const std::size_t at = selector->starts_with(kSaved) ? kSaved.size() : 0;
+        if (const auto id = Id::parse(std::string_view(*selector).substr(at)))
+            selector->replace(at, std::string::npos, now(*id).str());
+    }
+}
+
 void keepSources(const Draft& from, Draft& next, const model::Session& s) {
     auto keep = [&](const std::string& source, std::string& dest) {
         if (source.starts_with(kSaved)) {

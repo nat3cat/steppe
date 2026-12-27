@@ -174,6 +174,9 @@ struct Engine::Impl {
     }
     DeadlineReport deadlines() const;
     void setReplacedItems(ReplacedItems items) { control().replacedItems_ = std::move(items); }
+    void setRecordedTracks(std::optional<std::vector<RecordedTrack>> tracks) {
+        control().recordedTracks_ = std::move(tracks);
+    }
     void setRecordingMasters(std::vector<RecordingMaster> masters) {
         control().recordingMasters_ = std::move(masters);
     }
@@ -511,6 +514,7 @@ struct Engine::Impl {
                                                     bool keepStretch);
     // True when an instance was replaced: the plan is to be built again.
     bool restartChanged(const detail::Plan& plan);
+    void nameRecorded(detail::Plan& plan) const;  // Node::recordedAs
     void connectMidiPorts(detail::Plan& plan, const model::Session& session);
     void giveRings(detail::Plan& plan);  // and what the recorder takes from it
     // A value: its rate sources could only be prepared for a seek there, which
@@ -716,8 +720,9 @@ struct Engine::Impl {
         std::unique_ptr<detail::Recorder> recorderOwned_;  // recording (Shared::Recording)
         RecordingSetup recordingSetup_;                    // what it was started with
         std::vector<RecordedTake> stoppedTakes_;  // main thread; retained until stopRecording()
-        std::vector<RecordingMaster> recordingMasters_;  // main thread
-        ReplacedItems replacedItems_;                    // main thread
+        std::vector<RecordingMaster> recordingMasters_;             // main thread
+        ReplacedItems replacedItems_;                               // main thread
+        std::optional<std::vector<RecordedTrack>> recordedTracks_;  // main thread
         // The song's running count since the loop moved in `epoch`, where the
         // executors count on from its start: theirs is `behind` more (what
         // earlier wraps took back), and folds by `loop` from `from` on.

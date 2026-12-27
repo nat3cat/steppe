@@ -317,6 +317,7 @@ json::Value recordCommitArgs(const std::vector<RecordedTake>& takes, const Trans
     a.stack = stack;
     a.overdubAll = true;
     for (const RecordedTake& r : takes) {
+        if (r.elsewhere) continue;  // a merge may have something else under its track's id
         RecTakeArg t;
         t.track = r.track.str();
         std::error_code ec;

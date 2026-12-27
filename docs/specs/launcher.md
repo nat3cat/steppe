@@ -364,6 +364,10 @@ so an undo makes it uncommitted again. That version is pinned, so squashing the 
 A capture that holds only returns to the arrangement has no performance in it (`holdsLaunches`) and is never
 reported as uncommitted.
 
+**It belongs to the tracks and clips that played it**, also where a merge or another branch calls them something else.
+A branch that lacks one of them refuses to lay it (`launch.commit`) and keeps the capture. A track that plays a launched
+clip goes back to the arrangement when a merge or a switch of the branch gives either of them another id.
+
 **It stays on its beats when the tempo changes after it,** as an item would that had been laid before. What is laid or
 rendered then is what the same launches would have played in the new tempo (`performanceOf`).
 

@@ -12,6 +12,7 @@
 #include <vector>
 #include "supple/cmd/bus.h"
 #include "supple/engine/app_env.h"
+#include "supple/engine/recording_types.h"
 #include "supple/model/versions.h"
 
 namespace supple::engine {
@@ -39,6 +40,9 @@ class EditHistory {
                                   const std::map<model::Id, model::Id>& remap) = 0;
         // Its width and height, for a merge that takes modules over (model::ModuleSize).
         virtual std::pair<double, double> moduleSize(const model::RackModule& module) = 0;
+        // The head goes on from another line of versions than `before`: its objects may have other
+        // ids, and others theirs. headMoved() follows.
+        virtual void lineChanged(const model::Session& before) = 0;
         virtual void headMoved(HeadMove move) = 0;
 
       protected:
@@ -51,6 +55,8 @@ class EditHistory {
         virtual std::function<void()> saved() = 0;
         // The transaction committed as `version`; 0: it changed nothing.
         virtual void committed(std::uint64_t version) { (void)version; }
+        // A merge has given objects of the head other ids: before -> now.
+        virtual void renumbered(const std::map<model::Id, model::Id>& ids) { (void)ids; }
 
       protected:
         ~Companion() = default;
@@ -69,6 +75,11 @@ class EditHistory {
     model::VersionStore& store() { return *store_; }
     const model::Session& head() const { return *store_->head(); }
     model::Session view() const;  // the open transaction's preview, else the head
+    // The version that view() is, or will be once its transaction commits.
+    ProjectVersion viewed() const;
+    // What the head calls the objects of `in`. Without anything to go by, as when an older build
+    // wrote where an id came from, they are called what they were.
+    model::VersionStore::Correspondence idsOf(const ProjectVersion& in) const;
 
     // --- the open transaction
     bool open() const { return open_ != nullptr; }

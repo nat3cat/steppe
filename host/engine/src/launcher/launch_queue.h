@@ -120,8 +120,9 @@ struct LaunchSlot {
     // The tracks launched together, by the number of their first launch: those
     // that are placed again are placed at one frame.
     std::uint64_t together = 0;
-    LaunchRequest request;  // what to place again after a miss or a new epoch
-    LaunchPlaced again;     // the placement againAt is the stream of
+    std::optional<std::uint64_t> version;  // LaunchLogEntry::version
+    LaunchRequest request;                 // what to place again after a miss or a new epoch
+    LaunchPlaced again;                    // the placement againAt is the stream of
     // Taken back at a relocation that keeps the song going (a seek while
     // playing, a loop change, a recovery seek) while applied ahead and not
     // heard: whether a frame was worked out for it, and the boundary it was

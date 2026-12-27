@@ -65,6 +65,7 @@ Status checkRenderRange(const model::Session& session, const OfflineSettings& se
 struct RenderTarget {
     std::uint64_t generation;
     std::string branch;
+    std::shared_ptr<const model::Session> began;  // held: its IDs are what the work goes by
 };
 RenderTarget renderTarget(const EngineApp& app);
 Status checkRenderTarget(const EngineApp& app, const RenderTarget& target);

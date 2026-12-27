@@ -129,6 +129,9 @@ class Root {
                   Placement placement = Placement::Below, std::function<void()> onClose = {});
     void closePopup();  // the topmost
     void closePopups();
+    // Those that were opened at something, menus above all, and any over them: what they do is
+    // about that thing, which goes.
+    void closeMenus();
     bool popupOpen() const { return !popups_.empty(); }
 
     // --- driving the UI from tests and scripts (same paths as SDL input)

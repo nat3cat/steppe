@@ -262,6 +262,17 @@ void TrackLayout::clearTakesExpanded() {
     heightsChanged();
 }
 
+void TrackLayout::rename(const Selection::Renamed& now) {
+    std::map<model::Id, float> heights;
+    for (const auto& [track, height] : heights_)
+        if (const auto to = now(track)) heights.emplace(*to, height);
+    heights_ = std::move(heights);
+    std::set<model::Id> expanded;
+    for (const model::Id item : expanded_)
+        if (const auto to = now(item)) expanded.insert(*to);
+    expanded_ = std::move(expanded);
+}
+
 void TrackLayout::pruneExpanded() {
     std::erase_if(expanded_, [&](model::Id id) {
         const model::Item* it = session_.items.find(id);

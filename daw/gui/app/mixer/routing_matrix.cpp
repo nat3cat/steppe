@@ -314,7 +314,35 @@ Status RoutingMatrix::reload() {
     return {};
 }
 
+void RoutingMatrix::idsMoved() {
+    // A strip or a module, with a side ("tr_3:L"), or a device's port. One that isn't here leaves
+    // a name that no line has.
+    const auto renamed = [&](const std::string& name) {
+        const auto end = std::min(name.find(':'), name.size());
+        const auto id = model::Id::parse(std::string_view(name).substr(0, end));
+        if (!id) return name;
+        const auto now = ids_.now(*id);
+        return now ? now->str() + name.substr(end) : std::string();
+    };
+    const auto cell = [&](const Cell& c) {
+        return Cell{renamed(c.source), c.pair, renamed(c.destination)};
+    };
+    std::set<Cell> cells;
+    for (const Cell& c : selection_) cells.insert(cell(c));
+    selection_ = std::move(cells);
+    if (anchor_) anchor_ = cell(*anchor_);
+    std::set<std::string> splits;
+    for (const std::string& signal : audioSplits_)
+        if (auto now = renamed(signal); !now.empty()) splits.insert(std::move(now));
+    audioSplits_ = std::move(splits);
+    dragStart_.clear();
+    if (!isOpen()) return;
+    root().closeMenus();
+    root().releaseWithin(details_);
+}
+
 void RoutingMatrix::sync() {
+    if (ids_.moved()) idsMoved();
     if (!isOpen()) return;
     if (app_.projectGeneration() != projectGeneration_ || app_.head().version != version_ ||
         app_.midiPreferencesRevision() != midiPreferencesRevision_ ||

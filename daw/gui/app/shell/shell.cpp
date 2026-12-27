@@ -289,6 +289,12 @@ bool Shell::showProject() {
     const bool replaced = app_.projectGeneration() != projectGeneration_;
     if (replaced && transport_->masterMeter()) transport_->masterMeter()->reset();
     selection_.follow(app_.projectGeneration());
+    if (ids_.moved()) {
+        const auto now = [&](model::Id id) { return ids_.now(id); };
+        root_->closeMenus();
+        selection_.rename(now);
+        arrange_->rename(now);
+    }
     if (!replaced && s.version == shownVersion_) return false;
     // A folded track must not remain a target of Delete or a selection edit.
     auto hidden = [&](model::Id id) {

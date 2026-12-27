@@ -266,6 +266,9 @@ Result<bool> LaunchControl::publish(std::span<const LaunchRequest> requests,
         if (into.empty()) {
             replaceOlder(*slot, requests[i].track);
             slot->together = launch;
+            slot->version.reset();
+            if (const model::Session* session = playback_.session())
+                slot->version = session->version;
         }
         write(*slot, requests[i], quantize, placed);
         slot->launch.store(launch, std::memory_order_relaxed);
@@ -328,8 +331,10 @@ void LaunchControl::readAcks() {
             e.songFrame = ack.songFrame;
             if (ack.slot >= 0) {
                 const LaunchSlot& s = queue_.slots()[static_cast<std::size_t>(ack.slot)];
-                if (LaunchSlot::generation(s.state.load()) == ack.slotGeneration)
+                if (LaunchSlot::generation(s.state.load()) == ack.slotGeneration) {
                     e.songFrame -= s.songBehind;
+                    e.version = s.version;
+                }
             }
             e.epoch = ack.epoch;
             if (ack.scene != 0)
@@ -428,6 +433,7 @@ void LaunchControl::takeBackEntries() {
         LaunchLogEntry r = returnEntry(track, *placed);
         r.runningFrame = -launchShift(plan, track);
         r.songFrame = placed->songFrame - placed->stream;
+        r.version = versionOf(track);
         if (placed->stream != 0) guessReturn(r.epoch, r.songFrame);
         log_.add(r, {.isReturn = true, .key = 0});  // the epoch's first frame
     }
@@ -522,6 +528,26 @@ std::optional<LaunchPlaced> LaunchControl::immediateReturn(model::Id track) cons
     return *placed;
 }
 
+// A track returns from the launch it was playing, whatever the plan that sent it back calls it.
+std::optional<std::uint64_t> LaunchControl::versionOf(model::Id track) const {
+    const auto newest = log_.newest();
+    const auto it = newest.find(track);
+    return it == newest.end() ? std::nullopt : log_[it->second].version;
+}
+
+std::set<std::uint64_t> LaunchControl::versions() {
+    std::set<std::uint64_t> out;
+    auto add = [&](std::optional<std::uint64_t> version) {
+        if (version) out.insert(*version);
+    };
+    for (const auto& [track, i] : log_.newest()) add(log_[i].version);
+    for (const LaunchSlot& s : queue_.slots())
+        if (LaunchSlot::status(s.state.load()) != LaunchSlot::kFree) add(s.version);
+    if (const auto capture = capture_.read())
+        for (const LaunchLogEntry& e : capture->launches) add(e.version);
+    return out;
+}
+
 void LaunchControl::guessReturn(std::uint64_t epoch, std::int64_t song) {
     returnGuessSong_ = epoch == returnGuessEpoch_ ? std::max(returnGuessSong_, song) : song;
     returnGuessEpoch_ = epoch;
@@ -575,7 +601,9 @@ void LaunchControl::logReturn(const LaunchAck& ack) {
         return p.track == track && p.generation <= ack.generation;
     });
     capture_.returnedByPlan();
-    log_.add(returnEntry(track, *at), {.isReturn = true, .key = ack.key});
+    LaunchLogEntry entry = returnEntry(track, *at);
+    entry.version = versionOf(track);
+    log_.add(entry, {.isReturn = true, .key = ack.key});
 }
 
 void LaunchControl::placeReturns() {
@@ -612,7 +640,8 @@ void LaunchControl::logLostReturns() {
     for (const model::Id track : tracksLosingLaunch(plan)) {
         const auto placed = immediateReturn(track);
         if (!placed) continue;
-        const LaunchLogEntry r = returnEntry(track, *placed);
+        LaunchLogEntry r = returnEntry(track, *placed);
+        r.version = versionOf(track);
         log_.add(r, {.isReturn = true, .key = r.runningFrame + launchShift(plan, track)});
         guessReturn(r.epoch, r.songFrame);
     }

@@ -395,6 +395,11 @@ target takes the branch's line over and its own steps run last, as if it had bee
 result has the branch's ids and undo. A merge finds that out by comparing what the common steps and those before them
 changed with what it is on the branch (`host/engine/model/tests/test_versions.cpp` merges branches in random order).
 
+**A merge that takes the branch's line over may give the target's own objects other ids**, and so may a switch to
+another branch. `branch.merge` lists them as `renumbered`. Whoever holds on to an id asks what the object is called now
+(`VersionStore::correspondence`): a recording and a pass of automation that are under way, what was launched, a running
+render's destination, and what the windows show and have selected.
+
 **Undo takes a merge back step by step**, as it was run.
 
 A command whose result depends on more than the session records what it decided: a random choice records its values, a

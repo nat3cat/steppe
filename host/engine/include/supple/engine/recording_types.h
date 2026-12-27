@@ -15,6 +15,14 @@
 
 namespace supple::engine {
 
+// The version of the project that an id is of. Another branch or a merge may have the same object
+// under another id, and something else under this one (EditHistory::idsOf).
+struct ProjectVersion {
+    std::string branch;  // "": nothing says
+    std::uint64_t version = 0;
+    bool operator==(const ProjectVersion&) const = default;
+};
+
 // Recording: one armed track's input.
 struct RecordTarget {
     model::Id track;
@@ -39,6 +47,7 @@ struct RecordTarget {
     // A rack's Out instead of device channels: stereo input, before items
     // and inserts, after input FX. outputShift is its input clock + input FX.
     bool rackInput = false;
+    ProjectVersion in = {};  // which has `track`
     bool operator==(const RecordTarget&) const = default;
 };
 
@@ -49,6 +58,13 @@ struct RecordingMaster {
     model::Id master;
     bool everywhere = true;
     double startSeconds = 0, endSeconds = 0;
+};
+
+// A track a recording under way takes: what it was called when that began, and what the session
+// that plays calls it.
+struct RecordedTrack {
+    model::Id then;
+    std::optional<model::Id> now;  // none: that session hasn't got it
 };
 
 // The items a recording under way will be heard instead of. They are silent
@@ -99,7 +115,7 @@ struct RecordedAnchor {
 
 // A writer-thread failure, consumed by the model before recording stops.
 struct RecordingError {
-    model::Id track;
+    model::Id track;  // RecordTarget::in's
     std::filesystem::path file;
     Error error;
 };
@@ -156,6 +172,8 @@ struct RecordedTake {
     std::optional<RecordedPunch> punch = {};  // authoritative when present
     bool isMidi = false;
     std::vector<RecordedMidiEvent> midi;
+    ProjectVersion in = {};  // which has `track`
+    bool elsewhere = false;  // the project as it is now hasn't
 };
 
 }  // namespace supple::engine

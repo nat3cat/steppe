@@ -78,6 +78,19 @@ void Selection::focusEnvelope(bool on) {
         set(focus_, Focus::Items);
 }
 
+void Selection::rename(const Renamed& now) {
+    const auto renamed = [&](const Ids& ids) {
+        Ids out;
+        for (const model::Id id : ids)
+            if (const auto to = now(id)) out.push_back(*to);
+        return out;
+    };
+    set(tracks_, renamed(tracks_));
+    set(items_, renamed(items_));
+    set(clips_, renamed(clips_));
+    if (anchor_) anchor_ = now(*anchor_);
+}
+
 void Selection::keepShown(const model::Session& session,
                           const std::function<bool(model::Id)>& hidden) {
     auto goneTrack = [&](model::Id id) { return !session.tracks.find(id) || hidden(id); };

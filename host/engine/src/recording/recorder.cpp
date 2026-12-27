@@ -524,6 +524,7 @@ void Recorder::writeSidecars() {
     for (auto& t : tracks_) {
         // Without one the take is fine but a crash would leave it unplaced.
         RecordingInfo info{t->target.track, start, rate_, {}, 0, 0};
+        info.in = t->target.in;
         info.punch = startPunch_;
         info.begins = audioBegins();
         auto st = writeSidecar(t->target.file, info);
@@ -602,6 +603,7 @@ void Recorder::writerLoop() {
     const auto start = start_.load(std::memory_order_relaxed);
     for (auto& t : tracks_) {
         RecordingInfo info{t->target.track, start, rate_, {}, loop_.start, loop_.end};
+        info.in = t->target.in;
         info.frames = static_cast<std::int64_t>(t->writer.frames());
         auto runs =
             fileRuns(start, latency_, *info.frames, rate_, segments_, anchors_, atPlayrate());
@@ -618,6 +620,7 @@ MidiCapture Recorder::captureOf(const MidiTrack& t, std::int64_t captured,
                                 const RecordedPunch& punch) {
     MidiCapture c;
     c.track = t.target.track;
+    c.in = t.target.in;
     c.rate = rate_;
     c.start = started_.load(std::memory_order_acquire) ? start_.load(std::memory_order_relaxed) : 0;
     c.latency = latency_;
@@ -702,6 +705,7 @@ std::vector<RecordedTake> Recorder::finish() {
     for (auto& t : tracks_) {
         RecordedTake r;
         r.track = t->target.track;
+        r.in = t->target.in;
         r.file = t->target.file;
         r.punch = punch;
         if (t->journal.created()) r.journal = t->journal.file();

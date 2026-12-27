@@ -86,8 +86,10 @@ void MusicSheet::pin() {
 }
 
 bool MusicSheet::sameSong() const {
-    return project_ == editor_.app_.projectGeneration() &&
-           branch_ == editor_.app_.versions().branch();
+    const auto& versions = editor_.app_.versions();
+    // A merge can give the objects of a branch other ids, and what is listed goes by them.
+    return project_ == editor_.app_.projectGeneration() && branch_ == versions.branch() &&
+           (!versions.version(version_) || versions.sameIds(version_));
 }
 
 bool MusicSheet::current() const {

@@ -22,7 +22,7 @@ namespace supple::engine {
 // `track` starts `clip`, returns to the arrangement or stops. `anchorSample`
 // (song samples from the plan's start) and `anchorBeat` are the song position
 // of that frame, from which the clip's phase runs. A replay ignores `epoch`,
-// `scene` and `songFrame`.
+// `scene`, `songFrame` and `version`.
 struct LaunchLogEntry {
     enum class Action : std::uint8_t { Clip, Arrangement, Stop };
     std::int64_t runningFrame = 0;
@@ -39,6 +39,10 @@ struct LaunchLogEntry {
     // transport loop passes before it. It measures song time between launches
     // under a master playrate too; at unity it moves with runningFrame.
     std::int64_t songFrame = 0;
+    // The project's version that has the track, the clip and the scene under these ids
+    // (LaunchCaptures gives them as the head has them); none where nothing says.
+    std::optional<std::uint64_t> version;
+    bool elsewhere = false;  // the head hasn't got the track or the clip (LaunchCaptures)
     bool operator==(const LaunchLogEntry&) const = default;
 };
 

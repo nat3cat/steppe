@@ -18,6 +18,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#include "shell/noted_ids.h"
 #include "shell/service_watcher.h"
 
 #include "supple/engine/app.h"
@@ -133,6 +134,7 @@ class PluginWindows {
     bool rescale(Editor& editor);
     bool reattach(Editor& editor);  // the effect's current instance, in the same window
     void drop(std::size_t index);
+    void followIds();  // to what the project calls the effects now
     std::optional<model::Id> locked(model::Id fx) const;
     void closeLocked();
     void restoreContext() const {
@@ -141,6 +143,7 @@ class PluginWindows {
     const Platform& platform_;
     const Window* owner_ = nullptr;
     engine::EngineApp& app_;
+    NotedIds ids_{app_};
     std::vector<Editor> editors_;
     // The project and version whose frozen tracks were looked through for them.
     std::pair<std::uint64_t, std::uint64_t> lockedFor_{~std::uint64_t{0}, 0};

@@ -26,6 +26,7 @@
 #include "supple/ui/controls.h"
 #include "supple/ui/edge_scroll.h"
 #include "supple/ui/node.h"
+#include "supple/views/selection.h"
 
 namespace supple::gui {
 
@@ -144,6 +145,8 @@ class RackSpace : public ui::Node {
 
     const std::set<model::Id>& selection() const { return selection_; }
     void select(std::set<model::Id> ids);
+    // Before setScene() of a project in which the objects have other ids: a drag ends.
+    void rename(const views::Selection::Renamed& now);
     // Optional subtitle below the patch cable in an empty workspace.
     void setEmptyText(std::string text);
     // Module and patch shortcuts, also shown below a rack's own Outs and Ins.

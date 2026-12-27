@@ -82,9 +82,11 @@ class TransportControl {
         virtual model::Session view() const = 0;
         // Where new recordings go.
         virtual std::filesystem::path recordDir() const = 0;
-        // Puts recorded takes on their tracks, as one version.
+        // Puts recorded takes on their tracks, whatever the head calls these, as one version.
         virtual Result<std::vector<RecordedInfo>> commitRecording(
-            const std::vector<RecordedTake>& takes) = 0;
+            std::vector<RecordedTake> takes) = 0;
+        // The versions the project has been in (EditHistory).
+        virtual const EditHistory& editHistory() const = 0;
         // What plays has changed though the head has not: give the engine a plan of it.
         virtual void reloadPlan() = 0;
         virtual FollowedMaster followedMaster() const = 0;
@@ -196,6 +198,10 @@ class TransportControl {
     void silenceMasters();
     // What a recording silenced, once it is over: whether the plan has to be made anew for it.
     bool playAllAgain();
+    // Follows the tracks of the recording under way to what the head calls them.
+    void nameRecorded();
+    std::optional<model::Id> trackNow(model::Id recorded) const;
+    void report(std::vector<RecordingError> failures);
     Status start(int countInBars);
     void beginPass();  // of automation, at playStart_
     void startPlaying(int countInBars);
@@ -226,10 +232,16 @@ class TransportControl {
     bool playsToRecord_ = false;  // it was record() that started the transport
     std::vector<std::filesystem::path> recordingFiles_;
     std::set<std::filesystem::path> failuresReported_;
-    std::vector<model::Id> recordingMasters_;  // armed ones, which record their output (ADR-0056)
+    // Armed ones, which record their output (ADR-0056), by the ids the recording began with.
+    std::vector<model::Id> recordingMasters_;
     // The recording under way: takes of its tracks that may go over items, the items the engine
     // silences for them, and from how many of its runs and which setting that followed.
     std::vector<RecordedTake> laying_;
+    // The version of the project that has the recording's tracks under the ids it knows them by,
+    // kept as long as it runs, and what the head calls them.
+    ProjectVersion recordedIn_;
+    std::shared_ptr<const model::Session> recordedInKept_;
+    std::vector<RecordedTrack> recordedTracks_;
     ReplacedItems replaced_;
     std::size_t replacedRuns_ = 0;
     bool replacedStacks_ = false;

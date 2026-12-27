@@ -21,6 +21,18 @@ namespace supple::engine {
 namespace fs = std::filesystem;
 using model::Id;
 
+Result<std::vector<RecordedInfo>> EngineApp::commitRecording(std::vector<RecordedTake> takes) {
+    for (RecordedTake& take : takes) {
+        const auto now = history_.idsOf(take.in).match(take.track);
+        take.elsewhere = !now;
+        if (now && *now != take.track) {
+            take.track = *now;
+            take.in = history_.viewed();
+        }
+    }
+    return commitTakes(takes);
+}
+
 Result<std::vector<RecordedInfo>> EngineApp::commitTakes(const std::vector<RecordedTake>& takes,
                                                          std::string_view label, bool mayStack) {
     // A refusal leaves the project as it was and the recordings where they are, with their

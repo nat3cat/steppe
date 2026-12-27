@@ -101,10 +101,12 @@ void TransportControl::engineStopped(Result<std::vector<RecordedTake>> takes) {
     laying_.clear();
     replaced_ = {};
     recordingMasters_.clear();
+    recordedTracks_.clear();
+    const auto kept = std::move(recordedInKept_);
     heardMore_ = waiting_ = asked_ = false;
     keepPlaces();
     if (!takes || takes->empty()) return;
-    if (auto committed = client_.commitRecording(*takes); !committed)
+    if (auto committed = client_.commitRecording(std::move(*takes)); !committed)
         env_.emit("record.error", errorEvent(committed.error()));
 }
 
@@ -116,6 +118,7 @@ void TransportControl::projectReplaced() {
 }
 
 void TransportControl::headChanged() {
+    nameRecorded();
     keepPlaces();
     automation_.retime();
     const model::Session& head = client_.head();
@@ -216,7 +219,7 @@ void TransportControl::service() {
         keepPlaces();
         giveLoop();
     }
-    for (const RecordingError& failure : engine_->takeRecordingErrors()) reportFailure(failure);
+    report(engine_->takeRecordingErrors());
     countAnew();
     if (asked_) beginAsked();
     if (waiting_) renewWait();
@@ -271,7 +274,10 @@ ReplacedItems TransportControl::replacedItems(const model::Session& s) {
             runs.push_back({length, loop.start, loop});
             length += loop.end - loop.start;
         }
-        for (RecordedTake& take : laying_) {
+        for (RecordedTake take : laying_) {
+            const auto track = trackNow(take.track);
+            if (!track) continue;
+            take.track = *track;
             take.startSample = runs.front().timeline;
             take.segments = runs;
             take.loop = loop;
@@ -286,9 +292,11 @@ ReplacedItems TransportControl::replacedItems(const model::Session& s) {
 }
 
 void TransportControl::silenceMasters() {
+    if (recordingMasters_.empty()) return;
     std::vector<RecordingMaster> masters;
-    for (const model::Id& track : recordingMasters_)
-        masters.push_back({track, !punch_.enabled, punch_.start, punch_.end});
+    for (const model::Id recorded : recordingMasters_)
+        if (const auto track = trackNow(recorded))
+            masters.push_back({*track, !punch_.enabled, punch_.start, punch_.end});
     engine_->setRecordingMasters(std::move(masters));
 }
 
@@ -300,7 +308,7 @@ void TransportControl::replaceAnew() {
 
 std::optional<model::Session> TransportControl::heardSession() {
     heardMore_ = false;
-    if (engine_ && !recordingMasters_.empty()) silenceMasters();
+    if (engine_) silenceMasters();
     if (engine_ && !laying_.empty()) {
         replaced_ = replacedItems(client_.head());
         engine_->setReplacedItems(replaced_);
@@ -311,7 +319,10 @@ std::optional<model::Session> TransportControl::heardSession() {
     if (!heard_.any() || !(loop_.enabled || heard_.runs > 0)) return {};
     const model::Session& head = client_.head();
     auto takes = engine_->midiSoFar();
-    std::erase_if(takes, [&](const RecordedTake& take) {
+    std::erase_if(takes, [&](RecordedTake& take) {
+        const auto track = trackNow(take.track);
+        if (!track) return true;
+        take.track = *track;
         return !overdubs(head, take.track) || !passBounds(head, take);
     });
     if (takes.empty()) return {};
@@ -328,6 +339,29 @@ std::optional<model::Session> TransportControl::heardSession() {
     if (!session) return {};
     heardMore_ = true;
     return std::move(*session);
+}
+
+void TransportControl::nameRecorded() {
+    if (!engine_ || recordedTracks_.empty()) return;
+    const EditHistory& history = client_.editHistory();
+    // Until its transaction has committed there is none to keep.
+    if (!recordedInKept_) recordedInKept_ = history.versions().pin(recordedIn_.version);
+    const auto ids = history.idsOf(recordedIn_);
+    for (RecordedTrack& track : recordedTracks_) track.now = ids.match(track.then);
+    engine_->setRecordedTracks(recordedTracks_);
+    silenceMasters();
+}
+
+std::optional<model::Id> TransportControl::trackNow(model::Id recorded) const {
+    const auto it = std::ranges::find(recordedTracks_, recorded, &RecordedTrack::then);
+    return it == recordedTracks_.end() ? recorded : it->now;
+}
+
+void TransportControl::report(std::vector<RecordingError> failures) {
+    for (RecordingError& failure : failures) {
+        failure.track = trackNow(failure.track).value_or(failure.track);
+        reportFailure(failure);
+    }
 }
 
 void TransportControl::reportFailure(const RecordingError& failure) {
@@ -561,6 +595,13 @@ Status TransportControl::openRecording() {
     auto targets = recordTargets(session, client_.recordDir(), engine_->midiPorts());
     const auto punch = punchFrames(punch_, engine_->config().sampleRate);
     if (!punch) return punch.error();
+    recordedIn_ = client_.editHistory().viewed();
+    recordedInKept_ = client_.editHistory().versions().pin(recordedIn_.version);
+    recordedTracks_.clear();
+    for (RecordTarget& target : targets) {
+        target.in = recordedIn_;
+        recordedTracks_.push_back({target.track, target.track});
+    }
     std::vector<std::filesystem::path> files;
     // The plan changes before the recording starts.
     recordingMasters_.clear();
@@ -607,15 +648,19 @@ bool TransportControl::playAllAgain() {
     const bool masters = !std::exchange(recordingMasters_, {}).empty();
     if (masters) engine_->setRecordingMasters({});
     laying_.clear();
+    recordedTracks_.clear();
+    recordedInKept_.reset();
+    engine_->setRecordedTracks({});
     if (std::exchange(replaced_, {}).items.empty()) return masters;
     engine_->setReplacedItems({});
     return true;
 }
 
 Result<std::vector<RecordedInfo>> TransportControl::endRecording() {
-    for (const RecordingError& failure : engine_->takeRecordingErrors()) reportFailure(failure);
+    report(engine_->takeRecordingErrors());
     auto takes = engine_->stopRecording();
     if (!takes) return std::move(takes).error();  // record.busy: still recording
+    const auto kept = recordedInKept_;            // until they are laid
     recordingFiles_.clear();
     waiting_ = false;
     const bool silenced = playAllAgain();
@@ -623,7 +668,7 @@ Result<std::vector<RecordedInfo>> TransportControl::endRecording() {
     const auto before = client_.head().version;
     // Stopped before the song moved, there is nothing to commit.
     auto committed = takes->empty() ? Result<std::vector<RecordedInfo>>(std::vector<RecordedInfo>())
-                                    : client_.commitRecording(*takes);
+                                    : client_.commitRecording(std::move(*takes));
     // What plays is the project again: what was silent while it recorded, and no pass that was not
     // kept. A commit has reloaded the plan already.
     if (other && client_.head().version == before) client_.reloadPlan();

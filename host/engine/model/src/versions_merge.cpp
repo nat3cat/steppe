@@ -10,6 +10,7 @@
 #include <iterator>
 #include <optional>
 #include <set>
+#include <utility>
 #include "supple/model/schemas.h"
 
 namespace supple::model {
@@ -61,10 +62,36 @@ std::optional<Id> VersionStore::Correspondence::match(Id original) const {
     return entryInfo(*shared, original).exists ? std::optional(original) : std::nullopt;
 }
 
+std::optional<Id> VersionStore::Correspondence::now(const Session& head, Id noted) const {
+    if (const auto here = match(noted)) return here;
+    return entryInfo(head, noted).exists ? std::nullopt : std::optional(noted);
+}
+
+bool VersionStore::sameIds(std::uint64_t from) const {
+    const auto current = headVersion(current_);
+    if (descends(current, from) || descends(from, current)) return true;
+    const auto* then = version(from);
+    if (!then) return false;
+    const auto ids = correspondence(from);
+    const Session& now = *versions_.at(current).session;
+    bool same = true;
+    forEachCollection(*then->session, [&](const auto& objects) {
+        for (const auto& entry : objects) same = same && ids.now(now, entry.id) == entry.id;
+    });
+    return same;
+}
+
 VersionStore::Correspondence VersionStore::correspondence(std::uint64_t from) const {
     const auto current = headVersion(current_);
-    if (!version(from)) return {};
+    if (!version(from)) {
+        // What a merge took from it is told by that merge.
+        const auto held = heldVersions(current);
+        const auto* ids = held.remap(*this, from);
+        if (!ids) return {};
+        return {head(), *ids};
+    }
     if (descends(current, from)) return {versions_.at(from).session, {}};
+    if (descends(from, current)) return {versions_.at(current).session, {}};
 
     Correspondence out;
     const auto destination = heldVersions(current);
@@ -599,7 +626,16 @@ MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
         collectionNeeded_ = true;
         enforceBudget();
     };
+    // What `names` calls the target's objects otherwise, for a target that goes over to the
+    // source's line.
+    const auto renumber = [&](const std::map<Id, Id>& names) {
+        for (const auto& [was, is] : names)
+            if (was != is && entryInfo(*versions_.at(dst.head).session, was).exists)
+                out.renumbered.emplace(was, is);
+    };
     if (fork == dst.head) {
+        const auto held = heldVersions(src->head);
+        if (const auto* names = held.remap(*this, dst.head)) renumber(*names);
         moveTo(src->head, src->allocated);
         out.fastForward = true;
         return out;
@@ -617,7 +653,7 @@ MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
             merged = dst.head;
             out.fastForward = true;
             staged = std::move(turned);
-            staged.remap.clear();
+            renumber(std::exchange(staged.remap, {}));
         } else if (staged.conflicts.empty()) {  // neither has it all as it was
             if (startOver) startOver();
             staged = stage(from, into, run, timeMs);

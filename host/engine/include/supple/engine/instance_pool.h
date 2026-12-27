@@ -87,6 +87,10 @@ class InstancePool {
     // The same, but the new one takes over what the old one holds and the
     // session doesn't know, as every instance does that replaces another.
     void renew(model::Id id);
+    // The FX have the ids that `now` gives from here on, those of `session`. None: that one isn't
+    // there, and another has its id.
+    void renamed(const model::Session& session,
+                 const std::function<std::optional<model::Id>(model::Id)>& now);
     // An edit gives `fx` the state it has, which is therefore not what a plug-in made of it before.
     void forgetKept(model::Id id, const model::FxInstance& fx);
     // The next get() gives `id` the state the session has, although it had that one before: the

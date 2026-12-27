@@ -282,8 +282,19 @@ Result<std::unique_ptr<detail::Plan>> Engine::Impl::buildPlan(
     if (!sources) return sources.error();
     built->preparedSources = *sources;
     built->awaitsMedia = (*sources)->pending;
+    nameRecorded(*built);
     SUPPLE_TRY(detail::prepare(*built, session));
     return built;
+}
+
+void Engine::Impl::nameRecorded(detail::Plan& plan) const {
+    const auto& tracks = control().recordedTracks_;
+    for (detail::Node& n : plan.nodes) {
+        n.recordedAs = n.id;
+        if (!tracks) continue;
+        const auto it = std::ranges::find(*tracks, n.id, &RecordedTrack::now);
+        n.recordedAs = it == tracks->end() ? std::nullopt : std::optional(it->then);
+    }
 }
 
 bool Engine::Impl::restartChanged(const detail::Plan& plan) {
@@ -357,10 +368,10 @@ void Engine::Impl::giveRings(detail::Plan& plan) {
     // What the recorder takes for each recorded master: the node the callback
     // runs, or what it pulled from the master's record ring.
     for (detail::RecordTap& tap : plan.recordTaps) {
-        const detail::Stereo& from =
-            tap.ring >= 0 ? tap.pulled : detail::recordSignal(plan.nodes[tap.node]);
-        plan.processedInputs.push_back(
-            {plan.nodes[tap.node].id, {from.l.data(), from.r.data()}, 0});
+        const detail::Node& master = plan.nodes[tap.node];
+        if (!master.recordedAs) continue;
+        const detail::Stereo& from = tap.ring >= 0 ? tap.pulled : detail::recordSignal(master);
+        plan.processedInputs.push_back({*master.recordedAs, {from.l.data(), from.r.data()}, 0});
     }
 }
 

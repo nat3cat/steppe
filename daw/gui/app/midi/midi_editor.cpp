@@ -614,6 +614,8 @@ Status MidiEditor::reload() {
     }
     projectGeneration_ = app_.projectGeneration();
     version_ = head.version;
+    readItem_ = state_.item;
+    readTake_ = owner->takeId;
     applyMode();
     refreshEnvLanes();
     refreshFollowCells();
@@ -802,7 +804,32 @@ bool MidiEditor::autoScroll(double seconds) {
     return roll_ && static_cast<Roll*>(roll_)->autoScroll(seconds);
 }
 
+void MidiEditor::idsMoved() {
+    const auto renamed = [&](std::string& item) {
+        const auto id = model::Id::parse(item);
+        const auto now = id ? ids_.now(*id) : std::nullopt;
+        item = now ? now->str() : std::string();
+    };
+    renamed(lastItem_);
+    ids_.follow(readTake_);
+    ids_.follow(state_.envSelLane);
+    ids_.follow(state_.envLastLane);
+    if (!isOpen()) return;
+    if (panel_) root_.releaseWithin(panel_);
+    const bool lane = laneOwner_ == state_.item;
+    auto item = state_.item;
+    renamed(item);
+    if (item.empty()) {
+        // What was typed is about notes that this branch hasn't got.
+        textDirty_ = compilePending_ = false;
+        return close();
+    }
+    state_.item = std::move(item);
+    if (lane) laneOwner_ = state_.item;
+}
+
 void MidiEditor::sync(std::chrono::steady_clock::time_point now) {
+    if (ids_.moved()) idsMoved();
     if (!isOpen()) return;
     // A drag held at the roll's edge scrolls by the time since the last pass
     // (capped, so a stalled frame is not a jump).
@@ -824,6 +851,7 @@ void MidiEditor::sync(std::chrono::steady_clock::time_point now) {
 // with no time, since it is not a pass, and the pause after typing is not
 // counted there.
 void MidiEditor::follow(std::optional<std::chrono::steady_clock::time_point> pass) {
+    if (ids_.moved()) idsMoved();
     if (!isOpen()) return;
     applyHeight();  // a smaller window or a taller neighbour shrinks the panel
     if (playhead_ && roll_) static_cast<RollPlayhead*>(playhead_)->place(roll_->bounds());
@@ -846,9 +874,9 @@ void MidiEditor::follow(std::optional<std::chrono::steady_clock::time_point> pas
         if (!replaced && owner->source && !state_.selected.empty()) {
             const auto* previous = app_.versions().version(version_);
             const auto was = previous && previous->session
-                                 ? midiOwner(*previous->session, state_.item)
+                                 ? midiOwner(*previous->session, readItem_)
                                  : std::nullopt;
-            sameNotes = was && was->source && was->takeId == owner->takeId &&
+            sameNotes = was && was->source && readTake_ == owner->takeId &&
                         was->source->sequence.notes == owner->source->sequence.notes;
         }
         if (!sameNotes) state_.selected.clear();

@@ -30,7 +30,7 @@ CapturedPerformance performanceOf(const LaunchCapture& heard, double rate,
     for (const LaunchLogEntry& e : c.launches) {
         CapturedLaunch l;
         l.frame = e.runningFrame;
-        l.track = e.track.str();
+        if (!e.elsewhere) l.track = e.track.str();
         l.action = actionName(e.action);
         if (e.action == LaunchLogEntry::Action::Clip) l.clip = e.clip.str();
         if (e.scene) l.scene = e.scene->str();
@@ -103,6 +103,10 @@ Status checkLaunches(const model::Session& s, const CapturedPerformance& perf) {
         if (launch.frame >= perf.frames)
             return Error("launch.commit", "a launch after the capture's end", path + "/frame",
                          "frames run from 0 to the capture's frames");
+        if (launch.track.empty())
+            return Error("launch.commit", "what was launched is not on this branch",
+                         path + "/track",
+                         "branch.switch to the branch it was launched on, or capture it again");
         const auto track = Id::parse(launch.track);
         const model::Track* strip = track ? s.tracks.find(*track) : nullptr;
         if (!strip) return stale(launch.track + " no longer exists", "/track");
