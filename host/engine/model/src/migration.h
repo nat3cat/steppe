@@ -27,8 +27,9 @@
 //                                                which parameters a plug-in's     *
 //                                                state has elsewhere,
 //                                                a send before the effects carries     *
-//                                                the audio items, a take's curve
-//                                                begins before its item
+//                                                the items, and takes every channel
+//                                                there, a take's curve begins
+//                                                before its item
 //
 // * migrated here.
 #pragma once

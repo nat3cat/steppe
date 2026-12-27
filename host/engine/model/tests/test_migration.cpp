@@ -618,6 +618,49 @@ const Route& route(const Session& s, std::uint32_t n) {
 }
 }  // namespace
 
+TEST_CASE("a 2.32 file: a send before the effects took the channels past the pair behind them") {
+    const auto sections = sendsBeforeFx(R"(
+        "sd_1":{"from":{"track":"tr_1"},"to":{"track":"tr_2"},"tap":"pre_fx",
+                "channels":{"from":[3,4],"to":[1,2]}},
+        "sd_2":{"from":{"track":"tr_1"},"to":{"track":"tr_2"},"tap":"pre_fx",
+                "channels":{"from":[1,3,4],"to":[1,1,2]}},
+        "sd_3":{"from":{"track":"tr_3"},"to":{"track":"tr_2"},"tap":"pre_fx",
+                "channels":{"from":[1,3],"to":[1,2]}},
+        "sd_4":{"from":{"track":"tr_1"},"to":{"track":"tr_2"},"tap":"pre_fx","mute":true,
+                "channels":{"from":[3],"to":[1]}},
+        "sd_5":{"from":{"track":"tr_1"},"to":{"track":"tr_2"},"tap":"pre_fx",
+                "channels":{"from":[1,2],"to":[2,1]}})");
+    std::vector<schema::Warning> warnings;
+    const Session old = opened(file("32", sections), &warnings);
+    // What it carried is what a send before the fader does.
+    CHECK(route(old, 1).tap == Tap::PreFader);
+    CHECK_FALSE(route(old, 1).mute);
+    CHECK(route(old, 1).channels == ChannelMap{{3, 4}, {1, 2}});
+    CHECK(route(old, 4).tap == Tap::PreFader);
+    CHECK(route(old, 4).mute);
+    // The pair was silent, so only the others were heard.
+    CHECK(route(old, 2).tap == Tap::PreFader);
+    CHECK_FALSE(route(old, 2).mute);
+    CHECK(route(old, 2).channels == ChannelMap{{3, 4}, {1, 2}});
+    // Both were heard, and one send takes them at one place.
+    CHECK(route(old, 3).tap == Tap::PreFx);
+    CHECK_FALSE(route(old, 3).mute);
+    CHECK(route(old, 3).channels == ChannelMap{{1, 3}, {1, 2}});
+    CHECK(route(old, 5).mute);
+    std::vector<std::string> paths;
+    for (const auto& w : warnings) {
+        CHECK(w.code == "project.pre_fx");
+        paths.push_back(w.path);
+    }
+    CHECK(paths == std::vector<std::string>{"/routes/sd_2/channels", "/routes/sd_3/channels",
+                                            "/routes/sd_3/tap", "/routes/sd_5/mute"});
+    warnings.clear();
+    const Session now = opened(file("33", sections), &warnings);
+    for (const std::uint32_t n : {1u, 2u, 3u, 4u}) CHECK(route(now, n).tap == Tap::PreFx);
+    CHECK(route(now, 2).channels == ChannelMap{{1, 3, 4}, {1, 1, 2}});
+    CHECK(warnings.empty());
+}
+
 TEST_CASE("a 2.32 file: a send that a take's own instrument did not reach stays silent") {
     const auto sections = [](const std::string& plugin) {
         std::string s = sendsBeforeFx(

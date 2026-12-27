@@ -525,8 +525,9 @@ std::string muteDrawn(const Session& s, EditTxn& to, Id route) {
 }
 
 // Before 2.33 a send before a channel's effects carried what plays into the channel, but not its
-// own items and clips. One that was silent for that is muted, so that the song sounds as it did.
-Result<Session> muteUnheardSends(Session s, const ProjectWarnings& warn) {
+// own items and clips, and it took the channels past the pair behind the effects. The song sounds
+// as it did where one send can do that, and the rest is said.
+Result<Session> keepEarlySends(Session s, const ProjectWarnings& warn) {
     const std::map<Id, TakeSound> own = ownSounds(s);
     const std::set<Id> fed = fedTracks(s);
     EditTxn migrated(s, 0);
@@ -534,21 +535,57 @@ Result<Session> muteUnheardSends(Session s, const ProjectWarnings& warn) {
     for (const auto& e : s.routes) {
         const Route& r = *e.value;
         const Track* from = r.from.track ? s.tracks.find(*r.from.track) : nullptr;
-        const auto items = r.from.track ? own.find(*r.from.track) : own.end();
-        if (!from || from->type != StripType::Channel || r.midi || r.tap != Tap::PreFx ||
-            items == own.end())
+        if (!from || r.midi || r.tap != Tap::PreFx) continue;
+        const auto past = [](int channel) { return channel > 2; };
+        const std::vector<int>& takes = r.channels.from;
+        const bool more = std::any_of(takes.begin(), takes.end(), past);
+        if (more && std::all_of(takes.begin(), takes.end(), past)) {
+            migrated.modify<Route>(e.id, [](Route& route) { route.tap = Tap::PreFader; });
+            changed = true;
             continue;
+        }
         const auto drawn = drawnOpen(s, {e.id, "mute"});
         if (drawn ? !*drawn : r.mute) continue;
+        const auto found = own.find(*r.from.track);
+        const TakeSound items =
+            found != own.end() && from->type == StripType::Channel ? found->second : TakeSound{};
         const std::string at = "/routes/" + e.id.str();
         const std::string what = e.id.str() + " takes " + from->name + " (" + r.from.track->str() +
-                                 ") before its effects, and did not carry its items";
-        const TakeSound& sound = items->second;
-        if (sound.how == Sounds::Unknown || fed.contains(*r.from.track)) {
+                                 ") before its effects";
+        const bool silent = items.how == Sounds::Yes && !fed.contains(*r.from.track);
+        if (more && silent) {
+            migrated.modify<Route>(e.id, [&](Route& route) {
+                route.tap = Tap::PreFader;
+                ChannelMap heard;
+                for (std::size_t k = 0; k < std::min(takes.size(), r.channels.to.size()); ++k) {
+                    if (!past(takes[k])) continue;
+                    heard.from.push_back(takes[k]);
+                    heard.to.push_back(r.channels.to[k]);
+                }
+                route.channels = std::move(heard);
+            });
+            changed = true;
             warn("project.pre_fx",
                  what +
-                     (sound.how == Sounds::Unknown
-                          ? ": now it does, if " + sound.plugin + " plays their notes"
+                     ", and carried only its channels past the pair, from behind them: it goes "
+                     "on with those, before the fader. Add a send of channels 1 and 2 to hear "
+                     "its items",
+                 at + "/channels");
+            continue;
+        }
+        if (more && !from->chain.empty())
+            warn("project.pre_fx",
+                 what +
+                     ", and took its channels past the pair from behind them: now it takes them "
+                     "all before. Give those a send of their own, before the fader, for the "
+                     "sound it had",
+                 at + "/channels");
+        if (items.how == Sounds::No) continue;
+        if (!silent) {
+            warn("project.pre_fx",
+                 what + ", and did not carry its items" +
+                     (items.how == Sounds::Unknown
+                          ? ": now it does, if " + items.plugin + " plays their notes"
                           : std::string(": now it does")) +
                      ". Mute it for the sound it had",
                  at + "/tap");
@@ -557,7 +594,7 @@ Result<Session> muteUnheardSends(Session s, const ProjectWarnings& warn) {
         const std::string off = muteDrawn(s, migrated, e.id);
         changed = true;
         warn("project.pre_fx",
-             what + ": it was silent, and is muted now. " +
+             what + ", and did not carry its items: it was silent, and is muted now. " +
                  (off.empty() ? "Unmute it" : "Turn on its drawn mute (" + off + ")") +
                  " to hear them",
              at + "/mute");
@@ -659,7 +696,7 @@ Result<Session> migrateSession(Session s, int minor, std::vector<schema::Warning
     if (out && minor < 33) out = keepWarpPeers(std::move(*out));
     if (out && minor < 33) out = dropUnheardGains(std::move(*out), warn);
     if (out && minor < 33) out = markDisplaced(std::move(*out));
-    if (out && minor < 33) out = muteUnheardSends(std::move(*out), warn);
+    if (out && minor < 33) out = keepEarlySends(std::move(*out), warn);
     return out;
 }
 }  // namespace supple::model
