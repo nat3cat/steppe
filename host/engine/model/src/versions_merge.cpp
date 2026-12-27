@@ -377,6 +377,7 @@ VersionStore::OwnEdits VersionStore::ownEdits(std::uint64_t head, const HeldVers
 // A merge before any of it counts.
 struct VersionStore::Staged {
     std::vector<Version> steps;             // to follow the target's head, oldest first
+    std::vector<const Version*> lacked;     // the source's that they are, and those not run yet
     std::shared_ptr<const Session> result;  // the state after them
     std::map<Id, Id> remap;
     std::vector<Conflict> conflicts;
@@ -435,6 +436,8 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
         }
     }
     std::reverse(path.begin(), path.end());
+    for (const Step& step : path)
+        if (!step.there) out.lacked.push_back(step.version);
     if (seed) {
         // Whole, including objects since removed: an older branch may still
         // hold one. An entry another lineage made for an ID this branch
@@ -618,8 +621,25 @@ MergeOutcome VersionStore::merge(std::string_view from, std::string_view into,
         } else if (staged.conflicts.empty()) {  // neither has it all as it was
             if (startOver) startOver();
             staged = stage(from, into, run, timeMs);
-        } else if (staged.conflicts.front().kind == Conflict::Kind::Invalid) {
+        } else if (staged.conflicts.front().kind == Conflict::Kind::Invalid &&
+                   turned.conflicts.front().object &&
+                   turned.conflicts.front().kind == Conflict::Kind::ConcurrentEdit) {
+            // What both changed says more. It is told as for the merge that was asked for: by the
+            // target's names, and as the source's step.
+            std::map<Id, Id> back;
+            for (const auto& [here, there] : turned.remap) back.emplace(there, here);
             staged.conflicts = std::move(turned.conflicts);
+            for (Conflict& c : staged.conflicts) {
+                const Id there = *c.object;
+                c.object = named(there, back);
+                c.message.replace(0, there.str().size(), c.object->str());
+                const auto step = std::ranges::find_if(staged.lacked, [&](const Version* v) {
+                    return std::ranges::find(v->changes, there, &Change::id) != v->changes.end();
+                });
+                if (step == staged.lacked.end()) continue;
+                c.step = static_cast<std::size_t>(step - staged.lacked.begin());
+                c.version = (*step)->id;
+            }
         }
     }
     out.remap = std::move(staged.remap);

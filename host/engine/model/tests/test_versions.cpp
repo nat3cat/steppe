@@ -595,16 +595,21 @@ TEST_CASE("a branch that changed what it then took over from main keeps main's")
         CHECK(t.vs.headVersion("main") == before);
     }
     SUBCASE("or not at all, in the words of the merge that was asked for") {
-        // Both have it, by another id on each.
+        // Both have it, by another id on each. Main has put it back, which only shows when its
+        // steps come last.
         t.merged("main", "idea");
         const auto here = t.id("main", "Main 1");
         REQUIRE(t.id("idea", "Main 1") != here);
+        t.add("idea", "Idea 2");
         t.set("idea", "Main 1", "volume_db", -2);
+        const auto step = t.vs.headVersion("idea");
         t.set("main", "Main 1", "volume_db", -1);
-        t.add("main", "Main 2");
+        t.set("main", "Main 1", "volume_db", 0);
         const auto out = t.merge("idea", "main");
         REQUIRE(out.conflicts.size() == 1);
         CHECK(out.conflicts[0].message == here + ": both branches changed volume_db");
+        CHECK(out.conflicts[0].version == step);
+        CHECK(out.conflicts[0].step == 5);
         CHECK(out.conflicts[0].object == Id::parse(here));
     }
 }
@@ -1535,7 +1540,9 @@ TEST_CASE("a branch of such a file that merged another is merged into main, whic
     const auto out = t.merge("idea", "main");
     REQUIRE(out.conflicts.empty() == !there);
     if (there) {
-        CHECK(out.conflicts[0].message.starts_with("cannot tell which steps of "));
+        CHECK(out.conflicts[0].message ==
+              "cannot tell which steps of idea are on main already: an older build joined some; "
+              "continue on a new branch from main");
         return;
     }
     CHECK(t.names("main") ==
