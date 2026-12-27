@@ -227,6 +227,42 @@ TEST_CASE("rack voices: pressure reaches the voice, by its key or by its note") 
     }
 }
 
+TEST_CASE("rack voices: a key's pressure at a note's start reaches the note Notes begins with it") {
+    // Two notes of one key without a gap, each pressed as it begins, then one that is not.
+    model::Project project;
+    project.setConsole9(false);
+    model::EditTxn t(model::Session::create(project), 1);
+    const Id channel = voicesChannel(t);
+    const Id rack = t.create(model::Rack{channel, ""});
+    const Id notes = voicesModule(t, rack, "com.suppleaudio.rack.notes");
+    const Id sine = voicesPlugin(t, rack, true);
+    const Id out = voicesModule(t, rack, "com.suppleaudio.rack.out");
+    for (const char* port : {"pitch", "gate", "velocity", "pressure"})
+        voicesCable(t, notes, port, sine, port);
+    voicesCable(t, sine, "out_l", out, "l");
+    voicesListen(t, out, channel);
+    model::MidiSource src;
+    src.sequence.ppq = 960;
+    src.sequence.length = 2880;
+    src.sequence.notes = {
+        {0, 960, 0, 69, 127, 0}, {960, 960, 0, 69, 127, 0}, {1920, 960, 0, 69, 127, 0}};
+    src.sequence.controls = {{0, midi::ControlKind::PolyPressure, 0, 69, 127},
+                             {960, midi::ControlKind::PolyPressure, 0, 69, 64}};
+    model::Take take;
+    take.source = t.create(src);
+    const Id takeId = t.create(take);
+    model::Item item;
+    item.track = channel;
+    item.length = 3;
+    item.takes = {takeId};
+    item.activeTake = takeId;
+    t.create(item);
+    const auto heard = voicesRender(requireValue(t.commit()), 1.5);
+    CHECK(peak(heard, 4800, 21600) == doctest::Approx(0.25 * 2).epsilon(0.01));
+    CHECK(peak(heard, 28800, 45600) == doctest::Approx(0.25 * (1 + 64 / 127.)).epsilon(0.01));
+    CHECK(peak(heard, 52800, 69600) == doctest::Approx(0.25).epsilon(0.01));
+}
+
 TEST_CASE("rack voices: a cable into a per-note parameter reaches each voice with its channel") {
     // C4 and C5 struck together from a track's MIDI through Notes; Notes'
     // poly pitch (0 and 1 octave) into Level by 0.25: per voice C4's amount

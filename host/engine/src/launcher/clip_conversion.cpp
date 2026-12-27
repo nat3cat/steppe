@@ -7,6 +7,7 @@
 
 #include "commands/command_validation.h"
 #include "launcher/clip_context.h"
+#include "launcher/clip_controls.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/clip_window.h"
 #include "supple/model/context.h"
@@ -15,6 +16,7 @@
 #include "supple/model/launcher.h"
 #include "supple/model/numeric.h"
 #include "supple/model/schemas.h"
+#include "supple/model/source_mapping.h"
 #include "supple/model/take_copy.h"
 #include "supple/time/timeline.h"
 
@@ -32,17 +34,44 @@ bool beginsWithSource(const model::Take& take) {
     return model::activeWarp(take) ? std::abs(model::audioSourceAt(take, 0)) < 1e-9
                                    : take.startOffset == 0;
 }
+
+// Whether a period of a MIDI clip ends no note, and lets go of no pedal, that an item which loops
+// the content plays on: the clip cuts what its period's end or start lies in, and begins the next
+// period anew.
+bool periodsMeetCleanly(const model::Session& s, const model::Clip& clip, const model::Take& take) {
+    const model::MidiSource* m =
+        take.source && take.source->kind == model::Kind::Midi ? s.midi.find(*take.source) : nullptr;
+    if (!m || m->sequence.ppq <= 0) return true;
+    const model::ClipWindow window = model::clipWindow(s, clip, take);
+    const model::SourceBeatMapping mapping{take.startOffset,
+                                           take.playrate > 0 ? take.playrate : 1.0, 0};
+    const auto beat = [&](std::int64_t tick) {
+        return mapping.itemBeat(static_cast<double>(tick) / m->sequence.ppq);
+    };
+    for (const detail::ClipControl& c : detail::clipControls(s, clip, take, m->sequence))
+        if (!c.firstPeriod && (c.moves == detail::Moves::End || c.moves == detail::Moves::Held))
+            return false;
+    return std::all_of(m->sequence.notes.begin(), m->sequence.notes.end(),
+                       [&](const midi::Note& n) {
+                           const double on = beat(n.start), off = beat(n.start + n.length);
+                           bool whole = true;
+                           window.eachNote(on, off, [&](int, double start, double end, double) {
+                               whole &= std::abs(end - start - (off - on)) < 1e-9;
+                           });
+                           return whole;
+                       });
+}
 }  // namespace
 
 bool clipLaysAsOneItem(const model::Session& s, const model::Clip& clip, const model::Take& take) {
     const double P = clip.length;
     const double content = model::contentLength(s, take);
-    const bool wholeLoop = clip.loop.on && std::abs(clip.loop.start) <= 1e-9 * P &&
-                           std::abs(clip.loop.length - content) <= 1e-9 * std::max(1.0, P);
     // A clip's fades shape every pass, and an item's only its outer edges.
     const bool fades = clip.fadeIn.length > 0 || clip.fadeOut.length > 0;
     return clip.mode != model::ClipMode::Once && beginsWithSource(take) && !fades &&
-           std::abs(P - content) <= 1e-9 * std::max(1.0, P) && (!clip.loop.on || wholeLoop);
+           std::abs(P - content) <= 1e-9 * std::max(1.0, P) &&
+           (!clip.loop.on || model::clipWindow(s, clip, take).begins) &&
+           periodsMeetCleanly(s, clip, take);
 }
 
 FxEnvelopeMap fxEnvelopesToClip(const model::Session& s, model::ClipKind kind, double startBeat,
@@ -199,16 +228,14 @@ Result<ClipItem> itemFromClip(const model::Session& s, const model::Clip& clip,
     item.fadeIn = clip.fadeIn;
     item.fadeOut = clip.fadeOut;
     if (clip.loop.on) {
-        const double content = model::contentLength(s, take);
-        const double tolerance = 1e-9 * std::max(1.0, content);
-        if (std::abs(clip.loop.start) > tolerance ||
-            std::abs(clip.loop.length - content) > tolerance)
+        if (!model::clipWindow(s, clip, take).begins)
             return Error("clip.unsupported",
                          "the clip's loop window has no item equivalent: an item loops its whole "
                          "content",
                          path,
                          "set the clip's loop off, or to start 0 and length " +
-                             json::formatDouble(content) + " (clip.set), first");
+                             json::formatDouble(model::contentLength(s, take)) +
+                             " (clip.set), first");
         item.loop = true;
     }
     const auto map = s.timeMap;
@@ -317,14 +344,16 @@ namespace {
 
 constexpr int kMaxLaidPasses = 16384;
 
-// Whether one looped item plays `clip` period after period: it has no fade, and
-// its period is its content, or whole repeats of it when its loop is on.
+// Whether one looped item plays `clip` period after period: it has no fade, its
+// period is its content, or whole repeats of it when its loop is on, and it cuts no note.
 bool repeatsAsOneItem(const model::Session& s, const model::Clip& clip, const model::Take& take) {
     if (clip.fadeIn.length > 0 || clip.fadeOut.length > 0) return false;
     const double content = model::contentLength(s, take);
     const double times = content > 0 ? clip.length / content : 0;
-    if (!clip.loop.on) return beginsWithSource(take) && std::abs(times - 1) < 1e-9;
-    return times >= 1 - 1e-9 && std::abs(times - std::round(times)) < 1e-9;
+    const bool whole = clip.loop.on
+                           ? times >= 1 - 1e-9 && std::abs(times - std::round(times)) < 1e-9
+                           : beginsWithSource(take) && std::abs(times - 1) < 1e-9;
+    return whole && periodsMeetCleanly(s, clip, take);
 }
 
 }  // namespace

@@ -15,9 +15,9 @@ namespace chase_fixture {
 namespace midi = supple::midi;
 
 // Where the song's instrument stands: on its track, on its take, on its take behind an effect with
-// 64 frames of latency, on a second track that the first sends its notes to, on its track that
-// waits 64 frames for an effect on another.
-enum class Where { Track, Take, LateTake, Sent, Waiting };
+// 64 frames of latency, on a second track that the first sends its notes to, on a third that the
+// second passes them on to, on its track that waits 64 frames for an effect on another.
+enum class Where { Track, Take, LateTake, Sent, Relayed, Waiting };
 
 // One item of notes and controllers at 120 bpm (a beat is 960 ticks, half a second).
 struct Song {
@@ -55,14 +55,18 @@ inline model::Session songSession(const Song& song) {
         if (song.where == Where::Waiting)
             engine_fixture::addFx(t, engine_fixture::addChannel(t),
                                   engine_fixture::fxOf("com.suppleaudio.test.gain", true));
-    } else if (song.where == Where::Sent) {
-        const Id receiver = engine_fixture::addChannel(t);
-        engine_fixture::addFx(t, receiver, synth);
-        model::Route send;
-        send.from.track = track;
-        send.to.track = receiver;
-        send.midi = model::MidiRouting{};
-        t.create(send);
+    } else if (song.where == Where::Sent || song.where == Where::Relayed) {
+        Id from = track;
+        for (int hop = song.where == Where::Sent ? 1 : 0; hop < 2; ++hop) {
+            const Id receiver = engine_fixture::addChannel(t);
+            model::Route send;
+            send.from.track = from;
+            send.to.track = receiver;
+            send.midi = model::MidiRouting{};
+            t.create(send);
+            from = receiver;
+        }
+        engine_fixture::addFx(t, from, synth);
     } else {
         take.chain = {t.create(synth)};
         if (song.where == Where::LateTake)
@@ -120,10 +124,11 @@ struct Playing {
     std::int64_t began() const {
         return asked - EngineTestAccess::playedStream(engine) + engine.outputLatency();
     }
-    // `frames` of what the device heard from `at` are `want` from its frame `from`.
+    // `frames` of what the device heard from `at` are `want` from its frame `from`, on its first
+    // `sides` (one: only the notes of the state instrument).
     void heard(std::int64_t at, const OfflineResult& want, std::int64_t frames,
-               std::int64_t from = 0) const {
-        for (int side = 0; side < 2; ++side) {
+               std::int64_t from = 0, int sides = 2) const {
+        for (int side = 0; side < sides; ++side) {
             const auto& got = backend.capture().channels[std::size_t(side)];
             const auto& off = want.audio.channels[std::size_t(side)];
             REQUIRE(std::int64_t(got.size()) >= at + frames);
@@ -140,6 +145,39 @@ struct Playing {
 
 inline const char* nameOf(const EngineOptions& options) {
     return options.anticipative ? "anticipative" : "in the callback";
+}
+
+// What the device hears of `was`, which becomes `is` a second in, is an offline render of `is`
+// from there: once what was rendered ahead is played (under a master playrate, the place prepared
+// for the change is reached), and the change's fade.
+// `launched`: with a clip launched as it starts.
+inline void becomes(const model::Session& was, const model::Session& is, int sides = 2,
+                    const LaunchRequest* launched = nullptr) {
+    constexpr std::int64_t kTotal = 4 * 48000, kAt = 48000, kSettled = kAt + 24000;
+    std::optional<OfflineResult> offline;
+    for (const auto& options : {kInCallback, EngineOptions{.renderBlock = 64, .workers = 0}}) {
+        INFO(std::string(nameOf(options)));
+        Playing live(was, options, 64, kTotal + 9600);
+        if (launched)
+            REQUIRE(live.engine.launch(std::span(launched, 1), model::LaunchQuantize::None));
+        live.engine.play();
+        live.run(kAt);
+        REQUIRE(live.engine.load(is));
+        // A change of a playrate plan waits for its place in the song.
+        if (is.project->playrate.rate == 1.0) REQUIRE(live.engine.awaitPlan());
+        live.run(kTotal - kAt);
+        CHECK(live.engine.processErrors() == 0);
+        if (!offline) {
+            live.engine.service();
+            auto pool = makePool();
+            OfflineSettings settings{.startSeconds = 0, .endSeconds = 5};
+            settings.launches = live.engine.launchLog();
+            CHECK(settings.launches.size() == (launched ? 1 : 0));
+            offline = requireValue(renderOffline(is, pool, settings));
+        }
+        live.heard(live.engine.outputLatency() + kSettled, *offline, kTotal - kSettled - 9600,
+                   kSettled, sides);
+    }
 }
 
 }  // namespace chase_fixture

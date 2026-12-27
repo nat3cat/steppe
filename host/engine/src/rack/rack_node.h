@@ -36,9 +36,13 @@ struct NotesFeed {
     std::optional<Id> source;
     std::vector<TimedEvent> events;  // plan samples at the rack's input, sorted
     std::size_t next = 0;
-    ChaseIndex chase;    // over its events
-    ChaseState chasing;  // the starts of what its source track plays
+    ChaseIndex chase;            // over its events
+    ChaseState chasing;          // the starts of what its source track plays
+    StreamPast past;             // and what an edit changed of its controllers
+    std::vector<int> heldNotes;  // of an edited song, for the module; reserved
     PlayerControls controls{true};
+    OwnControllers ownControls;
+    RestingControllers::Marks left{};  // as Node::midiLeft
     Stage midiStage;
     std::vector<rack::host::MidiEvent> block;  // this block's, reserved
     std::vector<rack::host::MidiEvent> sortScratch;
@@ -125,10 +129,14 @@ struct RackNode {
     std::uint64_t midiEpoch = 1;
     bool playing = false, started = false;
     std::int64_t own = 0, stoppedAt = 0;
+    // What `own` is ahead of the transport's pass while the rack's input is still in the one
+    // before.
+    std::int64_t passed = 0;
     // The plan sample a module that hears the rack's input `late` frames after
-    // it stands at, at a position of the schedule's.
+    // it stands at, at a position of the schedule's: on a line without loop passes, as
+    // Plan::songSample and an Automation take it.
     std::int64_t sampleAt(std::int64_t position, std::int64_t late) const SUPPLE_RT {
-        return (playing ? position - origin : stoppedAt) - late;
+        return (playing ? position - origin - passed : stoppedAt) - late;
     }
     bool live = false;
     // locate defers shared state changes until owned: what the Notes and what

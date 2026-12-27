@@ -431,10 +431,14 @@ std::size_t moduleEventRoom(const Plan& p, const PluginBinding& b, const Stage& 
 void prepareFeed(const Plan& p, const Node& n, NotesFeed& feed, const Session& s) {
     if (feed.source)
         feed.events = compileTrackEvents(s, *feed.source, p.startSeconds, p.rate, p.silenced);
+    NoteNames names;
+    for (auto& ev : feed.events) names.name(ev.event, ev.origin);
     for (auto& ev : feed.events) ev.sample += n.timelineShift;
     feed.chase = chaseIndexOf(feed.events);
     feed.next = streamOf(feed).cursorAt(0);
     const std::size_t starts = reserveStarts(feed.chasing, feed.chase);
+    feed.past.reserve(feed.chase.most());
+    feed.heldNotes.reserve(feed.chase.most());
     const auto block = static_cast<std::int64_t>(p.block);
     // The playrate path (rackTimelineEvents): up to four blocks' events and a
     // release per held note, as a track's stream.

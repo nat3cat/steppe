@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Launched clips, and a capture of them, when the tempo changes while they play.
+#include <supple/test/result.h>
+
 #include <algorithm>
 #include <compare>
 #include <functional>
+#include <set>
 #include <thread>
 
 #include "launcher/clip_player_support.h"
@@ -578,6 +581,7 @@ namespace {
 struct Through {
     std::vector<float> heard;
     std::int64_t end = 0;
+    std::vector<float> right;
 };
 Through through(Project& p, const EngineOptions& options, double from, bool loop,
                 std::pair<double, double> bpm, const char* audio) {
@@ -612,7 +616,8 @@ Through through(Project& p, const EngineOptions& options, double from, bool loop
     p.run("launch.capture", R"({"on": false})");
     const std::int64_t end = live.cycles * kBlock;
     REQUIRE(p.app->transport().stop());
-    return {live.stop(), end};
+    auto heard = live.stop();
+    return {std::move(heard), end, live.backend.capture().channels[1]};
 }
 }  // namespace
 
@@ -736,4 +741,67 @@ TEST_CASE("what a capture lays plays what was heard where tempos left the song a
                         }));
                     }
                 }
+}
+
+TEST_CASE("a capture through new tempos keeps a clip's controllers" * doctest::description("rt")) {
+    // A pedal that is down from beat 2.5 into the next pass, a wheel and a bend. All are set again
+    // before the tempos come: those start the instrument anew with what its clip has set there. It
+    // sounds the notes it holds on the left and the controllers on the right.
+    midi::Sequence notes;
+    notes.ppq = 960;
+    notes.length = 4 * 960;
+    notes.notes = {{0, 900, 0, 60, 100, 0}, {960, 2400, 0, 64, 90, 0}};
+    notes.controls = {
+        {960, midi::ControlKind::CC, 0, 64, 0},  {960, midi::ControlKind::PitchBend, 0, 0, 0},
+        {1200, midi::ControlKind::CC, 0, 1, 40}, {2400, midi::ControlKind::CC, 0, 64, 127},
+        {3000, midi::ControlKind::CC, 0, 1, 99}, {3300, midi::ControlKind::PitchBend, 0, 0, 2000}};
+    for (const EngineOptions& options : kExecutors)
+        for (const bool loop : {false, true})
+            for (const char* timebase : {"beats", "time"}) {
+                INFO("anticipative " << options.anticipative << ", loop " << loop << ", "
+                                     << std::string(timebase));
+                Project p;
+                barClips(p);
+                p.run("fx.remove", R"({"fx": "fx_1"})");
+                p.run("fx.add",
+                      R"({"track": "tr_1", "plugin": "com.suppleaudio.test.midi-state"})");
+                auto txn = requireValue(p.app->beginTransaction(kOrigin, "Setup"));
+                const model::Session& s = p.app->txn().preview();
+                const auto clip = s.clips.find(id("cl_1"));
+                p.app->txn().modify<model::MidiSource>(
+                    *s.takes.find(*clip->activeTake)->source,
+                    [&](model::MidiSource& x) { x.sequence = notes; });
+                REQUIRE(p.app->commitTransaction(txn));
+                p.run("project.set", R"({"timebase": ")" + std::string(timebase) + "\"}");
+                const Through live = through(p, options, 0, loop, {100, 80}, "keep");
+                const auto view = p.app->captures().current();
+                REQUIRE(view);
+                p.run("launch.commit", "{}");
+                InstancePool pool = makePool();
+                OfflineSettings settings;
+                settings.endSeconds = view->endBeat * .75;
+                settings.projectDir = p.app->projectDir();
+                const auto laidOut =
+                    requireValue(renderOffline(p.app->head(), pool, settings)).audio;
+                const std::int64_t end = std::llround(view->endBeat * .75 * 48000);
+                // From the last tempo on: before it a beat lasted another time.
+                const std::int64_t from = end - std::llround(6.1 * 36000);
+                for (const std::size_t side : {0u, 1u}) {
+                    CAPTURE(side);
+                    const std::vector<float>& heard = side ? live.right : live.heard;
+                    std::int64_t differ = 0, first = -1;
+                    std::set<float> values;
+                    for (std::int64_t k = from; k < end - 300; ++k) {
+                        const float x = heard[std::size_t(live.end - end + k)];
+                        values.insert(x);
+                        if (x == laidOut.channels[side][std::size_t(k)]) continue;
+                        ++differ;
+                        if (first < 0) first = k;
+                    }
+                    INFO("first at beat " << double(first) / 36000);
+                    CHECK(values.size() >= 3);
+                    // (Each event is within a tick of where it was heard.)
+                    CHECK(differ < 1000);
+                }
+            }
 }

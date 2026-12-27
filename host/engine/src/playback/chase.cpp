@@ -28,22 +28,6 @@ std::uint32_t whereOf(const host::Event& e) SUPPLE_RT {
 
 constexpr std::uint32_t kSostenuto = 66, kResetControllers = 121;
 
-// Resting's kinds, in its places' order.
-struct Rest {
-    Code code;
-    std::uint8_t status, number, value, high;
-};
-constexpr std::array<Rest, Resting::kKinds> kRests{{
-    {Code::Bend, 0xe0, 0, 0, 64},
-    {Code::Pressure, 0xd0, 0, 0, 0},
-    {Code::Control, 0xb0, 1, 0, 0},
-    {Code::Control, 0xb0, 11, 127, 0},
-    {Code::Control, 0xb0, 64, 0, 0},
-    {Code::Control, 0xb0, 65, 0, 0},
-    {Code::Control, 0xb0, 66, 0, 0},
-    {Code::Control, 0xb0, 67, 0, 0},
-}};
-
 }  // namespace
 
 void ChaseIndexBuilder::add(const host::Event& e) {
@@ -335,45 +319,168 @@ void ChaseIndex::sostenutoLeft(std::size_t cursor,
 }
 
 bool ChaseIndex::sets(std::size_t place, std::size_t cursor) const SUPPLE_RT {
-    const Rest& rest = kRests[place % Resting::kKinds];
+    using Kinds = RestingControllers;
     const auto where = static_cast<std::uint32_t>(place / Resting::kKinds);
-    const Key* key = find(codeOf(where, rest.code, rest.code == Code::Control ? rest.number : 0u));
+    const std::size_t kind = place % Resting::kKinds;
+    const Key* key =
+        find(kind == Kinds::kBend       ? codeOf(where, Code::Bend)
+             : kind == Kinds::kPressure ? codeOf(where, Code::Pressure)
+                                        : codeOf(where, Code::Control, Kinds::kRest[kind][0]));
     return key && last(*key, cursor) != kNone;
 }
 
-std::size_t Resting::place(const host::Event& e, bool& atRest) SUPPLE_RT {
-    if (e.kind != host::Event::Kind::Midi) return kPlaces;
-    for (std::size_t k = 0; k < kKinds; ++k) {
-        const Rest& rest = kRests[k];
-        if ((e.midi[0] & 0xf0) != rest.status) continue;
-        if (rest.code == Code::Control && e.midi[1] != rest.number) continue;
-        atRest = rest.code == Code::Bend       ? e.midi[1] == 0 && e.midi[2] == rest.high
-                 : rest.code == Code::Pressure ? e.midi[1] == 0
-                                               : e.midi[2] == rest.value;
-        return whereOf(e) * kKinds + k;
-    }
-    return kPlaces;
+std::size_t Resting::place(const host::Event& e) SUPPLE_RT {
+    const int kind = e.kind == host::Event::Kind::Midi ? RestingControllers::place(e.midi) : -1;
+    return kind < 0 ? kPlaces : whereOf(e) * kKinds + static_cast<std::size_t>(kind);
 }
 
 host::Event Resting::event(std::size_t place) SUPPLE_RT {
-    const Rest& rest = kRests[place % kKinds];
-    const std::size_t where = place / kKinds;
+    const std::size_t where = place / kKinds, kind = place % kKinds;
     host::Event e;
     e.kind = host::Event::Kind::Midi;
     e.noteId = where >= 16 ? kTakesController : kPlayersController;
-    e.midi[0] = static_cast<std::uint8_t>(rest.status | (where & 15));
-    e.midi[1] = rest.number;
-    e.midi[2] = rest.code == Code::Bend ? rest.high : rest.value;
+    e.midi[0] = RestingControllers::status(where & 15, kind);
+    e.midi[1] = RestingControllers::kRest[kind][0];
+    e.midi[2] = RestingControllers::kRest[kind][1];
     return e;
 }
 
-void ChaseState::hear(const host::Event& e) SUPPLE_RT {
-    bool atRest = false;
-    const std::size_t place = Resting::place(e, atRest);
+namespace {
+
+// Controllers by channel and by what is told together: a program with its bank, a parameter's
+// number with its value and the reset that leaves none selected, any other for itself.
+constexpr std::uint32_t kSound = 0, kParameter = 1, kAlone = 2;
+std::uint32_t groupOf(const host::Event& e) SUPPLE_RT {
+    const auto kind = [&]() SUPPLE_RT -> std::uint32_t {
+        switch (e.midi[0] & 0xf0) {
+            case 0xc0:
+                return kSound;
+            case 0xd0:
+                return kAlone + 128;
+            case 0xe0:
+                return kAlone + 129;
+            default:
+                break;
+        }
+        switch (e.midi[1]) {
+            case 0:
+            case 32:
+                return kSound;
+            case 6:
+            case 38:
+            case 98:
+            case 99:
+            case 100:
+            case 101:
+            case kResetControllers:
+                return kParameter;
+            default:
+                return kAlone + e.midi[1];
+        }
+    };
+    return whereOf(e) << 8 | kind();
+}
+// Of a sound's events in `list`, up to `end`, whether the one at `i` counts: the last program, and
+// of each half of its bank the last before that and the last after it.
+bool soundCounts(const std::vector<StreamPast::Held>& list, std::size_t i,
+                 std::size_t end) SUPPLE_RT {
+    const auto number = [&](std::size_t k) SUPPLE_RT {
+        const std::uint8_t* const midi = list[k].event.midi;
+        return (midi[0] & 0xf0) == 0xc0 ? -1 : int{midi[1]};
+    };
+    for (std::size_t k = i + 1; k < end; ++k) {
+        if (number(k) == number(i)) return false;
+        if (number(k) >= 0) continue;
+        while (++k < end)
+            if (number(k) < 0) return false;
+    }
+    return true;
+}
+bool selectsParameter(const StreamPast::Held& h) SUPPLE_RT {
+    return h.event.midi[1] >= 98 && h.event.midi[1] <= 101;
+}
+bool entersData(const StreamPast::Held& h) SUPPLE_RT {
+    return h.event.midi[1] == 6 || h.event.midi[1] == 38;
+}
+// The end of the group that begins at `from`.
+std::size_t groupEnd(const std::vector<StreamPast::Held>& list, std::size_t from) SUPPLE_RT {
+    std::size_t end = from + 1;
+    while (end < list.size() && groupOf(list[end].event) == groupOf(list[from].event)) ++end;
+    return end;
+}
+
+}  // namespace
+
+void StreamPast::keepControllers(std::vector<Held>& list) SUPPLE_RT {
+    // From the last one back: a reset of all controllers takes with it what it puts to rest.
+    std::uint32_t reset = 0;
+    std::size_t first = list.size();
+    for (std::size_t i = list.size(); i-- > 0;) {
+        const host::Event& e = list[i].event;
+        if (e.kind != host::Event::Kind::Midi || (e.midi[0] & 0xf0) == 0xa0) continue;
+        const std::uint32_t where = 1u << whereOf(e);
+        if (RestingControllers::resetsAll(e.midi)) reset |= where;
+        if (!(reset & where) || !RestingControllers::hasRest(e.midi)) list[--first] = list[i];
+    }
+    list.erase(list.begin(), list.begin() + static_cast<std::ptrdiff_t>(first));
+    std::sort(list.begin(), list.end(), [](const Held& a, const Held& b) {
+        return std::tuple{groupOf(a.event), a.order} < std::tuple{groupOf(b.event), b.order};
+    });
+    std::size_t kept = 0;
+    for (std::size_t from = 0; from < list.size();) {
+        const std::size_t end = groupEnd(list, from);
+        const std::uint32_t kind = groupOf(list[from].event) & 0xff;
+        const auto at = [&](std::size_t k)
+                            SUPPLE_RT { return list.begin() + static_cast<std::ptrdiff_t>(k); };
+        // A data entry before the channel's first selection has set no parameter, and would now set
+        // the one that is selected.
+        bool selected = kind != kParameter || std::none_of(at(from), at(end), selectsParameter);
+        const auto counts = [&](std::size_t k) SUPPLE_RT {
+            if (kind == kSound) return soundCounts(list, k, end);
+            if (kind != kParameter) return k + 1 == end;
+            selected = selected || selectsParameter(list[k]);
+            return selected || !entersData(list[k]);
+        };
+        for (; from < end; ++from)
+            if (counts(from)) list[kept++] = list[from];
+    }
+    list.resize(kept);
+}
+
+void StreamPast::keepChanges() SUPPLE_RT {
+    std::size_t kept = 0, was = 0;
+    for (std::size_t from = 0; from < held.size();) {
+        const std::size_t end = groupEnd(held, from);
+        const std::uint32_t group = groupOf(held[from].event);
+        while (was < told.size() && groupOf(told[was].event) < group) ++was;
+        const std::size_t before = was;
+        while (was < told.size() && groupOf(told[was].event) == group) ++was;
+        const bool same = std::equal(
+            held.begin() + static_cast<std::ptrdiff_t>(from),
+            held.begin() + static_cast<std::ptrdiff_t>(end),
+            told.begin() + static_cast<std::ptrdiff_t>(before),
+            told.begin() + static_cast<std::ptrdiff_t>(was), [](const Held& a, const Held& b) {
+                return std::equal(std::begin(a.event.midi), std::end(a.event.midi),
+                                  std::begin(b.event.midi));
+            });
+        for (; from < end; ++from)
+            if (!same) held[kept++] = held[from];
+    }
+    held.resize(kept);
+}
+
+bool StreamPast::sets(const std::vector<Held>& list, std::size_t place) SUPPLE_RT {
+    return std::any_of(list.begin(), list.end(),
+                       [&](const Held& h) { return Resting::place(h.event) == place; });
+}
+
+void ChaseState::hear(Moved& moved, const host::Event& e) SUPPLE_RT {
+    const std::size_t place = Resting::place(e);
     if (place == Resting::kPlaces) return;
     auto& bits = moved[place / Resting::kKinds];
-    const auto bit = static_cast<std::uint8_t>(1u << (place % Resting::kKinds));
-    bits = static_cast<std::uint8_t>(atRest ? bits & ~bit : bits | bit);
+    const auto bit = static_cast<std::uint16_t>(1u << (place % Resting::kKinds));
+    bits =
+        static_cast<std::uint16_t>(RestingControllers::atRest(e.midi) ? bits & ~bit : bits | bit);
 }
 
 }  // namespace supple::engine::detail

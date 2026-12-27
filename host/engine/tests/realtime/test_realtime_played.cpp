@@ -234,8 +234,9 @@ TEST_CASE("played: a cut puts the song's pedal, bend and pressure back where the
 
 TEST_CASE("played: a cut puts the song's controllers back on a synth played by a send" *
           doctest::description("rt")) {
-    // Whether the send is muted by then or its take has an instrument of its own, and also those
-    // that still wait in the send, behind the latency of the sending strip.
+    // Also where its take has an instrument of its own, and those that still wait in the send,
+    // behind the latency of the sending strip. A send that is muted by then has let go of them
+    // already, the player's too.
     enum class Way { Plain, Muted, OwnInstrument };
     using Controllers = std::map<std::array<int, 2>, int>;
     const model::Session base = sentOn(controlledSession());
@@ -273,26 +274,32 @@ TEST_CASE("played: a cut puts the song's controllers back on a synth played by a
                         p.runTo(1000);
                         p.engine.play();
                         p.runTo(20000);
+                        Controllers left;
                         if (way == Way::Muted) {
                             p.load(sendMuted(session, true));
-                            p.runTo(21000);
+                            left = leftBy(p, 21000).controllers;
                         }
                         if (stops)
                             p.engine.pause();
                         else
                             p.engine.seek(0);
-                        const auto left = leftBy(p, 24000);
-                        CHECK(left.controllers == Controllers{{{0xb0, 1}, 0},
-                                                              {{0xb0, 11}, 127},
-                                                              {{0xb0, 64}, pedal ? 100 : 0},
-                                                              {{0xd0, 0}, 0},
-                                                              {{0xe0, 0}, 8192}});
+                        const Controllers later = leftBy(p, 24000).controllers;
+                        if (way == Way::Muted)
+                            CHECK(later.empty());
+                        else
+                            left = later;
+                        const int held = pedal && way != Way::Muted ? 100 : 0;
+                        CHECK(left == Controllers{{{0xb0, 1}, 0},
+                                                  {{0xb0, 11}, 127},
+                                                  {{0xb0, 64}, held},
+                                                  {{0xd0, 0}, 0},
+                                                  {{0xe0, 0}, 8192}});
                     }
 }
 
-TEST_CASE("played: a pedal that comes up while its send is muted comes up at the synth" *
+TEST_CASE("played: a pedal that is down where its send is muted comes up at the synth" *
           doctest::description("rt")) {
-    // The player's or the song's. What else happens under the mute stays there.
+    // The player's or the song's. What happens under the mute stays there.
     using Controllers = std::map<std::array<int, 2>, int>;
     const model::Session base = sentOn(controlledSession());
     for (const EngineOptions& options : kExecutors)
@@ -321,8 +328,36 @@ TEST_CASE("played: a pedal that comes up while its send is muted comes up at the
             p.engine.play();
             CHECK(leftBy(p, 6400).controllers == Controllers{{{0xb0, 64}, 100}});
             p.load(sendMuted(session, true));
-            CHECK(leftBy(p, 16000).controllers == Controllers{{{0xb0, 64}, 0}});
+            CHECK(leftBy(p, 7680).controllers == Controllers{{{0xb0, 64}, 0}});
+            CHECK(leftBy(p, 16000).controllers.empty());
         }
+}
+
+TEST_CASE("played: a send muted while the song stands lets go of the pedal the song had down too" *
+          doctest::description("rt")) {
+    // The song holds its own pedal at the synth until it stops. What the player holds there then is
+    // the player's alone.
+    using Controllers = std::map<std::array<int, 2>, int>;
+    const model::Session base = sentOn(controlledSession());
+    model::EditTxn t(base, base.version + 1);
+    for (const auto& route : base.routes)
+        if (route.value->from.track && route.value->to.track)
+            for (const auto& e : base.items)
+                t.modify<model::Item>(e.id,
+                                      [&](model::Item& i) { i.track = *route.value->to.track; });
+    const model::Session session = t.commit().value();
+    for (const EngineOptions& options : kExecutors) {
+        INFO("anticipative " << options.anticipative);
+        Player p{40000, options, {{20000, 0xb0, 64, 100}}};
+        p.load(session);
+        p.engine.play();
+        CHECK(leftBy(p, 10000).controllers[{0xb0, 64}] == 127);
+        p.engine.pause();
+        CHECK(leftBy(p, 19000).controllers[{0xb0, 64}] == 0);
+        CHECK(leftBy(p, 21000).controllers == Controllers{{{0xb0, 64}, 100}});
+        p.load(sendMuted(session, true));
+        CHECK(leftBy(p, 23000).controllers == Controllers{{{0xb0, 64}, 0}});
+    }
 }
 
 TEST_CASE("played: what a cut leaves waiting in a send doesn't reach a strip someone plays" *

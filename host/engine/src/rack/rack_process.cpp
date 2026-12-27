@@ -41,8 +41,10 @@ script::Transport RackClock::transport(std::int64_t position, std::int64_t late)
     // the plan's start: an offline render from a seek and the real-time plan
     // then agree on every frame's song position to the bit.
     const host::Transport t =
-        plan->rateEnabled ? transportAt(*plan, sample, nullptr, rack->live)
-                          : transportAtSeconds(*plan, double(rack->origin + sample) / plan->rate);
+        plan->rateEnabled
+            ? transportAt(*plan, sample, nullptr, rack->live)
+            : transportAtSeconds(
+                  *plan, double(rack->origin + plan->fold(rack->live).song(sample)) / plan->rate);
     return scriptTransport(*rack, t);
 }
 
@@ -227,7 +229,6 @@ void append(NotesFeed& feed, const host::Event& e, std::uint32_t frame) SUPPLE_R
     out.data2 = bytes[2];
     out.chased = chasedMark(e);
     feed.block.push_back(out);
-    if (!putsBack(e)) feed.controls.sung(bytes);
 }
 
 // As NodeBlock::putControlsBack, for a Notes module.
@@ -247,16 +248,50 @@ void releaseSource(NotesFeed& feed) SUPPLE_RT {
     feed.releaseHeld = false;
 }
 
+// The module plays on through a new plan: of the notes that it holds, the song has these still.
+void keepHeld(NotesFeed& feed, const StreamPast& past) SUPPLE_RT {
+    feed.heldNotes.clear();
+    feed.midiStage.voices.clear();  // what a loop's end ends on a playrate plan
+    for (const StreamPast::Held& h : past.held) {
+        if (h.event.kind != host::Event::Kind::NoteOn) continue;
+        if (feed.heldNotes.size() < feed.heldNotes.capacity())
+            feed.heldNotes.push_back(h.event.noteId);
+        if (feed.midiStage.voices.size() == feed.midiStage.voices.capacity()) continue;
+        HeldVoice voice;
+        voice.sourceId = h.event.noteId;
+        voice.channel = h.event.channel;
+        voice.key = h.event.key;
+        feed.midiStage.voices.push_back(voice);
+    }
+    feed.notes->endOthers(feed.heldNotes);
+}
+
+// What an edit has changed of the notes and the controllers that the source track holds.
+void mendFeed(const Plan& p, const Node& n, NotesFeed& feed, std::int64_t pos) SUPPLE_RT {
+    feed.past.mend(
+        feed.chasing,
+        [&](StreamPast& past) SUPPLE_RT {
+            feedPast(p, n, feed, pos, past);
+            keepHeld(feed, past);
+        },
+        [&](const host::Event& e) SUPPLE_RT {
+            append(feed, e, e.time);
+            feed.chasing.hear(e);
+        });
+}
+
 // The timeline's MIDI for a Notes module, while playing. While a clip, a stop
 // or a held clip holds the source track, the timeline's events pass unplayed
 // and the clip's play instead.
 void timelineMidi(Plan& p, Node& n, NotesFeed& feed, std::int64_t pos,
                   std::uint32_t frames) SUPPLE_RT {
+    mendFeed(p, n, feed, pos);
     const bool arrangement = feed.launch.kind == LaunchState::Kind::Arrangement;
     if (!arrangement) {
         feedClipMidi(p, n, feed, pos, frames);
         for (const auto& e : feed.clipEvents) append(feed, e, e.time);
     }
+    pos = p.clockAt(pos, n.timelineShift, n.live);
     const std::int64_t end = pos + static_cast<std::int64_t>(frames);
     const auto send = [&](const host::Event& e) SUPPLE_RT {
         append(feed, e, e.time);
@@ -279,6 +314,7 @@ void ratedTimelineMidi(Plan& p, Node& n, NotesFeed& feed, std::int64_t pos, std:
     if (feed.releaseHeld) feed.midiStage.voices.clear();
     releaseSource(feed);
     if (!playing) return;
+    mendFeed(p, n, feed, pos);
     rackTimelineEvents(p, n, feed, pos, frames);
     for (const auto& e : feed.midiStage.blockEvents) append(feed, e, e.time);
 }
@@ -300,7 +336,6 @@ void deviceMidi(const Plan& p, NotesFeed& feed, std::uint32_t frames, bool playi
             !(hearSource && routeMidi(ev, feed.sourcePorts, feed.fromChannel, feed.toChannel, m)))
             continue;
         feed.block.push_back({ev.frame - p.deviceMidiOffset, m[0], m[1], m[2], true, 1});
-        feed.controls.played(m);
     }
     if (feed.block.size() > before)
         stableTimeSortWithScratch(
@@ -322,6 +357,10 @@ void orderFeed(NotesFeed& feed) SUPPLE_RT {
                        ? kReleaseRank
                    : (e.status & 0xf0) == 0x90 ? kOnsetRank
                                                : kControllerRank;
+        },
+        [](const auto& e) {
+            return (e.status & 0xf0) == 0x90 && e.data2 ? onsetKey(e.source, e.status & 15, e.data1)
+                                                        : messageKey(e.source, e.status, e.data1);
         });
 }
 
@@ -335,6 +374,7 @@ void feedNotes(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames, bool pl
     for (NotesFeed& feed : r.notes) {
         feed.chasing.player = &feed.controls;
         if (cut) putControlsBack(feed);
+        feed.ownControls.begin(feed.chasing, feed.block.size());
         if (p.rateEnabled) ratedTimelineMidi(p, n, feed, pos, frames, playing);
         releaseSource(feed);
         if (playing && !p.rateEnabled) timelineMidi(p, n, feed, pos, frames);
@@ -354,9 +394,11 @@ void feedNotes(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames, bool pl
 // Runs the schedule. The rack's grid follows the timeline at its input while
 // playing; while stopped it runs on from where it was, its clock and curves
 // reading where the transport stands.
-void runSchedule(Node& n, std::int64_t pos, std::uint32_t frames, bool playing) SUPPLE_RT {
+void runSchedule(const Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
+                 bool playing) SUPPLE_RT {
     RackNode& r = *n.rack;
-    if (playing || !r.started) r.own = r.origin + pos - n.timelineShift;
+    r.passed = p.clockAt(pos, n.timelineShift, n.live) - pos;
+    if (playing || !r.started) r.own = r.origin + pos + r.passed - n.timelineShift;
     if (!playing) r.stoppedAt = pos - n.timelineShift;
     r.started = true;
     r.playing = playing;
@@ -416,10 +458,10 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
         r.schedule->rewind();
     }
     attachModules(p, n, pos, frames, transport, self);
-    const SongClock song = p.songAt(pos, transport.playing, n);
+    const SongClock song = p.songAt(pos, transport.playing, n.live);
     mixInputs(p, n, song, frames);
     feedNotes(p, n, pos, frames, transport.playing, cut);
-    runSchedule(n, pos, frames, transport.playing);
+    runSchedule(p, n, pos, frames, transport.playing);
     for (const PluginBinding& b : r.plugins)
         if (b.module->failed) return false;
     for (std::size_t ei : n.out) {

@@ -239,32 +239,32 @@ void addMidiNotes(cmd::Registry& registry) {
     c.errors = {{"midi.sounding_clip", "sounding was asked of a clip",
                  "launch.state says how a launched clip follows; lay the clip on the "
                  "timeline (item.add {clip}) to read what sounds"}};
-    c.args =
-        schema::object<NotesArgs>("midi_notes_args")
-            .field("item", &NotesArgs::item, ownerIdArg())
-            .field("knobs", &NotesArgs::knobs,
-                   schema::boolean().doc(
-                       "Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when "
-                       "available. turn_players lists the instruments in playing order for "
-                       "midi.words. turn_warning explains where an unavailable plug-in "
-                       "prevented checking the remaining layers, or that the instrument "
-                       "is in a rack, where notes have no turns. "
-                       "Any turn whose knob is absent stays on the note but is inactive."))
-            .defaultValue(false)
-            .field("poly_pressure", &NotesArgs::polyPressure,
-                   schema::boolean().doc(
-                       "Include poly_pressure [{pitch,beat,value,channel?}] for each key. A "
-                       "point affects all sounding notes on this key and channel (default 1)."))
-            .defaultValue(false)
-            .field("sounding", &NotesArgs::sounding,
-                   schema::boolean().doc("Add each note's sounding pitch as `sounds` "
-                                         "(a following take's notes as they play; the "
-                                         "first pass of a looped item, and "
-                                         "differs_by_pass when later passes differ). "
-                                         "`pitch` stays the written one. A clip is "
-                                         "refused: midi.sounding_clip."))
-            .defaultValue(false)
-            .build();
+    c.args = schema::object<NotesArgs>("midi_notes_args")
+                 .field("item", &NotesArgs::item, ownerIdArg())
+                 .field("knobs", &NotesArgs::knobs,
+                        schema::boolean().doc(
+                            "Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when "
+                            "available. turn_players lists the instruments in playing order for "
+                            "midi.words. turn_warning explains where an unavailable plug-in "
+                            "prevented checking the remaining layers, or that the instrument "
+                            "is in a rack, where notes have no turns. "
+                            "Any turn whose knob is absent stays on the note but is inactive."))
+                 .defaultValue(false)
+                 .field("poly_pressure", &NotesArgs::polyPressure,
+                        schema::boolean().doc(
+                            "Include poly_pressure [{pitch,beat,value,channel?}] for each key. A "
+                            "point affects all sounding notes on this key and channel (default 1). "
+                            "pitch is as written, and sounds where its note does."))
+                 .defaultValue(false)
+                 .field("sounding", &NotesArgs::sounding,
+                        schema::boolean().doc("Add each note's sounding pitch as `sounds` "
+                                              "(a following take's notes as they play; the "
+                                              "first pass of a looped item, and "
+                                              "differs_by_pass when later passes differ). "
+                                              "`pitch` stays the written one. A clip is "
+                                              "refused: midi.sounding_clip."))
+                 .defaultValue(false)
+                 .build();
     c.examples = {
         {"Notes of a MIDI item", j(R"({"item": "it_1"})"),
          j(R"({"item": "it_1", "ppq": 960, "length": "<any>", "position": "<any>", "notes": "<any>", "cc": "<any>"})"),
@@ -376,7 +376,9 @@ void addMidiEdit(cmd::Registry& registry) {
         "{number, from?, to?, channel?}. poly_pressure.set {pitch, channel?, points:[{beat, "
         "value}]} writes values 0..127 on one key, last point at a tick wins. "
         "poly_pressure.clear {pitch, channel?, from?, to?} erases from inclusive to exclusive. "
-        "Both default to channel 1. Send the first point after the note starts. "
+        "Both default to channel 1. A point belongs to the last note of that key that has "
+        "started by then, one at a note's start to that note. It goes along when an op moves or "
+        "repitches the note. "
         "Scale ops read the context track (key.set, chord.set) at "
         "the project beat each note starts, in the order of the ops: transpose_degrees "
         "{notes, degrees, key?} moves notes by scale degrees (a pitch outside the scale "

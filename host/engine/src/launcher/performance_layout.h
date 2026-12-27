@@ -10,6 +10,7 @@
 
 #include "launcher/launch_commit.h"
 #include "supple/model/session.h"
+#include "supple/time/timeline.h"
 
 namespace supple::engine {
 
@@ -26,6 +27,17 @@ class PerformanceClock {
     // The timeline beat of a sample, and of a running frame.
     double beatAt(double sample) const { return map_->beatAt(sample / rate_); }
     double beatOfFrame(std::int64_t f) const { return beatAt(double(start_ + f)); }
+    // How long the song takes from one beat to another.
+    std::int64_t samplesBetween(double from, double to) const {
+        return time::samplesAt(map_->secondsAt(to) - map_->secondsAt(from), rate_);
+    }
+    // Whether what is written at `beat` plays in an item that ends at beat `end`. At its end an
+    // item plays nothing, and what lies less than a sample before it may round to that. (The
+    // project may play at another rate than the capture's.)
+    bool playsBefore(double beat, double end) const {
+        constexpr double kSample = 1.0 / 22050;
+        return map_->secondsAt(end) - map_->secondsAt(beat) > kSample;
+    }
     // Where a launch lands: its own beat where that is exact, else its frame's.
     double beatOfLaunch(const CapturedLaunch& launch) const;
     // Where content heard at song beat `songBeat`, frame `f`, lands: the song's

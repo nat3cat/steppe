@@ -609,6 +609,72 @@ TEST_CASE("rack: Note Out shares capture rules, latches its notes and ends them 
 }
 
 namespace {
+// A note held from frame 5 to 100 whose pressure is its frame's number, and one from 10 on.
+class PressedSignal final : public HostModule {
+  public:
+    void process(const HostContext& ctx) SUPPLE_RT override {
+        auto& gate = ctx.instance->outputMember(0);
+        auto& pressure = ctx.instance->outputMember(1);
+        gate.setChannels(2);
+        pressure.setChannels(2);
+        for (int i = 0; i < ctx.frames; ++i) {
+            const auto at = ctx.position + i;
+            gate[0][i] = at >= 5 && at < 100 ? 1.0 : 0.0;
+            gate[1][i] = at >= 10 ? 1.0 : 0.0;
+            pressure[0][i] = double(at) / 127.0;
+            pressure[1][i] = 7.0;  // held to the range
+        }
+    }
+};
+}  // namespace
+
+TEST_CASE("rack: Note Out sends the pressure of each held note, however the blocks are cut" *
+          doctest::description("rt")) {
+    sd::InfoModel info;
+    info.id = "com.example.pressed-signal";
+    info.name = "Pressed signal";
+    std::vector<sd::PortModel> ports(2);
+    ports[0].key = ports[0].name = "gate";
+    ports[1].key = ports[1].name = "pressure";
+    ports[0].output = ports[1].output = true;
+    using Told = std::vector<std::array<int, 4>>;  // frame, status, key, value
+    const auto play = [&](bool cable, int block) {
+        auto signal = Instance::make(ModuleType::host(info, {}, ports),
+                                     std::make_unique<PressedSignal>(), {});
+        auto output = host::make(host::notesOutType(), {});
+        REQUIRE(output);
+        auto* notes = static_cast<host::NotesOut*>(output->host());
+        Patch patch;
+        patch.modules = {{1, signal.get(), false, {}}, {2, output.get(), false, {}}};
+        patch.cables = {{0, 0, 1, false, 1, 1}};
+        if (cable) patch.cables.push_back({0, 1, 1, false, 3, 1});
+        auto schedule = Schedule::build(patch);
+        REQUIRE(schedule);
+        FixedClock clock;
+        clock.t.playing = true;
+        std::array<host::NotesOut::Event, 128> events{};
+        std::size_t count = 0;
+        Told told;
+        for (int at = 0; at < 120; at += block) {
+            const int frames = std::min(block, 120 - at);
+            notes->bind(events, count);
+            schedule->process(at, frames, clock);
+            for (const auto& e : std::span(events).first(count))
+                told.push_back({at + int(e.midi.frame), e.midi.status, e.midi.data1, e.midi.data2});
+        }
+        CHECK(notes->held()[1].pressure == (cable ? 127 : 0));
+        return told;
+    };
+    const Told want{{5, 0x90, 60, 96},  {6, 0xa0, 60, 6},   {10, 0x90, 60, 96}, {11, 0xa0, 60, 127},
+                    {32, 0xa0, 60, 32}, {64, 0xa0, 60, 64}, {96, 0xa0, 60, 96}, {100, 0x80, 60, 0}};
+    for (const int block : {1, 7, 32, 120}) {
+        CAPTURE(block);
+        CHECK(bool(play(true, block) == want));
+        CHECK(bool(play(false, block) == Told{want[0], want[2], want[7]}));
+    }
+}
+
+namespace {
 
 // The Transport's sixteenths into a Clock Tree and an Arpeggio, another Clock
 // Tree on the song without a cable, and one clocked by the notes alone.
@@ -992,8 +1058,9 @@ TEST_CASE("rack: Notes keeps equal-pitch MIDI sources independent in every alloc
         patch.modules = {{1, notes.get(), false, {}}};
         auto schedule = Schedule::build(patch);
         REQUIRE(schedule);
-        std::array<host::MidiEvent, 4> events{{{0, 0x90, 60, 100, false, 11, 7},
+        std::array<host::MidiEvent, 5> events{{{0, 0x90, 60, 100, false, 11, 7},
                                                {1, 0x90, 60, 80, false, 12, 8},
+                                               {2, 0xA0, 60, 127, false, 12, -1},
                                                {10, 0x80, 60, 0, false, 11, 7},
                                                {20, 0x80, 60, 0, false, 12, 8}}};
         static_cast<host::Notes*>(notes->host())->bind(events);
@@ -1007,8 +1074,59 @@ TEST_CASE("rack: Notes keeps equal-pitch MIDI sources independent in every alloc
             return total;
         };
         CHECK(gates(5) == (mode >= 3 ? 1 : 2));
+        // A key's pressure presses the note of its own source.
+        double pressure = 0;
+        for (int voice = 0; voice < schedule->outputChannels(0, 3); ++voice)
+            pressure += schedule->output(0, 3)[voice * kGrid + 5];
+        CHECK(pressure == 1);
         CHECK(gates(15) == 1);
         CHECK(gates(25) == 0);
+    }
+}
+
+TEST_CASE("rack: Notes knows a note held through an edit of the song by its id") {
+    for (int mode = 0; mode < 6; ++mode) {
+        CAPTURE(mode);
+        auto notes = host::make(host::notesType(), Instance::Setup{});
+        notes->setParam(1, mode);
+        Patch patch;
+        patch.modules = {{1, notes.get(), false, {}}};
+        auto schedule = Schedule::build(patch);
+        REQUIRE(schedule);
+        auto* module = static_cast<host::Notes*>(notes->host());
+        const auto sum = [&](int port) {
+            double total = 0;
+            for (int voice = 0; voice < schedule->outputChannels(0, port); ++voice)
+                total += schedule->output(0, port)[voice * kGrid + kGrid - 1];
+            return total;
+        };
+        const bool mono = mode >= 3;
+        // Two notes of the song and a player's between them.
+        const std::array<host::MidiEvent, 3> struck{{{0, 0x90, 60, 100, false, 0, 5},
+                                                     {1, 0x90, 48, 100, true, 1},
+                                                     {2, 0x90, 62, 100, false, 0, 6}}};
+        FixedClock clock;
+        module->bind(struck);
+        schedule->process(0, kGrid, clock);
+        CHECK(sum(1) == (mono ? 1 : 3));
+        // The song has the second one still.
+        module->endOthers(std::array{6});
+        module->bind({});
+        schedule->process(kGrid, kGrid, clock);
+        CHECK(sum(1) == (mono ? 1 : 2));
+        CHECK(module->holds(0));
+        // Written elsewhere now, it keeps the key that it sounds with, and its pressure and its end
+        // come to it. (With the lowest key the player's note sounds.)
+        const std::array<host::MidiEvent, 1> pressed{{{0, 0xA0, 65, 127, false, 0, 6}}};
+        module->bind(pressed);
+        schedule->process(2 * kGrid, kGrid, clock);
+        CHECK(sum(3) == (mode == 4 ? 0 : 1));
+        const std::array<host::MidiEvent, 1> ended{{{0, 0x80, 65, 0, false, 0, 6}}};
+        module->bind(ended);
+        schedule->process(3 * kGrid, kGrid, clock);
+        CHECK_FALSE(module->holds(0));
+        CHECK(module->holds(1));
+        CHECK(sum(1) == 1);
     }
 }
 

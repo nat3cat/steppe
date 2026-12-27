@@ -210,6 +210,7 @@ Engine::Impl::Cut Engine::Impl::cutFor(const detail::Plan* p, bool want) const S
 
 void Engine::Impl::relocateOwn(ExecutorState& x, NodeClass cls, Cut cut) SUPPLE_RT {
     detail::Plan& p = *x.plan_;
+    detail::forgetPasses(p, cls);
     for (const bool live : {false, true})
         if (inClass(cls, live)) p.ran[live ? 1 : 0] = false;
     for (detail::Node& n : p.nodes) {
@@ -290,9 +291,11 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
             loop = args.executor == Executor::Renderer ? &x.loop_ : &callback().loopC_;
         detail::carryRateSources(*previous, *next, cls, loop);
         detail::carryMix(*previous, *next, cls);
-        // (The live region has a position of its own once it is placed.)
-        if (args.executor == Executor::Live ? x.ready_ && wantNow() : x.playing_)
+        // (The live region has a place in the song once it plays its first block.)
+        if (args.executor == Executor::Live ? x.ready_ && wantNow() : x.playing_) {
             detail::smoothItemChanges(*previous, *next, cls, cls, x.pos_);
+            detail::carryPast(*previous, *next, cls, cls, x.pos_);
+        }
         // A node moving into the live region: the callback may continue it
         // from the handoff, where this renderer stopped, with its voices,
         // delay lines, console state and plug-in state (not reset). Its share
@@ -301,6 +304,7 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
             detail::carryMix(*previous, *next, NodeClass::Live, NodeClass::Rendered);
             detail::smoothItemChanges(*previous, *next, NodeClass::Live, NodeClass::Rendered,
                                       x.pos_);
+            detail::carryPast(*previous, *next, NodeClass::Live, NodeClass::Rendered, x.pos_);
         }
     }
     if (next && args.handsOff()) next->handContinuable = next->liveCarried = continuable;

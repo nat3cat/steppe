@@ -16,6 +16,7 @@
 
 #include "disk/source_audio.h"
 #include "launcher/follow_tables.h"
+#include "launcher/launch_retime.h"
 #include "playback/chase.h"
 #include "playback/plan_automation.h"
 #include "playback/plan_notes.h"
@@ -191,13 +192,19 @@ struct Clip {
 // and timeline samples for an audio clip.
 struct ClipEvent {
     double beat = 0;  // within the period, [0, period]; note-offs may sit at the period
-    // Where its note began (a note-on's own beat, a note-off's note-on's): a
-    // following clip maps both by that start.
-    double start = 0;
+    // Of a note-on, its note-off and its pressures. Where the note is struck: for
+    // one its pass begins inside, the pass's start.
+    double strike = 0;
+    // Where it begins, maybe before the strike and the clip. A following clip
+    // reads the song there, and its own context at `context`, the same beat
+    // around its period.
+    double begins = 0, context = 0;
     host::Event event;
     NoteOrigin origin{};
     std::uint32_t sourceRow = 0;  // one-based original note, or zero for a non-strike
     bool turned = false;
+    bool withOnset = false;    // it concerns notes struck where it is, and comes after them
+    bool firstPeriod = false;  // ClipControl's
 };
 struct ClipPlayer {
     Id clip;
@@ -385,6 +392,7 @@ struct TakeChain {
     std::pair<std::int64_t, std::int64_t> aheadLoop{0, 0};
     ChaseIndex chase;    // over its events
     ChaseState chasing;  // its instrument's starts
+    StreamPast past;     // what an edit changed of its controllers
     int noteTarget = -1;
     std::array<std::uint8_t, 16 * 128> held{};
     bool releaseHeld = false;

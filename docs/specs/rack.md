@@ -138,10 +138,16 @@ too. Otherwise it is rendered ahead.
 
 **Notes modules** play the MIDI of their source track (items, clips, sends into it, the device it monitors), the sends that
 go to them, and the device they name. They never hear their own rack's Note Outs through the track, so an arpeggiator can
-sit on the track it plays. A changed input ends only the notes that came through it.
+sit on the track it plays. A changed input ends only the notes that came through it. The module plays on through an edit of
+the song, so it knows each held note by an id that says where it is written (`NoteNames`): the note keeps its voice to its
+own end, and one that the song no longer holds there ends at once.
 
 **A Note Out plays while the song stands** only in a rack that someone plays into. What a patch does by itself, with a
 clock of its own say, plays other tracks and devices with the song.
+
+**A Note Out sends notes and the pressure on their keys,** and no other controller. The pressure is that of the voice, read
+once on each block of the rack's grid (32 frames) and sent where it has changed. A voice whose Pressure has no cable
+sends none.
 
 **Freezing the home channel locks its racks,** since their sound is in the print. Rack sends aren't in it, and the rack
 keeps running for them. Positions, labels, colours and the sends themselves can still be edited.

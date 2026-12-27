@@ -30,12 +30,17 @@ void carryLiveNotes(Plan& from, Plan& to, bool liveOnly) SUPPLE_RT;
 // Console state, fader ramps, stage wet levels and matching dry/channel
 // delay histories carry into the new
 // one's matching nodes (by track) and stages (by instance), so a changed
-// value ramps from where the old plan left it. `cls` as for wrapTo.
+// value ramps from where the old plan left it. `cls` as for passOn.
 void carryMix(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT;
 // The same from `from`'s nodes of `fromClass` into `to`'s of `toClass`: the
 // renderer hands a node moving into the live region over with its state
 // (toClass Live, fromClass Rendered), where the callback continues it.
 void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT;
+// After it, with `from` left at frame `device`: what the streams of notes and controllers that play
+// on have told those that hear them, who hear then what an edit has changed of it
+// (StreamPast::mend).
+void carryPast(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
+               std::int64_t device) SUPPLE_RT;
 // The carries' lookups. The compile indexes a plan last
 // (indexForCarry, main thread); on the audio thread the lookups only read
 // it: binary searches, no allocation, whichever earlier plan is `from`.

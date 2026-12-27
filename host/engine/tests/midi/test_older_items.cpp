@@ -27,10 +27,14 @@ using model::Kind;
 
 namespace {
 constexpr int kBeat = 960;
-constexpr std::uint8_t kVolume = 7, kPedal = 64;
+constexpr std::uint8_t kVolume = 7, kPedal = 64, kSostenuto = 66;
 
 midi::Control cc(double beat, std::uint8_t number, int value) {
     return {static_cast<std::int64_t>(beat * kBeat), ControlKind::CC, 0, number, value};
+}
+// On the key that the source plays on every beat, half a beat long.
+midi::Control pressure(double beat, int value) {
+    return {static_cast<std::int64_t>(beat * kBeat), ControlKind::PolyPressure, 0, 60, value};
 }
 
 // Pieces of one source of eight beats on one track, each the item of its number.
@@ -174,6 +178,20 @@ TEST_CASE_FIXTURE(Opened, "opening an older project names the MIDI items that pl
         {"a loop that begins within a pass",
          {{cc(1, kVolume, 50)}, {{0, 8, 2, "", false, true}}},
          begins("it_1 begins")},
+        {"a piece that begins in a note its source's pedal has caught",
+         {{cc(1.25, kSostenuto, 127), cc(3, kSostenuto, 0)}, {{12, 4, 1.375}}},
+         begins("it_1 begins")},
+        {"in one that was struck under that pedal",
+         {{cc(0.75, kSostenuto, 127), cc(3, kSostenuto, 0)}, {{0, 1.375, 0}, {1.375, 4, 1.375}}},
+         ""},
+        {"in one that is pressed", {{pressure(1.25, 90)}, {{12, 4, 1.375}}}, begins("it_1 begins")},
+        {"in one that is pressed, where it was",  // it is struck again there, and had lost it
+         {{pressure(1.25, 90)}, {{0, 1.375, 0}, {1.375, 4, 1.375}}},
+         begins("it_2 begins")},
+        {"behind one that was pressed", {{pressure(1.25, 90)}, {{12, 4, 1.75}}}, ""},
+        {"in one whose pressure is gone",
+         {{pressure(1.125, 90), pressure(1.25, 0)}, {{12, 4, 1.375}}},
+         ""},
         {"many pieces", {faded, many}, begins(all + " and 2 more begin")},
         {"a piece moved apart, and one that ends under a pedal",
          {{cc(1, kVolume, 0), cc(4, kPedal, 127), cc(7, kPedal, 0)}, {{0, 3, 2}, {8, 2, 6}}},

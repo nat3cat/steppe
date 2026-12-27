@@ -36,6 +36,8 @@ class OwnControls {
     }
     // Whether `c`, sent now, moves anything.
     bool moves(const midi::Control& c) const {
+        // (It is for a note that is struck there, which has no pressure yet.)
+        if (c.kind == midi::ControlKind::PolyPressure) return c.value != 0;
         if (resetsControllers(c))
             return std::ranges::any_of(values_, [&](const auto& v) {
                 return std::get<1>(v.first) == c.channel && hasRest(v.first, v.second) &&
@@ -69,13 +71,17 @@ struct Found {
     std::set<Id> begin, end;
 };
 
-// Adds the items of the events at that edge that would have moved something for that build.
-void addMoving(const std::vector<PlayedControl>& played, Moves edge, std::set<Id>& out) {
+// Adds the items of the events at `edge` that would have moved something for that build.
+enum class Edge { Begin, End };
+void addMoving(const std::vector<PlayedControl>& played, Edge edge, std::set<Id>& out) {
+    const auto there = [&](Moves m) {
+        return edge == Edge::End ? m == Moves::End : m == Moves::Held || m == Moves::OnNotes;
+    };
     OwnControls own;
     for (std::size_t i = 0; i < played.size(); ++i) {
         const PlayedControl& p = played[i];
         if (p.moves == Moves::Own) own.hear(p.control);
-        if (p.moves != edge) continue;
+        if (!there(p.moves)) continue;
         bool again = false;  // an item itself moves it at the same place
         for (std::size_t k = i + 1; k < played.size() && played[k].at == p.at && !again; ++k)
             again = played[k].moves == Moves::Own && sameController(played[k].control, p.control);
@@ -103,9 +109,9 @@ void compare(const model::Session& s, const std::vector<Id>& items, Found& out) 
     // that build may not have played either. What it lets go of counts where nothing else does.
     std::ranges::stable_sort(played, {},
                              [](const PlayedControl& p) { return std::tuple(p.at, p.moves); });
-    addMoving(played, Moves::Held, out.begin);
+    addMoving(played, Edge::Begin, out.begin);
     joinEdges(played);
-    addMoving(played, Moves::End, out.end);
+    addMoving(played, Edge::End, out.end);
 }
 
 std::string listOf(const model::Session& s, const std::vector<Id>& items) {

@@ -2756,7 +2756,7 @@ struct MidiState {
         std::array<int, 128> cc{};
         int program = 0, bank = 0, bend = 0, pressure = 0;
         // The registered and the non-registered parameter selected, and which
-        // of them data entry sets (-1: none yet); the values hashed by number.
+        // of them data entry sets (-1: none); the values hashed by number.
         std::array<int, 2> number{};
         int selected = -1;
         std::array<int, 128> parameter{};
@@ -2793,7 +2793,7 @@ void midiStateControl(MidiState& s, int channel, int number, int value) {
     const auto select = [&](std::size_t kind, bool high) {
         int& at = c.number[kind];
         at = high ? value * 128 + at % 128 : at / 128 * 128 + value;
-        c.selected = static_cast<int>(kind);
+        c.selected = at == 127 * 129 ? -1 : static_cast<int>(kind);  // the null parameter
     };
     switch (number) {
         case 6:

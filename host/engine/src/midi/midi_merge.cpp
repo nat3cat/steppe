@@ -77,14 +77,16 @@ void heardMidi(const model::Session& s, const model::Item& it, const model::Take
     std::vector<PlayedControl> own;
     std::vector<PlayedControl>& controls = played ? *played : own;
     const std::size_t others = controls.size();
-    placeControls(seq, mapping, looping, itemBeats,
-                  [&](double at, const midi::Control& c, Moves moves) {
-                      if (at >= itemBeats && moves != Moves::End) return Placed::Past;
-                      if (controlsOnly && controls.size() - others >= controlsOnly->limit)
-                          return Placed::Enough;
-                      controls.push_back({tick(at), c, 0, moves});
-                      return Placed::Within;
-                  });
+    placeControls(
+        seq, mapping, looping, itemBeats, [&](double at, const midi::Control& c, Moves moves) {
+            if (at >= itemBeats && moves != Moves::End) return Placed::Past;
+            if (controlsOnly && controls.size() - others >= controlsOnly->limit)
+                return Placed::Enough;
+            // What isn't a note's own pressure comes before the notes of its tick.
+            const bool after = moves == Moves::OnNotes && c.kind != midi::ControlKind::PolyPressure;
+            controls.push_back({tick(at) + (after ? 1 : 0), c, 0, moves});
+            return Placed::Within;
+        });
     if (!played) writeControls(std::move(own), out);
 }
 

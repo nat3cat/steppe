@@ -212,7 +212,8 @@ schema::Schema<CommitArgs> commitArgsSchema() {
     return schema::object<CommitArgs>("launch_commit_args")
         .field("pooled", &CommitArgs::pooled,
                schema::boolean().doc("Share the clips' MIDI with the items (pooled) instead of "
-                                     "copying it"))
+                                     "copying it; an item that needs controllers of its own "
+                                     "still gets a copy"))
         .defaultValue(false)
         .omitIfDefault()
         .field("performance", &CommitArgs::performance,

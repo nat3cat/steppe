@@ -504,12 +504,19 @@ TEST_CASE("a plug-in's output after a loop's turn is placed where the song it he
             for (const auto& event : engine.takePluginOutputs().events)
                 places.push_back(event.timelineSample);
         }
-        // The pass began at a standstill, so nothing of the song came before. In the block whose
-        // middle is the loop's turn it is called for the end, and then for the start.
-        std::vector<std::int64_t> expected{24000 - 64};
-        for (std::int64_t block = 1; block < 17; ++block) {
-            expected.push_back(24000 + (block * 128 - 64) % 1024);
-            if (block % 8 == 0) expected.push_back(24000);
+        // The pass began at a standstill, so nothing of the song came before. A block ends where
+        // the song turns, and where what the plug-in hears does. Then the callback does the rest
+        // of its period, and the renderer a whole block.
+        constexpr std::int64_t kPass = 1024, kBlock = 128, kLate = 64;
+        std::vector<std::int64_t> expected;
+        for (std::int64_t at = 0; expected.size() < 19;) {
+            const std::int64_t heard = at - kLate;
+            expected.push_back(24000 + (heard < 0 ? heard : heard % kPass));
+            const auto left = [&](std::int64_t place, std::int64_t length) {
+                return place < 0 ? kBlock : length - place % length;
+            };
+            at += std::min({options.anticipative ? kBlock : left(at, kBlock), left(at, kPass),
+                            left(heard, kPass)});
         }
         // How many blocks the renderer ran before the song started, and how far ahead it is at the
         // end, is up to its thread.

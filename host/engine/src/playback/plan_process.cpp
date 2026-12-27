@@ -42,7 +42,7 @@ host::Transport transportAtSeconds(const Plan& p, double seconds) SUPPLE_RT {
 
 host::Transport transportAt(const Plan& p, std::int64_t sample, const LoopRange* loop,
                             bool live) SUPPLE_RT {
-    const double seconds = p.rateSeconds(sample, live);
+    const double seconds = p.songSeconds(sample, live);
     host::Transport t = transportAtSeconds(p, seconds);
     if (p.rateEnabled) {
         const auto control = sample - static_cast<std::int64_t>(
@@ -465,7 +465,7 @@ class NodeBlock {
         : p(plan),
           node(n_),
           pos(at),
-          song(plan.songAt(at, t.playing, n_)),
+          song(plan.songAt(at, t.playing, n_.live)),
           n(frames),
           transport(t),
           self(owner),
@@ -487,6 +487,8 @@ class NodeBlock {
     void smoothItems() SUPPLE_RT;
     void trackMidi() SUPPLE_RT;
     void timelineMidi() SUPPLE_RT;
+    template <class Send>
+    void endEdited(const StreamPast& past, Send&& send) SUPPLE_RT;
     void songMidi() SUPPLE_RT;
     void putControlsBack() SUPPLE_RT;
     void deviceMidi() SUPPLE_RT;
@@ -695,7 +697,9 @@ void NodeBlock::trackMidi() SUPPLE_RT {
     for (Stage& st : node.chain) st.blockEvents.clear();
     // The MIDI bus (ADR-0068): which note-output plug-ins run, and the
     // releases of what no longer reaches a stage.
-    const bool preFxTarget = beginMidiBus(node, self);
+    const bool plays = transport.playing && !node.chasing.due;
+    node.chasing.began = !plays;
+    const bool preFxTarget = beginMidiBus(node, self, plays);
     const bool endDevice = std::exchange(node.releaseLive, false);
     const bool wrapped = std::exchange(node.releaseHeld, false);
     const bool cut = std::exchange(node.releaseSong, false);
@@ -722,6 +726,7 @@ void NodeBlock::trackMidi() SUPPLE_RT {
     timelineMidi();
     deviceMidi();
     addRackMidi(p, node, pos, n, transport.playing);
+    tellJoined(p, node, pos);
     finishTrackMidi(node);
     fillMidiBus(node);
     if (node.noteTarget >= 0 && preFxTarget) playNoteTarget();
@@ -746,17 +751,36 @@ void NodeBlock::putControlsBack() SUPPLE_RT {
         });
 }
 
-// What the song plays here, its controllers noted for a cut.
+// What the song plays here, its controllers told from the player's (addRackMidi notes both).
 void NodeBlock::timelineMidi() SUPPLE_RT {
     const std::size_t before = node.midiStage.blockEvents.size();
     node.chasing.player = &node.controls;
+    node.ownControls.begin(node.chasing, before);
     songMidi();
     for (std::size_t i = before; i < node.midiStage.blockEvents.size(); ++i) {
         auto& e = node.midiStage.blockEvents[i];
-        if (e.kind != host::Event::Kind::Midi || e.noteId == kTakesController) continue;
-        e.noteId = kSongsController;
-        if (!putsBack(e)) node.controls.sung(e.midi);
+        if (e.kind == host::Event::Kind::Midi && e.noteId != kTakesController)
+            e.noteId = kSongsController;
     }
+}
+
+// The song's notes that the stream holds and that an edit has ended behind the playhead: `past` is
+// what the song holds there now.
+template <class Send>
+void NodeBlock::endEdited(const StreamPast& past, Send&& send) SUPPLE_RT {
+    const auto over = [&](const HeldVoice& v) SUPPLE_RT { return !past.plays(v.sourceId); };
+    auto& voices = node.midiStage.voices;
+    for (const HeldVoice& v : voices) {
+        if (!over(v)) continue;
+        host::Event off;
+        off.kind = host::Event::Kind::NoteOff;
+        off.noteId = v.sourceId;
+        off.port = v.port;
+        off.channel = v.channel;
+        off.key = v.key;
+        send(off);
+    }
+    std::erase_if(voices, over);
 }
 
 // The timeline's notes, or the launched clip's.
@@ -765,6 +789,19 @@ void NodeBlock::songMidi() SUPPLE_RT {
         node.chasing.due = true;
         return;
     }
+    const auto send = [&](const host::Event& e) SUPPLE_RT {
+        auto& target = node.midiStage.blockEvents;
+        if (target.size() == target.capacity()) return;  // never allocate here
+        target.push_back(e);
+        node.chasing.hear(e);
+    };
+    node.past.mend(
+        node.chasing,
+        [&](StreamPast& past) SUPPLE_RT {
+            ownPast(p, node, pos, past);
+            endEdited(past, send);
+        },
+        send);
     // While a clip holds the track, its timeline notes pass unplayed.
     const bool arrangementMidi = node.launch.now.kind == LaunchState::Kind::Arrangement;
     if (p.rateEnabled) {
@@ -774,21 +811,14 @@ void NodeBlock::songMidi() SUPPLE_RT {
             rateLaunchMidi(p, node, pos, n);  // the clip's, by the rate timeline
         return;
     }
-    const auto send = [&](const host::Event& e) SUPPLE_RT {
-        auto& target = node.midiStage.blockEvents;
-        if (target.size() == target.capacity()) return;  // never allocate here
-        target.push_back(e);
-        node.chasing.hear(e);
-    };
+    const std::int64_t at = p.clockAt(pos, node.timelineShift, node.live);
     if (arrangementMidi && node.chasing.due)
-        streamOf(node).start(node.nextEvent, double(pos), 0, send);
-    while (node.nextEvent < node.events.size() &&
-           double(node.events[node.nextEvent].sample) <
-               mappedAt(p, node.live, pos + n, node.timelineShift)) {
+        streamOf(node).start(node.nextEvent, double(at), 0, send);
+    while (node.nextEvent < node.events.size() && node.events[node.nextEvent].sample < at + n) {
         const TimedEvent& te = node.events[node.nextEvent++];
         if (!arrangementMidi) continue;
         host::Event e = te.event;
-        e.time = eventOffset(p, node.live, pos, n, node.timelineShift, te.sample);
+        e.time = static_cast<std::uint32_t>(std::max<std::int64_t>(0, te.sample - at));
         send(e);
     }
     launchMidi(p, node, pos, n);
@@ -822,7 +852,7 @@ void NodeBlock::deviceMidi() SUPPLE_RT {
         } else {
             e.kind = host::Event::Kind::Midi;
             std::copy_n(m, 3, e.midi);
-            node.controls.played(m);
+            e.noteId = kPlayersController;
         }
         target.push_back(e);
     }
@@ -838,6 +868,7 @@ void NodeBlock::playNoteTarget() SUPPLE_RT {
         const auto id = node.midiInstrument[i];
         if (id == kTakesController || id == kNotTargetNote) continue;  // a take's own
         auto event = node.midiPreFx[i];
+        if (streamHolds(event) && !target.joins) continue;
         event.noteId = id;
         if (target.blockEvents.size() < target.blockEvents.capacity())
             target.blockEvents.push_back(event);
@@ -901,11 +932,12 @@ bool NodeBlock::runChain() SUPPLE_RT {
 // print's channels, where something takes it.
 void NodeBlock::playPrint() SUPPLE_RT {
     const SourceAudio& print = *node.frozenAudio;
-    const std::int64_t before = time::samplesAt(p.startSeconds, p.rate) + pos - node.timelineShift;
+    const std::int64_t origin = time::samplesAt(p.startSeconds, p.rate);
     const std::size_t channels = 2 + static_cast<std::size_t>(node.auxCount);
     for (std::size_t c = 0; c < print.channels(); ++c) {
         const bool tapped = c >= channels;
-        const std::int64_t first = tapped ? before : before - node.latChain;
+        const std::int64_t behind = node.timelineShift + (tapped ? 0 : node.latChain);
+        const std::int64_t first = origin + p.clockAt(pos, behind, node.live) - behind;
         float* const out = tapped ? node.beforeFx(c - channels) : node.channel(static_cast<int>(c));
         if (!out) continue;
         std::fill_n(out, n, 0.f);

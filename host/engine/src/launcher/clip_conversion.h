@@ -80,7 +80,8 @@ void convertTakeEnvelopes(model::EditTxn& t, const model::Session& s, model::Id 
 
 // Whether launch.commit lays a stretch of `clip` (its active take `take`) as
 // one looped item: its period is its content's pass, from the start, with no
-// loop window inside it and no fade. Otherwise it lays one item per period, and the
+// loop window inside it, no fade and no note that lasts past its end, which the
+// clip cuts and the item plays on. Otherwise it lays one item per period, and the
 // launched player on a playrate plan reads each period as that item does.
 bool clipLaysAsOneItem(const model::Session& s, const model::Clip& clip, const model::Take& take);
 

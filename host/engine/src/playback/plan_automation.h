@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "playback/loop_fold.h"
 #include "playback/plan_signal.h"
 #include "playrate/playrate_timeline.h"
 #include "supple/base/rt.h"
@@ -73,22 +74,6 @@ struct Curve {
     }
 };
 
-// The last turn of a loop: at frame `at` the song went `back` frames back, `times` in a row.
-struct LoopTurn {
-    std::int64_t at = 0, back = 0, times = 0;
-    void turn(std::int64_t to, std::int64_t by) SUPPLE_RT {
-        times = by == back && to == at ? times + 1 : 1;
-        at = to;
-        back = by;
-    }
-    // What lies before the turn is the loop's end, as it was played: how much later in the song
-    // `frame` is than it would be had the song gone on evenly.
-    std::int64_t later(std::int64_t frame) const SUPPLE_RT {
-        if (back <= 0 || frame >= at) return 0;
-        return std::min(times, (at - frame + back - 1) / back) * back;
-    }
-};
-
 // Where the song is in a block: what a curve is read at. While the transport stands the blocks go
 // on and the song does not, so every frame of theirs is at the playhead. `grid` is the first
 // frame's place on the grid of what is sent at intervals: modulation goes on, so that does too, by
@@ -96,45 +81,18 @@ struct LoopTurn {
 struct SongClock {
     std::int64_t pos = 0, playhead = 0, grid = 0;
     bool playing = true;
-    // Of a take's chain, which comes to a loop's end ahead of the song (processTake).
-    struct Ahead {
+    // Of a take's chain, whose input comes to a loop's next pass ahead of the song (processTake).
+    // In frames [over, again) of the device its item is over in this pass, so what it plays is for
+    // the next: past the item's `end`, its curves have what they have at the loop's `start`, both
+    // as they are drawn.
+    struct Between {
         static constexpr std::int64_t kNever = std::numeric_limits<std::int64_t>::max();
-        // From `wrapAt` on, as its curves are drawn, it is in the next pass, `wrapBy` earlier in
-        // the song. (The timeline of a playrate goes round by itself.)
-        std::int64_t wrapAt = kNever, wrapBy = 0;
-        // In frames [over, again) of the device its item is over in this pass, so what it plays is
-        // for the next: past the item's `end`, its curves have what they have at the loop's
-        // `start`, both as they are drawn.
         std::int64_t over = kNever, again = kNever, end = 0, start = 0;
-    } ahead;
-    // What a node hears is `shift` frames behind `pos`, and turns when the song does. What comes
-    // later than that, by the latency before it, is still in the pass before when the song has
-    // turned already.
-    LoopTurn turn;
-    std::int64_t shift = 0;
+    } between;
     SongClock(std::int64_t at, bool plays = true, std::int64_t stood = 0)
         : pos(at), playhead(at), grid(plays ? at : at + stood), playing(plays) {}
     std::int64_t at(std::uint32_t frame) const SUPPLE_RT {
         return playing ? pos + static_cast<std::int64_t>(frame) : playhead;
-    }
-    // The song at a frame of the device, in a sound that comes `late` frames after its place: how
-    // far it is from `device - late`, for a loop turns in there earlier or later than in the song.
-    std::int64_t turned(std::int64_t device, std::int64_t late) const SUPPLE_RT {
-        if (!playing) return 0;
-        if (device - late >= ahead.wrapAt) return -ahead.wrapBy;
-        return turn.later(device - late + shift);
-    }
-    // The frame of the block at which it turns in there, `frames` if none does. (A block ends where
-    // the song turns, so there is one at most.)
-    std::uint32_t turnsIn(std::int64_t late, std::uint32_t frames) const SUPPLE_RT {
-        const std::int64_t here = pos - late;
-        std::int64_t until = frames;
-        if (!playing) return frames;
-        if (ahead.wrapAt != Ahead::kNever && here <= ahead.wrapAt)
-            until = std::min(until, ahead.wrapAt - here);
-        if (const std::int64_t left = turn.at - here - shift; turn.back > 0 && left >= 0)
-            until = std::min(until, left - std::min(left / turn.back, turn.times - 1) * turn.back);
-        return static_cast<std::uint32_t>(until);
     }
     // The part of the block from a frame on.
     SongClock after(std::uint32_t frames) const SUPPLE_RT {
@@ -150,6 +108,7 @@ struct Automation {
     std::shared_ptr<const Curve> curve;  // null without points
     std::size_t cursor = 0;              // playback is monotonic: most lookups stay beside it
     PlayrateTimeline* timeline = nullptr;
+    const LoopFold* fold = nullptr;  // on a unity plan
     std::int64_t deviceShift = 0;
     // Where, as it is drawn, it is first heard: before, it has the value there.
     std::int64_t begins = std::numeric_limits<std::int64_t>::min();
@@ -167,49 +126,58 @@ struct Automation {
     }
     std::int64_t sampleOf(const Curve::Pt& pt) const { return pt.sample + deviceShift; }
     void shift(std::int64_t by) { deviceShift += by; }
-    double at(std::int64_t device) SUPPLE_RT { return valueAt(placeAt(device)); }
+    // Where it is read at device frame `device`, as it is drawn, on a unity plan.
+    std::int64_t drawnAt(std::int64_t device) const SUPPLE_RT {
+        return fold ? fold->song(device - deviceShift) : device - deviceShift;
+    }
+    double at(std::int64_t device) SUPPLE_RT { return read(cursor, placeAt(device)); }
     // At a frame of a block.
     double at(const SongClock& song, std::uint32_t frame) SUPPLE_RT {
         const std::int64_t device = song.at(frame);
-        const SongClock::Ahead& ahead = song.ahead;
-        double s = placeAt(device) + double(song.turned(device, deviceShift));
-        if (device >= ahead.over && device < ahead.again) {
+        const SongClock::Between& between = song.between;
+        double s = placeAt(device);
+        if (device >= between.over && device < between.again) {
             const double drawn = double(deviceShift) + (timeline ? timeline->origin() : 0);
-            if (s >= double(ahead.end) + drawn) s = double(ahead.start) + drawn;
+            if (s >= double(between.end) + drawn) s = double(between.start) + drawn;
         }
-        return valueAt(s);
+        return read(cursor, s);
+    }
+    // The same without its cursor, for another reader than the one it plays for.
+    double peek(std::int64_t device) const SUPPLE_RT {
+        std::size_t anywhere = 0;
+        return read(anywhere, placeAt(device));
     }
 
   private:
     // Where the song is at a frame of the device, on the line that sampleOf gives places on.
     double placeAt(std::int64_t device) const SUPPLE_RT {
         return timeline ? timeline->absolutePosition(device - deviceShift) + double(deviceShift)
-                        : double(device);
+                        : double(drawnAt(device) + deviceShift);
     }
-    double valueAt(double s) SUPPLE_RT {
+    double read(std::size_t& last, double s) const SUPPLE_RT {
         const auto pts = points();
         const double origin = timeline ? timeline->origin() : 0;
         if (begins != std::numeric_limits<std::int64_t>::min())
             s = std::max(s, double(begins + deviceShift) + origin);
         const auto place = [&](const Curve::Pt& pt) { return double(sampleOf(pt)) + origin; };
         if (s < place(pts.front())) return pts.front().value;
-        if (s < place(pts[cursor])) cursor = 0;
-        if (cursor + 1 < pts.size() && place(pts[cursor + 1]) <= s) {
-            ++cursor;
+        if (s < place(pts[last])) last = 0;
+        if (last + 1 < pts.size() && place(pts[last + 1]) <= s) {
+            ++last;
             // Further than the next point (a locate, a new plan) it is looked up: a walk
             // over a long curve would not fit in a block.
-            if (cursor + 1 < pts.size() && place(pts[cursor + 1]) <= s)
-                cursor = static_cast<std::size_t>(
-                    std::upper_bound(pts.begin() + static_cast<std::ptrdiff_t>(cursor) + 1,
-                                     pts.end(), s,
+            if (last + 1 < pts.size() && place(pts[last + 1]) <= s)
+                last = static_cast<std::size_t>(
+                    std::upper_bound(pts.begin() + static_cast<std::ptrdiff_t>(last) + 1, pts.end(),
+                                     s,
                                      [&](double x, const Curve::Pt& pt) { return x < place(pt); }) -
                     pts.begin() - 1);
         }
-        if (cursor + 1 >= pts.size()) return pts.back().value;
-        const auto index = pts[cursor].original;
+        if (last + 1 >= pts.size()) return pts.back().value;
+        const auto index = pts[last].original;
         const auto& originals = curve.get()->originals;
-        const Curve::Pt& a = index ? originals[index - 1].from : pts[cursor];
-        const Curve::Pt& b = index ? originals[index - 1].to : pts[cursor + 1];
+        const Curve::Pt& a = index ? originals[index - 1].from : pts[last];
+        const Curve::Pt& b = index ? originals[index - 1].to : pts[last + 1];
         const double t = (s - place(a)) / static_cast<double>(b.sample - a.sample);
         return a.value + (b.value - a.value) * shapeCurve(a.shape, a.tension, t);
     }
@@ -255,10 +223,11 @@ struct VcaControls {
             v.volumeDb = 0;
         }
     }
-    void timeline(PlayrateTimeline* clock) {
+    template <class F>
+    void eachCurve(F&& f) SUPPLE_RT {
         for (auto& v : values) {
-            v.volume.timeline = clock;
-            v.gate.timeline = clock;
+            f(v.volume);
+            f(v.gate);
         }
     }
     void reset() SUPPLE_RT {

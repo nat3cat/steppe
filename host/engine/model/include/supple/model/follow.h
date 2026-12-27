@@ -23,6 +23,8 @@ namespace supple::model {
 // How near below a point a beat still reads the point: float noise at a boundary (a note
 // at a point's beat computed through a sum), a millionth of a beat, as the engine's tables.
 inline constexpr double kPlaceSlack = 1e-6;
+// `beat` in [0, period), one within the slack below the period reading as 0.
+double wrappedBeat(double beat, double period);
 
 // --- reading a take's context -----------------------------------------------------------
 
@@ -88,7 +90,7 @@ std::vector<ClipContextNote> takeContextFromClip(Take& take, const Clip& clip,
 // the item's start times the playrate. The context is anchored to the source: it travels with
 // the notes, so a move, a trim, a split, a loop change, a slip and a playrate change leave a
 // note's context beat as it was. It is `context_phase + u0`, modulo `context_period` when
-// there is one (a beat within kPlaceSlack below the period reads as 0).
+// there is one (wrappedBeat).
 double contextBeatOf(const Take& take, double unwrappedSourceBeat);
 
 // A note start's place: its context beat, and its song beat, where it sounds or would have
@@ -196,6 +198,13 @@ LeadPitches leadPitches(const std::vector<SoundingNote>& heard,
 std::vector<midi::Note> soundingNoteList(const Session& s, Id item, int ppq,
                                          const std::vector<std::int64_t>* sounded = nullptr,
                                          std::size_t maxNotes = SIZE_MAX);
+
+// Key pressures as they sound, for the same list: `controls`, placed in item time at `ppq`, each
+// moved to the key that its note sounds as (struck_keys.h). One whose key has no note by then goes.
+// `heard` are the item's `soundingNotes`, `sounded` as above.
+void followPressures(std::vector<midi::Control>& controls, const std::vector<SoundingNote>& heard,
+                     double itemStartBeat, int ppq,
+                     const std::vector<std::int64_t>* sounded = nullptr);
 
 // What a note written as `key` on `channel` sounds as at a place: the per-note step of the
 // helper above, for the engine's live tables for launched clips and for tests. Channel 10

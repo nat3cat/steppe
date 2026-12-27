@@ -59,9 +59,9 @@ midi_control({kind="poly", beat=1, number=66, value=110})
 midi_control({kind="poly", beat=2, number=66, value=0})
 ```
 
-Use `mix:true` to hear the player. The number is the sounding MIDI key.
-Put the first point after the attack. At the same tick Steppe sends
-controllers first, then starts the new note at zero pressure. A key's
+Use `mix:true` to hear the player. The number is the note's key as
+written. A point at the tick of an attack belongs to the note that starts
+there, and one before it to the note of that key before. A key's
 lane also affects unisons on the same channel. For pressure across the
 chord, send `kind="pressure"` without a number and route `aftertouch`.
 
@@ -78,7 +78,7 @@ between beats 1 and 2. It keeps the point at 2 that lets go.
 ```
 
 Give `channel` on **both** operations for channels 2–16. These are
-step values. Moving a note does not move a pressure lane. To restore
+step values. Moving or transposing a note takes its pressure along. To restore
 just this finger from the score on a later rewrite, use `edits:"keep"`
 and `code_lanes:["ch1:poly66"]`.
 

@@ -180,7 +180,7 @@ std::size_t drawClipNotes(ui::RectRenderer& notes, const ui::Rect& r, const mode
     int lo = 127, hi = 0;
     for (const midi::Note& n : seq.notes)
         clip.eachNote(content(n.start), content(n.start + n.length),
-                      [&](int, double on, double off) {
+                      [&](int, double on, double off, double) {
                           if (glyphs.size() >= kGlyphs || !(off - on > 1e-9)) return;
                           const float from = xAt(on);
                           if (from >= end) return;

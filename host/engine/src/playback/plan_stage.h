@@ -108,6 +108,13 @@ struct Stage {
     // It puts no audio out: it runs for its notes or for what it shows of its input (a meter, a
     // sender), and the audio passes it, delayed by its latency.
     bool dryThrough = false;
+    // What it knows of its track's notes and controllers: the instance that heard them and its
+    // resets then, and whether the pre-FX stream reached it. Another instance, or one that was
+    // reset, `joins` a stream that plays on, and so does one the stream reaches again (the plug-in
+    // that made its notes is bypassed): it alone is told what the stream holds there.
+    const host::Instance* told = nullptr;
+    std::uint32_t toldResets = 0;
+    bool reached = false, joins = false;
     bool hears = false;  // it has a main input
     std::int32_t busBase = 0;
     std::vector<BusVoice> busHeld;
@@ -141,12 +148,12 @@ struct Stage {
     bool autoBypassOnSilence = false, sleeping = false, processed = false;
     // With autoBypassOnSilence, what a plug-in that sleeps may be waiting for though no event says
     // it: of the transport, and where the song comes in the frame after the last, at its input.
-    struct Told {
+    struct ToldSong {
         bool playing = false;
         double tempo = 0;
         std::uint16_t numerator = 0, denominator = 0;
-        bool operator==(const Told&) const = default;
-    } told;
+        bool operator==(const ToldSong&) const = default;
+    } toldSong;
     double songNext = std::numeric_limits<double>::quiet_NaN();
     std::uint64_t slept = 0;  // the frames since it was last called, asleep
     bool faultCleared = false, badInput = false;

@@ -1674,7 +1674,12 @@ TEST_CASE("a launch that no attempt could place says so, and names its frame onc
         CHECK(waiting->placed.placing);
 
         e.engine.service();
-        const auto found = queued();
+        auto found = queued();
+        // The renderer may take it as soon as it is placed. The next service reads that it has.
+        if (!found) {
+            e.engine.service();
+            found = queued();
+        }
         REQUIRE(found);
         CHECK_FALSE(found->placed.placing);
         CHECK(found->placed.anchorSample > placed->anchorSample);

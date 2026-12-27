@@ -95,6 +95,7 @@ supple_add_library(engine
     src/launcher/clip_checks.cpp
     src/launcher/clip_commands.cpp
     src/launcher/clip_context.cpp
+    src/launcher/clip_controls.cpp
     src/launcher/clip_conversion.cpp
     src/launcher/clip_follow.cpp
     src/launcher/clip_player.cpp
@@ -113,6 +114,7 @@ supple_add_library(engine
     src/launcher/launch_retime.cpp
     src/launcher/launch_refusals.cpp
     src/launcher/launcher_args.cpp
+    src/launcher/performance_controls.cpp
     src/launcher/performance_layout.cpp
     src/launcher/scene_capture_command.cpp
     src/launcher/scene_commands.cpp
@@ -421,9 +423,11 @@ set(_engine_test_sources
   tests/launcher/test_clip_player_rate_trajectory_queued.cpp
   tests/launcher/test_clip_player_rate_wrap.cpp
   tests/launcher/test_clip_player_start.cpp
+  tests/launcher/test_clip_player_window.cpp
   tests/launcher/test_launch_access.cpp
   tests/launcher/test_launch_capture_kept.cpp
   tests/launcher/test_launch_capture_stretch.cpp
+  tests/launcher/test_launch_commit_controls.cpp
   tests/launcher/test_launch_sequence.cpp
   tests/launcher/test_launch_sequence_live.cpp
   tests/launcher/test_launch_sequence_repeat.cpp
@@ -435,6 +439,7 @@ set(_engine_test_sources
   tests/launcher/test_warped_clips.cpp
   tests/launcher/test_scene_passes.cpp
   tests/launcher/test_scene_section.cpp
+  tests/midi/test_key_pressure.cpp
   tests/midi/test_learn.cpp
   tests/midi/test_midi_bus.cpp
   tests/midi/test_midi_files.cpp
@@ -444,6 +449,7 @@ set(_engine_test_sources
   tests/midi/test_midi_word_routes.cpp
   tests/midi/test_midi_words.cpp
   tests/midi/test_older_items.cpp
+  tests/midi/test_take_instrument.cpp
   tests/midi/test_turn_playback.cpp
   tests/midi/test_turn_routes.cpp
   tests/music/test_music_answers.cpp
@@ -476,15 +482,19 @@ set(_engine_test_sources
   tests/music/test_music_word_edit.cpp
   tests/playback/test_channel_links.cpp
   tests/playback/test_chase.cpp
+  tests/playback/test_compensated_loop.cpp
   tests/playback/test_dsp.cpp
+  tests/playback/test_edited_controllers.cpp
+  tests/playback/test_instrument_joins.cpp
   tests/playback/test_item_change.cpp
-  tests/playback/test_routing_change.cpp
   tests/playback/test_item_edges.cpp
   tests/playback/test_meters.cpp
+  tests/playback/test_muted_sends.cpp
   tests/playback/test_native_engine.cpp
   tests/playback/test_pdc.cpp
   tests/playback/test_plan_dump.cpp
   tests/playback/test_playrate.cpp
+  tests/playback/test_routing_change.cpp
   tests/playback/test_stage_levels.cpp
   tests/playback/test_strips.cpp
   tests/playback/test_taps.cpp

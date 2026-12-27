@@ -13,6 +13,8 @@
 
 namespace supple::engine::detail {
 
+struct NotesFeed;
+
 // The timeline notes a stage's input holds as its block is put together, by
 // their compiled ids: those from before the block, then the block's. A wrap
 // ends them. Kept in the stage's pendingVoices, which prepareNoteIds refills.
@@ -20,8 +22,9 @@ class InputNotes {
   public:
     // `chasing`: the stream's, which hears what the block gets.
     InputNotes(Stage& stage, ChaseState& chasing) SUPPLE_RT;
-    // `e` into the block; past its room it is dropped and counted.
-    void add(const host::Event& e) SUPPLE_RT;
+    // `e` into the block; past its room it is dropped and counted. A pressure goes to the key that
+    // its note has.
+    void add(host::Event e) SUPPLE_RT;
     // `e`, which is in the block already.
     void follow(const host::Event& e) SUPPLE_RT;
     // Ends every held note at frame `at`.
@@ -63,7 +66,7 @@ struct TimelineStream {
             send(e);
         };
         const auto putAt = [&](std::size_t i) SUPPLE_RT { put(events[i].event); };
-        chasing.due = false;
+        chasing.begin(at);
         chasing.rest(chase, cursor, back);
         chasing.controllers(chase, cursor, putAt);
         chasing.notes(
@@ -76,6 +79,16 @@ TimelineStream streamOf(Of& of) SUPPLE_RT {
     return {of.events, of.chase, of.chasing};
 }
 
+// What `node`'s own notes and controllers, the arrangement's or its clip's, hold as its frame
+// `device` begins, into `past`: an onset under its compiled id.
+void ownPast(const Plan& p, const Node& node, std::int64_t device, StreamPast& past) SUPPLE_RT;
+// The same of what the instrument of `node`'s take chain `tc` hears, and of what a Notes module of
+// the rack `node` plays of the track it follows.
+void takePast(const Plan& p, const Node& node, const TakeChain& tc, std::int64_t device,
+              StreamPast& past) SUPPLE_RT;
+void feedPast(const Plan& p, const Node& node, const NotesFeed& feed, std::int64_t device,
+              StreamPast& past) SUPPLE_RT;
+
 // Updates what `st` holds from the block it processed; `held` and `liveHeld`
 // (the device's) are counted by channel and key.
 void trackVoices(Stage& st, std::array<std::uint8_t, 16 * 128>* held,
@@ -86,9 +99,6 @@ void releaseVoices(Stage& st, bool includeLive, bool onlyPending = false, std::i
 
 // The plan sample heard at device frame `device`, for something `shift` later.
 double mappedAt(const Plan& p, bool live, std::int64_t device, std::int64_t shift) SUPPLE_RT;
-// The first of the block's `frames` at or past the plan sample `event`.
-std::uint32_t eventOffset(const Plan& p, bool live, std::int64_t pos, std::uint32_t frames,
-                          std::int64_t shift, std::int64_t event) SUPPLE_RT;
 void rateEvents(Plan& p, bool live, const TimelineStream& stream, Stage& stage, std::int64_t pos,
                 std::uint32_t frames, std::int64_t shift) SUPPLE_RT;
 void unityTakeEvents(const Plan& p, bool live, TakeChain& tc, Stage& stage, std::int64_t shift,

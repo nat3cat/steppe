@@ -52,8 +52,9 @@ the item's place converts the units, point by point, and there and back at one p
 
 - **Only what both can say converts.** An item's loop repeats the whole content, so a clip whose window is a part of
   it is refused (`clip.unsupported`), as is an FX envelope with automation items.
-- A clip that repeats is one looped item where that plays the same: it has no fades, and its period is its whole
-  content. Otherwise it is one item for each pass. A pass that is cut inside its fade-out plays on to its end.
+- A clip that repeats is one looped item where that plays the same: it has no fades, its period is its whole content,
+  and none of its notes lasts past the period, where the clip would cut it. Otherwise it is one item for each pass. A
+  pass that is cut inside its fade-out plays on to its end.
 - A clip's name goes to the item's take, since an item has no name of its own.
 
 ### Sections
@@ -85,8 +86,10 @@ launches gives the same samples:
 
 - A MIDI clip is at `(song beat − anchor beat) mod length`, an audio clip at
   `(song sample − anchor sample) mod length`. Audio counts in samples so that a tempo ramp does not move it.
-  Inside the period, a loop window maps the position into the content as an item's loop does, wherever its take
-  starts. A note that is held where the take starts is struck there, as in an item.
+  Inside the period, a loop over the whole content plays as an item's loop does, wherever its take starts, and lets
+  a note ring over the content's end.
+- **What a MIDI clip's period or its loop window cuts, it cuts as an item's edges do** (`model/clip_window.h`): each
+  pass strikes the notes that began before it, and ends those that last beyond it.
 - The anchor is the song position of the switch. Before it a clip is silent, until a wrap or a seek takes the
   song there. From then on it plays by its phase wherever the song is.
 - **A new tempo doesn't move the place in a clip.** The anchor stays on its beat, as
@@ -101,13 +104,17 @@ launches gives the same samples:
 - A MIDI event plays once per pass, in the block that holds the sample its beat rounds to, and never before
   the anchor's sample. A note at the very start of a clip therefore sounds at the anchor even where the
   boundary was rounded up to it.
+- A clip that plays a part of its take has [that part's controllers](midi.md#the-edges-of-an-item), as the item
+  it makes does: a program or a pedal from before the part is set as it is launched, and one whose way back lies
+  behind the part goes back where the part ends (`clipControls`).
 
 **Switching.** What was left ends its held notes on the switch's sample. Audio crossfades over 5 ms of song
-samples, so under a master playrate it is heard as 5 ms divided by the rate. Going back to the arrangement
-starts [in the middle of it](midi.md#starting-in-the-middle): with the notes that began earlier and haven't
-ended, and with its controllers. A clip's own fade takes the place of the switch's fade: a clip with a fade-in
-starts at full weight under it, and a clip left just before its fade-out plays on to the end of its pass under
-that.
+samples, so under a master playrate it is heard as 5 ms divided by the rate. A MIDI clip with an instrument of its
+own fades out in the same way, and begins at full weight: nothing sounded there before, and a fade would dull the
+first attack. Going back to the arrangement starts [in the middle of it](midi.md#starting-in-the-middle): with the
+notes that began earlier and haven't ended, and with its controllers. A clip's own fade takes the place of the
+switch's fade: a clip with a fade-in starts at full weight under it, and a clip left just before its fade-out plays
+on to the end of its pass under that.
 
 **A plan that lacks the clip a track plays** (it was removed, its track frozen, or its audio no longer fits)
 puts the track back on the arrangement as it is adopted. Audio still fades out, from a copy of the player that
@@ -297,7 +304,8 @@ also for a note that began before the item's edge.
 
 - `key` maps from key to key, and `chords` from chord to chord, by key where a chord is missing. Without a key on both
   sides the note sounds as written.
-- Channel 10, controllers, bend and pressure are never mapped.
+- Channel 10, controllers, bend and channel pressure are never mapped.
+  [A key's pressure](midi.md#a-tracks-stream) goes to the key its note sounds.
 - **The context belongs to the source, not to the place.** Moving, trimming, splitting, looping, slipping, copying or
   changing the playrate of an item leaves every note's context beat as it was (`context_phase` makes that so). A moved
   item therefore follows its new place, and a split one sounds as before.
@@ -380,11 +388,13 @@ the capture's start plus *f*, whatever the loop did.
   stopped replace what was there. Items are split, trimmed or removed. The arrangement that a loop repeated
   isn't copied.
 - **A clip becomes copies of its takes** at the phase in which it was heard: one looped item where the clip's
-  period is its whole content and it has no fades, and one item per period otherwise. It is split where the
-  loop wrapped.
+  period is its whole content, no note lasts past its end and it has no fades, and one item per period otherwise.
+  It is split where the loop wrapped.
 - **Crossfades become fades**: a piece fades in over 5 ms, and the piece before it runs 5 ms on and fades out.
-  A clip's own fades take their place as they did while playing. A cut that falls inside a clip's own fade
-  can't be written as an item's fade and is refused with `launch.commit.fade`; the capture is kept.
+  What a take's own instrument plays isn't heard past the end of its item, so there the piece before fades out
+  ahead of the switch, and the next begins without a fade. A clip's own fades take their place as they did while
+  playing. A cut that falls inside a clip's own fade can't be written as an item's fade and is refused with
+  `launch.commit.fade`; the capture is kept.
 - **A scene launched whole becomes a section** with its name and colour, from its frame to the next launch on
   any of its tracks. Clips launched one by one make none.
 - Errors point at `/performance/launches/N`, so that a client can show the place.
@@ -397,9 +407,18 @@ crossfades. These are the exceptions:
 - Under a playrate, audio within 128 song samples of the capture's two ends differs, because the converter
   there read past the end.
 - A MIDI note already sounding when the capture began is struck again at its start.
-- A pedal or a bend that is on where a clip was left. Playing put it back to rest at a stop, a return or a wrap, and
-  kept it for a clip that was launched next. The item lets go of it if
-  [the clip would have done so later](midi.md#the-edges-of-an-item), and leaves it on otherwise.
+- Controllers are written to the tick. A value follows its parameter number, and a bank for a later program the program
+  before it, on the ticks after it, because a sequence keeps what falls on one tick in an order of its own.
 
-`host/engine/tests/launcher/test_clip_launcher.cpp` covers the layout, `test_clip_player_rate_commit.cpp` and
-`test_clip_player_rate_fades.cpp` the equality with what was played.
+**Controllers are written where the items alone would lack them.** An item
+[brings along](midi.md#the-edges-of-an-item) what its take set before the place it starts at, and lets go of what its
+take would have let go of later. While playing, a clip also has what the clip or the arrangement before it left on,
+and a stop, a return or a wrap puts every pedal and bend back to rest. In the arrangement those are events of the
+pieces themselves, at a piece's first tick or at its last. Where no notes play (a stopped track, an audio clip, a clip
+with its own instrument) an item without notes named "Controllers" holds them. One pass of a looped item becomes an
+item of its own where only that pass needs them, and a pooled piece that needs them gets a copy of its MIDI. Where
+nothing changes nothing is written. A program that is already set, for example, isn't sent again.
+
+`host/engine/tests/launcher/test_clip_launcher.cpp` covers the layout, `test_launch_commit_controls.cpp` the
+controllers, `test_clip_player_rate_commit.cpp` and `test_clip_player_rate_fades.cpp` the equality with what was
+played.

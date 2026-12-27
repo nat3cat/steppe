@@ -2202,9 +2202,10 @@ TEST_CASE("a note held into the item's start is mapped from where it was written
 }
 
 TEST_CASE("a held-in fragment keeps the pitch of the place where it started") {
-    // As above, looped over four bars from bar 5, with the project in C major at bar 5 and in
-    // D major from bar 6: the fragment at the item's start began in bar 4 (C major) and sounds
-    // as C major's E; every whole pass starts in D major (+2). One looped item.
+    // As above, repeated over four bars from bar 5, with the project in C major at bar 5 and in
+    // D major from bar 6: the fragment at the first pass's start began in bar 4 (C major) and
+    // sounds as C major's E. The note that each pass plays and cuts at its end began in D major
+    // (+2), and so the second pass's fragment. An item a pass, since each strikes it anew.
     Launcher l;
     l.run("key.set", R"({"at": 0, "tonic": "C", "scale": "major"})");
     l.run("key.set", R"({"at": 20, "tonic": "D", "scale": "major"})");  // bar 6
@@ -2216,11 +2217,13 @@ TEST_CASE("a held-in fragment keeps the pitch of the place where it started") {
     l.runArgs("take.set",
               json::parse(R"({"take": ")" + take.str() + R"(", "start_offset": 6})").value());
     auto laid = l.run("scene.insert", R"({"scene": "sc_1", "bar": 5, "bars": 4})");
-    const json::Value& row = laid["items"].at(0);
-    CHECK(row.find("followed")->find("unrolled") == nullptr);
-    const std::string item = row.find("item")->asString();
-    CHECK(l.head().items.find(id(item.c_str()))->loop);
-    CHECK(soundsOf(l, item) == "52@-2 54@6 54@14");
+    REQUIRE(laid["items"].size() == 2);
+    std::vector<std::string> sounds;
+    for (const json::Value& row : laid["items"].asArray()) {
+        CHECK(row.find("followed")->find("unrolled") == nullptr);
+        sounds.push_back(soundsOf(l, row.find("item")->asString()));
+    }
+    CHECK(sounds == std::vector<std::string>{"52@-2 54@6", "54@-2 54@6"});
 }
 
 TEST_CASE("followed.regions run across a bar where no note starts") {

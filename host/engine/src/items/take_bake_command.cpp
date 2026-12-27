@@ -12,6 +12,7 @@
 #include "music/music_midi.h"
 #include "supple/midi/midi.h"
 #include "supple/model/follow.h"
+#include "supple/model/struck_keys.h"
 #include "supple/model/take_owner.h"
 
 namespace supple::engine {
@@ -155,11 +156,32 @@ class TakeBaker {
     void writePitches(const std::vector<std::optional<std::int64_t>>& keep) {
         const Id source = ownSource(take_, *original_->source);
         app_.txn().modify<model::MidiSource>(source, [&](model::MidiSource& m) {
+            bakePressures(m.sequence, keep);
             for (std::size_t i = 0; i < m.sequence.notes.size() && i < keep.size(); ++i)
                 if (keep[i] && m.sequence.notes[i].channel != 9)
                     m.sequence.notes[i].pitch = static_cast<std::uint8_t>(*keep[i]);
             m.sequence.canonicalize();
             music_code::preserveMidi(s_, *original_, *source_, m);
+        });
+    }
+
+    // A key's pressure goes where its note does. One without a note never sounded, and could
+    // press another once the keys are these.
+    void bakePressures(midi::Sequence& seq,
+                       const std::vector<std::optional<std::int64_t>>& keep) const {
+        model::StruckKeys struck(seq.controls);
+        if (!struck) return;
+        for (std::size_t i = 0; i < seq.notes.size(); ++i)
+            struck.add(seq.notes[i].channel, seq.notes[i].pitch,
+                       static_cast<double>(seq.notes[i].start), i);
+        std::erase_if(seq.controls, [&](midi::Control& c) {
+            if (c.kind != midi::ControlKind::PolyPressure || c.channel == 9) return false;
+            const auto tick = static_cast<double>(c.tick);
+            const auto note = item_->loop ? struck.around(c.channel, c.number, tick)
+                                          : struck.at(c.channel, c.number, tick);
+            if (note && *note < keep.size() && keep[*note])
+                c.number = static_cast<std::uint8_t>(*keep[*note]);
+            return !note;
         });
     }
 
@@ -173,6 +195,7 @@ class TakeBaker {
         out.length = std::llround(itemBeats_ * written.ppq);
         detail::heardMidi(s_, *item_, *original_, written, 0.0, out);  // controls and sysex
         out.notes = model::soundingNoteList(s_, owner_, written.ppq, &sounded);
+        model::followPressures(out.controls, heard_, itemStart_, written.ppq, &sounded);
         replaceNotes(take_, *original_->source, std::move(out));
         // The other takes are laid out alike, by plain repetition, so every take
         // keeps the item's length and loop state.

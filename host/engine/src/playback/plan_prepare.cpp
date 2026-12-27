@@ -740,10 +740,8 @@ void alignAutomation(Plan& p) {
         n.itemShift = n.postItems ? at : n.timelineShift;
         n.eachCurve([&](Automation& a) { a.shift(at); });
         n.vcas.shift(at);
-        n.heardShift = n.timelineShift;
         for (std::size_t ei : n.in) {
             Edge& e = p.edges[ei];
-            if (e.stage < 0) n.heardShift = std::min(n.heardShift, p.nodes[e.from].heardShift);
             // A rack send's controls act at the rack, on its Out (ADR-0062).
             auto shift = e.rackSend ? p.nodes[e.from].timelineShift + e.rackLatency
                          : e.encode
@@ -765,7 +763,7 @@ void alignAutomation(Plan& p) {
             // (A clip chain's are from the clip's start, as heard.)
             if (!tc.clipChain)
                 for (Automation* a : {&tc.volume, &tc.pan, &tc.mute}) a->shift(n.itemShift);
-            const std::int64_t ahead = n.itemShift - (tc.clipChain ? n.launchLead : tc.latency);
+            const std::int64_t ahead = n.inputShift(tc);
             const std::int64_t reads = tc.clipChain ? n.launchLead : -ahead;
             if (reads > 0)  // from one grid interval before (processTake)
                 p.loopReach = std::max(p.loopReach, reads + std::int64_t{kAutomationStep});
@@ -1073,26 +1071,6 @@ Status prepareRate(Plan& p) {
             std::make_unique<PlayrateTimeline>(capacity, p.masterPlayrate.rate, points,
                                                double(time::samplesAt(p.startSeconds, p.rate)));
     for (auto& node : p.nodes) {
-        auto* timeline = p.timelines[node.live ? 1 : 0].get();
-        for (Automation* lane :
-             {&node.autoVolume, &node.autoPan, &node.autoWidth, &node.autoPanLeft,
-              &node.autoPanRight, &node.autoPanBoost, &node.autoMute})
-            lane->timeline = timeline;
-        node.vcas.timeline(timeline);
-        if (node.rack)
-            for (auto& knob : node.rack->curves) knob->curve.timeline = timeline;
-        // A clip-time lane and a clip chain's take envelopes read the clip
-        // position, their only clock.
-        forEachStage(node, [&](Stage& st) {
-            st.rateLive = node.live;
-            for (auto& lane : st.lanes)
-                if (!lane.clipTime) lane.curve.timeline = timeline;
-            st.levels.eachCurve([&](Automation& a) { a.timeline = timeline; });
-        });
-        for (auto& take : node.takeChains)
-            if (!take.clipChain)
-                for (Automation* lane : {&take.volume, &take.pan, &take.mute})
-                    lane->timeline = timeline;
         // Use the actual readers. A tape or MIDI-only plan needs no extra
         // lead, and a launch may prime its switch from launchWarm ahead.
         for (auto& clip : node.clips) {
@@ -1108,17 +1086,58 @@ Status prepareRate(Plan& p) {
         }
     }
     p.rateCrossHorizon = p.rateHorizon;
+    return okStatus();
+}
+
+// The clock every curve is read by: its executor's timeline, or without a playrate its loop passes.
+void giveCurvesTheirClock(Plan& p) {
+    const auto clock = [&](bool live) {
+        return [timeline = p.rateEnabled ? p.timelines[live ? 1 : 0].get() : nullptr,
+                fold = p.rateEnabled ? nullptr : &p.fold(live)](Automation& a) {
+            a.timeline = timeline;
+            a.fold = fold;
+        };
+    };
+    for (auto& node : p.nodes) {
+        const auto give = clock(node.live);
+        node.eachCurve(give);
+        node.vcas.eachCurve(give);
+        if (node.rack)
+            for (auto& knob : node.rack->curves) give(knob->curve);
+        // A clip-time lane and a clip chain's take envelopes read the clip
+        // position, their only clock.
+        forEachStage(node, [&](Stage& st) {
+            st.rateLive = node.live;
+            for (auto& lane : st.lanes)
+                if (!lane.clipTime) give(lane.curve);
+            st.levels.eachCurve(give);
+        });
+        for (auto& take : node.takeChains)
+            if (!take.clipChain)
+                for (Automation* lane : {&take.volume, &take.pan, &take.mute}) give(*lane);
+    }
     for (auto& edge : p.edges) {
         // Source-owned send envelopes use the source's executor clock;
         // unencoded key edges use their target's (same trajectory).
-        auto* timeline = p.timelines[p.nodes[edge.from].live ? 1 : 0].get();
-        for (Automation* lane : {&edge.autoVolume, &edge.autoPan, &edge.autoMute, &edge.stripVolume,
-                                 &edge.stripWidth, &edge.stripPanLeft, &edge.stripPanRight,
-                                 &edge.stripPanBoost, &edge.stripPan, &edge.stripMute})
-            lane->timeline = timeline;
-        edge.vcas.timeline(timeline);
+        const bool own = edge.encode || edge.rackSend;
+        const auto give = clock(p.nodes[own || p.rateEnabled ? edge.from : edge.to].live);
+        edge.eachCurve(give);
+        edge.vcas.eachCurve(give);
     }
-    return okStatus();
+}
+
+// Plan::passShifts, once the latencies are laid out.
+void collectPassShifts(Plan& p) {
+    std::vector<std::int64_t> shifts{0};  // the transport itself
+    for (const Node& n : p.nodes) {
+        shifts.insert(shifts.end(), {n.timelineShift, n.itemShift});
+        if (n.frozenAudio) shifts.push_back(n.timelineShift + n.latChain);
+        for (const TakeChain& tc : n.takeChains) shifts.push_back(n.inputShift(tc));
+        forEachStage(n, [&](const Stage& st) { shifts.push_back(st.inputLatency); });
+    }
+    std::sort(shifts.begin(), shifts.end());
+    shifts.erase(std::unique(shifts.begin(), shifts.end()), shifts.end());
+    p.passShifts = std::move(shifts);
 }
 
 // Wet and bypass slots (ADR-0060), once every stage list is final.
@@ -1206,6 +1225,8 @@ Status prepare(Plan& p, const Session& s) {
     }
     buildGraphs(p, restartingNow);
     if (p.rateEnabled) SUPPLE_TRY(prepareRate(p));
+    giveCurvesTheirClock(p);
+    collectPassShifts(p);
     fillStageSlots(p);
     prepareStreams(p);
     return okStatus();

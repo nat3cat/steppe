@@ -186,35 +186,24 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
             continue;
         }
         const auto pts = ln.curve.points();
+        const std::int64_t from = ln.curve.drawnAt(pos);  // the block, as the curve is drawn
+        auto pi = static_cast<std::size_t>(
+            std::lower_bound(pts.begin(), pts.end(), from,
+                             [](const Curve::Pt& pt, std::int64_t x) { return pt.sample < x; }) -
+            pts.begin());
         std::uint32_t grid = firstGrid;
-        // Frames [first, end) of the block. `from`: where the block would begin, as the curve is
-        // drawn, had the song gone on evenly before them.
-        const auto part = [&](std::uint32_t first, std::uint32_t end, std::int64_t from,
-                              bool initial) {
-            auto pi =
-                static_cast<std::size_t>(std::lower_bound(pts.begin(), pts.end(), from + first,
-                                                          [](const Curve::Pt& pt, std::int64_t x) {
-                                                              return pt.sample < x;
-                                                          }) -
-                                         pts.begin());
-            for (;;) {
-                const std::uint32_t atPoint =
-                    pi < pts.size() && pts[pi].sample < from + end
-                        ? static_cast<std::uint32_t>(pts[pi].sample - from)
-                        : end;
-                const std::uint32_t at = std::min({initial ? first : end, grid, atPoint});
-                if (at >= end) break;
-                send(ln, valueAt(ln, at), at);
-                if (at == grid) grid += kAutomationStep;
-                if (at == atPoint) ++pi;
-                initial = false;
-            }
-        };
-        const std::int64_t late = ln.curve.deviceShift;
-        const std::uint32_t turn = song.turnsIn(late, n);
-        if (turn > 0) part(0, turn, pos - late + song.turned(pos, late), std::isnan(ln.lastSent));
-        if (turn < n)  // the loop's next pass
-            part(turn, n, pos - late + song.turned(pos + turn, late), true);
+        bool initial = std::isnan(ln.lastSent);
+        for (;;) {
+            const std::uint32_t atPoint = pi < pts.size() && pts[pi].sample < from + n
+                                              ? static_cast<std::uint32_t>(pts[pi].sample - from)
+                                              : n;
+            const std::uint32_t at = std::min({initial ? 0u : n, grid, atPoint});
+            if (at >= n) break;
+            send(ln, valueAt(ln, at), at);
+            if (at == grid) grid += kAutomationStep;
+            if (at == atPoint) ++pi;
+            initial = false;
+        }
     }
     if (st.blockEvents.size() > before) sortEventsByTime(st.blockEvents, sortScratch);
 }
@@ -496,12 +485,11 @@ bool downsampleOutputs(Stage& st, std::uint32_t n) SUPPLE_RT {
     return valid;
 }
 
-// The transport at the stage's input: where the song is in the sound that comes in there.
+// The transport at the stage's input: where the song is in the sound that comes in there. (No
+// block crosses the start of a loop pass there: Plan::passShifts.)
 host::Transport stageTransport(const Plan& p, const Stage& st, const host::Transport& transport,
-                               const SongClock& song) SUPPLE_RT {
-    const std::int64_t pos = song.at(0);  // where it stands, if it does, in every part of the block
-    host::Transport mappedTransport = transportAt(
-        p, pos - st.inputLatency + song.turned(pos, st.inputLatency), nullptr, st.rateLive);
+                               std::int64_t pos) SUPPLE_RT {
+    host::Transport mappedTransport = transportAt(p, pos - st.inputLatency, nullptr, st.rateLive);
     mappedTransport.playing = transport.playing;
     mappedTransport.loopActive = transport.loopActive;
     mappedTransport.loopStartSeconds = transport.loopStartSeconds;
@@ -524,7 +512,7 @@ host::Transport stageTransport(const Plan& p, const Stage& st, const host::Trans
 double placeAt(const Plan& p, const Stage& st, const SongClock& song) SUPPLE_RT {
     const std::int64_t pos = song.at(0), late = st.inputLatency;
     return p.rateEnabled ? p.timelines[st.rateLive ? 1 : 0]->absolutePosition(pos - late)
-                         : static_cast<double>(pos - late + song.turned(pos, late));
+                         : static_cast<double>(p.fold(st.rateLive).song(pos - late));
 }
 
 // Frames [from, to) of the stage's block, all of it or a part, as a call of its own: the transport
@@ -624,12 +612,11 @@ void playNothing(const host::ProcessBlock& b, std::uint32_t from, std::uint32_t 
 // and its silence takes the way that its sound would have taken. One that runs on by itself, an
 // oscillator, stands still meanwhile, so when it sleeps is heard: that is to be the same in every
 // executor and in blocks of every size. It goes to sleep on kRestGrid and wakes at the very frame
-// at which something comes. `turn`: the frame at which the song goes round, in what it hears.
+// at which something comes.
 host::Instance::ProcessResult processOrRest(const Plan& p, Stage& st, const host::ProcessBlock& b,
                                             const float* (&in)[2], float* (&out)[2],
-                                            std::uint32_t n, std::uint32_t turn,
-                                            const host::Transport& transport, const SongClock& song,
-                                            bool requested) SUPPLE_RT {
+                                            std::uint32_t n, const host::Transport& transport,
+                                            const SongClock& song, bool requested) SUPPLE_RT {
     using Result = host::Instance::ProcessResult;
     const auto os = static_cast<std::uint32_t>(st.os);
     const std::int64_t phase = song.grid + time::samplesAt(p.startSeconds, p.rate);
@@ -639,10 +626,10 @@ host::Instance::ProcessResult processOrRest(const Plan& p, Stage& st, const host
     };
     const auto onGrid = [&](std::uint32_t at) SUPPLE_RT { return next(at) == at + kRestGrid; };
     const auto transportIn = [&](std::uint32_t at) SUPPLE_RT {
-        return at == 0 ? *b.transport : stageTransport(p, st, transport, song.after(at));
+        return at == 0 ? *b.transport : stageTransport(p, st, transport, song.after(at).at(0));
     };
     const auto told = [](const host::Transport& t) SUPPLE_RT {
-        return Stage::Told{t.playing, t.tempo, t.numerator, t.denominator};
+        return Stage::ToldSong{t.playing, t.tempo, t.numerator, t.denominator};
     };
     const auto place = [&](std::uint32_t at) SUPPLE_RT { return placeAt(p, st, song.after(at)); };
     // Whether nothing comes in these frames of the block, as far as they are in it.
@@ -656,15 +643,14 @@ host::Instance::ProcessResult processOrRest(const Plan& p, Stage& st, const host
     for (std::uint32_t at = 0, to = 0; at < n; at = to) {
         const host::Transport here = transportIn(at);
         const bool jumps =
-            here.playing != st.told.playing || !(std::fabs(place(at) - st.songNext) < .5);
+            here.playing != st.toldSong.playing || !(std::fabs(place(at) - st.songNext) < .5);
         bool stirred = jumps;
         if (jumps || onGrid(at)) {  // another tempo is looked for there, wherever the blocks begin
-            const Stage::Told now = told(here);
-            stirred |= now != st.told;
-            st.told = now;
+            const Stage::ToldSong now = told(here);
+            stirred |= now != st.toldSong;
+            st.toldSong = now;
         }
-        const std::uint32_t most = at < turn ? std::min(n, turn) : n;
-        to = std::min(most, next(at));
+        to = std::min(n, next(at));
         std::uint32_t from = at;
         if (st.sleeping) {
             requested = st.instance->takeProcessRequest() || requested;
@@ -675,9 +661,9 @@ host::Instance::ProcessResult processOrRest(const Plan& p, Stage& st, const host
         }
         if (from < to) {
             // While it hears something it can't go to sleep, and gets the block in one.
-            while (to < most && !still(std::int64_t{to} - kRestGrid, to) &&
-                   !still(to, std::int64_t{to} + kRestGrid) && told(transportIn(to)) == st.told)
-                to = std::min(most, next(to));
+            while (to < n && !still(std::int64_t{to} - kRestGrid, to) &&
+                   !still(to, std::int64_t{to} + kRestGrid) && told(transportIn(to)) == st.toldSong)
+                to = std::min(n, next(to));
             // A call ends where what it hears does, for it may count those in which it hears
             // nothing.
             if (stirred || requested) to = from + 1;
@@ -840,30 +826,17 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     }
     b.frames = n * os;
     b.events = st.blockEvents;
-    const host::Transport mappedTransport = stageTransport(p, st, transport, song);
+    const host::Transport mappedTransport = stageTransport(p, st, transport, song.at(0));
     b.transport = &mappedTransport;
     b.steadyTime = song.pos * os;
     using Result = host::Instance::ProcessResult;
     Result result = Result::Ok;
-    // Where a loop turns in what it hears, which is inside a block behind latency or ahead of the
-    // song, it is called twice.
-    const std::int64_t late = st.inputLatency;
-    const std::uint32_t turn = !song.playing ? n
-                               : p.rateEnabled
-                                   ? p.timelines[st.rateLive ? 1 : 0]->untilWrap(song.pos - late, n)
-                                   : song.turnsIn(late, n);
     if (st.autoBypassOnSilence) {
-        result = processOrRest(p, st, b, in, out, n, turn, transport, song, requested);
+        result = processOrRest(p, st, b, in, out, n, transport, song, requested);
     } else {
         st.sleeping = false;
         noteSentValues(st);
-        const std::uint32_t first = turn > 0 && turn < n ? turn : n;
-        result = processPart(st, b, in, out, 0, first * os, mappedTransport);
-        if (first < n && (result == Result::Ok || result == Result::Late)) {
-            const Result rest = processPart(st, b, in, out, first * os, b.frames,
-                                            stageTransport(p, st, transport, song.after(first)));
-            if (rest != Result::Ok) result = rest;
-        }
+        result = st.instance->processBlock(b, &st.outEvents);
     }
     if (os > 1)
         for (host::Event& e : st.blockEvents) e.time /= os;

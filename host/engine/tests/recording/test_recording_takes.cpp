@@ -494,6 +494,30 @@ TEST_CASE_FIXTURE(AppRig,
     CHECK(text["text"].asString().find("C4") != std::string::npos);
 }
 
+TEST_CASE_FIXTURE(AppRig, "a recorded key pressure stays with the note it was played for") {
+    // A tick is 25 frames here. The key is struck again within the tick in which it was pressed
+    // and let go, twice; the second note is too short to have a tick of its own.
+    run("track.add", R"({"name":"Keys"})");
+    RecordedTake r;
+    r.track = {model::Kind::Track, 1};
+    r.begins = 0;
+    r.isMidi = true;
+    r.sampleRate = 48000;
+    r.frames = 48000;
+    r.segments = {{0, 0}};
+    r.midi = {{0, 0, {0x90, 60, 100}},    {24001, 0, {0xa0, 60, 20}}, {24002, 0, {0x80, 60, 0}},
+              {24003, 0, {0x90, 60, 90}}, {24004, 0, {0xa0, 60, 30}}, {24005, 0, {0x80, 60, 0}},
+              {24006, 0, {0x90, 60, 80}}, {24007, 0, {0xa0, 60, 40}}, {36000, 0, {0x80, 60, 0}},
+              {36000, 0, {0xa0, 60, 50}}, {36000, 0, {0x90, 60, 70}}, {47000, 0, {0x80, 60, 0}}};
+    REQUIRE(app->commitTakes({r}));
+    const midi::Sequence& seq = app->head().midi.begin()->value->sequence;
+    CHECK(seq.notes.size() == 4);
+    CHECK(seq.controls ==
+          std::vector<midi::Control>{{959, midi::ControlKind::PolyPressure, 0, 60, 20},
+                                     {960, midi::ControlKind::PolyPressure, 0, 60, 40},
+                                     {1440, midi::ControlKind::PolyPressure, 0, 60, 50}});
+}
+
 TEST_CASE_FIXTURE(AppRig, "recorded MIDI notes are clipped at punch and overdub item edges") {
     run("batch", R"({"steps":[
         {"command":"track.add","args":{"name":"Keys"},"as":"k"},

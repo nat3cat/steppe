@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <limits>
 
+#include "launcher/clip_launch.h"
 #include "midi/track_midi.h"
 #include "playback/plan_internal.h"
 #include "playrate/rate_sources.h"
@@ -31,7 +32,11 @@ bool InputNotes::push(const host::Event& e) SUPPLE_RT {
     return true;
 }
 
-void InputNotes::add(const host::Event& e) SUPPLE_RT {
+void InputNotes::add(host::Event e) SUPPLE_RT {
+    pressHeld(stage_.noteSources, e, [&](auto&& held) SUPPLE_RT {
+        for (const HeldVoice& v : stage_.pendingVoices)
+            if (!v.release) held(v.sourceId, v.channel, v.key);
+    });
     if (!push(e)) return;
     follow(e);
     chasing_.hear(e);
@@ -299,20 +304,7 @@ void releaseVoices(Stage& st, bool includeLive, bool onlyPending, std::int64_t p
 }
 
 double mappedAt(const Plan& p, bool live, std::int64_t device, std::int64_t shift) SUPPLE_RT {
-    return p.rateSample(device - shift, live) + double(shift);
-}
-
-std::uint32_t eventOffset(const Plan& p, bool live, std::int64_t pos, std::uint32_t frames,
-                          std::int64_t shift, std::int64_t event) SUPPLE_RT {
-    std::uint32_t lo = 0, hi = frames;
-    while (lo < hi) {
-        const auto mid = lo + (hi - lo) / 2;
-        if (mappedAt(p, live, pos + mid, shift) < double(event))
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-    return lo;
+    return p.songSample(device - shift, live) + double(shift);
 }
 
 // Emit timeline events at their first device boundary. Unwrapped phase
@@ -333,9 +325,12 @@ void rateEvents(Plan& p, bool live, const TimelineStream& stream, Stage& stage, 
         // which the audio threads' DAZ reads as zero, so a note at sample 0
         // fell outside the window; ADR-0012). A chain running ahead (shift < 0, a
         // compensated take) starts it at the locate itself: its notes between
-        // there and its look-ahead are due, and play at once, late.
+        // there and its look-ahead are due, and play at once, late (unless its
+        // instrument alone is new: what it missed is told by its start).
         const bool inclusive = stream.chasing.due;
-        if (inclusive) before = shift < 0 ? std::min(here, clock.phase(pos + i)) : here;
+        if (inclusive)
+            before =
+                shift < 0 && !stream.chasing.joins ? std::min(here, clock.phase(pos + i)) : here;
         const auto firstCycle = clock.cycle(before), lastCycle = clock.cycle(here);
         for (auto cycle = firstCycle; cycle <= lastCycle; ++cycle) {
             const double offset = double(cycle) * (clock.looping() ? clock.cycleLength() : 0.);
@@ -369,6 +364,41 @@ void rateEvents(Plan& p, bool live, const TimelineStream& stream, Stage& stage, 
     }
 }
 
+namespace {
+// What events hold at `at` on their own clock.
+void timelinePast(std::span<const TimedEvent> events, const ChaseIndex& chase, double at,
+                  StreamPast& past) SUPPLE_RT {
+    const std::size_t cursor = TimelineStream{events, chase, past.chasing}.cursorAt(at);
+    past.chasing.controllers(chase, cursor,
+                             [&](std::size_t i) SUPPLE_RT { past.add(events[i].event, false); });
+    past.chasing.notes(
+        chase, cursor, [&](std::size_t end) SUPPLE_RT { return double(events[end].sample) <= at; },
+        [&](std::size_t i) SUPPLE_RT { past.add(events[i].event, true); });
+}
+}  // namespace
+
+void ownPast(const Plan& p, const Node& node, std::int64_t device, StreamPast& past) SUPPLE_RT {
+    const double at = mappedAt(p, node.live, device, node.timelineShift);
+    if (node.launch.now.kind != LaunchState::Kind::Arrangement)
+        return clipPast(p, node, at - double(node.timelineShift), past);
+    timelinePast(node.events, node.chase, at, past);
+}
+
+void takePast(const Plan& p, const Node& node, const TakeChain& tc, std::int64_t device,
+              StreamPast& past) SUPPLE_RT {
+    if (tc.clipChain) return clipChainPast(p, node, tc, device, past);
+    timelinePast(tc.events, tc.chase, mappedAt(p, node.live, device, node.itemShift - tc.latency),
+                 past);
+}
+
+void feedPast(const Plan& p, const Node& node, const NotesFeed& feed, std::int64_t device,
+              StreamPast& past) SUPPLE_RT {
+    const double at = mappedAt(p, node.live, device, node.timelineShift);
+    if (feed.launch.kind != LaunchState::Kind::Arrangement)
+        return clipPast(p, node, feed, at - double(node.timelineShift), past);
+    timelinePast(feed.events, feed.chase, at, past);
+}
+
 // The unity path's notes for a take chain's instrument (`stage`) this
 // block, input side at `shift`. A chain running ahead (shift < 0) reaches a
 // loop's end that much early, at `wrap`: there it ends the timeline notes it
@@ -385,12 +415,17 @@ void unityTakeEvents(const Plan& p, bool live, TakeChain& tc, Stage& stage, std:
     InputNotes held(stage, tc.chasing);
     const auto send = [&](const host::Event& e) SUPPLE_RT { held.add(e); };
     const TimelineStream stream = streamOf(tc);
-    if (tc.chasing.due) stream.start(tc.nextEvent, double(pos), 0, send);
-    const std::int64_t stop = std::min<std::int64_t>(pos + n, wrap);
+    const std::int64_t here = p.clockAt(pos, std::max<std::int64_t>(shift, 0), live);
+    if (tc.chasing.due) {
+        const bool wrapped = tc.aheadFrom != std::numeric_limits<std::int64_t>::min();
+        stream.start(wrapped ? stream.cursorAt(double(tc.aheadFrom)) : tc.nextEvent,
+                     double(wrapped ? pos - length : here), 0, send);
+    }
+    const std::int64_t stop = std::min<std::int64_t>(here + n, wrap);
     while (tc.nextEvent < tc.events.size() && tc.events[tc.nextEvent].sample < stop) {
         const TimedEvent& te = tc.events[tc.nextEvent++];
         host::Event e = te.event;
-        e.time = eventOffset(p, live, pos, n, shift, te.sample);
+        e.time = static_cast<std::uint32_t>(std::max<std::int64_t>(0, te.sample - here));
         held.add(e);
     }
     if (!looping || pos + n <= wrap) return;

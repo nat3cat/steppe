@@ -8,6 +8,7 @@
 
 #include "midi/resting_controllers.h"
 #include "playback/plan_notes.h"
+#include "supple/midi/parameter_order.h"
 
 namespace supple::engine::detail {
 
@@ -28,6 +29,44 @@ std::pair<int, int> groupOf(const midi::Control& c, bool reset) {
             group = Parameters;
     }
     return {c.channel, group};
+}
+
+using Groups = std::map<std::pair<int, int>, std::vector<midi::Control>>;
+
+// What is in force by what stands or falls together, without what is at rest. A reset of all of a
+// channel's controllers is what it does: they are at rest, and no parameter is selected.
+Groups groupsOf(const std::vector<midi::Control>& held) {
+    // The two halves of a bank or of a parameter's number, which say the same in either order.
+    const auto halves = [](const midi::Control& a, const midi::Control& b) {
+        const auto pair = [&](int low, int high) { return a.number == low && b.number == high; };
+        return a.kind == midi::ControlKind::CC && b.kind == a.kind &&
+               (pair(0, 32) || pair(98, 99) || pair(100, 101));
+    };
+    Groups out;
+    for (midi::Control c : held) {
+        c.tick = 0;
+        const host::Event e = controlEvent(c);
+        if (resetsControllers(c)) {
+            std::erase_if(out, [&](const auto& group) {
+                return group.first.first == c.channel &&
+                       RestingControllers::hasRest(controlEvent(group.second.front()).midi);
+            });
+            for (const std::uint8_t number : {100, 101})
+                if (const auto it = out.find(groupOf({0, c.kind, c.channel, number, 0}, false));
+                    it != out.end())
+                    it->second.push_back({0, c.kind, c.channel, number, 127});
+            continue;
+        }
+        const auto key = groupOf(c, false);
+        if (RestingControllers::atRest(e.midi)) {
+            out.erase(key);
+            continue;
+        }
+        auto& group = out[key];
+        if (key.second >= 0) group.clear();
+        group.insert(group.end() - (!group.empty() && halves(c, group.back())), c);
+    }
+    return out;
 }
 
 // Whether the end of an item still concerns the controller it lets go of.
@@ -51,7 +90,7 @@ void markSet(const std::vector<PlayedControl>& played, std::size_t from, std::si
     const auto groupAt = [&](const midi::Control& c) {
         return groupOf(c, reset.test(c.channel & 15u));
     };
-    std::map<std::pair<int, int>, std::vector<midi::Control>> was, is;
+    Groups was, is;
     const auto add = [&](auto& groups, midi::Control c) {
         c.tick = 0;
         groups[groupAt(c)].push_back(c);
@@ -107,6 +146,106 @@ std::vector<midi::Control> letGo(const std::vector<midi::Control>& held) {
                                                          : e.midi[1];
         out.push_back(c);
     }
+    return out;
+}
+
+std::vector<midi::Control> changed(const std::vector<midi::Control>& from,
+                                   const std::vector<midi::Control>& to) {
+    const Groups was = groupsOf(from), is = groupsOf(to);
+    std::vector<midi::Control> out;
+    for (const auto& [key, group] : was)
+        if (!is.contains(key))
+            for (const midi::Control& c : letGo(group)) out.push_back(c);
+    for (const auto& [key, group] : is) {
+        if (const auto it = was.find(key); it != was.end() && it->second == group) continue;
+        std::int64_t tick = 0;
+        bool program = false;
+        for (midi::Control c : group) {
+            // A bank behind a program is for the next one.
+            if (program && c.kind == midi::ControlKind::CC) ++tick;
+            program = c.kind == midi::ControlKind::ProgramChange;
+            c.tick = tick;
+            out.push_back(c);
+        }
+    }
+    midi::spreadParameters(out);
+    return out;
+}
+
+std::vector<midi::Control> onHeldNotes(const midi::Sequence& seq,
+                                       const model::SourceBeatMapping& mapping, bool looping) {
+    using midi::ControlKind;
+    constexpr int kSostenuto = 66;
+    constexpr double kHere = 1e-9;
+    const auto isPedal = [](const midi::Control& c) {
+        return c.kind == ControlKind::CC && c.number == kSostenuto;
+    };
+    if (std::none_of(seq.controls.begin(), seq.controls.end(), [&](const midi::Control& c) {
+            return c.kind == ControlKind::PolyPressure || (isPedal(c) && c.value >= 64);
+        }))
+        return {};
+    // By channel and key the last note begun by the item's start: that is held there, if it began
+    // before it and ends after it. A source that repeats lets a pass's notes ring into the next.
+    struct Note {
+        double on, off;
+        bool held() const { return on < -kHere && off > kHere; }
+    };
+    const auto of = [&](int pass, auto&& events, auto&& tickOf, auto&& f) {
+        for (const auto& e : events)
+            if (!looping || tickOf(e) < seq.length)
+                f(mapping.itemBeat(static_cast<double>(tickOf(e)) / seq.ppq, pass, looping), e);
+    };
+    std::map<std::pair<int, int>, Note> notes;
+    const int first = looping ? -1 : 0;
+    for (int pass = first; pass <= 0; ++pass)
+        of(
+            pass, seq.notes, [](const midi::Note& n) { return n.start; },
+            [&](double on, const midi::Note& n) {
+                if (on > kHere) return;
+                const double off = on + static_cast<double>(n.length) / seq.ppq / mapping.rate;
+                auto& last = notes.try_emplace({n.channel, n.pitch}, Note{on, off}).first->second;
+                if (on >= last.on) last = {on, off};
+            });
+    std::map<std::pair<int, int>, midi::Control> pressures;
+    struct Pedal {
+        midi::Control press;
+        double at;
+    };
+    std::map<int, Pedal> pedals;
+    const int heard = beginsInLaterPass(mapping, looping) ? -1 : 0;
+    for (int pass = first; pass <= 0; ++pass)
+        of(
+            pass, seq.controls, [](const midi::Control& c) { return c.tick; },
+            [&](double at, const midi::Control& c) {
+                if (at > kHere) return;
+                const bool here = at >= -kHere;  // the item plays it itself
+                if (c.kind == ControlKind::PolyPressure) {
+                    const auto note = notes.find({c.channel, c.number});
+                    if (note == notes.end() || !note->second.held() || at < note->second.on - kHere)
+                        return;
+                    if (here)
+                        pressures.erase(note->first);
+                    else
+                        pressures[note->first] = c;
+                } else if (resetsControllers(c)) {
+                    std::erase_if(pressures,
+                                  [&](const auto& p) { return p.first.first == c.channel; });
+                    pedals.erase(c.channel);
+                } else if (isPedal(c) && pass >= heard) {
+                    // Held on, it catches no more notes.
+                    if (here || c.value < 64)
+                        pedals.erase(c.channel);
+                    else
+                        pedals.try_emplace(c.channel, Pedal{c, at});
+                }
+            });
+    std::vector<midi::Control> out;
+    for (const auto& [channel, pedal] : pedals)
+        if (std::any_of(notes.begin(), notes.end(), [&](const auto& n) {
+                return n.first.first == channel && n.second.held() && n.second.on <= pedal.at;
+            }))
+            out.push_back(pedal.press);
+    for (const auto& [key, pressure] : pressures) out.push_back(pressure);
     return out;
 }
 

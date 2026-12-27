@@ -444,8 +444,9 @@ envelopes of its effects.
 ### Finger pressure
 
 With an instrument that responds to pressure, one note of a chord can swell while the others stay. Right-click a
-long note and choose **Draw finger pressure**, then draw inside its span. Right-drag erases. The curve stays where
-it is if you move the note later. [Nobody Moves](../demos/nobody-moves/) is a piece made of this.
+long note and choose **Draw finger pressure**, then draw inside its span. Right-drag erases. The curve goes with the
+note when you move or transpose it, and to the key it sounds where it follows the harmony.
+[Nobody Moves](../demos/nobody-moves/) is a piece made of this.
 
 ### One note of its own
 

@@ -8,7 +8,9 @@
 // clip_player_*.cpp.
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 
+#include "launcher/clip_controls.h"
 #include "launcher/clip_conversion.h"
 #include "launcher/clip_launch.h"
 #include "launcher/clip_player.h"
@@ -20,23 +22,29 @@
 #include "rack/rack_process.h"
 #include "supple/model/active_take.h"
 #include "supple/model/clip_window.h"
+#include "supple/model/follow.h"
 #include "supple/model/note_gain.h"
 #include "supple/model/source_mapping.h"
+#include "supple/model/struck_keys.h"
 #include "supple/model/tempo_follow.h"
 
 namespace supple::engine::detail {
 
 namespace {
 
-int rank(const host::Event& e) {
-    return e.kind == host::Event::Kind::NoteOff ? 0 : e.kind == host::Event::Kind::NoteOn ? 2 : 1;
+int rank(const ClipEvent& e) {
+    return e.event.kind == host::Event::Kind::NoteOff  ? 0
+           : e.event.kind == host::Event::Kind::NoteOn ? 2
+           : e.withOnset                               ? 3
+                                                       : 1;
 }
 
 // A MIDI clip's events over its period, as model::ClipWindow has them, sorted by
-// beat with offs before controls before ons. `gain` is on their strength
-// (model::noteGain).
+// beat with offs before controls before ons before their pressures. `gain` is on their
+// strength (model::noteGain). A note lasts at least `sample` beats, as an item's lasts a
+// sample, and those struck together keep an item's order, pass by pass.
 void midiEvents(ClipPlayer& pl, const Session& s, const model::Clip& clip, Id clipId,
-                const model::Take& take, const model::MidiSource& src, double gain,
+                const model::Take& take, const model::MidiSource& src, double gain, double sample,
                 std::int32_t& nextId) {
     const midi::Sequence& seq = src.sequence;
     if (seq.ppq <= 0 || !(clip.length > 0)) return;
@@ -46,13 +54,15 @@ void midiEvents(ClipPlayer& pl, const Session& s, const model::Clip& clip, Id cl
         return mapping.itemBeat(static_cast<double>(tick) / seq.ppq);
     };
     const model::ClipWindow window = model::clipWindow(s, clip, take);
+    model::StruckKeys struck(seq.controls);
     for (const midi::Note& n : seq.notes) {
         if (gain == 0) break;
         window.eachNote(content(n.start), content(n.start + n.length),
-                        [&](int pass, double at, double off) {
-                            if (!(off - at > 1e-9)) return;
+                        [&](int pass, double at, double off, double begins) {
                             ClipEvent a;
-                            a.beat = a.start = at;
+                            a.beat = a.strike = at;
+                            a.begins = begins;
+                            a.context = model::wrappedBeat(begins, clip.length);
                             a.origin = {kClipOrigin | clipId.n,
                                         clip.activeTake->n,
                                         take.source->n,
@@ -67,27 +77,50 @@ void midiEvents(ClipPlayer& pl, const Session& s, const model::Clip& clip, Id cl
                             a.event.key = n.pitch;
                             a.event.noteId = nextId++;
                             a.event.velocity = model::noteStrength(n.velocity, gain);
+                            // (A content that repeats as a whole is one item, all its passes.)
+                            struck.add(n.channel, n.pitch, begins, pl.events.size(),
+                                       window.begins ? 0 : pass);
                             pl.events.push_back(a);
                             ClipEvent b = a;
                             b.sourceRow = 0;
                             b.turned = false;
-                            b.beat = off;
+                            b.beat = std::max(off, at + sample);
                             b.event.kind = host::Event::Kind::NoteOff;
                             b.event.velocity = n.offVelocity / 127.0;
                             pl.events.push_back(b);
                         });
     }
-    for (const midi::Control& c : seq.controls)
-        for (const double at : window.all(content(c.tick))) {
-            ClipEvent ev;
-            ev.beat = ev.start = at;
-            ev.event = controlEvent(c);
-            pl.events.push_back(ev);
+    for (const ClipControl& c : clipControls(s, clip, take, seq)) {
+        ClipEvent ev;
+        ev.beat = c.beat;
+        ev.event = controlEvent(c.control);
+        ev.withOnset = c.moves == Moves::OnNotes;
+        ev.firstPeriod = c.firstPeriod;
+        if (c.control.kind == midi::ControlKind::PolyPressure) {
+            if (const auto note = struck.at(c.control.channel, c.control.number, c.beat, c.pass)) {
+                const ClipEvent& of = pl.events[*note];
+                ev.begins = of.begins;
+                ev.context = of.context;
+                ev.withOnset = c.beat <= of.beat + 1e-9;
+                if (ev.withOnset) ev.beat = of.beat;
+            } else if (clip.follow != model::ClipFollow::None && c.control.channel != 9) {
+                continue;  // as written it would press another note
+            }
         }
-    std::stable_sort(
-        pl.events.begin(), pl.events.end(), [](const ClipEvent& a, const ClipEvent& b) {
-            return a.beat < b.beat || (a.beat == b.beat && rank(a.event) < rank(b.event));
-        });
+        pl.events.push_back(ev);
+    }
+    const auto place = [](const ClipEvent& e) {
+        return std::tuple{e.beat, rank(e), e.origin.pass};
+    };
+    std::stable_sort(pl.events.begin(), pl.events.end(),
+                     [&](const ClipEvent& a, const ClipEvent& b) { return place(a) < place(b); });
+}
+
+// A sample at the project's fastest tempo, in beats.
+double sampleBeats(const time::TimeMap& tm, double rate) {
+    double fastest = 0;
+    for (const auto& t : tm.tempo()) fastest = std::max(fastest, t.bpm);
+    return fastest / 60.0 / rate;
 }
 
 // Sizing for prepareRackMidi: the most notes sounding at once, and the most
@@ -153,18 +186,23 @@ void givePlayer(ClipPlayer& pl, ClipFollowBuild built) {
 
 }  // namespace
 
-bool clipPlaysPitched(const Session& s, Id clipId) {
+std::vector<ClipEvent> clipEvents(const Session& s, Id clipId) {
     const model::Clip* clip = s.clips.find(clipId);
-    if (!clip || clip->kind != model::ClipKind::Midi || !clip->activeTake) return false;
+    if (!clip || clip->kind != model::ClipKind::Midi || !clip->activeTake) return {};
     const model::Take* take = s.takes.find(*clip->activeTake);
     const model::MidiSource* src = take && take->source && take->source->kind == model::Kind::Midi
                                        ? s.midi.find(*take->source)
                                        : nullptr;
-    if (!src) return false;
+    if (!src) return {};
     ClipPlayer pl;
     std::int32_t nextId = 0;
-    midiEvents(pl, s, *clip, clipId, *take, *src, 1, nextId);
-    return std::any_of(pl.events.begin(), pl.events.end(), [](const ClipEvent& e) {
+    midiEvents(pl, s, *clip, clipId, *take, *src, 1, 0, nextId);
+    return std::move(pl.events);
+}
+
+bool clipPlaysPitched(const Session& s, Id clipId) {
+    const std::vector<ClipEvent> events = clipEvents(s, clipId);
+    return std::any_of(events.begin(), events.end(), [](const ClipEvent& e) {
         return e.event.kind == host::Event::Kind::NoteOn && e.event.channel != 9;
     });
 }
@@ -178,11 +216,10 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
     std::int32_t nextId = 0;
     for (const TimedEvent& e : n.events) nextId = std::max(nextId, e.event.noteId + 1);
     const time::TimeMap& tm = *s.timeMap;
-    double fastest = 0;
-    for (const auto& t : tm.tempo()) fastest = std::max(fastest, t.bpm);
+    const double sample = sampleBeats(tm, p.rate);
     // A playrate plan's block covers up to four times the song.
     const double blockBeats =
-        double(p.block) / p.rate * fastest / 60.0 * (p.rateEnabled ? model::kMaxPlayrate : 1.0);
+        double(p.block) * sample * (p.rateEnabled ? model::kMaxPlayrate : 1.0);
     const auto& prepared = p.preparedSources;
     for (const Id id : clips) {
         const model::Clip& clip = *s.clips.find(id);
@@ -205,7 +242,7 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
                 });
             if (src)
                 midiEvents(pl, s, clip, id, *take, *src,
-                           own ? 1 : model::noteGain(clip.gainDb, *take), nextId);
+                           own ? 1 : model::noteGain(clip.gainDb, *take), sample, nextId);
             pl.chase = chaseIndexOf(pl.events);
             // Following live: what placement would follow, by tables within the
             // budget, else by its key, else as written.
@@ -333,13 +370,10 @@ void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
                                [&](const auto& e) { return e.value->track == *feed.source; });
     if (!feed.follows) return;
     std::int32_t nextId = 0;
-    for (const TimedEvent& e : feed.events) nextId = std::max(nextId, e.event.noteId + 1);
     std::size_t voices = 0, window = 0;
-    const time::TimeMap& tm = *s.timeMap;
-    double fastest = 0;
-    for (const auto& t : tm.tempo()) fastest = std::max(fastest, t.bpm);
+    const double sample = sampleBeats(*s.timeMap, p.rate);
     const double blockBeats =
-        double(p.block) / p.rate * fastest / 60.0 * (p.rateEnabled ? model::kMaxPlayrate : 1.0);
+        double(p.block) * sample * (p.rateEnabled ? model::kMaxPlayrate : 1.0);
     for (const auto& e : s.clips) {
         const model::Clip& clip = *e.value;
         if (clip.track != *feed.source || clip.kind != model::ClipKind::Midi) continue;
@@ -354,7 +388,10 @@ void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
                 ? s.midi.find(*take->source)
                 : nullptr;
         if (src)
-            midiEvents(pl, s, clip, e.id, *take, *src, model::noteGain(clip.gainDb, *take), nextId);
+            midiEvents(pl, s, clip, e.id, *take, *src, model::noteGain(clip.gainDb, *take), sample,
+                       nextId);
+        NoteNames names;
+        for (ClipEvent& ev : pl.events) names.name(ev.event, ev.origin);
         pl.chase = chaseIndexOf(pl.events);
         // The feed takes the notes as the track sounds them: the same tables
         // as its player (compileClipPlayers, which warns of the budget).
@@ -365,6 +402,10 @@ void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
         feed.players.push_back(std::move(pl));
     }
     const std::size_t starts = reserveStarts(feed.chasing, feed.chase, feed.players);
+    std::size_t most = 0;
+    for (const ClipPlayer& pl : feed.players) most = std::max(most, pl.chase.most());
+    feed.past.reserve(feed.chase.most() + 2 * most);
+    feed.heldNotes.reserve(feed.chase.most() + 2 * most);
     feed.clipEvents.reserve(window + 1 + starts);
     feed.block.reserve(feed.block.capacity() + window + 1 + starts);
     if (p.rateEnabled) {  // the playrate path plays them through its stage (feedRateMidi)

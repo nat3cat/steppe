@@ -6,19 +6,26 @@
 // there is laid out as it was heard: its phase is the song position's, so a loop
 // wrap restarts a piece at the phase the wrap gave it. The arrangement under a
 // track's clip, stopped and held stretches is cleared, and the 5 ms switch
-// crossfades become item fades.
+// crossfades become item fades. Where the controllers played there are not those
+// the timeline would have, a piece writes them (performance_controls.h).
 #include "launcher/performance_layout.h"
 
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
+#include <optional>
 #include <set>
+#include <utility>
 
 #include "commands/command_helpers.h"
 #include "launcher/clip_context.h"
 #include "launcher/clip_conversion.h"
+#include "launcher/clip_player.h"
 #include "launcher/follow_tables.h"
+#include "launcher/performance_controls.h"
 #include "playback/plan.h"
+#include "supple/midi/parameter_order.h"
 #include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/clip_window.h"
@@ -111,7 +118,8 @@ class ArrangementCutter {
 
     // Clears [from, to) in running frames. Audio plays on for the switch
     // crossfade where the arrangement was left (fadeOut), and comes back over one
-    // (fadeIn); MIDI is cut at the edges.
+    // (fadeIn); MIDI is cut at the edges, where a take's own instrument has
+    // faded out by then (ClipLayer::layMidi).
     Status clear(std::int64_t from, std::int64_t to, bool fadeOut, bool fadeIn) {
         std::vector<Id> items;
         for (const auto& e : app_.view().items)
@@ -130,6 +138,7 @@ class ArrangementCutter {
         const model::Item& item = *s.items.find(id);
         const model::Take* take = model::activeTake(s, &item);
         const bool audio = take && take->source && take->source->kind == model::Kind::Media;
+        const bool rings = take && !audio && hasInstrument(app_, s, *take);
         const double cut0 =
             double(clock.start() + from + (audio && fadeOut ? clock.switchFade() : 0));
         const double cut1 = double(clock.start() + to);
@@ -150,7 +159,7 @@ class ArrangementCutter {
         if (before) {
             auto parts = split(id, cut0);
             if (!parts) return std::move(parts).error();
-            if (audio && fadeOut) fade(id, &model::Item::fadeOut);
+            if ((audio || rings) && fadeOut) fade(id, &model::Item::fadeOut);
             middle = parts->second;
         }
         return remove(middle);
@@ -179,6 +188,84 @@ class ArrangementCutter {
     bool cutAudio_ = false;
 };
 
+// What the track's next stretch (null: the arrangement after the capture) needs changed at running
+// frame `at`, before it begins.
+std::vector<midi::Control> leaving(const ControlTrail& trail, ControlTrail::Place& place,
+                                   const Stretch* next, std::int64_t at) {
+    if (!next || !next->launch) return trail.returning(place, at);
+    if (next->playsClip()) return {};  // it plays on from what it finds
+    rest(place.played);
+    return ControlTrail::lacking(place);
+}
+
+// Lays, over a stretch without a MIDI clip that the track's instrument hears, the controllers that
+// change in it: an item without notes, or none where nothing does.
+class ControlLayer {
+  public:
+    ControlLayer(EngineApp& app, const PerformanceTrack& in, ControlTrail& trail, CommitDone& done)
+        : app_(app), in_(in), trail_(trail), done_(done) {}
+
+    // Running frames [from, to), then `next`. `stopped`: the track is.
+    void lay(std::int64_t from, std::int64_t to, const Stretch* next, bool stopped) {
+        const PerformanceClock& clock = in_.clock;
+        const double start = clock.beatOfFrame(from), span = clock.beatOfFrame(to) - start;
+        midi::Sequence seq;
+        const auto length = static_cast<std::int64_t>(std::ceil(span * seq.ppq));
+        std::int64_t end = length - 1;  // the last tick that plays
+        while (end > 0 && !clock.playsBefore(start + double(end) / seq.ppq, start + span)) --end;
+        ControlTrail::Place& now = trail_.now;
+        const auto put = [&](const std::vector<midi::Control>& controls, std::int64_t tick) {
+            for (midi::Control c : controls) {
+                now.laid.hear(c);
+                c.tick = std::clamp<std::int64_t>(tick + c.tick, 0, end);
+                seq.controls.push_back(c);
+            }
+        };
+        if (stopped) rest(now.played);
+        put(ControlTrail::lacking(now), 0);
+        // What the first wrap puts to rest stays there.
+        if (const std::int64_t wrap = clock.nextWrap(from); wrap < to) {
+            rest(now.played);
+            put(ControlTrail::lacking(now),
+                std::llround((clock.beatOfFrame(wrap) - start) * seq.ppq));
+        }
+        const auto left = leaving(trail_, now, next, to);
+        put(left, end - lastTick(left));
+        if (seq.controls.empty()) return;
+        seq.length = length;
+        midi::spreadParameters(seq.controls);
+        seq.canonicalize();
+        model::EditTxn& t = app_.txn();
+        model::Take take;
+        take.name = "Controllers";
+        take.source = t.create(model::MidiSource{std::move(seq), false});
+        model::Item item;
+        item.track = in_.track;
+        item.takes = {t.create(std::move(take))};
+        item.activeTake = item.takes.front();
+        model::placeItem(app_.view(), item, start, span);
+        done_.items.push_back(t.create(std::move(item)).str());
+    }
+
+    static std::int64_t lastTick(const std::vector<midi::Control>& controls) {
+        std::int64_t last = 0;
+        for (const midi::Control& c : controls) last = std::max(last, c.tick);
+        return last;
+    }
+
+  private:
+    EngineApp& app_;
+    const PerformanceTrack& in_;
+    ControlTrail& trail_;
+    CommitDone& done_;
+};
+
+// What the plug-ins of a clip's take hold, from its launch on through relaunches of the same clip.
+struct TakeControls {
+    std::optional<Id> clip;
+    ControlTrail::Place now;
+};
+
 // Lays one stretch of a launched clip as copies of its takes.
 class ClipLayer {
   public:
@@ -188,7 +275,8 @@ class ClipLayer {
     };
 
     ClipLayer(Context& ctx, const PerformanceTrack& in, const std::vector<Stretch>& stretches,
-              std::size_t index, const Edges& edges, CommitDone& done)
+              std::size_t index, const Edges& edges, ControlTrail& trail, TakeControls& own,
+              CommitDone& done)
         : ctx_(ctx),
           app_(app(ctx)),
           in_(in),
@@ -196,6 +284,8 @@ class ClipLayer {
           stretches_(stretches),
           index_(index),
           edges_(edges),
+          trail_(trail),
+          own_(own),
           done_(done),
           s_(app_.view()),
           clipId_(stretch().clip()),
@@ -208,23 +298,40 @@ class ClipLayer {
 
     // In spans of continuous song time, split at the transport loop's wraps.
     Status run() {
+        const Stretch& x = stretch();
+        if (midi_ && !clip_.mute) events_ = detail::clipEvents(s_, clipId_);
+        ownPlugins_ = !events_.empty() && hasInstrument(app_, s_, take_);
+        if (!ownPlugins_ || own_.clip != clipId_) own_ = {};
+        if (ownPlugins_) own_.clip = clipId_;
+        ControlLayer silent(app_, in_, trail_, done_);
+        if (!heard()) silent.lay(x.from, x.to, next(), false);
         if (!(clip_.length > 0) || (!midi_ && samples_.period <= 0)) return {};
         single_ = clipLaysAsOneItem(s_, clip_, take_);
-        const double content = model::contentLength(s_, take_);
-        loopsContent_ = clip_.loop.on && std::abs(clip_.loop.start) <= 1e-9 * clip_.length &&
-                        std::abs(clip_.loop.length - content) <= 1e-9 * std::max(1.0, clip_.length);
+        content_ = model::contentLength(s_, take_);
+        loopsContent_ = model::clipWindow(s_, clip_, take_).begins.has_value();
         if (midi_) follow_ = followed();
-        const Stretch& x = stretch();
+        if (!events_.empty()) {
+            const midi::Sequence& written = s_.midi.find(*take_.source)->sequence;
+            controls_.ppq = written.ppq;
+            controls_.length = written.length;
+            controls_.controls = written.controls;
+        }
         for (std::int64_t from = x.from; from < x.to;) {
             const std::int64_t to = std::min(x.to, clock_.nextWrap(from));
             SUPPLE_TRY(midi_ ? laySpanMidi(from, to) : laySpanAudio(from, to));
             if (once_) break;  // silent after its pass, or held after the wrap
             from = to;
         }
+        if (once_ && heard() && playedTo_ < x.to) {
+            if (ended_) endPeriod(trail_.now.played);
+            silent.lay(playedTo_, x.to, next(), false);
+        }
         return {};
     }
 
   private:
+    // Whether the track's instrument hears its events.
+    bool heard() const { return !events_.empty() && !ownPlugins_; }
     const Stretch& stretch() const { return stretches_[index_]; }
     const Stretch* next() const {
         return index_ + 1 < stretches_.size() ? &stretches_[index_ + 1] : nullptr;
@@ -256,26 +363,191 @@ class ClipLayer {
         const double start =
             song == launch.anchor ? launch.anchorBeat : clock_.beatAt(double(song));
         const double played = start - launch.anchorBeat;
+        playedTo_ = from;
         // The next launch's own beat where it is exact.
         double end = clock_.beatAt(double(songEnd));
         if (to == stretch().to && next() && next()->launch && next()->launch->anchor == songEnd)
             end = next()->launch->anchorBeat;
         if (once_) {
-            if (played < -1e-9 || played >= clip_.length - 1e-9) return {};
-            end = std::min(end, launch.anchorBeat + clip_.length);
+            if (played < -kBeatSlack || played >= clip_.length - kBeatSlack) return {};
+            if (const double over = launch.anchorBeat + clip_.length; over < end - kBeatSlack) {
+                end = over;
+                ended_ = true;
+                to = from + clock_.samplesBetween(start, over);
+            }
         }
+        playedTo_ = to;
+        // Of a pass that begins less than a sample before the end, nothing was heard.
+        if (const double pass = launch.anchorBeat +
+                                std::floor((end - launch.anchorBeat) / clip_.length) * clip_.length;
+            pass > start && !clock_.playsBefore(pass, end))
+            end = pass;
         double phase = positiveMod(played, clip_.length);
-        if (clip_.length - phase <= 1e-9) phase = 0;
+        double pass = std::floor(played / clip_.length);
+        if (clip_.length - phase <= kBeatSlack) phase = 0, ++pass;
+        // What its passes left by here, as a start of its player finds it (launcher.md).
+        detail::HeardControls& held = place().played;
+        if (from != stretch().from || launch.anchor > song) rest(held);
+        if (pass != 0) {
+            play(held, 0, clip_.length);
+            endPeriod(held);
+        }
+        play(held, 0, phase);
         const double landed = clock_.timelineBeat(from, start);
-        if (single_) return layMidi(landed, landed + (end - start), phase, true);
-        for (double beat = start; beat < end - 1e-9; phase = 0) {
+        if (single_) return layPart({landed, landed + (end - start), phase, true}, to);
+        for (double beat = start; beat < end - kBeatSlack; phase = 0) {
             const double until = std::min(end, beat + (clip_.length - phase));
             const double at = landed + (beat - start);
-            SUPPLE_TRY(layMidi(at, at + (until - beat), phase, loopsContent_));
+            const bool last = once_ || until >= end - kBeatSlack;
+            SUPPLE_TRY(layPart({at, at + (until - beat), phase, loopsContent_},
+                               last ? std::optional(to) : std::nullopt));
             beat = until;
-            if (once_) break;
+            if (last) break;
+            endPeriod(held);
         }
         return {};
+    }
+
+    // One MIDI item to be: the timeline's beats it covers, where in the clip's period it begins,
+    // whether it repeats its content, the controllers it needs beside its own, at its start and at
+    // its end, and whether a switch ends it there.
+    struct Part {
+        double from, to, phase;
+        bool loop;
+        std::vector<midi::Control> starts = {}, leaves = {};
+        bool switched = false;
+        double span() const { return to - from; }
+    };
+
+    // Lays `part`, and what has to change at its end where that is the stretch's or a one-shot's at
+    // running frame `end`. An item that repeats would play those controllers in every pass: its
+    // first or its last then becomes an item of its own.
+    Status layPart(Part part, std::optional<std::int64_t> end = {}) {
+        part.switched = edges_.fadeOut && end == stretch().to;
+        double pass = part.loop ? content_ - contentPhase(part.phase) : part.span();
+        const auto repeats = [&] { return clock_.playsBefore(part.from + pass, part.to); };
+        for (;; pass = content_) {
+            part.starts = lacking(part);
+            if (part.starts.empty() || !repeats() || recurs(part)) break;
+            SUPPLE_TRY(layHead(part, pass));
+        }
+        if (!end || !heard()) {
+            goThrough(place(), part);
+            return layMidi(part);
+        }
+        ControlTrail::Place after = trail_.now;
+        goThrough(after, part);
+        part.leaves = leavingAt(after, *end);
+        if (!part.leaves.empty() && repeats()) {
+            part.leaves.clear();
+            double head = pass;
+            while (clock_.playsBefore(part.from + head + content_, part.to)) head += content_;
+            SUPPLE_TRY(layHead(part, head));
+            return layPart(part, end);
+        }
+        for (const midi::Control& c : part.leaves) after.laid.hear(c);
+        trail_.now = std::move(after);
+        return layMidi(part);
+    }
+    // Lays the first `span` beats of `part`, which keeps the rest.
+    Status layHead(Part& part, double span) {
+        Part head = part;
+        head.to = part.from + span;
+        head.switched = false;
+        goThrough(place(), head);
+        part.from = head.to;
+        part.phase = positiveMod(part.phase + span, clip_.length);
+        if (clip_.length - part.phase <= kBeatSlack) part.phase = 0;
+        if (part.phase <= kBeatSlack) endPeriod(place().played);
+        part.starts.clear();
+        return layMidi(head);
+    }
+
+    // The place in the content, in clip beats, at `phase` of the period.
+    double contentPhase(double phase) const {
+        const double at = positiveMod(take_.startOffset / playrate() + phase, content_);
+        return content_ - at <= kBeatSlack ? 0 : at;
+    }
+    double playrate() const { return take_.playrate > 0 ? take_.playrate : 1.0; }
+
+    ControlTrail::Place& place() { return ownPlugins_ ? own_.now : trail_.now; }
+
+    // What the clip plays over `span` beats of its passes from `phase` on.
+    void play(detail::HeardControls& held, double phase, double span) const {
+        bool whole = false;
+        while (span > kBeatSlack) {
+            const double part = std::min(span, clip_.length - phase);
+            const bool all = part >= clip_.length - kBeatSlack;
+            if (!all || !whole)  // one whole pass leaves what the next one does
+                hear(held, phase, phase + part);
+            whole = whole || all;
+            span -= part;
+            phase = 0;
+            if (span > kBeatSlack) endPeriod(held);
+        }
+    }
+    // What goes back to rest where a pass has come to its end.
+    void endPeriod(detail::HeardControls& held) const {
+        hear(held, clip_.length, std::numeric_limits<double>::infinity());
+    }
+    void hear(detail::HeardControls& held, double from, double to) const {
+        for (const detail::ClipEvent& e : events_)
+            if (e.beat >= from - kBeatSlack && e.beat < to - kBeatSlack &&
+                e.event.kind == host::Event::Kind::Midi)
+                held.hear(detail::controlOf(e.event.midi));
+    }
+
+    // `part` is played, and laid as it is.
+    void goThrough(ControlTrail::Place& at, const Part& part) const {
+        play(at.played, part.phase, part.span());
+        hearItem(at.laid, part, false);
+    }
+    // What the item that `part` is laid as plays, or only at its start.
+    void hearItem(detail::HeardControls& laid, const Part& part, bool start) const {
+        if (ownPlugins_) laid = {};  // each item has plug-ins of its own
+        if (events_.empty()) return;
+        const Written item = written(part);
+        detail::placeControls(
+            item.controls,
+            {item.offset, playrate(), double(item.controls.length) / item.controls.ppq}, part.loop,
+            part.span(), [&](double beat, const midi::Control& c, detail::Moves moves) {
+                if (start && beat > kBeatSlack) return detail::Placed::Enough;
+                if (beat >= part.span() - kBeatSlack && moves != detail::Moves::End)
+                    return detail::Placed::Past;
+                laid.hear(c);
+                return detail::Placed::Within;
+            });
+    }
+
+    // The controllers that `part` needs at its start beside those that its item has there itself.
+    std::vector<midi::Control> lacking(const Part& part) {
+        if (events_.empty()) return {};
+        ControlTrail::Place start = place();
+        hearItem(start.laid, part, true);
+        hear(start.played, part.phase, part.phase + 2 * kBeatSlack);
+        return ControlTrail::lacking(start);
+    }
+
+    // Whether each later pass of `part`'s content comes to its start with what `starts` says: it
+    // may repeat them. A program isn't sent again, which would cut notes in some instruments.
+    bool recurs(const Part& part) {
+        if (std::any_of(part.starts.begin(), part.starts.end(), [](const midi::Control& c) {
+                return c.kind == midi::ControlKind::ProgramChange;
+            }))
+            return false;
+        detail::HeardControls now = place().played, later = now;
+        play(later, part.phase, content_);
+        const auto a = now.held(), b = later.held();
+        return detail::changed(a, b).empty() && detail::changed(b, a).empty();
+    }
+
+    // What has to change at running frame `end`, where a piece ends: before the next stretch, and
+    // where a wrap silences a one-shot.
+    std::vector<midi::Control> leavingAt(ControlTrail::Place& after, std::int64_t end) const {
+        if (end == stretch().to) return leaving(trail_, after, next(), end);
+        if (!once_ || end != clock_.nextWrap(stretch().from)) return {};
+        rest(after.played);
+        return ControlTrail::lacking(after);
     }
 
     Status laySpanAudio(std::int64_t from, std::int64_t to) {
@@ -310,28 +582,110 @@ class ClipLayer {
         double phase = 0;     // into the clip's period at its start
         double span = 0;
         std::function<double(double)> envelopePos;
+        const Part* part = nullptr;  // MIDI: what it is laid for
     };
 
     Result<Piece> piece(const model::Session& now, double position) const {
         auto shaped = itemFromClip(now, clip_, take_, in_.track, position, path_);
         if (!shaped) return std::move(shaped).error();
-        Piece p{std::move(shaped->item), position, 0, 0, {}};
+        Piece p{std::move(shaped->item), position, 0, 0, {}, nullptr};
         p.item.fadeIn = p.item.fadeOut = {};  // each piece has its own
         return p;
     }
 
-    Status layMidi(double from, double to, double phase, bool loop) {
+    Status layMidi(const Part& part) {
         const model::Session now = app_.view();
-        auto p = piece(now, from);
+        auto p = piece(now, part.from);
         if (!p) return std::move(p).error();
-        model::placeItem(now, p->item, from, to - from);
-        p->phase = phase;
-        p->span = to - from;
-        if (phase != 0) p->envelopePos = [phase](double beat) { return beat - phase; };
-        p->item.loop |= loop;
+        model::placeItem(now, p->item, part.from, part.span());
+        p->phase = part.phase;
+        p->span = part.span();
+        if (part.phase != 0)
+            p->envelopePos = [phase = part.phase](double beat) { return beat - phase; };
+        // Past its end an item's instrument isn't heard, so it fades out ahead of it.
+        if (ownPlugins_ && part.switched) p->item.fadeOut = crossfade();
+        p->item.loop |= part.loop;
+        p->part = &part;
         SUPPLE_TRY(lay(now, *p, clip_.length));
         warnMismatch(now, *p);
         return {};
+    }
+
+    // The controllers of the item that `part` is laid as, and where in its source it begins.
+    struct Written {
+        midi::Sequence controls;
+        double offset;  // source beats
+    };
+    Written written(const Part& part) const {
+        Written w{controls_, take_.startOffset + part.phase * playrate()};
+        if (part.starts.empty() && part.leaves.empty()) return w;
+        midi::Sequence& seq = w.controls;
+        // The ticks it plays: from the first at its start or after it to the last before its end.
+        constexpr double kTickSlack = 1e-4;
+        const double length = double(seq.length) / seq.ppq, perBeat = playrate() * seq.ppq;
+        double whole = part.loop ? std::floor(w.offset / length) * length : 0;
+        const double begins = (w.offset - whole) * seq.ppq;
+        auto first = static_cast<std::int64_t>(std::ceil(begins - kTickSlack));
+        auto last = static_cast<std::int64_t>(std::ceil(begins + part.span() * perBeat)) - 1;
+        while (last > first &&
+               !clock_.playsBefore(part.from + (double(last) - begins) / perBeat, part.to))
+            --last;
+        last = std::max(first, last);
+        const bool onTick = std::abs(begins - double(first)) <= kTickSlack;
+        if (part.loop && first >= seq.length) {
+            first = 0;
+            last -= seq.length;
+            whole += length;
+        }
+        if (onTick) w.offset = whole + double(first) / seq.ppq;
+        // At its start before what the clip itself plays there, at its end after it: of one tick's
+        // values the last one counts.
+        std::vector<midi::Control> controls;
+        for (midi::Control c : part.starts) {
+            c.tick += first;
+            controls.push_back(c);
+        }
+        controls.insert(controls.end(), seq.controls.begin(), seq.controls.end());
+        if (!part.leaves.empty()) {
+            const std::int64_t at = std::max(first, last - ControlLayer::lastTick(part.leaves));
+            // It ends with these, wherever its clip would have moved them later: an item lets go of
+            // what its source moves behind its end.
+            std::erase_if(controls, [&](const midi::Control& c) {
+                return c.tick > at && std::any_of(part.leaves.begin(), part.leaves.end(),
+                                                  [&](const midi::Control& left) {
+                                                      return detail::sameController(left, c);
+                                                  });
+            });
+            for (midi::Control c : part.leaves) {
+                c.tick += at;
+                controls.push_back(c);
+            }
+        }
+        midi::spreadParameters(controls);
+        seq.controls = std::move(controls);
+        if (!part.loop) seq.length = std::max(seq.length, seq.controls.back().tick + 1);
+        seq.canonicalize();
+        return w;
+    }
+
+    // Those into the notes of the take laid for `part`: into a copy where clips or other items
+    // share them.
+    void writeControls(Id laid, const Part& part) {
+        model::EditTxn& t = app_.txn();
+        Written item = written(part);
+        Id source = *app_.view().takes.find(laid)->source;
+        model::MidiSource notes = *app_.view().midi.find(source);
+        notes.sequence.controls = std::move(item.controls.controls);
+        notes.sequence.length = item.controls.length;
+        if (std::exchange(notes.pooled, false))
+            source = t.create(std::move(notes));
+        else
+            t.modify<model::MidiSource>(source,
+                                        [&](model::MidiSource& x) { x = std::move(notes); });
+        t.modify<model::Take>(laid, [&](model::Take& x) {
+            x.source = source;
+            x.startOffset = item.offset;
+        });
     }
 
     // Running frames [from, to), its content starting `phase` samples in.
@@ -358,14 +712,13 @@ class ClipLayer {
         p->envelopePos = [map = clock_.map(), startSec, position, at = p->phase](double seconds) {
             return map->beatAt(startSec + seconds - at) - position;
         };
-        const model::Fade crossfade{double(fade()) / rate, model::FadeShape::Linear, 0.0};
         // On a pass's start its own fade-in stands in for the switch's.
         if (phase == 0 && samples_.fadeIn > 0)
             p->item.fadeIn = clip_.fadeIn;
         else if (first && edges_.fadeIn)
-            p->item.fadeIn = crossfade;
+            p->item.fadeIn = crossfade();
         if (ending == Ending::Crossfade)
-            p->item.fadeOut = crossfade;
+            p->item.fadeOut = crossfade();
         else if (samples_.fadeOut > 0 &&
                  (ending == Ending::ClipFade || endPhase == samples_.period))
             p->item.fadeOut = clip_.fadeOut;
@@ -374,6 +727,9 @@ class ClipLayer {
     }
 
     std::int64_t fade() const { return clock_.switchFade(); }
+    model::Fade crossfade() const {
+        return {double(fade()) / clock_.rate(), model::FadeShape::Linear, 0.0};
+    }
 
     enum class Ending { Cut, Crossfade, ClipFade };
     // A switch whose crossfade would reach the pass's fade-out lets that fade
@@ -457,6 +813,8 @@ class ClipLayer {
         p.item.takes = *copied;
         for (std::size_t k = 0; k < clip_.takes.size(); ++k)
             if (clip_.activeTake == clip_.takes[k]) p.item.activeTake = p.item.takes[k];
+        if (p.part && !(p.part->starts.empty() && p.part->leaves.empty()))
+            writeControls(*p.item.activeTake, *p.part);
         nameItemFromClip(app_.txn(), clip_, p.item);
         done_.items.push_back(app_.txn().create(std::move(p.item)).str());
         return {};
@@ -484,6 +842,8 @@ class ClipLayer {
     const std::vector<Stretch>& stretches_;
     const std::size_t index_;
     const Edges edges_;
+    ControlTrail& trail_;
+    TakeControls& own_;
     CommitDone& done_;
     const model::Session s_;
     const Id clipId_;
@@ -492,7 +852,14 @@ class ClipLayer {
     const bool midi_, once_;
     const ClipSamples samples_;
     const std::string path_;
+    static constexpr double kBeatSlack = 1e-9;
     bool single_ = false, loopsContent_ = false, mismatchGiven_ = false;
+    double content_ = 0;                     // contentLength
+    midi::Sequence controls_;                // of its take, without the notes
+    std::vector<detail::ClipEvent> events_;  // of its period; none for a muted clip or audio
+    bool ownPlugins_ = false;                // they go to an instrument of its take
+    std::int64_t playedTo_ = 0;              // the running frame its last span ends on
+    bool ended_ = false;                     // a one-shot's pass came to its end there
     model::ClipFollow follow_ = model::ClipFollow::None;
     std::set<std::string> fitGiven_;  // one note per kind of change the take's grid made
 };
@@ -512,17 +879,31 @@ class TrackLayer {
                          [](const Stretch& x) { return x.launch != nullptr; }))
             return false;
         done_.tracks.push_back(in_.track.str());
+        ControlTrail trail(app_, in_);
+        TakeControls own;
         SUPPLE_TRY(clearArrangement());
+        trail.cleared();
         bool laidAudio = false;
         for (std::size_t i = 0; i < stretches_.size(); ++i) {
             const Stretch& x = stretches_[i];
-            if (!x.playsClip()) continue;
+            if (!x.playsClip()) own = {};
+            if (!x.launch) {
+                trail.arrangement(x.from, x.to);
+                continue;
+            }
+            trail.reach(trail.now, x.from);
+            if (!x.playsClip()) {
+                ControlLayer(app_, in_, trail, done_)
+                    .lay(x.from, x.to, i + 1 < stretches_.size() ? &stretches_[i + 1] : nullptr,
+                         true);
+                continue;
+            }
             const Stretch* before = i ? &stretches_[i - 1] : nullptr;
             const bool silence =
                 before && before->launch && (!before->playsClip() || heldAt(*before, x.from));
             const ClipLayer::Edges edges{.fadeIn = before && !silence,
                                          .fadeOut = x.to < in_.perf.frames && !heldAt(x, x.to)};
-            SUPPLE_TRY(ClipLayer(ctx_, in_, stretches_, i, edges, done_).run());
+            SUPPLE_TRY(ClipLayer(ctx_, in_, stretches_, i, edges, trail, own, done_).run());
             laidAudio |= clipOf(x).kind != model::ClipKind::Midi;
         }
         return laidAudio || cutter_.cutAudio();

@@ -37,10 +37,10 @@ ExecutorChanges changedExecutors(const Plan& p, const model::Session& s);
 bool sameInputsExcept(const model::Session& a, const model::Session& b,
                       std::initializer_list<model::Kind> allowed);
 // An executor's copy of one validated mix bank into the nodes and edges its
-// class reads (`cls` as for wrapTo).
+// class reads (`cls` as for passOn).
 void applyMixBank(Plan& p, NodeClass cls, const MixSlots::Bank& bank) SUPPLE_RT;
 // An executor's copy of the published values into the nodes and edges its
-// class reads (`cls` as for wrapTo), at the start of a block.
+// class reads (`cls` as for passOn), at the start of a block.
 void syncMix(Plan& p, NodeClass cls) SUPPLE_RT;
 
 }  // namespace supple::engine::detail

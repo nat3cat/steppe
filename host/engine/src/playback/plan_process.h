@@ -65,7 +65,7 @@ enum class Relocation {
     RingOn,    // what sounds: a cut in a strip someone is heard on (Node::heard)
     Afresh,    // nothing, as an offline render begins
 };
-// locateClass for one node.
+// locateClass for one node; a song that jumps has forgotten its passes first.
 void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT;
 // A cut in the strips that ring on: the song's notes end with the next block.
 void endSong(Plan& p, NodeClass cls) SUPPLE_RT;
@@ -78,11 +78,22 @@ void smoothRestart(Plan& p, Node& n) SUPPLE_RT;
 // are not touched. Plan adoption passes restartConsole=false to preserve
 // console state and mixer ramps.
 void locate(Plan& p, std::int64_t pos, bool restartConsole = true) SUPPLE_RT;
-// A loop wrap (ADR-0014): moves the event and automation cursors of one class of
-// nodes (the renderer's, the live ones, or all) to `pos`, keeping delay lines and
-// plugin tails, restarting console seeds; notes held at the wrap get note-offs at
-// the start of the next block.
-void wrapTo(Plan& p, std::int64_t pos, NodeClass cls, std::int64_t back = 0) SUPPLE_RT;
+// Where playback goes on after the block [pos, pos + frames) (ADR-0014): behind the end of `loop`
+// at its start. In what reaches the loop's end here, each node and stage of `cls` as far behind the
+// transport as latency compensation has it (LoopFold), the next pass begins: notes held there get
+// note-offs at the start of the next block; delay lines and plug-in tails go on, console seeds
+// start again.
+std::int64_t passOn(Plan& p, const LoopRange& loop, std::int64_t pos, std::uint32_t frames,
+                    NodeClass cls) SUPPLE_RT;
+// Of the block [pos, pos + frames) of a unity plan, the frames before one where a pass of `loop`
+// begins, at the transport or at something behind or ahead of it, or where a take chain is left
+// that the next pass enters again (untilLeft): a block ends there.
+std::uint32_t untilPasses(Plan& p, const LoopRange& loop, std::int64_t pos, std::uint32_t frames,
+                          NodeClass cls) SUPPLE_RT;
+// The transport goes on from `pos` in `loop`: the passes of `cls` know what comes (LoopFold).
+void loopWithin(Plan& p, const LoopRange& loop, std::int64_t pos, NodeClass cls) SUPPLE_RT;
+// The song jumps for the nodes of `cls`: what is behind has no pass before to play to its end.
+void forgetPasses(Plan& p, NodeClass cls) SUPPLE_RT;
 // A run starts at the plan's next block (ADR-0096, Stage::modRunStart):
 // locates and wraps start one per node; an offline render calls this
 // before its first block.

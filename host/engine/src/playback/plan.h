@@ -191,6 +191,7 @@ struct Edge {
     struct MidiVoice {
         bool high = false, delivered = false;
         int channel = 0, key = 60, velocity = 96;
+        int pressure = 0;  // the key's, since it was struck
         int address = -1;  // per delivered note: Notes and recording tell equal pitches apart
     };
     std::vector<MidiPending> midiQueue;
@@ -202,9 +203,12 @@ struct Edge {
     std::uint32_t midiNextVoice = 0;
     std::uint64_t midiEpoch = 0;
     bool midiStarted = false, midiRelease = false, midiMuted = false;
+    bool midiSilent = false;  // muted at the frame that is being played
+    bool midiCame = false;    // something of its source has come through it since it started
     // What this send has moved away from rest at its target, and what of it the player moved whom
-    // its source is heard through.
+    // its source is heard through. A mute lets go of it.
     RestingControllers::Marks midiMoved{}, midiPlayed{};
+    RestingValues midiValues;  // where what came leaves them, muted or not
     // A frontier edge (anticipative source, live target): its source's tap
     // arrives through a ring, and the callback copies it here for the target.
     bool frontier = false;
@@ -239,7 +243,8 @@ struct Node {
     bool midiBusOn = true;
     std::int32_t midiBusVoices = 0;
     std::vector<PostVoice> midiPostHeld, midiPostBefore;
-    std::vector<std::pair<std::int32_t, std::int32_t>> midiBusRemap;  // adoption: old -> new id
+    // Adoption: old -> new busBase of the note-output stages that go on.
+    std::vector<std::pair<std::int32_t, std::int32_t>> midiBusRemap;
     std::int32_t midiOldPool = 0;                      // adoption: the old plan's pre-FX pool
     std::size_t midiPostRate = 0, midiPostWindow = 0;  // midiEventRate/Window, post-FX
     MidiOrder midiOrder;
@@ -249,6 +254,7 @@ struct Node {
     std::vector<MidiRoutedInput> midiRouted;     // routed input -> its delivered note
     std::vector<std::pair<std::int32_t, std::int32_t>> midiRemap;  // adoption: old -> new slot
     std::int32_t midiLiveBase = 0, midiRoutedBase = 0;
+    RestingControllers::Marks midiLeft{};  // adoption: what the sends that are gone had moved
     std::vector<bool> midiTakeSources;
     std::uint64_t midiEpoch = 1;
     std::uint64_t midiDropped = 0;  // notes or events past a prepared capacity
@@ -256,6 +262,12 @@ struct Node {
     // frame, and events in any `block` consecutive frames (not block-aligned).
     std::size_t midiEventRate = 0, midiWindow = 0;
     bool midiReleaseTimeline = false, midiSends = false, hardwareMidiSource = false;
+    // For one that begins to hear it, or a stream that it sends to, while it plays on
+    // (Stage::joins; the same of what follows the chain): what it holds there, and the most that
+    // can be, with what those that send to it hold.
+    StreamPast past;
+    std::size_t pastRoom = 0;
+    bool postReached = false, postJoins = false;
 
     Id id;  // a track's, or a rack's (rk_*)
     // What edges that a new plan lacks last brought here, fading out: `gone` with the inputs of
@@ -289,6 +301,7 @@ struct Node {
         return c - 2 < preFxMore.size() ? preFxMore[c - 2].data() : nullptr;
     }
     std::vector<std::size_t> in;     // incoming edges, in summation order
+    std::vector<std::size_t> sends;  // of those, the MIDI sends
     std::vector<std::size_t> out;    // source-owned send encoders
     std::vector<std::size_t> modIn;  // incoming modulation edges (Plan::modEdges)
     // Mixer targets of modulation routes, bound by prepare: the node's volume,
@@ -329,10 +342,6 @@ struct Node {
     // Timeline at this node input is processing position - timelineShift.
     // For paths to main: downstream latency = Plan::outputLatency - timelineShift.
     std::int64_t timelineShift = 0;
-    // The least shift of what reaches it, its own if nothing does: a bus behind a chain with
-    // latency hears a loop's turn that much later than the song makes it.
-    std::int64_t heardShift = 0;
-    LoopTurn turn;  // the last since it was located (wrapTo)
     // `preFx` is what the first insert hears. The channels past the pair are kept apart only where
     // a send takes them there (`preFxMore`).
     Stereo sum, preFx, preFader, post, postKey;
@@ -351,6 +360,7 @@ struct Node {
     // start of the next block, and the controllers it moved go back.
     bool releaseSong = false;
     PlayerControls controls;
+    OwnControllers ownControls;
     std::vector<Clip> clips;
     std::vector<TakeChain> takeChains;
     // How far ahead of the song `clip` is read: through its take chain's
@@ -409,6 +419,10 @@ struct Node {
     // channels, the input's plus the chain's on masters).
     bool postItems = false;
     std::int64_t itemShift = 0;
+    // How far behind the transport a take chain's input runs, negative: ahead of it.
+    std::int64_t inputShift(const TakeChain& tc) const SUPPLE_RT {
+        return itemShift - (tc.clipChain ? launchLead : tc.latency);
+    }
     Stereo items, mix;
     // While it records, a master's items are silent in the punch range (plan
     // samples of the timeline); silent everywhere, they are left out of the
@@ -634,6 +648,7 @@ struct Plan {
     // structural preparation can reconstruct the same future trajectory.
     std::vector<ScalarRateEdit> scalarHistory;
     double requestedScalar = 1;
+    // The song at the transport's own frame `device`.
     double rateSample(std::int64_t device, bool live = false) const SUPPLE_RT {
         return rateEnabled ? timelines[live ? 1 : 0]->position(device) : double(device);
     }
@@ -647,6 +662,27 @@ struct Plan {
         return rateEnabled ? timelines[live ? 1 : 0]->absolutePosition(device) / rate
                            : startSeconds + double(device) / rate;
     }
+    // The song for what stands at `device`, some frames behind the transport or ahead of it, which
+    // may be in another pass of the loop.
+    double songSample(std::int64_t device, bool live) const SUPPLE_RT {
+        return rateSample(rateEnabled ? device : fold(live).song(device), live);
+    }
+    double songSeconds(std::int64_t device, bool live) const SUPPLE_RT {
+        return rateSeconds(rateEnabled ? device : fold(live).song(device), live);
+    }
+    // Each executor's loop passes, without a playrate.
+    std::unique_ptr<std::array<LoopFold, 2>> folds = std::make_unique<std::array<LoopFold, 2>>();
+    // How far behind the transport (or, negative, ahead of it) something is that a block reads as a
+    // whole: no block crosses the start of a loop pass there (untilPasses, rateUntil). Sorted.
+    std::vector<std::int64_t> passShifts;
+    // The place at frame `pos` on the clock of what runs `shift` behind the transport, whose events
+    // and spans were compiled that much later. What runs ahead goes on past the loop's end there.
+    // (A playrate plan's clock is the device's.)
+    std::int64_t clockAt(std::int64_t pos, std::int64_t shift, bool live) const SUPPLE_RT {
+        return rateEnabled ? pos : fold(live).behind(pos - shift) + shift;
+    }
+    LoopFold& fold(bool live) SUPPLE_RT { return (*folds)[live ? 1 : 0]; }
+    const LoopFold& fold(bool live) const SUPPLE_RT { return (*folds)[live ? 1 : 0]; }
     double rate = 48000.0;
     std::uint32_t smoothFrames = 480;  // 10 ms: ramps at plan swaps (carryMix)
     std::unique_ptr<MixSlots> mix = std::make_unique<MixSlots>();
@@ -657,12 +693,9 @@ struct Plan {
     std::array<std::int64_t, 2> stood{};
     // Whether each has processed one since it was placed anew: only what was heard can step.
     std::array<bool, 2> ran{};
-    // Where the song is in a block of a node.
-    SongClock songAt(std::int64_t pos, bool playing, const Node& node) const SUPPLE_RT {
-        SongClock song(pos, playing, stood[node.live ? 1 : 0]);
-        song.turn = node.turn;
-        song.shift = node.heardShift;
-        return song;
+    // Where the song is in a block of an executor's nodes.
+    SongClock songAt(std::int64_t pos, bool playing, bool live) const SUPPLE_RT {
+        return {pos, playing, stood[live ? 1 : 0]};
     }
     std::int64_t outputLatency = 0;
     // At unity: how far past the frames it has processed an executor may already

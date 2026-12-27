@@ -97,25 +97,42 @@ Result<Passage> itemPass(const model::Session& song, Id id, std::size_t count,
     return outside();
 }
 
+// A clip has no absolute position, so it is launched at project beat 0. The selection is heard
+// where each of its notes first begins; one that only sounds held into a pass, in the first pass
+// that has them all.
 Result<Passage> clipPass(const model::Session& s, const model::Clip& clip, const model::Take& take,
                          const midi::Sequence& seq) {
-    // A clip has no absolute position, so launch it once at project beat 0.
     const model::ClipWindow window = model::clipWindow(s, clip, take);
     const double lasts = std::min(window.length, clip.length);
     const model::SourceBeatMapping mapping{take.startOffset, take.playrate > 0 ? take.playrate : 1.,
                                            0};
+    const auto beat = [&](std::int64_t tick) {
+        return mapping.itemBeat(static_cast<double>(tick) / seq.ppq);
+    };
     Passage p;
     for (const auto& n : seq.notes) {
-        const auto beat = [&](std::int64_t tick) {
-            return mapping.itemBeat(static_cast<double>(tick) / seq.ppq);
-        };
         const auto at = window.first(beat(n.start));
         const double end = at ? std::min(*at + beat(n.start + n.length) - beat(n.start), lasts) : 0;
-        if (!at || end - *at <= 1e-9) return outside();
-        p.add(*at, end);
+        if (at && end - *at > 1e-9) p.add(*at, end);
     }
-    if (lasts + p.first < clip.length) p.next = lasts + p.first;
-    return p;
+    if (p.count == seq.notes.size()) {
+        if (lasts + p.first < clip.length) p.next = lasts + p.first;
+        return p;
+    }
+    std::map<int, Passage> passes;
+    for (const auto& n : seq.notes)
+        window.eachNote(beat(n.start), beat(n.start + n.length),
+                        [&](int pass, double from, double to, double) {
+                            if (to - from > 1e-9) passes[pass].add(from, to);
+                        });
+    std::erase_if(passes, [&](const auto& pass) { return pass.second.count != seq.notes.size(); });
+    // What the content's end left ringing into the clip only if nothing else has them.
+    auto heard = passes.lower_bound(0);
+    if (heard == passes.end()) heard = passes.begin();
+    if (heard == passes.end()) return outside();
+    if (const auto after = std::next(heard); after != passes.end())
+        heard->second.next = after->second.first;
+    return heard->second;
 }
 
 Status captureChain(EngineApp& app, const model::Session& song, model::EditTxn& local,

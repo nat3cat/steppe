@@ -103,12 +103,15 @@ What follows from it:
 - **Arming or monitoring a track changes no shift**, only who runs it.
 - The schedule doesn't depend on how far the renderer is ahead. A latency longer than that needs nothing
   special.
+- **A pass of the loop begins in each node, and in each effect, where it gets there itself.** The transport is
+  back at the loop's start while what stands behind it still plays the end of the pass before (`LoopFold`; under
+  a playrate the song's clock). So every pass is heard to its last frame, however long a track waits for
+  others, even in a loop shorter than that. Ahead or behind, a plug-in is told the place of what it hears, and its
+  envelopes, the fader and the sends after it are read there. A block ends where one of them begins a pass
+  (`untilPasses`), so none has to be told of two.
 - Around the loop's end, a take that runs ahead reaches the end early. It ends its notes and takes those of
   the loop's start there, and its effects follow their envelopes from there, so all of it is heard on time in
   every pass. This needs a loop longer than the take's latency.
-- Behind latency it is the other way round: when the song goes back to the loop's start, a plug-in still hears
-  the end. Ahead or behind, it is told the place of what it hears, and its envelopes, the fader and the sends
-  after it are read there (`SongClock::turned`). Where that goes round inside a block, the plug-in is called twice.
 
 An effect set to `pdc: ignore` is left out of the solve and really is late. Input effects are outside it; the
 recorder removes their latency from the file.
@@ -185,9 +188,11 @@ as the effect's plug-in and isolation are the same.
 - held notes and voices, by source;
 - histories of delays. What waits in a compensation delay whose length changed arrives when the new length says.
   A plug-in's own delays start empty then;
-- converters of the playrate, and what the launcher plays.
+- converters of the playrate, and what the launcher plays;
+- the controllers its song held there, so that those the edit has changed [follow it](midi.md#starting-in-the-middle).
 
-So an edit elsewhere in the project is not heard at all.
+So an edit elsewhere in the project is not heard at all. A new instrument is told
+[what its track holds there](midi.md#joining).
 
 **A sound that takes another way makes no click.** Tracks, sends, keys, racks, effects and a master's outputs
 come and go while they play. Each edge, each place in a chain and each master keeps the last sample it had. What

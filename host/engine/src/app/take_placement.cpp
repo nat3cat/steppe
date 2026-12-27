@@ -11,6 +11,7 @@
 #include "midi/item_controls.h"
 #include "midi/resting_controllers.h"
 #include "music/music_midi.h"
+#include "playback/plan_notes.h"
 #include "recording/recorded_together.h"
 #include "recording/song_map.h"
 #include "supple/audio/wav_stream.h"
@@ -57,11 +58,16 @@ struct Performance {
         std::int64_t at;
         midi::Control control;
         bool hasRest, atRest;  // RestingControllers
+        // Of a key's pressure that came while a note of the key sounded: where that began, and
+        // where the key is struck again.
+        std::int64_t struck = 0;
+        std::optional<std::int64_t> again = {};
     };
     std::vector<Note> notes;
     std::vector<Control> controls;
     // Where those of the runs before it were left. None in a step of an older history, which gives
-    // what it gave: its passes begin without, and end with a pedal still down.
+    // what it gave: its passes begin without, and end with a pedal still down, and a pressure stays
+    // on its tick.
     std::optional<std::vector<Control>> before;
 };
 struct Run {
@@ -83,41 +89,16 @@ struct ItemPlan {
     std::vector<Pass> takes;  // in the order they were played
 };
 
-midi::Control controlOf(const RecordedMidiEvent& ev) {
-    const int b1 = ev.bytes[1], b2 = ev.bytes[2];
-    midi::Control c;
-    c.channel = static_cast<std::uint8_t>(ev.bytes[0] & 0x0f);
-    switch (ev.bytes[0] & 0xf0) {
-        case 0xb0:
-            c.kind = midi::ControlKind::CC;
-            c.number = static_cast<std::uint8_t>(b1);
-            c.value = b2;
-            break;
-        case 0xc0:
-            c.kind = midi::ControlKind::ProgramChange;
-            c.value = b1;
-            break;
-        case 0xd0:
-            c.kind = midi::ControlKind::ChannelPressure;
-            c.value = b1;
-            break;
-        case 0xa0:
-            c.kind = midi::ControlKind::PolyPressure;
-            c.number = static_cast<std::uint8_t>(b1);
-            c.value = b2;
-            break;
-        default:  // 0xe0
-            c.kind = midi::ControlKind::PitchBend;
-            c.value = ((b2 << 7) | b1) - 8192;
-            break;
-    }
-    return c;
-}
-
 Performance performanceOf(const RecordedTake& r, const Run& run) {
     using Address = std::tuple<Id, int, int, int>;  // route, voice, channel, key
     Performance out;
     std::map<Address, std::pair<std::int64_t, int>> open;
+    struct Key {
+        std::int64_t struck = 0;
+        bool down = false;
+        std::vector<std::size_t> pressed = {};  // since then, of the controls
+    };
+    std::map<std::tuple<Id, int, int>, Key> keys;
     auto close = [&](Address key, std::int64_t at, int offVelocity) {
         auto it = open.find(key);
         if (it == open.end()) return;
@@ -133,15 +114,25 @@ Performance performanceOf(const RecordedTake& r, const Run& run) {
         if (ev.run != run.index) continue;
         const int status = ev.bytes[0] & 0xf0, b2 = ev.bytes[2];
         const Address key{ev.route, ev.voice, ev.bytes[0] & 0x0f, ev.bytes[1]};
+        const auto played = [&]() -> Key& {
+            return keys[{ev.route, ev.bytes[0] & 0x0f, ev.bytes[1]}];
+        };
         if (status == 0x90 && b2 > 0) {
             close(key, ev.timeline, 0);
             open[key] = {ev.timeline, b2};
+            for (const std::size_t c : played().pressed) out.controls[c].again = ev.timeline;
+            played() = {ev.timeline, true};
         } else if (status == 0x80 || status == 0x90) {
             close(key, ev.timeline, status == 0x80 ? b2 : 0);
+            played().down = false;
         } else {
-            out.controls.push_back({ev.timeline, controlOf(ev),
+            out.controls.push_back({ev.timeline, detail::controlOf(ev.bytes),
                                     detail::RestingControllers::hasRest(ev.bytes),
                                     detail::RestingControllers::atRest(ev.bytes)});
+            if (status == 0xa0 && played().down) {
+                out.controls.back().struck = played().struck;
+                played().pressed.push_back(out.controls.size() - 1);
+            }
         }
     }
     while (!open.empty()) close(open.begin()->first, run.end, 0);  // still held
@@ -215,7 +206,7 @@ void appendRecorded(midi::Sequence& seq, const Performance& played, const Stretc
     }
     const auto add = [&](const midi::Control& of, std::int64_t at) {
         seq.controls.push_back(of);
-        seq.controls.back().tick = fold(tick(at));
+        seq.controls.back().tick = fold(at);
     };
     detail::HeardControls held;
     // What the notes already there move themselves stays theirs.
@@ -227,12 +218,17 @@ void appendRecorded(midi::Sequence& seq, const Performance& played, const Stretc
             }))
             continue;
         held.hear(p.control);
-        if (!in.goesOn) add(p.control, in.from);
+        if (!in.goesOn) add(p.control, tick(in.from));
     }
     for (const Performance::Control& p : played.controls) {
         if (p.at < in.from || p.at >= in.to) continue;
         held.hear(p.control);
-        add(p.control, p.at);
+        std::int64_t at = tick(p.at);
+        // At a note's start a pressure is that note's: one of the note before goes a tick earlier.
+        if (played.before && p.again && tick(*p.again) == at &&
+            --at < tick(std::max(p.struck, in.from)))
+            continue;
+        add(p.control, at);
     }
     // What is still held as it ends is let go of there, as the notes are.
     if (in.rings > 0 || !played.before) return;

@@ -20,6 +20,7 @@
 #include <utility>
 
 #include "midi/track_midi.h"
+#include "playback/plan_stage_run.h"
 
 namespace supple::engine::detail {
 namespace {
@@ -66,7 +67,72 @@ bool midiBusReaches(const Node& node, int part, std::size_t at) SUPPLE_RT {
     return index < at && node.chain[index].busLive && part >= from;
 }
 
-bool beginMidiBus(Node& node, const void* self) SUPPLE_RT {
+bool beginsToHear(Stage& st) SUPPLE_RT {
+    if (st.told == st.instance && st.toldResets == st.instance->resets()) return false;
+    // From another chain it would keep that one's notes for good.
+    if (st.told != st.instance && st.instance->mayHoldNotes()) st.instance->reset();
+    st.instance->sendsNotes();
+    st.told = st.instance;
+    st.toldResets = st.instance->resets();
+    st.voices.clear();
+    st.sleeping = false;
+    return true;
+}
+
+namespace {
+
+// Which plug-ins begin to hear the stream here, and whether what follows the chain does.
+void findJoined(Node& node, const void* self, bool plays) SUPPLE_RT {
+    for (std::size_t k = 0; k < node.chain.size(); ++k) {
+        Stage& st = node.chain[k];
+        st.joins = false;
+        if (!st.instance || !st.instance->acceptsNotes()) continue;
+        if (stageUnavailable(st, self)) {
+            if (!plays) st.told = nullptr;  // it misses the stream's start
+            continue;
+        }
+        const bool knows = !beginsToHear(st);
+        const bool reaches = midiBusReaches(node, -1, k);
+        st.joins = plays && (!knows || (reaches && !st.reached));
+        st.reached = reaches;
+    }
+    const bool reaches = midiBusReaches(node, -1, node.chain.size());
+    node.postJoins = plays && reaches && !node.postReached;
+    node.postReached = reaches;
+}
+
+// A note that a plug-in ahead of `st` made and still holds, for a stage that joins.
+void tellMade(Node& node, Stage& st, std::size_t k) SUPPLE_RT {
+    for (std::size_t q = 0; q < node.midiBusStages.size(); ++q) {
+        if (!midiBusReaches(node, static_cast<int>(q), k)) continue;
+        const Stage& from = node.chain[static_cast<std::size_t>(node.midiBusStages[q])];
+        for (std::size_t slot = 0; slot < from.busHeld.size(); ++slot) {
+            const BusVoice& v = from.busHeld[slot];
+            const std::int32_t id = from.busBase + static_cast<std::int32_t>(slot);
+            if (!v.high ||
+                std::any_of(node.midiBus.begin(), node.midiBus.end(),
+                            [&](const BusEvent& b) {
+                                return b.event.kind == host::Event::Kind::NoteOn &&
+                                       b.event.noteId == id;
+                            }) ||
+                std::any_of(st.voices.begin(), st.voices.end(), [&](const HeldVoice& h) {
+                    return h.sourceId == kBusNoteBase + id && !h.release;
+                }))
+                continue;
+            if (st.blockEvents.size() == st.blockEvents.capacity()) {
+                ++st.voiceDropped;
+                return;
+            }
+            st.blockEvents.push_back(noteEvent(host::Event::Kind::NoteOn, 0, v.port, v.channel,
+                                               v.key, kBusNoteBase + id, v.velocity));
+            if (!st.turns.notes.empty()) st.turns.bus.push_back(-1);
+        }
+    }
+}
+
+}  // namespace
+
+bool beginMidiBus(Node& node, const void* self, bool plays) SUPPLE_RT {
     for (const int index : node.midiBusStages) {
         Stage& st = node.chain[static_cast<std::size_t>(index)];
         // On the bus: it will run (a bypassed or quarantined plug-in passes the
@@ -76,8 +142,11 @@ bool beginMidiBus(Node& node, const void* self) SUPPLE_RT {
                           st.instance->processFault() == host::Instance::ProcessFault::None;
         if (!live)
             for (auto& v : st.busHeld) v.high = false;
+        // Back on the bus, it makes the notes anew that it made for nobody.
+        if (plays && live && !st.busLive && st.told == st.instance) st.instance->reset();
         st.busLive = live;
     }
+    findJoined(node, self, plays);
     const bool target =
         node.noteTarget < 0 || midiBusReaches(node, -1, static_cast<std::size_t>(node.noteTarget));
     for (std::size_t k = 0; k < node.chain.size(); ++k) {
@@ -142,10 +211,12 @@ void feedMidiBus(Node& node, Stage& st, std::size_t k) SUPPLE_RT {
     if (!node.midiBusOn || !accepts(st)) return;  // instrument mode: the target alone
     const bool isTarget = static_cast<int>(k) == node.noteTarget;
     const std::size_t before = st.blockEvents.size();
+    if (st.joins) tellMade(node, st, k);
     for (const BusEvent& b : node.midiBus) {
         // A take's own note or controller is its instrument's; the note
         // target already hears the pre-FX stream under its own ids.
         if (!b.stages || (isTarget && b.part < 0)) continue;
+        if (streamHolds(b.event) && !st.joins) continue;
         if (st.blockEvents.size() == st.blockEvents.capacity()) {
             ++st.voiceDropped;
             break;
@@ -304,7 +375,7 @@ class StageOutput {
             ++st_.voiceDropped;
             return;
         }
-        *free = {true, port, channel, key, noteId};
+        *free = {true, port, channel, key, noteId, std::clamp(velocity, 0.0, 1.0)};
         emit(noteEvent(host::Event::Kind::NoteOn, time, port, channel, key,
                        st_.busBase + static_cast<std::int32_t>(free - st_.busHeld.begin()),
                        std::clamp(velocity, 0.0, 1.0)));
@@ -385,7 +456,11 @@ void finishMidiBus(Node& node) SUPPLE_RT {
         v.high = false;
     }
     for (const BusEvent& b : node.midiBus) {
-        const auto& e = b.event;
+        auto e = b.event;
+        if (streamHolds(e)) {
+            if (!node.postJoins) continue;
+            markChased(e, chasedMark(e));
+        }
         if (e.kind == host::Event::Kind::NoteOn &&
             (!validNoteOnAddress(e.port, e.channel, e.key, e.noteId) || !std::isfinite(e.velocity)))
             continue;

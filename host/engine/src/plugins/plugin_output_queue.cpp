@@ -59,12 +59,11 @@ bool PluginOutputQueue::publish(Plan& p, Side side, bool split, const Block& at)
                 output.planGeneration = p.generation;
                 output.epoch = at.epoch;
                 output.patchSequence = at.patchSequence;
-                std::int64_t place = at.playing ? event.time - st.inputLatency : 0;
-                // What its latency still holds back from before a loop's turn is the loop's end.
-                if (at.playing) place += node.turn.later(at.pos + place);
+                // (What its latency still holds back from before a loop's turn is the loop's end.)
+                const std::int64_t place = at.playing ? event.time - st.inputLatency : 0;
                 output.timelineSample = time::samplesAt(p.startSeconds, p.rate) +
                                         static_cast<std::int64_t>(
-                                            std::llround(p.rateSample(at.pos + place, node.live)));
+                                            std::llround(p.songSample(at.pos + place, node.live)));
                 output.streamSample = at.stream + event.time;
                 output.event = event;
                 output.anticipative = renderer;

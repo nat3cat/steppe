@@ -34,17 +34,25 @@ are as many slots as notes can sound at once: what the items overlap, every key 
 each send's source. The number of notes in the song doesn't matter.
 
 **At one frame, releases come first,** then controllers, then new notes, so that a repeated note isn't cut by its own
-predecessor. The exception is a note that starts and ends at that frame: it keeps its order. All-notes-off ends what sounded
-before it and not what follows.
+predecessor. A sostenuto pedal that came after a note stays behind it and holds it. The exception is a note that starts
+and ends at that frame: it keeps its order. All-notes-off ends what sounded before it and not what follows.
+
+**A key's pressure belongs to a note:** the last one of its key that has begun by then. One written where a note starts
+is sent after that start, since an instrument has no use for the pressure of a key that isn't down. Where the note
+sounds another key than written, because its take [follows](launcher.md#following-the-harmony), the pressure goes there
+too, also after an edit of the harmony, under which a held note keeps its key. One without a note is left out.
+`midi.edit` takes it along with a note it moves. What is played live goes by its order, and where a recording or a MIDI
+file has a pressure, the end of its note and the next note of the key within one tick, the pressure moves a tick ahead
+of that note.
 
 **When a track stops hearing its device** (disarmed, no longer monitored, another device or channel), only that device's
 notes end. What items and sends play goes on.
 
 ## Starting in the middle
 
-Playing, rendering, a seek, a loop's wrap, a launched track that goes back to the arrangement and a strip that leaves its
-freeze all begin somewhere in a stream. **They begin with what the stream's past still holds there**, so a pad that began
-earlier sounds, with the right bend and pedal. Nothing was before a start at the song's beginning, so it brings nothing.
+Playing, rendering, a seek, a loop's wrap and a launched track that goes back to the arrangement all begin somewhere in a
+stream. **They begin with what the stream's past still holds there**, so a pad that began earlier sounds, with the right
+bend and pedal. Nothing was before a start at the song's beginning, so it brings nothing.
 
 On the start's first frame, after what ends there and before what plays there:
 
@@ -57,20 +65,26 @@ On the start's first frame, after what ends there and before what plays there:
 - **It is the arrangement's or the clip's own past**, not what was heard: a clip by its [phase](launcher.md#what-a-track-plays),
   with the controllers of its previous pass, a take with its own instrument for that instrument, a rack's Notes module for
   the track it follows. A clip that is launched starts at its beginning and leaves the controllers as they are.
-- **Where the instrument plays on** (a wrap, a return, a stopped track), the bend, pressure, modulation, expression and
-  pedals that the stream has moved, and that nothing sets before that place, go back to rest. A pedal held at the loop's
-  end is so not held for good. At a play or a seek the plug-ins are reset, and so are a device's
-  [controllers](#to-a-device).
+- **Where the instrument plays on** (a wrap, a return, a stopped track), the controllers that have a rest
+  (`RestingControllers`: bend, pressure, modulation, breath, expression and the pedals), that the stream has moved and
+  that nothing sets before that place, go back to it. A pedal held at the loop's end is so not held for good. At a play
+  or a seek the plug-ins are reset, and so are a device's [controllers](#to-a-device).
 - **A track that waits for another's [latency](engine.md#latency-compensation)** begins that much earlier in the song, so
   its instrument has already sounded that long when the start is heard.
 - **Not brought:** system exclusive messages, single steps (increment, decrement, portamento control), notes that only the
   sustain pedal keeps, and the sound a note had made by then: an instrument starts it with its attack.
-- **An edit is no start.** A note that is drawn under the playhead of a running strip sounds the next time it is reached.
+- **An edit strikes no notes.** A note that is drawn under the playhead of a running strip sounds the next time it is
+  reached. One that sounds goes on to where it ends now, and if that is behind the playhead, or the note is gone, it ends
+  at once. The controllers follow too: a pedal, a wheel or a sound that the edit has changed behind the playhead goes to
+  where the song has it now, and what the song no longer moves goes to its rest (`StreamPast::mend`). The ones that stay
+  aren't sent again, since some instruments load a sound anew. What has no rest and is no longer set, a volume or a
+  parameter, stays where it was.
 - A device that wasn't [reset](#to-a-device) and still sounds a note isn't struck again: the note goes on to its own end.
 
 The past isn't played again. An index built with the plan finds each controller's last value and the held notes in about as
 many steps as their number, however long the song before is. A plan holds room for what the fullest place holds.
-`host/engine/tests/playback/test_chase.cpp` compares it with a receiver that heard everything from the start.
+`host/engine/tests/playback/test_chase.cpp` compares it with a receiver that heard everything from the start, and
+`test_edited_controllers.cpp` beside it an edited song that plays with a render of it.
 
 ## The edges of an item
 
@@ -78,35 +92,52 @@ An item that was cut, moved or put into a comp plays a part of its source, and t
 part as its notes do (`placeControls`):
 
 - **It begins with what its source has moved before it**: each controller's last value, a program with its bank. Notes
-  that are held there are struck.
+  that are held there are struck, and then have the last pressure on their keys and the sostenuto pedal that caught them.
 - **It ends with letting go of what its source would let go of later**, a pedal, a bend or a pressure whose way back was
   cut off, so that it doesn't hold what plays next. What the source itself leaves away from rest stays, since it may be
   meant for the next item.
 - **Where two items meet, only what differs is sent** (`joinEdges`). The pieces of an item that was split play as it did,
   under one pedal and with one program change. An item doesn't let go of what another has moved since.
 
-What writes down an item's MIDI (consolidating, baking, export, notation) has these events too. Not brought to an item's
-start are system exclusive messages and the key pressure of a held note. `host/engine/tests/playback/test_item_edges.cpp`
-compares cut items with whole ones.
+What writes down an item's MIDI (consolidating, baking, export, notation) has these events too. System exclusive messages
+are not brought to an item's start. `host/engine/tests/playback/test_item_edges.cpp` compares cut items with whole ones.
+
+### Joining
+
+**A plug-in that begins to hear a stream that plays on is told what the stream holds there**, so it sounds as a render from
+there would. The others have heard it and aren't told again. This is:
+
+- one that replaces another, or that failed and was restarted;
+- one that is put on a running track, comes from another track (it is reset first, so the notes it held there end) or is on a
+  strip that leaves its freeze;
+- one that the track's own notes reach again, since the plug-in that made other notes of them is bypassed or gone.
+
+It is told the controllers and the notes of the song or of the launched clip as at a start (while a clip plays from its
+launch, also what the arrangement had set where the clip began), what the tracks that send to it hold, and the notes that a
+note-making plug-in ahead of it holds. Of what a rack's Note Out plays, it is told the notes and the pressure on them, and
+of a keyboard being played nothing. `host/engine/tests/playback/test_instrument_joins.cpp` compares it with the render.
 
 Before 2.33 an item played only the controllers that lie in it. Opening such a file names the items that begin with a
-controller their track didn't have there, or let go of one that stayed (`warnItemEdges`).
+controller or a pressure on a held key that their track didn't have there, or let go of one that stayed (`warnItemEdges`).
 
 ## Sends
 
 A send goes from a track or a rack's Note Out to a track, a rack's Notes module or a device. It taps the stream before or
 after the effects, filters one channel, moves it to another, and arrives as late as the audio beside it.
 
-- **A muted send ends its notes** and starts those still held when it comes back. A send after the fader also follows its
-  track's mute; volume and pan mean nothing to it.
+- **A muted send ends its notes** and lets go of the pedals and wheels that it moved: they go to rest, or to where a player
+  or another send has them. When it comes back, its target gets what the song holds there, as at a start: controllers, and
+  the notes still held. Pedals and wheels that somebody moves on a keyboard are where they stand by then; any other
+  controller moved there meanwhile is lost. A send after the fader also follows its track's mute; volume and pan mean
+  nothing to it.
 - **A controller stays the song's or the player's on its way,** so that every track it reaches knows what a stop or a
   loop's wrap has to put back (`PlayerControls`). Of a track nobody is heard through, all is the song's.
-- **What goes to rest passes a mute** where the send has moved it before, whether a player lets go of a pedal or a stop
-  puts it back. Otherwise it would stay down for good.
 - **Sends ignore solo,** since muting what plays an instrument would silence the instrument. Soloing a track keeps the
   tracks audible that its MIDI plays.
-- **A changed send starts over:** what it delivered ends, and what its source holds begins again. An unchanged one goes on
-  across an edit, with its notes' new slots ([the engine](engine.md#from-one-plan-to-the-next)).
+- **A new or changed send starts over:** what it delivered ends, and what its source holds begins again, controllers and
+  notes. One that is gone, or goes elsewhere now, lets go of its pedals and wheels as a muted one does. An unchanged one
+  goes on across an edit, with its notes' new slots ([the engine](engine.md#from-one-plan-to-the-next)), also when its
+  target gets another instrument, which [joins](#joining).
 - **MIDI doesn't cross between the executors.** Everything that sends MIDI to a live track is live too
   ([realtime](realtime.md#executors)).
 - Sends can form chains but not circles.
@@ -124,8 +155,10 @@ is `instrument` there is no bus: the note target alone hears MIDI.
 
 - **The bus is made of parts:** the stream, and each note-making plug-in's output. A part reaches a plug-in if it comes
   from before it and nothing between replaces it. When that changes (a bypass, a fault, a switch of mode), what a plug-in
-  still holds of a part that no longer reaches it ends at the start of the block.
-- A bypassed or failed plug-in lets the bus pass, as it does with audio.
+  still holds of a part that no longer reaches it ends at the start of the block, and if the stream reaches it now, it
+  [joins](#joining).
+- A bypassed or failed plug-in lets the bus pass, as it does with audio. One that comes back while the song plays is reset
+  and told what is held, so it makes those notes anew.
 - **If a plug-in's output is lost** (a bridged plug-in was late, or it failed), what it held ends at once and the
   controllers it had moved are reset, since the message that would have done it may be the one that was lost.
 - A plug-in can hold 256 notes on the bus and send 1024 events a block.
@@ -146,15 +179,17 @@ work while no port needs it. Monitoring gets later by as much.
 - On a seek or stop, onsets from the timeline are thrown away, and so are its controllers that have a rest
   (`RestingControllers`). What was played live stays, and so do releases.
 - Where `reset_on_stop` is on, the route then ends its notes, lets go of the sustain pedal and sends all-notes-off on the
-  channels it used. Where it is off, notes of the timeline ring on until their own release; only the end of the
-  engine ends them. A start inside such a note goes on with it. A rack's Note Out ends its notes all the same, since a
-  rack begins afresh.
+  channels it used. Where it is off, notes of the timeline ring on while the song stands. When it plays again, one that
+  is held at that place goes on to its own release, and any other ends there. A rack's Note Out ends its notes at the
+  stop all the same, since a rack begins afresh.
 - **The device's bend, pressure, modulation, expression and pedals end where a plug-in's would:** at rest, or where
   someone who is heard through the port has them. Only what the port was sent away from there is sent back, once for all
   the tracks on a channel. Where `reset_on_stop` is off, the notes that ring on keep theirs until the song starts again,
   unless someone plays on that channel. A volume or a program has no rest and stays.
-- Switching a port off ends its notes with the next block, ahead of everything rendered in advance.
-- Muting a route, its track or its VCA works without a new plan, as on every other send.
+- Switching a port off ends its notes with the next block, ahead of everything rendered in advance, and lets go of its
+  pedals and wheels.
+- Muting a route, its track or its VCA works without a new plan. A route that is muted, heard again, new or gone does at
+  the device what every other [send](#sends) does at its target.
 
 Limits: 256 routes, 65,536 waiting messages, a delay of ten seconds.
 `host/engine/tests/devices/test_hardware_midi.cpp` covers these cases, `host/engine/tests/midi/test_midi_bus.cpp` and `host/engine/tests/rack/test_racks.cpp` the others.

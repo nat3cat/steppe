@@ -332,6 +332,10 @@ class Instance {
     // How many times reset() was called: a host that keeps per-instance state
     // (a rack's plugin module: which notes it sent) sees the plug-in forgot it.
     std::uint32_t resets() const { return resets_.load(std::memory_order_relaxed); }
+    // Whether it may hold notes: a host sets it as it begins to send some, and reset() clears it.
+    // One that then gives the plug-in to another of its streams resets it first.
+    bool mayHoldNotes() const { return mayHoldNotes_.load(std::memory_order_relaxed); }
+    void sendsNotes() SUPPLE_RT { mayHoldNotes_.store(true, std::memory_order_relaxed); }
     // How many times the plug-in may have lost or replaced its parameter
     // modulation: activate(), reset(), setPatch(), loadState() and loadPreset()
     // each count, whether or not they succeed. A host that sends only changed
@@ -491,6 +495,7 @@ class Instance {
     std::uint32_t minFrames_ = 0, maxFrames_ = 0;
     std::vector<float> monoIn_;  // a mono main input's downmix, sized on activation
     std::atomic<ProcessFault> processFault_{ProcessFault::None};
+    std::atomic<bool> mayHoldNotes_{false};
     std::atomic<bool> editsQueued_{false};  // setParam() asks to process
     std::atomic<const void*> owner_{nullptr};
     std::atomic<std::uint32_t> resets_{0}, modulationEpoch_{0};

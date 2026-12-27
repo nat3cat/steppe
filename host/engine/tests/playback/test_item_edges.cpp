@@ -112,6 +112,37 @@ TEST_CASE("an item that begins within its source has the controllers from before
     }
 }
 
+TEST_CASE("an item that begins within held notes has what was done to them") {
+    // Two notes that the sostenuto pedal catches, one key pressed twice, and a pedal that is down.
+    Song song{.notes = {{0, 9000, 0, 60, 100, 0},
+                        {500, 9000, 0, 64, 90, 0},
+                        {600, 1000, 0, 67, 80, 0},
+                        {2880, 4000, 0, 72, 70, 0}},
+              .controls = {{700, ControlKind::PolyPressure, 0, 64, 30},
+                           {900, ControlKind::PolyPressure, 0, 67, 90},
+                           {1000, ControlKind::CC, 0, 66, 127},
+                           {1200, ControlKind::PolyPressure, 0, 64, 55},
+                           {1300, ControlKind::CC, 0, 66, 100},
+                           {8000, ControlKind::PolyPressure, 0, 60, 20},
+                           {8500, ControlKind::CC, 0, 66, 0}}};
+    const auto whole = songSession(song);
+    for (const double cut : {1.0, 2.0, 2.875, 8.5}) {
+        CAPTURE(cut);
+        song.position = song.offset = cut;
+        song.length = 12 - cut;
+        checkAlike(songSession(song), whole, cut / 2);
+    }
+    // One that repeats its source has the pressure of a note that rings into this pass.
+    song = {.notes = {{960, 3840, 0, 60, 100, 0}},
+            .controls = {{2000, ControlKind::PolyPressure, 0, 60, 40}},
+            .source = 4 * 960,
+            .looped = true};
+    const auto looped = songSession(song);
+    song.position = song.offset = 4.5;
+    song.length = 12 - 4.5;
+    checkAlike(songSession(song), looped, 4.5 / 2);
+}
+
 TEST_CASE("an item that was split plays as before") {
     for (unsigned seed = 100; seed < 130; ++seed) {
         CAPTURE(seed);

@@ -21,6 +21,7 @@
 #include "supple/model/follow.h"
 #include "supple/model/note_gain.h"
 #include "supple/model/source_mapping.h"
+#include "supple/model/struck_keys.h"
 
 namespace supple::engine::detail {
 
@@ -47,6 +48,7 @@ host::Event controlEvent(const midi::Control& c) {
             ev.midi[0] = static_cast<std::uint8_t>(0xa0 | ch);
             ev.midi[1] = b7(c.number);
             ev.midi[2] = b7(c.value);
+            ev.key = c.number;
             break;
         case midi::ControlKind::PitchBend: {
             const std::int32_t v = std::clamp(c.value, -8192, 8191) + 8192;
@@ -57,6 +59,63 @@ host::Event controlEvent(const midi::Control& c) {
         }
     }
     return ev;
+}
+
+void NoteNames::name(host::Event& e, const NoteOrigin& origin) {
+    if (isKeyPressure(e)) {
+        if (const auto note = last_.find({e.midi[0] & 15, e.key}); note != last_.end())
+            e.noteId = note->second;
+        return;
+    }
+    if (e.kind == host::Event::Kind::Midi || e.noteId < 0) return;
+    const int written = origin.addressKey(e.key);
+    const auto [at, unnamed] = names_.try_emplace(e.noteId, 0);
+    if (unnamed) {
+        std::uint64_t hash = 0xcbf29ce484222325u;
+        for (const std::uint64_t part :
+             {origin.item, origin.take, origin.source, static_cast<std::uint64_t>(origin.tick),
+              static_cast<std::uint64_t>(origin.pass), static_cast<std::uint64_t>(e.channel),
+              static_cast<std::uint64_t>(written)}) {
+            hash = (hash ^ part) * 0x9e3779b97f4a7c15u;
+            hash ^= hash >> 32;
+        }
+        // (Equal strikes count up: they are told apart by their order alone.)
+        auto id = static_cast<std::int32_t>(hash % static_cast<std::uint64_t>(kRoutedNoteBase));
+        while (!taken_.insert(id).second) id = (id + 1) % kRoutedNoteBase;
+        at->second = id;
+    }
+    e.noteId = at->second;
+    if (e.kind == host::Event::Kind::NoteOn) last_[{e.channel, written}] = e.noteId;
+}
+
+midi::Control controlOf(const std::uint8_t (&bytes)[3]) {
+    midi::Control c;
+    c.channel = static_cast<std::uint8_t>(bytes[0] & 0x0f);
+    switch (bytes[0] & 0xf0) {
+        case 0xb0:
+            c.kind = midi::ControlKind::CC;
+            c.number = bytes[1];
+            c.value = bytes[2];
+            break;
+        case 0xc0:
+            c.kind = midi::ControlKind::ProgramChange;
+            c.value = bytes[1];
+            break;
+        case 0xd0:
+            c.kind = midi::ControlKind::ChannelPressure;
+            c.value = bytes[1];
+            break;
+        case 0xa0:
+            c.kind = midi::ControlKind::PolyPressure;
+            c.number = bytes[1];
+            c.value = bytes[2];
+            break;
+        default:  // 0xe0
+            c.kind = midi::ControlKind::PitchBend;
+            c.value = (bytes[2] << 7 | bytes[1]) - 8192;
+            break;
+    }
+    return c;
 }
 
 std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, double startSeconds,
@@ -104,9 +163,16 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
             return sampleAt(itemBeat);
         };
         const bool cut = silenced.cuts(id);
+        // Within what is silenced, in the item's beats.
+        const double silence =
+            cut ? tm.beatAt((double(origin) + (double(silenced.from) + double(silenced.to)) / 2) /
+                            rate) -
+                      startBeat
+                : 0;
         const int reps = looping ? 1 + static_cast<int>(std::floor(
                                            (lengthBeats * rateScale + sourceOffset) / loopBeats))
                                  : 1;
+        model::StruckKeys struck(seq.controls);
         // Include the previous cycle so a note-off that spans the source
         // boundary can end the voice retriggered at the item's start.
         for (int k = looping ? -1 : 0; k < reps; ++k) {
@@ -149,9 +215,11 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
                     a.origin.followed = true;
                 }
                 a.event.velocity = model::noteStrength(n.velocity, gain);
-                const auto strike = [&](std::int64_t first, std::int64_t last) {
+                const double begins = mapping.itemBeat(b0, k, looping);
+                const auto strike = [&](std::int64_t first, std::int64_t last, double beat) {
                     a.sample = first;
                     a.event.noteId = noteId++;
+                    struck.add(n.channel, n.pitch, beat, out.size());
                     out.push_back(a);
                     TimedEvent b = a;
                     b.sourceRow = 0;
@@ -162,12 +230,13 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
                     out.push_back(b);
                 };
                 if (!cut) {
-                    strike(*on, offS);
+                    strike(*on, offS, begins);
                     continue;
                 }
                 // As the two parts of the item that are left would play it.
-                if (*on < silenced.from) strike(*on, std::min(offS, silenced.from));
-                if (offS > silenced.to) strike(std::max(*on, silenced.to), offS);
+                if (*on < silenced.from) strike(*on, std::min(offS, silenced.from), begins);
+                if (offS > silenced.to)
+                    strike(std::max(*on, silenced.to), offS, std::max(begins, silence));
             }
         }
         // Where a recording silences part of the item, the part before leaves its controllers at
@@ -183,7 +252,18 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
                               if (at <= silenced.to) all.hear(c);
                               if (at >= silenced.from && at < silenced.to) return Placed::Within;
                           }
-                          controls.push_back({at, c, id.n, moves});
+                          PlayedControl played{at, c, id.n, moves, moves == Moves::OnNotes};
+                          if (c.kind == midi::ControlKind::PolyPressure) {
+                              played.key = c.number;
+                              if (const auto note = struck.at(c.channel, c.number, beat)) {
+                                  played.control.number =
+                                      static_cast<std::uint8_t>(out[*note].event.key);
+                                  played.withOnset = at == out[*note].sample;
+                              } else if (follows && c.channel != 9) {
+                                  return Placed::Within;  // as written it would press another note
+                              }
+                          }
+                          controls.push_back(played);
                           return Placed::Within;
                       });
         if (cut) {
@@ -199,13 +279,16 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
         TimedEvent ev;
         ev.sample = c.at;
         ev.event = controlEvent(c.control);
+        if (c.key >= 0) ev.event.key = c.key;
         ev.origin.item = c.item;
+        ev.withOnset = c.withOnset;
         out.push_back(ev);
     }
-    // At one sample, releases come first and strikes last.
+    // At one sample, releases come first and strikes last, but for the pressures of their notes.
     const auto rank = [](const TimedEvent& ev) {
         return ev.event.kind == host::Event::Kind::NoteOff  ? 0
                : ev.event.kind == host::Event::Kind::NoteOn ? 2
+               : ev.withOnset                               ? 3
                                                             : 1;
     };
     std::stable_sort(out.begin(), out.end(), [&](const TimedEvent& a, const TimedEvent& b) {
@@ -259,17 +342,19 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
         std::vector<Id> ownInstrument;
         for (TakeChain& tc : n.takeChains) {
             if (tc.noteTarget >= 0) {
-                ownInstrument.push_back(tc.item);
                 // A clip's chain takes its player's notes (compileClipPlayers).
-                if (!tc.clipChain)
+                if (!tc.clipChain) {
+                    ownInstrument.push_back(tc.item);
                     tc.events =
                         itemEvents(s, {&tc.item, 1}, p.startSeconds, p.rate, p.silenced, true);
+                }
                 // Its input runs the chain's latency ahead. (Notes before the
                 // song's start are due at once at the first frame: the locate
                 // there takes them, locateTakes and rateEvents.)
                 const std::int64_t ahead = n.itemShift - tc.latency;
                 for (auto& ev : tc.events) ev.sample += ahead;
                 tc.chase = chaseIndexOf(tc.events);
+                tc.past.reserve(tc.chase.most());
                 tc.nextEvent = streamOf(tc).cursorAt(double(std::min<std::int64_t>(0, ahead)));
             }
             // Reserve every block's events (processing never allocates): notes
@@ -311,6 +396,7 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
             if (tc.clipChain && tc.player >= 0 && tc.noteTarget >= 0) {
                 Stage& st = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
                 const ClipPlayer& pl = n.players[static_cast<std::size_t>(tc.player)];
+                tc.past.reserve(2 * pl.chase.most());
                 st.blockEvents.reserve(st.blockEvents.capacity() + 2 * n.clipWindow +
                                        st.voices.capacity() + 2 +
                                        reserveStarts(tc.chasing, tc.chase, {&pl, 1}));

@@ -97,11 +97,19 @@ TEST_CASE("music part: following changes the key from pass to pass and leaves dr
     r.run("key.set", R"({"at":0,"tonic":"C","scale":"major"})");
     r.run("key.set", R"({"at":4,"tonic":"D","scale":"major"})");
     r.run("music.write", R"x({"track":"tr_1","source":"note(0,60,1) note(2,36,.25,95,10)"})x");
+    r.run("midi.edit", R"({"item":"it_1","ops":[
+        {"op":"poly_pressure.set","pitch":60,"points":[{"beat":0.5,"value":70}]},
+        {"op":"poly_pressure.set","pitch":36,"channel":10,"points":[{"beat":2,"value":50}]}]})");
     r.run("take.set", R"({"take":"tk_1","context":"1: key C major ~:w","follow":"key"})");
     r.run("item.set", R"({"item":"it_1","length":8,"loop":true})");
-    auto res =
-        r.run("music.write", R"x({"part":"it_1","new_track":true,"source":"note(part())"})x");
-    auto notes = r.run("midi.notes", R"({"item":"it_2"})")["notes"];
+    auto res = r.run("music.write", R"x({"part":"it_1","new_track":true,
+        "source":"note(part()) midi_control(part_controls())"})x");
+    auto written = r.run("midi.notes", R"({"item":"it_2","poly_pressure":true})");
+    std::vector<std::int64_t> pressed;  // with the notes, pass by pass
+    for (const auto& point : written["poly_pressure"].asArray())
+        pressed.push_back(point.find("pitch")->asInt());
+    CHECK(pressed == std::vector<std::int64_t>{60, 36, 62, 36});
+    auto notes = written["notes"];
     REQUIRE(notes.size() == 4);
     for (size_t i = 0; i < 4; ++i)
         CHECK(notes.at(i).find("pitch")->asInt() == std::array<int, 4>{60, 36, 62, 36}[i]);

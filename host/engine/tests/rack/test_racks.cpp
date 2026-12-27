@@ -3159,7 +3159,7 @@ TEST_CASE("MIDI sends: a relay chain's reservations grow by each hop, not twice"
     CAPTURE(queue);
     CHECK(capacity[6] - capacity[5] < 3 * (capacity[1] - capacity[0]));
     CHECK(queue[5] - queue[4] < 3 * (queue[1] - queue[0]));
-    CHECK(capacity[6] < 2000);  // 1767; doubling per hop made it 18063
+    CHECK(capacity[6] < 3000);  // 2631; doubling per hop made it 18063
     // And nothing is dropped: the last hop carries every source event.
     std::size_t sent = 0, received = 0;
     for (std::int64_t pos = 0; pos < 48000 * 4; pos += 512) {
@@ -3536,11 +3536,23 @@ TEST_CASE("MIDI bus: held notes survive plan swaps; a removed or bypassed plug-i
           doctest::description("rt")) {
     namespace d = supple::engine::detail;
     std::string change;
-    SUBCASE("unchanged") { change = "rename"; }
+    // What each instrument plays afterwards: the echo's 67, or the timeline's own 60, which it
+    // comes to hear again where the echo no longer replaces it.
+    std::vector<int> own{60}, sent{60};
+    SUBCASE("unchanged") {
+        change = "rename";
+        own = sent = {67};
+    }
     SUBCASE("removed") { change = "remove"; }
     SUBCASE("bypassed") { change = "bypass"; }
-    SUBCASE("merge") { change = "merge"; }
-    SUBCASE("instrument mode") { change = "instrument"; }
+    SUBCASE("merge") {
+        change = "merge";
+        own = sent = {67, 60};
+    }
+    SUBCASE("instrument mode") {
+        change = "instrument";
+        own = {};
+    }
     SUBCASE("removed between instruments") { change = "layered"; }
     model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id source = addChannel(t), target = addChannel(t);
@@ -3615,22 +3627,18 @@ TEST_CASE("MIDI bus: held notes survive plan swaps; a removed or bypassed plug-i
     d::locate(next, pos, false);
     plan = std::move(next);
     for (int b = 0; b < 4; ++b, pos += 512) REQUIRE(d::processBlock(plan, pos, 512));
-    if (change == "rename" || change == "merge") {
-        // Carried: still sounding, under the same id, never retriggered.
-        CHECK(keys(source) == std::vector<int>{67});
+    CHECK(keys(source) == own);
+    CHECK(keys(target) == sent);
+    CHECK((peak(source) > 0.01f) == !own.empty());
+    CHECK(peak(target) > 0.01f);
+    // Carried: still sounding, under the same id, never retriggered.
+    if (change == "rename" || change == "merge")
         CHECK(node(source).chain.back().voices.front().noteId == heldId);
-        CHECK(keys(target) == std::vector<int>{67});
-        CHECK(peak(source) > 0.01f);
-        CHECK(peak(target) > 0.01f);
-    } else {
-        // Its notes end, here and downstream: nothing hangs. (Layered, the
-        // first synth still plays the timeline's note.)
-        CHECK(keys(source).empty());
-        CHECK(keys(target).empty());
-        if (change != "layered") CHECK(peak(source) == 0.0f);
-        CHECK(peak(target) == 0.0f);
-        for (const auto& v : node(source).midiPostHeld) CHECK_FALSE(v.high);
-    }
+    // Past the note's end nothing hangs, here or downstream.
+    for (; pos < 96000 + 512; pos += 512) REQUIRE(d::processBlock(plan, pos, 512));
+    CHECK(keys(source).empty());
+    CHECK(keys(target).empty());
+    for (const auto& v : node(source).midiPostHeld) CHECK_FALSE(v.high);
     for (auto* instance : started) instance->stopProcessing();
 }
 
@@ -3998,15 +4006,17 @@ TEST_CASE("rack sends: the rack's executor owns its sends' automation cursors") 
     const auto volume = send->autoVolume.cursor, mute = send->autoMute.cursor;
     REQUIRE(volume > 0);
     REQUIRE(mute > 0);
-    supple::engine::detail::wrapTo(plan, 0,
+    const supple::engine::LoopRange loop{0, 48000 / 4, true};
+    supple::engine::detail::passOn(plan, loop, loop.end - 128, 128,
                                    supple::engine::NodeClass::Live);  // the callback's loop wrap
     CHECK(send->autoVolume.cursor == volume);
     CHECK(send->autoMute.cursor == mute);
     supple::engine::detail::locateClass(plan, 0, true);  // the callback's seek
     CHECK(send->autoVolume.cursor == volume);
     CHECK(send->autoMute.cursor == mute);
-    supple::engine::detail::wrapTo(
-        plan, 0, supple::engine::NodeClass::Rendered);  // the renderer's: the owner resets them
+    supple::engine::detail::passOn(plan, loop, loop.end - 128, 128,
+                                   supple::engine::NodeClass::Rendered);  // the renderer's
+    REQUIRE(supple::engine::detail::processBlock(plan, 0, 128));
     CHECK(send->autoVolume.cursor == 0);
     CHECK(send->autoMute.cursor == 0);
 }

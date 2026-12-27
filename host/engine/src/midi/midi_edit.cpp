@@ -8,8 +8,10 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <tuple>
 
 #include "commands/command_helpers.h"
+#include "supple/model/struck_keys.h"
 
 namespace supple::engine::detail {
 namespace {
@@ -31,7 +33,10 @@ NoteEditor::NoteEditor(const model::Session& s, const MidiTarget& target)
       original_(sequence_.notes.size()),
       minLength_(std::max<std::int64_t>(1, sequence_.ppq / 64)) {
     notes_.reserve(original_);
-    for (const midi::Note& n : sequence_.notes) notes_.push_back({n});
+    for (const midi::Note& n : sequence_.notes) {
+        notes_.push_back({n});
+        places_.push_back(placeOf(n));
+    }
 }
 
 Result<NoteEditor> NoteEditor::open(const model::Session& s, const MidiTarget& target) {
@@ -86,6 +91,7 @@ Status NoteEditor::apply(const MidiOp& op, const std::string& path) {
 }
 
 NoteEditor::Edited NoteEditor::finish() && {
+    carryPressures();
     Edited out;
     midi::Sequence& seq = out.sequence = std::move(sequence_);
     seq.notes.clear();
@@ -205,6 +211,7 @@ Status NoteEditor::add() {
         if (!turns) return std::move(turns).error();
         for (const midi::Turn& t : *turns) SUPPLE_TRY(setTurn(n, t, false, "turns"));
     }
+    places_.push_back(placeOf(n));
     notes_.push_back({std::move(n), true, true});
     return {};
 }
@@ -232,7 +239,7 @@ Status NoteEditor::move() {
         note.start += ticks;
         note.pitch = static_cast<std::uint8_t>(note.pitch + semitones);
         SUPPLE_TRY(checkNote(note, "beats"));
-        n->touched = true;
+        n->touched = moved_ = true;
     }
     return {};
 }
@@ -240,6 +247,7 @@ Status NoteEditor::move() {
 Status NoteEditor::resize() {
     auto selected = selection();
     if (!selected) return std::move(selected).error();
+    carryPressures();
     for (Note* n : *selected) {
         midi::Note& note = n->note;
         if (op_->startDelta) {
@@ -253,6 +261,8 @@ Status NoteEditor::resize() {
         if (op_->length) note.length = std::max(minLength_, ticksIn(*op_->length));
         SUPPLE_TRY(checkNote(note, "length"));
         n->touched = true;
+        // An edge moves, not what the finger did.
+        places_[static_cast<std::size_t>(n - notes_.data())] = placeOf(note);
     }
     return {};
 }
@@ -277,7 +287,7 @@ Status NoteEditor::quantize() {
     if (!selected) return std::move(selected).error();
     for (Note* n : *selected) {
         SUPPLE_TRY(quantizeNote(n->note));
-        n->touched = true;
+        n->touched = moved_ = true;
     }
     return {};
 }
@@ -481,12 +491,43 @@ Status NoteEditor::repitch() {
                                     : "leave the note out of notes, or snap in another mode");
         if (*pitch == was) continue;
         n->note.pitch = static_cast<std::uint8_t>(*pitch);
-        n->touched = true;
+        n->touched = moved_ = true;
     }
     return {};
 }
 
 // --- controllers ---------------------------------------------------------------------
+
+void NoteEditor::carryPressures() {
+    if (!moved_) return;
+    moved_ = false;
+    auto& controls = sequence_.controls;
+    model::StruckKeys struck(controls);
+    if (struck) {
+        for (std::size_t i = 0; i < notes_.size(); ++i)
+            struck.add(notes_[i].note.channel, places_[i].pitch,
+                       static_cast<double>(places_[i].start), i);
+        std::vector<midi::Control> carried;
+        std::set<std::tuple<std::int64_t, int, int>> taken;
+        std::erase_if(controls, [&](const midi::Control& c) {
+            if (c.kind != midi::ControlKind::PolyPressure) return false;
+            const auto i = struck.at(c.channel, c.number, static_cast<double>(c.tick));
+            if (!i || !notes_[*i].alive || c.tick > places_[*i].end) return false;
+            const midi::Note& note = notes_[*i].note;
+            const std::int64_t tick = c.tick + note.start - places_[*i].start;
+            if (tick == c.tick && note.pitch == c.number) return false;
+            carried.push_back({tick, c.kind, c.channel, note.pitch, c.value});
+            taken.emplace(tick, c.channel, note.pitch);
+            return true;
+        });
+        std::erase_if(controls, [&](const midi::Control& c) {
+            return c.kind == midi::ControlKind::PolyPressure &&
+                   taken.contains({c.tick, c.channel, c.number});
+        });
+        controls.insert(controls.end(), carried.begin(), carried.end());
+    }
+    for (std::size_t i = 0; i < notes_.size(); ++i) places_[i] = placeOf(notes_[i].note);
+}
 
 namespace {
 // The controllers an operation addresses. cc.clear without a channel spans all
@@ -509,6 +550,7 @@ Lane laneOf(const MidiOp& op) {
 }  // namespace
 
 Status NoteEditor::setLane() {
+    carryPressures();
     const MidiOp& op = *op_;
     if (op.op == OpKind::PolySet) {
         SUPPLE_TRY(checkPressure());
@@ -539,6 +581,7 @@ Status NoteEditor::setLane() {
 }
 
 Status NoteEditor::clearLane() {
+    carryPressures();
     const MidiOp& op = *op_;
     if (op.op == OpKind::PolyClear)
         SUPPLE_TRY(checkPressure());

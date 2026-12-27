@@ -65,8 +65,9 @@ double frameAt(const Clip& clip, double at) SUPPLE_RT {
 }
 
 // The items of a track that sound at a frame and did before it: what begins or ends just there
-// does so in any plan. `clock`: the song's, null without a playrate.
-Sounding collect(Node& n, const PlayrateTimeline* clock, std::int64_t pos) SUPPLE_RT {
+// does so in any plan. The song is where `p` has it for that class.
+Sounding collect(Node& n, const Plan& p, bool live, std::int64_t pos) SUPPLE_RT {
+    const PlayrateTimeline* const clock = p.rateEnabled ? p.timelines[live ? 1 : 0].get() : nullptr;
     std::size_t count = 0;
     const auto add = [&](const SoundingItem& item) SUPPLE_RT {
         if (item.left != 0 || item.right != 0) n.sounding[count++] = item;
@@ -75,7 +76,7 @@ Sounding collect(Node& n, const PlayrateTimeline* clock, std::int64_t pos) SUPPL
     const auto into = [&](std::int64_t start, std::int64_t shift) SUPPLE_RT {
         return clock ? clock->absolutePosition(pos - shift) - clock->origin() -
                            static_cast<double>(start - shift)
-                     : static_cast<double>(pos - start);
+                     : static_cast<double>(p.clockAt(pos, shift, live) - start);
     };
     const auto sounds = [](double at, std::int64_t length)
                             SUPPLE_RT { return at >= 1 && at < static_cast<double>(length); };
@@ -147,11 +148,9 @@ void smoothItemChanges(Plan& from, Plan& to, NodeClass toClass, NodeClass fromCl
     if ((from.rateEnabled && !to.rateEnabled) || (to.rateEnabled && to.rateSeekSequence != 0) ||
         from.awaitsMedia || to.awaitsMedia)
         return;
-    // From a playrate to another they share a clock; the first begins one, at a frame of its own.
+    // The song goes on where the old plan had it. The first playrate begins a clock, at a frame of
+    // its own.
     const bool begins = to.rateEnabled && !from.rateEnabled;
-    const auto clockOf = [](const Plan& p, const Node& n) SUPPLE_RT {
-        return p.rateEnabled ? p.timelines[n.live ? 1 : 0].get() : nullptr;
-    };
     for (Node& n : to.nodes) {
         if (!inClass(toClass, n.live) || n.rack || n.frozenAudio) continue;
         Node* const old = findNode(from, n.id);
@@ -162,10 +161,12 @@ void smoothItemChanges(Plan& from, Plan& to, NodeClass toClass, NodeClass fromCl
             continue;
         bool changes = old && launchedChanges(*old, n);
         if (!changes && arranged(n)) {
-            const auto* clock = clockOf(from, old ? *old : n);
+            const bool live = old                           ? old->live
+                              : fromClass == NodeClass::All ? n.live
+                                                            : fromClass == NodeClass::Live;
             changes = differs(
-                old ? collect(*old, clock, pos) : Sounding{},
-                begins ? collect(n, clockOf(to, n), to.rateHandDevice) : collect(n, clock, pos));
+                old ? collect(*old, from, live, pos) : Sounding{},
+                begins ? collect(n, to, n.live, to.rateHandDevice) : collect(n, from, live, pos));
         }
         if (changes)
             for (RestartTail& tail : n.itemSteps) tail.restart(to.rate, true);

@@ -1428,7 +1428,7 @@ TEST_CASE("retained timeline notes are released at a loop after adoption") {
         std::find_if(next.nodes.begin(), next.nodes.end(), [&](auto& n) { return n.id == tr; });
     REQUIRE(node != next.nodes.end());
     CHECK(node->held[69] == 1);
-    detail::wrapTo(next, 0, NodeClass::All);
+    REQUIRE(detail::passOn(next, {0, 128, true}, 0, 128, NodeClass::All) == 0);
     REQUIRE(detail::processBlock(next, 0, 128));
     CHECK(node->held[69] == 1);  // off for the retained voice, then the new loop's on
     CHECK(node->chain[static_cast<std::size_t>(node->noteTarget)].blockEvents.size() >= 2);
@@ -1819,7 +1819,7 @@ TEST_CASE("a latency change after a take's early loop wrap takes only the loop's
         REQUIRE(detail::processBlock(next, pos, 32, true, &loop));
         count(takeOf(next));
     }
-    detail::wrapTo(next, 24000, NodeClass::All);
+    REQUIRE(detail::passOn(next, loop, 48000 - 32, 32, NodeClass::All) == 24000);
     for (std::int64_t pos = 24000; pos < 24000 + 128; pos += 32) {
         REQUIRE(detail::processBlock(next, pos, 32, true, &loop));
         count(takeOf(next));
@@ -1943,7 +1943,7 @@ TEST_CASE("voice tracking overflow drops onsets before DSP and keeps loop releas
     CHECK(stage.voiceDropped == 1);
     CHECK(std::count_if(stage.blockEvents.begin(), stage.blockEvents.end(),
                         [](const auto& e) { return e.kind == host::Event::Kind::NoteOn; }) == 4096);
-    detail::wrapTo(plan, 0, NodeClass::All);
+    REQUIRE(detail::passOn(plan, {0, 4096, true}, 0, 4096, NodeClass::All) == 0);
     REQUIRE(detail::processBlock(plan, 0, 4096));
     CHECK(stage.voices.size() == 4096);
     CHECK(stage.voiceDropped == 2);

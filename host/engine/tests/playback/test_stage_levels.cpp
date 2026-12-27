@@ -306,8 +306,9 @@ TEST_CASE("levels: a take's effect starts every pass as it started the first" *
     // An item that a loop comes back to: its effect goes from dry to wet, in and out of its bypass
     // or up in its own gain over it, and ends elsewhere than it starts. The loop starts before the
     // item, with it or in the middle of it, or ends in it too. With latency, its own or that of an
-    // effect after it, the effect is there before the song is.
-    enum class Late { No, Itself, Next };
+    // effect after it, the effect is there before the song is; where another track has it, the
+    // item's waits, and begins its passes that much after the song.
+    enum class Late { No, Itself, Next, Waits, WaitsAhead };
     const engine_fixture::ProcessTempDir folder("supple-take-levels-", true);
     audio::AudioData constant;
     constant.sampleRate = 48000;
@@ -326,7 +327,10 @@ TEST_CASE("levels: a take's effect starts every pass as it started the first" *
         take.source = t.create(model::MediaSource{"constant.wav", "", "wav", 48000, 2, 48000});
         const Id fx = t.create(gain(-12, late == Late::Itself));
         take.chain = {fx};
-        if (late == Late::Next) take.chain.push_back(t.create(gain(0, true)));
+        if (late == Late::Next || late == Late::WaitsAhead)
+            take.chain.push_back(t.create(gain(0, true)));
+        if (late == Late::Waits || late == Late::WaitsAhead)
+            engine_fixture::addFx(t, engine_fixture::addChannel(t), gain(0, true));
         model::Item item;
         item.track = track;
         item.timebase = model::ItemTimebase::Time;
@@ -387,7 +391,8 @@ TEST_CASE("levels: a take's effect starts every pass as it started the first" *
                     // An envelope reaches the plug-in in steps of 32 frames, which are not in the
                     // same places of a pass ahead of the song.
                     const double step = param == own ? 5e-4 : 0;
-                    for (const Late late : {Late::Itself, Late::Next}) {
+                    for (const Late late :
+                         {Late::Itself, Late::Next, Late::Waits, Late::WaitsAhead}) {
                         // The effect sets its own gain where its sound leaves it, so with latency
                         // it is too early in every pass.
                         if (param == own && late == Late::Itself) continue;
@@ -397,8 +402,11 @@ TEST_CASE("levels: a take's effect starts every pass as it started the first" *
                             for (const std::size_t k : {0u, 1u, 2u}) {
                                 CAPTURE(k);
                                 // Where it starts with the song, nothing makes up for its
-                                // latency.
-                                const std::size_t gap = k == 0 && start > 0 ? kLatency : 0;
+                                // latency. What waits comes to the start from before it, and
+                                // glides where the envelope has a step there.
+                                const std::size_t gap = k > 0 || start == 0   ? 0
+                                                        : late == Late::Waits ? std::size_t(kFade)
+                                                                              : kLatency;
                                 const std::size_t from = k * pass + gap;
                                 const std::vector<float> want(
                                     plain[c].begin() + std::ptrdiff_t(from), plain[c].end());

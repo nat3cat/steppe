@@ -802,6 +802,12 @@ TEST_CASE_FIXTURE(PreviewRig, "midi preview: a clip window uses the roll's beats
     CHECK(r["start_beat"].asDouble() == doctest::Approx(.375));
     CHECK_FALSE(r.find("pass"));
     checkExcerpt(full, hear(a), 3000, 9000);
+    // A window that begins inside the note strikes it there.
+    run("clip.set", R"({"clip":"cl_1","loop":{"on":true,"start":1.25,"length":1}})");
+    a = select(clip, {1}, "mm");
+    r = run("midi.preview", a);
+    CHECK(r["start_beat"].asDouble() == 0);
+    CHECK(peakOf(hear(a)) > .01);
 }
 
 TEST_CASE_FIXTURE(PreviewRig, "midi preview: trim either way under a moving clock") {

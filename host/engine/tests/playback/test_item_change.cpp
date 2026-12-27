@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
@@ -411,5 +412,77 @@ TEST_CASE("a freeze under the playhead, an edit of it and its end make no step" 
             for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
                 step = std::max(step, std::fabs(out[i] - out[i - 1]));
             CHECK(step < 0.5 * 1.6 / 144);
+        }
+}
+
+TEST_CASE("an edit makes no step where the end of a loop's pass is still to be heard" *
+          doctest::description("rt")) {
+    // The song goes back after a second. The track is heard that much later than the transport for
+    // another's effects, so an edit in the first blocks of the second pass meets the first one's
+    // last item. The tone begins and ends at 0 in each pass, also half a period later.
+    constexpr std::int64_t kWait = 20 * 64;
+    const auto tone = [](double at) { return 0.25 * std::sin(8 * std::numbers::pi * at); };
+    struct Edit {
+        const char *command, *args;
+        bool heard = true, silences = false;
+    };
+    const Edit edits[] = {
+        {"track.set", R"({"track": "tr_1", "name": "Voice"})", false},
+        {"item.set", R"({"item": "it_2", "mute": true})", true, true},
+        {"item.remove", R"({"item": "it_2"})", true, true},
+        {"take.set", R"({"take": "tk_2", "start_offset": 0.125})"},
+        {"transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": false})"},
+    };
+    const auto played = [&](const EngineOptions& options, const Edit* edit, std::int64_t at,
+                            bool plugins) {
+        Playing f;
+        f.run("track.add", "{}");
+        f.run("track.add", "{}");
+        f.add("tr_1", 0, tone, "tone.wav");
+        if (plugins) f.run("fx.add", R"({"take": "tk_1", "plugin": "Test Gain"})");
+        f.run("item.split", R"({"item": "it_1", "at": 3.5})");
+        f.run("item.split", R"({"item": "it_2", "at": 4})");
+        f.run("item.remove", R"({"item": "it_3"})");
+        for (int i = 0; i < 20; ++i)
+            f.run("fx.add", R"({"track": "tr_2", "plugin": "com.suppleaudio.test.gain", "patch":
+                {"schema": "supple.test-gain-patch/1.0", "params": {"latency": "short"}}})");
+        f.play(options);
+        f.run("transport.loop", R"({"start_seconds": 0, "end_seconds": 2})");
+        f.run("transport.seek", R"({"beat": 2})");
+        f.to(at);
+        if (edit) {
+            f.run(edit->command, edit->args);
+            f.settle();
+        }
+        f.to(3 * kSecond + kWait);
+        return f.stop();
+    };
+    for (const bool plugins : {false, true})
+        for (const EngineOptions& options : kExecutors) {
+            const auto plain = played(options, nullptr, kSecond, plugins);
+            REQUIRE(plain.size() >= std::size_t(3 * kSecond + kWait));
+            for (const std::int64_t i : {kSecond, kSecond + 2 * kWait}) {
+                const double at = double(i - kWait) / kSecond + 1;
+                CHECK(std::fabs(double(plain[std::size_t(i)]) - tone(at)) < 1e-3);
+            }
+            // What is rendered ahead is so by up to 9600 frames.
+            const std::int64_t first = kSecond - (options.anticipative ? 9600 : 0);
+            for (std::int64_t at = first; at < first + kWait; at += 2 * kBlock)
+                for (const Edit& edit : edits) {
+                    INFO(std::string(edit.command)
+                         << " " << std::string(edit.args) << " at " << at << ", plug-ins "
+                         << plugins << ", anticipative " << options.anticipative << ", workers "
+                         << options.workers);
+                    const auto out = played(options, &edit, at, plugins);
+                    if (!edit.heard) {
+                        CHECK((out == plain));
+                        continue;
+                    }
+                    float step = 0;
+                    for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                        step = std::max(step, std::fabs(out[i] - out[i - 1]));
+                    CHECK(step < 0.5 * 1.6 / 144);
+                    if (edit.silences) CHECK(out.at(std::size_t(3 * kSecond + kWait - 1)) == 0);
+                }
         }
 }

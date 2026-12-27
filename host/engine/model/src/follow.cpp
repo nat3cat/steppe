@@ -9,6 +9,7 @@
 
 #include "supple/json/write.h"
 #include "supple/model/source_mapping.h"
+#include "supple/model/struck_keys.h"
 
 namespace supple::model {
 namespace {
@@ -47,14 +48,13 @@ bool validPeriod(const std::optional<double>& period) {
     return !period || (std::isfinite(*period) && *period >= kMinContextPeriod);
 }
 
-// `beat` in [0, period), a beat within the slack below the period reading as 0.
-double wrapped(double beat, double period) {
+}  // namespace
+
+double wrappedBeat(double beat, double period) {
     double u = beat - period * std::floor(beat / period);
     if (period - u <= kPlaceSlack || u < 0) u = 0;
     return u;
 }
-
-}  // namespace
 
 const ContextPoint* contextKeyPointAt(std::span<const ContextPoint> points, double contextBeat) {
     return held(points, ContextType::Key, contextBeat);
@@ -250,7 +250,7 @@ std::vector<ClipContextNote> takeContextFromClip(Take& take, const Clip& clip,
 double contextBeatOf(const Take& take, double unwrappedSourceBeat) {
     const double u = take.contextPhase + unwrappedSourceBeat;
     if (take.contextPeriod && validPeriod(take.contextPeriod))
-        return wrapped(u, *take.contextPeriod);
+        return wrappedBeat(u, *take.contextPeriod);
     return u;
 }
 
@@ -483,6 +483,24 @@ std::vector<midi::Note> soundingNoteList(const Session& s, Id itemId, int ppq,
     return out;
 }
 
+void followPressures(std::vector<midi::Control>& controls, const std::vector<SoundingNote>& heard,
+                     double itemStart, int ppq, const std::vector<std::int64_t>* sounded) {
+    StruckKeys struck(controls);
+    if (!struck) return;
+    for (std::size_t k = 0; k < heard.size(); ++k)
+        struck.add(heard[k].channel, heard[k].written, heard[k].songBeat, k);
+    std::erase_if(controls, [&](midi::Control& c) {
+        if (c.kind != midi::ControlKind::PolyPressure || c.channel == 9) return false;
+        // A tick was rounded from a beat, and so may lie half of one before its note.
+        const double beat = itemStart + (static_cast<double>(c.tick) + 0.5) / ppq;
+        const auto note = struck.at(c.channel, c.number, beat);
+        if (!note) return true;
+        c.number = static_cast<std::uint8_t>(
+            sounded && *note < sounded->size() ? (*sounded)[*note] : heard[*note].sounds.pitch);
+        return false;
+    });
+}
+
 // --- contextOver ----------------------------------------------------------------------------
 
 std::vector<ContextPoint> contextOver(const Take& take, double u0, double u1, bool* truncated) {
@@ -508,7 +526,7 @@ std::vector<ContextPoint> contextOver(const Take& take, double u0, double u1, bo
         return true;
     };
     // In force at u0, carried in at 0.
-    const double at0 = repeats ? wrapped(u0, period) : u0;
+    const double at0 = repeats ? wrappedBeat(u0, period) : u0;
     if (const ContextPoint* k = contextKeyPointAt(take.context, at0)) add(*k, 0.0);
     if (const ContextPoint* c = contextChordPointAt(take.context, at0)) add(*c, 0.0);
     // Beyond what a double steps by one in (or a file's span of more than a million repeats) the

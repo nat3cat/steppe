@@ -832,8 +832,10 @@ void OfflineRender::render(detail::Workers& workers) {
         // No block crosses a step of the rate clock's grid, a loop wrap or a
         // switch.
         auto n = static_cast<std::uint32_t>(std::min<std::int64_t>(plan_.block, total_ - pos));
-        if (plan_.rateEnabled) n = std::min(n, static_cast<std::uint32_t>(64 - (pos & 63)));
-        n = loop_.until(song, n);
+        if (plan_.rateEnabled)  // (never with a loop)
+            n = std::min(n, static_cast<std::uint32_t>(64 - (pos & 63)));
+        else
+            n = detail::untilPasses(plan_, loop_, song, n, NodeClass::All);
         if (next != switches.end())
             n = static_cast<std::uint32_t>(std::min<std::int64_t>(n, next->at - pos));
         // Asked for now, it is there when it is played; what is not, is waited for.
@@ -860,9 +862,7 @@ void OfflineRender::render(detail::Workers& workers) {
         pos += n;
         reportProgress(pos);
         if (!goesOn) break;
-        const std::int64_t after = loop_.next(song, song + n);
-        if (after != song + n) detail::wrapTo(plan_, after, NodeClass::All, song + n - after);
-        song = after;
+        song = detail::passOn(plan_, loop_, song, n, NodeClass::All);
     }
     for (host::Instance* in : plan_.instances) in->stopProcessing();
 }

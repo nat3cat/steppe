@@ -446,7 +446,7 @@ bool PluginModule::run(const Block& b) SUPPLE_RT {
     return runModuleStage(
         *plan, b.stage, binding->audio(), static_cast<std::uint32_t>(b.ctx.offset),
         static_cast<std::uint32_t>(b.ctx.frames), *transport,
-        plan->songAt(pos, transport->playing, *node), self, &node->midiSortScratch);
+        plan->songAt(pos, transport->playing, node->live), self, &node->midiSortScratch);
 }
 
 // What came of the block's events. A late block's reach the plug-in with its

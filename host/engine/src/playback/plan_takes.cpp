@@ -6,9 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 
 #include "launcher/clip_launch.h"
+#include "midi/track_midi.h"
 #include "playback/plan_events.h"
 #include "playback/plan_internal.h"
 #include "playback/plan_process.h"
@@ -96,27 +96,65 @@ void playSpan(Clip& c, const ChainAudio& into, std::int64_t pos, std::int64_t fr
 
 // An audio item's samples for [pos, pos + n), added into `into`.
 void playClip(Plan& p, Clip& c, const ChainAudio& into, std::int64_t pos, std::uint32_t n,
-              std::int64_t shift, bool live, std::int64_t wrapAt, std::int64_t wrapBy) SUPPLE_RT {
+              std::int64_t shift, bool live) SUPPLE_RT {
     if (p.rateEnabled) {
         playRateClip(p, c, into, pos, n, shift, live);
         return;
     }
-    // Timeline sample t plays the clip at t + shift (a take chain's input
-    // runs its latency ahead); from `wrapAt` on, at t + shift - wrapBy (that
-    // input has wrapped to the loop start: processTake). Each side runs only
-    // over the frames inside the item.
+    // Timeline sample t plays the clip at t + shift (a take chain's input runs its latency
+    // ahead), all of a block in one pass of the loop (untilPasses).
     if (c.data->empty()) return;
-    const std::int64_t frames = c.data->frames();
-    const std::int64_t split = std::clamp<std::int64_t>(wrapAt, pos, pos + n);
-    playSpan(c, into, pos, pos, split, shift, frames, p.diskMiss);
-    playSpan(c, into, pos, split, pos + n, shift - wrapBy, frames, p.diskMiss);
+    const std::int64_t input = pos + shift - c.deviceShift;
+    playSpan(c, into, pos, pos, pos + n, shift + p.fold(live).song(input) - input, c.data->frames(),
+             p.diskMiss);
 }
 
 namespace {
 
+// Whether an item's chain runs in the `n` frames from `pos` on, of a unity plan. It is entered one
+// grid interval before its input reaches the item: the grid point at or before the onset is then in
+// a block it runs, whatever the block size, so its modulation and its lanes' first values reach the
+// onset alike in every run. From what it plays to what its input has come to may be passes: what
+// starts at the loop's start sounds on time after the output's wrap.
+bool runsIn(const Plan& p, const Node& node, const TakeChain& tc, std::int64_t pos,
+            std::int64_t n) SUPPLE_RT {
+    return p.fold(node.live).meets(pos - node.itemShift, n + tc.latency + kAutomationStep,
+                                   tc.start - node.itemShift, tc.end - node.itemShift);
+}
+
+// Whether a take chain's instrument begins to hear its notes here: it is new, or was reset,
+// while the chain plays on.
+bool takeJoins(TakeChain& tc, const void* self) SUPPLE_RT {
+    if (tc.noteTarget < 0) return false;
+    Stage& st = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
+    if (stageUnavailable(st, self) || !beginsToHear(st)) return false;
+    tc.held.fill(0);
+    return true;
+}
+
+// What an edit has changed of the notes and the controllers that a take chain's instrument holds.
+void mendTake(const Plan& p, const Node& node, TakeChain& tc, std::int64_t pos) SUPPLE_RT {
+    Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
+    InputNotes held(target, tc.chasing);
+    tc.past.mend(
+        tc.chasing,
+        [&](StreamPast& past) SUPPLE_RT {
+            takePast(p, node, tc, pos, past);
+            if (!tc.clipChain) return;
+            // An item's note is over by its place in the song (releaseVoices). A clip's has none:
+            // what the clip doesn't hold there now ends.
+            for (auto* voices : {&target.voices, &target.pendingVoices})
+                for (HeldVoice& v : *voices)
+                    if (!v.live && v.sourceId >= 0 && !past.plays(v.sourceId)) v.release = true;
+            releaseVoices(target, true, true);
+        },
+        [&](const host::Event& e) SUPPLE_RT { held.add(e); });
+}
+
 // A take chain entered (again): its stages start fresh, as if they had never run.
 void restartTakeChain(TakeChain& tc, const void* self) SUPPLE_RT {
     tc.active = true;
+    tc.past.edited = false;
     for (Stage& st : tc.chain) {
         st.voices.clear();
         st.sleeping = false;
@@ -144,23 +182,33 @@ bool runTakeChain(Plan& p, TakeChain& tc, const SongClock& song, std::uint32_t n
     return true;
 }
 
-// Whether a chain whose input runs `ahead` of the song comes to the loop's end before the song.
-bool turnsEarly(const Plan& p, const LoopRange* loop, std::int64_t ahead,
-                std::int64_t pos) SUPPLE_RT {
-    return !p.rateEnabled && loop && loop->active() && ahead > 0 &&
-           ahead < loop->end - loop->start && pos < loop->end;
-}
-
-// Where the song is in a take chain's block, which reads `ahead` of its node.
-SongClock takeClock(const Plan& p, const Node& node, std::int64_t pos, std::int64_t ahead,
-                    const LoopRange* loop) SUPPLE_RT {
-    SongClock song = p.songAt(pos, true, node);
-    song.shift = std::max<std::int64_t>(0, -ahead);
-    if (turnsEarly(p, loop, ahead, pos)) {
-        song.ahead.wrapAt = loop->end;
-        song.ahead.wrapBy = loop->end - loop->start;
+// The frames of the block at `pos` in which a chain's item is over in the loop's pass, while its
+// input goes on into the next one.
+SongClock::Between betweenPasses(const Plan& p, const Node& node, const TakeChain& tc,
+                                 std::int64_t pos, std::uint32_t n) SUPPLE_RT {
+    SongClock::Between between;
+    between.end = tc.end - node.itemShift;
+    if (!p.rateEnabled) {
+        const LoopFold& fold = p.fold(node.live);
+        const std::int64_t here = pos - node.itemShift;
+        const std::optional<std::int64_t> start = fold.next(here);
+        if (!start) return between;
+        between.start = *start;
+        between.over = pos + between.end - fold.song(here);  // (the block is in one pass)
+        return between;
     }
-    return song;
+    const PlayrateTimeline& clock = *p.timelines[node.live ? 1 : 0];
+    if (!clock.looping()) return between;
+    const auto over = [&](std::int64_t device) SUPPLE_RT {
+        return clock.position(device - node.itemShift) >= double(between.end);
+    };
+    between.start = static_cast<std::int64_t>(std::ceil(clock.loopStart()));
+    std::int64_t at = pos;
+    while (at < pos + n && !over(at)) ++at;
+    between.over = at;
+    while (at < pos + n && over(at)) ++at;
+    between.again = at;
+    return between;
 }
 
 // A take chain's block: its source (the clip, or its MIDI for its instrument)
@@ -174,8 +222,7 @@ SongClock takeClock(const Plan& p, const Node& node, std::int64_t pos, std::int6
 // and pan and the take's envelopes at the clip position heard. It runs while
 // its clip is coming in, plays or fades out, fresh each time it starts.
 bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint32_t n,
-                      const host::Transport& transport, const void* self,
-                      const LoopRange* loop) SUPPLE_RT {
+                      const host::Transport& transport, const void* self) SUPPLE_RT {
     for (Stage& st : tc.chain) {
         st.blockEvents.clear();
         st.outEvents.clear();
@@ -206,28 +253,31 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
         tc.inputAnchor = INT64_MIN;
         tc.releaseHeld = false;
     }
+    const bool joins = takeJoins(tc, self) && !starting;
+    if (joins) tc.chasing.restart();
     const ClipPlayer& pl = node.players[static_cast<std::size_t>(tc.player)];
     const std::int64_t lead = node.launchLead;
     const int inputPlayer = in.on ? tc.player : -1;
     const std::int64_t inputAnchor = in.on ? in.anchorSample : INT64_MIN;
     const bool switched = inputPlayer != tc.inputPlayer || inputAnchor != tc.inputAnchor;
     tc.audio().clear(n);
-    if (!pl.midi) clipChainAudio(p, node, tc, in, pos, lead, loop, n);
+    if (!pl.midi) clipChainAudio(p, node, tc, in, pos, lead, n);
     if (tc.noteTarget >= 0 && pl.midi) {
         Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
         if (!stageQuarantined(target)) {
             // What it held ends where its input switched (heard at the switch),
             // or at a wrap it did not run ahead of.
-            const bool wrapped = tc.releaseHeld && lead == 0;
+            const bool wrapped = tc.releaseHeld && node.inputShift(tc) >= 0;
             if ((switched && tc.inputPlayer >= 0) || wrapped) {
                 releaseVoices(target, true);
                 tc.held.fill(0);
             }
             // On a playrate plan its first frame reaches back to a new anchor.
-            const ClipWindow from = switched              ? ClipWindow::Anchor
-                                    : starting || wrapped ? ClipWindow::Here
-                                                          : ClipWindow::After;
-            clipChainMidi(p, node, tc, in, pos, lead, loop, n, target, from);
+            const ClipWindow from = switched                       ? ClipWindow::Anchor
+                                    : starting || wrapped || joins ? ClipWindow::Here
+                                                                   : ClipWindow::After;
+            if (from == ClipWindow::After) mendTake(p, node, tc, pos);
+            clipChainMidi(p, node, tc, in, pos, lead, n, target, from);
         }
     }
     tc.releaseHeld = false;
@@ -236,15 +286,13 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
     // Its plug-ins' envelopes, in clip time, on each stage's input side, then
     // their modulation on the node's grid.
     for (Stage& st : tc.chain) {
-        const ClipLaneSource source{&p, &node, tc.player, in, pos, lead - st.before, loop};
+        const ClipLaneSource source{&p, &node, tc.player, in, pos, lead - st.before};
         automateStage(st, pos, n, time::samplesAt(p.startSeconds, p.rate), &p, &source,
                       &node.midiSortScratch);
         modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self,
                       &node.midiSortScratch);
     }
-    if (!runTakeChain(p, tc, takeClock(p, node, pos, lead - node.itemShift, loop), n, transport,
-                      self))
-        return false;
+    if (!runTakeChain(p, tc, p.songAt(pos, true, node.live), n, transport, self)) return false;
     const bool enveloped = tc.volume.active() || tc.pan.active() || tc.mute.active();
     const std::size_t d = tc.delay.l.size();
     Stereo& into = node.postItems ? node.items : node.sum;
@@ -279,10 +327,22 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
 
 }  // namespace
 
+std::uint32_t untilLeft(const Plan& p, const Node& node, std::int64_t pos,
+                        std::uint32_t n) SUPPLE_RT {
+    const std::int64_t here = pos - node.itemShift, song = p.fold(node.live).song(here);
+    for (const TakeChain& tc : node.takeChains) {
+        const std::int64_t left = tc.end - node.itemShift - song;
+        if (!tc.clipChain && left > 0 && left < n && !runsIn(p, node, tc, pos + left, 1) &&
+            runsIn(p, node, tc, pos + left, n - left))
+            n = static_cast<std::uint32_t>(left);
+    }
+    return n;
+}
+
 bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint32_t n,
                  const host::Transport& transport, const void* self,
                  const LoopRange* loop) SUPPLE_RT {
-    if (tc.clipChain) return processClipChain(p, node, tc, pos, n, transport, self, loop);
+    if (tc.clipChain) return processClipChain(p, node, tc, pos, n, transport, self);
     for (Stage& st : tc.chain) {
         st.blockEvents.clear();
         st.outEvents.clear();
@@ -291,30 +351,18 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
     if (p.rateEnabled && transport.playing && tc.clip >= 0)
         playClip(p, node.clips[static_cast<std::size_t>(tc.clip)], tc.audio(), pos, n, tc.latency,
                  node.live);
-    // The chain is entered one grid interval before its input reaches the
-    // item: the grid point at or before the onset is then in a block it runs,
-    // whatever the block size, so its modulation and its lanes' first values
-    // reach the onset alike in every run.
-    const std::int64_t entry = kAutomationStep;
-    const double inputEnd = mappedAt(p, node.live, pos + n + tc.latency + entry, node.itemShift);
-    const double outputStart = mappedAt(p, node.live, pos, node.itemShift);
-    bool intersects = inputEnd > double(tc.start) && outputStart < double(tc.end);
-    // Unity, looping, a chain running ahead: its input reaches the loop end
-    // that much early, at `wrapAt`, and runs on from the loop start (its
-    // notes: unityTakeEvents), so what starts there sounds on time after the
-    // output wraps, as through the playrate path's timeline phase.
-    const std::int64_t ahead = tc.latency - node.itemShift;
-    const std::int64_t loopLength = loop ? loop->end - loop->start : 0;
-    const bool early = turnsEarly(p, loop, ahead, pos);
-    const std::int64_t wrapAt =
-        early ? loop->end - ahead : std::numeric_limits<std::int64_t>::max();
-    if (early && pos + n + entry > wrapAt)
-        intersects = intersects || (pos + n + tc.latency + entry - loopLength > tc.start &&
-                                    std::max(pos, wrapAt) + tc.latency - loopLength < tc.end);
-    if (p.rateEnabled) {
+    bool intersects = false;
+    if (!p.rateEnabled) {
+        intersects = runsIn(p, node, tc, pos, n);
+        // It was left at the end of a pass or before it, and is entered in this block.
+        if (tc.active && !runsIn(p, node, tc, pos, 1)) {
+            skipModulation(tc.chain);
+            tc.active = false;
+        }
+    } else {
         const auto& clock = *p.timelines[node.live ? 1 : 0];
         const double from = clock.phase(pos - node.itemShift);
-        const double to = clock.phase(pos + n + tc.latency + entry - node.itemShift);
+        const double to = clock.phase(pos + n + tc.latency + kAutomationStep - node.itemShift);
         const double start = double(tc.start - node.itemShift),
                      end = double(tc.end - node.itemShift);
         const double firstEnd = clock.looping() ? std::min(end, clock.loopEnd()) : end;
@@ -330,35 +378,38 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
     // end (the callback's executor takes a loop edit without a locate; the
     // anticipative one restarts its epoch): a locate here, which also ends
     // the loop start's notes it took.
-    if (!p.rateEnabled && tc.aheadFrom != std::numeric_limits<std::int64_t>::min() &&
+    if (!p.rateEnabled && tc.aheadFrom != INT64_MIN &&
         !(loop && loop->active() && tc.aheadLoop == std::pair{loop->start, loop->end}))
-        locateTake(node, tc, pos, false, false);
+        locateTake(p, node, tc, pos, false, false);
     if (!transport.playing || !intersects) {
         if (!transport.playing) tc.chasing.due = true;
         skipModulation(tc.chain);
         tc.active = false;
         return true;
     }
-    if (!tc.active) restartTakeChain(tc, self);
+    const bool starting = !tc.active;
+    if (starting) restartTakeChain(tc, self);
+    if (takeJoins(tc, self) && !starting) {
+        tc.chasing.joins = !tc.chasing.due;
+        tc.chasing.restart();
+    }
     if (!p.rateEnabled) tc.audio().clear(n);
     if (!p.rateEnabled && tc.clip >= 0)
         playClip(p, node.clips[static_cast<std::size_t>(tc.clip)], tc.audio(), pos, n, tc.latency,
-                 node.live, wrapAt, loopLength);
+                 node.live);
     if (tc.noteTarget >= 0) {
         if (tc.releaseHeld) {  // a loop wrap: what is held ends first
             tc.releaseHeld = false;
             releaseVoices(tc.chain[static_cast<std::size_t>(tc.noteTarget)], true);
             tc.held.fill(0);
         } else {
-            // A note is over when its input side has left the note's span;
-            // past an early wrap (unityTakeEvents) that side is in the next pass.
-            auto at =
+            // A note is over when its input side has left the note's span, which past an early
+            // wrap (unityTakeEvents) is in the next pass.
+            const auto at =
                 static_cast<std::int64_t>(mappedAt(p, node.live, pos, node.itemShift - tc.latency));
-            if (!p.rateEnabled && tc.aheadFrom != std::numeric_limits<std::int64_t>::min() &&
-                loop && loop->active())
-                at -= loop->end - loop->start;
             releaseVoices(tc.chain[static_cast<std::size_t>(tc.noteTarget)], true, true, at);
         }
+        mendTake(p, node, tc, pos);
         if (p.rateEnabled)
             rateEvents(p, node.live, streamOf(tc),
                        tc.chain[static_cast<std::size_t>(tc.noteTarget)], pos, n,
@@ -368,24 +419,8 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
                             node.itemShift - tc.latency, pos, n, loop);
     }
     // What its curves are read at, on the way into the loop's next pass.
-    SongClock song = takeClock(p, node, pos, ahead, loop);
-    SongClock::Ahead& next = song.ahead;
-    if (early) {
-        next.start = loop->start;
-        next.over = tc.end;
-    } else if (p.rateEnabled && p.timelines[node.live ? 1 : 0]->looping()) {
-        const auto& clock = *p.timelines[node.live ? 1 : 0];
-        const auto over = [&](std::int64_t device) {
-            return clock.position(device - node.itemShift) >= double(tc.end - node.itemShift);
-        };
-        next.start = static_cast<std::int64_t>(std::ceil(clock.loopStart()));
-        std::int64_t at = pos;
-        while (at < pos + n && !over(at)) ++at;
-        next.over = at;
-        while (at < pos + n && over(at)) ++at;
-        next.again = at;
-    }
-    next.end = tc.end - node.itemShift;
+    SongClock song = p.songAt(pos, true, node.live);
+    song.between = betweenPasses(p, node, tc, pos, n);
     for (Stage& st : tc.chain) {  // then their modulation
         automateStage(st, song, n, time::samplesAt(p.startSeconds, p.rate), &p, nullptr,
                       &node.midiSortScratch);
@@ -400,7 +435,7 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
         const double origin = clock ? clock->origin() : 0;
         const double mapped =
             clock ? clock->absolutePosition(t - node.itemShift) + double(node.itemShift)
-                  : double(t);
+                  : double(p.clockAt(t, node.itemShift, node.live));
         const double start = double(tc.start) + origin, end = double(tc.end) + origin;
         if (mapped < start || mapped >= end) continue;
         const double k = mapped - start;
