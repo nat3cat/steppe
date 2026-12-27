@@ -371,3 +371,98 @@ TEST_CASE("a rack comes and goes without a step" * doctest::description("rt")) {
             CHECK(step <= both * 1.6 / 144);
         }
 }
+
+TEST_CASE("a track that becomes live, or is no longer, goes on without a step" *
+          doctest::description("rt")) {
+    // Its input is silent: what is heard of it are its items.
+    struct Edit {
+        const char* name;
+        Steps before, edit;
+        double from, to;
+    };
+    const char* const armed = R"({"track": "tr_1", "armed": true})";
+    const char* const disarmed = R"({"track": "tr_1", "armed": false})";
+    const char* const louder =
+        R"({"track": "tr_1", "plugin": "Test Gain", "patch": {"params": {"gain": -6}}})";
+    const Edit edits[] = {
+        {"armed", {}, {{"track.set", armed}}, 1, 1},
+        {"disarmed", {{"track.set", armed}}, {{"track.set", disarmed}}, 1, 1},
+        {"armed, with an effect", {{"fx.add", louder}}, {{"track.set", armed}}, kHalf, kHalf},
+        {"disarmed, with an effect",
+         {{"fx.add", louder}, {"track.set", armed}},
+         {{"track.set", disarmed}},
+         kHalf,
+         kHalf},
+        {"armed and its item muted",
+         {},
+         {{"batch", R"({"steps": [
+             {"command": "track.set", "args": {"track": "tr_1", "armed": true}},
+             {"command": "item.set", "args": {"item": "it_1", "mute": true}}]})"}},
+         1,
+         0},
+        {"armed and its item heard again",
+         {{"item.set", R"({"item": "it_1", "mute": true})"}},
+         {{"batch", R"({"steps": [
+             {"command": "track.set", "args": {"track": "tr_1", "armed": true}},
+             {"command": "item.set", "args": {"item": "it_1", "mute": false}}]})"}},
+         0,
+         1},
+        {"disarmed and its item muted",
+         {{"track.set", armed}},
+         {{"batch", R"({"steps": [
+             {"command": "track.set", "args": {"track": "tr_1", "armed": false}},
+             {"command": "item.set", "args": {"item": "it_1", "mute": true}}]})"}},
+         1,
+         0},
+        {"disarmed and its item heard again",
+         {{"track.set", armed}, {"item.set", R"({"item": "it_1", "mute": true})"}},
+         {{"batch", R"({"steps": [
+             {"command": "track.set", "args": {"track": "tr_1", "armed": false}},
+             {"command": "item.set", "args": {"item": "it_1", "mute": false}}]})"}},
+         0,
+         1},
+        {"armed, with another playrate, and an effect with latency",
+         {{"fx.add", louder}},
+         {{"batch", R"({"steps": [
+             {"command": "track.set", "args": {"track": "tr_1", "armed": true}},
+             {"command": "transport.playrate.set",
+              "args": {"rate": 1.001, "preserve_pitch": false}}]})"}},
+         kHalf,
+         kHalf},
+        {"armed, with another playrate, and its item muted",
+         {{"fx.add", louder}},
+         {{"batch", R"({"steps": [
+             {"command": "track.set", "args": {"track": "tr_1", "armed": true}},
+             {"command": "item.set", "args": {"item": "it_1", "mute": true}},
+             {"command": "transport.playrate.set",
+              "args": {"rate": 1.001, "preserve_pitch": false}}]})"}},
+         kHalf,
+         0},
+    };
+    for (const EngineOptions& options : kExecutors)
+        for (const Edit& edit : edits) {
+            INFO(std::string(edit.name)
+                 << ", anticipative " << options.anticipative << ", workers " << options.workers);
+            Playing f;
+            f.run("track.add", "{}");
+            f.run("track.set", R"({"track": "tr_1", "record_input": [1], "monitor": "on"})");
+            f.add("tr_1", 0);
+            for (const auto& [name, args] : edit.before) f.run(name, args);
+            f.play(options, 1);
+            f.to(kSecond);
+            for (const auto& [name, args] : edit.edit) f.run(name, args);
+            f.settle();
+            f.to(kSecond * 3 / 2);
+            const auto out = f.stop();
+            const auto off = [&](std::int64_t i, double times) {
+                return std::fabs(double(out.at(std::size_t(i))) -
+                                 times * wave(double(i) / kSecond));
+            };
+            CHECK(off(kSecond - 1, edit.from) < 1e-3);
+            CHECK(off(kSecond * 3 / 2 - 1, edit.to) < 1e-3);
+            float step = 0;
+            for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                step = std::max(step, std::fabs(out[i] - out[i - 1]));
+            CHECK(step < 0.5 * 1.6 / 144);
+        }
+}

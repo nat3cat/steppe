@@ -716,8 +716,8 @@ struct Plan {
     std::uint64_t handEpoch = 0;
     // The renderer, playing, carried the nodes this plan moves into the live
     // region at handAt of handEpoch and handed their instances over unreset,
-    // with no relocation since: from a plan of the same kind (unity or rate;
-    // the renderer's adoptSwap). The callback continues them only if
+    // with no relocation since (the renderer's adoptSwap says from which
+    // plans). The callback continues them only if
     // it also adopts exactly at handAt, playing, in that epoch
     // (AdoptArgs::continuous); otherwise it starts them afresh.
     bool handContinuable = false;

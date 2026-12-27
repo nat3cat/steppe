@@ -258,13 +258,12 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
     const NodeClass cls = nodeClass(args.executor);
     detail::Plan* const previous = x.plan_;
     // The renderer's carry continues into the live share only while playing,
-    // from a plan of the same kind: two unity plans, or two rate plans
-    // adopted at their prepared boundary without a seek (rateAdoption is
-    // Ready only at stream == handAt, where rateHandDevice is this renderer's
-    // own device position, so x.pos_ below stays put). Between unity and rate
-    // the device coordinate changes.
+    // and where x.pos_ below stays put: between two unity plans, or into a
+    // rate plan at its prepared boundary without a seek (rateAdoption is Ready
+    // only at stream == handAt, where rateHandDevice is this renderer's own
+    // position). From a rate plan to unity the device coordinate changes.
     const bool continuable =
-        args.handsOff() && previous && next && previous->rateEnabled == next->rateEnabled &&
+        args.handsOff() && previous && next && previous->rateEnabled <= next->rateEnabled &&
         x.playing_ &&
         (!next->rateEnabled || (next->rateSeekSequence == 0 && x.stream_ == next->handAt &&
                                 x.pos_ == next->rateHandDevice));
