@@ -265,6 +265,11 @@ struct Node {
     std::vector<std::vector<float>> aux;
     ChainAudio audio() SUPPLE_RT { return {sum, aux}; }
     float* channel(int c) SUPPLE_RT { return audio().channel(c); }
+    // Channel `c` as the first insert hears it; null: nothing takes it.
+    float* beforeFx(std::size_t c) SUPPLE_RT {
+        if (c < 2) return (c == 0 ? preFx.l : preFx.r).data();
+        return c - 2 < preFxMore.size() ? preFxMore[c - 2].data() : nullptr;
+    }
     std::vector<std::size_t> in;     // incoming edges, in summation order
     std::vector<std::size_t> out;    // source-owned send encoders
     std::vector<std::size_t> modIn;  // incoming modulation edges (Plan::modEdges)
@@ -306,7 +311,11 @@ struct Node {
     // Timeline at this node input is processing position - timelineShift.
     // For paths to main: downstream latency = Plan::outputLatency - timelineShift.
     std::int64_t timelineShift = 0;
+    // `preFx` is what the first insert hears. The channels past the pair are kept apart only where
+    // a send takes them there (`preFxMore`).
     Stereo sum, preFx, preFader, post, postKey;
+    std::vector<std::vector<float>> preFxMore;
+    Stereo rackInput;  // what `recordRack` records: the inputs, without the items over them
     std::vector<TimedEvent> events;
     std::size_t nextEvent = 0;
     ChaseIndex chase;    // over its events

@@ -264,6 +264,9 @@ class OfflineRender {
     FrameSink* sink_ = nullptr;
     std::optional<FrameBlock> block_;
     std::optional<ConsoleDecode> stemDecoder_;
+    // Per channel of a freeze whose print also holds what goes into the effects: as late as they
+    // are, so that the print's frames are the song's.
+    std::vector<MonoDelay> beforeFx_;
 
     std::chrono::steady_clock::time_point progressAt_ =
         std::chrono::steady_clock::time_point::min();
@@ -311,6 +314,16 @@ Status OfflineRender::checkRange() const {
 Result<Session> OfflineRender::view() const {
     Session view =
         opt_.track ? upstreamSession(session_, *opt_.track, opt_.auditionNotes) : session_;
+    // What goes into a frozen channel's effects, where its print doesn't hold it.
+    if (const auto* tapped = opt_.track ? view.tracks.find(*opt_.track) : nullptr;
+        tapped && tapped->freeze && opt_.tap == model::Tap::PreFx &&
+        !model::printsBeforeFx(session_, *tapped)) {
+        auto thawed = std::make_shared<model::Track>(*tapped);
+        thawed->freeze.reset();
+        model::IdMap<model::Track>::Builder tracks(view.tracks);
+        tracks.put(*opt_.track, view.tracks.entry(*opt_.track)->rev, std::move(thawed));
+        view.tracks = tracks.build();
+    }
     if (opt_.throughMaster) {
         if (!session_.tracks.contains(*opt_.throughMaster) || *opt_.throughMaster == model::kMaster)
             return Error("track.unknown", "through-master stem track does not exist", "/track",
@@ -573,7 +586,12 @@ Status OfflineRender::placeOnRate(std::int64_t timelineLength) {
 }
 
 Status OfflineRender::openOutput() {
-    const auto channels = opt_.freezeTrack ? std::size_t(2 + output_->auxCount) : 2u;
+    auto channels = opt_.freezeTrack ? std::size_t(2 + output_->auxCount) : 2u;
+    if (opt_.freezeTrack && model::heardBeforeFx(session_, *opt_.freezeTrack)) {
+        beforeFx_.resize(channels);
+        for (MonoDelay& delay : beforeFx_) delay.init(output_->latChain);
+        channels *= 2;
+    }
     sink_ = opt_.sink ? opt_.sink : &holder_;
     SUPPLE_TRY(sink_->begin(plan_.rate, channels, total_ - outputLatency_));
     block_.emplace(channels, plan_.block);
@@ -698,8 +716,13 @@ void OfflineRender::capture(std::uint32_t n) {
         std::copy_n(tap.l.begin(), n, l);
         std::copy_n(tap.r.begin(), n, r);
     }
-    for (std::size_t c = 2; c < block_->channels(); ++c)  // a freeze's auxiliaries
+    const std::size_t behind = block_->channels() - beforeFx_.size();
+    for (std::size_t c = 2; c < behind; ++c)  // a freeze's auxiliaries
         std::copy_n(output_->aux[c - 2].begin(), n, block_->channel(c));
+    for (std::size_t c = 0; c < beforeFx_.size(); ++c) {
+        std::copy_n(output_->beforeFx(c), n, block_->channel(behind + c));
+        beforeFx_[c].process(block_->channel(behind + c), n);
+    }
 }
 
 bool OfflineRender::tailGoesOn(std::int64_t pos, std::uint32_t n) {
@@ -731,7 +754,7 @@ Status OfflineRender::deliver(std::int64_t pos, std::uint32_t n) {
     const std::int64_t from = std::max(pos, outputLatency_);
     const std::int64_t to = std::min(pos + n, renderedFrames_);
     if (from >= to) return okStatus();
-    std::array<const float*, model::kMaxTrackChannels> channels{};
+    std::array<const float*, 2 * model::kMaxTrackChannels> channels{};
     for (std::size_t c = 0; c < block_->channels(); ++c)
         channels[c] = block_->channel(c) + (from - pos);
     return sink_->write(channels.data(), static_cast<std::size_t>(to - from));

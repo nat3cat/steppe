@@ -216,6 +216,11 @@ void launchedRuns(const Plan& p, const Node& n, const Window& w, Visit&& visit) 
                  early->action.anchorSample, false, INT64_MAX);
 }
 
+// Whether a frozen node's print also holds what went into its effects.
+bool printsBeforeFx(const Node& n) SUPPLE_RT {
+    return n.frozenAudio->channels() > 2 + static_cast<std::size_t>(n.auxCount);
+}
+
 // Every run of a stream the nodes of `cls` read in these windows.
 template <class Visit>
 void eachRun(const Plan& p, NodeClass cls, const Windows& windows, const Windows& prints,
@@ -236,9 +241,12 @@ void eachRun(const Plan& p, NodeClass cls, const Windows& windows, const Windows
     for (const std::size_t i : streams.prints) {
         const Node& n = p.nodes[i];
         if (!inClass(cls, n.live)) continue;
-        for (const Window& w : prints)
-            visit(*n.frozenAudio->stream(), origin + w.from - n.timelineShift - n.latChain,
-                  w.to - w.from, w.ahead);
+        for (const Window& w : prints) {
+            const std::int64_t at = origin + w.from - n.timelineShift;
+            visit(*n.frozenAudio->stream(), at - n.latChain, w.to - w.from, w.ahead);
+            if (n.latChain > 0 && printsBeforeFx(n))
+                visit(*n.frozenAudio->stream(), at, w.to - w.from, w.ahead);
+        }
     }
 }
 

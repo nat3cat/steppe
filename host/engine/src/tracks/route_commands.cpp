@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "commands/command_helpers.h"
+#include "supple/model/freeze.h"
 #include "supple/model/schemas.h"
 #include "supple/model/signal_paths.h"
 
@@ -428,6 +429,15 @@ class RouteBuilder {
     bool newEnds_ = false;
 };
 
+// Says when the route takes from a frozen track what its print doesn't hold.
+void warnOfPrint(Context& ctx, Id route) {
+    const auto s = app(ctx).view();
+    const model::Route& r = *s.routes.find(route);
+    if (r.midi || r.tap != model::Tap::PreFx || !r.from.track) return;
+    if (const auto lack = model::frozenWithoutTap(s, *r.from.track))
+        ctx.warn("freeze.pre_fx", *lack, "/tap");
+}
+
 void addRouteAdd(cmd::Registry& registry) {
     Command<RouteAddArgs, IdResult> c("route.add", Kind::Edit, cmd::Exposure::McpTool);
     c.summary = "Send audio between tracks, or MIDI between channels and rack modules.";
@@ -437,7 +447,9 @@ void addRouteAdd(cmd::Registry& registry) {
         "The destination must not feed the source. Master accepts routes. With fx instead of "
         "to, the send feeds that plug-in's sidechain (key) input — e.g. a kick keying a "
         "compressor on the bass; it is delay-compensated, and soloing the keyed track does not "
-        "stop the key. MIDI sends use channel or Note Out sources and channel or Notes "
+        "stop the key. tap pre_fx takes what goes into the first insert: items and monitored "
+        "input, no sound of an instrument. MIDI sends use channel or Note Out sources and channel "
+        "or Notes "
         "destinations, midi: {} "
         "(all channels unchanged); from_channel filters and to_channel remaps, 0..16 "
         "with 0 meaning all/original. to_midi selects a hardware MIDI output by exact name "
@@ -472,7 +484,9 @@ void addRouteAdd(cmd::Registry& registry) {
         const model::Session s = app(ctx).view();
         auto route = RouteBuilder(app(ctx), s, a).add(a.from);
         if (!route) return std::move(route).error();
-        return IdResult{app(ctx).txn().create(std::move(*route)).str()};
+        const Id id = app(ctx).txn().create(std::move(*route));
+        warnOfPrint(ctx, id);
+        return IdResult{id.str()};
     };
     addChecked(registry, std::move(c), {.frozen = EditPolicy::Frozen::Strip});
 }
@@ -484,6 +498,7 @@ Result<Empty> routeSet(const RouteSetArgs& a, Context& ctx) {
     auto route = RouteBuilder(app(ctx), s, a).change(*id, a.from);
     if (!route) return std::move(route).error();
     app(ctx).txn().put<model::Route>(*id, std::move(*route));
+    warnOfPrint(ctx, *id);
     if (a.volumeDb) recordMove(ctx, {*id, "volume"}, *a.volumeDb);
     if (a.pan && a.pan->percent) recordMove(ctx, {*id, "pan"}, *a.pan->percent);
     if (a.mute) recordMove(ctx, {*id, "mute"}, *a.mute ? 1.0 : 0.0);

@@ -22,6 +22,14 @@ std::vector<Id> freezeFxIds(const Session&, Id track);
 // take FX, what other tracks send it (the routes, not their sources), and the
 // envelopes, automation items and modulations on them.
 std::set<Id> freezeObjects(const Session&, Id track);
+// Whether a send, a key or a rack takes the track's sound before its effects. Its print then holds
+// that too, in as many more channels as the track has, each in time with the song.
+bool heardBeforeFx(const Session&, Id track);
+// Whether the frozen track's print holds it.
+bool printsBeforeFx(const Session&, const Track& frozen);
+// What to say where something takes a frozen track's sound before its effects, and the print holds
+// nothing of the track's own items there.
+std::optional<std::string> frozenWithoutTap(const Session&, Id track);
 // Includes input/take FX, pooled sources, envelopes and automation items.
 std::optional<Id> frozenOwner(const Session&, Id object);
 // The frozen channel whose racks hold `object` (a module, cable, plugin

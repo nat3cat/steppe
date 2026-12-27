@@ -168,6 +168,11 @@ since it is meant to be compared.
 that instead. Items, take effects, inserts and auxiliary channels are in it, and what other tracks and racks send
 in: notes and keys. Fader, pan, outgoing sends and routing stay live.
 
+- **What a send takes before the effects is in the same file**, if the track has such a send (or key) when it is
+  frozen: as many channels again as the track has, after them. They lie at the song's own time, while the chain's lie
+  its latency later. A send that a frozen track gets later finds nothing there of its items. `route.add`, `route.set`
+  and the plan say so (`freeze.pre_fx`), and freezing it again puts them in.
+
 - **The whole project's schedule is used**, and the latency the chain had is kept as a number, so nothing
   around the track moves. Its automation stays aligned too.
 - **The recording starts at the song's beginning and ends when it is quiet**: after the last item on the track or on

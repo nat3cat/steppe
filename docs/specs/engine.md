@@ -41,7 +41,8 @@ Each strip and each rack is a node. A node runs when its sources have run.
 | buss | sum → console decode → effects → mono, polarity → pan, fader, mute → console encode |
 | master | sum → console decode → effects → mono, polarity → gain, balance → its own items |
 
-Taps are taken before the effects, before the fader and after everything.
+Taps are taken before the effects, before the fader and after everything. The first is what the first insert hears, so
+it has the items, monitored input and what plays into the strip, but on an instrument's track no sound.
 
 **The invariants of a mix**, checked by an assertion when a plan is compiled in Debug builds and by the fuzz
 test of strips:

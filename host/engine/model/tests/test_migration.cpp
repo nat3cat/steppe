@@ -531,6 +531,46 @@ TEST_CASE("a 2.32 file: a gain that MIDI didn't have is gone, and it sounds as i
     CHECK(warnings.empty());
 }
 
+TEST_CASE("a 2.32 file: a send that audio items did not reach stays silent") {
+    const auto sections = R"(
+        "project":{"name":"Sends","masters":["tr_0"],
+                   "next_ids":{"tp":2,"ts":2,"tr":5,"tk":4,"md":2,"it":4,"sd":7}},
+        "tracks":{"tr_0":{"name":"Master","type":"master","children":["tr_1","tr_2","tr_3","tr_4"]},
+                  "tr_1":{"name":"Bass","type":"channel","parent":"tr_0"},
+                  "tr_2":{"name":"Voice","type":"channel","parent":"tr_0",
+                          "record":{"armed":true,"monitor":"off","mode":"input"}},
+                  "tr_3":{"name":"Empty","type":"channel","parent":"tr_0"},
+                  "tr_4":{"name":"Room","type":"buss","parent":"tr_0"}},
+        "items":{"it_1":{"track":"tr_1","position":0,"length":4,
+                         "takes":["tk_1"],"active_take":"tk_1"},
+                 "it_2":{"track":"tr_2","position":0,"length":4,
+                         "takes":["tk_2"],"active_take":"tk_2"}},
+        "takes":{"tk_1":{"source":"md_1"},"tk_2":{"source":"md_1"}},
+        "sources":{"media":{"md_1":{"path":"a.wav","hash":"","format":"wav",
+                                    "sample_rate":48000,"channels":1,"frames":96000}}},
+        "routes":{
+            "sd_1":{"from":{"track":"tr_1"},"to":{"track":"tr_4"},"tap":"pre_fx"},
+            "sd_2":{"from":{"track":"tr_1"},"to":{"track":"tr_4"},"tap":"pre_fader"},
+            "sd_3":{"from":{"track":"tr_2"},"to":{"track":"tr_4"},"tap":"pre_fx"},
+            "sd_4":{"from":{"track":"tr_3"},"to":{"track":"tr_4"},"tap":"pre_fx"},
+            "sd_5":{"from":{"track":"tr_1"},"to":{"track":"tr_4"},"tap":"pre_fx","mute":true}})";
+    const auto muted = [](const Session& s) {
+        std::string out;
+        for (const auto& e : s.routes) out += e.value->mute ? 'm' : '.';
+        return out;
+    };
+    std::vector<schema::Warning> warnings;
+    const Session old = opened(file("32", sections), &warnings);
+    CHECK(muted(old) == "m...m");
+    REQUIRE(warnings.size() == 2);
+    CHECK(warnings[0].code == "project.pre_fx");
+    CHECK(warnings[0].path == "/routes/sd_1/mute");
+    CHECK(warnings[1].path == "/routes/sd_3/tap");  // what it carried is heard, so it goes on
+    warnings.clear();
+    CHECK(muted(opened(file("33", sections), &warnings)) == "....m");
+    CHECK(warnings.empty());
+}
+
 TEST_CASE("a 2.32 file: a gain is heard with a take's own instrument, not with its effects") {
     struct Gains {
         double item, midi, audio;

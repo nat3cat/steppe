@@ -13,6 +13,7 @@
 #include <supple/product.h>
 
 #include "project_warnings.h"
+#include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/follow.h"
 #include "supple/model/stretched_together.h"
@@ -509,6 +510,50 @@ Result<Session> markDisplaced(Session s) {
     return migrated.commit(EditTxn::Source::Migration);
 }
 
+// Before 2.33 a send before a channel's effects carried what plays into the channel, but not its
+// own audio items and clips. One that was silent for that is muted, so that the song sounds as it
+// did.
+Result<Session> muteUnheardSends(Session s, const ProjectWarnings& warn) {
+    std::set<Id> sounds, fed;  // channels with audio of their own, and with sound from elsewhere
+    const auto addSounding = [&](const auto& owners) {
+        for (const auto& e : owners) {
+            const Take* take = activeTake(s, e.value.get());
+            if (take && take->source && take->source->kind == Kind::Media)
+                sounds.insert(e.value->track);
+        }
+    };
+    addSounding(s.items);
+    addSounding(s.clips);
+    for (const auto& e : s.tracks) {
+        if (e.value->parent && e.value->parentSend.enabled) fed.insert(*e.value->parent);
+        if (e.value->record.armed) fed.insert(e.id);
+    }
+    for (const auto& e : s.routes)
+        if (e.value->to.track && !e.value->midi) fed.insert(*e.value->to.track);
+    EditTxn migrated(s, 0);
+    bool changed = false;
+    for (const auto& e : s.routes) {
+        const Route& r = *e.value;
+        const Track* from = r.from.track ? s.tracks.find(*r.from.track) : nullptr;
+        if (!from || from->type != StripType::Channel || r.midi || r.tap != Tap::PreFx || r.mute ||
+            !sounds.contains(*r.from.track))
+            continue;
+        const std::string what = e.id.str() + " takes " + from->name + " (" + r.from.track->str() +
+                                 ") before its effects, and did not carry its audio items";
+        if (fed.contains(*r.from.track)) {
+            warn("project.pre_fx", what + ": now it does. Mute it for the sound it had",
+                 "/routes/" + e.id.str() + "/tap");
+            continue;
+        }
+        migrated.modify<Route>(e.id, [](Route& route) { route.mute = true; });
+        changed = true;
+        warn("project.pre_fx", what + ": it was silent, and is muted now. Unmute it to hear them",
+             "/routes/" + e.id.str() + "/mute");
+    }
+    if (!changed) return s;
+    return migrated.commit(EditTxn::Source::Migration);
+}
+
 // Up to 2.8, selecting a keyboard could replace the rack Out's route. Restores
 // only the rack input, so loading such a file agrees with loading what a later
 // build saved of it.
@@ -601,6 +646,7 @@ Result<Session> migrateSession(Session s, int minor, std::vector<schema::Warning
     if (out && minor < 32) out = keepWarpStarts(std::move(*out));
     if (out && minor < 33) out = dropUnheardGains(std::move(*out), warn);
     if (out && minor < 33) out = markDisplaced(std::move(*out));
+    if (out && minor < 33) out = muteUnheardSends(std::move(*out), warn);
     return out;
 }
 }  // namespace supple::model

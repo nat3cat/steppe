@@ -7,6 +7,7 @@
 #include <vector>
 #include "sound_json.h"
 #include "supple/base/sha256.h"
+#include "supple/model/active_take.h"
 #include "supple/model/schemas.h"
 #include "supple/model/versions.h"
 
@@ -307,7 +308,7 @@ Status checkFrozenState(const Session& s, const FrozenObjects& frozen) {
         if (!media || f.contentFrames <= 0 || f.tailFrames < 0 || f.latencyFrames < 0 ||
             f.contentFrames > kMaxMediaFrames || f.tailFrames > kMaxMediaFrames - f.contentFrames ||
             f.latencyFrames > kMaxMediaFrames || media->frames != f.contentFrames + f.tailFrames ||
-            media->channels != std::max(2, e.value->channels) ||
+            (media->channels != std::max(2, e.value->channels) && !printsBeforeFx(s, *e.value)) ||
             media->sampleRate != s.project->sampleRate || media->format != "wav" ||
             media->hash.empty())
             return Error("freeze.media", "invalid frozen media descriptor",
@@ -339,6 +340,31 @@ std::vector<Id> touchedTracks(const Session& before, const Session& after, const
     return out;
 }
 }  // namespace
+
+bool heardBeforeFx(const Session& s, Id track) {
+    return std::any_of(s.routes.begin(), s.routes.end(), [&](const auto& e) {
+        const Route& r = *e.value;
+        return r.from.track == track && !r.midi && r.tap == Tap::PreFx;
+    });
+}
+
+bool printsBeforeFx(const Session& s, const Track& frozen) {
+    const auto* print = frozen.freeze ? s.media.find(frozen.freeze->source) : nullptr;
+    return print && print->channels == 2 * std::max(2, frozen.channels);
+}
+
+std::optional<std::string> frozenWithoutTap(const Session& s, Id track) {
+    const Track* t = s.tracks.find(track);
+    if (!t || !t->freeze || printsBeforeFx(s, *t) || !heardBeforeFx(s, track)) return {};
+    const bool sounds = std::any_of(s.items.begin(), s.items.end(), [&](const auto& e) {
+        const Take* take = e.value->track == track ? activeTake(s, e.value.get()) : nullptr;
+        return take && take->source && take->source->kind == Kind::Media;
+    });
+    if (!sounds) return {};
+    return trackLabel(s, track) + " (" + track.str() +
+           ") was frozen without a send before its effects: one that it has now carries none of "
+           "its items until it is unfrozen and frozen again";
+}
 
 Status validateFreezeInput(const Session& s, Id track) {
     const auto ids = objectsOf(printObjects(s, {&track, 1}));

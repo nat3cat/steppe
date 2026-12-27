@@ -20,6 +20,7 @@
 #include "rack/rack_latency.h"
 #include "supple/clap/semantic_params.h"
 #include "supple/engine/plugin_layout.h"
+#include "supple/model/freeze.h"
 
 namespace supple::engine::detail {
 
@@ -416,6 +417,8 @@ void sizeNodeBuffers(Node& n, std::size_t block) {
     for (auto& buffer : n.aux) zeroed(buffer, block);
     n.sum.init(block);
     n.preFx.init(block);
+    for (auto& buffer : n.preFxMore) zeroed(buffer, block);
+    n.rackInput.init(n.recordRack ? block : 0);
     n.preFader.init(block);
     n.post.init(block);
     n.items.init(n.postItems ? block : 0);
@@ -446,7 +449,7 @@ Status prepareStages(Plan& p, const Session& s) {
         }
         if (n.recordRack)
             p.processedInputs.push_back(
-                {n.id, {n.preFx.l.data(), n.preFx.r.data()}, n.inputLatency});
+                {n.id, {n.rackInput.l.data(), n.rackInput.r.data()}, n.inputLatency});
     }
     for (RecordTap& tap : p.recordTaps) tap.pulled.init(block);
     return okStatus();
@@ -593,8 +596,7 @@ void solveLatencies(Plan& p) {
                                                 : 0;
             if (!e.auxOnly) visit(e.from, edgeTapOffset(source, e), before, e.delay);
             for (auto& link : e.auxLinks)
-                visit(e.from, tapOffset(source, link.from >= 2 ? model::Tap::PostFader : e.tap),
-                      before, link.delay);
+                visit(e.from, tapOffset(source, e.tap), before, link.delay);
         }
         // A modulation edge, as a sidechain into its target stage (ADR-0096):
         // a chain stage's latency ahead of it; the input chain is outside
@@ -820,7 +822,8 @@ Result<std::shared_ptr<const SourceAudio>> printOf(const Plan& p, const Session&
         if (!opened) return unread(std::move(opened).error());
         audio = std::move(*opened);
     }
-    if (audio->truncated() || audio->channels() != std::size_t(2 + node.auxCount))
+    const std::size_t channels = 2 + static_cast<std::size_t>(node.auxCount);
+    if (audio->truncated() || (audio->channels() != channels && audio->channels() != 2 * channels))
         return fail("is cut short or has other channels");
     return audio;
 }
@@ -837,6 +840,7 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
                 n.frozenAudio = std::move(*print);
             else
                 p.warnings.push_back(print.error().message);
+            if (const auto lack = model::frozenWithoutTap(s, n.id)) p.warnings.push_back(*lack);
             continue;
         }
         if (n.dropItems) continue;

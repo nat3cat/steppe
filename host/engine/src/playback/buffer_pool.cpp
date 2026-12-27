@@ -154,6 +154,8 @@ void visitPooledBuffers(Plan& p, BufferVisitor& v) {
         for (auto& d : n.inputMoreDelay) v.floats(d.buf);
         stereo(n.sum);
         stereo(n.preFx);
+        for (auto& buffer : n.preFxMore) v.floats(buffer);
+        stereo(n.rackInput);
         stereo(n.preFader);
         stereo(n.post);
         stereo(n.postKey);

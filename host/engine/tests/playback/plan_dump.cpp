@@ -533,14 +533,14 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   modIn, mixMods, modVolume, modPan, modWidth, chain, inputChain,
                                   recordInputs, recordRack, inputLatency, inputBuf, inputMore,
                                   inputMoreDelay, latIn, latChain, timelineShift, sum, preFx,
-                                  preFader, post, postKey, events, nextEvent, chase, chasing, held,
-                                  releaseHeld, releaseLive, releaseSong, controls, clips,
-                                  takeChains, players, retiring, launch, launchUndos, launchLead,
-                                  modClipChain, launchReturned, skipLive, launchFadeFrames,
-                                  arrangementGain, arrangementGains, launchBuf, launchReaders,
-                                  launchSpares, launchWarm, clipVoices, clipWindow, postItems,
-                                  itemShift, items, mix, silentFrom, silentTo, dropItems, heard,
-                                  restartTails, cutsItems, itemTails, silence, silenceTails,
+                                  preFader, post, postKey, preFxMore, rackInput, events, nextEvent,
+                                  chase, chasing, held, releaseHeld, releaseLive, releaseSong,
+                                  controls, clips, takeChains, players, retiring, launch,
+                                  launchUndos, launchLead, modClipChain, launchReturned, skipLive,
+                                  launchFadeFrames, arrangementGain, arrangementGains, launchBuf,
+                                  launchReaders, launchSpares, launchWarm, clipVoices, clipWindow,
+                                  postItems, itemShift, items, mix, silentFrom, silentTo, dropItems,
+                                  heard, restartTails, cutsItems, itemTails, silence, silenceTails,
                                   noteTarget, volumeDb, pan, staticGain, panSettings, panCache,
                                   type, mute, master, decodeInput, phaseInvert, mono, utility,
                                   soloSilenced, postKeyed, stageSlot, decoder, encoder, fader,
@@ -634,6 +634,8 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
     d.put(a, "inputLatency", n.inputLatency);
     d.size(a, "inputBuf", n.inputBuf.l);
     d.size(a, "inputMore", n.inputMore);
+    d.size(a, "preFxMore", n.preFxMore);
+    d.size(a, "rackInput", n.rackInput.l);
     d.put(a, "inputBeside", static_cast<std::uint64_t>(n.inputMoreDelay.size()));
     d.put(a, "latIn", n.latIn);
     d.put(a, "latChain", n.latChain);

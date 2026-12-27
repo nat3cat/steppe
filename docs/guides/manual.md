@@ -793,7 +793,8 @@ compensation (boost pans)** raises the sides instead.
 and sends stay live. **Unfreeze** brings the plug-ins back to change something. Neither changes the timing of the mix.
 
 A sidechain, and notes that other tracks send in, are printed too. Change the kick afterwards and a frozen
-bass still ducks to the old one, until you unfreeze and freeze it again.
+bass still ducks to the old one, until you unfreeze and freeze it again. A send before the effects goes on too, if the
+track had it when you froze it.
 
 A track can't be frozen while it is armed, while a track that feeds it is armed and monitored, or at a playrate other
 than 1. Tempo and metre are locked while a track is frozen. An effect with random behaviour will sound the way it did
@@ -810,7 +811,7 @@ when it was printed.
 ### Audio
 
 A dot is a send. Under the grid are its level, pan, polarity, mute and its tap: after the fader, before it, or before
-the effects. A track's own output is a square too. Rack **Out** modules have a row under their channel and can send to
+the effects, where it takes what goes into the first one. A track's own output is a square too. Rack **Out** modules have a row under their channel and can send to
 busses and masters; **In** modules are columns.
 
 In the mixer a strip lists its sends. Alt-click one to remove it.

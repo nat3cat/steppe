@@ -492,6 +492,9 @@ void EdgeCompiler::audio(Id id, const model::Route& r) {
         keyed = &st;
     }
     ed.tap = r.tap;
+    Node& source = p.nodes[ed.from];
+    if (ed.tap == model::Tap::PreFx)
+        source.preFxMore.resize(static_cast<std::size_t>(source.auxCount));
     ed.volumeDb = r.volumeDb;
     ed.followPan = !r.pan.percent;
     ed.muted = r.mute;

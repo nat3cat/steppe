@@ -493,7 +493,9 @@ void NodeBlock::addAuxLinks(Edge& e, Channel&& channel) SUPPLE_RT {
         const float* from = nullptr;
         double g = routeGain * (e.invert ? -1.0 : 1.0);
         if (link.from >= 2) {
-            from = src.aux[static_cast<std::size_t>(link.from - 2)].data();
+            const bool before = e.tap == model::Tap::PreFx;
+            from =
+                (before ? src.preFxMore : src.aux)[static_cast<std::size_t>(link.from - 2)].data();
         } else {
             const Stereo& tap = e.tap == model::Tap::PreFx ? src.preFx : src.preFader;
             from = link.from == 0 ? tap.l.data() : tap.r.data();
@@ -524,8 +526,8 @@ void NodeBlock::sumAuxLinks() SUPPLE_RT {
             addAuxLinks(p.edges[ei], [this](int c) SUPPLE_RT { return node.channel(c); });
 }
 
-// The audio items and launched clips, after the pre-FX tap and before the
-// chain (not when stopped); a master's into its own buffer.
+// The audio items and launched clips, before the chain (not when stopped); a
+// master's into its own buffer.
 void NodeBlock::playItems() SUPPLE_RT {
     postItems = node.postItems && node.hasItems();
     if (postItems) node.items.clear(n);
@@ -804,13 +806,17 @@ bool NodeBlock::runChain() SUPPLE_RT {
 }
 
 // A frozen track's print in place of its chain, and a clip still fading out
-// after the freeze.
+// after the freeze. What went into the chain is in the second half of the
+// print's channels, where something takes it.
 void NodeBlock::playPrint() SUPPLE_RT {
     const SourceAudio& print = *node.frozenAudio;
-    const std::int64_t first =
-        time::samplesAt(p.startSeconds, p.rate) + pos - node.timelineShift - node.latChain;
+    const std::int64_t before = time::samplesAt(p.startSeconds, p.rate) + pos - node.timelineShift;
+    const std::size_t channels = 2 + static_cast<std::size_t>(node.auxCount);
     for (std::size_t c = 0; c < print.channels(); ++c) {
-        float* const out = node.channel(static_cast<int>(c));
+        const bool tapped = c >= channels;
+        const std::int64_t first = tapped ? before : before - node.latChain;
+        float* const out = tapped ? node.beforeFx(c - channels) : node.channel(static_cast<int>(c));
+        if (!out) continue;
         std::fill_n(out, n, 0.f);
         if (!transport.playing) continue;
         const std::int64_t end = std::min(first + n, print.frames());
@@ -848,7 +854,8 @@ bool NodeBlock::run() SUPPLE_RT {
     for (std::size_t ei : node.in)
         if (p.edges[ei].rackSend) addEdge(p, p.edges[ei], node.sum, song, n);
     sumAuxLinks();
-    node.preFx.copyFrom(node.sum, n);
+    node.preFx.copyFrom(node.sum, n);  // what the items lie over, until they are all there
+    if (node.recordRack) node.rackInput.copyFrom(node.sum, n);
     playItems();
     // Takes with chains or envelopes: through their chains, into the sum.
     for (TakeChain& tc : node.takeChains)
@@ -856,6 +863,9 @@ bool NodeBlock::run() SUPPLE_RT {
     silencePunch();
     smoothSilence();
     cutItems();
+    if (!node.postItems) node.preFx.copyFrom(node.sum, n);
+    for (std::size_t c = 0; c < node.preFxMore.size(); ++c)
+        std::copy_n(node.aux[c].begin(), n, node.preFxMore[c].begin());
     trackMidi();
     for (Stage& st : node.chain) automate(st);
     if (!runChain()) return false;
