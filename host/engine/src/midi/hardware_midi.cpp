@@ -514,7 +514,8 @@ void HardwareMidiRuntime::oweAtStart(const Plan& plan) SUPPLE_RT {
         for (const auto& e :
              state.key.tap == model::Tap::PreFx ? source.midiPreFx : source.midiPostFx) {
             if (e.time != 0) break;
-            if (e.kind != host::Event::Kind::Midi || putsBack(e)) continue;
+            if (e.kind != host::Event::Kind::Midi || putsBack(e) || e.noteId == kChainsController)
+                continue;
             const auto converted = convert(e, state.key.from);
             const auto event = routed(converted.event, state.key.from, state.key.to);
             if (converted.kind == ConvertedKind::Valid && event.size)
@@ -711,7 +712,7 @@ void HardwareMidiRuntime::collectRoute(Plan& plan, HardwareRoute& route, std::si
             continue;
         }
         for (; next < stream.size() && stream[next].time == f; ++next) {
-            if (streamHolds(stream[next])) continue;
+            if (streamHolds(stream[next]) || stream[next].noteId == kChainsController) continue;
             play(convert(stream[next], state.key.from), next < origins.size() && origins[next] != 0,
                  stream[next].noteId, chasedMark(stream[next]) != 0, putsBack(stream[next]));
         }

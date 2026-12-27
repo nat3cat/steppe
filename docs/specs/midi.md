@@ -164,7 +164,10 @@ is `instrument` there is no bus: the note target alone hears MIDI.
 - **If a plug-in's output is lost** (a bridged plug-in was late, or it failed), what it held ends at once and the
   controllers it had moved are reset, since the message that would have done it may be the one that was lost.
 - A plug-in can hold 256 notes on the bus and send 1024 events a block.
-- What a take with its own instrument plays isn't heard by the track's effects, but its sends carry it.
+- What a take with its own instrument plays isn't heard by the track's effects, but its sends carry it. Beside such a
+  take, the track's plug-ins hear the controllers of the other items alone and its sends those of all
+  (`kChainsController`): a pedal held from one piece of a split item into the next, which has its own instrument, comes
+  up for the track's and stays down for the sends.
 
 ## To a device
 

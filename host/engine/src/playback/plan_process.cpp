@@ -756,7 +756,7 @@ void NodeBlock::timelineMidi() SUPPLE_RT {
     songMidi();
     for (std::size_t i = before; i < node.midiStage.blockEvents.size(); ++i) {
         auto& e = node.midiStage.blockEvents[i];
-        if (e.kind == host::Event::Kind::Midi && e.noteId != kTakesController)
+        if (e.kind == host::Event::Kind::Midi && e.noteId == kPlayersController)
             e.noteId = kSongsController;
     }
 }
@@ -863,7 +863,7 @@ void NodeBlock::playNoteTarget() SUPPLE_RT {
     if (stageQuarantined(target)) return;
     for (std::size_t i = 0; i < node.midiPreFx.size(); ++i) {
         const auto id = node.midiInstrument[i];
-        if (id == kTakesController || id == kNotTargetNote) continue;  // a take's own
+        if (id == kSendsController || id == kNotTargetNote) continue;  // the sends' alone
         auto event = node.midiPreFx[i];
         if (streamHolds(event) && !target.joins) continue;
         event.noteId = id;

@@ -21,6 +21,14 @@
 
 namespace supple::engine::detail {
 
+// Whose a controller in a track's stream is, in the field only a note's event is read for: the
+// player's or the song's. Where some of its takes have an instrument of their own, the song's come
+// twice: what the track's plug-ins hear, of the other takes alone, and what its sends hear, of all.
+// A pedal that one take leaves to the next holds on in the second and comes up in the first.
+inline constexpr std::int32_t kPlayersController = -1, kSendsController = -2, kSongsController = -3,
+                              kChainsController = -4;
+inline constexpr std::size_t kControllerPlaces = 3 * 16;  // by who hears it and by channel
+
 // Over a stream's events in their playing order, by index: a track's on the timeline, a clip's over
 // its period. Built with them on the main thread. A start asks it for the past's events that still
 // count, and sends those again: each distinct controller's last one, and the onsets of the notes
@@ -120,7 +128,7 @@ class ChaseIndexBuilder {
     std::size_t mostHeld_ = 0;
     std::vector<Value> values_;
     std::vector<Open> open_;
-    std::array<Channel, 32> channels_{};
+    std::array<Channel, kControllerPlaces> channels_{};
 };
 
 // The same for one place that moves on with the stream: which of the controllers so far are in
@@ -142,16 +150,11 @@ ChaseIndex chaseIndexOf(const Events& events) {
     return builder.finish();
 }
 
-// Whose a controller in a track's stream is, in the field only a note's event is read for: the
-// player's, the song's, or the song's in a take with an instrument of its own, which the track's
-// sends hear and its instrument doesn't.
-inline constexpr std::int32_t kPlayersController = -1, kTakesController = -2, kSongsController = -3;
-
 // The controllers a wrap or a return puts back to rest where nothing sets them: a pedal held as the
-// loop ends would otherwise stay down for good. By channel, of the events the track's instrument
-// hears and of those of takes with their own.
+// loop ends would otherwise stay down for good.
 struct Resting {
-    static constexpr std::size_t kKinds = RestingControllers::kCount, kPlaces = 2 * 16 * kKinds;
+    static constexpr std::size_t kKinds = RestingControllers::kCount,
+                                 kPlaces = kControllerPlaces * kKinds;
     // The place `e` moves, or kPlaces.
     static std::size_t place(const host::Event& e) SUPPLE_RT;
     static host::Event event(std::size_t place) SUPPLE_RT;
@@ -188,6 +191,21 @@ struct ChaseState {
         due = joins = false;
         began = began || at == 0;
     }
+    // What all hear has moved counts for the track's plug-ins and for its sends
+    // (kChainsController), and the other way round.
+    void tellApart() SUPPLE_RT {
+        for (std::size_t c = 0; c < 16; ++c) {
+            const auto all = std::exchange(moved[c], std::uint16_t{0});
+            for (const std::size_t of : {c + 16, c + 32})
+                moved[of] = static_cast<std::uint16_t>(moved[of] | all);
+        }
+    }
+    void tellAlike() SUPPLE_RT {
+        for (std::size_t c = 0; c < 16; ++c)
+            for (const std::size_t of : {c + 16, c + 32})
+                moved[c] = static_cast<std::uint16_t>(moved[c] |
+                                                      std::exchange(moved[of], std::uint16_t{0}));
+    }
     void carry(const ChaseState& old) SUPPLE_RT {
         due = old.due;
         joins = old.joins;
@@ -204,7 +222,7 @@ struct ChaseState {
         for (std::size_t at = 0; at < Resting::kPlaces; ++at)
             if ((moved[at / Resting::kKinds] >> (at % Resting::kKinds) & 1) && !stays(at)) {
                 host::Event e = Resting::event(at);
-                if (player && e.noteId != kTakesController) player->hold(e.midi);
+                if (player) player->hold(e.midi);
                 send(e);
             }
     }
@@ -265,7 +283,7 @@ struct StreamPast {
     bool edited = false;
 
     void reserve(std::size_t room) {
-        held.reserve(room);
+        held.reserve(2 * room);  // tellApart
         chasing.found.reserve(room);
     }
     void add(const host::Event& e, bool amongNotes) SUPPLE_RT {
@@ -307,6 +325,13 @@ struct StreamPast {
         if (!std::exchange(edited, false) || stream.due) return;
         held.clear();
         gather(*this);
+        // An edit may give a take an instrument of its own, or take the only one away.
+        const bool alike = !isApart(held);
+        if (!alike || isApart(told)) {
+            tellApart(held);
+            tellApart(told);
+            stream.tellApart();
+        }
         keepControllers(held);
         keepControllers(told);
         // What neither has set stays: a clip leaves the controllers of the one before as they are.
@@ -336,9 +361,14 @@ struct StreamPast {
                 tell(none);
             }
         }
+        if (alike) stream.tellAlike();
     }
 
   private:
+    // Whether the plug-ins of `list`'s stream and its sends are told of controllers apart
+    // (kChainsController), and that done for those that both hear.
+    static bool isApart(const std::vector<Held>& list) SUPPLE_RT;
+    static void tellApart(std::vector<Held>& list) SUPPLE_RT;
     // Leaves of `list` the controllers in force, each kind of a channel together.
     static void keepControllers(std::vector<Held>& list) SUPPLE_RT;
     // Leaves of those in `held` the ones that `told` has otherwise.

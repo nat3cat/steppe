@@ -33,10 +33,12 @@ class SessionIndex {
 
 // Note and control events of the MIDI items `from`, one track's in id order,
 // in samples from the render start (before PDC shifting). `ownInstrument`: for
-// the instruments in their takes' chains, whose audio takes the items' gain.
+// the instruments in their takes' chains, whose audio takes the items' gain. `elsewhere`: those of
+// them that play such an instrument and not the track's, whose controllers come apart then
+// (kChainsController).
 std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, double startSeconds,
                                    double rate, const Silenced& silenced,
-                                   bool ownInstrument = false);
+                                   bool ownInstrument = false, std::span<const Id> elsewhere = {});
 
 // Room in `chasing` for a start of the timeline's stream or of one of its
 // launched clips', and in a block for two: a seek or a switch at its start and

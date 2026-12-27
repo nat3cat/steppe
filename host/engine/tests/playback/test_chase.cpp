@@ -410,3 +410,59 @@ TEST_CASE("a looping item plays nothing that lies past its source's length") {
     for (const auto& c : heard.controls) CHECK(c.value != 90);
     for (const auto& x : heard.sysex) CHECK(x.bytes[1] == 1);
 }
+
+TEST_CASE("an edit that gives another take an instrument moves none of a track's controllers") {
+    using namespace supple::engine::detail;
+    // What the stream holds as the edit comes, for all alike, and as the two that hear it are told
+    // apart (kChainsController).
+    const auto control = [](std::uint8_t status, std::uint8_t number, std::uint8_t value) {
+        host::Event e;
+        e.kind = host::Event::Kind::Midi;
+        e.midi[0] = status;
+        e.midi[1] = number;
+        e.midi[2] = value;
+        return e;
+    };
+    const std::vector<host::Event> alike{control(0xb0, 64, 127), control(0xb0, 0, 3),
+                                         control(0xc0, 12, 0), control(0xb1, 1, 40)};
+    std::vector<host::Event> apart;
+    for (const std::int32_t whose : {kChainsController, kSendsController})
+        for (host::Event e : alike) {
+            e.noteId = whose;
+            apart.push_back(e);
+        }
+    for (const bool gives : {true, false}) {
+        CAPTURE(gives);
+        const auto& before = gives ? alike : apart;
+        const auto& after = gives ? apart : alike;
+        ChaseState stream;
+        stream.due = false;
+        for (const auto& e : before) stream.hear(e);
+        StreamPast was, past;
+        was.reserve(before.size());
+        past.reserve(before.size());
+        past.carry(was, stream, [&](StreamPast& x) {
+            for (const auto& e : before) x.add(e, false);
+        });
+        std::vector<host::Event> sent;
+        const auto hear = [&](const host::Event& e) {
+            sent.push_back(e);
+            stream.hear(e);
+        };
+        past.mend(
+            stream,
+            [&](StreamPast& x) {
+                for (const auto& e : after) x.add(e, false);
+            },
+            hear);
+        CHECK(sent.empty());
+        // The song goes on, and the next start lets go of what it then holds no more.
+        const ChaseIndex nothing;
+        stream.rest(nothing, 0, hear);
+        REQUIRE(sent.size() == (gives ? 4 : 2));
+        for (const auto& e : sent) {
+            CHECK(RestingControllers::atRest(e.midi));
+            CHECK((e.noteId == kPlayersController) == !gives);
+        }
+    }
+}

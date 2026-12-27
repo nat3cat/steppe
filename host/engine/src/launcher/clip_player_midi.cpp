@@ -447,8 +447,14 @@ bool arrangementNoteSounding(const Node& n, std::int64_t song) {
     // (at one frame: note-offs, then controls, then note-ons).
     const std::int64_t at = song + n.timelineShift;
     std::vector<std::pair<std::int32_t, std::int32_t>> open;  // (noteId, channel·128 + key)
+    // What the track's instrument plays has a pedal of its own beside the takes that have
+    // theirs (kChainsController): those come 16 channels later.
     std::vector<int> held;  // the channels of notes ended under the sustain pedal
-    std::array<bool, 16> pedal{};
+    std::array<bool, 32> pedal{};
+    const auto channelOf = [&](const host::Event& e) {
+        const auto id = static_cast<std::size_t>(e.noteId);
+        return (e.channel & 15) + (id < n.midiTakeSources.size() && n.midiTakeSources[id] ? 16 : 0);
+    };
     for (const TimedEvent& t : n.events) {
         const host::Event& e = t.event;
         if (t.sample > at) break;
@@ -463,10 +469,11 @@ bool arrangementNoteSounding(const Node& n, std::int64_t song) {
                 open.erase(it);
                 // Ended while the pedal is down: it sounds on until the pedal
                 // is let up (a choke ends it all the same).
-                if (e.kind == host::Event::Kind::NoteOff && pedal[std::size_t(e.channel & 15)])
-                    held.push_back(e.channel & 15);
+                if (e.kind == host::Event::Kind::NoteOff && pedal[std::size_t(channelOf(e))])
+                    held.push_back(channelOf(e));
             }
         } else if (sustainEvent(e, channel, down)) {
+            if (e.noteId == kSendsController) channel += 16;
             if (down && t.sample < at) {
                 pedal[std::size_t(channel)] = true;
             } else if (!down) {

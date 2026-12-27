@@ -12,7 +12,7 @@ namespace supple::engine::detail {
 namespace {
 
 // A controller's code: a key's pressure sorts after every channel's own controllers. `where`: the
-// channel, and 16 more for the controllers of takes with instruments of their own.
+// channel, and 16 more for each kind of listener.
 enum class Code : std::uint32_t { Control, Program, Bend, Pressure, Data };
 constexpr std::uint32_t kKeyPressure = 1u << 31;
 
@@ -23,7 +23,9 @@ constexpr std::uint32_t keyPressureCode(std::uint32_t where, std::uint32_t key) 
     return kKeyPressure | where << 24 | key;
 }
 std::uint32_t whereOf(const host::Event& e) SUPPLE_RT {
-    return static_cast<std::uint32_t>(e.midi[0] & 15) + (e.noteId == kTakesController ? 16u : 0u);
+    return static_cast<std::uint32_t>(e.midi[0] & 15) + (e.noteId == kSendsController    ? 16u
+                                                         : e.noteId == kChainsController ? 32u
+                                                                                         : 0u);
 }
 
 constexpr std::uint32_t kSostenuto = 66, kResetControllers = 121;
@@ -288,13 +290,13 @@ std::size_t ChaseIndex::withTouch(std::size_t cursor,
         const std::uint32_t onset = onsets_[found[i]], address = address_[found[i]];
         found[i] = onset;
         if (pressures_ == keys_.size()) continue;
-        for (const std::uint32_t where : {address >> 7, (address >> 7) + 16}) {
+        for (std::uint32_t where = address >> 7; where < kControllerPlaces; where += 16) {
             const std::uint32_t at =
                 touch(where, keyPressureCode(where, address & 127), cursor, looked);
             add(at != kNone && at > onset ? at : kNone);
         }
     }
-    for (std::uint32_t where = 0; where < 32; ++where)
+    for (std::uint32_t where = 0; where < kControllerPlaces; ++where)
         add(touch(where, codeOf(where, Code::Control, kSostenuto), cursor, looked));
     std::sort(found.begin(), found.end());
     found.erase(std::unique(found.begin(), found.end()), found.end());
@@ -305,7 +307,7 @@ void ChaseIndex::sostenutoLeft(std::size_t cursor,
                                std::vector<std::uint32_t>& found) const SUPPLE_RT {
     found.clear();
     std::size_t looked = 0;
-    for (std::uint32_t where = 0; where < 32; ++where) {
+    for (std::uint32_t where = 0; where < kControllerPlaces; ++where) {
         const std::uint32_t code = codeOf(where, Code::Control, kSostenuto);
         const Key* key = find(code);
         if (!key) continue;
@@ -338,7 +340,9 @@ host::Event Resting::event(std::size_t place) SUPPLE_RT {
     const std::size_t where = place / kKinds, kind = place % kKinds;
     host::Event e;
     e.kind = host::Event::Kind::Midi;
-    e.noteId = where >= 16 ? kTakesController : kPlayersController;
+    e.noteId = where >= 32   ? kChainsController
+               : where >= 16 ? kSendsController
+                             : kPlayersController;
     e.midi[0] = RestingControllers::status(where & 15, kind);
     e.midi[1] = RestingControllers::kRest[kind][0];
     e.midi[2] = RestingControllers::kRest[kind][1];
@@ -411,14 +415,38 @@ std::size_t groupEnd(const std::vector<StreamPast::Held>& list, std::size_t from
 
 }  // namespace
 
+bool StreamPast::isApart(const std::vector<Held>& list) SUPPLE_RT {
+    return std::any_of(list.begin(), list.end(), [](const Held& h) SUPPLE_RT {
+        return h.event.kind == host::Event::Kind::Midi && whereOf(h.event) >= 16;
+    });
+}
+
+void StreamPast::tellApart(std::vector<Held>& list) SUPPLE_RT {
+    const auto both = [](const Held& h) SUPPLE_RT {
+        return h.event.kind == host::Event::Kind::Midi && whereOf(h.event) < 16;
+    };
+    std::size_t from = list.size();
+    std::size_t to = from + static_cast<std::size_t>(std::count_if(list.begin(), list.end(), both));
+    if (to > list.capacity()) return;
+    list.resize(to);
+    while (from-- > 0) {
+        const Held h = list[from];
+        list[--to] = h;
+        if (!both(h)) continue;
+        list[to].event.noteId = kSendsController;
+        list[--to] = h;
+        list[to].event.noteId = kChainsController;
+    }
+}
+
 void StreamPast::keepControllers(std::vector<Held>& list) SUPPLE_RT {
     // From the last one back: a reset of all controllers takes with it what it puts to rest.
-    std::uint32_t reset = 0;
+    std::uint64_t reset = 0;
     std::size_t first = list.size();
     for (std::size_t i = list.size(); i-- > 0;) {
         const host::Event& e = list[i].event;
         if (e.kind != host::Event::Kind::Midi || (e.midi[0] & 0xf0) == 0xa0) continue;
-        const std::uint32_t where = 1u << whereOf(e);
+        const std::uint64_t where = std::uint64_t{1} << whereOf(e);
         if (RestingControllers::resetsAll(e.midi)) reset |= where;
         if (!(reset & where) || !RestingControllers::hasRest(e.midi)) list[--first] = list[i];
     }

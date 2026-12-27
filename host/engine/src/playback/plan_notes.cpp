@@ -119,7 +119,8 @@ midi::Control controlOf(const std::uint8_t (&bytes)[3]) {
 }
 
 std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, double startSeconds,
-                                   double rate, const Silenced& silenced, bool ownInstrument) {
+                                   double rate, const Silenced& silenced, bool ownInstrument,
+                                   std::span<const Id> elsewhere) {
     std::vector<TimedEvent> out;
     std::vector<PlayedControl> controls;
     const time::TimeMap& tm = *s.timeMap;
@@ -274,16 +275,28 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
                     controls.push_back({silenced.to, c, id.n, Moves::Held});
         }
     }
-    joinEdges(controls);
-    for (const PlayedControl& c : controls) {
-        TimedEvent ev;
-        ev.sample = c.at;
-        ev.event = controlEvent(c.control);
-        if (c.key >= 0) ev.event.key = c.key;
-        ev.origin.item = c.item;
-        ev.withOnset = c.withOnset;
-        out.push_back(ev);
+    const auto play = [&](std::vector<PlayedControl>& of, std::int32_t whose) {
+        joinEdges(of);
+        for (const PlayedControl& c : of) {
+            TimedEvent ev;
+            ev.sample = c.at;
+            ev.event = controlEvent(c.control);
+            ev.event.noteId = whose;
+            if (c.key >= 0) ev.event.key = c.key;
+            ev.origin.item = c.item;
+            ev.withOnset = c.withOnset;
+            out.push_back(ev);
+        }
+    };
+    if (!elsewhere.empty()) {
+        std::vector<PlayedControl> chains = controls;
+        std::erase_if(chains, [&](const PlayedControl& c) {
+            return std::any_of(elsewhere.begin(), elsewhere.end(),
+                               [&](Id id) { return id.n == c.item; });
+        });
+        play(chains, kChainsController);
     }
+    play(controls, elsewhere.empty() ? kPlayersController : kSendsController);
     // At one sample, releases come first and strikes last, but for the pressures of their notes.
     const auto rank = [](const TimedEvent& ev) {
         return ev.event.kind == host::Event::Kind::NoteOff  ? 0
@@ -369,20 +382,18 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
                 st.blockEvents.reserve(need);
             }
         }
-        n.events = itemEvents(s, index.items(n.id), p.startSeconds, p.rate, p.silenced);
+        n.events = itemEvents(s, index.items(n.id), p.startSeconds, p.rate, p.silenced, false,
+                              ownInstrument);
         // Sends hear every MIDI item, including takes with instruments. Those
         // takes still play only their own instruments on this strip.
         for (auto& timed : n.events) {
             const bool own = std::any_of(ownInstrument.begin(), ownInstrument.end(),
                                          [&](Id id) { return id.n == timed.origin.item; });
-            if (!own) continue;
-            if (timed.event.noteId >= 0) {
-                const auto id = static_cast<std::size_t>(timed.event.noteId);
-                if (n.midiTakeSources.size() <= id) n.midiTakeSources.resize(id + 1);
-                n.midiTakeSources[id] = true;
-                timed.turned = false;  // its own take instrument binds the changes
-            } else
-                timed.event.noteId = kTakesController;
+            if (!own || timed.event.noteId < 0) continue;
+            const auto id = static_cast<std::size_t>(timed.event.noteId);
+            if (n.midiTakeSources.size() <= id) n.midiTakeSources.resize(id + 1);
+            n.midiTakeSources[id] = true;
+            timed.turned = false;  // its own take instrument binds the changes
         }
         for (auto& ev : n.events) ev.sample += n.timelineShift;
         n.chase = chaseIndexOf(n.events);

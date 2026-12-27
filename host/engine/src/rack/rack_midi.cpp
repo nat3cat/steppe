@@ -536,7 +536,7 @@ class StreamWriter {
         node_.midiPreTimeline.push_back(timeline ? 1 : 0);
         node_.midiInstrument.push_back(instrument);
         node_.midiChain.push_back(
-            chain.value_or(instrument != kTakesController && instrument != kNotTargetNote) ? 1 : 0);
+            chain.value_or(instrument != kSendsController && instrument != kNotTargetNote) ? 1 : 0);
     }
 
     // The note target's id: an item note's compiled id (unless a take with its
@@ -585,7 +585,8 @@ class StreamWriter {
                     release(static_cast<int>(s), e.time);
             swept_ |= 1u << channel;
         }
-        const bool song = e.noteId == kSongsController || e.noteId == kTakesController;
+        const bool chains = e.noteId == kChainsController;
+        const bool song = chains || e.noteId == kSongsController || e.noteId == kSendsController;
         if (song)
             pressHeld(node_.midiStage.noteSources, e, [&](auto&& held) SUPPLE_RT {
                 for (const auto& v : node_.midiHeld)
@@ -596,7 +597,7 @@ class StreamWriter {
             for (auto& v : node_.midiHeld)
                 if (v.high && v.channel == channel && v.key == e.midi[1]) v.pressure = e.midi[2];
         if (e.noteId == kSongsController) e.noteId = kPlayersController;  // its origin says it now
-        emit(e, e.noteId, {}, song);
+        emit(e, chains ? kPlayersController : e.noteId, {}, song);
     }
 
     // A key without a stream input: the note target's alone.
@@ -725,9 +726,18 @@ bool sendsPast(const Node& source, model::Tap tap) SUPPLE_RT {
 }
 
 // What `node`'s stream holds as its frame `at` begins, into `past`: what is its own, then what the
-// tracks that send to it held when it left them, each through its send's channels.
-void gatherPast(const Plan& p, const Node& node, std::int64_t at, StreamPast& past) SUPPLE_RT {
+// tracks that send to it held when it left them, each through its send's channels. `sent`: as its
+// own sends hear it, and not its plug-ins.
+void gatherPast(const Plan& p, const Node& node, std::int64_t at, StreamPast& past,
+                bool sent) SUPPLE_RT {
+    const std::size_t own = past.held.size();
     ownPast(p, node, at, past);
+    if (sent)
+        past.held.erase(
+            std::remove_if(past.held.begin() + static_cast<std::ptrdiff_t>(own), past.held.end(),
+                           [](const StreamPast::Held& h)
+                               SUPPLE_RT { return h.event.noteId == kChainsController; }),
+            past.held.end());
     for (const std::size_t ei : node.in) {
         const Edge& e = p.edges[ei];
         if (!e.midi) continue;
@@ -735,12 +745,13 @@ void gatherPast(const Plan& p, const Node& node, std::int64_t at, StreamPast& pa
         if (!sendsPast(source, e.tap) || sendMuted(source, e, at)) continue;
         const bool post = e.tap != model::Tap::PreFx;
         const std::size_t first = past.held.size();
-        gatherPast(p, source, at - e.delay.length - (post ? source.latChain : 0), past);
+        gatherPast(p, source, at - e.delay.length - (post ? source.latChain : 0), past, true);
         std::size_t kept = first;
         for (std::size_t i = first; i < past.held.size(); ++i) {
             StreamPast::Held h = past.held[i];
             if (!throughSend(e, h.event)) continue;
             h.route = *e.route;
+            if (h.event.kind == host::Event::Kind::Midi) h.event.noteId = kSongsController;
             past.held[kept++] = h;
         }
         past.held.resize(kept);
@@ -784,7 +795,7 @@ bool sentPast(const Plan& p, const Node& source, model::Tap tap, std::int64_t at
               StreamPast& past) SUPPLE_RT {
     past.held.clear();
     if (!sendsPast(source, tap)) return false;
-    gatherPast(p, source, at, past);
+    gatherPast(p, source, at, past, true);
     past.sort();
     return true;
 }
@@ -795,14 +806,14 @@ void tellJoined(const Plan& p, Node& node, std::int64_t pos) SUPPLE_RT {
     if ((!joins && !node.postJoins) || node.chasing.began) return;
     StreamPast& past = node.past;
     past.held.clear();
-    gatherPast(p, node, pos, past);
+    gatherPast(p, node, pos, past, false);
     bindPast(past, node.midiHeld, [](std::size_t) { return true; });
     std::uint32_t order = kBeforeStart;
     const auto tell = [&](host::Event e, std::int32_t slot) SUPPLE_RT {
         e.time = 0;
         if (slot >= 0)
             e.noteId = node.midiHeld[static_cast<std::size_t>(slot)].input;
-        else if (e.noteId != kTakesController)
+        else if (e.noteId == kPlayersController)
             e.noteId = kSongsController;
         markChased(e, ++order);
         markHeld(e);
@@ -863,7 +874,8 @@ void hearOwn(OwnControllers& own, PlayerControls& controls, std::uint32_t frame,
             ChaseState::hear(own.moved, e);
         else
             controls.played(e.midi);
-        if (e.noteId == kSongsController && !putsBack(e)) controls.sung(e.midi);
+        if ((e.noteId == kSongsController || e.noteId == kChainsController) && !putsBack(e))
+            controls.sung(e.midi);
     }
 }
 // The same of the target's of a send, a track or the Notes modules of a rack.
@@ -883,7 +895,7 @@ void hearOwn(Node& target, std::uint32_t frame) SUPPLE_RT {
             host::Event e = message(m.status, m.data1, m.data2, m.noteId, m.frame);
             if (m.source != 0)
                 e.noteId = kPlayersController;
-            else if (e.noteId != kTakesController)
+            else if (e.noteId != kSendsController)
                 e.noteId = kSongsController;
             markChased(e, m.chased);
             return e;
@@ -904,10 +916,12 @@ void letGo(const Plan& p, Node& target, int notes, RestingControllers::Marks& aw
     const auto& own = feed ? feed->ownControls.moved : target.ownControls.moved;
     const auto holds = [&](std::size_t c, std::size_t k) SUPPLE_RT {
         // (A Notes module hears a controller alike on every channel.)
-        const std::size_t first = feed ? 0 : c, last = feed ? 15 : c;
-        for (std::size_t channel = first; channel <= last; ++channel)
-            if (own[channel] >> k & 1) return true;
-        return false;
+        const auto on = [&](std::size_t channel) SUPPLE_RT {
+            return ((own[channel] | own[channel + 32]) >> k & 1) != 0;
+        };
+        for (std::size_t channel = 0; feed && channel < 16; ++channel)
+            if (on(channel)) return true;
+        return !feed && on(c);
     };
     const auto tell = [&](std::uint8_t status, std::uint8_t data1, std::uint8_t data2, bool song)
                           SUPPLE_RT {
@@ -1022,7 +1036,8 @@ void queueTrack(const Plan& p, Node& target, Edge& edge, const Node& source, std
         // What the source's stream holds here, unless it starts here itself.
         StreamPast& past = target.past;
         past.held.clear();
-        if (!source.chasing.began && sendsPast(source, edge.tap)) gatherPast(p, source, pos, past);
+        if (!source.chasing.began && sendsPast(source, edge.tap))
+            gatherPast(p, source, pos, past, true);
         bindPast(past, source.midiBefore,
                  [&](std::size_t s) SUPPLE_RT { return pre || source.midiPostBefore[s].high; });
         std::uint32_t order = kBeforeStart;
@@ -1044,7 +1059,7 @@ void queueTrack(const Plan& p, Node& target, Edge& edge, const Node& source, std
     }
     for (std::size_t i = 0; i < stream.size(); ++i) {
         const auto& e = stream[i];
-        if (streamHolds(e)) continue;
+        if (streamHolds(e) || e.noteId == kChainsController) continue;
         // Where nobody is heard, what plug-ins make of the song is the song's too.
         const bool song = !source.heard || (i < origins.size() && origins[i] != 0);
         const int whose = song ? Edge::MidiPending::kSongs : -1;

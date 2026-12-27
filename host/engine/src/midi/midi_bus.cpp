@@ -245,6 +245,7 @@ void feedMidiBus(Node& node, Stage& st, std::size_t k) SUPPLE_RT {
                 st.turns.bus.push_back(b.compiled);
         } else if (e.kind == host::Event::Kind::Midi) {
             if (e.port < 0 || !cleanShortMidi(e.midi)) continue;
+            e.noteId = kPlayersController;
         }
         st.blockEvents.push_back(e);
     }
@@ -457,6 +458,7 @@ void finishMidiBus(Node& node) SUPPLE_RT {
     }
     for (const BusEvent& b : node.midiBus) {
         auto e = b.event;
+        if (e.noteId == kChainsController) continue;  // what goes on gets the sends' in its place
         if (streamHolds(e)) {
             if (!node.postJoins) continue;
             markChased(e, chasedMark(e));
