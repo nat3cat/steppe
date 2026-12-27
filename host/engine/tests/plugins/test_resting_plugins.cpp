@@ -19,9 +19,9 @@
 #include "realtime/realtime_support.h"
 
 namespace {
-constexpr std::size_t kFrames = 48000;
+constexpr std::size_t kFrames = 192000;
 
-// A short sound on a strip of four channels at 0 s and at 0.5 s, silence between, and `fx` on it,
+// A short sound on a strip of four channels at 0 s and at 2 s, silence between, and `fx` on it,
 // whose word for rest is the fixture's `mode`.
 struct Sparse {
     engine_fixture::ProcessTempDir folder{"supple-resting-", true};
@@ -31,7 +31,7 @@ struct Sparse {
         audio::AudioData sound;
         sound.sampleRate = 48000;
         sound.channels.assign(2, std::vector<float>(kFrames));
-        for (const std::size_t from : {0u, 24000u})
+        for (const std::size_t from : {0u, 96000u})
             for (std::size_t i = 0; i < 1000; ++i) {
                 sound.channels[0][from + i] = float(.4 * std::sin(.1 * double(i)));
                 sound.channels[1][from + i] = float(.3 * std::cos(.13 * double(i)));
@@ -46,7 +46,7 @@ struct Sparse {
             t.create(model::MediaSource{"sparse.wav", "", "wav", 48000, 2, std::int64_t{kFrames}});
         model::Item item;
         item.track = track;
-        item.length = 2;
+        item.length = double(kFrames) / 24000;
         item.activeTake = t.create(take);
         item.takes = {*item.activeTake};
         t.create(item);
@@ -59,10 +59,11 @@ struct Sparse {
         fx = engine_fixture::addFx(t, track, effect);
         s = requireValue(t.commit());
     }
-    // The song at half its tempo from here on.
-    void slower(double seconds) {
+    // Five new tempos in the silence.
+    void uneven() {
         model::EditTxn t(s, s.version + 1);
-        t.create(model::TempoPointObj{seconds * 2, 60, false});
+        for (const double beat : {.5, 1.5, 2.5}) t.create(model::TempoPointObj{beat, 60, false});
+        for (const double beat : {1., 2.}) t.create(model::TempoPointObj{beat, 120, false});
         s = requireValue(t.commit());
     }
     model::Session resting(bool rests) const {
@@ -97,7 +98,7 @@ Heard heard(const Sparse& song, bool rests, const EngineOptions& options) {
 TEST_CASE("a plug-in that rests in silence is not called, and nothing it plays is missing" *
           doctest::description("rt")) {
     struct Case {
-        const char* what;
+        std::string what;
         std::function<void(model::FxInstance&)> set;
     };
     const Case cases[] = {
@@ -122,13 +123,15 @@ TEST_CASE("a plug-in that rests in silence is not called, and nothing it plays i
          }},
     };
     struct Word {
-        const char* what;
+        std::string what;
         std::array<std::uint8_t, 4> mode;
-        double within;
+        double within, awake;  // `awake`: of the time, at most
     };
-    // At once, until it is quiet, and until its tail of 700 frames is over (an echo comes then).
-    for (const Word& word : {Word{"sleep", {11, 0, 0, 0}, 0}, Word{"until quiet", {21}, 1e-4},
-                             Word{"tail", {22, 700 & 0xff, 700 >> 8, 0}, 0}})
+    // At once, until it was quiet for a second, and until its tail of 700 frames is over (an echo
+    // comes then).
+    for (const Word& word :
+         {Word{"sleep", {11, 0, 0, 0}, 0, .1}, Word{"until quiet", {21}, 1e-4, .6},
+          Word{"tail", {22, 700 & 0xff, 700 >> 8, 0}, 0, .1}})
         for (const Case& x : cases)
             for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 1}}) {
                 CAPTURE(std::string(word.what));
@@ -138,7 +141,7 @@ TEST_CASE("a plug-in that rests in silence is not called, and nothing it plays i
                 const Heard always = heard(song, false, options),
                             rests = heard(song, true, options);
                 CHECK(rests.calls > 0);
-                CHECK(rests.calls < always.calls / 3);
+                CHECK(double(rests.calls) < word.awake * double(always.calls));
                 for (const std::size_t side : {0u, 1u})
                     CHECK(maxDiff(rests.channels[side], 0, always.channels[side], kFrames) <=
                           word.within);
@@ -147,13 +150,14 @@ TEST_CASE("a plug-in that rests in silence is not called, and nothing it plays i
 
 TEST_CASE("a plug-in that rests hears that the song starts, and its tempo" *
           doctest::description("rt")) {
-    // At 0.25 s, in the middle of the silence, nothing else happens.
+    // Nothing else happens in the silence. (While the song stood a plug-in of the renderer is
+    // called once or twice, or not before it starts.)
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 1}}) {
         CAPTURE(options.anticipative);
         Sparse song({11, 0, 0, 0}, [](model::FxInstance&) {});
         const auto even = heard(song, true, options).calls;
-        song.slower(.25);
-        CHECK(heard(song, true, options).calls > even);
+        song.uneven();
+        CHECK(heard(song, true, options).calls > even + 2);
     }
     Sparse song({11, 0, 0, 0}, [](model::FxInstance&) {});
     auto [pool, media, backend, engine] =
@@ -381,5 +385,25 @@ TEST_CASE("a plug-in that puts out notes and no audio is not taken for quiet" *
                      rests = played(song, true, options, 48000);
         CHECK(engine_fixture::peakOf(always.channels[0], 38400, 43200) > .01);
         CHECK((rests.channels == always.channels));
+    }
+}
+
+TEST_CASE("a plug-in in a rack's feedback loop is quiet when it has been so for a while" *
+          doctest::description("rt")) {
+    // Every other frame of what it rings is 0, and in the loop it is played frame by frame.
+    constexpr std::size_t kSong = 192000;
+    for (const Where where : {Where::Rack, Where::Loop}) {
+        CAPTURE(nameOf(where));
+        Song song(where, {28, 0, 0, 0});
+        song.sounds({4000}, kSong);
+        song.done();
+        for (const EngineOptions& options : kEither) {
+            CAPTURE(options.anticipative);
+            const Played always = played(song, false, options, kSong),
+                         rests = played(song, true, options, kSong);
+            CHECK(engine_fixture::peakOf(always.channels[0], 6000, 8000) > .01);
+            CHECK(maxDiff(rests.channels[0], 0, always.channels[0], kSong) <= 1e-4);
+            CHECK(rests.calls < always.calls * 3 / 4);
+        }
     }
 }

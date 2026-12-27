@@ -318,7 +318,7 @@ bool ClapBackend::mayRest(clap_process_status answer, const ProcessBlock& block)
     if (answer == CLAP_PROCESS_SLEEP) return true;
     const bool untilQuiet = answer == CLAP_PROCESS_CONTINUE_IF_NOT_QUIET;
     if (!untilQuiet && answer != CLAP_PROCESS_TAIL) {
-        unheardFor_ = 0;
+        unheardFor_ = quietFor_ = 0;
         return false;
     }
     // What it holds back it hasn't played yet, however quiet it is. A key that is down goes on.
@@ -326,13 +326,17 @@ bool ClapBackend::mayRest(clap_process_status answer, const ProcessBlock& block)
                          below(0, block.inputs, block.inputChannels) &&
                          below(0, block.sidechain, block.sidechainChannels);
     unheardFor_ = unheard ? unheardFor_ + block.frames : 0;
+    constexpr float kQuiet = 1e-6f;  // -120 dBFS
+    const bool quiet = unheard && unheardFor_ >= delay_ && untilQuiet &&
+                       below(kQuiet, block.outputs, block.outputChannels) &&
+                       below(kQuiet, block.auxOutputs, block.auxOutputChannels);
+    quietFor_ = quiet ? quietFor_ + block.frames : 0;
     if (unheardFor_ < delay_) return false;
     if (!untilQuiet) return tail() != UINT32_MAX && unheardFor_ - delay_ >= tail();
-    // Where notes are all that it puts out, nothing says how long its next one takes.
+    // Quiet is a second of it: an oscillator crosses zero and an echo leaves gaps. Where notes are
+    // all that it puts out, nothing says how long its next one takes.
     if (ports_.outputsNotes && ports_.out == 0 && ports_.aux.empty()) return false;
-    constexpr float kQuiet = 1e-6f;  // -120 dBFS
-    return unheard && below(kQuiet, block.outputs, block.outputChannels) &&
-           below(kQuiet, block.auxOutputs, block.auxOutputChannels);
+    return quietFor_ >= second_;
 }
 
 bool ClapBackend::startProcessing() SUPPLE_RT {
@@ -354,7 +358,7 @@ void ClapBackend::reset() SUPPLE_RT {
 void ClapBackend::forgetPlayed() SUPPLE_RT {
     keysDown_.clear();
     sustained_ = sostenuto_ = 0;
-    unheardFor_ = 0;
+    unheardFor_ = quietFor_ = 0;
     steadyFrom_ = 0;
 }
 

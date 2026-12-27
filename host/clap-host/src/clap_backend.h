@@ -232,8 +232,10 @@ class ClapBackend final : public Backend {
     void followKeys(const clap_event_header_t& event) SUPPLE_RT;
     // Whether it needs no call until something new comes, by its answer to a block's.
     bool mayRest(clap_process_status answer, const ProcessBlock& block) SUPPLE_RT;
-    std::uint32_t delay_ = 0;       // its latency, as it was activated
-    std::uint64_t unheardFor_ = 0;  // frames without input or events, for those it waits out
+    std::uint32_t delay_ = 0;   // its latency, as it was activated
+    std::uint64_t second_ = 0;  // in frames
+    // Frames without input or events, for those it waits out, and of quiet since.
+    std::uint64_t unheardFor_ = 0, quietFor_ = 0;
     // The place in the song, as long as that goes on. A loop and a stop take it back or hold it,
     // which CLAP lets its counter do only with a reset: it counts on from the last block then.
     std::int64_t steadyTime(const ProcessBlock& block) SUPPLE_RT;

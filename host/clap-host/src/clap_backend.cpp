@@ -3,6 +3,7 @@
 #include "clap_backend.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 
@@ -240,6 +241,7 @@ Status ClapBackend::activate(const Activation& how) {
             "try another sample rate or block size");
     active_ = true;
     delay_ = latency();
+    second_ = static_cast<std::uint64_t>(std::llround(how.sampleRate));
     keysDown_.reserve(kMostKeys);
     forgetPlayed();
     return okStatus();

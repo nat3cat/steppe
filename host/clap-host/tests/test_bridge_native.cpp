@@ -684,14 +684,15 @@ TEST_CASE("a plug-in that asks to rest is asleep, in process and in a bridge") {
     }
 }
 
-TEST_CASE("a plug-in is asleep once it is quiet or its tail is over, where it says so") {
+TEST_CASE(
+    "a plug-in is asleep once it was quiet for a second or its tail is over, where it says so") {
     setBridgeExecutable(BRIDGE_PATH);
     for (const bool isolated : {false, true}) {
         CAPTURE(isolated);
         // It rings: .5 / (1 - .95) falls below -120 dBFS after 315 frames.
         Resting rings({21, 0, 0, 0}, isolated);
         CHECK_FALSE(rings.after(64, .5f));
-        CHECK(rings.blocks() == 6);
+        CHECK(rings.blocks() == (315 + 48000 + 63) / 64);
         Resting echoes({22, 200, 0, 0}, isolated);  // 200 frames of tail
         CHECK_FALSE(echoes.after(64, .5f));
         CHECK(echoes.blocks() == 4);
@@ -766,6 +767,17 @@ TEST_CASE("a plug-in doesn't rest while a key is down that it may still sound fo
     // One that says that it sleeps is done with the key.
     Resting sleeps({11, 0, 0, 0}, false);
     CHECK(sleeps.after(64, 0, {&down, 1}));
+}
+
+TEST_CASE("how long a plug-in was quiet is a time, however short the calls") {
+    setBridgeExecutable(BRIDGE_PATH);
+    // Every other frame of what it rings is 0, so half of all calls of one frame are.
+    for (const bool isolated : {false, true}) {
+        CAPTURE(isolated);
+        Resting rings({28, 0, 0, 0}, isolated);
+        CHECK_FALSE(rings.after(64, .5f));
+        for (int i = 0; i < 300; ++i) REQUIRE_FALSE(rings.after(1));
+    }
 }
 
 TEST_CASE("a CLAP plug-in's sample counter goes back only when it is reset") {
