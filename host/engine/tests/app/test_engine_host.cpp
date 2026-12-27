@@ -3,6 +3,7 @@
 // The engine across what happens around it: another project, a changed device, a failed start.
 #include <doctest/doctest.h>
 #include <supple/base/sleep.h>
+#include <supple/base/waitable.h>
 #if defined(SUPPLE_TEST_JACK)
 #include <supple/engine/jack.h>
 #endif
@@ -128,7 +129,10 @@ TEST_CASE_FIXTURE(HostRig, "a changed device is started again where the transpor
     run("transport.seek", R"({"seconds":3})");
     run("transport.loop", R"({"start_bar": 2, "end_bar": 3})");
     backend.run(1);
+    app->tick();
+    std::array woken{WaitItem{app->serviceWaitable(), kWaitRead}};
     backend.requestRestart("the rate changed");
+    CHECK(waitFor(woken, 60'000) == 1);
     app->takeEvents();
     app->tick();
     CHECK_FALSE(app->engine());

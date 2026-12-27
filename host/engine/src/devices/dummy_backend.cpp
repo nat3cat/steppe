@@ -24,6 +24,7 @@ DummyBackend::~DummyBackend() {
 void DummyBackend::requestRestart(std::string reason) {
     restartReason_ = std::move(reason);
     restartNeeded_.store(true);
+    if (wake_) wake_->notify();
 }
 
 BackendStatus DummyBackend::status() const {

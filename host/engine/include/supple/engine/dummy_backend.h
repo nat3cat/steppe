@@ -79,6 +79,7 @@ class DummyBackend : public Backend {
     // the test moves its clock there).
     void onStart(std::function<void()> hook) { onStart_ = std::move(hook); }
     void grantRate(double rate) { options_.grantedRate = rate; }
+    void setMainThreadWake(MainThreadWake* wake) override { wake_ = wake; }
     BackendStatus status() const override;
     // Every output channel; read after stop() / run().
     const audio::AudioData& capture() const { return capture_; }
@@ -95,6 +96,7 @@ class DummyBackend : public Backend {
     BackendConfig config_;
     Callback callback_;
     std::atomic<bool> restartNeeded_{false};
+    MainThreadWake* wake_ = nullptr;
     std::string restartReason_;
     int failStarts_ = 0;
     std::function<void()> onStart_;
