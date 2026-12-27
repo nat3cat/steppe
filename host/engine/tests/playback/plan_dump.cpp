@@ -486,7 +486,7 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
         d.put(fa, "channels", std::array{f.fromChannel, f.toChannel});
         d.put(fa, "sourceAuto", f.sourceAuto);
         d.put(fa, "liveGeneration", f.liveGeneration);
-        // Its source track's launches: the compiled MIDI clips; what plays is
+        // Its source track's launches: the compiled clips; what plays is
         // state.
         d.put(fa, "follows", f.follows);
         for (std::size_t k = 0; k < f.players.size(); ++k) {

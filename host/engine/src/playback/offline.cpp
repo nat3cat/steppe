@@ -656,7 +656,8 @@ std::vector<OfflineRender::Switch> OfflineRender::switches() const {
             if (node.rack)
                 for (std::size_t f = 0; f < node.rack->notes.size(); ++f) {
                     const NotesFeed& feed = node.rack->notes[f];
-                    if (feed.follows && feed.source == e.track)
+                    if (feed.follows && feed.source == e.track &&
+                        (kind != LaunchState::Kind::Clip || playerOf(feed, e.clip) >= 0))
                         out.push_back({.at = at,
                                        .node = k,
                                        .action = action,

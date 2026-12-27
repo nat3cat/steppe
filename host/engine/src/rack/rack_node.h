@@ -55,12 +55,12 @@ struct NotesFeed {
     bool sourceAuto = false;
     std::uint64_t liveGeneration = 0;  // the Notes module's live input (RackPool)
     // The clip launcher: what its source track plays, switched by the same
-    // launches at the rack's own position, and the track's MIDI clips. While a
+    // launches at the rack's own position, and the track's clips. While a
     // clip, a stop or a held clip holds the track, the timeline's events pass
     // unplayed; `releaseHeld`: end what the track source holds at the next
     // block's start (the switch).
     LaunchState launch;
-    std::vector<ClipPlayer> players;      // the source track's MIDI clips
+    std::vector<ClipPlayer> players;      // the source track's clips; an audio one has no notes
     std::vector<host::Event> clipEvents;  // this block's, reserved
     bool follows = false;                 // its source track has clips: launches reach it
     bool releaseHeld = false;

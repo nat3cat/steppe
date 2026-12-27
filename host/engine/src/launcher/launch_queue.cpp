@@ -68,7 +68,8 @@ struct LaunchQueue::SlotView {
     }
     // A plan without the clip, only while an edit that removed it reaches an
     // executor.
-    bool lackedBy(const Node& n) const SUPPLE_RT {
+    template <class Target>  // a node or a feed
+    bool lackedBy(const Target& n) const SUPPLE_RT {
         return kind == LaunchState::Kind::Clip && playerOf(n, clip) < 0;
     }
     LaunchAction on(const Node& n) const SUPPLE_RT {
@@ -294,6 +295,7 @@ void LaunchQueue::switchTargets(LaunchSlot& slot, const SlotView& v, const Pass&
     const std::int64_t recordKey = relocated ? x.stream : key;
     forEachTarget(x.p, x.cls, v.track, [&](Node& n, NotesFeed* feed) {
         if (!when(v.target + n.timelineShift)) return;
+        if (feed ? v.lackedBy(*feed) : v.lackedBy(n)) return;  // the other targets switch alone
         if (feed) {
             if (auto* undo =
                     noteUndo(slot, n, static_cast<int>(feed - n.rack->notes.data()), recordKey, x))
@@ -307,7 +309,6 @@ void LaunchQueue::switchTargets(LaunchSlot& slot, const SlotView& v, const Pass&
             }
             return;
         }
-        if (v.lackedBy(n)) return;  // the other targets switch alone
         LaunchUndo* undo = noteUndo(slot, n, -1, recordKey, x);
         if (undo) {
             undo->relocated = relocated;

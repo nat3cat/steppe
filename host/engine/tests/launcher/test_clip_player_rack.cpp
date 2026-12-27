@@ -7,6 +7,7 @@
 #include "launcher/clip_launch.h"
 #include "launcher/clip_player_support.h"
 #include "playback/plan_compile.h"
+#include "playback/playing_rig.h"
 #include "rack/rack_process.h"
 
 using namespace supple;
@@ -34,6 +35,8 @@ TEST_CASE("a rack's Notes module follows its source track's launches, offline") 
     const auto plain = gates(p, 8.0, {});
     CHECK(plain[std::size_t(2.35 * 48000)] == 1.0f);
     CHECK(plain[std::size_t(4.5 * 48000)] == 1.0f);
+    // So it does through the launch of a clip that is gone, as its track.
+    CHECK(gates(p, 4.0, {launch(bar, "cl_9")}) == gates(p, 4.0, {}));
 }
 
 TEST_CASE(
@@ -232,11 +235,14 @@ TEST_CASE(
 
 TEST_CASE(
     "a launch taken back after a plan swap leaves a rack silent under its track's audio clip") {
-    // The rack's feed has players for its track's MIDI clips alone: under an
-    // audio clip it plays nothing. A MIDI clip is then launched, the plan
-    // swapped, and the launch taken back before it was heard.
+    // Under an audio clip the rack's feed plays nothing. A MIDI clip is then
+    // launched, the plan swapped, and the launch taken back before it was heard.
     Project p;
     rackFollows(p, false);
+    auto audio = j(R"({"track": "tr_1", "scene": "sc_2"})");
+    audio["audio_file"] = p.ramp("ramp.wav", 48000).string();
+    p.run("scene.add", "{}");
+    p.runArgs("clip.add", audio);  // cl_2
     const model::Session s = p.app->head();
     InstancePool pool = makePool();
     const auto made = [&] {
@@ -252,9 +258,9 @@ TEST_CASE(
     d::Node& old = rackOf(before);
     d::NotesFeed& feed = old.rack->notes.at(0);
     using Kind = d::LaunchState::Kind;
-    d::applyFeedLaunch(feed, Kind::Clip, id("cl_9"), 0, 0);  // an audio clip
+    d::applyFeedLaunch(feed, Kind::Clip, id("cl_2"), 0, 0);
     REQUIRE(feed.launch.kind == Kind::Clip);
-    REQUIRE(feed.launch.player == -1);
+    REQUIRE(feed.launch.player == d::playerOf(feed, id("cl_2")));
     d::LaunchUndo* undo = d::noteLaunchUndo(old, 0, 96000, 1);
     REQUIRE(undo);
     undo->undo = true;
@@ -267,5 +273,102 @@ TEST_CASE(
     CHECK(carried.player == 0);
     REQUIRE(d::takeBackLaunches(now, 1, 48000));
     CHECK(carried.kind == Kind::Clip);  // not the arrangement, whose notes would sound
-    CHECK(carried.player == -1);
+    CHECK(carried.player == d::playerOf(now.rack->notes.at(0), id("cl_2")));
+}
+
+TEST_CASE("a rack's Notes module goes with its track where an edit leaves that" *
+          doctest::description("rt")) {
+    // Under the clips a note of the arrangement goes on, and others begin. Left: what tr_1's own
+    // instrument makes of its notes. Right: the gate of a rack that follows tr_1.
+    using playing_rig::kSecond;
+    constexpr std::int64_t edited = kSecond * 5 / 4;
+    enum Clips { Midi = 1, Audio = 2 };
+    struct Edit {
+        const char* name;
+        int clips;  // of the track, the one that is launched first
+        const char *launch, *launchArgs, *command, *args;
+        bool note;  // whether the arrangement's is heard then
+    };
+    const char* const launched = R"({"clip": "cl_1"})";
+    const Edit edits[] = {
+        {"its last clip gone", Midi, "launch.clip", launched, "clip.remove", launched, true},
+        {"its clip gone", Midi | Midi << 2, "launch.clip", launched, "clip.remove", launched, true},
+        {"its last clip gone, an audio one", Audio, "launch.clip", launched, "clip.remove",
+         launched, true},
+        {"its audio clip gone", Audio | Midi << 2, "launch.clip", launched, "clip.remove", launched,
+         true},
+        {"stopped, and its last clip gone", Midi, "launch.stop", R"({"track": "tr_1"})",
+         "clip.remove", launched, true},
+        {"under a clip, something else", Midi, "launch.clip", launched, "track.add", "{}", false},
+        {"under an audio clip, something else", Audio, "launch.clip", launched, "track.add", "{}",
+         false},
+        {"stopped, something else", Midi, "launch.stop", R"({"track": "tr_1"})", "track.add", "{}",
+         false},
+    };
+    for (const EngineOptions& options : playing_rig::kExecutors)
+        for (const bool device : {false, true})  // the rack with the callback, not its track
+            for (const double rate : {1., 0.8})
+                for (const Edit& edit : edits) {
+                    INFO(std::string(edit.name)
+                         << ", rate " << rate << ", device " << device << ", anticipative "
+                         << options.anticipative << ", workers " << options.workers);
+                    playing_rig::Playing f;
+                    f.run("track.add", R"({"name": "Notes"})");
+                    f.run("track.add", R"({"name": "Gates"})");
+                    f.run("fx.add", R"({"track": "tr_1", "plugin": "Test MIDI State"})");
+                    f.run("item.add", R"({"track": "tr_1", "position": 0, "length": 16,
+                                          "notation": "1: C4:w~ | C4:w~ | C4:w~ | C4:w"})");
+                    f.run("item.add", R"({"track": "tr_1", "position": 4, "length": 4,
+                                          "notation": "1: E5:e r:e E5:e r:e E5:e r:e E5:e r:e"})");
+                    f.run("track.set", R"({"track": "tr_1", "pan": -100})");
+                    f.run("rack.add", R"({"track": "tr_2"})");
+                    auto notes = j(R"({"rack": "rk_1", "type": "notes", "source": "tr_1"})");
+                    if (device) notes["device"] = "controller";
+                    f.run("module.add", notes);
+                    f.run("cable.add", R"({"from": "mo_2.gate", "to": "mo_1.r"})");
+                    for (int left = edit.clips, n = 1; left; left >>= 2, ++n) {
+                        f.run("scene.add", "{}");
+                        auto clip = j(R"({"track": "tr_1"})");
+                        clip["scene"] = "sc_" + std::to_string(n);
+                        if ((left & 3) == Audio)
+                            clip["audio_file"] = f.file("silence.wav", [](double) { return 0.; });
+                        else
+                            clip["notation"] = "1: r:w";
+                        f.run("clip.add", clip);
+                    }
+                    // A clip starts at once, and a stop comes with the next bar.
+                    f.run("clip.set", R"({"clip": "cl_1", "quantize": "none"})");
+                    f.run("transport.seek", R"({"beat": 2.2})");
+                    if (rate != 1)
+                        f.run("transport.playrate.set",
+                              R"({"rate": 0.8, "preserve_pitch": false})");
+                    const auto to = [&](std::int64_t frame) {
+                        while (f.backend.cycles() * playing_rig::kBlock < frame) {
+                            f.to((f.backend.cycles() + 2) * playing_rig::kBlock);
+                            f.app->tick();
+                        }
+                    };
+                    f.play(options);
+                    to(kSecond / 2);
+                    f.run(edit.launch, edit.launchArgs);
+                    to(edited);
+                    f.run(edit.command, edit.args);
+                    f.settle();
+                    to(edited + kSecond / 2);
+                    f.stop();
+                    const auto heard = f.backend.capture();
+                    for (const std::size_t side : {0u, 1u}) {
+                        INFO(std::string(side ? "the rack" : "the track"));
+                        const auto& out = heard.channels.at(side);
+                        CHECK(out.at(kSecond / 2 - 1) != 0);
+                        CHECK(out.at(edited - 1) == 0);
+                        if (edit.note) {
+                            CHECK(out.at(edited + kSecond / 2 - 1) != 0);
+                        } else {
+                            CHECK(std::all_of(out.begin() + edited,
+                                              out.begin() + edited + kSecond / 2,
+                                              [](float x) { return x == 0; }));
+                        }
+                    }
+                }
 }

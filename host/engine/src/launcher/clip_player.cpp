@@ -376,17 +376,18 @@ void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
         double(p.block) * sample * (p.rateEnabled ? model::kMaxPlayrate : 1.0);
     for (const auto& e : s.clips) {
         const model::Clip& clip = *e.value;
-        if (clip.track != *feed.source || clip.kind != model::ClipKind::Midi) continue;
+        if (clip.track != *feed.source) continue;
+        // (An audio clip has no notes. While it plays, the feed is silent.)
         ClipPlayer pl;
         pl.clip = e.id;
         pl.once = clip.mode == model::ClipMode::Once;
         pl.muted = clip.mute;
         pl.periodBeats = clip.length;
         const model::Take* take = model::activeTake(s, &clip);
-        const model::MidiSource* src =
-            take && take->source && take->source->kind == model::Kind::Midi
-                ? s.midi.find(*take->source)
-                : nullptr;
+        const model::MidiSource* src = clip.kind == model::ClipKind::Midi && take && take->source &&
+                                               take->source->kind == model::Kind::Midi
+                                           ? s.midi.find(*take->source)
+                                           : nullptr;
         if (src)
             midiEvents(pl, s, clip, e.id, *take, *src, model::noteGain(clip.gainDb, *take), sample,
                        nextId);
@@ -395,7 +396,8 @@ void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
         pl.chase = chaseIndexOf(pl.events);
         // The feed takes the notes as the track sounds them: the same tables
         // as its player (compileClipPlayers, which warns of the budget).
-        if (clip.follow != model::ClipFollow::None) givePlayer(pl, followPlayer(p, pl, clip, s));
+        if (src && clip.follow != model::ClipFollow::None)
+            givePlayer(pl, followPlayer(p, pl, clip, s));
         const auto [v, w] = midiSizing(pl, blockBeats);
         voices = std::max(voices, v);
         window = std::max(window, w);
@@ -510,7 +512,7 @@ void applyFeedLaunch(NotesFeed& feed, LaunchState::Kind kind, Id clip, std::int6
                      double anchorBeat) SUPPLE_RT {
     LaunchState& L = feed.launch;
     L.kind = kind;
-    L.player = kind == LaunchState::Kind::Clip ? playerOf(feed, clip) : -1;  // -1: audio
+    L.player = kind == LaunchState::Kind::Clip ? playerOf(feed, clip) : -1;
     L.anchorSample = anchorSample;
     L.anchorBeat = anchorBeat;
     L.unanchored = false;
@@ -529,16 +531,16 @@ int remapPlayer(const From& from, const To& to, int player) SUPPLE_RT {
 }
 
 // What a node or a feed plays, as the new plan has it, by clip. Whether the
-// plan lacks the clip it plays: then it is the arrangement. A retiring player
-// belongs to the plan that kept it.
+// plan lacks the clip it plays, or has no clips there at all: then it is the
+// arrangement. A retiring player belongs to the plan that kept it.
 template <class From, class To>
 bool remapState(const From& from, const To& to, LaunchState& L) SUPPLE_RT {
-    if (L.kind == LaunchState::Kind::Clip && L.player >= 0) {  // (a feed's audio clip has none)
-        L.player = remapPlayer(from, to, L.player);
-        if (L.player < 0) {
-            L = LaunchState{};
-            return true;
-        }
+    const bool plays = L.kind == LaunchState::Kind::Clip && L.player >= 0;
+    if (plays) L.player = remapPlayer(from, to, L.player);
+    if ((plays && L.player < 0) ||
+        (to.players.empty() && L.kind != LaunchState::Kind::Arrangement)) {
+        L = LaunchState{};
+        return true;
     }
     if (L.fade == LaunchState::Fade::Player) {
         L.fadePlayer = remapPlayer(from, to, L.fadePlayer);
@@ -603,11 +605,8 @@ void carryLaunchUndos(const Node& old, Node& n) SUPPLE_RT {
 void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
     n.launch = old.launch;
     LaunchState& L = n.launch.now;
-    const bool lost =
-        remapState(old, n, L) || (n.players.empty() && L.kind != LaunchState::Kind::Arrangement);
-    n.launchReturned = lost;
-    if (lost) {
-        L = LaunchState{};
+    n.launchReturned = remapState(old, n, L);
+    if (n.launchReturned) {
         n.releaseHeld = n.chasing.due = true;  // the clip's notes end, the arrangement's start
         // The playing audio clip, if the new plan keeps it only to fade out,
         // crossfades into the arrangement.
@@ -640,7 +639,6 @@ void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
             if (feed.liveGeneration != was.liveGeneration) feed.controls.hear(false);
             if (was.source != feed.source) break;
             feed.chasing.carry(was.chasing);
-            if (feed.players.empty()) break;
             feed.launch = was.launch;
             if (remapState(was, feed, feed.launch)) feed.releaseHeld = feed.chasing.due = true;
             break;
