@@ -219,9 +219,9 @@ Result:
 
 ## `track.duplicate@1`
 
-Duplicate channels or busses with their FX, items, sends and automation.
+Duplicate channels or busses with all that belongs to them.
 
-Each copy goes right after its original, under the same parent, with the same settings and name; its main and input chains (each plugin's settings as it sounds now, as fx.copy), items and takes (unpooled MIDI copied, audio media shared), sends and record input, the envelopes on the track, its plugins, sends and takes, and every modulation route whose target is on the track (its fader, pan, width, sends' levels and plugins, take FX included). Not copied: a folder's children, sends into the track, and item groups. Masters cannot be duplicated. One undo step; the copies' ids in the order given.
+Each copy goes right after its original, under the same parent, with the same settings and name, and plays by itself what the original does: its chains (each plugin's settings as it sounds now, as fx.copy), items, launcher clips and takes (unpooled MIDI copied, audio media shared), racks, sends and record input, what keys its plugins and plays into its racks, and the envelopes and modulation of all of these. A buss brings the tracks in it. Tracks copied together refer to each other's copies: a send, a key or a rack between them joins the copies. The copy is in the same groups and VCAs; a group whose tracks are all copied gets a copy of its own. Not copied: other sends into the track, what its racks modulate elsewhere, and, with a warning (track.not_copied), a rack's Out into a track that isn't copied, which has one input, and what goes into a frozen one. whole: false copies the strips alone, without the tracks in a buss, racks, clips, key inputs and groups. Masters cannot be duplicated. One undo step; the copies' ids in the order given.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -230,6 +230,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `tracks` | array |  |  |  |  |
+| `whole` | boolean |  |  |  | Bring racks, clips, key inputs, groups and the tracks in a buss too; default true |
 
 ### Result
 
@@ -261,6 +262,8 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 - `track.unknown`: no such track Hint: use a live id from track.list
 - `track.strip_type`: a master cannot be duplicated Hint: duplicate channels and busses
+- `rack.limit`: the copies' racks would pass the project's limit Hint: remove racks first, or copy fewer tracks
+- `clip.limit`: the copies' clips would pass the project's limit Hint: remove clips first, or copy fewer tracks
 - `modulation.limit`: the copy's routes would pass the project's route limit Hint: remove routes first (modulation.list), for instance the copied chain's
 
 ### Examples
@@ -287,7 +290,7 @@ Result:
 
 Freeze a channel's items and FX to pre-fader audio and release its plugins.
 
-One undo step after rendering; job:true reports progress through job.get. Fader, pan and outgoing sends remain live. Unfreeze to edit the captured sound.
+One undo step after rendering; job:true reports progress through job.get. Fader, pan and outgoing sends remain live. Keys and notes that other tracks send it are in the print as they are now. Unfreeze to edit the captured sound.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -307,7 +310,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 
 ### Errors
 
-- `freeze.unsupported`: the channel has unsupported live dependencies Hint: disarm it and remove external inputs; use unity master playrate
+- `freeze.unsupported`: the channel has unsupported live dependencies Hint: disarm it and what feeds it; use a master playrate of 1
 - `freeze.stale_target`: sound dependencies changed during rendering Hint: retry track.freeze with the current sound
 - `freeze.tail_limit`: the tail is infinite or did not settle Hint: disable continuous sound or infinite feedback before freezing
 
@@ -855,7 +858,7 @@ Result:
 
 Set track volume, pan, mute, solo, monitoring and recording inputs.
 
-Only the given fields change. solo: off | on | in_place | defeat. armed + record_input (device input channels, 1-based) prepare a track for transport.record; record_midi records MIDI instead: hardware audio and MIDI or a rack Out (record_rack) replace each other: a track has one input. Choosing one clears the other kinds. null clears only the named kind; set all three to null for no input. Feed a rack's Notes through MIDI sends from another channel. A device name is a substring of the MIDI port ("*" = every device), with midi_channel 1-16 (0 = all). monitor: off | on | auto (auto: while armed) — a monitored track hears its input live (an instrument plays the keyboard), also while stopped. record_mode: input (new items), midi_overdub (merge into the MIDI items under it, as new takes), midi_replace. color: red | orange | yellow | green | teal | blue | violet | grey | "#rrggbb" ("" clears it), shown as a stripe on the track. A master takes armed alone: transport.record then records its output (after its fader, before its own items) as an item on the master; lane_mute silences a master's items. chain_midi: bus (every plug-in with a note input hears the chain's MIDI, a note-output plug-in feeds those after it and the post-FX sends) or instrument (only the first such plug-in hears the track's MIDI, as before 2.10).
+Only the given fields change. solo: off | on | in_place | defeat. armed + record_input (device input channels, 1-based) prepare a track for transport.record; record_midi records MIDI instead: hardware audio and MIDI or a rack Out (record_rack) replace each other: a track has one input. Choosing one clears the other kinds. null clears only the named kind; set all three to null for no input. Feed a rack's Notes through MIDI sends from another channel. A device name is a substring of the MIDI port ("*" = every device), with midi_channel 1-16 (0 = all). monitor: off | on | auto (auto: while armed) — a monitored track hears its input live (an instrument plays the keyboard), also while stopped. record_mode: input (new items), midi_overdub (merge into the MIDI items under it, as new takes), midi_replace. color: red | orange | yellow | green | teal | blue | violet | grey | "#rrggbb" ("" clears it), shown as a stripe on the track. A master takes armed alone: transport.record then records its output (after its fader, before its own items) as an item on the master; lane_mute silences a master's items. chain_midi: bus (every plug-in with a note input hears the chain's MIDI, a note-output plug-in feeds those after it and the post-FX sends) or instrument (only the first such plug-in hears the track's MIDI, as before 2.10). A level, pan or mute whose envelope has one point moves that point. One that a drawn envelope plays is kept but not heard, and a warning (automation.overrides) names the envelope.
 
 Kind: `edit`. Exposure: `mcp-tool`.
 
@@ -1284,6 +1287,12 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `name` | string |  |  |  |  |
 | `path` | string |  |  |  |  |
 | `parent` | string |  |  |  | Matches `^tr_[0-9]+$`. |
+| `template` | object |  |  |  | Recorded in history: the template as it was, which a merge adds instead of the file. |
+| `template.schema` | string |  |  |  | supple.track-template/1.0 |
+| `template.name` | string |  |  |  |  |
+| `template.track` | value |  |  |  |  |
+| `template.chain` | array |  |  |  |  |
+| `template.input_chain` | array |  |  |  |  |
 
 ### Result
 
@@ -1313,6 +1322,10 @@ Kind: `edit`. Exposure: `mcp-exec`.
 }
 
 ```
+
+### Errors
+
+- `fx.state_missing`: no kept version holds a recorded state Hint: load the template by its name
 
 ### Examples
 

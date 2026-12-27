@@ -494,7 +494,7 @@ Result:
 
 Rescan configured plugin paths and return the available plugins.
 
-Reads new and changed plug-ins, and tries those that failed again. wait: false scans in the background (every module in its own process) and returns at once with the current list (empty before the first scan) and the scan's job; the catalogue changes when the job is done. A background scan already running is returned instead of a second one.
+Reads new and changed plug-ins, and tries those that failed again. wait: false scans in the background (every module in its own process) and returns at once with the current list (empty before the first scan) and the scan's job; the catalogue changes when the job is done, and stays as it was if the job is cancelled. A background scan already running is returned instead of a second one.
 
 Kind: `action`. Exposure: `mcp-exec`.
 

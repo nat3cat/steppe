@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 The play position and whether it is playing.
 
-
+Without an engine: where the next one starts.
 
 Kind: `query`. Exposure: `mcp-exec`.
 
@@ -29,13 +29,19 @@ Kind: `query`. Exposure: `mcp-exec`.
   "title": "transport",
   "properties": {
     "playing": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "also during a count-in"
     },
     "recording": {
       "type": "boolean"
     },
     "counting_in": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "the position holds until the count ends"
+    },
+    "waiting_for_sync": {
+      "type": "boolean",
+      "description": "a recording is armed and begins as the machine that is followed (sync.set) starts"
     },
     "seconds": {
       "type": "number"
@@ -168,15 +174,21 @@ Kind: `query`. Exposure: `mcp-exec`.
       }
     }
   },
-  "required": ["playing", "recording", "counting_in", "seconds", "beat", "sample", "loop", "punch"],
+  "required": [
+    "playing",
+    "recording",
+    "counting_in",
+    "waiting_for_sync",
+    "seconds",
+    "beat",
+    "sample",
+    "loop",
+    "punch"
+  ],
   "additionalProperties": false
 }
 
 ```
-
-### Errors
-
-- `engine.stopped`: the engine is not running Hint: engine.start first
 
 ### Examples
 
@@ -206,7 +218,8 @@ Result:
     "start_seconds": 0.0,
     "end_seconds": 0.0
   },
-  "counting_in": false
+  "counting_in": false,
+  "waiting_for_sync": false
 }
 
 ```
@@ -312,7 +325,7 @@ Result:
 
 Turn the metronome on or off and set its level; returns the settings.
 
-A click on every beat of the meter while the transport plays (the bar's first accented), in the live output only: renders and recordings never contain it. count_in_bars: that many bars of clicks (at the meter and tempo where playback starts) before transport.record begins — the position holds and nothing is recorded until the count ends; count_in_playback counts in before transport.play too. The count clicks even with the metronome off. Transport state: not an undo step, not saved in the project. No arguments: the current settings.
+A click on every beat of the meter while the transport plays (the bar's first accented), on the main master's outputs, or on 1 and 2 if it plays to none. Renders and recordings never contain it. count_in_bars: that many bars of clicks (at the meter and tempo where playback starts) before transport.record begins — the position holds, and recording begins when the count ends, with the notes held into it; count_in_playback counts in before transport.play too. The count clicks even with the metronome off. Transport state: not an undo step, not saved in the project. No arguments: the current settings.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -422,13 +435,19 @@ Kind: `action`. Exposure: `mcp-exec`.
   "title": "transport",
   "properties": {
     "playing": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "also during a count-in"
     },
     "recording": {
       "type": "boolean"
     },
     "counting_in": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "the position holds until the count ends"
+    },
+    "waiting_for_sync": {
+      "type": "boolean",
+      "description": "a recording is armed and begins as the machine that is followed (sync.set) starts"
     },
     "seconds": {
       "type": "number"
@@ -561,7 +580,17 @@ Kind: `action`. Exposure: `mcp-exec`.
       }
     }
   },
-  "required": ["playing", "recording", "counting_in", "seconds", "beat", "sample", "loop", "punch"],
+  "required": [
+    "playing",
+    "recording",
+    "counting_in",
+    "waiting_for_sync",
+    "seconds",
+    "beat",
+    "sample",
+    "loop",
+    "punch"
+  ],
   "additionalProperties": false
 }
 
@@ -593,7 +622,8 @@ Result:
   "sample": "<any>",
   "loop": "<any>",
   "punch": "<any>",
-  "counting_in": false
+  "counting_in": false,
+  "waiting_for_sync": false
 }
 
 ```
@@ -619,13 +649,19 @@ Kind: `action`. Exposure: `mcp-tool`.
   "title": "transport",
   "properties": {
     "playing": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "also during a count-in"
     },
     "recording": {
       "type": "boolean"
     },
     "counting_in": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "the position holds until the count ends"
+    },
+    "waiting_for_sync": {
+      "type": "boolean",
+      "description": "a recording is armed and begins as the machine that is followed (sync.set) starts"
     },
     "seconds": {
       "type": "number"
@@ -758,7 +794,17 @@ Kind: `action`. Exposure: `mcp-tool`.
       }
     }
   },
-  "required": ["playing", "recording", "counting_in", "seconds", "beat", "sample", "loop", "punch"],
+  "required": [
+    "playing",
+    "recording",
+    "counting_in",
+    "waiting_for_sync",
+    "seconds",
+    "beat",
+    "sample",
+    "loop",
+    "punch"
+  ],
   "additionalProperties": false
 }
 
@@ -790,7 +836,8 @@ Result:
   "sample": "<any>",
   "loop": "<any>",
   "punch": "<any>",
-  "counting_in": false
+  "counting_in": false,
+  "waiting_for_sync": false
 }
 
 ```
@@ -799,7 +846,7 @@ Result:
 
 Scale every tempo BPM by the master playrate, then reset it to 1.
 
-One version: multiply every BPM by the saved scalar rate, preserving beat positions, ramp flags and meter changes, and reset rate to 1. Require stopped transport, no recording and no active nonempty master playrate envelope. Reject resulting BPM outside 1..1000 before mutation. Existing item timebases still apply; time-locked audio is not made sound-equivalent by this tempo edit.
+One version: multiply every BPM by the saved scalar rate, preserving beat positions, ramp flags and meter changes, and reset rate to 1. Require stopped transport, no recording and no active nonempty master playrate envelope. Reject resulting BPM outside 1..1000 before mutation. Existing item timebases still apply. audio: "stretch" keeps audio in beats sounding as fast as the playrate played it, pitch kept, as tempo.set does; "keep" (default) leaves it at its own speed. Audio placed in time is not made to sound the same by this tempo edit.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -807,6 +854,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
+| `audio` | string |  |  | "keep" | One of: keep, stretch. |
 
 ### Result
 
@@ -919,7 +967,7 @@ Result:
 
 Set the project's master playrate ratio and preserve-pitch flag.
 
-rate: finite 0.25..4.0 (default 1); preserve_pitch defaults false in a new project. Omitted fields keep their values. Updates during a drag use Origin.gesture like track faders, and write/touch/latch capture tr_0/playrate coarsely: unlike track levels, the curve keeps playing while it is written (no hold or touch return). Recording requires unity. Settings are saved/undoable. File sources convert before take FX and live input mixing; instruments retain their pitch. While playing, scalar edits ramp (while stopped, playing starts at the new rate) and converter changes crossfade for 10 ms after priming. Edits include the render horizon and compensated source lookahead; newer requests coalesce while a transition finishes. Long-latency take chains can exceed the usual 200 ms response. effective_rate follows audible output, independently of requested_rate.
+rate: finite 0.25..4.0 (default 1); preserve_pitch defaults false in a new project. Omitted fields keep their values. Updates during a drag use Origin.gesture like track faders, and write/touch/latch capture tr_0/playrate coarsely: unlike track levels, the curve keeps playing while it is written (no hold or touch return). A recording under way follows them. Settings are saved/undoable. File sources convert before take FX and live input mixing; instruments retain their pitch. While playing, scalar edits ramp (while stopped, playing starts at the new rate) and converter changes crossfade for 10 ms after priming. Edits include the render horizon and compensated source lookahead; newer requests coalesce while a transition finishes. Long-latency take chains can exceed the usual 200 ms response. effective_rate follows audible output, independently of requested_rate.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -961,10 +1009,6 @@ Kind: `edit`. Exposure: `mcp-exec`.
 }
 
 ```
-
-### Errors
-
-- `record.playrate`: recording requires unity master playrate Hint: stop recording before changing rate or enabling a non-unity rate envelope
 
 ### Examples
 
@@ -1091,7 +1135,7 @@ Result:
 
 Play and record every armed track's input or master's output.
 
-Recording requires saved master rate 1 and no active master rate envelope that leaves 1 anywhere, including automation items. Non-unity recording is refused before opening files. An armed master records its output (after its fader, before its own items) as an item on the master; while it records, its items are silent in the punch range, or everywhere without punch. Armed channels in midi_overdub or midi_replace also record every incoming Note Out route, alongside an optional MIDI device input; no instrument is required. Rack Out audio inputs record stereo after input FX, before items and track inserts.
+What was played over a beat lies at that beat, at every master playrate, also where it changes: a take then plays as fast as that takes, at its own pitch if the playrate preserves pitch and as a tape would otherwise. An armed master records its output (after its fader, before its own items) as an item on the master. What the take will be heard instead of (record.set), and a master's items, are silent while it records, in the punch range or everywhere without punch. Armed channels in midi_overdub or midi_replace also record every incoming Note Out route, alongside an optional MIDI device input; no instrument is required. Rack Out audio inputs record stereo after input FX, before items and track inserts. While the transport plays, the recording begins at once, without the metronome's count-in, and transport.record.stop ends it with the song playing on. While sync.set follows a machine that stands still, the recording waits for it (waiting_for_sync) and begins with the song as that machine starts, with the tracks armed then: transport.play begins it at once, transport.stop gives it up and leaves nothing.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -1108,13 +1152,19 @@ Kind: `action`. Exposure: `mcp-exec`.
   "title": "transport",
   "properties": {
     "playing": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "also during a count-in"
     },
     "recording": {
       "type": "boolean"
     },
     "counting_in": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "the position holds until the count ends"
+    },
+    "waiting_for_sync": {
+      "type": "boolean",
+      "description": "a recording is armed and begins as the machine that is followed (sync.set) starts"
     },
     "seconds": {
       "type": "number"
@@ -1247,7 +1297,17 @@ Kind: `action`. Exposure: `mcp-exec`.
       }
     }
   },
-  "required": ["playing", "recording", "counting_in", "seconds", "beat", "sample", "loop", "punch"],
+  "required": [
+    "playing",
+    "recording",
+    "counting_in",
+    "waiting_for_sync",
+    "seconds",
+    "beat",
+    "sample",
+    "loop",
+    "punch"
+  ],
   "additionalProperties": false
 }
 
@@ -1258,9 +1318,9 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `engine.stopped`: the engine is not running Hint: engine.start first
 - `record.nothing_armed`: no armed track has an input Hint: track.set {armed: true, record_input: [1, 2]}, or arm a master
 - `record.busy`: the audio callback did not return for 2 s (still recording) Hint: stop again, or engine.stop (the files stay recoverable)
+- `record.running`: a recording runs, or waits for the followed machine Hint: transport.record.stop or transport.stop ends it
 - `record.rack_input`: the loaded plan has no armed rack input for the target Hint: select an Out with track.set {record_rack, armed: true} and load it before recording
 - `record.midi_route`: a Note Out recording target is not armed in the loaded plan Hint: arm the destination in a MIDI record mode and load it before recording
-- `record.playrate`: master playrate can leave unity Hint: set rate to 1 and disable non-unity master playrate automation
 
 ### Examples
 
@@ -1282,26 +1342,24 @@ Result:
   "sample": "<any>",
   "loop": "<any>",
   "punch": "<any>",
-  "counting_in": false
+  "counting_in": false,
+  "waiting_for_sync": false
 }
 
 ```
 
-## `transport.seek@1`
+## `transport.record.stop@1`
 
-Move the play position (one of seconds, beat or bar).
+End the recording while the transport plays on: a punch-out by hand.
 
-With master playrate enabled, prepare file-source converters off-thread before publishing the audible seek. Existing playback and live monitoring continue until ready; preparation errors leave the old seek epoch intact.
+The takes are committed as transport.stop does it, and transport.record begins the next recording. During the count-in before a recording it stops the transport, and a recording that waits for a followed machine is given up.
 
-Kind: `action`. Exposure: `mcp-tool`.
+Kind: `action`. Exposure: `mcp-exec`.
 
 ### Arguments
 
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| `seconds` | number |  | 0.0.. |  |  |
-| `beat` | number |  | 0.0.. |  |  |
-| `bar` | integer |  | 1.0..2147483647.0 |  |  |
 
 ### Result
 
@@ -1311,13 +1369,19 @@ Kind: `action`. Exposure: `mcp-tool`.
   "title": "transport",
   "properties": {
     "playing": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "also during a count-in"
     },
     "recording": {
       "type": "boolean"
     },
     "counting_in": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "the position holds until the count ends"
+    },
+    "waiting_for_sync": {
+      "type": "boolean",
+      "description": "a recording is armed and begins as the machine that is followed (sync.set) starts"
     },
     "seconds": {
       "type": "number"
@@ -1450,7 +1514,17 @@ Kind: `action`. Exposure: `mcp-tool`.
       }
     }
   },
-  "required": ["playing", "recording", "counting_in", "seconds", "beat", "sample", "loop", "punch"],
+  "required": [
+    "playing",
+    "recording",
+    "counting_in",
+    "waiting_for_sync",
+    "seconds",
+    "beat",
+    "sample",
+    "loop",
+    "punch"
+  ],
   "additionalProperties": false
 }
 
@@ -1459,6 +1533,224 @@ Kind: `action`. Exposure: `mcp-tool`.
 ### Errors
 
 - `engine.stopped`: the engine is not running Hint: engine.start first
+- `record.nothing_armed`: no armed track has an input Hint: track.set {armed: true, record_input: [1, 2]}, or arm a master
+- `record.busy`: the audio callback did not return for 2 s (still recording) Hint: stop again, or engine.stop (the files stay recoverable)
+- `record.stopped`: nothing is being recorded Hint: transport.record begins a recording
+
+### Examples
+
+**While the engine runs** (`engine_recording`)
+
+```json
+{}
+
+```
+
+Result:
+
+```json
+{
+  "playing": true,
+  "recording": false,
+  "recorded": "<any>",
+  "seconds": "<any>",
+  "beat": "<any>",
+  "sample": "<any>",
+  "loop": "<any>",
+  "punch": "<any>",
+  "counting_in": false,
+  "waiting_for_sync": false
+}
+
+```
+
+## `transport.seek@1`
+
+Move the play position (one of seconds, beat or bar).
+
+With master playrate enabled, prepare file-source converters off-thread before publishing the audible seek. Existing playback and live monitoring continue until ready; preparation errors leave the old seek epoch intact. Without an engine the position moves too, and the next engine starts there.
+
+Kind: `action`. Exposure: `mcp-tool`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `seconds` | number |  | 0.0.. |  |  |
+| `beat` | number |  | 0.0.. |  |  |
+| `bar` | integer |  | 1.0..2147483647.0 |  |  |
+
+### Result
+
+```json
+{
+  "type": "object",
+  "title": "transport",
+  "properties": {
+    "playing": {
+      "type": "boolean",
+      "description": "also during a count-in"
+    },
+    "recording": {
+      "type": "boolean"
+    },
+    "counting_in": {
+      "type": "boolean",
+      "description": "the position holds until the count ends"
+    },
+    "waiting_for_sync": {
+      "type": "boolean",
+      "description": "a recording is armed and begins as the machine that is followed (sync.set) starts"
+    },
+    "seconds": {
+      "type": "number"
+    },
+    "beat": {
+      "type": "number"
+    },
+    "sample": {
+      "type": "integer"
+    },
+    "loop": {
+      "type": "object",
+      "title": "loop",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "start_seconds": {
+          "type": "number"
+        },
+        "end_seconds": {
+          "type": "number"
+        }
+      },
+      "required": ["enabled", "start_seconds", "end_seconds"],
+      "additionalProperties": false
+    },
+    "punch": {
+      "type": "object",
+      "title": "punch",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "start_seconds": {
+          "type": "number"
+        },
+        "end_seconds": {
+          "type": "number"
+        }
+      },
+      "required": ["enabled", "start_seconds", "end_seconds"],
+      "additionalProperties": false
+    },
+    "recorded": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "title": "recorded_take",
+        "properties": {
+          "track": {
+            "type": "string"
+          },
+          "item": {
+            "type": "string"
+          },
+          "take": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "seconds": {
+            "type": "number"
+          },
+          "lost_frames": {
+            "type": "integer"
+          },
+          "takes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stacked": {
+            "type": "boolean",
+            "description": "The takes went into an existing item."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "title": "recording_warning",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "hint": {
+                  "type": "string"
+                },
+                "track": {
+                  "type": "string"
+                },
+                "file": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "source",
+                    "cycle",
+                    "limit",
+                    "source_removed",
+                    "target_removed",
+                    "source_unfit",
+                    "target_unfit"
+                  ]
+                }
+              },
+              "required": ["code", "message", "path", "hint", "track", "file"],
+              "additionalProperties": false
+            },
+            "default": []
+          }
+        },
+        "required": ["track", "item", "take", "file", "seconds", "lost_frames", "takes", "stacked"],
+        "additionalProperties": false
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "required": [
+    "playing",
+    "recording",
+    "counting_in",
+    "waiting_for_sync",
+    "seconds",
+    "beat",
+    "sample",
+    "loop",
+    "punch"
+  ],
+  "additionalProperties": false
+}
+
+```
+
+### Errors
+
 - `transport.position`: not exactly one position Hint: give seconds, beat or bar
 
 ### Examples
@@ -1483,7 +1775,8 @@ Result:
   "sample": 96000,
   "loop": "<any>",
   "punch": "<any>",
-  "counting_in": false
+  "counting_in": false,
+  "waiting_for_sync": false
 }
 
 ```
@@ -1492,7 +1785,7 @@ Result:
 
 Stop playback and return to where it started (ends a recording).
 
-
+On monitored tracks played notes and effect tails go on; a second stop ends them.
 
 Kind: `action`. Exposure: `mcp-tool`.
 
@@ -1509,13 +1802,19 @@ Kind: `action`. Exposure: `mcp-tool`.
   "title": "transport",
   "properties": {
     "playing": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "also during a count-in"
     },
     "recording": {
       "type": "boolean"
     },
     "counting_in": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "the position holds until the count ends"
+    },
+    "waiting_for_sync": {
+      "type": "boolean",
+      "description": "a recording is armed and begins as the machine that is followed (sync.set) starts"
     },
     "seconds": {
       "type": "number"
@@ -1648,7 +1947,17 @@ Kind: `action`. Exposure: `mcp-tool`.
       }
     }
   },
-  "required": ["playing", "recording", "counting_in", "seconds", "beat", "sample", "loop", "punch"],
+  "required": [
+    "playing",
+    "recording",
+    "counting_in",
+    "waiting_for_sync",
+    "seconds",
+    "beat",
+    "sample",
+    "loop",
+    "punch"
+  ],
   "additionalProperties": false
 }
 
@@ -1680,7 +1989,8 @@ Result:
   "sample": "<any>",
   "loop": "<any>",
   "punch": "<any>",
-  "counting_in": false
+  "counting_in": false,
+  "waiting_for_sync": false
 }
 
 ```

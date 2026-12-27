@@ -284,7 +284,7 @@ Result:
 
 Comp an item's takes: each span plays one take, crossfaded at the seams.
 
-item (any piece, or an item with several takes to start one) or items (the pieces, in any order). Spans {from, to, take|index} (beats; index is the take's 0-based place in the item's take order) choose which take plays; what no span covers keeps its take. The item is split where the take changes into pieces that each keep all the takes, and a crossfade is centred on every seam between different takes: the pieces overlap and fade, so nothing new reaches the audio path. crossfade (seconds) and crossfade_shape (cos is equal power, linear for phase-coherent material): given, every seam of the run is rebuilt from them (cos when only a length is given, the run's own length when only a shape is), which makes them all alike; omitted, the seams the spans do not touch stay exactly as they are, hand-set lengths and shapes included, and the seams the call makes or moves get the run's own crossfade (crossfade and crossfade_shape of take.comp.get), or, for a seam moved alone between the same two takes, its own (its longer fade); a kept seam a span edge leaves too little room beside a new one is rebuilt and clamped. Call it again on any piece (or items: the pieces) to move seams; the same call twice changes nothing. Audio only: a seam is a hard cut, with the warning comp.crossfade_skipped, when a take is MIDI or empty, warped or has envelopes. Pieces of one take beside each other are joined (comp.midi_boundary warns of MIDI ones that cannot be, where a held note sounds again). take.activate {index} on a piece changes its take and keeps the seams. One undo step. Returns the pieces in time order. An item in an edit group (a multitrack recording, drums): without bypass_groups the same spans, take indices and crossfade apply to the run of every other track of the group that has items over the same stretch (however they are cut, however long their crossfades: a whole item beside a split lead is comped to the spans too); the result lists them under members, each with its track and pieces. A track whose items over the comp do not form a run starting and ending where it does (comp.group_mismatch, with the inner reason and hint), or that has several takes but lacks a take index a span plays (comp.group_takes), or is locked, refuses the whole call before anything changes, with the error path naming the member (/args/members/<track id>[/items/<item id>]). A track with no item over the comp, or whose items over it have one take each (a bass grouped with drums), is left alone and named in skipped_tracks with its reason (no_item, one_take). bypass_groups true comps only the named item.
+item (any piece, or an item with several takes to start one) or items (the pieces, in any order). Spans {from, to, take|index} (beats; index is the take's 0-based place in the item's take order) choose which take plays; what no span covers keeps its take. The item is split where the take changes into pieces that each keep all the takes, and a crossfade is centred on every seam between different takes: the pieces overlap and fade, so nothing new reaches the audio path. crossfade (seconds) and crossfade_shape (cos is equal power, linear for phase-coherent material): given, every seam of the run is rebuilt from them (cos when only a length is given, the run's own length when only a shape is), which makes them all alike; omitted, the seams the spans do not touch stay exactly as they are, hand-set lengths and shapes included, and the seams the call makes or moves get the run's own crossfade (crossfade and crossfade_shape of take.comp.get), or, for a seam moved alone between the same two takes, its own (its longer fade); a kept seam a span edge leaves too little room beside a new one is rebuilt and clamped. Call it again on any piece (or items: the pieces) to move seams; the same call twice changes nothing. Audio only: a seam is a hard cut, with the warning comp.crossfade_skipped, when a take is MIDI or empty or has envelopes. Pieces of one take beside each other are joined (comp.midi_boundary warns of MIDI ones that cannot be, where a held note sounds again). take.activate {index} on a piece changes its take and keeps the seams. One undo step. Returns the pieces in time order. An item in an edit group (a multitrack recording, drums): without bypass_groups the same spans, take indices and crossfade apply to the run of every other track of the group that has items over the same stretch (however they are cut, however long their crossfades: a whole item beside a split lead is comped to the spans too); the result lists them under members, each with its track and pieces. A track whose items over the comp do not form a run starting and ending where it does (comp.group_mismatch, with the inner reason and hint), or that has several takes but lacks a take index a span plays (comp.group_takes), or is locked, refuses the whole call before anything changes, with the error path naming the member (/args/members/<track id>[/items/<item id>]). A track with no item over the comp, or whose items over it have one take each (a bass grouped with drums), is left alone and named in skipped_tracks with its reason (no_item, one_take). bypass_groups true comps only the named item.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -535,7 +535,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 ### Errors
 
 - `audio.*`: invalid, absent or stale source hits or incompatible items Hint: detect current audio hits; align item spans and use a finer grid or lower strength
-- `warp.*`: unsupported map, mode, bundle or preparation budget Hint: use nonlooped Signalsmith pitch preservation and ordered anchors; include all peers or detach
+- `warp.*`: unsupported map, mode, bundle or preparation budget Hint: use Signalsmith pitch preservation and ordered anchors; include all peers or detach
 - `item.locked`: a target item or warp peer is locked Hint: unlock the affected item with item.set
 - `take.unknown`: the take no longer exists Hint: choose a current take from take.list
 
@@ -587,7 +587,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 ### Errors
 
 - `audio.*`: invalid, absent or stale source hits or incompatible items Hint: detect current audio hits; align item spans and use a finer grid or lower strength
-- `warp.*`: unsupported map, mode, bundle or preparation budget Hint: use nonlooped Signalsmith pitch preservation and ordered anchors; include all peers or detach
+- `warp.*`: unsupported map, mode, bundle or preparation budget Hint: use Signalsmith pitch preservation and ordered anchors; include all peers or detach
 - `item.locked`: a target item or warp peer is locked Hint: unlock the affected item with item.set
 - `take.unknown`: the take no longer exists Hint: choose a current take from take.list
 
@@ -826,7 +826,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `take` | string |  |  |  | Take id, e.g. "tk_1". |
-| `gain_db` | number or string | dB | -150.0..24.0 |  | Quantity strings are range-checked by the server. |
+| `gain_db` | number or string | dB | -150.0..24.0 |  | On MIDI it scales the velocities, by 10^(dB/20), or the sound of a take with an instrument of its own. Quantity strings are range-checked by the server. |
 | `pan` | number or string | % | -100.0..100.0 |  | Quantity strings are range-checked by the server. |
 | `channel_mode` | string |  |  |  | One of: normal, reverse_stereo, mono_mix, left, right. |
 | `name` | string |  |  |  |  |
@@ -959,7 +959,7 @@ Result:
 
 Add a pitch-preserving audio stretch marker.
 
-Omit source_pos to insert a point on the current source map at item_pos without changing its timing. An identical existing point is not duplicated. Warp peers receive the same source-relative point; ordinary edit groups stay local, as with other take edits. Requires nonlooped pitch-preserving audio.
+Omit source_pos to insert a point on the current source map at item_pos without changing its timing. An identical existing point is not duplicated. Warp peers receive the same source-relative point; ordinary edit groups stay local, as with other take edits. In an item that loops, item_pos may lie in any pass: the marker is one of them all. In a clip item_pos counts from where the take starts, as the clip's loop does. Requires pitch-preserving audio.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -981,7 +981,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 ### Errors
 
 - `audio.*`: invalid, absent or stale source hits or incompatible items Hint: detect current audio hits; align item spans and use a finer grid or lower strength
-- `warp.*`: unsupported map, mode, bundle or preparation budget Hint: use nonlooped Signalsmith pitch preservation and ordered anchors; include all peers or detach
+- `warp.*`: unsupported map, mode, bundle or preparation budget Hint: use Signalsmith pitch preservation and ordered anchors; include all peers or detach
 - `item.locked`: a target item or warp peer is locked Hint: unlock the affected item with item.set
 - `take.unknown`: the take no longer exists Hint: choose a current take from take.list
 
@@ -1048,7 +1048,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 ### Errors
 
 - `audio.*`: invalid, absent or stale source hits or incompatible items Hint: detect current audio hits; align item spans and use a finer grid or lower strength
-- `warp.*`: unsupported map, mode, bundle or preparation budget Hint: use nonlooped Signalsmith pitch preservation and ordered anchors; include all peers or detach
+- `warp.*`: unsupported map, mode, bundle or preparation budget Hint: use Signalsmith pitch preservation and ordered anchors; include all peers or detach
 - `item.locked`: a target item or warp peer is locked Hint: unlock the affected item with item.set
 - `take.unknown`: the take no longer exists Hint: choose a current take from take.list
 
@@ -1097,7 +1097,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 ### Errors
 
 - `audio.*`: invalid, absent or stale source hits or incompatible items Hint: detect current audio hits; align item spans and use a finer grid or lower strength
-- `warp.*`: unsupported map, mode, bundle or preparation budget Hint: use nonlooped Signalsmith pitch preservation and ordered anchors; include all peers or detach
+- `warp.*`: unsupported map, mode, bundle or preparation budget Hint: use Signalsmith pitch preservation and ordered anchors; include all peers or detach
 - `item.locked`: a target item or warp peer is locked Hint: unlock the affected item with item.set
 - `take.unknown`: the take no longer exists Hint: choose a current take from take.list
 

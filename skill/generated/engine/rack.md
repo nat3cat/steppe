@@ -942,6 +942,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `x` | number |  | -1e+06..1e+06 |  |  |
 | `y` | number |  | -1e+06..1e+06 |  |  |
 | `io` | string |  |  |  | Matches `^(join\|add)$`. |
+| `preset` | value |  |  |  | Recorded in history: the preset as it was, which a merge adds instead of the one of that name. |
 
 ### Result
 
@@ -957,6 +958,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 - `chain.plugin_missing`: the preset needs a plug-in that is not installed Hint: install it
 - `rack.preset_module`: an embedded source does not compile or has another id Hint: fix its source and ModuleInfo.id to match the sources entry
 - `rack.preset_invalid`: not a rack preset Hint: save it again
+- `fx.state_missing`: no kept version holds a recorded state Hint: load the preset by its name
 - `modulation.cycle`: the preset's Notes module, following the rack's channel, would hear a MIDI send from what the rack modulates Hint: remove the modulation route (modulation.remove) or the MIDI send into the rack's channel, or load the preset into another rack
 
 ### Examples

@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Replace the tempo map: points {beat, bpm, ramp?}, the first at beat 0.
 
-ramp: true changes the tempo linearly (in beats) to the next point; otherwise it steps.
+ramp: true changes the tempo linearly (in beats) to the next point; otherwise it steps. Items in beats keep their beats and last as long as those do. audio: "stretch" keeps their audio, and clips of whole beats, in time with them, pitch kept; "keep" (default) keeps its speed, so its end is cut or silence follows (warning tempo.audio).
 
 Kind: `edit`. Exposure: `mcp-tool`.
 
@@ -24,6 +24,7 @@ Kind: `edit`. Exposure: `mcp-tool`.
 | `points[].beat` | number |  | 0.0.. |  |  |
 | `points[].bpm` | number or string | bpm | 1.0..1000.0 |  | Quantity strings are range-checked by the server. |
 | `points[].ramp` | boolean |  |  | false |  |
+| `audio` | string |  |  | "keep" | One of: keep, stretch. |
 
 ### Result
 
@@ -74,6 +75,30 @@ Result:
 ```json
 {
   "count": 2
+}
+
+```
+
+**A new tempo, with the audio in time** (`song_with_audio`)
+
+```json
+{
+  "points": [
+    {
+      "beat": 0,
+      "bpm": 126
+    }
+  ],
+  "audio": "stretch"
+}
+
+```
+
+Result:
+
+```json
+{
+  "count": 1
 }
 
 ```

@@ -84,9 +84,9 @@ Result:
 
 ## `audition.play@1`
 
-Play an audio file once on outputs 1/2, outside the project.
+Play an audio file once where the project is heard, outside the project.
 
-A WAV, AIFF, FLAC, MP3 or Ogg file plays from its start, once, on the device's outputs 1 and 2 (mono on both; a wider file's first two channels), whether the transport is stopped or playing. It does not pass the project's tracks, masters or meters, and renders and recordings never contain it. The file's start, up to 28,800,000 frames at the higher of its rate and the device's (ten minutes at 48 kHz, 2.5 at 192 kHz), is read and resampled to the device's rate before it sounds (decoding: true meanwhile; truncated: true when the file is longer). path: absolute, or a name in the project's media folder. A second call replaces what plays; it ends at the file's end, with audition.stop, when the engine stops or another project is opened. Not an undo step, not saved.
+A WAV, AIFF, FLAC, MP3 or Ogg file plays once, from its start or from start (in seconds) to its end, on the main master's outputs, or on 1 and 2 if it plays to none (a mono file on both, a wider file's first two channels), whether the transport is stopped or playing. It does not pass the project's tracks, masters or meters, and renders and recordings never contain it. A file of any length is read from the disk while it plays; its first two seconds are read before it sounds (decoding: true meanwhile). path: absolute, or a name in the project's media folder. A second call replaces what plays, also to go to another place in the same file; it ends at the file's end, with audition.stop, when the engine stops or another project is opened. A file that cannot be read any more ends it with the event audition.error. Not an undo step, not saved.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -95,6 +95,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `path` | string |  |  |  |  |
+| `start` | number |  | 0.0.. |  | Seconds from the file's start (0). |
 
 ### Result
 
@@ -115,9 +116,6 @@ Kind: `action`. Exposure: `mcp-exec`.
     "channels": {
       "type": "integer"
     },
-    "truncated": {
-      "type": "boolean"
-    },
     "warnings": {
       "type": "array",
       "items": {
@@ -125,7 +123,7 @@ Kind: `action`. Exposure: `mcp-exec`.
       }
     }
   },
-  "required": ["path", "seconds", "sample_rate", "channels", "truncated"],
+  "required": ["path", "seconds", "sample_rate", "channels"],
   "additionalProperties": false
 }
 
@@ -135,6 +133,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 
 - `engine.stopped`: the engine is not running Hint: engine.start first
 - `audition.file`: the file is missing, unreadable or not WAV, AIFF, FLAC, MP3 or Ogg Hint: give a WAV, AIFF, FLAC, MP3 or Ogg file: an absolute path, or a name in the project's media folder
+- `audition.start`: the file has no audio at the start asked for Hint: give seconds from the start of the file, less than its length
 
 ### Examples
 
@@ -154,8 +153,29 @@ Result:
   "path": "<any>",
   "seconds": 2.0,
   "sample_rate": 48000.0,
-  "channels": 2,
-  "truncated": false
+  "channels": 2
+}
+
+```
+
+**From its last half second** (`audition_file`)
+
+```json
+{
+  "path": "tone.wav",
+  "start": 1.5
+}
+
+```
+
+Result:
+
+```json
+{
+  "path": "<any>",
+  "seconds": 2.0,
+  "sample_rate": 48000.0,
+  "channels": 2
 }
 
 ```

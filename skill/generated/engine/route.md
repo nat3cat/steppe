@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Send audio between tracks, or MIDI between channels and rack modules.
 
-The destination must not feed the source. Master accepts routes. With fx instead of to, the send feeds that plug-in's sidechain (key) input — e.g. a kick keying a compressor on the bass; it is delay-compensated, and soloing the keyed track does not stop the key. MIDI sends use channel or Note Out sources and channel or Notes destinations, midi: {} (all channels unchanged); from_channel filters and to_channel remaps, 0..16 with 0 meaning all/original. to_midi selects a hardware MIDI output by exact name instead of to. Missing outputs warn while audio keeps playing. A rack's Out module (from: mo_N) sends audio to a buss or master: a rack send, added after the destination's console decode, never encoded, with level and mute only; it follows the mute and solo of the rack's home channel.
+The destination must not feed the source. Master accepts routes. With fx instead of to, the send feeds that plug-in's sidechain (key) input — e.g. a kick keying a compressor on the bass; it is delay-compensated, and soloing the keyed track does not stop the key. tap pre_fx takes what goes into the first insert: items and monitored input, no sound of an instrument. MIDI sends use channel or Note Out sources and channel or Notes destinations, midi: {} (all channels unchanged); from_channel filters and to_channel remaps, 0..16 with 0 meaning all/original. to_midi selects a hardware MIDI output by exact name instead of to. Missing outputs warn while audio keeps playing. A rack's Out module (from: mo_N) sends audio to a buss or master: a rack send, added after the destination's console decode, never encoded, with level and mute only; it follows the mute and solo of the rack's home channel.
 
 Kind: `edit`. Exposure: `mcp-tool`.
 
@@ -628,7 +628,7 @@ Result:
 
 Change a route's endpoints, tap, level, pan, mute, or channel map.
 
-
+Only the given fields change. A level, pan or mute that a drawn envelope plays is kept but not heard (warning automation.overrides); an envelope of one point follows it.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 

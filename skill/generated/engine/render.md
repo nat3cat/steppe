@@ -157,19 +157,19 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `metadata.markers` | boolean |  |  |  | WAV cue points or AIFF markers for markers and regions |
 | `report` | boolean |  |  |  | Write <file>.loudness.txt beside each file |
 | `add_to_project` | boolean |  |  |  |  |
-| `master` | string |  |  |  | Mix: one master for this call (default: the settings' masters, else tr_0) |
+| `master` | string |  |  |  | Mix: one master (default: the settings' masters, else tr_0) |
 | `branch` | string |  |  |  | Render this branch's head (default: the current one) |
 | `version` | integer |  | 0.0.. |  | Render this version (history.list) |
-| `name` | string |  |  |  | A file name instead of the pattern, for this call |
+| `name` | string |  |  |  | A file name instead of the pattern |
 | `operation` | string |  |  |  | Dry run and render.settings: mix, stems or regions (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
-| `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks for this call) |
-| `format` | string |  |  |  | Sets outputs[0].format for this call One of: wav, aiff, flac, mp3, vorbis. |
-| `bit_depth` | integer |  | 16.0..32.0 |  | Sets outputs[0].bit_depth for this call |
-| `secondary` | value |  |  |  | Replaces outputs[1] ({format, bit_depth}), or "none" removes it, for this call |
-| `mode` | string |  |  |  | Sets stems.mode for this call One of: isolated, through_master. |
-| `tap` | string |  |  |  | Sets stems.tap for this call One of: post_fader, pre_fader, pre_fx. |
-| `target` | number |  |  |  | Sets normalize.target for this call |
+| `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks) |
+| `format` | string |  |  |  | Sets outputs[0].format One of: wav, aiff, flac, mp3, vorbis. |
+| `bit_depth` | integer |  | 16.0..32.0 |  | Sets outputs[0].bit_depth |
+| `secondary` | value |  |  |  | Replaces outputs[1] ({format, bit_depth}), or "none" removes it |
+| `mode` | string |  |  |  | Sets stems.mode One of: isolated, through_master. |
+| `tap` | string |  |  |  | Sets stems.tap One of: post_fader, pre_fader, pre_fx. |
+| `target` | number |  |  |  | Sets normalize.target |
 | `analyze` | string |  |  |  | Mix: a supple.analysis-report/1.0 inline One of: summary, full. |
 | `performance` | value |  |  |  | Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds |
 | `job` | boolean |  |  | false |  |
@@ -198,6 +198,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 - `engine.process_error`: a plug-in failed Hint: fx.restart it
 - `engine.media_missing`: an audio file is missing Hint: restore the file
 - `engine.media_changed`: an item's audio file changed Hint: restore the file
+- `freeze.media_missing`: a frozen track's audio is gone Hint: track.unfreeze it
 - `engine.media_too_long`: audio plays too slowly to prepare Hint: use a playrate closer to 1
 - `engine.blob_missing`: a plug-in state blob is missing Hint: re-save
 - `engine.patch_unpatchable`: a rack patch cannot be compiled Hint: fix the patch
@@ -220,6 +221,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 - `audio.read`: an audio file cannot be read Hint: check the file
 - `audio.decode`: an audio file cannot be decoded Hint: check the file
 - `audio.format`: a format or depth is unsupported Hint: change outputs
+- `audio.resample`: an audio file has no usable sample rate Hint: export the file again
 - `audio.write`: an audio file cannot be written Hint: check the disk
 - `audio.encode`: an encoder or tag writer failed Hint: change outputs
 - `audio.cancelled`: an encoder was cancelled Hint: render again
@@ -230,7 +232,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 - `render.format`: an output format is unknown Hint: render.settings
 - `render.normalize`: normalization cannot apply as set Hint: fix normalize as the path names
 - `render.masters`: masters names a non-master Hint: track.list
-- `render.budget`: the render lasts longer than 99 hours at 48 kHz Hint: render a shorter range
+- `render.budget`: longer than 99 hours at 48 kHz Hint: render a shorter range
 - `render.loop`: a loop it cannot follow Hint: drop the loop
 - `track.unknown`: a named track is not in the version Hint: track.list
 - `track.strip_type`: the mix output is not a master Hint: name a master
@@ -272,7 +274,7 @@ Result:
 
 Render the mix offline to audio files using project defaults.
 
-Arguments override the render settings (render.settings) for this call. Files go to the renders folder, named by pattern. job: true answers at once with a job. Each file lists its outputs (with checks of a loudness target or ceiling), branch, version, start_beat, seconds, a render id (for analyze.render), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out. add_to_project puts each file on a new track, rendered without the master playrate. performance plays a launcher performance instead of the arrangement: "captured" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: "launcher", start_beat, end_beat}. Its range replaces bounds. The result adds performance, range, as_heard and not_heard_because; as_heard: true refuses any other. The mix answers with its file's entry at the top level (path, secondary_path, outputs, peak_dbfs, …); analyze: summary or full adds the report inline. masters renders several, a file each (the first on top, all in files).
+Arguments override the render settings (render.settings) for this call. Files go to the renders folder, named by pattern. job: true answers at once with a job. Each file lists its outputs (with checks of a loudness target or ceiling), branch, version, start_beat, seconds, a render id (for analyze.render), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out. add_to_project puts each file on a new track, rendered without the master playrate. performance plays a launcher performance instead of the arrangement: "captured" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: "launcher", start_beat, end_beat}. The result adds performance, range, as_heard and not_heard_because. The mix answers with its file's entry at the top level (path, secondary_path, outputs, peak_dbfs, …); analyze: summary or full adds the report inline. masters renders several, a file each (the first on top, all in files).
 
 Kind: `action`. Exposure: `mcp-tool`.
 
@@ -334,19 +336,19 @@ Kind: `action`. Exposure: `mcp-tool`.
 | `metadata.markers` | boolean |  |  |  | WAV cue points or AIFF markers for markers and regions |
 | `report` | boolean |  |  |  | Write <file>.loudness.txt beside each file |
 | `add_to_project` | boolean |  |  |  |  |
-| `master` | string |  |  |  | Mix: one master for this call (default: the settings' masters, else tr_0) |
+| `master` | string |  |  |  | Mix: one master (default: the settings' masters, else tr_0) |
 | `branch` | string |  |  |  | Render this branch's head (default: the current one) |
 | `version` | integer |  | 0.0.. |  | Render this version (history.list) |
-| `name` | string |  |  |  | A file name instead of the pattern, for this call |
+| `name` | string |  |  |  | A file name instead of the pattern |
 | `operation` | string |  |  |  | Dry run and render.settings: mix, stems or regions (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
-| `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks for this call) |
-| `format` | string |  |  |  | Sets outputs[0].format for this call One of: wav, aiff, flac, mp3, vorbis. |
-| `bit_depth` | integer |  | 16.0..32.0 |  | Sets outputs[0].bit_depth for this call |
-| `secondary` | value |  |  |  | Replaces outputs[1] ({format, bit_depth}), or "none" removes it, for this call |
-| `mode` | string |  |  |  | Sets stems.mode for this call One of: isolated, through_master. |
-| `tap` | string |  |  |  | Sets stems.tap for this call One of: post_fader, pre_fader, pre_fx. |
-| `target` | number |  |  |  | Sets normalize.target for this call |
+| `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks) |
+| `format` | string |  |  |  | Sets outputs[0].format One of: wav, aiff, flac, mp3, vorbis. |
+| `bit_depth` | integer |  | 16.0..32.0 |  | Sets outputs[0].bit_depth |
+| `secondary` | value |  |  |  | Replaces outputs[1] ({format, bit_depth}), or "none" removes it |
+| `mode` | string |  |  |  | Sets stems.mode One of: isolated, through_master. |
+| `tap` | string |  |  |  | Sets stems.tap One of: post_fader, pre_fader, pre_fx. |
+| `target` | number |  |  |  | Sets normalize.target |
 | `analyze` | string |  |  |  | Mix: a supple.analysis-report/1.0 inline One of: summary, full. |
 | `performance` | value |  |  |  | Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds |
 | `job` | boolean |  |  | false |  |
@@ -375,6 +377,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 - `engine.process_error`: a plug-in failed Hint: fx.restart it
 - `engine.media_missing`: an audio file is missing Hint: restore the file
 - `engine.media_changed`: an item's audio file changed Hint: restore the file
+- `freeze.media_missing`: a frozen track's audio is gone Hint: track.unfreeze it
 - `engine.media_too_long`: audio plays too slowly to prepare Hint: use a playrate closer to 1
 - `engine.blob_missing`: a plug-in state blob is missing Hint: re-save
 - `engine.patch_unpatchable`: a rack patch cannot be compiled Hint: fix the patch
@@ -397,6 +400,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 - `audio.read`: an audio file cannot be read Hint: check the file
 - `audio.decode`: an audio file cannot be decoded Hint: check the file
 - `audio.format`: a format or depth is unsupported Hint: change outputs
+- `audio.resample`: an audio file has no usable sample rate Hint: export the file again
 - `audio.write`: an audio file cannot be written Hint: check the disk
 - `audio.encode`: an encoder or tag writer failed Hint: change outputs
 - `audio.cancelled`: an encoder was cancelled Hint: render again
@@ -407,7 +411,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 - `render.format`: an output format is unknown Hint: render.settings
 - `render.normalize`: normalization cannot apply as set Hint: fix normalize as the path names
 - `render.masters`: masters names a non-master Hint: track.list
-- `render.budget`: the render lasts longer than 99 hours at 48 kHz Hint: render a shorter range
+- `render.budget`: longer than 99 hours at 48 kHz Hint: render a shorter range
 - `render.loop`: a loop it cannot follow Hint: drop the loop
 - `track.unknown`: a named track is not in the version Hint: track.list
 - `track.strip_type`: the mix output is not a master Hint: name a master
@@ -567,6 +571,29 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | --- | --- | --- | --- | --- | --- |
 | `name` | string |  |  |  | A preset name (render.preset.list) |
 | `default` | boolean |  |  | false |  |
+| `settings` | object |  |  |  | Recorded in history: what the preset held, which a merge takes instead of the preset. |
+| `settings.source` | string |  |  |  | The dialog's source; render.mix always renders the mix One of: mix, stems, regions. |
+| `settings.masters` | array |  |  |  | The mix: the masters to render, a file each (default: tr_0) |
+| `settings.bounds` | string |  |  |  | project (default), loop or custom (start_beat, end_beat) One of: project, loop, custom. |
+| `settings.start_beat` | number |  | 0.0..1e+09 |  |  |
+| `settings.end_beat` | number |  | ..1e+09 |  |  |
+| `settings.tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
+| `settings.plugin_quality` | string |  |  |  | export: plug-ins that have a quality for files use it (default: as_played) One of: as_played, export. |
+| `settings.pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
+| `settings.sample_rate` | integer |  | 8000.0..384000.0 |  | Default: the project rate |
+| `settings.channels` | integer or string |  |  |  | 1 (mono, (L+R)/2), 2 (stereo) or "track" (stems: mono files for 1-channel tracks) |
+| `settings.outputs` | array |  |  |  | 1-4 encodings of the same audio [[{format: wav, bit_depth: 32}]] |
+| `settings.normalize` | object |  |  |  |  |
+| `settings.limit_true_peak_db` | number |  | -60.0..0.0 |  | A true-peak ceiling (dBTP) |
+| `settings.trim` | object |  |  |  |  |
+| `settings.seamless_loop` | boolean |  |  |  | Sum the tail into the start (needs tail_s) |
+| `settings.handles_s` | number |  | 0.0..60.0 |  | Regions: seconds added at both ends |
+| `settings.stems` | object |  |  |  |  |
+| `settings.matrix` | object |  |  |  |  |
+| `settings.if_exists` | string |  |  |  | One of: overwrite, number, skip, error. |
+| `settings.metadata` | object |  |  |  | Tags written into each file; text members accept the file-name tokens |
+| `settings.report` | boolean |  |  |  | Write <file>.loudness.txt beside each file |
+| `settings.add_to_project` | boolean |  |  |  |  |
 
 ### Result
 
@@ -727,6 +754,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `engine.process_error`: a plug-in failed Hint: fx.restart it
 - `engine.media_missing`: an audio file is missing Hint: restore the file
 - `engine.media_changed`: an item's audio file changed Hint: restore the file
+- `freeze.media_missing`: a frozen track's audio is gone Hint: track.unfreeze it
 - `engine.media_too_long`: audio plays too slowly to prepare Hint: use a playrate closer to 1
 - `engine.blob_missing`: a plug-in state blob is missing Hint: re-save
 - `engine.patch_unpatchable`: a rack patch cannot be compiled Hint: fix the patch
@@ -749,6 +777,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `audio.read`: an audio file cannot be read Hint: check the file
 - `audio.decode`: an audio file cannot be decoded Hint: check the file
 - `audio.format`: a format or depth is unsupported Hint: change outputs
+- `audio.resample`: an audio file has no usable sample rate Hint: export the file again
 - `audio.write`: an audio file cannot be written Hint: check the disk
 - `audio.encode`: an encoder or tag writer failed Hint: change outputs
 - `audio.cancelled`: an encoder was cancelled Hint: render again
@@ -759,7 +788,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `render.format`: an output format is unknown Hint: render.settings
 - `render.normalize`: normalization cannot apply as set Hint: fix normalize as the path names
 - `render.masters`: masters names a non-master Hint: track.list
-- `render.budget`: the render lasts longer than 99 hours at 48 kHz Hint: render a shorter range
+- `render.budget`: longer than 99 hours at 48 kHz Hint: render a shorter range
 - `render.loop`: a loop it cannot follow Hint: drop the loop
 - `track.unknown`: a named track is not in the version Hint: track.list
 - `track.strip_type`: the mix output is not a master Hint: name a master
@@ -925,6 +954,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `engine.process_error`: a plug-in failed Hint: fx.restart it
 - `engine.media_missing`: an audio file is missing Hint: restore the file
 - `engine.media_changed`: an item's audio file changed Hint: restore the file
+- `freeze.media_missing`: a frozen track's audio is gone Hint: track.unfreeze it
 - `engine.media_too_long`: audio plays too slowly to prepare Hint: use a playrate closer to 1
 - `engine.blob_missing`: a plug-in state blob is missing Hint: re-save
 - `engine.patch_unpatchable`: a rack patch cannot be compiled Hint: fix the patch
@@ -947,6 +977,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `audio.read`: an audio file cannot be read Hint: check the file
 - `audio.decode`: an audio file cannot be decoded Hint: check the file
 - `audio.format`: a format or depth is unsupported Hint: change outputs
+- `audio.resample`: an audio file has no usable sample rate Hint: export the file again
 - `audio.write`: an audio file cannot be written Hint: check the disk
 - `audio.encode`: an encoder or tag writer failed Hint: change outputs
 - `audio.cancelled`: an encoder was cancelled Hint: render again
@@ -957,7 +988,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `render.format`: an output format is unknown Hint: render.settings
 - `render.normalize`: normalization cannot apply as set Hint: fix normalize as the path names
 - `render.masters`: masters names a non-master Hint: track.list
-- `render.budget`: the render lasts longer than 99 hours at 48 kHz Hint: render a shorter range
+- `render.budget`: longer than 99 hours at 48 kHz Hint: render a shorter range
 - `render.loop`: a loop it cannot follow Hint: drop the loop
 - `track.unknown`: a named track is not in the version Hint: track.list
 - `track.strip_type`: the mix output is not a master Hint: name a master
@@ -1062,19 +1093,19 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `metadata.markers` | boolean |  |  |  | WAV cue points or AIFF markers for markers and regions |
 | `report` | boolean |  |  |  | Write <file>.loudness.txt beside each file |
 | `add_to_project` | boolean |  |  |  |  |
-| `master` | string |  |  |  | Mix: one master for this call (default: the settings' masters, else tr_0) |
+| `master` | string |  |  |  | Mix: one master (default: the settings' masters, else tr_0) |
 | `branch` | string |  |  |  | Render this branch's head (default: the current one) |
 | `version` | integer |  | 0.0.. |  | Render this version (history.list) |
-| `name` | string |  |  |  | A file name instead of the pattern, for this call |
+| `name` | string |  |  |  | A file name instead of the pattern |
 | `operation` | string |  |  |  | Dry run and render.settings: mix, stems or regions (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
-| `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks for this call) |
-| `format` | string |  |  |  | Sets outputs[0].format for this call One of: wav, aiff, flac, mp3, vorbis. |
-| `bit_depth` | integer |  | 16.0..32.0 |  | Sets outputs[0].bit_depth for this call |
-| `secondary` | value |  |  |  | Replaces outputs[1] ({format, bit_depth}), or "none" removes it, for this call |
-| `mode` | string |  |  |  | Sets stems.mode for this call One of: isolated, through_master. |
-| `tap` | string |  |  |  | Sets stems.tap for this call One of: post_fader, pre_fader, pre_fx. |
-| `target` | number |  |  |  | Sets normalize.target for this call |
+| `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks) |
+| `format` | string |  |  |  | Sets outputs[0].format One of: wav, aiff, flac, mp3, vorbis. |
+| `bit_depth` | integer |  | 16.0..32.0 |  | Sets outputs[0].bit_depth |
+| `secondary` | value |  |  |  | Replaces outputs[1] ({format, bit_depth}), or "none" removes it |
+| `mode` | string |  |  |  | Sets stems.mode One of: isolated, through_master. |
+| `tap` | string |  |  |  | Sets stems.tap One of: post_fader, pre_fader, pre_fx. |
+| `target` | number |  |  |  | Sets normalize.target |
 | `analyze` | string |  |  |  | Mix: a supple.analysis-report/1.0 inline One of: summary, full. |
 | `performance` | value |  |  |  | Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds |
 | `job` | boolean |  |  | false |  |
@@ -1103,6 +1134,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `engine.process_error`: a plug-in failed Hint: fx.restart it
 - `engine.media_missing`: an audio file is missing Hint: restore the file
 - `engine.media_changed`: an item's audio file changed Hint: restore the file
+- `freeze.media_missing`: a frozen track's audio is gone Hint: track.unfreeze it
 - `engine.media_too_long`: audio plays too slowly to prepare Hint: use a playrate closer to 1
 - `engine.blob_missing`: a plug-in state blob is missing Hint: re-save
 - `engine.patch_unpatchable`: a rack patch cannot be compiled Hint: fix the patch
@@ -1125,6 +1157,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `audio.read`: an audio file cannot be read Hint: check the file
 - `audio.decode`: an audio file cannot be decoded Hint: check the file
 - `audio.format`: a format or depth is unsupported Hint: change outputs
+- `audio.resample`: an audio file has no usable sample rate Hint: export the file again
 - `audio.write`: an audio file cannot be written Hint: check the disk
 - `audio.encode`: an encoder or tag writer failed Hint: change outputs
 - `audio.cancelled`: an encoder was cancelled Hint: render again
@@ -1135,7 +1168,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `render.format`: an output format is unknown Hint: render.settings
 - `render.normalize`: normalization cannot apply as set Hint: fix normalize as the path names
 - `render.masters`: masters names a non-master Hint: track.list
-- `render.budget`: the render lasts longer than 99 hours at 48 kHz Hint: render a shorter range
+- `render.budget`: longer than 99 hours at 48 kHz Hint: render a shorter range
 - `render.loop`: a loop it cannot follow Hint: drop the loop
 - `track.unknown`: a named track is not in the version Hint: track.list
 - `track.strip_type`: the mix output is not a master Hint: name a master
@@ -1235,19 +1268,19 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `metadata.markers` | boolean |  |  |  | WAV cue points or AIFF markers for markers and regions |
 | `report` | boolean |  |  |  | Write <file>.loudness.txt beside each file |
 | `add_to_project` | boolean |  |  |  |  |
-| `master` | string |  |  |  | Mix: one master for this call (default: the settings' masters, else tr_0) |
+| `master` | string |  |  |  | Mix: one master (default: the settings' masters, else tr_0) |
 | `branch` | string |  |  |  | Render this branch's head (default: the current one) |
 | `version` | integer |  | 0.0.. |  | Render this version (history.list) |
-| `name` | string |  |  |  | A file name instead of the pattern, for this call |
+| `name` | string |  |  |  | A file name instead of the pattern |
 | `operation` | string |  |  |  | Dry run and render.settings: mix, stems or regions (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
-| `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks for this call) |
-| `format` | string |  |  |  | Sets outputs[0].format for this call One of: wav, aiff, flac, mp3, vorbis. |
-| `bit_depth` | integer |  | 16.0..32.0 |  | Sets outputs[0].bit_depth for this call |
-| `secondary` | value |  |  |  | Replaces outputs[1] ({format, bit_depth}), or "none" removes it, for this call |
-| `mode` | string |  |  |  | Sets stems.mode for this call One of: isolated, through_master. |
-| `tap` | string |  |  |  | Sets stems.tap for this call One of: post_fader, pre_fader, pre_fx. |
-| `target` | number |  |  |  | Sets normalize.target for this call |
+| `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks) |
+| `format` | string |  |  |  | Sets outputs[0].format One of: wav, aiff, flac, mp3, vorbis. |
+| `bit_depth` | integer |  | 16.0..32.0 |  | Sets outputs[0].bit_depth |
+| `secondary` | value |  |  |  | Replaces outputs[1] ({format, bit_depth}), or "none" removes it |
+| `mode` | string |  |  |  | Sets stems.mode One of: isolated, through_master. |
+| `tap` | string |  |  |  | Sets stems.tap One of: post_fader, pre_fader, pre_fx. |
+| `target` | number |  |  |  | Sets normalize.target |
 | `analyze` | string |  |  |  | Mix: a supple.analysis-report/1.0 inline One of: summary, full. |
 | `performance` | value |  |  |  | Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds |
 | `job` | boolean |  |  | false |  |
@@ -1300,7 +1333,7 @@ Result:
 
 Render each selected track to its own file (stems).
 
-Arguments override the render settings (render.settings) for this call. Files go to the renders folder, named by pattern. job: true answers at once with a job. Each file lists its outputs (with checks of a loudness target or ceiling), branch, version, start_beat, seconds, a render id (for analyze.render), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out. add_to_project puts each file on a new track, rendered without the master playrate. Without tracks, skipped also omits a channel with no audio source (reason no_audio: e.g. modulate's Modulators); name it in tracks to render it. performance plays a launcher performance instead of the arrangement: "captured" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: "launcher", start_beat, end_beat}. Its range replaces bounds. The result adds performance, range, as_heard and not_heard_because; as_heard: true refuses any other.
+Arguments override the render settings (render.settings) for this call. Files go to the renders folder, named by pattern. job: true answers at once with a job. Each file lists its outputs (with checks of a loudness target or ceiling), branch, version, start_beat, seconds, a render id (for analyze.render), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out. add_to_project puts each file on a new track, rendered without the master playrate. Without tracks, skipped also omits a channel with no audio source (reason no_audio: e.g. modulate's Modulators); name it in tracks to render it. performance plays a launcher performance instead of the arrangement: "captured" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: "launcher", start_beat, end_beat}. The result adds performance, range, as_heard and not_heard_because.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -1362,19 +1395,19 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `metadata.markers` | boolean |  |  |  | WAV cue points or AIFF markers for markers and regions |
 | `report` | boolean |  |  |  | Write <file>.loudness.txt beside each file |
 | `add_to_project` | boolean |  |  |  |  |
-| `master` | string |  |  |  | Mix: one master for this call (default: the settings' masters, else tr_0) |
+| `master` | string |  |  |  | Mix: one master (default: the settings' masters, else tr_0) |
 | `branch` | string |  |  |  | Render this branch's head (default: the current one) |
 | `version` | integer |  | 0.0.. |  | Render this version (history.list) |
-| `name` | string |  |  |  | A file name instead of the pattern, for this call |
+| `name` | string |  |  |  | A file name instead of the pattern |
 | `operation` | string |  |  |  | Dry run and render.settings: mix, stems or regions (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
-| `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks for this call) |
-| `format` | string |  |  |  | Sets outputs[0].format for this call One of: wav, aiff, flac, mp3, vorbis. |
-| `bit_depth` | integer |  | 16.0..32.0 |  | Sets outputs[0].bit_depth for this call |
-| `secondary` | value |  |  |  | Replaces outputs[1] ({format, bit_depth}), or "none" removes it, for this call |
-| `mode` | string |  |  |  | Sets stems.mode for this call One of: isolated, through_master. |
-| `tap` | string |  |  |  | Sets stems.tap for this call One of: post_fader, pre_fader, pre_fx. |
-| `target` | number |  |  |  | Sets normalize.target for this call |
+| `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks) |
+| `format` | string |  |  |  | Sets outputs[0].format One of: wav, aiff, flac, mp3, vorbis. |
+| `bit_depth` | integer |  | 16.0..32.0 |  | Sets outputs[0].bit_depth |
+| `secondary` | value |  |  |  | Replaces outputs[1] ({format, bit_depth}), or "none" removes it |
+| `mode` | string |  |  |  | Sets stems.mode One of: isolated, through_master. |
+| `tap` | string |  |  |  | Sets stems.tap One of: post_fader, pre_fader, pre_fx. |
+| `target` | number |  |  |  | Sets normalize.target |
 | `analyze` | string |  |  |  | Mix: a supple.analysis-report/1.0 inline One of: summary, full. |
 | `performance` | value |  |  |  | Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds |
 | `job` | boolean |  |  | false |  |
@@ -1403,6 +1436,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `engine.process_error`: a plug-in failed Hint: fx.restart it
 - `engine.media_missing`: an audio file is missing Hint: restore the file
 - `engine.media_changed`: an item's audio file changed Hint: restore the file
+- `freeze.media_missing`: a frozen track's audio is gone Hint: track.unfreeze it
 - `engine.media_too_long`: audio plays too slowly to prepare Hint: use a playrate closer to 1
 - `engine.blob_missing`: a plug-in state blob is missing Hint: re-save
 - `engine.patch_unpatchable`: a rack patch cannot be compiled Hint: fix the patch
@@ -1425,6 +1459,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `audio.read`: an audio file cannot be read Hint: check the file
 - `audio.decode`: an audio file cannot be decoded Hint: check the file
 - `audio.format`: a format or depth is unsupported Hint: change outputs
+- `audio.resample`: an audio file has no usable sample rate Hint: export the file again
 - `audio.write`: an audio file cannot be written Hint: check the disk
 - `audio.encode`: an encoder or tag writer failed Hint: change outputs
 - `audio.cancelled`: an encoder was cancelled Hint: render again
@@ -1435,7 +1470,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `render.format`: an output format is unknown Hint: render.settings
 - `render.normalize`: normalization cannot apply as set Hint: fix normalize as the path names
 - `render.masters`: masters names a non-master Hint: track.list
-- `render.budget`: the render lasts longer than 99 hours at 48 kHz Hint: render a shorter range
+- `render.budget`: longer than 99 hours at 48 kHz Hint: render a shorter range
 - `render.loop`: a loop it cannot follow Hint: drop the loop
 - `track.unknown`: a named track is not in the version Hint: track.list
 - `track.strip_type`: the mix output is not a master Hint: name a master
