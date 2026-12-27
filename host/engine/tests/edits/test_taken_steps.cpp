@@ -260,6 +260,25 @@ TEST_CASE("the racks of an older branch are merged as they play there: not align
     }
 }
 
+TEST_CASE("a cable that an older branch made without an amount keeps the one it got") {
+    Taken h;
+    h.run("rack.add", R"({"track":"tr_1"})");
+    h.run("module.add", kVca);
+    h.run("module.add", kLfo);
+    h.branch();
+    const auto was = [](unsigned cable, double amount) {  // half the range that the knob had
+        return [=](model::EditTxn& t) {
+            t.modify<model::Cable>({Kind::Cable, cable}, [&](auto& c) { c.amount = amount; });
+        };
+    };
+    h.ran("cable.add", R"({"from":"mo_3.out","to":"mo_2.response"})", was(1, 0.25));
+    h.run("cable.add", R"({"from":"mo_3.out","to":"mo_2.level","amount":7})");
+    h.run("cable.set", R"({"cable":"cb_1","color":"#112233"})");
+    h.saved(true);
+    h.merge();
+    h.same("cables");
+}
+
 TEST_CASE("the modules of an older branch are merged where they are there") {
     struct Placed {
         const char* command;

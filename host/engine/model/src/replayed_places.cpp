@@ -45,6 +45,15 @@ void keepAlignment(const ReplayedStep& at, const Session& made, EditTxn& txn) {
     }
 }
 
+// Without an amount a cable gets half the range of its knob, which may be another in this build.
+void keepAmounts(const ReplayedStep& at, const Session& made, EditTxn& txn) {
+    for (const auto& e : at.branchAfter.cables) {
+        const Cable* now = made.cables.find(at.here(e.id));
+        if (now && !at.branchBefore.cables.contains(e.id) && now->amount != e.value->amount)
+            txn.modify<Cable>(at.here(e.id), [&](Cable& c) { c.amount = e.value->amount; });
+    }
+}
+
 void keepPins(const ReplayedStep& at, const Session& made, EditTxn& txn) {
     for (const auto& e : at.branchAfter.fx) {
         const Id here = at.here(e.id);
@@ -66,6 +75,7 @@ Status keepPlaces(const ReplayedStep& at, Replayed& step) {
     EditTxn txn(step.session, step.session.version);
     keepModules(at, step.session, txn);
     keepAlignment(at, step.session, txn);
+    keepAmounts(at, step.session, txn);
     keepPins(at, step.session, txn);
     return changeStep(step, txn);
 }

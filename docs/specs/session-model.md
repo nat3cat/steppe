@@ -366,8 +366,9 @@ that was cut was stretched by itself, and a comp cut warped takes hard. Before 2
 didn't play its stretch markers either, a gain on MIDI that the track's instrument plays wasn't heard, a plug-in's state
 didn't say which of its values an envelope had moved, an automation item made of what played had other points, and an
 item that was moved or copied left the automation of its takes' plug-ins where it was
-(`host/engine/tests/edits/test_merged_steps.cpp`). Modules have other sizes in other builds, so those that a step of an
-older one placed stay where the branch has them while the rest of the rack is as it was there.
+(`host/engine/tests/edits/test_merged_steps.cpp`). Module types have other sizes and ranges in other builds, so a module
+that a step of an older one placed stays where the branch has it, while the rest of the rack is as it was there, and a
+cable that was made without an amount keeps the one it got.
 
 A conflict stops the merge and leaves the target as it was. Merging again continues after the steps that the target
 already has, with the same numbers, also through merges of merges.
