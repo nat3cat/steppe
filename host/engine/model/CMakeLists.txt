@@ -41,6 +41,7 @@ supple_add_library(model
     src/strips.cpp
     src/take_copy.cpp
     src/take_owner.cpp
+    src/take_sound.cpp
     src/tempo_follow.cpp
     src/version_objects.cpp
     src/versions.cpp

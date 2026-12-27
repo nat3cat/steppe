@@ -3,6 +3,7 @@
 // Files as earlier builds saved them, one small project per era, each with what that era wrote
 // differently or first.
 #include <doctest/doctest.h>
+#include <supple/product.h>
 #include <supple/test/result.h>
 
 #include <algorithm>
@@ -582,6 +583,74 @@ TEST_CASE("a 2.32 file: a send that audio items did not reach stays silent") {
     CHECK(warnings[1].path == "/routes/sd_3/tap");  // what it carried is heard, so it goes on
     warnings.clear();
     CHECK(muted(opened(file("33", sections), &warnings)) == "....m");
+    CHECK(warnings.empty());
+}
+
+namespace {
+// tr_1, a channel that plays an audio item, and what `more` adds beside its bus tr_2 and the
+// channel tr_3, where an item plays over a keyboard that is recorded.
+std::string sendsBeforeFx(const std::string& routes, const std::string& more = "") {
+    return R"(
+        "project":{"name":"Sends","masters":["tr_0"],
+                   "next_ids":{"tp":2,"ts":2,"tr":4,"tk":4,"md":2,"mi":2,"it":4,"sd":9,
+                               "fx":9,"en":9,"ai":9}},
+        "tracks":{"tr_0":{"name":"Master","type":"master","children":["tr_1","tr_2","tr_3"]},
+                  "tr_1":{"name":"Bass","type":"channel","parent":"tr_0","channels":4},
+                  "tr_2":{"name":"Room","type":"buss","parent":"tr_0"},
+                  "tr_3":{"name":"Voice","type":"channel","parent":"tr_0","channels":4,
+                          "chain":["fx_3"],
+                          "record":{"armed":true,"monitor":"off","mode":"input"}}},
+        "fx":{"fx_3":{"plugin":{"format":"clap","id":"org.example.wide"}}},
+        "items":{"it_1":{"track":"tr_1","position":0,"length":4,
+                         "takes":["tk_1"],"active_take":"tk_1"},
+                 "it_3":{"track":"tr_3","position":0,"length":4,
+                         "takes":["tk_3"],"active_take":"tk_3"}},
+        "takes":{"tk_1":{"source":"md_1"},"tk_3":{"source":"md_1"}},
+        "sources":{"media":{"md_1":{"path":"a.wav","hash":"","format":"wav",
+                                    "sample_rate":48000,"channels":1,"frames":96000}}})" +
+           more + R"(,"routes":{)" + routes + "}";
+}
+
+const Route& route(const Session& s, std::uint32_t n) {
+    const Route* found = s.routes.find({Kind::Route, n});
+    REQUIRE(found);
+    return *found;
+}
+}  // namespace
+
+TEST_CASE("a 2.32 file: a send that a take's own instrument did not reach stays silent") {
+    const auto sections = [](const std::string& plugin) {
+        std::string s = sendsBeforeFx(
+            R"("sd_1":{"from":{"track":"tr_1"},"to":{"track":"tr_2"},"tap":"pre_fx"})");
+        const auto replace = [&](const std::string& from, const std::string& to) {
+            const auto at = s.find(from);
+            REQUIRE(at != std::string::npos);
+            s.replace(at, from.size(), to);
+        };
+        replace(R"("tk_1":{"source":"md_1"})", R"("tk_1":{"source":"mi_1","chain":["fx_1"]})");
+        replace(R"("fx":{)", R"("fx":{"fx_1":{"plugin":{"format":"clap","id":")" + plugin +
+                                 R"(","name":"Voices"}},)");
+        replace(R"("sources":{)",
+                R"("sources":{"midi":{"mi_1":{"sequence":{"ppq":960,"length":3840,"notes":[]}}},)");
+        return s;
+    };
+    const std::string own = std::string(product::kVendorId) + '.';
+    std::vector<schema::Warning> warnings;
+    CHECK(route(opened(file("32", sections(own + "strata")), &warnings), 1).mute);
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings[0].path == "/routes/sd_1/mute");
+    // An effect plays no notes, so there is nothing that the send lacked.
+    warnings.clear();
+    CHECK_FALSE(route(opened(file("32", sections(own + "gain")), &warnings), 1).mute);
+    CHECK_FALSE(warned(warnings, "project.pre_fx"));
+    // Of another maker's plug-in it isn't known.
+    warnings.clear();
+    CHECK_FALSE(route(opened(file("32", sections("org.example.voices")), &warnings), 1).mute);
+    REQUIRE(warned(warnings, "project.pre_fx"));
+    CHECK(warnings.back().path == "/routes/sd_1/tap");
+    CHECK(warnings.back().message.find("Voices") != std::string::npos);
+    warnings.clear();
+    CHECK_FALSE(route(opened(file("33", sections(own + "strata")), &warnings), 1).mute);
     CHECK(warnings.empty());
 }
 

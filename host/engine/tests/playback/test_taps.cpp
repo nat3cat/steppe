@@ -302,7 +302,11 @@ TEST_CASE("pre-FX tap: a track with as many channels as there are freezes with i
 
 TEST_CASE("pre-FX tap: a send that a frozen track gets later says that the print lacks it") {
     TapRig r;
-    r.addItem();
+    SUBCASE("audio") { r.addItem(); }
+    SUBCASE("notes that the take's own instrument plays") {
+        r.run("item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:q E4:q r:h"})");
+        r.run("fx.add", R"({"take":"tk_1","plugin":"com.suppleaudio.test.sine"})");
+    }
     r.addInserts();
     const auto want = r.offline(kSource, model::Tap::PreFx);
     CHECK(peak(want) > .05);

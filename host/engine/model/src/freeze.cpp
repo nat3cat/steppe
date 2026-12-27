@@ -10,6 +10,7 @@
 #include "supple/model/active_take.h"
 #include "supple/model/schemas.h"
 #include "supple/model/versions.h"
+#include "take_sound.h"
 
 namespace supple::model {
 namespace {
@@ -359,7 +360,7 @@ std::optional<std::string> frozenWithoutTap(const Session& s, Id track) {
     if (!t || !t->freeze || printsBeforeFx(s, *t) || !heardBeforeFx(s, track)) return {};
     const bool sounds = std::any_of(s.items.begin(), s.items.end(), [&](const auto& e) {
         const Take* take = e.value->track == track ? activeTake(s, e.value.get()) : nullptr;
-        return take && take->source && take->source->kind == Kind::Media;
+        return take && takeSound(s, *take).how != Sounds::No;
     });
     if (!sounds) return {};
     return trackLabel(s, track) + " (" + track.str() +

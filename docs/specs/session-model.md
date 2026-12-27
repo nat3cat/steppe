@@ -479,7 +479,7 @@ the head of a branch lost by it, and `main` didn't, is said with the branch's na
 | 2.33 | a gain on MIDI that the track's instrument plays, which was not heard | no gain, with a warning. A take with an effect that may itself play the notes keeps it, with a warning |
 | 2.33 | a plug-in's state read while an envelope moved a parameter | the same, with the parameter in `displaced` |
 | 2.33 | MIDI items that begin or end within their source, played without [its controllers from outside them](midi.md#the-edges-of-an-item) | the same, with a warning that names those for which it matters |
-| 2.33 | a send before the effects of a channel, which did not carry the channel's audio items | muted if it was silent for that, with a warning; one that carried something else goes on, with a warning |
+| 2.33 | a send before the effects of a channel, which carried neither its audio items nor its MIDI items with an instrument of their own | muted if it was silent for that, with a warning; one that carried something else goes on, with a warning |
 
 Other old spellings are read where they are declared: `console9`, and the old render settings.
 
