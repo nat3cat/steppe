@@ -1119,6 +1119,26 @@ TEST_CASE("mixer: an empty chain is bare and a double-click adds; bypassed and o
     f.snapshot("mixer-chain-states.png");
 }
 
+TEST_CASE("mixer: a plug-in's slot shows the bypass that a curve plays at the playhead") {
+    Fixture f;
+    if (!f.ok) return;
+    const auto track = f.addTrack("channel", "Drawn");
+    const auto fx = f.addFx(track, "Hickory");
+    f.exec("fx.set", R"({"fx":")" + fx + R"(","bypass":true})");
+    f.exec("env.add",
+           R"({"fx":")" + fx +
+               R"(","param":"host.bypass","points":[{"beat":0,"value":0,"shape":"square"},)"
+               R"({"beat":4,"value":1,"shape":"square"}]})");
+    const auto bypassed = [&](double beat) {
+        f.exec("transport.seek", R"({"beat":)" + std::to_string(beat) + "}");
+        f.refresh();
+        return f.node("mixer.fx." + fx)->valueText().ends_with(" (bypassed)");
+    };
+    CHECK_FALSE(bypassed(1));
+    CHECK(bypassed(5));
+    CHECK_FALSE(bypassed(2));
+}
+
 TEST_CASE("audit3: hiding a mixer ends its captured fader gesture") {
     Fixture f;
     REQUIRE(f.ok);

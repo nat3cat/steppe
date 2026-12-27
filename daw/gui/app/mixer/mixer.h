@@ -248,6 +248,7 @@ class Mixer {
     LiveModulation liveModulation_;     // reads live_, inert routes left out
     // What a strip's fader, pan and mute show: their own values, or a curve's at the playhead.
     void showLevels(Strip& st);
+    void showState(mixer_detail::FxSlot& slot, model::Id fx, const model::FxInstance& f) const;
     views::AutomatedControls automated_;
     LiveAutomation liveAutomation_{commands_};
 };

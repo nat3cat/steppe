@@ -231,6 +231,21 @@ void Mixer::addChain(Strip& st, ui::Node& body, const model::Track& t) {
             chain.addSlot(makeSlot(st, t, *f, at));
 }
 
+// A bypass that a curve plays shows what it plays, as the effect's row in the effects window does.
+void Mixer::showState(FxSlot& slot, model::Id fx, const model::FxInstance& f) const {
+    using Mark = FxAttention::Mark;
+    const Mark mark = attention_.markOf(fx, f);
+    const bool bypassed = views::automated(automated_, fx, model::kBypassParam)
+                              ? automated_.at(fx).find(model::kBypassParam)->second >= 0.5
+                              : f.bypass;
+    const auto state = mark == Mark::Disabled ? FxSlot::State::Disabled
+                       : mark == Mark::Failed ? FxSlot::State::Failed
+                       : f.offline            ? FxSlot::State::Offline
+                       : bypassed             ? FxSlot::State::Bypassed
+                                              : FxSlot::State::On;
+    if (std::exchange(slot.state, state) != state) slot.invalidate();
+}
+
 std::unique_ptr<FxSlot> Mixer::makeSlot(const Strip& st, const model::Track& t,
                                         const model::FxInstance& f, std::size_t at) {
     using Mark = FxAttention::Mark;
@@ -261,12 +276,7 @@ std::unique_ptr<FxSlot> Mixer::makeSlot(const Strip& st, const model::Track& t,
     slot->enabled = !t.freeze;
     slot->modulated = views::fxModulated(s, fx);
     slot->modulationOn = views::fxModulationOn(s, fx);
-    const Mark mark = attention_.markOf(fx, f);
-    slot->state = mark == Mark::Disabled ? FxSlot::State::Disabled
-                  : mark == Mark::Failed ? FxSlot::State::Failed
-                  : f.offline            ? FxSlot::State::Offline
-                  : f.bypass             ? FxSlot::State::Bypassed
-                                         : FxSlot::State::On;
+    showState(*slot, fx, f);
     return slot;
 }
 
@@ -624,6 +634,11 @@ void Mixer::showLevels(Strip& st) {
     showPan(*st.pan, t);
     st.pan->hint =
         views::panAutomated(automated_, st.id) ? views::names::kPanAutomated : views::names::kPan;
+    for (FxSlot* slot : static_cast<FxList*>(st.chain)->slots()) {
+        if (slot->chainIndex >= t.chain.size()) continue;
+        const model::Id fx = t.chain[slot->chainIndex];
+        if (const model::FxInstance* f = s.fx.find(fx)) showState(*slot, fx, *f);
+    }
 }
 
 void Mixer::update() {
