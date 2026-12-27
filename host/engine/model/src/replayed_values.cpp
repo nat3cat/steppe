@@ -111,6 +111,65 @@ void keepCaptures(const ReplayedStep& at, const Session& made, EditTxn& txn) {
                                    [&](AutomationItem& item) { item.points = there.points; });
     }
 }
+
+// Whether a field that a step left as `there`, and a migration may have written, is to be so here
+// too: `was` before the step, `before` here. What main has made of it since stays.
+template <class T>
+const T& leftBy(const T* was, const T& there, const T& before, const T& now) {
+    if (!was) return there;
+    if (there == *was) return before;  // the step left it alone, or what it did was not heard
+    return before == *was ? there : now;
+}
+
+// Whether main has another mute than the branch on what the step's new send is a copy of.
+bool sendCopiedHere(const ReplayedStep& at, const Route& there, const Route& now) {
+    return std::ranges::any_of(at.branchBefore.routes, [&](const auto& e) {
+        Route other = *e.value;
+        const Route* here = at.before.routes.find(at.here(e.id));
+        other.from = there.from;
+        return here && other == there && here->mute == now.mute;
+    });
+}
+
+// Before 2.33 a send before the effects carried neither the channel's own items nor the channels
+// past the pair from there. The migration wrote that down on the branch, for what a step did to
+// the send itself and for what it did to the channel.
+void keepSends(const ReplayedStep& at, const Session& made, EditTxn& txn) {
+    std::set<Id> early;  // there
+    for (const auto& e : at.branchAfter.routes) {
+        const Route& there = *e.value;
+        const Id here = at.here(e.id);
+        const Route* now = made.routes.find(here);
+        if (!now || there.midi || !there.from.track) continue;
+        const Route* was = at.branchBefore.routes.find(e.id);
+        if (now->tap != Tap::PreFx && there.tap != Tap::PreFx && (!was || was->tap != Tap::PreFx))
+            continue;
+        early.insert(e.id);
+        const Route* before = was ? at.before.routes.find(here) : nullptr;
+        if (was ? !before : sendCopiedHere(at, there, *now)) continue;
+        Route kept = *now;
+        const auto keep = [&](auto Route::* field) {
+            kept.*field = leftBy(was ? &(was->*field) : nullptr, there.*field,
+                                 before ? before->*field : now->*field, now->*field);
+        };
+        keep(&Route::mute);
+        keep(&Route::tap);
+        keep(&Route::channels);
+        if (kept != *now) txn.modify<Route>(here, [&](Route& route) { route = kept; });
+    }
+    for (const auto& e : at.branchAfter.envelopes) {
+        const Envelope& there = *e.value;
+        if (there.target.param != "mute" || !early.contains(there.target.object)) continue;
+        const Id here = at.here(e.id);
+        const Envelope *was = at.branchBefore.envelopes.find(e.id),
+                       *before = at.before.envelopes.find(here), *now = made.envelopes.find(here);
+        if (!now || (was && !before)) continue;
+        const bool active = leftBy(was ? &was->active : nullptr, there.active,
+                                   before ? before->active : now->active, now->active);
+        if (active != now->active)
+            txn.modify<Envelope>(here, [&](Envelope& env) { env.active = active; });
+    }
+}
 }  // namespace
 
 Status keepValues(const ReplayedStep& at, Replayed& step) {
@@ -118,6 +177,7 @@ Status keepValues(const ReplayedStep& at, Replayed& step) {
     keepGains(at, step.session, txn);
     keepOwnValues(at, step.session, txn);
     keepCaptures(at, step.session, txn);
+    keepSends(at, step.session, txn);
     return changeStep(step, txn);
 }
 

@@ -622,3 +622,94 @@ TEST_CASE("an automation item that an older build made of what played is merged 
     }
     CHECK(model::checkInvariants(h.app->head()));
 }
+
+TEST_CASE("a send before the effects that an older branch made is merged as it sounds there") {
+    // Before 2.33 it carried what plays into the channel, but not the channel's own items.
+    const auto older = [](json::Value& song) { song["schema"] = "supple.project/2.32"; };
+    Branched h;
+    h.run("track.add", R"({"name":"Room","type":"buss"})");
+    h.run("track.add", R"({"name":"Empty"})");
+    const auto send = [&](const char* branch = "main") {
+        const auto* route = h.app->versions().head(branch)->routes.find({Kind::Route, 1});
+        REQUIRE(route);
+        return *route;
+    };
+    // The channel "Audio" has an item.
+    const auto add = [&](const std::string& what) {
+        h.run("route.add", R"({"from":"tr_1","to":"tr_2")" + what + "}");
+    };
+    const auto set = [&](const std::string& what) {
+        h.run("route.set", R"({"route":"sd_1")" + what + "}");
+    };
+    bool mute = true;
+    std::function<void()> main;
+    SUBCASE("new") {
+        h.branch();
+        add(R"(,"tap":"pre_fx")");
+    }
+    SUBCASE("moved there") {
+        add("");
+        h.branch();
+        set(R"(,"tap":"pre_fx")");
+    }
+    SUBCASE("turned down as well") {
+        add(R"(,"tap":"pre_fx")");
+        h.branch();
+        set(R"(,"volume_db":-6)");
+    }
+    SUBCASE("moved behind the fader, where it is heard") {
+        add(R"(,"tap":"pre_fx")");
+        h.branch();
+        set(R"(,"tap":"post_fader")");
+        mute = false;
+    }
+    SUBCASE("of a channel that got its item later") {
+        h.run("route.add", R"({"from":"tr_3","to":"tr_2","tap":"pre_fx"})");
+        h.branch();
+        h.run("item.duplicate", R"({"item":"it_1","track":"tr_3"})");
+    }
+    SUBCASE("of a channel that something plays into since") {
+        add(R"(,"tap":"pre_fx")");
+        h.branch();
+        h.run("track.set", R"({"track":"tr_1","armed":true})");
+        mute = false;
+    }
+    SUBCASE("of the channels past the pair") {
+        h.branch();
+        h.run("track.set", R"({"track":"tr_1","channels":4})");
+        add(R"(,"tap":"pre_fx","channels":{"from":[1,3,4],"to":[1,1,2]})");
+        mute = false;
+    }
+    SUBCASE("with a drawn mute") {
+        add(R"(,"tap":"pre_fx")");
+        h.branch();
+        h.run("env.add", R"({"route":"sd_1","param":"mute","points":[{"beat":0,"value":0}]})");
+    }
+    SUBCASE("which main has let sound since") {
+        add(R"(,"tap":"pre_fx")");
+        h.branch();
+        set(R"(,"volume_db":-6)");
+        main = [&] { set(R"(,"mute":false)"); };
+        mute = false;
+    }
+    h.age(older);
+    if (main) main();
+    h.merge();
+    CHECK(send().mute == mute);
+    CHECK(send().tap == send("idea").tap);
+    CHECK(send().channels == send("idea").channels);
+    CHECK(send().volumeDb == send("idea").volumeDb);
+    for (const auto& e : h.app->head().envelopes) CHECK_FALSE(e.value->active);
+    CHECK(model::checkInvariants(h.app->head()));
+}
+
+TEST_CASE("a send before the effects that this build made on a branch is merged as it is") {
+    Branched h;
+    h.run("track.add", R"({"name":"Room","type":"buss"})");
+    h.branch();
+    h.run("route.add", R"({"from":"tr_1","to":"tr_2","tap":"pre_fx"})");
+    h.age(thisBuild);
+    h.merge();
+    REQUIRE(h.app->head().routes.size() == 1);
+    CHECK_FALSE(h.app->head().routes.begin()->value->mute);
+}
