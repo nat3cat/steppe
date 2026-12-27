@@ -697,6 +697,9 @@ namespace {
 Result<OpenedProject> readProjectFile(json::Value doc, std::vector<schema::Warning>* warnings,
                                       const InvocationCheck& check) {
     if (!doc.isObject()) return Error("project.type", "a project is a JSON object");
+    const auto written = detail::documentMinor(doc);
+    if (!written) return written.error();
+    const auto minor = *written < kProjectMinor ? std::optional(*written) : std::nullopt;
     std::optional<json::Value> section;
     if (auto* found = doc.asObject().find(kSection)) {
         section = std::move(*found);
@@ -717,7 +720,7 @@ Result<OpenedProject> readProjectFile(json::Value doc, std::vector<schema::Warni
     auto main = section ? detail::ProjectReader(doc).decode(warnings, &raw)
                         : detail::ProjectReader(std::move(doc)).decode(warnings);
     if (!main) return std::move(main).error();
-    if (!section) return OpenedProject{VersionStore(std::move(*main)), through, std::nullopt};
+    if (!section) return OpenedProject{VersionStore(std::move(*main)), through, {}, minor};
     Result<VersionStore> restored = Error("history.saved", "not restored");
     try {
         restored = restoreBranches(doc, *section, *main, raw, warnings, check);
@@ -727,8 +730,9 @@ Result<OpenedProject> readProjectFile(json::Value doc, std::vector<schema::Warni
                          "main opens alone");
     }
     if (!restored)
-        return OpenedProject{VersionStore(std::move(*main)), through, std::move(restored).error()};
-    return OpenedProject{std::move(*restored), through, std::nullopt};
+        return OpenedProject{VersionStore(std::move(*main)), through, std::move(restored).error(),
+                             minor};
+    return OpenedProject{std::move(*restored), through, {}, minor};
 }
 
 }  // namespace

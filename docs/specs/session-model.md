@@ -428,7 +428,8 @@ cannot lose it by saving.
   Everything else that is wrong refuses the file.
 
 What a file older than a version needs is in `migration.cpp` and nowhere else, but for the steps of its branches
-([merging](#merging)). What the head of a branch lost by it, and `main` didn't, is said with the branch's name:
+([merging](#merging)) and the word about MIDI items (`midi/item_edges.cpp`), which needs to know what they play. What
+the head of a branch lost by it, and `main` didn't, is said with the branch's name:
 
 | Before | What it had | What it becomes |
 | --- | --- | --- |
@@ -445,6 +446,7 @@ What a file older than a version needs is in `migration.cpp` and nowhere else, b
 | 2.33 | stretch markers of a take whose pitch follows its speed, which did not play | no markers, with a warning |
 | 2.33 | a gain on MIDI that the track's instrument plays, which was not heard | no gain, with a warning. A take with an effect that may itself play the notes keeps it, with a warning |
 | 2.33 | a plug-in's state read while an envelope moved a parameter | the same, with the parameter in `displaced` |
+| 2.33 | MIDI items that begin or end within their source, played without [its controllers from outside them](midi.md#the-edges-of-an-item) | the same, with a warning that names those for which it matters |
 
 Other old spellings are read where they are declared: `console9`, and the old render settings.
 

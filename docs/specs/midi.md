@@ -89,6 +89,9 @@ What writes down an item's MIDI (consolidating, baking, export, notation) has th
 start are system exclusive messages and the key pressure of a held note. `host/engine/tests/playback/test_item_edges.cpp`
 compares cut items with whole ones.
 
+Before 2.33 an item played only the controllers that lie in it. Opening such a file names the items that begin with a
+controller their track didn't have there, or let go of one that stayed (`warnItemEdges`).
+
 ## Sends
 
 A send goes from a track or a rack's Note Out to a track, a rack's Notes module or a device. It taps the stream before or
