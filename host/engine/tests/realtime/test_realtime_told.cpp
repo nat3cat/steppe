@@ -4,6 +4,7 @@
 // that it works on, however far it runs ahead of the song or behind it
 // (docs/specs/engine.md#latency-compensation).
 #include <doctest/doctest.h>
+#include <supple/test/result.h>
 
 #include "../../../../tests/file_platform.h"
 #include "engine_fixture.h"
@@ -255,4 +256,56 @@ TEST_CASE("what is drawn before a loop is not heard at its end behind latency" *
                           std::vector(b.begin() + from, b.end()));
                 }
         }
+}
+
+TEST_CASE("a plug-in in a rack is told one place while the song stands" *
+          doctest::description("rt")) {
+    // It is played in parts of 32 frames, and what it says goes on from the start of each.
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
+    // A strip that hears the device, so that all of it is heard though the song stands, plays into
+    // the rack, and another hears that.
+    const Id source = engine_fixture::addChannel(t), track = engine_fixture::addChannel(t),
+             rack = t.create(model::Rack{track, ""});
+    model::RackModule plugin;
+    plugin.rack = rack;
+    plugin.type = std::string(model::kPluginModule);
+    plugin.version = "1.0.0";
+    plugin.fx = t.create(edge(t, 46));
+    const Id told = t.create(plugin),
+             in = engine_fixture::addModule(t, rack, "com.suppleaudio.rack.in"),
+             out = engine_fixture::addModule(t, rack, "com.suppleaudio.rack.out");
+    t.create(model::Cable{{in, "l"}, {told, "in_l"}, std::nullopt, ""});
+    t.create(model::Cable{{told, "out_l"}, {out, "l"}, std::nullopt, ""});
+    model::Route input;
+    input.from.hwChannels = std::vector<int>{1, 2};
+    input.to.track = source;
+    const Id device = t.create(input);
+    t.modify<model::Track>(source, [&](model::Track& x) {
+        x.record.input = device;
+        x.record.monitor = model::Monitor::On;
+        x.record.armed = true;
+    });
+    model::Route send;
+    send.from.track = source;
+    send.to.module = in;
+    t.create(send);
+    model::Route heard;
+    heard.from.module = out;
+    heard.to.track = track;
+    const Id route = t.create(heard);
+    t.modify<model::Track>(track, [&](model::Track& x) { x.record.input = route; });
+    const auto session = requireValue(t.commit());
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 1}}) {
+        CAPTURE(options.anticipative);
+        auto [pool, media, backend, engine] = ManualRig(
+            options, {.sampleRate = kRate, .blockSize = 128, .inputs = 2}, {.captureFrames = 8192});
+        REQUIRE(engine.load(session));
+        engine.seek(2.0);
+        runFrames(engine, backend, options, 8192, 128);
+        engine.stop();
+        const auto& x = backend.capture().channels[0];
+        const auto [least, most] = std::minmax_element(x.end() - 2048, x.end());
+        CHECK(double(*least) == doctest::Approx(2.0 / 8));
+        CHECK(double(*most - *least) <= 32 / kRate / 8);
+    }
 }

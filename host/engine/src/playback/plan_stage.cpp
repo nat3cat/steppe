@@ -519,7 +519,7 @@ bool downsampleOutputs(Stage& st, std::uint32_t n) SUPPLE_RT {
 // The transport at the stage's input: where the song is in the sound that comes in there.
 host::Transport stageTransport(const Plan& p, const Stage& st, const host::Transport& transport,
                                const SongClock& song) SUPPLE_RT {
-    const std::int64_t pos = song.pos;
+    const std::int64_t pos = song.at(0);  // where it stands, if it does, in every part of the block
     host::Transport mappedTransport = transportAt(
         p, pos - st.inputLatency + song.turned(pos, st.inputLatency), nullptr, st.rateLive);
     mappedTransport.playing = transport.playing;
