@@ -9,7 +9,8 @@ struct Compressor : Effect {
     static constexpr Info info = {.name = "Compressor",
                                   .id = "com.example.compressor",
                                   .vendor = "Example",
-                                  .sidechain = true};
+                                  .sidechain = true,
+                                  .tail = 0};
 
     Param threshold = decibels("Threshold", -60, 0, -24).help("Where turning down begins.");
     // A member may not share a factory's name, so the key is given.
@@ -21,7 +22,12 @@ struct Compressor : Effect {
 
     EnvelopeFollower follower;
 
-    void update() { follower.set(attack, release); }
+    void update() {
+        follower.set(attack, release);
+        // Silence stays silent, but the gain is still on its way back: after
+        // twenty releases the follower holds nothing an attack could show.
+        setSettling(roundToInt(20 * release * 0.001 * sampleRate()));
+    }
 
     void process(Block& io) {
         double most = 0.0;

@@ -147,6 +147,7 @@ TEST_CASE("modules reject plugin-only declarations with module diagnostics") {
         {moduleScript("", "void process(int frames) {} void prepare() { setLatency(0); }"),
          "script.module.latency"},
         {moduleScript("", "void process(int frames) { setTail(0); }"), "script.module.tail"},
+        {moduleScript("", "void process(int frames) { setSettling(0); }"), "script.module.tail"},
         {moduleScript("Param gain = percent(\"Gain\", 50);",
                       "void process(int frames) {} void factoryPatches(Patches& p) { "
                       "p.add(\"P\").route(\"lfo>gain\", 1); }"),

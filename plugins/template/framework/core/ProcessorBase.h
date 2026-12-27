@@ -10,7 +10,7 @@
 //   void process(Block&);                                    // in-place audio
 //
 // and may shadow any of the defaults below: note() and the other note hooks
-// for a plugin that takes notes, latency and tail, telemetry, voices. The
+// for a plugin that takes notes, latency, tail and rest, telemetry, voices. The
 // framework guarantees the order: prepare, then update with values.initial() true (snap smoothers to
 // the restored session, no ramp from constructor defaults), then any number
 // of process/update calls, each update carrying only what changed. reset()
@@ -101,6 +101,10 @@ struct Block {
     // Rendering offline, for a processor that declares kOfflineMode: spend
     // what the better algorithm costs.
     bool offline = false;
+    // How many frames went by without a call before this block, because the
+    // processor had nothing to do (settleSamples()): an oscillator that runs
+    // on by itself is that much further. 0 from a host that keeps no count.
+    int64_t slept = 0;
 
     double* channel(int c) const { return data[c]; }
 
@@ -260,8 +264,23 @@ class ProcessorBase {
     // the bypass delay is sized once. Override when latency follows a
     // parameter.
     int maxLatencySamples() const { return static_cast<const Derived&>(*this).latencySamples(); }
-    // Samples of output after the input falls silent; UINT32_MAX for infinite.
-    uint32_t tailSamples() const { return 0; }
+    // How long it sounds on after its input falls silent (an instrument's
+    // last voice ends), in samples beyond its latency: from then on it stays
+    // below -120 dB of full scale. 0 stops with the input. UINT32_MAX, which
+    // a processor that says nothing answers too, may go on for ever: a host
+    // must not cut it off.
+    uint32_t tailSamples() const { return UINT32_MAX; }
+    // How long after its input falls silent what it plays next no longer
+    // depends on how much longer the silence lasts: a compressor's gain is
+    // back, a meter is down. It is at least the tail to the framework, which
+    // then lets the host stop calling it until something happens. What runs
+    // on by itself, such as an LFO, may be moved on by Block::slept then.
+    // UINT32_MAX, the default, is never: a new random value every second, or
+    // nobody knows.
+    uint32_t settleSamples() const { return UINT32_MAX; }
+    // Whether it has something to do that no input or event announces: a
+    // voice sounding, a crossfade of its own. Read after every block.
+    bool busy() const { return false; }
 
     void reset() {}
     // Note input. A note's release or choke names the notes it ends by

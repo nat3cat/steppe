@@ -70,7 +70,7 @@ A parameter's patch key and CLAP ID identify it across edits.
 | `outputs` | Names of extra outputs (`io.output(bus, c)`) |
 | `voices` | An instrument's voices, 1 to 64 (8 when not given) |
 | `latency` | Samples of delay the plugin adds, reported to the host |
-| `tail` | Samples of output after the input stops; `-1` forever (feedback). `setTail()` when it follows the settings |
+| `tail` | Samples of output after the input stops, or after an instrument's last voice: `0` stops with it. `-1`, which is also what leaving it out means, may go on for ever, so no host cuts it off. `setTail()` when it follows the settings |
 
 ## Types and statements
 
@@ -122,7 +122,18 @@ changes only across a restart, which `prepare()` sees. A tail that follows
 the settings or the song, as a delay's follows its time, feedback and the
 tempo, is `setTail(samples)` (`-1` forever) from `prepare()`, `update()` or
 `process()`: the host hears of each change, and a render ends when it has
-passed.
+passed. Give the time until the output stays 120 dB under full scale, and
+round it up.
+
+**Rest.** A host may stop calling a plugin that has nothing to do. That is
+when its tail is over and what it would play next no longer depends on how
+long the silence lasts: `setSettling(samples)` says how long after the input
+stops, from the same hooks. Without it that is the tail, and at least ten
+seconds, which covers most gains, envelopes and delay lines. A compressor
+with a slow release needs longer, and a plugin whose random numbers run on
+in silence says `-1`, never. An LFO that runs on by itself moves on by
+`io.slept`, the frames that went by without a call before this block. A
+voice that sounds, an open editor and a tail of `-1` keep a plugin awake.
 
 **Tracing.** `trace("name", value)` in `prepare()`, `update()`, `process()`
 or a voice hook records a value at the block's start, `trace("name", value,

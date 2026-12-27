@@ -1032,6 +1032,11 @@ TEST_CASE("the first scripts' mistakes are refused with a hint") {
                             "void process(Block& io) { setTail(-1); }")) == "");
     CHECK(firstError(plugin("void process(Block& io) {}\n"
                             "void draw(Canvas& g) { setTail(0); }")) == "script.editor.call");
+    CHECK(firstError(plugin("void prepare() { setSettling(48000); }\n"
+                            "void process(Block& io) { setSettling(io.slept > 0.0 ? -1 : 0); }")) ==
+          "");
+    CHECK(firstError(plugin("void process(Block& io) {}\n"
+                            "void draw(Canvas& g) { setSettling(0); }")) == "script.editor.call");
     CHECK(firstError(plugin("void process(Block& io) { double y = min(1, 0.5); }")) ==
           "script.call.ambiguous");
     CHECK(firstError(plugin("void process(Block& io) { double y = M_PI; }")) ==

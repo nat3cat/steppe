@@ -140,6 +140,9 @@ void Plugin::setLatency(int samples) {
 void Plugin::setTail(int samples) {
     if (instance_) instance_->tail = samples < 0 ? -1 : samples;
 }
+void Plugin::setSettling(int samples) {
+    if (instance_) instance_->settling = samples < 0 ? -1 : samples;
+}
 void restoreShared() {
     if (const auto* in = detail::current(); in && in->shared) in->shared->restore();
 }

@@ -24,6 +24,8 @@ struct Tilt : Effect {
             low[c].lowShelf(pivot, 0.707, -tilt * 0.5);
             high[c].highShelf(pivot, 0.707, tilt * 0.5);
         }
+        // Both shelves are 120 dB down after about six cycles of the pivot.
+        setTail(roundToInt(6.0 / pivot * sampleRate()) + 1);
     }
 
     void process(Block& io) {

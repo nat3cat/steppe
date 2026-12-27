@@ -161,7 +161,8 @@
         "plugins/template/framework/cmake/patches/clap-wrapper-auv2-state-errors.patch",
         "plugins/template/framework/cmake/patches/clap-wrapper-auv2-bypass-sync.patch",
         "plugins/template/framework/cmake/patches/clap-wrapper-auv2-rescan-race.patch",
-        "plugins/template/framework/cmake/patches/clap-wrapper-auv2-notify-on-main.patch"
+        "plugins/template/framework/cmake/patches/clap-wrapper-auv2-notify-on-main.patch",
+        "plugins/template/framework/cmake/patches/clap-wrapper-auv2-tail.patch"
       ]
     },
     {

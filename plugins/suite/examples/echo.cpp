@@ -4,8 +4,7 @@
 
 // A feedback delay: what comes back is fed in again, quieter each time.
 struct Echo : Effect {
-    static constexpr Info info = {
-        .name = "Echo", .id = "com.example.echo", .vendor = "Example", .tail = -1};
+    static constexpr Info info = {.name = "Echo", .id = "com.example.echo", .vendor = "Example"};
 
     Param time = milliseconds("Time", 1, 2000, 350).help("Time between repeats.");
     Param feedback = percent("Feedback", 40, 0, 95).help("How much of each repeat returns.");
@@ -22,6 +21,14 @@ struct Echo : Effect {
     void prepare() {
         // Two seconds at any sample rate, allocated here, never in process().
         for (auto& line : lines) line.prepare(toInt(sampleRate() * 2.0) + 4);
+    }
+
+    void update() {
+        // It sounds until a repeat is 120 dB down. The lines hold two seconds,
+        // which a longer Time may still bring back.
+        const double repeats = 1.0 + ceil(-120.0 / gainToDb(feedback));
+        setTail(roundToInt(repeats * time * 0.001 * sampleRate()) + 4);
+        setSettling(toInt(max(repeats * time * 0.001, 2.0) * sampleRate()) + 4);
     }
 
     void process(Block& io) {

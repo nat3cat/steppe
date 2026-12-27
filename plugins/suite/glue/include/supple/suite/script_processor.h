@@ -337,6 +337,23 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         if (set == D::Instance::kInfoTail) return tail_;
         return set < 0 ? UINT32_MAX : static_cast<uint32_t>(set);
     }
+    // setSettling()'s, or for a script that says nothing of it the tail and
+    // at least ten seconds: long enough for the gains, envelopes and delay
+    // lines nobody hears.
+    uint32_t settleSamples() const {
+        const int set = instance_.settling;
+        if (set == D::Instance::kWithTail)
+            return std::max(tailSamples(),
+                            static_cast<uint32_t>(std::lround(10.0 * instance_.sampleRate)));
+        return set < 0 ? UINT32_MAX : static_cast<uint32_t>(set);
+    }
+    // While a voice sounds, or new code comes in.
+    bool busy() const {
+        if (fading_ || incoming_.load(std::memory_order_acquire)) return true;
+        for (int v = 0; instrument_ && v < voiceCount_; ++v)
+            if (voices_[v].active) return true;
+        return false;
+    }
 
     // --- the layer's (main thread) ---------------------------------------------------
 
@@ -437,6 +454,7 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         const Prepared& left = current_->prepared();
         instance_.latency = left.latency;
         instance_.tail = left.tail;
+        instance_.settling = left.settling;
         instance_.status.clear();
         left.status.restore(instance_.status);
         instance_.status.memoryRefused.store(left.memoryRefused, std::memory_order_relaxed);
@@ -472,6 +490,7 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         io.frames = block.frames;
         io.data_ = block.data;
         io.sidechainConnected = block.sidechainConnected;
+        io.slept = static_cast<double>(block.slept);
         io.sidechain_ = block.sidechain;
         io.sidechainChannels_ = block.sidechain ? block.channels : 0;
         io.aux_ = block.auxData;
@@ -508,9 +527,11 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     template <class Hook>
     void runFading(Hook&& hook) {
         const Observations seen = Observations::of(instance_.status);
-        const int tail = instance_.tail;  // nor is the tail it would set
+        // Nor are the tail and the settling it would set.
+        const int tail = instance_.tail, settling = instance_.settling;
         hook();
         instance_.tail = tail;
+        instance_.settling = settling;
         if (Observations::of(instance_.status).budgetExceeded != seen.budgetExceeded)
             fadingStopped_ = true;
         seen.restore(instance_.status);
@@ -529,6 +550,7 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         budgetSeen_ = 0;
         // Preserve what the replacement set while preparing on its own record.
         instance_.tail = next->prepared().tail;
+        instance_.settling = next->prepared().settling;
         // Its values are the running one's; it starts from them, snapped.
         for (size_t i = 0; i < next->paramCount() && i < current_->paramCount(); ++i)
             if (S::Param* p = next->param(i); p && current_->param(i)) {

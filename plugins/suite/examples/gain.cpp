@@ -5,7 +5,8 @@
 // The smallest useful effect: a level in dB, glided so that moving it does
 // not click.
 struct Gain : Effect {
-    static constexpr Info info = {.name = "Gain", .id = "com.example.gain", .vendor = "Example"};
+    static constexpr Info info = {
+        .name = "Gain", .id = "com.example.gain", .vendor = "Example", .tail = 0};
 
     Param gain = decibels("Gain", -60, 24, 0).smoothed(20).help("Level change, in dB.");
 

@@ -51,8 +51,16 @@ class Processor : public supple::ProcessorBase<Processor> {
     int latencySamples() const { return latency_; }
     int maxLatencySamples() const { return static_cast<int>(0.01 * sampleRate_) + 1; }
     std::uint32_t tailSamples() const {
-        return static_cast<std::uint32_t>(std::ceil((instrument_ ? release_ : 0.05) * sampleRate_)) +
-               static_cast<std::uint32_t>(latency_);
+        return static_cast<std::uint32_t>(std::ceil((instrument_ ? release_ : 0.05) * sampleRate_));
+    }
+    // An effect's ducker is back at 1: it lands there from a billionth away.
+    std::uint32_t settleSamples() const {
+        return static_cast<std::uint32_t>(std::ceil((instrument_ ? 0.0 : duckSeconds_ * std::log(1e9)) * sampleRate_));
+    }
+    bool busy() const {
+        for (int k = 0; k < kVoices; ++k)
+            if (voices_[k].active) return true;
+        return false;
     }
 
     void reset() {
@@ -94,7 +102,8 @@ class Processor : public supple::ProcessorBase<Processor> {
         passes_ = v.choice(kPasses);
         cut_ = supple::dsp::Biquad::highpass(v[kCut], 0.7071, sampleRate_);
         threshold_ = supple::dsp::dbToGain(v[kThreshold]);
-        recover_ = 1.0 - std::exp(-1.0 / (0.001 * v[kRelease] * sampleRate_));
+        duckSeconds_ = 0.001 * v[kRelease];
+        recover_ = 1.0 - std::exp(-1.0 / (duckSeconds_ * sampleRate_));
     }
 
     void note(const supple::NoteEvent& e) {
@@ -243,7 +252,7 @@ class Processor : public supple::ProcessorBase<Processor> {
     std::vector<Channel> channels_;
     bool cutOn_ = false, steep_ = false;
     int passes_ = 0, latency_ = 0;
-    double threshold_ = 1.0, recover_ = 1.0, duck_ = 1.0;
+    double threshold_ = 1.0, recover_ = 1.0, duck_ = 1.0, duckSeconds_ = 0.0;
 
     Voices voices_;
     std::array<Voice, kVoices> sound_{};

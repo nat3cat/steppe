@@ -23,6 +23,7 @@ struct Sampler : Instrument {
 
     void update() {
         for (Voice& v : voice) v.env.set(attack, 0, 1, release);
+        setTail(roundToInt(release * 0.001 * sampleRate()));
     }
 
     void startVoice(int v) {

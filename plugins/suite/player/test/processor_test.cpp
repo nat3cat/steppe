@@ -2071,6 +2071,137 @@ struct T : Effect {
     engine.processor().collect();
 }
 
+TEST(a_script_that_says_nothing_of_its_tail_is_never_cut_or_left_to_rest) {
+    const auto script = [](const char* tail) {
+        return compileText(std::string(R"(#include <supple/script.h>
+struct T : Effect {
+    static constexpr Info info = {.name = "T", .id = "com.example.tail")") +
+                           tail + R"(};
+    void process(Block& io) {}
+};
+)");
+    };
+    const auto rests = [](Engine& engine, int seconds) {
+        std::vector<double> left(48000), right(48000);
+        double* io[] = {left.data(), right.data()};
+        for (int k = 0; k < seconds; ++k) engine.process(io, io, 48000);
+        return engine.mayRest();
+    };
+    const auto silent = script(""), forever = script(", .tail = -1"), none = script(", .tail = 0");
+    if (!silent || !forever || !none) return;
+    for (const auto& d : {silent, forever}) {
+        Engine engine(d);
+        engine.activate(48000.0, 48000, 2, 2);
+        CHECK(engine.tail() == UINT32_MAX);
+        CHECK(!rests(engine, 100));
+    }
+    // One that gives a tail and no settling is done some time after it.
+    Engine engine(none);
+    engine.activate(48000.0, 48000, 2, 2);
+    CHECK(engine.tail() == 0);
+    CHECK(!rests(engine, 9));
+    CHECK(rests(engine, 2));
+}
+
+TEST(a_script_says_when_it_has_settled_and_is_told_how_long_it_slept) {
+    const auto d = compileText(R"(#include <supple/script.h>
+struct T : Effect {
+    static constexpr Info info = {.name = "T", .id = "com.example.settling", .tail = 0};
+    Param kind = choice("Kind", {"Soon", "Never"}, 0);
+    void update() { setSettling(kind.index() == 0 ? 640 : -1); }
+    void process(Block& io) { io[0][0] = io.slept; }
+};
+)");
+    if (!d) return;
+    Engine engine(d);
+    engine.activate(48000.0, 64, 2, 2);
+    std::vector<double> left(64), right(64);
+    double* io[] = {left.data(), right.data()};
+    int64_t clock = 0;
+    const auto block = [&](int64_t gap = 0) {
+        std::fill(left.begin(), left.end(), 0.0);
+        clock += gap;
+        engine.setClock(clock, 64);
+        engine.process(io, io, 64);
+        clock += 64;
+        return left[0];
+    };
+    for (int k = 0; k < 10; ++k) {
+        CHECK(!engine.mayRest());
+        CHECK(block() == 0.0);
+    }
+    CHECK(engine.mayRest());
+    CHECK(block(12345) == 12345.0);
+    CHECK(block() == 0.0);
+    setPlain(engine, d->params().at(0).id, 1.0);
+    for (int k = 0; k < 1000; ++k) block();
+    CHECK(!engine.mayRest());
+}
+
+// What the examples teach: a burst, then silence for as long as they say.
+TEST(the_examples_are_silent_after_their_tail_and_sound_the_same_after_a_rest) {
+    constexpr int kBlock = 256;
+    for (const char* file : {"bell.cpp", "brickwall.cpp", "compressor.cpp", "drive.cpp", "echo.cpp",
+                             "gain.cpp", "meter.cpp", "spectral.cpp", "tilt.cpp"}) {
+        const auto d = compileText(exampleScript(file));
+        if (!d) return;
+        const bool restsAtAll = std::string(file) != "spectral.cpp";
+        for (double position : {-1.0, 0.3, 0.6}) {  // -1: the defaults
+            Engine whole(d), rested(d);
+            for (Engine* e : {&whole, &rested}) {
+                for (size_t i = 0; position >= 0.0 && i < d->params().count(); ++i)
+                    if (const ParamDef& p = d->params().at(i);
+                        !p.isOutput() && !p.is(pflag::kBypass))
+                        e->store().set(i, fromNormalized(p, position));
+                e->activate(48000.0, kBlock, 2, 2);
+            }
+            uint32_t seed = 1;
+            int64_t clock = 0;
+            std::vector<double> a[2], b[2];
+            for (auto* x : {&a[0], &a[1], &b[0], &b[1]}) x->resize(kBlock);
+            const auto run = [&](Engine& e, std::vector<double>* x) {
+                double* io[] = {x[0].data(), x[1].data()};
+                e.setClock(clock, kBlock);
+                e.process(io, io, kBlock);
+            };
+            // Both play; the second is left out while it may rest. Returns
+            // the loudest of the first and of the difference.
+            const auto play = [&](bool noise, bool mayRest) {
+                double loudest = 0.0, difference = 0.0;
+                for (int i = 0; i < kBlock; ++i)
+                    for (int c = 0; c < 2; ++c) {
+                        seed = seed * 1664525u + 1013904223u;
+                        a[c][i] = b[c][i] = noise ? (seed >> 9) / 8388608.0 - 1.0 : 0.0;
+                    }
+                run(whole, a);
+                if (!mayRest || !rested.mayRest()) run(rested, b);
+                clock += kBlock;
+                for (int i = 0; i < kBlock; ++i)
+                    for (int c = 0; c < 2; ++c) {
+                        loudest = std::max(loudest, std::fabs(a[c][i]));
+                        difference = std::max(difference, std::fabs(a[c][i] - b[c][i]));
+                    }
+                return std::pair{loudest, difference};
+            };
+            for (int k = 0; k < 100; ++k) play(true, false);
+            const int64_t tail = whole.tail(), over = clock + whole.latency() + tail;
+            CHECK_MSG(tail < 48000 * 60, "%s at %g: tail %lld", file, position, (long long)tail);
+            double left = 0.0;
+            while (clock < over + kBlock) play(false, true);
+            for (int k = 0; k < 20; ++k) left = std::max(left, play(false, true).first);
+            CHECK_MSG(left < 1.01e-6, "%s at %g: %g after a tail of %lld", file, position, left,
+                      (long long)tail);
+            const int most = restsAtAll ? 60 : 1;  // seconds
+            for (int k = 0; k < 48000 * most / kBlock && !rested.mayRest(); ++k) play(false, true);
+            for (int k = 0; k < 48000 / kBlock; ++k) play(false, true);
+            CHECK_MSG(rested.mayRest() == restsAtAll, "%s at %g", file, position);
+            double off = 0.0;
+            for (int k = 0; k < 50; ++k) off = std::max(off, play(true, false).second);
+            CHECK_MSG(off < 1e-6, "%s at %g: %g off after a rest", file, position, off);
+        }
+    }
+}
+
 TEST(a_parameter_that_restarts_sets_the_latency_of_the_next_activation) {
     const auto d = compileText(R"(#include <supple/script.h>
 struct L : Effect {

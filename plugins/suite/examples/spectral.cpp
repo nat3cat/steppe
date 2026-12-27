@@ -10,7 +10,7 @@ enum class Mode { Gate, Robot, Whisper };
 
 struct Spectral : Effect {
     static constexpr Info info = {
-        .name = "Spectral", .id = "com.example.spectral", .vendor = "Example"};
+        .name = "Spectral", .id = "com.example.spectral", .vendor = "Example", .tail = 1024};
 
     Param mode = choice("Mode", {"Gate", "Robot", "Whisper"}, 0);
     Param threshold = decibels("Threshold", -100, 0, -60)
@@ -30,6 +30,9 @@ struct Spectral : Effect {
         }
         setLatency(stft[0].latency());
         random.seed(7);
+        // The random phases go on in silence too, so a rest would change what
+        // comes after it.
+        setSettling(-1);
     }
 
     void update() { effect = static_cast<Mode>(mode.index()); }

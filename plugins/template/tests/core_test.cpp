@@ -779,6 +779,175 @@ TEST(a_reset_tail_reaches_the_host_before_the_next_block) {
     CHECK(engine->takeTailChange());
 }
 
+namespace {
+
+// Says what it has left to do as the test asks, and keeps what it was told.
+class Resting : public ProcessorBase<Resting> {
+  public:
+    void prepare(const ProcessSetup&, const ParamValues&) {}
+    void update(const ParamValues&) {}
+    void process(Block& b) {
+        slept = b.slept;
+        for (int c = 0; c < b.channels; ++c)
+            for (int i = 0; i < b.frames; ++i) b.data[c][i] += dither;
+    }
+    uint32_t tailSamples() const { return tail; }
+    uint32_t settleSamples() const { return settle; }
+    bool busy() const { return sounding; }
+    uint32_t tail = 1000, settle = 3000;
+    double dither = 0.0;  // what it writes over the host's buffer
+    bool sounding = false;
+    int64_t slept = 0;
+};
+
+// A host that gives one buffer for input and output, as most do.
+struct RestingRig {
+    std::unique_ptr<BasicEngine<Resting>> engine = std::make_unique<BasicEngine<Resting>>(test::plugin());
+    Transport transport;
+    static constexpr int kFrames = 480;
+    RestingRig() {
+        transport.hasTempo = true;
+        transport.tempo = 120.0;
+        engine->activate(48000.0, kFrames, 2, 2);
+    }
+    // One block with `sample` at the input; whether the host may rest now.
+    bool block(double sample = 0.0) {
+        std::vector<double> l(kFrames, sample), r(kFrames, sample);
+        double* io[] = {l.data(), r.data()};
+        NoEvents none;
+        engine->process<double>(io, io, kFrames, none, &transport);
+        return engine->mayRest();
+    }
+    // Blocks of silence until it may rest, or -1.
+    int blocksToRest(int most = 1000) {
+        for (int n = 1; n <= most; ++n)
+            if (block()) return n;
+        return -1;
+    }
+};
+
+}  // namespace
+
+TEST(a_processor_rests_once_its_tail_and_its_settling_are_over) {
+    if (!test::info().audioOutput()) return;
+    RestingRig rig;
+    CHECK(!rig.block(0.5));
+    CHECK(rig.blocksToRest() == 7);  // 3000 frames in blocks of 480
+    // A tail longer than the settling counts, and any sound starts it again.
+    rig.engine->processor().tail = 5000;
+    if (test::info().audioInput()) {
+        CHECK(!rig.block(1e-9));
+        CHECK(rig.blocksToRest() == 11);
+    }
+    CHECK(rig.blocksToRest() > 0);
+    // The processor's own output, in the buffer the input came in, is no
+    // input.
+    rig.engine->processor().dither = 0.1;
+    CHECK(rig.block());
+}
+
+TEST(a_processor_that_says_nothing_is_never_left_to_rest) {
+    if (!test::info().audioOutput()) return;
+    class Silent : public ProcessorBase<Silent> {
+      public:
+        void prepare(const ProcessSetup&, const ParamValues&) {}
+        void update(const ParamValues&) {}
+        void process(Block&) {}
+    };
+    auto engine = std::make_unique<BasicEngine<Silent>>(test::plugin());
+    engine->activate(48000.0, 48000, 2, 2);
+    CHECK(engine->tail() == UINT32_MAX);
+    std::vector<double> l(48000), r(48000);
+    double* io[] = {l.data(), r.data()};
+    NoEvents none;
+    for (int k = 0; k < 100; ++k) engine->process<double>(io, io, 48000, none, nullptr);
+    CHECK(!engine->mayRest());
+
+    RestingRig rig;
+    rig.engine->processor().tail = UINT32_MAX;
+    CHECK(rig.blocksToRest() == -1);
+    rig.engine->processor().tail = 0;
+    CHECK(rig.block());
+    rig.engine->processor().settle = UINT32_MAX;
+    CHECK(rig.blocksToRest() == -1);
+}
+
+TEST(what_happens_to_a_resting_processor_wakes_it) {
+    if (!test::info().audioOutput()) return;
+    RestingRig rig;
+    auto& engine = *rig.engine;
+    const auto rested = [&] { return rig.blocksToRest() > 0; };
+    CHECK(rested());
+
+    // A voice that sounds, whatever its input.
+    engine.processor().sounding = true;
+    CHECK(!rig.block());
+    engine.processor().sounding = false;
+    CHECK(rig.blocksToRest() == 7);
+
+    // Its editor is open: a display goes down with the sound, not with it.
+    engine.setMetering(true);
+    CHECK(rig.blocksToRest() == -1);
+    engine.setMetering(false);
+    CHECK(rested());
+
+    // Another tempo, and the transport starting.
+    rig.transport.tempo = 90.0;
+    CHECK(!rig.block());
+    CHECK(rested());
+    rig.transport.playing = true;
+    CHECK(!rig.block());
+    CHECK(rested());
+
+    // Another value from the editor or a loaded state.
+    for (size_t i = 0; i < test::params().count(); ++i) {
+        const ParamDef& p = test::params().at(i);
+        if (p.isOutput() || p.is(pflag::kBypass) || p.is(pflag::kRestart)) continue;
+        engine.store().set(i, toPlain(p, fromNormalized(p, 0.6)));
+        CHECK(!rig.block());
+        CHECK(rested());
+        break;
+    }
+    engine.reset();
+    CHECK(!engine.mayRest());
+}
+
+TEST(a_processor_is_told_how_long_it_slept) {
+    if (!test::info().audioOutput()) return;
+    RestingRig rig;
+    int64_t clock = 0;
+    const auto block = [&] {
+        rig.engine->setClock(clock, RestingRig::kFrames);
+        const bool rests = rig.block();
+        clock += RestingRig::kFrames;
+        return rests;
+    };
+    while (!block()) CHECK(rig.engine->processor().slept == 0);
+    // Played on all the same: nothing went by.
+    block();
+    CHECK(rig.engine->processor().slept == 0);
+    clock += 100000;
+    block();
+    CHECK(rig.engine->processor().slept == 100000);
+    block();
+    CHECK(rig.engine->processor().slept == 0);
+    // A host without a count, and one that starts its count again.
+    rig.engine->setClock(-1, RestingRig::kFrames);
+    CHECK(rig.block());
+    clock += 100000;
+    block();
+    CHECK(rig.engine->processor().slept == 0);
+    clock = 0;
+    block();
+    CHECK(rig.engine->processor().slept == 0);
+    // A gap while it had something to do is the host's, not a rest.
+    rig.engine->processor().sounding = true;
+    block();
+    clock += 100000;
+    block();
+    CHECK(rig.engine->processor().slept == 0);
+}
+
 TEST(reset_preserves_parameters_and_clears_history) {
     // After reset, the engine behaves as a fresh one with the same values.
     test::RenderOptions o;

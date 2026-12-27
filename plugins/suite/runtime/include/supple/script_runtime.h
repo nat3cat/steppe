@@ -279,6 +279,8 @@ struct Instance {
     int latency = -1;               // setLatency()'s, or -1: Info's
     int tail = kInfoTail;           // setTail()'s: samples, -1 forever
     static constexpr int kInfoTail = -2;
+    int settling = kWithTail;  // setSettling()'s: samples, -1 never
+    static constexpr int kWithTail = -2;
     EditorServices* editor = nullptr;  // the editor's copy of the plugin: text, names
     // While a host traces the plugin, where trace() records.
     std::atomic<TraceLog*> trace{nullptr};
