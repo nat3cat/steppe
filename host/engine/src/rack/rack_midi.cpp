@@ -5,6 +5,7 @@
 #include <optional>
 #include <span>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 
 #include "midi/track_midi.h"
@@ -19,6 +20,7 @@ constexpr std::int32_t kLiveKeys = 16 * 128;
 // Item notes held at once beyond the compiled overlap: releases that land
 // late at a loop wrap or on a compressed playrate frame.
 constexpr std::size_t kTimelineVoiceMargin = 16;
+constexpr std::size_t kRestingPlaces = 16 * RestingControllers::kCount;
 
 bool note(const host::Event& e) SUPPLE_RT {
     return e.kind == host::Event::Kind::NoteOn || e.kind == host::Event::Kind::NoteOff ||
@@ -210,6 +212,16 @@ std::size_t mostEventsWithin(const std::vector<TimedEvent>& events, std::int64_t
 
 namespace {
 
+std::size_t mostPointsWithin(const Automation& curve, std::int64_t frames) {
+    const auto points = curve.points();
+    std::size_t most = 0;
+    for (std::size_t a = 0, b = 0; a < points.size(); ++a) {
+        while (b < points.size() && points[b].sample < points[a].sample + frames) ++b;
+        most = std::max(most, b - a);
+    }
+    return most;
+}
+
 Status withinBudget(std::size_t count, const std::string& path) {
     if (count > kMaxMidiEvents)
         return Error("engine.midi_budget", "MIDI sends exceed the prepared event budget", path,
@@ -296,13 +308,30 @@ Status prepareSend(const Plan& p, Node& node, Edge& edge, MidiRoom& room) {
         room.pool += voices;
         room.routedVoices += voices;
     }
-    auto points = edge.autoMute.points().size() +
-                  (edge.tap == model::Tap::PostFader ? edge.stripMute.points().size() : 0);
-    for (const auto& vca : edge.vcas.values) points += vca.gate.points().size();
-    // Each mute transition ends or restarts at most every voice.
-    const auto transitions = points ? std::min<std::size_t>(p.block, points + 2) : 1;
-    room.capacity += (notesOut ? 2 : 1) * perBlock + (transitions + 2) * voices + source.pastRoom;
-    room.rate += (notesOut ? 2 : 1) * perFrame + (points ? voices : 0);
+    // Where the mute can turn in a block: at its start, by a fader, and once between any two of a
+    // curve's points.
+    std::size_t turns = 1;
+    bool curves = false;
+    const auto turning = [&](const Automation& curve) {
+        if (!curve.active()) return;
+        curves = true;
+        turns +=
+            mostPointsWithin(curve, static_cast<std::int64_t>(p.block) * (p.rateEnabled ? 4 : 1)) +
+            1;
+    };
+    turning(edge.autoMute);
+    if (edge.tap == model::Tap::PostFader) {
+        turning(edge.stripMute);
+        for (const auto& vca : edge.vcas.values) turning(vca.gate);
+    }
+    turns = std::min<std::size_t>(turns, p.block);
+    // Each ends or restarts at most every voice, and puts the controllers to rest or tells what the
+    // source holds. (In the rate only the voices are counted: it is a bound for every single frame,
+    // which leaves more than enough room for that.)
+    const std::size_t told = notesOut ? 0 : source.pastRoom + std::min(perFrame, kRestingPlaces);
+    room.capacity +=
+        (notesOut ? 2 : 1) * perBlock + (turns + 2) * voices + turns * told + source.pastRoom;
+    room.rate += (notesOut ? 2 : 1) * perFrame + (curves ? voices : 0);
     return withinBudget(room.capacity, path);
 }
 
@@ -407,6 +436,8 @@ Status prepareRackMidi(Plan& p) {
         // releases come once, at the block start it holds.
         node.midiWindow = room->capacity + (node.midiIn ? kMaxMidiInputEvents : 0);
         room->capacity += room->past + room->routedVoices;  // told to the plug-ins that join
+        // Put back after a cut, or after sends that are gone.
+        if (node.midiSends || node.noteTarget >= 0) room->capacity += kRestingPlaces;
         SUPPLE_TRY(withinBudget(room->capacity, path));
         if (node.rack) {
             reserveFeeds(*node.rack, room->capacity, p.block);
@@ -650,16 +681,42 @@ void finishTrackMidi(Node& node) SUPPLE_RT {
 
 namespace {
 
+// Whether `edge` is muted at its target's frame `at`. A const one is read for others than its
+// target, whose place in the curves stays as it is.
+template <class E>
+bool sendMuted(const Node& source, E& edge, std::int64_t at) SUPPLE_RT {
+    const auto mutes = [&](auto& curve, bool otherwise) SUPPLE_RT {
+        if (!curve.active()) return otherwise;
+        if constexpr (std::is_const_v<E>)
+            return curve.peek(at) >= .5;
+        else
+            return curve.at(at) >= .5;
+    };
+    bool muted = mutes(edge.autoMute, edge.muted);
+    if (!source.rack && edge.tap == model::Tap::PostFader) {
+        muted = muted || mutes(edge.stripMute, source.mute);
+        for (auto& vca : edge.vcas.values) muted = muted || mutes(vca.gate, vca.mute);
+    }
+    return muted;
+}
+
+// Whether what a send from `tap` of `source` plays can be looked up in the song: a rack's notes
+// have no past, and behind the effects only what no note-making plug-in replaces is the song's.
+bool sendsPast(const Node& source, model::Tap tap) SUPPLE_RT {
+    return !source.rack &&
+           (tap == model::Tap::PreFx || midiBusReaches(source, -1, source.chain.size()));
+}
+
 // What `node`'s stream holds as its frame `at` begins, into `past`: what is its own, then what the
 // tracks that send to it held when it left them, each through its send's channels.
 void gatherPast(const Plan& p, const Node& node, std::int64_t at, StreamPast& past) SUPPLE_RT {
     ownPast(p, node, at, past);
     for (const std::size_t ei : node.in) {
         const Edge& e = p.edges[ei];
-        if (!e.midi || e.midiMuted) continue;
+        if (!e.midi) continue;
         const Node& source = p.nodes[e.from];
+        if (!sendsPast(source, e.tap) || sendMuted(source, e, at)) continue;
         const bool post = e.tap != model::Tap::PreFx;
-        if (source.rack || (post && !midiBusReaches(source, -1, source.chain.size()))) continue;
         const std::size_t first = past.held.size();
         gatherPast(p, source, at - e.delay.length - (post ? source.latChain : 0), past);
         std::size_t kept = first;
@@ -705,6 +762,15 @@ void bindPast(StreamPast& past, const std::vector<MidiSlot>& slots, Sounds&& sou
 }
 
 }  // namespace
+
+bool sentPast(const Plan& p, const Node& source, model::Tap tap, std::int64_t at,
+              StreamPast& past) SUPPLE_RT {
+    past.held.clear();
+    if (!sendsPast(source, tap)) return false;
+    gatherPast(p, source, at, past);
+    past.sort();
+    return true;
+}
 
 void tellJoined(const Plan& p, Node& node, std::int64_t pos) SUPPLE_RT {
     const bool joins =
@@ -760,8 +826,68 @@ void resetTrackMidi(Node& node) SUPPLE_RT {
 
 namespace {
 
-// Ends what the send delivered, and forgets what it holds.
-void endSend(Node& target, Edge& edge, std::uint64_t epoch) SUPPLE_RT {
+// Of what a send plays into: the track, or a Notes module of the rack.
+PlayerControls& controlsOf(Node& target, const Edge& edge) SUPPLE_RT {
+    return target.rack ? target.rack->notes[static_cast<std::size_t>(edge.midiNotes)].controls
+                       : target.controls;
+}
+
+// The controllers `away`, which a send that isn't heard at `target` any more (its Notes module
+// `notes`, or the track) has moved there. One that the target's own song holds stays where it is.
+// Else it goes to where another send has it, to where the target's player has it, or to rest:
+// send(status, data1, data2, song).
+template <class Send>
+void letGo(const Plan& p, Node& target, int notes, RestingControllers::Marks& away,
+           Send&& send) SUPPLE_RT {
+    NotesFeed* const feed =
+        target.rack ? &target.rack->notes[static_cast<std::size_t>(notes)] : nullptr;
+    PlayerControls& controls = feed ? feed->controls : target.controls;
+    const auto& own = feed ? feed->chasing.moved : target.chasing.moved;
+    const auto holds = [&](std::size_t c, std::size_t k) SUPPLE_RT {
+        // (A Notes module hears a controller alike on every channel.)
+        const std::size_t first = feed ? 0 : c, last = feed ? 15 : c;
+        for (std::size_t channel = first; channel <= last; ++channel)
+            if (own[channel] >> k & 1) return true;
+        return false;
+    };
+    const auto tell = [&](std::uint8_t status, std::uint8_t data1, std::uint8_t data2, bool song)
+                          SUPPLE_RT {
+                              const std::uint8_t midi[3] = {status, data1, data2};
+                              song ? controls.sung(midi) : controls.played(midi);
+                              send(status, data1, data2, song);
+                          };
+    RestingControllers::take(away, [&](std::size_t c, std::size_t k) SUPPLE_RT {
+        if (holds(c, k)) return;
+        for (const std::size_t index : target.in) {
+            const Edge& e = p.edges[index];
+            if (e.midi && (!feed || e.midiNotes == notes) && (e.midiMoved[c] >> k & 1))
+                return e.midiValues.tell(c, k, tell);
+        }
+        controls.putBack(c, k, send);
+    });
+}
+// The message of a controller that is let go of, before any other of its frame.
+host::Event backAt(std::uint32_t frame, std::uint8_t status, std::uint8_t data1,
+                   std::uint8_t data2) SUPPLE_RT {
+    host::Event e = message(status, data1, data2, -1, frame);
+    markChased(e, kBeforeStart);
+    return e;
+}
+// The same for all that `edge` has moved, whose send is muted from `frame` on, or over.
+void letGo(const Plan& p, Node& target, Edge& edge, std::uint32_t frame) SUPPLE_RT {
+    controlsOf(target, edge).leave(edge.midiPlayed);
+    auto away = std::exchange(edge.midiMoved, {});
+    letGo(p, target, edge.midiNotes, away,
+          [&](std::uint8_t status, std::uint8_t data1, std::uint8_t data2, bool song) SUPPLE_RT {
+              deliver(target, edge, backAt(frame, status, data1, data2),
+                      song ? Edge::MidiPending::kSongs : -1);
+          });
+}
+
+// Ends what the send delivered, and forgets what it holds. `restarts`: its source begins afresh, or
+// stands.
+void endSend(const Plan& p, Node& target, Edge& edge, std::uint64_t epoch,
+             bool restarts) SUPPLE_RT {
     for (std::size_t c = 0; c < edge.midiVoices.size(); ++c) {
         auto& v = edge.midiVoices[c];
         if (v.delivered) emit(target, edge, static_cast<int>(c), 0, false);
@@ -771,9 +897,14 @@ void endSend(Node& target, Edge& edge, std::uint64_t epoch) SUPPLE_RT {
         target.rack->notes[static_cast<std::size_t>(edge.midiNotes)].notes->endSource(
             routeNamespace(edge));
     edge.midiCount = edge.midiHead = 0;
+    if (restarts) {
+        letGo(p, target, edge, 0);
+        edge.midiValues = {};
+        edge.midiMuted = false;
+    }
     edge.midiEpoch = epoch;
     edge.midiRelease = false;
-    edge.midiStarted = false;
+    edge.midiStarted = edge.midiCame = false;
 }
 
 // A new send: what its source held before the block starts now, unless the
@@ -820,8 +951,7 @@ void queueTrack(const Plan& p, Node& target, Edge& edge, const Node& source, std
         // What the source's stream holds here, unless it starts here itself.
         StreamPast& past = target.past;
         past.held.clear();
-        if (!source.chasing.began && (pre || midiBusReaches(source, -1, source.chain.size())))
-            gatherPast(p, source, pos, past);
+        if (!source.chasing.began && sendsPast(source, edge.tap)) gatherPast(p, source, pos, past);
         bindPast(past, source.midiBefore,
                  [&](std::size_t s) SUPPLE_RT { return pre || source.midiPostBefore[s].high; });
         std::uint32_t order = kBeforeStart;
@@ -851,57 +981,86 @@ void queueTrack(const Plan& p, Node& target, Edge& edge, const Node& source, std
     }
 }
 
-bool sendMuted(const Node& source, Edge& edge, std::int64_t at) SUPPLE_RT {
-    bool muted = edge.autoMute.active() ? edge.autoMute.at(at) >= .5 : edge.muted;
-    if (!source.rack && edge.tap == model::Tap::PostFader) {
-        muted = muted || (edge.stripMute.active() ? edge.stripMute.at(at) >= .5 : source.mute);
-        double ignored = 0;
-        edge.vcas.evaluate(at, ignored, muted);
+// A controller that comes through `edge`, which its target files as the song's or the player's. One
+// that is put back goes to where the target's own player has it, and not at all where the song
+// hasn't moved it since.
+void sendController(Node& target, Edge& edge, host::Event e, bool song) SUPPLE_RT {
+    if (e.kind == host::Event::Kind::Midi) {
+        PlayerControls& controls = controlsOf(target, edge);
+        controls.note(edge.midiMoved, e.midi);
+        if (song && putsBack(e)) {
+            if (!controls.back(e.midi)) return;
+        } else {
+            if (song) {
+                controls.sung(e.midi);
+            } else {
+                controls.played(e.midi);
+                controls.note(edge.midiPlayed, e.midi);
+            }
+        }
     }
-    return muted;
+    deliver(target, edge, e, song ? Edge::MidiPending::kSongs : -1);
 }
 
-// Of what a send plays into: the track, or a Notes module of the rack.
-PlayerControls& controlsOf(Node& target, const Edge& edge) SUPPLE_RT {
-    return target.rack ? target.rack->notes[static_cast<std::size_t>(edge.midiNotes)].controls
-                       : target.controls;
-}
-
-// Whether a controller arrives, which its target files as the song's or the
-// player's. One that is put back goes to where the target's own player has it.
-// A mute lets through what goes to rest of what this send has moved: a pedal
-// would otherwise stay down for good.
-bool fileController(Node& target, Edge& edge, host::Event& e, bool song, bool muted) SUPPLE_RT {
-    if (e.kind != host::Event::Kind::Midi) return !muted;
-    PlayerControls& controls = controlsOf(target, edge);
-    if (song && putsBack(e)) return controls.back(e.midi);
-    if (muted && !controls.lifts(edge.midiMoved, e.midi)) return false;
-    controls.note(edge.midiMoved, e.midi);
-    if (song) {
-        controls.sung(e.midi);
-    } else {
-        controls.played(e.midi);
-        controls.note(edge.midiPlayed, e.midi);
+// A send is heard again at `frame`, in the middle of what it sends: what of it the song holds
+// there, at the source's frame `at`, controllers and notes in their order. `told` hears the
+// controllers.
+void unmuteSend(const Plan& p, Node& target, Edge& edge, const Node& source, std::int64_t at,
+                std::uint32_t frame, RestingValues& told) SUPPLE_RT {
+    StreamPast& past = target.past;
+    if (!sentPast(p, source, edge.tap, at, past)) return;
+    std::uint32_t order = kBeforeStart;
+    for (const auto& h : past.held) {
+        host::Event e = h.event;
+        if (!throughSend(edge, e)) continue;
+        e.time = frame;
+        ++order;
+        if (!note(e)) {
+            markChased(e, order);
+            controlsOf(target, edge).note(told, e.midi, true);
+            sendController(target, edge, e, true);
+            continue;
+        }
+        const auto held = std::find_if(
+            edge.midiVoices.begin(), edge.midiVoices.end(), [&](const auto& v) SUPPLE_RT {
+                return v.high && !v.delivered && v.channel == e.channel && v.key == e.key;
+            });
+        if (held != edge.midiVoices.end())
+            emit(target, edge, static_cast<int>(held - edge.midiVoices.begin()), frame, true,
+                 order);
     }
-    return true;
 }
 
-// What waits in the queue, delivered at its frame. A muted send delivers no
-// onset, and its voices follow the mute: they end with it and start after it.
-void playQueue(Node& target, Edge& edge, const Node& source, std::int64_t pos,
+// What waits in the queue, delivered at its frame. A muted send delivers no onset, and what it
+// plays follows the mute: its voices end with it and start after it, and its controllers go back
+// and come again, also those that somebody moved by hand.
+void playQueue(const Plan& p, Node& target, Edge& edge, const Node& source, SongClock song,
                std::uint32_t frames) SUPPLE_RT {
+    const PlayerControls& controls = controlsOf(target, edge);
+    RestingValues told;  // what the target has where it hears the send again
     for (std::uint32_t frame = 0; frame < frames; ++frame) {
-        const bool muted = sendMuted(source, edge, pos + frame);
+        const std::int64_t at = song.at(frame);
+        const bool muted = sendMuted(source, edge, at);
+        const bool returns = edge.midiMuted && !muted;
+        if (returns) told = {};
+        bool starts = !edge.midiCame;  // what it sends starts here itself, or later
         while (edge.midiCount && edge.midiQueue[edge.midiHead].sample <= edge.midiClock + frame) {
             const auto pending = edge.midiQueue[edge.midiHead];
             edge.midiHead = (edge.midiHead + 1) % edge.midiQueue.size();
             --edge.midiCount;
             auto e = pending.event;
             e.time = frame;
+            edge.midiCame = true;
+            starts = starts || chasedMark(e) != 0;
             if (pending.voice < 0) {
-                const bool song = pending.voice == Edge::MidiPending::kSongs;
-                if (fileController(target, edge, e, song, muted))
-                    deliver(target, edge, e, pending.voice);
+                const bool songs = pending.voice == Edge::MidiPending::kSongs;
+                if (e.kind == host::Event::Kind::Midi) {
+                    // (One that is put back is where the source's player has it.)
+                    const bool whose = songs && !putsBack(e);
+                    controls.note(edge.midiValues, e.midi, whose);
+                    if (returns) controls.note(told, e.midi, whose);
+                }
+                if (!muted) sendController(target, edge, e, songs);
                 continue;
             }
             auto& v = edge.midiVoices[static_cast<std::size_t>(pending.voice)];
@@ -915,6 +1074,18 @@ void playQueue(Node& target, Edge& edge, const Node& source, std::int64_t pos,
         }
         if (muted == edge.midiMuted) continue;
         edge.midiMuted = muted;
+        if (muted) {
+            letGo(p, target, edge, frame);
+        } else {
+            const std::int64_t late =
+                edge.delay.length + (edge.tap == model::Tap::PreFx ? 0 : source.latChain);
+            if (song.playing && !starts)
+                unmuteSend(p, target, edge, source, at - late, frame, told);
+            edge.midiValues.since(told, [&](std::uint8_t status, std::uint8_t data1,
+                                            std::uint8_t data2, bool songs) SUPPLE_RT {
+                sendController(target, edge, message(status, data1, data2, -1, frame), songs);
+            });
+        }
         for (std::size_t c = 0; c < edge.midiVoices.size(); ++c) {
             const auto& v = edge.midiVoices[c];
             if (muted ? v.delivered : v.high && !v.delivered)
@@ -922,6 +1093,27 @@ void playQueue(Node& target, Edge& edge, const Node& source, std::int64_t pos,
         }
     }
     edge.midiClock += frames;
+}
+
+// What sends that are gone had moved, before anything else of the block.
+void letGoOfLeft(const Plan& p, Node& target) SUPPLE_RT {
+    if (target.rack) {
+        for (std::size_t k = 0; k < target.rack->notes.size(); ++k) {
+            NotesFeed& feed = target.rack->notes[k];
+            letGo(p, target, static_cast<int>(k), feed.left,
+                  [&](std::uint8_t status, std::uint8_t data1, std::uint8_t data2, bool) SUPPLE_RT {
+                      put(feed.block, {0, status, data1, data2, false, 0, -1, kBeforeStart},
+                          target.midiDropped);
+                  });
+        }
+        return;
+    }
+    letGo(p, target, -1, target.midiLeft,
+          [&](std::uint8_t status, std::uint8_t data1, std::uint8_t data2, bool song) SUPPLE_RT {
+              host::Event e = backAt(0, status, data1, data2);
+              e.noteId = song ? kSongsController : kPlayersController;
+              put(target.midiStage.blockEvents, e, target.midiDropped);
+          });
 }
 
 }  // namespace
@@ -935,8 +1127,10 @@ void leaveSends(Plan& p, Node& target, bool cut) SUPPLE_RT {
         if (!cut) continue;
         if (!source.heard) {
             // Also before its source is reset, which waits for the renderer. Its
-            // notes don't start again until then.
-            endSend(target, edge, edge.midiEpoch);
+            // notes don't start again until then, and its controllers go back with
+            // the target's others.
+            edge.midiMoved.fill(0);
+            endSend(p, target, edge, edge.midiEpoch, true);
             edge.midiStarted = true;
             continue;
         }
@@ -955,6 +1149,7 @@ void leaveSends(Plan& p, Node& target, bool cut) SUPPLE_RT {
 void addRackMidi(Plan& p, Node& target, std::int64_t pos, std::uint32_t frames,
                  bool playing) SUPPLE_RT {
     target.routedMidi.clear();
+    letGoOfLeft(p, target);
     for (std::size_t index : target.in) {
         auto& edge = p.edges[index];
         if (!edge.midi) continue;
@@ -967,7 +1162,8 @@ void addRackMidi(Plan& p, Node& target, std::int64_t pos, std::uint32_t frames,
         const auto epoch = source.rack ? source.rack->midiEpoch : source.midiEpoch;
         // A stopped rack sends nothing, unless someone plays into it.
         const bool idle = source.rack && !playing && !source.heard;
-        if (edge.midiRelease || edge.midiEpoch != epoch || idle) endSend(target, edge, epoch);
+        const bool restarts = edge.midiEpoch != epoch || idle;
+        if (edge.midiRelease || restarts) endSend(p, target, edge, epoch, restarts);
         if (idle) continue;
         const std::int64_t at = edge.midiClock + edge.delay.length;
         if (source.rack)
@@ -975,7 +1171,7 @@ void addRackMidi(Plan& p, Node& target, std::int64_t pos, std::uint32_t frames,
                           source.rack->notesOut[static_cast<std::size_t>(edge.rackNotes)], at);
         else
             queueTrack(p, target, edge, source, pos, at);
-        playQueue(target, edge, source, pos, frames);
+        playQueue(p, target, edge, source, SongClock(pos, playing), frames);
     }
 }
 
@@ -1070,14 +1266,10 @@ void carryBus(Node& node, const Node& old) SUPPLE_RT {
         }
 }
 
-// A send that continues unchanged (same route, tap, channels, delay and
-// ends): its voices, queue and the target slots they hold.
-}  // namespace
-
-bool sameSend(const Plan& to, const Edge& edge, const Plan& from, const Edge& old) SUPPLE_RT {
-    if (!old.midi || edge.route != old.route || edge.tap != old.tap ||
-        edge.midiFrom != old.midiFrom || edge.midiTo != old.midiTo ||
-        edge.delay.length != old.delay.length)
+// Whether a send goes from where `old` went to where that went, so that what that left its target's
+// controllers at is its own.
+bool sameEnds(const Plan& to, const Edge& edge, const Plan& from, const Edge& old) SUPPLE_RT {
+    if (!edge.midi || !old.midi || edge.midiFrom != old.midiFrom || edge.midiTo != old.midiTo)
         return false;
     const auto& source = to.nodes[edge.from];
     const auto& before = from.nodes[old.from];
@@ -1095,6 +1287,14 @@ bool sameSend(const Plan& to, const Edge& edge, const Plan& from, const Edge& ol
                             oldTarget.rack->notes[static_cast<std::size_t>(old.midiNotes)].id))
         return false;
     return true;
+}
+}  // namespace
+
+// A send that continues unchanged (same route, tap, channels, delay and
+// ends): its voices, queue and the target slots they hold.
+bool sameSend(const Plan& to, const Edge& edge, const Plan& from, const Edge& old) SUPPLE_RT {
+    return edge.route == old.route && edge.tap == old.tap &&
+           edge.delay.length == old.delay.length && sameEnds(to, edge, from, old);
 }
 
 std::size_t matchSend(const Plan& to, const Edge& edge, const Plan& from,
@@ -1164,19 +1364,57 @@ void carryEdge(Plan& to, Edge& edge, const Plan& from, const Edge& old) SUPPLE_R
     }
     edge.midiReconcile = bool(target.rack);
     edge.midiStarted = old.midiStarted;
-    edge.midiMuted = old.midiMuted;
-    edge.midiMoved = old.midiMoved;
-    edge.midiEpoch = source.rack ? source.rack->midiEpoch : source.midiEpoch;
+    edge.midiCame = old.midiCame;
     edge.midiRelease = !compatible;
 }
 
-// Whether `was`, a send into `old`, played into what is `notes` of its new plan's
-// node: in a rack one of its Notes modules, else the track.
-bool sameModule(const Node& node, int notes, const Node& old, const Edge& was) SUPPLE_RT {
-    if (!node.rack || !old.rack) return !node.rack && !old.rack;
-    return notes >= 0 && was.midiNotes >= 0 &&
-           node.rack->notes[static_cast<std::size_t>(notes)].id ==
-               old.rack->notes[static_cast<std::size_t>(was.midiNotes)].id;
+// What the old plan's sends left away from rest at their target goes on with those that are still
+// there, changed or not, or with a new one in the place of an old. Else it is let go of, as is what
+// waits for that already.
+void carryMoved(Plan& to, Node& node, const Plan& from, const Node& old) SUPPLE_RT {
+    const auto feedOf = [&](const Id& id) SUPPLE_RT -> NotesFeed* {
+        if (node.rack)
+            for (NotesFeed& feed : node.rack->notes)
+                if (feed.id == id) return &feed;
+        return nullptr;
+    };
+    node.midiLeft = old.midiLeft;
+    if (old.rack)
+        for (const NotesFeed& was : old.rack->notes)
+            if (NotesFeed* const feed = feedOf(was.id)) feed->left = was.left;
+    const auto isNew = [&](const Edge& edge) SUPPLE_RT {
+        return std::none_of(old.in.begin(), old.in.end(), [&](std::size_t oi) SUPPLE_RT {
+            return from.edges[oi].midi && from.edges[oi].route == edge.route;
+        });
+    };
+    for (const std::size_t oi : old.in) {
+        const Edge& was = from.edges[oi];
+        if (!was.midi) continue;
+        const auto on = std::find_if(node.in.begin(), node.in.end(), [&](std::size_t ei) SUPPLE_RT {
+            const Edge& edge = to.edges[ei];
+            return sameEnds(to, edge, from, was) && (edge.route == was.route || isNew(edge));
+        });
+        if (on != node.in.end()) {
+            Edge& edge = to.edges[*on];
+            const Node& source = to.nodes[edge.from];
+            edge.midiValues = was.midiValues;
+            edge.midiMoved = was.midiMoved;
+            edge.midiPlayed = was.midiPlayed;
+            edge.midiMuted = was.midiMuted;
+            edge.midiEpoch = source.rack ? source.rack->midiEpoch : source.midiEpoch;
+            edge.midiRelease = edge.midiRelease || !sameSend(to, edge, from, was);
+            continue;
+        }
+        NotesFeed* const feed =
+            old.rack ? feedOf(old.rack->notes[static_cast<std::size_t>(was.midiNotes)].id)
+                     : nullptr;
+        if (bool(node.rack) != bool(old.rack) || (node.rack && !feed)) continue;
+        auto played = was.midiPlayed;
+        (feed ? feed->controls : node.controls).leave(played);
+        auto& left = feed ? feed->left : node.midiLeft;
+        for (std::size_t c = 0; c < left.size(); ++c)
+            left[c] = static_cast<std::uint16_t>(left[c] | was.midiMoved[c]);
+    }
 }
 }  // namespace
 
@@ -1208,25 +1446,7 @@ void carryRackMidi(Plan& to, Plan& from, NodeClass toClass, NodeClass fromClass)
             if (const std::size_t oi = matchSend(to, edge, from, *old); oi != kNoEdge)
                 carryEdge(to, edge, from, from.edges[oi]);
         }
-        for (const std::size_t oi : old->in) {
-            const Edge& was = from.edges[oi];
-            auto played = was.midiPlayed;
-            if (played == PlayerControls::Marks{}) continue;
-            // Through a send that changed the same player goes on.
-            bool goesOn = false;
-            for (const std::uint32_t ni : inEdgesFrom(to, node, was.fromId)) {
-                if (!to.edges[ni].midi || !sameModule(node, to.edges[ni].midiNotes, *old, was))
-                    continue;
-                goesOn = true;
-                for (std::size_t c = 0; c < played.size(); ++c)
-                    to.edges[ni].midiPlayed[c] |= played[c];
-            }
-            if (goesOn) continue;
-            if (!node.rack) node.controls.leave(played);
-            for (std::size_t k = 0; node.rack && k < node.rack->notes.size(); ++k)
-                if (sameModule(node, static_cast<int>(k), *old, was))
-                    node.rack->notes[k].controls.leave(played);
-        }
+        carryMoved(to, node, from, *old);
     }
 }
 }  // namespace supple::engine::detail

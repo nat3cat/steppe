@@ -119,7 +119,15 @@ struct Automation {
     std::int64_t drawnAt(std::int64_t device) const SUPPLE_RT {
         return fold ? fold->song(device - deviceShift) : device - deviceShift;
     }
-    double at(std::int64_t device) SUPPLE_RT {
+    double at(std::int64_t device) SUPPLE_RT { return read(cursor, device); }
+    // The same without its cursor, for another reader than the one it plays for.
+    double peek(std::int64_t device) const SUPPLE_RT {
+        std::size_t anywhere = 0;
+        return read(anywhere, device);
+    }
+
+  private:
+    double read(std::size_t& last, std::int64_t device) const SUPPLE_RT {
         const auto pts = points();
         double s = timeline ? timeline->absolutePosition(device - deviceShift) + double(deviceShift)
                             : double(drawnAt(device) + deviceShift);
@@ -128,23 +136,23 @@ struct Automation {
             s = std::max(s, double(begins + deviceShift) + origin);
         const auto place = [&](const Curve::Pt& pt) { return double(sampleOf(pt)) + origin; };
         if (s < place(pts.front())) return pts.front().value;
-        if (s < place(pts[cursor])) cursor = 0;
-        if (cursor + 1 < pts.size() && place(pts[cursor + 1]) <= s) {
-            ++cursor;
+        if (s < place(pts[last])) last = 0;
+        if (last + 1 < pts.size() && place(pts[last + 1]) <= s) {
+            ++last;
             // Further than the next point (a locate, a new plan) it is looked up: a walk
             // over a long curve would not fit in a block.
-            if (cursor + 1 < pts.size() && place(pts[cursor + 1]) <= s)
-                cursor = static_cast<std::size_t>(
-                    std::upper_bound(pts.begin() + static_cast<std::ptrdiff_t>(cursor) + 1,
-                                     pts.end(), s,
+            if (last + 1 < pts.size() && place(pts[last + 1]) <= s)
+                last = static_cast<std::size_t>(
+                    std::upper_bound(pts.begin() + static_cast<std::ptrdiff_t>(last) + 1, pts.end(),
+                                     s,
                                      [&](double x, const Curve::Pt& pt) { return x < place(pt); }) -
                     pts.begin() - 1);
         }
-        if (cursor + 1 >= pts.size()) return pts.back().value;
-        const auto index = pts[cursor].original;
+        if (last + 1 >= pts.size()) return pts.back().value;
+        const auto index = pts[last].original;
         const auto& originals = curve.get()->originals;
-        const Curve::Pt& a = index ? originals[index - 1].from : pts[cursor];
-        const Curve::Pt& b = index ? originals[index - 1].to : pts[cursor + 1];
+        const Curve::Pt& a = index ? originals[index - 1].from : pts[last];
+        const Curve::Pt& b = index ? originals[index - 1].to : pts[last + 1];
         const double t = (s - place(a)) / static_cast<double>(b.sample - a.sample);
         return a.value + (b.value - a.value) * shapeCurve(a.shape, a.tension, t);
     }

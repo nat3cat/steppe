@@ -115,18 +115,19 @@ nothing. `host/engine/tests/playback/test_instrument_joins.cpp` compares it with
 A send goes from a track or a rack's Note Out to a track, a rack's Notes module or a device. It taps the stream before or
 after the effects, filters one channel, moves it to another, and arrives as late as the audio beside it.
 
-- **A muted send ends its notes** and starts those still held when it comes back. A send after the fader also follows its
-  track's mute; volume and pan mean nothing to it.
+- **A muted send ends its notes** and lets go of the pedals and wheels that it moved: they go to rest, or to where a player
+  or another send has them. When it comes back, its target gets what the song holds there, as at a start: controllers, and
+  the notes still held. Pedals and wheels that somebody moves on a keyboard are where they stand by then; any other
+  controller moved there meanwhile is lost. A send after the fader also follows its track's mute; volume and pan mean
+  nothing to it.
 - **A controller stays the song's or the player's on its way,** so that every track it reaches knows what a stop or a
   loop's wrap has to put back (`PlayerControls`). Of a track nobody is heard through, all is the song's.
-- **What goes to rest passes a mute** where the send has moved it before, whether a player lets go of a pedal or a stop
-  puts it back. Otherwise it would stay down for good.
 - **Sends ignore solo,** since muting what plays an instrument would silence the instrument. Soloing a track keeps the
   tracks audible that its MIDI plays.
 - **A new or changed send starts over:** what it delivered ends, and what its source holds begins again, controllers and
-  notes. An unchanged one goes on across an edit, with its notes' new slots
-  ([the engine](engine.md#from-one-plan-to-the-next)), also when its target gets another instrument, which
-  [joins](#joining).
+  notes. One that is gone, or goes elsewhere now, lets go of its pedals and wheels as a muted one does. An unchanged one
+  goes on across an edit, with its notes' new slots ([the engine](engine.md#from-one-plan-to-the-next)), also when its
+  target gets another instrument, which [joins](#joining).
 - **MIDI doesn't cross between the executors.** Everything that sends MIDI to a live track is live too
   ([realtime](realtime.md#executors)).
 - Sends can form chains but not circles.

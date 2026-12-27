@@ -473,6 +473,7 @@ set(_engine_test_sources
   tests/playback/test_instrument_joins.cpp
   tests/playback/test_item_edges.cpp
   tests/playback/test_meters.cpp
+  tests/playback/test_muted_sends.cpp
   tests/playback/test_native_engine.cpp
   tests/playback/test_pdc.cpp
   tests/playback/test_plan_dump.cpp

@@ -96,4 +96,39 @@ struct RestingControllers {
     }
 };
 
+// Where a stream's last events leave those controllers, and whether each was the song's or a
+// player's.
+class RestingValues {
+  public:
+    using Controllers = RestingControllers;
+    RestingValues() SUPPLE_RT {
+        for (auto& channel : at_) channel = Controllers::kRest;
+    }
+    void hear(const std::uint8_t* midi, bool song) SUPPLE_RT {
+        const auto c = std::size_t(midi[0] & 15);
+        const auto moves = Controllers::moves(midi);
+        if (Controllers::resetsAll(midi))
+            at_[c] = Controllers::kRest;
+        else if (const int k = Controllers::place(midi); k >= 0)
+            at_[c][std::size_t(k)] = {midi[1], midi[2]};
+        player_[c] = static_cast<std::uint16_t>(song ? player_[c] & ~moves : player_[c] | moves);
+    }
+    // One of them, as a message: send(status, data1, data2, song).
+    template <class F>
+    void tell(std::size_t c, std::size_t k, F&& send) const SUPPLE_RT {
+        send(Controllers::status(c, k), at_[c][k][0], at_[c][k][1], (player_[c] >> k & 1) == 0);
+    }
+    // What takes one that is left at `from` here, as `tell` does.
+    template <class F>
+    void since(const RestingValues& from, F&& send) const SUPPLE_RT {
+        for (std::size_t c = 0; c < at_.size(); ++c)
+            for (std::size_t k = 0; k < Controllers::kCount; ++k)
+                if (at_[c][k] != from.at_[c][k]) tell(c, k, send);
+    }
+
+  private:
+    std::array<std::array<Controllers::Value, Controllers::kCount>, 16> at_;
+    Controllers::Marks player_{};
+};
+
 }  // namespace supple::engine::detail

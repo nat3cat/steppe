@@ -241,8 +241,9 @@ TEST_CASE("played: a cut puts a rack's controllers back where the player has the
 
 TEST_CASE("played: a cut puts the song's controllers back in a rack played by a send" *
           doctest::description("rt")) {
-    // The rack is played through a monitored track. By the cut its send may be muted, or hold
-    // controllers that wait behind the latency of the track. Left: the bend, right: the mod wheel.
+    // The rack is played through a monitored track. By the cut its send may hold controllers that
+    // wait behind the latency of the track, or be muted: then it has let go of the player's wheel
+    // too. Left: the bend, right: the mod wheel.
     for (const bool muted : {false, true})
         for (const bool late : {false, true}) {
             RackBuilder b;
@@ -309,7 +310,7 @@ TEST_CASE("played: a cut puts the song's controllers back in a rack played by a 
                     else
                         p.engine.seek(20.0);  // past the item
                     p.runTo(14000);
-                    CHECK(now() == std::array{0.f, 32.f / 127.f});
+                    CHECK(now() == std::array{0.f, muted ? 0.f : 32.f / 127.f});
                     p.finish();
                 }
         }

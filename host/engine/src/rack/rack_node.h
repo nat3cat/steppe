@@ -39,6 +39,7 @@ struct NotesFeed {
     ChaseIndex chase;    // over its events
     ChaseState chasing;  // the starts of what its source track plays
     PlayerControls controls{true};
+    RestingControllers::Marks left{};  // as Node::midiLeft
     Stage midiStage;
     std::vector<rack::host::MidiEvent> block;  // this block's, reserved
     std::vector<rack::host::MidiEvent> sortScratch;

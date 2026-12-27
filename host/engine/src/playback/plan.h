@@ -192,9 +192,11 @@ struct Edge {
     std::uint32_t midiNextVoice = 0;
     std::uint64_t midiEpoch = 0;
     bool midiStarted = false, midiRelease = false, midiMuted = false;
+    bool midiCame = false;  // something of its source has come through it since it started
     // What this send has moved away from rest at its target, and what of it the player moved whom
-    // its source is heard through.
+    // its source is heard through. A mute lets go of it.
     RestingControllers::Marks midiMoved{}, midiPlayed{};
+    RestingValues midiValues;  // where what came leaves them, muted or not
     // A frontier edge (anticipative source, live target): its source's tap
     // arrives through a ring, and the callback copies it here for the target.
     bool frontier = false;
@@ -239,6 +241,7 @@ struct Node {
     std::vector<MidiRoutedInput> midiRouted;     // routed input -> its delivered note
     std::vector<std::pair<std::int32_t, std::int32_t>> midiRemap;  // adoption: old -> new slot
     std::int32_t midiLiveBase = 0, midiRoutedBase = 0;
+    RestingControllers::Marks midiLeft{};  // adoption: what the sends that are gone had moved
     std::vector<bool> midiTakeSources;
     std::uint64_t midiEpoch = 1;
     std::uint64_t midiDropped = 0;  // notes or events past a prepared capacity

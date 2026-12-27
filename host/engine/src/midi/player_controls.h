@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <utility>
 
@@ -50,14 +51,11 @@ class PlayerControls {
     }
     // Marks in `away` what one of several senders, with `midi`, leaves away from rest here.
     void note(Marks& away, const std::uint8_t (&midi)[3]) const SUPPLE_RT {
-        if (movesOf(midi) == 0) return;
-        const std::uint8_t heard[3] = {
-            static_cast<std::uint8_t>((midi[0] & 0xf0) | channelOf(midi)), midi[1], midi[2]};
-        Controllers::note(away, heard);
+        if (movesOf(midi) != 0) Controllers::note(away, heard(midi).data());
     }
-    // Whether `midi` puts at rest what its sender had moved, by those marks.
-    bool lifts(const Marks& away, const std::uint8_t (&midi)[3]) const SUPPLE_RT {
-        return Controllers::rests(midi) && (away[channelOf(midi)] & movesOf(midi)) != 0;
+    // The same for where that sender's events leave them, whether they are heard here or not.
+    void note(RestingValues& values, const std::uint8_t (&midi)[3], bool song) const SUPPLE_RT {
+        if (movesOf(midi) != 0) values.hear(heard(midi).data(), song);
     }
     // As `hear` for the marks of a player who isn't heard any more.
     void leave(Marks& played) SUPPLE_RT {
@@ -75,11 +73,18 @@ class PlayerControls {
     // has left, and for whoever hears this strip that is a player's move.
     template <class F>
     void putBack(F&& send) SUPPLE_RT {
-        Controllers::take(moved_, [&](std::size_t c, std::size_t k) SUPPLE_RT {
-            send(Controllers::status(c, k), player_[c][k][0], player_[c][k][1],
-                 (left_[c] >> k & 1) == 0);
-        });
-        left_.fill(0);
+        for (std::size_t c = 0; c < moved_.size(); ++c)
+            while (moved_[c] != 0) putBack(c, std::size_t(std::countr_zero(moved_[c])), send);
+    }
+    // One of them alone, if the song moved it.
+    template <class F>
+    void putBack(std::size_t c, std::size_t k, F&& send) SUPPLE_RT {
+        const auto bit = static_cast<std::uint16_t>(1u << k);
+        if ((moved_[c] & bit) == 0) return;
+        const bool song = (left_[c] & bit) == 0;
+        moved_[c] &= static_cast<std::uint16_t>(~bit);
+        left_[c] &= static_cast<std::uint16_t>(~bit);
+        send(Controllers::status(c, k), player_[c][k][0], player_[c][k][1], song);
     }
     // `midi` puts back what the song moved: with the value the player has it at.
     // False when the song hasn't moved it here since the player had it. It stays
@@ -107,6 +112,9 @@ class PlayerControls {
     }
 
   private:
+    std::array<std::uint8_t, 3> heard(const std::uint8_t (&midi)[3]) const SUPPLE_RT {
+        return {static_cast<std::uint8_t>((midi[0] & 0xf0) | channelOf(midi)), midi[1], midi[2]};
+    }
     std::size_t channelOf(const std::uint8_t (&midi)[3]) const SUPPLE_RT {
         return omni_ ? 0 : std::size_t(midi[0] & 15);
     }

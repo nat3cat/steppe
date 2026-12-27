@@ -14,8 +14,8 @@ using namespace chase_fixture;
 // Left: how many voices are held, and with `triggers` each one's start. Right: their pitches, with
 // the bend, and the mod wheel. (Keys an octave apart and a bend of half an octave, so that sums are
 // exact in any order.) `delayed`: an effect with 64 frames of latency on another channel makes the
-// rack wait for it.
-model::Session rackSession(double rate, bool triggers, bool delayed) {
+// rack wait for it. `sent`: the notes are another channel's, and reach Notes by a send.
+model::Session rackSession(double rate, bool triggers, bool delayed, bool sent = false) {
     auto project = model::Project::linear();
     project.playrate = {rate, false};
     model::EditTxn t(model::Session::create(project), 1);
@@ -66,6 +66,14 @@ model::Session rackSession(double rate, bool triggers, bool delayed) {
     take.source = t.create(source);
     model::Item item;
     item.track = channel;
+    if (sent) {
+        item.track = engine_fixture::addChannel(t);
+        model::Route send;
+        send.from.track = item.track;
+        send.to.module = notes;
+        send.midi = model::MidiRouting{};
+        t.create(send);
+    }
     item.length = 12.0;
     item.takes = {t.create(take)};
     item.activeTake = item.takes.front();
@@ -103,6 +111,42 @@ TEST_CASE("racks: a start in the middle of the song gives Notes the voices held 
                                       from, frames) == frames);
             }
         }
+    }
+}
+
+TEST_CASE("racks: a send that is muted, heard again or removed leaves Notes with what it holds" *
+          doctest::description("rt")) {
+    const auto open = rackSession(1.0, false, false, true);
+    Id send;
+    for (const auto& route : open.routes)
+        if (route.value->midi) send = route.id;
+    REQUIRE(send != Id{});
+    const auto edited = [&](auto&& change) {
+        model::EditTxn t(open, open.version + 1);
+        change(t);
+        return t.commit().value();
+    };
+    const auto closed = edited([&](model::EditTxn& t) {
+        t.modify<model::Route>(send, [](model::Route& r) { r.mute = true; });
+    });
+    const auto without = edited([&](model::EditTxn& t) { t.remove<model::Route>(send); });
+    const auto want = rendered(open, 0, 4), silent = rendered(without, 0, 4);
+    CHECK(rendered(closed, 0, 4).audio.channels == silent.audio.channels);
+    for (const EngineOptions& options : kBothExecutors) {
+        CAPTURE(options.anticipative);
+        Playing live(open, options, 256, 6 * 48000);
+        live.engine.play();
+        live.run(48000);  // with the wheel up
+        live.load(closed);
+        live.run(60000);
+        const std::int64_t began = live.began();
+        live.heard(began + 48000 + 24000, silent, 24000, 48000 + 24000);
+        live.load(open);  // with the bend that came meanwhile
+        live.run(48000);
+        live.heard(began + 108000 + 24000, want, 12000, 108000 + 24000);
+        live.load(without);
+        live.run(48000);
+        live.heard(began + 156000 + 24000, silent, 12000, 156000 + 24000);
     }
 }
 

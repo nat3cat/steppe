@@ -33,6 +33,10 @@ void resetTrackMidi(Node& node) SUPPLE_RT;
 void leaveSends(Plan& p, Node& target, bool cut) SUPPLE_RT;
 void addRackMidi(Plan& p, Node& target, std::int64_t pos, std::uint32_t frames,
                  bool playing) SUPPLE_RT;
+// What a send from `tap` of `source` has passed on by the source's frame `at` and still holds
+// there, in its order, before the send's channels. False: it can't be looked up in the song.
+bool sentPast(const Plan& p, const Node& source, model::Tap tap, std::int64_t at,
+              StreamPast& past) SUPPLE_RT;
 void carryRackMidi(Plan& to, Plan& from, NodeClass toClass, NodeClass fromClass) SUPPLE_RT;
 // The MIDI send of `old` (in `from`) that `edge` continues: the first in
 // `old.in` order that sameSend accepts (carryRackMidi). kNoEdge: none.

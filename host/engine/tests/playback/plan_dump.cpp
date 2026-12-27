@@ -455,10 +455,10 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
     for (std::size_t i = 0; i < r.notes.size(); ++i) {
         const NotesFeed& f = r.notes[i];
         [[maybe_unused]] const auto& [fnotes, id, routes, source, events, next, chase, chasing,
-                                      controls, midiStage, block, sortScratch, order, device, ports,
-                                      sourceDevice, sourcePorts, fromChannel, toChannel, sourceAuto,
-                                      liveGeneration, launch, players, clipEvents, follows,
-                                      releaseHeld, launchFresh] = f;
+                                      controls, left, midiStage, block, sortScratch, order, device,
+                                      ports, sourceDevice, sourcePorts, fromChannel, toChannel,
+                                      sourceAuto, liveGeneration, launch, players, clipEvents,
+                                      follows, releaseHeld, launchFresh] = f;
         const auto fa = at(a, "notes", i);
         d.put(fa, "id", f.id);
         d.put(fa, "routes", f.routes);
@@ -528,29 +528,29 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   midiBusVoices, midiPostHeld, midiPostBefore, midiBusRemap,
                                   midiOldPool, midiPostRate, midiPostWindow, midiOrder, midiHeld,
                                   midiBefore, midiFree, midiInput, midiRouted, midiRemap,
-                                  midiLiveBase, midiRoutedBase, midiTakeSources, midiEpoch,
-                                  midiDropped, midiEventRate, midiWindow, midiReleaseTimeline,
-                                  midiSends, hardwareMidiSource, past, pastRoom, postReached,
-                                  postJoins, id, inBySource, rack, rackOuts, rackIns, rackStages,
-                                  freeze, frozenAudio, auxCount, aux, in, out, modIn, mixMods,
-                                  modVolume, modPan, modWidth, chain, inputChain, recordInputs,
-                                  recordRack, inputLatency, inputBuf, inputMore, inputMoreDelay,
-                                  latIn, latChain, timelineShift, sum, preFx, preFader, post,
-                                  postKey, events, nextEvent, chase, chasing, held, releaseHeld,
-                                  releaseLive, releaseSong, controls, clips, takeChains, players,
-                                  retiring, launch, launchUndos, launchLead, modClipChain,
-                                  launchReturned, skipLive, launchFadeFrames, arrangementGain,
-                                  arrangementGains, launchBuf, launchReaders, launchSpares,
-                                  launchWarm, clipVoices, clipWindow, postItems, itemShift, items,
-                                  mix, silentFrom, silentTo, dropItems, heard, restartTails,
-                                  cutsItems, itemTails, silence, silenceTails, noteTarget, volumeDb,
-                                  pan, staticGain, panSettings, panCache, type, mute, master,
-                                  decodeInput, phaseInvert, mono, utility, soloSilenced, postKeyed,
-                                  stageSlot, decoder, encoder, fader, keyEncoder, keyFader,
-                                  monitorInputs, tapeAuto, midiIn, liveHeld, live, autoVolume,
-                                  autoPan, autoMute, autoWidth, autoPanLeft, autoPanRight,
-                                  autoPanBoost, holdWidth, holdPanLeft, holdPanRight, holdPanBoost,
-                                  holdVolume, holdPan, vcas, auxPostGain, meterSlot,
+                                  midiLiveBase, midiRoutedBase, midiLeft, midiTakeSources,
+                                  midiEpoch, midiDropped, midiEventRate, midiWindow,
+                                  midiReleaseTimeline, midiSends, hardwareMidiSource, past,
+                                  pastRoom, postReached, postJoins, id, inBySource, rack, rackOuts,
+                                  rackIns, rackStages, freeze, frozenAudio, auxCount, aux, in, out,
+                                  modIn, mixMods, modVolume, modPan, modWidth, chain, inputChain,
+                                  recordInputs, recordRack, inputLatency, inputBuf, inputMore,
+                                  inputMoreDelay, latIn, latChain, timelineShift, sum, preFx,
+                                  preFader, post, postKey, events, nextEvent, chase, chasing, held,
+                                  releaseHeld, releaseLive, releaseSong, controls, clips,
+                                  takeChains, players, retiring, launch, launchUndos, launchLead,
+                                  modClipChain, launchReturned, skipLive, launchFadeFrames,
+                                  arrangementGain, arrangementGains, launchBuf, launchReaders,
+                                  launchSpares, launchWarm, clipVoices, clipWindow, postItems,
+                                  itemShift, items, mix, silentFrom, silentTo, dropItems, heard,
+                                  restartTails, cutsItems, itemTails, silence, silenceTails,
+                                  noteTarget, volumeDb, pan, staticGain, panSettings, panCache,
+                                  type, mute, master, decodeInput, phaseInvert, mono, utility,
+                                  soloSilenced, postKeyed, stageSlot, decoder, encoder, fader,
+                                  keyEncoder, keyFader, monitorInputs, tapeAuto, midiIn, liveHeld,
+                                  live, autoVolume, autoPan, autoMute, autoWidth, autoPanLeft,
+                                  autoPanRight, autoPanBoost, holdWidth, holdPanLeft, holdPanRight,
+                                  holdPanBoost, holdVolume, holdPan, vcas, auxPostGain, meterSlot,
                                   meterGeneration, meterPeak, meterSumSq] = n;
     d.put(a, "id", n.id);
     d.put(a, "type", n.type);
@@ -735,8 +735,9 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
                                   rackHome, modVolume, midi, rackNotes, midiNotes, midiFrom, midiTo,
                                   midiSourceBase, midiQueue, midiHead, midiCount, midiClock,
                                   midiVoices, midiAddresses, midiReconcile, midiNextVoice,
-                                  midiEpoch, midiStarted, midiRelease, midiMuted, midiMoved,
-                                  midiPlayed, frontier, ring, frontierBuf] = e;
+                                  midiEpoch, midiStarted, midiRelease, midiMuted, midiCame,
+                                  midiMoved, midiPlayed, midiValues, frontier, ring, frontierBuf] =
+        e;
     d.put(a, "from", static_cast<std::uint64_t>(e.from));
     d.put(a, "to", static_cast<std::uint64_t>(e.to));
     d.put(a, "fromId", e.fromId);
