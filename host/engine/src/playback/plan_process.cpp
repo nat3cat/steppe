@@ -647,11 +647,11 @@ void NodeBlock::trackMidi() SUPPLE_RT {
 void NodeBlock::putControlsBack() SUPPLE_RT {
     auto& target = node.midiStage.blockEvents;
     node.controls.putBack(
-        [&](std::uint8_t status, std::uint8_t data1, std::uint8_t data2, bool song) SUPPLE_RT {
+        [&](std::uint8_t status, std::uint8_t data1, std::uint8_t data2, bool songs) SUPPLE_RT {
             if (target.size() == target.capacity()) return;
             host::Event e;
             e.kind = host::Event::Kind::Midi;
-            e.noteId = song ? kSongsController : kPlayersController;
+            e.noteId = songs ? kSongsController : kPlayersController;
             e.channel = static_cast<std::int16_t>(status & 0x0f);
             e.midi[0] = status;
             e.midi[1] = data1;
