@@ -43,6 +43,10 @@ Kind: `query`. Exposure: `mcp-exec`.
       "type": "boolean",
       "description": "a recording is armed and begins as the machine that is followed (sync.set) starts"
     },
+    "waiting_for_audio": {
+      "type": "boolean",
+      "description": "a recording is asked for and begins once the audio of the new tempo is prepared (engine.status preparing_audio)"
+    },
     "seconds": {
       "type": "number"
     },
@@ -179,6 +183,7 @@ Kind: `query`. Exposure: `mcp-exec`.
     "recording",
     "counting_in",
     "waiting_for_sync",
+    "waiting_for_audio",
     "seconds",
     "beat",
     "sample",
@@ -219,7 +224,8 @@ Result:
     "end_seconds": 0.0
   },
   "counting_in": false,
-  "waiting_for_sync": false
+  "waiting_for_sync": false,
+  "waiting_for_audio": false
 }
 
 ```
@@ -449,6 +455,10 @@ Kind: `action`. Exposure: `mcp-exec`.
       "type": "boolean",
       "description": "a recording is armed and begins as the machine that is followed (sync.set) starts"
     },
+    "waiting_for_audio": {
+      "type": "boolean",
+      "description": "a recording is asked for and begins once the audio of the new tempo is prepared (engine.status preparing_audio)"
+    },
     "seconds": {
       "type": "number"
     },
@@ -585,6 +595,7 @@ Kind: `action`. Exposure: `mcp-exec`.
     "recording",
     "counting_in",
     "waiting_for_sync",
+    "waiting_for_audio",
     "seconds",
     "beat",
     "sample",
@@ -623,7 +634,8 @@ Result:
   "loop": "<any>",
   "punch": "<any>",
   "counting_in": false,
-  "waiting_for_sync": false
+  "waiting_for_sync": false,
+  "waiting_for_audio": false
 }
 
 ```
@@ -663,6 +675,10 @@ Kind: `action`. Exposure: `mcp-tool`.
       "type": "boolean",
       "description": "a recording is armed and begins as the machine that is followed (sync.set) starts"
     },
+    "waiting_for_audio": {
+      "type": "boolean",
+      "description": "a recording is asked for and begins once the audio of the new tempo is prepared (engine.status preparing_audio)"
+    },
     "seconds": {
       "type": "number"
     },
@@ -799,6 +815,7 @@ Kind: `action`. Exposure: `mcp-tool`.
     "recording",
     "counting_in",
     "waiting_for_sync",
+    "waiting_for_audio",
     "seconds",
     "beat",
     "sample",
@@ -837,7 +854,8 @@ Result:
   "loop": "<any>",
   "punch": "<any>",
   "counting_in": false,
-  "waiting_for_sync": false
+  "waiting_for_sync": false,
+  "waiting_for_audio": false
 }
 
 ```
@@ -1135,7 +1153,7 @@ Result:
 
 Play and record every armed track's input or master's output.
 
-What was played over a beat lies at that beat, at every master playrate, also where it changes: a take then plays as fast as that takes, at its own pitch if the playrate preserves pitch and as a tape would otherwise. An armed master records its output (after its fader, before its own items) as an item on the master. What the take will be heard instead of (record.set), and a master's items, are silent while it records, in the punch range or everywhere without punch. Armed channels in midi_overdub or midi_replace also record every incoming Note Out route, alongside an optional MIDI device input; no instrument is required. Rack Out audio inputs record stereo after input FX, before items and track inserts. While the transport plays, the recording begins at once, without the metronome's count-in, and transport.record.stop ends it with the song playing on. While sync.set follows a machine that stands still, the recording waits for it (waiting_for_sync) and begins with the song as that machine starts, with the tracks armed then: transport.play begins it at once, transport.stop gives it up and leaves nothing.
+What was played over a beat lies at that beat, at every master playrate, also where it changes: a take then plays as fast as that takes, at its own pitch if the playrate preserves pitch and as a tape would otherwise. An armed master records its output (after its fader, before its own items) as an item on the master. What the take will be heard instead of (record.set), and a master's items, are silent while it records, in the punch range or everywhere without punch. Armed channels in midi_overdub or midi_replace also record every incoming Note Out route, alongside an optional MIDI device input; no instrument is required. Rack Out audio inputs record stereo after input FX, before items and track inserts. While the transport plays, the recording begins at once, without the metronome's count-in, and transport.record.stop ends it with the song playing on. While sync.set follows a machine that stands still, the recording waits for it (waiting_for_sync) and begins with the song as that machine starts, with the tracks armed then: transport.play begins it at once, transport.stop gives it up and leaves nothing. After a change of tempo whose stretched audio is still being prepared it waits for that (waiting_for_audio) and then begins by itself, where the song stands or plays, so that the take lies on its beats in the new tempo.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -1165,6 +1183,10 @@ Kind: `action`. Exposure: `mcp-exec`.
     "waiting_for_sync": {
       "type": "boolean",
       "description": "a recording is armed and begins as the machine that is followed (sync.set) starts"
+    },
+    "waiting_for_audio": {
+      "type": "boolean",
+      "description": "a recording is asked for and begins once the audio of the new tempo is prepared (engine.status preparing_audio)"
     },
     "seconds": {
       "type": "number"
@@ -1302,6 +1324,7 @@ Kind: `action`. Exposure: `mcp-exec`.
     "recording",
     "counting_in",
     "waiting_for_sync",
+    "waiting_for_audio",
     "seconds",
     "beat",
     "sample",
@@ -1318,7 +1341,8 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `engine.stopped`: the engine is not running Hint: engine.start first
 - `record.nothing_armed`: no armed track has an input Hint: track.set {armed: true, record_input: [1, 2]}, or arm a master
 - `record.busy`: the audio callback did not return for 2 s (still recording) Hint: stop again, or engine.stop (the files stay recoverable)
-- `record.running`: a recording runs, or waits for the followed machine Hint: transport.record.stop or transport.stop ends it
+- `record.running`: a recording runs, or waits to begin Hint: transport.record.stop or transport.stop ends it
+- `record.tempo`: the audio of the new tempo can't be prepared Hint: put right what engine.status names, or undo the change of tempo
 - `record.rack_input`: the loaded plan has no armed rack input for the target Hint: select an Out with track.set {record_rack, armed: true} and load it before recording
 - `record.midi_route`: a Note Out recording target is not armed in the loaded plan Hint: arm the destination in a MIDI record mode and load it before recording
 
@@ -1343,7 +1367,8 @@ Result:
   "loop": "<any>",
   "punch": "<any>",
   "counting_in": false,
-  "waiting_for_sync": false
+  "waiting_for_sync": false,
+  "waiting_for_audio": false
 }
 
 ```
@@ -1352,7 +1377,7 @@ Result:
 
 End the recording while the transport plays on: a punch-out by hand.
 
-The takes are committed as transport.stop does it, and transport.record begins the next recording. During the count-in before a recording it stops the transport, and a recording that waits for a followed machine is given up.
+The takes are committed as transport.stop does it, and transport.record begins the next recording. During the count-in before a recording it stops the transport, and a recording that waits to begin is given up.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -1382,6 +1407,10 @@ Kind: `action`. Exposure: `mcp-exec`.
     "waiting_for_sync": {
       "type": "boolean",
       "description": "a recording is armed and begins as the machine that is followed (sync.set) starts"
+    },
+    "waiting_for_audio": {
+      "type": "boolean",
+      "description": "a recording is asked for and begins once the audio of the new tempo is prepared (engine.status preparing_audio)"
     },
     "seconds": {
       "type": "number"
@@ -1519,6 +1548,7 @@ Kind: `action`. Exposure: `mcp-exec`.
     "recording",
     "counting_in",
     "waiting_for_sync",
+    "waiting_for_audio",
     "seconds",
     "beat",
     "sample",
@@ -1559,7 +1589,8 @@ Result:
   "loop": "<any>",
   "punch": "<any>",
   "counting_in": false,
-  "waiting_for_sync": false
+  "waiting_for_sync": false,
+  "waiting_for_audio": false
 }
 
 ```
@@ -1602,6 +1633,10 @@ Kind: `action`. Exposure: `mcp-tool`.
       "type": "boolean",
       "description": "a recording is armed and begins as the machine that is followed (sync.set) starts"
     },
+    "waiting_for_audio": {
+      "type": "boolean",
+      "description": "a recording is asked for and begins once the audio of the new tempo is prepared (engine.status preparing_audio)"
+    },
     "seconds": {
       "type": "number"
     },
@@ -1738,6 +1773,7 @@ Kind: `action`. Exposure: `mcp-tool`.
     "recording",
     "counting_in",
     "waiting_for_sync",
+    "waiting_for_audio",
     "seconds",
     "beat",
     "sample",
@@ -1776,7 +1812,8 @@ Result:
   "loop": "<any>",
   "punch": "<any>",
   "counting_in": false,
-  "waiting_for_sync": false
+  "waiting_for_sync": false,
+  "waiting_for_audio": false
 }
 
 ```
@@ -1816,6 +1853,10 @@ Kind: `action`. Exposure: `mcp-tool`.
       "type": "boolean",
       "description": "a recording is armed and begins as the machine that is followed (sync.set) starts"
     },
+    "waiting_for_audio": {
+      "type": "boolean",
+      "description": "a recording is asked for and begins once the audio of the new tempo is prepared (engine.status preparing_audio)"
+    },
     "seconds": {
       "type": "number"
     },
@@ -1952,6 +1993,7 @@ Kind: `action`. Exposure: `mcp-tool`.
     "recording",
     "counting_in",
     "waiting_for_sync",
+    "waiting_for_audio",
     "seconds",
     "beat",
     "sample",
@@ -1990,7 +2032,8 @@ Result:
   "loop": "<any>",
   "punch": "<any>",
   "counting_in": false,
-  "waiting_for_sync": false
+  "waiting_for_sync": false,
+  "waiting_for_audio": false
 }
 
 ```

@@ -848,7 +848,8 @@ Kind: `query`. Exposure: `mcp-exec`.
             "type": "string"
           },
           "track": {
-            "type": "string"
+            "type": "string",
+            "description": "As this branch calls it. Empty: it was recorded on a track that only another branch has"
           },
           "start_seconds": {
             "type": "number"

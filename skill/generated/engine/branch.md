@@ -267,7 +267,7 @@ Result:
 
 Merge a branch into another (default: main) by replaying its edits.
 
-Fast-forwards when the target has nothing the branch lacks. Otherwise replays the edits that the target lacks; IDs the branch created are renumbered where needed (see remapped). Works in either direction, any number of times. If both sides changed the same field of an object, nothing is merged and the error lists each conflict.
+Fast-forwards when the target has nothing the branch lacks. Otherwise replays the edits the target lacks; IDs may change (see remapped, renumbered). Works both ways, any number of times. If both sides changed a field of an object, or one removed what the other changed or added to, nothing is merged; the error lists each conflict.
 
 Kind: `action`. Exposure: `mcp-tool`.
 
@@ -294,7 +294,12 @@ Kind: `action`. Exposure: `mcp-tool`.
     "version": {
       "type": "integer"
     },
-    "remapped": {},
+    "remapped": {
+      "description": "Objects of the branch: their ID there -> in the target"
+    },
+    "renumbered": {
+      "description": "The target's own objects that have another ID now: before -> now. Absent when none has"
+    },
     "warnings": {
       "type": "array",
       "items": {
