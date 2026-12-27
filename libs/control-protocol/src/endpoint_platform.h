@@ -99,13 +99,38 @@ inline int privatePermissions(const std::filesystem::path& path, bool directory)
 // socket path and keeps until it has stopped. It never waits. The lock, not the
 // connect probe, is what proves a live owner: a full backlog is refused like a
 // dead socket on macOS. The kernel releases it when the owner dies.
+//
+// Its owner removes the file while it still holds it, so whoever opened it before
+// that gets a lock on a file that is gone, beside the one that the next server
+// makes. Only a lock on the file that has the name counts.
 class EndpointLock {
   public:
-    explicit EndpointLock(const std::filesystem::path& path) {
+    explicit EndpointLock(const std::filesystem::path& path) : path_(path) {
+        // Another round means that an owner stopped in the middle of this one.
+        for (int round = 0; round < 100; ++round) {
+            lock();
+            if (!valid_ || named()) return;
+            release();
+        }
+        errno = EAGAIN;
+    }
+    ~EndpointLock() {
+        if (valid_ && named()) removeName();
+        release();
+    }
+    EndpointLock(const EndpointLock&) = delete;
+    EndpointLock& operator=(const EndpointLock&) = delete;
+    bool valid() const { return valid_; }
+    // Another server holds the lock: it owns the endpoint or is starting on it.
+    bool heldElsewhere() const { return held_; }
+
+  private:
 #if defined(_WIN32)
-        file_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
-                            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
-                            FILE_ATTRIBUTE_NORMAL, nullptr);
+    void lock() {
+        file_ =
+            CreateFileW(path_.c_str(), GENERIC_READ | GENERIC_WRITE,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         OVERLAPPED overlapped{};
         if (file_ == INVALID_HANDLE_VALUE) {
             errno = EACCES;
@@ -117,19 +142,27 @@ class EndpointLock {
             held_ = error == ERROR_LOCK_VIOLATION || error == ERROR_IO_PENDING;
             errno = EACCES;
         }
-#else
-        fd_ = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-        if (fd_ >= 0) {
-            int result;
-            do result = ::flock(fd_, LOCK_EX | LOCK_NB);
-            while (result != 0 && errno == EINTR);
-            valid_ = result == 0;
-            held_ = !valid_ && errno == EWOULDBLOCK;
-        }
-#endif
     }
-    ~EndpointLock() {
-#if defined(_WIN32)
+    bool named() const {
+        BY_HANDLE_FILE_INFORMATION own{};
+        Identity now;
+        return GetFileInformationByHandle(file_, &own) && identity(path_, now) &&
+               now.device == own.dwVolumeSerialNumber &&
+               now.inode == ((std::uint64_t{own.nFileIndexHigh} << 32) | own.nFileIndexLow);
+    }
+    // The name goes at once, whoever has the file open. Where the file system can only remove it
+    // when all have closed it, nobody could take the lock until then: there it stays.
+    void removeName() const {
+        const HANDLE file = CreateFileW(
+            path_.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+            OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return;
+        FILE_DISPOSITION_INFO_EX gone{FILE_DISPOSITION_FLAG_DELETE |
+                                      FILE_DISPOSITION_FLAG_POSIX_SEMANTICS};
+        (void)SetFileInformationByHandle(file, FileDispositionInfoEx, &gone, sizeof(gone));
+        CloseHandle(file);
+    }
+    void release() {
         if (file_ != INVALID_HANDLE_VALUE) {
             // Closing alone releases the lock at a time the system chooses; a
             // successor that never waits must find it free at once.
@@ -137,25 +170,39 @@ class EndpointLock {
             if (valid_) UnlockFileEx(file_, 0, 1, 0, &overlapped);
             CloseHandle(file_);
         }
+        file_ = INVALID_HANDLE_VALUE;
+        valid_ = false;
+    }
+    HANDLE file_ = INVALID_HANDLE_VALUE;
 #else
+    void lock() {
+        fd_ = ::open(path_.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (fd_ < 0) return;
+        int result;
+        do result = ::flock(fd_, LOCK_EX | LOCK_NB);
+        while (result != 0 && errno == EINTR);
+        valid_ = result == 0;
+        held_ = !valid_ && errno == EWOULDBLOCK;
+    }
+    bool named() const {
+        struct stat own{};
+        Identity now;
+        return ::fstat(fd_, &own) == 0 && identity(path_, now) &&
+               now.device == static_cast<std::uint64_t>(own.st_dev) &&
+               now.inode == static_cast<std::uint64_t>(own.st_ino);
+    }
+    void removeName() const { (void)::unlink(path_.c_str()); }
+    void release() {
         if (fd_ >= 0) {
             if (valid_) ::flock(fd_, LOCK_UN);
             ::close(fd_);
         }
-#endif
+        fd_ = -1;
+        valid_ = false;
     }
-    EndpointLock(const EndpointLock&) = delete;
-    EndpointLock& operator=(const EndpointLock&) = delete;
-    bool valid() const { return valid_; }
-    // Another server holds the lock: it owns the endpoint or is starting on it.
-    bool heldElsewhere() const { return held_; }
-
-  private:
-    bool valid_ = false, held_ = false;
-#if defined(_WIN32)
-    HANDLE file_ = INVALID_HANDLE_VALUE;
-#else
     int fd_ = -1;
 #endif
+    std::filesystem::path path_;
+    bool valid_ = false, held_ = false;
 };
 }  // namespace supple::rpc::net

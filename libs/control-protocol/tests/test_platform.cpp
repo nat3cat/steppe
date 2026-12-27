@@ -359,7 +359,46 @@ TEST_CASE(
         rpc::Server successor(commands, bus, [](auto) {});
         CHECK(successor.start(path));
         successor.stop();
+        CHECK(std::filesystem::is_empty(dir));  // nothing is left of any of them
     }
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("one server at a time holds an endpoint's lock, though each takes its file away") {
+    const auto dir = freshDir("supple-rpc-lock-");
+    const auto lockPath = dir / "endpoint.sock.lock";
+    constexpr int kThreads = 8, kEach = 400;
+    std::atomic<int> ready{0}, owners{0}, together{0}, taken{0};
+    std::vector<std::thread> threads;
+    for (int i = 0; i < kThreads; ++i)
+        threads.emplace_back([&] {
+            ++ready;
+            while (ready.load() != kThreads) std::this_thread::yield();
+            for (int n = 0; n < kEach;) {
+                const rpc::net::EndpointLock lock(lockPath);
+                if (!lock.valid()) {
+                    std::this_thread::yield();
+                    continue;
+                }
+                if (owners.fetch_add(1) != 0) ++together;
+                std::this_thread::yield();
+                ++taken;
+                ++n;
+                owners.fetch_sub(1);
+            }
+        });
+    for (auto& thread : threads) thread.join();
+    CHECK(taken == kThreads * kEach);
+    CHECK(together == 0);
+    CHECK(std::filesystem::is_empty(dir));
+    // Whoever cannot have it leaves it where it is.
+    {
+        const rpc::net::EndpointLock owner(lockPath);
+        REQUIRE(owner.valid());
+        CHECK(rpc::net::EndpointLock(lockPath).heldElsewhere());
+        CHECK_FALSE(std::filesystem::is_empty(dir));
+    }
+    CHECK(std::filesystem::is_empty(dir));
     std::filesystem::remove_all(dir);
 }
 
@@ -376,6 +415,7 @@ TEST_CASE("a failed start and a server destroyed while running both release the 
         REQUIRE_FALSE(started);
         CHECK(started.error().code == "rpc.path");
         CHECK(rpc::net::EndpointLock(lockOf(longPath)).valid());
+        CHECK(std::filesystem::is_empty(dir));
     }
     const auto path = dir / "endpoint.sock";
     {
@@ -383,6 +423,7 @@ TEST_CASE("a failed start and a server destroyed while running both release the 
         REQUIRE(server.start(path));
         CHECK(rpc::net::EndpointLock(lockOf(path)).heldElsewhere());
     }  // destroyed without stop()
+    CHECK(std::filesystem::is_empty(dir));
     CHECK(rpc::net::EndpointLock(lockOf(path)).valid());
     std::filesystem::remove_all(dir);
 }

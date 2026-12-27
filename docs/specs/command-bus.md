@@ -186,7 +186,9 @@ core-base.
 
 **The server holds a lock on `<socket>.lock` as long as it lives.** The lock says who owns the address. Trying to
 connect does not: macOS refuses a connection to a busy server as it does for a dead one. A socket file without a
-holder is left over from a crash and is replaced. When it stops, a server removes only the file it made itself.
+holder is left over from a crash and is replaced. When it stops, a server removes only the files it made itself, the
+lock last and while it still holds it. A server that had opened that one just before gets a lock on a file without a
+name, notices, and tries again with the one that has it (`EndpointLock`).
 
 ### Limits
 
