@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 // A transport loop on a track that waits for another's latency (docs/specs/realtime.md): what the
 // loop repeats is the same as without the wait, to the last frame of each pass.
+#include <map>
+
 #include "launcher/clip_player_support.h"
 #include "playback/chase_fixture.h"
 
@@ -127,6 +129,14 @@ TEST_CASE("a loop's passes end the same on a track whose notes wait in a send") 
             }
 }
 
+namespace {
+
+constexpr std::int64_t kRenderBlock = 64;
+const std::array<EngineOptions, 2> kFineGrained{
+    kInCallback, EngineOptions{.renderBlock = kRenderBlock, .workers = 0}};
+
+}  // namespace
+
 TEST_CASE("a new plan loses no note whose end waits in a send" * doctest::description("rt")) {
     // Notes a few frames long, and long ones that end while the plan is taken, on a track or made
     // by an effect of it.
@@ -148,19 +158,28 @@ TEST_CASE("a new plan loses no note whose end waits in a send" * doctest::descri
             model::EditTxn more(session, session.version + 1);
             engine_fixture::addChannel(more);
             const auto edited = requireValue(more.commit());
-            const auto want = rendered(session, 1.75, 2.5);
-            for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+            // The renderer hands over between two of its blocks, which are counted from where the
+            // song starts. For the frames between them that is a little later.
+            std::map<std::int64_t, OfflineResult> want;
+            for (std::int64_t late = 0; late < kRenderBlock; late += 16)
+                want[late] = rendered(session, 1.75 + double(late) / 48000, 2.5);
+            for (const EngineOptions& options : kFineGrained) {
                 INFO(std::string(nameOf(options)));
                 // The notes at 1.9948 s and 1.9974 s are 50 and 750 frames long.
+                const auto edits = [&](Playing& live, std::int64_t late, std::int64_t at) {
+                    live.engine.seek(1.75 + double(late) / 48000);
+                    live.engine.play();
+                    return live.loadAfter(at, edited);
+                };
+                Playing trial(session, options, 16, 0);
+                const std::int64_t ahead = edits(trial, 0, 9600) - 9600;
                 for (std::int64_t at = 11680; at < 12160; at += 16) {
                     CAPTURE(at);
+                    const std::int64_t late = at % kRenderBlock;
                     Playing live(session, options, 16, 24000);
-                    live.engine.seek(1.75);
-                    live.engine.play();
-                    live.run(at);
-                    live.load(edited);
-                    live.run(10000);
-                    live.heard(live.began(), want, 20000);
+                    CHECK(edits(live, late, at - late - ahead) == at - late);
+                    live.run(22000 - live.asked);
+                    live.heard(live.began(), want[late], 20000);
                 }
             }
         }
@@ -188,37 +207,54 @@ Launched launchedSong(bool ownInstrument) {
     return {requireValue(t.commit()), {.track = clip.track, .clip = made}};
 }
 
-// A plan taken in the loop's second pass or shortly before it, on the wrap itself too, changes
-// nothing in what is heard of `session`.
-void newPlanAtWrap(const model::Session& session, const LaunchRequest* launched = nullptr) {
-    model::EditTxn t(session, session.version + 1);
-    engine_fixture::addChannel(t);
-    const auto edited = requireValue(t.commit());
-    constexpr std::int64_t kFrames = 64000;
-    std::optional<OfflineResult> want;
-    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
-        INFO(std::string(nameOf(options)));
-        for (std::int64_t after = -32; after < 80; after += 16) {
-            CAPTURE(after);
-            Playing live(session, options, 16, kFrames + 4000);
-            live.engine.setLoop(1.0, 2.0, true);
-            live.engine.seek(1.0);
-            if (launched)
-                REQUIRE(live.engine.launch(std::span(launched, 1), model::LaunchQuantize::None));
-            live.engine.play();
-            live.run(48000 + after);
-            live.load(edited);
-            live.run(kFrames - 48000 + 2000);
-            live.engine.service();
-            if (!want) {
-                auto pool = makePool();
-                OfflineSettings settings{.startSeconds = 1.0, .endSeconds = 2.5};
-                settings.loop = {1.0, 2.0};
-                settings.launches = live.engine.launchLog();
-                CHECK(settings.launches.size() == (launched ? 1 : 0));
-                want = requireValue(renderOffline(session, pool, settings));
+// A plan that takes over in the loop's second pass or shortly before it, on the wrap itself too,
+// changes nothing in what is heard of `song`, also where all of it waits for 256 frames: then the
+// renderer, whose blocks begin anew at a wrap, hands over as well while the end of the pass is
+// still to be played.
+void newPlanAtWrap(const model::Session& song, const LaunchRequest* launched = nullptr) {
+    for (const int waits : {0, 4}) {
+        CAPTURE(waits);
+        model::EditTxn later(song, song.version + 1);
+        const Id other = engine_fixture::addChannel(later);
+        for (int i = 0; i < waits; ++i)
+            engine_fixture::addFx(later, other,
+                                  engine_fixture::fxOf("com.suppleaudio.test.gain", true));
+        const auto session = requireValue(later.commit());
+        model::EditTxn t(session, session.version + 1);
+        engine_fixture::addChannel(t);
+        const auto edited = requireValue(t.commit());
+        constexpr std::int64_t kFrames = 64000, kWrap = 48000;
+        std::optional<OfflineResult> want;
+        for (const EngineOptions& options : kFineGrained) {
+            INFO(std::string(nameOf(options)));
+            const auto turned = [&](Playing& live, std::int64_t at) {
+                live.engine.setLoop(1.0, 2.0, true);
+                live.engine.seek(1.0);
+                if (launched)
+                    REQUIRE(
+                        live.engine.launch(std::span(launched, 1), model::LaunchQuantize::None));
+                live.engine.play();
+                return live.loadAfter(at, edited);
+            };
+            Playing trial(session, options, 16, 0);
+            const std::int64_t ahead = turned(trial, 24000) - 24000;
+            const std::int64_t step = options.anticipative || waits > 0 ? kRenderBlock : 16;
+            for (std::int64_t at = kWrap - 64; at <= kWrap + std::max(1, waits) * 64; at += step) {
+                CAPTURE(at);
+                Playing live(session, options, 16, kFrames + 4000);
+                CHECK(turned(live, at - ahead) == at);
+                live.run(kFrames + 2000 - live.asked);
+                live.engine.service();
+                if (!want) {
+                    auto pool = makePool();
+                    OfflineSettings settings{.startSeconds = 1.0, .endSeconds = 2.5};
+                    settings.loop = {1.0, 2.0};
+                    settings.launches = live.engine.launchLog();
+                    CHECK(settings.launches.size() == (launched ? 1 : 0));
+                    want = requireValue(renderOffline(session, pool, settings));
+                }
+                live.heard(live.began(), *want, kFrames);
             }
-            live.heard(live.began(), *want, kFrames);
         }
     }
 }
@@ -700,11 +736,7 @@ TEST_CASE("arming what waits as a loop turns is not heard" * doctest::descriptio
                 live.engine.setLoop(1.0, 2.0, true);
                 live.engine.seek(1.0);
                 live.engine.play();
-                live.run(at);
-                engine_fixture::settle(live.engine);
-                REQUIRE(live.engine.load(is, folder));
-                REQUIRE(live.engine.awaitPlan());
-                return EngineTestAccess::latestHandAt(live.engine);
+                return live.loadAfter(at, is, folder);
             };
             const EngineOptions options{.renderBlock = 64, .workers = 0};
             const auto nothing = model::Session::create(model::Project::linear());

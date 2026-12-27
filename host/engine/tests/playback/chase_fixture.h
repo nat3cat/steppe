@@ -111,9 +111,23 @@ struct Playing {
                     .ok());
         load(session);
     }
-    void load(const model::Session& session) {
-        REQUIRE(engine.load(session));
+    void load(const model::Session& session, const std::filesystem::path& folder = {}) {
+        REQUIRE(engine.load(session, folder));
         REQUIRE(engine.awaitPlan());
+    }
+    // Loads `session` once the song has played `at` frames; the frame of it that the new plan takes
+    // over at. The renderer has filled up what it may render ahead by then, so wherever that is, it
+    // is as far ahead of `at`: a trial tells how far.
+    std::int64_t loadAfter(std::int64_t at, const model::Session& session,
+                           const std::filesystem::path& folder = {}) {
+        run(at);
+        if (!options.anticipative) {
+            load(session, folder);
+            return at;
+        }
+        engine_fixture::settle(engine);
+        load(session, folder);
+        return EngineTestAccess::latestHandAt(engine);
     }
     void run(std::int64_t frames) {
         const std::int64_t cycles = (frames + block - 1) / block;

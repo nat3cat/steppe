@@ -391,13 +391,11 @@ TEST_CASE("a compensated take around the loop plays every pass as the first" *
 // The loop at [0.5 s, 1 s), a compensated take's note 25 frames after the
 // loop start: playing from inside its look-ahead before the loop end (a seek
 // there, before play or, in the callback, while playing), and a plan swap
-// there after the take has wrapped early (in the callback, where the swap's
-// frame is known), every following pass plays the note on time. A swap that
-// also takes the latency away (its take FX's) wraps afresh: the note the
-// chain took early ends at the wrap, and the pass plays as the new
-// session's. (The seek
-// is before the note is due: one later is a locate past it, which plays it
-// at once, late.)
+// there after the take has wrapped early, every following pass plays the
+// note on time. A swap that also takes the latency away (its take FX's)
+// wraps afresh: the note the chain took early ends at the wrap, and the pass
+// plays as the new session's. (The seek is before the note is due: one later
+// is a locate past it, which plays it at once, late.)
 TEST_CASE(
     "a compensated take's note after the loop start: a seek or a plan swap in its "
     "look-ahead" *
@@ -409,33 +407,45 @@ TEST_CASE(
     enum class Change { PlayThere, SeekThere, SwapThere, NoLatencyThere };
     for (const double rate : {1.0, 1.25}) {
         const auto pass = static_cast<std::size_t>(24000 / rate);
-        const auto session = compensatedTakeSession(rate, {{961, 240}});
-        // The plan swap: the same take beside a new, empty track.
-        model::EditTxn more(session, 2);
-        model::Track extra;
-        extra.parent = kMaster;
-        const Id extraId = more.create(extra);
-        more.modify<model::Track>(kMaster, [&](model::Track& m) { m.children.push_back(extraId); });
-        const auto edited = more.commit().value();
-        model::EditTxn none(session, 2);
-        for (const auto& e : session.fx)
-            if (e.value->plugin.id == "com.suppleaudio.test.gain")
-                none.modify<model::FxInstance>(e.id, [](model::FxInstance& fx) {
-                    fx.patch = json::parse(R"({"schema":"supple.test-gain-patch/1.0",
-                                               "params":{"latency":"none"}})")
-                                   .value();
-                });
-        const auto noLatency = none.commit().value();
+        struct Sessions {
+            model::Session session, edited, noLatency;
+        };
+        // The song with a take that is late `delays` times. The plan swap: the same take beside a
+        // new, empty track, or without its latency.
+        const auto sessions = [&](int delays) {
+            Sessions out{compensatedTakeSession(rate, {{961, 240}}), {}, {}};
+            model::EditTxn later(out.session, 2);
+            const Id take = (*out.session.takes.begin()).id;
+            for (int i = 1; i < delays; ++i) {
+                const Id fx = later.create(engine_fixture::fxOf("com.suppleaudio.test.gain", true));
+                later.modify<model::Take>(take, [&](model::Take& x) { x.chain.push_back(fx); });
+            }
+            out.session = later.commit().value();
+            model::EditTxn more(out.session, 3);
+            engine_fixture::addChannel(more);
+            out.edited = more.commit().value();
+            model::EditTxn none(out.session, 3);
+            for (const auto& e : out.session.fx)
+                if (e.value->plugin.id == "com.suppleaudio.test.gain")
+                    none.modify<model::FxInstance>(e.id, [](model::FxInstance& fx) {
+                        fx.patch = json::parse(R"({"schema":"supple.test-gain-patch/1.0",
+                                                   "params":{"latency":"none"}})")
+                                       .value();
+                    });
+            out.noLatency = none.commit().value();
+            return out;
+        };
+        const Sessions once = sessions(1), later = sessions(2);
         auto pool = makePool();
         const auto offline =
-            renderOffline(session, pool, {.startSeconds = 0, .endSeconds = 1.0}).value();
+            renderOffline(once.session, pool, {.startSeconds = 0, .endSeconds = 1.0}).value();
         REQUIRE(offline.audio.channels[0].size() >= 2 * pass);
         const std::vector<float> onTime(
             offline.audio.channels[0].begin() + static_cast<std::ptrdiff_t>(pass),
             offline.audio.channels[0].begin() + static_cast<std::ptrdiff_t>(2 * pass));
         REQUIRE(peakOf(onTime, 0, pass) > 0.05);
         const auto uncompensated =
-            renderOffline(noLatency, pool, {.startSeconds = 0, .endSeconds = 1.0}).value();
+            renderOffline(once.noLatency, pool, {.startSeconds = 0, .endSeconds = 1.0}).value();
         REQUIRE(uncompensated.audio.channels[0].size() >= 2 * pass);
         const std::vector<float> onTimeNone(
             uncompensated.audio.channels[0].begin() + static_cast<std::ptrdiff_t>(pass),
@@ -444,45 +454,81 @@ TEST_CASE(
              {Change::PlayThere, Change::SeekThere, Change::SwapThere, Change::NoLatencyThere})
             for (const std::uint32_t block : {37u, 32u})
                 for (const EngineOptions& options : kBothExecutors) {
-                    if (change != Change::PlayThere && options.anticipative) continue;
+                    if (change == Change::SeekThere && options.anticipative) continue;
+                    const bool swaps =
+                        change == Change::SwapThere || change == Change::NoLatencyThere;
+                    // The renderer takes a plan between two of its blocks, which begin anew where
+                    // the take wraps: that is two of them before the song does.
+                    constexpr std::int64_t kRenderBlock = 64;
+                    const bool rendered = swaps && options.anticipative;
+                    if (rendered && block != 32) continue;
+                    const Sessions& used = rendered ? later : once;
                     INFO("rate " << rate << ", change " << int(change) << ", block " << block
                                  << ", anticipative " << options.anticipative << ", workers "
                                  << options.workers);
                     const std::size_t frames = 4 * pass + kPasses * pass;
-                    auto rtPool = makePool();
-                    MediaCache media;
-                    DummyBackend backend(keyboard({}, static_cast<std::int64_t>(frames) + 4096));
-                    Engine engine(rtPool, media, withoutDeviceFades(options));
-                    REQUIRE(
-                        engine
-                            .start(backend,
-                                   {.sampleRate = 48000, .blockSize = block, .midiInputs = true})
-                            .ok());
-                    REQUIRE(engine.load(session));
-                    REQUIRE(engine.awaitPlan());
-                    engine.setLoop(0.5, 1.0, true);
+                    EngineOptions how = withoutDeviceFades(options);
+                    if (rendered) how.renderBlock = kRenderBlock;
+                    // Plays the loop up to frame `at`, where the change is made; the frame at which
+                    // a new plan takes over.
+                    const auto swapped = [&](Engine& engine, DummyBackend& backend,
+                                             std::int64_t at) {
+                        engine.play();
+                        runFrames(engine, backend, how, at, block);
+                        if (rendered) engine_fixture::settle(engine);
+                        REQUIRE(engine.load(change == Change::SwapThere ? used.edited
+                                                                        : used.noLatency));
+                        if (!rendered) {
+                            REQUIRE(engine.awaitPlan());
+                            return at;
+                        }
+                        if (rate != 1.0) return EngineTestAccess::preparedHand(engine);
+                        REQUIRE(engine.awaitPlan());
+                        return EngineTestAccess::latestHandAt(engine);
+                    };
+                    const auto started = [&](std::int64_t captured) {
+                        auto rig = std::make_unique<ManualRig>(
+                            how,
+                            BackendConfig{
+                                .sampleRate = 48000, .blockSize = block, .midiInputs = true},
+                            keyboard({}, captured));
+                        REQUIRE(rig->engine.load(used.session));
+                        REQUIRE(rig->engine.awaitPlan());
+                        rig->engine.setLoop(0.5, 1.0, true);
+                        return rig;
+                    };
+                    const auto rig = started(static_cast<std::int64_t>(frames) + 4096);
+                    Engine& engine = rig->engine;
+                    DummyBackend& backend = rig->backend;
                     const double there = double(48000 - kBefore) / 48000.0;
                     std::int64_t played = 0;
-                    if (change == Change::PlayThere) engine.seek(there);
-                    engine.play();
                     // Device frames from here to the output's next wrap.
                     std::int64_t toWrap = static_cast<std::int64_t>(std::llround(kBefore / rate));
-                    if (change == Change::SeekThere) {
+                    if (change == Change::PlayThere) {
+                        engine.seek(there);
+                        engine.play();
+                    } else if (change == Change::SeekThere) {
+                        engine.play();
                         played = static_cast<std::int64_t>(pass + pass / 2) / block * block;
                         backend.run(played / block);
                         engine.seek(there);
-                    } else if (change == Change::SwapThere || change == Change::NoLatencyThere) {
+                    } else {
                         // The second wrap's look-ahead: its last block boundary
                         // there, after the take has wrapped early.
                         const auto wrap = static_cast<std::int64_t>(3 * pass);
-                        played = (wrap - 1) / block * block;
-                        REQUIRE(played > wrap - static_cast<std::int64_t>(64 / rate));
-                        backend.run(played / block);
-                        REQUIRE(engine.load(change == Change::SwapThere ? edited : noLatency));
-                        REQUIRE(engine.awaitPlan());
+                        const std::int64_t boundary =
+                            rendered ? wrap - kRenderBlock : (wrap - 1) / block * block;
+                        REQUIRE(boundary >
+                                wrap - static_cast<std::int64_t>((rendered ? 128 : 64) / rate));
+                        played = boundary;
+                        if (rendered) {
+                            const auto trial = started(0);
+                            played -= swapped(trial->engine, trial->backend, 24000) - 24000;
+                        }
+                        CHECK(swapped(engine, backend, played) == boundary);
                         toWrap = wrap - played;
                     }
-                    runFrames(engine, backend, options, static_cast<std::int64_t>(frames) - played,
+                    runFrames(engine, backend, how, static_cast<std::int64_t>(frames) - played,
                               block);
                     CHECK(engine.processErrors() == 0);
                     engine.stop();
