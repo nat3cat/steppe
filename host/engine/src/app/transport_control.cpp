@@ -100,7 +100,8 @@ void TransportControl::engineStopped(Result<std::vector<RecordedTake>> takes) {
     recordingFiles_.clear();
     laying_.clear();
     replaced_ = {};
-    recordingMasters_ = heardMore_ = waiting_ = asked_ = false;
+    recordingMasters_.clear();
+    heardMore_ = waiting_ = asked_ = false;
     keepPlaces();
     if (!takes || takes->empty()) return;
     if (auto committed = client_.commitRecording(*takes); !committed)
@@ -284,6 +285,13 @@ ReplacedItems TransportControl::replacedItems(const model::Session& s) {
     return out;
 }
 
+void TransportControl::silenceMasters() {
+    std::vector<RecordingMaster> masters;
+    for (const model::Id& track : recordingMasters_)
+        masters.push_back({track, !punch_.enabled, punch_.start, punch_.end});
+    engine_->setRecordingMasters(std::move(masters));
+}
+
 void TransportControl::replaceAnew() {
     if (!engine_ || laying_.empty()) return;
     const ReplacedItems now = replacedItems(client_.head());
@@ -292,6 +300,7 @@ void TransportControl::replaceAnew() {
 
 std::optional<model::Session> TransportControl::heardSession() {
     heardMore_ = false;
+    if (engine_ && !recordingMasters_.empty()) silenceMasters();
     if (engine_ && !laying_.empty()) {
         replaced_ = replacedItems(client_.head());
         engine_->setReplacedItems(replaced_);
@@ -553,13 +562,11 @@ Status TransportControl::openRecording() {
     const auto punch = punchFrames(punch_, engine_->config().sampleRate);
     if (!punch) return punch.error();
     std::vector<std::filesystem::path> files;
-    // A recording master's own items are silent where it records: in the punch range, else
-    // everywhere (ADR-0056). The plan changes before the recording starts.
-    std::vector<RecordingMaster> masters;
+    // The plan changes before the recording starts.
+    recordingMasters_.clear();
     for (const RecordTarget& target : targets) {
         files.push_back(target.file);
-        if (target.output)
-            masters.push_back({target.track, !punch_.enabled, punch_.start, punch_.end});
+        if (target.output) recordingMasters_.push_back(target.track);
     }
     // So is what a take will be heard instead of. midi_overdub adds to it.
     laying_.clear();
@@ -572,11 +579,7 @@ Status TransportControl::openRecording() {
         laying_.push_back(std::move(take));
     }
     replaced_ = laying_.empty() ? ReplacedItems{} : replacedItems(session);
-    if (!masters.empty()) {
-        engine_->setRecordingMasters(std::move(masters));
-        recordingMasters_ = true;
-    }
-    if (recordingMasters_ || !replaced_.items.empty()) client_.reloadPlan();
+    if (!recordingMasters_.empty() || !replaced_.items.empty()) client_.reloadPlan();
     if (Status started = engine_->startRecording(std::move(targets), *punch); !started) {
         if (playAllAgain()) client_.reloadPlan();
         return started.error();
@@ -601,7 +604,7 @@ void TransportControl::renewWait() {
 }
 
 bool TransportControl::playAllAgain() {
-    const bool masters = std::exchange(recordingMasters_, false);
+    const bool masters = !std::exchange(recordingMasters_, {}).empty();
     if (masters) engine_->setRecordingMasters({});
     laying_.clear();
     if (std::exchange(replaced_, {}).items.empty()) return masters;
@@ -647,7 +650,10 @@ Status TransportControl::setPunch(const TransportRange& punch) {
     punch_ = punch;
     const auto map = client_.view().timeMap;
     punchBeats_ = {map->beatAt(punch.start), map->beatAt(punch.end)};
-    replaceAnew();
+    if (recordingMasters_.empty())
+        replaceAnew();
+    else
+        client_.reloadPlan();
     return okStatus();
 }
 

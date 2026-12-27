@@ -192,6 +192,8 @@ class TransportControl {
     // The items the recording under way will be heard instead of, as far as it has got.
     ReplacedItems replacedItems(const model::Session& session);
     void replaceAnew();  // has the engine silence them if they are others than before
+    // Its own items, where a master records: in the punch range, else everywhere.
+    void silenceMasters();
     // What a recording silenced, once it is over: whether the plan has to be made anew for it.
     bool playAllAgain();
     Status start(int countInBars);
@@ -224,7 +226,7 @@ class TransportControl {
     bool playsToRecord_ = false;  // it was record() that started the transport
     std::vector<std::filesystem::path> recordingFiles_;
     std::set<std::filesystem::path> failuresReported_;
-    bool recordingMasters_ = false;  // armed masters record their output (ADR-0056)
+    std::vector<model::Id> recordingMasters_;  // armed ones, which record their output (ADR-0056)
     // The recording under way: takes of its tracks that may go over items, the items the engine
     // silences for them, and from how many of its runs and which setting that followed.
     std::vector<RecordedTake> laying_;

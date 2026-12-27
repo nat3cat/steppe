@@ -42,7 +42,7 @@ struct Over : AppRig {
     ~Over() { app->stopEngine(); }      // before its backend goes
 
     // An item of kOld over [from, to) seconds.
-    void add(double from, double to) {
+    void add(double from, double to, const std::string& track = "tr_1") {
         audio::AudioData data;
         data.sampleRate = 48000;
         data.channels.assign(1, std::vector<float>(std::size_t(8 * kSecond), kOld));
@@ -51,7 +51,7 @@ struct Over : AppRig {
             std::filesystem::create_directories(file.parent_path());
             REQUIRE(audio::writeWav(file, data));
         }
-        auto args = j(R"({"track": "tr_1", "position": )" + std::to_string(2 * from) +
+        auto args = j(R"({"track": ")" + track + R"(", "position": )" + std::to_string(2 * from) +
                       R"(, "length": )" + std::to_string(2 * (to - from)) + "}");
         args["audio_file"] = file.string();
         run("item.add", args);
@@ -182,6 +182,42 @@ TEST_CASE("around a punch the old take plays, and within it is silent" *
         for (std::size_t i = 1; i < out.size(); ++i)
             step = std::max(step, std::fabs(out[i] - out[i - 1]));
         CHECK(step < 2 * kOld / float(kFade));
+    }
+}
+
+TEST_CASE("a punch moved while recording moves where the old take is silent" *
+          doctest::description("rt")) {
+    std::string track = "tr_1";
+    SUBCASE("a track") {}
+    SUBCASE("a master, which records what it plays") { track = "tr_0"; }
+    INFO(track);
+    for (const auto& options : kExecutors) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        Over f;
+        f.quiet = true;
+        f.track(R"("record_input": [1], "monitor": "off")");
+        if (track == "tr_0") {
+            f.run("track.set", R"({"track": "tr_1", "armed": false})");
+            f.run("track.set", R"({"track": "tr_0", "armed": true})");
+        }
+        f.add(0, 5, track);
+        f.run("transport.punch", R"({"start_beat": 2, "end_beat": 4})");
+        f.start(options);
+        f.run("transport.record");
+        f.to(kSecond / 2);
+        f.run("transport.punch", R"({"start_beat": 4, "end_beat": 6})");
+        f.settle();
+        f.to(4 * kSecond);
+        f.run("transport.punch", R"({"enabled": false})");
+        f.settle();
+        f.to(5 * kSecond);
+        f.run("transport.stop");
+        CHECK(f.app->engine()->processErrors() == 0);
+        f.app->stopEngine();
+        CHECK(f.plays(kFade, 2 * kSecond - kFade));
+        CHECK(f.peak(2 * kSecond, 3 * kSecond) == 0);
+        CHECK(f.plays(3 * kSecond + kFade, 4 * kSecond - kFade));
+        CHECK(f.peak(5 * kSecond - kSecond / 4, 5 * kSecond) == 0);
     }
 }
 
