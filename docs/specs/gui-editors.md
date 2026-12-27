@@ -56,15 +56,17 @@ launcher clip and on the timeline in an item.
   first, nothing learned moves while one is open, and an old dialog that is destroyed
   late cannot stop the new one. "When focused" means the FX window or the plug-in's
   editor has the keyboard.
-- **A row's wet level and Bypass show what plays**: the curve's value while a drawn one plays them, as the mixer's
-  faders do. Their right-click menu has MIDI learn and the lane.
+- **A row's wet level and Bypass, and the parameter panel, show what plays**: the curve's value while a drawn one plays
+  them (`gui::LiveCurves`), as the mixer's faders do. A control in the hand shows what the hand does until it is let go,
+  and a value half typed stays. The right-click menu of a wet level and a Bypass has MIDI learn and the lane. The row of
+  an instrument that no sound goes into has no wet level, since there is nothing to mix with.
 - **A failed plug-in** says so in its row, with Restart and, when its process left
   a report, Show report. A disabled one is marked and has Enable. The mixer and the
   rack window mark both the same way (`gui::FxAttention`). One that is both counts as
   disabled, since its old failure is still reported.
 - A row says where its plug-in runs, also when the preference decided it ([ADR-0081](../decisions/0081-waiting-for-bridged-plugins.md)).
   A click offers the other places, on a failed one too. Without an installed bridge those that need it are off.
-  The same menu oversamples the plug-in and runs it in parallel with the one above.
+  The same menu oversamples the plug-in, lets it rest in silence and runs it in parallel with the one above.
 - A row also says when a surround plug-in has channels that nothing is connected to, those of its key only while
   something keys it. "All 6 channels" in its pins menu connects them, and gives the strip the channels for it, in one
   undo step. On a take or an input, which have the channels they have, it can be "The take's 4 channels", and a stereo
@@ -316,7 +318,8 @@ module is in the model.
   from a source out of view glows from its block peaks.
 - **A knob turns along the travel MIDI learn uses** (`rack::knobPosition`), so a
   controller and the mouse agree. A modulated knob shows the range its cables span
-  and the value it has now.
+  and the value it has now, and one with a drawn curve the curve's at the playhead,
+  from where a drag starts.
 - **A plug-in module** shows In 3+ and Out 3+ where its plug-in has channels past the pair, Key L and Key R where it
   can be keyed and Key 3+ where its key is wider, and any of them that a cable is at.
 - **A cable on a plug-in module** picks one of its modulatable parameters, by the

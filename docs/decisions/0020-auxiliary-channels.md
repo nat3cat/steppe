@@ -4,7 +4,8 @@
 
 - **A strip has a main pair and up to 126 auxiliary channels.** Fader, pan, console, meters and the parent
   take the pair. Auxiliary channels are plain audio inside the strip. A route can read and write any of
-  them.
+  them, at its own level and mute and, for what it takes from the pair behind the fader, at the fader's. Only
+  what it takes from pair to pair is panned and encoded.
 - **Pins say which channels a plug-in reads, writes and is keyed by:** those of its strip or, in a take's
   chain and an input chain, those of the file and of the input. Its latency is applied to the other
   channels, so they stay together. In a rack cables do this.

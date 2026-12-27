@@ -48,38 +48,68 @@ Status Engine::Impl::load(const model::Session& session, const std::filesystem::
     return loaded;
 }
 
+namespace {
+// What the tempo of `session` does to what is launched, over that of `heard`.
+std::shared_ptr<detail::LaunchRetime> launchRetime(const model::Session& heard,
+                                                   const model::Session& session, double rate) {
+    auto retime = std::make_shared<detail::LaunchRetime>();
+    retime->map = session.timeMap;
+    retime->rate = rate;
+    for (const auto& e : session.clips) {
+        const auto* was = heard.clips.find(e.id);
+        if (was && e.value->kind == model::ClipKind::Audio && e.value->length == was->length)
+            retime->unstretched.push_back(e.id);
+    }
+    std::ranges::sort(retime->unstretched);
+    return retime;
+}
+}  // namespace
+
 Status Engine::Impl::loadOnBeats(const model::Session& session,
                                  const std::filesystem::path& projectDir, const LoopRange& loop) {
     // (While an edit is deferred, latest_ is not heard yet.)
-    const auto& heard =
+    const std::shared_ptr<const model::Session> heard =
         control().rateDeferredFrom_ ? *control().rateDeferredFrom_ : control().latest_;
     const auto from = heard ? heard->timeMap : nullptr;
     const auto sampleOnBeat = [&](double seconds) {
         return time::samplesAt(session.timeMap->secondsAt(from->beatAt(seconds)),
                                start_.config_.sampleRate);
     };
-    const TransportState now = transport();
+    TransportState now = transport();
     std::optional<std::int64_t> to;
     if (from && from != session.timeMap) to = sampleOnBeat(now.seconds);
-    if (!to || *to == now.sample) {
+    const auto retime = launcher().made() > 0 && to
+                            ? launchRetime(*heard, session, start_.config_.sampleRate)
+                            : nullptr;
+    // Where the song stays, what is launched may not: a clip launched further on, or before a stop.
+    // And a capture has one loop, but for where a tempo comes.
+    detail::LaunchCapturer& capture = launcher().capture();
+    if (!to || (*to == now.sample && !(retime && launcher().movedBy(*retime)) &&
+                !(capture.running() && loop != readLoop()))) {
         SUPPLE_TRY(load(session, projectDir));
         setLoop(loop);
         return {};
     }
     control().rateSeekTarget_ = double(*to);
     control().rateLoopTarget_ = loop;
-    control().retimes_ = true;
-    launcher().retiming(session.timeMap);
+    if (retime) {
+        retime->moved = *to - now.sample;
+        launcher().retiming(retime);
+    }
+    capture.beforeRetiming();
     const Status loaded = load(session, projectDir);
     control().rateSeekTarget_.reset();
-    control().retimes_ = false;
     if (loaded) {
         control().preparedSeekStale_ = false;
         // The song has played on meanwhile. A plan with a playrate is prepared for one place.
-        if (!shared_.rate.rateScheduling_.load(std::memory_order_acquire))
-            to = sampleOnBeat(transport().seconds);
+        if (!shared_.rate.rateScheduling_.load(std::memory_order_acquire)) {
+            now = transport();
+            to = sampleOnBeat(now.seconds);
+            if (retime) retime->moved = *to - now.sample;
+        }
+        capture.retiming(heard, *to, loop);
         relocateTo(*to);
-    } else {
+    } else if (retime) {
         launcher().notRetimed();
     }
     control().rateLoopTarget_.reset();
@@ -363,15 +393,38 @@ Result<std::optional<double>> Engine::Impl::prepareRate(detail::Plan& plan) {
     return std::optional<double>{seconds};
 }
 
+std::shared_ptr<const detail::LaunchRetime> Engine::Impl::retimeInPlace(
+    const detail::Plan& plan, const model::Session& session, std::optional<double> recoverySeek) {
+    const auto& heard = control().compiled_;
+    if (!heard || heard->timeMap == session.timeMap || launcher().made() == 0 ||
+        control().rateSeekTarget_)  // (loadOnBeats has said it.)
+        return nullptr;
+    const auto retime = launchRetime(*heard, session, start_.config_.sampleRate);
+    retime->before = heard->timeMap;
+    retime->begins = recoverySeek.has_value();
+    // Where the next block of the first executor to take it begins.
+    if (recoverySeek)
+        retime->expected = time::samplesAt(*recoverySeek, start_.config_.sampleRate);
+    else if (plan.rateEnabled)
+        retime->expected = std::llround(plan.timelines[0]->position(plan.rateHandDevice));
+    else if (const auto next =
+                 launcher().placer().songAt(shared_.xport.epoch_.load(std::memory_order_acquire),
+                                            rateFrontier(shared_.xport.epoch_.load())))
+        retime->expected = next->anchorSample;
+    else
+        retime->expected = transport().sample;
+    launcher().retimingInPlace(retime);
+    launcher().capture().retimingInPlace(heard, retime);
+    return retime;
+}
+
 void Engine::Impl::publishPlan(std::unique_ptr<detail::Plan> plan, const model::Session& session,
                                std::optional<double> recoverySeek) {
     // Nothing here fails: the plan is the engine's newest, and what the engine
     // says of itself (generation, latencies, warnings) is the plan's.
     plan->generation = ++control().publishedGen_;
-    if (control().retimes_)
-        plan->retimed = plan->generation;
-    else if (!control().plans_.empty())
-        plan->retimed = control().plans_.back()->retimed;
+    const auto retime = retimeInPlace(*plan, session, recoverySeek);
+    plan->retimes = launcher().retimes();
     control().midiSettingsDirty_ = false;
     control().outputLatency_ = static_cast<std::uint32_t>(plan->outputLatency);
     // Audio is heard after the plan's latency and the hardware MIDI lead,
@@ -437,6 +490,7 @@ void Engine::Impl::publishPlan(std::unique_ptr<detail::Plan> plan, const model::
     }
     shared_.handoff.latestPlan_.store(plan.get(), std::memory_order_release);
     launcher().voidOldTrajectory(*plan);
+    if (retime) launcher().voidMoved(*retime, *plan);
     // The callback's instances: the live nodes', or all of them without the
     // renderer (ADR-0081).
     {

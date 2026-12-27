@@ -321,7 +321,7 @@ The rack's audio to the DAW: a channel takes it as its input.
 
 `com.suppleaudio.rack.plugin` (host)
 
-A plug-in in the patch: audio through it, notes from pitch and gate cables.
+A plug-in in the patch: audio through it, a key (sidechain) for a ducker or a gate, notes from pitch and gate cables.
 
 - In:
   - `in_l` audio: The plug-in's left input.
@@ -330,9 +330,14 @@ A plug-in in the patch: audio through it, notes from pitch and gate cables.
   - `gate` gate: A note per voice while high.
   - `velocity` unipolar (unpatched 0.8): Each voice's velocity at its gate's rise, 0 to 1.
   - `pressure` unipolar: Each voice's pressure while its gate is high, 0 to 1.
+  - `in_more` audio: The channels a surround plug-in hears past the pair, one voice each from the third on. Pack joins them.
+  - `key_l` audio: What keys it: the left side of its sidechain input. While nothing is connected to any key input, it runs as one that nothing keys.
+  - `key_r` audio: The key's right side; the left one while nothing is connected.
+  - `key_more` audio: The channels a surround plug-in's key has past the pair, one voice each from the third on.
 - Out:
   - `out_l` audio: The plug-in's left output.
   - `out_r` audio: Its right output.
+  - `out_more` audio: Its other channels, one voice each: a surround plug-in's from the third on, then its further outputs. Unpack separates them.
 
 ## transport: Transport
 

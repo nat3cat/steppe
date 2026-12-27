@@ -5,6 +5,9 @@
 // format, sandbox.md) in <dir>/<plugin id>/<name>.json, and what a plugin of
 // another maker brings in its own formats (supple/host/presets.h).
 #include <algorithm>
+#include <atomic>
+#include <memory>
+#include <mutex>
 #include <tuple>
 
 #include "app/background_job.h"
@@ -17,6 +20,44 @@
 #include "supple/base/paths.h"
 
 namespace supple::engine {
+
+// Who a search for presets runs for. It goes on until none of them wants it any more.
+class PresetSearchJobs {
+  public:
+    PresetSearchJobs(const cmd::JobManager& jobs, const std::string& first) { add(jobs, first); }
+    // False once it has ended, or stopped because nobody wanted it. Model thread.
+    bool join(const cmd::JobManager& jobs, const std::string& id) {
+        const std::lock_guard lock(mutex_);
+        if (over_) return false;
+        add(jobs, id);
+        return true;
+    }
+    // Any thread. Once it isn't, it stays so.
+    bool wanted() {
+        const std::lock_guard lock(mutex_);
+        over_ = over_ || std::ranges::all_of(jobs_, [](const auto& job) {
+                    return job.second && job.second->load(std::memory_order_acquire);
+                });
+        return !over_;
+    }
+    // It has found what there is: those it ran for.
+    std::vector<std::string> end() {
+        const std::lock_guard lock(mutex_);
+        over_ = true;
+        std::vector<std::string> ids;
+        for (const auto& [id, cancelled] : jobs_) ids.push_back(id);
+        return ids;
+    }
+
+  private:
+    void add(const cmd::JobManager& jobs, const std::string& id) {
+        jobs_.emplace_back(id, jobs.cancellationFlag(id));
+    }
+    std::mutex mutex_;
+    std::vector<std::pair<std::string, std::shared_ptr<const std::atomic<bool>>>> jobs_;
+    bool over_ = false;
+};
+
 namespace {
 
 struct PresetDocument {
@@ -163,30 +204,36 @@ void take(PluginLibrary::PresetSearch& search, host::PresetListing found) {
     search.found = std::move(found);
 }
 
-// The job of the search for `info`: the one already running, or a new one.
-std::string searchInBackground(EngineApp& engine, cmd::Context& ctx, const host::PluginInfo& info) {
+// A job for one who asks for the presets of `info`: of the search that runs, or of a new one. Who
+// waits gets one of their own, since the answer is to what they asked and their cancel is theirs.
+// Those who don't, share one.
+std::string searchInBackground(EngineApp& engine, cmd::Context& ctx, const host::PluginInfo& info,
+                               bool waits) {
     auto& jobs = ctx.service<cmd::JobManager>();
-    std::string& running = engine.plugins().presetSearch(info).job;
-    if (!running.empty())
-        if (const auto state = jobs.status(running); state && *state->find("status") == "running")
-            return running;
-    running = jobs.create();
-    engine.startJob([&engine, &jobs, &dispatcher = ctx.service<cmd::Dispatcher>(), id = running,
-                     info, options = searchOptions(engine)](StopToken stop) mutable {
-        const JobRun run(jobs, id, std::move(stop));
-        options.cancelled = [&run] { return run.cancelled(); };
+    auto& search = engine.plugins().presetSearch(info);
+    const bool runs = search.running && search.running->wanted();
+    if (runs && !waits && !search.job.empty() && !jobs.cancelled(search.job)) return search.job;
+    const std::string id = jobs.create();
+    if (!waits) search.job = id;
+    if (runs && search.running->join(jobs, id)) return id;
+    const auto run = search.running = std::make_shared<PresetSearchJobs>(jobs, id);
+    if (waits) search.job.clear();
+    engine.startJob([&engine, &jobs, &dispatcher = ctx.service<cmd::Dispatcher>(), run, info,
+                     options = searchOptions(engine)](StopToken stop) mutable {
+        options.cancelled = [&] { return stop.stop_requested() || !run->wanted(); };
         auto found = host::findPresets(info, options);
-        if (run.cancelled()) return;
+        if (options.cancelled()) return;
         dispatcher.post("fx.preset.found",
-                        [&engine, &jobs, id, info, found = std::move(found)]() mutable -> Status {
-                            auto result = json::Value::object(
+                        [&engine, &jobs, run, info, found = std::move(found)]() mutable -> Status {
+                            const auto result = json::Value::object(
                                 {{"presets", static_cast<std::int64_t>(found.presets.size())}});
                             take(engine.plugins().presetSearch(info), std::move(found));
-                            if (jobs.cancelled(id)) return {};
-                            return jobs.complete(id, std::move(result));
+                            // One that was cancelled stays so.
+                            for (const auto& job : run->end()) (void)jobs.complete(job, result);
+                            return okStatus();
                         });
     });
-    return running;
+    return id;
 }
 
 struct PresetArgs {
@@ -305,7 +352,7 @@ Result<PresetListResult> fxPresetList(const PresetListArgs& a, cmd::Context& ctx
     const auto info = withLibrary(app, *fx);
     if (info && (a.refresh || !app.plugins().presetSearch(*info).found)) {
         const bool wait = a.wait.value_or(true);
-        if (!wait || ctx.canAnswerLater()) job = searchInBackground(app, ctx, *info);
+        if (!wait || ctx.canAnswerLater()) job = searchInBackground(app, ctx, *info, wait);
         if (wait && job)
             return ctx.answerLater(
                 {.job = std::move(*job), .finish = [&app, a](json::Value& out, cmd::Context& to) {
@@ -569,6 +616,7 @@ Result<PresetLoadResult> fxPresetLoad(const PresetArgs& a, cmd::Context& ctx) {
         SUPPLE_TRY(loadRecorded(app, id, *fx, a));
         return PresetLoadResult{a.name.value_or(""), a.source.value_or("")};
     }
+    SUPPLE_TRY(app.history().unrecorded("the preset"));
     auto loaded = loadPreset(app, id, *fx, a, ctx);
     if (!loaded) return loaded;
     PresetArgs recorded = a;

@@ -34,6 +34,7 @@ namespace {
 #include "supple/base/thread.h"
 #include "supple/engine/app.h"
 #include "supple/model/schemas.h"
+#include "supple/model/session_edits.h"
 
 namespace supple::engine {
 // This executable is separate from engine.tests, which has its own friend probe.
@@ -85,8 +86,11 @@ struct EngineTestAccess {
 namespace {
 constexpr std::uint32_t kBlock = 128;
 constexpr std::size_t kSteps = 64;
-constexpr std::size_t kMaxFx = 8;    // Includes both synths and the rack plug-in.
-constexpr float kOutputBound = 8.f;  // bounded graph, attenuating gains, no feedback
+constexpr std::size_t kMaxFx = 10;    // Includes both synths and the rack plug-in.
+constexpr std::size_t kMaxLanes = 4;  // of wet levels and bypasses
+constexpr std::size_t kKinds = 28;    // of random steps
+constexpr float kOutputBound = 8.f;   // bounded graph, attenuating gains, no feedback
+constexpr const char* kKeyed = "com.suppleaudio.test.keymix";
 
 struct SoakRandom {
     std::uint64_t state;
@@ -398,6 +402,9 @@ struct Soak {
         connect(rackPlugin + ".out_l", rackOut + ".l");
         call("env.add",
              args(R"({"track":"tr_2","param":"volume","points":[{"beat":0,"value":-24}]})"));
+        // Two strips have a second pair, for effects that hear or write it.
+        for (const std::string& wide : {std::string("tr_1"), buss})
+            call("track.set", args("{\"track\":\"" + wide + "\",\"channels\":4}"));
         initial = content(app->head());
         call("branch.create", args(R"({"name":"left","switch":false})"));
         call("branch.create", args(R"({"name":"right","switch":false})"));
@@ -489,6 +496,7 @@ struct Soak {
         REQUIRE(app->head().fx.size() <= kMaxFx);
         REQUIRE(app->head().items.size() <= 9);
         REQUIRE(app->head().routes.size() <= 7);
+        REQUIRE(app->head().envelopes.size() <= 1 + kMaxLanes);
         REQUIRE(app->head().modules.size() <= 7);
         checkModel();
         if (phase == "edits" && app->head().version != heads.back().version) {
@@ -589,6 +597,19 @@ struct Soak {
         // Bypass and patch edits reach the rack's plug-in too (it stays).
         auto tunable = gains;
         tunable.push_back(rackPluginFx);
+        auto keyed = ids(s.fx, [&](Id, const auto& f) { return f.plugin.id == kKeyed; });
+        auto effects = gains;
+        effects.insert(effects.end(), keyed.begin(), keyed.end());
+        // The effects of the strips with a second pair, where most of the sound is.
+        const auto wide = ids(s.fx, [&](Id id, const auto&) {
+            const auto chain = model::chainOf(s, id);
+            return chain && s.tracks.find(chain->owner)->channels == 4 &&
+                   std::ranges::count(effects, id.str());
+        });
+        auto mixed = effects;
+        mixed.push_back(rackPluginFx);
+        auto lanes = ids(s.envelopes,
+                         [](Id, const auto& e) { return e.target.object.kind == model::Kind::Fx; });
         auto items = ids(s.items, [](Id id, const auto&) { return id.n != 1; });
         auto sends = ids(s.routes, [](Id, const auto& route) {
             return !route.to.track || route.to.track->n != 4;
@@ -598,13 +619,33 @@ struct Soak {
                    id.str() != rackPlugin;
         });
         auto choose = [&](const auto& values) { return values[r.pick(values.size())]; };
+        const auto effect = [&](const json::Value& id) -> const model::FxInstance& {
+            return *s.fx.find(*Id::parse(id.asString()));
+        };
         auto a = json::Value::object();
         auto addTrack = [&] { step("track.add", args(R"({"name":"Extra"})")); };
         auto addFx = [&] {
-            a["track"] = choose(channels);
-            a["plugin"] = "com.suppleaudio.test.gain";
-            a["patch"] = args(R"({"params":{"gain":-6,"latency":"short"}})");
+            // Every other one on the buss, where they meet in one chain.
+            const auto on = r.pick(2) ? buss : choose(channels);
+            a["track"] = on;
+            // Channels reach the buss, and it reaches none of them: a key there makes no loop.
+            const bool gain = on != buss || r.pick(2);
+            a["plugin"] = gain ? "com.suppleaudio.test.gain" : kKeyed;
+            if (gain) a["patch"] = args(R"({"params":{"gain":-6,"latency":"short"}})");
             step("fx.add", a);
+        };
+        // The points of a wet level or a bypass, over what the loops and the checkpoints play.
+        auto lanePoints = [&](bool bypass) {
+            auto points = json::Value::array();
+            for (const double beat : {0., .3, 1.1, 2.2, 3.1}) {
+                auto point = json::Value::object({{"beat", beat}});
+                if (bypass)
+                    point["value"] = bool(r.pick(2));
+                else
+                    point["value"] = double(r.pick(5) * 25);
+                points.asArray().push_back(point);
+            }
+            return points;
         };
         auto addItem = [&] {
             a["track"] = choose(channels);
@@ -640,15 +681,15 @@ struct Soak {
                 }
                 [[fallthrough]];
             case 4:
-                if (gains.empty()) {
+                if (effects.empty()) {
                     addFx();
                     break;
                 }
-                a["fx"] = choose(gains);
+                a["fx"] = choose(effects);
                 step("fx.remove", a);
                 break;
             case 5:
-                a["fx"] = choose(tunable);
+                a["fx"] = choose(mixed);
                 a["bypass"] = bool(r.pick(2));
                 step("fx.set", a);
                 break;
@@ -788,6 +829,91 @@ struct Soak {
                 a["name"] = app->versions().branch() == "left" ? "right" : "left";
                 step("branch.switch", a);
                 break;
+            case 23: {  // what an effect hears and writes
+                if (wide.empty()) {
+                    a["track"] = buss;
+                    a["plugin"] = kKeyed;
+                    if (s.fx.size() < kMaxFx) step("fx.add", a);
+                    break;
+                }
+                constexpr const char* kPins[] = {
+                    R"({"in":[1,2],"out":[2,1]})", R"({"in":[1,2],"out":[3,4]})",
+                    R"({"in":[3,4],"out":[1,2]})", R"({"in":[3,2],"out":[1,4]})", "{}"};
+                a["fx"] = choose(wide);
+                const auto& fx = effect(a["fx"]);
+                // The last one is as it was without any.
+                a["pins"] = args(kPins[r.pick(std::size(kPins) - fx.pins.in.empty())]);
+                if (fx.plugin.id == kKeyed && r.pick(2)) a["pins"]["key"] = args("[3,4]");
+                step("fx.set", a);
+                break;
+            }
+            case 24:  // side by side, or one after the other
+                if (effects.empty()) {
+                    addFx();
+                    break;
+                }
+                a["fx"] = choose(effects);
+                a["parallel"] = !effect(a["fx"]).parallel;
+                step("fx.set", a);
+                break;
+            case 25:
+                a["fx"] = choose(wide.empty() || r.pick(4) == 0 ? mixed : wide);
+                if (r.pick(2))
+                    a["oversampling"] = effect(a["fx"]).oversampling == 1 ? 2 : 1;
+                else
+                    a["wet"] = effect(a["fx"]).wet == 100 ? double(r.pick(4) * 25) : 100.;
+                step("fx.set", a);
+                break;
+            case 26: {  // lanes of the wet level and the bypass
+                bool bypass = r.pick(2);
+                const auto name = [&] { return bypass ? "host.bypass" : "host.wet"; };
+                auto free = mixed;
+                std::erase_if(free, [&](const std::string& fx) {
+                    return std::ranges::any_of(s.envelopes, [&](const auto& e) {
+                        return e.value->target.object.str() == fx &&
+                               e.value->target.param == name();
+                    });
+                });
+                if (free.empty() || lanes.size() == kMaxLanes || (!lanes.empty() && r.pick(2))) {
+                    a["env"] = choose(lanes);
+                    if (r.pick(2)) {
+                        step("env.remove", a);
+                        break;
+                    }
+                    bypass = s.envelopes.find(*Id::parse(a["env"].asString()))->target.param ==
+                             "host.bypass";
+                    a["points"] = lanePoints(bypass);
+                    step("env.points.set", a);
+                    break;
+                }
+                a["fx"] = choose(free);
+                a["param"] = name();
+                a["points"] = lanePoints(bypass);
+                step("env.add", a);
+                if (r.pick(2)) break;
+                // Its effect may be gone before the next lane step: this one leaves at once.
+                const auto now = ids(app->head().envelopes, [&](Id id, const auto&) {
+                    return id.n != 1 && !std::ranges::count(lanes, id.str());
+                });
+                step("env.remove", json::Value::object({{"env", now.at(0)}}));
+                break;
+            }
+            case 27:  // a key, or a send into the buss's other pair
+                if (sends.size() >= 6) {
+                    a["route"] = choose(sends);
+                    step("route.remove", a);
+                    break;
+                }
+                a["from"] = choose(channels);
+                if (!keyed.empty() && r.pick(4)) {
+                    a["fx"] = choose(keyed);
+                } else {
+                    a["to"] = buss;
+                    a["channels"] = args(R"({"from":[1,2],"to":[3,4]})");
+                }
+                a["volume_db"] = -12;
+                step("route.add", a);
+                break;
         }
     }
     void finish() {
@@ -815,7 +941,17 @@ struct Soak {
         auto offline = requireValue(app->renderSession(app->head(), settings));
         auto fresh = requireValue(EngineApp::create(app->options(), model::Project::linear()));
         REQUIRE(fresh->open(finalFile));
-        REQUIRE(model::serializeProject(app->head()) == model::serializeProject(fresh->head()));
+        // A state that a plug-in has and no step says is in the file alone.
+        model::Session said = fresh->head();
+        for (const auto& fx : app->head().fx) {
+            const auto* read = said.fx.entry(fx.id);
+            REQUIRE(read);
+            auto as = std::make_shared<model::FxInstance>(*read->value);
+            as->state = fx.value->state;
+            said.fx = said.fx.with(fx.id, read->rev, std::move(as));
+        }
+        said.blobs = app->head().blobs;
+        REQUIRE(model::serializeProject(app->head()) == model::serializeProject(said));
         auto reopened = requireValue(fresh->renderSession(fresh->head(), settings));
         equalAudio(offline.audio, reopened.audio, 0);
         // Reuse the original RT pool, not the fresh app's pool: locates must
@@ -1088,7 +1224,7 @@ TEST_CASE("seeded plan-swap soak during playback in both executors" * doctest::d
                     }
                 } else {
                     SoakRandom random{seed};
-                    std::array<unsigned, 23> order;
+                    std::array<unsigned, kKinds> order;
                     for (std::uint64_t step = 0; step < steps; ++step) {
                         if (step % order.size() == 0) {
                             std::iota(order.begin(), order.end(), 0u);
@@ -1123,13 +1259,13 @@ TEST_CASE("seeded plan-swap soak during playback in both executors" * doctest::d
     std::cout << "plan-soak epochs=" << epochs << " failed_scenarios=" << failures << std::endl;
     if (!replayPath && steps >= kSteps && executor == "both" && !std::getenv("SUPPLE_SOAK_SEED")) {
         for (const char* command :
-             {"track.add",    "track.remove",   "track.move",   "fx.add",         "fx.remove",
-              "fx.set",       "fx.patch.merge", "route.add",    "route.remove",   "item.add",
-              "item.move",    "item.split",     "item.remove",  "tempo.set",      "env.points.set",
-              "module.add",   "module.remove",  "module.set",   "transport.loop", "transport.seek",
-              "history.undo", "history.redo",   "branch.switch"}) {
-            INFO(command);
-            REQUIRE(coverage[command] > 0);
+             {"track.add",    "track.remove",   "track.move",    "fx.add",         "fx.remove",
+              "fx.set",       "fx.patch.merge", "route.add",     "route.remove",   "item.add",
+              "item.move",    "item.split",     "item.remove",   "tempo.set",      "env.points.set",
+              "module.add",   "module.remove",  "module.set",    "transport.loop", "transport.seek",
+              "history.undo", "history.redo",   "branch.switch", "env.add",        "env.remove"}) {
+            CAPTURE(std::string(command));
+            CHECK(coverage[command] > 0);
         }
     }
 }

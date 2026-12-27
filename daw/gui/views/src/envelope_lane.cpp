@@ -273,20 +273,31 @@ EnvelopeCurve::EnvelopeCurve(const model::Session& session, model::Id envelope, 
             }
             for (const auto& [at, source] : {std::pair{start, 0.0}, std::pair{end, tail}})
                 points_.push_back(
-                    {position(at),
-                     model::pointsValueAt(segment.points, std::min(source, item.sourceLength),
-                                          item.baseline)});
+                    {position(at), playedAt(segment, at, std::min(source, item.sourceLength))});
         }
         segments_.push_back(std::move(segment));
         previousEnd = end;
     }
-    points_.insert(points_.end(), shown.begin(), shown.end());
-    if (normalized_)
-        for (auto& point : points_) point.value = scale_.toNorm(point.value);
+    for (const auto& point : shown) {
+        points_.push_back(point);
+        points_.back().value = domain(point.value);
+    }
+}
+
+double EnvelopeCurve::domain(double value) const {
+    return normalized_ ? scale_.toNorm(value) : value;
+}
+
+double EnvelopeCurve::playedAt(const Segment& item, double beat, double at) const {
+    const auto position = [&](double x) {
+        return static_cast<double>(time::samplesAt(map_->secondsAt(beat - at + x), sampleRate_));
+    };
+    return model::automationPassValueAt(
+        item.points, item.sourceLength, item.baseline, at,
+        [this](double value) { return domain(value); }, position);
 }
 
 double EnvelopeCurve::valueAt(double beat, double fallback) const {
-    auto domain = [&](double value) { return normalized_ ? scale_.toNorm(value) : value; };
     if (!map_) return fallback;
     double value =
         model::mixerValueAt(points_, *map_, timebase_, sampleRate_, beat, domain(fallback));
@@ -297,13 +308,7 @@ double EnvelopeCurve::valueAt(double beat, double fallback) const {
         const auto& item = *std::prev(next);
         if (beat >= item.start && beat < item.end) {
             const double local = beat - item.start;
-            const double at = item.loop ? std::fmod(local, item.sourceLength) : local;
-            const auto position = [&](double x) {
-                const auto sec = map_->secondsAt(beat - at + x);
-                return static_cast<double>(time::samplesAt(sec, sampleRate_));
-            };
-            value = model::automationPassValueAt(item.points, item.sourceLength, item.baseline, at,
-                                                 domain, position);
+            value = playedAt(item, beat, item.loop ? std::fmod(local, item.sourceLength) : local);
         }
     }
     return normalized_ ? scale_.fromNorm(value) : value;

@@ -122,7 +122,8 @@ Result<LaunchPlaced> LaunchControl::queue(std::span<const LaunchRequest> request
     for (int attempt = 0;; ++attempt) {
         auto placed = attempt == 0 && again
                           ? Result<LaunchPlaced>(*again)
-                          : placer_.place(requests, quantize, attempt == 0 ? clock : nullptr);
+                          : placer_.place(requests, quantize, besideBars(placer_.epoch()),
+                                          attempt == 0 ? clock : nullptr);
         if (!placed) return placed;
         const auto accepted = publish(requests, quantize, *placed, into);
         if (!accepted) return accepted.error();
@@ -233,6 +234,8 @@ void LaunchControl::write(LaunchSlot& s, const LaunchRequest& r, model::LaunchQu
     s.songFrame.store(placed.songFrame, std::memory_order_relaxed);
     s.songBehind = 0;
     s.anchorBeat.store(placed.anchorBeat, std::memory_order_relaxed);
+    s.retimes.store(log_.retimesTo(placed.epoch), std::memory_order_relaxed);
+    s.shift.store(besideBars(placed.epoch), std::memory_order_relaxed);
     s.playStart.store(!playback_.playRequested() && !placer_.relocating(),
                       std::memory_order_relaxed);
 }
@@ -331,7 +334,10 @@ void LaunchControl::readAcks() {
             e.epoch = ack.epoch;
             if (ack.scene != 0)
                 e.scene = model::Id{model::Kind::Scene, static_cast<std::uint32_t>(ack.scene)};
-            log_.add(e, {.key = ack.key, .slot = ack.slot, .generation = ack.slotGeneration});
+            log_.add(e, {.key = ack.key,
+                         .slot = ack.slot,
+                         .generation = ack.slotGeneration,
+                         .tempo = ack.tempo});
         }
     }
     if (!added) return;
@@ -511,7 +517,7 @@ void LaunchControl::judgeAckDrops() {
 
 std::optional<LaunchPlaced> LaunchControl::immediateReturn(model::Id track) const {
     const LaunchRequest back{track, LaunchLogEntry::Action::Arrangement, {}, {}};
-    const auto placed = placer_.place(std::span(&back, 1), model::LaunchQuantize::None);
+    const auto placed = placer_.place(std::span(&back, 1), model::LaunchQuantize::None, 0);
     if (!placed) return std::nullopt;
     return *placed;
 }
@@ -774,7 +780,7 @@ void LaunchControl::placeForRelocation(std::uint64_t epoch, std::int64_t pos) {
             requests.push_back(s.request);
         }
         if (slots.empty()) continue;
-        const auto placed = placer_.place(requests, slots.front()->quantize);
+        const auto placed = placer_.place(requests, slots.front()->quantize, besideBars(epoch));
         for (LaunchSlot* s : slots) {
             if (!placed) {  // placed again later, by the usual rule
                 s->cancelAgain();
@@ -859,6 +865,25 @@ void LaunchControl::voidFrom(std::int64_t stream) {
     }
 }
 
+void LaunchControl::voidMoved(const LaunchRetime& retime, const Plan& plan) {
+    const std::uint64_t epoch = playback_.epoch();
+    for (LaunchSlot& s : queue_.slots()) {
+        const std::uint64_t st = s.state.load(std::memory_order_acquire);
+        if (LaunchSlot::undecided(st) && s.epoch.load() == epoch &&
+            s.quantize != model::LaunchQuantize::None &&
+            !(plan.rateEnabled && s.target.load() < plan.handAt) &&
+            retime.sampleOf(s.anchorBeat.load() + retime.shift()) != s.anchorSample.load())
+            (void)voidSlot(s, st);
+    }
+}
+
+double LaunchControl::besideBars(std::uint64_t epoch) const {
+    if (log_.retimes().empty()) return 0;
+    for (const auto& [track, i] : log_.newest())
+        if (log_[i].action == LaunchLogEntry::Action::Clip) return log_.shiftIn(epoch, i);
+    return 0;
+}
+
 void LaunchControl::scalarMoved(double scalar, std::int64_t device) {
     rateControls_.scalar = scalar;
     if (const auto origin = placer_.deviceOrigin(playback_.epoch())) voidFrom(device - *origin);
@@ -911,8 +936,29 @@ const LaunchLogEntry* LaunchControl::newestHeard(model::Id track, std::int64_t p
     return nullptr;
 }
 
-std::int64_t LaunchControl::anchorIn(std::uint64_t epoch, const LaunchLogEntry& e) const {
-    return log_.playedIn(epoch, static_cast<std::size_t>(&e - log_.entries().data())).anchorSample;
+LaunchLogEntry LaunchControl::playedIn(std::uint64_t epoch, const LaunchLogEntry& e) const {
+    return log_.playedIn(epoch, static_cast<std::size_t>(&e - log_.entries().data()));
+}
+
+bool LaunchControl::movedBy(const LaunchRetime& retime) {
+    const auto moves = [&](std::int64_t sample, double beat) {
+        return retime.sampleOf(beat) != sample;
+    };
+    readAcks();
+    for (const LaunchPending& p : pending())
+        if (moves(p.placed.anchorSample, p.placed.anchorBeat)) return true;
+    // Notes are read by the beat, and audio at its own speed plays on: only audio that was
+    // stretched is read by a sample that the tempo has moved.
+    const model::Session* session = playback_.session();
+    for (const auto& [track, newest] : log_.newest()) {
+        const LaunchLogEntry* heard = playing(track);
+        if (!heard || heard->action != LaunchLogEntry::Action::Clip || !session) continue;
+        const auto* clip = session->clips.find(heard->clip);
+        if (!clip || clip->kind != model::ClipKind::Audio || retime.playsOn(heard->clip)) continue;
+        const LaunchLogEntry e = playedIn(playback_.epoch(), *heard);
+        if (moves(e.anchorSample, e.anchorBeat)) return true;
+    }
+    return false;
 }
 
 const LaunchLogEntry* LaunchControl::playing(model::Id track) const {
@@ -936,7 +982,7 @@ std::vector<LaunchControl::Start> LaunchControl::startsWith(model::Id track,
                 break;
             }
     if (const LaunchLogEntry* now = playing(track); now && now->action == Action::Clip)
-        out.push_back({now->clip, anchorIn(playback_.epoch() + 1, *now), before});
+        out.push_back({now->clip, playedIn(playback_.epoch() + 1, *now).anchorSample, before});
     return out;
 }
 
@@ -969,8 +1015,9 @@ std::vector<TrackLaunch> LaunchControl::state() const {
             const ClipPlayer& pl = n.players[static_cast<std::size_t>(playing)];
             tl.clip = heard->clip;
             tl.plays = TrackLaunch::Plays::Clip;
-            const double since = pl.midi ? beat - heard->anchorBeat
-                                         : double(t.sample - anchorIn(epoch, *heard)) / rate;
+            const double since =
+                pl.midi ? beat - playedIn(epoch, *heard).anchorBeat
+                        : double(t.sample - playedIn(epoch, *heard).anchorSample) / rate;
             const double period = pl.midi ? pl.periodBeats : double(pl.periodFrames) / rate;
             if (pl.once && (since < 0 || since >= period))
                 tl.plays = TrackLaunch::Plays::Held;

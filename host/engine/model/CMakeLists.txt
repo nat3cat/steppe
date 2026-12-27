@@ -27,6 +27,7 @@ supple_add_library(model
     src/rack_schemas.cpp
     src/recordings.cpp
     src/render_settings.cpp
+    src/replayed_places.cpp
     src/replayed_values.cpp
     src/replayed_warps.cpp
     src/schemas.cpp
@@ -36,9 +37,11 @@ supple_add_library(model
     src/session_edits.cpp
     src/session_queries.cpp
     src/stretched_together.cpp
+    src/step_result.cpp
     src/strips.cpp
     src/take_copy.cpp
     src/take_owner.cpp
+    src/take_sound.cpp
     src/tempo_follow.cpp
     src/version_objects.cpp
     src/versions.cpp

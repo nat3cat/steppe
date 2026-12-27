@@ -16,6 +16,7 @@
 #include <mutex>
 #include <thread>
 
+#include "gui_fixture.h"
 #include "plugins/plugin_windows.h"
 #include "supple/base/environment.h"
 #include "supple/cmd/bus.h"
@@ -405,6 +406,45 @@ TEST_CASE("an editor follows its effect onto a replacement instance (needs a dis
     }
     run("engine.stop", json::Value::object());
     std::filesystem::remove_all(options.workdir);
+}
+
+TEST_CASE("the editor of a frozen channel's rack is closed, and is not opened") {
+    const bool display = displayTestsEnabled();  // without one, only what is refused
+    auto platform = requireValue(gui::Platform::start(display ? gui::Platform::Driver::Native
+                                                              : gui::Platform::Driver::Offscreen));
+    gui::test::ScratchDir scratch("frozen-editor");
+    engine::AppOptions options;
+    options.workdir = scratch.path;
+    options.pluginPath = {std::filesystem::path(FIXTURE_CLAP_PATH)};
+    options.identity = host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"};
+    auto app = requireValue(engine::EngineApp::create(options));
+    auto registry = engine::engineCommands();
+    cmd::Dispatcher dispatcher(registry, *app);
+    app->attachCommands(dispatcher);
+    const auto run = [&](const char* command, const char* args) {
+        return requireValue(
+            dispatcher.execute({command, requireValue(json::parse(args)), cmd::Origin::gui()}));
+    };
+    run("track.add", "{}");
+    run("item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:w"})");
+    run("rack.add", R"({"track":"tr_1"})");
+    run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.edge"})");
+    run("cable.add", R"({"from":"mo_2.out_l","to":"mo_1.l"})");
+    const model::Id fx{model::Kind::Fx, 1};
+    gui::PluginWindows windows(*platform, *app, [] {});
+    if (display) {
+        REQUIRE(windows.open(fx));
+        (void)windows.service();
+        CHECK(windows.isOpen(fx));
+    }
+    run("track.freeze", R"({"track":"tr_1"})");
+    (void)windows.service();
+    CHECK(windows.count() == 0);
+    CHECK(requireError(windows.open(fx)).code == "track.frozen");
+    CHECK(windows.count() == 0);
+    run("track.unfreeze", R"({"track":"tr_1"})");
+    if (display) CHECK(windows.open(fx));
+    windows.closeAll();
 }
 
 TEST_CASE("turning away from an editor or closing it keeps what changed (needs a display)") {

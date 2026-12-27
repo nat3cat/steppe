@@ -170,6 +170,12 @@ json::Value versionJson(const Version& v, const Session& main) {
             auto step = json::Value::object({{"command", i.command}, {"args", i.args}});
             if (i.joined) step["joined"] = true;
             if (i.minor) step["minor"] = *i.minor;
+            if (i.edit) {
+                json::Value edit = json::Value::array();
+                edit.push_back(i.edit->version);
+                edit.push_back(i.edit->created);
+                step["edit"] = std::move(edit);
+            }
             list.push_back(std::move(step));
         }
         e["invocations"] = std::move(list);
@@ -380,6 +386,16 @@ Result<Version> versionFrom(const json::Value& e, std::uint64_t id, int minor, c
             // An older file doesn't tell a batch from the moves of one gesture, which come to
             // the same in one transaction as in several.
             step.joined = joined ? joined->asBool() : i > 0 && minor < 32 && !v.squashedSteps;
+            if (const auto* edit = inv.find("edit")) {
+                const std::string where = "/invocations/" + std::to_string(i) + "/edit";
+                if (!edit->isArray() || edit->size() != 2)
+                    return r.fail("expected [version, created]", where);
+                auto first = unsignedAt(edit->at(0), r.base + where + "/0");
+                auto count = unsignedAt(edit->at(1), r.base + where + "/1");
+                if (!first) return std::move(first).error();
+                if (!count) return std::move(count).error();
+                step.edit = {*first, *count};
+            }
             if (check)
                 if (Status allowed = check(step); !allowed)
                     return Error("history.command", allowed.error().message,
@@ -660,6 +676,8 @@ json::Value projectFileToJsonImpl(const VersionStore& store, bool history,
         dropUnusedStates(alone);
         return projectToJson(alone);
     }
+    // A step that took over earlier ones has the states that those name: the file has main's here.
+    head = saved.versions.at(main.head).session;
     json::Value doc = projectToJson(*head);
     auto section =
         json::Value::object({{"current", saved.current},
@@ -695,6 +713,9 @@ namespace {
 Result<OpenedProject> readProjectFile(json::Value doc, std::vector<schema::Warning>* warnings,
                                       const InvocationCheck& check) {
     if (!doc.isObject()) return Error("project.type", "a project is a JSON object");
+    const auto written = detail::documentMinor(doc);
+    if (!written) return written.error();
+    const auto minor = *written < kProjectMinor ? std::optional(*written) : std::nullopt;
     std::optional<json::Value> section;
     if (auto* found = doc.asObject().find(kSection)) {
         section = std::move(*found);
@@ -715,7 +736,7 @@ Result<OpenedProject> readProjectFile(json::Value doc, std::vector<schema::Warni
     auto main = section ? detail::ProjectReader(doc).decode(warnings, &raw)
                         : detail::ProjectReader(std::move(doc)).decode(warnings);
     if (!main) return std::move(main).error();
-    if (!section) return OpenedProject{VersionStore(std::move(*main)), through, std::nullopt};
+    if (!section) return OpenedProject{VersionStore(std::move(*main)), through, {}, minor};
     Result<VersionStore> restored = Error("history.saved", "not restored");
     try {
         restored = restoreBranches(doc, *section, *main, raw, warnings, check);
@@ -725,8 +746,9 @@ Result<OpenedProject> readProjectFile(json::Value doc, std::vector<schema::Warni
                          "main opens alone");
     }
     if (!restored)
-        return OpenedProject{VersionStore(std::move(*main)), through, std::move(restored).error()};
-    return OpenedProject{std::move(*restored), through, std::nullopt};
+        return OpenedProject{VersionStore(std::move(*main)), through, std::move(restored).error(),
+                             minor};
+    return OpenedProject{std::move(*restored), through, {}, minor};
 }
 
 }  // namespace

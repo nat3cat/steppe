@@ -216,9 +216,8 @@ TEST_CASE("a file dropped beside the lanes goes to the playhead, on the strip it
     a.exec("track.add", R"({"name":"Keys"})");
     a.exec("track.add", R"({"name":"Bass"})");
     a->actions.run("ui.mixer");
-    // No device runs: the playhead is the window's own, at beat 4 at 120 BPM.
     const auto drop = [&](const char* name, ui::Point at) {
-        a->arrange().setPlayhead(2);
+        a.exec("transport.seek", R"({"beat":4})");
         a.drop({a.file(name)}, at);
     };
     a.frame();

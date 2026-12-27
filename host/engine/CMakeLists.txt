@@ -64,6 +64,7 @@ supple_add_library(engine
     src/commands/param_ref.cpp
     src/devices/audition_commands.cpp
     src/devices/audition_output.cpp
+    src/devices/backend.cpp
     src/devices/backend_midi.cpp
     src/devices/device_commands.cpp
     src/devices/dummy_backend.cpp
@@ -86,6 +87,7 @@ supple_add_library(engine
     src/items/recording_link_commands.cpp
     src/items/take_bake_command.cpp
     src/items/take_commands.cpp
+    src/items/take_curves.cpp
     src/items/take_hits_commands.cpp
     src/items/take_stretch_commands.cpp
     src/items/transients.cpp
@@ -101,6 +103,7 @@ supple_add_library(engine
     src/launcher/clip_player_carry.cpp
     src/launcher/clip_player_midi.cpp
     src/launcher/follow_tables.cpp
+    src/launcher/capture_tempo.cpp
     src/launcher/launch_capture.cpp
     src/launcher/launch_commands.cpp
     src/launcher/launch_commit.cpp
@@ -108,6 +111,7 @@ supple_add_library(engine
     src/launcher/launch_log.cpp
     src/launcher/launch_place.cpp
     src/launcher/launch_queue.cpp
+    src/launcher/launch_retime.cpp
     src/launcher/launch_refusals.cpp
     src/launcher/launcher_args.cpp
     src/launcher/performance_controls.cpp
@@ -121,6 +125,7 @@ supple_add_library(engine
     src/midi/hardware_midi.cpp
     src/midi/learn_commands.cpp
     src/midi/item_controls.cpp
+    src/midi/item_edges.cpp
     src/midi/midi_bus.cpp
     src/midi/midi_commands.cpp
     src/midi/midi_context.cpp
@@ -168,6 +173,8 @@ supple_add_library(engine
     src/playback/buffer_pool.cpp
     src/playback/chase.cpp
     src/playback/engine.cpp
+    src/playback/item_change.cpp
+    src/playback/route_change.cpp
     src/playback/meters.cpp
     src/playback/metronome.cpp
     src/playback/mix_runtime.cpp
@@ -379,9 +386,12 @@ set(_engine_test_sources
   tests/edits/test_context_commands.cpp
   tests/edits/test_groups.cpp
   tests/edits/test_item_edits.cpp
+  tests/edits/test_merged_imports.cpp
   tests/edits/test_merged_steps.cpp
   tests/edits/test_quantize_hits.cpp
   tests/edits/test_take_copy.cpp
+  tests/edits/test_take_lanes.cpp
+  tests/edits/test_taken_steps.cpp
   tests/edits/test_tempo_follow.cpp
   tests/edits/test_track_commands.cpp
   tests/edits/test_track_duplicate.cpp
@@ -436,6 +446,7 @@ set(_engine_test_sources
   tests/midi/test_midi_turns.cpp
   tests/midi/test_midi_word_routes.cpp
   tests/midi/test_midi_words.cpp
+  tests/midi/test_older_items.cpp
   tests/midi/test_take_instrument.cpp
   tests/midi/test_turn_playback.cpp
   tests/midi/test_turn_routes.cpp
@@ -467,11 +478,13 @@ set(_engine_test_sources
   tests/music/test_music_voice_file.cpp
   tests/music/test_music_voice_revision.cpp
   tests/music/test_music_word_edit.cpp
+  tests/playback/test_channel_links.cpp
   tests/playback/test_chase.cpp
   tests/playback/test_compensated_loop.cpp
   tests/playback/test_dsp.cpp
   tests/playback/test_edited_controllers.cpp
   tests/playback/test_instrument_joins.cpp
+  tests/playback/test_item_change.cpp
   tests/playback/test_item_edges.cpp
   tests/playback/test_meters.cpp
   tests/playback/test_muted_sends.cpp
@@ -479,8 +492,10 @@ set(_engine_test_sources
   tests/playback/test_pdc.cpp
   tests/playback/test_plan_dump.cpp
   tests/playback/test_playrate.cpp
+  tests/playback/test_routing_change.cpp
   tests/playback/test_stage_levels.cpp
   tests/playback/test_strips.cpp
+  tests/playback/test_taps.cpp
   tests/plugins/bridge_patience.cpp
   tests/plugins/test_app_plugin_edits.cpp
   tests/plugins/test_bridge_engine.cpp
@@ -497,6 +512,7 @@ set(_engine_test_sources
   tests/plugins/test_plugin_outputs.cpp
   tests/plugins/test_plugin_presets.cpp
   tests/plugins/test_preset_store.cpp
+  tests/plugins/test_resting_plugins.cpp
   tests/plugins/test_suspects.cpp
   tests/plugins/test_take_channels.cpp
   tests/plugins/test_wide_oversampling.cpp
@@ -555,6 +571,7 @@ set(_engine_test_sources
   tests/realtime/test_realtime_start.cpp
   tests/realtime/test_realtime_threaded.cpp
   tests/realtime/test_realtime_threads.cpp
+  tests/realtime/test_realtime_told.cpp
   tests/realtime/test_realtime_transport.cpp
   tests/realtime/test_realtime_wakes.cpp
   tests/recording/test_heard_passes.cpp

@@ -3,6 +3,7 @@
 #include "rack/rack_compile.h"
 
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <map>
@@ -42,6 +43,7 @@ class RackCompiler {
         for (const auto& e : s_.cables) addCable(e.id, *e.value);
         pinPlugins();
         for (const auto& e : s_.envelopes) addEnvelope(e.id, *e.value);
+        for (const Id out : r_->outIds) r_->outPatches.push_back(patchAhead(modules_.at(out)));
         std::string error;
         r_->schedule = rack::Schedule::build(std::move(patch_), &error);
         if (!r_->schedule)
@@ -65,6 +67,7 @@ class RackCompiler {
     void addPluginCable(Id id, const model::Cable& c, int from);
     void pinPlugins();
     std::optional<int> outputOf(Id cable, const model::Cable& c, int from);
+    std::uint64_t patchAhead(int module) const;
     const json::Value* semanticSchema(host::Instance& plugin);
     void addEnvelope(Id id, const model::Envelope& env);
 
@@ -246,7 +249,7 @@ void RackCompiler::pinPlugins() {
         const int module = owner.module;
         const auto cableAt = [&](int input) {
             return std::ranges::any_of(patch_.cables, [&](const auto& c) {
-                return c.to == module && !c.param && c.index == input;
+                return c.to == module && !c.param && !c.own && c.index == input;
             });
         };
         const bool in = cableAt(kMoreInput);
@@ -280,6 +283,39 @@ void RackCompiler::pinPlugins() {
     }
 }
 
+// What `module` plays from, as one number: another one, for a patch that is edited there
+// (RackNode::outPatches).
+std::uint64_t RackCompiler::patchAhead(int module) const {
+    std::vector<bool> heard(patch_.modules.size());
+    heard[static_cast<std::size_t>(module)] = true;
+    for (bool more = true; more;) {
+        more = false;
+        for (const rack::Patch::Cable& c : patch_.cables)
+            if (heard[static_cast<std::size_t>(c.to)] && !heard[static_cast<std::size_t>(c.from)])
+                heard[static_cast<std::size_t>(c.from)] = more = true;
+    }
+    std::uint64_t number = 0xcbf29ce484222325ULL;
+    const auto add = [&](std::uint64_t x) {
+        number = (number ^ x) * 0x100000001b3ULL;
+        number ^= number >> 29;
+    };
+    for (std::size_t m = 0; m < heard.size(); ++m)
+        if (heard[m]) {
+            const rack::Patch::Module& at = patch_.modules[m];
+            add(at.id);
+            add(at.bypass);
+            add(std::uint64_t{reinterpret_cast<std::uintptr_t>(at.instance)});
+        }
+    for (const rack::Patch::Cable& c : patch_.cables)
+        if (heard[static_cast<std::size_t>(c.to)]) {
+            for (const int x : {c.from, c.to}) add(patch_.modules[static_cast<std::size_t>(x)].id);
+            for (const int x : {c.output, c.index, int{c.param}, int{c.own}})
+                add(static_cast<std::uint64_t>(x));
+            add(std::bit_cast<std::uint64_t>(double(c.amount)));
+        }
+    return number;
+}
+
 const json::Value* RackCompiler::semanticSchema(host::Instance& plugin) {
     const auto [at, added] = schemas_.try_emplace(&plugin);
     if (added && plugin.info().semantic)
@@ -287,7 +323,7 @@ const json::Value* RackCompiler::semanticSchema(host::Instance& plugin) {
     return at->second ? &*at->second : nullptr;
 }
 
-// Into a parameter of a plugin module's plug-in: one of its modulation slots.
+// Into a parameter of a plugin module's plug-in, which the module moves itself.
 void RackCompiler::addPluginCable(Id id, const model::Cable& c, int from) {
     const auto owner = pluginOfFx_.find(c.to.object);
     if (owner == pluginOfFx_.end()) return;
@@ -301,10 +337,14 @@ void RackCompiler::addPluginCable(Id id, const model::Cable& c, int from) {
                                          Ambiguity::First, plugin->info().name);
     if (!target)
         return warn(id, c.to.str() + ": " + target.error().message + "; the cable is not heard");
-    if (b.modCount >= kPluginMods)
-        return warn(id, c.to.object.str() + " takes at most " + std::to_string(kPluginMods) +
+    if (b.mods.size() >= kPluginCables)
+        return warn(id, c.to.object.str() + " takes at most " + std::to_string(kPluginCables) +
                             " cables into its parameters; the cable is not heard");
-    const int slot = b.modCount++;
+    if (!b.targets) b.module->giveTargets(*plugin, b);
+    const auto& ids = b.targets->ids;
+    const auto at = std::lower_bound(ids.begin(), ids.end(), target->param);
+    if (at == ids.end() || *at != target->param) return;  // it was one of the plug-in's
+    const int place = static_cast<int>(at - ids.begin());
     const auto& params = plugin->params();
     const bool perNote =
         !target->envelope &&
@@ -313,8 +353,10 @@ void RackCompiler::addPluginCable(Id id, const model::Cable& c, int from) {
                    (info.flags & CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID) != 0;
         });
     // Its lane is there once the plan is prepared (bindModulation).
-    b.mods[static_cast<std::size_t>(slot)] = {slot,    target->param,    target->scale,
-                                              perNote, target->envelope, id};
+    if (!target->envelope && std::ranges::find(b.order, place) == b.order.end()) {
+        b.order.push_back(place);
+        b.perNote += perNote;
+    }
     const double amount = c.amount.value_or(0.5);
     char digits[32];
     const auto [end, ec] = std::to_chars(digits, digits + sizeof digits, amount);
@@ -324,10 +366,11 @@ void RackCompiler::addPluginCable(Id id, const model::Cable& c, int from) {
     cable.from = from;
     cable.output = *output;
     cable.to = owner->second.module;
-    cable.param = true;
-    cable.index = slot;
+    cable.own = true;
+    cable.index = static_cast<int>(b.mods.size());
     cable.amount = amount;
     patch_.cables.push_back(cable);
+    b.mods.push_back({target->param, place, target->scale, perNote, target->envelope, id});
 }
 
 // A module knob's envelope (rack.md#in-the-mixer), positioned in prepareRack.
@@ -370,13 +413,15 @@ namespace {
 
 // Room for every grid block's notes and parameter events of a plugin module.
 // Past what is counted here, voices' values wait for the next grid point.
-std::size_t moduleEventRoom(const Plan& p, const Stage& stage) {
-    constexpr std::size_t channels = rack::kChannels, mods = kPluginMods;
-    std::size_t need = 4 * channels * rack::kGrid + 1 + 2 * mods;
+std::size_t moduleEventRoom(const Plan& p, const PluginBinding& b, const Stage& stage) {
+    constexpr std::size_t channels = rack::kChannels;
     // Per voice (music-racks.md#play-a-voice-note-by-note): every voice's tuning, pressure and
     // amounts at a grid point and again at as many note-ons, and the room
-    // PluginModule::sendVoice keeps for notes.
-    need += 2 * channels * (2 + mods) + 2 * channels + 1;
+    // PluginModule::sendVoice keeps for notes and for the whole plug-in's amounts.
+    const std::size_t values =
+        3 * b.order.size() + 2 * channels * (2 + b.perNote) + 2 * channels + 1;
+    std::size_t need = 4 * channels * rack::kGrid + 1 +
+                       std::min<std::size_t>(values, host::Instance::kBridgeBlockEvents);
     for (const ParamLane& lane : stage.lanes) need += laneEventRoom(p, lane, rack::kGrid);
     return need;
 }
@@ -417,8 +462,12 @@ void prepareRack(Plan& p, Node& n, const Session& s) {
         st.inputLatency = n.timelineShift + st.before;
         for (ParamLane& lane : st.lanes) lane.curve.shift(st.inputLatency);
         st.levels.eachCurve([&](Automation& a) { a.shift(st.inputLatency + st.latency); });
-        st.blockEvents.reserve(moduleEventRoom(p, st));
     }
+    for (const PluginBinding& b : r.plugins)
+        if (b.stage >= 0) {
+            Stage& st = n.rackStages[static_cast<std::size_t>(b.stage)];
+            st.blockEvents.reserve(moduleEventRoom(p, b, st));
+        }
     // The Mod Out inputs a modulation route reads (ADR-0096).
     r.modValues.assign(r.modOuts.size() * rack::host::kModOutInputs, {});
     r.modHeld.assign(r.modValues.size(), 0.0);

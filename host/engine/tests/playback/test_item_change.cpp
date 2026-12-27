@@ -1,0 +1,488 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Edits of the audio that sounds under the playhead: no click, and none of it where the sound
+// stays.
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <numbers>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "playback/playing_rig.h"
+
+using namespace playing_rig;
+
+TEST_CASE("an edit of the audio under the playhead makes no step" * doctest::description("rt")) {
+    using Steps = std::vector<std::pair<const char*, const char*>>;
+    using Sound = std::function<double(double)>;
+    struct Edit {
+        const char* name;
+        Steps before, edit;
+        Sound from, to;  // what is heard at a second of the song
+    };
+    const Sound silent = [](double) { return 0.; };
+    const Edit edits[] = {
+        {"muted", {}, {{"item.set", R"({"item": "it_1", "mute": true})"}}, wave, silent},
+        {"heard again",
+         {{"item.set", R"({"item": "it_1", "mute": true})"}},
+         {{"item.set", R"({"item": "it_1", "mute": false})"}},
+         silent,
+         wave},
+        {"removed", {}, {{"item.remove", R"({"item": "it_1"})"}}, wave, silent},
+        {"brought back",
+         {{"item.remove", R"({"item": "it_1"})"}},
+         {{"history.undo", "{}"}},
+         silent,
+         wave},
+        {"louder",
+         {},
+         {{"item.set", R"({"item": "it_1", "gain_db": 6})"}},
+         wave,
+         [](double at) { return wave(at) * std::pow(10, 6 / 20.); }},
+        {"moved in time",
+         {},
+         {{"item.move", R"({"item": "it_1", "position": 1.6})"}},
+         wave,
+         [](double at) { return wave(at - 0.8); }},
+        {"moved to another track",
+         {},
+         {{"item.move", R"({"item": "it_1", "track": "tr_2"})"}},
+         wave,
+         wave},
+        {"slipped",
+         {},
+         {{"take.set", R"({"take": "tk_1", "start_offset": 1})"}},
+         wave,
+         [](double at) { return wave(at + 1); }},
+        {"removed from the master",
+         {{"item.move", R"({"item": "it_1", "track": "tr_0"})"}},
+         {{"item.remove", R"({"item": "it_1"})"}},
+         wave,
+         silent},
+        {"moved onto the master",
+         {},
+         {{"item.move", R"({"item": "it_1", "track": "tr_0"})"}},
+         wave,
+         wave},
+        {"doubled on a new track",
+         {},
+         {{"track.duplicate", R"({"tracks": ["tr_1"]})"}},
+         wave,
+         [](double at) { return 2 * wave(at); }},
+    };
+    enum { Plain, Plugins, Varispeed } way = Plain;
+    SUBCASE("as it is") {}
+    SUBCASE("through its own plug-ins") { way = Plugins; }
+    SUBCASE("at another playrate") { way = Varispeed; }
+    const double rate = way == Varispeed ? 0.8 : 1;
+    for (const EngineOptions& options : kExecutors)
+        for (const Edit& edit : edits) {
+            INFO(std::string(edit.name)
+                 << ", anticipative " << options.anticipative << ", workers " << options.workers);
+            Playing f;
+            f.run("track.add", "{}");
+            f.run("track.add", "{}");
+            f.add("tr_1", 0);
+            if (way == Plugins) f.run("fx.add", R"({"take": "tk_1", "plugin": "Test Gain"})");
+            if (way == Varispeed)
+                f.run("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": false})");
+            for (const auto& [name, args] : edit.before) f.run(name, args);
+            f.play(options);
+            f.to(kSecond);
+            for (const auto& [name, args] : edit.edit) f.run(name, args);
+            f.settle();
+            f.to(kSecond * 3 / 2);
+            const auto out = f.stop();
+            REQUIRE(out.size() >= std::size_t(kSecond * 3 / 2));
+            const auto at = [&](std::int64_t i) { return double(i) / kSecond * rate; };
+            const auto off = [&](std::int64_t i, const Sound& sound) {
+                return std::fabs(double(out[std::size_t(i)]) - sound(at(i)));
+            };
+            CHECK(off(kSecond - 1, edit.from) < 1e-3);
+            // An edit is heard behind what is rendered already.
+            CHECK(off(kSecond * 3 / 2 - 1, edit.to) < 1e-3);
+            float step = 0;
+            double beside = 0;
+            for (std::int64_t i = kSecond / 2; i < kSecond * 3 / 2; ++i) {
+                step = std::max(step, std::fabs(out[std::size_t(i)] - out[std::size_t(i - 1)]));
+                const auto [low, high] = std::minmax({edit.from(at(i)), edit.to(at(i))});
+                beside = std::max({beside, low - double(out[std::size_t(i)]),
+                                   double(out[std::size_t(i)]) - high});
+            }
+            CHECK(step < 0.5 * 1.6 / 144);  // 3 ms
+            CHECK(beside < 1e-3);           // no dip on the way
+        }
+}
+
+TEST_CASE("an edit of a launched clip that plays makes no step" * doctest::description("rt")) {
+    struct Edit {
+        const char *command, *args;
+        double (*to)(double);
+        bool withFx = false;  // on its take
+    };
+    const Edit edits[] = {
+        {"clip.remove", R"({"clip": "cl_1"})", [](double) { return 0.; }},
+        {"clip.remove", R"({"clip": "cl_1"})", [](double) { return 0.; }, true},
+        {"clip.set", R"({"clip": "cl_1", "gain_db": -12})",
+         [](double at) { return wave(at) * std::pow(10, -12 / 20.); }},
+        {"clip.set", R"({"clip": "cl_1", "mute": true})", [](double) { return 0.; }},
+        {"take.set", R"({"take": "tk_1", "start_offset": 1})",
+         [](double at) { return wave(at + 1); }},
+        {"clip.set", R"({"clip": "cl_1", "name": "Voice"})", wave},
+    };
+    for (const EngineOptions& options : kExecutors)
+        for (const Edit& edit : edits) {
+            INFO(std::string(edit.command)
+                 << " " << std::string(edit.args) << ", plug-in " << edit.withFx
+                 << ", anticipative " << options.anticipative);
+            Playing f;
+            f.run("track.add", "{}");
+            f.run("scene.add", "{}");
+            auto clip = j(R"({"track": "tr_1", "scene": "sc_1"})");
+            clip["audio_file"] = f.file("wave.wav", wave);
+            f.run("clip.add", clip);
+            f.run("clip.set", R"({"clip": "cl_1", "quantize": "none"})");
+            if (edit.withFx)
+                f.run("fx.add", R"({"take": "tk_1", "plugin": "com.suppleaudio.test.gain"})");
+            f.play(options);
+            f.run("transport.seek", R"({"beat": 0})");
+            f.run("launch.clip", R"({"clip": "cl_1"})");
+            f.to(kSecond);
+            f.run(edit.command, edit.args);
+            f.settle();
+            f.to(kSecond * 3 / 2);
+            const auto out = f.stop();
+            // It began where the launch was in time.
+            const auto began = std::ranges::find_if(out, [](float x) { return x != 0; });
+            const auto off = [&](std::int64_t i, double (*sound)(double)) {
+                const auto into = double(i - (began - out.begin())) / kSecond;
+                return std::fabs(double(out.at(std::size_t(i))) - sound(into));
+            };
+            CHECK(off(kSecond - 1, wave) < 1e-3);
+            CHECK(off(kSecond * 3 / 2 - 1, edit.to) < 1e-3);
+            float step = 0;
+            for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                step = std::max(step, std::fabs(out[i] - out[i - 1]));
+            CHECK(step < 0.5 * 1.6 / 144);
+        }
+}
+
+TEST_CASE("an edit that leaves the audio under the playhead alone is not heard" *
+          doctest::description("rt")) {
+    for (const bool plugins : {false, true})
+        for (const EngineOptions& options : kExecutors) {
+            INFO("plug-ins " << plugins << ", anticipative " << options.anticipative << ", workers "
+                             << options.workers);
+            std::vector<float> heard[2];
+            for (const bool edited : {false, true}) {
+                Playing f;
+                f.run("track.add", "{}");
+                f.add("tr_1", 0);
+                f.add("tr_1", 0.5, other, "other.wav");
+                f.run("take.add", R"({"item": "it_1", "from": "tk_1"})");
+                if (plugins) f.run("fx.add", R"({"take": "tk_1", "plugin": "Test Gain"})");
+                f.play(options);
+                f.to(kSecond / 2);
+                const std::pair<const char*, const char*> edits[] = {
+                    {"item.set", R"({"item": "it_1", "name": "Voice"})"},
+                    {"item.split", R"({"item": "it_1", "at": 6})"},
+                    {"item.split", R"({"item": "it_2", "at": 0.9})"},
+                    {"history.undo", "{}"},
+                    {"item.duplicate", R"({"item": "it_2", "to": 20})"},
+                    {"item.set", R"({"item": "it_2", "fade_out": 0.5})"},
+                    {"track.set", R"({"track": "tr_1", "name": "Voices"})"},
+                };
+                std::int64_t at = kSecond / 2;
+                for (const auto& [name, args] : edits) {
+                    if (edited) {
+                        f.run(name, args);
+                        f.settle();
+                    }
+                    f.to(at += kSecond / 5);
+                }
+                heard[edited] = f.stop();
+            }
+            REQUIRE(heard[0].size() >= std::size_t(kSecond * 3 / 2));
+            CHECK((heard[0] == heard[1]));  // too long to print
+        }
+}
+
+TEST_CASE("an item that begins just where a new plan does begins as it is") {
+    for (const EngineOptions& options : kExecutors) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        std::vector<float> heard[2];
+        for (const bool late : {false, true}) {
+            Playing f;
+            f.run("track.add", "{}");
+            if (!late) f.add("tr_1", 2);
+            f.play(options);
+            f.to(options.anticipative ? kSecond / 2 : kSecond);
+            if (late) {
+                f.add("tr_1", 2);
+                f.settle();
+            }
+            f.to(kSecond * 3 / 2);
+            heard[late] = f.stop();
+        }
+        CHECK(std::fabs(heard[0].at(std::size_t(kSecond)) - 0.25f) < 1e-3f);
+        CHECK((heard[0] == heard[1]));
+    }
+}
+
+TEST_CASE("notes that sound through their take's instrument are taken away without a step" *
+          doctest::description("rt")) {
+    for (const EngineOptions& options : kExecutors)
+        for (const auto& [command, args] :
+             {std::pair("item.remove", R"({"item": "it_1"})"),
+              std::pair("item.set", R"({"item": "it_1", "mute": true})")}) {
+            INFO(std::string(command) << ", anticipative " << options.anticipative);
+            Playing f;
+            f.run("track.add", "{}");
+            f.run("item.add", R"({"track": "tr_1", "position": 0, "length": 4,
+                                  "notation": "1: C4:w"})");
+            f.run("fx.add", R"({"take": "tk_1", "plugin": "Test MIDI State"})");
+            f.play(options);
+            f.to(kSecond);
+            f.run(command, args);
+            f.settle();
+            f.to(kSecond * 3 / 2);
+            const auto out = f.stop();
+            const float held = std::fabs(out.at(std::size_t(kSecond - 1)));
+            REQUIRE(held > 0);
+            CHECK(out.at(std::size_t(kSecond * 3 / 2 - 1)) == 0.f);
+            float step = 0;
+            for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                step = std::max(step, std::fabs(out[i] - out[i - 1]));
+            CHECK(step < held * 1.6f / 144);
+        }
+}
+
+TEST_CASE("the items of a recording master stop and begin around its punch range without a step" *
+          doctest::description("rt")) {
+    for (const EngineOptions& options : kExecutors) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        Playing f;
+        f.add("tr_0", 0);
+        f.run("track.set", R"({"track": "tr_0", "armed": true})");
+        f.run("transport.punch", R"({"start_seconds": 0.8, "end_seconds": 1.2, "enabled": true})");
+        f.play(options);
+        f.run("transport.stop");
+        const auto began = f.backend.cycles() * kBlock;
+        f.run("transport.record");
+        f.to(began + kSecond * 3 / 2);
+        f.run("transport.stop");
+        const auto out = f.stop();
+        const auto at = [&](double second) {
+            return double(out.at(std::size_t(began + std::llround(second * kSecond))));
+        };
+        CHECK(std::fabs(at(0.79) - wave(0.79)) < 1e-3);
+        CHECK(at(0.8) == 0);
+        CHECK(at(1) == 0);
+        CHECK(at(1.1999) == 0);
+        CHECK(std::fabs(at(1.21) - wave(1.21)) < 1e-3);
+        float step = 0;
+        for (auto i = std::size_t(began + kSecond / 2); i < std::size_t(began + kSecond * 7 / 5);
+             ++i)
+            step = std::max(step, std::fabs(out[i] - out[i - 1]));
+        CHECK(step < 0.5 * 1.6 / 144);
+    }
+}
+
+TEST_CASE("an edit of one of many items that sound at once makes no step" *
+          doctest::description("rt")) {
+    for (const EngineOptions& options : kExecutors)
+        for (const bool heard : {true, false}) {
+            INFO("anticipative " << options.anticipative << ", workers " << options.workers
+                                 << (heard ? ", muted" : ", renamed"));
+            std::vector<float> outs[2];
+            for (const bool edited : {false, true}) {
+                Playing f;
+                f.run("track.add", "{}");
+                f.add("tr_1", 0);
+                for (int i = 0; i < 48; ++i) f.add("tr_1", 0.01 * (i + 1), other, "other.wav");
+                f.run("track.set", R"({"track": "tr_1", "volume_db": -30})");
+                f.play(options);
+                f.to(kSecond);
+                if (edited)
+                    f.run("item.set", heard ? R"({"item": "it_1", "mute": true})"
+                                            : R"({"item": "it_1", "name": "Voice"})");
+                f.settle();
+                f.to(kSecond * 3 / 2);
+                outs[edited] = f.stop();
+            }
+            if (!heard) {
+                CHECK((outs[0] == outs[1]));
+                continue;
+            }
+            const double level = std::pow(10, -30 / 20.);
+            const auto last = std::size_t(kSecond * 3 / 2 - 1);
+            CHECK(std::fabs(double(outs[0][last]) - double(outs[1][last]) -
+                            level * wave(double(last) / kSecond)) < 1e-4);
+            float step = 0;  // of the item alone
+            const auto item = [&](std::size_t i) { return outs[1][i] - outs[0][i]; };
+            for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                step = std::max(step, std::fabs(item(i) - item(i - 1)));
+            CHECK(step < level * 0.5 * 1.6 / 144);
+        }
+}
+
+TEST_CASE("another playrate begins and ends without a step" * doctest::description("rt")) {
+    for (const EngineOptions& options : kExecutors)
+        for (const auto& [from, to] : {std::pair(1., .8), std::pair(.8, 1.), std::pair(1.25, .8)})
+            for (const bool preserved : {false, true})
+                for (const bool muted : {false, true}) {
+                    INFO("from " << from << " to " << to << (preserved ? ", at its pitch" : "")
+                                 << (muted ? ", and its item muted" : "") << ", anticipative "
+                                 << options.anticipative << ", workers " << options.workers);
+                    const auto rate = [&](double value) {
+                        return json::Value::object(
+                            {{"rate", value}, {"preserve_pitch", preserved}});
+                    };
+                    Playing f;
+                    f.run("track.add", "{}");
+                    f.add("tr_1", 0);
+                    f.run("transport.playrate.set", rate(from));
+                    f.play(options);
+                    f.to(kSecond);
+                    json::Value steps = json::Value::array();
+                    steps.push_back(json::Value::object(
+                        {{"command", "transport.playrate.set"}, {"args", rate(to)}}));
+                    if (muted)
+                        steps.push_back(
+                            json::parse(
+                                R"({"command": "item.set", "args": {"item": "it_1", "mute": true}})")
+                                .value());
+                    f.run("batch", json::Value::object({{"steps", steps}}));
+                    f.settle();
+                    f.to(kSecond * 3 / 2);
+                    const auto out = f.stop();
+                    const double before = double(out.at(std::size_t(kSecond - 1)));
+                    if (preserved)  // (Too low a note for a stretch to know where it is in it.)
+                        CHECK(std::fabs(before) > .05);
+                    else
+                        CHECK(std::fabs(before - wave(from)) < 1e-2);
+                    if (muted) CHECK(out.at(std::size_t(kSecond * 3 / 2 - 1)) == 0);
+                    float step = 0;
+                    for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                        step = std::max(step, std::fabs(out[i] - out[i - 1]));
+                    CHECK(step < 0.5 * 1.6 / 144);
+                }
+}
+
+TEST_CASE("a freeze under the playhead, an edit of it and its end make no step" *
+          doctest::description("rt")) {
+    struct Edit {
+        const char* name;
+        std::vector<std::pair<const char*, const char*>> before, edit;
+        double from, to;
+    };
+    const char* const track = R"({"track": "tr_1"})";
+    const Edit edits[] = {
+        {"frozen", {}, {{"track.freeze", track}}, 1, 1},
+        {"thawed", {{"track.freeze", track}}, {{"track.unfreeze", track}}, 1, 1},
+        {"thawed by an undo", {{"track.freeze", track}}, {{"history.undo", "{}"}}, 1, 1},
+        {"removed", {{"track.freeze", track}}, {{"track.remove", track}}, 1, 0},
+    };
+    for (const EngineOptions& options : kExecutors)
+        for (const Edit& edit : edits) {
+            INFO(std::string(edit.name)
+                 << ", anticipative " << options.anticipative << ", workers " << options.workers);
+            Playing f;
+            f.run("track.add", "{}");
+            f.add("tr_1", 0);
+            f.run("fx.add", R"({"track": "tr_1", "plugin": "Test Gain"})");
+            for (const auto& [name, args] : edit.before) f.run(name, args);
+            f.play(options);
+            f.to(kSecond);
+            for (const auto& [name, args] : edit.edit) f.run(name, args);
+            f.settle();
+            f.to(kSecond * 3 / 2);
+            const auto out = f.stop();
+            const auto off = [&](std::int64_t i, double times) {
+                return std::fabs(double(out.at(std::size_t(i))) -
+                                 times * wave(double(i) / kSecond));
+            };
+            CHECK(off(kSecond - 1, edit.from) < 1e-3);
+            CHECK(off(kSecond * 3 / 2 - 1, edit.to) < 1e-3);
+            float step = 0;
+            for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                step = std::max(step, std::fabs(out[i] - out[i - 1]));
+            CHECK(step < 0.5 * 1.6 / 144);
+        }
+}
+
+TEST_CASE("an edit makes no step where the end of a loop's pass is still to be heard" *
+          doctest::description("rt")) {
+    // The song goes back after a second. The track is heard that much later than the transport for
+    // another's effects, so an edit in the first blocks of the second pass meets the first one's
+    // last item. The tone begins and ends at 0 in each pass, also half a period later.
+    constexpr std::int64_t kWait = 20 * 64;
+    const auto tone = [](double at) { return 0.25 * std::sin(8 * std::numbers::pi * at); };
+    struct Edit {
+        const char *command, *args;
+        bool heard = true, silences = false;
+    };
+    const Edit edits[] = {
+        {"track.set", R"({"track": "tr_1", "name": "Voice"})", false},
+        {"item.set", R"({"item": "it_2", "mute": true})", true, true},
+        {"item.remove", R"({"item": "it_2"})", true, true},
+        {"take.set", R"({"take": "tk_2", "start_offset": 0.125})"},
+        {"transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": false})"},
+    };
+    const auto played = [&](const EngineOptions& options, const Edit* edit, std::int64_t at,
+                            bool plugins) {
+        Playing f;
+        f.run("track.add", "{}");
+        f.run("track.add", "{}");
+        f.add("tr_1", 0, tone, "tone.wav");
+        if (plugins) f.run("fx.add", R"({"take": "tk_1", "plugin": "Test Gain"})");
+        f.run("item.split", R"({"item": "it_1", "at": 3.5})");
+        f.run("item.split", R"({"item": "it_2", "at": 4})");
+        f.run("item.remove", R"({"item": "it_3"})");
+        for (int i = 0; i < 20; ++i)
+            f.run("fx.add", R"({"track": "tr_2", "plugin": "com.suppleaudio.test.gain", "patch":
+                {"schema": "supple.test-gain-patch/1.0", "params": {"latency": "short"}}})");
+        f.play(options);
+        f.run("transport.loop", R"({"start_seconds": 0, "end_seconds": 2})");
+        f.run("transport.seek", R"({"beat": 2})");
+        f.to(at);
+        if (edit) {
+            f.run(edit->command, edit->args);
+            f.settle();
+        }
+        f.to(3 * kSecond + kWait);
+        return f.stop();
+    };
+    for (const bool plugins : {false, true})
+        for (const EngineOptions& options : kExecutors) {
+            const auto plain = played(options, nullptr, kSecond, plugins);
+            REQUIRE(plain.size() >= std::size_t(3 * kSecond + kWait));
+            for (const std::int64_t i : {kSecond, kSecond + 2 * kWait}) {
+                const double at = double(i - kWait) / kSecond + 1;
+                CHECK(std::fabs(double(plain[std::size_t(i)]) - tone(at)) < 1e-3);
+            }
+            // What is rendered ahead is so by up to 9600 frames.
+            const std::int64_t first = kSecond - (options.anticipative ? 9600 : 0);
+            for (std::int64_t at = first; at < first + kWait; at += 2 * kBlock)
+                for (const Edit& edit : edits) {
+                    INFO(std::string(edit.command)
+                         << " " << std::string(edit.args) << " at " << at << ", plug-ins "
+                         << plugins << ", anticipative " << options.anticipative << ", workers "
+                         << options.workers);
+                    const auto out = played(options, &edit, at, plugins);
+                    if (!edit.heard) {
+                        CHECK((out == plain));
+                        continue;
+                    }
+                    float step = 0;
+                    for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                        step = std::max(step, std::fabs(out[i] - out[i - 1]));
+                    CHECK(step < 0.5 * 1.6 / 144);
+                    if (edit.silences) CHECK(out.at(std::size_t(3 * kSecond + kWait - 1)) == 0);
+                }
+        }
+}

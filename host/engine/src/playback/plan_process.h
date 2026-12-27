@@ -14,12 +14,14 @@
 namespace supple::engine::detail {
 
 // A plugin module's stage (plugin_module.cpp): its automation for `n` frames
-// from `offset` in the block at `block`, then the plug-in in place on `audio`.
+// from `offset` in `block`, then the plug-in in place on `audio`.
 bool runModuleStage(Plan& p, Stage& st, const ChainAudio& audio, std::uint32_t offset,
-                    std::uint32_t n, const host::Transport& transport, std::int64_t block,
+                    std::uint32_t n, const host::Transport& transport, SongClock block,
                     const void* self, std::vector<host::Event>* sortScratch = nullptr) SUPPLE_RT;
 // An edge's signal summed into `into` through its compensation delay.
 void addEdge(Plan& p, Edge& e, Stereo& into, SongClock song, std::uint32_t n) SUPPLE_RT;
+// One link of `e` (ADR-0020), linear, at its `linkGain`, added to `to` in the same way.
+void addLink(Plan& p, Edge& e, Edge::AuxLink& link, float* to, std::uint32_t n) SUPPLE_RT;
 
 const Stereo& edgeSignal(const Plan& p, const Edge& e) SUPPLE_RT;
 
@@ -97,15 +99,15 @@ void forgetPasses(Plan& p, NodeClass cls) SUPPLE_RT;
 // before its first block.
 void startModulationRun(Plan& p) SUPPLE_RT;
 // One stage's modulation events for a block (plan_process.cpp): after its
-// automation, at each point of the absolute grid; `origin` is the plan's first
-// sample. Exposed for tests.
-void modulateStage(Plan& p, Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t origin,
+// automation, at each point of the absolute grid, on which it starts at `from`
+// (SongClock::grid); `origin` is the plan's first sample. Exposed for tests.
+void modulateStage(Plan& p, Stage& st, std::int64_t from, std::uint32_t n, std::int64_t origin,
                    const void* self, std::vector<host::Event>* sortScratch = nullptr) SUPPLE_RT;
 // The device output for `k` frames (ADR-0056): every output master's main
 // pair at its channels (taps beyond `width` are skipped), the rest silent.
 // `out[c] + offset` receives channel c. A channel's first tap is copied, so a
 // single master reaches the device bit-exact; further taps add.
-void writeOutputs(const Plan& p, float* const* out, std::uint32_t width, std::uint32_t offset,
+void writeOutputs(Plan& p, float* const* out, std::uint32_t width, std::uint32_t offset,
                   std::uint32_t k) SUPPLE_RT;
 
 // `loop`: the executor's transport loop, for plugins that follow it.

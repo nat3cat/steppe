@@ -211,6 +211,8 @@ if (SUPPLE_BUILD_PLUGIN)
     #   calls SetProperty off the main thread, its listener can wait on the
     #   main thread while the main thread blocks on _mainThreadMutex. Defer
     #   off-main-thread notifications to onIdle().
+    # - auv2-tail: the wrapper works out the tail time and then says that it
+    #   supports none, so AUBase refuses the property to every host.
     supple_apply_patches(clap-wrapper)
 endif()
 

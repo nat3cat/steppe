@@ -52,11 +52,9 @@ TEST_CASE_FIXTURE(QualityRig,
     CHECK(stem(kExport) == kSource);
     CHECK(stem(R"(, "plugin_quality": "as_played")") == kSource / 2);
     // In a bridge it is the same.
-    host::setBridgeExecutable(BRIDGE_PATH);
     run("fx.set", R"({"fx": "fx_1", "isolation": "dedicated"})");
     CHECK(stem() == kSource / 2);
     CHECK(stem(kExport) == kSource);
-    host::setBridgeExecutable({});
 }
 
 TEST_CASE("a plug-in that stands for hardware renders as it plays, whatever is asked") {

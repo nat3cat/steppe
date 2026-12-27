@@ -23,6 +23,11 @@ void update() {
     settings.drum.fast = drumFast;
     settings.drum.ramp = .001 * drumRamp;
     settings.drum.angle = drumMark;
+    // Turning rotors are somewhere else after every rest; parked ones come to
+    // stand at their marks.
+    const bool parked = (hornGear.index() == 0 ? speed.index() == 0 : hornGear.index() == 1) &&
+                        (drumGear.index() == 0 ? speed.index() == 0 : drumGear.index() == 1);
+    setSettling(parked ? lasting((2.0 + .012 * max(hornRamp, drumRamp)) * sampleRate()) : -1);
 }
 void setScene(int i) {
     settings.wear = wear.at(i);

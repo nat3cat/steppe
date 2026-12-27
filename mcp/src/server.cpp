@@ -83,12 +83,14 @@ void sortTools(json::Value& tools) {
     });
 }
 // The commands whose results may name files to attach as audio content: only these, so no other
-// result (a script's, say) can make the adapter read a file.
+// result (a script's, say) can make the adapter read a file. A job's result is a part of what
+// shows the job, whose own `inline_audio` the bus wrote (Dispatcher::finishResult).
 bool inlineAudioCommand(std::string_view command) {
     command = command.substr(0, command.find('@'));
     return command == "render" || command == "render.mix" || command == "render.stems" ||
            command == "render.regions" || command == "render.audition" ||
-           command == "music.preview" || command == "midi.preview";
+           command == "music.preview" || command == "midi.preview" || command == "job.wait" ||
+           command == "job.get" || command == "job.status";
 }
 // The `type: "audio"` blocks for a result's `inline_audio` descriptors, in
 // their order, read from the files and base64-encoded here, once. They are
@@ -146,6 +148,7 @@ json::Value audioBlocks(json::Value& result) {
 
 std::string Server::commandOf(std::string_view tool, const json::Value& args) const {
     if (tool == "exec") return args.find("batch") ? std::string() : stringField(args, "command");
+    if (tool == "query") return stringField(args, "command");
     const auto it = commands_.find(std::string(tool));
     return it == commands_.end() ? std::string() : it->second;
 }

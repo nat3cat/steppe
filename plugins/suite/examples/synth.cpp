@@ -46,6 +46,7 @@ struct Synth : Instrument {
         setVoiceMode(glide > 0 ? VoiceMode::Legato : VoiceMode::Poly);
         setGlide(glide);
         setVoiceLimit(voices.index());
+        setTail(roundToInt(release * 0.001 * sampleRate()));
     }
 
     // Voice v starts a note. retrigger is false when it glides on from the

@@ -34,6 +34,6 @@ def check(t):
 
     # The tail it reports is its release, so a host that ends a render on it
     # keeps the whole release: a 1 s release renders past its key's release
-    # (a half note, ending at 1 s) for 1 s and its 20 ms margin.
+    # (a half note, ending at 1 s) for 1 s and its 50 ms margin.
     r = t.chain({"amp.release": 1000}, {"notation": "1: A4:h r:h", "seconds": 1, "tail_s": 5})
-    t.near("a 1 s release: the rendered tail (s)", r["tail_s"], 1.02, 0)
+    t.near("a 1 s release: the rendered tail (s)", r["tail_s"], 1.05, 0)

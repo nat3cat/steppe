@@ -16,7 +16,10 @@ namespace supple::engine {
 
 DummyBackend::DummyBackend(Options options) : options_(options) {}
 
-DummyBackend::~DummyBackend() { stop(); }
+DummyBackend::~DummyBackend() {
+    dismissUsers();
+    stop();
+}
 
 void DummyBackend::requestRestart(std::string reason) {
     restartReason_ = std::move(reason);

@@ -215,7 +215,7 @@ struct InfoModel {
     std::vector<int> channels;  // main bus widths, the default first; empty: the kind's default
     bool sidechain = false;
     std::vector<std::string> outputs;
-    int voices = 0, latency = 0, tail = 0;
+    int voices = 0, latency = 0, tail = -1;
     bool operator==(const InfoModel&) const = default;
 };
 

@@ -16,6 +16,7 @@
 
 #include "disk/source_audio.h"
 #include "launcher/follow_tables.h"
+#include "launcher/launch_retime.h"
 #include "playback/chase.h"
 #include "playback/plan_automation.h"
 #include "playback/plan_notes.h"
@@ -76,6 +77,20 @@ struct Silenced {
     bool has(Id item) const { return std::binary_search(items.begin(), items.end(), item); }
 };
 
+// Where a recording silences what an item plays, in samples; the fades lie before and after it.
+struct SilentSpan {
+    double from = HUGE_VAL, to = HUGE_VAL, fade = 1;
+    friend bool operator==(const SilentSpan&, const SilentSpan&) = default;
+
+    static SilentSpan between(double from, double to, double rate) {
+        return {from, to, std::max(1., std::round(0.005 * rate))};
+    }
+    double gainAt(double k) const SUPPLE_RT {
+        if (k <= from - fade || k >= to + fade) return 1;
+        return std::max({0., from - k, k - to}) / fade;
+    }
+};
+
 // How a take of an item or a clip is heard: the item's (or clip's) gain, the
 // take's gain, polarity and pan, and its fades.
 struct ItemLevel {
@@ -84,8 +99,8 @@ struct ItemLevel {
     model::FadeShape fadeInShape = model::FadeShape::Linear,
                      fadeOutShape = model::FadeShape::Linear;
     double fadeInCurve = 0, fadeOutCurve = 0;
-    // Where a recording silences it, in samples of its span, with a fade before and after.
-    double silentFrom = HUGE_VAL, silentTo = HUGE_VAL, silentFade = 1;
+    SilentSpan silent;  // in samples of its span
+    friend bool operator==(const ItemLevel&, const ItemLevel&) = default;
 
     // The fades' gain `k` samples into a span of `length`.
     double fadeAt(double k, double length) const SUPPLE_RT {
@@ -94,9 +109,7 @@ struct ItemLevel {
             fade *= model::fadeGain(fadeInShape, fadeInCurve, k / double(fadeIn));
         if (fadeOut > 0 && k >= length - double(fadeOut))
             fade *= model::fadeGain(fadeOutShape, fadeOutCurve, (length - k) / double(fadeOut));
-        if (k > silentFrom - silentFade && k < silentTo + silentFade)
-            fade *= std::max({0., silentFrom - k, k - silentTo}) / silentFade;
-        return fade;
+        return fade * silent.gainAt(k);
     }
 };
 
@@ -246,6 +259,7 @@ struct LaunchState {
     int player = -1;                // Kind::Clip: its Node::players entry
     std::int64_t anchorSample = 0;  // song samples (plan origin 0)
     double anchorBeat = 0;          // the same position in beats
+    LaunchTempo tempo;              // whose the two are in
     // A wrap or a relocation since the launch: the song may now be before
     // the anchor, and a loop clip plays there by its phase.
     bool unanchored = false;
@@ -408,6 +422,15 @@ struct TakeChain {
     // while clipReader may still play the current one (prewarm): its input takes whichever of the
     // two holds the reading it reads (clipChainAudio).
     PlayerReader clipWarm;
+};
+
+// What an item adds to its track at one frame of the song (smoothItemChanges).
+struct SoundingItem {
+    const Clip* audio = nullptr;  // null: a take of notes, with an instrument of its own
+    const std::vector<Stage>* chain = nullptr;  // the take's plug-ins, if it has any
+    double frame = 0;                           // of its audio
+    double left = 0, right = 0;                 // its gains
+    bool taken = false;                         // the other plan has it too
 };
 // Positions of a MIDI clip chain's take envelopes: clip-relative beats, scaled.
 inline constexpr double kClipBeatTicks = 1 << 20;

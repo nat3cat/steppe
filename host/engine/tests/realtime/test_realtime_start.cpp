@@ -189,7 +189,10 @@ TEST_CASE("a track that comes in while playing starts there, and one that plays 
             while (in < live.asked && got[std::size_t(in)] == 0.f) ++in;
             CHECK(in >= 49000);
             REQUIRE(in < 79000);
-            live.heard(in, want, live.asked - 1000 - in, in);
+            // The step that its coming in makes is taken off over 3 ms; what it plays is the
+            // song's.
+            const std::int64_t clear = in + 144;
+            live.heard(clear, want, live.asked - 1000 - clear, clear);
         }
     }
 }

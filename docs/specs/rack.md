@@ -185,7 +185,8 @@ Their ports and knobs are in [the generated reference](../../skill/generated/rac
 
 ### Plug-ins
 
-A plugin module runs its plug-in on the rack's grid, with oversampling, bypass and wet as in a chain.
+A plugin module runs its plug-in on the rack's grid, with oversampling, bypass and wet as in a chain. A plug-in that
+`fx.set` or a drawn curve bypasses, or that is offline, is shown like a bypassed module, and `rack.get` says so.
 
 - **`in_l`, `in_r`, `out_l` and `out_r` are its pair.** What it has past that goes through `in_more` and `out_more`, a voice
   for each channel, 16 at most: a surround plug-in's third channel and those after it, then the other outputs of an
@@ -196,8 +197,10 @@ A plugin module runs its plug-in on the rack's grid, with oversampling, bypass a
   as one on a track that nothing keys. A cable at a key that it does not have carries nothing, with a warning.
 - **Each voice of the gate cable is a note.** Its key is read when the gate rises. A gate that rises and falls while the
   plug-in isn't available still ends the old note and starts the new one when it comes back.
-- **Up to 32 cables can go into its parameters;** one more is refused with `rack.limit`. At each grid point the plug-in is
-  told the sum for each parameter, if it changed, and 0 once when the last cable goes.
+- **Every one of its parameters can have cables.** At each grid point the plug-in is told the sum for each, if it changed,
+  and 0 once when the last cable goes. What one block has no room for, as when the amounts of many voices move at once,
+  follows at the next points, each voice in its turn. More than 1024 cables into one plug-in are refused with
+  `rack.limit`.
 - **A parameter that allows no modulation moves through its envelope,** as [a route](automation.md#what-the-target-gets)
   moves one: every VST3 parameter, and in a CLAP plug-in any that is automatable and continuous. `cable.add` gives it an
   envelope with one point where the parameter stands, unless it has one (`envelope` in the result). One that the user

@@ -63,8 +63,8 @@ class FrameRing {
 // A track's input after its input FX: what it records instead of the raw
 // device channels, as many as there are, and the latency of those FX. For a recorded master, its
 // output before its own items; the recorder places it from the target's
-// outputShift and ignores `latency`. A rack Out uses its channel's pre-FX
-// tap, with outputShift including its input FX.
+// outputShift and ignores `latency`. A rack Out is recorded as its channel
+// gets it, without the items there, with outputShift including its input FX.
 struct ProcessedInput {
     model::Id track;
     std::vector<const float*> channels;

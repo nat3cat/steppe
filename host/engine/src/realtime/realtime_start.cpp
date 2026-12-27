@@ -68,6 +68,7 @@ Status Engine::Impl::start(Backend& backend, const BackendConfig& config) {
     start_.deviceRate_.store(start_.config_.sampleRate, std::memory_order_relaxed);
     start_.hardwareMidi_->prepare(start_.config_.sampleRate, start_.config_.outputs);
     control().backend_ = &backend;
+    device_.use(backend);
     // The horizon is set once the granted rate is known, before any plan or
     // renderer exists.
     takeDevice(backend.status(), true);
@@ -363,6 +364,7 @@ void Engine::Impl::stop() {
         control().recorderOwned_.reset();
     }
     releasePlugins();
+    device_.leave();
     control().backend_ = nullptr;
     control().syncRuntimes_.clear();
     audition_.clear();

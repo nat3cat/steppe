@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Lay a song out from scenes, each for some bars, in order.
 
-scene.insert for each entry of sequence in turn, each starting where the last ended, from bar or at (default bar 1), with a section for each. A scene may appear more than once. Every entry's refusal (scene.empty, scene.insert.period, scene.insert.occupied) names its index in path, and changes nothing; an empty sequence or one of more than 256 entries is scene.sequence. follow, pooled and each item's followed and context.mismatch are as scene.insert's. write_context writes each section's harmony from its scene's clips where the context track has none: a section with points under it is left alone, one whose clips disagree gets nothing, and each segment's context says which. One undo step.
+scene.insert for each entry of sequence in turn, each starting where the last ended, from bar or at (default bar 1), with a section for each. A scene may appear more than once. Every entry's refusal (scene.empty, scene.insert.occupied) names its index in path, and changes nothing; an empty sequence or one of more than 256 entries is scene.sequence. follow, pooled and each item's followed and context.mismatch are as scene.insert's. write_context writes each section's harmony from its scene's clips where the context track has none: a section with points under it is left alone, one whose clips disagree gets nothing, and each segment's context says which. One undo step.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -219,7 +219,6 @@ Kind: `edit`. Exposure: `mcp-exec`.
 - `scene.sequence`: the sequence is empty or longer than 256 entries Hint: give 1 to 256 entries of {scene, bars}
 - `scene.empty`: a scene in the sequence has no clips Hint: add clips with clip.add
 - `scene.insert.occupied`: items are already in an entry's span Hint: move or remove them, or start at another bar
-- `scene.insert.period`: a repeating clip no single looping item reproduces Hint: loop the clip over its whole content, or ask for fewer bars
 - `modulation.limit`: the copy's routes would pass the project's route limit Hint: remove routes first (modulation.list), for instance the copied chain's
 
 ### Examples

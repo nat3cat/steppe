@@ -29,6 +29,10 @@ struct Bell : Effect {
 
     void update() {
         for (int c = 0; c < 2; ++c) bell[c].peak(freq, q(width), gain);
+        // A boost narrows the bell by the same factor; it rings 120 dB down
+        // in about five cycles times how narrow it is.
+        const double narrow = q(width) * dbToGain(0.5 * max(0.0, gain));
+        setTail(roundToInt(5.5 * narrow / freq * sampleRate()) + 1);
     }
 
     void process(Block& io) {

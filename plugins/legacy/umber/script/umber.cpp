@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../../common/script/decay.h"
 #include "../../../common/script/gain_cache.h"
 #include "../../../common/script/palette_earth.h"
 #include "../../../common/script/widgets.h"
@@ -1107,8 +1108,37 @@ struct Umber : Effect {
         return s != speedNow || nab != nabNow;
     }
 
+    // How long it sounds on: the amplifiers' coupling and the head's lows,
+    // and the echo a turn of the reel later. Hiss and hum never end, nor does
+    // the grain of a tape left magnetized (by the head, or by too little bias).
     void updateTail() {
-        setTail(printThrough.value() > -80.0 ? ceilToInt((turnSeconds(ips) + 0.1) * rate) : 0);
+        const double level = output.value() + (autoGain.on() ? 0.0 : drive.value());
+        const double steady =
+            abs(anhysteretic(1.5 * magNow * oxideNow.field, square)) + pinning(biasNow);
+        const double grain =
+            modNoise.value() > -30.0
+                ? 8.0 * modTapeGain * dbToGain(modNoise.value() + level) * steady / field
+                : 0.0;
+        // Everything random is another moment of itself after a rest.
+        const bool random = wow.value() > 0.0 || flutter.value() > 0.0 || scrape.value() > 0.0 ||
+                            dropouts.value() > 0.0 || modNoise.value() > -30.0;
+        setSettling(random ? -1 : lasting(2.0 * rate));
+        if (hiss.value() > -30.0 || hum.value() > -100.0 || grain > 1e-6) {
+            setTail(-1);
+            return;
+        }
+        const double v = ips / 15.0, bumpHz = bumpHzNow * v;
+        const double bumpDb = speedBumpDb(speedNow) * bumpNow;
+        Decay rings;
+        if (recAmpNow > 0.0) rings.resonance(2.0, 0.0);
+        if (reproAmpNow > 0.0) rings.resonance(2.0, 0.0);
+        rings.resonance(max(5.0, 0.36 * bumpHz * min(1.0, bumpNow)), 1.0 / 0.75);
+        rings.resonance(bumpHz, 1.0 / (1.2 * dbToGain(0.55 * bumpDb)));
+        rings.resonance(2.0 * bumpHz, 1.0 / (1.8 * dbToGain(0.4 * bumpDb)));
+        rings.resonance(3.0 * bumpHz, 1.0 / (3.4 * dbToGain(0.2 * bumpDb)));
+        if (nabNow == 1) rings.resonance(15.8, 0.0);
+        const double echo = printThrough.value() > -80.0 ? turnSeconds(ips) : 0.0;
+        setTail(lasting((echo + rings.time(level)) * rate));
     }
 
     void update() {
@@ -1250,15 +1280,19 @@ struct Umber : Effect {
         hissGain = wanted / sqrt(hissPower);
     }
 
+    // Pinning: the recommended bias leaves almost none; underbias lets
+    // it grow by 25 dB at half the current.
+    double pinning(double b) const {
+        const double base = oxideNow.pin * (speedNow >= 2 ? (speedNow == 2 ? 3.0 : 8.0) : 1.0);
+        return b < 1.0 ? base * pow(10.0, 2.5 * (1.0 - b) / 0.5)
+                       : base * max(0.2, 1.0 - 0.6 * (b - 1.0));
+    }
+
     // What bias, the heads and the hum decide.
     void designHead() {
         const int s = speedNow;
         const double b = biasNow;
-        // Pinning: the recommended bias leaves almost none; underbias lets
-        // it grow by 25 dB at half the current.
-        const double basePin = oxideNow.pin * (s >= 2 ? (s == 2 ? 3.0 : 8.0) : 1.0);
-        pin = b < 1.0 ? basePin * pow(10.0, 2.5 * (1.0 - b) / 0.5)
-                      : basePin * max(0.2, 1.0 - 0.6 * (b - 1.0));
+        pin = pinning(b);
         sensitivity = dbToGain(biasLevelDb(b));
         // A magnetized head: a steady field, KMAG of reference at 100%.
         dc = 1.5 * magNow * oxideNow.field;
@@ -1321,6 +1355,7 @@ struct Umber : Effect {
         magNow = glideTo(magNow, headMagnetism.value(), 1e-4);
         designHead();
         if (azimuthMoves) holdTransport();
+        updateTail();
     }
 
     // The particles' own noise loses its shortest wavelengths too.

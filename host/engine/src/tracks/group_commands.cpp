@@ -317,7 +317,7 @@ Result<TrackResult> trackDescribe(const Describe& a, cmd::Context& ctx) {
     auto id = Id::parse(a.track);
     const auto* t = id ? s.tracks.find(*id) : nullptr;
     if (!t) return Error("track.unknown", "no track " + a.track, "/track", "track.list");
-    const double at = a.at.value_or(app.engine() ? app.engine()->transport().seconds : 0);
+    const double at = a.at.value_or(app.transport().position());
     auto level = model::effectiveTrackLevel(s, *id, at);
     return TrackResult{a.track,
                        t->name,

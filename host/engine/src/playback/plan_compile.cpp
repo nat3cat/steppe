@@ -16,6 +16,7 @@
 
 #include "midi/hardware_midi.h"
 #include "rack/rack_compile.h"
+#include "supple/model/env_curve.h"
 #include "supple/model/freeze.h"
 #include "supple/model/groups.h"
 #include "supple/model/session_edits.h"
@@ -223,8 +224,9 @@ void compileStrip(Plan& p, Node& n, std::size_t index, const model::Project& pro
     n.dropItems = n.master && (t.laneMute || (recorded != recording.end() && recorded->everywhere));
     if (n.master && recorded != recording.end() && !recorded->everywhere) {
         const auto origin = time::samplesAt(startSeconds, p.rate);
-        n.silentFrom = time::samplesAt(recorded->startSeconds, p.rate) - origin;
-        n.silentTo = time::samplesAt(recorded->endSeconds, p.rate) - origin;
+        const auto from = time::samplesAt(recorded->startSeconds, p.rate) - origin;
+        const auto to = time::samplesAt(recorded->endSeconds, p.rate) - origin;
+        if (to > from) n.silent = SilentSpan::between(double(from), double(to), p.rate);
     }
     n.staticGain = stripGain(n.master, t.volumeDb);
     n.encoder.init(console::seedsFor(project.seed, (n.id.n << 3) | 1), p.consoleEncode);
@@ -344,6 +346,12 @@ void EdgeCompiler::run() {
     }
     for (const auto& e : s.routes) {
         const model::Route& r = *e.value;
+        // Also for one that gets no edge: a freeze prints them for what the session takes.
+        if (model::takesBeforeFx(r))
+            if (const auto from = index.find(*r.from.track); from != index.end()) {
+                Node& source = p.nodes[from->second];
+                source.preFxMore.resize(static_cast<std::size_t>(source.auxCount));
+            }
         if (r.to.midiDevice && r.midi)
             hardwareMidi(e.id, r);
         else if (r.midi && !r.from.midiDevice)
@@ -646,10 +654,9 @@ Automation compileEnvelope(const Session& s, Id id, const model::Envelope& env, 
         return Curve::Pt{time::samplesAt(sec, rate) - origin, pt.value, pt.shape, pt.tension};
     };
     std::vector<model::EnvelopeCut> cuts;
-    const auto played =
-        env.target.object.kind == Kind::Take
-            ? env.points
-            : model::effectivePoints(s, id, model::mixerEnvelope(env.target) ? &cuts : nullptr);
+    const auto played = env.target.object.kind == Kind::Take ? env.points
+                        : model::mixerEnvelope(env.target)   ? model::effectivePoints(s, id, &cuts)
+                                                             : model::playedPoints(s, id);
     Curve curve;
     curve.points.reserve(played.size());
     for (const auto& pt : played) curve.points.push_back(anchor(pt));
@@ -928,7 +935,6 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
             e.stripPanBoost = p.nodes[e.from].autoPanBoost;
             continue;
         }
-        if (e.auxOnly) continue;  // nothing reaches the main pair
         if (e.midi) {
             e.stripMute = p.nodes[e.from].autoMute;
             if (e.tap == model::Tap::PostFader) {
@@ -955,12 +961,15 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
             e.route && std::any_of(s.modulations.begin(), s.modulations.end(), [&](const auto& m) {
                 return m.value->target.object == *e.route && m.value->target.param == "volume";
             });
-        e.encode = e.rackIn >= 0 || e.tap != model::Tap::PostFader || e.volumeDb != 0 ||
-                   !e.followPan || e.mono || e.invert || e.mapped || e.muted ||
-                   e.autoVolume.active() || e.autoPan.active() || e.autoMute.active() || modulated;
-        if (!e.encode) continue;
+        e.encode =
+            !e.auxOnly &&  // else nothing reaches the main pair
+            (e.rackIn >= 0 || e.tap != model::Tap::PostFader || e.volumeDb != 0 || !e.followPan ||
+             e.mono || e.invert || e.mapped || e.muted || e.autoVolume.active() ||
+             e.autoPan.active() || e.autoMute.active() || modulated);
+        if (!e.encode && e.auxLinks.empty()) continue;
         Node& source = p.nodes[e.from];
         source.out.push_back(static_cast<std::size_t>(&e - p.edges.data()));
+        if (!e.encode) continue;
         if (e.tap == model::Tap::PostFader) e.vcas = source.vcas;
         e.stripVolume = source.autoVolume;
         e.stripPan = source.autoPan;
@@ -1071,9 +1080,14 @@ Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, 
     compileLiveRegion(p, s, keepLive, sync);
     std::map<Id, VcaControl> controls;
     SUPPLE_TRY(compileControls(p, s, origin, controls));
-    for (const Edge& edge : p.edges)
-        if (edge.stage >= 0 && edge.tap == model::Tap::PostFader)
-            p.nodes[edge.from].postKeyed = true;
+    for (const Edge& edge : p.edges) {
+        if (edge.tap != model::Tap::PostFader) continue;
+        Node& source = p.nodes[edge.from];
+        source.postKeyed = source.postKeyed || edge.stage >= 0;
+        source.postLinked = source.postLinked ||
+                            std::any_of(edge.auxLinks.begin(), edge.auxLinks.end(),
+                                        [](const Edge::AuxLink& link) { return link.from < 2; });
+    }
     SUPPLE_TRY(checkStrips(p));
     fillMixSlots(p, controls);
     indexForCarry(p);
@@ -1111,8 +1125,8 @@ Status checkStrips(const Plan& p) {
             if (e.rackOut >= 0 || e.rackIn >= 0) {
                 // A channel takes an Out as its input; a summing strip, as
                 // a rack send after its decode.
-                if ((e.rackOut >= 0) == e.encode || (e.rackIn >= 0) != bool(n.rack) ||
-                    (e.rackOut >= 0 && !p.nodes[e.from].rack) ||
+                if ((e.rackOut >= 0) == (e.encode || e.auxOnly) ||
+                    (e.rackIn >= 0) != bool(n.rack) || (e.rackOut >= 0 && !p.nodes[e.from].rack) ||
                     (e.rackOut >= 0 && e.rackSend != n.decodeInput) ||
                     (e.rackSend && e.rackOut < 0))
                     return Error("engine.strip_edge", "a rack's edges are its In and Out modules'",

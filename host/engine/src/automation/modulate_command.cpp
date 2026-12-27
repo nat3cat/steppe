@@ -6,6 +6,8 @@
 
 #include "automation/modulation_target.h"
 #include "commands/command_helpers.h"
+#include "rack/module_catalog.h"
+#include "rack/module_params.h"
 #include "supple/model/signal_paths.h"
 
 namespace supple::engine {
@@ -225,7 +227,13 @@ class Modulator {
     Result<json::Value> addModule(const std::string& type,
                                   const std::optional<std::string>& preset = {}) {
         auto args = json::Value::object({{"rack", rack_.str()}, {"type", type}});
-        if (preset) args["preset"] = *preset;
+        if (preset) {
+            args["preset"] = *preset;
+            // The preset as this build has it, also when a merge runs the step.
+            if (const auto* entry = findModuleType(moduleCatalog(app_), type))
+                if (auto knobs = presetParams(*entry->type, *preset, ""))
+                    args["preset_params"] = std::move(*knobs);
+        }
         return invokeCommand("module.add", std::move(args), ctx_, "/source");
     }
     Status addCable(const std::string& from, const std::string& to) {

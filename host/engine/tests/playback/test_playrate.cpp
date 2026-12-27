@@ -270,6 +270,45 @@ TEST_CASE("master playrate UI accessor reads cached curves without commands or h
     CHECK(h.app->transport().playrate().envelopeValue == .5);
 }
 
+TEST_CASE("master playrate: an automation item leaves the curve before it as it is drawn") {
+    // An S-shape too, within a thousandth (test_env_curve.cpp).
+    for (const char* shape : {"fast_start", "fast_end", "bezier"}) {
+        CAPTURE(shape);
+        PlayrateHost h;
+        audio::AudioData tone;
+        tone.sampleRate = 48000;
+        tone.channels.assign(2, std::vector<float>(96000));
+        for (std::size_t i = 0; i < tone.frames(); ++i)
+            tone.channels[0][i] = tone.channels[1][i] =
+                static_cast<float>(.2 * std::sin(double(i) * .03));
+        REQUIRE(audio::writeWav(h.root / "rate-tone.wav", tone));
+        h.run("track.add");
+        h.run("item.add",
+              json::writeCompact(json::Value::object(
+                  {{"track", "tr_1"}, {"audio_file", (h.root / "rate-tone.wav").string()}})));
+        h.run("env.add", std::string(R"({"track":"tr_0","param":"playrate","points":[
+            {"beat":0,"value":0.5,"shape":")") +
+                             shape + R"("},{"beat":4,"value":2}]})");
+        OfflineSettings settings;
+        settings.endSeconds = .7;
+        settings.threads = 1;
+        const auto drawn = requireValue(h.app->renderMix(settings));
+        REQUIRE(h.app->transport().seek(.6));
+        const double rate = *h.app->transport().playrate().envelopeValue;
+        // It takes the place of the second half of the segment.
+        h.run("autoitem.add",
+              R"({"env":"en_1","position":2,"length":2,"points":[{"beat":0,"value":1}]})");
+        CHECK(*h.app->transport().playrate().envelopeValue == doctest::Approx(rate));
+        const auto cut = requireValue(h.app->renderMix(settings));
+        REQUIRE(cut.audio.frames() == drawn.audio.frames());
+        double most = 0;
+        for (std::size_t i = 0; i < drawn.audio.frames(); ++i)
+            most = std::max(most, std::abs(double(cut.audio.channels[0][i]) -
+                                           double(drawn.audio.channels[0][i])));
+        CHECK(most < 1e-3);
+    }
+}
+
 TEST_CASE("master playrate writing: a failed batch cannot leave a later latch hold") {
     PlayrateHost h;
     h.run("env.add", R"({"track":"tr_0","param":"playrate","points":[{"beat":0,"value":1}]})");

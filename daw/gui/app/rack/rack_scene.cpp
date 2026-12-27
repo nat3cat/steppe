@@ -203,6 +203,8 @@ RackScene RackScene::build(const model::Session& s, model::Id rackId, const rack
             v.type = engine::pluginModuleType();
             v.title = moduleTitle(s, catalog, e.id);
             if (fx) {
+                v.bypass = v.bypass || fx->bypass;
+                v.offline = fx->offline;
                 v.instrument = instrument(fx->plugin);
                 v.mark = attention.markOf(*m.fx, *fx);
                 v.subtitle = v.mark == FxAttention::Mark::Disabled ? "disabled"
@@ -271,6 +273,11 @@ double RackScene::Module::value(int index) const {
     const auto* p = param(index);
     const auto i = static_cast<std::size_t>(index);
     return p && i < values.size() ? values[i] : p ? p->def : 0;
+}
+
+double RackScene::Module::shown(int index) const {
+    const auto at = played.find(index);
+    return at == played.end() ? value(index) : at->second;
 }
 
 const RackScene::Cable* RackScene::cable(model::Id id) const {

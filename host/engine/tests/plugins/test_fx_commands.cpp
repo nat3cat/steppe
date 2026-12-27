@@ -88,6 +88,72 @@ TEST_CASE_FIXTURE(AppRig, "fx.set oversamples an effect, runs it in parallel or 
         CHECK(refusal("fx.set", args).code == "fx.chain_only");
 }
 
+TEST_CASE_FIXTURE(AppRig, "fx.set lets a plug-in rest in silence, and a copy may too") {
+    run("track.add");
+    run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
+    const auto rests = [&](const char* fx) {
+        return app->head().fx.find(*model::Id::parse(fx))->autoBypassOnSilence;
+    };
+    CHECK_FALSE(rests("fx_1"));
+    run("fx.set", R"({"fx":"fx_1","auto_bypass_on_silence":true})");
+    CHECK(rests("fx_1"));
+    run("fx.set", R"({"fx":"fx_1","wet":50})");
+    CHECK(rests("fx_1"));
+    run("fx.copy", R"({"fx":"fx_1","track":"tr_1"})");
+    CHECK(rests("fx_2"));
+    run("fx.set", R"({"fx":"fx_1","auto_bypass_on_silence":false})");
+    CHECK_FALSE(rests("fx_1"));
+}
+
+TEST_CASE_FIXTURE(AppRig, "session.describe calls an effect bypassed that no envelope plays") {
+    run("track.add");
+    run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
+    const auto bypassed = [&] {
+        return run("session.describe")["text"].asString().find("(bypassed)") != std::string::npos;
+    };
+    CHECK_FALSE(bypassed());
+    run("fx.set", R"({"fx":"fx_1","bypass":true})");
+    CHECK(bypassed());
+    run("env.add", R"({"fx":"fx_1","param":"host.bypass","points":[{"beat":4,"value":false}]})");
+    CHECK_FALSE(bypassed());
+    run("env.set", R"({"env":"en_1","active":false})");
+    CHECK(bypassed());
+}
+
+TEST_CASE_FIXTURE(AppRig, "session.describe and rack.get say what fx.set left out") {
+    run("track.add");
+    run("rack.add", R"({"track":"tr_1"})");
+    run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.gain"})");
+    run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
+    const auto text = [&] { return run("session.describe")["text"].asString(); };
+    const auto module = [&](const char* detail) {
+        auto rack = run("rack.get", R"({"rack":"rk_1","detail":")" + std::string(detail) + "\"}");
+        if (rack["modules"].isArray())
+            for (const auto& m : rack["modules"].asArray())
+                if (m.find("fx")) return m;
+        if (rack["modules"].isObject())
+            for (const auto& m : rack["modules"].asObject())
+                if (m.value.find("fx")) return m.value;
+        FAIL("no plug-in in the rack");
+        return json::Value();
+    };
+    CHECK(text().find("offline") == std::string::npos);
+    CHECK_FALSE(module("brief").find("plugin_offline"));
+    CHECK_FALSE(module("brief").find("plugin_bypassed"));
+    run("fx.set", R"({"fx":"fx_2","offline":true})");
+    CHECK(text().find("fx_2 Test Gain (offline)") != std::string::npos);
+    run("fx.set", R"({"fx":"fx_1","offline":true,"bypass":true})");
+    CHECK(text().find("fx_1 Test Gain (offline)") != std::string::npos);
+    for (const char* detail : {"brief", "graph"}) {
+        const json::Value m = module(detail);
+        REQUIRE(m.find("plugin_offline"));
+        CHECK(m.find("plugin_offline")->asBool());
+        REQUIRE(m.find("plugin_bypassed"));
+        CHECK(m.find("plugin_bypassed")->asBool());
+        CHECK_FALSE(m.find("bypass"));  // the module's own
+    }
+}
+
 TEST_CASE_FIXTURE(AppRig, "fx.copy takes the running plugin's state, not the model's") {
     run("track.add", R"({"name":"A"})");
     run("track.add", R"({"name":"B"})");

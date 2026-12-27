@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// How much of a plug-in's main ports, and of its key while something keys it, a chain connects
-// (ADR-0020): the pair always, the channels past it as far as the plug-in's pins go. The plan's
-// warning and the FX window say it alike.
+// What a plug-in's ports mean where it plays. How much of its main ports, and of its key while
+// something keys it, a chain connects (ADR-0020): the pair always, the channels past it as far as
+// the plug-in's pins go. The plan's warning and the FX window say it alike.
 #pragma once
 
 #include <algorithm>
@@ -13,6 +13,10 @@
 #include "supple/host/instance.h"
 
 namespace supple::engine {
+
+// Whether it has a dry sound, which its wet level mixes it with: what goes in. Its catalogue entry
+// doesn't say so: there are instruments that sound goes into, a vocoder for one.
+inline bool mixesDry(const host::PluginPorts& ports) { return ports.in > 0 || ports.out == 0; }
 
 struct MainChannels {
     // Of the main input and output: how many there are, and how many of them, from the first on,

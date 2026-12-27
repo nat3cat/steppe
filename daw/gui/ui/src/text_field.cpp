@@ -33,7 +33,15 @@ void TextField::setText(std::string text) {
     text_ = std::move(text);
     caret_ = anchor_ = text_.size();
     composing_.clear();
+    typed_ = false;
     invalidate();
+}
+
+void TextField::showText(std::string text) {
+    if (typed_)
+        shown_ = std::move(text);
+    else if (text != text_)
+        setText(std::move(text));
 }
 
 void TextField::selectAll() {
@@ -142,6 +150,7 @@ std::size_t TextField::hit(float x) const {
 }
 
 void TextField::changed() {
+    typed_ = true;
     invalidate();
     if (auto callback = onChange) {
         const std::string text = text_;
@@ -150,6 +159,7 @@ void TextField::changed() {
 }
 
 void TextField::replace(std::size_t from, std::size_t to, std::string_view with, bool typing) {
+    if (!typed_) shown_ = text_;
     if (!history_.joins(typing)) history_.begin(typing, {{text_, caret_, anchor_}});
     text_.replace(from, to - from, with);
     caret_ = anchor_ = from + with.size();
@@ -164,6 +174,7 @@ void TextField::undo(bool redo) {
     TextHistory::State now{text_, caret_, anchor_};
     auto to = redo ? history_.redo(std::move(now)) : history_.undo(std::move(now));
     if (!to) return;
+    if (!typed_) shown_ = text_;
     text_ = std::move(to->text);
     caret_ = to->caret;
     anchor_ = to->anchor;
@@ -238,6 +249,7 @@ bool TextField::onKey(const KeyEvent& e) {
         case SDLK_KP_ENTER:
             if (auto callback = onSubmit) {
                 const std::string text = text_;
+                typed_ = false;
                 callback(text);
             }
             return true;
@@ -246,7 +258,9 @@ bool TextField::onKey(const KeyEvent& e) {
                 callback();
                 return true;
             }
-            return false;
+            if (!onBlur || !typed_) return false;
+            setText(std::exchange(shown_, {}));
+            return true;
         default:
             break;
     }
@@ -310,8 +324,12 @@ void TextField::onFocus(bool focused) {
         history_.endStep();
     }
     invalidate();
-    if (!focused)
-        if (auto callback = onBlur) callback(text_);
+    if (focused) return;
+    const bool typed = std::exchange(typed_, false);
+    if (auto callback = onBlur) {
+        const std::string text = text_;  // the callback may set it, or remove the field
+        callback(text, typed);
+    }
 }
 
 }  // namespace supple::ui

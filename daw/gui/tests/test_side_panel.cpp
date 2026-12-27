@@ -1205,6 +1205,48 @@ TEST_CASE("inspector: a track's name, colour, volume and pan; several tracks as 
     CHECK_FALSE(f.inView("inspector.item"));
 }
 
+TEST_CASE("inspector: a field left after Enter does not apply its text again") {
+    Fixture f;
+    if (!f.ok) return;
+    const std::string bass = f.exec("track.add", R"({"name":"Bass"})")["track"].asString();
+    auto track = [&]() -> const model::Track& {
+        return *f.app->head().tracks.find(*model::Id::parse(bass));
+    };
+    f.side->show("inspector");
+    f.selection.selectTracks(ids({bass}));
+    f.pass();
+    f.type("inspector.track.volume_db", "-6");
+    REQUIRE(track().volumeDb == -6);
+    REQUIRE(f.root->focused() == f.node("inspector.track.volume_db"));
+    // The field keeps the focus and shows what the track has now.
+    f.exec("history.undo", "{}");
+    f.pass();
+    CHECK(f.field("inspector.track.volume_db").text() == "0.0 dB");
+    f.root->focus(nullptr);
+    f.pass();
+    CHECK(track().volumeDb == 0);
+    // Notes are sent with Ctrl+Enter.
+    f.root->focus(f.node("inspector.track.notes"));
+    f.root->text("slap");
+    f.root->key(SDLK_RETURN, ui::kCtrl);
+    f.pass();
+    REQUIRE(track().notes == "slap");
+    f.exec("track.set", R"({"track":")" + bass + R"(","notes":"pick"})");
+    f.pass();
+    CHECK(f.text("inspector.track.notes") == "pick");
+    f.root->focus(nullptr);
+    f.pass();
+    CHECK(track().notes == "pick");
+    // Typed and not sent: leaving applies it, whatever happened meanwhile.
+    f.root->focus(f.node("inspector.track.notes"));
+    f.root->text("soft ");
+    f.exec("track.set", R"({"track":")" + bass + R"(","volume_db":-3})");
+    f.pass();
+    f.root->focus(nullptr);
+    f.pass();
+    CHECK(track().notes.find("soft") != std::string::npos);
+}
+
 TEST_CASE("inspector: the colour swatches are chosen from the keyboard") {
     Fixture f;
     if (!f.ok) return;

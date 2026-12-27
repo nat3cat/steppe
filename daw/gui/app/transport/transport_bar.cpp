@@ -528,10 +528,14 @@ void TransportBar::sync(bool event, std::chrono::steady_clock::time_point now) {
         }
     }
     if (rate_ && !rate_->dragging()) {
-        // Automation follows consumption telemetry, not the latest authored
-        // curve or renderer lookahead. The accessor executes no logged command.
+        // A curve, while it plays, by what is heard, not by what the renderer has read ahead;
+        // and while nothing plays, by what plays from the playhead. The accessor executes no
+        // logged command.
         const auto state = app_.transport().playrate();
-        const double shown = state.envelope ? state.effectiveRate : state.requestedRate;
+        const double shown = !state.envelope ? state.requestedRate
+                             : info.playing && !info.countingIn
+                                 ? state.effectiveRate
+                                 : state.envelopeValue.value_or(state.requestedRate);
         rate_->setValue(ratePosition(shown, actions_.controls().playrateRange));
         if (rateValue_) setIfChanged(rateValue_, rateText(shown));
     }

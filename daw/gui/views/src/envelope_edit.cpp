@@ -203,9 +203,12 @@ EnvPointDrag EnvPointDrag::add(std::vector<model::EnvPoint> points, const model:
 }
 
 void EnvPointDrag::move(double beats, double norm, const EnvScale& scale, double end, bool alone) {
+    // Nothing goes before the start, but what is drawn on a take may lie there: its item was
+    // trimmed over it.
     double from = 0, to = end;
+    for (const model::EnvPoint& p : held) from = std::min(from, p.pos);
     if (alone) {
-        if (index > 0) from = base[index - 1].pos;
+        if (index > 0) from = std::max(from, base[index - 1].pos);
         if (index + 1 < base.size()) to = std::min(to, base[index + 1].pos);
     }
     now = movePoints(base, held, beats, norm, scale, from, to);

@@ -58,9 +58,9 @@ struct RackBuilder {
     void cable(Id from, const char* output, Id to, const char* input) {
         t.create(model::Cable{{from, output}, {to, input}, std::nullopt, ""});
     }
-    // An item of the song's, `beats` long, on the channel or `on`.
+    // An item of the song's, `beats` long from `at`, on the channel or `on`.
     void song(double beats, std::vector<midi::Note> played,
-              std::vector<midi::Control> controls = {}, std::optional<Id> on = {}) {
+              std::vector<midi::Control> controls = {}, std::optional<Id> on = {}, double at = 0) {
         model::MidiSource source;
         source.sequence.ppq = 960;
         source.sequence.length = static_cast<std::int64_t>(beats * 960);
@@ -70,6 +70,7 @@ struct RackBuilder {
         take.source = t.create(source);
         model::Item item;
         item.track = on.value_or(channel);
+        item.position = at;
         item.length = beats;
         item.takes = {t.create(take)};
         item.activeTake = item.takes.front();
@@ -254,7 +255,7 @@ TEST_CASE("played: a cut puts the song's controllers back in a rack played by a 
                 turns.push_back({tick, midi::ControlKind::CC, 3, 1, 60 + tick % 60});
                 turns.push_back({tick, midi::ControlKind::PitchBend, 3, 0, -4000 - tick % 100});
             }
-            b.song(16, {{0, 960, 0, 60, 100, 0}}, std::move(turns), keys);
+            b.song(16, {{0, 960, 0, 60, 100, 0}}, std::move(turns), keys, 4);
             model::Route in;
             in.from.midiDevice = "key";
             in.to.track = keys;
@@ -276,6 +277,7 @@ TEST_CASE("played: a cut puts the song's controllers back in a rack played by a 
             }
             b.t.modify<model::Track>(keys, [&](model::Track& x) {
                 x.record.input = input;
+                x.record.armed = true;
                 x.record.monitor = model::Monitor::On;
                 x.chain = chain;
             });
@@ -295,6 +297,7 @@ TEST_CASE("played: a cut puts the song's controllers back in a rack played by a 
                     };
                     p.runTo(1000);
                     CHECK(now() == std::array{0.f, 32.f / 127.f});
+                    p.engine.seek(2.0);
                     p.engine.play();
                     p.runTo(10000);
                     CHECK(now()[0] < 0);
@@ -308,7 +311,7 @@ TEST_CASE("played: a cut puts the song's controllers back in a rack played by a 
                     if (stops)
                         p.engine.pause();
                     else
-                        p.engine.seek(20.0);  // past the item
+                        p.engine.seek(0.2);  // in front of the item
                     p.runTo(14000);
                     CHECK(now() == std::array{0.f, muted ? 0.f : 32.f / 127.f});
                     p.finish();

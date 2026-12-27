@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Add a module to a rack: a type with knob values.
 
-type: an id or a short name ("vca", "notes"; module.list). x, y: its top-left corner in the rack (default: right of the others). params: knob values by key in the knob's units (a choice by its key, a switch as a bool). Notes: source (the track whose MIDI it plays; default the rack's channel) and device (a live MIDI input it always plays; "" any). plugin (instead of type): a plug-in id (plugin.list) for a plugin module, which shows the plug-in's name and opens its editor; its ports are in_l, in_r, out_l, out_r and, for instruments, pitch, gate, velocity and pressure; its one knob of its own is params.per_voice (each voice its own note: pitch glides, pressure and cables per voice). preset: a factory preset (module.describe), params on top. Returns its size and keys.
+type: an id or a short name ("vca", "notes"; module.list). x, y: its top-left corner in the rack (default: right of the others). params: knob values by key in the knob's units (a choice by its key, a switch as a bool). Notes: source (the track whose MIDI it plays; default the rack's channel) and device (a live MIDI input it always plays; "" any). plugin (instead of type): a plug-in id (plugin.list) for a plugin module, which shows the plug-in's name and opens its editor; its ports are in_l, in_r, out_l, out_r and, for instruments, pitch, gate, velocity and pressure; key_l and key_r are its key (sidechain) input: a cable there keys a ducker or a gate; in_more, key_more and out_more carry what it has past the pair (a surround plug-in's third channel on, then its further outputs), one voice each; its one knob of its own is params.per_voice (each voice its own note: pitch glides, pressure and cables per voice). preset: a factory preset (module.describe), params on top. Returns its size and keys.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -24,6 +24,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `type` | string |  |  |  |  |
 | `label` | string |  |  |  |  |
 | `preset` | string |  |  |  |  |
+| `preset_params` | value |  |  |  | Recorded in history: the knobs that the preset set, which a merge takes instead of the preset. |
 | `x` | number |  | -1e+06..1e+06 |  |  |
 | `y` | number |  | -1e+06..1e+06 |  |  |
 | `params` | value |  |  |  |  |
@@ -97,8 +98,19 @@ Result:
   "y": "<any>",
   "width": "<any>",
   "height": "<any>",
-  "inputs": ["in_l", "in_r", "pitch", "gate", "velocity", "pressure"],
-  "outputs": ["out_l", "out_r"],
+  "inputs": [
+    "in_l",
+    "in_r",
+    "pitch",
+    "gate",
+    "velocity",
+    "pressure",
+    "in_more",
+    "key_l",
+    "key_r",
+    "key_more"
+  ],
+  "outputs": ["out_l", "out_r", "out_more"],
   "knobs": [],
   "fx": "fx_1",
   "plugin": "Test Sine"
@@ -816,7 +828,7 @@ Result:
 
 Set a module's knobs, label, place or bypass.
 
-params merge into its knobs (a number in the knob's unit, or text in it, "80 %" or "1.2 kHz"; a percent knob such as a Macro's runs 0 to 100; a number outside the knob's range is refused with params.out_of_range, never clamped; a choice by key; a default value is dropped from the file). A knob edit is heard at once, without a recompile. Notes source/device accept null to clear them (source returns to the home track; device to none). source: none disables the track feed while keeping routes and device. source_sends: false stops it hearing MIDI sends into its source track (its own sends and device still play). bypass passes each input to the output of its kind. label names it (an Out module's label is what channels' input menus list). preset: a factory preset by name (module.describe lists them): every knob to it, then params on top.
+params merge into its knobs (a number in the knob's unit, or text in it, "80 %" or "1.2 kHz"; a percent knob such as a Macro's runs 0 to 100; a number outside the knob's range is refused with params.out_of_range, never clamped; a choice by key; a default value is dropped from the file). A knob edit is heard at once, without a recompile, and is recorded where the knob's envelope is in a writing mode (env.set). Notes source/device accept null to clear them (source returns to the home track; device to none). source: none disables the track feed while keeping routes and device. source_sends: false stops it hearing MIDI sends into its source track (its own sends and device still play). bypass passes each input to the output of its kind. label names it (an Out module's label is what channels' input menus list). preset: a factory preset by name (module.describe lists them): every knob to it, then params on top.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -828,6 +840,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `params` | value |  |  |  |  |
 | `label` | string |  |  |  |  |
 | `preset` | string |  |  |  |  |
+| `preset_params` | value |  |  |  | Recorded in history: the knobs that the preset set, which a merge takes instead of the preset. |
 | `x` | number |  | -1e+06..1e+06 |  |  |
 | `y` | number |  | -1e+06..1e+06 |  |  |
 | `bypass` | boolean |  |  |  |  |

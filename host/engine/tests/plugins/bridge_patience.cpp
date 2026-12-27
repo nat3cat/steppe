@@ -14,6 +14,8 @@
 // for the renderer to be ahead or to adopt a plan (awaitRendered, awaitPlan:
 // 10 s) are patient in the same way: a renderer thread a starved runner does
 // not schedule for that long is not a failure of the test (setAwaitSeconds).
+// Every test also starts with the bridge where it was built, whatever the one
+// before it left, so one that needs the bridge passes alone too.
 #include <doctest/doctest.h>
 
 #include "plugins/bridge_patience.h"
@@ -25,10 +27,30 @@ const bool kPatient = [] {
     supple::engine::setAwaitSeconds(supple::engine::kPatientTransportSeconds);
     return true;
 }();
-}  // namespace
 
-TEST_CASE("engine tests wait for bridged calls past any stall of a loaded machine") {
+struct WithBridge final : doctest::IReporter {
+    explicit WithBridge(const doctest::ContextOptions&) {}
+    void test_case_start(const doctest::TestCaseData&) override {
+        supple::host::setBridgeExecutable(BRIDGE_PATH);
+    }
+    void report_query(const doctest::QueryData&) override {}
+    void test_run_start() override {}
+    void test_run_end(const doctest::TestRunStats&) override {}
+    void test_case_reenter(const doctest::TestCaseData&) override {}
+    void test_case_end(const doctest::CurrentTestCaseStats&) override {}
+    void test_case_exception(const doctest::TestCaseException&) override {}
+    void subcase_start(const doctest::SubcaseSignature&) override {}
+    void subcase_end() override {}
+    void log_assert(const doctest::AssertData&) override {}
+    void log_message(const doctest::MessageData&) override {}
+    void test_case_skipped(const doctest::TestCaseData&) override {}
+};
+}  // namespace
+REGISTER_LISTENER("bridge", 1, WithBridge);
+
+TEST_CASE("engine tests find the bridge, and wait for its calls past any stall") {
     CHECK(kPatient);
+    CHECK(supple::host::bridgeExecutable() == BRIDGE_PATH);
     CHECK(supple::host::bridgeDeadlineMs() == supple::engine::test::kPatientBridgeMs);
     CHECK(supple::engine::transportWaitSeconds() == supple::engine::kPatientTransportSeconds);
     CHECK(supple::engine::awaitSeconds() == supple::engine::kPatientTransportSeconds);

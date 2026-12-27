@@ -19,7 +19,8 @@ class Engine;
 // or stop: a move of a control whose envelope is in a writing mode goes into that envelope, and the
 // engine plays the control's own value instead of the curve (a hold) for as long as the mode says.
 // Latch and write hold to the end of the pass, touch until the control is let go; then the curve
-// that was there before goes on. A control nobody moves is written where it rests. Model thread.
+// that was there before goes on. A control nobody moves is written where it rests. Every place is
+// in the project's seconds (TransportControl::shown). Model thread.
 class AutomationWriter final : public EditHistory::Companion {
   public:
     // What the writer asks of the app around it.
@@ -36,6 +37,10 @@ class AutomationWriter final : public EditHistory::Companion {
         virtual bool stepped(const model::Session& s, const model::EnvTarget& target) = 0;
         // Puts a plug-in's parameter at that own value, off which its curve may have moved it.
         virtual void takeBack(const model::Session& s, const model::EnvTarget& target) = 0;
+        // Where the project has a place of the engine's, which may still play another tempo.
+        virtual double shown(double engineSeconds) const = 0;
+        // Whether the song goes on at its beat when the tempo changes, not at its second.
+        virtual bool keepsBeat() const = 0;
 
       protected:
         ~Client() = default;
@@ -44,7 +49,10 @@ class AutomationWriter final : public EditHistory::Companion {
     AutomationWriter(const AppEnv& env, EditHistory& history, Client& client);
 
     void engineStarted(Engine& engine) { engine_ = &engine; }
-    void engineStopping();  // a pass it interrupts is never finished
+    // Its clock still reads: notes where a pass it interrupts ends. engineStopped() writes that
+    // pass as a stop would, once no plan is made of it for an engine that goes.
+    void engineStopping();
+    void engineStopped();
 
     // Before the transport plays from `seconds`. What is in write mode is written, and held, from
     // there: updateHolds() follows.
@@ -52,14 +60,16 @@ class AutomationWriter final : public EditHistory::Companion {
     // Undo, redo or another branch in mid-pass: what was written belongs to the version left
     // behind, so the pass starts again where the transport is.
     void restartPass();
+    // Whether a pass runs that a stop would write into the project.
+    bool passRuns() const;
     // Writes every control in the pass where it rests up to `seconds`, and lets go of it there, as
     // one step ("Automation written").
     Status finishPass(double seconds);
     void dropPass() { pass_.clear(); }  // it ends without having played
     // A seek in mid-pass: what is written ends at `from` and goes on at `to`.
     Status relocated(double from, double to);
-    // The tempo is `session`'s now and was that of `from`: the pass goes on at the same beats.
-    void retimed(const time::TimeMap& from, const model::Session& session);
+    // The tempo may have changed: the pass goes on at the same beats if the song does.
+    void retime();
 
     // A control was moved: writes it into the envelope that plays the control, in the open
     // transaction, where the envelope's mode says so and the transport plays. Elsewhere a lane that
@@ -108,7 +118,15 @@ class AutomationWriter final : public EditHistory::Companion {
         bool hand = false;         // by a drag in the interface
         int wraps = 0;             // of the loop, since `seconds`
     };
+    // Where the engine has the song, in the project's seconds.
+    struct Place {
+        double seconds = 0;
+        bool loops = false;
+        double loopStart = 0, loopEnd = 0;
+    };
+    Place place() const;
     bool playing() const;
+    double now() const;  // where the transport is
     bool hand() const { return handDown && handDown(); }
     std::optional<double> controlValue(const model::Session& s,
                                        const model::EnvTarget& target) const;
@@ -138,8 +156,10 @@ class AutomationWriter final : public EditHistory::Companion {
     EditHistory& history_;
     Client& client_;
     Engine* engine_ = nullptr;
-    std::map<model::Id, Written> pass_;  // by envelope
-    double start_ = 0;                   // where it began, or a seek sent it
-    double followed_ = 0;                // where the transport was last seen
+    std::optional<Place> ended_;                  // where an engine that went stopped the pass
+    std::map<model::Id, Written> pass_;           // by envelope
+    double start_ = 0;                            // where it began, or a seek sent it
+    double followed_ = 0;                         // where the transport was last seen
+    std::shared_ptr<const time::TimeMap> under_;  // the tempo all these places are in
 };
 }  // namespace supple::engine

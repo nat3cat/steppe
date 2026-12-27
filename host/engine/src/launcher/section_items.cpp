@@ -10,6 +10,7 @@
 #include "launcher/section_bars.h"
 #include "midi/heard_midi.h"
 #include "supple/model/audio_warp.h"
+#include "supple/model/env_shape.h"
 #include "supple/model/follow.h"
 #include "supple/model/item_edits.h"
 #include "supple/model/launcher.h"
@@ -43,6 +44,9 @@ void muteUntil(model::EditTxn& t, Id take, double beats) {
     const auto muted = [beats](model::Envelope& env) {
         if (!env.active) env.points.clear();
         env.active = true;
+        for (auto& p : env.points) p.pos -= beats;
+        model::startAtZero(env.points);
+        for (auto& p : env.points) p.pos += beats;
         const double after = env.points.empty() ? 0.0 : env.points.front().value;
         if (env.points.empty() || env.points.front().pos > beats)
             env.points.insert(env.points.begin(), {beats, after, model::PointShape::Square, 0});

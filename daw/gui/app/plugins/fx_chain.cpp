@@ -279,7 +279,10 @@ void FxWindow::buildRowState(ui::Node& state, const std::string& prefix, model::
     // Room for the longest: "shared bridge (default) · offline · failed".
     badge->layout.width =
         ui::SizeRule::fraction(mark == FxAttention::Mark::Disabled ? 1.6f : 1.15f);
-    buildWet(state, prefix, fx, inst.wet);
+    if (!engine::mixesDry(ports))  // no dry sound to mix with: the place stays empty
+        state.emplace<ui::Node>(prefix + "nowet." + id).layout.width = ui::SizeRule::fraction();
+    else
+        buildWet(state, prefix, fx, inst.wet);
 
     const auto chain = model::chainOf(app_.head(), fx);
     if (!chain) return;
@@ -364,6 +367,7 @@ std::string FxWindow::badgeText(const model::FxInstance& fx, model::Isolation ef
     if (fx.isolation == model::Isolation::Inherit) text += " (default)";
     if (fx.oversampling > 1) text += " · " + std::to_string(fx.oversampling) + "×";
     if (fx.parallel) text += " · parallel";
+    if (fx.autoBypassOnSilence) text += " · rests";
     if (fx.offline) text += " · offline";
     if (failed) text += " · failed";
     return text;

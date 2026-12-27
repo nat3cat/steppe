@@ -33,7 +33,8 @@ struct Gain : Effect {
         .description =
             "A level change of up to 32 dB either way, smoothed so that moving it "
             "never clicks.",
-        .features = {"utility"}};
+        .features = {"utility"},
+        .tail = 0};
 
     Param gain = decibels("Gain", -32, 32, 0)
                      .modulated()

@@ -23,16 +23,25 @@ class EngineApp;
 // The model's name for what a file holds, whatever its extension says.
 const char* formatName(audio::Container container);
 
+// What history keeps of a file that a command brought in, for a merge to take instead of what lies
+// at that path by then. The commands have it among their arguments.
+struct ImportedFile {
+    std::optional<model::MediaSource> media;  // of an audio file
+    std::optional<std::string> midi;          // the hash of a MIDI file's bytes, a blob
+};
+schema::Schema<model::MediaSource> importedMediaArg();
+schema::Schema<std::string> importedMidiArg();
+
 // An audio file as a media source: the source that already holds the same
 // bytes, else a new one (copied into the media folder when the app copies
 // imports). `seconds` is the file's length. Errors carry no path; the
-// caller adds its field's.
+// caller adds its field's. It is read unless `kept`, which it fills, says what it held.
 struct AudioImport {
     model::Id source;
     double seconds = 0;
 };
 Result<AudioImport> importAudioFile(EngineApp& app, model::EditTxn& t, const model::Session& s,
-                                    const std::string& path);
+                                    const std::string& path, ImportedFile& kept);
 
 // What importAudioFile() needs of long files, done before it by a worker: they
 // are read, and copied where the app copies imports. Commands that then name them
@@ -79,7 +88,7 @@ class MediaImport {
 // A Standard MIDI File as a MIDI source, its notes in beats; `beats` is the
 // file's length (its own end, else its last event's). The warnings name a tempo and a metre that
 // the project doesn't have where the file has them, with its start at `atBeat`; without it, as a
-// clip may start anywhere, that the project doesn't begin with.
+// clip may start anywhere, that the project doesn't begin with. `kept` as for an audio file.
 struct MidiFileImport {
     model::MidiSource source;
     double beats = 0;
@@ -87,7 +96,7 @@ struct MidiFileImport {
 };
 Result<MidiFileImport> readMidiFile(EngineApp& app, const model::Session& s,
                                     const std::string& path, std::optional<double> atBeat,
-                                    const midi::SmfReadOptions& part = {});
+                                    const midi::SmfReadOptions& part, ImportedFile& kept);
 // item.add's and clip.add's midi_track (0-based) and midi_channel (1 to 16) as that part.
 midi::SmfReadOptions midiPart(std::optional<int> track, std::optional<int> channel);
 schema::Schema<int> midiTrackArg();

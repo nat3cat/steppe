@@ -5,7 +5,7 @@ at -12 dBFS on both channels. Dry (mix 0) it passes unchanged; a single
 echo a millisecond late, alone, is the sine at its own level; ducking takes
 12 dB off the echoes while the sine plays; output trims what leaves. The
 echo time and decay readouts agree with the time and feedback as set, and
-a render keeps the whole of the longer side's tail."""
+a render keeps the longer side's echoes until they are under -120 dBFS."""
 
 SINE = {"seconds": 2, "sample_rate": 48000, "frequency_hz": 1000, "level_db": -12, "signals": ["sine"]}
 ONE_ECHO = {"sync": "free", "time": 1, "feedback": 0, "mix": 100}
@@ -46,8 +46,13 @@ DECAYS = [
     # side loses more at 1 kHz (9.184 s decay), so the left side's 11.708 s wins.
     ({**OFFSET, "medium": "analog", "age": 30, "groove": 50}, 11708.45, 0.01),
 ]
-# The tail a render of the dry source keeps: (params, seconds).
-TAILS = [(OFFSET, 50.3735), ({**OFFSET, "reverse": True}, 52.6235)]
+# At half the feedback each echo of the right side is 6.02 dB below the last,
+# 1.5 s later: the 18th of a two-second sine at -12 dBFS is the last above
+# -120 dBFS, and ends 27 s after the sine. One echo more or less is for what
+# the loop's filters take, a slice that is reversed and the 0.2 s that the
+# render waits for another; the shorter side's echoes are over after 19 s.
+HALF = {**OFFSET, "feedback": 50}
+TAILS = [HALF, {**HALF, "reverse": True}]
 
 
 def check(t):
@@ -57,9 +62,9 @@ def check(t):
     t.near('{"mix":0}: gain', source.read("gain"), 0, 0.01)
     t.readings(SINE, CASES)
     t.readings(SINE, [(params, "decay", want, tolerance) for params, want, tolerance in DECAYS])
-    # The renderer stops at clap.tail: check that boundary directly, as well
-    # as the separately measured decay readout.
-    for params, want in TAILS:
+    # The renderer stops at the tail the plug-in reports, if it is not silent
+    # before: a tail that is too short, or one of the nominal time, cuts echoes.
+    for params in TAILS:
         r = t.chain(params, {"audio_file": source.sig["path"], "tail_s": 60}, workdir="tail")
         t.ok(f"{t.show(params)}: the render's tail is not capped", r["tail_capped"] is False, r["tail_capped"])
-        t.near(f"{t.show(params)}: the render's tail (s)", r["tail_s"], want, 0.002)
+        t.within(f"{t.show(params)}: the render's tail (s)", r["tail_s"], 25.5, 28.7)

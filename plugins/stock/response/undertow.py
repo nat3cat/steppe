@@ -60,7 +60,8 @@ def check(t):
     t.under("removed plus compressed equals aligned dry before output",
             max(abs(x - a - b) for x, a, b in zip(dry, wet, removed)), 2e-8)
     t.ok("dry path exact", dry == clip(range=0))
-    t.ok("key at open settings", dry == clip(monitor="key"))
+    # The key's filters ring on after the signal; the compressor alone doesn't.
+    t.ok("key at open settings", dry == clip(monitor="key")[:len(dry)])
     t.silent("no phantom external key", run(source="external", monitor="key").read("peak"))
     for f, loss in ((1000, -12), (50, 0)):
         r = run(source="external", low_cut=250, seconds=2,

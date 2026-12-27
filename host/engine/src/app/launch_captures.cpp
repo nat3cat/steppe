@@ -71,10 +71,11 @@ CaptureView LaunchCaptures::described(CaptureView view) const {
     const model::Session session = history_.view();  // holds the time map
     const time::TimeMap& tm = *session.timeMap;
     const double rate = view.sampleRate > 0 ? view.sampleRate : 48000.0;
-    view.startBeat = tm.beatAt(double(view.capture.startSample) / rate);
-    view.endBeat = tm.beatAt(double(view.capture.startSample + view.capture.frames) / rate);
+    const CapturedPerformance perf = performanceOf(view.capture, view.sampleRate, session);
+    view.seconds = double(perf.frames) / rate;
+    view.startBeat = tm.beatAt(double(perf.start) / rate);
+    view.endBeat = tm.beatAt(double(perf.start + perf.frames) / rate);
     view.replacedOnBegin = view.kept && engine_ && engine_->launchCapturing();
-    const CapturedPerformance perf = performanceOf(view.capture, view.sampleRate);
     view.held = heldLaunches(perf).size();
     view.holdsPerformance = begun(view.capture) && holdsLaunches(perf);
     return view;

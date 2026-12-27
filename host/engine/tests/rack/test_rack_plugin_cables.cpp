@@ -231,9 +231,9 @@ TEST_CASE("a cable whose envelope is gone or off is named, and is heard again on
 TEST_CASE("a plug-in's own edit of a parameter a cable moves is stored without the cable's part" *
           doctest::description("rt")) {
     // Its Level at 0.5, and 0.2 on top while the song plays: the editor moves the sum.
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
     Rig rig("Test VST3 Stepped Echo");
     rig.run("cable.add", R"({"from":"mo_2.playing","to":"fx_1.3","amount":0.2})");
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
     auto& app = *rig.app;
     // One grid interval a block, so that every report of the plug-in reaches the project.
     REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 32},
@@ -264,9 +264,9 @@ TEST_CASE("a cable that is undone or removed leaves the plug-in at its own value
         for (const bool undo : {false, true}) {
             CAPTURE(std::string(plugin));
             CAPTURE(undo);
+            DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 96000});
             Rig rig(plugin);
             const float still = rig.heard().back();
-            DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 96000});
             auto& app = *rig.app;
             REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
                                     {.anticipative = false, .workers = 0}));
@@ -299,8 +299,8 @@ TEST_CASE("cables into a plug-in whose latency keeps moving are off until one is
           doctest::description("rt")) {
     for (const char* plugin : {kModulatable, kFixed}) {
         CAPTURE(std::string(plugin));
-        Rig rig(plugin);
         DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 192000});
+        Rig rig(plugin);
         auto& app = *rig.app;
         REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
                                 {.anticipative = false, .workers = 0}));
@@ -371,6 +371,7 @@ TEST_CASE("a plug-in in a rack hears its envelope from a seek or a loop start of
                 CAPTURE(loop);
                 CAPTURE(anticipative);
                 DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 65536});
+                REQUIRE(rig.app->transport().seek(0));
                 REQUIRE(rig.app->startEngine(
                     backend, {.sampleRate = 48000, .blockSize = kBlock},
                     {.anticipative = anticipative, .workers = 0, .smoothTransport = false}));

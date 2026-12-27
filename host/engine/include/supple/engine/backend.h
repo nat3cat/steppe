@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "supple/base/main_thread_wake.h"
@@ -83,6 +84,25 @@ struct CpuPlacement {
     std::int64_t preferredLiveHelpers = 0;
 };
 
+class Backend;
+
+// Someone who runs on a backend, or keeps it to start on again. When the backend goes first, `gone`
+// is called while it is still whole, for the last who came before the others. Control thread.
+class BackendUser {
+  public:
+    explicit BackendUser(std::function<void()> gone) : gone_(std::move(gone)) {}
+    ~BackendUser() { leave(); }
+    BackendUser(const BackendUser&) = delete;
+    BackendUser& operator=(const BackendUser&) = delete;
+    void use(Backend& backend);  // instead of the one it used
+    void leave();
+
+  private:
+    friend class Backend;
+    Backend* backend_ = nullptr;
+    std::function<void()> gone_;
+};
+
 // An audio device driver. The callback runs on the backend's audio thread.
 // Contract for stop(): after the last audio cycle and before stop() returns,
 // the backend calls the callback once more with frames == 0 on its audio
@@ -92,7 +112,7 @@ class Backend {
   public:
     using Callback =
         std::function<void(const float* const* in, float* const* out, std::uint32_t frames)>;
-    virtual ~Backend() = default;
+    virtual ~Backend();
     // Install before start; relay outlives stop/close. Default backends have no
     // asynchronous status producers. Null detaches after stop/close.
     virtual void setMainThreadWake(MainThreadWake*) {}
@@ -140,7 +160,14 @@ class Backend {
     // What each audio output channel is connected to, likewise (ADR-0056).
     virtual std::vector<std::string> outputNames() const { return {}; }
 
+  protected:
+    // The first thing in every backend's destructor: an engine that still runs on it stops, which
+    // takes its stop() and lets go of its threads. In ~Backend() it would be too late for both.
+    void dismissUsers();
+
   private:
+    friend class BackendUser;
+    std::vector<BackendUser*> users_;
     BackendMidi midi_;
 };
 

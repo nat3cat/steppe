@@ -138,9 +138,31 @@ class Connection:
 
     def tool(self, name: str, arguments: Message, *, refused: bool | None = False) -> Message:
         """One tools/call result; it must be a tool error exactly when `refused` (None: either)."""
-        result = self.request("tools/call", {"name": name, "arguments": arguments})["result"]
+        result = self.finished(
+            self.request("tools/call", {"name": name, "arguments": arguments})["result"])
         assert refused is None or bool(result.get("isError")) == refused, (name, result)
         return result
+
+    def finished(self, result: Message) -> Message:
+        """`result`, or that of the job that goes on where a call took too long."""
+        answer = result.get("structuredContent") or {}
+        late = (isinstance(w, dict) and w["code"] == "job.running"  # (some warn in plain words)
+                for w in answer.get("warnings", []))
+        if not any(late):
+            return result
+        while answer["status"] == "running":
+            result = self.request("tools/call", {"name": "exec", "arguments": {
+                "command": "job.wait", "args": {"job": answer["job"]}}})["result"]
+            answer = result["structuredContent"]
+        if answer["status"] != "done":
+            return {"isError": True, "content": result["content"],
+                    "structuredContent": answer.get("error", answer)}
+        whole = dict(answer["result"])
+        for key in ("inline_audio", "warnings"):
+            if key in answer:
+                whole[key] = answer[key]
+        return {"structuredContent": whole, "content": [
+            {"type": "text", "text": json.dumps(whole)}, *result["content"][1:]]}
 
     def call(self, name: str, arguments: Message | None = None) -> Message:
         """The structured answer of one tool, which must succeed."""

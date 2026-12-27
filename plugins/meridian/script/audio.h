@@ -16,6 +16,7 @@ int head = 0, seen = 0, generation = 0;
 double pulse = 0.0, otherPulse = 0.0;
 
 void prepare() {
+    setSettling(-1);  // silence counts too: it is part of what was measured
     rate.set(sampleRate());
     main.prepare(sampleRate());
     aux.prepare(sampleRate());

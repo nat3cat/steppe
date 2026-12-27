@@ -54,6 +54,7 @@ struct VoiceSettings {
 struct Prepared {
     int latency = -1;  // setLatency()'s, or -1: Info's
     int tail = D::Instance::kInfoTail;
+    int settling = D::Instance::kWithTail;
     VoiceSettings voices;
     Observations status;
     bool memoryRefused = false;
@@ -222,6 +223,7 @@ class Generation {
         D::Instance::bind(*static_cast<S::Plugin*>(self_), instance_);
         left.latency = own.latency;
         left.tail = own.tail;
+        left.settling = own.settling;
         left.status = Observations::of(own.status);
         left.memoryRefused = own.status.memoryRefused.load(std::memory_order_relaxed);
         left.asksShared = before.asked;

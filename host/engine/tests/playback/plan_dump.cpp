@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <limits>
 #include <map>
 #include <ranges>
 #include <type_traits>
@@ -161,6 +162,7 @@ void dumpAutomation(Dump& d, std::string_view a, const Automation& x) {
     }
     d.put(a, "timeline", x.timeline != nullptr);
     d.put(a, "deviceShift", x.deviceShift);
+    if (x.begins != std::numeric_limits<std::int64_t>::min()) d.put(a, "begins", x.begins);
 }
 
 void dumpVcas(Dump& d, std::string_view a, const VcaControls& x) {
@@ -228,17 +230,17 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
                                   busControllers, instance, fx, lanes, laneModRoutes, laneSlot,
                                   mods, modRoutes, modEvents, modHeard, modEpoch, modRunStart,
                                   bypass, instrument, autoBypassOnSilence, sleeping, processed,
-                                  faultCleared, badInput, inputLatency, rateLive, wet, stageLevels,
-                                  preserveDryOnLocate, latency, dry, out, keyed, keyChannels, key,
-                                  keyMore, keyPtr, inPin, outPin, inPins, outPins, unpinnedHint,
-                                  inMore, inPtr, keyPins, pinned, chanDelay, pinBuf, auxOutPin,
-                                  wetOuts, auxOut, auxOutPtr, auxWritten, blockEvents, voices,
-                                  pendingVoices, noteSources, noteSourceIndex, turns, sourceIds,
-                                  nextNoteId, ownNoteIds, releases, voiceDropped, modDeferred,
-                                  outStorage, outEvents, blocks, openGesture, openGestures,
-                                  pdcIgnore, parallel, group, groupEnd, before, branch,
-                                  groupChannels, groupIn, groupOut, os, osPad, osIn, osKey, osOut,
-                                  osInPtr, osKeyPtr, osOutPtr] = st;
+                                  toldSong, faultCleared, badInput, inputLatency, rateLive, wet,
+                                  stageLevels, preserveDryOnLocate, latency, dry, out, keyed,
+                                  keyChannels, key, keyMore, keyGone, keyPtr, inPin, outPin, inPins,
+                                  outPins, unpinnedHint, inMore, inPtr, keyPins, pinned, chanDelay,
+                                  pinBuf, auxOutPin, wetOuts, auxOut, auxOutPtr, auxWritten,
+                                  blockEvents, voices, pendingVoices, noteSources, noteSourceIndex,
+                                  turns, sourceIds, nextNoteId, ownNoteIds, releases, voiceDropped,
+                                  modDeferred, outStorage, outEvents, blocks, openGesture,
+                                  openGestures, pdcIgnore, parallel, group, groupEnd, before,
+                                  branch, groupChannels, steps, arrives, groupIn, groupOut, os,
+                                  osPad, osIn, osKey, osOut, osInPtr, osKeyPtr, osOutPtr] = st;
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);
@@ -301,6 +303,8 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     d.put(a, "keyChannels", st.keyChannels);
     d.size(a, "key", st.key.l);
     d.size(a, "keyMore", st.keyMore);
+    d.size(a, "keyGone", st.keyGone);
+    d.size(a, "steps", st.steps);
     d.put(a, "inPin", st.inPin);
     d.put(a, "outPin", st.outPin);
     d.put(a, "pins", std::array{st.inPins, st.outPins});
@@ -370,14 +374,19 @@ void dumpStages(Dump& d, std::string_view a, std::string_view name,
     for (std::size_t i = 0; i < stages.size(); ++i) dumpStage(d, at(a, name, i), stages[i]);
 }
 
+void dumpSilent(Dump& d, std::string_view a, const SilentSpan& silent) {
+    const auto& [from, to, fade] = silent;
+    d.put(a, "silent", std::array{from, to, fade});
+}
+
 void dumpLevel(Dump& d, std::string_view a, const ItemLevel& level) {
     const auto& [gainL, gainR, fadeIn, fadeOut, fadeInShape, fadeOutShape, fadeInCurve,
-                 fadeOutCurve, silentFrom, silentTo, silentFade] = level;
+                 fadeOutCurve, silent] = level;
     d.put(a, "gain", std::array{gainL, gainR});
     d.put(a, "fades", std::array{fadeIn, fadeOut});
     d.put(a, "fadeShapes", std::array{fadeInShape, fadeOutShape});
     d.put(a, "fadeCurves", std::array{fadeInCurve, fadeOutCurve});
-    if (silentFrom < silentTo) d.put(a, "silent", std::array{silentFrom, silentTo, silentFade});
+    if (silent != SilentSpan{}) dumpSilent(d, a, silent);
 }
 
 void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
@@ -433,17 +442,18 @@ void dumpClip(Dump& d, std::string_view a, const Clip& c) {
 }
 
 void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
-    [[maybe_unused]] const auto& [rack, modules, instances, schedule, outs, outIds, outLatencies,
-                                  ins, inIds, inLate, modOuts, modOutIds, modOutLatencies,
-                                  modValues, modHeld, modStale, notes, notesOut, plugins, curves,
-                                  clock, origin, midiEpoch, playing, started, own, stoppedAt,
-                                  passed, live, resetNotes, resetOutputs, resetModules, cut,
-                                  wrapped] = r;
+    [[maybe_unused]] const auto& [rack, modules, instances, schedule, outs, outIds, outPatches,
+                                  outLatencies, ins, inIds, inLate, modOuts, modOutIds,
+                                  modOutLatencies, modValues, modHeld, modStale, notes, notesOut,
+                                  plugins, curves, clock, origin, midiEpoch, playing, started, own,
+                                  stoppedAt, passed, live, resetNotes, resetOutputs, resetModules,
+                                  cut, wrapped] = r;
     d.put(a, "rack", r.rack);
     d.put(a, "modules", r.modules);
     d.put(a, "instances", static_cast<std::uint64_t>(r.instances.size()));
     d.put(a, "schedule", r.schedule != nullptr);
     d.put(a, "outs", r.outIds);
+    d.size(a, "outPatches", r.outPatches);  // each is of instances, by address
     d.put(a, "outLatencies", r.outLatencies);
     d.put(a, "ins", r.inIds);
     d.put(a, "inLate", r.inLate);
@@ -499,21 +509,25 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
     }
     for (std::size_t i = 0; i < r.plugins.size(); ++i) {
         const PluginBinding& b = r.plugins[i];
-        [[maybe_unused]] const auto& [module, stage, io, more, mods, modCount, cables] = b;
+        [[maybe_unused]] const auto& [module, stage, io, more, mods, order, perNote, targets,
+                                      memory, cables] = b;
         const auto ba = at(a, "plugin", i);
         d.put(ba, "stage", b.stage);
         d.size(ba, "io", b.io.l);
         d.put(ba, "more", static_cast<int>(b.more.size()));
-        d.put(ba, "mods", b.modCount);
+        d.put(ba, "mods", static_cast<int>(b.mods.size()));
+        for (std::size_t k = 0; k < b.order.size(); ++k)
+            d.put(at(ba, "order", k), "at", b.order[k]);
+        d.put(ba, "perNote", static_cast<std::uint64_t>(b.perNote));
+        d.put(ba, "targets", b.targets != nullptr);
         d.put(ba, "cables", b.cables);
-        for (int m = 0; m < b.modCount; ++m) {
-            const auto& mod = b.mods[static_cast<std::size_t>(m)];
-            d.put(at(ba, "mod", static_cast<std::size_t>(m)), "target",
-                  std::array<double, 4>{double(mod.slot), double(mod.param), mod.scale,
+        for (std::size_t m = 0; m < b.mods.size(); ++m) {
+            const auto& mod = b.mods[m];
+            d.put(at(ba, "mod", m), "target",
+                  std::array<double, 4>{double(mod.target), double(mod.param), mod.scale,
                                         mod.perNote ? 1.0 : 0.0});
             if (mod.envelope)
-                d.put(at(ba, "mod", static_cast<std::size_t>(m)), "lane",
-                      mod.cable.str() + "=" + std::to_string(mod.lane));
+                d.put(at(ba, "mod", m), "lane", mod.cable.str() + "=" + std::to_string(mod.lane));
         }
     }
     for (std::size_t i = 0; i < r.curves.size(); ++i)
@@ -532,27 +546,28 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   midiLiveBase, midiRoutedBase, midiLeft, midiTakeSources,
                                   midiEpoch, midiDropped, midiEventRate, midiWindow,
                                   midiReleaseTimeline, midiSends, hardwareMidiSource, past,
-                                  pastRoom, postReached, postJoins, id, inBySource, rack, rackOuts,
-                                  rackIns, rackStages, freeze, frozenAudio, auxCount, aux, in,
-                                  sends, out, modIn, mixMods, modVolume, modPan, modWidth, chain,
-                                  inputChain, recordInputs, recordRack, inputLatency, inputBuf,
-                                  inputMore, inputMoreDelay, latIn, latChain, timelineShift, sum,
-                                  preFx, preFader, post, postKey, events, nextEvent, chase, chasing,
+                                  pastRoom, postReached, postJoins, id, gone, goneEncoded, goneIn,
+                                  inBySource, rack, rackOuts, rackIns, rackStages, freeze,
+                                  frozenAudio, auxCount, aux, in, sends, out, modIn, mixMods,
+                                  modVolume, modPan, modWidth, chain, inputChain, recordInputs,
+                                  recordRack, inputLatency, inputBuf, inputMore, inputMoreDelay,
+                                  latIn, latChain, timelineShift, sum, preFx, preFader, post,
+                                  postKey, preFxMore, rackInput, events, nextEvent, chase, chasing,
                                   held, releaseHeld, releaseLive, releaseSong, controls,
                                   ownControls, clips, takeChains, players, retiring, launch,
                                   launchUndos, launchLead, modClipChain, launchReturned, skipLive,
                                   launchFadeFrames, arrangementGain, arrangementGains, launchBuf,
                                   launchReaders, launchSpares, launchWarm, clipVoices, clipWindow,
-                                  postItems, itemShift, items, mix, silentFrom, silentTo, dropItems,
-                                  heard, restartTails, cutsItems, itemTails, silence, silenceTails,
-                                  noteTarget, volumeDb, pan, staticGain, panSettings, panCache,
-                                  type, mute, master, decodeInput, phaseInvert, mono, utility,
-                                  soloSilenced, postKeyed, stageSlot, decoder, encoder, fader,
-                                  keyEncoder, keyFader, monitorInputs, tapeAuto, midiIn, liveHeld,
-                                  live, autoVolume, autoPan, autoMute, autoWidth, autoPanLeft,
-                                  autoPanRight, autoPanBoost, holdWidth, holdPanLeft, holdPanRight,
-                                  holdPanBoost, holdVolume, holdPan, vcas, auxPostGain, meterSlot,
-                                  meterGeneration, meterPeak, meterSumSq] = n;
+                                  postItems, itemShift, items, mix, silent, dropItems, heard,
+                                  chainEnd, inputEnd, printSteps, cutsItems, itemTails, itemSteps,
+                                  sounding, noteTarget, volumeDb, pan, staticGain, panSettings,
+                                  panCache, type, mute, master, decodeInput, phaseInvert, mono,
+                                  utility, soloSilenced, postKeyed, postLinked, stageSlot, decoder,
+                                  encoder, fader, keyEncoder, keyFader, monitorInputs, tapeAuto,
+                                  midiIn, liveHeld, live, autoVolume, autoPan, autoMute, autoWidth,
+                                  autoPanLeft, autoPanRight, autoPanBoost, holdWidth, holdPanLeft,
+                                  holdPanRight, holdPanBoost, holdVolume, holdPan, vcas, postLink,
+                                  played, meterSlot, meterGeneration, meterPeak, meterSumSq] = n;
     d.put(a, "id", n.id);
     d.put(a, "type", n.type);
     d.put(a, "master", n.master);
@@ -620,6 +635,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
     d.put(a, "auxCount", n.auxCount);
     d.size(a, "aux", n.aux);
     d.put(a, "in", n.in);
+    d.put(a, "sends", n.sends);
     d.put(a, "out", n.out);
     d.put(a, "modIn", n.modIn);
     // Mixer targets: what each sums; its state is the block's.
@@ -634,11 +650,17 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
     }
     dumpStages(d, a, "chain", n.chain);
     dumpStages(d, a, "input", n.inputChain);
+    // What an edit takes off here is runtime state; how many there can be isn't.
+    d.put(a, "edits",
+          std::array<std::uint64_t, 6>{n.gone.size(), n.goneIn.size(), n.chainEnd.size(),
+                                       n.inputEnd.size(), n.printSteps.size(), n.sounding.size()});
     d.put(a, "recordInputs", n.recordInputs);
     d.put(a, "recordRack", n.recordRack);
     d.put(a, "inputLatency", n.inputLatency);
     d.size(a, "inputBuf", n.inputBuf.l);
     d.size(a, "inputMore", n.inputMore);
+    d.size(a, "preFxMore", n.preFxMore);
+    d.size(a, "rackInput", n.rackInput.l);
     d.put(a, "inputBeside", static_cast<std::uint64_t>(n.inputMoreDelay.size()));
     d.put(a, "latIn", n.latIn);
     d.put(a, "latChain", n.latChain);
@@ -654,11 +676,10 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
         dumpTakeChain(d, at(a, "take", i), n.takeChains[i]);
     d.put(a, "postItems", n.postItems);
     d.put(a, "itemShift", n.itemShift);
-    d.put(a, "silent", std::array{n.silentFrom, n.silentTo});
+    dumpSilent(d, a, n.silent);
     d.put(a, "dropItems", n.dropItems);
     d.put(a, "heard", n.heard);
     d.put(a, "cutsItems", n.cutsItems);
-    if (n.silence) d.put(a, "silence", n.silence);
     d.put(a, "noteTarget", n.noteTarget);
     d.put(a, "volumeDb", n.volumeDb);
     d.put(a, "pan", n.pan);
@@ -670,6 +691,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
     d.put(a, "mono", n.mono);
     d.put(a, "soloSilenced", n.soloSilenced);
     d.put(a, "postKeyed", n.postKeyed);
+    d.put(a, "postLinked", n.postLinked);
     d.put(a, "stageSlot", n.stageSlot);
     dumpConsole(d, at(a, "decoder"), n.decoder);
     dumpConsole(d, at(a, "encoder"), n.encoder);
@@ -693,7 +715,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
           std::array{n.holdVolume, n.holdPan, n.holdWidth, n.holdPanLeft, n.holdPanRight,
                      n.holdPanBoost});
     dumpVcas(d, a, n.vcas);
-    d.size(a, "auxPostGain", n.auxPostGain);
+    d.size(a, "postLink", n.postLink.l);
     d.put(a, "meterSlot", n.meterSlot);
 }
 
@@ -731,14 +753,14 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
                                   holdStripPan, holdStripWidth, holdStripPanLeft, holdStripPanRight,
                                   holdStripPanBoost, encoder, fader, encoded, delay,
                                   preserveDelayOnLocate, cutsHere, tails, restartsHere,
-                                  restartTails, auxLinks, auxOnly, auxTmp, rackIn, rackOut,
-                                  rackLatency, rackPadding, rackSend, homeMute, homeSilenced,
-                                  rackHome, modVolume, midi, rackNotes, midiNotes, midiFrom, midiTo,
-                                  midiSourceBase, midiQueue, midiHead, midiCount, midiClock,
-                                  midiVoices, midiAddresses, midiReconcile, midiNextVoice,
-                                  midiEpoch, midiStarted, midiRelease, midiMuted, midiSilent,
-                                  midiCame, midiMoved, midiPlayed, midiValues, frontier, ring,
-                                  frontierBuf] = e;
+                                  restartTails, goesOn, auxLinks, auxOnly, auxTmp, linkGain,
+                                  linkFader, rackIn, rackOut, rackLatency, rackPadding, rackSend,
+                                  homeMute, homeSilenced, rackHome, modVolume, midi, rackNotes,
+                                  midiNotes, midiFrom, midiTo, midiSourceBase, midiQueue, midiHead,
+                                  midiCount, midiClock, midiVoices, midiAddresses, midiReconcile,
+                                  midiNextVoice, midiEpoch, midiStarted, midiRelease, midiMuted,
+                                  midiSilent, midiCame, midiMoved, midiPlayed, midiValues, frontier,
+                                  ring, frontierBuf] = e;
     d.put(a, "from", static_cast<std::uint64_t>(e.from));
     d.put(a, "to", static_cast<std::uint64_t>(e.to));
     d.put(a, "fromId", e.fromId);
@@ -775,11 +797,12 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
     d.put(a, "delay", e.delay.length);
     for (std::size_t i = 0; i < e.auxLinks.size(); ++i) {
         const Edge::AuxLink& l = e.auxLinks[i];
-        [[maybe_unused]] const auto& [lfrom, lto, ldelay, lpreserve, ltail] = l;
+        [[maybe_unused]] const auto& [lfrom, lto, ldelay, lpreserve, ltail, lrestart] = l;
         d.put(at(a, "aux", i), "link", std::array<std::int64_t, 3>{l.from, l.to, l.delay.length});
     }
     d.put(a, "auxOnly", e.auxOnly);
     d.size(a, "auxTmp", e.auxTmp);
+    d.size(a, "linkGain", e.linkGain);
     d.put(a, "rack",
           std::array<std::int64_t, 4>{e.rackIn, e.rackOut, e.rackLatency, e.rackPadding});
     d.put(a, "rackSend", e.rackSend);
@@ -832,30 +855,31 @@ void dumpHardwareSlot(Dump& d, std::string_view a, const MixSlots::HardwareValue
 
 std::string dumpPlan(const Plan& p) {
     [[maybe_unused]] const auto& [sourceNotes, pool, buffers, sessionVersion, generation, nodes,
-                                  mainMaster, outputs, side, monitoredOutputs, edges, modEdges,
-                                  modOffsets, modOffsetOf, cableOffsetOf, nodeIndex, consoleEncode,
-                                  consoleDecode, masterPlayrate, rateEnvelope, rateEnabled,
-                                  rateStretch, rateGlides, readsRecorded, recordedSpeeds, syncRate,
-                                  timelines, previousTimelines, rateControl, preparedRateBoundary,
-                                  rateHandDevice, rateSeekSequence, rateFromGeneration,
-                                  seekSequence, retimed, rateFromUnity, ratePrepared, rateOrigin,
-                                  rateDeviceMargin, rateBackendLatency, rateSourceAhead,
-                                  rateSourceBehind, rateSwitchDevice, rateSafeDevice, rateHorizon,
-                                  rateCrossHorizon, rateControlsChanged, scalarPublication,
-                                  scalarHistory, requestedScalar, folds, passShifts, rate,
-                                  smoothFrames, mix, startSeconds, silenced, outputLatency,
-                                  loopReach, block, timeMap, warnings, clipPlayers, follow,
-                                  gestureHolds, projectDir, preparedSources, awaitsMedia, media,
-                                  streams, diskMiss, instances, graph, anyLive, heldLive,
-                                  rendererNodes, liveNodes, rendererGraph, liveGraph,
-                                  rendererInstances, liveInstances, heardInstances, modules,
-                                  rendererModules, liveModules, rendererMeterNodes, liveMeterNodes,
-                                  meterNodes, frontier, rateOutput, frontierRings, recordTaps,
-                                  recordRings, handAt, handEpoch, handContinuable, liveCarried,
-                                  split, deviceIn, deviceInChannels, deviceRecording, cutAhead, cut,
-                                  recordsPlayback, hardwareMidi, midiInputsSettings,
-                                  midiOutputsSettings, hardwareLead, hardwareLeadBase, deviceMidi,
-                                  deviceMidiOffset, processedInputs, processErrors] = p;
+                                  mainMaster, outputs, outputSteps, side, monitoredOutputs, edges,
+                                  modEdges, modOffsets, modOffsetOf, cableOffsetOf, nodeIndex,
+                                  edgesBySource, consoleEncode, consoleDecode, masterPlayrate,
+                                  rateEnvelope, rateEnabled, rateStretch, rateGlides, readsRecorded,
+                                  recordedSpeeds, syncRate, timelines, previousTimelines,
+                                  rateControl, preparedRateBoundary, rateHandDevice,
+                                  rateSeekSequence, rateFromGeneration, seekSequence, retimes,
+                                  rateFromUnity, ratePrepared, rateOrigin, rateDeviceMargin,
+                                  rateBackendLatency, rateSourceAhead, rateSourceBehind,
+                                  rateSwitchDevice, rateSafeDevice, rateHorizon, rateCrossHorizon,
+                                  rateControlsChanged, scalarPublication, scalarHistory,
+                                  requestedScalar, folds, passShifts, rate, smoothFrames, mix,
+                                  startSeconds, silenced, stood, ran, outputLatency, loopReach,
+                                  block, timeMap, warnings, clipPlayers, follow, gestureHolds,
+                                  projectDir, preparedSources, awaitsMedia, media, streams,
+                                  diskMiss, instances, graph, anyLive, heldLive, rendererNodes,
+                                  liveNodes, rendererGraph, liveGraph, rendererInstances,
+                                  liveInstances, heardInstances, modules, rendererModules,
+                                  liveModules, rendererMeterNodes, liveMeterNodes, meterNodes,
+                                  frontier, rateOutput, frontierRings, recordTaps, recordRings,
+                                  handAt, handEpoch, handContinuable, liveCarried, split, deviceIn,
+                                  deviceInChannels, deviceRecording, cutAhead, cut, recordsPlayback,
+                                  hardwareMidi, midiInputsSettings, midiOutputsSettings,
+                                  hardwareLead, hardwareLeadBase, deviceMidi, deviceMidiOffset,
+                                  processedInputs, processErrors] = p;
     Dump d;
     Names names;
     for (const Node& n : p.nodes) {
@@ -923,6 +947,7 @@ std::string dumpPlan(const Plan& p) {
     for (const Plan::NodeKey& k : p.nodeIndex)
         index.push_back(k.id.str() + "=" + std::to_string(k.node));
     d.put(a, "nodeIndex", index);
+    d.put(a, "edgesBySource", p.edgesBySource);
     // The executors' shares and their task graphs.
     d.put(a, "live", std::array{p.anyLive, p.heldLive, p.split});
     d.put(a, "rendererNodes", p.rendererNodes);

@@ -268,7 +268,7 @@ class PatchBuilder {
             else if (type && type->isString())
                 if (const auto* entry = findModuleType(moduleCatalog(app_), type->asString()))
                     module.type = entry->type;
-            resolveNames(module);
+            SUPPLE_TRY(resolveNames(module));
             modules_.push_back(std::move(module));
         }
         if (modules_.empty())
@@ -278,17 +278,20 @@ class PatchBuilder {
 
     // A type, a plug-in or a preset may be another under its name when a branch is merged, so the
     // step records which it was. module.add refuses what isn't there.
-    void resolveNames(Module& m) const {
+    Status resolveNames(Module& m) const {
         const json::Value *plugin = m.spec.find("plugin"), *preset = m.spec.find("preset");
         if (plugin && plugin->isString()) {
             if (const auto info = app_.plugins().find(plugin->asString()))
                 m.spec["plugin"] = info->id;
         } else if (m.type) {
             m.spec["type"] = m.type->id();
-            if (preset && preset->isString() && !m.spec.find("preset_params"))
+            if (preset && preset->isString() && !m.spec.find("preset_params")) {
+                SUPPLE_TRY(app_.history().unrecorded("what the preset sets"));
                 if (auto values = presetParams(*m.type, preset->asString(), ""))
                     m.spec["preset_params"] = std::move(*values);
+            }
         }
+        return okStatus();
     }
 
     // The arguments with those names resolved.

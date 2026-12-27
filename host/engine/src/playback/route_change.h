@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// A new plan in which a sound takes another way: tracks, sends, keys, effects and masters that come
+// and go. What the executor last played along the old way is known, and the step from it to the new
+// one is taken off over a few ms where the ways part (FadingStep, RestartTail). An edit that leaves
+// a signal as it was leaves it alone, to the bit. All of it belongs to carryMix.
+#pragma once
+
+#include "playback/executors.h"
+#include "playback/plan.h"
+#include "supple/base/rt.h"
+
+namespace supple::engine::detail {
+
+// The edges into `n`, a node of `to`: what waits in their delays, and their steps. `old`: the node
+// it continues, of `from` and of `fromClass`; null: it is new.
+void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass) SUPPLE_RT;
+// Each place in a node's chain and its input chain, by what plays into it now and before.
+void carryChainSteps(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_RT;
+// The masters at the device's channels, for the executor that writes them.
+void carryOutputs(Plan& to, const Plan& from, NodeClass toClass, NodeClass fromClass) SUPPLE_RT;
+
+}  // namespace supple::engine::detail

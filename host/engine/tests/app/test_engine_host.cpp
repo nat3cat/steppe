@@ -445,6 +445,36 @@ TEST_CASE("device recovery preserves an Automatic thread preference on a supplie
 }
 #endif
 
+TEST_CASE("a device that goes before the engine stops it, and is not started on again") {
+    for (const auto mode : {DummyBackend::Mode::Manual, DummyBackend::Mode::Thread})
+        for (const bool anticipative : {false, true}) {
+            CAPTURE(anticipative);
+            AppRig rig;
+            rig.app->setFixedClock(1'000'000);
+            rig.run("track.add", R"({"name":"Bass"})");
+            {
+                DummyBackend backend({.mode = mode, .paced = true});
+                REQUIRE(rig.app->startEngine(backend, {}, {.anticipative = anticipative}));
+                rig.run("transport.play");
+                if (mode == DummyBackend::Mode::Manual) backend.run(4);
+            }
+            CHECK_FALSE(rig.app->engine());
+            CHECK_FALSE(rig.app->backend());
+            {
+                // One that is to be started again, for its device changed.
+                DummyBackend backend({.mode = mode, .paced = true});
+                REQUIRE(rig.app->startEngine(backend, {}, {.anticipative = anticipative}));
+                backend.failStarts(1);
+                backend.requestRestart("the device changed");
+                rig.app->tick();
+                CHECK_FALSE(rig.app->engine());
+            }
+            rig.app->setFixedClock(1'001'000);
+            rig.app->tick();
+            CHECK_FALSE(rig.app->engine());
+        }
+}
+
 TEST_CASE("audio thread preference applies at next start and explicit options win") {
     Root root;
     auto app = makeApp(root.path);

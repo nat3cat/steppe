@@ -66,8 +66,8 @@ their audio did (`model::followTempo`, `host/engine/tests/edits/test_tempo_follo
 **The transport's places are in the project's timebase.** With `beats` the loop, the punch range, the position and the
 one that stop returns to stay on their beats when the tempo changes, also while the song plays (`TransportControl`,
 `host/engine/tests/app/test_tempo_places.cpp`). Their beats are taken where they are set, so a tempo that goes back and
-forth moves nothing. While a take is recorded or launches are captured everything stays at its seconds, because that is
-what those count in, and the ranges move afterwards.
+forth moves nothing. While a take is recorded everything stays at its seconds, because that is what it counts in, and the
+ranges move afterwards.
 
 `supple::time::TimeMap` (`libs/timeline`) converts. A ramp changes the tempo linearly in beats, and both directions
 have a closed form. Positions become samples only when a plan is made, by `round_half_even(seconds × rate)`. Before
@@ -338,7 +338,8 @@ who made it.
 
 **History has a budget** (`history_budget_bytes`). Beyond it the oldest steps are joined into "earlier history".
 Heads, points where branches part, redo steps, versions that a render or a clipboard holds, and those that a paste
-copied from which some branch or `main` still lacks stay exact, even if the budget is passed. Shared data is counted
+copied from which some branch or `main` still lacks stay exact, even if the budget is passed. Two steps are joined only
+if every branch that has one of them has both. Shared data is counted
 once. While `main` is the only branch, no merge can ask for the states that only the joined steps named, and they go.
 
 ## Branches
@@ -347,34 +348,54 @@ A branch is a name for a version. It has its own head, its own undo and its own 
 
 ### Merging
 
-If the target has not moved since the branch left it, it takes over the branch's head. Otherwise the branch's steps
-run again on the target, one by one:
+If the target has nothing that the branch lacks, it takes over the branch's head. Otherwise the branch's steps that the
+target lacks run again on the target, one by one:
 
 1. **Ids that both sides gave out are renumbered.** Only arguments that a command's schema declares as ids are
    rewritten. A track that is *named* `tr_1` keeps its name.
 2. **The step is a conflict** (`concurrent_edit`) if it touches an object that the target changed too, unless both
    made the same change. For the project's own fields, only the same field counts.
-3. **It runs, and a failure is a conflict** (`invalid`). That includes a step whose plug-in on this side has another
-   parameter under the same name.
+3. **It runs, and a failure is a conflict** (`invalid`), unless [its result is taken over](#steps-taken-over).
+   A step whose plug-in on this side has another parameter under the same name is a conflict too.
 
-**A step does what it did on the branch.** What was one batch there is one transaction again, since it may do in several
-commands what [the rules](#what-must-hold) allow only together. A step that an older build recorded says so (`minor`,
-the project version of that build), and where a command does something else by now, the merge keeps what the branch has.
+**A step does what it did on the branch.** A value that its command set to what it was there already changed nothing, so
+the target keeps its own. What was one batch there is one transaction again, since it may do in several commands what
+[the rules](#what-must-hold) allow only together. A step that an older build recorded says so (`minor`, the project
+version of that build), and where a command does something else by now, the merge keeps what the branch has.
+Before 2.30 `modulate` made racks that weren't aligned, and a plug-in that moved to another track kept its pins.
 Before 2.32 a loop didn't play its stretch markers, the copies of a warp bundle were no bundle, each part of a warped take
-that was cut was stretched by itself, and a comp cut warped takes hard. Before 2.33 a gain on MIDI that the track's
-instrument plays wasn't heard, a plug-in's state didn't say which of its values an envelope had moved, and an item
-that was moved or copied left the automation of its takes' plug-ins where it was
-(`host/engine/tests/edits/test_merged_steps.cpp`).
+that was cut was stretched by itself, and a comp cut warped takes hard. Before 2.33 a take that didn't keep its pitch
+didn't play its stretch markers either, a gain on MIDI that the track's instrument plays wasn't heard, a plug-in's state
+didn't say which of its values an envelope had moved, an automation item made of what played had other points, an
+item that was moved or copied left the automation of its takes' plug-ins where it was, what was drawn on a take
+stayed where it was when the sound under it moved, and a send before a channel's effects carried neither the channel's
+items nor its channels past the pair from there
+(`host/engine/tests/edits/test_merged_steps.cpp`). Module types have other sizes and ranges in other builds, so a module
+that a step of an older one placed stays where the branch has it, while the rest of the rack is as it was there, and a
+cable that was made without an amount keeps the one it got.
 
-A conflict stops the merge and leaves the target as it was. Merging again continues after the steps that the target
-already has, with the same numbers, also through merges of merges.
+A conflict stops the merge and leaves the target as it was.
+
+**Branches can be merged in any order and as often as one likes, and have every step once.** A step that ran again says
+which version made the edit first (`edit`, with the number of objects it created). So a merge knows the steps that both
+have, also where each had them from a third branch or from the other, and keeps the names they have on the target.
+Conflicts are looked for only in what the target did itself.
+
+**Such common steps may lie between the branch's own.** On the target they came first. If that makes a difference, the
+target takes the branch's line over and its own steps run last, as if it had been merged into the branch before; then the
+result has the branch's ids and undo. A merge finds that out by comparing what the common steps and those before them
+changed with what it is on the branch (`host/engine/model/tests/test_versions.cpp` merges branches in random order).
+
+**Undo takes a merge back step by step**, as it was run.
 
 A command whose result depends on more than the session records what it decided: a random choice records its values, a
 pass of automation its points, a recording its takes and punch range. **A name whose meaning lies outside the project is
-recorded with what it meant**, since the preset, the library or the plug-in may be another one by the time of the merge: a
-preset or template of an FX, a chain, a track, a rack, a module or a render with what it held (an opaque state by its
-hash, which the kept versions have), and a plug-in or module type by its id
-(`host/engine/tests/project/test_merge_names.cpp`).
+recorded with what it meant**, since the file, the preset, the library or the plug-in may be another one by the time of
+the merge: an audio file as the source it became, a MIDI file and an opaque state by its hash, whose bytes the kept
+versions have, a preset or template of an FX, a chain, a track, a rack, a module or a render with what it held, and a
+plug-in or module type by its id (`host/engine/tests/project/test_merge_names.cpp`,
+`host/engine/tests/edits/test_merged_imports.cpp`). A step that recorded only a file's path takes the source, or the
+notes, that the branch got from it. If the same step has changed those notes since, it reads what is at the path.
 
 **A step must be safe to run, whoever wrote the file.** `EditHistory::replayable` admits only known edit commands with
 valid arguments. Rendering, saving and everything else that is an action never runs from history. A replayed edit
@@ -383,6 +404,21 @@ user's libraries. A merge that fails removes the files it made. A test pins the 
 has to be looked at.
 
 Reading is not restricted. A step may read a file the user can read, as the project's media do.
+
+#### Steps taken over
+
+A step that can't be run again to the same end is taken over by its result (`host/engine/model/src/step_result.h`): the
+target gets the objects that it made, the fields that it changed, and what it added to a chain or another list or took
+out, with the states of its plug-ins. New modules that would lie on one that the target has put there go to the right
+of all in its rack. The rules for conflicts and [what must hold](#what-must-hold) apply as to any step. A command asks
+for it where its result depends on something that its arguments don't say (`EditHistory::unrecorded`):
+
+- `rack.paste` pastes what was copied when it ran.
+- An older build recorded a preset, a chain or a template only by its name, and a random draw without its seed.
+
+A step is also taken over if a module type or a plug-in that it needs is not installed, which the branch has all the
+same, or if an older build let it do what is refused by now: before 2.30 a send kept channels that its new destination
+lacks (`host/engine/tests/edits/test_taken_steps.cpp`, `host/engine/tests/project/test_merge_names.cpp`).
 
 ## The project file
 
@@ -408,8 +444,8 @@ cannot lose it by saving.
 
 **What a file keeps of the history:**
 
-- By default it keeps every branch's head and its steps since it left `main`, with the versions they pasted from, so
-  that it can still be merged and undone. Of `main` it keeps the steps that a branch lacks, in the same way, so that
+- By default it keeps every branch's head and its steps since the last that `main` has too, with the versions they
+  pasted from, so that it can still be merged and undone. Of `main` it keeps the steps that a branch lacks, in the same way, so that
   they can be merged into it. `main`'s own undo is dropped, unless the save asks for it (`history: true`).
 - If the section is damaged, or `main` was changed by another program (its hash is stored), `main` opens alone with a
   `project.history` warning. The first save over that file keeps a copy of it (`<file>.pre-branches.bak`).
@@ -425,7 +461,8 @@ cannot lose it by saving.
   Everything else that is wrong refuses the file.
 
 What a file older than a version needs is in `migration.cpp` and nowhere else, but for the steps of its branches
-([merging](#merging)). What the head of a branch lost by it, and `main` didn't, is said with the branch's name:
+([merging](#merging)) and the word about MIDI items (`midi/item_edges.cpp`), which needs to know what they play. What
+the head of a branch lost by it, and `main` didn't, is said with the branch's name:
 
 | Before | What it had | What it becomes |
 | --- | --- | --- |
@@ -439,9 +476,13 @@ What a file older than a version needs is in `migration.cpp` and nowhere else, b
 | 2.19 | envelopes on a clip's effects in song time | in the clip's own time |
 | 2.32 | stretch markers that an item that loops did not play | no markers, with a warning |
 | 2.32 | a warped take that was [stretched](playrate.md#stretched-together) otherwise than its recording is now | `recording: unknown` on its file |
+| 2.33 | a warp bundle, whose takes didn't say with which files they are stretched | the files in `warped_with`, by where its takes play them |
 | 2.33 | stretch markers of a take whose pitch follows its speed, which did not play | no markers, with a warning |
 | 2.33 | a gain on MIDI that the track's instrument plays, which was not heard | no gain, with a warning. A take with an effect that may itself play the notes keeps it, with a warning |
 | 2.33 | a plug-in's state read while an envelope moved a parameter | the same, with the parameter in `displaced` |
+| 2.33 | MIDI items that begin or end within their source, played without [its controllers from outside them](midi.md#the-edges-of-an-item) | the same, with a warning that names those for which it matters |
+| 2.33 | a send before the effects of a channel, which carried neither its audio items nor its MIDI items with an instrument of their own | muted if it was silent for that, with a warning, and a drawn mute turned off; one that carried something else goes on, with a warning |
+| 2.33 | such a send, or one of a buss, of channels past the first pair, which it took behind the effects | before the fader if it takes no others; if it was silent but for them, it keeps only those, with a warning; otherwise it goes on, with a warning |
 
 Other old spellings are read where they are declared: `console9`, and the old render settings.
 

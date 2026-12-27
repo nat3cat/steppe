@@ -44,8 +44,8 @@ nothing is left out.
 The last two can go into one take. A rendered signal needs no correction for the device, so each target carries the
 distance between the two clocks (`outputShift`, `shift`), and all files of a recording start at the same position. Its
 first frames are dropped, or silence is put before it. A master being recorded doesn't play its own earlier items where
-it records: in the punch range, or anywhere with punch off (`setRecordingMasters`). Neither does another track what its
-take [will be heard instead of](#recording-over-an-item).
+it records: in the punch range, with a fade of 5 ms before and after it, or anywhere with punch off
+(`setRecordingMasters`). Neither does another track what its take [will be heard instead of](#recording-over-an-item).
 
 `host/engine/tests/recording/test_realtime_recording.cpp` proves that a rack's or a master's take equals its offline render.
 
@@ -186,7 +186,7 @@ that goes on from where the recording is, and asks again when a run begins, the 
 or the project does. So an item that gets no take goes on playing, and so does what `midi_overdub` adds to. Its notes
 are cut where splitting the item would cut them, and its pedals come up for the silent part. A recording that begins or
 ends while the song plays silences the item, or lets it be heard again, behind what
-[was rendered ahead](realtime.md#rendering-ahead), as any edit is heard, and without a click (`Node::silenceTails`).
+[was rendered ahead](realtime.md#rendering-ahead), as any edit is heard, and without a click (`Node::itemSteps`).
 
 **Edit groups** don't widen a recording. If only some tracks of a group are recorded, their takes are one ahead of the
 others', and comping the group with the new take is refused until the others have it. The commit says so

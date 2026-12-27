@@ -5,8 +5,8 @@ Orbit loop;
 FreeLfo clock;
 Bank left, right;
 GainCache trim;
-int step = 0, latency = 0, fades = 0, fadeLength = 1, target = -1, nVoices = 0, nPairs = 0,
-    law = -1;
+int settled = 0, hurried = 0, step = 0, latency = 0, fades = 0, fadeLength = 1, target = -1,
+    nVoices = 0, nPairs = 0, law = -1;
 double sr = 48000., slew = 0., fall = 0., rise = 0., envelope = 0., cutoff = 0., damping = 0.;
 double theta = 0., cs = 1., sn = 0., selectBass = .0, polarity = 1., energy = 0.;
 bool initial = true;
@@ -42,6 +42,8 @@ void update() {
     const double slow = 2.0 * notches.index() / (pi * 16.0);
     const double seconds = .21 + echoes * (mode.index() == 2 ? slow : .105);
     setTail(ceilToInt(seconds * sr));
+    // The follower falls nine decades.
+    settled = lasting(sr * max(seconds, 1. + .009 * release));
     if (target != mode.index() || nVoices != voices.index() || nPairs != notches.index() ||
         law != action.index()) {
         target = mode.index();
@@ -95,6 +97,10 @@ void setMovement(int frame, double phase, bool parked) {
     const double angle = .125 * pi * (x - y) * amount.at(frame);
     panC.set(cos(angle), initial);
     panS.set(sin(angle), initial);
+    bool hurry = left.comb.hurried || right.comb.hurried;
+    for (int j = 0; j < nVoices; ++j)
+        hurry = hurry || left.heads[j].hurried || right.heads[j].hurried;
+    hurried = hurry ? 0 : min(hurried + quantum, 1 << 30);
     left.level.set(x, initial);
     right.level.set(y, initial);
     const double rate = initial ? 1. : slew;
@@ -126,6 +132,7 @@ void process(Block& io) {
     const double hz = sync ? bpm / (60. * length) : parked ? .0 : rate.value();
     speedHz.set(hz);
     keyIn.set(io.sidechainConnected);
+    clock.advance(io.slept);
     clock.run(hz, sr);
     if (song)
         clock.follow(io.transport.at(0), bpm, length, sr);
@@ -139,6 +146,25 @@ void process(Block& io) {
         energy = powerTarget;
         polarity = direction;
         selectBass = bassCut;
+    }
+    if (io.slept > .0 && !initial) {
+        // The movement went on meanwhile. The heads trail behind it: they
+        // take their places from where it was a while ago.
+        step = toInt(fmod(step + io.slept, 1. * quantum));
+        initial = true;
+        for (int k = 150; k > 0; --k) {
+            const int back = step == 0 ? k * quantum : (k - 1) * quantum + step;
+            setMovement(0,
+                        parked ? .0
+                        : song ? clock.songPhase(-back, sr)
+                               : clock.freePhase(-back, sr) + clock.cycle,
+                        parked);
+            const int run = k == 1 && step > 0 ? step : quantum;
+            left.land(run);
+            right.land(run);
+            panC.land(run);
+            panS.land(run);
+        }
     }
     for (int i = 0; i < io.frames; ++i) {
         const double a = clean(io[0][i]);
@@ -193,4 +219,6 @@ void process(Block& io) {
     cursorL.set(left.level.at);
     cursorR.set(right.level.at);
     clock.advance(io.frames);
+    // Heads that cannot keep up with the movement are not where it says.
+    setSettling(hurried < sr ? -1 : settled);
 }

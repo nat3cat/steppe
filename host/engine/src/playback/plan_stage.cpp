@@ -85,12 +85,11 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
     if (st.lanes.empty() || stageQuarantined(st)) return;
     const std::int64_t pos = song.pos;
     const std::size_t before = st.blockEvents.size();
-    // The value a lane sends at `sample`, frame `frame` of the block: its
-    // curve's, plus the sum of the routes it carries, clamped to the
-    // parameter's range. While a source rack's modules are owned elsewhere,
-    // the last sum holds (as modulateStage's Mod Outs do).
-    const auto valueAt = [&](ParamLane& ln, std::int64_t sample, std::uint32_t frame) {
-        const double base = ln.clapAt(sample);
+    // The value a lane sends at a frame of the block: its curve's, plus the
+    // sum of the routes it carries, clamped to the parameter's range. While a
+    // source rack's modules are owned elsewhere, the last sum holds (as
+    // modulateStage's Mod Outs do).
+    const auto modulated = [&](ParamLane& ln, double base, std::uint32_t frame) {
         // A rack's stage: the sum of the cables into the parameter (PluginModule::moveLanes).
         if (!p) return ln.modRange > 0 ? std::clamp(base + ln.modSum, ln.lo, ln.hi) : base;
         if (!ln.modCount) return base;
@@ -111,6 +110,9 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
         }
         return std::clamp(base + sum, ln.lo, ln.hi);
     };
+    const auto valueAt = [&](ParamLane& ln, std::uint32_t frame) {
+        return modulated(ln, ln.clapAt(song, frame), frame);
+    };
     const auto send = [&](ParamLane& ln, double value, std::uint32_t frame) {
         if (value == ln.lastSent || st.blockEvents.size() >= st.blockEvents.capacity()) return;
         host::Event event;
@@ -121,9 +123,9 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
         st.blockEvents.push_back(event);
         ln.lastSent = value;
     };
-    const auto phase =
-        ((pos % kAutomationStep + origin % kAutomationStep) % kAutomationStep + kAutomationStep) %
-        kAutomationStep;
+    const auto phase = ((song.grid % kAutomationStep + origin % kAutomationStep) % kAutomationStep +
+                        kAutomationStep) %
+                       kAutomationStep;
     const auto firstGrid = static_cast<std::uint32_t>((kAutomationStep - phase) % kAutomationStep);
     for (ParamLane& ln : st.lanes) {
         // Held by a write pass: the plug-in keeps the hand's value. Released, the
@@ -140,7 +142,7 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
                 std::int64_t at = 0;
                 if (!clipLanePosition(*clip, i, at)) continue;
                 const std::size_t cursor = ln.curve.cursor;
-                const double value = valueAt(ln, at, i);
+                const double value = modulated(ln, ln.clapAt(at), i);
                 const bool moved = at < ln.clipLast || ln.curve.cursor != cursor;
                 ln.clipLast = at;
                 if (std::isnan(ln.lastSent) || moved || (pos + i + origin) % kAutomationStep == 0)
@@ -149,9 +151,9 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
             continue;
         }
         if (!song.playing) {  // its curve stands: only what modulation adds to it moves
-            if (std::isnan(ln.lastSent)) send(ln, valueAt(ln, song.playhead, 0), 0);
+            if (std::isnan(ln.lastSent)) send(ln, valueAt(ln, 0), 0);
             for (std::uint32_t i = firstGrid; i < n; i += kAutomationStep)
-                send(ln, valueAt(ln, song.playhead, i), i);
+                send(ln, valueAt(ln, i), i);
             continue;
         }
         if (ln.curve.timeline) {
@@ -176,8 +178,9 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
                 const bool crossed = point != pts.end() && place(*point) <= at;
                 if (wrapped) point = after(at);
                 while (point != pts.end() && place(*point) <= at) ++point;
-                if (std::isnan(ln.lastSent) || crossed || (pos + i + origin) % kAutomationStep == 0)
-                    send(ln, valueAt(ln, pos + i, i), i);
+                if (std::isnan(ln.lastSent) || wrapped || crossed ||
+                    (pos + i + origin) % kAutomationStep == 0)
+                    send(ln, valueAt(ln, i), i);
                 previous = at;
             }
             continue;
@@ -196,7 +199,7 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
                                               : n;
             const std::uint32_t at = std::min({initial ? 0u : n, grid, atPoint});
             if (at >= n) break;
-            send(ln, valueAt(ln, pos + at, at), at);
+            send(ln, valueAt(ln, at), at);
             if (at == grid) grid += kAutomationStep;
             if (at == atPoint) ++pi;
             initial = false;
@@ -216,7 +219,7 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
 // as it does when the instance or its modulationEpoch() moves. A slot fed
 // by a rack whose modules the other executor still owns sends nothing this
 // block (its Mod Outs hold).
-void modulateStage(Plan& p, Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t origin,
+void modulateStage(Plan& p, Stage& st, std::int64_t from, std::uint32_t n, std::int64_t origin,
                    const void* self, std::vector<host::Event>* sortScratch) SUPPLE_RT {
     // A run's start is this block's whatever is sent: a stage with no route
     // yet, or not processing, leaves it, so a route an edit adds later (an
@@ -243,7 +246,7 @@ void modulateStage(Plan& p, Stage& st, std::int64_t pos, std::uint32_t n, std::i
             ? std::min<std::size_t>(st.blockEvents.capacity(), host::Instance::kBridgeBlockEvents)
             : st.blockEvents.capacity();
     const auto phase =
-        ((pos % kAutomationStep + origin % kAutomationStep) % kAutomationStep + kAutomationStep) %
+        ((from % kAutomationStep + origin % kAutomationStep) % kAutomationStep + kAutomationStep) %
         kAutomationStep;
     const auto grid = static_cast<std::uint32_t>((kAutomationStep - phase) % kAutomationStep);
     // A run's first frame, then the grid: the plug-in does not keep what it
@@ -453,19 +456,24 @@ void clearStageDelays(Stage& st) SUPPLE_RT {
 
 namespace {
 
-// Whether a stage that sleeps in silence (autoBypassOnSilence) hears any: its
-// input, with what is pinned past its pair, or its key.
-bool silentInput(const Stage& st, const Stereo& sum, std::uint32_t n) SUPPLE_RT {
-    for (std::size_t c = 2; c < st.inPtr.size(); ++c)
-        for (std::uint32_t i = 0; st.inPtr[c] && i < n; ++i)
-            if (st.inPtr[c][i] != 0) return false;
-    for (std::uint32_t i = 0; i < n; ++i)
-        if (sum.l[i] != 0 || sum.r[i] != 0 || (st.keyed && (st.key.l[i] != 0 || st.key.r[i] != 0)))
-            return false;
-    for (const auto& channel : st.keyMore)
-        for (std::uint32_t i = 0; i < n; ++i)
-            if (channel[i] != 0) return false;
-    return true;
+// Whether a plug-in would hear nothing in this block, neither in its input nor in its key.
+bool hearsNothing(const host::ProcessBlock& b) SUPPLE_RT {
+    const auto silent = [&](const float* const* channels, std::uint32_t count) SUPPLE_RT {
+        for (std::uint32_t c = 0; channels && c < count; ++c)
+            for (std::uint32_t i = 0; channels[c] && i < b.frames; ++i)
+                if (channels[c][i] != 0) return false;
+        return true;
+    };
+    return silent(b.inputs, b.inputChannels) && silent(b.sidechain, b.sidechainChannels);
+}
+
+void playNothing(const host::ProcessBlock& b) SUPPLE_RT {
+    const auto clear = [&](float* const* channels, std::uint32_t count) SUPPLE_RT {
+        for (std::uint32_t c = 0; channels && c < count; ++c)
+            if (channels[c]) std::fill_n(channels[c], b.frames, 0.0f);
+    };
+    clear(b.outputs, b.outputChannels);
+    clear(b.auxOutputs, b.auxOutputChannels);
 }
 
 // `from`'s channels at the oversampled rate (none where nothing is connected); false when a
@@ -497,7 +505,8 @@ bool downsampleOutputs(Stage& st, std::uint32_t n) SUPPLE_RT {
     return valid;
 }
 
-// The transport at the stage's input.
+// The transport at the stage's input: where the song is in the sound that comes in there. (No
+// block crosses the start of a loop pass there: Plan::passShifts.)
 host::Transport stageTransport(const Plan& p, const Stage& st, const host::Transport& transport,
                                std::int64_t pos) SUPPLE_RT {
     host::Transport mappedTransport = transportAt(p, pos - st.inputLatency, nullptr, st.rateLive);
@@ -518,6 +527,10 @@ host::Transport stageTransport(const Plan& p, const Stage& st, const host::Trans
     return mappedTransport;
 }
 
+Stage::ToldSong toldBy(const host::Transport& t) SUPPLE_RT {
+    return {t.playing, t.tempo, t.numerator, t.denominator};
+}
+
 // This block's wet level and bypass, from where they were (StageLevels). An instrument has no wet
 // level: it adds what it plays to what came in. False where nobody hears the plug-in, nor is to.
 bool moveLevels(const Plan& p, Stage& st, SongClock song, std::uint32_t n) SUPPLE_RT {
@@ -527,10 +540,10 @@ bool moveLevels(const Plan& p, Stage& st, SongClock song, std::uint32_t n) SUPPL
     const double wet = st.instrument ? 1.0 : st.wet, gate = st.bypass ? 0.0 : 1.0;
     const double frames = std::max(1.0, double(p.smoothFrames)), step = 1.0 / frames;
     const auto wetAt = [&](std::uint32_t i) SUPPLE_RT {
-        return wetDrawn ? std::clamp(v.wet.at(song.at(i)) / 100.0, 0.0, 1.0) : wet;
+        return wetDrawn ? std::clamp(v.wet.at(song, i) / 100.0, 0.0, 1.0) : wet;
     };
     const auto gateAt = [&](std::uint32_t i) SUPPLE_RT {
-        return gateDrawn ? (v.bypass.at(song.at(i)) >= 0.5 ? 0.0 : 1.0) : gate;
+        return gateDrawn ? (v.bypass.at(song, i) >= 0.5 ? 0.0 : 1.0) : gate;
     };
     if (v.level < 0.0) {  // new here
         v.level = wetAt(0);
@@ -620,11 +633,6 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
         st.dry.process(sum.l.data(), sum.r.data(), n);
         return StageRun::Ran;
     }
-    if (st.autoBypassOnSilence && st.sleeping && st.blockEvents.empty() && !requested &&
-        !st.instance->needsAudioFlush() && silentInput(st, sum, n)) {
-        st.dry.process(sum.l.data(), sum.r.data(), n);
-        return StageRun::Ran;
-    }
     const auto os = static_cast<std::uint32_t>(st.os);
     const float* in[2] = {sum.l.data(), sum.r.data()};
     float* out[2] = {st.out.l.data(), st.out.r.data()};
@@ -661,9 +669,19 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     const host::Transport mappedTransport = stageTransport(p, st, transport, song.pos);
     b.transport = &mappedTransport;
     b.steadyTime = song.pos * os;
-    noteSentValues(st);
     using Result = host::Instance::ProcessResult;
-    const Result result = st.instance->processBlock(b, &st.outEvents);
+    Result result = Result::Ok;
+    // Asleep it isn't called, and its silence takes the way that its sound would have taken. The
+    // song's start and another tempo are events to a plug-in, though they come with no block's.
+    const Stage::ToldSong told = toldBy(mappedTransport);
+    if (st.autoBypassOnSilence && st.sleeping && st.blockEvents.empty() && !requested &&
+        told == st.toldSong && !st.instance->needsAudioFlush() && hearsNothing(b)) {
+        playNothing(b);
+    } else {
+        st.toldSong = told;
+        noteSentValues(st);
+        result = st.instance->processBlock(b, &st.outEvents);
+    }
     if (os > 1)
         for (host::Event& e : st.blockEvents) e.time /= os;
     // Its output not taken: its compensated input (no instrument sound, no
@@ -855,9 +873,9 @@ void finishKey(Stage& st, std::uint32_t n) SUPPLE_RT {
 }
 
 bool runModuleStage(Plan& p, Stage& st, const ChainAudio& audio, std::uint32_t offset,
-                    std::uint32_t n, const host::Transport& transport, std::int64_t block,
+                    std::uint32_t n, const host::Transport& transport, SongClock block,
                     const void* self, std::vector<host::Event>* sortScratch) SUPPLE_RT {
-    const SongClock song = SongClock(block, transport.playing).after(offset);
+    const SongClock song = block.after(offset);
     // A compensated bypass delivers no events. Keep automation unsent, like
     // PluginModule's gate/modulation history, until the plug-in is available.
     if (!stageUnavailable(st, self)) {

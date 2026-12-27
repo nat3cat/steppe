@@ -220,12 +220,15 @@ class OfflineRender {
     // The processed block's output into block_.
     void capture(std::uint32_t n);
     // A freeze's tail after the captured block at `pos`: false when the render is
-    // to end, settled or with an infinite tail.
+    // to end, settled or because it never will.
     bool tailGoesOn(std::int64_t pos, std::uint32_t n);
     // The captured block's part of the output to the sink.
     Status deliver(std::int64_t pos, std::uint32_t n);
+    // What a freeze held back, to the sink: more was heard after it.
+    Status release();
     void reportProgress(std::int64_t done);
-    // The tail the output's plug-ins report, in frames; -1: infinite.
+    // The tail the output's plug-ins report, in frames; -1: no end, none within
+    // the most that a render waits for, or one of them doesn't say.
     std::int64_t reportedTail() const;
 
     // --- What came of it ---
@@ -264,17 +267,28 @@ class OfflineRender {
     FrameSink* sink_ = nullptr;
     std::optional<FrameBlock> block_;
     std::optional<ConsoleDecode> stemDecoder_;
+    // Per channel of a freeze whose print also holds what goes into the effects: as late as they
+    // are, so that the print's frames are the song's.
+    std::vector<MonoDelay> beforeFx_;
 
     std::chrono::steady_clock::time_point progressAt_ =
         std::chrono::steady_clock::time_point::min();
     std::int64_t minimumTail_ = 0, quietFrames_ = 0;
     std::int64_t renderedFrames_ = 0, expectedFrames_ = 0;
-    bool settled_ = false, invalidTail_ = false;
+    // A freeze listens for longer than it prints: to `printEnd_` for as long as
+    // nothing more is heard. What came after that is held back, per channel.
+    std::int64_t printEnd_ = 0, delivered_ = 0, listened_ = 0;
+    std::vector<std::vector<float>> heldBack_;
+    bool settled_ = false, endless_ = false;
     std::optional<Error> preparationError_, sourceError_, sinkError_;
     bool startFailed_ = false, failed_ = false, cancelled_ = false;
 };
 
 constexpr double kMaxTailSeconds = 600;
+// A plug-in that doesn't know when it ends: how long nothing may come until
+// nothing will, and after how long what still sounds is taken to go on for ever.
+constexpr double kUnsureSeconds = 10, kEndlessSeconds = 120;
+constexpr std::size_t kMostHeldBack = std::size_t{1} << 24;  // samples of all channels
 
 // Held audio stops at 2 GiB. What goes to a sink may be as long as a media file.
 std::int64_t OfflineRender::mostFrames() const {
@@ -311,6 +325,16 @@ Status OfflineRender::checkRange() const {
 Result<Session> OfflineRender::view() const {
     Session view =
         opt_.track ? upstreamSession(session_, *opt_.track, opt_.auditionNotes) : session_;
+    // What goes into a frozen channel's effects, where its print doesn't hold it.
+    if (const auto* tapped = opt_.track ? view.tracks.find(*opt_.track) : nullptr;
+        tapped && tapped->freeze && opt_.tap == model::Tap::PreFx &&
+        !model::printsBeforeFx(session_, *tapped)) {
+        auto thawed = std::make_shared<model::Track>(*tapped);
+        thawed->freeze.reset();
+        model::IdMap<model::Track>::Builder tracks(view.tracks);
+        tracks.put(*opt_.track, view.tracks.entry(*opt_.track)->rev, std::move(thawed));
+        view.tracks = tracks.build();
+    }
     if (opt_.throughMaster) {
         if (!session_.tracks.contains(*opt_.throughMaster) || *opt_.throughMaster == model::kMaster)
             return Error("track.unknown", "through-master stem track does not exist", "/track",
@@ -462,15 +486,15 @@ Status OfflineRender::selectOutput() {
 }
 
 std::int64_t OfflineRender::reportedTail() const {
-    const auto chainTail = [](const std::vector<Stage>& chain) {
+    const auto chainTail = [this](const std::vector<Stage>& chain) {
         std::int64_t sum = 0;
         for (const auto& stage : chain) {
             if (!stage.instance || (stage.bypass && !stage.levels.bypass.active())) continue;
             const auto tail = stage.instance->tail();
-            if (tail == UINT32_MAX) return std::int64_t(-1);
+            if (tail == UINT32_MAX || !stage.instance->reportsTail()) return std::int64_t(-1);
             sum += (std::int64_t(tail) + stage.os - 1) / stage.os;
         }
-        return sum;
+        return sum > time::samplesAt(kMaxTailSeconds, plan_.rate) ? -1 : sum;
     };
     const auto trackTail = chainTail(output_->chain);
     if (trackTail < 0) return -1;
@@ -480,7 +504,8 @@ std::int64_t OfflineRender::reportedTail() const {
         if (tail < 0) return -1;
         takeTail = std::max(takeTail, tail);
     }
-    return trackTail + takeTail;
+    const auto both = trackTail + takeTail;
+    return both > time::samplesAt(kMaxTailSeconds, plan_.rate) ? -1 : both;
 }
 
 Status OfflineRender::placeInTime() {
@@ -501,9 +526,7 @@ Status OfflineRender::placeInTime() {
     double tail = opt_.tailSeconds;
     if (opt_.freezeTail) {
         minimumTail_ = reportedTail();
-        if (minimumTail_ < 0 || minimumTail_ > time::samplesAt(kMaxTailSeconds, plan_.rate))
-            return Error("freeze.tail_limit", "the track reports an infinite or excessive tail",
-                         "/track", "disable infinite hold/feedback before freezing");
+        if (minimumTail_ < 0) minimumTail_ = time::samplesAt(kUnsureSeconds, plan_.rate);
         tail = kMaxTailSeconds;
     }
     tailFrames_ = time::samplesAt(tail, plan_.rate);
@@ -573,12 +596,21 @@ Status OfflineRender::placeOnRate(std::int64_t timelineLength) {
 }
 
 Status OfflineRender::openOutput() {
-    const auto channels = opt_.freezeTrack ? std::size_t(2 + output_->auxCount) : 2u;
+    auto channels = opt_.freezeTrack ? std::size_t(2 + output_->auxCount) : 2u;
+    if (opt_.freezeTrack && model::heardBeforeFx(session_, *opt_.freezeTrack)) {
+        beforeFx_.resize(channels);
+        for (MonoDelay& delay : beforeFx_) delay.init(output_->latChain);
+        channels *= 2;
+    }
     sink_ = opt_.sink ? opt_.sink : &holder_;
     SUPPLE_TRY(sink_->begin(plan_.rate, channels, total_ - outputLatency_));
     block_.emplace(channels, plan_.block);
     renderedFrames_ = total_;
     settled_ = !opt_.freezeTail;
+    printEnd_ = opt_.freezeTail ? contentFrames_ + outputLatency_ + time::samplesAt(1., plan_.rate)
+                                : total_;
+    delivered_ = outputLatency_;  // the output starts late by its latency
+    heldBack_.resize(channels);
     if (opt_.songClock) {
         // Room for a first and a last row per block up front; a bend inside a
         // block adds rows, which is a reallocation on the render's thread,
@@ -698,18 +730,22 @@ void OfflineRender::capture(std::uint32_t n) {
         std::copy_n(tap.l.begin(), n, l);
         std::copy_n(tap.r.begin(), n, r);
     }
-    for (std::size_t c = 2; c < block_->channels(); ++c)  // a freeze's auxiliaries
+    const std::size_t behind = block_->channels() - beforeFx_.size();
+    for (std::size_t c = 2; c < behind; ++c)  // a freeze's auxiliaries
         std::copy_n(output_->aux[c - 2].begin(), n, block_->channel(c));
+    for (std::size_t c = 0; c < beforeFx_.size(); ++c) {
+        std::copy_n(output_->beforeFx(c), n, block_->channel(behind + c));
+        beforeFx_[c].process(block_->channel(behind + c), n);
+    }
 }
 
 bool OfflineRender::tailGoesOn(std::int64_t pos, std::uint32_t n) {
     const auto tail = reportedTail();
-    if (tail < 0 || tail > time::samplesAt(kMaxTailSeconds, plan_.rate)) {
-        invalidTail_ = true;
-        return false;
-    }
-    minimumTail_ = std::max(minimumTail_, tail);
+    const bool known = tail >= 0;
+    if (known) minimumTail_ = std::max(minimumTail_, tail);
     const std::int64_t end = contentFrames_ + outputLatency_;
+    const std::int64_t second = time::samplesAt(1., plan_.rate);
+    const std::int64_t wait = known ? second : time::samplesAt(kUnsureSeconds, plan_.rate);
     for (std::int64_t at = std::max(pos, end); at < pos + n; ++at) {
         bool quiet = true;
         for (std::size_t c = 0; quiet && c < block_->channels(); ++c) {
@@ -717,24 +753,47 @@ bool OfflineRender::tailGoesOn(std::int64_t pos, std::uint32_t n) {
             quiet = std::isfinite(sample) && std::abs(sample) < 1.e-6f;
         }
         quietFrames_ = quiet ? quietFrames_ + 1 : 0;
-        if (quietFrames_ >= time::samplesAt(1., plan_.rate) && at + 1 >= end + minimumTail_) {
+        if (!quiet) printEnd_ = at + 1 + second;
+        listened_ = at + 1 - end;
+        if (quietFrames_ >= wait && (!known || listened_ >= minimumTail_)) {
             settled_ = true;
-            renderedFrames_ = at + 1;
+            renderedFrames_ = std::max(printEnd_, delivered_);
             return false;
         }
     }
-    return true;
+    endless_ = !known && listened_ >= time::samplesAt(kEndlessSeconds, plan_.rate) &&
+               quietFrames_ < second;
+    return !endless_;
 }
 
 Status OfflineRender::deliver(std::int64_t pos, std::uint32_t n) {
-    // The output starts late by its latency.
     const std::int64_t from = std::max(pos, outputLatency_);
     const std::int64_t to = std::min(pos + n, renderedFrames_);
     if (from >= to) return okStatus();
-    std::array<const float*, model::kMaxTrackChannels> channels{};
-    for (std::size_t c = 0; c < block_->channels(); ++c)
-        channels[c] = block_->channel(c) + (from - pos);
-    return sink_->write(channels.data(), static_cast<std::size_t>(to - from));
+    const std::int64_t now = std::clamp(printEnd_, from, to);
+    if (now > from) {
+        SUPPLE_TRY(release());
+        std::array<const float*, 2 * model::kMaxTrackChannels> channels{};
+        for (std::size_t c = 0; c < block_->channels(); ++c)
+            channels[c] = block_->channel(c) + (from - pos);
+        SUPPLE_TRY(sink_->write(channels.data(), static_cast<std::size_t>(now - from)));
+        delivered_ = now;
+    }
+    for (std::size_t c = 0; c < heldBack_.size(); ++c)
+        heldBack_[c].insert(heldBack_[c].end(), block_->channel(c) + (now - pos),
+                            block_->channel(c) + (to - pos));
+    // More than fits is in the print, sound or silence.
+    return heldBack_.front().size() * heldBack_.size() > kMostHeldBack ? release() : okStatus();
+}
+
+Status OfflineRender::release() {
+    if (heldBack_.front().empty()) return okStatus();
+    std::array<const float*, 2 * model::kMaxTrackChannels> channels{};
+    for (std::size_t c = 0; c < heldBack_.size(); ++c) channels[c] = heldBack_[c].data();
+    SUPPLE_TRY(sink_->write(channels.data(), heldBack_.front().size()));
+    delivered_ += static_cast<std::int64_t>(heldBack_.front().size());
+    for (auto& channel : heldBack_) channel.clear();
+    return okStatus();
 }
 
 void OfflineRender::reportProgress(std::int64_t done) {
@@ -795,7 +854,7 @@ void OfflineRender::render(detail::Workers& workers) {
             appendSongClock(*opt_.songClock, plan_, pos, song, opt_.blockClockOnly ? 1 : n);
         capture(n);
         const bool goesOn = !opt_.freezeTail || tailGoesOn(pos, n);
-        if (invalidTail_) break;
+        if (endless_) break;
         if (auto delivered = deliver(pos, n); !delivered) {
             sinkError_ = delivered.error();
             break;
@@ -857,14 +916,15 @@ Status OfflineRender::outcome(const std::vector<std::string>& log) {
 
 Status OfflineRender::tailOutcome() const {
     if (!opt_.freezeTail) return okStatus();
-    const auto tail = reportedTail();
-    if (invalidTail_ || tail < 0)
-        return Error("freeze.tail_limit", "the tail became infinite while rendering", "/track",
-                     "disable infinite hold/feedback before freezing");
+    if (endless_)
+        return Error("freeze.tail_limit",
+                     "the track still sounds two minutes after its last item, and no plug-in says "
+                     "when it ends",
+                     "/track", "disable continuous sound or infinite feedback before freezing");
     if (!settled_)
         return Error("freeze.tail_limit", "the tail did not settle within ten minutes", "/track",
                      "reduce feedback or disable continuous sound before freezing");
-    if (tail > renderedFrames_ - outputLatency_ - contentFrames_)
+    if (reportedTail() > listened_)
         return Error("freeze.tail_changed", "a bridge reported a longer tail after rendering",
                      "/track", "use in-process isolation to capture a dynamically changing tail");
     return okStatus();

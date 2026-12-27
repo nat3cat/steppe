@@ -61,18 +61,20 @@ struct Boundary {
     double distance = 0;  // how far the song moves to it, the loop folding
 };
 
-// The first boundary the song reaches from song position `from`.
+// The first boundary the song reaches from song position `from`; they lie `beside` beats behind
+// its own.
 Boundary nextBoundary(const time::TimeMap& tm, double rate, double from, model::LaunchQuantize q,
-                      const LoopRange& loop) {
+                      double beside, const LoopRange& loop) {
     const auto beatOf = [&](double sample) { return tm.beatAt(sample / rate); };
+    const auto boundary = [&](double beat) { return boundaryAt(tm, beat - beside, q) + beside; };
     const auto sampleOf = [&](double beat) { return time::samplesAt(tm.secondsAt(beat), rate); };
     Boundary out;
-    out.beat = boundaryAt(tm, beatOf(from), q);
+    out.beat = boundary(beatOf(from));
     out.sample = sampleOf(out.beat);
     out.distance = double(out.sample) - from;
     if (loop.active() && from < double(loop.end) && out.sample >= loop.end) {
         // The loop wraps first: the first boundary inside it after its start.
-        out.beat = boundaryAt(tm, beatOf(double(loop.start)), q);
+        out.beat = boundary(beatOf(double(loop.start)));
         out.sample = sampleOf(out.beat);
         if (out.sample >= loop.end) {
             out.sample = loop.start;
@@ -229,7 +231,8 @@ std::int64_t LaunchPlacer::floorOf(const Plan& plan, const Node& n, const Launch
 }
 
 Result<LaunchPlaced> LaunchPlacer::place(std::span<const LaunchRequest> requests,
-                                         model::LaunchQuantize quantize, const Clock* from) const {
+                                         model::LaunchQuantize quantize, double beside,
+                                         const Clock* from) const {
     const Plan* plan = playback_.plan();
     const model::Session* session = playback_.session();
     if (!plan || !session)
@@ -248,7 +251,7 @@ Result<LaunchPlaced> LaunchPlacer::place(std::span<const LaunchRequest> requests
                         floor = std::max(floor, floorOf(p, n, r, *clock));
         });
     if (clock->playing && plan->rateEnabled)
-        return placeOnRate(*plan, clock->epoch, floor, quantize);
+        return placeOnRate(*plan, clock->epoch, floor, quantize, beside);
 
     const time::TimeMap& tm = *session->timeMap;
     const double rate = playback_.sampleRate();
@@ -260,7 +263,8 @@ Result<LaunchPlaced> LaunchPlacer::place(std::span<const LaunchRequest> requests
         out.anchorSample = songFloor;
         out.anchorBeat = tm.beatAt(double(songFloor) / rate);
     } else {
-        const Boundary next = nextBoundary(tm, rate, double(songFloor), quantize, clock->loop);
+        const Boundary next =
+            nextBoundary(tm, rate, double(songFloor), quantize, beside, clock->loop);
         out.stream = floor + static_cast<std::int64_t>(next.distance);
         out.anchorSample = next.sample;
         out.anchorBeat = next.beat;
@@ -309,8 +313,8 @@ std::optional<std::int64_t> LaunchPlacer::deviceOrigin(std::uint64_t epoch) cons
 }
 
 Result<LaunchPlaced> LaunchPlacer::placeOnRate(const Plan& plan, std::uint64_t epoch,
-                                               std::int64_t floor,
-                                               model::LaunchQuantize quantize) const {
+                                               std::int64_t floor, model::LaunchQuantize quantize,
+                                               double beside) const {
     const std::vector<Leg> legs = legsFrom(plan, epoch, floor);
     if (legs.empty())
         return Error("launch.later", "where playback goes is not known yet", "",
@@ -352,7 +356,7 @@ Result<LaunchPlaced> LaunchPlacer::placeOnRate(const Plan& plan, std::uint64_t e
                 }
                 next.beat = tm.beatAt(double(next.sample) / rate);
             } else {
-                next = nextBoundary(tm, rate, songFloor, quantize, loop);
+                next = nextBoundary(tm, rate, songFloor, quantize, beside, loop);
             }
             // Without a loop the position is the unwrapped count, so the whole
             // sample itself, as the render compares it.

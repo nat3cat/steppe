@@ -64,6 +64,7 @@ void prepare() {
     speaker.prepare(sr);
     setLatency(speaker.latency());
     setTail(ceilToInt(sr * 1.7));
+    setSettling(-1);  // the tone wheels turn, and the rotors
     cabinet.horn.slow = .772;
     cabinet.horn.fast = 6.71;
     cabinet.horn.arm = .164;

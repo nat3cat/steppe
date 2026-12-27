@@ -6,13 +6,22 @@
 #include <cmath>
 #include <map>
 
+#include "app/song_place.h"
 #include "commands/command_helpers.h"
+#include "launcher/capture_tempo.h"
 #include "launcher/performance_layout.h"
 #include "supple/model/audio_warp.h"
 
 namespace supple::engine {
 
-CapturedPerformance performanceOf(const LaunchCapture& c, double rate) {
+CapturedPerformance performanceOf(const LaunchCapture& heard, double rate,
+                                  const model::Session& in) {
+    LaunchCapture c = heard;
+    if (const auto then = heard.heardIn) {
+        if (then->timeMap != in.timeMap)
+            c = detail::keepsBeats(in) ? detail::onBeats(c, rate, in)
+                                       : detail::atSeconds(c, rate, in);
+    }
     CapturedPerformance p;
     p.sampleRate = rate;
     p.start = c.startSample;
@@ -48,7 +57,8 @@ bool holdsLaunches(const CapturedPerformance& perf) {
 }
 
 schema::Schema<CapturedPerformance> capturedPerformanceSchema() {
-    const auto sample = schema::integer().range(0, 140737488355328.0);  // 2^47
+    constexpr double kFurthest = 140737488355328.0;  // 2^47
+    const auto sample = schema::integer().range(0, kFurthest);
     auto launch =
         schema::object<CapturedLaunch>("captured_launch")
             .field("frame", &CapturedLaunch::frame, sample)
@@ -58,8 +68,10 @@ schema::Schema<CapturedPerformance> capturedPerformanceSchema() {
                        {{"clip", "clip"}, {"arrangement", "arrangement"}, {"stop", "stop"}}))
             .field("clip", &CapturedLaunch::clip, idArg("cl", "Clip"))
             .field("scene", &CapturedLaunch::scene, idArg("sc", "Scene"))
-            .field("anchor", &CapturedLaunch::anchor, sample)
-            .field("anchor_beat", &CapturedLaunch::anchorBeat, schema::number().min(0))
+            // Before the song's start where a tempo came in that audio did not follow.
+            .field("anchor", &CapturedLaunch::anchor,
+                   schema::integer().range(-kFurthest, kFurthest))
+            .field("anchor_beat", &CapturedLaunch::anchorBeat, schema::number())
             .build();
     auto loop = schema::object<CapturedLoop>("captured_loop")
                     .field("start", &CapturedLoop::start, sample)
@@ -142,6 +154,12 @@ Id writeSection(model::EditTxn& t, model::Region region) {
     return t.create(std::move(region));
 }
 
+// Whether the clip only went on elsewhere in it, as audio does that a new tempo did not stretch: a
+// launch begins it where the song is.
+bool goesOn(const CapturedLaunch& later, const PerformanceClock& clock) {
+    return later.action == "clip" && later.anchor != clock.song(later.frame);
+}
+
 // A section for each scene launched whole: every clip launch.scene started,
 // on one frame, still held there (a later launch of a track at that frame takes
 // it over). It runs until one of its tracks is launched again, else to `end`.
@@ -165,7 +183,9 @@ std::vector<CommittedSection> writeSections(model::EditTxn& t, const CapturedPer
         const CapturedLaunch* next = nullptr;
         for (const CapturedLaunch* launch : started)
             for (const CapturedLaunch* later : byTrack.at(*Id::parse(launch->track)))
-                if (later->frame > key.frame && (!next || later->frame < next->frame)) next = later;
+                if (later->frame > key.frame && (!next || later->frame < next->frame) &&
+                    !(later->clip == launch->clip && goesOn(*later, clock)))
+                    next = later;
         model::Region region;
         region.start = clock.beatOfLaunch(*started.front());
         region.end = next ? clock.beatOfLaunch(*next) : end;

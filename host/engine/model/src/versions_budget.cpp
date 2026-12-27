@@ -81,7 +81,8 @@ std::uint64_t objectBytes(const T& v) {
     if constexpr (requires { v.inputChain; }) bytes += v.inputChain.size() * sizeof(Id);
     if constexpr (requires { v.takes; }) bytes += v.takes.size() * sizeof(Id);
     if constexpr (requires { v.warpPeers; }) {
-        bytes += v.warpPeers.size() * sizeof(Id) + v.stretchMarkers.size() * sizeof(StretchMarker);
+        bytes += v.warpPeers.size() * sizeof(Id) + v.warpedWith.size() * sizeof(StretchedFile) +
+                 v.stretchMarkers.size() * sizeof(StretchMarker);
         if (v.transients)
             bytes += v.transients->positions.size() * sizeof(double) +
                      v.transients->sourceHash.size() + v.transients->algorithm.size();
@@ -232,13 +233,49 @@ void squashSteps(std::map<std::uint64_t, Version>& versions, bool rerun,
     std::map<std::uint64_t, std::vector<std::uint64_t>> children;
     for (const auto& [id, v] : versions)
         for (auto parent : v.parents) children[parent].push_back(id);
+    // Of a joined step a merge can only tell that another branch has all of it or nothing. So two
+    // are joined only if every line that has one has the other next to it, and what was done here
+    // is not joined with what a merge ran.
+    std::map<std::uint64_t, std::uint64_t> following, preceding;  // of an edit; 0: several
+    const auto note = [](auto& beside, std::uint64_t edit, std::uint64_t other) {
+        const auto [found, fresh] = beside.try_emplace(edit, other);
+        if (!fresh && found->second != other) found->second = 0;
+    };
+    const auto follows = [&](std::uint64_t edit, std::uint64_t next) {
+        if (edit) note(following, edit, next);
+        if (next) note(preceding, next, edit);
+    };
+    if (rerun)
+        for (const auto& [id, v] : versions) {
+            const auto edits = editsOf(versions, v);
+            for (std::size_t k = 1; k < edits.size(); ++k)
+                follows(edits[k - 1].version, edits[k].version);
+            const auto last = edits.empty() ? 0 : edits.back().version;
+            bool ends = true;
+            for (const auto child : children[id]) {
+                const Version& next = versions.at(child);
+                if (next.parents.front() != id) continue;
+                const auto then = editsOf(versions, next);
+                follows(last, then.empty() ? 0 : then.front().version);
+                ends = false;
+            }
+            if (ends) follows(last, 0);
+        }
+    const auto together = [&](const Version& v, const Version& child) {
+        if (!v.replayOf != !child.replayOf) return false;
+        if (!rerun) return true;
+        const auto first = editsOf(versions, v), then = editsOf(versions, child);
+        return first.empty() || then.empty() ||
+               (following.at(first.back().version) == then.front().version &&
+                preceding.at(then.front().version) == first.back().version);
+    };
     for (auto it = versions.begin(); it != versions.end() && more();) {
         const auto id = it->first;
         auto& v = it->second;
         auto next = std::next(it);
         if (!protectedIds.contains(id) && v.parents.size() == 1 && children[id].size() == 1) {
             auto& child = versions.at(children[id].front());
-            if (child.parents.size() == 1 && !exact(child)) {
+            if (child.parents.size() == 1 && !exact(child) && together(v, child)) {
                 dropped(child.id);
                 dropped(id);
                 auto remember = [&](const Version& step) {
@@ -255,8 +292,14 @@ void squashSteps(std::map<std::uint64_t, Version>& versions, bool rerun,
                 remember(v);
                 if (rerun) takeNamedStates(child, v);
                 child.parents = v.parents;
+                const bool known =
+                    !editsOf(versions, v).empty() && !editsOf(versions, child).empty();
+                nameEdits(versions, v, v.txn.invocations);
+                nameEdits(versions, child, child.txn.invocations);
                 auto inv = std::move(v.txn.invocations);
                 inv.insert(inv.end(), child.txn.invocations.begin(), child.txn.invocations.end());
+                if (!known)
+                    for (auto& call : inv) call.edit.reset();
                 child.txn.invocations = std::move(inv);
                 child.invocationBytes = 0;
                 child.changes = coalesce(v.changes, child.changes);

@@ -167,7 +167,7 @@ void restartTakeChain(TakeChain& tc, const void* self) SUPPLE_RT {
 }
 
 // Its stages in place on its channels, then what its note target holds.
-bool runTakeChain(Plan& p, TakeChain& tc, std::int64_t pos, std::uint32_t n,
+bool runTakeChain(Plan& p, TakeChain& tc, const SongClock& song, std::uint32_t n,
                   const host::Transport& transport, const void* self) SUPPLE_RT {
     for (Stage& st : tc.chain) {
         enterGroup(tc.chain, st, tc.audio(), n);
@@ -175,11 +175,40 @@ bool runTakeChain(Plan& p, TakeChain& tc, std::int64_t pos, std::uint32_t n,
             clearKey(st, n);
             addKeyPins(st, tc.audio(), n);
         }
-        if (!runChainStage(p, tc.chain, st, tc.audio(), n, transport, pos, self)) return false;
+        if (!runChainStage(p, tc.chain, st, tc.audio(), n, transport, song, self)) return false;
     }
     if (tc.noteTarget >= 0)
         trackVoices(tc.chain[static_cast<std::size_t>(tc.noteTarget)], &tc.held);
     return true;
+}
+
+// The frames of the block at `pos` in which a chain's item is over in the loop's pass, while its
+// input goes on into the next one.
+SongClock::Between betweenPasses(const Plan& p, const Node& node, const TakeChain& tc,
+                                 std::int64_t pos, std::uint32_t n) SUPPLE_RT {
+    SongClock::Between between;
+    between.end = tc.end - node.itemShift;
+    if (!p.rateEnabled) {
+        const LoopFold& fold = p.fold(node.live);
+        const std::int64_t here = pos - node.itemShift;
+        const std::optional<std::int64_t> start = fold.next(here);
+        if (!start) return between;
+        between.start = *start;
+        between.over = pos + between.end - fold.song(here);  // (the block is in one pass)
+        return between;
+    }
+    const PlayrateTimeline& clock = *p.timelines[node.live ? 1 : 0];
+    if (!clock.looping()) return between;
+    const auto over = [&](std::int64_t device) SUPPLE_RT {
+        return clock.position(device - node.itemShift) >= double(between.end);
+    };
+    between.start = static_cast<std::int64_t>(std::ceil(clock.loopStart()));
+    std::int64_t at = pos;
+    while (at < pos + n && !over(at)) ++at;
+    between.over = at;
+    while (at < pos + n && over(at)) ++at;
+    between.again = at;
+    return between;
 }
 
 // A take chain's block: its source (the clip, or its MIDI for its instrument)
@@ -263,7 +292,7 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
         modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self,
                       &node.midiSortScratch);
     }
-    if (!runTakeChain(p, tc, pos, n, transport, self)) return false;
+    if (!runTakeChain(p, tc, p.songAt(pos, true, node.live), n, transport, self)) return false;
     const bool enveloped = tc.volume.active() || tc.pan.active() || tc.mute.active();
     const std::size_t d = tc.delay.l.size();
     Stereo& into = node.postItems ? node.items : node.sum;
@@ -389,13 +418,16 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
             unityTakeEvents(p, node.live, tc, tc.chain[static_cast<std::size_t>(tc.noteTarget)],
                             node.itemShift - tc.latency, pos, n, loop);
     }
+    // What its curves are read at, on the way into the loop's next pass.
+    SongClock song = p.songAt(pos, true, node.live);
+    song.between = betweenPasses(p, node, tc, pos, n);
     for (Stage& st : tc.chain) {  // then their modulation
-        automateStage(st, pos, n, time::samplesAt(p.startSeconds, p.rate), &p, nullptr,
+        automateStage(st, song, n, time::samplesAt(p.startSeconds, p.rate), &p, nullptr,
                       &node.midiSortScratch);
         modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self,
                       &node.midiSortScratch);
     }
-    if (!runTakeChain(p, tc, pos, n, transport, self)) return false;
+    if (!runTakeChain(p, tc, song, n, transport, self)) return false;
     const std::int64_t length = tc.end - tc.start;
     for (std::uint32_t i = 0; i < n; ++i) {
         const std::int64_t t = pos + i;

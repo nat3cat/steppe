@@ -5,6 +5,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <optional>
+#include <utility>
+#include <vector>
 
 #include "supple/model/automation_move.h"
 #include "supple/test/result.h"
@@ -282,6 +286,274 @@ TEST_CASE("what is laid down takes the place of the automation items there, and 
         });
         lay();
     }
+}
+
+namespace {
+// A lane of one track, and what it plays.
+struct Lane {
+    Song song;
+    Id env;
+    ScaleOf scale;
+    double near = 1e-6;  // on the scale: a piece of an S-shape misses it a little
+
+    explicit Lane(std::vector<EnvPoint> points = {}) : env(song.envelope(std::move(points))) {}
+    Id item(double position, double length, double source, std::vector<EnvPoint> points,
+            bool loop = false) {
+        return song.edit([&](EditTxn& txn) {
+            AutomationItem ai;
+            ai.envelope = env;
+            ai.position = position;
+            ai.length = length;
+            ai.sourceLength = source;
+            ai.points = std::move(points);
+            ai.loop = loop;
+            return txn.create(ai);
+        });
+    }
+    std::vector<EnvPoint> played() const {
+        return playedPiece(song.session, env, 0, 40, scale ? scale({}) : EvenScale{});
+    }
+    double at(const std::vector<EnvPoint>& points, double beat) const {
+        return EnvCurve(points, *song.session.timeMap, Timebase::Beats,
+                        scale ? scale({}) : EvenScale{})
+            .at(beat, 99);
+    }
+    // Runs an edit, after which the lane plays what `there` says, and elsewhere what it did.
+    void edit(const std::function<void(AutomationMove&)>& run,
+              const std::function<std::optional<double>(double)>& there) {
+        const auto before = played();
+        song.edit([&](EditTxn& txn) {
+            const Session was = song.session;
+            AutomationMove move(was, scale, levels(was));
+            run(move);
+            move.commit(txn);
+            return Id{};
+        });
+        REQUIRE(checkInvariants(song.session));
+        const auto after = played();
+        for (double beat = 0.05; beat < 40; beat += 0.1) {
+            CAPTURE(beat);
+            const double was = at(before, beat), expected = there(beat).value_or(was);
+            const auto even = [&](double v) { return scale ? scale({}).to(v) : v; };
+            CHECK(std::abs(even(at(after, beat)) - even(expected)) < near);
+        }
+    }
+    // Lays a level over [from, to].
+    void lay(double from, double to, double value) {
+        edit(
+            [&](AutomationMove& move) {
+                REQUIRE(move.lay({{song.track, "volume"},
+                                  Timebase::Beats,
+                                  to - from,
+                                  {{0, value}, {to - from, value}},
+                                  {},
+                                  {}},
+                                 from));
+            },
+            [&](double beat) {
+                return beat > from && beat < to ? std::optional(value) : std::nullopt;
+            });
+    }
+};
+}  // namespace
+
+TEST_CASE("what is left of an automation item that ends inside a segment plays on as it did") {
+    std::function<void(Lane&, const std::vector<EnvPoint>&)> items;
+    SUBCASE("its edge was dragged in") {
+        items = [](Lane& lane, const auto& curve) { lane.item(0, 3, 4, curve); };
+    }
+    SUBCASE("a later one cuts it") {
+        items = [](Lane& lane, const auto& curve) {
+            lane.item(0, 4, 4, curve);
+            lane.item(3, 4, 4, {{0, 5}});
+        };
+    }
+    SUBCASE("the last pass of a loop") {
+        items = [](Lane& lane, const auto& curve) {
+            lane.item(0, 7, 4, curve, true);
+            lane.lay(5, 6, 3);
+        };
+    }
+    SUBCASE("it has a point behind its end") {
+        items = [](Lane& lane, auto curve) {
+            curve.back().pos = 5;
+            lane.item(0, 3, 4, curve);
+        };
+    }
+    SUBCASE("it goes on behind its source") {
+        items = [](Lane& lane, const auto& curve) {
+            lane.item(0, 8, 2, curve);
+            lane.lay(5, 6, 3);
+        };
+    }
+    for (const auto shape : {PointShape::Linear, PointShape::Square, PointShape::Slow,
+                             PointShape::FastStart, PointShape::Bezier})
+        for (const bool logarithmic : {false, true}) {
+            CAPTURE(static_cast<int>(shape));
+            CAPTURE(logarithmic);
+            Lane lane({{0, 1}, {40, 1}});
+            lane.near = 0.18;
+            if (logarithmic) {
+                lane.scale = [](const EnvTarget&) {
+                    return EvenScale{[](double v) { return std::log(v); },
+                                     [](double v) { return std::exp(v); }};
+                };
+                lane.near = 0.0046 * 2;
+            }
+            items(lane, {{0, 1, shape, 0.6}, {4, 100}});
+            lane.lay(1, 2, 2);
+            lane.lay(2.2, 2.5, 3);  // into what the first left
+        }
+}
+
+TEST_CASE("an automation item of a take plays on where the song's start cuts it") {
+    Song song;
+    Id take, env, ai;
+    song.edit([&](EditTxn& txn) {
+        FxInstance fx;
+        fx.plugin.id = "test.synth";
+        Take t;
+        t.chain = {txn.create(fx)};
+        Item item;
+        item.track = song.track;
+        item.position = 4;
+        item.length = 8;
+        take = txn.create(t);
+        item.takes = {take};
+        item.activeTake = take;
+        txn.create(item);
+        env = txn.create(Envelope{.target = {t.chain[0], "clap:0"}, .points = {}});
+        AutomationItem lane;
+        lane.envelope = env;
+        lane.position = 2;
+        lane.length = 7;
+        lane.sourceLength = 4;
+        lane.points = {{0, -20, PointShape::Slow}, {4, -4}};
+        lane.loop = true;
+        return ai = txn.create(lane);
+    });
+    const auto played = [&](double beat) {
+        return EnvCurve(playedPiece(song.session, env, 0, 11, {}), *song.session.timeMap,
+                        Timebase::Beats)
+            .at(beat, 99);
+    };
+    std::vector<double> was;
+    for (double beat = 3.25; beat < 9; beat += 0.5) was.push_back(played(beat));
+    song.edit([&](EditTxn& txn) {
+        const Session before = song.session;
+        moveTakeLanes(txn, before, {take}, 4, 1, Timebase::Beats, *before.timeMap, {});
+        return Id{};
+    });
+    CHECK(song.session.autoItems.find(ai)->position == 3);  // the passes that begin after it
+    for (std::size_t i = 0; i < was.size(); ++i) {
+        CAPTURE(i);
+        CHECK(std::abs(played(0.25 + 0.5 * static_cast<double>(i)) - was[i]) < 0.02);
+    }
+}
+
+TEST_CASE("what a later automation item hides stays hidden when that is taken away") {
+    Lane lane({{0, -10}, {40, -10}});
+    lane.item(0, 12, 12, {{0, -30}});
+    std::optional<Id> moves;
+    const auto take = [&](double from, double to) {
+        // Their edges: what is drawn under them.
+        lane.edit([&](AutomationMove& move) { move.clear({lane.song.track, "volume"}, from, to); },
+                  [&](double beat) {
+                      return beat > from && beat < to ? std::optional(-10) : std::nullopt;
+                  });
+    };
+    SUBCASE("the rest of an earlier one") {
+        moves = lane.item(4, 4, 4, {{0, -20}});
+        take(4, 8);
+    }
+    SUBCASE("which begins where it does") {
+        lane.item(4, 10, 10, {{0, -40}});
+        moves = lane.item(4, 4, 4, {{0, -20}});
+        take(4, 8);
+    }
+    SUBCASE("but one that the earlier itself hides stays") {
+        moves = lane.item(4, 4, 4, {{0, -20}});
+        lane.item(6, 8, 8, {{0, -40}});
+        lane.edit(
+            [&](AutomationMove& move) { move.clear({lane.song.track, "volume"}, 4, 8); },
+            [&](double beat) { return beat > 4 && beat < 6 ? std::optional(-10) : std::nullopt; });
+        CHECK(lane.song.session.autoItems.size() == 2);
+    }
+    CHECK_FALSE(lane.song.session.autoItems.contains(*moves));
+}
+
+TEST_CASE("an automation item goes along as far as it plays") {
+    Lane lane({{0, -10}, {40, -10}});
+    const Id moves = lane.item(4, 4, 4, {{0, -20}, {4, -24}});
+    const Id later = lane.item(6, 8, 8, {{0, -40}});
+    const auto item = [&](Id id) { return *lane.song.session.autoItems.find(id); };
+    double to = 8;
+    SUBCASE("without the one that cuts it") {
+        SUBCASE("") {}
+        SUBCASE("a copy") { lane.song.move({lane.song.track, 4, 8}, 30, true, lane.song.track); }
+        CHECK(item(moves).length == 4);
+    }
+    SUBCASE("where one that never plays stays") {
+        const Id hidden = lane.item(6, 1, 1, {{0, -50}});
+        const Id hides = lane.item(6, 9, 9, {{0, -40}});
+        lane.song.move({lane.song.track, 4, 8}, 20, false, lane.song.track);
+        CHECK(item(hidden).position == 6);
+        CHECK(item(hides).position == 6);
+        return;
+    }
+    SUBCASE("whole, with the one that cuts it") { to = 14; }
+    lane.song.move({lane.song.track, 4, to}, 20, false, lane.song.track);
+    CHECK(item(moves).position == 20);
+    CHECK(item(moves).length == (to == 8 ? 2 : 4));
+    CHECK(item(later).position == (to == 8 ? 6 : 22));
+    const auto played = lane.played();
+    CHECK(lane.at(played, 21) == doctest::Approx(-21));
+    CHECK(lane.at(played, 23) == (to == 8 ? -10 : -40));
+    if (lane.song.session.autoItems.size() > 2) CHECK(lane.at(played, 33) == -10);
+}
+
+TEST_CASE("a lane that automation items alone hold plays on around what is laid on it") {
+    Lane lane;
+    const std::vector<EnvPoint> curve{{0, -20}, {4, -12}};
+    SUBCASE("in one, at the control's own value") {
+        lane.item(0, 8, 8, curve);
+        lane.lay(2, 4, -30);
+    }
+    SUBCASE("behind the last") {
+        lane.item(0, 4, 4, curve);
+        lane.lay(8, 10, -5);
+    }
+    SUBCASE("before the first") {
+        lane.item(8, 4, 4, curve);
+        lane.lay(2, 4, -5);
+    }
+    SUBCASE("over an edge, and the way to the next") {
+        lane.item(0, 4, 4, curve);
+        lane.item(12, 4, 4, curve, true);
+        lane.item(20, 9, 4, curve, true);
+        lane.lay(3, 6, -5);
+        lane.lay(16, 18, -5);
+        lane.lay(25, 26, -5);
+    }
+    SUBCASE("what it plays there anyway") {
+        lane.item(0, 4, 4, curve);
+        lane.lay(8, 10, -12);
+        CHECK(lane.song.session.envelopes.find(lane.env)->points.empty());
+        CHECK(lane.song.session.autoItems.size() == 1);
+    }
+}
+
+TEST_CASE("an automation item that is laid on a control nobody drew on leaves it around") {
+    Lane lane;
+    AutomationItem ai;
+    ai.position = 1;
+    ai.length = ai.sourceLength = 2;
+    ai.points = {{0, -5}};
+    AutomationPiece piece{{lane.song.track, "volume"}, Timebase::Beats, 4, {}, {ai}, {}};
+    SUBCASE("alone") {}
+    SUBCASE("with the points around it") { piece.points = {{0, -30}, {4, -30}}; }
+    lane.edit([&](AutomationMove& move) { REQUIRE(move.lay(piece, 8)); },
+              [](double beat) { return beat > 9 && beat < 11 ? -5.0 : -30.0; });
 }
 
 TEST_CASE("an automation item that moves onto another one takes its place") {

@@ -5,7 +5,8 @@
 // A gain with an editor of its own: a scope of the output and a level meter
 // beside a knob. The audio code fills Shared members; the editor draws them.
 struct Meter : Effect {
-    static constexpr Info info = {.name = "Meter", .id = "com.example.meter", .vendor = "Example"};
+    static constexpr Info info = {
+        .name = "Meter", .id = "com.example.meter", .vendor = "Example", .tail = 0};
 
     Param gain = decibels("Gain", -24, 24, 0).smoothed(20).help("The level out.");
 

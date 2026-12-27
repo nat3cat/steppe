@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/decay.h"
 #include "../../common/script/entry.h"
 #include "../../common/script/lettering.h"
 #include "../../common/script/note_name.h"
@@ -145,6 +146,7 @@ struct Cirrus : Effect {
 
     Array<Strip, kBands> strip;
     Array<int, kBands> running;
+    Shape scratch;  // a band's sections, to see how long they ring
     int count = 0, grid = 0, audition = -1;
     double glide = 0.0, step = 0.0, powerTime = 0.0, peakTime = 0.0;
     double inPower = 0.0, eqPower = 0.0, compensation = 0.0, trim = 1.0, lastDb = 0.0;
@@ -167,6 +169,37 @@ struct Cirrus : Effect {
         peakTime = exp(-1.0 / (0.45 * sr));
     }
 
+    // How long the bands ring, tuned as they are asked to be, and how long the
+    // moving ones take back to rest: their detectors fall below the lowest
+    // threshold, then the extra gain falls away.
+    void last() {
+        Decay rings;
+        double loudest = 0.0, back = 0.0;
+        for (int j = 0; j < count; ++j) {
+            const auto& s = strip[running[j]];
+            if (!s.want.active && running[j] != audition) continue;
+            const double most = s.want.gain + max(0.0, s.want.depth);
+            loudest += max(0.0, most);
+            scratch.design(s.want.type, exp2(s.want.pitch), exp2(s.want.width), most, s.want.slope);
+            if (s.want.active)
+                for (int k = 0; k < scratch.count; ++k) scratch.sections[k].ring(rings);
+            if (!s.want.dynamics && running[j] != audition) continue;
+            Decay detector;
+            detector.integrators(tan(pi * exp2(s.want.pitch)), 1.0 / max(0.35, exp2(s.want.width)));
+            if (running[j] == audition) rings.add(detector.slowest);
+            // Its mean goes by the band's period, and at most eight frames.
+            detector.add(max(8.0, 0.5 * exp2(-s.want.pitch)));
+            // From 36 dB to a millionth of one.
+            const double fall = s.want.dynamics ? -8.0 * 17.5 / log(1.0 - s.want.fall) : 0.0;
+            back = max(back, detector.time(24.0) + fall);
+        }
+        // A band on its way to where it is asked to be still rings as it was.
+        const double tail = rings.time(loudest) + 0.02 * sampleRate();
+        setTail(lasting(tail));
+        // Gain matching remembers the level of what came before.
+        setSettling(lasting(max(max(tail, back), (match.on() ? 40.0 : 0.5) * sampleRate())));
+    }
+
     void update() {
         count = 0;
         audition = solo.index() - 1;
@@ -183,6 +216,7 @@ struct Cirrus : Effect {
                 s.level = -120.0;
             }
         }
+        last();
     }
 
     void process(Block& io) {

@@ -50,9 +50,9 @@ void dropUnusedStates(Session& s, const Session* before) {
     s.blobs = std::move(kept);
 }
 
-void takeNamedStates(Version& step, const Version& folded) {
+void keepNamedStates(Version& step, const std::vector<Invocation>& calls, const Session& from) {
     std::set<std::string_view> lacking;
-    for (const auto& [hash, blob] : folded.session->blobs)
+    for (const auto& [hash, blob] : from.blobs)
         if (!step.session->blobs.contains(hash)) lacking.insert(hash);
     if (lacking.empty()) return;
     std::set<std::string_view> named;
@@ -65,14 +65,19 @@ void takeNamedStates(Version& step, const Version& folded) {
         if (v.isObject())
             for (const auto& x : v.asObject()) look(x.value);
     };
-    for (const Invocation& call : folded.txn.invocations) look(call.args);
+    for (const Invocation& call : calls) look(call.args);
     if (named.empty()) return;
     Session s = *step.session;
     for (const auto hash : named) {
         const std::string key(hash);
-        s.blobs.put(key, folded.session->blobs.at(key));
+        s.blobs.put(key, from.blobs.at(key));
     }
     step.session = std::make_shared<const Session>(std::move(s));
+}
+
+void takeNamedStates(Version& step, const Version& folded) {
+    keepNamedStates(step, folded.txn.invocations, *folded.session);
+    keepNamedStates(step, step.txn.invocations, *folded.session);
 }
 
 EntryInfo entryInfo(const Session& s, Id id) {
@@ -103,6 +108,24 @@ const json::Value& schemaFor() {
 }
 
 }  // namespace
+
+Status putObject(EditTxn& txn, Id id, const json::Value& object) {
+    if (id.kind == Kind::Project) {
+        auto project = schemaOf<Project>().decode(object);
+        if (!project) return std::move(project).error();
+        txn.setProject(std::move(*project));
+        return okStatus();
+    }
+    Status out = okStatus();
+    withCollection(txn.preview(), id.kind, [&]<class T>(const IdMap<T>&) {
+        auto decoded = schemaOf<T>().decode(object);
+        if (decoded)
+            txn.modify<T>(id, [&](T& to) { to = std::move(*decoded); });
+        else
+            out = std::move(decoded).error();
+    });
+    return out;
+}
 
 bool structural(const std::string& field) {
     return field == "masters" || field == "children" || field == "chain" ||
@@ -259,6 +282,35 @@ json::Value withTargetIds(const Session& s, Id id, const std::map<Id, Id>& remap
         if (const T* object = map.find(id)) out = remapIds(toJson(*object), schemaFor<T>(), remap);
     });
     return out;
+}
+
+std::vector<Invocation::Edit> editsOf(const std::map<std::uint64_t, Version>& versions,
+                                      const Version& step) {
+    std::vector<Invocation::Edit> out;
+    for (const Invocation& i : step.txn.invocations)
+        if (i.edit) out.push_back(*i.edit);
+    const auto& calls = step.txn.invocations;
+    if (out.empty() || !calls.front().edit) {
+        out.clear();
+        if (step.squashedSteps) return out;
+        // Older builds say only which step it ran again, itself perhaps one that did.
+        const auto source = versions.find(step.replayOf);
+        if (step.replayOf && step.replayOf < step.id && source != versions.end())
+            return editsOf(versions, source->second);
+        return {{step.replayOf ? step.replayOf : step.id, step.created.size()}};
+    }
+    std::uint64_t created = 0;
+    for (const auto& edit : out) created += std::min<std::uint64_t>(edit.created, 1u << 30);
+    if (created != step.created.size()) out.clear();
+    return out;
+}
+
+void nameEdits(const std::map<std::uint64_t, Version>& versions, const Version& step,
+               std::vector<Invocation>& invocations) {
+    if (invocations.empty() || invocations.front().edit) return;
+    // One that stands for several has them on its invocations, or they are not known.
+    if (const auto edits = editsOf(versions, step); edits.size() == 1)
+        invocations.front().edit = edits.front();
 }
 
 std::set<std::uint64_t> reachableFrom(const std::map<std::uint64_t, Version>& versions,

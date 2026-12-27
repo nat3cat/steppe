@@ -35,6 +35,11 @@ double clampedLocate(double seconds) { return std::clamp(seconds, 0.0, 0.5); }
 double nearEnough(bool followTempo) {
     return followTempo ? sync::ChaseConfig{}.relocateBelowSeconds : 0.005;
 }
+
+// How long a recording goes on after a Stop, for the Continue of a master that jumped: longer than
+// the messages between them take on a MIDI cable (about 2 ms) or through the buffer of a computer
+// that sends them, and shorter than anybody notices at the end of a take.
+constexpr double kStopHoldSeconds = 0.05;
 }  // namespace
 
 SyncFollower::SyncFollower(const AppEnv& env, TransportControl& transport, const Client& client)
@@ -46,7 +51,7 @@ Status SyncFollower::set(const SyncSettings& settings) {
     SUPPLE_TRY(validateSyncSettings(settings));
     settings_ = settings;
     // No other machine will start it any more.
-    if (settings_.source == "off" && transport_.waitingForSync()) (void)transport_.pause();
+    if (settings_.source == "off" && transport_.waitingForSync()) transport_.pauseWithMaster();
     apply();
     return okStatus();
 }
@@ -196,6 +201,11 @@ void SyncFollower::service() {
     const SyncStatus now = engine_->syncStatus();
     const SyncStatus before = std::exchange(seen_, now);
     const SyncConfig& running = engine_->syncConfig();
+    // Nothing more can take a held Stop back once another master is followed, or none.
+    if (held_ && (now.source != running.source || now.runtime != before.runtime)) {
+        held_.reset();
+        transport_.pauseWithMaster();
+    }
     if (running.source == SyncSource::Off || now.source != running.source) {
         engine_->setSyncRate(1.0);
         return;
@@ -211,7 +221,7 @@ void SyncFollower::follow(const SyncConfig& config, const SyncStatus& now,
         followClock(config, now, before, transport);
     else
         followTimecode(config, now, before, transport);
-    if (now.losses != before.losses && engine_->transport().playing) (void)transport_.pause();
+    if (now.losses != before.losses && engine_->transport().playing) transport_.pauseWithMaster();
     // The chase rate, while the transport plays with the master.
     engine_->setSyncRate(engine_->transport().playing ? now.chaseRate : 1.0);
 }
@@ -230,6 +240,7 @@ void SyncFollower::followClock(const SyncConfig& config, const SyncStatus& now,
         // master's tempo (the project's until a second clock gives one). Without follow tempo
         // nothing would take a late start in afterwards. A song that plays already, by hand or
         // since the last Start, comes along.
+        held_.reset();
         const double bpm = now.bpm > 0 ? now.bpm : map->bpmAt(std::max(now.position, 0.0));
         const double heard = now.position + now.heardLatency * bpm / 60.0;
         const bool there =
@@ -239,14 +250,34 @@ void SyncFollower::followClock(const SyncConfig& config, const SyncStatus& now,
         return;
     }
     // (One that starts again goes on until the first clock says where.)
-    const bool stops = now.stops != before.stops && !now.starting && transport.playing;
-    if (stops) (void)transport_.pause();
-    if (!now.running && now.jumps != before.jumps && (stops || !transport.playing)) {
+    const std::uint32_t jumps = held_ ? held_->jumps : before.jumps;
+    const bool stops = stopsNow(now, before, transport);
+    if (held_) return;
+    if (stops) transport_.pauseWithMaster();
+    if (!now.running && now.jumps != jumps && (stops || !transport.playing)) {
         (void)transport_.seek(std::max(0.0, secondsAt(now.songPosition)));  // SPP while stopped
     } else if (config.followTempo && transport.playing && !stops &&
                now.relocates != before.relocates) {
         locate(now.relocateSeconds + locateSeconds_ * std::max(now.externalRate, 0.25), false);
     }
+}
+
+bool SyncFollower::stopsNow(const SyncStatus& now, const SyncStatus& before,
+                            const TransportState& transport) {
+    if (now.starting || !transport.playing) {
+        held_.reset();
+        return false;
+    }
+    if (now.stops != before.stops) {
+        // The song can stop and go on again. A recording can't: it would end here, at a place
+        // that depends on when the main thread looked.
+        if (!engine_->recording()) return true;
+        if (!held_) held_ = HeldStop{now.device, before.jumps};
+    }
+    const double hold = kStopHoldSeconds * engine_->config().sampleRate;
+    if (!held_ || static_cast<double>(now.device - held_->device) < hold) return false;
+    held_.reset();
+    return true;
 }
 
 void SyncFollower::followTimecode(const SyncConfig& config, const SyncStatus& now,
@@ -256,7 +287,7 @@ void SyncFollower::followTimecode(const SyncConfig& config, const SyncStatus& no
         !(before.running && now.losses != before.losses)) {
         locate(now.relocateSeconds + ahead, true);
     } else if (transport.playing && now.direction < 0) {
-        (void)transport_.pause();  // the master runs backwards, which the transport cannot
+        transport_.pauseWithMaster();  // the master runs backwards, which the transport cannot
     } else if (transport.playing && now.relocates != before.relocates) {
         locate(now.relocateSeconds + ahead, false);
     } else if (config.source == SyncSource::Mtc && !transport.playing && !now.running &&

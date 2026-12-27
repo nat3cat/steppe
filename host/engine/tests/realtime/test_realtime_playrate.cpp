@@ -104,10 +104,10 @@ TEST_CASE("arming beside an armed track mid-note: exact at unity and under a pla
 }
 
 // One change that both turns a playrate on (unity to 1.25) and arms a strip
-// mid-note cannot continue it: the first rate plan places its handoff in a
-// new device coordinate. The strip starts afresh, its instrument reset, and
-// nothing sounds after the note's end, also after a loop wrap.
-TEST_CASE("turning a playrate on and arming in one change restarts the strip: no note hangs" *
+// mid-note: the first rate plan counts its device frames on from the song
+// position it takes over at, so the strip goes on in it, its instrument not
+// reset. Nothing sounds after the note's end, also after a loop wrap.
+TEST_CASE("turning a playrate on and arming in one change: the strip goes on, no note hangs" *
           doctest::description("rt")) {
     for (const bool loop : {false, true})
         for (const std::uint32_t block : {256u, 37u})
@@ -138,7 +138,7 @@ TEST_CASE("turning a playrate on and arming in one change restarts the strip: no
                 REQUIRE(engine.load(twoKeysSession(true, 1.25)));
                 runFrames(engine, backend, options, frames - edit, block);
                 engine.service();
-                if (options.anticipative) CHECK(keys->resets() > resetsBefore);
+                CHECK(keys->resets() == resetsBefore);
                 CHECK(engine.effectivePlayrate() == doctest::Approx(1.25).epsilon(1e-3));
                 CHECK(engine.processErrors() == 0);
                 engine.stop();
@@ -160,56 +160,59 @@ TEST_CASE("turning a playrate on and arming in one change restarts the strip: no
             }
 }
 
-// Arming at the boundary where the playrate also changes (1.25 to 1.5):
+// Arming at the boundary where the playrate also changes (1 or 1.25 to 1.5):
 // the strip continues from the renderer's old timeline into the new plan's,
 // whose history up to the handoff is the old one's, and plays exactly as the
 // never-armed run of the same engine. Both wait, before the edit, until the
 // renderer is full, so the prepared boundary is the same in both runs.
 TEST_CASE("arming while the playrate changes: exact" * doctest::description("rt")) {
     constexpr std::int64_t kEdit = 12800, kFrames = 96000;
-    for (const bool preserve : {false, true})
-        for (const std::uint32_t block : {256u, 37u})
-            for (const EngineOptions& options : kBothExecutors) {
-                INFO("preserve " << preserve << ", block " << block << ", anticipative "
-                                 << options.anticipative << ", workers " << options.workers);
-                std::uint32_t resets = 0;
-                auto run = [&](bool arm) {
-                    auto pool = makePool();
-                    MediaCache media;
-                    DummyBackend backend(keyboard({}, kFrames + 4096));
-                    Engine engine(pool, media, options);
-                    REQUIRE(
-                        engine
-                            .start(backend,
-                                   {.sampleRate = 48000, .blockSize = block, .midiInputs = true})
-                            .ok());
-                    REQUIRE(engine.load(twoKeysSession(false, 1.25, preserve)));
-                    REQUIRE(engine.awaitPlan());
-                    engine.play();
-                    runFrames(engine, backend, options, kEdit, block);
-                    if (options.anticipative)
-                        REQUIRE(engine.awaitRendered(std::numeric_limits<std::int64_t>::max()));
-                    host::Instance* const keys = pool.find(keysInstrument(twoKeysSession(false)));
-                    REQUIRE(keys);
-                    const std::uint32_t before = keys->resets();
-                    REQUIRE(engine.load(twoKeysSession(arm, 1.5, preserve)));
-                    runFrames(engine, backend, options, kFrames - kEdit, block);
-                    engine.service();
-                    resets = keys->resets() - before;
-                    CHECK(engine.effectivePlayrate() == 1.5);
-                    CHECK(engine.processErrors() == 0);
-                    engine.stop();
-                    return backend.capture().channels[0];
-                };
-                const auto reference = run(false);
-                const auto armed = run(true);
-                CHECK(resets == 0);
-                CHECK(maxDiff(armed, 0, reference, static_cast<std::size_t>(kFrames)) == 0.0);
-                double during = 0;
-                for (std::size_t i = 1000; i < 12000; ++i)
-                    during = std::max(during, std::fabs(double(armed[i])));
-                CHECK(during > 0.05);
-            }
+    for (const double from : {1.0, 1.25})
+        for (const bool preserve : {false, true})
+            for (const std::uint32_t block : {256u, 37u})
+                for (const EngineOptions& options : kBothExecutors) {
+                    INFO("from " << from << ", preserve " << preserve << ", block " << block
+                                 << ", anticipative " << options.anticipative << ", workers "
+                                 << options.workers);
+                    std::uint32_t resets = 0;
+                    auto run = [&](bool arm) {
+                        auto pool = makePool();
+                        MediaCache media;
+                        DummyBackend backend(keyboard({}, kFrames + 4096));
+                        Engine engine(pool, media, options);
+                        REQUIRE(engine
+                                    .start(backend, {.sampleRate = 48000,
+                                                     .blockSize = block,
+                                                     .midiInputs = true})
+                                    .ok());
+                        REQUIRE(engine.load(twoKeysSession(false, from, preserve)));
+                        REQUIRE(engine.awaitPlan());
+                        engine.play();
+                        runFrames(engine, backend, options, kEdit, block);
+                        if (options.anticipative)
+                            REQUIRE(engine.awaitRendered(std::numeric_limits<std::int64_t>::max()));
+                        host::Instance* const keys =
+                            pool.find(keysInstrument(twoKeysSession(false)));
+                        REQUIRE(keys);
+                        const std::uint32_t before = keys->resets();
+                        REQUIRE(engine.load(twoKeysSession(arm, 1.5, preserve)));
+                        runFrames(engine, backend, options, kFrames - kEdit, block);
+                        engine.service();
+                        resets = keys->resets() - before;
+                        CHECK(engine.effectivePlayrate() == doctest::Approx(1.5).epsilon(1e-3));
+                        CHECK(engine.processErrors() == 0);
+                        engine.stop();
+                        return backend.capture().channels[0];
+                    };
+                    const auto reference = run(false);
+                    const auto armed = run(true);
+                    CHECK(resets == 0);
+                    CHECK(maxDiff(armed, 0, reference, static_cast<std::size_t>(kFrames)) == 0.0);
+                    double during = 0;
+                    for (std::size_t i = 1000; i < 12000; ++i)
+                        during = std::max(during, std::fabs(double(armed[i])));
+                    CHECK(during > 0.05);
+                }
 }
 
 TEST_CASE("a playrate plan the engine refuses leaves what it says of the playing plan" *

@@ -41,6 +41,20 @@ inline void applyChannelMode(model::ChannelMode mode, float& l, float& r) SUPPLE
     }
 }
 
+// What waits in a full line of `length`, whose oldest sample is at `pos`, into an empty one of
+// another length: the newest of it, at the end, so that each sample arrives when the new length
+// says.
+inline void takeWaiting(std::vector<float>& to, std::int64_t length, const std::vector<float>& from,
+                        std::int64_t fromLength, std::size_t pos) SUPPLE_RT {
+    const auto n = static_cast<std::size_t>(fromLength);
+    const auto kept = static_cast<std::size_t>(std::min(length, fromLength));
+    const std::size_t first = n == 0 ? 0 : (pos + n - kept) % n;
+    const std::size_t run = std::min(kept, n - first);
+    float* const out = to.data() + (static_cast<std::size_t>(length) - kept);
+    std::copy_n(from.data() + first, run, out);
+    std::copy_n(from.data(), kept - run, out + run);
+}
+
 // A fixed-length delay for one stereo signal (allocated at compile time).
 struct Delay {
     std::int64_t length = 0;
@@ -54,6 +68,9 @@ struct Delay {
     void clear() SUPPLE_RT {
         for (auto& b : buf) std::fill(b.begin(), b.end(), 0.0f);
         pos = 0;
+    }
+    void takeFrom(const Delay& o) SUPPLE_RT {
+        for (int c = 0; c < 2; ++c) takeWaiting(buf[c], length, o.buf[c], o.length, o.pos);
     }
     // Takes `frames` samples of L/R and hands each delayed pair, in order, to
     // `out(i, l, r)`; frame i's input is stored before `out` sees frame i.
@@ -101,6 +118,9 @@ struct MonoDelay {
     void clear() SUPPLE_RT {
         std::fill(buf.begin(), buf.end(), 0.0f);
         pos = 0;
+    }
+    void takeFrom(const MonoDelay& o) SUPPLE_RT {
+        takeWaiting(buf, length, o.buf, o.length, o.pos);
     }
     void process(float* x, std::uint32_t frames) SUPPLE_RT {
         if (length == 0) return;

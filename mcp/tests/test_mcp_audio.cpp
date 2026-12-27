@@ -70,6 +70,7 @@ cmd::Registry registry() {
     cmd::Registry r;
     r.describeGroup("render", "Renders for the audio tests.");
     r.describeGroup("other", "Not a render.");
+    r.describeGroup("session", "What the query tool is there for.");
     for (const char* name : {"render.mix", "other.files"}) {
         cmd::Command<FileArgs, json::Value> c;
         c.name = name;
@@ -83,6 +84,37 @@ cmd::Registry registry() {
         c.run = [](const FileArgs& a, cmd::Context&) -> Result<json::Value> { return describe(a); };
         r.add(std::move(c));
     }
+    cmd::Command<FileArgs, json::Value> session;
+    session.name = "session.describe";
+    session.kind = cmd::Kind::Query;
+    session.exposure = cmd::Exposure::McpTool;
+    session.summary = "Name audio files too.";
+    session.args = fileArgs();
+    session.result = schema::any();
+    session.examples = {
+        {"None", parse(R"({"paths":[]})"), parse(R"({"inline_audio":[]})"), "empty"}};
+    session.run = [](const FileArgs& a, cmd::Context&) -> Result<json::Value> {
+        return describe(a);
+    };
+    r.add(std::move(session));
+    // One that takes longer than a call may: the job goes on until the test ends it.
+    cmd::Command<FileArgs, json::Value> slow;
+    slow.name = "render.stems";
+    slow.kind = cmd::Kind::Action;
+    slow.exposure = cmd::Exposure::McpExec;
+    slow.summary = "Name audio files later.";
+    slow.args = fileArgs();
+    slow.result = schema::any();
+    slow.examples = {{"None", parse(R"({"paths":[]})"), parse(R"({"inline_audio":[]})"), "empty"}};
+    slow.run = [](const FileArgs& a, cmd::Context& ctx) -> Result<json::Value> {
+        if (!ctx.canAnswerLater()) return describe(a);
+        return ctx.answerLater({.job = ctx.service<cmd::JobManager>().create(),
+                                .seconds = 0,
+                                .finish = [a](json::Value& out, cmd::Context&) {
+                                    out["inline_audio"] = *describe(a).find("inline_audio");
+                                }});
+    };
+    r.add(std::move(slow));
     return r;
 }
 
@@ -127,7 +159,7 @@ json::Value pathsArgs(const std::vector<fs::path>& paths, std::string_view mime 
 }
 
 // The checks both deployments share.
-void checkAudio(mcp::Server& server) {
+void checkAudio(mcp::Server& server, cmd::JobManager& jobs) {
     REQUIRE(server.handle(parse(
         R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"audio-client"}}})")));
     Files files;
@@ -169,6 +201,32 @@ void checkAudio(mcp::Server& server) {
     result = call(server, "exec", exec);
     CHECK(result.find("content")->size() == 1);
     CHECK(result.find("structuredContent")->find("inline_audio_error") == nullptr);
+
+    // A render that outlasts its call: whoever waits for its job gets the audio, with either tool
+    // that runs a command by its name.
+    exec["command"] = "render.stems";
+    for (const char* tool : {"exec", "query"}) {
+        CAPTURE(std::string(tool));
+        result = call(server, "exec", exec);
+        CHECK(result.find("content")->size() == 1);
+        const auto job = *result.find("structuredContent")->find("job");
+        REQUIRE(jobs.complete(job.asString(), json::Value::object({{"peak", 1}})));
+        const auto wait = [&](const json::Value& id) {
+            return call(server, tool,
+                        json::Value::object({{"command", "job.wait"},
+                                             {"args", json::Value::object({{"job", id}})}}));
+        };
+        result = wait(job);
+        REQUIRE(result.find("content")->size() == 2);
+        decoded = base64Decode(result.find("content")->at(1).find("data")->asString());
+        REQUIRE(decoded);
+        CHECK(*decoded == wavBytes);
+        // What a job itself says is no word of the bus: no file is read.
+        const auto other = jobs.create();
+        REQUIRE(jobs.complete(
+            other, *call(server, "render_mix", pathsArgs({wav})).find("structuredContent")));
+        CHECK(wait(other).find("content")->size() == 1);
+    }
 
     // A descriptor the adapter refuses stops the list, with a structured error.
     const auto missing = files.dir / "gone.wav";
@@ -260,7 +318,7 @@ TEST_CASE("in-process MCP attaches render audio as audio content") {
     Host host;
     cmd::Dispatcher dispatcher(commands, host);
     mcp::Server server(commands, dispatcher);
-    checkAudio(server);
+    checkAudio(server, dispatcher.jobs());
 }
 
 TEST_CASE("proxy MCP attaches render audio as audio content") {
@@ -277,7 +335,7 @@ TEST_CASE("proxy MCP attaches render audio as audio content") {
     rpc::Client client;
     REQUIRE(client.connect(path, "proxy", {}, true));
     auto proxy = mcp::Server::proxy(client);
-    checkAudio(*proxy);
+    checkAudio(*proxy, dispatcher.jobs());
     client.close();
     rpcServer.stop();
 }

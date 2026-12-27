@@ -51,6 +51,10 @@ struct Log {
         std::unique_lock lock(mutex);
         REQUIRE(changed.wait_for(lock, kPatience, [&] { return waiting >= threads; }));
     }
+    int held() {
+        std::lock_guard lock(mutex);
+        return waiting;
+    }
     std::vector<std::int64_t> read() {
         std::lock_guard lock(mutex);
         return pages;
@@ -433,10 +437,7 @@ TEST_CASE("what plays beside the project leaves it a thread, however long it rea
         rig.want(page);
         rig.await(page);
     }
-    {
-        std::lock_guard lock(slow->mutex);
-        CHECK(slow->waiting == 1);
-    }
+    CHECK(slow->held() == 1);
     slow->gate(true);
     REQUIRE(rig.reader->waitFor([&] { return one->holds(0, kPage) && two->holds(0, kPage); },
                                 kPatience));
@@ -461,7 +462,7 @@ TEST_CASE("a read that takes long ends when files are to move, and is made again
     rig.log->awaitHeld();
     pins.clear();
     rig.stream.reset();
-    REQUIRE(rig.reader->waitFor([&] { return rig.log->waiting == 0; }, kPatience));
+    REQUIRE(rig.reader->waitFor([&] { return rig.log->held() == 0; }, kPatience));
 }
 
 TEST_CASE("each page is told to who listens for it") {

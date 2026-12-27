@@ -1,6 +1,6 @@
 # `item` commands
 
-Items on tracks: add, set, move, split, paste, consolidate, export.
+Items on tracks: add, import, set, move, split, paste, export.
 
 Generated from the command registry; `index.md` lists the groups.
 
@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Add an item on a track: notation, a MIDI or audio file, or a clip's copy.
 
-position in beats (quarter notes from the start) or bar (1-based). notation: e.g. "voice bass; 1: C2:q r:q C2:q r:q | F2:h G2:h" — every bar must add up; the item is as long as the written bars unless length (beats) is given. audio_file: a path at the project's sample rate; with the app's copy-imports setting on, the project keeps its own copy in its media folder. midi_file: a Standard MIDI File (type 0 or 1, every track merged, channels kept); its notes keep their beats and follow the project's tempo (the file's tempo and meter are not applied; a warning says when they differ), and the item is as long as the file unless length is given. clip: a copy of that clip's takes, as long as the clip, its loop and take envelopes converted at the tempo where the item lands; the item is named as the clip is (its active take's name) when the clip has a name. follow (none, key or chords; default: the clip's own) is set on the laid MIDI takes with the clip's context, so the notes sound as the key or chords under the item say, mapped from those they were written against: the notes stay as written, a context edit moves them, take.bake writes the sounding pitches, and notes on channel 10 and clips that cannot follow sound as written. The answer's followed says how they sound, by bar. With none context.mismatch warns when the clip's key, or in the same key its chord, is not the project's under the item. A master holds audio items only (prints, played after its fader); busses hold none.
+position in beats (quarter notes from the start) or bar (1-based). notation: e.g. "voice bass; 1: C2:q r:q C2:q r:q | F2:h G2:h" — every bar must add up; the item is as long as the written bars unless length (beats) is given. audio_file: a path at the project's sample rate; with the app's copy-imports setting on, the project keeps its own copy in its media folder. It is read before the command returns: for a long one, or the microphones of one recording, use item.import. midi_file: a Standard MIDI File (type 0 or 1, every track merged, channels kept, or only midi_track or midi_channel of it: midi.file lists them); its notes keep their beats and follow the project's tempo (the file's tempo and meter are not applied; a warning says when they differ), and the item is as long as the file unless length is given. clip: a copy of that clip's takes, as long as the clip, its loop and take envelopes converted at the tempo where the item lands; the item is named as the clip is (its active take's name) when the clip has a name. follow (none, key or chords; default: the clip's own) is set on the laid MIDI takes with the clip's context, so the notes sound as the key or chords under the item say, mapped from those they were written against: the notes stay as written, a context edit moves them, take.bake writes the sounding pitches, and notes on channel 10 and clips that cannot follow sound as written. The answer's followed says how they sound, by bar. With none context.mismatch warns when the clip's key, or in the same key its chord, is not the project's under the item. A master holds audio items only (prints, played after its fader); busses hold none.
 
 Kind: `edit`. Exposure: `mcp-tool`.
 
@@ -27,9 +27,20 @@ Kind: `edit`. Exposure: `mcp-tool`.
 | `notation` | string |  |  |  |  |
 | `audio_file` | string |  |  |  |  |
 | `midi_file` | string |  |  |  |  |
+| `midi_track` | integer |  | 0.0.. |  | One track of midi_file (midi.file numbers them), not all merged, with the controllers that tracks without notes send to its channels |
+| `midi_channel` | integer |  | 1.0..16.0 |  | One channel of midi_file |
 | `clip` | string |  |  |  | Lay a copy of this clip's takes here. |
 | `follow` | string |  |  |  | How the clip's notes are mapped to the key (or chords) under the item: none, key or chords. Default: the clip's own follow. One of: none, key, chords. |
 | `name` | string |  |  |  |  |
+| `media` | object |  |  |  | Recorded in history: the audio file as it was imported, which a merge takes instead of what is at the path then. |
+| `media.path` | string |  |  |  |  |
+| `media.hash` | string |  |  |  |  |
+| `media.format` | string |  |  |  |  |
+| `media.sample_rate` | number |  | 0.0.. |  |  |
+| `media.channels` | integer |  | 0.0.. |  |  |
+| `media.frames` | integer |  | 0.0.. |  |  |
+| `media.recording` | string |  |  | "" |  |
+| `midi_data` | string |  |  |  | Recorded in history: the hash of the MIDI file, whose bytes the project keeps for a merge. |
 
 ### Result
 
@@ -162,8 +173,20 @@ Kind: `edit`. Exposure: `mcp-tool`.
 ### Errors
 
 - `notation.*`: the notation does not compile Hint: line:col and a hint in the error
+- `item.source`: more than one source, a length with a clip, or a MIDI track or channel without a file Hint: give one of notation, audio_file, midi_file or clip
+- `media.changed`: a file is not what media or midi_data says Hint: leave them out, to import what is there
 - `item.follow`: follow with a source other than clip Hint: follow applies to a clip's copy: give clip, or leave follow out
 - `track.unknown`: no such track Hint: see track.list
+- `track.strip_type`: the track is a buss, or MIDI goes to a master Hint: name a channel; a master takes audio only
+- `audio.open`: an audio file cannot be opened Hint: check the path
+- `audio.read`: an audio file cannot be read Hint: check that the file is readable
+- `audio.decode`: an audio file is damaged Hint: export it again where it was made
+- `audio.format`: a file is in no audio format that can be read Hint: convert it to WAV, AIFF, FLAC, MP3 or Ogg Vorbis
+- `media.missing`: a file is not there Hint: check the path
+- `media.copy`: a file cannot be copied into the project's media folder Hint: check that the folder is writable, with free space
+- `midi.smf_invalid`: a MIDI file is damaged, or of format 2 or SMPTE time Hint: export it as format 0 or 1 with PPQ timing
+- `midi.track_range`: the MIDI file has no such track Hint: see midi.file for its tracks
+- `file.*`: a file cannot be read, or the project's copy of it written Hint: check the path, the permissions and the free space
 - `modulation.limit`: the copy's routes would pass the project's route limit Hint: remove routes first (modulation.list), for instance the copied chain's
 
 ### Examples
@@ -312,7 +335,7 @@ Result:
 
 Copy an item and its takes to a new position (default: right after).
 
-
+track puts the copy on another track. A copy of a locked item is locked as well, so where it goes and how it fades is said here.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -323,6 +346,9 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `bypass_groups` | boolean |  |  | false |  |
 | `item` | string |  |  |  | Item id, e.g. "it_1" (a clip's id is refused with item.kind). |
 | `to` | number |  | 0.0.. |  |  |
+| `track` | string |  |  |  | Track id, e.g. "tr_1". |
+| `fade_in` | number |  | 0.0.. |  | Seconds, in place of the item's own. |
+| `fade_out` | number |  | 0.0.. |  | Seconds, in place of the item's own. |
 
 ### Result
 
@@ -474,7 +500,7 @@ Result:
 
 Write an item's raw audio (WAV) or its MIDI (SMF) to a file.
 
-Exports the active take over the part the item covers (trims and splits respected). Audio: the source's own samples, rate and channels, from the source position at the item's start to the one at its end (playrate, unpreserved pitch and stretch markers decide that span but are not applied; a looping item ignores markers and repeats its source as heard; outside the source is silence). No gain, fades, pan, channel mode, FX or track processing. 16/24-bit PCM WAV sources keep their format; others are 32-bit float. MIDI: what the item plays (loops unrolled, notes ending by its end) from 0, at the source PPQ, with the tempo and meter at the item's start. Relative paths resolve against the work directory; a missing extension is added; existing files are replaced, the project's media never. A clip exports as the item it would make at the start: one period, looped as an item loops. With job:true a long file is written in the background: the answer is {job, status}, and job.get returns the rest.
+Exports the active take over the part the item covers (trims and splits respected). Audio: the source's own samples, rate and channels, from the source position at the item's start to the one at its end (playrate, unpreserved pitch and stretch markers decide that span but are not applied; a looping item repeats its source as heard; outside the source is silence). No gain, fades, pan, channel mode, FX or track processing. 16/24-bit PCM WAV sources keep their format; others are 32-bit float. MIDI: what the item plays (loops unrolled, notes ending by its end) from 0, at the source PPQ, with the tempo and meter at the item's start. Relative paths resolve against the work directory; a missing extension is added; existing files are replaced, the project's media never. A clip exports as the item it would make at the start: one period, looped as an item loops. With job:true a long file is written in the background: the answer is {job, status}, and job.get returns the rest.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -639,6 +665,70 @@ Result:
 
 ```
 
+## `item.import@1`
+
+Import audio and MIDI files of any length as items, in a background job.
+
+As item.add with audio_file or midi_file for each of `files`, but a worker reads the files, and copies them when the app copies imports. The project can be used and played meanwhile. The first file goes on `track`; every other one, or all without a track, on a new track named after the file. All start at position (beats) or bar. midi_parts: a MIDI file with several parts (midi.file lists them) makes a new track for each instead, named as in the file. midi_tempo: the project takes the tempos and metres of the first MIDI file, which has to start at beat 0. When everything is read the items appear together as one undo step; job.get then has items [{file, track, item, take, source, position, length, part?}] and the warnings. One file that cannot be imported stops them all, and nothing is left behind. Microphones of one recording are found by their sound and linked, so that they stay in phase at another speed: files of one sample rate that are as long to the frame, or say in a broadcast WAV's time reference that they began together, and that hold the same sound at the same time. One of them may be in the project already. recorded_together lists the items of each such recording; audio.recording.detach parts them again, and audio.recording.join links others.
+
+Kind: `action`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `files` | array |  |  |  |  |
+| `track` | string |  |  |  | Track id, e.g. "tr_1". |
+| `position` | number |  | 0.0.. |  | Beats. |
+| `bar` | integer |  | 1.0..2147483647.0 |  | Start at this bar (1-based). |
+| `midi_parts` | boolean |  |  | false |  |
+| `midi_tempo` | boolean |  |  | false |  |
+
+### Result
+
+```json
+{}
+
+```
+
+### Errors
+
+- `track.unknown`: no such track Hint: see track.list
+- `track.strip_type`: the track is a buss, or MIDI goes to a master Hint: name a channel, or leave track out
+- `media.changed`: a file was written to while it was imported Hint: import it again when it is finished
+- `media.write`: the project's copy of a file cannot be read back Hint: check the project's media folder
+- `import.tempo`: midi_tempo without a MIDI file, or not from beat 0 Hint: import a MIDI file at the start, or leave midi_tempo out
+- `import.stale`: another project or branch was opened meanwhile Hint: import the files again where they belong
+- `audio.open`: an audio file cannot be opened Hint: check the path
+- `audio.read`: an audio file cannot be read Hint: check that the file is readable
+- `audio.decode`: an audio file is damaged Hint: export it again where it was made
+- `audio.format`: a file is in no audio format that can be read Hint: convert it to WAV, AIFF, FLAC, MP3 or Ogg Vorbis
+- `media.missing`: a file is not there Hint: check the path
+- `media.copy`: a file cannot be copied into the project's media folder Hint: check that the folder is writable, with free space
+- `midi.smf_invalid`: a MIDI file is damaged, or of format 2 or SMPTE time Hint: export it as format 0 or 1 with PPQ timing
+- `midi.track_range`: the MIDI file has no such track Hint: see midi.file for its tracks
+- `file.*`: a file cannot be read, or the project's copy of it written Hint: check the path, the permissions and the free space
+
+### Examples
+
+**Two stems from the start, on tracks of their own** (`song`)
+
+```json
+{
+  "files": ["stems/drums.wav", "stems/bass.wav"]
+}
+
+```
+
+Result:
+
+```json
+{
+  "job": "<any>"
+}
+
+```
+
 ## `item.mix-to-track@1`
 
 Mix the selected items through their tracks onto a new muted channel.
@@ -692,7 +782,7 @@ Result:
 
 Move an item in time (position in beats or bar) and/or to another track.
 
-
+Automation on the item's takes and their plug-ins goes along. What the track, its sends and its plug-ins play stays where it is: env.move takes that along too.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -752,7 +842,7 @@ Result:
 
 Copy items as they were in a version to tracks and beats.
 
-version: where the items are read (default: now) — a GUI copy or cut remembers the version, so a paste reproduces the items as copied even after they were removed or edited. items: [{item, track, position}] (beats; channels only). Takes, fades, take FX and MIDI are copied; missing audio sources are restored. A paste across branches keeps score inputs by value. Only a matching origin can be refreshed. A changed or unrelated MIDI pool becomes an independent copy.
+version: where the items are read (default: now) — a GUI copy or cut remembers the version, so a paste reproduces the items as copied even after they were removed or edited. items: [{item, track, position, fade_in?, fade_out?}] (beats; channels only). Takes, fades, take FX and MIDI are copied; missing audio sources are restored. A paste across branches keeps score inputs by value. Only a matching origin can be refreshed. A changed or unrelated MIDI pool becomes an independent copy.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -765,6 +855,8 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `items[].item` | string |  |  |  | Item id, e.g. "it_1" (a clip's id is refused with item.kind). |
 | `items[].track` | string |  |  |  | Track id, e.g. "tr_1". |
 | `items[].position` | number |  | 0.0.. |  |  |
+| `items[].fade_in` | number |  | 0.0.. |  | Seconds, in place of the item's own. |
+| `items[].fade_out` | number |  | 0.0.. |  | Seconds, in place of the item's own. |
 
 ### Result
 
@@ -931,7 +1023,7 @@ Result:
 
 Set an item's position, length, playback, fades, name, color, or lock.
 
-Positions and lengths are in beats; fades are in seconds. Name is the active take's name. A locked item refuses every edit except {"locked": false}. timebase: what the item follows when the tempo changes — beats (moves and stretches with it), time (stays at its seconds), beats_position (its start follows the beat, its length stays in seconds) or track (inherit); the item keeps its place now.
+Positions and lengths are in beats; fades are in seconds, and MIDI has none. Name is the active take's name. A locked item refuses every edit except {"locked": false}. timebase: what the item follows when the tempo changes — beats (moves and stretches with it), time (stays at its seconds), beats_position (its start follows the beat, its length stays in seconds) or track (inherit); the item keeps its place now.
 
 Kind: `edit`. Exposure: `mcp-tool`.
 
@@ -947,7 +1039,7 @@ Kind: `edit`. Exposure: `mcp-tool`.
 | `mute` | boolean |  |  |  |  |
 | `loop` | boolean |  |  |  |  |
 | `locked` | boolean |  |  |  | The arrange view marks locked items. |
-| `gain_db` | number or string | dB | -150.0..24.0 |  | Quantity strings are range-checked by the server. |
+| `gain_db` | number or string | dB | -150.0..24.0 |  | On MIDI it scales the velocities, by 10^(dB/20), or the sound of a take with an instrument of its own. Quantity strings are range-checked by the server. |
 | `fade_in` | number |  | 0.0.. |  |  |
 | `fade_in_shape` | string |  |  |  | One of: linear, slow, fast, slow_fast, fast_slow, cos, exp. |
 | `fade_out_shape` | string |  |  |  | One of: linear, slow, fast, slow_fast, fast_slow, cos, exp. |

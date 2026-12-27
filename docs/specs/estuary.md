@@ -106,8 +106,9 @@ finite samples pass through exactly.
 
 Decay gives the time for feedback alone to lose 60 dB,
 `T × log(0.001) / log(Feedback)`, or zero with feedback off. The finite
-tail reported to the host budgets the last tap and its travel, a further
-60 dB of decay, filter and fade time, and extra time for diffusion. The
+tail reported to the host budgets the last tap and its travel, the decay
+to 120 dB below full scale at the set Output, filter and fade time, and
+extra time for diffusion. The
 allowance per turn grows with Blur. This estimate never gates the audio.
 The [processor tests](../../plugins/estuary/tests/processor_test.cpp)
 check the release at maximum feedback, both ring wraps and sample-for-sample

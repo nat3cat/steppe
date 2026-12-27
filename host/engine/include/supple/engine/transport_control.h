@@ -11,6 +11,7 @@
 #include <vector>
 #include "supple/engine/app_env.h"
 #include "supple/engine/automation_writer.h"
+#include "supple/engine/launch_captures.h"
 #include "supple/engine/realtime.h"
 #include "supple/model/session.h"
 
@@ -88,12 +89,16 @@ class TransportControl {
         virtual FollowedMaster followedMaster() const = 0;
         // Whether a pass over an item becomes a take of it (record.set).
         virtual bool stacksTakes() const = 0;
+        // The song is about to stop or jump: what hands that hold a plug-in's knob have moved so
+        // far goes into the automation that is written.
+        virtual void writeHeldKnobs() = 0;
     };
 
     TransportControl(const AppEnv& env, AutomationWriter& automation, Client& client);
 
     // With a device, each waits (at most a second) until the audio thread has acted on it, so the
-    // answer is the new state. "engine.stopped" without an engine.
+    // answer is the new state. Without an engine the song stands still: its position can be asked
+    // for and moved, and the next engine takes it over. The others answer "engine.stopped".
     // After the metronome's count-in, if one is set for playback. A recording that waits for the
     // followed machine begins at once.
     Result<TransportInfo> play();
@@ -109,6 +114,14 @@ class TransportControl {
     // recording began with, that is a stop.
     Result<TransportInfo> punchOut();
     Result<TransportInfo> state();
+    // Where the song is, in the project's seconds. The engine is not serviced, so that a frame of
+    // the GUI may ask while it is painted.
+    double position() const;
+    // Where the project has a place of the engine's: elsewhere while a new tempo is not played yet,
+    // in a transaction or for want of its media.
+    double shown(double engineSeconds) const;
+    // Whether the position goes on at its beat when the tempo changes. Else at its second.
+    bool keepsBeat() const { return engine_ && positionKeepsBeat(client_.view()); }
 
     // The loop reaches the engine now and on every start. The punch range trims what is recorded;
     // changing it is refused where a recording under way cannot follow.
@@ -130,6 +143,10 @@ class TransportControl {
     // --- called by the app ------------------------------------------------------------
     // Refuses ranges that `atRate`, the head at the engine's rate, cannot count.
     Status engineStarted(Engine& engine, const model::Session& atRate);
+    void engineLoaded();  // it has its first plan, and stands at the song's start
+    // Its clock still reads. Ended by us, playing stops as stop() does it; where the device went
+    // away, the song stands where it was heard last.
+    void engineStopping(CaptureEnd why);
     // `takes`: what the engine that is gone was recording.
     void engineStopped(Result<std::vector<RecordedTake>> takes);
     void projectReplaced();
@@ -150,6 +167,9 @@ class TransportControl {
     // The followed machine runs: the song starts where it stands, never after a count-in (one that
     // runs ends), and with it a recording that waits.
     Status startWithMaster();
+    // As pause(). Nobody gave a command that could answer with why a recording it ends isn't laid,
+    // so that is a record.error.
+    void pauseWithMaster();
     bool waitingForSync() const { return waiting_; }
 
   private:
@@ -167,16 +187,13 @@ class TransportControl {
     Status start(int countInBars);
     void beginPass();  // of automation, at playStart_
     void startPlaying(int countInBars);
-    // A take or a capture that runs counts in the seconds it began with.
-    bool capturing() const;
+    // It counts in the seconds it began with.
+    bool recordingTake() const;
     bool positionKeepsBeat(const model::Session& session) const;
-    // Where the project has a place of the engine's, and back: elsewhere while a new tempo is not
-    // played yet, in a transaction or for want of its media.
-    double shown(double engineSeconds) const;
-    double played(double seconds) const;
-    void returnTo(double seconds);  // sets playStart_
-    void keepPlaces();              // where the head's tempo puts them
-    void giveLoop();                // to the engine, if keepPlaces() moved it
+    double played(double seconds) const;  // the reverse of shown()
+    void returnTo(double seconds);        // sets playStart_
+    void keepPlaces();                    // where the head's tempo puts them
+    void giveLoop();                      // to the engine, if keepPlaces() moved it
 
     const AppEnv& env_;
     AutomationWriter& automation_;
@@ -184,14 +201,15 @@ class TransportControl {
     Engine* engine_ = nullptr;
     TransportRange loop_, punch_;
     MetronomeSettings metronome_;
-    double playStart_ = 0;  // stop() returns here
+    // stop() returns here. Without an engine it is where the song stands.
+    double playStart_ = 0;
     // The beats of these places, and the tempo under which they are at their seconds.
     struct Beats {
         double start = 0, end = 0;
     } loopBeats_, punchBeats_;
     double playStartBeat_ = 0;
     std::shared_ptr<const time::TimeMap> rangesUnder_, playStartUnder_;
-    bool loopMoved_ = false;  // the engine does not have it yet
+    bool loopMoved_ = false;      // the engine does not have it yet
     bool playsToRecord_ = false;  // it was record() that started the transport
     std::vector<std::filesystem::path> recordingFiles_;
     std::set<std::filesystem::path> failuresReported_;

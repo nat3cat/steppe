@@ -459,7 +459,8 @@ void Builtins::addClasses() {
         {"channels", int_, static_cast<int>(offsetof(S::Block, channels))},
         {"frames", int_, static_cast<int>(offsetof(S::Block, frames))},
         {"transport", transport->type, static_cast<int>(offsetof(S::Block, transport))},
-        {"sidechainConnected", bool_, static_cast<int>(offsetof(S::Block, sidechainConnected))}};
+        {"sidechainConnected", bool_, static_cast<int>(offsetof(S::Block, sidechainConnected))},
+        {"slept", double_, static_cast<int>(offsetof(S::Block, slept))}};
     r.inlineMethod(block, "InputChannel sidechain(int c) const", Intrinsic::BlockSidechain);
     r.inlineMethod(block, "Channel output(int bus, int c) const", Intrinsic::BlockOutput);
     block_ = block;
@@ -551,6 +552,7 @@ void Builtins::addClasses() {
     r.method<&S::Plugin::setLatency>(plugin, "void setLatency(int samples)", kInit);
     // And in the audio hooks too: a tail may follow the tempo.
     r.method<&S::Plugin::setTail>(plugin, "void setTail(int samples)", kInit | kAudio);
+    r.method<&S::Plugin::setSettling>(plugin, "void setSettling(int samples)", kInit | kAudio);
     // Debugging, for a host that traces the plugin; the audio code's.
     r.method(
         plugin, "void trace(const char* name, double value) const",

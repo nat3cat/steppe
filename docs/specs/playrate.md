@@ -161,7 +161,8 @@ of more files, the rest go through another. Takes belong together in three ways:
 - **A warp bundle** (`warp_peers`), as `audio.quantize` makes them. Its items span the same time through one map, and are
   edited together. Peers that loop have audio of the same length. When an edit copies a whole bundle and leaves the
   copies alike, as a split does, they are a bundle too. A new tempo parts those that are placed in beats from those
-  that are placed in time.
+  that are placed in time. Each take also keeps the files that it was warped with, and where they are read
+  (`warped_with`).
 - **One recording.** Files that were recorded together say so in their media source (`recording`). Their takes are
   stretched together wherever they play at one speed and pitch and, if they have markers, through a map of one shape. A
   take that gets another speed goes its own way. Steppe names what it [recorded](recording.md#placing-a-take) and what an
@@ -175,7 +176,8 @@ of more files, the rest go through another. Takes belong together in three ways:
 
 - **Every file of the recording has its say, whether a take plays it or not**, as long as its media source is in the
   project, which no edit takes out. So printing, deleting or muting one microphone, or playing it at another speed,
-  doesn't change how the others sound, and they still fit the print.
+  doesn't change how the others sound, and they still fit the print. The same is true of the files in `warped_with`,
+  until `audio.quantize`, `audio.warp.detach` or `audio.warp.reset` makes the take new.
 - **It doesn't matter where their items begin and end**, so trimming, splitting or comping one of them keeps the phase.
   Audio that is stretched to a new tempo stays together too: those that sound at once get one map, made for all the
   beats that they play (`model::followTempo`). Whatever renders or compares a part of the project (a stem, a freeze, a

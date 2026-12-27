@@ -25,8 +25,8 @@ struct CaptureView {
     bool kept = false;                      // the kept one, not the running engine's
     CaptureEnd endedBy = CaptureEnd::None;  // running when that ended it
     CaptureCommit commit = CaptureCommit::None;
-    // Its span in beats on the current time map (as the warnings say it).
-    double startBeat = 0, endBeat = 0;
+    // Its span in beats (as the warnings say it), and how long it lasts in the project's tempo.
+    double startBeat = 0, endBeat = 0, seconds = 0;
     // Kept while the engine has a newer capture armed: that one replaces it once it hears a frame
     // (launch.capture's warning).
     bool replacedOnBegin = false;

@@ -627,7 +627,7 @@ void HardwareMidiRuntime::collectRoute(Plan& plan, HardwareRoute& route, std::si
         if (route.tap == model::Tap::PostFader && !source.rack) {
             silent |= route.sourceMute.active() ? route.sourceMute.at(at) >= .5 : source.mute;
             double ignored = 0;
-            route.vcas.evaluate(at, ignored, silent);
+            route.vcas.evaluate(at, 0, ignored, silent);
         }
         return silent;
     };

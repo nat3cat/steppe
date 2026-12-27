@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Insert a plugin into a track's (or a take's) FX chain and return its id.
 
-Get an id or name from plugin.list. Try an initial patch in plugin.describe. For semantic plug-ins put knob values under patch.params. chain: main (default; the track's effects) or input (the recorded-input chain). take instead of track: the take's own chain (take FX) — the item plays through it before the track's input, cut to the item; an instrument there plays a MIDI take on its own. An instrument with outputs past its main pair (a multi-out sampler's Kick, Snare...) gets that many more channels on the track, and its pins.out sends each output there; route.matrix lists them and route.add {channels: {from: [3, 4]}} sends one to a buss. Without index, a note effect (an arpeggiator) goes to the front of the track's chain, ahead of what it plays, and an instrument after the note effects there.
+Get an id or name from plugin.list. Try an initial patch in plugin.describe. For semantic plug-ins put knob values under patch.params. chain: main (default; the track's effects) or input (the recorded-input chain). take instead of track: the take's own chain (take FX) — the item plays through it before the track's input, cut to the item; an instrument there plays a MIDI take on its own. An instrument with outputs past its main pair (a multi-out sampler's Kick, Snare...) gets that many more channels on the track, and its pins.out sends each output there; route.matrix lists them and route.add {channels: {from: [3, 4]}} sends one to a buss. Without index, a note effect (an arpeggiator) goes to the front of the track's chain, ahead of what it plays, and an instrument after the note effects there, or after the last instrument if it takes audio in (a vocoder).
 
 Kind: `edit`. Exposure: `mcp-tool`.
 
@@ -285,6 +285,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `path` | string |  |  |  |  |
 | `chain` | string |  |  | "main" | Matches `^(main\|input)$`. |
 | `mode` | string |  |  | "append" | Matches `^(append\|replace)$`. |
+| `effects` | array |  |  |  | Recorded in history: what the preset held, which a merge adds instead of the preset. |
 
 ### Result
 
@@ -316,6 +317,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 - `chain.source`: name/path missing or both given Hint: give exactly one of name or path
 - `chain.plugin_missing`: a saved plugin is not installed Hint: install the named plugin or choose another preset
+- `fx.state_missing`: no kept version holds a recorded state Hint: load the preset by its name
 
 ### Examples
 
@@ -415,7 +417,7 @@ Result:
 
 Copy a plugin and its current settings into a track's FX chain.
 
-Adds a new instance of fx's plugin to track's main (default) or input chain, at index (default: the end), with the source's options (label, bypass, offline, wet, isolation, oversampling, parallel, pdc) and its settings as they are now: the running plugin's own state when the engine has one (editor edits included), else the model's patch or state. Not copied: envelopes, key routes into the source, and, when the track differs, channel pins. The source stays where it is; use fx.move to move it. One undo step.
+Adds a new instance of fx's plugin to track's main (default) or input chain, at index (default: the end), with the source's options (label, bypass, offline, wet, isolation, oversampling, parallel, pdc, auto_bypass_on_silence) and its settings as they are now: the running plugin's own state when the engine has one (editor edits included), else the model's patch or state. Its envelopes, the modulation routes into it and the key routes into its sidechain come too, so don't add them again; automation: false leaves them out. What the new place can't have is left out with a warning (fx.not_copied, modulation.not_copied): a key in an input chain or from a track the copy's track feeds, and the envelopes of a clip's effect, which count from the clip's start. Channel pins come along only within the same chain. The source stays where it is; use fx.move to move it. One undo step.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -427,6 +429,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `track` | string |  |  |  | Matches `^tr_[0-9]+$`. |
 | `index` | integer |  | 0.0.. |  |  |
 | `chain` | string |  |  | "main" | Matches `^(main\|input)$`. |
+| `automation` | boolean |  |  |  | Bring its envelopes, modulation and key routes too; default true |
 
 ### Result
 
@@ -461,6 +464,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 - `fx.unknown`: no such plugin instance Hint: use an fx id returned by fx.add, fx.copy or fx.chain.load
 - `fx.index`: index is past the end of the chain Hint: use 0 to the chain's size
+- `modulation.limit`: the copy's routes would pass the project's route limit Hint: remove routes first (modulation.list), for instance the copied chain's
 
 ### Examples
 
@@ -533,6 +537,14 @@ Kind: `query`. Exposure: `mcp-tool`.
         "type": "string"
       },
       "description": "The newest 20 messages the live instance logged, oldest first"
+    },
+    "input_channels": {
+      "type": "integer",
+      "description": "The width of a main input wider than a pair (surround): fx.set pins.in names a channel for each"
+    },
+    "output_channels": {
+      "type": "integer",
+      "description": "The same of its main output and pins.out"
     },
     "sidechain_channels": {
       "type": "integer",
@@ -729,7 +741,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `fx` | string |  |  |  | Matches `^fx_[0-9]+$`. |
-| `param` | string |  |  |  | A parameter's semantic key, id or name (fx.describe); a semantic plugin's is stored as its key |
+| `param` | string |  |  |  | A parameter's semantic key, id or name (fx.describe); a semantic plugin's is stored as its key. host.wet and host.bypass: the effect's wet level and bypass |
 | `midi` | object |  |  |  |  |
 | `midi.kind` | string |  |  |  | One of: cc, note, pitch_bend, program. |
 | `midi.channel` | integer |  | 1.0..16.0 |  |  |
@@ -976,7 +988,7 @@ Result:
 
 Set semantic parameters in units, or plain plugin parameters by name/id.
 
-Plain CLAP/VST3 values use the declared range or plugin text; read-only parameters refuse edits.
+Plain CLAP/VST3 values use the declared range or plugin text; read-only parameters refuse edits. One that a drawn envelope plays is kept but not heard (warning automation.overrides); an envelope of one point follows the value.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -1229,7 +1241,7 @@ Result:
 
 Replace a semantic patch, or apply a factory patch by name.
 
-Give exactly one of patch or name. Factory names come from fx.patch.list; omitted parameters take defaults.
+Give exactly one of patch or name. Factory names come from fx.patch.list; omitted parameters take defaults. A value it changes that a drawn envelope plays is kept but not heard (warning automation.overrides); an envelope of one point follows the value.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -1354,9 +1366,9 @@ Result:
 
 ## `fx.preset.list@1`
 
-List a plugin's presets: its factory ones, then the user's.
+List a plugin's presets: its factory ones, the user's, then its own library.
 
-source factory: the plugin's own patches in its order (read-only; the same as fx.patch.list's names). source user: the user's saved presets for this plugin, sorted by name, with their file path. See fx.preset.load and fx.preset.save.
+source factory: the plugin's own patches in its order (read-only; the same as fx.patch.list's names). source user: the user's saved presets for this plugin, sorted by name, with their file path. source plugin: what another maker's plugin brings: .vstpreset files and programs of a VST3, or what a CLAP's preset discovery finds. Read-only, by group, each with an id. The first call in a run searches for these, which can take seconds; later ones answer from what was found until refresh: true or plugin.scan. wait: false answers at once with what is known and the search's job. A synth may have thousands: use filter. See fx.preset.load and fx.preset.save.
 
 Kind: `query`. Exposure: `mcp-exec`.
 
@@ -1365,6 +1377,9 @@ Kind: `query`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `fx` | string |  |  |  | Matches `^fx_[0-9]+$`. |
+| `filter` | string |  |  |  | Part of a name or group, in any case. |
+| `refresh` | boolean |  |  | false | Search the plugin's own library again. |
+| `wait` | boolean |  |  |  | false: search in the background (default true). |
 
 ### Result
 
@@ -1387,11 +1402,31 @@ Kind: `query`. Exposure: `mcp-exec`.
           },
           "path": {
             "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "description": "Names a preset of source plugin for fx.preset.load."
+          },
+          "group": {
+            "type": "string",
+            "description": "Its folder or category in the plug-in's library."
+          },
+          "factory": {
+            "type": "boolean",
+            "description": "Of source plugin: it came with the plug-in."
           }
         },
         "required": ["name", "source"],
         "additionalProperties": false
       }
+    },
+    "problem": {
+      "type": "string",
+      "description": "Why presets of the plug-in's own are missing."
+    },
+    "job": {
+      "type": "string",
+      "description": "The search that runs, with wait: false."
     },
     "warnings": {
       "type": "array",
@@ -1432,9 +1467,9 @@ Result:
 
 ## `fx.preset.load@1`
 
-Apply a factory or user preset to a plugin instance in one undo step.
+Apply a factory, user or plugin preset to a plugin instance in one undo step.
 
-name from fx.preset.list. source (factory or user) is needed only when both have the name. A factory preset or a semantic plugin's user preset replaces the whole patch (omitted parameters take defaults); a plain plugin's user preset is its saved state. Options such as wet and bypass are not part of a preset.
+name from fx.preset.list, or id for one of source plugin, whose names may repeat. source is needed only when a factory and a user preset have the name; one of source plugin is taken when neither has it. A factory preset or a semantic plugin's user preset replaces the whole patch (omitted parameters take defaults); any other gives the plugin's whole state, which the project keeps, so the preset may go afterwards. Options such as wet and bypass are not part of a preset. A value it changes that a drawn envelope plays is kept but not heard (warning automation.overrides); an envelope of one point follows the value.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -1444,7 +1479,10 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | --- | --- | --- | --- | --- | --- |
 | `fx` | string |  |  |  | Matches `^fx_[0-9]+$`. |
 | `name` | string |  |  |  |  |
-| `source` | string |  |  |  | Matches `^(factory\|user)$`. |
+| `source` | string |  |  |  | Matches `^(factory\|user\|plugin)$`. |
+| `id` | string |  |  |  | Of a preset of source plugin. |
+| `state` | string |  |  |  | Recorded in history: the state that the preset gave, which a merge takes instead of the preset. |
+| `patch` | value |  |  |  | Recorded in history: the same for a semantic plugin. |
 
 ### Result
 
@@ -1475,8 +1513,9 @@ Kind: `edit`. Exposure: `mcp-exec`.
 ### Errors
 
 - `fx.unknown_preset`: no preset has that name Hint: choose a name from fx.preset.list
-- `fx.preset_ambiguous`: a factory and a user preset share the name Hint: add source: factory or source: user
-- `fx.preset_invalid`: the preset file is not valid for this plugin Hint: save the preset again
+- `fx.preset_ambiguous`: two presets share the name Hint: add source: factory or source: user, or give the id
+- `fx.preset_invalid`: the preset is not valid for this plugin Hint: save the preset again
+- `fx.state_missing`: no kept version holds the recorded state Hint: load the preset by its name or id
 
 ### Examples
 
@@ -1670,9 +1709,9 @@ Result:
 
 ## `fx.set@1`
 
-Set instance options: bypass, offline, wet, label, isolation, pins, MIDI.
+Set how an effect runs: bypass, wet, isolation, parallel, oversampling, pins.
 
-isolation: in_process, dedicated (the plugin runs in a process of its own: a crash silences only it), shared_bridge (one process for all such plugins), inherit (as in Preferences: in_process unless set). pins: which of the track's channels (1-based; track.set channels adds 3-128) the plugin reads ({in: [l, r]}), writes ({out: [l, r]}) and keys from ({key: [3, 4]}: a detector on 3/4, for a plugin with a sidechain input); {} restores 1/2 in and out. out past its first two entries: a track channel for each of the plugin's auxiliary output channels in order (0: unconnected); fx.add sets them for a multi-out instrument. midi_output, for a plug-in with note output (fx.describe outputs_notes): replace (default) gives the plug-ins after it, and the track's post-FX MIDI sends, only its output; merge adds its output to the MIDI that reached it.
+isolation: in_process, dedicated (the plugin runs in a process of its own: a crash silences only it), shared_bridge (one process for all such plugins), inherit (as in Preferences: in_process unless set). pins: which channels of its place (1-based: the track's, which track.set channels gives up to 128; a take's, as many as its file has; an input's, as many as record_input names) the plugin reads ({in: [l, r]}), writes ({out: [l, r]}) and keys from ({key: [3, 4]}: a detector on 3/4, for a plugin with a sidechain input); {} restores 1/2 in and out. Each goes on past two entries for a plugin with more (0: unconnected): its main input's channels 3, 4… (fx.describe input_channels; without a pin they hear silence), its key's (sidechain_channels), and its main output's (output_channels), then its auxiliary outputs in order; fx.add sets out for a multi-out instrument. midi_output, for a plug-in with note output (fx.describe outputs_notes): replace (default) gives the plug-ins after it, and the track's post-FX MIDI sends, only its output; merge adds its output to the MIDI that reached it. bypass and wet can be automated: env.add {fx, param: "host.bypass" or "host.wet"}. parallel: true runs it beside the one before it in the chain: both hear what reached that one, and what each plays is summed on the channels it writes. oversampling: 2, 4 or 8 runs it at so many times the rate, on every channel, for less aliasing; it adds latency. pdc: ignore leaves its latency out of the compensation, so that it sounds late (compensate: the default). auto_bypass_on_silence: true leaves a plugin out while it hears nothing, once it says that it may rest, which saves its work. Only CLAP plugins can say so; the stock ones do.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -1686,6 +1725,10 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `wet` | number or string | % | 0.0..100.0 |  | Quantity strings are range-checked by the server. |
 | `label` | string |  |  |  |  |
 | `isolation` | string |  |  |  | One of: inherit, in_process, shared_bridge, dedicated. |
+| `parallel` | boolean |  |  |  |  |
+| `oversampling` | integer |  |  |  | One of: 1, 2, 4, 8. |
+| `pdc` | string |  |  |  | One of: compensate, ignore. |
+| `auto_bypass_on_silence` | boolean |  |  |  |  |
 | `pins` | object |  |  |  |  |
 | `pins.in` | array |  |  | [] |  |
 | `pins.out` | array |  |  | [] |  |
@@ -1711,13 +1754,18 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 ```
 
+### Errors
+
+- `fx.pins`: a pin names a channel that its place does not have Hint: track.set channels gives a track more
+- `fx.chain_only`: parallel and pdc are for a chain, not for a rack Hint: connect the plug-ins with cable.add; rack.set aligns their latency
+
 ### Examples
 
 **Half wet** (`song_with_fx`)
 
 ```json
 {
-  "fx": "fx_1",
+  "fx": "fx_2",
   "wet": "50%"
 }
 
@@ -1738,6 +1786,24 @@ Result:
   "pins": {
     "key": [3, 4]
   }
+}
+
+```
+
+Result:
+
+```json
+{}
+
+```
+
+**Run it at four times the rate, beside the effect before it** (`song_with_fx`)
+
+```json
+{
+  "fx": "fx_1",
+  "oversampling": 4,
+  "parallel": true
 }
 
 ```

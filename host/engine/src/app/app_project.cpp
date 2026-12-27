@@ -17,9 +17,11 @@
 #include "app/save_job.h"
 #include "app/scratch_session.h"
 #include "commands/param_ref.h"
+#include "midi/item_edges.h"
 #include "project/media_files.h"
 #include "project/media_stage.h"
 #include "project/pending_folder.h"
+#include "rack/module_catalog.h"
 #include "rack/module_library.h"
 #include "rack/rack_pool.h"
 #include "supple/base/files.h"
@@ -91,7 +93,6 @@ Status EngineApp::replaceProject(model::VersionStore store, FileOnDisk file,
     }
     stopJobs();
     host_.suspend();
-    host_.forgetPosition();
     captures_.clear();  // the GUI asked first about an uncommitted one
     transport_.projectReplaced();
     const bool first = history_.empty();
@@ -407,6 +408,7 @@ Status EngineApp::open(const fs::path& where, std::vector<schema::Warning>* warn
     // the engine does not prompt and does not override itself (the frontend or the agent asked
     // first with project.plugins, and plugin.override).
     suspects_->warnOf(opened->store, warnings);
+    if (warnings) detail::warnItemEdges(*opened, *warnings);
     if (opened->branchesDropped && warnings) {
         const Error& why = *opened->branchesDropped;
         warnings->push_back({"project.history",
@@ -461,9 +463,11 @@ Status EngineApp::openTemplate(const fs::path& where, std::vector<schema::Warnin
     const bool folder = fs::is_directory(path, ec);
     auto text = readTextFile(folder ? path / "project.json" : path, model::kMaxProjectBytes);
     if (!text) return std::move(text).error();
-    auto s = model::parseProject(*text, warnings);
-    if (!s) return std::move(s).error();
-    if (!folder) return replaceProject(std::move(*s), {});  // an older template: absolute paths
+    const auto opened = model::parseProjectFile(*text, warnings, replayableStep);
+    if (!opened) return opened.error();
+    if (warnings) detail::warnItemEdges(*opened, *warnings);
+    const auto s = opened->store.head("main");
+    if (!folder) return replaceProject(*s, {});  // an older template: absolute paths
     const fs::path from = path / s->project->mediaDir;
     if (scratchSession_->folder().empty()) {
         // No folder for an unsaved project (a headless engine): the copies go
@@ -483,8 +487,7 @@ Status EngineApp::openTemplate(const fs::path& where, std::vector<schema::Warnin
     }
     // The new project's folder is emptied when the old project goes, so the
     // copies are made after that, with the names the template gives them.
-    return replaceProject(std::move(*s), {},
-                          [this, from] { return detail::copyFolder(from, mediaDir()); });
+    return replaceProject(*s, {}, [this, from] { return detail::copyFolder(from, mediaDir()); });
 }
 
 // --- branches ----------------------------------------------------------------------------
@@ -494,6 +497,10 @@ Status EngineApp::replayFits(const model::Version& source, const model::Session&
     const model::Version* parent =
         source.parents.empty() ? nullptr : versions().version(source.parents.front());
     return replayedLinksFit(source, parent ? parent->session.get() : nullptr, replayed, remap, fx_);
+}
+
+std::pair<double, double> EngineApp::moduleSize(const model::RackModule& module) {
+    return engine::moduleSize(typeOfModule(*this, module).get());
 }
 
 }  // namespace supple::engine

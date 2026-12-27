@@ -43,6 +43,7 @@ struct LaunchQueue::SlotView {
     LaunchState::Kind kind;
     std::int64_t target, anchorSample, songFrame;
     double anchorBeat;
+    LaunchTempo tempo;
 
     SlotView(const LaunchSlot& s, std::uint64_t read) SUPPLE_RT
         : state(read),
@@ -58,7 +59,9 @@ struct LaunchQueue::SlotView {
           target(s.target.load(std::memory_order_relaxed)),
           anchorSample(s.anchorSample.load(std::memory_order_relaxed)),
           songFrame(s.songFrame.load(std::memory_order_relaxed)),
-          anchorBeat(s.anchorBeat.load(std::memory_order_relaxed)) {}
+          anchorBeat(s.anchorBeat.load(std::memory_order_relaxed)),
+          tempo{epoch, s.retimes.load(std::memory_order_relaxed),
+                s.shift.load(std::memory_order_relaxed)} {}
 
     int playerIn(const Node& n) const SUPPLE_RT {
         return kind == LaunchState::Kind::Clip ? playerOf(n, clip) : -1;
@@ -70,6 +73,19 @@ struct LaunchQueue::SlotView {
     }
     LaunchAction on(const Node& n) const SUPPLE_RT {
         return {kind, playerIn(n), anchorSample, anchorBeat};
+    }
+    // As `p` plays it on its own frame.
+    SlotView in(const Plan& p) const SUPPLE_RT {
+        SlotView v = *this;
+        if (v.tempo.retimes > p.retimes.size()) {
+            // Placed in a tempo that is on its way here: it moves with it as what plays does.
+            const double beat = p.timeMap->beatAt(double(v.anchorSample) / p.rate);
+            v.tempo.shift -= v.anchorBeat - beat;
+            v.tempo.retimes = p.retimes.size();
+            v.anchorBeat = beat;
+        }
+        placeInTempo(p.retimes, v.anchorSample, v.anchorBeat, v.tempo);
+        return v;
     }
     // Its frames on one of its targets, switching at stream frame `stream`. A
     // Notes feed has no early half.
@@ -228,8 +244,9 @@ std::int64_t LaunchQueue::actOn(LaunchSlot& slot, const SlotView& v, const Pass&
             return INT64_MAX;  // voided, or rewritten
     }
     if (due && !x.repeats()) {
-        reachEarly(slot, v, x);
-        switchTargets(slot, v, x, false, [&](std::int64_t at) { return at == x.stream; });
+        const SlotView here = v.in(x.p);
+        reachEarly(slot, here, x);
+        switchTargets(slot, here, x, false, [&](std::int64_t at) { return at == x.stream; });
     }
     if (after == INT64_MAX) done(slot, x.mine);
     return after;
@@ -282,7 +299,9 @@ void LaunchQueue::switchTargets(LaunchSlot& slot, const SlotView& v, const Pass&
                     noteUndo(slot, n, static_cast<int>(feed - n.rack->notes.data()), recordKey, x))
                 undo->relocated = relocated;
             applyFeedLaunch(*feed, v.kind, v.clip, v.anchorSample, v.anchorBeat);
+            feed->launch.tempo = v.tempo;
             if (relocated) {
+                retimeLaunch(n, x.p);
                 feed->launch.unanchored = true;
                 feed->launchFresh = false;
             }
@@ -295,7 +314,11 @@ void LaunchQueue::switchTargets(LaunchSlot& slot, const SlotView& v, const Pass&
             undo->rotated = true;
         }
         applyLaunch(n, v.on(n), undo ? &undo->warmSwapped : nullptr);
-        if (relocated) launchRelocated(n);
+        n.launch.now.tempo = v.tempo;
+        if (relocated) {
+            retimeLaunch(n, x.p);
+            launchRelocated(n);
+        }
         LaunchAck ack;
         ack.track = v.track.n;
         ack.clip = v.clip.n;
@@ -305,6 +328,7 @@ void LaunchQueue::switchTargets(LaunchSlot& slot, const SlotView& v, const Pass&
         ack.stream = v.target;
         ack.anchorSample = v.anchorSample;
         ack.anchorBeat = v.anchorBeat;
+        ack.tempo = v.tempo;
         ack.songFrame = v.songFrame;
         ack.key = key;
         ack.slot = indexOf(slot);

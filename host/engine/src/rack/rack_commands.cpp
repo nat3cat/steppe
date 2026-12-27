@@ -471,6 +471,7 @@ void addRackGet(cmd::Registry& registry) {
         "Brief lists modules, changed knobs, cables, output routes, latency and problems. "
         "Full adds port and knob keys and may probe cold plugins. Otherwise unknown latency is "
         "null. "
+        "plugin_bypassed and plugin_offline: fx.set has bypassed or unloaded the module's plugin. "
         "Graph omits layout and keys modules by alias, with id for edits. Cables are keyed by "
         "ID as [from,to,amount?]. Ends use alias.key or alias.@key for plugin parameters. "
         "Aliases are local to this snapshot. The feedback array lists previous-frame cable IDs. "

@@ -74,7 +74,7 @@ Status playRound(ClipPass pass, const FrameInput& audio, std::int64_t frames,
                     ((first + static_cast<std::int64_t>(done)) % round + round) % round;
                 const auto next = std::upper_bound(
                     runs.begin(), runs.end(), at,
-                    [](std::int64_t frame, const Run& run) { return frame < run.at; });
+                    [](std::int64_t place, const Run& run) { return place < run.at; });
                 const Run& run = *std::prev(next);
                 const std::int64_t end = next == runs.end() ? round : std::min(next->at, round);
                 const std::size_t some = std::min(count - done, static_cast<std::size_t>(end - at));

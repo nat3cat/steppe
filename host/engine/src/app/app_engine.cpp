@@ -45,6 +45,7 @@ Status EngineApp::engineStarted(Engine& engine) {
                       engine.options().mediaWaitMs);
     SUPPLE_TRY(engine.load(head(), projectDir()));
     loadedHead_ = versions().head();
+    transport_.engineLoaded();
     return okStatus();
 }
 
@@ -61,6 +62,8 @@ Result<host::Instance*> EngineApp::instanceFor(Id fx) {
 }
 
 void EngineApp::engineStopping(CaptureEnd why) {
+    edits_.writeHeld();
+    transport_.engineStopping(why);
     captures_.engineStopping(why);
     automation_.engineStopping();
     audition_.engineStopping();
@@ -70,6 +73,7 @@ void EngineApp::engineStopping(CaptureEnd why) {
 
 void EngineApp::engineStopped(Result<std::vector<RecordedTake>> takes) {
     transport_.engineStopped(std::move(takes));
+    automation_.engineStopped();
     pool_->prune(head());  // nothing processes now: replaced instances can go
     edits_.engineStopped();
 }

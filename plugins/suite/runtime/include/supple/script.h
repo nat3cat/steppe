@@ -906,7 +906,9 @@ struct Info {
     const char* outputs[8] = {};  // names of extra outputs (an instrument's "Kick", "Snare")
     int voices = 0;               // an instrument's voice pool, for hosts that ask
     int latency = 0;              // samples, reported to the host
-    int tail = 0;                 // samples of output after the input stops; -1 forever
+    // Samples of output after the input stops: 0 stops with it, -1 may go on
+    // for ever, which is also what saying nothing means.
+    int tail = -1;
 };
 
 // Plain read-only views of one channel of audio.
@@ -965,6 +967,10 @@ class Block {
     int frames = 0;
     Transport transport;
     bool sidechainConnected = false;
+    // Frames that went by before this block without a call, because the
+    // plugin was done (setSettling()): a free LFO is that much further. 0
+    // from a host that never stops calling, or keeps no count.
+    double slept = 0.0;
 
     Channel operator[](int c) const {
         if (static_cast<unsigned>(c) < static_cast<unsigned>(channels))
@@ -1015,6 +1021,13 @@ class Plugin {
     // plugin hears or is set to (a delay's, its time and feedback); Info's
     // .tail until called. The host is told of each change.
     void setTail(int samples);
+    // In prepare(), update() or process(): how long after the input stops
+    // what plays next no longer depends on how long the silence lasted, in
+    // samples: the gain of a compressor is back. A host may stop calling the
+    // plugin then, until something happens; an LFO that runs on by itself is
+    // moved on by io.slept. -1 is never: a noise nobody can catch up with.
+    // Until called it is the tail, and at least ten seconds.
+    void setSettling(int samples);
     // Debugging: value, under name (a string literal), at the start of the
     // block or at its frame i, for a host that traces the plugin (dsp.test
     // gives each name's values over the signal). While none does it costs a

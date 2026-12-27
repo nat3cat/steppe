@@ -21,7 +21,7 @@ std::string textFrom(const json::Value& v) { return v.isString() ? v.asString() 
 
 }  // namespace
 
-double Application::playheadBeat() { return app->head().timeMap->beatAt(arrange().playhead()); }
+double Application::playheadBeat() { return app->head().timeMap->beatAt(commands.playhead()); }
 
 // The parts have added their own as they were made. All of them are there
 // before the window is built: its bars show keys for them.
@@ -284,7 +284,7 @@ void Application::addItemActions() {
 // The start of the previous or next marker or region from the playhead.
 void Application::jumpToMark(bool forward) {
     const model::Session& s = app->head();
-    const double now = arrange().playhead();
+    const double now = commands.playhead();
     std::optional<double> best;
     auto consider = [&](double at, model::Timebase base) {
         const double t = base == model::Timebase::Time ? at : s.timeMap->secondsAt(at);
@@ -294,8 +294,7 @@ void Application::jumpToMark(bool forward) {
     for (const auto& m : s.markers) consider(m.value->pos, m.value->timebase);
     for (const auto& r : s.regions) consider(r.value->start, r.value->timebase);
     if (!best) return;
-    if (!commands.tryRun("transport.seek", json::Value::object({{"seconds", *best}})))
-        arrange().setPlayhead(*best);  // the engine is stopped: move the shown playhead
+    (void)commands.tryRun("transport.seek", json::Value::object({{"seconds", *best}}));
 }
 
 void Application::addNavigationActions() {

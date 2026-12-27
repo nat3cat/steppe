@@ -404,6 +404,10 @@ class Dispatcher {
     // Runs posted work, then emits pending job events. Call it from the loop's
     // tick too: job events and follow-ups from workers wait for it.
     void flushJobEvents();
+    // For what shows a job: what the command that began it had left to add to the result
+    // (Later::finish), when it was answered before the job ended. Audio that it asked for comes
+    // into `status` itself as `inline_audio`, where no job's own result can put any.
+    void finishResult(json::Value& status, Context& notes) const;
 
   private:
     // A caller of execute() whose command a job works for.
@@ -430,6 +434,8 @@ class Dispatcher {
     std::uint64_t sequence_ = 0;
     std::vector<Admission> admissions_;
     std::vector<Waiting> waiting_;
+    // By job: of callers whose time was over before it ended.
+    std::map<std::string, decltype(Later::finish), std::less<>> unfinished_;
     int transactionDepth_ = 0;  // > 0: commands join the open transact() transaction
     std::optional<Error> transactionFailure_;
     std::mutex postedMutex_;

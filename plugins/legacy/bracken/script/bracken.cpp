@@ -3,8 +3,10 @@
 #include <supple/script.h>
 
 #include "../../../common/script/blend.h"
+#include "../../../common/script/decay.h"
 #include "../../../common/script/hash.h"
 #include "../../../common/script/knee.h"
+#include "../../../common/script/lfo.h"
 #include "../../../common/script/palette_earth.h"
 #include "../../../common/script/ring.h"
 #include "../../../common/script/widgets.h"
@@ -918,8 +920,8 @@ struct Bracken : Effect {
                rate;
     }
 
-    // The tail the host is told: the echoes to -80 dB at the slowest of a
-    // few frequencies, the last slice reversed, and the diffusers' ring.
+    // The tail the host is told: the echoes at the slowest of a few
+    // frequencies, the last slice reversed, and the diffusers' ring.
     void reportTail() {
         tailAt = baseSeconds;
         const int route = wantedRoute();
@@ -936,9 +938,10 @@ struct Bracken : Effect {
                 decaySeconds = -1.0;
             else
                 decaySeconds = max(decaySeconds, d);
-            for (int k = 0; k < 4; ++k) {
-                const double hz = k == 0 ? 60.0 : (k == 1 ? 250.0 : (k == 2 ? 1000.0 : 4000.0));
-                const double t = fallSeconds(hz, a, b, 80.0, rate);
+            for (int k = 0; k < 9; ++k) {
+                const double hz = 30.0 * exp2(k);
+                const double t = fallSeconds(
+                    hz, a, b, 126.0 + max(0.0, input.value()) + max(0.0, output.value()), rate);
                 if (t < 0.0) forever = true;
                 longest = max(longest, t);
             }
@@ -947,10 +950,16 @@ struct Bracken : Effect {
             setTail(-1);
             return;
         }
-        const double extra = 1.5 * longestHalf +
+        Decay rings;
+        if (lowCut > 20.5) rings.resonance(lowCut, 1.4142135623730951);
+        const double extra = 2.0 * longestHalf +
                              (reverse.on() ? min(1.5 * longestHalf, kSliceLongest) : 0.0) +
-                             0.5 * diffusion + 0.1;
-        setTail(min(roundToInt((longest + extra) * rate), 2000000000));
+                             0.75 * diffusion + rings.time(output) + 0.1;
+        const double ends = (longest + extra) * rate;
+        setTail(lasting(ends));
+        // The slices of a shift and of the reverse, which the modulation
+        // cuts too, are cut elsewhere after a rest.
+        setSettling(shift != 0.0 || reverse.on() ? -1 : lasting(max(ends, 3.0 * rate)));
     }
 
     // --- the sound ----------------------------------------------------------------------------
@@ -997,6 +1006,19 @@ struct Bracken : Effect {
         const bool frozenNow = freeze.on();
         const int routeWant = wantedRoute();
         const int m = medium.index();
+        if (io.slept > 0.0) {
+            // The modulation went on.
+            int turns = 0;
+            pass(modPhase, modCycle, modRate * io.slept / rate);
+            pass(wowPhase, wowCycle, 0.55 * io.slept / rate);
+            pass(flutterPhase, turns, 7.1 * io.slept / rate);
+            // And the bucket brigades' clocks.
+            for (Half& s : half) {
+                const double step = bbdClock(s.time / rate, age) / rate;
+                if (step < 1.0 && s.pass.holdPhase < 1.0)
+                    pass(s.pass.holdPhase, turns, step * io.slept);
+            }
+        }
         for (int i = 0; i < io.frames; ++i) {
             // The times each half is heading for.
             const double g = groove.at(i), o = offset.at(i);

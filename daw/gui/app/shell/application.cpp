@@ -350,7 +350,6 @@ void Application::joinWindows() {
     actions.onPrompt = [this](const actions::Action& action) {
         openActionPrompt(root, actions, action);
     };
-    commands.stoppedPlayhead = [this] { return arrange().playhead(); };
     // The transport bar reads the engine readout; the top bar shows it.
     shell.onEngineReadout = [this](const EngineReadout& readout) {
         chrome.setEngineReadout(readout.format, readout.problems);
@@ -435,7 +434,6 @@ void Application::joinArrange() {
     inspector.placeItem = [&g](model::Id item, double beat) { return g.placeItem(item, beat); };
     g.keysFor = [this](std::string_view action) { return actions.keysFor(action); };
     g.onSeek = [this](double seconds) {
-        // Without an engine there is nothing to move but the shown playhead.
         (void)commands.tryRun("transport.seek", json::Value::object({{"seconds", seconds}}));
     };
     shell.note.underway = [this]() -> StatusNote::Work {

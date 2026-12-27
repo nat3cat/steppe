@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 
 #include "supple/base/rt.h"
 #include "supple/engine/transport.h"
@@ -49,6 +50,11 @@ class LoopFold {
     std::uint32_t until(std::int64_t sample, std::uint32_t n) const SUPPLE_RT {
         const std::int64_t rest = passAt(sample).ends - sample;
         return rest < n ? static_cast<std::uint32_t>(rest) : n;
+    }
+    // The place in the song that the pass after the one at `sample` begins at, if one comes.
+    std::optional<std::int64_t> next(std::int64_t sample) const SUPPLE_RT {
+        const std::int64_t ends = passAt(sample).ends;
+        return ends < kNever ? std::optional(song(ends)) : std::nullopt;
     }
     // Whether a new pass begins with `sample`.
     bool begins(std::int64_t sample) const SUPPLE_RT { return passAt(sample).begins == sample; }

@@ -40,7 +40,7 @@ struct FxAddResult {
 
 struct FxSetArgs {
     std::string fx;
-    std::optional<bool> bypass, offline, parallel;
+    std::optional<bool> bypass, offline, parallel, autoBypassOnSilence;
     std::optional<double> wet;
     std::optional<std::string> label;
     std::optional<model::Isolation> isolation;
@@ -80,21 +80,28 @@ schema::Schema<FxRef> fxRefSchema() {
 }
 
 // Where a plug-in goes in a track's chain when the caller does not say:
-// a note effect to the front, an instrument after the note effects there, and
-// anything else to the end (none).
+// a note effect to the front, an instrument after the note effects there, one
+// that sound goes into (a vocoder) right after the last instrument, which it
+// would not hear from before it, and anything else to the end (none).
 std::optional<std::int64_t> playingPlace(EngineApp& app, const model::Session& s, Id track,
-                                         const host::PluginInfo& plugin) {
+                                         const host::PluginInfo& plugin,
+                                         const model::FxInstance& added) {
     const auto noteEffect = [](const host::PluginInfo& p) {
         return std::find(p.features.begin(), p.features.end(), CLAP_PLUGIN_FEATURE_NOTE_EFFECT) !=
                p.features.end();
     };
     if (noteEffect(plugin)) return 0;
     if (!plugin.instrument) return {};
-    std::int64_t at = 0;
+    const model::RecordedTxn* step = app.history().replayed();
+    const auto ports = app.fx().ports({}, added);
+    const bool hears = (!step || model::valuesAsNow(step->minor)) && ports && ports->in > 0;
+    std::int64_t at = 0, behind = 0;
+    bool leading = true;  // only note effects so far
     for (const Id fx : s.tracks.find(track)->chain) {
+        ++behind;
         const auto known = app.plugins().find(s.fx.find(fx)->plugin.id);
-        if (!known || !noteEffect(*known)) break;
-        ++at;
+        leading = leading && known && noteEffect(*known);
+        if (leading || (hears && known && known->instrument)) at = behind;
     }
     return at;
 }
@@ -151,6 +158,7 @@ Result<FxAddResult> fxAdd(const FxAddArgs& a, Context& ctx) {
     auto info = app.plugins().find(a.plugin);
     if (!info) return std::move(info).error().at("/plugin");
     if (a.plugin != info->id) {  // a name may mean another plug-in later
+        SUPPLE_TRY(app.history().unrecorded("the plug-in's id"));
         FxAddArgs recorded = a;
         recorded.plugin = info->id;
         ctx.setResolvedArgs(fxAddSchema().encode(recorded));
@@ -171,9 +179,9 @@ Result<FxAddResult> fxAdd(const FxAddArgs& a, Context& ctx) {
         fx.pins.out = auxiliaryPins(app, fx, std::max(s.tracks.find(chain->owner)->channels, 2));
         if (!fx.pins.out.empty()) channels = *std::ranges::max_element(fx.pins.out);
     }
+    const auto index = main && !a.index ? playingPlace(app, s, chain->owner, *info, fx) : a.index;
     model::EditTxn& t = app.txn();
     const Id id = t.create(std::move(fx));
-    const auto index = main && !a.index ? playingPlace(app, s, chain->owner, *info) : a.index;
     SUPPLE_TRY(model::insertFx(t, *chain, id, index));
     if (channels)
         t.modify<model::Track>(chain->owner, [&](model::Track& tr) { tr.channels = channels; });
@@ -197,7 +205,8 @@ void addFxAdd(cmd::Registry& registry) {
         "pins.out sends each output there; route.matrix lists them and route.add "
         "{channels: {from: [3, 4]}} sends one to a buss. Without index, a note effect "
         "(an arpeggiator) goes to the front of the track's chain, ahead of what it plays, and "
-        "an instrument after the note effects there.";
+        "an instrument after the note effects there, or after the last instrument if it "
+        "takes audio in (a vocoder).";
     c.tags = {"fx"};
     c.args = fxAddSchema();
     c.result = schema::object<FxAddResult>("fx_add")
@@ -299,10 +308,16 @@ Result<Empty> fxSet(const FxSetArgs& a, Context& ctx) {
         if (a.parallel) f.parallel = *a.parallel;
         if (a.oversampling) f.oversampling = *a.oversampling;
         if (a.pdc) f.pdc = *a.pdc;
+        if (a.autoBypassOnSilence) f.autoBypassOnSilence = *a.autoBypassOnSilence;
         if (a.pins) f.pins = *a.pins;
         if (a.midiOutput) f.midiOutput = *a.midiOutput;
     });
     if (a.wet) recordMove(ctx, {*id, std::string(model::kWetParam)}, *a.wet);
+    if (a.wet && *a.wet != 100 && !mixesDry(app, *id, *s.fx.find(*id)))
+        ctx.warn("fx.wet",
+                 "an instrument has no dry sound to mix with, so its wet level is not heard; "
+                 "its track's volume_db is its level",
+                 "/wet");
     if (a.bypass) recordMove(ctx, {*id, std::string(model::kBypassParam)}, *a.bypass ? 1.0 : 0.0);
     return Empty{};
 }
@@ -331,7 +346,9 @@ void addFxSet(cmd::Registry& registry) {
         "the one before it in the chain: both hear what reached that one, and what each plays "
         "is summed on the channels it writes. oversampling: 2, 4 or 8 runs it at so many times "
         "the rate, on every channel, for less aliasing; it adds latency. pdc: ignore leaves its "
-        "latency out of the compensation, so that it sounds late (compensate: the default).";
+        "latency out of the compensation, so that it sounds late (compensate: the default). "
+        "auto_bypass_on_silence: true leaves a plugin out while it hears nothing, once it says "
+        "that it may rest, which saves its work. Only CLAP plugins can say so; the stock ones do.";
     c.tags = {"fx"};
     c.errors = {{"fx.pins", "a pin names a channel that its place does not have",
                  "track.set channels gives a track more"},
@@ -349,11 +366,12 @@ void addFxSet(cmd::Registry& registry) {
             .field("parallel", &FxSetArgs::parallel)
             .field("oversampling", &FxSetArgs::oversampling, model::oversamplingSchema())
             .field("pdc", &FxSetArgs::pdc, model::schemaOf<model::PdcMode>())
+            .field("auto_bypass_on_silence", &FxSetArgs::autoBypassOnSilence)
             .field("pins", &FxSetArgs::pins, model::pinMapSchema())
             .field("midi_output", &FxSetArgs::midiOutput, model::schemaOf<model::MidiOutputMode>())
             .build();
     c.examples = {
-        {"Half wet", j(R"({"fx": "fx_1", "wet": "50%"})"), j("{}"), "song_with_fx"},
+        {"Half wet", j(R"({"fx": "fx_2", "wet": "50%"})"), j("{}"), "song_with_fx"},
         {"Key the plugin from channels 3/4", j(R"({"fx": "fx_1", "pins": {"key": [3, 4]}})"),
          j("{}"), "song_with_keymix_4ch"},
         {"Run it at four times the rate, beside the effect before it",
@@ -504,7 +522,8 @@ void addFxCopy(cmd::Registry& registry) {
     c.description =
         "Adds a new instance of fx's plugin to track's main (default) or input chain, at index "
         "(default: the end), with the source's options (label, bypass, offline, wet, "
-        "isolation, oversampling, parallel, pdc) and its settings as they are now: the "
+        "isolation, oversampling, parallel, pdc, auto_bypass_on_silence) and its settings as "
+        "they are now: the "
         "running plugin's own state when the engine has one (editor edits included), else the "
         "model's patch or state. Its envelopes, the modulation routes into it and the key routes "
         "into its sidechain come too, so don't add them again; automation: false leaves them "

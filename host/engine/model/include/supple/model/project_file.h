@@ -75,7 +75,8 @@ struct OpenedProject {
     std::optional<std::uint64_t> autosavedThrough;
     // Set when the file had a branches section that could not be restored:
     // main opened alone, and saving over the file would drop the section.
-    std::optional<Error> branchesDropped;
+    std::optional<Error> branchesDropped = {};
+    std::optional<int> minor = {};  // the format's, when an older build wrote the file
 };
 // Which logged steps a saved branch may hold: a merge replays them, so a
 // file from someone else must not be able to name a step that does more than

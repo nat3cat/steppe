@@ -708,6 +708,9 @@ bypassed one is dimmed and struck through.
   they play.
 - **Oversample 2×**, **4×** or **8×**, in the same menu, runs a plug-in at so many times the song's rate, for cleaner
   distortion. It takes that much more work and adds a little latency.
+- **Rest while it hears nothing**, in the same menu, leaves a plug-in out where nothing comes in and it has nothing left
+  to play, which saves its work. The plug-in has to say when that is. The stock plug-ins do and other CLAP plug-ins can;
+  VST3 has no way to.
 - A mono plug-in hears both sides mixed and plays on both.
 - A surround plug-in plays left and right only until the others are connected, and its row says so. **All 6 channels**,
   in the menu of its **pins** button, gives the channel as many as the plug-in has and connects them. On a take or an
@@ -794,7 +797,8 @@ compensation (boost pans)** raises the sides instead.
 and sends stay live. **Unfreeze** brings the plug-ins back to change something. Neither changes the timing of the mix.
 
 A sidechain, and notes that other tracks send in, are printed too. Change the kick afterwards and a frozen
-bass still ducks to the old one, until you unfreeze and freeze it again.
+bass still ducks to the old one, until you unfreeze and freeze it again. A send before the effects goes on too, if the
+track had it when you froze it.
 
 A track can't be frozen while it is armed, while a track that feeds it is armed and monitored, or at a playrate other
 than 1. Tempo and metre are locked while a track is frozen. An effect with random behaviour will sound the way it did
@@ -811,7 +815,7 @@ when it was printed.
 ### Audio
 
 A dot is a send. Under the grid are its level, pan, polarity, mute and its tap: after the fader, before it, or before
-the effects. A track's own output is a square too. Rack **Out** modules have a row under their channel and can send to
+the effects, where it takes what goes into the first one. A track's own output is a square too. Rack **Out** modules have a row under their channel and can send to
 busses and masters; **In** modules are columns.
 
 In the mixer a strip lists its sends. Alt-click one to remove it.

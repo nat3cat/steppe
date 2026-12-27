@@ -5,6 +5,7 @@
 
 #include "../../common/script/blend.h"
 #include "../../common/script/crest.h"
+#include "../../common/script/decay.h"
 #include "../../common/script/entry.h"
 #include "../../common/script/gain_cache.h"
 #include "../../common/script/lettering.h"
@@ -26,7 +27,8 @@ struct Kestrel : Effect {
                                   .description =
                                       "Lookahead limiter with bass support, independent stereo "
                                       "recovery and an optional true peak detector.",
-                                  .features = {"limiter", "stereo"}};
+                                  .features = {"limiter", "stereo"},
+                                  .tail = 0};
 
     Param drive =
         decibels("Gain", -24, 36, 0)

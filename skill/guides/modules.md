@@ -354,7 +354,7 @@ Modules refuse `Source` members and preset routes (`Patches::route`):
 connect ports and parameters with rack cables. Voice hooks and
 `Instrument` methods are replaced by polyphonic pitch and gate inputs.
 A module has no `AudioFile` or `Convolver` members. There is no
-`setLatency`, `setTail`, `process(Block&)` or `editor()`; use ports,
+`setLatency`, `setTail`, `setSettling`, `process(Block&)` or `editor()`; use ports,
 `process(int frames)` and `panel(Panel&)`. Refusals use `script.module.*`
 codes and give a hint naming the module way. Plugins in turn cannot use
 module ports, `Panel`, `at(i, c)`, `transport()` or `seed()`.

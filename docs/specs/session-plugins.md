@@ -55,9 +55,12 @@ the scan that is running.
 
 - **Bypassed and faded out.** It is still called while events or a flush wait, so note-offs and parameters
   reach it.
-- **Asleep.** With `auto_bypass_on_silence`, a plug-in that answered `CLAP_PROCESS_SLEEP` rests while its input
-  and key are exactly zero. An event, a waiting parameter, the first sample that isn't zero, or its own
-  `request_process` wakes it.
+- **Asleep.** With `auto_bypass_on_silence`, a CLAP plug-in rests while its input and key are exactly zero, once
+  its answer to a block allows it: `SLEEP` at once, `CONTINUE_IF_NOT_QUIET` when its output is below -120 dBFS, `TAIL`
+  when its tail is over, the last two not before its latency has run. An event, a waiting parameter, the first
+  sample that isn't zero, the start or stop of the song, another tempo or meter, or its own `request_process` wakes it.
+  What it plays meanwhile is silence, mixed like its sound (`host/engine/tests/plugins/test_resting_plugins.cpp`). The
+  [stock plug-ins](stock-plugins.md#what-all-of-them-promise) answer `SLEEP`; VST3 has no such answer.
 - **Restarting.** One plan leaves it out and the next has it back
   ([engine](engine.md#latency-compensation)).
 
@@ -172,7 +175,8 @@ part of a preset.
 
 A plug-in of another maker has [presets of its own](plugin-hosting.md#presets) besides, in thousands for some.
 They are searched when someone first asks for them, as a job, and kept until a rescan of the plug-ins or
-`fx.preset.list {refresh}`. One loads on a separate instance, and the state it has then goes into the project,
+`fx.preset.list {refresh}`. Who asks while a search runs gets its result too, each with their own filter; it stops once
+nobody wants it any more. One loads on a separate instance, and the state it has then goes into the project,
 which does not need the preset any more. Nor does its history: the step records the state's hash, or the patch, and
 [a merge](session-model.md#merging) takes that. Its name may repeat, so `fx.preset.load` also takes the id from the list.
 An edit is one step and can't wait for a job: `fx.preset.load` before any search searches in place.

@@ -6,9 +6,12 @@
 #include <cmath>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
+#include "supple/model/recordings.h"
+#include "supple/model/stretched_together.h"
 #include "supple/model/take_owner.h"
 
 namespace supple::model {
@@ -144,6 +147,7 @@ void rebaseAudioTake(Take& t, double seconds, double loopSeconds) {
 void slipAudioTake(Take& t, double delta) {
     t.startOffset += delta;
     for (auto& m : t.stretchMarkers) m.sourcePos += delta;
+    for (auto& file : t.warpedWith) file.offset -= delta;  // they stay where they are
 }
 void rateAudioTake(Take& t, double rate) {
     for (auto& m : t.stretchMarkers) m.itemPos *= t.playrate / rate;
@@ -175,7 +179,7 @@ Status validateAudioWarp(const Session& s, bool bundles) {
     for (const auto& e : s.takes) {
         const auto& t = *e.value;
         const std::string path = "/takes/" + e.id.str();
-        if ((t.transients || !t.warpPeers.empty()) &&
+        if ((t.transients || !t.warpPeers.empty() || !t.warpedWith.empty()) &&
             (!t.source || t.source->kind != Kind::Media || !s.media.contains(*t.source)))
             return Error("audio.source", "audio timing data needs an audio source",
                          path + "/source", "use an audio take or remove its audio timing data");
@@ -194,6 +198,10 @@ Status validateAudioWarp(const Session& s, bool bundles) {
                 last = p;
             }
         }
+        for (const StretchedFile& file : t.warpedWith)
+            if (!s.media.contains(file.source) || !std::isfinite(file.offset))
+                return Error("audio.source", "a take was warped with a file that isn't here",
+                             path + "/warped_with", "leave the file out");
         if (!bundles || t.warpPeers.empty()) continue;
         if (t.warpPeers.size() > 128 || !std::is_sorted(t.warpPeers.begin(), t.warpPeers.end()) ||
             std::adjacent_find(t.warpPeers.begin(), t.warpPeers.end()) != t.warpPeers.end() ||
@@ -254,6 +262,7 @@ void linkCopiedPeers(EditTxn& txn, const Session& s, const CopiedPeers& copied) 
         if (take && item && take->warpPeers.empty())
             bundles[from.bundle][from.member].push_back({id, item, itemSpan(s, *item).startSec});
     }
+    std::set<Id> untold;  // takes of clips that nothing but their scene kept together
     for (auto& [bundle, members] : bundles) {
         if (members.size() != bundle.size()) continue;
         for (auto& [member, copies] : members)
@@ -281,7 +290,15 @@ void linkCopiedPeers(EditTxn& txn, const Session& s, const CopiedPeers& copied) 
             }
             std::sort(peers.begin(), peers.end());
             for (const Id id : peers) txn.modify<Take>(id, [&](Take& t) { t.warpPeers = peers; });
+            std::set<Id> files;
+            bool told = true;
+            for (const Id id : peers) {
+                files.insert(*s.takes.find(id)->source);
+                told = told && !s.takes.find(id)->warpedWith.empty();
+            }
+            if (!told && !recordedTogether(s, files)) untold.insert(peers.begin(), peers.end());
         }
     }
+    if (!untold.empty()) keepWarpedWith(txn, untold);
 }
 }  // namespace supple::model

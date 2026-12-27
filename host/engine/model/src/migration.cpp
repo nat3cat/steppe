@@ -6,17 +6,18 @@
 #include <cmath>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <set>
 #include <string>
-#include <string_view>
-
-#include <supple/product.h>
 
 #include "project_warnings.h"
+#include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
+#include "supple/model/env_curve.h"
 #include "supple/model/follow.h"
 #include "supple/model/stretched_together.h"
 #include "supple/model/take_owner.h"
+#include "take_sound.h"
 
 namespace supple::model {
 namespace {
@@ -370,56 +371,16 @@ Result<Session> keepWarpStarts(Session s) {
     return migrated.commit(EditTxn::Source::Migration);
 }
 
-// Whether a plug-in plays the notes of the take it is on.
-enum class PlaysNotes : std::uint8_t { No, Yes, Unknown };
-
-// The program's own plug-ins up to 2.32, by the end of their ids. A project doesn't say which
-// plug-ins take notes. It has to open the same on every computer, so those installed here aren't
-// asked: of a plug-in from elsewhere, a script or the script player nothing is known.
-constexpr std::string_view kEffects[] = {
-    "basalt", "bracken",  "cavern",   "cirrus", "eddy",    "estuary", "gain",     "ghyll",
-    "gorse",  "hickory",  "hornbeam", "ibis",   "kestrel", "lichen",  "meridian", "pollia",
-    "rill",   "scree",    "sedge",    "silt",   "sorrel",  "sundew",  "teasel",   "treeline",
-    "umber",  "undertow", "whorl",    "withy",  "wren",    "yarrow"};
-constexpr std::string_view kInstruments[] = {
-    "aurora", "bayou", "cairn",  "canopy", "coppice", "dew",     "drumlin", "firefly",
-    "flint",  "grove", "larch",  "linden", "marram",  "moraine", "pollard", "rime",
-    "rowan",  "shoal", "spruce", "strata", "sundog",  "zephyr"};
-
-static_assert(std::ranges::is_sorted(kEffects) && std::ranges::is_sorted(kInstruments));
-
-PlaysNotes playsNotes(const FxInstance& fx) {
-    if (fx.offline) return PlaysNotes::No;  // not loaded, it plays nothing
-    std::string_view name = fx.plugin.id;
-    constexpr std::string_view vendor = product::kVendorId;
-    if (fx.plugin.format != "clap" || !name.starts_with(vendor)) return PlaysNotes::Unknown;
-    name.remove_prefix(vendor.size());
-    if (!name.starts_with('.')) return PlaysNotes::Unknown;
-    name.remove_prefix(1);
-    // An instrument written in Music Code.
-    if (name.starts_with("music.") || std::ranges::binary_search(kInstruments, name))
-        return PlaysNotes::Yes;
-    return std::ranges::binary_search(kEffects, name) ? PlaysNotes::No : PlaysNotes::Unknown;
-}
-
-// Whether a take was heard with its gain before 2.33, and if that can't be known, the plug-in that
-// decides it.
-struct GainHeard {
-    PlaysNotes how = PlaysNotes::No;
-    std::string plugin;
-};
-
-GainHeard gainHeard(const Session& s, const Take& take) {
-    GainHeard out;
-    if (!takeIsMidi(take)) return {PlaysNotes::Yes, {}};
-    for (const Id id : take.chain) {
-        const FxInstance* fx = s.fx.find(id);
-        const PlaysNotes plays = fx ? playsNotes(*fx) : PlaysNotes::No;
-        if (plays == PlaysNotes::Yes) return {plays, {}};
-        if (plays == PlaysNotes::Unknown && out.plugin.empty())
-            out = {plays, fx->plugin.name.empty() ? fx->plugin.id : fx->plugin.name};
-    }
-    return out;
+// Before 2.33 a take was told only by its warp peers what else goes through its stretcher.
+Result<Session> keepWarpPeers(Session s) {
+    std::set<Id> warped;
+    for (const auto& e : s.takes)
+        if (!e.value->warpPeers.empty()) warped.insert(e.id);
+    if (warped.empty()) return s;
+    EditTxn migrated(s, 0);
+    keepWarpedWith(migrated, warped);
+    if (migrated.changes().empty()) return s;
+    return migrated.commit(EditTxn::Source::Migration);
 }
 
 double bothGains(double a, double b) {
@@ -444,10 +405,11 @@ bool dropUnheardGains(const Session& s, const IdMap<Owner>& owners, EditTxn& mig
         for (const Id id : owner.value->takes) {
             const Take* take = s.takes.find(id);
             if (!take) continue;
-            const GainHeard was = gainHeard(s, *take);
-            if (was.how != PlaysNotes::No) {
+            const TakeSound was =
+                takeIsMidi(*take) ? takeSound(s, *take) : TakeSound{Sounds::Yes, {}};
+            if (was.how != Sounds::No) {
                 heard.push_back(id);
-                if (was.how == PlaysNotes::Unknown && bothGains(take->gainDb, gain) != 0)
+                if (was.how == Sounds::Unknown && bothGains(take->gainDb, gain) != 0)
                     unknown.emplace_back(id, was.plugin);
                 continue;
             }
@@ -504,6 +466,138 @@ Result<Session> markDisplaced(Session s) {
                                         [&](FxInstance& x) { x.displaced.insert(param); });
             changed = true;
         }
+    }
+    if (!changed) return s;
+    return migrated.commit(EditTxn::Source::Migration);
+}
+
+// Channels with sound of their own before their effects, items and clips, each with the plug-in
+// that decides it where that isn't certain.
+std::map<Id, TakeSound> ownSounds(const Session& s) {
+    std::map<Id, TakeSound> out;
+    const auto add = [&](const auto& owners) {
+        for (const auto& e : owners) {
+            const Take* take = activeTake(s, e.value.get());
+            const TakeSound sound = take ? takeSound(s, *take) : TakeSound{};
+            if (sound.how == Sounds::No) continue;
+            TakeSound& own = out[e.value->track];
+            if (own.how != Sounds::Yes) own = sound;
+        }
+    };
+    add(s.items);
+    add(s.clips);
+    return out;
+}
+
+// Tracks that something plays into.
+std::set<Id> fedTracks(const Session& s) {
+    std::set<Id> out;
+    for (const auto& e : s.tracks) {
+        if (e.value->parent && e.value->parentSend.enabled) out.insert(*e.value->parent);
+        if (e.value->record.armed) out.insert(e.id);
+    }
+    for (const auto& e : s.routes)
+        if (e.value->to.track && !e.value->midi) out.insert(*e.value->to.track);
+    return out;
+}
+
+// Whether a drawn mute, which counts in place of the route's own, lets it sound anywhere. None: no
+// curve plays.
+std::optional<bool> drawnOpen(const Session& s, const EnvTarget& mute) {
+    const auto playing = playingEnvelope(s, mute);
+    const auto points = playing ? effectivePoints(s, *playing) : std::vector<EnvPoint>{};
+    if (points.empty()) return {};
+    return std::any_of(points.begin(), points.end(),
+                       [](const EnvPoint& point) { return point.value < .5; });
+}
+
+// Mutes a route for good: a drawn mute would count in its place, so it is turned off. What was,
+// for the message; empty: nothing was drawn.
+std::string muteDrawn(const Session& s, EditTxn& to, Id route) {
+    to.modify<Route>(route, [](Route& r) { r.mute = true; });
+    std::string off;
+    for (const auto& e : s.envelopes) {
+        if (!e.value->active || e.value->target != EnvTarget{route, "mute"}) continue;
+        to.modify<Envelope>(e.id, [](Envelope& env) { env.active = false; });
+        off += (off.empty() ? "" : ", ") + e.id.str();
+    }
+    return off;
+}
+
+// Before 2.33 a send before a channel's effects carried what plays into the channel, but not its
+// own items and clips, and it took the channels past the pair behind the effects. The song sounds
+// as it did where one send can do that, and the rest is said.
+Result<Session> keepEarlySends(Session s, const ProjectWarnings& warn) {
+    const std::map<Id, TakeSound> own = ownSounds(s);
+    const std::set<Id> fed = fedTracks(s);
+    EditTxn migrated(s, 0);
+    bool changed = false;
+    for (const auto& e : s.routes) {
+        const Route& r = *e.value;
+        const Track* from = r.from.track ? s.tracks.find(*r.from.track) : nullptr;
+        if (!from || r.midi || r.tap != Tap::PreFx) continue;
+        const auto past = [](int channel) { return channel > 2; };
+        const std::vector<int>& takes = r.channels.from;
+        const bool more = std::any_of(takes.begin(), takes.end(), past);
+        if (more && std::all_of(takes.begin(), takes.end(), past)) {
+            migrated.modify<Route>(e.id, [](Route& route) { route.tap = Tap::PreFader; });
+            changed = true;
+            continue;
+        }
+        const auto drawn = drawnOpen(s, {e.id, "mute"});
+        if (drawn ? !*drawn : r.mute) continue;
+        const auto found = own.find(*r.from.track);
+        const TakeSound items =
+            found != own.end() && from->type == StripType::Channel ? found->second : TakeSound{};
+        const std::string at = "/routes/" + e.id.str();
+        const std::string what = e.id.str() + " takes " + from->name + " (" + r.from.track->str() +
+                                 ") before its effects";
+        const bool silent = items.how == Sounds::Yes && !fed.contains(*r.from.track);
+        if (more && silent) {
+            migrated.modify<Route>(e.id, [&](Route& route) {
+                route.tap = Tap::PreFader;
+                ChannelMap heard;
+                for (std::size_t k = 0; k < std::min(takes.size(), r.channels.to.size()); ++k) {
+                    if (!past(takes[k])) continue;
+                    heard.from.push_back(takes[k]);
+                    heard.to.push_back(r.channels.to[k]);
+                }
+                route.channels = std::move(heard);
+            });
+            changed = true;
+            warn("project.pre_fx",
+                 what +
+                     ", and carried only its channels past the pair, from behind them: it goes "
+                     "on with those, before the fader. Add a send of channels 1 and 2 to hear "
+                     "its items",
+                 at + "/channels");
+            continue;
+        }
+        if (more && !from->chain.empty())
+            warn("project.pre_fx",
+                 what +
+                     ", and took its channels past the pair from behind them: now it takes them "
+                     "all before. Give those a send of their own, before the fader, for the "
+                     "sound it had",
+                 at + "/channels");
+        if (items.how == Sounds::No) continue;
+        if (!silent) {
+            warn("project.pre_fx",
+                 what + ", and did not carry its items" +
+                     (items.how == Sounds::Unknown
+                          ? ": now it does, if " + items.plugin + " plays their notes"
+                          : std::string(": now it does")) +
+                     ". Mute it for the sound it had",
+                 at + "/tap");
+            continue;
+        }
+        const std::string off = muteDrawn(s, migrated, e.id);
+        changed = true;
+        warn("project.pre_fx",
+             what + ", and did not carry its items: it was silent, and is muted now. " +
+                 (off.empty() ? "Unmute it" : "Turn on its drawn mute (" + off + ")") +
+                 " to hear them",
+             at + "/mute");
     }
     if (!changed) return s;
     return migrated.commit(EditTxn::Source::Migration);
@@ -599,8 +693,10 @@ Result<Session> migrateSession(Session s, int minor, std::vector<schema::Warning
     // A tape's markers go first: they are none that keepWarpStarts could hear.
     if (out && minor < 33) out = dropUnheardTapeWarps(std::move(*out), warn);
     if (out && minor < 32) out = keepWarpStarts(std::move(*out));
+    if (out && minor < 33) out = keepWarpPeers(std::move(*out));
     if (out && minor < 33) out = dropUnheardGains(std::move(*out), warn);
     if (out && minor < 33) out = markDisplaced(std::move(*out));
+    if (out && minor < 33) out = keepEarlySends(std::move(*out), warn);
     return out;
 }
 }  // namespace supple::model

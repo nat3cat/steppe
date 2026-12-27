@@ -218,6 +218,14 @@ class ClapBackend final : public Backend {
     clap_output_events_t outEvents_{};
     OutputEvents* sink_ = nullptr;  // of the block being processed
     std::uint32_t blockFrames_ = 0;
+    // Whether it needs no call until something new comes, by its answer to a block's.
+    bool mayRest(clap_process_status answer, const ProcessBlock& block) SUPPLE_RT;
+    std::uint32_t delay_ = 0;       // its latency, as it was activated
+    std::uint64_t unheardFor_ = 0;  // frames without input or events, for those it waits out
+    // The place in the song, as long as that goes on. A loop and a stop take it back or hold it,
+    // which CLAP lets its counter do only with a reset: it counts on from the last block then.
+    std::int64_t steadyTime(const ProcessBlock& block) SUPPLE_RT;
+    std::int64_t steadyFrom_ = 0;  // the least that the next block may have
     // What flushes put out, for the main thread, which never clears the ring. One thread
     // flushes at a time: main while inactive, the audio thread while active.
     SpscRing<OutputEvent, Instance::IdleOutputs::kCapacity> idleOutputs_;

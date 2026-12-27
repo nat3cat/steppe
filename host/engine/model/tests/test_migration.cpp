@@ -3,6 +3,7 @@
 // Files as earlier builds saved them, one small project per era, each with what that era wrote
 // differently or first.
 #include <doctest/doctest.h>
+#include <supple/product.h>
 #include <supple/test/result.h>
 
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include "supple/base/sha256.h"
 #include "supple/model/project_file.h"
 #include "supple/model/schemas.h"
+#include "supple/model/session_edits.h"
 #include "supple/model/stretched_together.h"
 #include "supple/model/versions.h"
 
@@ -42,18 +44,19 @@ Session opened(const std::string& text, std::vector<schema::Warning>* warnings =
     return s;
 }
 
-// The same sections with tr_1, the only track under tr_0, frozen. They have a md_1.
-std::string frozen(std::string sections) {
+// The same sections with tr_1, the only track under tr_0, frozen. `print` is the next media id.
+std::string frozen(std::string sections, int print = 2) {
+    const std::string source = "\"md_" + std::to_string(print) + '"';
     const auto replace = [&](std::string_view from, const std::string& to) {
         const std::size_t at = sections.find(from);
         REQUIRE(at != std::string::npos);
         sections.replace(at, from.size(), to);
     };
-    replace(R"("parent":"tr_0"})", R"("parent":"tr_0","freeze":{"source":"md_2",
+    replace(R"("parent":"tr_0"})", R"("parent":"tr_0","freeze":{"source":)" + source + R"(,
         "content_frames":48000,"tail_frames":0,"latency_frames":0,"dependency_hash":"sha256:)" +
                                        std::string(64, '1') + R"("}})");
-    replace(R"("md":2)", R"("md":3)");
-    replace(R"("media":{)", R"("media":{"md_2":{"path":"print.wav","hash":"sha256:)" +
+    replace("\"md\":" + std::to_string(print), "\"md\":" + std::to_string(print + 1));
+    replace(R"("media":{)", R"("media":{)" + source + R"(:{"path":"print.wav","hash":"sha256:)" +
                                 std::string(64, '2') + R"(","format":"wav",
         "sample_rate":48000,"channels":2,"frames":48000},)");
     return sections;
@@ -400,6 +403,18 @@ TEST_CASE("a 2.31 file: a warped take that was cut is stretched as it was") {
     CHECK(recordings(older(cut("md_2", "0"))) == Names{"", ""});
     CHECK(recordings(older(cut("md_2", "0", R"(,"warp_peers":["tk_1","tk_2"])"))) == Names{"", ""});
     CHECK(recordings(older(cut("md_2", "0.6"))) == Names{"", "unknown"});
+    // A bundle is known by its files too from now on, also one on a track that plays its print.
+    const auto bundle = cut("md_2", "0", R"(,"warp_peers":["tk_1","tk_2"])");
+    const Session peers = older(bundle);
+    const Id tk1{Kind::Take, 1}, md2{Kind::Media, 2};
+    CHECK(peers.takes.find(tk1)->warpedWith == std::vector<StretchedFile>{{md2}});
+    EditTxn t(peers, peers.version + 1);
+    removeItem(t, {Kind::Item, 2});
+    const Session left = requireValue(t.commit());
+    CHECK(StretchedTogether(left).of(tk1).files == StretchedTogether(peers).of(tk1).files);
+    const Session frozenPeers = older(frozen(bundle, 3));
+    CHECK(frozenPeers.tracks.find({Kind::Track, 1})->freeze);
+    CHECK(frozenPeers.takes.find(tk1)->warpedWith.size() == 1);
     CHECK(warnings.empty());
     CHECK(recordings(opened(file("32", cut("md_1", "0.6")), &warnings)) == Names{"", ""});
 }
@@ -528,6 +543,201 @@ TEST_CASE("a 2.32 file: a gain that MIDI didn't have is gone, and it sounds as i
     warnings.clear();
     const Session now = opened(file("33", sections), &warnings);
     CHECK(item(now, 1) == -6);
+    CHECK(warnings.empty());
+}
+
+TEST_CASE("a 2.32 file: a send that audio items did not reach stays silent") {
+    const auto sections = R"(
+        "project":{"name":"Sends","masters":["tr_0"],
+                   "next_ids":{"tp":2,"ts":2,"tr":5,"tk":4,"md":2,"it":4,"sd":7}},
+        "tracks":{"tr_0":{"name":"Master","type":"master","children":["tr_1","tr_2","tr_3","tr_4"]},
+                  "tr_1":{"name":"Bass","type":"channel","parent":"tr_0"},
+                  "tr_2":{"name":"Voice","type":"channel","parent":"tr_0",
+                          "record":{"armed":true,"monitor":"off","mode":"input"}},
+                  "tr_3":{"name":"Empty","type":"channel","parent":"tr_0"},
+                  "tr_4":{"name":"Room","type":"buss","parent":"tr_0"}},
+        "items":{"it_1":{"track":"tr_1","position":0,"length":4,
+                         "takes":["tk_1"],"active_take":"tk_1"},
+                 "it_2":{"track":"tr_2","position":0,"length":4,
+                         "takes":["tk_2"],"active_take":"tk_2"}},
+        "takes":{"tk_1":{"source":"md_1"},"tk_2":{"source":"md_1"}},
+        "sources":{"media":{"md_1":{"path":"a.wav","hash":"","format":"wav",
+                                    "sample_rate":48000,"channels":1,"frames":96000}}},
+        "routes":{
+            "sd_1":{"from":{"track":"tr_1"},"to":{"track":"tr_4"},"tap":"pre_fx"},
+            "sd_2":{"from":{"track":"tr_1"},"to":{"track":"tr_4"},"tap":"pre_fader"},
+            "sd_3":{"from":{"track":"tr_2"},"to":{"track":"tr_4"},"tap":"pre_fx"},
+            "sd_4":{"from":{"track":"tr_3"},"to":{"track":"tr_4"},"tap":"pre_fx"},
+            "sd_5":{"from":{"track":"tr_1"},"to":{"track":"tr_4"},"tap":"pre_fx","mute":true}})";
+    const auto muted = [](const Session& s) {
+        std::string out;
+        for (const auto& e : s.routes) out += e.value->mute ? 'm' : '.';
+        return out;
+    };
+    std::vector<schema::Warning> warnings;
+    const Session old = opened(file("32", sections), &warnings);
+    CHECK(muted(old) == "m...m");
+    REQUIRE(warnings.size() == 2);
+    CHECK(warnings[0].code == "project.pre_fx");
+    CHECK(warnings[0].path == "/routes/sd_1/mute");
+    CHECK(warnings[1].path == "/routes/sd_3/tap");  // what it carried is heard, so it goes on
+    warnings.clear();
+    CHECK(muted(opened(file("33", sections), &warnings)) == "....m");
+    CHECK(warnings.empty());
+}
+
+namespace {
+// tr_1, a channel that plays an audio item, and what `more` adds beside its bus tr_2 and the
+// channel tr_3, where an item plays over a keyboard that is recorded.
+std::string sendsBeforeFx(const std::string& routes, const std::string& more = "") {
+    return R"(
+        "project":{"name":"Sends","masters":["tr_0"],
+                   "next_ids":{"tp":2,"ts":2,"tr":4,"tk":4,"md":2,"mi":2,"it":4,"sd":9,
+                               "fx":9,"en":9,"ai":9}},
+        "tracks":{"tr_0":{"name":"Master","type":"master","children":["tr_1","tr_2","tr_3"]},
+                  "tr_1":{"name":"Bass","type":"channel","parent":"tr_0","channels":4},
+                  "tr_2":{"name":"Room","type":"buss","parent":"tr_0"},
+                  "tr_3":{"name":"Voice","type":"channel","parent":"tr_0","channels":4,
+                          "chain":["fx_3"],
+                          "record":{"armed":true,"monitor":"off","mode":"input"}}},
+        "fx":{"fx_3":{"plugin":{"format":"clap","id":"org.example.wide"}}},
+        "items":{"it_1":{"track":"tr_1","position":0,"length":4,
+                         "takes":["tk_1"],"active_take":"tk_1"},
+                 "it_3":{"track":"tr_3","position":0,"length":4,
+                         "takes":["tk_3"],"active_take":"tk_3"}},
+        "takes":{"tk_1":{"source":"md_1"},"tk_3":{"source":"md_1"}},
+        "sources":{"media":{"md_1":{"path":"a.wav","hash":"","format":"wav",
+                                    "sample_rate":48000,"channels":1,"frames":96000}}})" +
+           more + R"(,"routes":{)" + routes + "}";
+}
+
+const Route& route(const Session& s, std::uint32_t n) {
+    const Route* found = s.routes.find({Kind::Route, n});
+    REQUIRE(found);
+    return *found;
+}
+}  // namespace
+
+TEST_CASE("a 2.32 file: a send before the effects took the channels past the pair behind them") {
+    const auto sections = sendsBeforeFx(R"(
+        "sd_1":{"from":{"track":"tr_1"},"to":{"track":"tr_2"},"tap":"pre_fx",
+                "channels":{"from":[3,4],"to":[1,2]}},
+        "sd_2":{"from":{"track":"tr_1"},"to":{"track":"tr_2"},"tap":"pre_fx",
+                "channels":{"from":[1,3,4],"to":[1,1,2]}},
+        "sd_3":{"from":{"track":"tr_3"},"to":{"track":"tr_2"},"tap":"pre_fx",
+                "channels":{"from":[1,3],"to":[1,2]}},
+        "sd_4":{"from":{"track":"tr_1"},"to":{"track":"tr_2"},"tap":"pre_fx","mute":true,
+                "channels":{"from":[3],"to":[1]}},
+        "sd_5":{"from":{"track":"tr_1"},"to":{"track":"tr_2"},"tap":"pre_fx",
+                "channels":{"from":[1,2],"to":[2,1]}})");
+    std::vector<schema::Warning> warnings;
+    const Session old = opened(file("32", sections), &warnings);
+    // What it carried is what a send before the fader does.
+    CHECK(route(old, 1).tap == Tap::PreFader);
+    CHECK_FALSE(route(old, 1).mute);
+    CHECK(route(old, 1).channels == ChannelMap{{3, 4}, {1, 2}});
+    CHECK(route(old, 4).tap == Tap::PreFader);
+    CHECK(route(old, 4).mute);
+    // The pair was silent, so only the others were heard.
+    CHECK(route(old, 2).tap == Tap::PreFader);
+    CHECK_FALSE(route(old, 2).mute);
+    CHECK(route(old, 2).channels == ChannelMap{{3, 4}, {1, 2}});
+    // Both were heard, and one send takes them at one place.
+    CHECK(route(old, 3).tap == Tap::PreFx);
+    CHECK_FALSE(route(old, 3).mute);
+    CHECK(route(old, 3).channels == ChannelMap{{1, 3}, {1, 2}});
+    CHECK(route(old, 5).mute);
+    std::vector<std::string> paths;
+    for (const auto& w : warnings) {
+        CHECK(w.code == "project.pre_fx");
+        paths.push_back(w.path);
+    }
+    CHECK(paths == std::vector<std::string>{"/routes/sd_2/channels", "/routes/sd_3/channels",
+                                            "/routes/sd_3/tap", "/routes/sd_5/mute"});
+    warnings.clear();
+    const Session now = opened(file("33", sections), &warnings);
+    for (const std::uint32_t n : {1u, 2u, 3u, 4u}) CHECK(route(now, n).tap == Tap::PreFx);
+    CHECK(route(now, 2).channels == ChannelMap{{1, 3, 4}, {1, 1, 2}});
+    CHECK(warnings.empty());
+}
+
+TEST_CASE("a 2.32 file: a send that a take's own instrument did not reach stays silent") {
+    const auto sections = [](const std::string& plugin) {
+        std::string s = sendsBeforeFx(
+            R"("sd_1":{"from":{"track":"tr_1"},"to":{"track":"tr_2"},"tap":"pre_fx"})");
+        const auto replace = [&](const std::string& from, const std::string& to) {
+            const auto at = s.find(from);
+            REQUIRE(at != std::string::npos);
+            s.replace(at, from.size(), to);
+        };
+        replace(R"("tk_1":{"source":"md_1"})", R"("tk_1":{"source":"mi_1","chain":["fx_1"]})");
+        replace(R"("fx":{)", R"("fx":{"fx_1":{"plugin":{"format":"clap","id":")" + plugin +
+                                 R"(","name":"Voices"}},)");
+        replace(R"("sources":{)",
+                R"("sources":{"midi":{"mi_1":{"sequence":{"ppq":960,"length":3840,"notes":[]}}},)");
+        return s;
+    };
+    const std::string own = std::string(product::kVendorId) + '.';
+    std::vector<schema::Warning> warnings;
+    CHECK(route(opened(file("32", sections(own + "strata")), &warnings), 1).mute);
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings[0].path == "/routes/sd_1/mute");
+    // An effect plays no notes, so there is nothing that the send lacked.
+    warnings.clear();
+    CHECK_FALSE(route(opened(file("32", sections(own + "gain")), &warnings), 1).mute);
+    CHECK_FALSE(warned(warnings, "project.pre_fx"));
+    // Of another maker's plug-in it isn't known.
+    warnings.clear();
+    CHECK_FALSE(route(opened(file("32", sections("org.example.voices")), &warnings), 1).mute);
+    REQUIRE(warned(warnings, "project.pre_fx"));
+    CHECK(warnings.back().path == "/routes/sd_1/tap");
+    CHECK(warnings.back().message.find("Voices") != std::string::npos);
+    warnings.clear();
+    CHECK_FALSE(route(opened(file("33", sections(own + "strata")), &warnings), 1).mute);
+    CHECK(warnings.empty());
+}
+
+TEST_CASE("a 2.32 file: a send that was silent stays so where its mute is drawn") {
+    const auto send = [](int n, const char* mute) {
+        return "\"sd_" + std::to_string(n) +
+               R"(":{"from":{"track":"tr_1"},"to":{"track":"tr_2"},"tap":"pre_fx","mute":)" + mute +
+               "}";
+    };
+    const auto drawn = [](int n, const char* active, const char* points) {
+        return "\"en_" + std::to_string(n) + R"(":{"target":{"object":"sd_)" + std::to_string(n) +
+               R"(","param":"mute"},"timebase":"beats","active":)" + active + R"(,"points":[)" +
+               points + "]}";
+    };
+    const auto sections = sendsBeforeFx(
+        send(1, "false") + "," + send(2, "true") + "," + send(3, "true") + "," + send(4, "true") +
+            "," + send(5, "true"),
+        R"(,"envelopes":{)" + drawn(1, "true", R"({"pos":0,"value":1},{"pos":2,"value":0})") + "," +
+            drawn(2, "true", R"({"pos":0,"value":0})") + "," +
+            drawn(3, "false", R"({"pos":0,"value":0})") + "," +
+            drawn(4, "true", R"({"pos":0,"value":1})") + "," + drawn(5, "true", "") +
+            R"(},"automation_items":{"ai_1":{"envelope":"en_5","position":1,"length":1,
+                "source_length":1,"points":[{"pos":0,"value":0}]}})");
+    const auto playing = [](const Session& s) {
+        std::string out;
+        for (const auto& e : s.envelopes) out += e.value->active ? 'p' : '.';
+        return out;
+    };
+    std::vector<schema::Warning> warnings;
+    const Session old = opened(file("32", sections), &warnings);
+    for (const auto& e : old.routes) CHECK(e.value->mute);
+    // Off where it opened the send; the curve stays, to be turned on again.
+    CHECK(playing(old) == "...p.");
+    CHECK(old.envelopes.find({Kind::Envelope, 1})->points.size() == 2);
+    std::vector<std::string> paths;
+    for (const auto& w : warnings) {
+        CHECK(w.code == "project.pre_fx");
+        paths.push_back(w.path);
+    }
+    CHECK(paths ==
+          std::vector<std::string>{"/routes/sd_1/mute", "/routes/sd_2/mute", "/routes/sd_5/mute"});
+    CHECK(warnings[0].message.find("en_1") != std::string::npos);
+    warnings.clear();
+    CHECK(playing(opened(file("33", sections), &warnings)) == "pp.pp");
     CHECK(warnings.empty());
 }
 

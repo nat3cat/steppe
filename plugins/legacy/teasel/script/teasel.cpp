@@ -2,8 +2,10 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../../common/script/decay.h"
 #include "../../../common/script/gain_cache.h"
 #include "../../../common/script/hash.h"
+#include "../../../common/script/lfo.h"
 #include "../../../common/script/note_name.h"
 #include "../../../common/script/note_values.h"
 #include "../../../common/script/palette_earth.h"
@@ -383,9 +385,7 @@ struct Teasel : Effect {
             "Saturation and distortion: twelve curves from subtle warmth to folding and "
             "crushing, band focus, tuned feedback, dynamics and an LFO on the drive, auto gain, "
             "and readouts of the distortion it adds.",
-        .features = {"distortion"},
-        // A ring lets go a second into silence: 1.25 s at 192 kHz.
-        .tail = 240000};
+        .features = {"distortion"}};
 
     Param style = choice("Style",
                          {"Soft", "Tape", "Tube", "Transformer", "Transistor", "Diode", "Clip",
@@ -885,6 +885,38 @@ struct Teasel : Effect {
         }
     }
 
+    // How long it sounds on. The feedback lets go a second into silence.
+    void last() {
+        const double heard = output + max(0.0, bandLow > 20.5 ? 12.0 : 0.0);
+        const double most = max(0.0, drive + (motionTarget.index() == 0 ? 24.0 * motion : 0.0)) +
+                            24.0 * abs(dynamics.value());
+        Decay rings;
+        rings.resonance(6.0, 0.0);
+        if (feedback != 0.0) rings.resonance(20.0, 0.0);
+        if (styleNow == 2) rings.add(0.05);
+        if (styleNow == 3) rings.resonance(4.0, 0.0);
+        for (int k = 0; k < 2; ++k) {
+            if (bandLow > 20.5) rings.resonance(bandLow, 1.4142135623730951);
+            if (bandHigh < 19500.0)
+                rings.resonance(max(bandHigh.value(), bandLow * 1.05), 1.4142135623730951);
+        }
+        if (lowCut > 20.5) rings.resonance(lowCut, 1.4142135623730951);
+        const double ends = (feedback != 0.0 ? 1.25 : 0.0) + rings.time(heard + most) +
+                            (listenAt < listenLength ? 0.01 : 0.0);
+        // A curve with a memory follows its moving bias a little late, which
+        // is a sound of its own.
+        const int target = motionTarget.index();
+        const bool remembers = (styleNow >= 1 && styleNow <= 3) || styleNow == 11;
+        const bool sounds =
+            motion > 0.0 && remembers && (target == 2 || (target == 1 && bias != 0.0));
+        setTail(sounds ? -1 : lasting(ends * rate));
+        // Alias holds its samples by a clock of its own, whose rate moves
+        // with the character.
+        setSettling(styleNow == 11 && motion > 0.0 && target == 1
+                        ? -1
+                        : lasting(max(ends, dynamics != 0.0 ? 6.0 : 1.5) * rate));
+    }
+
     void snapListen() {
         listenBand = listenMode == 1 ? 1.0 : 0.0;
         listenDelta = listenMode == 2 ? 1.0 : 0.0;
@@ -928,9 +960,18 @@ struct Teasel : Effect {
             buildComp(compNow, styleNow);
             loopScale = 1.0 / max(1.0, steepest(styleNow));
         }
+        last();
         if (!unplayed) return;
         snapListen();
         tune(true);
+    }
+
+    // The free LFO's step, in cycles a frame.
+    double lfoStep(const Transport& t) const {
+        const int sync = motionSync.index();
+        if (sync == 0) return motionRate / rate;
+        const double barBeats = t.timeSigNumerator * 4.0 / max(1, t.timeSigDenominator);
+        return (t.tempo > 0.0 ? t.tempo : 120.0) / 60.0 / syncBeats(sync, barBeats) / rate;
     }
 
     // The LFO at frame i: -1..1.
@@ -945,12 +986,7 @@ struct Teasel : Effect {
             lfoPhase = at - cycle;
             lfoCycle = cycle;
         } else {
-            double hz = motionRate.value();
-            if (sync > 0) {
-                const double barBeats = t.timeSigNumerator * 4.0 / max(1, t.timeSigDenominator);
-                hz = (t.tempo > 0.0 ? t.tempo : 120.0) / 60.0 / syncBeats(sync, barBeats);
-            }
-            lfoPhase += hz / rate;
+            lfoPhase += lfoStep(t);
             if (lfoPhase >= 1.0) {
                 lfoPhase -= floor(lfoPhase);
                 lfoCycle += 1;
@@ -980,6 +1016,14 @@ struct Teasel : Effect {
         const int target = motionTarget.index();
         double lastDriveDb = drive.value();
         unplayed = false;
+        if (io.slept > 0.0) {
+            // The LFO went on, and the clock that Alias holds by.
+            if (motion > 0.0) pass(lfoPhase, lfoCycle, lfoStep(io.transport) * io.slept);
+            int turns = 0;
+            for (Lane& s : lane)
+                if (styleNow == 11 && s.now.phase < 1.0)
+                    pass(s.now.phase, turns, s.now.holdStep * factor * io.slept);
+        }
         for (int i = 0; i < io.frames; ++i) {
             // The filters follow their glides every 16 frames.
             sinceTune += 1;

@@ -478,6 +478,56 @@ TEST_CASE("plug-in output timeline samples subtract the latency ahead of the sta
     CHECK(outputs.events[0].timelineSample == 24000 - 64);
 }
 
+TEST_CASE("a plug-in's output after a loop's turn is placed where the song it heard was") {
+    for (const EngineOptions& options :
+         {kInCallback, EngineOptions{.renderBlock = 128, .workers = 0}}) {
+        CAPTURE(options.anticipative);
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 128});
+        // Its gain has 64 frames of latency, and Test Edge says something in every call.
+        auto session = synthSession(0, "com.suppleaudio.test.gain");
+        model::EditTxn edit(session, 2);
+        model::FxInstance fx;
+        fx.plugin.id = "com.suppleaudio.test.edge";
+        const auto outputFx = edit.create(fx);
+        for (const auto& track : session.tracks)
+            if (!track.value->chain.empty())
+                edit.modify<model::Track>(track.id, [&](auto& t) { t.chain.push_back(outputFx); });
+        REQUIRE(engine.load(edit.commit().value()));
+        engine.setLoop(.5, .5 + 1024. / 48000, true);
+        engine.seek(.5);
+        engine.play();
+        std::vector<std::int64_t> places;
+        for (int i = 0; i < 24; ++i) {
+            if (options.anticipative) REQUIRE(engine.awaitRendered(128));
+            backend.run(1);
+            for (const auto& event : engine.takePluginOutputs().events)
+                places.push_back(event.timelineSample);
+        }
+        // The pass began at a standstill, so nothing of the song came before. A block ends where
+        // the song turns, and where what the plug-in hears does. Then the callback does the rest
+        // of its period, and the renderer a whole block.
+        constexpr std::int64_t kPass = 1024, kBlock = 128, kLate = 64;
+        std::vector<std::int64_t> expected;
+        for (std::int64_t at = 0; expected.size() < 19;) {
+            const std::int64_t heard = at - kLate;
+            expected.push_back(24000 + (heard < 0 ? heard : heard % kPass));
+            const auto left = [&](std::int64_t place, std::int64_t length) {
+                return place < 0 ? kBlock : length - place % length;
+            };
+            at += std::min({options.anticipative ? kBlock : left(at, kBlock), left(at, kPass),
+                            left(heard, kPass)});
+        }
+        // How many blocks the renderer ran before the song started, and how far ahead it is at the
+        // end, is up to its thread.
+        places.erase(places.begin(), std::ranges::find(places, expected.front()));
+        REQUIRE(places.size() >= expected.size());
+        places.resize(expected.size());
+        CHECK(places == expected);
+        CHECK(engine.processErrors() == 0);
+    }
+}
+
 TEST_CASE("a bypassed note target still receives note releases before it resumes") {
     auto [pool, media, backend, engine] = ManualRig(
         {.anticipative = false}, {.sampleRate = 48000, .blockSize = 64}, {.captureFrames = 32000});

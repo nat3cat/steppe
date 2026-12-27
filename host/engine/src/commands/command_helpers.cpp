@@ -11,6 +11,7 @@
 #include "automation/env_domain.h"
 #include "commands/owner_args.h"
 #include "supple/commands/dsp.h"
+#include "supple/engine/plugin_layout.h"
 #include "supple/engine/racks.h"
 #include "supple/model/automation_move.h"
 #include "supple/time/timeline.h"
@@ -74,6 +75,11 @@ static std::optional<units::Unit> mixerUnit(model::Kind kind, const std::string&
     return std::nullopt;
 }
 
+bool mixesDry(EngineApp& app, Id id, const model::FxInstance& fx) {
+    const auto ports = app.fx().ports(id, fx);
+    return !ports || mixesDry(*ports);
+}
+
 // The wet level or the bypass of a plug-in.
 static Result<EnvDomain> hostDomain(EngineApp& app, const model::Session& s,
                                     const model::EnvTarget& t, const char* path) {
@@ -83,8 +89,7 @@ static Result<EnvDomain> hostDomain(EngineApp& app, const model::Session& s,
         return Error("clip.unsupported",
                      "the wet level and the bypass of a clip's take FX follow no envelope", path,
                      "automate a parameter of the plug-in, or put the plug-in on the track");
-    const auto info = app.plugins().find(fx.plugin.id);
-    if (wet && info && info->instrument)
+    if (wet && !mixesDry(app, t.object, fx))
         return Error("env.param", "an instrument has no dry sound to mix with", path,
                      "automate its level, or its host.bypass");
     if (const auto notes = wet ? Result<bool>(false) : app.fx().outputsNotes(t.object, fx);

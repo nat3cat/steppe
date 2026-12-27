@@ -1,0 +1,468 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Edits of the ways a sound takes while it plays: tracks, sends, keys and effects that come and
+// go. No click, and none of it where the sound stays.
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "playback/playing_rig.h"
+
+using namespace playing_rig;
+
+namespace {
+using Steps = std::vector<std::pair<const char*, const char*>>;
+const double kHalf = std::pow(10, -6 / 20.);
+
+// tr_1 plays the wave, tr_2 and tr_3 are busses. What is heard is `from` times it before the edit
+// and `to` times it after.
+struct Edit {
+    const char* name;
+    Steps before, edit;
+    double from, to;
+};
+
+const Edit kEdits[] = {
+    {"a track removed", {}, {{"track.remove", R"({"track": "tr_1"})"}}, 1, 0},
+    {"a removed track brought back",
+     {{"track.remove", R"({"track": "tr_1"})"}},
+     {{"history.undo", "{}"}},
+     0,
+     1},
+    {"a track's creation undone",
+     {{"track.duplicate", R"({"tracks": ["tr_1"]})"}},
+     {{"history.undo", "{}"}},
+     2,
+     1},
+    {"a send added", {}, {{"route.add", R"({"from": "tr_1", "to": "tr_2"})"}}, 1, 2},
+    {"a send removed",
+     {{"route.add", R"({"from": "tr_1", "to": "tr_2"})"}},
+     {{"route.remove", R"({"route": "sd_1"})"}},
+     2,
+     1},
+    {"a send from before the fader to behind it",
+     {{"track.set", R"({"track": "tr_1", "volume_db": -6})"},
+      {"route.add", R"({"from": "tr_1", "to": "tr_2", "tap": "pre_fader"})"}},
+     {{"route.set", R"({"route": "sd_1", "tap": "post_fader"})"}},
+     1 + kHalf,
+     2 * kHalf},
+    {"a send to another track",
+     {{"track.set", R"({"track": "tr_2", "volume_db": -6})"},
+      {"route.add", R"({"from": "tr_1", "to": "tr_2"})"}},
+     {{"route.set", R"({"route": "sd_1", "to": "tr_3"})"}},
+     1 + kHalf,
+     2},
+    {"a send's polarity",
+     {{"route.add", R"({"from": "tr_1", "to": "tr_2"})"}},
+     {{"route.set", R"({"route": "sd_1", "phase_invert": true})"}},
+     2,
+     0},
+    {"a send's channels",
+     {{"route.add", R"({"from": "tr_1", "to": "tr_2"})"}},
+     {{"route.set", R"({"route": "sd_1", "channels": {"from": [1], "to": [2]}})"}},
+     2,
+     1},
+    {"the way to the parent taken away",
+     {},
+     {{"track.set", R"({"track": "tr_1", "parent_send": false})"}},
+     1,
+     0},
+    {"a key added",
+     {{"fx.add", R"({"track": "tr_2", "plugin": "Test Key Mix"})"}},
+     {{"route.add", R"({"from": "tr_1", "fx": "fx_1"})"}},
+     1,
+     2},
+    {"a key removed",
+     {{"fx.add", R"({"track": "tr_2", "plugin": "Test Key Mix"})"},
+      {"route.add", R"({"from": "tr_1", "fx": "fx_1"})"}},
+     {{"route.remove", R"({"route": "sd_1"})"}},
+     2,
+     1},
+    {"one of two keys removed",
+     {{"fx.add", R"({"track": "tr_2", "plugin": "Test Key Mix"})"},
+      {"route.add", R"({"from": "tr_1", "fx": "fx_1"})"},
+      {"route.add", R"({"from": "tr_1", "fx": "fx_1", "tap": "pre_fx"})"}},
+     {{"route.remove", R"({"route": "sd_1"})"}},
+     3,
+     2},
+    {"a keying track removed",
+     {{"fx.add", R"({"track": "tr_2", "plugin": "Test Key Mix"})"},
+      {"route.add", R"({"from": "tr_1", "fx": "fx_1"})"}},
+     {{"track.remove", R"({"track": "tr_1"})"}},
+     2,
+     0},
+    {"a track into a folder",
+     {{"track.set", R"({"track": "tr_2", "volume_db": -6})"}},
+     {{"track.move", R"({"track": "tr_1", "parent": "tr_2"})"}},
+     1,
+     kHalf},
+    {"a track out of its folder",
+     {{"track.set", R"({"track": "tr_2", "volume_db": -6})"},
+      {"track.move", R"({"track": "tr_1", "parent": "tr_2"})"}},
+     {{"track.move", R"({"track": "tr_1", "parent": "tr_0"})"}},
+     kHalf,
+     1},
+    {"a folder's child removed",
+     {{"track.set", R"({"track": "tr_2", "volume_db": -6})"},
+      {"track.move", R"({"track": "tr_1", "parent": "tr_2"})"}},
+     {{"track.remove", R"({"track": "tr_1"})"}},
+     kHalf,
+     0},
+    {"a track into a folder at 0 dB",
+     {},
+     {{"track.move", R"({"track": "tr_1", "parent": "tr_2"})"}},
+     1,
+     1},
+    {"a master with an output of its own removed",
+     {{"track.add", R"({"type": "master"})"},
+      {"track.set", R"({"track": "tr_4", "hw_output": [1, 2]})"},
+      {"route.add", R"({"from": "tr_1", "to": "tr_4"})"}},
+     {{"track.remove", R"({"track": "tr_4"})"}},
+     2,
+     1},
+    {"a master's output",
+     {{"track.add", R"({"type": "master"})"},
+      {"track.set", R"({"track": "tr_4", "hw_output": [1, 2]})"},
+      {"route.add", R"({"from": "tr_1", "to": "tr_4"})"}},
+     {{"track.set", R"({"track": "tr_4", "hw_output": [3, 4]})"}},
+     2,
+     1},
+    {"an effect added",
+     {},
+     {{"fx.add", R"({"track": "tr_1", "plugin": "Test Gain", "patch": {"params": {"gain": -6}}})"}},
+     1,
+     kHalf},
+    {"an effect removed",
+     {{"fx.add", R"({"track": "tr_1", "plugin": "Test Gain", "patch": {"params": {"gain": -6}}})"}},
+     {{"fx.remove", R"({"fx": "fx_1"})"}},
+     kHalf,
+     1},
+    {"the first of two effects removed",
+     {{"fx.add", R"({"track": "tr_1", "plugin": "Test Gain", "patch": {"params": {"gain": -6}}})"},
+      {"fx.add", R"({"track": "tr_1", "plugin": "Test Key Mix"})"}},
+     {{"fx.remove", R"({"fx": "fx_1"})"}},
+     2 * kHalf,
+     2},
+    {"an effect before another",
+     {{"fx.add", R"({"track": "tr_1", "plugin": "Test Key Mix"})"}},
+     {{"fx.add",
+       R"({"track": "tr_1", "plugin": "Test Gain", "index": 0, "patch": {"params": {"gain": -6}}})"}},
+     2,
+     2 * kHalf},
+    {"effects in another order",
+     {{"fx.add", R"({"track": "tr_1", "plugin": "Test Gain", "patch": {"params": {"gain": -6}}})"},
+      {"fx.add", R"({"track": "tr_1", "plugin": "Test Key Mix"})"}},
+     {{"fx.move", R"({"fx": "fx_1", "index": 1})"}},
+     2 * kHalf,
+     2 * kHalf},
+    {"an effect moved to another track",
+     {{"fx.add", R"({"track": "tr_1", "plugin": "Test Gain", "patch": {"params": {"gain": -6}}})"}},
+     {{"fx.move", R"({"fx": "fx_1", "track": "tr_2", "index": 0})"}},
+     kHalf,
+     1},
+    {"an effect moved here from another track",
+     {{"fx.add", R"({"track": "tr_2", "plugin": "Test Gain", "patch": {"params": {"gain": -6}}})"}},
+     {{"fx.move", R"({"fx": "fx_1", "track": "tr_1", "index": 0})"}},
+     1,
+     kHalf},
+    {"an effect on the master",
+     {},
+     {{"fx.add", R"({"track": "tr_0", "plugin": "Test Gain", "patch": {"params": {"gain": -6}}})"}},
+     1,
+     kHalf},
+    {"an effect removed from the master",
+     {{"fx.add", R"({"track": "tr_0", "plugin": "Test Gain", "patch": {"params": {"gain": -6}}})"}},
+     {{"fx.remove", R"({"fx": "fx_1"})"}},
+     kHalf,
+     1},
+};
+
+std::vector<float> heard(const EngineOptions& options, const Steps& before, const Steps& edit) {
+    Playing f;
+    f.run("track.add", "{}");
+    for (int i = 0; i < 2; ++i) f.run("track.add", R"({"type": "buss"})");
+    f.add("tr_1", 0);
+    for (const auto& [name, args] : before) f.run(name, args);
+    f.play(options);
+    f.to(kSecond);
+    for (const auto& [name, args] : edit) f.run(name, args);
+    f.settle();
+    f.to(kSecond * 3 / 2);
+    return f.stop();
+}
+}  // namespace
+
+TEST_CASE("an edit of the ways a sound takes makes no step" * doctest::description("rt")) {
+    for (const EngineOptions& options : kExecutors)
+        for (const Edit& edit : kEdits) {
+            INFO(std::string(edit.name)
+                 << ", anticipative " << options.anticipative << ", workers " << options.workers);
+            const auto out = heard(options, edit.before, edit.edit);
+            REQUIRE(out.size() >= std::size_t(kSecond * 3 / 2));
+            const auto off = [&](std::int64_t i, double times) {
+                return std::fabs(double(out[std::size_t(i)]) - times * wave(double(i) / kSecond));
+            };
+            CHECK(off(kSecond - 1, edit.from) < 1e-3);
+            CHECK(off(kSecond * 3 / 2 - 1, edit.to) < 1e-3);
+            float step = 0;
+            double beside = 0;
+            for (std::int64_t i = kSecond / 2; i < kSecond * 3 / 2; ++i) {
+                step = std::max(step, std::fabs(out[std::size_t(i)] - out[std::size_t(i - 1)]));
+                const double at = wave(double(i) / kSecond);
+                const auto [low, high] = std::minmax({edit.from * at, edit.to * at});
+                beside = std::max({beside, low - double(out[std::size_t(i)]),
+                                   double(out[std::size_t(i)]) - high});
+            }
+            CHECK(step < 0.5 * 1.6 / 144);  // 3 ms
+            CHECK(beside < 1e-3);           // no dip on the way
+        }
+}
+
+TEST_CASE("an edit of ways that nothing takes is not heard" * doctest::description("rt")) {
+    // tr_2, tr_3 and what is made here are silent, and an effect at 0 dB changes nothing.
+    const Edit edits[] = {
+        {"a silent track",
+         {},
+         {{"track.add", "{}"}, {"track.remove", R"({"track": "tr_2"})"}},
+         1,
+         1},
+        {"its order", {}, {{"track.move", R"({"track": "tr_1", "index": 1})"}}, 1, 1},
+        {"a silent send",
+         {},
+         {{"route.add", R"({"from": "tr_2", "to": "tr_3"})"},
+          {"route.remove", R"({"route": "sd_1"})"}},
+         1,
+         1},
+        {"a muted send",
+         {},
+         {{"route.add", R"({"from": "tr_1", "to": "tr_3", "mute": true})"},
+          {"route.remove", R"({"route": "sd_1"})"}},
+         1,
+         1},
+        {"a silent key",
+         {{"fx.add", R"({"track": "tr_1", "plugin": "Test Key Mix"})"},
+          {"route.add", R"({"from": "tr_2", "fx": "fx_1"})"}},
+         {{"route.add", R"({"from": "tr_3", "fx": "fx_1"})"},
+          {"route.remove", R"({"route": "sd_1"})"}},
+         1,
+         1},
+        {"effects of a silent track",
+         {{"fx.add", R"({"track": "tr_2", "plugin": "Test Gain"})"}},
+         {{"fx.add", R"({"track": "tr_2", "plugin": "Test Gain"})"},
+          {"fx.remove", R"({"fx": "fx_1"})"}},
+         1,
+         1},
+        {"an effect at 0 dB",
+         {},
+         {{"fx.add", R"({"track": "tr_1", "plugin": "Test Gain"})"},
+          {"fx.remove", R"({"fx": "fx_1"})"}},
+         1,
+         1},
+        {"a folder at 0 dB", {}, {{"track.move", R"({"track": "tr_3", "parent": "tr_2"})"}}, 1, 1},
+        {"a silent child",
+         {{"track.move", R"({"track": "tr_1", "parent": "tr_2"})"},
+          {"track.move", R"({"track": "tr_3", "parent": "tr_2"})"}},
+         {{"track.move", R"({"track": "tr_3", "parent": "tr_0"})"},
+          {"track.remove", R"({"track": "tr_3"})"}},
+         1,
+         1},
+    };
+    for (const EngineOptions& options : kExecutors)
+        for (const Edit& edit : edits) {
+            INFO(std::string(edit.name)
+                 << ", anticipative " << options.anticipative << ", workers " << options.workers);
+            const auto plain = heard(options, edit.before, {});
+            const auto edited = heard(options, edit.before, edit.edit);
+            REQUIRE(plain.size() == edited.size());
+            CHECK((plain == edited));  // too long to print
+        }
+}
+
+TEST_CASE("an effect with latency comes and goes without a step" * doctest::description("rt")) {
+    // tr_1 plays the wave and tr_2 a copy of it, which every latency on tr_1 has to stay in time
+    // with.
+    for (const EngineOptions& options : kExecutors)
+        for (const bool added : {true, false})
+            for (const char* track : {"tr_1", "tr_0", "tr_3"}) {
+                INFO(std::string(added ? "added to " : "removed from ")
+                     << std::string(track) << ", anticipative " << options.anticipative
+                     << ", workers " << options.workers);
+                Playing f;
+                for (int i = 0; i < 3; ++i) f.run("track.add", "{}");
+                f.add("tr_1", 0);
+                f.add("tr_2", 0);
+                f.run("track.set", R"({"track": "tr_3", "type": "buss"})");
+                f.run("track.move", R"({"track": "tr_1", "parent": "tr_3"})");
+                const std::string add =
+                    std::string(R"({"plugin": "Test Gain", "patch": {"params": {"gain": 0,
+                                    "latency": "short"}}, "track": ")") +
+                    track + "\"}";
+                if (!added) f.run("fx.add", add);
+                f.play(options);
+                f.to(kSecond);
+                if (added)
+                    f.run("fx.add", add);
+                else
+                    f.run("fx.remove", R"({"fx": "fx_1"})");
+                f.settle();
+                f.to(kSecond * 3 / 2);
+                const auto out = f.stop();
+                const auto off = [&](std::int64_t i) {
+                    return std::fabs(double(out.at(std::size_t(i))) -
+                                     2 * wave(double(i) / kSecond));
+                };
+                CHECK(off(kSecond - 1) < 5e-3);  // the master's own latency is heard later
+                CHECK(off(kSecond * 3 / 2 - 1) < 5e-3);
+                float step = 0;
+                for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                    step = std::max(step, std::fabs(out[i] - out[i - 1]));
+                CHECK(step < 0.5 * 1.6 / 144);
+            }
+}
+
+TEST_CASE("a rack comes and goes without a step" * doctest::description("rt")) {
+    // Two modules, each of which plays a constant into the rack's Out.
+    const Steps rack = {
+        {"rack.add", R"({"track": "tr_1"})"},
+        {"module.add", R"({"rack": "rk_1", "type": "affine", "params": {"bias_a": 1}})"},
+        {"module.add", R"({"rack": "rk_1", "type": "affine", "params": {"bias_a": 0.5}})"},
+        {"cable.add", R"({"from": "mo_2.out_a", "to": "mo_1.l"})"},
+        {"cable.add", R"({"from": "mo_3.out_a", "to": "mo_1.l"})"}};
+    struct Edit {
+        const char* name;
+        Steps edit;
+        double from, to;  // times what both modules play
+    };
+    const Edit edits[] = {
+        {"the rack removed", {{"rack.remove", R"({"rack": "rk_1"})"}}, 1, 0},
+        {"brought back", {{"history.undo", "{}"}}, 0, 1},
+        {"its track removed", {{"track.remove", R"({"track": "tr_1"})"}}, 1, 0},
+        {"a cable removed", {{"cable.remove", R"({"cable": "cb_2"})"}}, 1, 2 / 3.},
+        {"a module removed", {{"module.remove", R"({"module": "mo_2"})"}}, 1, 1 / 3.},
+        {"nothing", {{"module.add", R"({"rack": "rk_1", "type": "affine"})"}}, 1, 1},
+    };
+    for (const EngineOptions& options : kExecutors)
+        for (const Edit& edit : edits) {
+            INFO(std::string(edit.name)
+                 << ", anticipative " << options.anticipative << ", workers " << options.workers);
+            Playing f;
+            f.run("track.add", "{}");
+            for (const auto& [name, args] : rack) f.run(name, args);
+            if (edit.from == 0) f.run("rack.remove", R"({"rack": "rk_1"})");
+            f.play(options);
+            f.to(kSecond);
+            for (const auto& [name, args] : edit.edit) f.run(name, args);
+            f.settle();
+            f.to(kSecond * 3 / 2);
+            const auto out = f.stop();
+            const double before = double(out.at(std::size_t(kSecond - 1))),
+                         after = double(out.at(std::size_t(kSecond * 3 / 2 - 1)));
+            const double both = edit.from == 0 ? after : before;
+            REQUIRE(both > 0.1);
+            CHECK(before == doctest::Approx(edit.from * both));
+            CHECK(after == doctest::Approx(edit.to * both));
+            float step = 0;
+            for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                step = std::max(step, std::fabs(out[i] - out[i - 1]));
+            CHECK(step <= both * 1.6 / 144);
+        }
+}
+
+TEST_CASE("a track that becomes live, or is no longer, goes on without a step" *
+          doctest::description("rt")) {
+    // Its input is silent: what is heard of it are its items.
+    struct Edit {
+        const char* name;
+        Steps before, edit;
+        double from, to;
+    };
+    const char* const armed = R"({"track": "tr_1", "armed": true})";
+    const char* const disarmed = R"({"track": "tr_1", "armed": false})";
+    const char* const louder =
+        R"({"track": "tr_1", "plugin": "Test Gain", "patch": {"params": {"gain": -6}}})";
+    const Edit edits[] = {
+        {"armed", {}, {{"track.set", armed}}, 1, 1},
+        {"disarmed", {{"track.set", armed}}, {{"track.set", disarmed}}, 1, 1},
+        {"armed, with an effect", {{"fx.add", louder}}, {{"track.set", armed}}, kHalf, kHalf},
+        {"disarmed, with an effect",
+         {{"fx.add", louder}, {"track.set", armed}},
+         {{"track.set", disarmed}},
+         kHalf,
+         kHalf},
+        {"armed and its item muted",
+         {},
+         {{"batch", R"({"steps": [
+             {"command": "track.set", "args": {"track": "tr_1", "armed": true}},
+             {"command": "item.set", "args": {"item": "it_1", "mute": true}}]})"}},
+         1,
+         0},
+        {"armed and its item heard again",
+         {{"item.set", R"({"item": "it_1", "mute": true})"}},
+         {{"batch", R"({"steps": [
+             {"command": "track.set", "args": {"track": "tr_1", "armed": true}},
+             {"command": "item.set", "args": {"item": "it_1", "mute": false}}]})"}},
+         0,
+         1},
+        {"disarmed and its item muted",
+         {{"track.set", armed}},
+         {{"batch", R"({"steps": [
+             {"command": "track.set", "args": {"track": "tr_1", "armed": false}},
+             {"command": "item.set", "args": {"item": "it_1", "mute": true}}]})"}},
+         1,
+         0},
+        {"disarmed and its item heard again",
+         {{"track.set", armed}, {"item.set", R"({"item": "it_1", "mute": true})"}},
+         {{"batch", R"({"steps": [
+             {"command": "track.set", "args": {"track": "tr_1", "armed": false}},
+             {"command": "item.set", "args": {"item": "it_1", "mute": false}}]})"}},
+         0,
+         1},
+        {"armed, with another playrate, and an effect with latency",
+         {{"fx.add", louder}},
+         {{"batch", R"({"steps": [
+             {"command": "track.set", "args": {"track": "tr_1", "armed": true}},
+             {"command": "transport.playrate.set",
+              "args": {"rate": 1.001, "preserve_pitch": false}}]})"}},
+         kHalf,
+         kHalf},
+        {"armed, with another playrate, and its item muted",
+         {{"fx.add", louder}},
+         {{"batch", R"({"steps": [
+             {"command": "track.set", "args": {"track": "tr_1", "armed": true}},
+             {"command": "item.set", "args": {"item": "it_1", "mute": true}},
+             {"command": "transport.playrate.set",
+              "args": {"rate": 1.001, "preserve_pitch": false}}]})"}},
+         kHalf,
+         0},
+    };
+    for (const EngineOptions& options : kExecutors)
+        for (const Edit& edit : edits) {
+            INFO(std::string(edit.name)
+                 << ", anticipative " << options.anticipative << ", workers " << options.workers);
+            Playing f;
+            f.run("track.add", "{}");
+            f.run("track.set", R"({"track": "tr_1", "record_input": [1], "monitor": "on"})");
+            f.add("tr_1", 0);
+            for (const auto& [name, args] : edit.before) f.run(name, args);
+            f.play(options, 1);
+            f.to(kSecond);
+            for (const auto& [name, args] : edit.edit) f.run(name, args);
+            f.settle();
+            f.to(kSecond * 3 / 2);
+            const auto out = f.stop();
+            const auto off = [&](std::int64_t i, double times) {
+                return std::fabs(double(out.at(std::size_t(i))) -
+                                 times * wave(double(i) / kSecond));
+            };
+            CHECK(off(kSecond - 1, edit.from) < 1e-3);
+            CHECK(off(kSecond * 3 / 2 - 1, edit.to) < 1e-3);
+            float step = 0;
+            for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                step = std::max(step, std::fabs(out[i] - out[i - 1]));
+            CHECK(step < 0.5 * 1.6 / 144);
+        }
+}

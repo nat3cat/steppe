@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../../common/script/decay.h"
 #include "../../../common/script/palette_earth.h"
 #include "../../../common/script/widgets.h"
 
@@ -589,6 +590,24 @@ struct Sundew : Effect {
             listenDelta = listenMode == 2 ? 1.0 : 0.0;
             listenAt = listenLength;
         }
+        last();
+    }
+
+    // How long it sounds on, and how long the cells take to let go.
+    void last() {
+        Decay rings;
+        // The colour's DC blocker, and the key's high-pass while it is heard.
+        if (colourAmount > 0.0) rings.resonance(8.0, 0.0);
+        if (listenMode == 1 && filterOn) rings.resonance(keyHpf, 1.0 / 0.707);
+        setTail(lasting(rings.time(output + (match.on() ? 24.0 : 0.0)) * rate +
+                        (listenMode != 0 || listenAt < listenLength ? listenLength : 0)));
+        // The slow stage's time is min(6 or 12 releases, 8 s). Matching
+        // remembers the level of what came before.
+        const double slow = ch == kOpto   ? min(12.0 * releaseMs, 8000.0)
+                            : ch == kGlue ? min(6.0 * releaseMs, 8000.0)
+                                          : 0.0;
+        const double back = 18.0 * (attack + releaseMs + slow) + 1000.0;
+        setSettling(lasting(0.001 * rate * max(back, match.on() ? 25000.0 : 0.0)));
     }
 
     double syncMs(double tempo, double barBeats) {
@@ -605,6 +624,7 @@ struct Sundew : Effect {
             syncBar = barBeats;
             releaseMs = syncMs(t.tempo > 0.0 ? t.tempo : 120.0, barBeats);
             law.set(ch, threshold, ratioSet, knee, range, attack, releaseMs, rate);
+            last();
         }
         const bool stereoIn = io.channels > 1;
         const bool external = key.index() == 1 && io.sidechainConnected;

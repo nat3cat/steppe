@@ -608,6 +608,8 @@ class EngineApp : public cmd::Host,
                                    const model::EnvTarget& target) override;
     bool stepped(const model::Session& s, const model::EnvTarget& target) override;
     void takeBack(const model::Session& s, const model::EnvTarget& target) override;
+    double shown(double engineSeconds) const override { return transport_.shown(engineSeconds); }
+    bool keepsBeat() const override { return transport_.keepsBeat(); }
     TransportControl transport_{env_, automation_, *this};
     SyncFollower sync_{env_, transport_, *this};
     // TransportControl::Client
@@ -618,6 +620,7 @@ class EngineApp : public cmd::Host,
     void reloadPlan() override { headChanged(); }
     FollowedMaster followedMaster() const override { return sync_.master(); }
     bool stacksTakes() const override { return stackRecordedTakes_; }
+    void writeHeldKnobs() override { edits_.writeHeld(); }
     // commitTakes without the "recording is kept" note on a refusal.
     Result<std::vector<RecordedInfo>> commitTakesNow(const std::vector<RecordedTake>& takes,
                                                      std::string_view label, bool mayStack);
@@ -628,6 +631,7 @@ class EngineApp : public cmd::Host,
     Status replayAllowed() override { return mediaInsideProject(); }
     Status replayFits(const model::Version& source, const model::Session& replayed,
                       const std::map<model::Id, model::Id>& remap) override;
+    std::pair<double, double> moduleSize(const model::RackModule& module) override;
     void headMoved(HeadMove move) override;
     std::atomic<std::uint64_t> projectGeneration_{0};
     cmd::Dispatcher* commands_ = nullptr;

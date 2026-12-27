@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../../common/script/decay.h"
 #include "../../../common/script/history.h"
 #include "../../../common/script/lookahead.h"
 #include "../../../common/script/palette_earth.h"
@@ -334,6 +335,17 @@ struct Sorrel : Effect {
         }
     }
 
+    // Only the key's filters ring, and only while they are listened to. The
+    // gate may close at a quarter of the set speed, after a hit that rang as
+    // long; the readings look back over ten seconds.
+    void last() {
+        Decay rings;
+        if (hpOn) rings.resonance(keyHpf, 1.0 / 0.707);
+        if (lpOn) rings.resonance(keyLpf, 1.0 / 0.707);
+        setTail(listenMode == 1 ? lasting(rings.time() * rate) : 0);
+        setSettling(lasting(rate * max(11.0, 0.001 * (hold + 8.0 * release) + 3.0)));
+    }
+
     void snapListen() {
         listenKey = listenMode == 1 ? 1.0 : 0.0;
         listenDelta = listenMode == 2 ? 1.0 : 0.0;
@@ -344,6 +356,7 @@ struct Sorrel : Effect {
 
     void update() {
         settings();
+        last();
         if (unplayed) {
             snapListen();
             gainDb = closedDb;

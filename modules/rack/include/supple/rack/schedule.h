@@ -68,6 +68,9 @@ struct Patch {
         bool param = false;        // into a parameter, else an input
         int index = 0;             // the parameter's or the input's
         double amount = 1.0;       // a parameter's: at a value of 1, its modulation unit
+        // Into something that a host module moves itself: `index` is what it reads it by
+        // (HostContext::own).
+        bool own = false;
     };
     std::vector<Module> modules;
     std::vector<Cable> cables;
@@ -121,6 +124,8 @@ class Schedule {
     // channel c's frames at outputs(m, o) + c * kGrid.
     const double* output(int module, int output) const;
     int outputChannels(int module, int output) const;
+    // HostContext::own, at a frame of the grid block that `module` is run in.
+    double own(int module, int index, int frame, int channel) const SUPPLE_RT;
 
   private:
     Schedule() = default;
@@ -169,6 +174,7 @@ class Schedule {
         std::vector<InputPlan> inputs;
         std::vector<double> automated;             // NaN reads the knob
         std::vector<ParamPlan> params;             // only for modules with parameter cables
+        std::vector<Source> own;                   // by Patch::Cable::index; cable < 0: none
         std::vector<std::vector<double>> outputs;  // kPortFrames each
         std::vector<int> channels;                 // per output
         std::vector<int> lastChannels;             // zeroed last block

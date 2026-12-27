@@ -277,11 +277,36 @@ void PluginEdits::service() {
     wakeWhenHeard();
 }
 
+void PluginEdits::writeHeld() {
+    if (history_.open()) return;
+    takeReports();
+    follow();
+    for (auto& [param, movement] : movements_) {
+        if (movement.recording.empty()) continue;
+        apply(param, movement);
+        movement.recording.clear();
+    }
+}
+
+void PluginEdits::headJumped() {
+    dropPending();
+    source_ = source();
+}
+
 void PluginEdits::takeReports() {
     PluginOutputs taken = take();
     const Source now = source();
     if (now != source_) {
+        // An edit of something else leaves the hand on its knob, and what it moved was heard.
+        std::map<Param, Movement> held;
+        if (now.epoch == source_.epoch)
+            for (auto it = movements_.begin(); it != movements_.end();) {
+                const auto next = std::next(it);
+                if (it->second.begun) held.insert(movements_.extract(it));
+                it = next;
+            }
         dropPending();
+        movements_ = std::move(held);
         source_ = now;
     }
     // A count can grow before the FX it belongs to is named. Then all of them are read again; the
@@ -529,8 +554,9 @@ Status PluginEdits::commit(const Param& param, const Movement& movement, bool to
     const model::Session before = history_.head();
     const model::FxInstance* fx = before.fx.find(id);
     host::Instance* instance = pool.find(id);
-    if (!movement.latest || !fx || model::frozenOwner(before, id) || !instance ||
-        instance->failed())
+    // Frozen, its racks' plug-ins are locked too.
+    if (!movement.latest || !fx || model::frozenOwner(before, id) ||
+        model::frozenRackHome(before, id) || !instance || instance->failed())
         return okStatus();
     const auto found = address(*instance, number);
     if (!found) return found.error();
@@ -597,7 +623,7 @@ Status PluginEdits::commit(const Param& param, const Movement& movement, bool to
                 automation_.setLevel(e.id, inUnit(*value));
     if (const Engine* engine = host_.engine(); engine && writes) {
         const auto secondsAt = [&](std::int64_t sample) {
-            return static_cast<double>(sample) / engine->config().sampleRate;
+            return client_.shown(static_cast<double>(sample) / engine->config().sampleRate);
         };
         for (const auto& output : movement.recording) {
             const auto recorded = unmodulated(output.event.value);

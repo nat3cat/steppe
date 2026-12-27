@@ -47,7 +47,8 @@ set(SUPPLE_PATCHES_clap-wrapper
     clap-wrapper-vst3-tail-on-main.patch clap-wrapper-vst3-note-capacity.patch
     clap-wrapper-vst3-linux-exit.patch
     clap-wrapper-auv2-state-errors.patch clap-wrapper-auv2-bypass-sync.patch
-    clap-wrapper-auv2-rescan-race.patch clap-wrapper-auv2-notify-on-main.patch)
+    clap-wrapper-auv2-rescan-race.patch clap-wrapper-auv2-notify-on-main.patch
+    clap-wrapper-auv2-tail.patch)
 set(SUPPLE_PATCHES_pugl pugl-win-module-class.patch pugl-mac-drop-location.patch pugl-reject-offer.patch)
 set(SUPPLE_PATCHES_nanovg_metal nanovg_metal-empty-frame.patch)
 

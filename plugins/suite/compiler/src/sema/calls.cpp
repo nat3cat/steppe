@@ -302,7 +302,7 @@ void Sema::callPluginMethod(CallExpr* c, const std::string& name) {
         error(c->loc, "script.plugin.module", name + "() belongs to modules",
               "a plugin reads transport from io.transport and seeds its own Random");
     if (kind == PluginKind::Module &&
-        (method->instrument || name == "setLatency" || name == "setTail"))
+        (method->instrument || name == "setLatency" || name == "setTail" || name == "setSettling"))
         error(c->loc,
               method->instrument     ? "script.module.voice"
               : name == "setLatency" ? "script.module.latency"

@@ -423,7 +423,7 @@ TEST_CASE("a VST3 reset ends the notes the host delivered") {
 
 TEST_CASE("scan finds the fixtures with their capabilities") {
     auto list = requireValue(scan(std::span<const std::filesystem::path>(&kFixture, 1)));
-    REQUIRE(list.size() == 37);
+    REQUIRE(list.size() == 39);
     const auto gain = find("com.suppleaudio.test.gain");
     CHECK_FALSE(gain.instrument);
     CHECK(gain.semantic);
@@ -672,6 +672,10 @@ TEST_CASE("lifecycle: refused start_processing blocks process(); tail is reporte
     REQUIRE(p.loadState(refuse));
     CHECK(p.reportsTail());
     CHECK(p.tail() == 1000);
+    const std::uint8_t endless[4] = {1, 0xff, 0xff, 0xff};  // INT32_MAX
+    REQUIRE(p.loadState(endless));
+    CHECK(p.tail() == UINT32_MAX);
+    REQUIRE(p.loadState(refuse));
     REQUIRE(p.activate(48000, 1, 256));
     CHECK_FALSE(p.startProcessing());
     Buffers buf(32);

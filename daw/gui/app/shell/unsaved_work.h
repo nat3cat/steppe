@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 // What the open project would lose if another took its place
 // (docs/specs/gui-dialogs.md#leaving-a-project): changes since it was saved, a save
-// under way, a recording, the launcher's take and music code not written as a take.
+// under way, a recording, automation being written, the launcher's take and music code not written
+// as a take.
 // FileActions asks about it before a project goes.
 #pragma once
 
@@ -38,7 +39,7 @@ class UnsavedWork {
     void markNew();
     // Nothing to lose and nothing under way.
     bool idle() const;
-    // Ends a recording through Stop and the launcher's capture through its
+    // Ends a recording and an automation pass through Stop and the launcher's capture through its
     // commit (CaptureControl::finalize): what they hold is in the project
     // then, or named by the question. False when Stop was refused.
     bool finish();
@@ -61,7 +62,7 @@ class UnsavedWork {
     std::string describe(const State& state) const;
 
   private:
-    bool recording() const;
+    bool writing() const;  // a recording or a pass of automation, which Stop would keep
 
     UiCommands& commands_;
     engine::EngineApp& app_;

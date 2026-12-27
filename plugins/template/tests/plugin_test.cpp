@@ -1192,6 +1192,64 @@ TEST(a_tail_that_changes_while_active_is_announced) {
     CHECK(i.host.tailChanges.load() >= 1);
 }
 
+TEST(a_plugin_with_nothing_left_to_do_lets_the_host_stop) {
+    if (!test::info().audioOutput()) return;
+    Instance i;
+    i.activate();
+    const auto* tail = static_cast<const clap_plugin_tail_t*>(i.plugin->get_extension(i.plugin, CLAP_EXT_TAIL));
+    Audio a(i.channels());
+    OutEvents out;
+    const auto fill = [&](float sample) {
+        for (auto& c : a.data) std::fill(c.begin(), c.end(), sample);
+    };
+    const auto rest = [&] {
+        for (uint32_t frames = 0; frames < 48000 * 60; frames += a.process.frames_count) {
+            fill(0.0f);
+            const clap_process_status status = a.run(i.plugin, noEvents(), &out);
+            if (status == CLAP_PROCESS_SLEEP) return static_cast<int64_t>(frames);
+            CHECK(status == CLAP_PROCESS_CONTINUE);
+        }
+        return int64_t{-1};
+    };
+    CHECK(rest() >= 0);
+    if (test::info().audioInput()) {
+        fill(0.5f);
+        CHECK(a.run(i.plugin, noEvents(), &out) == CLAP_PROCESS_CONTINUE);
+        CHECK(rest() + a.process.frames_count >= tail->get(i.plugin));
+    }
+    for (size_t k = 0; k < test::params().count(); ++k) {
+        const ParamDef& p = test::params().at(k);
+        if (p.is(pflag::kBypass) || p.isOutput() || p.is(pflag::kRestart)) continue;
+        InEvents in;
+        in.add(0, p.id, fromNormalized(p, 0.7));
+        fill(0.0f);
+        CHECK(a.run(i.plugin, &in.list, &out) == CLAP_PROCESS_CONTINUE);
+        CHECK(rest() >= 0);
+        break;
+    }
+    if (!test::info().takesNotes()) return;
+    clap_event_note_t on{};
+    on.header.size = sizeof(on);
+    on.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+    on.header.type = CLAP_EVENT_NOTE_ON;
+    on.note_id = 1;
+    on.key = 60;
+    on.velocity = 1.0;
+    const auto run = [&] {
+        clap_input_events_t one{&on, [](const clap_input_events_t*) -> uint32_t { return 1; },
+                                [](const clap_input_events_t* l, uint32_t) -> const clap_event_header_t* {
+                                    return &static_cast<const clap_event_note_t*>(l->ctx)->header;
+                                }};
+        fill(0.0f);
+        return a.run(i.plugin, &one, &out);
+    };
+    CHECK(run() == CLAP_PROCESS_CONTINUE);
+    CHECK(rest() < 0);  // a held note sounds on for as long as it is held
+    on.header.type = CLAP_EVENT_NOTE_OFF;
+    CHECK(run() == CLAP_PROCESS_CONTINUE);
+    CHECK(rest() >= 0);
+}
+
 TEST(a_product_with_note_input_ends_every_note_it_was_given) {
     if (!test::info().takesNotes()) return;
     Instance i;

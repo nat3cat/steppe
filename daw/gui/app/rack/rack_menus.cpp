@@ -164,9 +164,21 @@ void RackWindow::moduleMenu(model::Id module, ui::Point at) {
     if (m->fx) addPluginItems(items, module, *m, one);
     items.push_back(
         {.label = "Rename…", .run = [this, module] { rename(module); }, .enabled = one});
+    const model::FxInstance* plugin = m->fx ? app_.head().fx.find(*m->fx) : nullptr;
+    const bool bypassed = m->bypass || (plugin && plugin->bypass);
     items.push_back({.label = "Bypass",
-                     .run = [this, selected, on = !m->bypass] { bypass(selected, on); },
-                     .checked = m->bypass});
+                     .run = [this, selected, on = !bypassed] { bypass(selected, on); },
+                     .checked = bypassed});
+    if (plugin && plugin->offline)
+        items.push_back({.label = "Offline",
+                         .run =
+                             [this, fx = *m->fx] {
+                                 if (exec("fx.set", json::Value::object(
+                                                        {{"fx", fx.str()}, {"offline", false}})))
+                                     refresh();
+                             },
+                         .enabled = one,
+                         .checked = true});
     items.push_back({.label = "Copy", .shortcut = "Ctrl+C", .run = [this] { copySelected(); }});
     items.push_back({.label = "Cut", .shortcut = "Ctrl+X", .run = [this] { cutSelected(); }});
     items.push_back(
@@ -268,9 +280,16 @@ void RackWindow::addPluginItems(std::vector<ui::MenuItem>& items, model::Id modu
 
 void RackWindow::bypass(const std::set<model::Id>& modules, bool on) {
     const Status done = commands_.tryTransact("Bypass", [&]() -> Status {
-        for (model::Id id : modules)
+        for (model::Id id : modules) {
             SUPPLE_TRY(commands_.tryRun(
                 "module.set", json::Value::object({{"module", id.str()}, {"bypass", on}})));
+            // Its plug-in has one too, which fx.set moves.
+            const model::RackModule* m = app_.head().modules.find(id);
+            const model::FxInstance* fx = m && m->fx ? app_.head().fx.find(*m->fx) : nullptr;
+            if (!on && fx && fx->bypass)
+                SUPPLE_TRY(commands_.tryRun(
+                    "fx.set", json::Value::object({{"fx", m->fx->str()}, {"bypass", false}})));
+        }
         return {};
     });
     if (!done) report(done.error());

@@ -10,9 +10,13 @@ const host::PluginPorts& PluginPortsCache::of(model::Id fx) {
     Probed& probed = probed_[fx];
     if (!model) {
         probed = {};
-    } else if (probed.plugin != model->plugin.id) {
+        return probed.ports;
+    }
+    const std::uint64_t loads = app_.plugins().overridesVersion();
+    if (probed.plugin != model->plugin.id || (probed.without && *probed.without != loads)) {
         const auto ports = app_.fx().ports(fx, *model);
-        probed = {model->plugin.id, ports ? *ports : host::PluginPorts{}};
+        probed = {model->plugin.id, ports ? std::nullopt : std::optional(loads),
+                  ports ? *ports : host::PluginPorts{}};
     }
     return probed.ports;
 }

@@ -162,6 +162,24 @@ Status EditHistory::replayable(const cmd::Registry& registry, const model::Invoc
     return okStatus();
 }
 
+Status EditHistory::unrecorded(std::string_view what) const {
+    if (!merged()) return okStatus();
+    return Error(std::string(model::kTakeResult), std::string(what) + " is not recorded");
+}
+
+namespace {
+// Whether a command of a branch's step failed for something that says nothing against the step:
+// it needs a module type or a plug-in that is not installed, which the branch has all the same, or
+// an older build did what is refused by now.
+bool failsOnlyHere(const model::RecordedTxn& step, std::string_view code) {
+    if (code == "rack.unknown_type" || code == "plugin.unknown" || code == "fx.unknown_plugin" ||
+        code == "chain.plugin_missing")
+        return true;
+    // Before 2.30 a send kept channels that its new destination does not have.
+    return code == "route.channels" && !model::racksAsNow(step.minor);
+}
+}  // namespace
+
 Result<model::Replayed> EditHistory::replay(const cmd::Registry& registry,
                                             const model::Session& base,
                                             const model::RecordedTxn& recorded,
@@ -197,6 +215,7 @@ Result<model::Replayed> EditHistory::replay(const cmd::Registry& registry,
             if (!done) {
                 Error e = std::move(done).error();
                 e.message = step.command + ": " + e.message;
+                if (merged() && failsOnlyHere(recorded, e.code)) e.code = model::kTakeResult;
                 return e;
             }
         }
@@ -217,6 +236,11 @@ model::MergeOutcome EditHistory::merge(const cmd::Registry& registry, std::strin
                                        std::string_view into) {
     const bool current = store_->branch() == into;
     std::vector<fs::path> created;
+    const auto removeCreated = [&] {  // files, then the folders made for them, deepest first
+        std::error_code ec;
+        for (auto it = created.rbegin(); it != created.rend(); ++it) fs::remove(*it, ec);
+        created.clear();
+    };
     created_ = &created;
     auto outcome = store_->merge(
         from, into,
@@ -230,11 +254,10 @@ model::MergeOutcome EditHistory::merge(const cmd::Registry& registry, std::strin
         [&](const model::Version& source, const model::Session& replayed,
             const std::map<model::Id, model::Id>& remap) {
             return client_.replayFits(source, replayed, remap);
-        });
+        },
+        removeCreated, [&](const model::RackModule& module) { return client_.moduleSize(module); });
     created_ = nullptr;
-    std::error_code ec;
-    if (!outcome.conflicts.empty())  // files, then the folders made for them, deepest first
-        for (auto it = created.rbegin(); it != created.rend(); ++it) fs::remove(*it, ec);
+    if (!outcome.conflicts.empty()) removeCreated();
     if (outcome.conflicts.empty() && !outcome.upToDate && current)
         client_.headMoved(HeadMove::Merge);
     return outcome;

@@ -158,7 +158,6 @@ bool Engine::launchesUnlogged() const { return impl_->launcher().unlogged(); }
 void Engine::markCaptureCommitted(std::uint64_t version) {
     impl_->launcher().capture().committed(version);
 }
-bool Engine::launchCaptureRunning() const { return impl_->launcher().capture().running(); }
 bool Engine::launchCaptureEnding() const { return impl_->launcher().capture().ending(); }
 std::uint32_t Engine::outputLatency() const { return impl_->outputLatency(); }
 void Engine::setMidiPreferences(MidiPortPreferences inputs, MidiPortPreferences outputs) {

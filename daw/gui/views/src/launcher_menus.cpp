@@ -129,10 +129,10 @@ void LauncherPane::openClipMenu(model::Id clip, ui::Point p) {
                              view_.launcherCallbacks().takeFx(take);
                          }});
     items.push_back({.label = "Delete", .run = [this] {
-                         const std::vector<model::Id> clips = view_.selection().clips();
+                         const std::vector<model::Id> gone = view_.selection().clips();
                          view_.selectClips({});
                          if (view_.launcherCallbacks().remove)
-                             view_.launcherCallbacks().remove(clips);
+                             view_.launcherCallbacks().remove(gone);
                      }});
     ui::openMenu(*this, "launcher.clip.menu", std::move(items), at(p));
 }

@@ -221,8 +221,8 @@ and the side panel at the right (`daw/gui/app/shell/workspace.h`).
 the main one, with a tree, focus and popups of their own.
 
 - They are made when first opened and kept while hidden. A hidden one draws nothing.
-- Escape closes a popup or ends a gesture first, then the window. Closing one never
-  quits the app.
+- Escape closes a popup, ends a gesture or takes back a value half typed first, then
+  the window. Closing one never quits the app.
 - A key they don't use goes to the app's keymap, so shortcuts work in all of them.
 - A popup brings its window forward only when another window of this app has the
   keyboard. The app never takes it from another program, and a window that has it
@@ -249,8 +249,9 @@ the main one, with a tree, focus and popups of their own.
   true.
 - **The metronome's button** turns the click on and off; its right click opens the click's
   level, -60 to +6 dB. The level is a preference and holds for every project.
-- With an envelope on the playrate, the knob shows the rate that is heard, not the
-  curve's value, which can already be ahead.
+- With an envelope on the playrate, the knob shows the rate that is heard while the song
+  plays, not the curve's value, which can already be ahead. While it stands, the knob
+  shows the curve's value at the playhead.
 - **External sync** shows EXT over the tempo that is heard, for MIDI clock the
   master's: green while locked, the accent while it looks for the signal, red without
   one. The bar goes on refreshing while stopped, since the master changes then too. Its menu and dialog are

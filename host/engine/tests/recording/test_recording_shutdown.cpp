@@ -18,6 +18,7 @@
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/base/main_thread_wake.h"
+#include "supple/base/sleep.h"
 #include "supple/engine/app.h"
 #include "supple/model/schemas.h"
 
@@ -452,17 +453,14 @@ TEST_CASE("MIDI sends: armed destinations record internal MIDI without a device 
 }
 
 namespace {
-// Polls a recording's MIDI journal until it holds `events` events (the
-// writer thread appends every few milliseconds), as a crash would find it.
-std::optional<detail::MidiCapture> journalWith(const fs::path& file, std::size_t events) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    for (;;) {
+// A recording's MIDI journal, as a crash would find it once the writer thread has written `events`
+// events and that `captured` frames were captured, which it says after them.
+detail::MidiCapture journalWith(const fs::path& file, std::size_t events,
+                                std::int64_t captured = 0) {
+    for (;; supple::sleepFor(std::chrono::milliseconds(2)))
         if (auto c = detail::readMidiJournal(file, file.parent_path());
-            c && c->events.size() >= events)
+            c && c->events.size() >= events && c->captured >= captured)
             return *c;
-        if (std::chrono::steady_clock::now() > deadline) return std::nullopt;
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
 }
 
 void sameTake(const RecordedTake& a, const RecordedTake& b) {
@@ -531,9 +529,7 @@ TEST_CASE("a MIDI take's journal places what stopping would commit, written off 
     recorder.capture(nullptr, 0, 256, 1000);  // the loop wrapped
     recorder.captureMidi(second, 0, 256);
     const std::size_t events = 5 + (routed ? 1 : 0);
-    const auto crashed = journalWith(target.file, events);
-    REQUIRE(crashed);
-    const RecordedTake recovered = detail::placeMidi(*crashed);
+    const RecordedTake recovered = detail::placeMidi(journalWith(target.file, events, 512));
     const auto takes = recorder.finish();
     REQUIRE(takes.size() == 1);
     const RecordedTake& stopped = takes.front();
@@ -578,15 +574,14 @@ TEST_CASE("what followed another machine is placed alike by a stop, its journals
             played.push_back(song(at + 7 - kLatency));
         }
     }
-    const auto crashed = journalWith(midi.file, played.size());
-    REQUIRE(crashed);
+    const auto crashed = journalWith(midi.file, played.size(), 120000);
     RecordingErrorTestAccess::passes(recorder);
     const auto prefix = requireValue(detail::readAudioJournal(audio.file, root.path));
     const auto takes = recorder.finish();
     REQUIRE(takes.size() == 2);
     const RecordedTake& notes = takes[0];
     const RecordedTake& sound = takes[1];
-    sameTake(detail::placeMidi(*crashed), notes);
+    sameTake(detail::placeMidi(crashed), notes);
     REQUIRE(notes.midi.size() == played.size());
     for (std::size_t i = 0; i < played.size(); ++i)
         CHECK(std::abs(double(notes.midi[i].timeline) - played[i]) <= 13);  // 0.25 ms and a half
@@ -772,7 +767,7 @@ TEST_CASE("a MIDI take a crash interrupted comes back from its journal, and goes
     backend.run(4);
     const fs::path journal = app.recordDir() / "Keys-1.midi.jsonl";
     // As a crash would find it: written while recording, never finished.
-    REQUIRE(journalWith(journal, 2));
+    (void)journalWith(journal, 2);
     const std::string crashed = *readTextFile(journal);
     CHECK(app.recoverable().empty());  // recording now: not a leftover
     call("transport.stop", "{}");
@@ -862,7 +857,7 @@ TEST_CASE("a recording keeps its project's folder: no save as into another while
         REQUIRE(call("transport.record", "{}"));
         backend.run(4);
         const fs::path journal = app.recordDir() / "Keys-1.midi.jsonl";
-        REQUIRE(journalWith(journal, 2));
+        (void)journalWith(journal, 2);
         auto refused =
             requireError(call("project.save", R"({"path":")" + second.generic_string() + R"("})"));
         CHECK(refused.code == "project.recording");

@@ -253,7 +253,7 @@ void TcpPanel::Row::buildName() {
         if (target && target == track_ && text != renameFrom_) set("name", text);
     };
     // A click anywhere else ends the rename and keeps the edit.
-    rename_->onBlur = [this](const std::string& text) {
+    rename_->onBlur = [this](const std::string& text, bool) {
         if (renaming_) rename_->onSubmit(text);
     };
     rename_->onCancel = [this] { endRename(); };

@@ -21,12 +21,15 @@
 //     state decides (see MidiState).
 //   com.suppleaudio.test.edge  — stereo pass-through for host edge cases. Its
 //     4-byte state is a configuration: byte 0 = refuse start_processing,
-//     bytes 1..3 = reported tail in samples (little endian; mode 20: twice
-//     that once it has processed a block). Loading state
+//     bytes 1..3 = reported tail in samples (little endian; all ones: endless,
+//     as the least value CLAP reads so; mode 20: twice that once it has
+//     processed a block). Loading state
 //     calls request_flush; param 7 ("Flushes") reads back how many times
 //     params.flush has been called. Byte 0 = 49: stereo delay, bytes 1..3 =
 //     latency in frames. Byte 0 = 50: an underflow probe, out = (in · 2^-100) · 2^100, exact for
 //     |in| >= 2^-26 and zero below it when process() runs with FTZ/DAZ (ADR-0012).
+//     Byte 0 = 46: left out = an eighth of where in the song it is told to be, in seconds, going
+//     on from the block's start at the tempo's rate to 120.
 //   com.suppleaudio.test.mono-tremolo, mono-split, mono-sum, quad-out, surround,
 //     meter, remote  — the tremolo on other port widths: mono in/out, mono
 //     in/stereo out, stereo in/mono out, a four-channel output, six channels
@@ -34,6 +37,9 @@
 //   com.suppleaudio.test.keymix, legacy-keymix, surround-keymix  — out = in + key, and twice in
 //     while nothing keys it: a stereo one with more ports beside, one that cannot be told whether
 //     it is keyed (it hears a silent key), and one with six channels of each (see KeyMix).
+//   com.suppleaudio.test.wide  — an instrument with 300 parameters, each of which can be modulated
+//     for a voice alone. Left: what modulates them, each amount times its parameter's number and
+//     1e-5. Right: the same of the amounts that the held notes have themselves.
 #include <clap/clap.h>
 
 #include "shared_page.h"
@@ -207,6 +213,20 @@ const clap_plugin_descriptor_t* rawGainDescriptor() {
         auto value = *gainDescriptor();
         value.id = "com.suppleaudio.test.raw-gain";
         value.name = "Test Raw Gain";
+        return value;
+    }();
+    return &descriptor;
+}
+
+// The gain as an instrument that sound goes into, as a vocoder is.
+const clap_plugin_descriptor_t* heardGainDescriptor() {
+    static const char* features[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_STEREO,
+                                     nullptr};
+    static const auto descriptor = [] {
+        auto value = *gainDescriptor();
+        value.id = "com.suppleaudio.test.heard-gain";
+        value.name = "Test Heard Gain";
+        value.features = features;
         return value;
     }();
     return &descriptor;
@@ -921,6 +941,10 @@ struct Edge {
     std::atomic<double> editorValue{0};
     std::vector<std::array<float, 2>> delay;
     std::size_t delayPos = 0;
+    double sampleRate = 48000;
+    // Mode 21 rings on for a few hundred frames and says to call it until it is quiet, mode 22
+    // echoes what it heard after its tail and says to call it for as long.
+    std::array<float, 2> ring{};
     clap_id timers[2] = {CLAP_INVALID_ID, CLAP_INVALID_ID};
     // A display-free editor (gap log #39): it records the parent window it is
     // given (read back as parameter 8) and asks for a resize when shown.
@@ -1104,6 +1128,7 @@ uint32_t CLAP_ABI edgeTail(const clap_plugin_t* pl) {
     const auto tail = static_cast<uint32_t>(c[1].load()) |
                       (static_cast<uint32_t>(c[2].load()) << 8) |
                       (static_cast<uint32_t>(c[3].load()) << 16);
+    if (tail == 0xffffff) return INT32_MAX;
     // Mode 20: a tail learned while processing (a delay hearing the tempo).
     return c[0] == 49 ? 0 : c[0] == 20 && E(pl)->processCalls > 0 ? 2 * tail : tail;
 }
@@ -1361,9 +1386,15 @@ const void* CLAP_ABI edgeExt(const clap_plugin_t* pl, const char* id) {
     if (!std::strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &kGainPorts;
     return nullptr;
 }
-bool CLAP_ABI edgeActivate(const clap_plugin_t* pl, double, uint32_t, uint32_t) {
+bool CLAP_ABI edgeActivate(const clap_plugin_t* pl, double rate, uint32_t, uint32_t) {
+    E(pl)->sampleRate = rate;
     if (E(pl)->config[0] == 49) {
         E(pl)->delay.assign(edgeLatency(pl), {});
+        E(pl)->delayPos = 0;
+    }
+    E(pl)->ring = {};
+    if (E(pl)->config[0] == 22) {
+        E(pl)->delay.assign(edgeTail(pl), {});
         E(pl)->delayPos = 0;
     }
     return ++E(pl)->activations == 1 || E(pl)->config[0] != 5;
@@ -1379,7 +1410,7 @@ bool CLAP_ABI edgeStart(const clap_plugin_t* pl) {
 void CLAP_ABI edgeStop(const clap_plugin_t* pl) { E(pl)->processing = false; }
 clap_process_status CLAP_ABI edgeProcess(const clap_plugin_t* pl, const clap_process_t* p) {
     const auto calls = ++E(pl)->processCalls;
-    if (!E(pl)->delay.empty()) {
+    if (!E(pl)->delay.empty() && E(pl)->config[0] != 22) {
         auto& e = *E(pl);
         for (uint32_t i = 0; i < p->frames_count; ++i) {
             for (uint32_t c = 0; c < 2; ++c) {
@@ -1420,7 +1451,9 @@ clap_process_status CLAP_ABI edgeProcess(const clap_plugin_t* pl, const clap_pro
         param.header.size = sizeof(param);
         p->out_events->try_push(p->out_events, &param.header);
     }
-    if (E(pl)->config[0] == 11) param.value = calls;
+    const bool rests = E(pl)->config[0] == 11 || E(pl)->config[0] == 21 || E(pl)->config[0] == 22;
+    if (rests) param.value = calls;
+    if (E(pl)->config[0] == 23) param.value = double(p->steady_time);
     if (E(pl)->config[0] == 13) {
         param.note_id = 4;
         param.port_index = 1;
@@ -1462,6 +1495,22 @@ clap_process_status CLAP_ABI edgeProcess(const clap_plugin_t* pl, const clap_pro
     // the output shows this thread's FP environment in normal-range audio.
     const bool probe = E(pl)->config[0] == 50;
     const bool tempoProbe = E(pl)->config[0] == 48;
+    const bool placeProbe = E(pl)->config[0] == 46 && p->transport;
+    if (E(pl)->config[0] == 21 || E(pl)->config[0] == 22) {
+        auto& e = *E(pl);
+        for (uint32_t i = 0; i < p->frames_count; ++i) {
+            for (uint32_t c = 0; c < 2; ++c) {
+                const float x = p->audio_inputs[0].data32[c][i];
+                float& y = p->audio_outputs[0].data32[c][i];
+                if (e.config[0] == 21)
+                    y = e.ring[c] = x + .95f * e.ring[c];
+                else
+                    y = x + std::exchange(e.delay[e.delayPos][c], x);
+            }
+            if (e.config[0] == 22) e.delayPos = (e.delayPos + 1) % e.delay.size();
+        }
+        return e.config[0] == 21 ? CLAP_PROCESS_CONTINUE_IF_NOT_QUIET : CLAP_PROCESS_TAIL;
+    }
     for (uint32_t c = 0; c < 2; ++c)
         for (uint32_t i = 0; i < p->frames_count; ++i) {
             const float x = p->audio_inputs[0].data32[c][i];
@@ -1470,6 +1519,11 @@ clap_process_status CLAP_ABI edgeProcess(const clap_plugin_t* pl, const clap_pro
                 : probe    ? x * 0x1p-100f * 0x1p100f
                            : x;
         }
+    if (placeProbe)
+        for (uint32_t i = 0; i < p->frames_count; ++i)
+            p->audio_outputs[0].data32[0][i] = static_cast<float>(
+                .125 * (double(p->transport->song_pos_seconds) / double(CLAP_SECTIME_FACTOR) +
+                        i * p->transport->tempo / 120 / E(pl)->sampleRate));
     return E(pl)->config[0] == 11 ? CLAP_PROCESS_SLEEP : CLAP_PROCESS_CONTINUE;
 }
 
@@ -2088,6 +2142,115 @@ clap_process_status CLAP_ABI voiceSineProcess(const clap_plugin_t* pl, const cla
     return CLAP_PROCESS_CONTINUE;
 }
 
+// --- wide (many parameters) ---------------------------------------------------------------
+
+const clap_plugin_descriptor_t* wideDescriptor() {
+    static const char* features[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, nullptr};
+    static const clap_plugin_descriptor_t d = {
+        CLAP_VERSION_INIT, "com.suppleaudio.test.wide", "Test Wide", "Supple Audio", "", "", "",
+        "0.1.0",           "Parameters by the hundred", features};
+    return &d;
+}
+struct Wide {
+    static constexpr uint32_t kParams = 300;
+    // Not in order, and not one after another.
+    static clap_id idOf(uint32_t index) { return 9000 - 7 * index; }
+    struct Note {
+        bool on = false;
+        int32_t id = -1;
+        int key = 0;
+        std::array<double, kParams> amounts{};
+    };
+    clap_plugin_t plugin{};
+    const clap_host_t* host = nullptr;
+    std::array<double, kParams> amounts{};
+    std::array<Note, 32> notes{};
+    void hear(const clap_event_header_t* h) {
+        if (h->space_id != CLAP_CORE_EVENT_SPACE_ID) return;
+        if (h->type == CLAP_EVENT_NOTE_ON || h->type == CLAP_EVENT_NOTE_OFF) {
+            const auto* e = reinterpret_cast<const clap_event_note_t*>(h);
+            const bool on = h->type == CLAP_EVENT_NOTE_ON;
+            for (auto& n : notes)
+                if (on ? !n.on
+                       : n.on && n.key == e->key && (e->note_id < 0 || n.id == e->note_id)) {
+                    n = {};
+                    n.on = on;
+                    n.id = e->note_id;
+                    n.key = e->key;
+                    if (on) return;
+                }
+        } else if (h->type == CLAP_EVENT_PARAM_MOD) {
+            const auto* e = reinterpret_cast<const clap_event_param_mod_t*>(h);
+            const uint32_t index = (9000 - e->param_id) / 7;
+            if (index >= kParams) return;
+            if (e->note_id < 0) {
+                amounts[index] = e->amount;
+                return;
+            }
+            for (auto& n : notes)
+                if (n.on && n.id == e->note_id) n.amounts[index] = e->amount;
+        }
+    }
+    static double sum(const std::array<double, kParams>& of) {
+        double y = 0;
+        for (uint32_t k = 0; k < kParams; ++k) y += of[k] * (k + 1) * 1e-5;
+        return y;
+    }
+};
+Wide* W(const clap_plugin_t* p) { return static_cast<Wide*>(p->plugin_data); }
+bool CLAP_ABI wideParamInfo(const clap_plugin_t*, uint32_t index, clap_param_info_t* info) {
+    if (index >= Wide::kParams) return false;
+    std::memset(info, 0, sizeof(*info));
+    info->id = Wide::idOf(index);
+    info->flags = CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_MODULATABLE |
+                  CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID;
+    std::snprintf(info->name, sizeof(info->name), "Lane %u", index + 1);
+    info->min_value = 0;
+    info->max_value = 1;
+    return true;
+}
+const clap_plugin_params_t kWideParams = {[](const clap_plugin_t*) { return Wide::kParams; },
+                                          wideParamInfo,
+                                          [](const clap_plugin_t*, clap_id id, double* out) {
+                                              *out = 0;
+                                              return (9000 - id) / 7 < Wide::kParams;
+                                          },
+                                          voiceSineValueToText,
+                                          voiceSineTextToValue,
+                                          voiceSineFlush};
+const void* CLAP_ABI wideExt(const clap_plugin_t* p, const char* id) {
+    return !std::strcmp(id, CLAP_EXT_PARAMS) ? &kWideParams : voiceSineExt(p, id);
+}
+void CLAP_ABI wideReset(const clap_plugin_t* p) {
+    W(p)->amounts = {};
+    W(p)->notes = {};
+}
+bool CLAP_ABI wideActivate(const clap_plugin_t* p, double, uint32_t, uint32_t) {
+    wideReset(p);
+    return true;
+}
+clap_process_status CLAP_ABI wideProcess(const clap_plugin_t* p, const clap_process_t* pr) {
+    uint32_t next = 0;
+    const uint32_t events = pr->in_events->size(pr->in_events);
+    double left = 0, right = 0;
+    for (uint32_t i = 0; i < pr->frames_count; ++i) {
+        bool heard = i == 0;
+        for (; next < events && pr->in_events->get(pr->in_events, next)->time <= i; ++next) {
+            W(p)->hear(pr->in_events->get(pr->in_events, next));
+            heard = true;
+        }
+        if (heard) {
+            left = Wide::sum(W(p)->amounts);
+            right = 0;
+            for (const auto& n : W(p)->notes)
+                if (n.on) right += Wide::sum(n.amounts);
+        }
+        pr->audio_outputs[0].data32[0][i] = static_cast<float>(left);
+        pr->audio_outputs[0].data32[1][i] = static_cast<float>(right);
+    }
+    return CLAP_PROCESS_CONTINUE;
+}
+
 // --- note echo (plug-in note and MIDI output) --------------------------------------
 // A note effect with one input and one output note port and no audio ports
 // (its block outputs are cleared). Each input note below key 100 comes out a
@@ -2686,7 +2849,7 @@ clap_process_status CLAP_ABI midiStateProcess(const clap_plugin_t* pl, const cla
 }
 
 uint32_t CLAP_ABI factoryCount(const clap_plugin_factory_t*) {
-    return 30 + static_cast<uint32_t>(std::size(kLayouts));
+    return 32 + static_cast<uint32_t>(std::size(kLayouts));
 }
 const clap_plugin_descriptor_t* CLAP_ABI factoryDesc(const clap_plugin_factory_t*, uint32_t i) {
     return i == 0                                    ? gainDescriptor()
@@ -2720,6 +2883,8 @@ const clap_plugin_descriptor_t* CLAP_ABI factoryDesc(const clap_plugin_factory_t
            : i == 27 + std::size(kLayouts)           ? hardwareDescriptor()
            : i == 28 + std::size(kLayouts)           ? midiStateDescriptor()
            : i == 29 + std::size(kLayouts)           ? wideKeyMixDescriptor()
+           : i == 30 + std::size(kLayouts)           ? wideDescriptor()
+           : i == 31 + std::size(kLayouts)           ? heardGainDescriptor()
                                                      : nullptr;
 }
 const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const clap_host_t* host,
@@ -2752,6 +2917,8 @@ const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const 
             (twin ? G(plugin)->twinNames : G(plugin)->noAutomation) = true;
             return plugin;
         }
+    if (!std::strcmp(id, heardGainDescriptor()->id))
+        return make<Gain>(host, heardGainDescriptor(), gainActivate, gainProcess, gainExt);
     if (!std::strcmp(id, rawGainDescriptor()->id)) {
         const auto* plugin =
             make<Gain>(host, rawGainDescriptor(), gainActivate, gainProcess, gainExt);
@@ -2828,6 +2995,12 @@ const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const 
         const_cast<clap_plugin_t*>(p)->reset = [](const clap_plugin_t* pl) {
             for (auto& v : VS(pl)->voices) v = {};
         };
+        return p;
+    }
+    if (!std::strcmp(id, wideDescriptor()->id)) {
+        const clap_plugin_t* p =
+            make<Wide>(host, wideDescriptor(), wideActivate, wideProcess, wideExt);
+        const_cast<clap_plugin_t*>(p)->reset = wideReset;
         return p;
     }
     if (!std::strcmp(id, sineDescriptor()->id)) {

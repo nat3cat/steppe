@@ -120,7 +120,8 @@ and the events `job.progress` (at most twice a second) and `job.done` go to subs
   command with long work does this: renders, analyses, listening, freezing, exports, captures and collecting. For all
   other callers (the window's own code, scripts, the command line, a step of a batch) it works on the calling thread.
 - After 20 seconds such a caller is answered with the job's status and the warning `job.running` instead: the work goes
-  on, and `job.wait` has the rest. So no client loses a long render to its own time limit.
+  on, and `job.wait` and `job.get` then have the rest, with the audio it asked for. So no client loses a long render to
+  its own time limit.
 - `job.wait` waits for at most 30 seconds. A longer wish is cut to that, and the reply says so.
 - **Cancelling takes effect at once for the caller**: the job is `cancelled`, and its thread stops when it next looks
   at its flag. A job that fails or is cancelled may still have a `result`, such as the files it wrote until then.
@@ -237,7 +238,7 @@ log and the history, and each `initialize` replaces it.
 **Sound.** A render that was asked for `include_audio` names its files in `inline_audio`, and the MCP server reads
 them and adds them as audio. The commands' results never hold the sound itself, so they stay small for everyone else
 and nothing large crosses the socket. Only the render and preview commands listed in `mcp/src/server.cpp` can do this,
-so that no other result can make the server read a file. One result names at most 8 files and 16 MiB; the rest are
+and a wait for the job of one, so that no other result can make the server read a file. One result names at most 8 files and 16 MiB; the rest are
 listed in `inline_audio_omitted`.
 
 ### The proxy

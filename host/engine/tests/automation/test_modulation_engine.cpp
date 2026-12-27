@@ -1083,7 +1083,13 @@ TEST_CASE(
                     if (got[f] != level) moved = f;
                 INFO("first moved at " << (moved ? moved - L : 0));
                 CHECK(moved >= L + std::size_t(block) * std::size_t(cycles));  // after the edit
-                if (moved) CHECK((moved - L) % d::kAutomationStep == 0);
+                if (!moved) continue;
+                // An effect that is new is at its value from its first frame, where the step that
+                // makes is taken off: it moves from the next.
+                const std::size_t at = moved - L;
+                const bool begins = edited == &withFx && options.anticipative &&
+                                    (at - 1) % options.renderBlock == 0;
+                CHECK((begins ? at - 1 : at) % d::kAutomationStep == 0);
             }
 }
 

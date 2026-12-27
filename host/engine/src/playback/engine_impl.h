@@ -303,7 +303,7 @@ struct Engine::Impl {
     void silence(float* const* out, std::uint32_t offset, std::uint32_t k) const SUPPLE_RT;
     // Where in `out` the clicks and an audition are added.
     detail::SideOutput beside(float* const* out) const SUPPLE_RT;
-    void writeDevice(const detail::Plan& p, float* const* out, std::uint32_t offset,
+    void writeDevice(detail::Plan& p, float* const* out, std::uint32_t offset,
                      std::uint32_t k) const SUPPLE_RT;
     // The transport de-click (EngineOptions::smoothTransport,
     // device_smoothing.h), on the device outputs an executor has just
@@ -519,6 +519,11 @@ struct Engine::Impl {
     // ...then the engine's newest, which the executors take.
     void publishPlan(std::unique_ptr<detail::Plan> plan, const model::Session& session,
                      std::optional<double> recoverySeek);
+    // What the tempo of `plan`, over the one that plays, does to what is launched where the song is
+    // left at its seconds; null where nothing is.
+    std::shared_ptr<const detail::LaunchRetime> retimeInPlace(const detail::Plan& plan,
+                                                              const model::Session& session,
+                                                              std::optional<double> recoverySeek);
     // What it plays from the disk: waits for what it will play first, while the
     // plan before it plays on, and has the renderer woken by each page.
     void prepareDisk(detail::Plan& plan);
@@ -602,6 +607,7 @@ struct Engine::Impl {
     // Set by the constructor for the engine's life.
     InstancePool& plugins_;
     MediaCache& media_;
+    BackendUser device_{[this] { stop(); }};
 
     // The main thread's (the control thread: commands, load(), service(),
     // start() and stop()). The test hooks are set on it by the tests; two of
@@ -686,7 +692,6 @@ struct Engine::Impl {
         std::thread renderer_;
         std::optional<double> rateSeekTarget_;
         std::optional<LoopRange> rateLoopTarget_;
-        bool retimes_ = false;  // loadOnBeats: the plan it makes comes with a seek to the same beat
         detail::Plan* ratePreparedTail_ = nullptr;  // control thread only
         std::uint64_t rateReseekServiced_ = 0;      // control thread only
         bool rateDeferred_ = false;

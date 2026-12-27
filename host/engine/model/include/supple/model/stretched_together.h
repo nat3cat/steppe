@@ -17,11 +17,7 @@ namespace supple::model {
 
 // One pass through a stretcher, as one of the takes that are heard through it sees it.
 struct StretchedRun {
-    struct File {
-        Id source;
-        double offset = 0;  // seconds ahead of the take's own file it is read
-        friend bool operator==(const File&, const File&) = default;
-    };
+    using File = StretchedFile;
     struct Heard {
         Id take;
         std::size_t file = 0;  // of `files`
@@ -46,7 +42,8 @@ class StretchedTogether {
     // nothing of a recording is one by itself, and so the parts of a take that was cut are
     // stretched as one. A warped take of a clip goes with those that the clips of its scene
     // play alike, from the same place for the same time, whatever they are recordings of:
-    // clips hold no warp peers. The take alone if nothing stretches it.
+    // clips hold no warp peers. What a take was warped with has its say too, though its take
+    // is gone. The take alone if nothing stretches it.
     StretchedRun of(Id take) const;
     // The takes of that run, in id order.
     std::vector<Id> with(Id take) const;
@@ -75,5 +72,11 @@ class StretchedTogether {
     std::map<Id, Id> clipOf_;               // the clip of each warped take
     std::optional<TakeOwners> owners_;      // if there are any of these
 };
+
+// Lets each of `takes` that is warped keep what it is stretched with by now (Take::warpedWith), so
+// that it sounds the same when the takes that play those files are gone or go another way. An
+// edit that moved files against each other, or linked them otherwise, gives the session from
+// `before` it: what the takes of that session told is told anew, and what was gone stays.
+void keepWarpedWith(EditTxn& txn, const std::set<Id>& takes, const Session* before = nullptr);
 
 }  // namespace supple::model

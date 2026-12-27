@@ -205,8 +205,15 @@ void mixInputs(Plan& p, Node& n, SongClock song, std::uint32_t frames) SUPPLE_RT
         r.ins[k]->bind(n.rackIns[k].l.data(), n.rackIns[k].r.data());
     for (std::size_t ei : n.in) {
         Edge& e = p.edges[ei];
-        if (e.rackIn >= 0 && static_cast<std::size_t>(e.rackIn) < n.rackIns.size())
-            addEdge(p, e, n.rackIns[static_cast<std::size_t>(e.rackIn)], song, frames);
+        if (e.rackIn < 0 || static_cast<std::size_t>(e.rackIn) >= n.rackIns.size()) continue;
+        Stereo& in = n.rackIns[static_cast<std::size_t>(e.rackIn)];
+        if (!e.auxOnly) addEdge(p, e, in, song, frames);
+        for (Edge::AuxLink& link : e.auxLinks)
+            addLink(p, e, link, link.to == 0 ? in.l.data() : in.r.data(), frames);
+    }
+    for (std::size_t k = 0; k < n.goneIn.size(); ++k) {
+        n.goneIn[k][0].run(n.rackIns[k].l.data(), frames);
+        n.goneIn[k][1].run(n.rackIns[k].r.data(), frames);
     }
 }
 
@@ -410,15 +417,14 @@ void sendOut(const Plan& p, const Node& n, Edge& e, SongClock song,
     const Stereo& out = n.rackOuts[static_cast<std::size_t>(e.rackOut)];
     const bool volumeCurve = e.volumeCurve(), modulated = e.modVolume >= 0;
     for (std::uint32_t i = 0; i < frames; ++i) {
-        const auto at = song.at(i);
-        bool homeMute = e.stripMute.active() ? e.stripMute.at(at) >= .5 : e.homeMute;
+        bool homeMute = e.stripMute.active() ? e.stripMute.at(song, i) >= .5 : e.homeMute;
         double unused = 0;
-        e.vcas.evaluate(at, unused, homeMute);
-        const bool muted =
-            e.homeSilenced || homeMute || (e.autoMute.active() ? e.autoMute.at(at) >= .5 : e.muted);
+        e.vcas.evaluate(song, i, unused, homeMute);
+        const bool muted = e.homeSilenced || homeMute ||
+                           (e.autoMute.active() ? e.autoMute.at(song, i) >= .5 : e.muted);
         double g = e.staticGain;
         if (volumeCurve || modulated) {
-            double db = volumeCurve ? e.autoVolume.at(at) : e.volumeDb;
+            double db = volumeCurve ? e.autoVolume.at(song, i) : e.volumeDb;
             // Modulation after automation, kept in range.
             if (modulated && db > model::kSilenceDb)
                 db = std::clamp(db + n.modOffset(e.modVolume, i), model::kSilenceDb, kMixMaxDb);
@@ -452,7 +458,7 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
         r.schedule->rewind();
     }
     attachModules(p, n, pos, frames, transport, self);
-    const SongClock song(pos, transport.playing);
+    const SongClock song = p.songAt(pos, transport.playing, n.live);
     mixInputs(p, n, song, frames);
     feedNotes(p, n, pos, frames, transport.playing, cut);
     runSchedule(p, n, pos, frames, transport.playing);

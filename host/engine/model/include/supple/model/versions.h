@@ -7,10 +7,11 @@
 //
 // Branches (`main`, `agent/<agent>/<topic>`, user branches) each have a head,
 // the version they started from (undo stops there) and a redo stack.
-// Merging replays the source branch's transactions onto the target: IDs the
-// branch created are remapped to whatever the replay created (matched by
-// creation order), and an object the target changed since the fork is a
-// concurrent-edit conflict. On any conflict the target is left untouched.
+// Merging replays those of the source branch's transactions that the target
+// lacks onto the target: IDs the branch created are remapped to whatever the
+// replay created (matched by creation order), and an object that the target
+// changed otherwise is a concurrent-edit conflict. On any conflict the target
+// is left untouched.
 #pragma once
 
 #include <cstdint>
@@ -36,16 +37,26 @@ struct Invocation {
     // The minor version of the project format when an older build recorded it, for what
     // the command does otherwise now. None: this build.
     std::optional<int> minor = {};
+    // On the first invocation of each edit in a step that ran edits of other branches again or
+    // was joined from several: the version that the edit made when it was done, and how many
+    // objects it created. By these a merge knows what both branches have.
+    struct Edit {
+        std::uint64_t version = 0, created = 0;
+    };
+    std::optional<Edit> edit = {};
 };
-// Whether the build that recorded a step of this Invocation::minor played the stretch
-// markers of a loop, made a bundle of the copies of a whole warp bundle, and joined and
-// crossfaded the warped takes of a comp.
+// Whether the build that recorded a step of this Invocation::minor aligned the racks it made, and
+// refused a send the channels that its destination lacks.
+constexpr bool racksAsNow(std::optional<int> minor) { return !minor || *minor >= 30; }
+// Whether that build played the stretch markers of a loop, made a bundle of the copies of a whole
+// warp bundle, and joined and crossfaded the warped takes of a comp.
 constexpr bool warpsAsNow(std::optional<int> minor) { return !minor || *minor >= 32; }
-// Whether that build played the gain of MIDI on the track's instrument, and said which of a
-// plug-in's values its state has as an envelope moved them.
+// Whether that build played the gain of MIDI on the track's instrument, said which of a plug-in's
+// values its state has as an envelope moved them, and put an instrument that sound goes into
+// after the one it hears.
 constexpr bool valuesAsNow(std::optional<int> minor) { return !minor || *minor >= 33; }
 // Whether in that build an item that was moved or copied took the automation of its takes'
-// plug-ins along.
+// plug-ins along, and what was drawn on a take went with the sound under it.
 constexpr bool lanesAsNow(std::optional<int> minor) { return !minor || *minor >= 33; }
 
 // A step that pastes items as they were in the version its `version` argument names. A merge that
@@ -68,7 +79,9 @@ struct Version {
     TxnRecord txn;
     std::uint64_t invocationBytes = 0;  // txn.invocations' share of retainedBytes(); 0: not summed
     std::vector<Change> changes;        // relative to parents[0]
-    std::vector<Id> created;            // IDs this version added, in creation order
+    // IDs this version added, in creation order. In a step that a merge ran, one for each of the
+    // source's: a media file that was here already stands where the source added it.
+    std::vector<Id> created;
     std::uint64_t timeMs = 0;
     std::uint64_t squashedSteps = 0;  // represented by one earlier-history step
     // Fields touched by the combined steps, including edits later reverted.
@@ -83,16 +96,16 @@ struct Version {
 struct Conflict {
     enum class Kind : std::uint8_t { Invalid, ConcurrentEdit };
     Kind kind;
-    std::size_t step = 0;       // index into the replayed transactions (0 = first after the fork)
+    std::size_t step = 0;       // index into the replayed transactions
     std::uint64_t version = 0;  // the branch version being replayed
     std::optional<Id> object;   // the contested object (on the target), if any
     std::string message;
 };
 
 struct MergeOutcome {
-    bool fastForward = false;
-    bool upToDate = false;   // nothing to merge
-    std::uint64_t head = 0;  // the target's head afterwards (unchanged on conflicts)
+    bool fastForward = false;  // the target is on the source's line now, with what it had itself
+    bool upToDate = false;     // nothing to merge
+    std::uint64_t head = 0;    // the target's head afterwards (unchanged on conflicts)
     std::vector<Conflict> conflicts;
     std::map<Id, Id> remap;  // branch ID -> ID on the target, including earlier merges'
 };
@@ -107,8 +120,8 @@ struct SavedBranch {
 
 // What a project file keeps of a VersionStore: the versions, oldest first,
 // every branch and the current one. Without full history this is every
-// branch head, the unmerged steps of each branch since it left main (exact)
-// and what merges still need behind them, squashed.
+// branch head, the steps of each branch since the last that main has too
+// (exact) and what merges still need behind them, squashed.
 struct SavedHistory {
     std::map<std::uint64_t, Version> versions;
     std::vector<SavedBranch> branches;  // main first
@@ -126,10 +139,19 @@ struct RecordedTxn {
     // it known what the ones it names are called.
     std::function<Result<Invocation>(std::size_t k, const std::vector<Id>& created)> at;
     std::optional<int> minor;  // theirs
-    // On a merge: what the step began with on its own branch, and what an object that it
-    // names here is called there.
+    // On a merge: what the step began with and what it left on its own branch, and what an object
+    // that it names here is called there.
     const Session* from = nullptr;
+    const Session* to = nullptr;
     std::function<Id(Id here)> original;
+    // What the branch made in the step from where this transaction is, which has `created` so far:
+    // first what the command that runs makes, in the same order.
+    std::function<std::vector<Id>(const std::vector<Id>& created)> made;
+    // The first of these is not made again: it is `here`, which the target has already.
+    std::function<void(const std::vector<Id>& created, Id here)> found;
+    // Whether a later command of the step names one of the branch's objects, and so may have
+    // changed what it was when this one was done.
+    std::function<bool(Id there)> namedLater;
 };
 // Re-executes a transaction's invocations on `base` (the command layer
 // provides this), building the result as `version`.
@@ -140,6 +162,10 @@ struct Replayed {
 };
 using Replayer = std::function<Result<Replayed>(const Session& base, const RecordedTxn& recorded,
                                                 std::uint64_t version)>;
+// A Replayer's error for a command that can't be run again to the same end, since what it used is
+// not recorded or not there. On a merge the target then gets what the whole step left on its
+// branch.
+inline constexpr std::string_view kTakeResult = "branch.take_result";
 // A command's argument JSON Schema (the command layer provides it; null for an
 // unknown command). Merges rewrite only what these schemas declare as IDs.
 using ArgSchemas = std::function<const json::Value*(std::string_view command)>;
@@ -148,6 +174,8 @@ using ArgSchemas = std::function<const json::Value*(std::string_view command)>;
 // the host compare the resolved objects before making any step permanent.
 using ReplayCheck = std::function<Status(const Version& source, const Session& replayed,
                                          const std::map<Id, Id>& remap)>;
+// How wide and high a rack module is, which its type says and the model doesn't know.
+using ModuleSize = std::function<std::pair<double, double>(const RackModule&)>;
 
 class VersionStore {
   public:
@@ -232,9 +260,11 @@ class VersionStore {
     };
     Correspondence correspondence(std::uint64_t from) const;
 
+    // `startOver` is called when what was replayed so far is dropped and other steps follow.
     MergeOutcome merge(std::string_view from, std::string_view into, const Replayer& replay,
                        const ArgSchemas& schemas, std::uint64_t timeMs = 0,
-                       const ReplayCheck& check = {});
+                       const ReplayCheck& check = {}, const std::function<void()>& startOver = {},
+                       const ModuleSize& moduleSize = {});
 
   private:
     struct HeldVersions {
@@ -243,9 +273,18 @@ class VersionStore {
         const std::map<Id, Id>* remap(const VersionStore&, std::uint64_t source) const;
     };
     HeldVersions heldVersions(std::uint64_t head) const;
+    struct Edits;
+    Edits edits(std::uint64_t head, const HeldVersions& other) const;
+    struct OwnEdits;
+    OwnEdits ownEdits(std::uint64_t head, const HeldVersions& other, const Edits& has) const;
+    struct Staged;
+    // The steps of `from` that `into` lacks, run on the head of `into`.
+    Staged stage(std::string_view from, std::string_view into, const Replayer& replay,
+                 const ArgSchemas& schemas, std::uint64_t timeMs, const ReplayCheck& check,
+                 const ModuleSize& moduleSize) const;
     Result<Version> replayStep(const Version& step, const Session& state, std::uint64_t id,
                                const Replayer& replay, const ArgSchemas& schemas,
-                               std::map<Id, Id>& remap) const;
+                               std::map<Id, Id>& remap, const ModuleSize& moduleSize) const;
     friend struct VersionStoreAccountingTest;
     VersionStore() = default;  // restore() fills it
     struct Branch {
@@ -265,6 +304,9 @@ class VersionStore {
     std::set<std::uint64_t> stillRead(bool undo) const;
     bool descends(std::uint64_t from, std::uint64_t ancestor) const;  // by first parents
     std::uint64_t forkPoint(std::uint64_t a, std::uint64_t b) const;
+    // `base`, or if the line to `head` does not pass it, where the two lines part: a branch that
+    // took another's line over is undone to there.
+    std::uint64_t undoEnd(std::uint64_t head, std::uint64_t base) const;
 
     std::map<std::uint64_t, Version> versions_;
     // Metadata replacements must keep versions addressable while an older

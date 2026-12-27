@@ -567,6 +567,31 @@ TEST_CASE_FIXTURE(PreviewRig,
     CHECK(furthest(hear(args), before, before.front().size()) == 0);
 }
 
+TEST_CASE_FIXTURE(PreviewRig,
+                  "midi preview: an effect sounds as its editor left it, bypass or not") {
+    if (!fs::exists(kPlayer)) return;
+    const auto fx = run("fx.add", Value::object({{"track", made["track"]},
+                                                 {"plugin", "com.suppleaudio.test.gain"}}))["fx"];
+    SUBCASE("switched on") {}
+    SUBCASE("switched to bypass, but its envelope plays it") {
+        run("fx.set", Value::object({{"fx", fx}, {"bypass", true}}));
+        run("env.add", Value::object({{"fx", fx},
+                                      {"param", "host.bypass"},
+                                      {"points", j(R"([{"beat":0,"value":false}])")}}));
+    }
+    const auto args = select(item, {0});
+    const auto before = hear(args);
+    REQUIRE(peakOf(before) > .01);
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    startInCallback(*app, backend);
+    auto* running = app->instanceOf(*model::Id::parse(fx.asString()));
+    REQUIRE(running);
+    REQUIRE(running->setParam(0, 48. / 72));  // -12 dB, of -60 to 12
+    backend.run(4);
+    CHECK(peakOf(hear(args)) == doctest::Approx(peakOf(before) * std::pow(10, -12. / 20)));
+    app->stopEngine();
+}
+
 TEST_CASE_FIXTURE(PreviewRig, "midi preview: an incoming MIDI send cannot add a second singer") {
     if (!fs::exists(kPlayer)) return;
     const auto args = select(item, {0});

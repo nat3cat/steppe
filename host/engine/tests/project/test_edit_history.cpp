@@ -81,6 +81,22 @@ TEST_CASE_FIXTURE(AppRig, "a merge replays module.randomize with the values the 
     CHECK(app->head().modules.find({model::Kind::Module, 2})->params == heard);
 }
 
+TEST_CASE_FIXTURE(AppRig, "a track keeps the colour of its branch in a merge") {
+    run("branch.create", R"({"name":"idea"})");
+    run("track.add", R"({"name":"Idea"})");
+    const auto colour = [&](std::string_view name) {
+        for (const auto& track : app->head().tracks)
+            if (track.value->name == name) return track.value->color;
+        return std::string("no such track");
+    };
+    const auto there = colour("Idea");
+    run("branch.switch", R"({"name":"main"})");
+    run("track.add", R"({"name":"Main"})");
+    CHECK(colour("Main") == there);  // the first that is free on either
+    run("branch.merge", R"({"from":"idea"})");
+    CHECK(colour("Idea") == there);
+}
+
 TEST_CASE_FIXTURE(AppRig,
                   "agent branches: parallel edits merge by replay; conflicts are reported") {
     auto call = [&](std::string command, std::string_view args) {

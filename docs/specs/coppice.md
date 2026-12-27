@@ -36,7 +36,7 @@ and finding hits. It is a public header of the script language, and the compiler
 - When the file changes, every voice fades out over a few milliseconds.
 - The fixed −9 dB leaves room for a chord: factory samples peak at −3 dBFS.
 - The tail is the longest release, or what is left of a note that plays on without its key, plus
-  20 ms.
+  50 ms.
 
 An end before the start plays the frames between them. Reversed, the loop runs backwards too.
 

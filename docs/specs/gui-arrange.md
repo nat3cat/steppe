@@ -166,7 +166,8 @@ neither gets an envelope with one point at its value now, so the lane starts fla
 nothing changes in the sound, and the control goes on setting it.
 
 **A fader, pan or mute that a [drawn curve](automation.md#envelopes) plays shows the
-curve** at the playhead, in both views (`gui::LiveAutomation`), and a drag starts there.
+curve** at the playhead, in both views and in the routing window
+(`gui::LiveAutomation`), and a drag starts there.
 
 ## Ruler
 
@@ -218,8 +219,9 @@ launcher's cells and the audio clip's editor show a take the same way.
   silence there.
 - A move, copy, paste or trim that makes audio items overlap crossfades both, and an
   edit that parts them, or removes one, takes the crossfade back, in the same undo
-  step. A fade is a crossfade's when it is exactly as long as the overlap it lies in;
-  every other was set by hand and stays.
+  step. A fade is a crossfade's when it is exactly as long as the overlap it lies in,
+  and follows it. Every other was set by hand and stays, also at zero. Only an overlap
+  that becomes shorter than the fade in it takes the fade along.
 - A paste keeps the copied items' distances in time and in rows, skips lanes, and
   says how many items found no track. Copying pins the version, so what was copied
   can be pasted after it is changed or undone.
@@ -347,8 +349,9 @@ chooses; the choice is saved with the project's interface state.
   frame, and not while the pane is hidden ("a fader drag asks for the refusals once
   a frame while shown, never hidden"). Refusals that depend on the transport are
   not shown. A press still asks, and says why.
-- A cell shows one period of its clip with the fades a pass reaches, and its key,
-  with an arrow when it follows.
+- A cell shows one period of its clip as it is heard: a loop of a part of the
+  content shows that part each time it plays, and nothing else. With it come the
+  fades a pass reaches, and the clip's key, with an arrow when it follows.
 
 **Between the pane and the timeline.** A clip or scene dragged onto the lanes, or
 laid from its menu, is copied there; items dragged into cells make clips and stay.
@@ -438,8 +441,9 @@ A group links attributes of its tracks and may have a VCA strip ([session-model]
 
 Freeze is a background job ([ADR-0054](../decisions/0054-freeze.md)). A frozen channel keeps its fader, pan, mute,
 solo and sends; its plug-ins, polarity, mono, arm and monitor are off, and its
-items cannot be edited. The engine enforces this, so an agent meets the same
-refusals. The interface shows a refusal to start, no progress and no later
+items cannot be edited. Its racks run on for their sends but are locked, so the
+windows of their plug-ins close too. The engine enforces this, so an agent meets
+the same refusals. The interface shows a refusal to start, no progress and no later
 failure.
 
 ## Routing matrix

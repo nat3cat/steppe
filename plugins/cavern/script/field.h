@@ -268,6 +268,15 @@ struct Current {
         spin.aim(kInvRoot3 + 0.39 * depth * (0.34 * a - 0.66 * b), frames);
     }
 
+    void pass(double turn) {
+        phase = fmod(phase + turn * speed, twoPi);
+        other = fmod(other + turn * slow, twoPi);
+    }
+    void drift(double frames) {
+        bend.value += frames * bend.step;
+        spin.value += frames * spin.step;
+    }
+
     void mix(double& x, double& y, double& z) {
         bend.value += bend.step;
         spin.value += spin.step;
@@ -349,6 +358,17 @@ struct Reservoir {
     void steer(double rate, double depth, double hz, bool first) {
         for (auto& jet : wind)
             jet.steer(first ? 0.0 : kWindStep / rate, rate * 0.001, depth, hz, first);
+    }
+
+    // So many steps of the wind at once, and `run` frames of the last.
+    void blow(double steps, int run, double rate, double depth, double hz) {
+        const double seconds = kWindStep / rate;
+        for (auto& jet : wind) {
+            jet.pass((steps - 1.0) * twoPi * seconds * hz);
+            jet.steer(0.0, rate * 0.001, depth, hz, true);
+            jet.steer(seconds, rate * 0.001, depth, hz, false);
+            jet.drift(run);
+        }
     }
 
     void advance() {

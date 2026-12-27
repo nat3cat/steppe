@@ -2,8 +2,10 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../../common/script/decay.h"
 #include "../../../common/script/hash.h"
 #include "../../../common/script/knee.h"
+#include "../../../common/script/lfo.h"
 #include "../../../common/script/note_values.h"
 #include "../../../common/script/palette_earth.h"
 #include "../../../common/script/widgets.h"
@@ -689,12 +691,23 @@ struct Withy : Effect {
         reportTail();
     }
 
-    // The feedback rings through the longest delay until 90 dB down.
+    // The feedback rings through the longest delay.
     void reportTail() {
         const double longest = 0.04 * 1.35 + kSwingMost + 0.01;
         const double fb = abs(feedback.value());
-        const double passes = fb > 0.01 ? 4.5 / -log10(fb) : 1.0;
-        setTail(ceilToInt(rate48 * (longest * (passes + 1.0) + 0.05)));
+        Decay rings;
+        if (fb > 0.0) rings.resonance(20.0, 0.0);
+        if (medium.index() == 1) rings.add(0.06);  // the hiss, with the sound's level
+        if (highCut < 19500.0) rings.resonance(highCut, 1.4142135623730951);
+        if (lowKeep > 20.5) {
+            rings.resonance(lowKeep, 1.4142135623730951);
+            rings.resonance(lowKeep, 1.4142135623730951);
+        }
+        const double ends = echoes(longest, fb) + rings.time(output) + 0.05;
+        setTail(lasting(ends * rate48));
+        // The bucket brigade's hiss is another after a rest; the bloom hears
+        // a new note against the last few seconds.
+        setSettling(medium.index() == 1 ? -1 : lasting(max(ends, 5.0 + 0.001 * bloom) * rate48));
     }
 
     // The sway's rate now: free, or the note value at the tempo.
@@ -799,6 +812,24 @@ struct Withy : Effect {
         return 0.5 - 0.5 * cos(pi * u);
     }
 
+    // The voices swayed on for so many frames.
+    void sleptOn(double frames, int k) {
+        tick = toInt(fmod(tick + frames, 16.0));
+        if (sinceOnset < 1000000000) sinceOnset += toInt(min(frames, 1e9));
+        int turns = 0;
+        for (int v = 0; v < active; ++v) {
+            Voice& s = voice[v];
+            const double f = rateHz * (k == 0 ? s.rateFactor : 1.0);
+            pass(s.phase, turns, f * speed * frames / rate48);
+            pass(s.flutter, turns, kShimmerHz * s.shimmerFactor * speed * frames / rate48);
+            const int was = s.wanderCycle;
+            pass(s.wander, s.wanderCycle, 0.37 * f * speed * frames / rate48);
+            if (s.wanderCycle == was) continue;
+            s.wanderFrom = hashUnit(s.wanderCycle * 7 + v * 131);
+            s.wanderTo = hashUnit((s.wanderCycle + 1) * 7 + v * 131);
+        }
+    }
+
     void process(Block& io) {
         const int chans = min(io.channels, 2);
         if (io.transport.tempo > 0.0) tempoNow = io.transport.tempo;
@@ -818,6 +849,7 @@ struct Withy : Effect {
         const double cutTarget = highCut.value() < 19500.0 ? 1.0 : 0.0;
         const double keepTarget = lowKeep.value() > 20.5 ? 1.0 : 0.0;
         const double triTarget = shape.index() == 1 ? 1.0 : 0.0;
+        if (io.slept > 0.0) sleptOn(io.slept, k);
         for (int i = 0; i < io.frames; ++i) {
             // A new style dips the voices out, lays them out afresh and brings them back.
             if (wantStyle != styleNow || (wantStyle == 3 && wantVoices != voicesNow)) {

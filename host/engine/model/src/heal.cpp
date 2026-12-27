@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <set>
 #include "supple/model/audio_warp.h"
 #include "supple/model/groups.h"
@@ -44,9 +45,31 @@ bool sameFields(Envelope a, Envelope b) {
     b.points.clear();
     return toJson(a) == toJson(b);
 }
-// copyTake clips take-relative curves but leaves FX curves and automation
-// items complete. Only linear/constant seam segments can be recovered without
-// guessing whether an inserted nonlinear boundary knot was originally authored.
+// The curve of the left piece up to the seam and the right one's from there on, where the same two
+// points lie around it on both: a split leaves the pieces the whole curve.
+std::optional<std::vector<EnvPoint>> joinedCurve(const std::vector<EnvPoint>& left,
+                                                 std::vector<EnvPoint> right, double seam) {
+    for (EnvPoint& p : right) p.pos += seam;
+    const auto after = [&](const std::vector<EnvPoint>& points) {
+        return std::upper_bound(points.begin(), points.end(), seam + kBeats,
+                                [](double x, const EnvPoint& p) { return x < p.pos; });
+    };
+    const auto same = [](EnvPoint a, const EnvPoint& b) {
+        if (std::abs(a.pos - b.pos) > kBeats) return false;
+        a.pos = b.pos;
+        return a == b;
+    };
+    const auto l = after(left), r = after(right);
+    if ((l == left.begin()) != (r == right.begin()) || (l == left.end()) != (r == right.end()) ||
+        (l != left.begin() && !same(*std::prev(l), *std::prev(r))) ||
+        (l != left.end() && !same(*l, *r)))
+        return {};
+    std::vector<EnvPoint> out(left.begin(), l);
+    out.insert(out.end(), r, right.cend());
+    return out;
+}
+// Older pieces' take curves end at the seam. Only linear/constant seam segments of those can be
+// recovered without guessing whether an inserted nonlinear boundary knot was originally authored.
 Status joinEnvelopes(const Session& s, Id first, Id next, double shift, bool relative,
                      std::map<Id, Envelope>& recovered) {
     const auto a = envelopes(s, first), b = envelopes(s, next);
@@ -69,6 +92,10 @@ Status joinEnvelopes(const Session& s, Id first, Id next, double shift, bool rel
             continue;
         }
         if (left.points.empty() && right.points.empty()) continue;
+        if (auto whole = joinedCurve(left.points, right.points, shift)) {
+            left.points = std::move(*whole);
+            continue;
+        }
         if (left.points.empty() || right.points.empty() || right.points.front().pos != 0 ||
             (std::abs(left.points.back().pos - shift) > kBeats && left.points.size() != 1) ||
             left.points.back().value != right.points.front().value)

@@ -450,8 +450,6 @@ class Engine {
     // launch log, and launch.state's tracks, may miss a launch that was
     // heard; sticky for the engine's life.
     bool launchesUnlogged() const;
-    // Whether launches are being captured now.
-    bool launchCaptureRunning() const;
     // Main thread: launch.commit wrote the capture in `version`
     // (EngineApp's captureUncommitted, the stop's warning).
     void markCaptureCommitted(std::uint64_t version);

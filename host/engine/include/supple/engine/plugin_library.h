@@ -20,6 +20,7 @@
 #include "supple/host/presets.h"
 
 namespace supple::engine {
+class PresetSearchJobs;  // plugins/fx_preset_commands.cpp
 
 // The plug-ins this run can load, and how it loads them: the catalogue a scan found, the overrides
 // and the default isolation. It also keeps one instance of each plug-in that was asked about
@@ -59,10 +60,11 @@ class PluginLibrary {
 
     // --- presets of a plug-in's own ----------------------------------------------------
     // The last search for them (host::findPresets) that ended in this run, until a scan, and the
-    // job of the one that runs, or "".
+    // one that was started last, for everyone who asks while it runs.
     struct PresetSearch {
         std::optional<host::PresetListing> found;
-        std::string job;
+        std::shared_ptr<PresetSearchJobs> running;
+        std::string job;  // of those who don't wait for it, or ""
     };
     PresetSearch& presetSearch(const host::PluginInfo& info) {
         return presetSearches_[{info.format, info.id}];

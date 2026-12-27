@@ -70,6 +70,7 @@ Result<Value> attachRevision(const Revision& change, Context& ctx) {
         effect.params.clear();
         effect.displaced.clear();
     });
+    recordPatch(ctx, song, change.fx, *change.sound.patch);
     return Value::object({{"fx", change.fx.str()}});
 }
 }  // namespace
@@ -212,6 +213,10 @@ Status reviseInstrument(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin
                 {"music.instrument.commit", revisionSchema().encode(change), origin});
         });
         if (!applied) return applied.error();
+        if (const auto* unheard = applied->find("warnings")) {
+            if (!result.find("warnings")) result["warnings"] = Value::array();
+            for (const auto& warning : unheard->asArray()) result["warnings"].push_back(warning);
+        }
     }
     // A live instance may round a setting to its internal precision.
     auto installed = captureInstrument(host, fx);

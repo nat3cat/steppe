@@ -3,8 +3,10 @@
 #include <supple/script.h>
 
 #include "../../../common/script/blend.h"
+#include "../../../common/script/decay.h"
 #include "../../../common/script/hash.h"
 #include "../../../common/script/knee.h"
+#include "../../../common/script/lfo.h"
 #include "../../../common/script/palette_earth.h"
 #include "../../../common/script/widgets.h"
 
@@ -449,6 +451,7 @@ struct Pollia : Effect {
     double envNow = 0.0;     // 0..1
     double inPeak = 0.0, outPeak = 0.0;
     double lastKeep = 0.0;  // the cutoff last designed on both channels
+    double pairCentre = 0.01;
     // The editor's history: frames into the row, its newest row, rows written.
     int rowAt = 0, head = 0, rows = 0;
 
@@ -465,12 +468,12 @@ struct Pollia : Effect {
         head = headShown.get();
         rows = rowsShown.get();
         sr = sampleRate();
-        const double uc = sqrt(tan(pi * 10.0 / sr) * tan(pi * min(20000.0, 0.45 * sr) / sr));
+        pairCentre = sqrt(tan(pi * 10.0 / sr) * tan(pi * min(20000.0, 0.45 * sr) / sr));
         for (int c = 0; c < 2; ++c) {
             Side& h = ch[c];
-            h.dryPath.tune(0, uc);
-            h.wetI.tune(0, uc);
-            h.wetQ.tune(1, uc);
+            h.dryPath.tune(0, pairCentre);
+            h.wetI.tune(0, pairCentre);
+            h.wetQ.tune(1, pairCentre);
             h.G.fill(0.5);
         }
         ran = stages.index();
@@ -494,15 +497,54 @@ struct Pollia : Effect {
         tailNow();
     }
 
-    // The tail: the loop's ring at its slowest stage, to 60 dB down.
+    // The tail: the loop's ring at its slowest stage.
     void tailNow() {
         const double lowest =
             max(kLowest, centre.value() * exp2(-0.5 * range.value() - 0.5 * spread.value() -
                                                abs(envelope.value())));
-        const double perPass = max(1, stages.index()) / (twoPi * lowest);
+        const int n = max(1, stages.index());
         const double fb = abs(feedback.value());
-        const double passes = fb > 0.001 ? 6.9 / -log(fb) : 1.0;
-        setTail(toInt(min(10.0, passes * perPass + 0.05) * sr));
+        Decay rings;  // in samples
+        for (int k = 0; k < n; ++k) rings.resonance(lowest / sr, 0.0);
+        // Round the loop, the slowest of the poles is where n stages raise
+        // by exactly what the feedback takes.
+        if (fb > 0.001) {
+            const double each = pow(fb, -1.0 / n);
+            rings.resonance(lowest / sr * (each - 1.0) / (each + 1.0), 0.0);
+        }
+        if (motion.index() > 0)
+            for (int k = 0; k < kPair; ++k) rings.integrators(pairCentre * pairCorner(0, k), 0.0);
+        if (keepBelow > 20.5) rings.resonance(keepBelow / sr, 2.0);
+        const double ends = rings.time(output);
+        setTail(lasting(ends));
+        // The photocell comes after the light, for as long as anyone looks.
+        // The envelope lets go, and the peak it is measured against sinks 4 dB
+        // a second.
+        const bool lit = response.index() == 1 && motion.index() == 0 && range > 0.0;
+        const double back = envelope != 0.0 ? 22.0 + 0.02 * release : 1.0;
+        setSettling(lit ? -1 : lasting(max(ends, back * sr)));
+    }
+
+    // The motion went on for so many frames, `step` cycles each.
+    void sleptOn(const Block& io, double step, bool locked, int chans) {
+        int turns = 0;
+        pass(lfoPhase, lfoCycle, step * io.slept);
+        if (motion.index() > 0) pass(turn, turns, (motion.index() == 1 ? -step : step) * io.slept);
+        tick = toInt(fmod(tick + io.slept, 1.0 * kTick));
+        // Where the last two ticks sent the corners, and how far they are.
+        const int since = tick == 0 ? kTick : tick;
+        for (int k = 1; k >= 0; --k) {
+            const int back = since + k * kTick;
+            const double pos =
+                locked ? cyclePos(io, -back) : lfoCycle + lfoPhase - step * (back - 1);
+            for (int c = 0; c < chans; ++c) {
+                Side& h = ch[c];
+                const double at = pos + (phase.value() + (c == 1 ? stereo.value() : 0.0)) / 360.0;
+                const double lfo = lfoShape(shape.index(), at - floor(at), floorToInt(at));
+                target(c, 0, 0.5 + 0.5 * lfo, 1.0 - spin, 0.0, ran, k == 1 ? 0 : ran, true);
+                for (int j = 0; j < ran && k == 0; ++j) h.G[j] += since * h.step[j];
+            }
+        }
     }
 
     // The LFO (or the turn) for frame i: its cycle position, the left's.
@@ -582,6 +624,8 @@ struct Pollia : Effect {
         // Start outside the parameter ranges so the first frame calculates both gains.
         double lastFb = 2.0, lastMix = -1.0, lastDb = 25.0;
         double level = 1.0, outGain = 1.0;
+        if (io.slept > 0.0 && !first)
+            sleptOn(io, locked ? 0.0 : -1.0 - cyclePos(io, 0), locked, chans);
         for (int i = 0; i < io.frames; ++i) {
             for (int c = 0; c < chans; ++c)
                 if (!isFinite(io[c][i])) io[c][i] = 0.0;

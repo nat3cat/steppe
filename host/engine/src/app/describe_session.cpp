@@ -11,6 +11,7 @@
 #include "supple/engine/app.h"
 #include "supple/model/active_take.h"
 #include "supple/model/context.h"
+#include "supple/model/env_curve.h"
 #include "supple/model/launcher.h"
 #include "supple/model/schemas.h"
 
@@ -134,7 +135,9 @@ class SessionText {
     std::string effect(Id id) const {
         const auto& fx = *s_.fx.find(id);
         return id.str() + " " + (fx.plugin.name.empty() ? fx.plugin.id : fx.plugin.name) +
-               (fx.bypass ? " (bypassed)" : "");
+               (fx.offline                     ? " (offline)"
+                : model::staysBypassed(s_, id) ? " (bypassed)"
+                                               : "");
     }
     std::string effects(const char* label, const std::vector<Id>& chain) const {
         if (chain.empty()) return {};

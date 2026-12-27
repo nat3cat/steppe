@@ -300,12 +300,13 @@ Result<Id> putTake(const model::Session& s, model::EditTxn& tx, const Commit& re
                          "check the active take's processing before revising it");
         if ((previous->source->kind == model::Kind::Media) == result.audio.has_value()) {
             // Preserve how the source is read. The private processing
-            // chain is cloned below. Analysis and warp peers belong to
-            // this particular recording.
+            // chain is cloned below. Analysis and what it is warped with
+            // belong to this particular recording.
             take = *previous;
             take.chain.clear();
             take.transients.reset();
             take.warpPeers.clear();
+            take.warpedWith.clear();
             if (result.audio) {
                 if (result.offset) take.startOffset = *result.offset;
                 if (result.anchors) {

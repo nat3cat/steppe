@@ -238,14 +238,14 @@ void Engine::Impl::primeLaunchSpares(detail::Plan& p, std::uint64_t epoch, bool 
         auto it = pending.find(e.track);
         if (it == pending.end()) continue;
         if (e.action == LaunchLogEntry::Action::Clip)
-            detail::primeLaunchSpare(p, *it->second, e, false);
+            detail::primeLaunchSpare(p, *it->second, launcher().playedIn(epoch, e), false);
         pending.erase(it);  // a stop or return masks earlier launches too
     }
     // The others play what they played before this epoch.
     for (const auto& [track, node] : pending)
         if (const LaunchLogEntry* e = launcher().playing(track);
             e && e->action == LaunchLogEntry::Action::Clip)
-            detail::primeLaunchSpare(p, *node, *e, true);
+            detail::primeLaunchSpare(p, *node, launcher().playedIn(epoch, *e), true);
 }
 
 // The spare readers of `p` for its start at `hand`, in the epoch it begins (a

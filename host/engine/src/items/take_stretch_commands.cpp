@@ -12,6 +12,7 @@
 #include "commands/command_helpers.h"
 #include "commands/owner_args.h"
 #include "items/audio_args.h"
+#include "items/take_curves.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/schemas.h"
 #include "supple/model/take_owner.h"
@@ -65,6 +66,7 @@ Result<json::Value> editMarkers(const std::string& text, Context& ctx, Edit edit
         SUPPLE_TRY(edit(take, *s.takes.find(*id), where));
         SUPPLE_TRY(model::validateWarpMap(take, "/take"));
         app.txn().put(peer, std::move(take));
+        carryTakeCurves(app, s, peer);
         if (owner.kind == model::Kind::Clip) keepClipLoop(app.txn(), s, owner);
     }
     return json::Value::object(
@@ -182,6 +184,7 @@ Result<json::Value> unwarp(const ItemsArgs& a, Context& ctx, bool reset) {
         leaveWarpBundle(app.txn(), app.view(), take);
         if (reset)
             app.txn().modify<model::Take>(take, [](model::Take& t) { t.stretchMarkers.clear(); });
+        carryTakeCurves(app, s, take);
         if (owner.kind == model::Kind::Clip) keepClipLoop(app.txn(), s, owner);
     }
     return json::Value::object();

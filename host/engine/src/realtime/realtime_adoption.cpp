@@ -9,6 +9,7 @@
 
 #include "launcher/clip_launch.h"
 #include "midi/hardware_midi.h"
+#include "playback/item_change.h"
 #include "playback/plan.h"
 #include "playback/plan_carry.h"
 #include "playback/plan_process.h"
@@ -210,6 +211,8 @@ Engine::Impl::Cut Engine::Impl::cutFor(const detail::Plan* p, bool want) const S
 void Engine::Impl::relocateOwn(ExecutorState& x, NodeClass cls, Cut cut) SUPPLE_RT {
     detail::Plan& p = *x.plan_;
     detail::forgetPasses(p, cls);
+    for (const bool live : {false, true})
+        if (inClass(cls, live)) p.ran[live ? 1 : 0] = false;
     for (detail::Node& n : p.nodes) {
         if (!inClass(cls, n.live)) continue;
         const bool ringsOn = cut == Cut::RingOn && n.heard;
@@ -250,22 +253,34 @@ void Engine::Impl::adopt(ExecutorState& x, detail::Plan* next, const AdoptArgs& 
     if (next) adoptSettle(x, *next, previous, args);
 }
 
+namespace {
+std::int64_t songSample(const detail::Plan& p, std::int64_t pos) SUPPLE_RT {
+    return p.rateEnabled ? std::llround(p.timelines[0]->position(pos)) : pos;
+}
+}  // namespace
+
 detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
                                       const AdoptArgs& args) SUPPLE_RT {
     assert(&x == &exec_[static_cast<std::size_t>(args.executor)]);
     const NodeClass cls = nodeClass(args.executor);
     detail::Plan* const previous = x.plan_;
     // The renderer's carry continues into the live share only while playing,
-    // from a plan of the same kind: two unity plans, or two rate plans
-    // adopted at their prepared boundary without a seek (rateAdoption is
-    // Ready only at stream == handAt, where rateHandDevice is this renderer's
-    // own device position, so x.pos_ below stays put). Between unity and rate
-    // the device coordinate changes.
+    // and where x.pos_ below stays put: between two unity plans, or into a
+    // rate plan at its prepared boundary without a seek (rateAdoption is Ready
+    // only at stream == handAt, where rateHandDevice is this renderer's own
+    // position). From a rate plan to unity the device coordinate changes.
     const bool continuable =
-        args.handsOff() && previous && next && previous->rateEnabled == next->rateEnabled &&
+        args.handsOff() && previous && next && previous->rateEnabled <= next->rateEnabled &&
         x.playing_ &&
         (!next->rateEnabled || (next->rateSeekSequence == 0 && x.stream_ == next->handAt &&
                                 x.pos_ == next->rateHandDevice));
+    // Where a tempo comes in that leaves the song at its seconds. (The live region takes the plan
+    // where the renderer did.)
+    if (previous && next && args.executor != Executor::Live)
+        detail::takeTempos(
+            *next, next->rateEnabled || !previous->rateEnabled
+                       ? songSample(*next, next->rateEnabled ? next->rateHandDevice : x.pos_)
+                       : songSample(*previous, x.pos_));
     // (a) Carry what this executor ran of the old plan.
     if (previous && next && (!args.splitOnly() || next->split)) {
         if (args.hearsDevice()) detail::carryLiveNotes(*previous, *next, cls == NodeClass::Live);
@@ -276,15 +291,19 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
             loop = args.executor == Executor::Renderer ? &x.loop_ : &callback().loopC_;
         detail::carryRateSources(*previous, *next, cls, loop);
         detail::carryMix(*previous, *next, cls);
-        // (The live region takes its place in the song with its first block that plays.)
-        if (args.executor == Executor::Live ? x.ready_ && wantNow() : x.playing_)
+        // (The live region has a place in the song once it plays its first block.)
+        if (args.executor == Executor::Live ? x.ready_ && wantNow() : x.playing_) {
+            detail::smoothItemChanges(*previous, *next, cls, cls, x.pos_);
             detail::carryPast(*previous, *next, cls, cls, x.pos_);
+        }
         // A node moving into the live region: the callback may continue it
         // from the handoff, where this renderer stopped, with its voices,
         // delay lines, console state and plug-in state (not reset). Its share
         // of `next` is untouched until the handoff is published (adoptSettle).
         if (continuable) {
             detail::carryMix(*previous, *next, NodeClass::Live, NodeClass::Rendered);
+            detail::smoothItemChanges(*previous, *next, NodeClass::Live, NodeClass::Rendered,
+                                      x.pos_);
             detail::carryPast(*previous, *next, NodeClass::Live, NodeClass::Rendered, x.pos_);
         }
     }
@@ -385,7 +404,7 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
     assert(&x == &exec_[static_cast<std::size_t>(args.executor)]);
     const NodeClass cls = nodeClass(args.executor);
     // (b) The leave bookkeeping: what it applied there and the listener did not
-    // hear goes back, here at the leave.
+    // hear goes back, here at the leave. What it had launched goes on in the epoch it enters.
     if (args.executor == Executor::Renderer && shared_.launch.pending())
         shared_.launch.leaveAgain(args.left, t.epoch);
     else if (args.heard)
@@ -393,6 +412,7 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
                              args.judges());
     else
         shared_.launch.leavePending(args.left, args.undos);
+    if (x.plan_) detail::launchesEnter(*x.plan_, cls, t.epoch);
     // (c) Relocate: to the seek's sample, or where the listener is. The
     // live region places itself once the renderer has placed the epoch
     // (placeLive); until then its position is the old epoch's. Nobody is

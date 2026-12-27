@@ -50,46 +50,89 @@ struct CutTail {
     }
 };
 
-// One channel of what someone is heard through and that starts afresh: a rack,
-// or a strip whose plug-ins are reset. The step from what it last played to
-// what it plays next is taken off over a fade, added to the signal, which
-// itself neither waits nor fades. After silence what comes is an onset, unless
-// it is said to have played on unheard (`midway`).
-struct RestartTail {
-    float last = 0, step = 0;
+// A step in one channel, taken off over a few ms: what is added to the signal from the frame that
+// has the step in it. It runs on its own, so that it outlives what made it.
+struct FadingStep {
+    float step = 0;
     std::uint32_t left = 0, length = 0;
+
+    static std::uint32_t framesAt(double rate) noexcept SUPPLE_RT {
+        return static_cast<std::uint32_t>(rate * kSeconds);
+    }
+    bool running() const noexcept SUPPLE_RT { return left > 0; }
+    // What it adds to the next frame.
+    float next() const noexcept SUPPLE_RT {
+        if (left == 0) return 0;
+        const float g = static_cast<float>(left) / static_cast<float>(length);
+        return step * (g * g * (3.0f - 2.0f * g));
+    }
+    float take() noexcept SUPPLE_RT {
+        const float now = next();
+        if (left > 0) --left;
+        return now;
+    }
+    void set(float value, std::uint32_t frames) noexcept SUPPLE_RT {
+        step = value;
+        length = frames;
+        left = value == 0 || nonFinite(value) ? 0 : frames;
+    }
+    // Another step at the next frame, while this one may still run.
+    void add(float value, std::uint32_t frames) noexcept SUPPLE_RT {
+        if (value != 0) set(next() + value, frames);
+    }
+    void run(float* x, std::uint32_t frames) noexcept SUPPLE_RT {
+        for (std::uint32_t i = 0; i < frames && left > 0; ++i) x[i] += take();
+    }
+
+  private:
+    static constexpr double kSeconds = 0.003;
+};
+
+// One channel of what goes on otherwise from one frame to the next: a rack or a strip that starts
+// afresh, or what a new plan plays another way. The step from what it last played to what it plays
+// next is taken off, added to the signal, which itself neither waits nor fades. After silence what
+// comes is an onset, unless it is said to have played on unheard (`midway`).
+struct RestartTail {
+    float last = 0;
+    FadingStep fade;
+    std::uint32_t length = 0;
+    // The frames until it restarts once more, midway: at the first one behind a delay that has to
+    // fill. 0: it does not.
+    std::uint32_t again = 0;
     bool restarts = false;  // with the next frame
     bool midway = false;
 
-    void restart(double rate, bool playedOn = false) noexcept SUPPLE_RT {
-        length = static_cast<std::uint32_t>(rate * kSeconds);
+    void restart(double rate, bool playedOn = false, std::int64_t silent = 0) noexcept SUPPLE_RT {
+        length = FadingStep::framesAt(rate);
         restarts = true;
         midway = playedOn;
+        again = static_cast<std::uint32_t>(silent > 0 ? silent : 0);
     }
+    // It goes on from here as it comes.
+    void settle() noexcept SUPPLE_RT {
+        fade = {};
+        again = 0;
+        restarts = false;
+    }
+    bool running() const noexcept SUPPLE_RT { return restarts || again > 0 || fade.running(); }
     float at(float x) noexcept SUPPLE_RT {
         if (restarts) {
             restarts = false;
-            step = last - x;
-            left = (last == 0 && !midway) || nonFinite(step) ? 0 : length;
+            fade.set(last == 0 && !midway ? 0.0f : last - x, length);
         }
-        if (left > 0) {
-            const float g = static_cast<float>(left--) / static_cast<float>(length);
-            x += step * (g * g * (3.0f - 2.0f * g));
-        }
+        if (again > 0 && --again == 0) restarts = midway = true;
+        if (fade.running()) x += fade.take();
         return last = x;
     }
     // `under`: what `x` was before the signal was added to it.
     void run(float* x, std::uint32_t frames, const float* under = nullptr) noexcept SUPPLE_RT {
         const auto below = [under](std::uint32_t i) SUPPLE_RT { return under ? under[i] : 0.0f; };
-        if (!restarts && left == 0) {
+        if (!running()) {
             if (frames > 0) last = x[frames - 1] - below(frames - 1);
             return;
         }
         for (std::uint32_t i = 0; i < frames; ++i) x[i] = below(i) + at(x[i] - below(i));
     }
-
-  private:
-    static constexpr double kSeconds = 0.003;
 };
 
 }  // namespace supple::engine::detail

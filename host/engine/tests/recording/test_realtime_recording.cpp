@@ -459,20 +459,26 @@ TEST_CASE("a recording master: its prints are silent in the punch range and neve
         REQUIRE(takes->size() == 1);
         const auto L = static_cast<std::size_t>(engine.outputLatency());
         auto audio = requireValue(audio::readAudio((*takes)[0].file));
-        // The take never holds the master's own items; what plays does, outside the punch.
+        // The take never holds the master's own items; what plays does, outside the punch, and
+        // fades over the 5 ms on either side of it.
         CHECK(maxDiff(audio.channels[0], L, live.channels[0], 96000) == 0.0);
         const auto& heard = backend.capture().channels[0];
-        CHECK(maxDiff(heard, L, withPrint.channels[0], 24000) == 0.0);
-        double inside = 0;
-        for (std::size_t i = 24000; i < 72000; ++i)
-            inside =
-                std::max(inside, std::fabs(double(heard[L + i]) - double(live.channels[0][i])));
+        double inside = 0, outside = 0, fades = 0;
+        for (std::size_t i = 0; i < 96000; ++i) {
+            const auto plays = double(heard[L + i]), alone = double(live.channels[0][i]);
+            const auto printed = double(withPrint.channels[0][i]);
+            if (i >= 24000 && i < 72000)
+                inside = std::max(inside, std::fabs(plays - alone));
+            else if (i < 24000 - 240 || i >= 72000 + 240)
+                outside = std::max(outside, std::fabs(plays - printed));
+            else {
+                const double gain = double(i < 24000 ? 24000 - i : i - 72000) / 240;
+                fades = std::max(fades, std::fabs(plays - alone - gain * (printed - alone)));
+            }
+        }
         CHECK(inside == 0.0);
-        double after = 0;
-        for (std::size_t i = 72000; i < 96000; ++i)
-            after =
-                std::max(after, std::fabs(double(heard[L + i]) - double(withPrint.channels[0][i])));
-        CHECK(after == 0.0);
+        CHECK(outside == 0.0);
+        CHECK(fades < 1e-6);
     }
     std::filesystem::remove_all(dir);
 }

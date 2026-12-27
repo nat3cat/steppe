@@ -41,7 +41,8 @@ Each strip and each rack is a node. A node runs when its sources have run.
 | buss | sum → console decode → effects → mono, polarity → pan, fader, mute → console encode |
 | master | sum → console decode → effects → mono, polarity → gain, balance → its own items |
 
-Taps are taken before the effects, before the fader and after everything.
+Taps are taken before the effects, before the fader and after everything. The first is what the first insert hears, so
+it has the items, monitored input and what plays into the strip, but on an instrument's track no sound.
 
 **The invariants of a mix**, checked by an assertion when a plan is compiled in Debug builds and by the fuzz
 test of strips:
@@ -105,10 +106,12 @@ What follows from it:
 - **A pass of the loop begins in each node, and in each effect, where it gets there itself.** The transport is
   back at the loop's start while what stands behind it still plays the end of the pass before (`LoopFold`; under
   a playrate the song's clock). So every pass is heard to its last frame, however long a track waits for
-  others, even in a loop shorter than that.
+  others, even in a loop shorter than that. Ahead or behind, a plug-in is told the place of what it hears, and its
+  envelopes, the fader and the sends after it are read there. A block ends where one of them begins a pass
+  (`untilPasses`), so none has to be told of two.
 - Around the loop's end, a take that runs ahead reaches the end early. It ends its notes and takes those of
-  the loop's start there, so they are heard on time in every pass. This needs a loop longer than the take's
-  latency.
+  the loop's start there, and its effects follow their envelopes from there, so all of it is heard on time in
+  every pass. This needs a loop longer than the take's latency.
 
 An effect set to `pdc: ignore` is left out of the solve and really is late. Input effects are outside it; the
 recorder removes their latency from the file.
@@ -183,13 +186,30 @@ as the effect's plug-in and isolation are the same.
 
 - ramps of faders, wet levels, bypasses and console stages, and what a knob or an envelope sent last;
 - held notes and voices, by source;
-- histories of delays, if both ends and the length are the same. If the length changed, it starts empty;
+- histories of delays. What waits in a compensation delay whose length changed arrives when the new length says.
+  A plug-in's own delays start empty then;
 - converters of the playrate, and what the launcher plays;
 - the controllers its song held there, so that those the edit has changed [follow it](midi.md#starting-in-the-middle).
 
-So an edit elsewhere in the project is not heard at all. A structural change, such as an effect put into a
-chain, switches at the block without a crossfade. A new instrument is told
+So an edit elsewhere in the project is not heard at all. A new instrument is told
 [what its track holds there](midi.md#joining).
+
+**A sound that takes another way makes no click.** Tracks, sends, keys, racks, effects and a master's outputs
+come and go while they play. Each edge, each place in a chain and each master keeps the last sample it had. What
+the new plan lacks fades out from there, over 3 ms, where it was mixed in; what it adds or makes different has the
+step to its first sample taken off, over the same time (`carryInEdges`, `carryChainSteps`, `carryOutputs`). Nothing
+of the old plan runs on for it. A signal that is as it was stays so to the bit: a silent track, or an effect that
+changes nothing, comes and goes unheard. A start, a seek and an offline render have none of this.
+
+**An effect with latency moves the song.** Everything is heard later by it from then on, or earlier. A track whose
+items are read ahead repeats that much of the song, or skips it. What goes through a delay that is longer now, and
+the new effect itself, is silent until that has filled; a shorter one skips what it no longer holds. The seams fade as
+above.
+
+**Audio items change without a click.** Where an item, a take or a launched clip that sounds at the playhead is
+gone, new or another in the new plan, the step this leaves in the track is taken off over 3 ms, before the effects
+(`smoothItemChanges`). One that goes on with the same frame of the same audio at the same level is not touched,
+whatever became of it: split, comped, or undone. Notes that lose their item get their note-offs.
 
 **An instance is pruned** when no session and no plan needs it any more. An effect whose plug-in was exchanged
 ends its old instance when the project changes, also while the engine is stopped. What a plug-in hasn't

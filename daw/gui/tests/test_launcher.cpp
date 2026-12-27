@@ -102,6 +102,28 @@ TEST_CASE("launcher: hidden without scenes; with them, a column per scene on the
     f.snapshot("launcher-pane.png");
 }
 
+TEST_CASE("launcher: a clip that repeats a part of its content shows what is heard of it") {
+    LauncherFixture f;
+    f.song();
+    views::LauncherPane& pane = f.view->launcherPane();
+    f.exec("clip.remove", R"({"clip":"cl_2"})");
+    f.exec("clip.remove", R"({"clip":"cl_3"})");
+    f.sync();
+    CHECK(pane.stats.notes == 4);  // C D C D, a beat each
+    const auto loop = [&](const char* args) {
+        f.exec("clip.set", std::string(R"({"clip":"cl_1","loop":)") + args + "}");
+        f.sync();
+        return pane.stats.notes;
+    };
+    CHECK(loop(R"({"on":true,"start":0,"length":1})") == 4);    // C C C C
+    CHECK(loop(R"({"on":true,"start":0,"length":1.5})") == 5);  // C D' C D' C
+    f.snapshot("launcher-loop-part.png");
+    CHECK(loop(R"({"on":true,"start":2.5,"length":1.5})") == 3);  // the last D, three times
+    CHECK(loop(R"({"on":true,"start":0,"length":4})") == 4);      // all of it
+    CHECK(loop(R"({"on":true,"start":0,"length":0.0000001})") == 8192);
+    CHECK(loop(R"({"on":false})") == 4);
+}
+
 TEST_CASE(
     "launcher: View > Clip launcher chooses; a drag sets the width, all the way fills the view") {
     LauncherFixture f;

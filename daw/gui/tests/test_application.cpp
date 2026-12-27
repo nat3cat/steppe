@@ -380,7 +380,7 @@ TEST_CASE("with audio stopped, an import lands at the playhead that shows, as a 
     tone.channels.assign(1, std::vector<float>(4800, 0.25f));
     const auto file = a.scratch.path / "tone.wav";
     REQUIRE(audio::writeWav(file, tone));
-    a->arrange().setPlayhead(2);  // beat 4 at 120 BPM
+    a.exec("transport.seek", R"({"beat":4})");
     a->files.import({file});
     while (!a->audioEdit.underway().empty()) a.frame();
     const auto items = itemIds(a);
@@ -547,13 +547,50 @@ TEST_CASE("markers and regions: the actions step to the previous and next start"
     if (!a) return;
     a.exec("marker.add", R"({"pos":4,"name":"Verse"})");  // 2 s and 6 s at 120 BPM
     a.exec("marker.add", R"({"pos":12,"name":"Chorus"})");
-    a->arrange().setPlayhead(3);
+    a.exec("transport.seek", R"({"seconds":3})");
+    const auto to = [&](const char* action) {
+        a->loop.input([&] { REQUIRE(a->actions.tryRun(action)); });
+        a.frame();
+        return a->arrange().playhead();
+    };
+    CHECK(to("ui.marker.next") == doctest::Approx(6));
+    CHECK(to("ui.marker.next") == doctest::Approx(6));  // none after it
+    CHECK(to("ui.marker.prev") == doctest::Approx(2));
+}
+
+TEST_CASE("without an audio device the playhead goes where it is sent, and stays there") {
+    WholeApp a;
+    if (!a) return;
+    REQUIRE_FALSE(a->app->engine());
+    a.exec("track.add");
+    a.exec("item.add", R"({"track":"tr_1","bar":1,"notation":"voice a; 1: C4:w | C4:w | C4:w"})");
+    a.exec("marker.add", R"({"pos":4,"name":"Verse"})");
+    const auto stands = [&](double seconds) {
+        for (int pass = 0; pass < 3; ++pass) a->loop.sync(true);
+        a.frame();
+        CHECK(a->arrange().playhead() == doctest::Approx(seconds));
+        CHECK(a.exec("transport.get")["seconds"].asDouble() == doctest::Approx(seconds));
+    };
     REQUIRE(a->actions.tryRun("ui.marker.next"));
-    CHECK(a->arrange().playhead() == doctest::Approx(6));
-    REQUIRE(a->actions.tryRun("ui.marker.next"));  // none after it
-    CHECK(a->arrange().playhead() == doctest::Approx(6));
-    REQUIRE(a->actions.tryRun("ui.marker.prev"));
-    CHECK(a->arrange().playhead() == doctest::Approx(2));
+    stands(2);
+    CHECK(a.node("transport.position").valueText().starts_with("2.1."));
+    a.key("Home");
+    stands(0);
+    REQUIRE(a->actions.tryRun("transport.seek:end"));
+    stands(6);
+    a.click("transport.start");
+    stands(0);
+    a.exec("transport.seek", R"({"bar":3})");
+    stands(4);
+    // A click on the ruler's top row.
+    const ui::Rect ruler = a->arrange().ruler().bounds();
+    const ui::Point at{a->arrange().xAt(1), ruler.y + 10};
+    for (const auto type : {ui::PointerEvent::Type::Down, ui::PointerEvent::Type::Up})
+        a->root.pointer({type, at, 1});
+    stands(1);
+    REQUIRE(a->actions.tryRun("ui.marker.add"));  // at the playhead
+    const auto& markers = a->app->head().markers;
+    CHECK(std::ranges::any_of(markers, [](const auto& m) { return m.value->pos == 2; }));
 }
 
 TEST_CASE("a new MIDI item goes on the selected channel, over the loop when it is on") {
@@ -1168,4 +1205,44 @@ TEST_CASE("faders, pans and mutes show what their automation plays at the playhe
     gui::SelectionEdit edit(a->commands, a->selection);
     REQUIRE(edit.set(json::Value::object({{"track", "tr_1"}, {"volume_db", -13.0}}), "drag:1"));
     CHECK(a->app->head().tracks.find(*model::Id::parse("tr_2"))->volumeDb == doctest::Approx(-9));
+}
+
+TEST_CASE(
+    "the playhead and what acts at it keep their beat while a new tempo waits for its audio") {
+    WholeApp a("waiting-tempo");
+    if (!a) return;
+    a.exec("track.add", R"({"name":"Loop"})");
+    audio::AudioData tone;
+    tone.sampleRate = 48000;
+    tone.channels.assign(1, std::vector<float>(48000 * 8, 0.25f));
+    const auto file = a.scratch.path / "tone.wav";
+    REQUIRE(audio::writeWav(file, tone));
+    auto item = json::Value::object({{"track", "tr_1"}, {"position", 0}});
+    item["audio_file"] = file.string();
+    a.exec("item.add", json::writeCompact(item));
+    engine::DummyBackend backend{{.mode = engine::DummyBackend::Mode::Manual}};
+    const gui::test::EngineStop stop{*a->app};
+    REQUIRE(a->app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
+                                {.anticipative = false}));
+    while (a->app->preparingAudio()) a.frame();
+    a.exec("transport.seek", R"({"beat":8})");
+    a->selection.selectItems(ids({"it_1"}));
+
+    // Only the app's tick brings the new tempo in, and only the view asks for the position here.
+    const auto run = [&](const char* command, const char* args) {
+        return requireValue(a->dispatcher.execute(
+            {command, json::parse(args).value(), {cmd::Origin::Type::Test, "whole-app", {}}}));
+    };
+    run("tempo.set", R"({"audio":"stretch","points":[{"beat":0,"bpm":60}]})");
+    a->arrange().show(a->app->head());
+    (void)a->arrange().poll(true, {});
+    REQUIRE(a->app->preparingAudio());
+    const auto beatAt = [&](double seconds) { return a->app->head().timeMap->beatAt(seconds); };
+    CHECK(run("transport.get", "{}").find("beat")->asDouble() == doctest::Approx(8));
+    CHECK(beatAt(a->arrange().playhead()) == doctest::Approx(8));
+    CHECK(beatAt(a->commands.playhead()) == doctest::Approx(8));
+    REQUIRE(a->actions.run("item.split:playhead"));
+    REQUIRE(itemIds(a).size() == 2);
+    CHECK(a->app->head().items.find(*model::Id::parse(itemIds(a)[1]))->position ==
+          doctest::Approx(8));
 }

@@ -182,6 +182,7 @@ class PanControl : public Node {
     double second() const { return second_; }
     Split split() const { return split_; }
     int part() const { return part_; }  // the bar the last gesture moved: 0 or 1
+    bool dragging() const { return drag_.value(); }
     void cancelGesture() { drag_.drop(); }
     unsigned gestureModifiers() const { return gestureMods_; }
     // Modulation of a bar (0: the pan or dual's left, 1: the second) in

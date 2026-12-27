@@ -88,6 +88,7 @@ Result<json::Value> cableAdd(const CableAdd& a, Context& ctx) {
         if (!toId) return std::move(toId).error();
         const auto dstType = typeOfModule(e, *s.modules.find(*toId));
         if (!dstType) {
+            SUPPLE_TRY(e.history().unrecorded("the range of what the cable moves"));
             cable.amount = a.amount;
         } else if (dstType->input(to->key) >= 0) {
             if (a.amount)

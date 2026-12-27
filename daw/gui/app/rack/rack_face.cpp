@@ -384,8 +384,9 @@ void ModuleFace::update(const RackScene::Module& m) {
     const auto& params = code.params();
     for (std::size_t i = 0; i < params.size() && i < m.values.size(); ++i) {
         // Knobs as the module hears them: with their cables when it runs.
-        const double physical =
-            m.live && i < m.telemetry.params.size() ? m.telemetry.params[i] : m.values[i];
+        const double physical = m.live && i < m.telemetry.params.size()
+                                    ? m.telemetry.params[i]
+                                    : m.shown(static_cast<int>(i));
         const double value =
             params[i].unit == sd::ParamModel::Unit::Percent ? physical / 100 : physical;
         sd::ParamBinding::setValue(*reinterpret_cast<S::Param*>(base + params[i].offset), value,

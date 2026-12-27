@@ -234,9 +234,7 @@ void RackSpace::paintItem(ui::Canvas& c, const RackScene::Module& m, const Panel
     }
     if (item.index < 0 || static_cast<std::size_t>(item.index) >= m.type->params().size()) return;
     const sd::ParamModel& p = m.type->params()[static_cast<std::size_t>(item.index)];
-    const double v = static_cast<std::size_t>(item.index) < m.values.size()
-                         ? m.values[static_cast<std::size_t>(item.index)]
-                         : p.def;
+    const double v = dragging ? m.value(item.index) : m.shown(item.index);  // the hand wins
     const float pos = static_cast<float>(rack::knobPosition(p, v));
     const ui::Color accent = t.color("accent");
     const bool showValue = hot || dragging;
@@ -328,7 +326,7 @@ void RackSpace::paintLabels(ui::Canvas& c, const RackScene::Module& m,
             static_cast<std::size_t>(item.index) < m.type->params().size()) {
             const auto i = static_cast<std::size_t>(item.index);
             const sd::ParamModel& p = m.type->params()[i];
-            const double v = i < m.values.size() ? m.values[i] : p.def;
+            const double v = dragging ? m.value(item.index) : m.shown(item.index);
             const std::string text = paramText(p, v);
             // Over the neighbours' labels when it needs the room, on the face's colour.
             const float w =
@@ -372,7 +370,7 @@ void RackSpace::paintModule(ui::Canvas& c, const RackScene::Module& m, bool sele
     // module is turned down or disconnected. The port rings retain each type.
     const auto category = [&] {
         if (!m.type) return t.color("meter-clip");
-        if (m.bypass || m.mark == FxAttention::Mark::Disabled) return t.color("ink-faint");
+        if (m.rests() || m.mark == FxAttention::Mark::Disabled) return t.color("ink-faint");
         if (!m.type->outputs().empty()) return t.color(signalToken(m.type->output(0).signal));
         if (!m.type->inputs().empty()) return t.color(signalToken(m.type->input(0).signal));
         return t.color("accent");
@@ -406,7 +404,7 @@ void RackSpace::paintModule(ui::Canvas& c, const RackScene::Module& m, bool sele
         c.fillRect({r.x, r.y + radius, 2.0f, r.h - 2 * radius},
                    t.color(m.mark == FxAttention::Mark::Failed ? "meter-clip" : "meter-hot"));
     const ui::Color ink =
-        t.color(m.bypass || m.mark == FxAttention::Mark::Disabled ? "ink-faint" : "ink");
+        t.color(m.rests() || m.mark == FxAttention::Mark::Disabled ? "ink-faint" : "ink");
     if (m.plugin) {
         // A plug-in shows its name, and opens on a click.
         if (words())
@@ -475,13 +473,13 @@ void RackSpace::paintModule(ui::Canvas& c, const RackScene::Module& m, bool sele
             paintItem(c, m, m.face.items[k], k, hotItem == k);
         if (words()) paintLabels(c, m, hotItem);
     }
-    if (m.bypass) {
+    if (m.rests()) {
         c.save();
         c.clip({r.x, r.y + head, r.w, r.h - head});
         c.fillRound(r, radius, face.withAlpha(0.6f));
         c.restore();
-        c.text({r.x + 6, r.y + head + 2, r.w - 12, 12}, "Bypassed", ui::Font::UiBold, 8.5f,
-               t.color("ink-quiet"), ui::kCenter | ui::kMiddle);
+        c.text({r.x + 6, r.y + head + 2, r.w - 12, 12}, m.offline ? "Offline" : "Bypassed",
+               ui::Font::UiBold, 8.5f, t.color("ink-quiet"), ui::kCenter | ui::kMiddle);
     }
     c.strokeRound({r.x + 0.5f, r.y + 0.5f, r.w - 1, r.h - 1}, radius,
                   !m.type ? t.color("meter-clip").withAlpha(0.7f)
@@ -557,7 +555,7 @@ void RackSpace::paintNames(ui::Canvas& c) const {
                          static_cast<float>(m.h * view_.zoom)};
         if (r.intersect(b).empty() || r.w < 10) continue;
         const bool selected = selection_.contains(m.id), hot = hot_ == m.id;
-        const ui::Color ink = m.bypass ? t.color("ink-faint") : t.color("ink");
+        const ui::Color ink = m.rests() ? t.color("ink-faint") : t.color("ink");
         const ui::Color plate = t.color("module-title").withAlpha(0.92f);
         const float w = c.textWidth(m.title, ui::Font::UiBold, kSize) + 8;
         if (w <= r.w + 6 || r.h < w + 8) {

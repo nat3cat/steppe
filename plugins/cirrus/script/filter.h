@@ -70,6 +70,8 @@ struct Section {
         tune(t / sqrt(d), kd, high, kn - high * kd, 1.0 - high);
     }
 
+    void ring(Decay& d) const { d.integrators(g, single ? 0.0 : damping); }
+
     // The transfer evaluated with the very same mixer as the audio.
     void multiply(Phasor& h, double t) const {
         const double x = t / g;

@@ -446,6 +446,13 @@ struct RackCapture {
     bool operator==(const RackCapture&) const = default;
 };
 
+// A file that goes through a stretcher with a take's own (stretched_together.h).
+struct StretchedFile {
+    Id source;
+    double offset = 0;  // seconds ahead of the take's own file it is read
+    bool operator==(const StretchedFile&) const = default;
+};
+
 struct Take {
     std::string name;
     std::optional<Id> source;  // md_* or mi_*; empty = an empty take
@@ -460,6 +467,9 @@ struct Take {
     std::vector<StretchMarker> stretchMarkers;
     std::optional<Transients> transients;
     std::vector<Id> warpPeers;
+    // What it was warped with, but for the files of its own recording (schema 2.33): they have
+    // their say in how it sounds also when no take plays them any more.
+    std::vector<StretchedFile> warpedWith;
     std::vector<TakeMarker> takeMarkers;
     std::vector<Id> chain;
     // A MIDI take's key and chords and how its notes follow them (schema 2.21). `context` is

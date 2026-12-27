@@ -366,6 +366,7 @@ struct Grove : Instrument {
         releaseRate = exp(-1.0 / (.21 * sr));
         air.seed(8531);
         setTail(roundToInt(5.0 * sr));
+        setSettling(-1);  // the wind is never the same again
     }
     void update() {
         for (int j = 0; j < kStops; ++j) stops[j] = drawstop(j).value();

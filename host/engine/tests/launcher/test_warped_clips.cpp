@@ -375,9 +375,46 @@ TEST_CASE("clips of a scene that are warped alike are stretched as one, and so a
         for (const auto& e : p.app->head().items)
             CHECK(p.app->head().takes.find(*e.value->activeTake)->warpPeers.size() == 3);
     }
+    SUBCASE("laid, where they stay as they were when one of them goes") {
+        p.run("scene.insert", R"({"scene":"sc_1","bar":1,"bars":1})");
+        const auto before = p.render(1, {});
+        p.run("item.remove", R"({"item":"it_3"})");
+        CHECK(p.app->head().takes.find(id("tk_4"))->warpPeers.size() == 2);
+        CHECK(p.render(1, {}) == before);
+    }
     CHECK(p.loudest(log) == 0);
     p.run("track.set", R"({"track":"tr_2","mute":true})");
     CHECK(p.loudest(log) > .1f);
+}
+
+TEST_CASE("clips that were quantized together sound the same when one of them is gone") {
+    Warped p;
+    p.run("track.add", "{}");
+    p.clip(chord(1));
+    p.clip(drums(1, {.02, .53}), "tr_2", "drums.wav");
+    for (const char* take : {"tk_1", "tk_2"})
+        p.runArgs("take.hits.set",
+                  json::Value::object({{"take", take}, {"positions", j("[0.02,0.53]")}}));
+    const auto heard = [&] { return p.render(2.5, {launch(0, "cl_1")}); };
+    const auto same = [](const std::vector<float>& a, const std::vector<float>& b) {
+        float most = 0;
+        for (std::size_t n = 0; n < a.size(); ++n) most = std::max(most, std::abs(a[n] - b[n]));
+        return most < 1e-6f;
+    };
+    p.run("audio.quantize", R"({"items":["cl_1"],"grid":1})");
+    const auto alone = heard();
+    REQUIRE(p.app->history().undo());
+    p.run("audio.quantize", R"({"items":["cl_1","cl_2"],"grid":1})");
+    const auto together = heard();
+    REQUIRE_FALSE(same(together, alone));
+    SUBCASE("deleted") { p.run("clip.remove", R"({"clip":"cl_2"})"); }
+    SUBCASE("or warped otherwise") {
+        p.run("take.stretch.add", R"({"take":"tk_2","source_pos":0.7,"item_pos":0.75})");
+    }
+    SUBCASE("or as long as something else") { p.run("clip.set", R"({"clip":"cl_2","length":2})"); }
+    CHECK(same(heard(), together));
+    p.run("audio.quantize", R"({"items":["cl_1"],"grid":1})");
+    CHECK(same(heard(), alone));
 }
 
 TEST_CASE("audio.quantize puts a clip's hits on the grid of the song's first tempo") {

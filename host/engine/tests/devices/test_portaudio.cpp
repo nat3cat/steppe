@@ -1196,8 +1196,9 @@ TEST_CASE("PortAudio MIDI routes, reaches learn and records the heard timeline i
         auto takes = requireValue(engine.stopRecording());
         REQUIRE(takes.size() == 1);
         REQUIRE(takes[0].midi.size() == 2);
-        // Existing recorder compensation: 48 input + 96 output frames.
-        CHECK(takes[0].midi[0].timeline == -80);
+        // 48 input and 96 output frames of compensation put the strike 80 frames before the
+        // song's start, where the note sounds and so begins.
+        CHECK(takes[0].midi[0].timeline == 0);
         CHECK(takes[0].midi[0].bytes[0] == 0x91);
         CHECK(takes[0].midi[1].timeline == 48);
         CHECK(std::any_of(driver.out[0].begin() + 64, driver.out[0].begin() + 192,

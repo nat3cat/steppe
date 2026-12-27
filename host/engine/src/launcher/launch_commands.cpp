@@ -200,7 +200,7 @@ CaptureDone captureDone(EngineApp& app, Engine& engine) {
     if (!capture) return out;
     out.on = capture->on;
     const double rate = engine.config().sampleRate;
-    const time::TimeMap& tm = *app.view().timeMap;
+    const time::TimeMap& tm = capture->heardIn ? *capture->heardIn->timeMap : *app.view().timeMap;
     out.from = tm.beatAt(double(capture->startSample) / rate);
     out.to = tm.beatAt(double(capture->startSample + capture->frames) / rate);
     out.endsAt = capture->endsBeat;
@@ -566,7 +566,7 @@ Status capturedPerformance(CommitArgs& a, Context& ctx) {
         return Error("launch.capture", "no performance has been captured", "",
                      "launch.capture {on: true}, play and launch clips, then "
                      "launch.commit");
-    a.performance = performanceOf(capture->capture, capture->sampleRate);
+    a.performance = performanceOf(capture->capture, capture->sampleRate, app.view());
     a.fromCapture = true;
     return {};
 }

@@ -11,6 +11,7 @@ namespace supple::engine::detail {
 void LaunchLog::add(const LaunchLogEntry& entry, const Meta& meta) {
     entries_.push_back(entry);
     metas_.push_back(meta);
+    if (meta.slot < 0) metas_.back().tempo = {entry.epoch, retimesTo(entry.epoch)};
 }
 
 void LaunchLog::sort(std::size_t sorted) {
@@ -48,18 +49,25 @@ void LaunchLog::songMovedBack(std::uint64_t epoch, std::int64_t by) {
         if (e.epoch == epoch) e.songFrame -= by;
 }
 
-void LaunchLog::retimed(std::uint64_t epoch, std::shared_ptr<const time::TimeMap> map,
-                        double rate) {
-    retimed_.push_back({epoch, std::move(map), rate});
+std::size_t LaunchLog::retimesTo(std::uint64_t epoch) const {
+    const auto later = std::ranges::upper_bound(retimes_, epoch, {},
+                                                [](const auto& retime) { return retime->epoch; });
+    return static_cast<std::size_t>(later - retimes_.begin());
 }
 
-LaunchLogEntry LaunchLog::playedIn(std::uint64_t epoch, std::size_t i) const {
+LaunchLogEntry LaunchLog::playedIn(std::uint64_t epoch, std::size_t i, std::size_t retimes) const {
     LaunchLogEntry e = entries_[i];
-    const auto last = std::find_if(retimed_.rbegin(), retimed_.rend(),
-                                   [&](const Retimed& r) { return r.epoch <= epoch; });
-    if (last != retimed_.rend() && e.epoch < last->epoch)
-        e.anchorSample = time::samplesAt(last->map->secondsAt(e.anchorBeat), last->rate);
+    LaunchTempo tempo = metas_[i].tempo;
+    followTempos(LaunchRetimes(retimes_).first(std::min(retimes, retimes_.size())), epoch, e.clip,
+                 e.anchorSample, e.anchorBeat, tempo);
     return e;
+}
+
+double LaunchLog::shiftIn(std::uint64_t epoch, std::size_t i) const {
+    LaunchLogEntry e = entries_[i];
+    LaunchTempo tempo = metas_[i].tempo;
+    followTempos(retimes_, epoch, {}, e.anchorSample, e.anchorBeat, tempo);
+    return tempo.shift;
 }
 
 void LaunchLog::settleSlot(int slot, std::uint64_t generation) {

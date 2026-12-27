@@ -74,6 +74,19 @@ bool nestedUnder(const model::Session& s, Id ancestor, Id track) {
     return false;
 }
 
+schema::Schema<TrackAddArgs> trackAddArgsSchema() {
+    return schema::object<TrackAddArgs>("track_add_args")
+        .field("type", &TrackAddArgs::type, model::stripTypeSchema())
+        .defaultValue(model::StripType::Channel)
+        .field("name", &TrackAddArgs::name)
+        .field("color", &TrackAddArgs::color)
+        .field("parent", &TrackAddArgs::parent, idArg("tr", "Parent track"))
+        .field("index", &TrackAddArgs::index, schema::integer().min(0))
+        .field("channels", &TrackAddArgs::channels,
+               schema::integer().range(1, model::kMaxTrackChannels))
+        .build();
+}
+
 Result<TrackRef> trackAdd(const TrackAddArgs& a, Context& ctx) {
     EngineApp& app = engine::app(ctx);
     const model::Session s = app.view();
@@ -99,7 +112,14 @@ Result<TrackRef> trackAdd(const TrackAddArgs& a, Context& ctx) {
     track.name = a.name.value_or("");
     if (a.color) track.color = *a.color;
     if (a.channels) track.channels = static_cast<int>(*a.channels);
-    return TrackRef{model::addTrack(app.txn(), std::move(track), a.index).str()};
+    const Id id = model::addTrack(app.txn(), std::move(track), a.index);
+    if (!a.color) {
+        // A merge gives the track the colour it has on its branch, whatever is free there.
+        TrackAddArgs coloured = a;
+        coloured.color = app.txn().get<model::Track>(id)->color;
+        ctx.setResolvedArgs(trackAddArgsSchema().encode(coloured));
+    }
+    return TrackRef{id.str()};
 }
 
 void addTrackAdd(cmd::Registry& registry) {
@@ -121,16 +141,7 @@ void addTrackAdd(cmd::Registry& registry) {
         "tracks carry (red "
         "first), for a master none.";
     c.tags = {"track"};
-    c.args = schema::object<TrackAddArgs>("track_add_args")
-                 .field("type", &TrackAddArgs::type, model::stripTypeSchema())
-                 .defaultValue(model::StripType::Channel)
-                 .field("name", &TrackAddArgs::name)
-                 .field("color", &TrackAddArgs::color)
-                 .field("parent", &TrackAddArgs::parent, idArg("tr", "Parent track"))
-                 .field("index", &TrackAddArgs::index, schema::integer().min(0))
-                 .field("channels", &TrackAddArgs::channels,
-                        schema::integer().range(1, model::kMaxTrackChannels))
-                 .build();
+    c.args = trackAddArgsSchema();
     c.result = schema::object<TrackRef>("track_ref").field("track", &TrackRef::track).build();
     c.examples = {
         {"Add a bass track", j(R"({"name": "Bass"})"), j(R"({"track": "tr_1"})"), "empty"},
@@ -214,7 +225,7 @@ Result<TrackList> trackList(const TrackListArgs& args, Context& ctx) {
         e.parent = t.parent ? t.parent->str() : "";
         e.depth = depth;
         e.volumeDb = t.volumeDb;
-        e.at = args.at.value_or(app(ctx).engine() ? app(ctx).engine()->transport().seconds : 0);
+        e.at = args.at.value_or(app(ctx).transport().position());
         e.groups = model::trackGroups(s, id);
         e.vcas = model::vcaControllers(s, id);
         if (t.type == model::StripType::Master) {

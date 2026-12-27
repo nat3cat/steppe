@@ -25,9 +25,6 @@ delete its line.
 ## Editing
 
 - Audio warp needs matching takes and straight slopes.
-- Files that were quantized together, but not recorded together, sound a little
-  different once one of them is printed or deleted. If they are microphones of one
-  recording, **Item > Recorded together** links them.
 - Take FX have no sidechain from another track.
 - There are no FX containers. Use parallel FX or a rack.
 - A take's `pitch` envelope, which only a file can bring, is not played.
@@ -37,8 +34,8 @@ delete its line.
 
 ## Racks and modulation
 
-- Up to 32 cables reach one plug-in's parameters. A parameter the plug-in cannot
-  modulate per note, as in every VST3, follows the first voice.
+- A cable into a parameter that the plug-in cannot modulate per note, as in every
+  VST3, follows the first voice.
 - A voice inside a rack has no words on the piano roll, since gates play it. Put
   it on the track to use them; **Try a word…** says so.
 

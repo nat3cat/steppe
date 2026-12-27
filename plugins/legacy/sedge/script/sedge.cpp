@@ -70,7 +70,8 @@ struct Sedge : Effect {
         .description =
             "Chromatic tuner: the note heard and how many cents off it is, in equal or an older "
             "temperament, with the sound passed through untouched or muted.",
-        .features = {"analyzer"}};
+        .features = {"analyzer"},
+        .tail = 0};
 
     Param reference = frequency("Reference", 415, 466, 440)
                           .modulated()

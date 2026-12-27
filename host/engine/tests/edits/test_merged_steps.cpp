@@ -3,89 +3,17 @@
 // What becomes of a branch's steps when a merge runs them again: those of an older build,
 // batches, and what was made with a file that was rendered from the branch.
 #include <algorithm>
-#include <condition_variable>
 #include <fstream>
-#include <mutex>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
 
-#include "edits/warp_host.h"
-#include "supple/base/sha256.h"
-#include "supple/model/schemas.h"
+#include "edits/branched_host.h"
 
 using namespace warp_test;
-using model::Id;
-using model::Kind;
 
 namespace {
-
-struct Branched : WarpHost {
-    struct Jobs {
-        std::mutex mutex;
-        std::condition_variable wake;
-        bool done = false;
-    };
-    std::shared_ptr<Jobs> jobs;
-    explicit Branched(std::shared_ptr<Jobs> j = std::make_shared<Jobs>())
-        : WarpHost([j] {
-              std::lock_guard lock(j->mutex);
-              j->done = true;
-              j->wake.notify_all();
-          }),
-          jobs(j) {}
-    // Runs a command to the end of its job.
-    void finish(const char* command, const json::Value& args) {
-        jobs->done = false;
-        const auto job =
-            requireValue(bus->execute({command, args, {cmd::Origin::Type::Test, "warp", {}}}));
-        {
-            std::unique_lock lock(jobs->mutex);
-            jobs->wake.wait(lock, [&] { return jobs->done; });
-        }
-        bus->flushJobEvents();
-        const auto status = requireValue(bus->jobs().status(job.find("job")->asString()));
-        REQUIRE_MESSAGE(status.find("status")->asString() == "done", json::writeCompact(status));
-    }
-    // Saves the song and opens it as an older build's. Main has a step of its own, so that
-    // a merge runs those of the branch again.
-    void age(const std::function<void(json::Value&)>& edit = {}) {
-        run("branch.switch", R"({"name":"main"})");
-        run("track.set", R"({"track":"tr_1","name":"Main went on"})");
-        run("project.save", R"({"path":"song.json"})");
-        std::stringstream text;
-        text << std::ifstream(root / "song.json").rdbuf();
-        auto song = requireValue(json::parse(text.str()));
-        song["schema"] = "supple.project/2.31";
-        if (edit) edit(song);
-        json::Value main = song;
-        for (const char* apart : {"branches", "autosaved_through"}) main.asObject().erase(apart);
-        song["branches"]["main_hash"] = "sha256:" + sha256Hex(json::writeCanonical(main));
-        std::ofstream(root / "older.json") << json::writeCompact(song);
-        const auto opened = json::writeCompact(run("project.open", R"({"path":"older.json"})"));
-        CAPTURE(opened);
-        REQUIRE(app->versions().branches().size() == 2);
-    }
-    void merge() {
-        if (app->versions().branch() != "main") run("branch.switch", R"({"name":"main"})");
-        run("branch.merge", R"({"from":"idea"})");
-        CHECK(app->versions().branch() == "main");
-    }
-    model::Take take(unsigned n, const char* branch = "main") const {
-        return *app->versions().head(branch)->takes.find({Kind::Take, n});
-    }
-    bool loops(const char* branch = "main") const {
-        return app->versions().head(branch)->items.find({Kind::Item, 1})->loop;
-    }
-    void warp() {
-        run("take.stretch.add", R"({"take":"tk_1","item_pos":0.2})");
-        run("take.stretch.move", R"({"take":"tk_1","index":1,"item_pos":0.25})");
-    }
-    void loop(bool on) {
-        run("item.set", on ? R"({"item":"it_1","loop":true})" : R"({"item":"it_1","loop":false})");
-    }
-    void branch() { run("branch.create", R"({"name":"idea","switch":true})"); }
-};
 
 // Takes the steps of `command` out of the history.
 void forget(json::Value& value, std::string_view command) {
@@ -100,9 +28,6 @@ void forget(json::Value& value, std::string_view command) {
         else
             forget(one, command);
 }
-
-// For age(): the file is this build's.
-void thisBuild(json::Value& song) { song["schema"] = std::string(model::kProjectSchema); }
 
 // Every `expected` of a commit as another build would put it.
 void describeOtherwise(json::Value& value) {
@@ -223,6 +148,31 @@ TEST_CASE("a warped take that a branch cut is merged as it sounds there") {
     CHECK(recording("main").empty());
 }
 
+TEST_CASE("a warped take that an older branch cut and healed is one again when it is merged") {
+    for (const bool cutOnMain : {false, true}) {
+        CAPTURE(cutOnMain);
+        Branched h;
+        h.warp();
+        h.branch();
+        h.run("item.split", R"({"item":"it_1","at":1.5})");
+        h.run("item.heal", R"({"items":["it_1","it_2"]})");
+        h.run("branch.switch", R"({"name":"main"})");
+        if (cutOnMain) {  // a copy, whose parts were each stretched by themselves
+            h.run("item.paste", R"({"items":[{"item":"it_1","track":"tr_1","position":8}]})");
+            h.run("item.split", R"({"item":"it_2","at":9.5})");
+        }
+        h.age();
+        const auto recording = [&](const char* branch) {
+            return h.app->versions().head(branch)->media.find({Kind::Media, 1})->recording;
+        };
+        const std::string onMain = cutOnMain ? std::string(model::kRecordingUnknown) : "";
+        CHECK(recording("idea").empty());
+        CHECK(recording("main") == onMain);
+        h.merge();
+        CHECK(recording("main") == onMain);
+    }
+}
+
 TEST_CASE("a branch that split a warp bundle is merged") {
     Branched h;
     h.run("take.hits.set", R"({"take":"tk_1","positions":[0.3,0.8]})");
@@ -301,9 +251,9 @@ TEST_CASE("a gain that an older branch gave MIDI is merged as it sounds there: n
     h.run("project.save", R"({"path":"mixed.json"})");
     std::stringstream text;
     text << std::ifstream(h.root / "mixed.json").rdbuf();
-    auto song = requireValue(json::parse(text.str()));
-    song["takes"]["tk_5"]["source"] = song["takes"]["tk_2"]["source"];
-    std::ofstream(h.root / "mixed.json") << json::writeCompact(song);
+    auto mixed = requireValue(json::parse(text.str()));
+    mixed["takes"]["tk_5"]["source"] = mixed["takes"]["tk_2"]["source"];
+    std::ofstream(h.root / "mixed.json") << json::writeCompact(mixed);
     h.run("project.open", R"({"path":"mixed.json"})");
     const auto gain = [&](const char* id, const char* branch = "main") {
         const auto head = h.app->versions().head(branch);
@@ -376,6 +326,74 @@ TEST_CASE("a gain that an older branch gave MIDI is merged as it sounds there: n
     CHECK(model::checkInvariants(h.app->head()));
 }
 
+namespace {
+void mergeTapes(const char* build) {
+    Branched h;
+    const auto set = [&](const char* what) {
+        h.run("take.set", std::string(R"({"take":"tk_1",)") + what + "}");
+    };
+    std::size_t markers = 0;
+    h.warp();
+    SUBCASE("") {
+        h.branch();
+        set(R"("preserve_pitch":false)");
+        SUBCASE("") {}
+        SUBCASE("and named later") { set(R"("name":"Again")"); }
+        SUBCASE("and cut") { h.run("item.split", R"({"item":"it_1","at":1.5})"); }
+        SUBCASE("and warped, which nobody hears") {
+            h.run("take.stretch.add", R"({"take":"tk_1","item_pos":0.4})");
+        }
+        SUBCASE("until it keeps its pitch again") {
+            set(R"("preserve_pitch":true)");
+            markers = 3;
+        }
+        SUBCASE("until it keeps its pitch again, having had another") {
+            set(R"("pitch":2)");
+            set(R"("preserve_pitch":true)");
+            markers = 3;
+        }
+    }
+    SUBCASE("whose pitch comes back to where the markers would be heard") {
+        set(R"("preserve_pitch":false,"pitch":2)");
+        h.branch();
+        set(R"("pitch":0)");
+    }
+    SUBCASE("in a clip") {
+        h.run("scene.add");
+        h.run("clip.add", R"({"track":"tr_1","scene":"sc_1","item":"it_1"})");  // tk_2
+        h.branch();
+        h.run("take.set", R"({"take":"tk_2","preserve_pitch":false})");
+        markers = 3;
+    }
+    h.age([&](json::Value& song) { song["schema"] = build; });
+    REQUIRE(h.take(1, "idea").stretchMarkers.size() == markers);
+    h.merge();
+    for (const auto& e : h.app->head().takes) {
+        CAPTURE(e.id.str());
+        CHECK(e.value->stretchMarkers == h.take(e.id.n, "idea").stretchMarkers);
+    }
+    CHECK(model::checkInvariants(h.app->head()));
+}
+}  // namespace
+
+TEST_CASE("a warped take that an older branch made a tape is merged as it sounds there") {
+    mergeTapes("supple.project/2.24");  // v0.7.3
+}
+TEST_CASE("and that of a build which already played the markers of loops") {
+    mergeTapes("supple.project/2.32");
+}
+
+TEST_CASE("a tape that this build warped is merged with its warp") {
+    Branched h;
+    h.warp();
+    h.branch();
+    h.run("take.set", R"({"take":"tk_1","preserve_pitch":false})");
+    h.age(thisBuild);
+    h.merge();
+    CHECK_FALSE(h.take(1).preservePitch);
+    CHECK(h.take(1).stretchMarkers.size() == 3);
+}
+
 TEST_CASE("the automation of a take's plug-in is merged where the branch has it") {
     const auto older = [](json::Value& song) { song["schema"] = "supple.project/2.32"; };
     for (const bool then : {true, false}) {
@@ -398,6 +416,26 @@ TEST_CASE("the automation of a take's plug-in is merged where the branch has it"
         CHECK(start(2) == doctest::Approx(then ? 1 : 21));
         h.run("item.move", R"({"item":"it_1","position":12})");  // from here on they go along
         CHECK(start(1) == doctest::Approx(then ? 5 : 13));
+    }
+}
+
+TEST_CASE("the automation of a take is merged where the branch has it") {
+    const auto older = [](json::Value& song) { song["schema"] = "supple.project/2.32"; };
+    for (const bool then : {true, false}) {
+        CAPTURE(then);
+        Branched h;
+        h.run("env.add", R"({"take":"tk_1","param":"volume",
+                             "points":[{"beat":1,"value":-12},{"beat":3,"value":0}]})");
+        h.branch();
+        h.run("take.set", R"({"take":"tk_1","start_offset":0.25})");  // half a beat
+        h.age(then ? std::function(older) : std::function(thisBuild));
+        h.merge();
+        const auto start = [&] {
+            return h.app->head().envelopes.find({Kind::Envelope, 1})->points.front().pos;
+        };
+        CHECK(start() == doctest::Approx(then ? 1 : .5));
+        h.run("take.set", R"({"take":"tk_1","start_offset":0.5})");
+        CHECK(start() == doctest::Approx(then ? .5 : 0));
     }
 }
 
@@ -442,6 +480,64 @@ TEST_CASE("a file that a branch rendered is merged with it") {
         }
 }
 
+TEST_CASE("a branch that merged main goes back into main, which went on") {
+    Branched h;
+    const auto named = [&](const char* branch) {
+        std::map<std::string, Id> out;
+        for (const auto& track : h.app->versions().head(branch)->tracks)
+            CHECK(out.emplace(track.value->name, track.id).second);
+        return out;
+    };
+    const auto position = [&](const char* branch, const char* track) {
+        const auto& s = *h.app->versions().head(branch);
+        const Id on = named(branch).at(track);
+        for (const auto& item : s.items)
+            if (item.value->track == on) return item.value->position;
+        FAIL("no item on " << track);
+        return 0.0;
+    };
+    const auto on = [&](const char* branch) {
+        h.run("branch.switch", std::string(R"({"name":")") + branch + "\"}");
+    };
+    const auto add = [&](const char* name, double at) {
+        const auto track = h.run("track.add", std::string(R"({"name":")") + name + "\"}");
+        h.run("item.paste", R"({"items":[{"item":"it_1","track":")" +
+                                track.find("track")->asString() + R"(","position":)" +
+                                std::to_string(at) + "}]}");
+    };
+    h.branch();
+    add("Idea", 8);
+    on("main");
+    add("Main", 4);
+    // The branch's item was put where it is before the tempo changed, which moves it on.
+    SUBCASE("the tempo as it was") {}
+    SUBCASE("in another tempo") { h.run("tempo.set", R"({"points":[{"beat":0,"bpm":90}]})"); }
+    SUBCASE("in a tempo that main sets later") {
+        h.run("branch.merge", R"({"from":"main","into":"idea"})");
+        h.run("tempo.set", R"({"points":[{"beat":0,"bpm":90}]})");
+    }
+    h.run("branch.merge", R"({"from":"main","into":"idea"})");
+    on("idea");
+    const std::string mains = named("idea").at("Main").str();
+    h.run("track.set", R"({"track":")" + mains + R"(","volume_db":-7})");
+    const double there = position("idea", "Idea");
+    on("main");
+    add("Later", 12);
+    const auto ids = named("main");
+    const auto merged = h.run("branch.merge", R"({"from":"idea"})");
+    CAPTURE(json::writeCompact(merged));
+    const auto after = named("main");
+    CHECK(after.size() == ids.size() + 1);
+    CHECK(position("main", "Idea") == doctest::Approx(there));
+    CHECK(h.app->head().tracks.find(after.at("Main"))->volumeDb == -7);
+    CHECK(model::checkInvariants(h.app->head()));
+    CHECK_FALSE(merged.find("fast_forward")->asBool());
+    for (const auto& [name, id] : ids) CHECK(after.at(name) == id);
+    CHECK_FALSE(named("idea").contains("Later"));
+    h.run("branch.merge", R"({"from":"main","into":"idea"})");
+    CHECK(named("idea").contains("Later"));
+}
+
 TEST_CASE("a file that a branch rendered is not merged once main changed what it was made of") {
     for (const Print& print : kPrints)
         for (const bool otherwise : {false, true}) {
@@ -460,4 +556,160 @@ TEST_CASE("a file that a branch rendered is not merged once main changed what it
             CHECK(refused.code == "branch.conflict");
             CHECK(refused.toString().find("stale") != std::string::npos);
         }
+}
+
+TEST_CASE("an automation item that an older build made of what played is merged as it is there") {
+    // As v0.7.3 read an S-shape, without it, and a level that nobody drew.
+    const std::vector<model::EnvPoint> knob{{0, -33.75}, {4, -6.25}}, level{{0, 0}, {4, 0}};
+    const auto points = [](const std::vector<model::EnvPoint>& list) {
+        json::Value out = json::Value::array();
+        for (const auto& p : list)
+            out.push_back(json::Value::object({{"pos", p.pos}, {"value", p.value}}));
+        return out;
+    };
+    const auto older = [&](json::Value& song) {
+        song["schema"] = "supple.project/2.24";
+        const std::function<void(json::Value&)> rewrite = [&](json::Value& value) {
+            if (!value.isObject()) return;
+            for (auto& [key, one] : value.asObject()) {
+                // An item by its id, or by where it is in the song.
+                const auto id = Id::parse(key.substr(key.rfind('/') + 1));
+                if (id && id->kind == Kind::AutoItem && one.isObject())
+                    one["points"] = points(id->n == 2 ? level : knob);
+                rewrite(one);
+            }
+        };
+        rewrite(song);
+    };
+    Branched h;
+    h.run("track.set", R"({"track":"tr_1","volume_db":-6})");
+    h.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
+    h.run("env.add", R"({"fx":"fx_1","param":"gain",
+                         "points":[{"beat":0,"value":-40,"shape":"slow"},{"beat":8,"value":0}]})");
+    h.run("env.add", R"({"track":"tr_1","param":"volume","points":[]})");
+    const auto item = [&](unsigned n, const char* branch = "main") {
+        return *h.app->versions().head(branch)->autoItems.find({Kind::AutoItem, n});
+    };
+    h.branch();
+    h.run("autoitem.add", R"({"env":"en_1","position":2,"length":4})");
+    h.run("autoitem.add", R"({"env":"en_2","position":2,"length":4})");
+    h.run("autoitem.duplicate", R"({"item":"ai_1","position":12})");
+    SUBCASE("") {
+        h.age(older);
+        REQUIRE(item(1, "idea").points == knob);
+        h.merge();
+        CHECK(item(1).points == knob);
+        CHECK(item(2).points == level);
+        CHECK(item(3).points == knob);
+    }
+    SUBCASE("unless main drew another curve there") {
+        h.age(older);
+        h.run("env.points.set", R"({"env":"en_1","points":[{"beat":0,"value":-20}]})");
+        h.merge();
+        for (const unsigned n : {1, 3}) {
+            CAPTURE(n);
+            CHECK(item(n).points.front().value == doctest::Approx(-20));
+            CHECK(item(n).points.back().value == doctest::Approx(-20));
+        }
+        CHECK(item(2).points == level);
+    }
+    SUBCASE("while this build's reads what plays") {
+        h.age(thisBuild);
+        h.merge();
+        CHECK(item(1).points == item(1, "idea").points);
+        CHECK(item(1).points != knob);
+        CHECK(item(2).points.front().value == doctest::Approx(-6));
+    }
+    CHECK(model::checkInvariants(h.app->head()));
+}
+
+TEST_CASE("a send before the effects that an older branch made is merged as it sounds there") {
+    // Before 2.33 it carried what plays into the channel, but not the channel's own items.
+    const auto older = [](json::Value& song) { song["schema"] = "supple.project/2.32"; };
+    Branched h;
+    h.run("track.add", R"({"name":"Room","type":"buss"})");
+    h.run("track.add", R"({"name":"Empty"})");
+    const auto send = [&](const char* branch = "main") {
+        const auto* route = h.app->versions().head(branch)->routes.find({Kind::Route, 1});
+        REQUIRE(route);
+        return *route;
+    };
+    // The channel "Audio" has an item.
+    const auto add = [&](const std::string& what) {
+        h.run("route.add", R"({"from":"tr_1","to":"tr_2")" + what + "}");
+    };
+    const auto set = [&](const std::string& what) {
+        h.run("route.set", R"({"route":"sd_1")" + what + "}");
+    };
+    bool mute = true;
+    std::function<void()> main;
+    SUBCASE("new") {
+        h.branch();
+        add(R"(,"tap":"pre_fx")");
+    }
+    SUBCASE("moved there") {
+        add("");
+        h.branch();
+        set(R"(,"tap":"pre_fx")");
+    }
+    SUBCASE("turned down as well") {
+        add(R"(,"tap":"pre_fx")");
+        h.branch();
+        set(R"(,"volume_db":-6)");
+    }
+    SUBCASE("moved behind the fader, where it is heard") {
+        add(R"(,"tap":"pre_fx")");
+        h.branch();
+        set(R"(,"tap":"post_fader")");
+        mute = false;
+    }
+    SUBCASE("of a channel that got its item later") {
+        h.run("route.add", R"({"from":"tr_3","to":"tr_2","tap":"pre_fx"})");
+        h.branch();
+        h.run("item.duplicate", R"({"item":"it_1","track":"tr_3"})");
+    }
+    SUBCASE("of a channel that something plays into since") {
+        add(R"(,"tap":"pre_fx")");
+        h.branch();
+        h.run("track.set", R"({"track":"tr_1","armed":true})");
+        mute = false;
+    }
+    SUBCASE("of the channels past the pair") {
+        h.branch();
+        h.run("track.set", R"({"track":"tr_1","channels":4})");
+        add(R"(,"tap":"pre_fx","channels":{"from":[1,3,4],"to":[1,1,2]})");
+        mute = false;
+    }
+    SUBCASE("with a drawn mute") {
+        add(R"(,"tap":"pre_fx")");
+        h.branch();
+        h.run("env.add", R"({"route":"sd_1","param":"mute","points":[{"beat":0,"value":0}]})");
+    }
+    SUBCASE("which main has let sound since") {
+        add(R"(,"tap":"pre_fx")");
+        h.branch();
+        set(R"(,"volume_db":-6)");
+        main = [&] { set(R"(,"mute":false)"); };
+        mute = false;
+    }
+    h.age(older);
+    if (main) main();
+    h.merge();
+    CHECK(send().mute == mute);
+    CHECK(send().tap == send("idea").tap);
+    CHECK(send().channels == send("idea").channels);
+    CHECK(send().volumeDb == send("idea").volumeDb);
+    for (const auto& e : h.app->head().envelopes) CHECK_FALSE(e.value->active);
+    CHECK(model::checkInvariants(h.app->head()));
+}
+
+TEST_CASE("a send before the effects that this build made on a branch is merged as it is") {
+    Branched h;
+    h.run("track.add", R"({"name":"Room","type":"buss"})");
+    h.branch();
+    h.run("route.add", R"({"from":"tr_1","to":"tr_2","tap":"pre_fx"})");
+    h.age(thisBuild);
+    h.merge();
+    REQUIRE(h.app->head().routes.size() == 1);
+    CHECK_FALSE(h.app->head().routes.begin()->value->mute);
 }

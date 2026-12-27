@@ -74,13 +74,13 @@ class AutomationMove {
         Envelope envelope;
         bool changed = false;
         std::vector<PlacedItem> items;
+        bool held = false;  // in the session automation items alone play it
     };
     Lane& lane(const EnvTarget& target);
-    double position(const Lane& lane, double beat) const;
+    double position(const Lane& lane, double beat) const;  // in its envelope's own domain
     void smoothEdges(const Lane& lane, std::vector<EnvPoint>& points, double from, double to) const;
-    void makeRoom(Lane& lane, double from, double to);
-    std::vector<AutomationItem> behind(const Lane& lane, const AutomationItem& item, double from,
-                                       double to) const;
+    bool makeRoom(Lane& lane, double from, double to);
+    std::vector<EnvPoint> aroundItems(const Lane& lane) const;
 
     const Session& s_;
     ScaleOf scaleOf_;

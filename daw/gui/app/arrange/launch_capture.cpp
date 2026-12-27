@@ -361,7 +361,8 @@ Status CaptureControl::commit() {
     // plays the take just committed, not the clips again. While playing (a
     // seek or a loop change ended it, or the toggle went off mid-take) the
     // tracks keep what they play. A refusal here is not the commit's.
-    if (auto transport = app_.transport().state(); transport && !transport->playing)
+    if (auto transport = app_.transport().state();
+        app_.engine() && transport && !transport->playing)
         if (auto back = run("launch.arrangement", json::Value::object()); !back && onError)
             onError(back.error());
     return {};

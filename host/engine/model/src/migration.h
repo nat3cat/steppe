@@ -25,7 +25,11 @@
 //                                                a warped take that was cut is one     *
 //                                           2.33 a gain on MIDI is heard,       *
 //                                                which parameters a plug-in's     *
-//                                                state has elsewhere
+//                                                state has elsewhere,
+//                                                a send before the effects carries     *
+//                                                the items, and takes every channel
+//                                                there, a take's curve begins
+//                                                before its item
 //
 // * migrated here.
 #pragma once

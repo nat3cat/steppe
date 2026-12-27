@@ -9,6 +9,7 @@
 
 #include "commands/command_helpers.h"
 #include "commands/command_validation.h"
+#include "items/take_curves.h"
 #include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/versions.h"
@@ -180,9 +181,11 @@ class RunComper {
 
     void moveStart(model::Item& item, double seconds) {
         const double delta = seconds - model::itemSpan(s_, item).startSec;
-        for (Id take : item.takes)
+        for (Id take : item.takes) {
             txn_.modify<model::Take>(take,
                                      [&](model::Take& t) { model::rebaseAudioTake(t, delta); });
+            shiftTakeCurves(app_, take, seconds - delta, seconds);
+        }
         model::setItemStartSeconds(s_, item, seconds);
     }
 

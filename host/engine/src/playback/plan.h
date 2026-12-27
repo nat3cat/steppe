@@ -17,6 +17,7 @@
 #include <tuple>
 #include <vector>
 
+#include "launcher/launch_retime.h"
 #include "midi/player_controls.h"
 #include "playback/buffer_pool.h"
 #include "playback/cut_window.h"
@@ -66,19 +67,21 @@ struct Edge {
     // law, a positioned one pan mode with that law.
     PanSettings source;
     PanCache panCache;
-    PanSettings panSettings(double position, std::int64_t at) SUPPLE_RT {
+    PanSettings panSettings(double position, const SongClock& song, std::uint32_t frame) SUPPLE_RT {
         if (followPan) {
             PanSettings s = source;
             s.pan = position;
-            if (stripWidth.active() && !holdStripWidth) s.width = stripWidth.at(at);
-            if (stripPanLeft.active() && !holdStripPanLeft) s.left = stripPanLeft.at(at);
-            if (stripPanRight.active() && !holdStripPanRight) s.right = stripPanRight.at(at);
+            if (stripWidth.active() && !holdStripWidth) s.width = stripWidth.at(song, frame);
+            if (stripPanLeft.active() && !holdStripPanLeft) s.left = stripPanLeft.at(song, frame);
+            if (stripPanRight.active() && !holdStripPanRight)
+                s.right = stripPanRight.at(song, frame);
             if (stripPanBoost.active() && !holdStripPanBoost)
-                s.law.boost = stripPanBoost.at(at) >= .5;
+                s.law.boost = stripPanBoost.at(song, frame) >= .5;
             return s;
         }
         auto law = source.law;
-        if (stripPanBoost.active() && !holdStripPanBoost) law.boost = stripPanBoost.at(at) >= .5;
+        if (stripPanBoost.active() && !holdStripPanBoost)
+            law.boost = stripPanBoost.at(song, frame) >= .5;
         return {model::PanMode::Pan, position, 100, -100, 100, law};
     }
     bool mono = false, invert = false;
@@ -131,22 +134,29 @@ struct Edge {
     // From a rack someone is heard through: it has no fade of its own where a
     // cut starts it afresh.
     bool restartsHere = false;
+    // Where a new plan or a restart changes what the edge brings, the step is
+    // taken off here (carryMix, smoothRestart).
     std::array<RestartTail, 2> restartTails{};
+    bool goesOn = false;  // adoption: the new plan has it too
     // Channel pairs that touch a strip's auxiliary channels (0-based channels:
-    // 0/1 the main pair): linear, at the route's level, mute and polarity (its
-    // envelopes act on the main pair). A source's auxiliary channel is read
-    // after its chain; a main channel at the route's tap (post fader: before
-    // the encode, at the strip's level). `auxOnly`: the route maps nothing
-    // between main pairs.
+    // 0/1 the main pair): linear, at the route's level, mute and polarity, but
+    // not panned. A source's auxiliary channel is read after its chain; a main
+    // channel at the route's tap (post fader: Node::postLink). `auxOnly`: the
+    // route maps nothing between main pairs.
     struct AuxLink {
         int from = 0, to = 0;
         MonoDelay delay;
         bool preserveDelayOnLocate = false;
         CutTail tail;  // where the edge cuts here
+        RestartTail restart;
     };
     std::vector<AuxLink> auxLinks;
     bool auxOnly = false;
     std::vector<float> auxTmp;
+    // The links' level over the block: a send's from its source, which `linkFader`
+    // takes there as `fader` takes the main pair's, a key's as addEdge reads it.
+    std::vector<float> linkGain;
+    FaderControl linkFader;
     // Racks: a send into the target rack's In module `rackIn` (linear: its encoder
     // runs without a console curve), or the source rack's Out module `rackOut`
     // into a channel (its record input). -1: neither.
@@ -260,6 +270,12 @@ struct Node {
     bool postReached = false, postJoins = false;
 
     Id id;  // a track's, or a rack's (rk_*)
+    // What edges that a new plan lacks last brought here, fading out: `gone` with the inputs of
+    // each channel of the strip, before the decode for the pair of those that are encoded
+    // (`goneEncoded`), and `goneIn` for each In module of a rack.
+    std::vector<FadingStep> gone;
+    std::array<FadingStep, 2> goneEncoded{};
+    std::vector<std::array<FadingStep, 2>> goneIn;
     // `in` by the source node's id, ties in `in` order (indexForCarry): an
     // adoption's candidates for an in-edge's predecessor (inEdgesFrom).
     std::vector<std::uint32_t> inBySource;
@@ -277,6 +293,11 @@ struct Node {
     std::vector<std::vector<float>> aux;
     ChainAudio audio() SUPPLE_RT { return {sum, aux}; }
     float* channel(int c) SUPPLE_RT { return audio().channel(c); }
+    // Channel `c` as the first insert hears it; null: nothing takes it.
+    float* beforeFx(std::size_t c) SUPPLE_RT {
+        if (c < 2) return (c == 0 ? preFx.l : preFx.r).data();
+        return c - 2 < preFxMore.size() ? preFxMore[c - 2].data() : nullptr;
+    }
     std::vector<std::size_t> in;     // incoming edges, in summation order
     std::vector<std::size_t> sends;  // of those, the MIDI sends
     std::vector<std::size_t> out;    // source-owned send encoders
@@ -319,7 +340,11 @@ struct Node {
     // Timeline at this node input is processing position - timelineShift.
     // For paths to main: downstream latency = Plan::outputLatency - timelineShift.
     std::int64_t timelineShift = 0;
+    // `preFx` is what the first insert hears. The channels past the pair are kept apart only where
+    // a send takes them there (`preFxMore`).
     Stereo sum, preFx, preFader, post, postKey;
+    std::vector<std::vector<float>> preFxMore;
+    Stereo rackInput;  // what `recordRack` records: the inputs, without the items over them
     std::vector<TimedEvent> events;
     std::size_t nextEvent = 0;
     ChaseIndex chase;    // over its events
@@ -397,27 +422,29 @@ struct Node {
         return itemShift - (tc.clipChain ? launchLead : tc.latency);
     }
     Stereo items, mix;
-    // While it records, a master's items are silent from `silentFrom` to
-    // `silentTo` (plan samples of the timeline: the punch range); silent
-    // everywhere, they are left out of the plan instead.
-    std::int64_t silentFrom = 0, silentTo = 0;
+    // While it records, a master's items are silent in the punch range (plan
+    // samples of the timeline); silent everywhere, they are left out of the
+    // plan instead.
+    SilentSpan silent;
     bool dropItems = false;  // lane_mute, or recording with its items silent everywhere
     bool hasItems() const SUPPLE_RT { return !clips.empty() || !takeChains.empty(); }
     // Monitored input reaches it (compileLiveRegion), so that what it plays is
     // someone playing: a transport cut leaves its plug-ins or modules, notes and
     // delays alone (locateNode).
     bool heard = false;
-    std::array<RestartTail, 2> restartTails{};
+    // Each channel where its chain ends (Stage::steps, for what comes after it), where its input
+    // chain does, and of what it plays in the end, its chain's sound or its print.
+    std::vector<ChainStep> chainEnd, inputEnd;
+    std::vector<RestartTail> printSteps;
     // Then a cut fades its own items and launched clips before they join
     // (Edge::cutsHere).
     bool cutsItems = false;
     std::array<CutTail, 2> itemTails{};
-    // Which of a channel's items a recording silences, and where (Plan::silenced), as a number that
-    // changes with them. A plan with another one begins with a step in what the items add, which is
-    // taken off here.
-    std::uint64_t silence = 0;
-    std::array<RestartTail, 2> silenceTails{};
-    int noteTarget = -1;  // chain index receiving note events
+    // Where a new plan plays other audio at the playhead, the step this leaves in what the items
+    // and the launched clip add is taken off here (smoothItemChanges).
+    std::array<RestartTail, 2> itemSteps{};
+    std::vector<SoundingItem> sounding;  // room for each of them, there
+    int noteTarget = -1;                 // chain index receiving note events
     double volumeDb = 0.0, pan = 0.0;
     double staticGain = 1;
     PanSettings panSettings;  // its pan comes from `pan` or its envelope
@@ -427,7 +454,7 @@ struct Node {
     bool phaseInvert = false, mono = false;
     UtilityControl utility;
     bool soloSilenced = false;
-    bool postKeyed = false;
+    bool postKeyed = false, postLinked = false;  // who reads postKey and postLink
     std::uint32_t stageSlot = 0;  // its first stage's MixSlots::stages entry (forEachStage order)
     ConsoleDecode decoder;
     ConsoleEncode encoder;
@@ -466,7 +493,11 @@ struct Node {
     bool volumeCurve() const SUPPLE_RT { return autoVolume.active() && !holdVolume; }
     bool panCurve() const SUPPLE_RT { return autoPan.active() && !holdPan; }
     VcaControls vcas;
-    std::vector<float> auxPostGain;  // source-owned main-to-aux post-fader gain
+    // The main pair behind the fader as links take it (Edge::auxLinks): at the level of
+    // `keyFader`, before pan and encode. A master's with its items.
+    Stereo postLink;
+    // A master's last frame, as the device's channels take it.
+    std::array<float, 2> played{};
     // Metering (realtime.md): the bank slot this strip's post signal
     // is measured into (0xFFFF: unmetered), and the last block's measurements,
     // written by processNode on whichever executor processed it.
@@ -516,6 +547,9 @@ struct Plan {
     // The masters that play to the device, in project.masters order. Each one
     // is live whenever anything is, and all of them share outputLatency.
     std::vector<OutputTap> outputs;
+    // What masters that no longer play at a device channel last played there, and those that do
+    // now, fading (carryOutputs): the executor's that writes the device's channels.
+    std::array<FadingStep, 64> outputSteps{};
     SideChannels side;  // the main master's; 1 and 2 when it does not play to the device
     // The device channels (bit c: 0-based channel c, below 64) of the taps
     // whose master a monitored path reaches (compileLiveRegion: what makes
@@ -544,6 +578,9 @@ struct Plan {
         std::uint32_t node = 0;
     };
     std::vector<NodeKey> nodeIndex;
+    // Every edge by its source node's id (indexForCarry), for one that goes
+    // elsewhere in the next plan.
+    std::vector<std::uint32_t> edgesBySource;
     // The project's console stages: every encoder's and decoder's.
     model::ConsoleAlgorithm consoleEncode = model::ConsoleAlgorithm::Console9;
     model::ConsoleAlgorithm consoleDecode = model::ConsoleAlgorithm::Console9;
@@ -582,9 +619,8 @@ struct Plan {
     // The seek it was made after, or comes with: no executor takes it under an older transport,
     // where it would play somewhere else.
     std::uint64_t seekSequence = 0;
-    // The newest plan up to this one that came with the song on the same beat in another tempo, by
-    // generation (Engine::loadOnBeats).
-    std::uint64_t retimed = 0;
+    // The new tempos since launches were made, in order (Engine::loadOnBeats).
+    std::vector<std::shared_ptr<const LaunchRetime>> retimes;
     // Prepared from a unity-bypass plan (or none): any unity predecessor plays
     // the same identity trajectory, so the renderer may adopt from either.
     bool rateFromUnity = false;
@@ -650,6 +686,15 @@ struct Plan {
     std::unique_ptr<MixSlots> mix = std::make_unique<MixSlots>();
     double startSeconds = 0.0;
     Silenced silenced;
+    // The frames processed since the song stands, by the renderer and by the callback's live nodes,
+    // each written by its own executor.
+    std::array<std::int64_t, 2> stood{};
+    // Whether each has processed one since it was placed anew: only what was heard can step.
+    std::array<bool, 2> ran{};
+    // Where the song is in a block of an executor's nodes.
+    SongClock songAt(std::int64_t pos, bool playing, bool live) const SUPPLE_RT {
+        return {pos, playing, stood[live ? 1 : 0]};
+    }
     std::int64_t outputLatency = 0;
     // At unity: how far past the frames it has processed an executor may already
     // have followed the loop, for the chains that run ahead of the song.
@@ -714,8 +759,8 @@ struct Plan {
     std::uint64_t handEpoch = 0;
     // The renderer, playing, carried the nodes this plan moves into the live
     // region at handAt of handEpoch and handed their instances over unreset,
-    // with no relocation since: from a plan of the same kind (unity or rate;
-    // the renderer's adoptSwap). The callback continues them only if
+    // with no relocation since (the renderer's adoptSwap says from which
+    // plans). The callback continues them only if
     // it also adopts exactly at handAt, playing, in that epoch
     // (AdoptArgs::continuous); otherwise it starts them afresh.
     bool handContinuable = false;

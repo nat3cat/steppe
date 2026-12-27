@@ -612,6 +612,22 @@ TEST_CASE("dsp.test reports meters as they stood when the signal ended") {
     CHECK(meters->find("level")->asDouble() == doctest::Approx(-12.0).epsilon(0.01));
 }
 
+TEST_CASE("dsp.test's meters hear nothing of a tail that begins inside a block") {
+    Harness h;
+    // How much of the block had sound in it, and a tail that goes on past the signal.
+    h.write("full", script("Full", "com.example.full",
+                           "    Param full = percent(\"Full\", 0).meter();\n"
+                           "    void prepare() { setTail(4800); }\n"
+                           "    void process(Block& io) {\n"
+                           "        int heard = 0;\n"
+                           "        for (int i = 0; i < io.frames; ++i)\n"
+                           "            if (abs(io[0][i]) > 0.0) ++heard;\n"
+                           "        full.set(heard > io.frames - 4 ? 100.0 : 0.0);\n"
+                           "    }"));
+    auto result = h.measured(R"({"script":"full","signals":["sine"],"seconds":0.101})");
+    CHECK(result["signals"].at(0).find("meters")->find("full")->asDouble() == 100.0);
+}
+
 TEST_CASE("dsp.test plays a file through an effect, at the render's rate, as the only signal") {
     Harness h;
     h.write("peak", script("Peak", "com.example.peak",

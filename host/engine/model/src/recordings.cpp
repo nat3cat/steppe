@@ -6,6 +6,7 @@
 #include <string>
 
 #include "supple/base/sha256.h"
+#include "supple/model/stretched_together.h"
 
 namespace supple::model {
 
@@ -29,6 +30,25 @@ std::string newName(const Session& s, const std::set<Id>& media) {
                                  [&](const auto& e) { return e.value->recording == name; }))
             return name;
     }
+}
+
+// `media` are linked otherwise than in `before`, which what takes were warped with is told by.
+void tellWarpedWith(EditTxn& txn, const Session& before, const std::set<Id>& media) {
+    const auto linked = [&](Id take) {
+        const Take* found = before.takes.find(take);
+        return found && found->source && media.contains(*found->source);
+    };
+    std::set<Id> takes;
+    for (const auto& e : before.takes) {
+        const Take& take = *e.value;
+        if (std::ranges::any_of(take.warpPeers, linked) ||
+            (!take.warpedWith.empty() &&
+             (linked(e.id) || std::ranges::any_of(take.warpedWith, [&](const auto& file) {
+                  return media.contains(file.source);
+              }))))
+            takes.insert(e.id);
+    }
+    if (!takes.empty()) keepWarpedWith(txn, takes, &before);
 }
 }  // namespace
 
@@ -66,6 +86,7 @@ void joinRecordings(EditTxn& txn, const std::set<Id>& media) {
     for (const Id id : all)
         if (const MediaSource* md = s.media.find(id); md && md->recording != name)
             txn.modify<MediaSource>(id, [&](MediaSource& m) { m.recording = name; });
+    tellWarpedWith(txn, s, all);
 }
 
 void partRecordings(EditTxn& txn, const std::set<Id>& media) {
@@ -81,6 +102,7 @@ void partRecordings(EditTxn& txn, const std::set<Id>& media) {
         alone(id);
         if (left.size() == 1) alone(*left.begin());
     }
+    tellWarpedWith(txn, s, media);
 }
 
 }  // namespace supple::model

@@ -4,10 +4,12 @@
 // item's takes onto tracks or one after another.
 #include <algorithm>
 #include <cmath>
+#include <set>
 
 #include "commands/command_helpers.h"
 #include "commands/owner_args.h"
 #include "items/audio_args.h"
+#include "items/take_curves.h"
 #include "launcher/clip_context.h"
 #include "launcher/clip_conversion.h"
 #include "launcher/clip_follow.h"
@@ -15,6 +17,7 @@
 #include "supple/model/follow.h"
 #include "supple/model/numeric.h"
 #include "supple/model/schemas.h"
+#include "supple/model/stretched_together.h"
 #include "supple/model/take_copy.h"
 #include "supple/model/take_owner.h"
 
@@ -274,6 +277,19 @@ Result<TakeContext> takeContext(const model::Session& s, const TakeSetArgs& a, I
     return out;
 }
 
+// `take` was slipped: those that it is warped with know where they are read.
+void tellSlip(model::EditTxn& txn, const model::Session& before, Id take) {
+    const model::Take& was = *before.takes.find(take);
+    if (!model::activeWarp(was) || was.startOffset == txn.get<model::Take>(take)->startOffset)
+        return;
+    const auto with = model::StretchedTogether(before).with(std::set<Id>{take});
+    if (std::ranges::any_of(with, [&](Id each) {
+            const model::Take& other = *before.takes.find(each);
+            return !other.warpPeers.empty() || !other.warpedWith.empty();
+        }))
+        model::keepWarpedWith(txn, with, &before);
+}
+
 Result<Empty> takeSet(const TakeSetArgs& a, Context& ctx) {
     auto id = existing<model::Take>(app(ctx).view(), a.take, "/take");
     if (!id) return std::move(id).error();
@@ -293,12 +309,22 @@ Result<Empty> takeSet(const TakeSetArgs& a, Context& ctx) {
     const double loop = owner ? audioSpan(before, *owner, *original).loop : 0;
     const bool validWarp =
         !original->stretchMarkers.empty() && static_cast<bool>(model::validateWarpMap(*original));
+    if (a.rebaseSeconds) {
+        app(ctx).txn().modify<model::Take>(
+            *id, [&](model::Take& tk) { model::rebaseAudioTake(tk, *a.rebaseSeconds, loop); });
+        if (const auto* item = owner ? before.items.find(*owner) : nullptr) {
+            const double start = model::itemSpan(before, *item).startSec;
+            shiftTakeCurves(app(ctx), *id, start - *a.rebaseSeconds, start);
+        } else {
+            shiftTakeCurves(app(ctx), *id, 0, *a.rebaseSeconds);
+        }
+    }
+    const auto rebased = app(ctx).view();
     app(ctx).txn().modify<model::Take>(*id, [&](model::Take& tk) {
         if (a.gainDb) tk.gainDb = *a.gainDb;
         if (a.pan) tk.pan = *a.pan;
         if (a.channelMode) tk.channelMode = *a.channelMode;
         if (a.name) tk.name = *a.name;
-        if (a.rebaseSeconds) model::rebaseAudioTake(tk, *a.rebaseSeconds, loop);
         if (a.startOffset) model::slipAudioTake(tk, *a.startOffset - tk.startOffset);
         if (a.playrate) model::rateAudioTake(tk, *a.playrate);
         if (a.preservePitch) tk.preservePitch = *a.preservePitch;
@@ -311,10 +337,12 @@ Result<Empty> takeSet(const TakeSetArgs& a, Context& ctx) {
             tk.follow = context->take.follow;
         }
     });
+    carryTakeCurves(app(ctx), rebased, *id);
     if (context)
         for (const auto& n : context->notes)
             ctx.warn(n.code, n.message, n.code == "take.follow_reset" ? "/follow" : "/context");
     if (validWarp) SUPPLE_TRY(model::validateWarpMap(*app(ctx).view().takes.find(*id), "/take"));
+    if (a.startOffset) tellSlip(app(ctx).txn(), before, *id);
     return Empty{};
 }
 

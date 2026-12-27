@@ -561,6 +561,50 @@ TEST_CASE("rack window: a cable that closes a loop is drawn as feedback") {
     f.snapshot("rack-feedback.png");
 }
 
+TEST_CASE("rack window: a knob shows what a drawn curve plays, and a hand on it wins") {
+    Fixture f;
+    if (!f.ok) return;
+    Patch p(f);
+    f.exec("env.add", R"({"module":")" + p.vca +
+                          R"(","param":"level","points":[{"beat":0,"value":-40},
+                              {"beat":4,"value":-40},{"beat":4,"value":-10},{"beat":8,"value":-10}]})");
+    f.open();
+    gui::RackSpace& space = *f.racks->space();
+    const model::Id vca = *model::Id::parse(p.vca);
+    const auto shown = [&] {
+        const auto* m = space.scene().module(vca);
+        REQUIRE(m);
+        return m->shown(m->type->param("level"));
+    };
+    auto now = std::chrono::steady_clock::now();
+    (void)f.racks->tick(now);
+    const auto at = [&](double beat) {
+        f.exec("transport.seek", R"({"beat":)" + std::to_string(beat) + "}");
+        const bool moved = f.racks->tick(now += std::chrono::seconds(1));
+        f.r().frame(false);
+        return std::pair{shown(), moved};
+    };
+    CHECK(shown() == doctest::Approx(-40));
+    CHECK(at(6) == std::pair{-10.0, true});
+    f.snapshot("rack-knob-drawn.png");
+    CHECK(at(7) == std::pair{-10.0, false});  // nothing to draw
+    // Turned from where it is seen, and not back while it is held.
+    const ui::Point level = *space.controlAt(vca, "level");
+    f.r().pointer({ui::PointerEvent::Type::Down, level, 1});
+    f.r().pointer({ui::PointerEvent::Type::Move, {level.x, level.y - 4}, 1});
+    f.racks->sync();
+    const auto* own = f.app->head().modules.find(vca)->params.find("level");
+    REQUIRE(own);
+    CHECK(own->asDouble() > -10);
+    CHECK(own->asDouble() < 0);
+    at(1);
+    CHECK(space.scene().module(vca)->value(space.scene().module(vca)->type->param("level")) ==
+          doctest::Approx(own->asDouble()));
+    f.r().pointer({ui::PointerEvent::Type::Up, {level.x, level.y - 4}, 1});
+    f.frame();
+    CHECK(shown() == doctest::Approx(-40));
+}
+
 TEST_CASE("rack window: Show lane on a knob makes an envelope, a lane on the home channel") {
     Fixture f;
     if (!f.ok) return;
@@ -861,6 +905,70 @@ TEST_CASE("rack window: an instrument module's menu switches per-voice expressio
     REQUIRE(f.pick("rack.module.menu", label));
     CHECK_FALSE(perVoice());
     CHECK(f.app->head().modules.find(voice)->params.find("per_voice") == nullptr);
+}
+
+TEST_CASE("rack window: a plug-in that is bypassed or offline for itself is shown so") {
+    Fixture f(ui::Theme::dark(), {FIXTURE_CLAP_PATH});
+    if (!f.ok) return;
+    Patch p(f);
+    const auto id = *model::Id::parse(f.addPlugin(p.rack, "com.suppleaudio.test.gain", 260, 560));
+    const model::Id fx = *f.app->head().modules.find(id)->fx;
+    f.open();
+    const auto module = [&] { return f.racks->space()->scene().module(id); };
+    const auto set = [&](const char* what) {
+        f.exec("fx.set", R"({"fx":")" + fx.str() + "\"," + what + "}");
+        f.frame();
+    };
+    // Whether the menu has the row, and whether it is on.
+    const auto row = [&](std::string_view label) {
+        const auto* popup = f.moduleMenu(id);
+        REQUIRE(popup);
+        std::optional<bool> on;
+        for (const auto& i : ui::menuItems(*popup))
+            if (i.label == label) on = i.checked;
+        f.r().closePopups();
+        f.frame();
+        return on;
+    };
+    CHECK_FALSE(module()->rests());
+    CHECK(row("Bypass") == false);
+    CHECK_FALSE(row("Offline"));
+
+    set(R"("bypass":true)");
+    CHECK(module()->bypass);
+    CHECK(row("Bypass") == true);
+    f.snapshot("rack-plugin-bypassed.png");
+    REQUIRE(f.moduleMenu(id));
+    REQUIRE(f.pick("rack.module.menu", "Bypass"));
+    f.frame();
+    CHECK_FALSE(f.app->head().fx.find(fx)->bypass);
+    CHECK_FALSE(f.app->head().modules.find(id)->bypass);
+    CHECK_FALSE(module()->rests());
+
+    set(R"("offline":true)");
+    CHECK(module()->offline);
+    CHECK(row("Offline") == true);
+    REQUIRE(f.moduleMenu(id));
+    REQUIRE(f.pick("rack.module.menu", "Offline"));
+    f.frame();
+    CHECK_FALSE(f.app->head().fx.find(fx)->offline);
+    CHECK_FALSE(module()->rests());
+
+    // A drawn bypass, as the song comes to it.
+    f.exec("env.add",
+           R"({"fx":")" + fx.str() +
+               R"(","param":"host.bypass","points":[{"beat":0,"value":false,"shape":"square"},
+                              {"beat":4,"value":true}]})");
+    auto now = std::chrono::steady_clock::now();
+    (void)f.racks->tick(now);
+    const auto at = [&](double beat) {
+        f.exec("transport.seek", R"({"beat":)" + std::to_string(beat) + "}");
+        (void)f.racks->tick(now += std::chrono::seconds(1));
+        return module()->bypass;
+    };
+    CHECK_FALSE(at(1));
+    CHECK(at(6));
+    CHECK_FALSE(at(2));
 }
 
 TEST_CASE("rack window: enable a disabled plug-in or restart a failed one") {

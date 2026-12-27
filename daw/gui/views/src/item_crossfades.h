@@ -31,6 +31,10 @@ struct Crossfade {
     bool own = false, others = false;
 };
 
+struct Fades {
+    std::optional<double> in, out;
+};
+
 // Where a gesture puts an item, or a copy of one.
 struct Placed {
     std::string ref;   // the item in the gesture's steps
@@ -41,6 +45,7 @@ struct Placed {
     ScoreEdges edges;
     bool fades = true;              // MIDI has none
     std::vector<Crossfade> before;  // of `source`
+    Fades own;                      // those of its fades that are no crossfade's
 };
 // `item` of `from`, moved to a beat of `to`: the same project, or what it became since the copy.
 Placed placedAt(const model::Session& from, const model::Session& to, model::Id item,
@@ -49,13 +54,12 @@ Placed placedAt(const model::Session& from, const model::Session& to, model::Id 
 Placed trimmed(const model::Session& s, model::Id item, double start, double end, double first,
                double last);
 
-struct Fades {
-    std::optional<double> in, out;
-};
 // The fades that a gesture sets, by `ref`, or by id for items that stay. Over each overlap that a
-// placed item now has with one that stays, both fade. Where the items of a crossfade no longer
-// overlap, an edge fades as long as another crossfade it still has there, or not at all. An item
-// inside another is left alone, and so is one that is locked.
+// placed item now has with one that stays, both fade, except for what was set by hand: a fade in an
+// overlap that was there before keeps its length, or as much of it as the overlap still has room
+// for, and one that is longer than the overlap stays whole. Where the items of a crossfade no
+// longer overlap, an edge fades as long as another crossfade it still has there, or not at all. An
+// item inside another is left alone, and so is one that is locked.
 std::map<std::string, Fades> crossfades(const model::Session& s, const std::vector<Placed>& placed);
 // Those of the items beside `removed`, which lose the crossfade with it.
 std::map<std::string, Fades> takenBack(const model::Session& s, const std::set<model::Id>& removed);

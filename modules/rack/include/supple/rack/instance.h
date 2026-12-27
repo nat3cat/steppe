@@ -30,6 +30,7 @@ inline constexpr int kChannels = script::kMaxChannels;
 inline constexpr int kPortFrames = kChannels * kGrid;  // a port's buffer
 
 class Instance;
+class Schedule;
 
 // What a host module's process() is given for one grid block.
 struct HostContext {
@@ -39,6 +40,12 @@ struct HostContext {
     std::int64_t position = 0;    // its first frame's timeline position
     script::Transport transport;  // at its start
     script::Transport grid;       // at its grid interval's start, with offset into it
+    // What a cable into something of the host module's own carries (Patch::Cable::own), by its
+    // index: its amount times the value of a channel at a frame, kept within -1 to 1. Read when
+    // asked for, so that a module can have any number of them.
+    double own(int index, int frame, int channel) const SUPPLE_RT;
+    const Schedule* schedule = nullptr;
+    int module = 0, first = 0;  // `first`: the block's first frame in the grid block
 };
 
 // A module the host implements in C++ (Out, In, Notes, Transport, Plugin):

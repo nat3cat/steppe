@@ -26,6 +26,8 @@ EntryInfo entryInfo(const Session& s, Id id);
 
 // The object's JSON form (null when absent), for field-level comparisons.
 json::Value objectJson(const Session& s, Id id);
+// Makes the object `id` of the transaction's session what objectJson() says.
+Status putObject(EditTxn& txn, Id id, const json::Value& object);
 std::set<std::string> changedFields(const json::Value& a, const json::Value& b);
 std::set<std::string> changedFields(const Session& before, const Session& after, Id id);
 
@@ -45,8 +47,19 @@ json::Value withTargetIds(const Session& s, Id id, const std::map<Id, Id>& remap
 // made from, one that it lacks stays: a step names every state it brought, also one it then
 // replaced, and a merge runs the step again.
 void dropUnusedStates(Session& s, const Session* before = nullptr);
+// Gives `step` the states of `from` that `calls` name, which it lacks.
+void keepNamedStates(Version& step, const std::vector<Invocation>& calls, const Session& from);
 // `folded` goes into `step`, which takes its invocations over, and with them the states they name.
+// `step` may name one itself that only `folded` has.
 void takeNamedStates(Version& step, const Version& folded);
+
+// The edits that `step` stands for, oldest first. None: an older build joined them, and which they
+// were is not known.
+std::vector<Invocation::Edit> editsOf(const std::map<std::uint64_t, Version>& versions,
+                                      const Version& step);
+// Writes them on the step's invocations, before these go into another step.
+void nameEdits(const std::map<std::uint64_t, Version>& versions, const Version& step,
+               std::vector<Invocation>& invocations);
 
 // `from` and every version they descend from, by any parent. An id `versions` no longer holds is
 // included, and ends its line.
@@ -56,7 +69,8 @@ std::set<std::uint64_t> reachableFrom(const std::map<std::uint64_t, Version>& ve
 // Combines each unprotected linear step into its only child, oldest first,
 // while `more()` holds. The child keeps its end snapshot and takes the
 // combined replay log, changes, created IDs and the fields both touched.
-// Roots, merges and `exact` children (leased snapshots) stay as they are.
+// Roots, merges and `exact` children (leased snapshots) stay as they are, and a
+// step that a merge ran is not joined with one that was done here.
 // The states that the log names go with it if a merge may `rerun` it.
 void squashSteps(std::map<std::uint64_t, Version>& versions, bool rerun,
                  const std::set<std::uint64_t>& protectedIds,

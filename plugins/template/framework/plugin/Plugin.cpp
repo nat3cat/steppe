@@ -362,6 +362,7 @@ clap_process_status CLAP_ABI pluginProcess(const clap_plugin_t* p, const clap_pr
     Transport transport;
     if (process->transport) transport = transportOf(*process->transport);
     const Transport* t = process->transport ? &transport : nullptr;
+    s->engine->setClock(process->steady_time, static_cast<int>(process->frames_count));
 
     if (s->info().noteEffect()) {
         // Notes in, notes out, no audio: still split at every event.
@@ -395,7 +396,10 @@ clap_process_status CLAP_ABI pluginProcess(const clap_plugin_t* p, const clap_pr
         }
     }
     s->afterAudioWork(process->out_events, process->frames_count);
-    return CLAP_PROCESS_CONTINUE;
+    // Not CLAP_PROCESS_TAIL: a host would stop once nothing sounds, with a
+    // compressor's gain still on its way back. The engine knows when both are
+    // over.
+    return s->engine->mayRest() ? CLAP_PROCESS_SLEEP : CLAP_PROCESS_CONTINUE;
 }
 
 const void* CLAP_ABI pluginExtension(const clap_plugin_t* p, const char* id) {

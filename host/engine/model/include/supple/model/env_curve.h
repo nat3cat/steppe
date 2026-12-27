@@ -47,6 +47,10 @@ class EnvCurve {
     EvenScale scale_;
 };
 
+// effectivePoints() for what reads points alone: a segment that an automation item cuts into is
+// there as the piece of the whole one that plays.
+std::vector<EnvPoint> playedPoints(const Session& s, Id envelope);
+
 // Points that play from one beat to another what the envelope plays there with its automation
 // items, counted in beats from the first. None where nothing is drawn.
 std::vector<EnvPoint> playedPiece(const Session& s, Id envelope, double from, double to,

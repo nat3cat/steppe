@@ -12,7 +12,7 @@ enum class Keep { Band, Peak };
 
 struct Brickwall : Effect {
     static constexpr Info info = {
-        .name = "Brickwall", .id = "com.example.brickwall", .vendor = "Example"};
+        .name = "Brickwall", .id = "com.example.brickwall", .vendor = "Example", .tail = 1024};
 
     Param keep = choice("Keep", {"Band", "Peak"}, 0);
     Param low = frequency("Low", 20, 20000, 200).help("Bins below this go.");
@@ -73,6 +73,8 @@ struct Brickwall : Effect {
     }
 
     void process(Block& io) {
+        // Where the frames begin goes on while the host lets the plugin rest.
+        untilFrame = kHop - wrap(kHop - untilFrame + toInt(fmod(io.slept, kHop)), kHop);
         for (int i = 0; i < io.frames; ++i) {
             for (int c = 0; c < io.channels && c < 2; ++c) {
                 const double x = io[c][i];

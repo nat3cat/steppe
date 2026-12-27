@@ -141,6 +141,7 @@ const schema::Schema<LoadArgs>& presetLoadSchema() {
 
 Result<RackPreset> presetToLoad(const EngineApp& app, const LoadArgs& a) {
     if (a.preset) return RackPreset::parse(json::writeCompact(*a.preset), "the recorded preset");
+    SUPPLE_TRY(app.history().unrecorded("the preset"));
     if (a.name.has_value() == a.path.has_value())
         return Error("rack.preset_source", "give name or path, one of them", "/name",
                      "rack.preset.list shows the saved names");

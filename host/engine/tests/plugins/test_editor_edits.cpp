@@ -29,9 +29,9 @@ TEST_CASE("without an audio device, what an editor sets is one undo step") {
     // The engine has never run, or stopped with the plug-in active in it.
     for (const bool ran : {false, true}) {
         CAPTURE(ran);
+        DummyBackend backend{DummyBackend::Options{.mode = DummyBackend::Mode::Manual}};
         AppRig rig;
         EngineApp& app = *rig.app;
-        DummyBackend backend{DummyBackend::Options{.mode = DummyBackend::Mode::Manual}};
         rig.run("track.add");
         rig.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.edge"})");
         setEdgeMode(app, kFx, kPolls);
@@ -272,8 +272,8 @@ TEST_CASE("a drawn wet level changes nothing in a plug-in: what is edited meanwh
 
 TEST_CASE("what a rack's cable does to a plug-in is nobody's edit") {
     // An LFO moves a parameter that takes no modulation, also while the transport is stopped.
-    AppRig rig;
     DummyBackend backend{DummyBackend::Options{.mode = DummyBackend::Mode::Manual}};
+    AppRig rig;
     rig.run("rack.add");
     rig.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.fixed-gain"})");
     rig.run("module.add", R"({"rack":"rk_1","type":"lfo","params":{"rate":7}})");
@@ -299,13 +299,51 @@ TEST_CASE("what a rack's cable does to a plug-in is nobody's edit") {
     rig.app->stopEngine();
 }
 
+TEST_CASE("a frozen channel's rack keeps its values, also when a plug-in's own editor moves one") {
+    for (const bool frozen : {false, true}) {
+        CAPTURE(frozen);
+        DummyBackend backend{DummyBackend::Options{.mode = DummyBackend::Mode::Manual}};
+        AppRig rig;
+        rig.run("track.add");
+        rig.run("item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:w"})");
+        rig.run("rack.add", R"({"track":"tr_1"})");
+        rig.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.edge"})");
+        rig.run("cable.add", R"({"from":"mo_2.out_l","to":"mo_1.l"})");
+        rig.run("track.add", R"({"type":"buss"})");  // the rack plays on, into this
+        rig.run("route.add", R"({"from":{"module":"mo_1"},"to":"tr_2"})");
+        setEdgeMode(*rig.app, kFx, kPolls);
+        if (frozen) rig.run("track.freeze", R"({"track":"tr_1"})");
+        startInCallback(*rig.app, backend);
+        const auto turn = [&] {
+            for (int i = 0; i < 4; ++i) {
+                backend.run(1);
+                rig.app->tick();
+            }
+        };
+        turn();
+        const auto version = rig.app->head().version;
+        const auto before = *rig.app->head().fx.find(kFx);
+        host::Instance* instance = rig.app->instanceOf(kFx);
+        REQUIRE(instance);
+        REQUIRE(instance->openEditor(kParent, 1));  // it moves its level
+        turn();
+        instance->closeEditor();
+        turn();
+        CHECK(rig.app->head().version == version + (frozen ? 0 : 1));
+        const auto after = *rig.app->head().fx.find(kFx);
+        CHECK((after.params == before.params && after.state == before.state) == frozen);
+        for (const auto& [topic, payload] : rig.app->takeEvents()) CHECK(topic != "engine.error");
+        rig.app->stopEngine();
+    }
+}
+
 TEST_CASE("an edit made in the editor of a rack's plug-in is heard at any block size") {
     // The rack runs its modules 32 frames at a time: the fixture begins its gesture in one of these
     // runs, ends it in the next and says nothing in the others.
     for (const std::uint32_t block : {32u, 128u, 1024u}) {
         CAPTURE(block);
-        AppRig rig;
         DummyBackend backend{DummyBackend::Options{.mode = DummyBackend::Mode::Manual}};
+        AppRig rig;
         rig.run("rack.add");
         rig.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.edge"})");
         setEdgeMode(*rig.app, kFx, kPolls);

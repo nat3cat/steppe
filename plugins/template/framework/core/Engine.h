@@ -34,6 +34,9 @@
 //   - output parameters: what the processor reports with setOutput() goes
 //     to the store after every block (the editor and get_value read it) and
 //     is due for the host about kOutputHz times a second.
+//   - rest: whether the host may stop calling until something happens
+//     (mayRest), from what came in, the processor's tailSamples(),
+//     settleSamples() and busy(), and the engine's own glides and meters.
 //   - whether the host renders offline (setOffline), and when the
 //     processor's note names changed.
 //   - what the editor plays and sees: notes from its keyboard (playNote) and
@@ -50,6 +53,7 @@
 #include <memory>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "core/Definition.h"
@@ -331,6 +335,11 @@ class BasicEngine {
         countdown_ = period_;
         resetPeaks();
         restartWanted_.store(false, std::memory_order_relaxed);
+        sent_ = outputs_;
+        outputsMoving_ = false;
+        heardTransport_ = Transport{};
+        due_ = -1;
+        wake();
         active_ = true;
         unplayed_ = true;
         return true;
@@ -341,6 +350,7 @@ class BasicEngine {
 
     // Telemetry is produced only while this is on: an editor is open.
     void setMetering(bool on) { metering_.store(on, std::memory_order_relaxed); }
+    bool metering() const { return metering_.load(std::memory_order_relaxed); }
     // Any thread: the host renders without real-time pressure. Heard at the
     // next activation (setup.offline) and the next block (block.offline).
     void setOffline(bool on) { offline_.store(on, std::memory_order_relaxed); }
@@ -410,7 +420,21 @@ class BasicEngine {
         return due;
     }
 
+    // Audio thread, after process(): whether the host may leave out the calls
+    // that follow until an event, a sound at an input or a change of tempo,
+    // with nothing lost: neither what sounds until then nor what would sound
+    // after it. Never while an editor or a layer watches, so a display goes
+    // down with the sound instead of stopping where it was.
+    bool mayRest() const { return resting_; }
+
     // --- audio thread ----------------------------------------------------------
+
+    // Before process(): the host's count of samples at the block's start, or
+    // -1 if it keeps none, for Block::slept.
+    void setClock(int64_t samples, int frames) SUPPLE_REALTIME {
+        slept_ = resting_ && samples > due_ && due_ >= 0 ? samples - due_ : 0;
+        due_ = samples >= 0 ? samples + std::max(0, frames) : -1;
+    }
 
     // Clears every trace of earlier audio, and adopts whatever the store holds
     // now -- a state loaded just before reset() included -- snapped, not
@@ -428,6 +452,7 @@ class BasicEngine {
         reinitialize();
         deferNotes(0);
         unplayed_ = true;
+        wake();
     }
 
     // Parameter events with no audio (CLAP params.flush). Valid active or not.
@@ -459,6 +484,8 @@ class BasicEngine {
         noteOutput_.setOffset(0);
         if (!active_ || frames <= 0 || (!io.out && channelsOut_ > 0)) return;
         ScopedFlushDenormals noDenormals;
+        // Before anything is written: a host may give one buffer for both.
+        const bool silent = silentIn(io, frames);
         for (int i = 0; i < pendingNotes_.count(); ++i) {
             const auto& e = pendingNotes_[i];
             noteOutput_.push(e.kind, e.note, e.midi, 0);
@@ -530,6 +557,7 @@ class BasicEngine {
         }
         commit();
         publishOutputs(frames);
+        listen(silent, frames, transport);
     }
 
     // Convenience for tools and tests: one block with no events.
@@ -554,11 +582,16 @@ class BasicEngine {
     }
 
     void syncStore() {
-        store_.drain([this](size_t i) { refresh(i); });
+        store_.drain([this](size_t i) {
+            refresh(i);
+            stirred_ = true;
+        });
         // While stopped, activate() delivers every value anyway.
         if (active_ && propertyList_->count() > 0)
-            properties_.deliver(
-                [this](size_t i, std::string_view value) { processor_.property(propertyList_->at(i).id, value); });
+            properties_.deliver([this](size_t i, std::string_view value) {
+                processor_.property(propertyList_->at(i).id, value);
+                stirred_ = true;
+            });
         if (active_ && files_) {
             bool delivered = false;
             files_->deliver([this, &delivered](size_t i, auto* contents) {
@@ -566,11 +599,13 @@ class BasicEngine {
                 delivered = true;
             });
             if (delivered) reread();
+            stirred_ |= delivered;
         }
     }
 
     void apply(const EngineEvent& e) {
         using Type = EngineEvent::Type;
+        stirred_ = true;
         if (e.type == Type::Note || e.type == Type::Midi || e.type == Type::Expression) {
             if (!active_) return;
             commit();  // a note sees every parameter change stamped before it
@@ -739,8 +774,72 @@ class BasicEngine {
         outputCountdown_ -= frames;
         if (outputCountdown_ <= 0) {
             outputCountdown_ = std::max(1, outputCountdown_ + outputPeriod_);
-            outputsDue_ = true;
+            offerOutputs();
         }
+    }
+
+    // The host is to be told the outputs; whether they still move, by more
+    // than a thousandth of their range since it last was.
+    void offerOutputs() {
+        outputsDue_ = true;
+        outputsMoving_ = false;
+        for (uint16_t i : table_->outputs()) {
+            const ParamDef& p = table_->at(i);
+            if (std::fabs(outputs_[i] - sent_[i]) > 1e-3 * (p.max - p.min)) outputsMoving_ = true;
+            sent_[i] = outputs_[i];
+        }
+    }
+
+    // --- rest -------------------------------------------------------------------
+
+    // Something happened: what the processor holds counts from here again.
+    void wake() {
+        quiet_ = 0;
+        stirred_ = false;
+        resting_ = false;
+    }
+
+    // After a block: how long nothing has come in, and so whether the
+    // processor has anything left to do.
+    void listen(bool silent, int frames, const Transport* transport) {
+        const bool rested = resting_;
+        const Transport now = transport ? *transport : Transport{};
+        stirred_ |= now.playing != heardTransport_.playing || now.hasTempo != heardTransport_.hasTempo ||
+                    now.tempo != heardTransport_.tempo;
+        heardTransport_ = now;
+        if (stirred_ || channelsOut_ == 0 || processor_.busy() || !silent) {
+            wake();
+            return;
+        }
+        quiet_ += frames;
+        const int64_t rings = processor_.tailSamples(), settles = processor_.settleSamples();
+        resting_ = rings < kForever && settles < kForever &&
+                   quiet_ >= std::max(activeLatency_, dryLatency_) + std::max(rings, settles) && !wasMetering_ &&
+                   pendingNotes_.count() == 0 && bypass_.settled() && !outputsMoving_ && glidesSettled();
+        // The last the host hears of the outputs for now is where they came
+        // to rest.
+        if (resting_ && !rested && !table_->outputs().empty()) offerOutputs();
+    }
+
+    bool glidesSettled() const {
+        for (size_t k = 0; k < table_->smoothed().size(); ++k)
+            if (!glides_[k].smoother.settled()) return false;
+        return true;
+    }
+
+    template <class T>
+    bool silentIn(const AudioBuses<T>& io, int frames) const {
+        const auto silent = [frames](const T* s) {
+            for (int i = 0; s && i < frames; ++i)
+                if (s[i] != T(0)) return false;
+            return true;
+        };
+        const int inputs = io.in ? std::min(channelsIn_, channelsOut_) : 0;
+        for (int c = 0; c < inputs; ++c)
+            if (!silent(io.in[c])) return false;
+        for (size_t c = 0; io.sidechain && c < sidechain_.size(); ++c)
+            if (!silent(io.sidechain[c])) return false;
+        return true;
     }
 
     template <class T>
@@ -776,6 +875,7 @@ class BasicEngine {
         block.frames = n;
         block.metering = metering;
         block.offline = offlineNow_;
+        block.slept = std::exchange(slept_, 0);
         block.params = table_;
         block.glides = glidePointers_.data();
         block.moving = moving_.get();
@@ -934,6 +1034,8 @@ class BasicEngine {
     int outputPeriod_ = 1600;
     int outputCountdown_ = 1600;
     bool outputsDue_ = false;
+    std::vector<double> sent_;  // plain, as the host was last told
+    bool outputsMoving_ = false;
 
     // One per smoothed parameter, at least one.
     std::vector<Glide> glides_;
@@ -947,6 +1049,13 @@ class BasicEngine {
     int channelsOut_ = 2;
     bool active_ = false;
     bool unplayed_ = false;  // no audio since activation or reset()
+    static constexpr int64_t kForever = INT32_MAX;  // as hosts read a tail (CLAP_EXT_TAIL)
+    int64_t quiet_ = 0;       // frames since anything came in
+    bool stirred_ = false;    // something did, in this block or between blocks
+    bool resting_ = false;
+    int64_t due_ = -1;   // the host's count where the last block ended
+    int64_t slept_ = 0;  // Block::slept for the next one
+    Transport heardTransport_;  // the last block's
     std::vector<std::vector<double>> scratch_;
     std::vector<double*> pointers_;
     std::vector<std::vector<double>> sidechain_;  // [channel]

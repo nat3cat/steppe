@@ -966,11 +966,12 @@ TEST_CASE("the clicks and an audition go where the main master plays" *
         std::optional<std::vector<int>> master;
         std::vector<int> heard;  // 0-based
     };
+    const std::vector<int> none;
     const Case cases[] = {{"its default", std::nullopt, {0, 1}},
                           {"3 and 4", {{3, 4}}, {2, 3}},
                           {"4 and 1", {{4, 1}}, {3, 0}},
                           {"one alone", {{3}}, {2}},
-                          {"none", {{}}, {0, 1}},
+                          {"none", none, {0, 1}},
                           {"some the device lacks", {{7, 8}}, {0, 1}},
                           {"one the device lacks", {{4, 5}}, {3}}};
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})

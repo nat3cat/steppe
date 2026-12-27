@@ -22,17 +22,18 @@ bool UnsavedWork::dirty() const {
     return app_.projectGeneration() != newGeneration_ || app_.versions().heads() != newHeads_;
 }
 
-bool UnsavedWork::recording() const { return app_.engine() && app_.engine()->recording(); }
+bool UnsavedWork::writing() const {
+    return app_.engine() && (app_.engine()->recording() || app_.automation().passRuns());
+}
 
 bool UnsavedWork::idle() const {
-    return !recording() && !dirty() && !app_.saving() &&
+    return !writing() && !dirty() && !app_.saving() &&
            !(capture_ && (capture_->lit() || capture_->kept())) && state().draft.empty();
 }
 
 bool UnsavedWork::finish() {
     // Neither is a version until it is committed; a refused commit keeps the take.
-    if (recording() && !commands_.run("transport.stop", json::Value::object(), "Stop"))
-        return false;
+    if (writing() && !commands_.run("transport.stop", json::Value::object(), "Stop")) return false;
     if (capture_) (void)capture_->finalize();
     return true;
 }
@@ -51,7 +52,7 @@ bool UnsavedWork::sameProject(const State& decided) const {
 
 bool UnsavedWork::changedSince(const State& decided) const {
     const State now = state();
-    return now.version != decided.version || now.branch != decided.branch || recording() ||
+    return now.version != decided.version || now.branch != decided.branch || writing() ||
            (capture_ && capture_->lit()) || now.take != decided.take ||
            (!now.draft.empty() && now.draft != decided.draft);
 }

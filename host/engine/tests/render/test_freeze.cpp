@@ -411,21 +411,73 @@ TEST_CASE("freeze: MIDI instruments, take FX and pooled automation stay protecte
     CHECK(restored.audio.channels == reference.audio.channels);
 }
 
-TEST_CASE("freeze: a growing reported tail cannot be cut at early silence") {
-    Fixture f;
+namespace {
+// Freezes the source with the edge fixture on it in the mode and with the tail of `state`.
+Result<json::Value> freezeThrough(Fixture& f, std::array<std::uint8_t, 4> state) {
     f.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.edge"})");
     auto tx = requireValue(f.app->beginTransaction(origin, "Tail fixture"));
-    const model::Id fx{model::Kind::Fx, 1};
     const std::string hash = "sha256:" + std::string(64, '5');
-    // Mode 20 doubles the reported 48000-frame tail once processing begins.
-    f.app->txn().putBlob(hash, std::make_shared<const model::Blob>(model::Blob{{20, 128, 187, 0}}));
-    f.app->txn().modify<model::FxInstance>(fx, [&](auto& value) {
+    f.app->txn().putBlob(
+        hash, std::make_shared<const model::Blob>(model::Blob{{state.begin(), state.end()}}));
+    f.app->txn().modify<model::FxInstance>(model::Id{model::Kind::Fx, 1}, [&](auto& value) {
         value.patch.reset();
         value.state = hash;
     });
     REQUIRE(f.app->commitTransaction(tx));
-    f.run("track.freeze", R"({"track":"tr_1"})");
-    CHECK(f.app->head().tracks.find(track)->freeze->tailFrames == 96000);
+    return f.call("track.freeze", R"({"track":"tr_1"})");
+}
+}  // namespace
+
+TEST_CASE("freeze: a print lasts a second longer than it is heard, whatever tail is reported") {
+    // None, two seconds, one that doubles to that as it plays, and one without an end, which a
+    // plug-in that knows no better reports too.
+    for (const auto& state : {std::array<std::uint8_t, 4>{0, 0, 0, 0},
+                              {0, 0, 119, 1},
+                              {20, 128, 187, 0},
+                              {0, 255, 255, 255}}) {
+        CAPTURE(int(state[0]));
+        CAPTURE(int(state[3]));
+        Fixture f;
+        auto done = requireValue(freezeThrough(f, state));
+        const auto freeze = *f.app->head().tracks.find(track)->freeze;
+        CHECK(freeze.contentFrames == 2048);
+        CHECK(freeze.tailFrames == 48000);
+        CHECK(requireValue(audio::readAudio(done["path"].asString())).frames() == 50048);
+    }
+}
+
+TEST_CASE("freeze: a print waits for an echo as long as the tail says" *
+          doctest::description("rt")) {
+    Fixture f;
+    // Mode 22 plays what it heard once more after its tail, here two seconds.
+    constexpr std::size_t kEcho = 96000;
+    auto done = requireValue(freezeThrough(f, {22, 0, 119, 1}));
+    const auto print = requireValue(audio::readAudio(done["path"].asString()));
+    const auto source = requireValue(audio::readAudio(f.dir / "input.wav"));
+    REQUIRE(print.frames() >= kEcho + source.frames());
+    CHECK(print.frames() <= kEcho + source.frames() + 48000);
+    float echo = 0, between = 0;
+    for (std::size_t i = 0; i < source.frames(); ++i)
+        echo = std::max(echo, std::abs(print.channels[0][kEcho + i]));
+    for (std::size_t i = source.frames(); i < kEcho; ++i)
+        between = std::max(between, std::abs(print.channels[0][i]));
+    CHECK(echo > .01f);
+    CHECK(between == 0.f);
+}
+
+TEST_CASE("freeze: what never falls silent is refused") {
+    Fixture f;
+    f.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.midi-state"})");
+    f.run("item.add", R"({"track":"tr_1","notation":"1: C4:w"})");
+    auto edit = requireValue(f.app->beginTransaction(origin, "Stuck controller"));
+    for (const auto& source : f.app->head().midi)
+        f.app->txn().modify<model::MidiSource>(source.id, [](model::MidiSource& m) {
+            m.sequence.controls = {{240, midi::ControlKind::CC, 0, 1, 90}};
+        });
+    REQUIRE(f.app->commitTransaction(edit));
+    const auto refused = requireError(f.call("track.freeze", R"({"track":"tr_1"})"));
+    CHECK(refused.code == "freeze.tail_limit");
+    CHECK_FALSE(f.app->head().tracks.find(track)->freeze);
 }
 
 TEST_CASE("freeze: cancellation and a branch switch cannot publish a finished job") {

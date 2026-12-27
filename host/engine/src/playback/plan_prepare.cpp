@@ -20,6 +20,7 @@
 #include "rack/rack_latency.h"
 #include "supple/clap/semantic_params.h"
 #include "supple/engine/plugin_layout.h"
+#include "supple/model/freeze.h"
 
 namespace supple::engine::detail {
 
@@ -416,12 +417,36 @@ void sizeNodeBuffers(Node& n, std::size_t block) {
     for (auto& buffer : n.aux) zeroed(buffer, block);
     n.sum.init(block);
     n.preFx.init(block);
+    for (auto& buffer : n.preFxMore) zeroed(buffer, block);
+    n.rackInput.init(n.recordRack ? block : 0);
     n.preFader.init(block);
     n.post.init(block);
     n.items.init(n.postItems ? block : 0);
     n.mix.init(n.postItems ? block : 0);
-    if (!n.vcas.empty()) zeroed(n.auxPostGain, block);
+    if (n.postLinked) n.postLink.init(block);
     if (n.postKeyed) n.postKey.init(block);
+}
+
+// A step at each place where a new plan can make one (carryMix).
+void sizeSteps(Node& n) {
+    const auto chain = [](std::vector<Stage>& stages, std::vector<ChainStep>& end,
+                          std::size_t channels) {
+        for (Stage& st : stages) {
+            st.steps.assign(channels, {});
+            st.keyGone.assign(st.keyed ? 2 + st.keyMore.size() : 0, {});
+        }
+        end.assign(channels, {});
+    };
+    if (n.rack) {
+        n.goneIn.assign(n.rackIns.size(), {});
+        return;
+    }
+    const std::size_t channels = 2 + n.aux.size();
+    n.gone.assign(channels, {});
+    n.printSteps.assign(channels, {});
+    chain(n.chain, n.chainEnd, channels);
+    chain(n.inputChain, n.inputEnd,
+          n.inputChain.empty() ? 0 : 2 + (n.inputMoreDelay.empty() ? n.inputMore.size() : 0));
 }
 
 // Each node's stages, their plug-ins activated and latencies measured, its
@@ -439,6 +464,7 @@ Status prepareStages(Plan& p, const Session& s) {
                               : layoutChain(n.chain, block);
         if (n.rack) prepareRackLatencies(n, s);
         sizeNodeBuffers(n, block);
+        sizeSteps(n);
         if (!n.inputChain.empty() && !n.recordInputs.empty()) {
             ProcessedInput in{n.id, {n.inputBuf.l.data(), n.inputBuf.r.data()}, n.inputLatency};
             for (const auto& buffer : n.inputMore) in.channels.push_back(buffer.data());
@@ -446,7 +472,7 @@ Status prepareStages(Plan& p, const Session& s) {
         }
         if (n.recordRack)
             p.processedInputs.push_back(
-                {n.id, {n.preFx.l.data(), n.preFx.r.data()}, n.inputLatency});
+                {n.id, {n.rackInput.l.data(), n.rackInput.r.data()}, n.inputLatency});
     }
     for (RecordTap& tap : p.recordTaps) tap.pulled.init(block);
     return okStatus();
@@ -593,8 +619,7 @@ void solveLatencies(Plan& p) {
                                                 : 0;
             if (!e.auxOnly) visit(e.from, edgeTapOffset(source, e), before, e.delay);
             for (auto& link : e.auxLinks)
-                visit(e.from, tapOffset(source, link.from >= 2 ? model::Tap::PostFader : e.tap),
-                      before, link.delay);
+                visit(e.from, tapOffset(source, e.tap), before, link.delay);
         }
         // A modulation edge, as a sidechain into its target stage (ADR-0096):
         // a chain stage's latency ahead of it; the input chain is outside
@@ -678,6 +703,7 @@ void solveLatencies(Plan& p) {
             if (e.rackPadding) e.delay.init(e.delay.length + e.rackPadding);
             if (e.encode || e.rackSend) e.encoded.init(block);
             zeroed(e.auxTmp, e.auxLinks.empty() ? 0 : block);
+            zeroed(e.linkGain, e.auxLinks.empty() ? 0 : block);
         }
     }
     // A route into a take the plan does not play holds no delay: it sends
@@ -747,30 +773,11 @@ void alignAutomation(Plan& p) {
     }
 }
 
-// The part of an item, which starts at `start`, that a recording replaces. The fades lie outside
-// of it: within it nobody hears the item.
+// The part of an item, which starts at `start`, that a recording replaces.
 void silence(const Plan& p, Id item, std::int64_t start, ItemLevel& level) {
-    if (!p.silenced.cuts(item)) return;
-    level.silentFrom = double(p.silenced.from - start);
-    level.silentTo = double(p.silenced.to - start);
-    level.silentFade = std::max(1., std::round(0.005 * p.rate));
-}
-
-// Node::silence.
-void numberSilences(Plan& p, const Session& s) {
-    const auto add = [](std::uint64_t& hash, std::uint64_t value) {
-        hash = (hash ^ value) * 1099511628211u;  // FNV-1a's prime
-    };
-    for (const Id id : p.silenced.items) {
-        const model::Item* it = s.items.find(id);
-        const auto n = std::find_if(p.nodes.begin(), p.nodes.end(),
-                                    [&](const Node& node) { return it && node.id == it->track; });
-        if (n == p.nodes.end()) continue;
-        add(n->silence, id.n);
-        if (p.silenced.everywhere) continue;
-        add(n->silence, static_cast<std::uint64_t>(p.silenced.from));
-        add(n->silence, static_cast<std::uint64_t>(p.silenced.to));
-    }
+    if (p.silenced.cuts(item))
+        level.silent = SilentSpan::between(double(p.silenced.from - start),
+                                           double(p.silenced.to - start), p.rate);
 }
 
 // Take chains: the item's span, gain, pan and fades (applied after the chain).
@@ -820,7 +827,8 @@ Result<std::shared_ptr<const SourceAudio>> printOf(const Plan& p, const Session&
         if (!opened) return unread(std::move(opened).error());
         audio = std::move(*opened);
     }
-    if (audio->truncated() || audio->channels() != std::size_t(2 + node.auxCount))
+    const std::size_t channels = 2 + static_cast<std::size_t>(node.auxCount);
+    if (audio->truncated() || (audio->channels() != channels && audio->channels() != 2 * channels))
         return fail("is cut short or has other channels");
     return audio;
 }
@@ -837,6 +845,7 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
                 n.frozenAudio = std::move(*print);
             else
                 p.warnings.push_back(print.error().message);
+            if (const auto lack = model::frozenWithoutTap(s, n.id)) p.warnings.push_back(*lack);
             continue;
         }
         if (n.dropItems) continue;
@@ -1193,13 +1202,13 @@ Status prepare(Plan& p, const Session& s) {
     solveLatencies(p);
     alignAutomation(p);
     prepareTakeSpans(p, s);
-    numberSilences(p, s);
     const SessionIndex index(s, p.silenced);
     SUPPLE_TRY(prepareItemAudio(p, s, index));
     prepareEvents(p, s, index);
     prepareNoteSources(p, s);
     SUPPLE_TRY(prepareRackMidi(p));
     for (Node& node : p.nodes) {
+        node.sounding.resize(node.clips.size() + node.takeChains.size());
         std::size_t maxStageEvents = 0;
         forEachStage(node, [&](Stage& st) {
             st.sourceIds.reserve(st.blockEvents.capacity());

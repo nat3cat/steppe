@@ -34,6 +34,12 @@ if(SUPPLE_BUILD_TESTS)
   target_link_libraries(clap-block-check PRIVATE supple::clap-host)
   supple_target_defaults(clap-block-check)
 
+  # Checks that nothing sounds after the tail a plug-in reports, and that a host
+  # may let it rest once it says so.
+  add_executable(clap-tail-check tools/clap_tail_check.cpp tools/clap_tool.cpp)
+  target_link_libraries(clap-tail-check PRIVATE supple::clap-host supple::core-json)
+  supple_target_defaults(clap-tail-check)
+
   # Damaged saved state, refused cleanly or accepted whole.
   add_executable(clap-state-check tools/clap_state_check.cpp tools/clap_tool.cpp)
   target_link_libraries(clap-state-check PRIVATE supple::clap-host supple::core-json)

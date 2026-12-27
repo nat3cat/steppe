@@ -35,15 +35,15 @@ An envelope belongs to the one parameter it moves. Commands keep at most one for
 | a rack's knob | that knob | song |
 | the main master | the master playrate, 0.25 to 4 ([playrate](playrate.md)) | song |
 | an FX of a strip or of an item's take | any [parameter](session-model.md#plug-in-parameter-references), its wet level (`host.wet`), its bypass (`host.bypass`) | song |
-| an item's take | level, pan, mute | beats from the item's start; they move with it |
+| an item's take | level, pan, mute | beats from the item's start; they [stay on its sound](#going-along-with-items) |
 | a clip's take, and its FX | level, pan, mute; any parameter | from the clip's start: beats in a MIDI clip, seconds in an audio clip |
 
 A strip's pan mode decides which of its pan controls are heard. An envelope on one of the others keeps its points and is
 named by a warning of the plan, by `env.add` and by the `track.set` that changed the mode (`automation.ignored`).
 
 `host.wet` (0 to 100 percent) and `host.bypass` (on from 0.5) are what `fx.set` sets as `wet` and `bypass`: the host's
-own controls around a plug-in, so they work for every plug-in and stay when it is replaced. An instrument has no wet
-level, and a plug-in that sends notes no bypass lane, because its notes have no other way to go; `env.add` refuses both.
+own controls around a plug-in, so they work for every plug-in and stay when it is replaced. An instrument that no
+sound goes into has no wet level, and a plug-in that sends notes no bypass lane, because its notes have no other way to go; `env.add` refuses both.
 
 Song positions are in the envelope's own timebase. Values are in the unit people read: dB, percent, a ratio, or the
 parameter's own. Between two points the value moves in the parameter's normalized range
@@ -87,10 +87,14 @@ they play over a stretch somewhere else, as an item over it goes (`model::Automa
   an edge that is on its neighbours' line anyway is left out, so an item that is moved back leaves no trace.
 - **Around it a control without a curve keeps its own value**: a lane that starts with what is laid down gets a point
   for it. Where that value can't be read, as of a plug-in that isn't there, it is refused (`env.unknown_value`).
-- The automation items that lie wholly inside go along. A lane with one point is a level and stays.
+  A lane that automation items alone hold gets the points that it plays between them.
+- The automation items that lie wholly inside go along, as far as they play. A lane with one point is a level and stays.
+- **What an automation item hides of an earlier one stays hidden** when it goes: the earlier one then ends where it
+  began.
 - **Automation items make room where it is laid.** One inside goes, one that reaches in is cut at the edge, and one that
   reaches over both leaves a part on either side. What is left plays what it did: a loop keeps its whole passes, and a
-  part of a pass becomes an item with points of its own.
+  part of a pass becomes an item with points of its own. A segment that the item's end cuts is part of the whole
+  segment there too.
 - `keeps: time` holds the points to their seconds where the tempo differs, as an item in seconds is held. Stretches that
   touch are then moved each by itself.
 - On another track the strip's own lanes go, and `automation.not_moved` counts those that have no control there. It also
@@ -101,6 +105,12 @@ branch where the original is gone.
 
 The lanes of a take's plug-ins belong to its item. Every command that moves or copies a whole item takes them along
 (`carryTakeLanes`), and a trim leaves them where they are.
+
+**What is drawn on a take itself stays on its sound.** Whatever changes what the take plays when takes the points
+along (`host/engine/src/items/take_curves.h`): a trimmed start, another offset or speed, stretch markers, quantized hits.
+What the item then leaves out keeps its points too, before beat 0 or after the end, and it is there again when the item is
+drawn out. So a split gives both pieces the whole curve, and they join again without a trace. Only such a lane can have
+points before 0.
 
 ### In a plan
 
@@ -119,7 +129,7 @@ position, as after a locate, finds its place by bisection.
   (`kAutomationStep`) inside a segment that moves, when the value differs from the last one sent. The grid is
   the song's, not the block's. Stock plug-ins take normalized values, others plain ones.
 - **While the transport stands, every curve stands** at the playhead (`SongClock`). Blocks go on, and so does what
-  modulation adds.
+  modulation adds: its grid runs on through them, whatever their size.
 - **A step on the first sample of a run takes the last value at that sample**, like a step anywhere else.
 - **An automation item cuts a segment, it does not reshape it.** Outside the item the original curve plays,
   over its original length.
@@ -132,10 +142,11 @@ next event would undo them.
 
 ## Writing with a hand
 
-A pass runs from play or record to pause or stop. Moves of a control whose envelope is in a writing mode go into
-that envelope and make one undo step for each gesture. Times are kept in seconds and converted to the envelope's
-own unit when they are stored, so a pass across a tempo change lands where it was heard. If the tempo is edited in the
-middle of a pass, it goes on at the beat it had reached, with the song.
+A pass runs from play or record to pause or stop, or until the audio device goes away or is changed. Moves of a
+control whose envelope is in a writing mode go into that envelope and make one undo step for each gesture. Times are
+kept in seconds and converted to the envelope's own unit when they are stored, so a pass across a tempo change lands
+where it was heard. If the tempo is edited in the middle of a pass, it goes on at the beat it had reached, with the
+song.
 
 **A pass changes only the stretch it wrote**: a touch the time it was held, latch and write mode up to the stop. Around
 that stretch the old curve plays as it did:
@@ -149,6 +160,10 @@ that stretch the old curve plays as it did:
   a control held through a loop writes the loop, and what lies outside it stays.
 - Letting go belongs to the drag's undo step, or is a step of its own where nothing was dragged (a learned
   controller, a command).
+- **An engine that stops by itself ends the pass where a stop would have.** What was written is in the project, in one
+  step, once the engine is gone (`AutomationWriter::engineStopped`). If it can't be written, `engine.error` says so.
+- A plug-in's knob that is still held as the song stops or jumps is written up to there (`PluginEdits::writeHeld`).
+  An edit of something else leaves the hand on it.
 - In latch and write the last value stays up to the stop, and the curve steps back there. A switch is what it was drawn
   as again, and a lane with one point has its old level.
 - Write mode begins with the pass, at the value the control has itself, whether anybody moves it or not. A plug-in's
@@ -230,7 +245,8 @@ level. From that follow:
 ### What the target gets
 
 - **Mixer targets** (level, pan, width, a send's level) move linearly between grid points. Level adds dB, pan
-  and width percent. A level of −∞ stays there. A modulated send always gets its own encoder.
+  and width percent. A level of −∞ stays there. A modulated send always gets its own encoder. What moves a
+  fader or pan moves the sends that take it.
 - **A CLAP parameter that supports modulation** gets one modulation event for each grid point where the sum of
   its routes changed: signal × depth × range. Its base is untouched.
 - **Any other automatable, continuous parameter** gets modulation through its envelope: the lane sends base

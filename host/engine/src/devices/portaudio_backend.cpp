@@ -311,7 +311,10 @@ PortAudioBackend::PortAudioBackend(PortAudioOptions options, const detail::PortA
     impl_->source = std::move(source);
     impl_->sink = std::move(sink);
 }
-PortAudioBackend::~PortAudioBackend() { stop(); }
+PortAudioBackend::~PortAudioBackend() {
+    dismissUsers();
+    stop();
+}
 void PortAudioBackend::setMainThreadWake(MainThreadWake* wake) { impl_->wake = wake; }
 BackendConfig PortAudioBackend::config() const { return impl_->config; }
 bool PortAudioBackend::ownsThread() const { return !impl_->api || impl_->api->threaded; }

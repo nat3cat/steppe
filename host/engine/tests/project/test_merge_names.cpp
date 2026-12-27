@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 // A merge runs a branch's steps again. One that took something by its name from outside the
 // project (a preset, a template, a library) gives what it gave on the branch.
+#include <supple/base/files.h>
+#include <supple/json/write.h>
 #include <supple/model/schemas.h>
 #include <supple/test/result.h>
 
@@ -9,6 +11,7 @@
 #include <tuple>
 
 #include "app_rig.h"
+#include "project/saved_song.h"
 
 using namespace app_test;
 
@@ -38,10 +41,31 @@ struct NamesRig {
         return requireValue(bus->execute({std::move(name), std::move(args.value), kTest}));
     }
     // What a branch did to the project, and nothing of its history.
-    json::Value song() const {
-        auto s = j(model::serializeProject(app->head()));
+    json::Value song(const char* branch = "main") const {
+        auto s = j(model::serializeProject(*app->versions().head(branch)));
         s.asObject().erase("version");
         return s;
+    }
+    // Saves the song and opens it as one of an older build, whose steps say only the names.
+    void age() {
+        run("project.save", R"({"path":"song.json"})");
+        auto song = j(requireValue(readTextFile(root.path / "work" / "song.json", 1 << 24)));
+        song["schema"] = "supple.project/2.24";
+        saved_song::forEachStep(song, "fx.patch.set",
+                                [](json::Value& args) { args["name"] = "Quiet"; });
+        for (const auto& [command, held] :
+             {std::pair{"fx.chain.load", "effects"}, std::pair{"track.template.load", "document"},
+              std::pair{"rack.preset.load", "preset"}, std::pair{"render.preset.load", "settings"},
+              std::pair{"fx.patch.set", "patch"}, std::pair{"fx.preset.load", "patch"},
+              std::pair{"fx.preset.load", "state"}, std::pair{"module.set", "preset_params"},
+              std::pair{"module.add", "preset_params"}, std::pair{"rack.patch", "preset_params"}})
+            saved_song::forEachStep(song, command, [&](json::Value& args) {
+                saved_song::forEachObject(args,
+                                          [&](json::Value& one) { one.asObject().erase(held); });
+            });
+        saved_song::signMain(song);
+        REQUIRE(writeFileAtomic(root.path / "work" / "older.json", json::writeCompact(song)));
+        run("project.open", R"({"path":"older.json"})");
     }
 };
 
@@ -83,8 +107,10 @@ std::string script(const char* kind, const char* name, const char* gain) {
 }  // namespace
 
 TEST_CASE("a merge adds what the presets and templates of a branch held, whatever is in them now") {
-    for (const bool gone : {true, false}) {
+    for (const auto& [gone, older] : {std::pair{true, false}, std::pair{false, false},
+                                      std::pair{true, true}, std::pair{false, true}}) {
         CAPTURE(gone);
+        CAPTURE(older);
         NamesRig r;
         const model::Id plain{model::Kind::Fx, 2}, inRack{model::Kind::Fx, 3};
         r.run("track.add", R"({"name":"Source"})");
@@ -116,13 +142,13 @@ TEST_CASE("a merge adds what the presets and templates of a branch held, whateve
         r.run("rack.add");
         r.run("rack.preset.load", R"({"rack":"rk_2","name":"Patch"})");
         r.run("render.preset.load", R"({"name":"Mine"})");
-        const auto branch = r.song();
         r.run("branch.switch", R"({"name":"main"})");
         save("-1", 5);  // which also moves main on
         if (gone) fs::remove_all(r.presets());
+        if (older) r.age();
         r.run("branch.merge", R"({"from":"mine"})");
 
-        const auto merged = r.song();
+        const auto merged = r.song(), branch = r.song("mine");
         checkSame(merged, branch, "tracks", {"tr_1"});
         checkSame(merged, branch, "fx", {"fx_1", "fx_2", "fx_3"});
         checkSame(merged, branch, "modules", {"mo_2"});
@@ -132,39 +158,45 @@ TEST_CASE("a merge adds what the presets and templates of a branch held, whateve
 }
 
 TEST_CASE("a merge sets the knobs that a branch's factory presets had, not those they have now") {
-    NamesRig r;
-    const auto write = [&](const char* gain) {
-        for (const auto& [command, kind, name] :
-             {std::tuple{"dsp.write", "Effect", "named-gain"},
-              std::tuple{"module.write", "Module", "named-module"}})
-            REQUIRE(r.run(command, json::Value::object(
+    for (const bool older : {false, true}) {
+        CAPTURE(older);
+        NamesRig r;
+        const auto write = [&](const char* gain) {
+            for (const auto& [command, kind, name] :
+                 {std::tuple{"dsp.write", "Effect", "named-gain"},
+                  std::tuple{"module.write", "Module", "named-module"}})
+                REQUIRE(
+                    r.run(command, json::Value::object(
                                        {{"name", kind[0] == 'E' ? "named_gain" : "named_module"},
                                         {"source", script(kind, name, gain)}}))["ok"]
                         .asBool());
-    };
-    write("-9");
-    r.run("track.add");
-    for (int i = 0; i < 2; ++i)
-        r.run("fx.add", R"({"track":"tr_1","plugin":"com.example.named-gain",
-                            "patch":{"params":{"other":20}}})");
-    r.run("rack.add");
-    r.run("module.add", R"({"rack":"rk_1","type":"com.example.named-module",
-                            "params":{"other":20}})");
+        };
+        write("-9");
+        r.run("track.add");
+        for (int i = 0; i < 2; ++i)
+            r.run("fx.add", R"({"track":"tr_1","plugin":"com.example.named-gain",
+                                "patch":{"params":{"other":20}}})");
+        r.run("rack.add");
+        r.run("module.add", R"({"rack":"rk_1","type":"com.example.named-module",
+                                "params":{"other":20}})");
 
-    r.run("branch.create", R"({"name":"mine"})");
-    r.run("fx.patch.set", R"({"fx":"fx_1","name":"Quiet"})");
-    r.run("fx.preset.load", R"({"fx":"fx_2","name":"Quiet"})");
-    r.run("module.set", R"({"module":"mo_2","preset":"Quiet"})");
-    r.run("module.add", R"({"rack":"rk_1","type":"com.example.named-module","preset":"Quiet",
-                            "params":{"other":70}})");
-    r.run("rack.patch", R"({"rack":"rk_1","modules":{
-        "a":{"type":"com.example.named-module","preset":"Quiet"}}})");
-    const auto branch = r.song();
-    REQUIRE(r.app->head().modules.find({model::Kind::Module, 2})->params == j(R"({"gain":-9.0})"));
-    r.run("branch.switch", R"({"name":"main"})");
-    write("-1");
-    r.run("track.set", R"({"track":"tr_1","volume_db":-3})");
-    r.run("branch.merge", R"({"from":"mine"})");
-    checkSame(r.song(), branch, "fx", {});
-    checkSame(r.song(), branch, "modules", {});
+        r.run("branch.create", R"({"name":"mine"})");
+        r.run("fx.patch.set", R"({"fx":"fx_1","name":"Quiet"})");
+        r.run("fx.preset.load", R"({"fx":"fx_2","name":"Quiet"})");
+        r.run("module.set", R"({"module":"mo_2","preset":"Quiet"})");
+        r.run("module.add", R"({"rack":"rk_1","type":"com.example.named-module","preset":"Quiet",
+                                "params":{"other":70}})");
+        r.run("rack.patch", R"({"rack":"rk_1","modules":{
+            "a":{"type":"com.example.named-module","preset":"Quiet"}}})");
+        REQUIRE(r.app->head().modules.find({model::Kind::Module, 2})->params ==
+                j(R"({"gain":-9.0})"));
+        r.run("branch.switch", R"({"name":"main"})");
+        write("-1");
+        r.run("track.set", R"({"track":"tr_1","volume_db":-3})");
+        if (older) r.age();
+        r.run("branch.merge", R"({"from":"mine"})");
+        const auto branch = r.song("mine");
+        checkSame(r.song(), branch, "fx", {});
+        checkSame(r.song(), branch, "modules", {});
+    }
 }

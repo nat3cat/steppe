@@ -70,6 +70,7 @@ struct Job {
     std::int64_t tailEnd = -1;          // musical end + the chain's reported tail, or -1 (unknown)
     bool tailsReported = false;         // every stage reports its tail (clap.tail)
     std::vector<ReportedValue> meters;  // sized before the render
+    bool heardAfter = false;            // more than silence came after the musical end
     std::int64_t silenceHold = 0;
     double silenceLinear = 0;
     bool capped = false, error = false, startFailed = false;
@@ -109,7 +110,8 @@ void renderLoop(Job& j) SUPPLE_RT {
         // Each block runs as an engine node does (ADR-0012), so a chain renders
         // here as it does in a session.
         dsp::DenormalGuard denormals;
-        const std::int64_t end = endNow();
+        // A block ends where the music does: a meter tells of its whole block.
+        const std::int64_t end = pos < musicalEnd ? std::min(endNow(), musicalEnd) : endNow();
         const auto n = static_cast<std::uint32_t>(std::min<std::int64_t>(s.blockSize, end - pos));
         // Chain input for this block.
         const bool haveInput = input && pos < inputFrames;
@@ -202,13 +204,18 @@ void renderLoop(Job& j) SUPPLE_RT {
         if (pos > musicalEnd) {
             // Only the samples past the musical end count toward the silent hold.
             const std::int64_t beyond = pos - std::max(blockStart, musicalEnd);
-            silentRun = static_cast<double>(blockPeak) < j.silenceLinear ? silentRun + beyond : 0;
+            const bool silent = static_cast<double>(blockPeak) < j.silenceLinear;
+            silentRun = silent ? silentRun + beyond : 0;
+            j.heardAfter = j.heardAfter || !silent;
             if (silentRun >= j.silenceHold) break;
         }
     }
     j.capped = pos >= j.maxTotal && j.maxTotal > j.length + j.latency &&
                !(j.tailEnd >= 0 && j.tailEnd <= j.maxTotal);
-    j.rendered = pos;
+    // An endless tail is also what a plug-in reports that cannot tell. If
+    // nothing came of it, the wait for silence isn't part of the result.
+    const bool unsure = j.tailsReported && j.tailEnd < 0;
+    j.rendered = unsure && !j.heardAfter ? std::min(pos, musicalEnd) : pos;
 }
 
 }  // namespace

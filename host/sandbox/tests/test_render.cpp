@@ -337,6 +337,23 @@ TEST_CASE("render ends when the chain's reported tail elapses") {
     CHECK_FALSE(r.tailCapped);
 }
 
+TEST_CASE("an endless tail that nothing comes of adds nothing to a render") {
+    // What a plug-in reports that cannot tell how long it sounds.
+    auto edge = make("com.suppleaudio.test.edge");
+    const std::uint8_t endless[4] = {0, 0xff, 0xff, 0xff};
+    REQUIRE(edge->loadState(endless));
+    host::Instance* chain[] = {edge.get()};
+    audio::AudioData in;
+    in.sampleRate = 48000;
+    in.channels.assign(2, std::vector<float>(4801, .25f));
+    RenderRequest req;
+    req.input = &in;
+    const auto r = requireValue(render(chain, RenderSettings{}, req));
+    CHECK(r.audio.channels[0] == in.channels[0]);
+    CHECK(r.tailSamples == 0);
+    CHECK_FALSE(r.tailCapped);
+}
+
 TEST_CASE("render reports a refused start_processing") {
     auto edge = make("com.suppleaudio.test.edge");
     const std::uint8_t refuse[4] = {1, 0, 0, 0};

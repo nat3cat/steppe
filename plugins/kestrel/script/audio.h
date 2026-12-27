@@ -87,7 +87,11 @@ void prepare() {
     meter.prepare(rate, .4);
     fadeTime = max(1, roundToInt(rate * .004));
 }
-void update() { relax = exp(-1000.0 / (sampleRate() * release)); }
+void update() {
+    relax = exp(-1000.0 / (sampleRate() * release));
+    // The gain lets go of all it holds; the momentary loudness takes 0.4 s.
+    setSettling(lasting(sampleRate() * (1.0 + 0.028 * release)));
+}
 
 void audition() {
     if (listen.index() != mode) {

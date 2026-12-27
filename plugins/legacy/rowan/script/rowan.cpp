@@ -809,7 +809,7 @@ struct Rowan : Instrument {
             cabGain = cab == 1 ? dbToGain(0.5) : cab == 2 ? dbToGain(1.0) : 1.0;
         }
         // After the last key: the fretting hand's damping, then the circuits.
-        setTail(ceilToInt(0.8 * sampleRate()));
+        setTail(ceilToInt(1.2 * sampleRate()));
     }
 
     // --- Notes --------------------------------------------------------------------------

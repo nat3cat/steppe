@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Return tracks to the arrangement at the next boundary.
 
-It applies at the next quantize boundary (the clip's quantize, else the project's launch_quantize) at or after the earliest moment every track can still take it: about one device block ahead for a track the audio callback runs, about the render-ahead (0.2 s) for one the renderer runs. beat and seconds give that song position. While the transport is stopped it applies at the play position when playing starts. Returning does not chase notes: an arrangement note already under way stays silent until its next start. Without track: every track not following the arrangement, or queued to leave it. A frozen track already follows the arrangement: nothing changes.
+It applies at the next quantize boundary (the clip's quantize, else the project's launch_quantize) at or after the earliest moment every track can still take it: about one device block ahead for a track the audio callback runs, about the render-ahead (0.2 s) for one the renderer runs. beat and seconds give that song position. A computer too busy to reach the boundary takes the next one: until that is found, placing is true instead, and launch.state gives beat and seconds afterwards. While the transport is stopped it applies at the play position when playing starts. The arrangement goes on with the notes it holds there and its controllers' values. Without track: every track not following the arrangement, or queued to leave it. A frozen track already follows the arrangement: nothing changes.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -54,6 +54,9 @@ Kind: `action`. Exposure: `mcp-exec`.
     },
     "seconds": {
       "type": "number"
+    },
+    "placing": {
+      "type": "boolean"
     },
     "started": {
       "type": "boolean"
@@ -188,7 +191,7 @@ Result:
 
 Play a clip on its track from the next quantize boundary.
 
-It applies at the next quantize boundary (the clip's quantize, else the project's launch_quantize) at or after the earliest moment every track can still take it: about one device block ahead for a track the audio callback runs, about the render-ahead (0.2 s) for one the renderer runs. beat and seconds give that song position. While the transport is stopped it applies at the play position when playing starts. Launching while stopped starts the transport. The track leaves the arrangement (or the clip it played) there: its sounding notes end and audio crossfades over 5 ms. A clip whose follow is not none follows the project's key or chords live, as it would laid there (launch.state says how); launch.follow_budget warns when its context and the project's are too varied to follow fully (a chords clip then follows its key, else it plays as written).
+It applies at the next quantize boundary (the clip's quantize, else the project's launch_quantize) at or after the earliest moment every track can still take it: about one device block ahead for a track the audio callback runs, about the render-ahead (0.2 s) for one the renderer runs. beat and seconds give that song position. A computer too busy to reach the boundary takes the next one: until that is found, placing is true instead, and launch.state gives beat and seconds afterwards. While the transport is stopped it applies at the play position when playing starts. Launching while stopped starts the transport. The track leaves the arrangement (or the clip it played) there: its sounding notes end and audio crossfades over 5 ms. A clip whose follow is not none follows the project's key or chords live, as it would laid there (launch.state says how); launch.follow_budget warns when its context and the project's are too varied to follow fully (a chords clip then follows its key, else it plays as written).
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -230,6 +233,9 @@ Kind: `action`. Exposure: `mcp-exec`.
     },
     "seconds": {
       "type": "number"
+    },
+    "placing": {
+      "type": "boolean"
     },
     "started": {
       "type": "boolean"
@@ -288,7 +294,7 @@ Result:
 
 Write the captured performance onto the timeline as items.
 
-One undo step. The capture (launch.capture), or one kept across an engine stop or a device restart (with the engine stopped or started again), is laid out linearly from where it began, by running time, whatever the transport loop did: a launch heard s seconds into the capture lands s seconds after its start (under a master playrate, s seconds of song: the same song positions, not the same durations). On each track that left the arrangement, its clip, stopped and held stretches replace the arrangement there (its items are split, trimmed or removed); each clip becomes copies of its takes at the phase it was heard, its MIDI copied unless pooled, and the 5 ms switch crossfades become item fades; an audio clip's own fades go on its pieces' pass edges, standing in for a switch's as they did live; a clip still fading out at the capture's end is laid to its pass's end, the track's items under that tail removed and the next one split with a 5 ms fade-in, and to says where it ends. Tracks that followed the arrangement are untouched, and so is the arrangement a loop repeated. A scene launched whole (launch.scene: every clip that could play started on one boundary) also writes a section named after it, from that boundary until one of its tracks is launched again or the capture ends, as scene.insert does; clips launched singly write none. The notes are laid as written; each laid MIDI take carries its clip's context and the follow the plan used for that clip (none, key or chords, after the per-clip budget), so the committed timeline sounds as the performance did and moves with the context track as a launched clip does (take.bake writes the sounding pitches). A clip played as written warns context.mismatch once, when its key (or, in the same key, chord) is not the project's under it, however many periods it is laid as. item.locked, clip.unsupported and launch.commit.fade name the launch whose stretch met them (path /performance/launches/N). Under a master playrate that kept the pitch (the capture's, else the project's now), launched audio and arrangement audio a switch cut were read through stretch converters live, which the items do not share: it warns launch.commit.stretched naming those tracks, and the capture's render (performance: "captured", as_heard) is the exact one. A running capture ends first, unless a quantized end is pending (launch.capture.ending); the capture stays, so committing again writes it again over itself. performance is what history records: leave it out and launch.commit fills it from the capture.
+One undo step. The capture (launch.capture), or one kept across an engine stop or a device restart (with the engine stopped or started again), is laid out linearly from where it began, by running time, whatever the transport loop did: a launch heard s seconds into the capture lands s seconds after its start (under a master playrate, s seconds of song: the same song positions, not the same durations). On each track that left the arrangement, its clip, stopped and held stretches replace the arrangement there (its items are split, trimmed or removed); each clip becomes copies of its takes at the phase it was heard, its MIDI copied unless pooled, and the 5 ms switch crossfades become item fades; an audio clip's own fades go on its pieces' pass edges, standing in for a switch's as they did live; a clip still fading out at the capture's end is laid to its pass's end, the track's items under that tail removed and the next one split with a 5 ms fade-in, and to says where it ends. Tracks that followed the arrangement are untouched, and so is the arrangement a loop repeated. A scene launched whole (launch.scene: every clip that could play started on one boundary) also writes a section named after it, from that boundary until one of its tracks is launched again or the capture ends, as scene.insert does; clips launched singly write none. The notes are laid as written; each laid MIDI take carries its clip's context and the follow the plan used for that clip (none, key or chords, after the per-clip budget), so the committed timeline sounds as the performance did and moves with the context track as a launched clip does (take.bake writes the sounding pitches). A clip played as written warns context.mismatch once, when its key (or, in the same key, chord) is not the project's under it, however many periods it is laid as. item.locked, clip.unsupported and launch.commit.fade name the launch whose stretch met them (path /performance/launches/N). Under a master playrate that kept the pitch (the capture's, else the project's now), launched audio and arrangement audio a switch cut were read through stretch converters live, which the items do not share: it warns launch.commit.stretched naming those tracks, and the capture's render (performance: "captured", as_heard) is the exact one; so it is for a warped clip that repeats, whose items are each stretched from their own start. A running capture ends first, unless a quantized end is pending (launch.capture.ending); the capture stays, so committing again writes it again over itself. performance is what history records: leave it out and launch.commit fills it from the capture.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -391,7 +397,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
       "items": {
         "type": "string"
       },
-      "description": "The tracks where it laid launched audio or cut arrangement audio played under a master playrate that kept the pitch, as its launch.commit.stretched warning says: those items do not play it back bit for bit."
+      "description": "The tracks where it laid launched audio or cut arrangement audio played under a master playrate that kept the pitch, or a warped clip that repeats, as its launch.commit.stretched warning says: those items do not play it back bit for bit."
     },
     "from": {
       "type": "number"
@@ -473,7 +479,7 @@ Result:
 
 Play every clip of a scene together at one boundary.
 
-It applies at the next quantize boundary (the clip's quantize, else the project's launch_quantize) at or after the earliest moment every track can still take it: about one device block ahead for a track the audio callback runs, about the render-ahead (0.2 s) for one the renderer runs. beat and seconds give that song position. While the transport is stopped it applies at the play position when playing starts. All the scene's tracks switch at the same boundary, the project's launch_quantize. Tracks with no clip in the scene keep playing what they play. A frozen track is skipped with a track.frozen warning. Clips whose follow is not none follow live, with launch.follow_budget for each one the follow budget holds back.
+It applies at the next quantize boundary (the clip's quantize, else the project's launch_quantize) at or after the earliest moment every track can still take it: about one device block ahead for a track the audio callback runs, about the render-ahead (0.2 s) for one the renderer runs. beat and seconds give that song position. A computer too busy to reach the boundary takes the next one: until that is found, placing is true instead, and launch.state gives beat and seconds afterwards. While the transport is stopped it applies at the play position when playing starts. All the scene's tracks switch at the same boundary, the project's launch_quantize. Tracks with no clip in the scene keep playing what they play. A frozen track is skipped with a track.frozen warning. Clips whose follow is not none follow live, with launch.follow_budget for each one the follow budget holds back.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -515,6 +521,9 @@ Kind: `action`. Exposure: `mcp-exec`.
     },
     "seconds": {
       "type": "number"
+    },
+    "placing": {
+      "type": "boolean"
     },
     "started": {
       "type": "boolean"
@@ -573,7 +582,7 @@ Result:
 
 What each track with clips plays, and what it has queued.
 
-plays is arrangement, clip, held (a once clip past its length, silent) or stopped, as heard. position is the playing clip's place in its period, in beats for a MIDI clip and seconds for an audio clip. queued is a launch not heard yet, with the song position it applies at. followed (none, key or chords) is what the clip it plays, else the one it has queued, follows by in the running plan; follow_budget: true when the follow budget forced that (a chords clip by its key, or any as written). Tracks without clips always follow the arrangement and are not listed. capturing: launch.capture is on; capture_ends: the beat a quantized end (launch.capture {on: false, quantize}) ends it on, until it does; capturing is true from launch.capture {on: true}, armed or running. capture_kept (when there is a capture): true while one is kept beside the engine's, from before an engine stop or a device restart, or the one a newer capture replaces once that hears a frame: both can hold at once. capture_version: the session version the capture launch.commit and render {performance: "captured"} take began on (its default version to render). unlogged: false until this engine has lost a launch's report from the audio path (a full queue), then true for the engine's life: the tracks' entries may then be stale, and no capture running then or begun since is as heard; restarting the audio clears it. With the engine stopped it answers for a kept capture (no tracks).
+plays is arrangement, clip, held (a once clip past its length, silent) or stopped, as heard. position is the playing clip's place in its period, in beats for a MIDI clip and seconds for an audio clip. queued is a launch not heard yet, with the song position it applies at, or placing: true while that is being found. followed (none, key or chords) is what the clip it plays, else the one it has queued, follows by in the running plan; follow_budget: true when the follow budget forced that (a chords clip by its key, or any as written). Tracks without clips always follow the arrangement and are not listed. capturing: launch.capture is on; capture_ends: the beat a quantized end (launch.capture {on: false, quantize}) ends it on, until it does; capturing is true from launch.capture {on: true}, armed or running. capture_kept (when there is a capture): true while one is kept beside the engine's, from before an engine stop or a device restart, or the one a newer capture replaces once that hears a frame: both can hold at once. capture_version: the session version the capture launch.commit and render {performance: "captured"} take began on (its default version to render). unlogged: false until this engine has lost a launch's report from the audio path (a full queue), then true for the engine's life: the tracks' entries may then be stale, and no capture running then or begun since is as heard; restarting the audio clears it. With the engine stopped it answers for a kept capture (no tracks).
 
 Kind: `query`. Exposure: `mcp-exec`.
 
@@ -641,9 +650,12 @@ Kind: `query`. Exposure: `mcp-exec`.
               },
               "seconds": {
                 "type": "number"
+              },
+              "placing": {
+                "type": "boolean"
               }
             },
-            "required": ["action", "beat", "seconds"],
+            "required": ["action"],
             "additionalProperties": false
           },
           "followed": {
@@ -705,7 +717,7 @@ Result:
 
 Stop a track's clip, or all clips, at the next boundary.
 
-It applies at the next quantize boundary (the clip's quantize, else the project's launch_quantize) at or after the earliest moment every track can still take it: about one device block ahead for a track the audio callback runs, about the render-ahead (0.2 s) for one the renderer runs. beat and seconds give that song position. While the transport is stopped it applies at the play position when playing starts. A stopped track is silent until a clip is launched or it returns to the arrangement. Without track: every track a clip holds or is queued to hold. A frozen track already follows the arrangement: nothing changes.
+It applies at the next quantize boundary (the clip's quantize, else the project's launch_quantize) at or after the earliest moment every track can still take it: about one device block ahead for a track the audio callback runs, about the render-ahead (0.2 s) for one the renderer runs. beat and seconds give that song position. A computer too busy to reach the boundary takes the next one: until that is found, placing is true instead, and launch.state gives beat and seconds afterwards. While the transport is stopped it applies at the play position when playing starts. A stopped track is silent until a clip is launched or it returns to the arrangement. Without track: every track a clip holds or is queued to hold. A frozen track already follows the arrangement: nothing changes.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -747,6 +759,9 @@ Kind: `action`. Exposure: `mcp-exec`.
     },
     "seconds": {
       "type": "number"
+    },
+    "placing": {
+      "type": "boolean"
     },
     "started": {
       "type": "boolean"

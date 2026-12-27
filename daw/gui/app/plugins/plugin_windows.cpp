@@ -305,9 +305,24 @@ Status PluginWindows::attach(Editor editor, const std::string& title) {
     return {};
 }
 
+// The frozen track that locks an effect: its own, or the home of its rack.
+std::optional<model::Id> PluginWindows::locked(model::Id fx) const {
+    const model::FrozenObjects frozen(app_.head());
+    const auto owner = frozen.owner(fx);
+    return owner ? owner : frozen.rackHome(fx);
+}
+
+// A plug-in in a frozen channel's rack runs on for its sends. What its editor would change is not
+// kept, so its window goes.
+void PluginWindows::closeLocked() {
+    const std::pair now{app_.projectGeneration(), app_.head().version};
+    if (editors_.empty() || std::exchange(lockedFor_, now) == now) return;
+    for (std::size_t i = editors_.size(); i-- > 0;)
+        if (editors_[i].fx && locked(*editors_[i].fx)) drop(i);
+}
+
 Status PluginWindows::open(model::Id fx) {
-    if (auto track = model::frozenOwner(app_.head(), fx))
-        return model::frozenError(app_.head(), *track, "/fx");
+    if (const auto track = locked(fx)) return model::frozenError(app_.head(), *track, "/fx");
     for (std::size_t index = 0; index < editors_.size(); ++index) {
         Editor& e = editors_[index];
         if (e.fx == fx) {
@@ -531,6 +546,7 @@ int PluginWindows::service() {
                 !editors_[i].instance->watchedFds().empty())
                 drop(i);
     }
+    closeLocked();
     // The engine closed the editor of an instance it replaced (fx.restart, a
     // VST3 key change): it reopens in the same window on the new instance.
     // An effect that is gone, or whose new instance cannot, loses its window.

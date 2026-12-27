@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Edit notes, CCs and key pressure. Move, resize, quantize or fit to a chord.
 
-ops run in order and are one undo step. notes: indices into midi.notes' list as it was before this command (every op refers to that list, so later ops are not affected by earlier removals). Beats are from the item's start. add {pitch, start, length, velocity?, channel?, turns?} accepts the turns from midi.notes. turn {notes, knob, amount | delta | clear:true} uses the knob object from midi.notes with knobs:true. Give a signed amount in the knob's units, up to its full range. A delta stops at the range limits. Zero amount clears a turn. clear:true without knob clears every turn on those notes. word {notes, word, fx?, keep_others?} uses a name from midi.words. It resets other knobs in the vocabulary unless keep_others:true. Unrelated knobs stay untouched. set_turns {notes, settings:[{knob,amount}]} applies literal offsets together. Both refuse to merge unisons. The result lists the edited notes at their new indices. If identical notes combine, merged counts the duplicates removed. remove {notes}; move {notes, beats?, semitones?}; resize {notes, length? | length_delta? | start_delta?}; velocity {notes, velocity? and/or velocity_delta?}; quantize {notes? (all), grid (beats, on the project's grid, at the note's place in the item's roll), strength? 0-1, ends?}; cc.set {number, points [{beat, value}], channel?}; cc.clear {number, from?, to?, channel?}. poly_pressure.set {pitch, channel?, points:[{beat, value}]} writes values 0..127 on one key, last point at a tick wins. poly_pressure.clear {pitch, channel?, from?, to?} erases from inclusive to exclusive. Both default to channel 1. Send the first point after the note starts. Scale ops read the context track (key.set, chord.set) at the project beat each note starts, in the order of the ops: transpose_degrees {notes, degrees, key?} moves notes by scale degrees (a pitch outside the scale first goes down to the scale); snap_to_scale {notes? (all), mode? nearest|down|up, key?} moves notes outside the scale to it (nearest: a tie goes down); fit_to_chord {notes? (all), chord?} moves each note to the nearest tone of the chord (a tie goes down; a slash bass counts). key is "Eb major", chord is "Cm7"; given, they replace the context. A note that is looped or shared by another item in a different key or chord is refused with midi.context_varies; none holding is midi.no_key or midi.no_chord. On a clip they read the clip's own context (the key and chords it was written against, clip.set {context}) at the clip beat each note sounds, never the project's. On an item whose take follows (take.set {follow}) they read the take's own context at each note's context beat, and act on the notes as written: the answer says acts_on: "written" when some heard note sounds otherwise (take.bake writes what sounds). Returns the new indices of the notes the ops added or changed (to keep a selection).
+ops run in order and are one undo step. notes: indices into midi.notes' list as it was before this command (every op refers to that list, so later ops are not affected by earlier removals). Beats are from the item's start. add {pitch, start, length, velocity?, channel?, turns?} accepts the turns from midi.notes. turn {notes, knob, amount | delta | clear:true} uses the knob object from midi.notes with knobs:true. Give a signed amount in the knob's units, up to its full range. A delta stops at the range limits. Zero amount clears a turn. clear:true without knob clears every turn on those notes. word {notes, word, fx?, keep_others?} uses a name from midi.words. It resets other knobs in the vocabulary unless keep_others:true. Unrelated knobs stay untouched. set_turns {notes, settings:[{knob,amount}]} applies literal offsets together. Both refuse to merge unisons. The result lists the edited notes at their new indices. If identical notes combine, merged counts the duplicates removed. remove {notes}; move {notes, beats?, semitones?}; resize {notes, length? | length_delta? | start_delta?}; velocity {notes, velocity? and/or velocity_delta?}; quantize {notes? (all), grid (beats, on the project's grid, at the note's place in the item's roll), grid_from? (bar: lines count from each bar's start, so every bar line is one in any metre; song: from beat 0. A clip counts the song's bars from its own start), strength? 0-1, ends?}; cc.set {number, points [{beat, value}], channel?}; cc.clear {number, from?, to?, channel?}. poly_pressure.set {pitch, channel?, points:[{beat, value}]} writes values 0..127 on one key, last point at a tick wins. poly_pressure.clear {pitch, channel?, from?, to?} erases from inclusive to exclusive. Both default to channel 1. Send the first point after the note starts. Scale ops read the context track (key.set, chord.set) at the project beat each note starts, in the order of the ops: transpose_degrees {notes, degrees, key?} moves notes by scale degrees (a pitch outside the scale first goes down to the scale); snap_to_scale {notes? (all), mode? nearest|down|up, key?} moves notes outside the scale to it (nearest: a tie goes down); fit_to_chord {notes? (all), chord?} moves each note to the nearest tone of the chord (a tie goes down; a slash bass counts). key is "Eb major", chord is "Cm7"; given, they replace the context. A note that is looped or shared by another item in a different key or chord is refused with midi.context_varies; none holding is midi.no_key or midi.no_chord. On a clip they read the clip's own context (the key and chords it was written against, clip.set {context}) at the clip beat each note sounds, never the project's. On an item whose take follows (take.set {follow}) they read the take's own context at each note's context beat, and act on the notes as written: the answer says acts_on: "written" when some heard note sounds otherwise (take.bake writes what sounds). Returns the new indices of the notes the ops added or changed (to keep a selection).
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -44,6 +44,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `ops[].keep_others` | boolean |  |  |  |  |
 | `ops[].settings` | array |  |  |  |  |
 | `ops[].grid` | number |  |  |  |  |
+| `ops[].grid_from` | string |  |  |  | One of: bar, song. |
 | `ops[].strength` | number |  | 0.0..1.0 |  |  |
 | `ops[].ends` | boolean |  |  |  |  |
 | `ops[].number` | integer |  | 0.0..127.0 |  |  |
@@ -123,6 +124,177 @@ Result:
 ```json
 {
   "notes": "<any>"
+}
+
+```
+
+## `midi.file@1`
+
+What a MIDI file holds: its tracks, parts, tempos, meters and length.
+
+tracks are all of the file's, with how many notes each has and on which channels; index is item.add's midi_track. parts are what one instrument each plays: the tracks that have notes, or the channels of a file whose notes are all in one track (an MPE file is one part). item.import with midi_parts makes a project track of each. Nothing is imported.
+
+Kind: `query`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `path` | string |  |  |  |  |
+
+### Result
+
+```json
+{
+  "type": "object",
+  "title": "midi_file",
+  "properties": {
+    "format": {
+      "type": "integer"
+    },
+    "length": {
+      "type": "number",
+      "description": "Quarter beats from the file's start."
+    },
+    "tracks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "title": "midi_file_track",
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1.0,
+              "maximum": 16.0
+            }
+          },
+          "notes": {
+            "type": "integer"
+          }
+        },
+        "required": ["index", "name", "channels", "notes"],
+        "additionalProperties": false
+      }
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "title": "midi_file_part",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "track": {
+            "type": "integer"
+          },
+          "channel": {
+            "type": "integer",
+            "minimum": 1.0,
+            "maximum": 16.0
+          },
+          "notes": {
+            "type": "integer"
+          }
+        },
+        "required": ["name", "track", "notes"],
+        "additionalProperties": false
+      }
+    },
+    "tempos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "title": "midi_file_tempo",
+        "properties": {
+          "beat": {
+            "type": "number",
+            "description": "Quarter beats from the file's start."
+          },
+          "bpm": {
+            "type": "number"
+          }
+        },
+        "required": ["beat", "bpm"],
+        "additionalProperties": false
+      }
+    },
+    "meters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "title": "midi_file_meter",
+        "properties": {
+          "beat": {
+            "type": "number",
+            "description": "Quarter beats from the file's start."
+          },
+          "meter": {
+            "type": "string"
+          }
+        },
+        "required": ["beat", "meter"],
+        "additionalProperties": false
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "required": ["format", "length", "tracks", "parts", "tempos", "meters"],
+  "additionalProperties": false
+}
+
+```
+
+### Errors
+
+- `midi.smf_invalid`: the file is damaged, or of format 2 or SMPTE time Hint: export it as format 0 or 1 with PPQ timing
+- `file.*`: the file cannot be read Hint: check the path
+
+### Examples
+
+**A song that comes with several instruments** (`midi_file`)
+
+```json
+{
+  "path": "band.mid"
+}
+
+```
+
+Result:
+
+```json
+{
+  "format": 1,
+  "length": 7,
+  "tracks": "<any>",
+  "parts": [
+    {
+      "name": "Bass",
+      "track": 1,
+      "notes": 2
+    },
+    {
+      "name": "Drums",
+      "track": 2,
+      "notes": 3
+    }
+  ],
+  "tempos": "<any>",
+  "meters": "<any>"
 }
 
 ```

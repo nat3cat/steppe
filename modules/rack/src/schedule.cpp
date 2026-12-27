@@ -78,7 +78,10 @@ std::unique_ptr<Schedule> Schedule::build(Patch patch, std::string* error) {
         if (!from || !to) continue;  // a missing type: its cables carry nothing
         if (c.output < 0 || static_cast<std::size_t>(c.output) >= from->type().outputs().size())
             return fail("a cable leaves an output " + from->type().id() + " does not have");
-        if (c.param) {
+        if (c.own) {
+            if (!to->host() || c.index < 0)
+                return fail("a cable reaches what " + to->type().id() + " does not have");
+        } else if (c.param) {
             if (c.index < 0 || static_cast<std::size_t>(c.index) >= to->type().params().size())
                 return fail("a cable reaches a parameter " + to->type().id() + " does not have");
             const sd::ParamModel& p = to->type().params()[static_cast<std::size_t>(c.index)];
@@ -145,7 +148,11 @@ std::unique_ptr<Schedule> Schedule::build(Patch patch, std::string* error) {
         s->feedback_[k] = feedback;
         Source src{static_cast<int>(k), c.from, c.output, feedback, c.amount};
         ModulePlan& to = s->modules_[static_cast<std::size_t>(c.to)];
-        if (c.param) {
+        if (c.own) {
+            const auto i = static_cast<std::size_t>(c.index);
+            if (to.own.size() <= i) to.own.resize(i + 1, Source{.cable = -1});
+            to.own[i] = src;
+        } else if (c.param) {
             const auto i = static_cast<std::size_t>(c.index);
             if (to.params.empty()) to.params.resize(to.automated.size());
             auto& param = to.params[i];
@@ -339,6 +346,8 @@ void Schedule::align(const Alignment& alignment) {
             for (Source& s : in.sources) s.tap = tapOf(s);
         for (ParamPlan& param : m.params)
             for (Source& s : param.sources) s.tap = tapOf(s);
+        for (Source& s : m.own)
+            if (s.cable >= 0) s.tap = tapOf(s);
     }
     for (ModulePlan& m : modules_)
         for (Line& line : m.lines) {
@@ -482,6 +491,22 @@ double Schedule::value(const Source& s, int c, int f) const SUPPLE_RT {
     return from.samples[k * kGrid + (s.feedback ? f - 1 : f)];
 }
 
+double Schedule::own(int module, int index, int frame, int channel) const SUPPLE_RT {
+    const auto& own = modules_[static_cast<std::size_t>(module)].own;
+    if (static_cast<std::size_t>(index) >= own.size()) return 0.0;
+    const Source& s = own[static_cast<std::size_t>(index)];
+    if (s.cable < 0) return 0.0;
+    // As into a knob: a mono output reaches every channel, one with several only those.
+    const int channels = signal(s).channels;
+    if (channels > 1 && channel >= channels) return 0.0;
+    const double x = s.amount * value(s, channels > 1 ? channel : 0, frame);
+    return std::isfinite(x) ? std::clamp(x, -1.0, 1.0) : 0.0;
+}
+
+double HostContext::own(int index, int frame, int channel) const SUPPLE_RT {
+    return schedule ? schedule->own(module, index, first + frame, channel) : 0.0;
+}
+
 void Schedule::beginBlock(ModulePlan& m, std::int64_t grid, int frames,
                           bool sampleAutomation) SUPPLE_RT {
     if (!m.instance) return;
@@ -605,6 +630,9 @@ void Schedule::run(ModulePlan& m, int f0, int n, const HostContext& ctx,
         c.offset = ctx.offset + f0;
         c.position = ctx.position + f0;
         c.grid.offset = ctx.grid.offset + f0;
+        c.schedule = this;
+        c.module = static_cast<int>(&m - modules_.data());
+        c.first = f0;
         host->process(c);
     } else if (!in.status().silent.load(std::memory_order_relaxed)) {
         if (auto process = in.type().code()->processFrames()) {

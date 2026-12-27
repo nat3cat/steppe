@@ -535,16 +535,11 @@ void LauncherPane::paintBody(const ui::GlFrame& frame, const ui::Rect& cell, mod
                                          fileMissing(s, take, peaks_, resolve_));
     const auto ink = ui::packRgba(style.content);
     if (const model::MidiSource* src = s.midi.find(*take->source)) {
-        MidiWindow window;
-        window.xAt = [&](double beat) {
+        const auto xAt = [&](double beat) {
             return full.x + static_cast<float>(beat / clip.length) * full.w;
         };
-        window.length = clip.length;
-        window.from = 0;
-        window.to = clip.length;
-        window.end = body.right();
-        window.loop = clip.loop.on;
-        stats.notes += drawMidiBody(*notes_, body, *take, *src, window, ink, 0);
+        stats.notes += drawClipNotes(*notes_, body, *take, *src, model::clipWindow(s, clip, *take),
+                                     xAt, body.right(), ink, 0);
         return;
     }
     const model::MediaSource* media = s.media.find(*take->source);

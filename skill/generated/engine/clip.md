@@ -25,6 +25,8 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `notation` | string |  |  |  |  |
 | `audio_file` | string |  |  |  |  |
 | `midi_file` | string |  |  |  |  |
+| `midi_track` | integer |  | 0.0.. |  | One track of midi_file (midi.file numbers them), not all merged, with the controllers that tracks without notes send to its channels |
+| `midi_channel` | integer |  | 1.0..16.0 |  | One channel of midi_file |
 | `item` | string |  |  |  | Item id, e.g. "it_1". |
 | `pooled` | boolean |  |  | false |  |
 | `name` | string |  |  |  |  |
@@ -33,6 +35,15 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `context_at.bar` | integer |  | 1.0..1e+06 |  |  |
 | `context_at.at` | number |  | 0.0.. |  |  |
 | `follow` | string |  |  |  | How the clip's notes are mapped when it is laid on the timeline: none (default), key or chords. Needs a MIDI clip with a key at its start. One of: none, key, chords. |
+| `media` | object |  |  |  | Recorded in history: the audio file as it was imported, which a merge takes instead of what is at the path then. |
+| `media.path` | string |  |  |  |  |
+| `media.hash` | string |  |  |  |  |
+| `media.format` | string |  |  |  |  |
+| `media.sample_rate` | number |  | 0.0.. |  |  |
+| `media.channels` | integer |  | 0.0.. |  |  |
+| `media.frames` | integer |  | 0.0.. |  |  |
+| `media.recording` | string |  |  | "" |  |
+| `midi_data` | string |  |  |  | Recorded in history: the hash of the MIDI file, whose bytes the project keeps for a merge. |
 
 ### Result
 
@@ -85,8 +96,9 @@ Kind: `edit`. Exposure: `mcp-exec`.
 - `scene.unknown`: no such scene Hint: see scene.list, or add one with scene.add
 - `clip.occupied`: the cell holds a clip Hint: choose an empty cell
 - `clip.source`: more than one source Hint: give one of notation, audio_file, midi_file or item
+- `media.changed`: a file is not what media or midi_data says Hint: leave them out, to import what is there
 - `clip.mixed`: the item holds MIDI and audio takes Hint: copy one kind
-- `clip.unsupported`: a warped take Hint: reset its warp first
+- `clip.unsupported`: a take's or its effect's envelope has automation items Hint: remove its automation items (autoitem.remove) first
 - `clip.limit`: the project has 16384 clips Hint: remove clips first
 - `clip.context_args`: context and context_at together Hint: give one: the text, or a place to read
 - `clip.context_syntax`: the context text does not read Hint: write a lead sheet in clip bars: 1: key D minor {Dm}:w
@@ -94,6 +106,15 @@ Kind: `edit`. Exposure: `mcp-exec`.
 - `clip.context_audio`: a chord, or a key after the start, on an audio clip Hint: an audio clip's context is a key at the start of bar 1
 - `clip.no_key`: follow without a key at the clip's start Hint: give the clip a context with a key at its start
 - `clip.follow_audio`: follow on an audio clip Hint: follow is for MIDI clips
+- `audio.open`: an audio file cannot be opened Hint: check the path
+- `audio.read`: an audio file cannot be read Hint: check that the file is readable
+- `audio.decode`: an audio file is damaged Hint: export it again where it was made
+- `audio.format`: a file is in no audio format that can be read Hint: convert it to WAV, AIFF, FLAC, MP3 or Ogg Vorbis
+- `media.missing`: a file is not there Hint: check the path
+- `media.copy`: a file cannot be copied into the project's media folder Hint: check that the folder is writable, with free space
+- `midi.smf_invalid`: a MIDI file is damaged, or of format 2 or SMPTE time Hint: export it as format 0 or 1 with PPQ timing
+- `midi.track_range`: the MIDI file has no such track Hint: see midi.file for its tracks
+- `file.*`: a file cannot be read, or the project's copy of it written Hint: check the path, the permissions and the free space
 - `modulation.limit`: the copy's routes would pass the project's route limit Hint: remove routes first (modulation.list), for instance the copied chain's
 
 ### Examples
@@ -211,6 +232,73 @@ Result:
 ```json
 {
   "id": "cl_2"
+}
+
+```
+
+## `clip.import@1`
+
+Import audio and MIDI files of any length as clips, in a background job.
+
+As clip.add with audio_file or midi_file for each of `files`, but a worker reads them, as item.import does. The first goes in the track's cell of `scene`, the others in the scenes after it, each named after its file. midi_parts: a MIDI file with several parts (midi.file lists them) makes a new track for each instead, with its clip in that scene. The clips appear together as one undo step; job.get then has clips [{file, track, scene, clip, source, length, part?}] and the warnings. One file that cannot be imported, or a cell that is taken, stops them all. A file that holds the same sound as one that another track plays is linked to it, as item.import does.
+
+Kind: `action`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `files` | array |  |  |  |  |
+| `track` | string |  |  |  | Track id, e.g. "tr_1". |
+| `scene` | string |  |  |  | Scene id, e.g. "sc_1". |
+| `midi_parts` | boolean |  |  | false |  |
+
+### Result
+
+```json
+{}
+
+```
+
+### Errors
+
+- `track.unknown`: no such track Hint: see track.list
+- `scene.unknown`: no such scene Hint: see scene.list, or add one with scene.add
+- `clip.track`: the track is not a channel Hint: put clips on a channel
+- `clip.occupied`: a cell holds a clip Hint: choose empty cells
+- `clip.limit`: the project has 16384 clips Hint: remove clips first
+- `import.scenes`: more files than scenes from there on Hint: add scenes with scene.add
+- `media.changed`: a file was written to while it was imported Hint: import it again when it is finished
+- `media.write`: the project's copy of a file cannot be read back Hint: check the project's media folder
+- `import.stale`: another project or branch was opened meanwhile Hint: import the files again where they belong
+- `audio.open`: an audio file cannot be opened Hint: check the path
+- `audio.read`: an audio file cannot be read Hint: check that the file is readable
+- `audio.decode`: an audio file is damaged Hint: export it again where it was made
+- `audio.format`: a file is in no audio format that can be read Hint: convert it to WAV, AIFF, FLAC, MP3 or Ogg Vorbis
+- `media.missing`: a file is not there Hint: check the path
+- `media.copy`: a file cannot be copied into the project's media folder Hint: check that the folder is writable, with free space
+- `midi.smf_invalid`: a MIDI file is damaged, or of format 2 or SMPTE time Hint: export it as format 0 or 1 with PPQ timing
+- `midi.track_range`: the MIDI file has no such track Hint: see midi.file for its tracks
+- `file.*`: a file cannot be read, or the project's copy of it written Hint: check the path, the permissions and the free space
+
+### Examples
+
+**A loop for the second scene** (`song_with_clip`)
+
+```json
+{
+  "files": ["loops/chorus.wav"],
+  "track": "tr_1",
+  "scene": "sc_2"
+}
+
+```
+
+Result:
+
+```json
+{
+  "job": "<any>"
 }
 
 ```
@@ -342,7 +430,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `name` | string |  |  |  |  |
 | `color` | string |  |  |  |  |
 | `mute` | boolean |  |  |  |  |
-| `gain_db` | number |  | -150.0..24.0 |  |  |
+| `gain_db` | number or string | dB | -150.0..24.0 |  | On MIDI it scales the velocities, by 10^(dB/20), or the sound of a take with an instrument of its own. Quantity strings are range-checked by the server. |
 | `fade_in` | number |  | 0.0.. |  | Seconds of take time, from each pass's start. |
 | `fade_in_shape` | string |  |  |  | One of: linear, slow, fast, slow_fast, fast_slow, cos, exp. |
 | `fade_out` | number |  | 0.0.. |  | Seconds of take time, to each pass's end. |

@@ -324,6 +324,59 @@ TEST_CASE("a plug-in parameter's scale follows the plug-in its effect holds") {
     check(50, true);
 }
 
+TEST_CASE("a plug-in parameter gets its scale once the effect can be asked") {
+    for (const bool disabled : {false, true}) {
+        CAPTURE(disabled);
+        Fixture f(true);
+        if (!f.ok) return;
+        const model::Id track = f.addTrack("Away");
+        const std::string fx =
+            f.call("fx.add",
+                   f.args({{"track", track.str()}, {"plugin", "com.suppleaudio.test.gain"}}))
+                .find("fx")
+                ->asString();
+        f.exec("env.add", R"({"fx":")" + fx +
+                              R"(","param":"gain","points":[{"beat":0,"value":-24},)"
+                              R"({"beat":4,"value":-24},{"beat":4,"value":-6}]})");
+        f.exec("item.add", R"({"track":")" + track.str() +
+                               R"(","position":0,"length":4,"notation":"1: C4:w"})");
+        const auto away = [&](bool on) {
+            if (disabled)
+                f.exec("plugin.override",
+                       std::string(R"({"plugin":"com.suppleaudio.test.gain","mode":")") +
+                           (on ? "disable" : "normal") + "\"}");
+            else
+                f.exec(on ? "track.freeze" : "track.unfreeze",
+                       R"({"track":")" + track.str() + "\"}");
+        };
+        away(true);
+        // The arrange view's lane, and the page of parameters open from here on.
+        gui::PluginScales scales(*f.commands);
+        const model::Envelope env = *f.app->head().envelopes.begin()->value;
+        CHECK_FALSE(scales(env));
+        REQUIRE(f.fx->open(track));
+        f.fx->select(*model::Id::parse(fx));
+        f.fx->showParamsTab();
+        const auto pass = [&] {
+            f.fx->tick();
+            f.frame();
+        };
+        pass();
+        away(false);
+        pass();
+        CHECK(scales(env));
+        const auto at = [&](double beat) {
+            f.exec("transport.seek", R"({"beat":)" + std::to_string(beat) + "}");
+            pass();
+            auto* slider = dynamic_cast<ui::Slider*>(f.uiRoot().find("fx.param.gain"));
+            REQUIRE(slider);
+            return slider->value();
+        };
+        const double low = at(1), high = at(6);
+        CHECK(low < high);
+    }
+}
+
 TEST_CASE("the FX chain: browser, bypass/offline, reorder, remove, parameters, favourites") {
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
@@ -1013,10 +1066,11 @@ TEST_CASE("an effect's wet level and bypass have a lane, MIDI learn, and follow 
     CHECK(lanes.begin()->value->target == model::EnvTarget{gain, "host.wet"});
     CHECK(lanes.begin()->value->points == std::vector<model::EnvPoint>{{0, 100}});
     CHECK(std::next(lanes.begin())->value->target == model::EnvTarget{gain, "host.bypass"});
-    // An instrument has no wet level to draw.
-    const auto items = menuOf("fx.wet." + synth.str());
-    CHECK_FALSE(std::ranges::find(items, "Show lane: Wet level", &ui::MenuItem::label)->enabled);
-    f.key("Escape");
+    // An instrument has no dry sound to mix with: its row has no wet level, and the rest of it
+    // stands where that of an effect does.
+    CHECK_FALSE(f.uiRoot().find("fx.wet." + synth.str()));
+    CHECK(f.uiRoot().find("fx.bypass." + synth.str())->bounds().x ==
+          f.uiRoot().find("fx.bypass." + gain.str())->bounds().x);
     // Drawn, the row shows what plays at the playhead.
     f.call("env.points.set",
            json::parse(R"({"env":")" + lanes.begin()->id.str() +
@@ -1035,6 +1089,112 @@ TEST_CASE("an effect's wet level and bypass have a lane, MIDI learn, and follow 
     REQUIRE(bypass);
     CHECK(bypass->valueText() == "Bypassed");
     f.snapshot("fx-host-drawn.png");
+}
+
+TEST_CASE("an instrument that sound goes into has a wet level in its row") {
+    Fixture f(true);
+    if (!f.ok) return;
+    const model::Id track = f.addTrack("Heard");
+    const auto add = [&](const char* plugin) {
+        return f.call("fx.add", f.args({{"track", track.str()}, {"plugin", plugin}}))
+            .find("fx")
+            ->asString();
+    };
+    const auto plays = add("com.suppleaudio.test.sine"),
+               hears = add("com.suppleaudio.test.heard-gain");
+    REQUIRE(f.app->plugins().find("com.suppleaudio.test.heard-gain")->instrument);
+    REQUIRE(f.fx->open(track));
+    CHECK_FALSE(f.uiRoot().find("fx.wet." + plays));
+    CHECK(f.uiRoot().find("fx.wet." + hears));
+}
+
+TEST_CASE("the parameter page shows what a drawn curve plays, and a hand on a control wins") {
+    // One with named parameters, one with a slider for each that it has, of which this one's goes
+    // from 0 to 1.
+    for (const char* plugin : {"com.suppleaudio.test.gain", "com.suppleaudio.test.fixed-gain"}) {
+        CAPTURE(plugin);
+        Fixture f(true);
+        if (!f.ok) return;
+        const model::Id track = f.addTrack("Drawn");
+        const json::Value made =
+            f.call("fx.add", f.args({{"track", track.str()}, {"plugin", plugin}}));
+        const std::string fx = made.find("fx")->asString();
+        const bool named = std::string_view(plugin).ends_with(".gain");
+        const std::string key = named ? "gain" : "0";
+        REQUIRE(f.fx->open(track));
+        f.fx->select(*model::Id::parse(fx));
+        f.fx->showParamsTab();
+        const auto slider = [&] {
+            auto* node = dynamic_cast<ui::Slider*>(f.uiRoot().find("fx.param." + key));
+            REQUIRE(node);
+            return node;
+        };
+        const auto text = [&] {
+            const auto* node =
+                f.uiRoot().find(named ? "fx.param.text.gain" : std::string("fx.plain.value.0"));
+            REQUIRE(node);
+            return node->valueText();
+        };
+        const auto pass = [&] {  // one turn of the window's loop
+            f.fx->tick();
+            f.frame();
+        };
+        const auto set = [&](double value) {
+            f.exec("fx.param.set", R"({"fx":")" + fx + R"(","values":{")" + key +
+                                       "\":" + std::to_string(value) + "}}");
+            pass();
+            return std::pair{slider()->value(), text()};
+        };
+        const double quiet = named ? -24 : 0.1, loud = named ? -6 : 0.4;
+        const auto low = set(quiet), high = set(loud), own = set(named ? 0 : 0.6);
+        REQUIRE(low.first < high.first);
+        const auto point = [](double beat, double value) {
+            return "{\"beat\":" + std::to_string(beat) + ",\"value\":" + std::to_string(value) +
+                   "}";
+        };
+        f.exec("env.add", R"({"fx":")" + fx + R"(","param":")" + key + R"(","points":[)" +
+                              point(0, quiet) + "," + point(4, quiet) + "," + point(4, loud) + "," +
+                              point(8, loud) + "]}");
+        const auto at = [&](double beat) {
+            f.exec("transport.seek", R"({"beat":)" + std::to_string(beat) + "}");
+            pass();
+            return std::pair{slider()->value(), text()};
+        };
+        CHECK(at(1) == low);
+        CHECK(at(6) == high);
+        f.snapshot("fx-params-drawn.png");
+        // Where nothing moves, nothing is drawn.
+        f.fx->tick();
+        CHECK_FALSE(f.uiRoot().wantsFrame());
+
+        const auto b = slider()->bounds();
+        const ui::Point from{b.x + b.w / 2, b.y + b.h / 2}, to{b.x + b.w * 0.9f, from.y};
+        f.uiRoot().pointer({ui::PointerEvent::Type::Down, from, 1});
+        f.uiRoot().pointer({ui::PointerEvent::Type::Move, to, 1});
+        const auto held = std::pair{slider()->value(), text()};
+        CHECK(held.first > high.first);
+        CHECK(at(1) == held);
+        f.uiRoot().pointer({ui::PointerEvent::Type::Up, to, 1});
+        pass();
+        CHECK(std::pair{slider()->value(), text()} == low);
+
+        if (named) {  // a value half typed stays, and Escape takes it back
+            f.uiRoot().focus(f.uiRoot().find("fx.param.text.gain"));
+            f.key("Ctrl+A");
+            f.type("-1");
+            CHECK(at(6) == std::pair{high.first, std::string("-1")});
+            const auto version = f.app->head().version;
+            f.key("Escape");
+            CHECK(f.fx->isOpen());
+            CHECK(text() == high.second);
+            f.uiRoot().focus(nullptr);
+            CHECK(f.app->head().version == version);
+        }
+        f.exec("env.remove", R"({"env":"en_1"})");
+        pass();
+        CHECK(slider()->value() > high.first);  // its own again: where the hand left it
+        CHECK(own.first > high.first);
+    }
 }
 
 TEST_CASE("a parameter reached through its envelope takes Modulate; an idle route says why") {
@@ -1406,6 +1566,11 @@ TEST_CASE("an effect's badge oversamples it and runs it beside the one above, an
     CHECK(badge(chain[1]) == "in-process (default) · 4× · parallel");
     CHECK(row(chain[1], "Oversample 4×")->checked);
     CHECK_FALSE(row(chain[1], "Oversample 2×")->checked);
+    constexpr std::string_view kRest = "Rest while it hears nothing";
+    choose(chain[0], kRest);
+    CHECK(f.app->head().fx.find(chain[0])->autoBypassOnSilence);
+    CHECK(badge(chain[0]) == "in-process (default) · rests");
+    choose(chain[0], kRest);
     REQUIRE(f.click("fx.badge." + chain[1].str()));
     f.snapshot("fx-how-it-runs.png");
     f.uiRoot().closePopup();
@@ -1414,6 +1579,19 @@ TEST_CASE("an effect's badge oversamples it and runs it beside the one above, an
     choose(chain[1], "Oversample 4×");
     CHECK(badge(chain[1]) == "in-process (default)");
     CHECK(badge(chain[0]) == "in-process (default)");
+}
+
+TEST_CASE("a stock plug-in offers to rest too") {
+    Fixture f;
+    if (!f.ok || !f.stockPlugins()) return;
+    const model::Id track = f.addTrack("Stock");
+    const auto fx = f.addFx(track, "Hickory");
+    REQUIRE(f.fx->open(track));
+    f.frame();
+    REQUIRE(f.click("fx.badge." + fx.str()));
+    const auto rows = ui::menuItems(*f.uiRoot().find("fx.isolation.menu"));
+    CHECK(std::ranges::count(rows, "Oversample 2×", &ui::MenuItem::label) == 1);
+    CHECK(std::ranges::count(rows, "Rest while it hears nothing", &ui::MenuItem::label) == 1);
 }
 
 TEST_CASE("a disabled plug-in is marked in the FX chain, with Enable on its row") {

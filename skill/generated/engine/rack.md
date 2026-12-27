@@ -418,7 +418,7 @@ Result:
 
 Inspect a rack graph. Trace signal paths upstream, downstream or in feedback.
 
-Brief lists modules, changed knobs, cables, output routes, latency and problems. Full adds port and knob keys and may probe cold plugins. Otherwise unknown latency is null. Graph omits layout and keys modules by alias, with id for edits. Cables are keyed by ID as [from,to,amount?]. Ends use alias.key or alias.@key for plugin parameters. Aliases are local to this snapshot. The feedback array lists previous-frame cable IDs. In any view, module traces wired paths including modulation. The default (both) walks each direction separately. Feedback selects the module's whole loop group. focus.truncated reports cables omitted by depth. Output lists follow the selection. latency_samples covers the whole rack. align: whether its parallel paths wait for each other (rack.set). For measured activity see rack.probe.
+Brief lists modules, changed knobs, cables, output routes, latency and problems. Full adds port and knob keys and may probe cold plugins. Otherwise unknown latency is null. plugin_bypassed and plugin_offline: fx.set has bypassed or unloaded the module's plugin. Graph omits layout and keys modules by alias, with id for edits. Cables are keyed by ID as [from,to,amount?]. Ends use alias.key or alias.@key for plugin parameters. Aliases are local to this snapshot. The feedback array lists previous-frame cable IDs. In any view, module traces wired paths including modulation. The default (both) walks each direction separately. Feedback selects the module's whole loop group. focus.truncated reports cables omitted by depth. Output lists follow the selection. latency_samples covers the whole rack. align: whether its parallel paths wait for each other (rack.set). For measured activity see rack.probe.
 
 Kind: `query`. Exposure: `mcp-tool`.
 
@@ -942,6 +942,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `x` | number |  | -1e+06..1e+06 |  |  |
 | `y` | number |  | -1e+06..1e+06 |  |  |
 | `io` | string |  |  |  | Matches `^(join\|add)$`. |
+| `preset` | value |  |  |  | Recorded in history: the preset as it was, which a merge adds instead of the one of that name. |
 
 ### Result
 
@@ -957,6 +958,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 - `chain.plugin_missing`: the preset needs a plug-in that is not installed Hint: install it
 - `rack.preset_module`: an embedded source does not compile or has another id Hint: fix its source and ModuleInfo.id to match the sources entry
 - `rack.preset_invalid`: not a rack preset Hint: save it again
+- `fx.state_missing`: no kept version holds a recorded state Hint: load the preset by its name
 - `modulation.cycle`: the preset's Notes module, following the rack's channel, would hear a MIDI send from what the rack modulates Hint: remove the modulation route (modulation.remove) or the MIDI send into the rack's channel, or load the preset into another rack
 
 ### Examples

@@ -117,6 +117,9 @@ launch, also what the arrangement had set where the clip began), what the tracks
 note-making plug-in ahead of it holds. Of what a rack's Note Out plays, it is told the notes and the pressure on them, and
 of a keyboard being played nothing. `host/engine/tests/playback/test_instrument_joins.cpp` compares it with the render.
 
+Before 2.33 an item played only the controllers that lie in it. Opening such a file names the items that begin with a
+controller or a pressure on a held key that their track didn't have there, or let go of one that stayed (`warnItemEdges`).
+
 ## Sends
 
 A send goes from a track or a rack's Note Out to a track, a rack's Notes module or a device. It taps the stream before or

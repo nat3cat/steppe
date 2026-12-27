@@ -67,10 +67,14 @@ bool Plugin::drawEditor(double scale, std::span<const PointerInput> input, Pictu
 
 void Plugin::updateMetering() {
 #if SUPPLE_WITH_GUI
-    engine->setMetering(watching || editorShown);
+    const bool on = watching || editorShown;
 #else
-    engine->setMetering(watching);
+    const bool on = watching;
 #endif
+    if (on == engine->metering()) return;
+    engine->setMetering(on);
+    // A host that let it rest has it play again, so what shows moves.
+    if (on && host && host->request_process) host->request_process(host);
 }
 
 #if SUPPLE_WITH_GUI

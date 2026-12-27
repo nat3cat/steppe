@@ -315,18 +315,20 @@ void ModulationBinder::bindRackCables(Node& node) {
         if (b.stage < 0) continue;
         Stage& st = node.rackStages[static_cast<std::size_t>(b.stage)];
         if (!st.instance) continue;
-        if (b.modCount > 0 && p_.pool &&
+        if (!b.mods.empty() && p_.pool &&
             p_.pool->modulationDisabled(st.fx, routesInto(st.fx) + b.cables)) {
-            for (const PluginMod& m : std::span(b.mods).first(static_cast<std::size_t>(b.modCount)))
+            for (const PluginMod& m : b.mods)
                 p_.warnings.push_back(
                     m.cable.str() + ": " + st.fx.str() +
                     " changed its latency while modulated; the cables into its "
                     "parameters are off until one is edited (modulation.latency)");
-            b.modCount = 0;
+            b.mods.clear();
+            b.order.clear();
+            b.perNote = 0;
             continue;
         }
         const auto params = st.instance->params();
-        for (PluginMod& m : std::span(b.mods).first(static_cast<std::size_t>(b.modCount))) {
+        for (PluginMod& m : b.mods) {
             const auto info = std::find_if(params.begin(), params.end(),
                                            [&](const auto& pi) { return pi.id == m.param; });
             if (!m.envelope || info == params.end()) continue;
@@ -352,9 +354,9 @@ void ModulationBinder::noteModulated() {
         std::set<const Stage*> cabled;
         if (n.rack)
             for (const PluginBinding& b : n.rack->plugins)
-                if (b.stage >= 0 &&
-                    std::any_of(b.mods.begin(), b.mods.begin() + b.modCount,
-                                [](const PluginMod& m) { return !m.envelope || m.lane >= 0; }))
+                if (b.stage >= 0 && std::ranges::any_of(b.mods, [](const PluginMod& m) {
+                        return !m.envelope || m.lane >= 0;
+                    }))
                     cabled.insert(&n.rackStages[static_cast<std::size_t>(b.stage)]);
         forEachStage(n, [&](Stage& st) {
             if (st.instance)

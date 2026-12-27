@@ -75,12 +75,22 @@ struct Curve {
 };
 
 // Where the song is in a block: what a curve is read at. While the transport stands the blocks go
-// on and the song does not, so every frame of theirs is at the playhead. `pos` is the first frame's
-// place on the grid of what is sent at intervals, which runs through a block all the same.
+// on and the song does not, so every frame of theirs is at the playhead. `grid` is the first
+// frame's place on the grid of what is sent at intervals: modulation goes on, so that does too, by
+// the frames that were processed since the song stands (Plan::stood).
 struct SongClock {
-    std::int64_t pos = 0, playhead = 0;
+    std::int64_t pos = 0, playhead = 0, grid = 0;
     bool playing = true;
-    SongClock(std::int64_t at, bool plays = true) : pos(at), playhead(at), playing(plays) {}
+    // Of a take's chain, whose input comes to a loop's next pass ahead of the song (processTake).
+    // In frames [over, again) of the device its item is over in this pass, so what it plays is for
+    // the next: past the item's `end`, its curves have what they have at the loop's `start`, both
+    // as they are drawn.
+    struct Between {
+        static constexpr std::int64_t kNever = std::numeric_limits<std::int64_t>::max();
+        std::int64_t over = kNever, again = kNever, end = 0, start = 0;
+    } between;
+    SongClock(std::int64_t at, bool plays = true, std::int64_t stood = 0)
+        : pos(at), playhead(at), grid(plays ? at : at + stood), playing(plays) {}
     std::int64_t at(std::uint32_t frame) const SUPPLE_RT {
         return playing ? pos + static_cast<std::int64_t>(frame) : playhead;
     }
@@ -88,6 +98,7 @@ struct SongClock {
     SongClock after(std::uint32_t frames) const SUPPLE_RT {
         SongClock part = *this;
         part.pos += frames;
+        part.grid += frames;
         return part;
     }
 };
@@ -119,18 +130,32 @@ struct Automation {
     std::int64_t drawnAt(std::int64_t device) const SUPPLE_RT {
         return fold ? fold->song(device - deviceShift) : device - deviceShift;
     }
-    double at(std::int64_t device) SUPPLE_RT { return read(cursor, device); }
+    double at(std::int64_t device) SUPPLE_RT { return read(cursor, placeAt(device)); }
+    // At a frame of a block.
+    double at(const SongClock& song, std::uint32_t frame) SUPPLE_RT {
+        const std::int64_t device = song.at(frame);
+        const SongClock::Between& between = song.between;
+        double s = placeAt(device);
+        if (device >= between.over && device < between.again) {
+            const double drawn = double(deviceShift) + (timeline ? timeline->origin() : 0);
+            if (s >= double(between.end) + drawn) s = double(between.start) + drawn;
+        }
+        return read(cursor, s);
+    }
     // The same without its cursor, for another reader than the one it plays for.
     double peek(std::int64_t device) const SUPPLE_RT {
         std::size_t anywhere = 0;
-        return read(anywhere, device);
+        return read(anywhere, placeAt(device));
     }
 
   private:
-    double read(std::size_t& last, std::int64_t device) const SUPPLE_RT {
+    // Where the song is at a frame of the device, on the line that sampleOf gives places on.
+    double placeAt(std::int64_t device) const SUPPLE_RT {
+        return timeline ? timeline->absolutePosition(device - deviceShift) + double(deviceShift)
+                        : double(drawnAt(device) + deviceShift);
+    }
+    double read(std::size_t& last, double s) const SUPPLE_RT {
         const auto pts = points();
-        double s = timeline ? timeline->absolutePosition(device - deviceShift) + double(deviceShift)
-                            : double(drawnAt(device) + deviceShift);
         const double origin = timeline ? timeline->origin() : 0;
         if (begins != std::numeric_limits<std::int64_t>::min())
             s = std::max(s, double(begins + deviceShift) + origin);
@@ -175,13 +200,13 @@ struct VcaControls {
             if (v.curve()) return true;
         return false;
     }
-    void evaluate(std::int64_t at, double& db, bool& muted) SUPPLE_RT {
+    void evaluate(const SongClock& song, std::uint32_t frame, double& db, bool& muted) SUPPLE_RT {
         bool silence = db <= model::kSilenceDb;
         for (auto& v : values) {
-            const double value = v.curve() ? v.volume.at(at) : v.volumeDb;
+            const double value = v.curve() ? v.volume.at(song, frame) : v.volumeDb;
             silence |= value <= model::kSilenceDb;
             db += value;
-            muted |= v.gate.active() ? v.gate.at(at) >= .5 : v.mute;
+            muted |= v.gate.active() ? v.gate.at(song, frame) >= .5 : v.mute;
         }
         if (silence) db = model::kSilenceDb;
     }
@@ -296,8 +321,11 @@ struct ParamLane {
     // a new pass or anchor resends).
     bool clipTime = false;
     std::int64_t clipLast = INT64_MIN;
-    double clapAt(std::int64_t sample) SUPPLE_RT {
-        const double v = curve.at(sample);
+    double clapAt(std::int64_t sample) SUPPLE_RT { return clapOf(curve.at(sample)); }
+    double clapAt(const SongClock& song, std::uint32_t frame) SUPPLE_RT {
+        return clapOf(curve.at(song, frame));
+    }
+    double clapOf(double v) const SUPPLE_RT {
         return spec ? params::toClap(spec->spec, params::fromNormalized(spec->spec, v)) : v;
     }
 };

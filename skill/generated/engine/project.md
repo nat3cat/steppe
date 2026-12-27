@@ -228,6 +228,58 @@ Result:
 
 ```
 
+## `project.media.locate@1`
+
+Find audio files that moved or were left behind, and use them again.
+
+Without path, lists the sources of the current branch whose file is missing. With a folder, looks for them by name in it and its subfolders; with a file, takes that one. A file counts as found when it holds the recorded bytes, or for a source without a recorded hash the same rate, channels and length. One that belongs in the media folder is copied back under its name, for every branch, without an edit. One from elsewhere is copied into the media folder and its sources are pointed there in one undoable edit. Items keep their trims, fades, takes and comps. A file with the name but other audio is reported as other_content and used only with other_content: true.
+
+Kind: `action`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `path` | string |  |  |  | The folder to look in, subfolders included, or the file itself. Without it the answer only lists what is missing. |
+| `source` | string |  |  |  | The one missing source to look for. Without it: all of them. |
+| `dry_run` | boolean |  |  | false | Look, and change nothing. |
+| `other_content` | boolean |  |  | false | Also use a file that has the name but other audio. Trims, fades and warp markers then lie on what is new. |
+| `job` | boolean |  |  | false | Answer {job} at once and work in the background: job.status has the reply, job.cancel stops it. |
+
+### Result
+
+```json
+{}
+
+```
+
+### Errors
+
+- `media.unknown`: no such source Hint: list what is missing without source
+- `project.media`: no such folder, the source is not missing, or no project file Hint: list what is missing without path; save the project first
+- `project.stale`: another project or branch was opened meanwhile Hint: look for its files again
+- `media.moved`: the project was saved elsewhere meanwhile Hint: look again
+- `media.changed`: a file changed while it was copied Hint: look again
+
+### Examples
+
+**List what is missing** (``)
+
+```json
+{}
+
+```
+
+Result:
+
+```json
+{
+  "rows": [],
+  "missing": 0
+}
+
+```
+
 ## `project.new@1`
 
 Start a new, empty project (replaces the current one and its history).
@@ -1015,7 +1067,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 | --- | --- | --- | --- | --- | --- |
 | `path` | string |  |  |  |  |
 | `history` | boolean |  |  | false | Also keep undo and redo history |
-| `job` | boolean |  |  | false | Answer {job} at once and copy the media in the background: job.status has the reply, job.cancel stops it and leaves everything as it was. |
+| `job` | boolean |  |  | false | Answer {job} at once and copy the media in the background; job.cancel leaves all as it was |
 
 ### Result
 
