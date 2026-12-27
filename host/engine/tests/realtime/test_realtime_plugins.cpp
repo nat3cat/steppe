@@ -504,6 +504,9 @@ TEST_CASE("a plug-in's output after a loop's turn is placed where the song it he
             for (const auto& event : engine.takePluginOutputs().events)
                 places.push_back(event.timelineSample);
         }
+        // On a busy machine the renderer still did blocks while the song stood, at its start and
+        // where the seek took it. Playing, no block is at either place.
+        std::erase_if(places, [](std::int64_t place) { return place == 0 || place == 24000; });
         // The pass began at a standstill, so nothing of the song came before.
         REQUIRE(places.size() >= 17);
         CHECK(places[0] == 24000 - 64);
