@@ -229,17 +229,17 @@ TEST_CASE("hardware MIDI: input offsets carry across cycles, clamp advances and 
     plan.midiInputsSettings[0].offsetMs = 2;
     plan.midiInputsSettings[1].offsetMs = -1;
     runtime->begin(backend.midi(), 64);
-    auto first = runtime->input(raw, &plan);
+    auto first = runtime->input(raw, &plan, {});
     REQUIRE(first.size() == 1);
     CHECK(first[0].frame == 0);
     CHECK(first[0].port == 1);
     runtime->finish(nullptr, 0, 64, false);
     runtime->begin(backend.midi(), 64);
-    auto second = runtime->input({}, &plan);
+    auto second = runtime->input({}, &plan, {});
     REQUIRE(second.size() == 1);
     CHECK(second[0].frame == 42);
     plan.midiInputsSettings[0].enabled = false;
-    CHECK(runtime->input(raw, &plan).size() == 1);
+    CHECK(runtime->input(raw, &plan, {}).size() == 1);
     backend.stop();
 }
 TEST_CASE("hardware MIDI: machine preferences, commands and project save/reopen") {
@@ -1889,14 +1889,14 @@ TEST_CASE(
                               }
                               runtime->begin(backend.midi(), n);
                               if (cycle == 0) {
-                                  const auto in = runtime->input(raw, &plan);
+                                  const auto in = runtime->input(raw, &plan, {});
                                   acceptedInput.assign(in.begin(), in.end());
                               } else {
                                   stream.clear();
                                   rackOut.count = 0;
                                   // Trigger valid zero-size internal mute marker for held key 127.
                                   route0->mute = true;
-                                  runtime->input({}, &plan);
+                                  runtime->input({}, &plan, {});
                               }
                               runtime->collect(plan, cycle * n, n, 0, true, 1);
                               runtime->finish(audioOut, 1, n, false);
@@ -1987,36 +1987,36 @@ TEST_CASE("hardware MIDI: active slot cache handles unpublished plans, disable, 
             bool playing = true;
             if (phase == 0) {
                 // Unpublished plan (generation == 0) with 2 routes: hold note 59 on route1+route2.
-                runtime->input({}, &plan);
+                runtime->input({}, &plan, {});
                 pushNote(2, 59);
                 runtime->collect(plan, 0, n, 0, playing, 1);
             } else if (phase == 1) {
                 // Same address, generation still 0, hardwareMidi shrinks & shifts route2 to index
                 // 0: cached routeIndex must be refreshed and route1 released safely.
                 plan.hardwareMidi = {route2};
-                runtime->input({}, &plan);
+                runtime->input({}, &plan, {});
                 runtime->collect(plan, 64, n, 0, playing, 1);
             } else if (phase == 2) {
                 // Switch to published plan with route1 alone and hold note 60.
                 plan.hardwareMidi = {route1};
                 plan.generation = 1;
-                runtime->input({}, &plan);
+                runtime->input({}, &plan, {});
                 pushNote(2, 60);
                 runtime->collect(plan, 128, n, 0, playing, 1);
             } else if (phase == 3) {
                 // Steady-state cycle (no routing changes).
-                runtime->input({}, &plan);
+                runtime->input({}, &plan, {});
                 runtime->collect(plan, 192, n, 0, playing, 1);
             } else if (phase == 4) {
                 // Disable port on a failed cycle (collect skipped; finish releases note 60).
                 plan.midiOutputsSettings[0].enabled = false;
-                runtime->input({}, &plan);
+                runtime->input({}, &plan, {});
             } else if (phase == 5) {
                 // Re-enable port with delayed route and schedule future note 62.
                 plan.midiOutputsSettings[0].enabled = true;
                 route1->delay = 128;
                 ++plan.generation;
-                runtime->input({}, &plan);
+                runtime->input({}, &plan, {});
                 pushNote(4, 62);
                 runtime->collect(plan, 256, n, 0, playing, 1);
             } else if (phase == 6) {
@@ -2024,40 +2024,40 @@ TEST_CASE("hardware MIDI: active slot cache handles unpublished plans, disable, 
                 // discarded, new note 64 plays.
                 route1->delay = 0;
                 ++plan.generation;
-                runtime->input({}, &plan);
+                runtime->input({}, &plan, {});
                 pushNote(4, 64);
                 runtime->collect(plan, 320, n, 0, playing, 1);
             } else if (phase == 7) {
                 // Remove route while buffer is at reserve limit: release deferred.
                 plan.hardwareMidi.clear();
                 ++plan.generation;
-                runtime->input({}, &plan);
+                runtime->input({}, &plan, {});
                 for (std::size_t k = 0; k < kMaxMidiOutputEvents - kMidiReleaseReserve; ++k)
                     (void)backend.midi().write({0, 0, 1, {0xf8}});
                 runtime->collect(plan, 384, n, 0, playing, 1);
             } else if (phase == 8) {
                 // Same plan/generation/epoch: deferred release retries without starvation.
-                runtime->input({}, &plan);
+                runtime->input({}, &plan, {});
                 runtime->collect(plan, 448, n, 0, playing, 1);
             } else if (phase == 9) {
                 // Re-add delayed route and schedule future note 65 before a stop boundary.
                 route1->delay = 128;
                 plan.hardwareMidi = {route1};
                 ++plan.generation;
-                runtime->input({}, &plan);
+                runtime->input({}, &plan, {});
                 pushNote(4, 65);
                 runtime->collect(plan, 576, n, 0, playing, 1);
             } else if (phase == 10 || phase == 11) {
                 // Stop boundary alone (same plan/generation, resetOnStop=true) discards delayed 65.
                 playing = false;
-                runtime->input({}, &plan);
+                runtime->input({}, &plan, {});
                 runtime->collect(plan, phase * n, n, 0, playing, 1);
             } else {
                 // Dormant zero-route cycle.
                 playing = false;
                 plan.hardwareMidi.clear();
                 ++plan.generation;
-                runtime->input({}, &plan);
+                runtime->input({}, &plan, {});
                 runtime->collect(plan, phase * n, n, 0, playing, 1);
             }
             runtime->finish(audioOut, 1, n, false);

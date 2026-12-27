@@ -799,6 +799,38 @@ TEST_CASE("JACK reports a MIDI device that left and was back before anyone looke
     fake.reset();
 }
 
+TEST_CASE("JACK: an input whose device or connection is gone is said to be, once") {
+    auto& fake = fakeJack();
+    fake.reset(64);
+    fake.midiDevice(1);
+    JackBackend backend(fakeOptions());
+    std::array<std::atomic<int>, 3> gone{};
+    std::atomic<std::uint64_t> blocks{0};
+    REQUIRE(backend.start({.blockSize = 64, .midiInputs = true}, [&](auto, auto, auto frames) {
+        if (!frames) return;
+        for (std::size_t p = 0; p < gone.size(); ++p)
+            gone[p].fetch_add((backend.midi().inputsGone() >> p & 1) != 0);
+        blocks.fetch_add(1);
+    }));
+    REQUIRE(backend.midi().inputs().names.size() == 3);
+    using Told = std::array<int, 3>;
+    const auto told = [&] {
+        (void)backend.status();
+        const auto from = blocks.load();
+        REQUIRE(waitFor([&] { return blocks.load() >= from + 4; }));
+        return Told{gone[0].load(), gone[1].load(), gone[2].load()};
+    };
+    CHECK(told() == Told{0, 0, 0});
+    fake.midiDevice(0);
+    CHECK(told() == Told{0, 0, 1});
+    fake.midiDevice(1);  // back, but not connected to us
+    CHECK(told() == Told{0, 0, 1});
+    fake.midiDisconnect();  // in a patchbay: the devices stay
+    CHECK(told() == Told{1, 1, 1});
+    backend.stop();
+    fake.reset();
+}
+
 TEST_CASE("JACK: a MIDI connection taken by hand is not a device that left") {
     auto& fake = fakeJack();
     fake.reset(64);

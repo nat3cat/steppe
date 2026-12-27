@@ -29,6 +29,20 @@ bool sameControl(const MidiInputEvent& a, const MidiInputEvent& b) SUPPLE_RT {
 
 bool HeldMidi::begins(const Entry& e) SUPPLE_RT { return isOn(e.event); }
 
+bool HeldMidi::release(MidiInputEvent& event) SUPPLE_RT {
+    event.letsGo = true;
+    if (isOn(event)) {
+        event.bytes[0] = static_cast<std::uint8_t>(0x80 | (event.bytes[0] & 15));
+        event.bytes[2] = 64;
+        return true;
+    }
+    if (isNote(event) || !RestingControllers::hasRest(event.bytes) ||
+        RestingControllers::atRest(event.bytes))
+        return false;
+    RestingControllers::toRest(event.bytes);
+    return true;
+}
+
 std::size_t HeldMidi::onOf(const MidiInputEvent& event) const SUPPLE_RT {
     for (std::size_t i = 0; i < count_; ++i)
         if (isOn(entries_[i].event) && ofKey(entries_[i].event, event)) return i;

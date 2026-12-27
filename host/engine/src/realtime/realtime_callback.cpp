@@ -218,9 +218,9 @@ void Engine::Impl::cycle(const float* const* in, float* const* out,
         finalCallback();
         return;
     }
-    callback().deviceMidi_ =
-        start_.hardwareMidi_->input(start_.midiSource_->midi().input(),
-                                    shared_.handoff.latestPlan_.load(std::memory_order_acquire));
+    callback().deviceMidi_ = start_.hardwareMidi_->input(
+        start_.midiSource_->midi().input(),
+        shared_.handoff.latestPlan_.load(std::memory_order_acquire), callback().held_);
     callback().deviceMidiHeld_ = 0;
     if (detail::Recorder* recorder = shared_.recording.recorder_.load())
         recorder->await(callback().syncDevice_);
@@ -337,7 +337,7 @@ void Engine::Impl::pushControlMidi() SUPPLE_RT {
     if (!start_.midiSource_) return;
     bool changed = false;
     for (const MidiInputEvent& e : callback().deviceMidi_) {
-        if (e.size == 0 || !isControlMidi(e.bytes[0])) continue;
+        if (e.size == 0 || e.letsGo || !isControlMidi(e.bytes[0])) continue;
         changed = true;
         ControlMidiEvent c;
         c.port = e.port;

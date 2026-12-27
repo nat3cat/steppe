@@ -49,6 +49,9 @@ class BackendMidi {
     // kMaxSyncMidiEvents of a period.
     std::span<const MidiInputEvent> input() const SUPPLE_RT;
     std::span<const SyncMidiEvent> sync() const SUPPLE_RT;
+    // The input ports, a bit each, that have lost their device: said once for each, with the last
+    // block of a period.
+    std::uint32_t inputsGone() const SUPPLE_RT;
     // False when the message was refused, which is counted.
     bool write(const MidiOutputEvent& event) SUPPLE_RT;
     // Whether the period has room for more than releases and resets (kMidiReleaseReserve).
@@ -77,6 +80,9 @@ class BackendMidi {
     // Any thread: a message lost outside this class.
     void lostInput() SUPPLE_RT;
     void lostOutput(std::size_t port) SUPPLE_RT;
+    // Any thread: the device of an input is gone, or its connection to us, after all it has sent.
+    // What is held on it will not be let go of by anybody.
+    void inputGone(std::size_t port) SUPPLE_RT;
 
   private:
     struct Period;

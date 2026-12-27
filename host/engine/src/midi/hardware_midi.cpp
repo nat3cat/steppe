@@ -70,18 +70,6 @@ void needsLead(Plan& plan, std::size_t port, std::int64_t delay) {
     earliest = earliest ? std::min(*earliest, base) : base;
 }
 
-void leaveOutInput(Plan& plan, std::size_t port) {
-    const auto others = ~(std::uint64_t{1} << port);
-    for (auto& node : plan.nodes) {
-        if (node.midiIn) node.midiIn->ports &= others;
-        if (node.rack)
-            for (auto& feed : node.rack->notes) {
-                feed.ports &= others;
-                feed.sourcePorts &= others;
-            }
-    }
-}
-
 // Finds the routes' ports. One to a name that several share becomes a route to each of them.
 void findPorts(Plan& plan, const std::vector<std::string>& ports,
                const std::vector<std::string>& named) {
@@ -139,7 +127,6 @@ Status prepareHardwareMidi(Plan& plan, const model::Session& session, const Back
     for (std::size_t p = 0; p < BackendMidi::kMaxPorts; ++p) {
         plan.midiInputsSettings[p] = midiPortSettings(inputs, p < sources.size() ? sources[p] : "");
         plan.midiOutputsSettings[p] = midiPortSettings(outputs, p < ports.size() ? ports[p] : "");
-        if (!plan.midiInputsSettings[p].enabled) leaveOutInput(plan, p);
     }
     findPorts(plan, ports, midiPortNames(session, true));
     if (plan.hardwareMidi.size() > kHardwareMidiRoutes)
@@ -1038,8 +1025,27 @@ bool HardwareMidiRuntime::write(RouteState& state, MidiOutputEvent event) SUPPLE
 
 // --- input ---
 
+void HardwareMidiRuntime::hearInput(const MidiInputEvent& event) SUPPLE_RT {
+    if (inputCount_ < inputBlock_.size())
+        inputBlock_[inputCount_++] = event;
+    else
+        inputDrops_[event.port].fetch_add(1, std::memory_order_relaxed);
+}
+
+void HardwareMidiRuntime::letGoOfInput(std::size_t port, std::uint32_t frame,
+                                       const HeldMidi& held) SUPPLE_RT {
+    goneHeld_ = held;
+    for (std::size_t i = 0; i < inputCount_; ++i)  // (Of keys that are down the times don't count.)
+        goneHeld_.hear(inputBlock_[i], frame_ + inputBlock_[i].frame, 0);
+    goneHeld_.letGo(port, [&](MidiInputEvent event) SUPPLE_RT {
+        event.frame = frame;
+        hearInput(event);
+    });
+}
+
 std::span<const MidiInputEvent> HardwareMidiRuntime::input(std::span<const MidiInputEvent> raw,
-                                                           const Plan* plan) SUPPLE_RT {
+                                                           const Plan* plan,
+                                                           const HeldMidi& held) SUPPLE_RT {
     if (plan)
         for (std::size_t p = 0; p < outputs_.size(); ++p) {
             const auto& next = plan->midiOutputsSettings[p];
@@ -1047,32 +1053,41 @@ std::span<const MidiInputEvent> HardwareMidiRuntime::input(std::span<const MidiI
                 outputs_[p].enabled != next.enabled || outputs_[p].resetOnStop != next.resetOnStop;
             outputs_[p] = next;
         }
-    const auto settings = [&](std::size_t port) SUPPLE_RT {
-        return plan && port < BackendMidi::kMaxPorts ? plan->midiInputsSettings[port]
-                                                     : MidiPortSettings{};
-    };
-    const auto lost = [&](std::size_t port) SUPPLE_RT {
-        if (port < inputDrops_.size()) inputDrops_[port].fetch_add(1, std::memory_order_relaxed);
+    inputCount_ = 0;
+    std::array<std::int64_t, BackendMidi::kMaxPorts> delays{};
+    for (std::size_t p = 0; plan && p < delays.size(); ++p) {
+        const auto& port = plan->midiInputsSettings[p];
+        delays[p] = time::samplesAt(port.offsetMs / 1000., plan->rate);
+        const auto bit = 1u << p;
+        if (!port.enabled && (inputsOff_ & bit) == 0) letGoOfInput(p, 0, held);
+        inputsOff_ = port.enabled ? inputsOff_ & ~bit : inputsOff_ | bit;
+    }
+    // At its port's offset, but not before what came earlier: an offset that is made smaller
+    // would let a key come up before it goes down.
+    const auto wait = [&](const MidiInputEvent& e) SUPPLE_RT {
+        auto& end = inputEnd_[e.port];
+        end = std::max(end, frame_ + std::max<std::int64_t>(0, e.frame + delays[e.port]));
+        return heard_.push(end, e);
     };
     for (const auto& e : raw) {
-        const auto port = settings(e.port);
-        if (!port.enabled) continue;
-        const auto delay = plan ? time::samplesAt(port.offsetMs / 1000., plan->rate) : 0;
-        if (!validMidiInput(e) ||
-            !heard_.push(frame_ + std::max<std::int64_t>(0, std::int64_t(e.frame) + delay), e))
-            lost(e.port);
+        if (e.port < delays.size() && (inputsOff_ >> e.port & 1) != 0) continue;
+        if (e.port >= delays.size() || !validMidiInput(e) || !wait(e)) {
+            if (e.port < delays.size()) inputDrops_[e.port].fetch_add(1, std::memory_order_relaxed);
+        }
     }
-    std::size_t count = 0;
+    // A port that has lost its device: a message without bytes, behind its last one.
+    for (auto gone = device_->inputsGone() & ~inputsOff_; gone != 0; gone &= gone - 1)
+        (void)wait(
+            {.frame = frames_ - 1, .port = static_cast<std::uint16_t>(std::countr_zero(gone))});
     MidiInputEvent event;
     for (std::int64_t at = 0; heard_.pop(frame_ + frames_, at, event);) {
-        if (!settings(event.port).enabled) continue;
-        if (count == inputBlock_.size()) {
-            lost(event.port);
-            continue;
-        }
+        if ((inputsOff_ >> event.port & 1) != 0) continue;
         event.frame = static_cast<std::uint32_t>(std::max<std::int64_t>(0, at - frame_));
-        inputBlock_[count++] = event;
+        if (event.size == 0)
+            letGoOfInput(event.port, event.frame, held);
+        else
+            hearInput(event);
     }
-    return {inputBlock_.data(), count};
+    return {inputBlock_.data(), inputCount_};
 }
 }  // namespace supple::engine::detail

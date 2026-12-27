@@ -59,9 +59,10 @@ struct BackendMidi::Period {
     std::atomic<std::size_t> openInputs{0}, openOutputs{0};
     std::atomic<std::uint64_t> inputDropped{0}, outputDropped{0};
     std::array<std::atomic<std::uint64_t>, kMaxPorts> portDropped{};
+    std::atomic<std::uint32_t> gone{0};  // ports, a bit each
 
     // The audio thread's.
-    std::uint32_t frames = 0;
+    std::uint32_t frames = 0, blockGone = 0;
     bool sorted = false;
     PeriodInput<MidiInputEvent, kMaxMidiInputEvents> input;
     PeriodInput<SyncMidiEvent, kMaxSyncMidiEvents> sync;
@@ -91,6 +92,7 @@ void BackendMidi::open() {
 }
 
 void BackendMidi::publish(MidiPorts inputs, MidiPorts outputs) {
+    period_->gone.store(0, std::memory_order_relaxed);
     inputs_ = std::move(inputs);
     outputs_ = std::move(outputs);
     period_->openInputs.store(std::min(inputs_.names.size(), kMaxPorts), std::memory_order_release);
@@ -107,6 +109,7 @@ BackendMidi::Open BackendMidi::begin(std::uint32_t frames) SUPPLE_RT {
     p.input.clear();
     p.sync.clear();
     p.writtenCount = 0;
+    p.blockGone = 0;
     p.outputs = p.openOutputs.load(std::memory_order_acquire);
     p.blockFrames = 0;
     return {p.openInputs.load(std::memory_order_acquire), p.outputs};
@@ -153,6 +156,8 @@ void BackendMidi::block(std::uint32_t offset, std::uint32_t frames) SUPPLE_RT {
     }
     p.input.block(offset, frames);
     p.sync.block(offset, frames);
+    if (std::uint64_t(offset) + frames >= p.frames)
+        p.blockGone = p.gone.exchange(0, std::memory_order_acquire);
     p.blockOffset = offset;
     p.blockFrames = frames;
 }
@@ -174,6 +179,8 @@ std::span<const SyncMidiEvent> BackendMidi::sync() const SUPPLE_RT {
     return period_->sync.current();
 }
 
+std::uint32_t BackendMidi::inputsGone() const SUPPLE_RT { return period_->blockGone; }
+
 bool BackendMidi::write(const MidiOutputEvent& event) SUPPLE_RT {
     Period& p = *period_;
     if (event.port >= p.outputs || event.frame >= p.blockFrames ||
@@ -193,6 +200,9 @@ bool BackendMidi::roomToWrite() const SUPPLE_RT {
 
 void BackendMidi::lostInput() SUPPLE_RT {
     period_->inputDropped.fetch_add(1, std::memory_order_relaxed);
+}
+void BackendMidi::inputGone(std::size_t port) SUPPLE_RT {
+    if (port < kMaxPorts) period_->gone.fetch_or(1u << port, std::memory_order_release);
 }
 void BackendMidi::lostOutput(std::size_t port) SUPPLE_RT {
     period_->outputDropped.fetch_add(1, std::memory_order_relaxed);

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 #include "midi/midi_input.h"
 #include "midi/midi_output.h"
@@ -108,6 +109,13 @@ class Endpoints {
         if (countNow_() != count_) return true;
         for (ItemCount i = 0; i < used(); ++i)
             if (at_(i) != refs_[i]) return true;
+        return false;
+    }
+    // Whether endpoint `i` of the start is among the system's now.
+    bool there(ItemCount i) const {
+        const ItemCount count = countNow_();
+        for (ItemCount k = 0; k < count; ++k)
+            if (at_(k) == refs_[i]) return true;
         return false;
     }
 
@@ -236,6 +244,7 @@ class CoreMidiSource final : public MidiSource {
                 setupError ? setupError
                            : MIDIPortConnectSource(port_.get(), devices_[i],
                                                    reinterpret_cast<void*>(ports.names.size()));
+            opened_[i] = {ports.names.size(), !error};
             if (error)
                 ports.warnings.push_back({std::move(name), error, kSetupFailed});
             else
@@ -246,12 +255,29 @@ class CoreMidiSource final : public MidiSource {
     void stop() override {
         port_.close();
         queues_ = nullptr;
+        opened_ = {};
     }
     double now() const SUPPLE_RT override { return clock_.now(); }
-    bool changed() override { return devices_.changed(); }
+    bool changed() override {
+        const bool changed = devices_.changed();
+        for (ItemCount i = 0; i < devices_.used(); ++i) {
+            Opened& device = opened_[i];
+            // (One that is back is connected still.)
+            const bool there = !changed || devices_.there(i);
+            if (std::exchange(device.there, device.open && there) && !there)
+                queues_->gone(device.port);
+        }
+        return changed;
+    }
 
   private:
     static constexpr const char* kSetupFailed = "CoreMIDI input setup failed";
+    // A device of the start: its port, whether it opened, and whether it was there at the last
+    // look.
+    struct Opened {
+        std::size_t port = 0;
+        bool open = false, there = open;
+    };
     void receive(const MIDIEventList* list, std::size_t port) SUPPLE_RT {
         const auto* packet = &list->packet[0];
         for (UInt32 p = 0; p < list->numPackets; ++p) {
@@ -265,6 +291,7 @@ class CoreMidiSource final : public MidiSource {
     std::shared_ptr<CoreMidiClient> client_ = std::make_shared<CoreMidiClient>();
     MidiInputQueues* queues_ = nullptr;
     std::array<UmpReader, BackendMidi::kMaxPorts> readers_{};
+    std::array<Opened, BackendMidi::kMaxPorts> opened_{};
     Endpoints devices_{"MIDI input", &MIDIGetNumberOfSources, &MIDIGetSource};
     CoreMidiPort port_{client_};  // last: closed first, it stops receive()
 };

@@ -22,6 +22,7 @@ struct MidiInputEvent {
     std::uint16_t port = 0;   // index into BackendMidi::inputs()
     std::uint8_t size = 0;    // 1..3
     std::uint8_t bytes[3] = {0, 0, 0};
+    bool letsGo = false;  // nobody sent it: its device is gone or switched off with this held
 };
 inline constexpr std::size_t kMaxMidiInputEvents = 1024;  // per device period
 

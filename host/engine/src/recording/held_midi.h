@@ -23,7 +23,6 @@ class HeldMidi {
     // over by then is remembered as long.
     static constexpr double kEarly = 0.1;
 
-    void clear() SUPPLE_RT { count_ = 0; }
     // An event at the device's frame `at`, in the order they are played.
     void hear(const MidiInputEvent& event, std::int64_t at, double rate) SUPPLE_RT;
 
@@ -42,6 +41,16 @@ class HeldMidi {
             if (counts(e, early, since)) take(e.event, e.at);
     }
 
+    // What lets go of all that is held on `port`, each through `say(event)`: its device can't any
+    // more. A controller without a rest stays where it is.
+    template <class Say>
+    void letGo(std::size_t port, Say&& say) const SUPPLE_RT {
+        for (const Entry& e : heard()) {
+            MidiInputEvent event = e.event;
+            if (event.port == port && e.end == kDown && release(event)) say(event);
+        }
+    }
+
   private:
     static constexpr std::int64_t kDown = INT64_MAX;
     struct Entry {
@@ -50,6 +59,8 @@ class HeldMidi {
     };
     std::span<const Entry> heard() const SUPPLE_RT { return {entries_.data(), count_}; }
     static bool begins(const Entry& e) SUPPLE_RT;
+    // Turns a held event into its release. False: there is none to it.
+    static bool release(MidiInputEvent& event) SUPPLE_RT;
     bool counts(const Entry& e, std::int64_t early, std::int64_t since) const SUPPLE_RT;
     // The note-on of the key `event` names, of which there is one at most; count_ if there is none.
     std::size_t onOf(const MidiInputEvent& event) const SUPPLE_RT;

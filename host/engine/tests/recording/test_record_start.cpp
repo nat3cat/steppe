@@ -201,6 +201,68 @@ TEST_CASE("a recording in which nothing is played makes no item of a pedal that 
     CHECK(f.app->head().items.empty());
 }
 
+TEST_CASE("what was held on a keyboard that is gone is in no later take" *
+          doctest::description("rt")) {
+    // Its port is switched off, or its device or connection leaves, with a key and a pedal down
+    // that come up while nobody hears it.
+    for (const bool off : {true, false})
+        for (const auto& options :
+             {EngineOptions{.anticipative = false, .workers = 0}, EngineOptions{.workers = 0}}) {
+            INFO("switched off " << off << ", anticipative " << options.anticipative);
+            Rig f;
+            constexpr std::int64_t kStart = 48000;
+            f.played = {{2400, 0x90, 60},
+                        {2400, 0xb0, 64, 127},
+                        {2400, 0xe0, 0, 20},
+                        {kStart + 24000, 0x90, 62},
+                        {kStart + 36000, 0x80, 62}};
+            if (off) {  // (one that is gone says no more)
+                f.played.insert(f.played.begin() + 3, {24000, 0x80, 60});
+                f.played.insert(f.played.begin() + 4, {24000, 0xb0, 64, 0});
+            }
+            f.start(options, kKeys);
+            f.to(12000);
+            if (off)
+                f.run("midi.inputs.set", R"({"port": "Keyboard", "enabled": false})");
+            else
+                f.backend.midi().inputGone(0);
+            f.to(36000);
+            if (off) f.run("midi.inputs.set", R"({"port": "Keyboard", "enabled": true})");
+            f.to(kStart);
+            f.run("transport.record");
+            f.to(kStart + 48000);
+            f.run("transport.stop");
+            CHECK(f.notes() == Notes{{62, 960, 480}});
+            CHECK(f.controls() == Controls{});
+        }
+}
+
+TEST_CASE("a take lets go of what is held on a keyboard where that is gone" *
+          doctest::description("rt")) {
+    for (const bool off : {true, false})
+        for (const auto& options :
+             {EngineOptions{.anticipative = false, .workers = 0}, EngineOptions{.workers = 0}}) {
+            INFO("switched off " << off << ", anticipative " << options.anticipative);
+            Rig f;
+            constexpr std::int64_t kStart = 24000;
+            f.played = {{kStart + 12000, 0xb0, 64, 127}, {kStart + 12000, 0x90, 60}};
+            f.start(options, kKeys);
+            f.to(kStart);
+            f.run("transport.record");
+            f.to(kStart + 24000);
+            if (off)
+                f.run("midi.inputs.set", R"({"port": "Keyboard", "enabled": false})");
+            else
+                f.backend.midi().inputGone(0);
+            f.to(kStart + 48000);
+            f.run("transport.stop");
+            // At the first frame of a block, or behind the last message of one.
+            const std::int64_t end = off ? 960 : 960 + (kBlock - 1 + 12) / 25;
+            CHECK(f.notes() == Notes{{60, 480, end - 480}});
+            CHECK(f.controls() == Controls{{64, 480, 127}, {64, end, 0}});
+        }
+}
+
 TEST_CASE("each pass of a loop begins with the pedal that is down, and so does a punch") {
     constexpr std::int64_t kStart = 24000, kLoop = 48000;
     const bool punch = [] {

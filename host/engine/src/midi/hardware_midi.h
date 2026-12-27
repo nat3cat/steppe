@@ -7,6 +7,7 @@
 #include "playback/plan.h"
 #include "playback/timed_queue.h"
 #include "realtime/audio_lead.h"
+#include "recording/held_midi.h"
 #include "supple/engine/backend_midi.h"
 namespace supple::engine::detail {
 
@@ -53,8 +54,10 @@ class HardwareMidiRuntime {
     // ---
     void begin(BackendMidi& device, std::uint32_t frames) SUPPLE_RT;
     // The callback's input with each port's offset and switch applied, `raw` being the device's.
-    std::span<const MidiInputEvent> input(std::span<const MidiInputEvent> raw,
-                                          const Plan* plan) SUPPLE_RT;
+    // `held`: what was down before it. A port that is switched off or loses its device lets go
+    // of that here, for the notes that sound as for a recording.
+    std::span<const MidiInputEvent> input(std::span<const MidiInputEvent> raw, const Plan* plan,
+                                          const HeldMidi& held) SUPPLE_RT;
     // What the plan's routes heard in `frames` from `pos`, `offset` into the callback.
     void collect(Plan& plan, std::int64_t pos, std::uint32_t frames, std::uint32_t offset,
                  bool playing, std::uint64_t epoch) SUPPLE_RT;
@@ -63,6 +66,9 @@ class HardwareMidiRuntime {
                 bool closing) SUPPLE_RT;
 
   private:
+    void letGoOfInput(std::size_t port, std::uint32_t frame, const HeldMidi& held) SUPPLE_RT;
+    void hearInput(const MidiInputEvent& event) SUPPLE_RT;
+
     static constexpr std::size_t kKeys = 16 * 128;  // channel, then key
     // What makes a route the same one in another plan: its notes go on.
     struct RouteKey {
@@ -203,6 +209,10 @@ class HardwareMidiRuntime {
 
     TimedQueue<MidiInputEvent, kHardwareMidiQueue> heard_;
     std::array<MidiInputEvent, kMaxMidiInputEvents> inputBlock_{};
+    std::size_t inputCount_ = 0;   // of inputBlock_
+    std::uint32_t inputsOff_ = 0;  // the ports switched off, a bit each
+    std::array<std::int64_t, BackendMidi::kMaxPorts> inputEnd_{};  // of what waits in heard_
+    HeldMidi goneHeld_;  // while letGoOfInput works it out
 
     std::array<std::atomic<std::uint64_t>, BackendMidi::kMaxPorts> outputDrops_{}, inputDrops_{};
 };

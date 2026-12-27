@@ -87,14 +87,15 @@ class Devices {
     const std::string& name(unsigned i) const { return names_[i]; }
     bool changed() const {
         if (countNow_() != count_) return true;
-        for (unsigned i = 0; i < used(); ++i) {
-            const Device now = ask(i);
-            const Device& then = devices_[i];
-            if (now.error != then.error || now.caps.wMid != then.caps.wMid ||
-                now.caps.wPid != then.caps.wPid ||
-                std::wstring_view(now.caps.szPname) != then.caps.szPname || now.path != then.path)
-                return true;
-        }
+        for (unsigned i = 0; i < used(); ++i)
+            if (!same(ask(i), devices_[i])) return true;
+        return false;
+    }
+    // Whether device `i` of the start is among the system's now, under whatever number.
+    bool there(unsigned i) const {
+        const unsigned count = countNow_();
+        for (unsigned k = 0; k < count; ++k)
+            if (same(ask(k), devices_[i])) return true;
         return false;
     }
 
@@ -104,6 +105,11 @@ class Devices {
         MMRESULT error = MMSYSERR_NOERROR;
         std::wstring path;  // unlike a name, one device's alone
     };
+    static bool same(const Device& now, const Device& then) {
+        return now.error == then.error && now.caps.wMid == then.caps.wMid &&
+               now.caps.wPid == then.caps.wPid &&
+               std::wstring_view(now.caps.szPname) == then.caps.szPname && now.path == then.path;
+    }
     Device ask(unsigned i) const {
         Device device;
         device.error = getCaps_(i, &device.caps, sizeof(device.caps));
@@ -166,6 +172,11 @@ class WinMidiSource final : public MidiSource {
     // Also gives the SysEx buffers back to the driver, which receive() must not do.
     bool changed() override {
         bool changed = devices_.changed();
+        for (unsigned i = 0; i < devices_.used(); ++i) {
+            const bool there = !changed || devices_.there(i);
+            if (std::exchange(ports_[i].there, there) && !there && ports_[i].handle)
+                queues_->gone(ports_[i].index);
+        }
         for (Port& port : ports_)
             for (auto& buffer : port.buffers)
                 if (port.handle && !port.recycleFailed &&
@@ -190,6 +201,7 @@ class WinMidiSource final : public MidiSource {
         double anchor = 0;  // when the device was started, from which WinMM counts
         std::array<SysExBuffer, 2> buffers;
         bool recycleFailed = false;
+        bool there = true;  // at the last look
     };
 
     static void CALLBACK receive(HMIDIIN, UINT message, DWORD_PTR context, DWORD_PTR data,
@@ -223,6 +235,7 @@ class WinMidiSource final : public MidiSource {
     MMRESULT open(Port& port, unsigned device) {
         port.owner = this;
         port.recycleFailed = false;
+        port.there = true;
         if (const auto error = devices_.error(device)) return error;
         if (const auto error =
                 midiInOpen(&port.handle, device, reinterpret_cast<DWORD_PTR>(&receive),

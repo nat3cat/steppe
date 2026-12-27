@@ -535,8 +535,11 @@ bool JackBackend::Impl::checkMidiDevices() const {
         if (ports || gone || graph) {
             // A connection taken in a patchbay is the user's doing: no port went with it.
             const MidiLinks links = connectedMidi();
-            const bool lost = gone && (midiLinks & ~links).any();
+            const MidiLinks broken = midiLinks & ~links;
+            const bool lost = gone && broken.any();
             midiLinks = links;
+            for (std::size_t p = 0; p < kMaxMidiPorts; ++p)
+                if (broken[p]) midi.inputGone(p);
             if (lost || (ports && midiDeviceNames() != midiDevices))
                 midiDevicesChanged.store(true, std::memory_order_release);
         }

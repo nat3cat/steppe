@@ -91,6 +91,10 @@ arrived in a period, and what the engine writes in it. A driver opens ports and 
 next start. On JACK only ports of devices count, not those of other programs. A device that is back at once counts too,
 since it has lost its connection to us. A removed input is silent.
 
+**What is held on an input that goes is let go of,** whether its device or its connection is gone or the port was switched
+off: every strip it plays, a running take and what the next one begins with get the ends of its keys, pedals and wheels
+(`BackendMidi::inputGone`, `HeldMidi`). Nobody else would send them.
+
 **Input.** A message gets the frame at which it arrived. Drivers that deliver from a thread of their own (CoreMIDI and
 WinMM) stamp it with the system's clock, one queue per port carries it, and it is placed one period later at the same
 distance. Its spacing is kept at the cost of that period. In a period there is room for 1024 channel messages and 512

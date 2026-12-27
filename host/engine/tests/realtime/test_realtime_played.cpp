@@ -738,3 +738,45 @@ TEST_CASE("played: a strip's controllers, the song's told from the player's") {
     CHECK(std::find(omni.begin(), omni.end(), Message{0xb0, 64, 90}) != omni.end());
     CHECK(omni.size() == all.size());
 }
+
+TEST_CASE("played: what is held on a keyboard that is gone is let go of" *
+          doctest::description("rt")) {
+    // Its device or its connection leaves, or its port is switched off. A learned control doesn't
+    // move with that.
+    const model::Session session = keyboardSession();
+    for (const EngineOptions& options : kExecutors)
+        for (const bool off : {false, true})
+            for (const bool playing : {false, true}) {
+                INFO("anticipative " << options.anticipative << ", switched off " << off
+                                     << ", playing " << playing);
+                Player p{40000,
+                         options,
+                         {{200, 0x90, 60, 100}, {200, 0xb0, 64, 127}, {200, 0xe0, 0, 20}}};
+                p.load(session);
+                if (playing) p.engine.play();
+                using Controllers = std::map<std::array<int, 2>, int>;
+                CHECK(leftBy(p, 10000).controllers ==
+                      Controllers{{{0xb0, 64}, 127}, {{0xe0, 0}, 20 << 7}});
+                const auto loudest = [&](std::int64_t from) {
+                    const auto& heard = p.rig.backend.capture().channels[0];
+                    return *std::max_element(heard.begin() + from, heard.begin() + p.at());
+                };
+                CHECK(loudest(5000) > 0.01f);
+                if (off) {
+                    p.engine.setMidiPreferences(
+                        {{"Keyboard", json::Value::object({{"enabled", false}})}}, {});
+                    p.load(session);
+                } else {
+                    p.rig.backend.midi().inputGone(0);
+                }
+                CHECK(leftBy(p, 30000).controllers ==
+                      Controllers{{{0xb0, 64}, 0}, {{0xe0, 0}, 8192}});
+                p.runTo(40000);
+                CHECK(loudest(35000) == 0);
+                std::vector<ControlMidiEvent> learned;
+                p.engine.takeControlMidi(learned);
+                CHECK(learned.size() == 3);
+                CHECK(p.engine.processErrors() == 0);
+                p.engine.stop();
+            }
+}

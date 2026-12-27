@@ -26,6 +26,8 @@ class MidiInputQueues {
     // A message of at most three bytes, packed with the status in the low byte.
     void pushShort(std::size_t port, double seconds, std::uint32_t message) SUPPLE_RT;
     void lost() SUPPLE_RT { midi_.lostInput(); }
+    // The device of `port` is gone, once for each time it goes. Any thread.
+    void gone(std::size_t port) { midi_.inputGone(port); }
     // At startup, after closing a device that failed: its port goes to the next one.
     void discard(std::size_t port);
 
@@ -53,7 +55,7 @@ class MidiSource {
     virtual void stop() = 0;  // returns once nothing pushes any more
     virtual double now() const SUPPLE_RT = 0;
     // Device monitor thread, a few times a second: whether the system's devices changed since the
-    // start. The opened inputs keep working.
+    // start. The opened inputs keep working; the queues hear of one that is gone.
     virtual bool changed() = 0;
 };
 std::unique_ptr<MidiSource> nativeMidiSource();  // null: the platform has none
