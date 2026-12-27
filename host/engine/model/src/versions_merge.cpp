@@ -162,6 +162,72 @@ void addConcurrentEdits(std::vector<Conflict>& conflicts, std::size_t step, cons
                 {Conflict::Kind::ConcurrentEdit, step, v.id, target, target.str() + *why});
     }
 }
+
+// For each of the steps that `v` ran again, the fields in which `now` is not what the object `id`
+// was after it. In the others it is what the command sets, also where a merge kept that away.
+std::vector<std::set<std::string>> notAsFirstRun(const std::map<std::uint64_t, Version>& versions,
+                                                 const Version& v, Id id, const json::Value& now) {
+    std::vector<std::set<std::string>> out;
+    for (const Version* at = &v; at->replayOf && at->replayOf < at->id;) {
+        const auto from =
+            std::ranges::find(at->mergeRemap, id, &std::map<Id, Id>::value_type::second);
+        if (from != at->mergeRemap.end()) id = from->first;
+        const auto source = versions.find(at->replayOf);
+        if (source == versions.end()) break;
+        at = &source->second;
+        out.push_back(changedFields(objectJson(*at->session, id), now));
+    }
+    return out;
+}
+
+// A command may also set what it leaves as it was, with all of a dialog's values for instance. That
+// changed nothing on the branch, and so what the target made of it stays. `v` is a step of the
+// source, `before` the state it changed; `made` is the step on `state` of the target.
+Status keepTheirs(const std::map<std::uint64_t, Version>& versions, const Version& v,
+                  const Session& before, const Session& state, const MergeTarget& to,
+                  Version& made) {
+    std::map<Id, json::Value> kept;
+    for (const Change& c : made.changes) {
+        if (c.op != Change::Op::Update) continue;
+        const auto renamed =
+            std::ranges::find(to.remap, c.id, &std::map<Id, Id>::value_type::second);
+        const Id source = renamed == to.remap.end() ? c.id : renamed->first;
+        const auto theirs = to.knows(source) ? to.changed(source, c.id) : std::set<std::string>();
+        if (theirs.empty() && !v.replayOf) continue;
+        const auto was = objectJson(state, c.id),
+                   there = withTargetIds(*v.session, source, to.remap);
+        json::Value now = objectJson(*made.session, c.id);
+        const auto mine = changedFields(before, *v.session, source);
+        const auto fromBranch = changedFields(there, now), wasOther = changedFields(there, was);
+        const auto first = notAsFirstRun(versions, v, source, now);
+        bool any = false;
+        for (const auto& field : changedFields(was, now)) {
+            if (structural(field) || mine.contains(field)) continue;
+            // Where it became something else than on the branch, it follows from the rest. But a
+            // step that was kept from it in an earlier merge still has the command.
+            const bool undone =
+                theirs.contains(field) &&
+                (!fromBranch.contains(field) || std::ranges::any_of(first, [&](const auto& other) {
+                    return !other.contains(field);
+                }));
+            if (!undone && !(v.replayOf && !wasOther.contains(field))) continue;
+            any = true;
+            if (const auto* value = was.find(field))
+                now[field] = *value;
+            else
+                now.asObject().erase(field);
+        }
+        if (any) kept.emplace(c.id, std::move(now));
+    }
+    if (kept.empty()) return okStatus();
+    EditTxn txn(*made.session, made.id);
+    for (const auto& [id, object] : kept) SUPPLE_TRY(putObject(txn, id, object));
+    made.changes = coalesce(made.changes, txn.changes());
+    auto session = txn.commit();
+    if (!session) return std::move(session).error();
+    made.session = std::make_shared<const Session>(std::move(*session));
+    return okStatus();
+}
 }  // namespace
 
 RecordedTxn::RecordedTxn(std::vector<Invocation> invocations)
@@ -512,6 +578,11 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
             const Error& why = made.error();
             out.conflicts.push_back(
                 invalid(why.code == "branch.replay" ? why.message : why.toString(), step, v.id));
+            return out;
+        }
+        if (auto kept = keepTheirs(versions_, v, *previous(v)->session, *out.result, target, *made);
+            !kept) {
+            out.conflicts.push_back(invalid(kept.error().toString(), step, v.id));
             return out;
         }
         if (check)

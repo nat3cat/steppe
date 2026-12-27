@@ -506,6 +506,36 @@ TEST_CASE("what two branches both merged from a third is no news to either") {
     CHECK(t.volume("main", "Shared") == -8);
 }
 
+TEST_CASE("a step that left a value as it was keeps what the target made of it") {
+    Tracks t;
+    t.add("main", "Shared");
+    REQUIRE(t.vs.createBranch("idea", "main"));
+    const auto id = t.id("main", "Shared");
+    // As a client does that sends all of a dialog.
+    t.on("idea", "track.set",
+         json::Value::object({{"track", id}, {"volume_db", 0}, {"mute", true}}));
+    t.set("main", "Shared", "volume_db", -6);
+    const auto out = t.merge("idea", "main");
+    REQUIRE(out.conflicts.empty());
+    CHECK(t.volume("main", "Shared") == -6);
+    CHECK(track(t.vs, "main", id)->mute);
+    const auto& step = *t.vs.version(out.head);
+    REQUIRE(step.changes.size() == 1);
+    CHECK(step.changes[0].id == *Id::parse(id));
+    SUBCASE("also where the merged step is merged on") {
+        // This one began when main had its value, and has its own by now.
+        REQUIRE(t.vs.createBranchAt("other", step.parents.front()));
+        t.set("other", "Shared", "volume_db", -9);
+        t.merged("main", "other");
+        CHECK(t.volume("other", "Shared") == -9);
+        CHECK(track(t.vs, "other", id)->mute);
+    }
+    SUBCASE("but not where it is the branch's change") {
+        t.set("idea", "Shared", "volume_db", -3);
+        CHECK(t.merge("idea", "main").conflicts.size() == 1);
+    }
+}
+
 TEST_CASE("a branch that changed what it then took over from main keeps main's") {
     Tracks t;
     t.add("main", "Shared");
@@ -614,7 +644,7 @@ struct Histories {
             for (const auto& e : vs.head()->tracks)
                 if (e.value->name == name) args["track"] = e.id.str();
             // Sometimes back to what it was, as if nothing had been.
-            const bool back = what == 7 && joins && next.volumes[name] != 0;
+            const bool back = what == 7 && joins;
             command = what == 8 ? "track.remove" : "track.set";
             if (what != 8) args["volume_db"] = back ? 0 : -number;
             next.set(name, what == 8 ? std::nullopt : std::optional<double>(back ? 0 : -number));

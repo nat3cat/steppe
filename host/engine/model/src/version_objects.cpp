@@ -104,6 +104,24 @@ const json::Value& schemaFor() {
 
 }  // namespace
 
+Status putObject(EditTxn& txn, Id id, const json::Value& object) {
+    if (id.kind == Kind::Project) {
+        auto project = schemaOf<Project>().decode(object);
+        if (!project) return std::move(project).error();
+        txn.setProject(std::move(*project));
+        return okStatus();
+    }
+    Status out = okStatus();
+    withCollection(txn.preview(), id.kind, [&]<class T>(const IdMap<T>&) {
+        auto decoded = schemaOf<T>().decode(object);
+        if (decoded)
+            txn.modify<T>(id, [&](T& to) { to = std::move(*decoded); });
+        else
+            out = std::move(decoded).error();
+    });
+    return out;
+}
+
 bool structural(const std::string& field) {
     return field == "masters" || field == "children" || field == "chain" ||
            field == "input_chain" || field == "takes" || field == "items";

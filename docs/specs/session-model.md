@@ -358,9 +358,10 @@ target lacks run again on the target, one by one:
 3. **It runs, and a failure is a conflict** (`invalid`), unless [its result is taken over](#steps-taken-over).
    A step whose plug-in on this side has another parameter under the same name is a conflict too.
 
-**A step does what it did on the branch.** What was one batch there is one transaction again, since it may do in several
-commands what [the rules](#what-must-hold) allow only together. A step that an older build recorded says so (`minor`,
-the project version of that build), and where a command does something else by now, the merge keeps what the branch has.
+**A step does what it did on the branch.** A value that its command set to what it was there already changed nothing, so
+the target keeps its own. What was one batch there is one transaction again, since it may do in several commands what
+[the rules](#what-must-hold) allow only together. A step that an older build recorded says so (`minor`, the project
+version of that build), and where a command does something else by now, the merge keeps what the branch has.
 Before 2.30 `modulate` made racks that weren't aligned, and a plug-in that moved to another track kept its pins.
 Before 2.32 a loop didn't play its stretch markers, the copies of a warp bundle were no bundle, each part of a warped take
 that was cut was stretched by itself, and a comp cut warped takes hard. Before 2.33 a take that didn't keep its pitch

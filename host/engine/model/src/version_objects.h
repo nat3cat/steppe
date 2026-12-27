@@ -26,6 +26,8 @@ EntryInfo entryInfo(const Session& s, Id id);
 
 // The object's JSON form (null when absent), for field-level comparisons.
 json::Value objectJson(const Session& s, Id id);
+// Makes the object `id` of the transaction's session what objectJson() says.
+Status putObject(EditTxn& txn, Id id, const json::Value& object);
 std::set<std::string> changedFields(const json::Value& a, const json::Value& b);
 std::set<std::string> changedFields(const Session& before, const Session& after, Id id);
 
