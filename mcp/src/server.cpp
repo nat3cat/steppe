@@ -148,6 +148,7 @@ json::Value audioBlocks(json::Value& result) {
 
 std::string Server::commandOf(std::string_view tool, const json::Value& args) const {
     if (tool == "exec") return args.find("batch") ? std::string() : stringField(args, "command");
+    if (tool == "query") return stringField(args, "command");
     const auto it = commands_.find(std::string(tool));
     return it == commands_.end() ? std::string() : it->second;
 }

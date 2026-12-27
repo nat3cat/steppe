@@ -238,7 +238,7 @@ log and the history, and each `initialize` replaces it.
 **Sound.** A render that was asked for `include_audio` names its files in `inline_audio`, and the MCP server reads
 them and adds them as audio. The commands' results never hold the sound itself, so they stay small for everyone else
 and nothing large crosses the socket. Only the render and preview commands listed in `mcp/src/server.cpp` can do this,
-so that no other result can make the server read a file. One result names at most 8 files and 16 MiB; the rest are
+and a wait for the job of one, so that no other result can make the server read a file. One result names at most 8 files and 16 MiB; the rest are
 listed in `inline_audio_omitted`.
 
 ### The proxy

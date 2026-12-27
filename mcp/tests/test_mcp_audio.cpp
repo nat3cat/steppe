@@ -70,6 +70,7 @@ cmd::Registry registry() {
     cmd::Registry r;
     r.describeGroup("render", "Renders for the audio tests.");
     r.describeGroup("other", "Not a render.");
+    r.describeGroup("session", "What the query tool is there for.");
     for (const char* name : {"render.mix", "other.files"}) {
         cmd::Command<FileArgs, json::Value> c;
         c.name = name;
@@ -83,6 +84,19 @@ cmd::Registry registry() {
         c.run = [](const FileArgs& a, cmd::Context&) -> Result<json::Value> { return describe(a); };
         r.add(std::move(c));
     }
+    cmd::Command<FileArgs, json::Value> session;
+    session.name = "session.describe";
+    session.kind = cmd::Kind::Query;
+    session.exposure = cmd::Exposure::McpTool;
+    session.summary = "Name audio files too.";
+    session.args = fileArgs();
+    session.result = schema::any();
+    session.examples = {
+        {"None", parse(R"({"paths":[]})"), parse(R"({"inline_audio":[]})"), "empty"}};
+    session.run = [](const FileArgs& a, cmd::Context&) -> Result<json::Value> {
+        return describe(a);
+    };
+    r.add(std::move(session));
     // One that takes longer than a call may: the job goes on until the test ends it.
     cmd::Command<FileArgs, json::Value> slow;
     slow.name = "render.stems";
@@ -188,27 +202,31 @@ void checkAudio(mcp::Server& server, cmd::JobManager& jobs) {
     CHECK(result.find("content")->size() == 1);
     CHECK(result.find("structuredContent")->find("inline_audio_error") == nullptr);
 
-    // A render that outlasts its call: whoever waits for its job gets the audio.
+    // A render that outlasts its call: whoever waits for its job gets the audio, with either tool
+    // that runs a command by its name.
     exec["command"] = "render.stems";
-    result = call(server, "exec", exec);
-    CHECK(result.find("content")->size() == 1);
-    const auto job = *result.find("structuredContent")->find("job");
-    REQUIRE(jobs.complete(job.asString(), json::Value::object({{"peak", 1}})));
-    const auto wait = [&](const json::Value& id) {
-        return call(server, "exec",
-                    json::Value::object(
-                        {{"command", "job.wait"}, {"args", json::Value::object({{"job", id}})}}));
-    };
-    result = wait(job);
-    REQUIRE(result.find("content")->size() == 2);
-    decoded = base64Decode(result.find("content")->at(1).find("data")->asString());
-    REQUIRE(decoded);
-    CHECK(*decoded == wavBytes);
-    // What a job itself says is no word of the bus: no file is read.
-    const auto other = jobs.create();
-    REQUIRE(jobs.complete(other,
-                          *call(server, "render_mix", pathsArgs({wav})).find("structuredContent")));
-    CHECK(wait(other).find("content")->size() == 1);
+    for (const char* tool : {"exec", "query"}) {
+        CAPTURE(std::string(tool));
+        result = call(server, "exec", exec);
+        CHECK(result.find("content")->size() == 1);
+        const auto job = *result.find("structuredContent")->find("job");
+        REQUIRE(jobs.complete(job.asString(), json::Value::object({{"peak", 1}})));
+        const auto wait = [&](const json::Value& id) {
+            return call(server, tool,
+                        json::Value::object({{"command", "job.wait"},
+                                             {"args", json::Value::object({{"job", id}})}}));
+        };
+        result = wait(job);
+        REQUIRE(result.find("content")->size() == 2);
+        decoded = base64Decode(result.find("content")->at(1).find("data")->asString());
+        REQUIRE(decoded);
+        CHECK(*decoded == wavBytes);
+        // What a job itself says is no word of the bus: no file is read.
+        const auto other = jobs.create();
+        REQUIRE(jobs.complete(
+            other, *call(server, "render_mix", pathsArgs({wav})).find("structuredContent")));
+        CHECK(wait(other).find("content")->size() == 1);
+    }
 
     // A descriptor the adapter refuses stops the list, with a structured error.
     const auto missing = files.dir / "gone.wav";
