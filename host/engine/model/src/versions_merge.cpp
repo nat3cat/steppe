@@ -726,8 +726,12 @@ VersionStore::Staged VersionStore::stage(std::string_view from, std::string_view
                                          : std::set<std::string>();
                 const auto source = withTargetIds(asThere, c.id, out.remap),
                            result = objectJson(*out.result, there);
+                // Nor what neither has changed: an earlier merge left them with a value each.
+                const auto newThere = changedFields(*base->session, asThere, c.id),
+                           newHere = changedFields(*before, *out.result, there);
                 for (const auto& field : changedFields(source, result))
                     same &= structural(field) || own.contains(field) ||
+                            (!newThere.contains(field) && !newHere.contains(field)) ||
                             namesLacking(source, field) || namesLacking(result, field) ||
                             (added && chosenWhereMade(field) && !since.contains(field));
             }

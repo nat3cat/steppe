@@ -733,6 +733,40 @@ TEST_CASE("a plug-in that one step put behind a new one stays between the others
         CHECK(factsOf(*h.vs.head(branch)).at("T.chain") == "New First Second Third ");
 }
 
+TEST_CASE("a module that lies elsewhere on each branch since an earlier merge stays there") {
+    Histories h(1, {}, false);
+    INFO(h.log);
+    int number = 0;
+    const auto run = [&](const char* branch, const char* command, const char* args) {
+        REQUIRE(h.vs.switchBranch(branch));
+        json::Value all = requireValue(json::parse(args));
+        all["edit"] = ++number;
+        h.run(branch, number, command, all);
+    };
+    run("main", "track.add", R"({"name":"T"})");
+    run("main", "rack.add", R"({"name":"R","track":"tr_1"})");
+    h.fork("b1", "main");
+    run("b1", "module.add", R"({"name":"A","rack":"rk_1"})");
+    run("main", "module.add", R"({"name":"B","rack":"rk_1"})");
+    h.merge("b1", "main");
+    run("b1", "track.set", R"({"track":"tr_1","mute":true})");
+    h.merge("main", "b1");
+    // It names the place that it has there, and so moves nothing on main.
+    run("b1", "module.set", R"({"module":"mo_1","x":0,"y":0,"gain":-3})");
+    run("main", "track.add", R"({"name":"Later"})");
+    h.merge("b1", "main");
+    run("b1", "track.set", R"({"track":"tr_1","mute":false})");
+    const auto place = [&](const char* branch) {
+        return factsOf(*h.vs.head(branch)).at("A.place");
+    };
+    const auto before = place("b1");
+    CHECK(place("main") != before);
+    h.merge("main", "b1");
+    CHECK(h.conflicts == 0);
+    CHECK(factsOf(*h.vs.head("b1")).contains("Later"));
+    CHECK(place("b1") == before);
+}
+
 TEST_CASE("an object that has other names on each of three branches is one object") {
     // T is the third track on b1, the second on b2 and the third again on b3.
     Histories h(1, {}, false);
