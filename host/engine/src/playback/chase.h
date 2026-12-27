@@ -280,6 +280,13 @@ struct StreamPast {
     bool holds(std::int32_t slot) const SUPPLE_RT {
         return std::any_of(held.begin(), held.end(), [&](const Held& h) { return h.slot == slot; });
     }
+    // Whether it holds the stream's own note of the compiled id `note`.
+    bool plays(std::int32_t note) const SUPPLE_RT {
+        return std::any_of(held.begin(), held.end(), [&](const Held& h) {
+            return h.event.kind == host::Event::Kind::NoteOn && h.event.noteId == note &&
+                   h.route == model::Id{};
+        });
+    }
     // The stream of `was`, whose state is `state` there, plays on in another plan: gather(past)
     // finds what it holds as that is left.
     template <class Gather>

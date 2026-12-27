@@ -132,11 +132,22 @@ bool takeJoins(TakeChain& tc, const void* self) SUPPLE_RT {
     return true;
 }
 
-// What an edit has changed of the controllers that a take chain's instrument stands at.
+// What an edit has changed of the notes and the controllers that a take chain's instrument holds.
 void mendTake(const Plan& p, const Node& node, TakeChain& tc, std::int64_t pos) SUPPLE_RT {
-    InputNotes held(tc.chain[static_cast<std::size_t>(tc.noteTarget)], tc.chasing);
+    Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
+    InputNotes held(target, tc.chasing);
     tc.past.mend(
-        tc.chasing, [&](StreamPast& past) SUPPLE_RT { takePast(p, node, tc, pos, past); },
+        tc.chasing,
+        [&](StreamPast& past) SUPPLE_RT {
+            takePast(p, node, tc, pos, past);
+            if (!tc.clipChain) return;
+            // An item's note is over by its place in the song (releaseVoices). A clip's has none:
+            // what the clip doesn't hold there now ends.
+            for (auto* voices : {&target.voices, &target.pendingVoices})
+                for (HeldVoice& v : *voices)
+                    if (!v.live && v.sourceId >= 0 && !past.plays(v.sourceId)) v.release = true;
+            releaseVoices(target, true, true);
+        },
         [&](const host::Event& e) SUPPLE_RT { held.add(e); });
 }
 

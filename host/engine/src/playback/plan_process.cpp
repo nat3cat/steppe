@@ -377,6 +377,8 @@ class NodeBlock {
     void smoothSilence() SUPPLE_RT;
     void trackMidi() SUPPLE_RT;
     void timelineMidi() SUPPLE_RT;
+    template <class Send>
+    void endEdited(const StreamPast& past, Send&& send) SUPPLE_RT;
     void songMidi() SUPPLE_RT;
     void putControlsBack() SUPPLE_RT;
     void deviceMidi() SUPPLE_RT;
@@ -677,6 +679,25 @@ void NodeBlock::timelineMidi() SUPPLE_RT {
     }
 }
 
+// The song's notes that the stream holds and that an edit has ended behind the playhead: `past` is
+// what the song holds there now.
+template <class Send>
+void NodeBlock::endEdited(const StreamPast& past, Send&& send) SUPPLE_RT {
+    const auto over = [&](const HeldVoice& v) SUPPLE_RT { return !past.plays(v.sourceId); };
+    auto& voices = node.midiStage.voices;
+    for (const HeldVoice& v : voices) {
+        if (!over(v)) continue;
+        host::Event off;
+        off.kind = host::Event::Kind::NoteOff;
+        off.noteId = v.sourceId;
+        off.port = v.port;
+        off.channel = v.channel;
+        off.key = v.key;
+        send(off);
+    }
+    std::erase_if(voices, over);
+}
+
 // The timeline's notes, or the launched clip's.
 void NodeBlock::songMidi() SUPPLE_RT {
     if (!transport.playing) {  // its notes have ended: playing on is a start
@@ -690,7 +711,12 @@ void NodeBlock::songMidi() SUPPLE_RT {
         node.chasing.hear(e);
     };
     node.past.mend(
-        node.chasing, [&](StreamPast& past) SUPPLE_RT { ownPast(p, node, pos, past); }, send);
+        node.chasing,
+        [&](StreamPast& past) SUPPLE_RT {
+            ownPast(p, node, pos, past);
+            endEdited(past, send);
+        },
+        send);
     // While a clip holds the track, its timeline notes pass unplayed.
     const bool arrangementMidi = node.launch.now.kind == LaunchState::Kind::Arrangement;
     if (p.rateEnabled) {

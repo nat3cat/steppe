@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// An edit of a playing song's controllers behind the playhead (docs/specs/midi.md, "Starting in the
+// An edit behind the playhead of what a playing song holds (docs/specs/midi.md, "Starting in the
 // middle"): from there it sounds as an offline render of the edited song. The state instrument
-// sounds the controllers it holds, so one left where the song no longer has it is heard.
+// sounds the keys and the controllers it holds, so one left where the song no longer has it is
+// heard.
 #include <random>
 
 #include "playback/chase_fixture.h"
@@ -55,6 +56,21 @@ const Change kChanges[] = {
     {"all are reset", [](auto& c) { c.push_back({900, Kind::CC, 0, 121, 0}); }},
     {"nothing", [](auto&) {}},
 };
+
+// The item of `session` as a clip of `length` beats, and its launch.
+std::pair<model::Session, LaunchRequest> asClip(const model::Session& session, double length) {
+    model::EditTxn t(session, session.version + 1);
+    const auto& item = *session.items.begin();
+    model::Clip clip;
+    clip.track = item.value->track;
+    clip.scene = t.create(model::Scene{"A", "", 0});
+    clip.length = length;
+    clip.takes = item.value->takes;
+    clip.activeTake = item.value->activeTake;
+    t.remove<model::Item>(item.id);
+    const Id made = t.create(clip);
+    return {requireValue(t.commit()), LaunchRequest{.track = clip.track, .clip = made}};
+}
 
 }  // namespace
 
@@ -184,20 +200,9 @@ TEST_CASE("an edited controller of a playing clip stands where the clip has it")
                     controls.push_back({1000, Kind::CC, 0, 64, 127});
                     controls.push_back({1100, Kind::PitchBend, 0, 0, 2048});
                 }
-                const auto song =
-                    songSession(edited(controls, ownInstrument ? Where::Take : Where::Track));
-                model::EditTxn t(song, song.version + 1);
-                const auto& item = *song.items.begin();
-                model::Clip clip;
-                clip.track = item.value->track;
-                clip.scene = t.create(model::Scene{"A", "", 0});
-                clip.length = length;
-                clip.takes = item.value->takes;
-                clip.activeTake = item.value->activeTake;
-                t.remove<model::Item>(item.id);
-                const Id made = t.create(clip);
-                return std::pair{requireValue(t.commit()),
-                                 LaunchRequest{.track = clip.track, .clip = made}};
+                return asClip(
+                    songSession(edited(controls, ownInstrument ? Where::Take : Where::Track)),
+                    length);
             };
             const auto [with, launch] = clipped(true);
             const auto [without, same] = clipped(false);
@@ -264,4 +269,34 @@ TEST_CASE("an edit elsewhere leaves what a clip before the playing one has moved
                                   [&](float x) { return x != 0 && x == heard[0][90000]; }));
         }
     }
+}
+
+TEST_CASE("a held note that an edit ends before the playhead ends at once") {
+    // It is made shorter, it is deleted, or its item ends before it. The note after it plays.
+    using Notes = std::vector<midi::Note>;
+    const Notes played = {
+        {0, 11000, 0, 60, 100, 0}, {960, 6000, 0, 64, 80, 0}, {5000, 960, 0, 67, 90, 0}};
+    Notes shorter = played, deleted = played;
+    shorter[1].length = 480;
+    deleted.erase(deleted.begin() + 1);
+    for (const Where where :
+         {Where::Track, Where::Take, Where::LateTake, Where::Sent, Where::Relayed, Where::Waiting})
+        for (const double rate : {1.0, 1.25}) {
+            CAPTURE(int(where));
+            CAPTURE(rate);
+            const auto song = [&](const Notes& notes, double length = 12) {
+                return songSession(
+                    {.notes = notes, .length = length, .rate = rate, .where = where});
+            };
+            const auto item = song(played);
+            becomes(item, song(shorter), 1);
+            becomes(item, song(deleted), 1);
+            becomes(item, song(played, 1.5), 1);
+            const auto [clip, launch] = asClip(item, 12);
+            for (const Notes& notes : {shorter, deleted}) {
+                CAPTURE(notes.size());
+                INFO("a clip");
+                becomes(clip, asClip(song(notes), 12).first, 1, &launch);
+            }
+        }
 }

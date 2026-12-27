@@ -73,7 +73,8 @@ On the start's first frame, after what ends there and before what plays there:
 - **Not brought:** system exclusive messages, single steps (increment, decrement, portamento control), notes that only the
   sustain pedal keeps, and the sound a note had made by then: an instrument starts it with its attack.
 - **An edit strikes no notes.** A note that is drawn under the playhead of a running strip sounds the next time it is
-  reached. The controllers do follow: a pedal, a wheel or a sound that the edit has changed behind the playhead goes to
+  reached. One that sounds goes on to where it ends now, and if that is behind the playhead, or the note is gone, it ends
+  at once. The controllers follow too: a pedal, a wheel or a sound that the edit has changed behind the playhead goes to
   where the song has it now, and what the song no longer moves goes to its rest (`StreamPast::mend`). The ones that stay
   aren't sent again, since some instruments load a sound anew. What has no rest and is no longer set, a volume or a
   parameter, stays where it was.
