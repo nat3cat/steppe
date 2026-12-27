@@ -648,6 +648,41 @@ TEST_CASE("a refused commit leaves the session editable and the project as it wa
     CHECK(next);
 }
 
+TEST_CASE("a recording that is refused takes nothing with it that was written meanwhile") {
+    StackFixture f(2.0, true);
+    f.run("track.set",
+          R"({"track": "tr_1", "armed": true, "record_input": [1], "volume_db": -20})");
+    f.run("env.add", R"({"track": "tr_1", "param": "volume",
+                         "points": [{"beat": 0, "value": -6}, {"beat": 8, "value": -6}]})");
+    f.run("env.set", R"({"env": "en_1", "mode": "write"})");
+    struct Device : DummyBackend {
+        EngineApp& app;
+        explicit Device(EngineApp& a) : DummyBackend({.mode = Mode::Manual}), app(a) {}
+        ~Device() { app.stopEngine(); }
+    } backend(*f.app);
+    REQUIRE(f.app->startEngine(backend, {.sampleRate = kRate, .blockSize = 480, .inputs = 1},
+                               {.anticipative = false}));
+    f.run("transport.record");
+    backend.run(50);
+    // The places a tempo moves wait for the recording's end.
+    f.run("transport.loop", R"({"start_beat": 4, "end_beat": 6})");
+    f.run("tempo.set", R"({"points": [{"beat": 0, "bpm": 240}]})");
+    backend.run(40);  // short of the item's end, so that take.comp is asked
+    const auto stopped = requireError(f.call("transport.stop"));
+    backend.run(1);
+    CHECK(stopped.message.find("project.recover") != std::string::npos);
+    CHECK_FALSE(f.app->engine()->recording());
+    CHECK_FALSE(f.app->engine()->transport().playing);
+    const auto& written = f.app->head().envelopes.find(model::Id{model::Kind::Envelope, 1})->points;
+    REQUIRE(written.size() == 4);
+    CHECK(written[0].value == -20);
+    CHECK(written[1].value == -20);
+    CHECK(written[1].pos == doctest::Approx(3.6));
+    CHECK(written[2].value == -6);
+    CHECK(f.app->transport().loop().start == doctest::Approx(1));
+    CHECK(f.app->transport().loop().end == doctest::Approx(1.5));
+}
+
 namespace {
 // Three channels with an item each (tr_2 and tr_3 beside the fixture's tr_1), tr_2 frozen.
 void threeTracksMiddleFrozen(StackFixture& f) {
