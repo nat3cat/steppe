@@ -236,14 +236,14 @@ void squashSteps(std::map<std::uint64_t, Version>& versions, bool rerun,
     // Of a joined step a merge can only tell that another branch has all of it or nothing. So two
     // are joined only if every line that has one has the other next to it, and what was done here
     // is not joined with what a merge ran.
-    std::map<std::uint64_t, std::uint64_t> after, before;  // of an edit; 0: not the same on all
+    std::map<std::uint64_t, std::uint64_t> following, preceding;  // of an edit; 0: several
     const auto note = [](auto& beside, std::uint64_t edit, std::uint64_t other) {
         const auto [found, fresh] = beside.try_emplace(edit, other);
         if (!fresh && found->second != other) found->second = 0;
     };
     const auto follows = [&](std::uint64_t edit, std::uint64_t next) {
-        if (edit) note(after, edit, next);
-        if (next) note(before, next, edit);
+        if (edit) note(following, edit, next);
+        if (next) note(preceding, next, edit);
     };
     if (rerun)
         for (const auto& [id, v] : versions) {
@@ -266,8 +266,8 @@ void squashSteps(std::map<std::uint64_t, Version>& versions, bool rerun,
         if (!rerun) return true;
         const auto first = editsOf(versions, v), then = editsOf(versions, child);
         return first.empty() || then.empty() ||
-               (after.at(first.back().version) == then.front().version &&
-                before.at(then.front().version) == first.back().version);
+               (following.at(first.back().version) == then.front().version &&
+                preceding.at(then.front().version) == first.back().version);
     };
     for (auto it = versions.begin(); it != versions.end() && more();) {
         const auto id = it->first;
