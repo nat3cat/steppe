@@ -261,6 +261,27 @@ void newPlanAtWrap(const model::Session& song, const LaunchRequest* launched = n
 
 }  // namespace
 
+TEST_CASE("a waiting loop's notes play as they are rendered" * doctest::description("rt")) {
+    std::vector<model::Session> songs{sentLate(true, false), sentLate(true, true)};
+    for (const Where where : {Where::Waiting, Where::LateTake})
+        songs.push_back(songSession(loopedSong(where)));
+    constexpr std::int64_t kFrames = 4 * 48000;
+    for (const model::Session& session : songs) {
+        CAPTURE(&session - songs.data());
+        const auto want = looped(session, 1.5, 4, 512);
+        for (const EngineOptions& options : kBothExecutors) {
+            CAPTURE(nameOf(options));
+            CAPTURE(options.workers);
+            Playing live(session, options, 48, kFrames + 4000);
+            live.engine.setLoop(1.0, 2.0, true);
+            live.engine.seek(1.5);
+            live.engine.play();
+            live.run(kFrames + 2000);
+            live.heard(live.began(), want, kFrames);
+        }
+    }
+}
+
 TEST_CASE("a new plan plays the end of a pass that is still to be heard" *
           doctest::description("rt")) {
     for (const Where where : {Where::Track, Where::Take, Where::LateTake, Where::Sent,
@@ -351,7 +372,35 @@ const std::vector<Content> kContents{
          rampItem(p);
          p.runArgs("env.add", envelope(j(R"({"track": "tr_0"})"), "volume"));
      }},
+    {"a send from ahead of a late effect",
+     [](Project& p) {
+         rampItem(p);
+         auto late = p.run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.gain"})");
+         auto patch = j(R"({"patch": {"params": {"latency": "short"}}})");
+         patch["fx"] = late["fx"];
+         p.runArgs("fx.patch.merge", patch);
+         p.run("track.add", R"({"name": "Send", "type": "buss"})");
+         auto send = j("{}");
+         send["route"] =
+             p.run("route.add", R"({"from": "tr_1", "to": "tr_2", "tap": "pre_fx"})")["id"];
+         p.runArgs("env.add", envelope(send, "volume"));
+     }},
     {"a rack that hears a track's notes", [](Project& p) { rackFollows(p, false); }},
+    {"a rack whose plug-in is late",
+     [](Project& p) {
+         rackFollows(p, false);
+         p.run("module.add", R"({"rack": "rk_1", "plugin": "com.suppleaudio.test.sine"})");
+         auto late =
+             p.run("module.add", R"({"rack": "rk_1", "plugin": "com.suppleaudio.test.gain"})");
+         for (const char* cable : {R"({"from": "mo_2.pitch", "to": "mo_3.pitch"})",
+                                   R"({"from": "mo_2.gate", "to": "mo_3.gate"})",
+                                   R"({"from": "mo_3.out_l", "to": "mo_4.in_l"})",
+                                   R"({"from": "mo_4.out_l", "to": "mo_1.r"})"})
+             p.run("cable.add", cable);
+         auto patch = j(R"({"patch": {"params": {"latency": "short"}}})");
+         patch["fx"] = late["fx"];
+         p.runArgs("fx.patch.merge", patch);
+     }},
     {"a frozen track",
      [](Project& p) {
          rampItem(p);
@@ -401,6 +450,13 @@ OfflineResult looped(Project& p, const Content& content, double seconds, std::ui
     settings.projectDir = p.app->projectDir();
     settings.launches = content.launches;
     return requireValue(renderOffline(p.app->head(), pool, settings));
+}
+
+// How far apart two are that heard `frames` frames, each its own latency late.
+double apart(const Live& a, const Live& b, std::int64_t frames) {
+    const auto n = frames - std::max(a.latency, b.latency);
+    return maxDiff(a.left, a.latency, std::vector<float>(b.left.begin() + b.latency, b.left.end()),
+                   n);
 }
 
 // Another track's effects, each 64 frames late, hold the rest of the song up.
@@ -614,8 +670,7 @@ TEST_CASE("a loop changed again and again while its passes are on their way is h
                     playLive(p.app->head(), p.app->projectDir(), options, kBlock, kFrames, steps));
             }
             CHECK(played[1].latency == 2048);
-            CHECK(maxDiff(played[1].left, played[1].latency, played[0].left,
-                          kFrames - played[1].latency) == 0.0);
+            CHECK(apart(played[1], played[0], kFrames) == 0.0);
         }
     }
 }
@@ -643,9 +698,7 @@ TEST_CASE("under a playrate a loop's passes end the same where they wait" *
                                       4 * 48000, steps, std::pair{1.0, 2.0}));
         }
         CHECK(played[0].log.size() == content.launches.size());
-        const auto pass = maxDiff(played[1].left, played[1].latency, played[0].left,
-                                  4 * 48000 - played[1].latency);
-        CHECK(pass == 0.0);
+        CHECK(apart(played[1], played[0], 4 * 48000) == 0.0);
     }
 }
 
