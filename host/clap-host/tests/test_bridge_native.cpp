@@ -10,6 +10,7 @@
 #include <supple/host/instance.h>
 #include <supple/host/scan.h>
 #include <supple/test/result.h>
+#include <supple/test/wait.h>
 #if !defined(_WIN32)
 #include <dirent.h>
 #include <fcntl.h>
@@ -220,25 +221,20 @@ struct LateFailure {
         activateAndStart(c);
         REQUIRE(c.setParam(1, 2));  // hangs in the next block
         Audio audio;
-        const auto guard = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-        while (!c.failed() && std::chrono::steady_clock::now() < guard) {
-            LiveBridgeDeadline deadline(steadyNanoseconds());
-            REQUIRE(c.process(audio.block()));
-            ++blocks;
-            silent = silent && audio.silent();
-        }
-        REQUIRE(c.failed());
+        supple::test::waitFor(
+            "the plug-in to be given up", [&] { return c.failed(); },
+            [&] {
+                LiveBridgeDeadline deadline(steadyNanoseconds());
+                REQUIRE(c.process(audio.block()));
+                ++blocks;
+                silent = silent && audio.silent();
+            });
     }
 };
-// Services main, as each reap of a failure does, until the watched bridge has exited or 30 s
-// have passed (a safety stop, not a timing assertion).
-bool reaped(Instance& c, const ExitWatch& watch) {
-    const auto guard = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (!watch.exited() && std::chrono::steady_clock::now() < guard) {
-        c.serviceMainThread();
-        std::this_thread::yield();
-    }
-    return watch.exited();
+// Services main, as each reap of a failure does, until the watched bridge has exited.
+void awaitReaped(Instance& c, const ExitWatch& watch) {
+    supple::test::waitFor(
+        "the bridge to exit", [&] { return watch.exited(); }, [&] { c.serviceMainThread(); });
 }
 }  // namespace
 #if defined(__linux__)
@@ -505,7 +501,7 @@ TEST_CASE("a hung bridged plug-in fails after 50 ms of late blocks; main kills i
     ExitWatch watch(pid);  // opened while the bridge is hung and not yet killed
     REQUIRE(watch.valid());
     CHECK_FALSE(watch.exited());  // the audio thread killed nothing
-    CHECK(reaped(c, watch));      // main reaps the failure, killing the bridge
+    awaitReaped(c, watch);        // main reaps the failure, killing the bridge
 }
 TEST_CASE(
     "a bridge failed by late blocks is left alone for a moment, to finish describing a crash") {
@@ -531,7 +527,7 @@ TEST_CASE(
     }
     CHECK_FALSE(watch.exited());  // main looked for 300 ms and killed nothing
     setBridgeKillGraceForTests(0);
-    CHECK(reaped(c, watch));
+    awaitReaped(c, watch);
 }
 
 TEST_CASE("a hung bridge in an engine nobody queries is killed once the grace is over") {
@@ -548,14 +544,14 @@ TEST_CASE("a hung bridge in an engine nobody queries is killed once the grace is
     REQUIRE(pid > 0);
     ExitWatch watch(pid);
     REQUIRE(watch.valid());
-    // Ticks, as the engine makes them, and nothing else. The limit only ends a test that fails.
-    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-    while (!watch.exited() && std::chrono::steady_clock::now() < limit) {
-        c.serviceMainThread();
-        (void)c.takeNotifications();
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-    CHECK(watch.exited());
+    // Ticks, as the engine makes them, and nothing else.
+    supple::test::waitFor(
+        "the bridge to exit", [&] { return watch.exited(); },
+        [&] {
+            c.serviceMainThread();
+            (void)c.takeNotifications();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        });
 }
 
 TEST_CASE("native bridge notifications ACK and rearm without periodic parent polling") {
@@ -844,7 +840,7 @@ TEST_CASE("two descriptors on a request for one are refused and both closed") {
             bridge::sendFrame(pair[0], static_cast<std::uint32_t>(bridge::Op::Acknowledge), 0, {}));
         std::uint32_t status = 0, id = 0;
         std::vector<std::uint8_t> bytes;
-        REQUIRE(bridge::recvFrame(pair[0], status, id, bytes, nullptr, 10000));
+        REQUIRE(bridge::recvFrame(pair[0], status, id, bytes, nullptr, supple::test::kPatienceMs));
         CHECK(status ==
               static_cast<std::uint32_t>(bridge::ReplyStatus::Error));  // no subscription yet
     }
@@ -871,7 +867,7 @@ TEST_CASE("two descriptors on a request for one are refused and both closed") {
     ::close(second);
     std::uint32_t status = 0, id = 0;
     std::vector<std::uint8_t> bytes;
-    REQUIRE(bridge::recvFrame(pair[0], status, id, bytes, nullptr, 10000));
+    REQUIRE(bridge::recvFrame(pair[0], status, id, bytes, nullptr, supple::test::kPatienceMs));
     CHECK(status == static_cast<std::uint32_t>(bridge::ReplyStatus::Error));
     const auto error = bridge::decode<Error>(bytes);
     REQUIRE(error);

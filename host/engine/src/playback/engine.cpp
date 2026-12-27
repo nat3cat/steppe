@@ -114,9 +114,7 @@ std::vector<RecordedTake> Engine::midiSoFar() { return impl_->midiSoFar(); }
 std::vector<RecordedSegment> Engine::recordedRuns() { return impl_->recordedRuns(); }
 bool Engine::recording() const { return impl_->recording(); }
 void Engine::holdRenderer(bool hold) { impl_->holdRenderer(hold); }
-bool Engine::awaitRendererHeld(double timeoutSeconds) {
-    return impl_->awaitRendererHeld(timeoutSeconds);
-}
+bool Engine::awaitRendererHeld() { return impl_->awaitRendererHeld(); }
 void Engine::holdRendererFrom(std::int64_t stream) { impl_->holdRendererFrom(stream); }
 const EngineOptions& Engine::options() const { return impl_->options(); }
 unsigned Engine::liveHelpers() const { return impl_->liveHelpers(); }

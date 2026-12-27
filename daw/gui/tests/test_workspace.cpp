@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
+#include <supple/test/wait.h>
 
 #include <chrono>
 #include <cmath>
@@ -559,7 +560,7 @@ TEST_CASE("native floating shortcut activates the main popup owner") {
         if (!panel.handle(e)) f.root->handle(e);
     };
     auto focus = [&](SDL_Window* target) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        const auto deadline = supple::test::patientDeadline();
         for (;;) {
             SDL_Window* current = SDL_GetKeyboardFocus();
             if (current && (!target || current == target)) return;

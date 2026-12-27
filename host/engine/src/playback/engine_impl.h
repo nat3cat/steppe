@@ -194,7 +194,7 @@ struct Engine::Impl {
         shared_.rendered.hold_.store(hold, std::memory_order_release);
         wakeRenderer();
     }
-    bool awaitRendererHeld(double timeoutSeconds = 10.0);
+    bool awaitRendererHeld();
     void holdRendererFrom(std::int64_t stream) {
         shared_.rendered.holdFrom_.store(stream, std::memory_order_release);
         wakeRenderer();

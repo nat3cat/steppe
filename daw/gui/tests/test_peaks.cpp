@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
+#include <supple/test/wait.h>
 
 #include <atomic>
 #include <chrono>
@@ -154,18 +155,16 @@ TEST_CASE("the peak service builds once off-thread, caches on disk and loads the
         std::lock_guard lock(m);
         posted.push_back(std::move(f));
     };
-    auto drainUntil = [&](auto done, int rounds = 500) {
-        for (int i = 0; i < rounds && !done(); ++i) {
-            std::vector<std::function<void()>> now;
-            {
-                std::lock_guard lock(m);
-                now.swap(posted);
-            }
-            for (auto& f : now) f();
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    auto drain = [&] {
+        std::vector<std::function<void()>> now;
+        {
+            std::lock_guard lock(m);
+            now.swap(posted);
         }
-        return done();
+        for (auto& f : now) f();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     };
+    auto drainUntil = [&](auto done) { supple::test::waitFor("the peaks", done, drain); };
 
     {
         peaks::PeakService service(dir / "cache", post);
@@ -173,7 +172,7 @@ TEST_CASE("the peak service builds once off-thread, caches on disk and loads the
         service.onReady = [&](const std::string& h) { ready.push_back(h); };
         CHECK(service.get(hash, wav) == nullptr);  // queued, never blocks
         service.get(hash, wav);  // asked again, while queued or once built: built once
-        REQUIRE(drainUntil([&] { return !ready.empty(); }));
+        drainUntil([&] { return !ready.empty(); });
         CHECK(ready == std::vector<std::string>{hash});
         auto p = service.get(hash, wav);
         REQUIRE(p);
@@ -186,7 +185,7 @@ TEST_CASE("the peak service builds once off-thread, caches on disk and loads the
         bool ready = false;
         service.onReady = [&](const std::string&) { ready = true; };
         CHECK(service.get(hash, wav) == nullptr);
-        REQUIRE(drainUntil([&] { return ready; }));
+        drainUntil([&] { return ready; });
         CHECK(service.stats().loaded == 1);  // from the cache, not rebuilt
         CHECK(service.stats().built == 0);
     }
@@ -195,7 +194,7 @@ TEST_CASE("the peak service builds once off-thread, caches on disk and loads the
         bool ready = false;
         service.onReady = [&](const std::string&) { ready = true; };
         CHECK(service.get("sha256:abcd", dir / "missing.wav") == nullptr);
-        REQUIRE(drainUntil([&] { return ready; }));
+        drainUntil([&] { return ready; });
         CHECK(service.failure(dir / "missing.wav").has_value());
         CHECK(service.get("sha256:abcd", dir / "missing.wav") == nullptr);  // no retry loop
         CHECK(service.stats().failed == 1);
@@ -213,7 +212,7 @@ TEST_CASE("the peak service builds once off-thread, caches on disk and loads the
         };
         service.get("", wav);
         service.get("", other);
-        REQUIRE(drainUntil([&] { return ready == 2; }));
+        drainUntil([&] { return ready == 2; });
         REQUIRE(service.get("", wav));
         REQUIRE(service.get("", other));
         CHECK(service.get("", wav)->frames() == 48000);
@@ -228,10 +227,10 @@ TEST_CASE("the peak service builds once off-thread, caches on disk and loads the
         auto service = std::make_unique<peaks::PeakService>(dir / "cache", post);
         service->onReady = [](const std::string&) { FAIL("called after destruction"); };
         service->get(hash, wav);
-        for (int i = 0; i < 200 && service->stats().loaded == 0; ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        supple::test::waitFor(
+            "the peaks", [&] { return service->stats().loaded > 0; }, supple::test::Nap{});
         service.reset();
-        drainUntil([] { return false; }, 5);
+        drain();
     }
     std::filesystem::remove_all(dir.parent_path());
 }

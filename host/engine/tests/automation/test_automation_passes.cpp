@@ -5,6 +5,7 @@
 #include <supple/engine/app.h>
 #include <supple/params/params.h>
 #include <supple/test/result.h>
+#include <supple/test/wait.h>
 
 #include <cmath>
 #include <filesystem>
@@ -140,8 +141,9 @@ TEST_CASE_FIXTURE(
     run("transport.play");
     auto waitBeats = [&](double beats) {
         const double until = run("transport.get")["beat"].asDouble() + beats;
-        for (int i = 0; i < 4000 && run("transport.get")["beat"].asDouble() < until; ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        supple::test::waitFor(
+            "the song to go on", [&] { return run("transport.get")["beat"].asDouble() >= until; },
+            supple::test::Nap{});
     };
     waitBeats(0.5);
     run("track.set", R"({"track": "tr_1", "volume_db": -12, "pan": -50})");

@@ -17,7 +17,7 @@ def check_closed(server_command, proxy_binary, socket):
     """A client that connected before the app keeps its tools through starts and stops, and
     needs neither a new list nor a new connection."""
     probe = {"text": "track.add"}
-    with session([proxy_binary, "--socket", str(socket)], "early-bird", timeout=30) as mcp:
+    with session([proxy_binary, "--socket", str(socket)], "early-bird") as mcp:
         def refused():
             error = mcp.refused("track.add", {"name": "Bass"}, "mcp.app_not_running")
             assert str(socket) in error["path"], error
@@ -46,7 +46,7 @@ def check_closed(server_command, proxy_binary, socket):
                 assert reached(server)["namespaces"]
                 assert mcp.request("tools/list", {})["result"]["tools"] == closed
             finally:
-                processes.stop(server, timeout=5)
+                processes.stop(server)
             refused()
             assert mcp.request("tools/list", {})["result"]["tools"] == closed
 
@@ -70,7 +70,7 @@ def main():
         try:
             # up to 30 s: sanitizer builds start slowly
             wait_for_socket(server, socket, 1200, "socket server")
-            with session([proxy_binary, "--socket", str(socket)], "proxy-test", timeout=30) as mcp:
+            with session([proxy_binary, "--socket", str(socket)], "proxy-test") as mcp:
                 listed = mcp.request("tools/list", {})["result"]["tools"]
                 names = {tool["name"] for tool in listed}
                 # The proxy reconstructs definitions from registry.describe over the socket.
@@ -134,7 +134,7 @@ def main():
                 assert invalid.returncode == 2, invalid
                 assert "--tools core|all" in invalid.stderr
         finally:
-            processes.stop(server, timeout=5)
+            processes.stop(server)
             # Windows ends the server at once, so it leaves its socket.
             if os.name != "nt":
                 assert not socket.exists(), "server left its socket after shutdown"

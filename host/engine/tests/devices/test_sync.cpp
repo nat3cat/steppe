@@ -7,6 +7,7 @@
 // the device's captured MIDI where their audio is heard.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
+#include <supple/test/wait.h>
 
 #include <algorithm>
 #include <array>
@@ -180,11 +181,12 @@ struct Rig {
         auto add = json::Value::object({{"track", "tr_1"}, {"audio_file", file.string()}});
         REQUIRE(bus->execute({"item.add", add, kOrigin}));
         // The app prepares the media off the main thread; tick() adopts it.
-        for (int i = 0; i < 2000 && app->preparingAudio(); ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            app->tick();
-        }
-        REQUIRE_FALSE(app->preparingAudio());
+        supple::test::waitFor(
+            "the item's audio", [&] { return !app->preparingAudio(); },
+            [&] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                app->tick();
+            });
         REQUIRE(app->engine()->awaitPlan());
     }
     void releaseMedia() {

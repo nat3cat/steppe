@@ -121,12 +121,11 @@ inline constexpr double kTransportWaitSeconds = 1.0, kPatientTransportSeconds = 
 double transportWaitSeconds();
 void setTransportWaitSeconds(double seconds);
 
-// The default bound of Engine::awaitRendered() and awaitPlan() (main thread,
-// tests and tools): 10 s. Tests raise it as they do the transport's, so a
-// starved renderer thread never fails a readiness wait: setAwaitSeconds in
-// its own process (0 restores the default), or SUPPLE_TEST_TRANSPORT_PATIENT=1 in
-// the environment of a process it starts (kPatientTransportSeconds). A call
-// that passes its own bound keeps it.
+// The default bound of Engine::awaitRendered(), awaitPlan() and
+// awaitRendererHeld() (main thread, tests and tools): 10 s. Tests raise it as they do the
+// transport's, so a starved renderer thread never fails a readiness wait: setAwaitSeconds in its
+// own process (0 restores the default), or SUPPLE_TEST_TRANSPORT_PATIENT=1 in the environment of a
+// process it starts (kPatientTransportSeconds). A call that passes its own bound keeps it.
 inline constexpr double kAwaitSeconds = 10.0;
 double awaitSeconds();
 void setAwaitSeconds(double seconds);
@@ -349,7 +348,7 @@ class Engine {
     // Tests: while held, the renderer renders nothing. Wait for its
     // acknowledgement before driving a manual backend into an underrun.
     void holdRenderer(bool hold);
-    bool awaitRendererHeld(double timeoutSeconds = 10.0);
+    bool awaitRendererHeld();
     // Tests: the renderer renders each epoch until its stream reaches `stream`
     // and holds there (INT64_MAX: no hold). awaitRendered(stream) then says
     // it has got there, so a manual backend can play into what it left.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/test/wait.h>
 #include <algorithm>
 #include <cstdlib>
 #include <optional>
@@ -200,12 +201,12 @@ TEST_CASE("Cocoa bridged editors report their frame and reopen at a given one (d
         REQUIRE((*instance)->openEditor({NativeWindow::Kind::Floating, 0}, 1, wanted));
         // The bridge reports where the window is once its loop has served it.
         std::optional<Instance::EditorFrame> reported;
-        for (int i = 0; i < 100 && !reported; ++i) {
+        const auto asked = [&] {
             (*instance)->serviceMainThread();
             reported = (*instance)->takeEditorRequests().frame;
-            if (!reported) usleep(10000);
-        }
-        REQUIRE(reported);
+            return reported.has_value();
+        };
+        supple::test::waitFor("the bridge's window", asked, supple::test::Nap{});
         CHECK(reported->x == wanted.x);
         CHECK(reported->y == wanted.y);  // top-left origin, as SDL positions
         CHECK(reported->width > 0);

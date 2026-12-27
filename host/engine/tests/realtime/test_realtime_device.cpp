@@ -14,6 +14,7 @@
 #include <supple/audio/audio_file.h>
 #include <supple/engine/realtime.h>
 #include <supple/test/result.h>
+#include <supple/test/wait.h>
 #if defined(SUPPLE_TEST_JACK)
 #include <supple/engine/jack.h>
 #include "devices/fake_jack.h"
@@ -46,9 +47,8 @@ TEST_CASE("the engine plays through the JACK backend (a stand-in libjack)" *
     CHECK(engine.scheduling().placement.method == CpuPlacement::Method::System);
     REQUIRE(engine.load(synthSession(0.0)));
     engine.play();
-    for (int i = 0; i < 5000 && fake.outputPeak("supple:out_1") <= 0.01f; ++i)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    CHECK(fake.outputPeak("supple:out_1") > 0.01f);
+    supple::test::waitFor(
+        "sound", [&] { return fake.outputPeak("supple:out_1") > 0.01f; }, supple::test::Nap{});
     CHECK(engine.transport().sample >= 256);
     engine.stop();
     CHECK(engine.lastStopOnAudioThread());

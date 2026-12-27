@@ -13,7 +13,7 @@ import zlib
 from pathlib import Path
 
 from mcp_stdio import session, wait_for_socket
-from processes import stop
+from processes import PATIENCE, stop
 
 
 def close_gui(process):
@@ -69,7 +69,7 @@ def main():
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:
             wait_for_socket(gui, socket, 400, "the GUI")
-            with session([proxy_binary, "--socket", str(socket)], "gui-agent-test", timeout=30) as mcp:
+            with session([proxy_binary, "--socket", str(socket)], "gui-agent-test") as mcp:
                 for kind, name in [("buss", "Drums"), ("channel", "Kick")]:
                     mcp.call("track_add", {"type": kind, "name": name})
                 text = mcp.call("session_describe")["text"]
@@ -77,9 +77,9 @@ def main():
                 # Check that the agent can persist the project in its private workdir.
                 mcp.call("project_save", {"path": str(Path(temporary) / "song.json")})
             close_gui(gui)
-            assert gui.wait(timeout=20) == 0, gui.stderr.read().decode()
+            assert gui.wait(timeout=PATIENCE) == 0, gui.stderr.read().decode()
         finally:
-            code = stop(gui, timeout=20)
+            code = stop(gui)
         assert code == 0, f"GUI exited {code}: {gui.stderr.read().decode()}"
     width, height, raw = png_size_and_pixels(snapshot)
     assert width >= 1280 and height >= 800 and width * 800 == height * 1280, (width, height)

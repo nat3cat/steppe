@@ -78,7 +78,7 @@ struct Passes : AppRig {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         REQUIRE(app->engine()->recordedMidi() == much);
         app->tick();
-        if (ahead) REQUIRE(app->engine()->awaitPlan(10));
+        if (ahead) REQUIRE(app->engine()->awaitPlan());
     }
     using Notes = std::vector<std::tuple<int, std::int64_t, std::int64_t>>;  // key, start, length
     static Notes notesOf(const model::Session& s) {

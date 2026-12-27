@@ -31,7 +31,7 @@ def main():
     engine = kind == "engine"
     overview = "session_describe" if engine else "session_get"
     with tempfile.TemporaryDirectory(prefix="supple-mcp-test-") as workdir, \
-            session([binary, "--mcp", "--workdir", workdir], "server-test", timeout=20) as mcp:
+            session([binary, "--mcp", "--workdir", workdir], "server-test") as mcp:
         names = {tool["name"] for tool in mcp.request("tools/list", {})["result"]["tools"]}
         assert overview in names, sorted(names)
         mcp.call(overview)

@@ -87,7 +87,7 @@ struct Playing : AppRig {
         const bool places = rate.effectiveRate != 1 || rate.requestedRate != 1;
         for (int i = 0; places && i < 60 && !app->engine()->awaitPlan(0.05); ++i)
             to((backend.cycles() + 1) * kBlock);
-        REQUIRE(app->engine()->awaitPlan(10));
+        REQUIRE(app->engine()->awaitPlan());
     }
     std::vector<float> stop() {
         CHECK(app->engine()->processErrors() == 0);

@@ -8,6 +8,7 @@
 #include <supple/engine/jack.h>
 #endif
 #include <supple/test/result.h>
+#include <supple/test/wait.h>
 
 #include <array>
 #include <chrono>
@@ -276,9 +277,8 @@ TEST_CASE("an LLM plays the song in real time over the bus (a stand-in libjack)"
     CHECK(status["period"].asInt() == 1024);
     CHECK(status["device_latency"].asInt() == 512);
     CHECK(call("transport.play", "{}")["playing"].asBool());
-    for (int i = 0; i < 5000 && fake.outputPeak("") <= 0.01f; ++i)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    CHECK(fake.outputPeak("") > 0.01f);
+    supple::test::waitFor(
+        "sound", [&] { return fake.outputPeak("") > 0.01f; }, supple::test::Nap{});
     CHECK(call("transport.get", "{}")["sample"].asInt() > 0);
 
     call("track.set", R"({"track": "tr_1", "volume_db": -6})");  // a new plan while playing

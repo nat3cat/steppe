@@ -400,9 +400,9 @@ std::int64_t Engine::Impl::renderedAhead() const {
         0, shared_.rendered.renderedStream_.load(std::memory_order_acquire) - playedStream(e));
 }
 
-bool Engine::Impl::awaitRendererHeld(double timeoutSeconds) {
+bool Engine::Impl::awaitRendererHeld() {
     const auto deadline =
-        std::chrono::steady_clock::now() + std::chrono::duration<double>(timeoutSeconds);
+        std::chrono::steady_clock::now() + std::chrono::duration<double>(awaitSeconds());
     while (!shared_.rendered.holdSeen_.load(std::memory_order_acquire)) {
         if (std::chrono::steady_clock::now() > deadline) return false;
         supple::sleepFor(std::chrono::microseconds(200));

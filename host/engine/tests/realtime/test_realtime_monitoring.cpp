@@ -20,6 +20,7 @@
 #include <supple/host/bridge.h>
 #include <supple/host/instance.h>
 #include <supple/test/result.h>
+#include <supple/test/wait.h>
 
 #include "../../../../tests/file_platform.h"
 #include "engine_fixture.h"
@@ -431,13 +432,15 @@ TEST_CASE("monitoring off while playing: the track plays on live, with its insta
     CHECK(engine.transport().sample == 350 * 256);  // no replay from the epoch's start
     // Stopped, the track leaves the live region, still on the same instance.
     engine.pause();
-    for (int i = 0; i < 400 && EngineTestAccess::latestPlan(engine).heldLive; ++i) {
-        backend.run(1);
-        engine.service();
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    supple::test::waitFor(
+        "a plan without the live track",
+        [&] { return !EngineTestAccess::latestPlan(engine).heldLive; },
+        [&] {
+            backend.run(1);
+            engine.service();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        });
     const detail::Plan& after = EngineTestAccess::latestPlan(engine);
-    CHECK_FALSE(after.heldLive);
     CHECK_FALSE(after.anyLive);
     CHECK(pool.find(fx) == instance);
     engine.stop();
@@ -646,7 +649,7 @@ TEST_CASE("input FX: an input of four channels is recorded whole, and pins reach
                 model::EditTxn edit(s, 4);
                 engine_fixture::addChannel(edit, model::StripType::Channel);
                 REQUIRE(engine.load(requireValue(edit.commit())));
-                if (options.anticipative) REQUIRE(engine.awaitPlan(10));
+                if (options.anticipative) REQUIRE(engine.awaitPlan());
             }
             runCycles(engine, backend, options, 50, 256);
             auto takes = engine.stopRecording();

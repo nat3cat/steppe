@@ -6,8 +6,12 @@ import shutil
 import subprocess
 import time
 
+# For what a busy machine may take its time over: far past that, so it only ends a wait for what
+# never comes.
+PATIENCE = 120
 
-def remove_tree(path, patience=60):
+
+def remove_tree(path, patience=PATIENCE):
     """shutil.rmtree that, on Windows, retries while a file is still held open by a
     process that is on its way out. The retry only paces: removal either succeeds or
     the last error is raised once `patience` seconds have passed, so a process that
@@ -25,7 +29,7 @@ def remove_tree(path, patience=60):
             time.sleep(0.1)  # pacing only
 
 
-def stop(process, timeout=10, graceful=True):
+def stop(process, timeout=PATIENCE, graceful=True):
     """Ends `process` (SIGTERM when `graceful`, else SIGKILL), waits up to
     `timeout` seconds, then kills it, and always reaps it. Returns the exit
     status; never raises, so it is safe in a `finally` block."""

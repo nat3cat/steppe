@@ -2054,7 +2054,7 @@ TEST_CASE("hardware MIDI: a mute, a port switched off and a removed route put co
                                               [&](auto& r) { r.mute = way != Way::Off; });
                 if (way == Way::Off) engine.setMidiPreferences({}, outputSettings(0, false, reset));
                 REQUIRE(engine.load(way == Way::Off ? session : requireValue(edit.commit())));
-                REQUIRE(engine.awaitPlan(10));
+                REQUIRE(engine.awaitPlan());
                 run(engine, backend, anticipative, way == Way::MutedWrap ? 480 : 50);
                 if (way == Way::MutedStop || way == Way::Removed) {
                     engine.pause();
@@ -2095,7 +2095,7 @@ TEST_CASE("hardware MIDI: a mute leaves the pedal down that another track holds 
             model::EditTxn edit(session, session.version + 1);
             edit.modify<model::Route>(holder ? base.route : other, [](auto& r) { r.mute = true; });
             REQUIRE(engine.load(requireValue(edit.commit())));
-            REQUIRE(engine.awaitPlan(10));
+            REQUIRE(engine.awaitPlan());
             run(engine, backend, anticipative, 50);
             CHECK(controllersNow(backend).at({0xb4, 64}) == (holder ? 0 : 127));
             engine.stop();
@@ -2126,7 +2126,7 @@ TEST_CASE("hardware MIDI: a bend that ends while its send is muted ends at the d
         model::EditTxn edit(session, session.version + 1);
         edit.modify<model::Route>(base.route, [](auto& r) { r.mute = true; });
         REQUIRE(engine.load(requireValue(edit.commit())));
-        REQUIRE(engine.awaitPlan(10));
+        REQUIRE(engine.awaitPlan());
         run(engine, backend, anticipative, 50);
         CHECK(controllersNow(backend) == Controllers{{{0xb4, 64}, 0}, {{0xe4, 0}, 3000}});
         const auto before = backend.midiCapture().size();

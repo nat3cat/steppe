@@ -25,6 +25,7 @@
 #include <supple/base/main_thread_wake.h>
 #include <supple/base/thread.h>
 #include <supple/test/result.h>
+#include <supple/test/wait.h>
 
 #include "../../../../tests/file_platform.h"
 #include "../../../../tests/wav_stream_test_support.h"
@@ -92,13 +93,6 @@ struct RecorderTestAccess {
 
 namespace {
 
-template <class Predicate>
-bool waitForRecorder(Predicate predicate) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (!predicate() && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
-    return predicate();
-}
-
 // Two synths into the main master; the first also feeds a cue master with no
 // device outputs. Both masters armed.
 struct MasterMix {
@@ -144,15 +138,15 @@ TEST_CASE("a stalled recording writer preserves overflow gaps and loop file posi
                               {0, 200, true});
     Access::stall(recorder);
     REQUIRE(recorder.open());
-    REQUIRE(waitForRecorder([&] { return Access::stalled(recorder); }));
+    supple::test::waitFor("the recorder", [&] { return Access::stalled(recorder); });
     std::array<float, 200> data;
     data.fill(1);
     const float* input[] = {data.data()};
     recorder.capture(input, 1, 200, 0);  // 160 fit, 40 are dropped
     Access::resume(recorder);
-    REQUIRE(waitForRecorder([&] { return !Access::stalled(recorder); }));
+    supple::test::waitFor("the recorder", [&] { return !Access::stalled(recorder); });
     Access::stall(recorder);
-    REQUIRE(waitForRecorder([&] { return Access::stalled(recorder); }));
+    supple::test::waitFor("the recorder", [&] { return Access::stalled(recorder); });
     data.fill(.5f);
     recorder.capture(input, 1, 24, 0);    // loop wraps at file frame 200
     recorder.capture(input, 1, 200, 24);  // a dropped tail, no following timestamp
@@ -211,7 +205,7 @@ TEST_CASE("a failed recording target leaves other targets writing") {
                               16, 0);
     Access::stall(recorder);
     REQUIRE(recorder.open());
-    REQUIRE(waitForRecorder([&] { return Access::stalled(recorder); }));
+    supple::test::waitFor("the recorder", [&] { return Access::stalled(recorder); });
     Access::failTarget(recorder, 0);
     const std::array<float, 32> data = [] {
         std::array<float, 32> result;
@@ -782,7 +776,7 @@ TEST_CASE("recording header errors retain the first error and spare other target
                               16, 0);
     Access::stall(recorder);
     REQUIRE(recorder.open());
-    REQUIRE(waitForRecorder([&] { return Access::stalled(recorder); }));
+    supple::test::waitFor("the recorder", [&] { return Access::stalled(recorder); });
     REQUIRE(Access::failHeader(recorder, 0));
     Access::updateHeaders(recorder);  // the same routine the writer runs periodically
     Access::failTarget(recorder, 0);  // later append errors must not replace the header error
@@ -808,7 +802,7 @@ TEST_CASE("a failed header update keeps its error and spares the other targets (
                               16, 0);
     Access::stall(recorder);
     REQUIRE(recorder.open());
-    REQUIRE(waitForRecorder([&] { return Access::stalled(recorder); }));
+    supple::test::waitFor("the recorder", [&] { return Access::stalled(recorder); });
     audio::WavStreamWriterTestAccess::Fault fault;
     Access::failFlushes(recorder, 0, fault);
     Access::updateHeaders(recorder);  // the same routine the writer runs periodically

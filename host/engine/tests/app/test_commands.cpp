@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 #include <supple/product.h>
 #include <supple/test/result.h>
+#include <supple/test/wait.h>
 #include "../../../../tests/file_platform.h"
 #include "../../../clap-host/tests/preset_files.h"
 
@@ -2835,12 +2836,13 @@ TEST_CASE("plugin.scan in the background returns at once and installs the catalo
     for (const auto& id : {job, again["job"].asString()}) {
         std::string status;
         json::Value last;
-        for (int i = 0; i < 2000 && status != "done" && status != "failed"; ++i) {
+        const auto ended = [&] {
             bus.flushJobEvents();  // the worker posts the catalogue to this thread
             last = run(bus, "job.status", R"({"job": ")" + id + R"("})");
             status = last["status"].asString();
-            if (status == "running") std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
+            return status == "done" || status == "failed";
+        };
+        supple::test::waitFor("the scan", ended, supple::test::Nap{});
         REQUIRE_MESSAGE(status == "done", json::writeCompact(last));
     }
     CHECK(run(bus, "plugin.list", "{}")["plugins"].size() == before);

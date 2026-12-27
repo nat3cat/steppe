@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
+#include <supple/test/wait.h>
 #include <array>
 #include <fstream>
 #include <iterator>
@@ -17,8 +18,7 @@ TEST_CASE("child capture preserves arguments, exit code and bounded output") {
     const std::array<std::string, 5> args{"failure", "space value", "quote\"inside", "trailing\\",
                                           ""};
     auto child = requireValue(ChildProcess::spawn(CHILD_FIXTURE_PATH, args));
-    auto output = requireValue(
-        child->collect(std::chrono::steady_clock::now() + std::chrono::seconds(10), 1024));
+    auto output = requireValue(child->collect(supple::test::patientDeadline(), 1024));
     CHECK(output.text == "space value\nquote\"inside\ntrailing\\\n\n");
     CHECK(output.exitCode == 7);
     CHECK_FALSE(output.crashed);
@@ -38,8 +38,7 @@ TEST_CASE("child stderr is suppressed by default and inherited only when request
         for (const std::string capture : {"0", "1"}) {
             const std::array<std::string, 4> args{"stderr-parent", file.string(), inherit, capture};
             auto child = requireValue(ChildProcess::spawn(CHILD_FIXTURE_PATH, args));
-            auto output = requireValue(
-                child->collect(std::chrono::steady_clock::now() + std::chrono::seconds(10), 32));
+            auto output = requireValue(child->collect(supple::test::patientDeadline(), 32));
             CHECK(output.exitCode == 0);
             CHECK(output.text.empty());
             std::ifstream input(file, std::ios::binary);
@@ -76,13 +75,18 @@ TEST_CASE("Windows child job terminates descendants retaining stdout") {
     const std::array<std::string, 2> args{"tree", file.string()};
     auto child = ChildProcess::spawn(CHILD_FIXTURE_PATH, args);
     REQUIRE(child);
-    auto output = (*child)->collect(std::chrono::steady_clock::now() + std::chrono::seconds(5), 64);
+    DWORD pid = 0;
+    supple::test::waitFor(
+        "the descendant's number",
+        [&] {
+            std::ifstream input(file);
+            return static_cast<bool>(input >> pid) && input.get() == '\n';
+        },
+        supple::test::Nap{});
+    auto output =
+        (*child)->collect(std::chrono::steady_clock::now() + std::chrono::milliseconds(500), 64);
     REQUIRE_FALSE(output);
     CHECK(output.error().code == "child.timeout");
-    DWORD pid = 0;
-    std::ifstream input(file);
-    REQUIRE(static_cast<bool>(input >> pid));
-    input.close();
     HANDLE descendant = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     REQUIRE(descendant);
     struct Close {
@@ -90,7 +94,7 @@ TEST_CASE("Windows child job terminates descendants retaining stdout") {
         ~Close() { CloseHandle(value); }
     } close{descendant};
     child->reset();
-    CHECK(WaitForSingleObject(descendant, 5000) == WAIT_OBJECT_0);
+    CHECK(WaitForSingleObject(descendant, supple::test::kPatienceMs) == WAIT_OBJECT_0);
     std::error_code ec;
     std::filesystem::remove(file, ec);
 }
@@ -123,8 +127,7 @@ TEST_CASE("a stopped child is alive; only an exit or a killing signal ends it") 
 TEST_CASE("child control inheritance preserves stdout capture with closed stdio") {
     const std::array<std::string, 1> args{"control-stdio"};
     auto child = requireValue(ChildProcess::spawn(CHILD_FIXTURE_PATH, args));
-    auto output = requireValue(
-        child->collect(std::chrono::steady_clock::now() + std::chrono::seconds(10), 32));
+    auto output = requireValue(child->collect(supple::test::patientDeadline(), 32));
     CHECK(output.exitCode == 0);
     CHECK_FALSE(output.crashed);
 }

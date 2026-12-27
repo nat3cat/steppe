@@ -20,6 +20,7 @@
 #include <supple/host/bridge.h>
 #include <supple/host/instance.h>
 #include <supple/test/result.h>
+#include <supple/test/wait.h>
 
 #include "../../../../tests/file_platform.h"
 #include "../../../clap-host/tests/lifecycle_gate.h"
@@ -415,13 +416,12 @@ TEST_CASE("plug-ins keep running while the transport is stopped, in both executo
         REQUIRE(engine.load(edgeSession(0)));
         if (options.anticipative) REQUIRE(engine.awaitPlan());
         std::size_t calls = 0;
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (calls < 8 && std::chrono::steady_clock::now() < deadline) {
+        const auto cycle = [&] {
             backend.run(1);
             calls += engine.takePluginOutputs().events.size();
             if (options.anticipative) std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        }
-        CHECK(calls >= 8);
+        };
+        supple::test::waitFor("eight calls", [&] { return calls >= 8; }, cycle);
         CHECK(engine.processErrors() == 0);
     }
 }

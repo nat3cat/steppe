@@ -20,6 +20,7 @@
 #include <supple/host/bridge.h>
 #include <supple/host/instance.h>
 #include <supple/test/result.h>
+#include <supple/test/wait.h>
 
 #include "../../../../tests/file_platform.h"
 #include "devices/stalled_backend.h"
@@ -669,7 +670,7 @@ TEST_CASE("a transport write in progress never stalls the audio callback" *
         const std::uint64_t seq = EngineTestAccess::beginWrite(engine);
         EngineTestAccess::loopAndEpoch(engine, 4800, 24000);  // not published yet
         auto cycles = std::async(std::launch::async, [&] { backend.run(16); });
-        const bool returned = cycles.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+        const bool returned = cycles.wait_for(supple::test::kPatience) == std::future_status::ready;
         if (!returned) EngineTestAccess::endWrite(engine, seq);  // let it finish, then fail
         cycles.wait();
         REQUIRE(returned);
@@ -683,11 +684,10 @@ TEST_CASE("a transport write in progress never stalls the audio callback" *
         CHECK(now.end == 24000);
         if (anticipative) {
             CHECK(EngineTestAccess::rtEpoch(engine) == before + 1);
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-            while (EngineTestAccess::rendererEpoch(engine) != before + 1 &&
-                   std::chrono::steady_clock::now() < deadline)
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            REQUIRE(EngineTestAccess::rendererEpoch(engine) == before + 1);
+            supple::test::waitFor(
+                "the renderer to take the seek",
+                [&] { return EngineTestAccess::rendererEpoch(engine) == before + 1; },
+                supple::test::Nap{});
             CHECK(EngineTestAccess::rendererLoop(engine).start == 4800);
             CHECK(EngineTestAccess::rendererLoop(engine).end == 24000);
         }

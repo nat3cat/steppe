@@ -3,6 +3,7 @@
 // Bridges as processes: who shares one, how it ends, and how its audio thread is scheduled.
 #include <doctest/doctest.h>
 #include <sched.h>
+#include <supple/test/wait.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -41,13 +42,6 @@ std::vector<pid_t> tasksNamed(int pid, std::string_view name) {
     }
     return tasks;
 }
-template <class Predicate>
-bool eventually(Predicate predicate) {  // the deadline only bounds a failure
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (!predicate() && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    return predicate();
-}
 }  // namespace
 
 TEST_CASE("a bridged instance's audio thread is named audio-bridge") {
@@ -55,7 +49,9 @@ TEST_CASE("a bridged instance's audio thread is named audio-bridge") {
     auto remote = create(find("com.suppleaudio.test.gain"), true);
     Instance& r = *remote;
     REQUIRE(r.activate(48000, 1, 256));
-    CHECK(eventually([&] { return tasksNamed(r.bridgePid(), "audio-bridge").size() == 1; }));
+    supple::test::waitFor(
+        "the audio thread's name",
+        [&] { return tasksNamed(r.bridgePid(), "audio-bridge").size() == 1; }, supple::test::Nap{});
     r.deactivate();
 }
 
@@ -83,7 +79,9 @@ TEST_CASE("a bridged audio thread takes the bridge audio policy when processing 
     auto remote = create(find("com.suppleaudio.test.gain"), true);
     Instance& r = *remote;
     REQUIRE(r.activate(48000, 1, 256));
-    REQUIRE(eventually([&] { return tasksNamed(r.bridgePid(), "audio-bridge").size() == 1; }));
+    supple::test::waitFor(
+        "the audio thread's name",
+        [&] { return tasksNamed(r.bridgePid(), "audio-bridge").size() == 1; }, supple::test::Nap{});
     const pid_t audio = tasksNamed(r.bridgePid(), "audio-bridge").front();
     CHECK(policyOf(audio) == normal);
     const ThreadPolicy fifo{Kind::Fifo, 1};

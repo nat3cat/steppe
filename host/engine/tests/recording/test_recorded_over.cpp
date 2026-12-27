@@ -82,7 +82,7 @@ struct Over : AppRig {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         REQUIRE_FALSE(app->engineStatus().preparingAudio);
-        if (ahead) REQUIRE(app->engine()->awaitPlan(10));
+        if (ahead) REQUIRE(app->engine()->awaitPlan());
     }
     std::vector<float> heard(std::int64_t from, std::int64_t to) const {
         const auto& out = backend.capture().channels[0];

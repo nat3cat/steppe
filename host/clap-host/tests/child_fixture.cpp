@@ -54,7 +54,7 @@ int main(int argc, char** argv) {
         if (!GetHandleInformation(handle, &flags) || (flags & HANDLE_FLAG_INHERIT)) return 25;
 #endif
         auto output =
-            (*child)->collect(std::chrono::steady_clock::now() + std::chrono::seconds(5), 32);
+            (*child)->collect(std::chrono::steady_clock::now() + std::chrono::minutes(2), 32);
         return output && output->exitCode == 0 && output->text.empty() ? 0 : 24;
     }
 #if !defined(_WIN32)
@@ -75,7 +75,7 @@ int main(int argc, char** argv) {
         ::close(fds[1]);
         ::close(STDOUT_FILENO);
         auto output =
-            (*child)->collect(std::chrono::steady_clock::now() + std::chrono::seconds(5), 32);
+            (*child)->collect(std::chrono::steady_clock::now() + std::chrono::minutes(2), 32);
         return output && output->exitCode == 0 && output->text == "ipc" ? 0 : 15;
     }
 #endif
@@ -96,7 +96,7 @@ int main(int argc, char** argv) {
         if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
                             nullptr, nullptr, &startup, &child))
             return 5;
-        std::ofstream(argv[2]) << child.dwProcessId;
+        std::ofstream(argv[2]) << child.dwProcessId << '\n';
         CloseHandle(child.hThread);
         CloseHandle(child.hProcess);
         return 0;

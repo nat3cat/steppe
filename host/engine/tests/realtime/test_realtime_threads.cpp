@@ -24,6 +24,7 @@
 #include <supple/engine/realtime.h>
 #include <supple/host/bridge.h>
 #include <supple/test/result.h>
+#include <supple/test/wait.h>
 
 #include "../../../clap-host/tests/lifecycle_gate.h"
 #include "engine_test_access.h"
@@ -286,11 +287,8 @@ TEST_CASE("the engine's threads carry their role names, as the OS shows them") {
         const auto names = supple::test::osThreadNames();
         return std::includes(names.begin(), names.end(), want.begin(), want.end());
     };
-    // Each thread names itself as it starts; the deadline only bounds a failure.
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (!named() && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    CHECK(named());
+    // Each thread names itself as it starts.
+    supple::test::waitFor("the threads' names", named, supple::test::Nap{});
     engine.stop();
 }
 
