@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // A transport loop that is shorter than the latency of what plays in it
-// (docs/specs/engine.md#timing): several of its passes are on their way at once, and what it
-// repeats is the same as without the latency.
+// (docs/specs/engine.md#latency-compensation): several of its passes are on their way at once, and
+// what it repeats is the same as without the latency.
 #include <doctest/doctest.h>
 #include <supple/audio/audio_file.h>
 #include <supple/test/result.h>
