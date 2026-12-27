@@ -561,6 +561,50 @@ TEST_CASE("rack window: a cable that closes a loop is drawn as feedback") {
     f.snapshot("rack-feedback.png");
 }
 
+TEST_CASE("rack window: a knob shows what a drawn curve plays, and a hand on it wins") {
+    Fixture f;
+    if (!f.ok) return;
+    Patch p(f);
+    f.exec("env.add", R"({"module":")" + p.vca +
+                          R"(","param":"level","points":[{"beat":0,"value":-40},
+                              {"beat":4,"value":-40},{"beat":4,"value":-10},{"beat":8,"value":-10}]})");
+    f.open();
+    gui::RackSpace& space = *f.racks->space();
+    const model::Id vca = *model::Id::parse(p.vca);
+    const auto shown = [&] {
+        const auto* m = space.scene().module(vca);
+        REQUIRE(m);
+        return m->shown(m->type->param("level"));
+    };
+    auto now = std::chrono::steady_clock::now();
+    (void)f.racks->tick(now);
+    const auto at = [&](double beat) {
+        f.exec("transport.seek", R"({"beat":)" + std::to_string(beat) + "}");
+        const bool moved = f.racks->tick(now += std::chrono::seconds(1));
+        f.r().frame(false);
+        return std::pair{shown(), moved};
+    };
+    CHECK(shown() == doctest::Approx(-40));
+    CHECK(at(6) == std::pair{-10.0, true});
+    f.snapshot("rack-knob-drawn.png");
+    CHECK(at(7) == std::pair{-10.0, false});  // nothing to draw
+    // Turned from where it is seen, and not back while it is held.
+    const ui::Point level = *space.controlAt(vca, "level");
+    f.r().pointer({ui::PointerEvent::Type::Down, level, 1});
+    f.r().pointer({ui::PointerEvent::Type::Move, {level.x, level.y - 4}, 1});
+    f.racks->sync();
+    const auto* own = f.app->head().modules.find(vca)->params.find("level");
+    REQUIRE(own);
+    CHECK(own->asDouble() > -10);
+    CHECK(own->asDouble() < 0);
+    at(1);
+    CHECK(space.scene().module(vca)->value(space.scene().module(vca)->type->param("level")) ==
+          doctest::Approx(own->asDouble()));
+    f.r().pointer({ui::PointerEvent::Type::Up, {level.x, level.y - 4}, 1});
+    f.frame();
+    CHECK(shown() == doctest::Approx(-40));
+}
+
 TEST_CASE("rack window: Show lane on a knob makes an envelope, a lane on the home channel") {
     Fixture f;
     if (!f.ok) return;

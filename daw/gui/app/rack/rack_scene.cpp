@@ -273,6 +273,11 @@ double RackScene::Module::value(int index) const {
     return p && i < values.size() ? values[i] : p ? p->def : 0;
 }
 
+double RackScene::Module::shown(int index) const {
+    const auto at = played.find(index);
+    return at == played.end() ? value(index) : at->second;
+}
+
 const RackScene::Cable* RackScene::cable(model::Id id) const {
     const auto it = std::ranges::find(cables, id, &Cable::id);
     return it == cables.end() ? nullptr : &*it;

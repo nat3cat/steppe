@@ -11,6 +11,7 @@
 #include "mixer/strip_learn.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/widgets.h"
+#include "supple/views/control_names.h"
 
 namespace supple::gui {
 namespace {
@@ -319,6 +320,11 @@ void RoutingMatrix::sync() {
         app_.midiPreferencesRevision() != midiPreferencesRevision_ ||
         (mode_ == RoutingMode::HardwareAudio && audioDevice() != audioDevice_))
         (void)reload();
+    if (auto now = liveAutomation_.read(); now != automated_) {
+        automated_ = std::move(now);
+        showTitle();
+        showSend();
+    }
 }
 
 // --- what it says --------------------------------------------------------------------
@@ -388,9 +394,11 @@ std::string RoutingMatrix::hoverText(std::size_t row, std::size_t col) const {
         home = "; follows " + home + "'s mute and solo";
     }
     if (send && send->allInputs) return pair + ": All inputs (*) — one shared assignment";
-    if (send)
-        return pair + ": " + levelText(send->volumeDb) + (home.empty() ? ", " + send->tap : "") +
-               (send->mute ? ", muted" : "") + home + " — click to select";
+    if (send) {
+        const MatrixModel::Send now = played(*send);
+        return pair + ": " + levelText(now.volumeDb) + (home.empty() ? ", " + send->tap : "") +
+               (now.mute ? ", muted" : "") + home + " — click to select";
+    }
     if (!why.empty()) return pair + ": not allowed — " + why;
     if (model_.parentAt(row, col))
         return pair + (s.parentSend ? ": the parent send, on — double-click to turn it off"
@@ -443,6 +451,7 @@ void RoutingMatrix::showTitle() {
     const std::string cells = counted(selection_.size(), "cell") + " selected";
     const auto sends = chosen().size();
     const auto* x = shown();
+    const bool muted = x && played(*x).mute;
     if (model_.hardwareAudio())
         return sendTitle_->setText(selection_.empty() ? "Select input/output assignments" : cells);
     if (selection_.empty())
@@ -457,7 +466,7 @@ void RoutingMatrix::showTitle() {
     for (const auto& s : model_.sources)  // an auxiliary pair's send: its row's name
         if (s.id == x->from && s.pair != 1 && s.pair == x->sourcePair())
             from = s.strip + " " + s.name;
-    sendTitle_->setText(from + " → " + nameOf(x->to) + (x->mute ? " (muted)" : ""));
+    sendTitle_->setText(from + " → " + nameOf(x->to) + (muted ? " (muted)" : ""));
 }
 
 // The shown send's values; what several sends share is marked only when they
@@ -465,6 +474,7 @@ void RoutingMatrix::showTitle() {
 void RoutingMatrix::showSend() {
     const auto sends = chosen();
     const auto* x = shown();
+    const MatrixModel::Send now = x ? played(*x) : MatrixModel::Send{};
     auto all = [&](auto is) { return x && std::ranges::all_of(sends, is); };
     for (const auto& n : controls_->children()) n->enabled = x != nullptr;
     // A rack send has level and mute only.
@@ -479,16 +489,27 @@ void RoutingMatrix::showSend() {
         taps_[i]->setText(std::string(marked ? "• " : "") + (model_.midi() ? tap.midi : tap.audio));
     }
     if (!volume_->dragging()) {
-        volume_->setValue(x ? x->volumeDb : 0);
-        volumeText_->setText(x ? levelText(x->volumeDb) : "");
+        volume_->setValue(now.volumeDb);
+        volumeText_->setText(x ? levelText(now.volumeDb) : "");
     }
-    pan_->setValue(x ? x->pan : 0);
-    panText_->setText(x ? ui::panText(x->pan) : "");
+    if (!pan_->dragging()) {
+        pan_->setValue(now.pan);
+        panText_->setText(x ? ui::panText(now.pan) : "");
+    }
+    const auto drawn = [&](const char* param) {
+        const auto id = x ? model::Id::parse(x->id) : std::nullopt;
+        return id && views::automated(automated_, *id, param);
+    };
+    namespace names = views::names;
+    volume_->hint = drawn("volume") ? names::kVolumeAutomated : ui::Hint{};
+    volumeText_->setColor(drawn("volume") ? "accent" : "ink-quiet");
+    pan_->hint = drawn("pan") ? names::kPanAutomated : ui::Hint{};
+    panText_->setColor(drawn("pan") ? "accent" : "ink-quiet");
     channels_->setText(x ? channelsText(*x) : "L/R");
     midiFrom_->setText("From channel: " + (x && x->midiFrom ? std::to_string(x->midiFrom) : "All"));
     midiTo_->setText("To channel: " + (x && x->midiTo ? std::to_string(x->midiTo) : "Original"));
     phase_->setText(all(&MatrixModel::Send::phaseInvert) ? "ø on" : "ø");
-    mute_->setText(all(&MatrixModel::Send::mute) ? "Unmute" : "Mute");
+    mute_->setText(all([&](const auto* y) { return played(*y).mute; }) ? "Unmute" : "Mute");
 }
 
 // --- the selection -------------------------------------------------------------------
@@ -523,6 +544,21 @@ const MatrixModel::Send* RoutingMatrix::shown() const {
                 return sends.front();
     const auto all = chosen();
     return all.empty() ? nullptr : all.front();
+}
+
+MatrixModel::Send RoutingMatrix::played(const MatrixModel::Send& send) const {
+    MatrixModel::Send now = send;
+    const auto id = model::Id::parse(send.id);
+    const auto at = id ? automated_.find(*id) : automated_.end();
+    if (at == automated_.end()) return now;
+    const auto take = [&](const char* param, double own) {
+        const auto value = at->second.find(param);
+        return value == at->second.end() ? own : value->second;
+    };
+    now.volumeDb = take("volume", send.volumeDb);
+    now.pan = take("pan", send.pan);
+    now.mute = take("mute", send.mute ? 1 : 0) >= 0.5;
+    return now;
 }
 
 std::vector<std::string> RoutingMatrix::selectedSends() const {
@@ -783,7 +819,8 @@ Status RoutingMatrix::setSends(const std::string& label, const SendEdit& each) {
 // On for all unless all are on, then off for all.
 void RoutingMatrix::toggleSends(const char* label, const char* field,
                                 bool MatrixModel::Send::* flag) {
-    const bool on = !std::ranges::all_of(chosen(), flag);
+    const bool on = !std::ranges::all_of(
+        chosen(), [&](const MatrixModel::Send* x) { return played(*x).*flag; });
     (void)setSends(label,
                    [&](const MatrixModel::Send&) { return json::Value::object({{field, on}}); });
 }
@@ -796,7 +833,10 @@ void RoutingMatrix::adjust(bool level, double to, ui::Gesture g) {
     if (g == ui::Gesture::Begin) {
         ++steps_;
         dragStart_.clear();
-        for (const auto* x : chosen()) dragStart_[x->id] = level ? x->volumeDb : x->pan;
+        for (const auto* x : chosen()) {  // from where they are seen
+            const MatrixModel::Send now = played(*x);
+            dragStart_[x->id] = level ? now.volumeDb : now.pan;
+        }
         return;
     }
     if (g == ui::Gesture::End) {

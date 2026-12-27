@@ -18,6 +18,7 @@
 #include <string_view>
 #include <vector>
 
+#include "mixer/live_automation.h"
 #include "mixer/routing_model.h"
 #include "panels/floating_panel.h"
 #include "shell/app_actions.h"
@@ -115,6 +116,8 @@ class RoutingMatrix {
     std::optional<MatrixModel::At> locate(const Cell& c) const;
     std::vector<const MatrixModel::Send*> chosen() const;  // the sends at the selected cells
     const MatrixModel::Send* shown() const;                // the one the controls show
+    // It as it plays: with what a drawn curve gives in place of its own level, pan and mute.
+    MatrixModel::Send played(const MatrixModel::Send& send) const;
 
     // --- edits
     // What an input assigned to `dest` takes the place of ("" for nothing).
@@ -158,6 +161,8 @@ class RoutingMatrix {
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
     std::uint64_t midiPreferencesRevision_ = 0;
     AudioDeviceView audioDevice_;
+    LiveAutomation liveAutomation_{commands_};
+    views::AutomatedControls automated_;
 
     std::set<Cell> selection_;
     std::optional<Cell> anchor_;

@@ -82,30 +82,43 @@ struct ParamPanel::Param {
 };
 
 struct ParamPanel::Travel {
-    double at = 0, home = 0;                 // 0..1
+    double value = 0, home = 0;              // physical
+    std::function<double(double)> place;     // where a value is on it, 0..1
     std::function<double(double)> physical;  // the value at a place on it
-    std::function<void(double)> show;        // a dragged value, in the row's text
     bool enabled = true, modulatable = false;
 };
 
 ParamPanel::ParamPanel(UiCommands& commands, ui::Root& root)
-    : app_(commands.app()), commands_(commands), root_(root) {}
+    : app_(commands.app()), commands_(commands), root_(root), liveCurves_(commands) {}
 
 Result<std::size_t> ParamPanel::build(ui::Node& parent, model::Id fx) {
     fx_ = fx;
     gesture_.clear();
-    modulatable_.clear();
+    clear();
+    const model::FxInstance* effect = app_.head().fx.find(fx);
+    plugin_ = effect ? effect->plugin : model::PluginRef{};
     live_ = liveModulation_.read(commands_);
     auto described =
         commands_.tryRun("fx.describe", json::Value::object({{"fx", fx.str()}, {"full", true}}));
     if (!described) return std::move(described).error();
     readLearned();
-    if (const json::Value* params = described->find("params"); params && params->isObject())
-        return semanticRows(parent, *params);
-    parent.emplace<ui::Label>("fx.params.note",
-                              "This plugin has no semantic parameters (use its own editor).",
-                              ui::Font::Ui, "small", "ink-quiet");
-    return plainRows(parent, json::items(*described, "params"));
+    std::size_t shown = 0;
+    if (const json::Value* params = described->find("params"); params && params->isObject()) {
+        shown = semanticRows(parent, *params);
+    } else {
+        parent.emplace<ui::Label>("fx.params.note",
+                                  "This plugin has no semantic parameters (use its own editor).",
+                                  ui::Font::Ui, "small", "ink-quiet");
+        shown = plainRows(parent, json::items(*described, "params"));
+    }
+    followCurves();
+    return shown;
+}
+
+void ParamPanel::clear() {
+    rows_.clear();
+    modulatable_.clear();
+    played_ = false;
 }
 
 // The plain CLAP parameters, so the panel is not empty. A modulatable one is
@@ -137,18 +150,13 @@ std::size_t ParamPanel::plainRows(ui::Node& parent, const json::Array& params) {
         if (editable) {
             name.layout.width = ui::SizeRule::fixed(150);
             slider(row, param.key,
-                   {.at = (param.value - lo) / (hi - lo),
-                    .home = (home - lo) / (hi - lo),
+                   {.value = param.value,
+                    .home = home,
+                    .place = [lo, hi](double value) { return (value - lo) / (hi - lo); },
                     .physical =
                         [lo, hi, stepped = json::flag(p, "stepped")](double at) {
                             const double value = lo + at * (hi - lo);
                             return stepped ? std::round(value) : value;
-                        },
-                    .show =
-                        [this, n](double value) {
-                            if (auto* text =
-                                    dynamic_cast<ui::Label*>(root_.find("fx.plain.value." + n)))
-                                text->setText(shortNumber(value));
                         },
                     .modulatable = true});
         }
@@ -156,6 +164,14 @@ std::size_t ParamPanel::plainRows(ui::Node& parent, const json::Array& params) {
             "fx.plain.value." + n, p.find("value") || editable ? shortNumber(param.value) : "",
             ui::Font::Mono, "caption", "ink");
         if (editable) value.layout.width = ui::SizeRule::fixed(70);
+        if (!param.key.empty() && (p.find("value") || editable)) {
+            Shown& shows = rows_[param.key];
+            shows.own = shows.now = param.value;
+            shows.show = [&value, control = std::move(shows.show)](double now) {
+                if (control) control(now);
+                value.setText(shortNumber(now));
+            };
+        }
         if (param.writable) learnButton(row, "fx.plain.learn." + n, param);
     }
     return shown;
@@ -219,12 +235,14 @@ void ParamPanel::semanticRow(ui::Node& parent, const Param& param) {
     control.layout.dir = ui::Layout::Dir::Row;
     control.layout.align = ui::Layout::Align::Center;
     if (spec.type == params::Type::Bool) {
-        const bool on = param.value >= 0.5;
-        auto& button = control.emplace<ui::Button>(
-            "fx.param." + key, on ? "on" : "off",
-            [this, key, on] { setValue(key, json::Value(on ? 0.0 : 1.0)); });
+        const auto word = [](double value) { return value >= 0.5 ? "on" : "off"; };
+        auto& button = control.emplace<ui::Button>("fx.param." + key, word(param.value));
+        button.onClick = [this, key] {  // the other of what it shows
+            setValue(key, json::Value(rows_.at(key).now >= 0.5 ? 0.0 : 1.0));
+        };
         button.enabled = param.writable;
         button.layout.width = ui::SizeRule::fixed(180);
+        rows_[key].show = [&button, word](double value) { button.setText(word(value)); };
     } else if (spec.type == params::Type::Enum) {
         std::vector<ui::Choice> choices;
         for (const params::Choice& c : spec.choices)
@@ -236,20 +254,19 @@ void ParamPanel::semanticRow(ui::Node& parent, const Param& param) {
         };
         list.enabled = param.writable;
         list.layout.width = ui::SizeRule::fixed(180);
+        rows_[key].show = [&list](double value) {
+            list.setValue(std::to_string(std::lround(value)));
+        };
     } else {
         slider(control, key,
-               {.at = params::toNormalized(spec, param.value),
-                .home = params::toNormalized(spec, spec.def),
+               {.value = param.value,
+                .home = spec.def,
+                .place = [described = param.described](
+                             double value) { return params::toNormalized(described->spec, value); },
                 .physical =
                     [described = param.described](double at) {
                         return params::clampPhysical(described->spec,
                                                      params::fromNormalized(described->spec, at));
-                    },
-                .show =
-                    [this, key, described = param.described](double value) {
-                        if (auto* text =
-                                dynamic_cast<ui::TextField*>(root_.find("fx.param.text." + key)))
-                            text->setText(params::format(described->spec, value));
                     },
                 .enabled = param.writable,
                 .modulatable = param.modulatable});
@@ -259,6 +276,18 @@ void ParamPanel::semanticRow(ui::Node& parent, const Param& param) {
     field.layout.width = ui::SizeRule::fixed(120);
     field.enabled = param.writable;
     field.onSubmit = [this, key](const std::string& text) { setValue(key, json::Value(text)); };
+    // Leaving it applies what was typed, unless the effect holds another plug-in by now.
+    field.onBlur = [this, key](const std::string& text, bool typed) {
+        const model::FxInstance* effect = app_.head().fx.find(fx_);
+        if (typed && effect && effect->plugin == plugin_) setValue(key, json::Value(text));
+    };
+    Shown& shown = rows_[key];
+    shown.own = shown.now = param.value;
+    shown.show = [&field, control = std::move(shown.show),
+                  described = param.described](double value) {
+        if (control) control(value);
+        if (!field.typed()) field.setText(params::format(described->spec, value));
+    };
     if (!param.writable) return;
     learnButton(row, "fx.param.learn." + key, param);
     if (spec.type != params::Type::Enum) {
@@ -276,14 +305,18 @@ void ParamPanel::semanticRow(ui::Node& parent, const Param& param) {
 void ParamPanel::slider(ui::Node& row, const std::string& key, Travel travel) {
     auto& slider = row.emplace<ui::Slider>("fx.param." + key);
     slider.layout.width = ui::SizeRule::fraction();
-    slider.setValue(travel.at);
-    slider.setDefault(travel.home);
+    slider.setValue(travel.place(travel.value));
+    slider.setDefault(travel.place(travel.home));
     slider.enabled = travel.enabled;
-    slider.onChange = [this, key, physical = std::move(travel.physical),
-                       show = std::move(travel.show)](double at, ui::Gesture g) {
+    rows_[key].show = [&slider, place = std::move(travel.place)](double value) {
+        slider.setValue(place(value));
+    };
+    slider.onChange = [this, key, physical = std::move(travel.physical)](double at, ui::Gesture g) {
         if (!edits(g, "fx.param:" + fx_.str() + ":" + key)) return;
         const double value = physical(at);
-        show(value);
+        Shown& row = rows_.at(key);
+        row.own = row.now = value;
+        row.show(value);
         setValue(key, json::Value(value));
     };
     // Its travel is the parameter's CLAP range, and a route's depth is a share
@@ -303,7 +336,31 @@ std::optional<ui::ModulationView> ParamPanel::modulationView(const std::string& 
     return mod ? std::optional(mod->view) : std::nullopt;
 }
 
+// A control in the hand shows what the hand does; it takes the curve's value up again when it is
+// let go.
+void ParamPanel::followCurves() {
+    const auto all = liveCurves_.read({fx_});
+    const auto played = all.find(fx_);
+    const bool some = played != all.end();
+    if (!std::exchange(played_, some) && !some) return;
+    for (auto& [key, row] : rows_) {
+        double value = row.own;
+        if (some)
+            if (const auto at = played->second.find(key); at != played->second.end())
+                value = at->second;
+        if (value == row.now) continue;
+        if (const auto* slider = dynamic_cast<ui::Slider*>(root_.find("fx.param." + key));
+            slider && slider->dragging()) {
+            played_ = true;  // to be shown yet
+            continue;
+        }
+        row.now = value;
+        row.show(value);
+    }
+}
+
 void ParamPanel::tickLive() {
+    followCurves();
     if (modulatable_.empty()) return;
     auto live = liveModulation_.read(commands_);
     if (live == live_) return;
@@ -395,9 +452,6 @@ void ParamPanel::openHostMenu(model::Id fx, const std::string& param, ui::Point 
     fx_ = fx;
     const model::EnvTarget target{fx, param};
     const std::string name = views::fxParamTitle(target);
-    // An instrument has no dry sound to mix with.
-    const auto plugin = app_.plugins().find(effect->plugin.id);
-    const bool moves = param != model::kWetParam || !plugin || !plugin->instrument;
     std::vector<ui::MenuItem> items;
     if (openLearn) {
         readLearned();
@@ -406,14 +460,13 @@ void ParamPanel::openHostMenu(model::Id fx, const std::string& param, ui::Point 
             {"MIDI learn: " + name + "…" +
                  (bound == learned_.end() ? ""
                                           : " (" + engine::describe(bound->second.control) + ")"),
-             "", [this, param, name] { learn(param, name); }, moves});
+             "", [this, param, name] { learn(param, name); }});
     }
     const bool shown = laneShown(s, target);
     items.push_back({(shown ? "Hide lane: " : "Show lane: ") + name, "",
                      [this, target, shown, value = model::mixerValue(s, target)] {
                          showLane(target, !shown, value);
-                     },
-                     moves || shown});
+                     }});
     if (param == model::kWetParam)
         items.push_back({"Reset to 100 %", "Double-click", [this, fx] {
                              run("fx.set", json::Value::object({{"fx", fx.str()}, {"wet", 100.0}}));

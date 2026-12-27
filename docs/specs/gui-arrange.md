@@ -166,7 +166,8 @@ neither gets an envelope with one point at its value now, so the lane starts fla
 nothing changes in the sound, and the control goes on setting it.
 
 **A fader, pan or mute that a [drawn curve](automation.md#envelopes) plays shows the
-curve** at the playhead, in both views (`gui::LiveAutomation`), and a drag starts there.
+curve** at the playhead, in both views and in the routing window
+(`gui::LiveAutomation`), and a drag starts there.
 
 ## Ruler
 

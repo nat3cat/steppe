@@ -342,6 +342,7 @@ void RackWindow::reload() {
     if (std::exchange(browserStale_, false)) browser_->setEntries(entriesOf(*catalog_, presets_));
     const bool other = rack_ && space_->scene().rack != *rack_;
     space_->setScene(makeScene());
+    (void)followCurves();
     space_->setEmptyText(s.racks.empty() ? "The rack opens on the selected channel." : "");
     space_->setStartHint(s.racks.empty() || rackEmpty());
     if (other) {
@@ -447,9 +448,28 @@ bool RackWindow::tick(std::chrono::steady_clock::time_point now) {
     return shown;
 }
 
+// The knobs show what drawn curves play, as the faders do.
+bool RackWindow::followCurves() {
+    std::vector<RackScene::Module>& modules = space_->scene().modules;
+    std::vector<model::Id> ids;
+    for (const auto& m : modules) ids.push_back(m.id);
+    const auto now = liveCurves_.read(ids);
+    bool changed = false;
+    for (auto& m : modules) {
+        std::map<int, double> played;
+        if (const auto at = now.find(m.id); at != now.end() && m.type)
+            for (const auto& [key, value] : at->second)
+                if (const int index = m.type->param(key); index >= 0) played[index] = value;
+        if (played == m.played) continue;
+        m.played = std::move(played);
+        changed = true;
+    }
+    return changed;
+}
+
 bool RackWindow::readTelemetry(std::chrono::steady_clock::time_point now) {
     nextTelemetry_ = now + kTelemetryInterval;
-    bool changed = false;
+    bool changed = followCurves();
     const ui::Rect seen = space_->visibleSpace();
     // Modules in view are watched. Out of view, the sources of cables that
     // cross it are measured, for their cables' glow (no telemetry; the

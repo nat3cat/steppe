@@ -234,9 +234,7 @@ void RackSpace::paintItem(ui::Canvas& c, const RackScene::Module& m, const Panel
     }
     if (item.index < 0 || static_cast<std::size_t>(item.index) >= m.type->params().size()) return;
     const sd::ParamModel& p = m.type->params()[static_cast<std::size_t>(item.index)];
-    const double v = static_cast<std::size_t>(item.index) < m.values.size()
-                         ? m.values[static_cast<std::size_t>(item.index)]
-                         : p.def;
+    const double v = dragging ? m.value(item.index) : m.shown(item.index);  // the hand wins
     const float pos = static_cast<float>(rack::knobPosition(p, v));
     const ui::Color accent = t.color("accent");
     const bool showValue = hot || dragging;
@@ -328,7 +326,7 @@ void RackSpace::paintLabels(ui::Canvas& c, const RackScene::Module& m,
             static_cast<std::size_t>(item.index) < m.type->params().size()) {
             const auto i = static_cast<std::size_t>(item.index);
             const sd::ParamModel& p = m.type->params()[i];
-            const double v = i < m.values.size() ? m.values[i] : p.def;
+            const double v = dragging ? m.value(item.index) : m.shown(item.index);
             const std::string text = paramText(p, v);
             // Over the neighbours' labels when it needs the room, on the face's colour.
             const float w =

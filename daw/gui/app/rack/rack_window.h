@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "mixer/live_automation.h"
 #include "panels/floating_panel.h"
 #include "plugins/fx_attention.h"
 #include "plugins/plugin_ports.h"
@@ -124,6 +125,7 @@ class RackWindow final : private RackSpace::Host {
     RackScene makeScene();
     void refreshTabs();
     bool readTelemetry(std::chrono::steady_clock::time_point now);
+    bool followCurves();  // whether some knob moved
     const RackScene::Module* moduleShown(model::Id module) const;
     // The rack shown holds only its own Outs and Ins.
     bool rackEmpty() const;
@@ -241,6 +243,7 @@ class RackWindow final : private RackSpace::Host {
     const views::Selection& selection_;
     std::shared_ptr<const rack::Catalog> catalog_;
     std::uint64_t version_ = ~std::uint64_t{0};
+    LiveCurves liveCurves_{commands_};
     FxAttention attention_{app_};  // disabled and failed plug-ins, as drawn
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
     std::optional<model::Id> rack_;

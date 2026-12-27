@@ -49,6 +49,7 @@ struct RackScene {
         double x = 0, y = 0, w = 0, h = 0;
         rack::PanelLayout face;         // the type's layout (a plugin module's own)
         std::vector<double> values;     // each parameter's knob, physical
+        std::map<int, double> played;   // … that a drawn curve plays, with what it plays now
         std::set<std::string> learned;  // the knobs a MIDI controller turns (keys)
         bool bypass = false, plugin = false, out = false;
         FxAttention::Mark mark = FxAttention::Mark::None;
@@ -78,7 +79,8 @@ struct RackScene {
         // Parameter `index` of the type (null: there is none), and where its
         // knob is.
         const script::detail::ParamModel* param(int index) const;
-        double value(int index) const;
+        double value(int index) const;  // the knob's own
+        double shown(int index) const;  // what plays: a curve's value, else the knob's own
     };
     struct Cable {
         model::Id id;

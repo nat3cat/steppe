@@ -166,6 +166,65 @@ TEST_CASE("routing matrix: rules shown, a double click sends, the send edits and
     CHECK(routing.root().focused() == nullptr);
 }
 
+TEST_CASE("routing matrix: a send shows what a drawn curve plays, and a hand on a control wins") {
+    Fixture f;
+    if (!f.ok) return;
+    const std::string verb =
+        f.exec("track.add", R"({"type":"buss","name":"Verb"})")["track"].asString();
+    Routing routing(f);
+    auto& matrix = routing.matrix;
+    routing.open();
+    const std::string keys = routing.named("Keys");
+    const std::string send = f.exec("route.add", R"({"from":")" + keys + R"(","to":")" + verb +
+                                                     R"(","volume_db":-3})")["id"]
+                                 .asString();
+    const auto draw = [&](const char* param, double before, double after) {
+        const auto point = [&](double beat, double value) {
+            return "{\"beat\":" + std::to_string(beat) + ",\"value\":" + std::to_string(value) +
+                   "}";
+        };
+        f.exec("env.add", R"({"route":")" + send + R"(","param":")" + param + R"(","points":[)" +
+                              point(0, before) + "," + point(4, before) + "," + point(4, after) +
+                              "," + point(8, after) + "]}");
+    };
+    draw("volume", -20, -10);
+    draw("pan", -50, 50);
+    draw("mute", 0, 1);
+    matrix.sync();
+    REQUIRE(matrix.clickCell(routing.row(keys), routing.col(verb)));
+    const auto level = [&] { return routing.root().find("routing.volume.value")->valueText(); };
+    const auto mute = [&] { return routing.root().find("routing.mute")->valueText(); };
+    const auto at = [&](double beat) {
+        f.exec("transport.seek", R"({"beat":)" + std::to_string(beat) + "}");
+        matrix.sync();
+        routing.root().frame(false);
+        return level();
+    };
+    CHECK(at(1) == "-20.0 dB");
+    CHECK(matrix.panControl()->value() == -50);
+    CHECK(mute() == "Mute");
+    CHECK(at(6) == "-10.0 dB");
+    CHECK(matrix.volumeControl()->value() == doctest::Approx(-10));
+    CHECK(matrix.panControl()->value() == 50);
+    CHECK(mute() == "Unmute");
+    f.snapshot("routing-drawn.png", &routing.root());
+    matrix.sync();
+    CHECK_FALSE(routing.root().wantsFrame());  // nothing moves, nothing is drawn
+
+    const ui::Rect b = matrix.volumeControl()->bounds();
+    const ui::Point from{b.x + b.w / 2, b.y + b.h / 2}, to{from.x + 20, from.y};
+    routing.root().pointer({ui::PointerEvent::Type::Down, from, 1});
+    routing.root().pointer({ui::PointerEvent::Type::Move, to, 1});
+    const double held = matrix.volumeControl()->value();
+    CHECK(held > -10);
+    at(1);
+    CHECK(matrix.volumeControl()->value() == held);
+    CHECK(matrix.panControl()->value() == -50);
+    routing.root().pointer({ui::PointerEvent::Type::Up, to, 1});
+    matrix.sync();
+    CHECK(level() == "-20.0 dB");
+}
+
 TEST_CASE("routing matrix: a rack's In modules are columns; a cell sends into one") {
     Fixture f;
     if (!f.ok) return;

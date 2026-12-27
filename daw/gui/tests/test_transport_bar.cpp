@@ -393,10 +393,9 @@ TEST_CASE("playrate transport: context menu actions, errors and key-bindable act
     points.push_back(std::move(point));
     args["points"] = std::move(points);
     a.exec("env.add", std::move(args));
-    // The active authored curve is 1.5x and the requested scalar is 2x,
-    // while the control-stage engine still consumes at 1x.
+    // The project's own rate is 2x, the drawn level 1.5x, and that is what will play.
     CHECK(a.app->transport().playrate().envelopeValue == 1.5);
-    CHECK(a.root->find("transport.rate.value")->valueText() == "1.0");
+    CHECK(a.root->find("transport.rate.value")->valueText() == "1.5");
     const auto records = a.app->records().size();
     a.bar->sync();
     a.bar->sync();
@@ -414,46 +413,62 @@ TEST_CASE("playrate transport: context menu actions, errors and key-bindable act
     a.bar->sync();
     CHECK(a.knob().value() == doctest::Approx(envelopePosition + 0.1));
     a.root->pointer({ui::PointerEvent::Type::Up, p, 1});
-    CHECK(a.knob().value() == doctest::Approx(envelopePosition));
+    // The hand has moved the level, so the control stays where it was left.
+    CHECK(a.knob().value() == doctest::Approx(envelopePosition + 0.1));
+    CHECK(a.app->transport().playrate().envelopeValue == doctest::Approx(a.rate()));
     a.root->pointer({ui::PointerEvent::Type::Down, p, 1, 2});
     a.root->pointer({ui::PointerEvent::Type::Up, p, 1});
     CHECK(a.rate() == 1);
+    CHECK(a.root->find("transport.rate.value")->valueText() == "1.0");
     REQUIRE(a.root->click("transport.rate", 3));
     a.root->frame(false);
     a.snapshot("playrate-menu.png");
 }
 
-TEST_CASE(
-    "playrate transport: engine readback follows consumption instead of authored curves without "
-    "logging") {
+TEST_CASE("playrate transport: the control shows the drawn rate, while it plays the one heard") {
+    engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
     RateApp a;
+    const auto shown = [&] { return a.root->find("transport.rate.value")->valueText(); };
     a.rate(1.137);
-    CHECK(a.root->find("transport.rate.value")->valueText() == "1.137");
-    a.exec("engine.start", *json::parse(R"({"backend":"dummy"})"));
+    CHECK(shown() == "1.137");
     const auto added = a.exec(
         "env.add",
         *json::parse(
             R"({"track":"tr_0","param":"playrate","points":[{"beat":0,"value":1},{"beat":4,"value":2}]})"));
     const auto id = added.find("env")->asString();
-    a.exec("transport.seek", *json::parse(R"({"beat":2})"));
-    CHECK(a.app->transport().playrate().envelopeValue == 1.5);
-    CHECK(a.root->find("transport.rate.value")->valueText() == "1.0");
-    CHECK(a.knob().value() == 0.5);
+    const auto stands = [&] {
+        a.exec("transport.seek", *json::parse(R"({"beat":2})"));
+        CHECK(shown() == "1.5");
+        CHECK(a.knob().value() > 0.5);
+    };
+    stands();
+    REQUIRE(a.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 480},
+                               {.anticipative = false}));
+    stands();
+    a.exec("transport.play");
+    backend.run(40);
+    a.app->tick();
+    // By what the callback has played, and asking for it is no command.
+    const auto records = a.app->records().size();
+    for (int i = 0; i < 4; ++i) a.bar->sync(false);
+    CHECK(a.app->records().size() == records);
+    const double heard = a.app->transport().playrate().effectiveRate;
+    CHECK(heard > 1.6);
+    CHECK(std::stod(shown()) == doctest::Approx(heard).epsilon(1e-3));
+    a.exec("transport.stop");
+    backend.run(1);
+    stands();
     json::Value args = *json::parse(
         R"({"position":0,"length":4,"points":[{"beat":0,"value":2},{"beat":4,"value":4}]})");
     args["env"] = id;
     a.exec("autoitem.add", std::move(args));
-    CHECK(a.app->transport().playrate().envelopeValue == 3.0);
-    CHECK(a.root->find("transport.rate.value")->valueText() == "1.0");
-    const auto records = a.app->records().size();
-    for (int i = 0; i < 4; ++i) a.bar->sync(false);
-    CHECK(a.app->records().size() == records);
+    CHECK(shown() == "3.0");
     args = json::Value::object();
     args["env"] = id;
     args["active"] = false;
     a.exec("env.set", std::move(args));
-    CHECK(a.root->find("transport.rate.value")->valueText() == "1.137");
-    a.exec("engine.stop");
+    CHECK(shown() == "1.137");
+    a.app->stopEngine();
 }
 
 TEST_CASE("playrate transport: all display ranges center unity and persist outside history") {

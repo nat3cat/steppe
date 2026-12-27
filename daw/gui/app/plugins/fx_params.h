@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "mixer/live_automation.h"
 #include "plugins/learn_dialog.h"
 #include "rack/modulation_status.h"
 #include "shell/ui_commands.h"
@@ -41,8 +42,10 @@ class ParamPanel {
     // The menu of what the host does around `fx`, its wet level or its bypass (`param` is
     // model::kWetParam or kBypassParam): MIDI learn, and its lane.
     void openHostMenu(model::Id fx, const std::string& param, ui::Point at);
-    // The modulatable sliders' live values (telemetry): call each pass;
-    // redraws only when they move.
+    void clear();  // the rows are gone
+    model::Id fx() const { return fx_; }
+    // Call each pass: the controls show what a drawn curve plays, and the
+    // modulatable sliders their live values (telemetry). Redraws only what moves.
     void tickLive();
     // Opens the MIDI learn dialog (each row's "MIDI" button; unset: no button).
     std::function<void(LearnRequest)> openLearn;
@@ -56,6 +59,7 @@ class ParamPanel {
     std::size_t plainRows(ui::Node& parent, const json::Array& params);
     std::size_t semanticRows(ui::Node& parent, const json::Value& params);
     void semanticRow(ui::Node& parent, const Param& param);
+    void followCurves();
     void slider(ui::Node& row, const std::string& key, Travel travel);
     // The parameter's modulation routes on its slider, and a depth drag on
     // their bar (modulation.set).
@@ -84,6 +88,15 @@ class ParamPanel {
     std::map<std::string, LearnChoice> learned_;  // by parameter, for the effect in fx_
     std::string gesture_;                         // the undo step of the drag in hand
     std::uint64_t gestureSerial_ = 0;
+    // The rows by parameter: what each shows now, its own value or the one a curve plays.
+    struct Shown {
+        double own = 0, now = 0;
+        std::function<void(double)> show;
+    };
+    std::map<std::string, Shown> rows_;
+    LiveCurves liveCurves_;
+    bool played_ = false;                   // some row shows a curve's value
+    model::PluginRef plugin_;               // what they were built for
     std::vector<std::string> modulatable_;  // the shown modulatable parameters
     LiveModulation liveModulation_;         // the live offsets, inert routes left out
     std::map<model::Id, double> live_;      // the telemetry they show

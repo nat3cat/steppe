@@ -438,6 +438,11 @@ void FxWindow::refresh() {
     shownVersion_ = app_.head().version;
     projectGeneration_ = app_.projectGeneration();
     const std::string focusId = root().focused() ? root().focused()->id() : std::string();
+    std::optional<std::string> typed;  // a value half typed outlives an edit made elsewhere
+    if (const auto* field = dynamic_cast<ui::TextField*>(root().focused()); field && field->typed())
+        typed = field->text();
+    const model::Id edited = params_->fx();
+    params_->clear();
     body_->clear();
     devices_.clear();
     if (!app_.head().tracks.find(track_)) {
@@ -461,8 +466,15 @@ void FxWindow::refresh() {
         buildParams(*body_);
     root().relayout();
     root().damageAll();
-    if (!focusId.empty())
-        if (ui::Node* node = root().find(focusId)) root().focus(node);
+    if (focusId.empty()) return;
+    ui::Node* node = root().find(focusId);
+    if (!node) return;
+    root().focus(node);
+    if (auto* field = dynamic_cast<ui::TextField*>(node);
+        field && typed && edited == params_->fx() && !field->typed()) {
+        field->selectAll();
+        field->onText(*typed);
+    }
 }
 
 void FxWindow::showTitle() {

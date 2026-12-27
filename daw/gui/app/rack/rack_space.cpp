@@ -31,6 +31,7 @@ void RackSpace::setScene(RackScene scene) {
     for (auto& m : scene.modules)
         if (const auto* before = scene_.module(m.id)) {
             m.telemetry = before->telemetry;
+            m.played = before->played;
             m.live = before->live;
             m.levels = before->levels;
             m.measured = before->measured;
@@ -674,7 +675,7 @@ void RackSpace::pressControl(const Hit& h, const ui::PointerEvent& e) {
     const PanelItem& item = m.face.items[h.item];
     const auto* p = m.param(item.index);
     if (!p) return;
-    const double v = m.value(item.index);
+    const double v = m.shown(item.index);
     auto set = [&](double value) {
         if (static_cast<std::size_t>(item.index) < m.values.size())
             m.values[static_cast<std::size_t>(item.index)] = value;
@@ -685,6 +686,8 @@ void RackSpace::pressControl(const Hit& h, const ui::PointerEvent& e) {
     if (item.kind == Kind::Choice) return set(v + 1 > p->max ? p->min : v + 1);  // round
     if (item.kind == Kind::Readout) return;
     const double position = rack::knobPosition(*p, v);
+    if (static_cast<std::size_t>(item.index) < m.values.size())
+        m.values[static_cast<std::size_t>(item.index)] = v;  // turned from where it is seen
     hold(e, TurnControl{{position, position, nextStep("param", m.id)}, m.id, h.item});
 }
 

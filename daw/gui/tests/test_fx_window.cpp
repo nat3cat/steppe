@@ -1037,6 +1037,90 @@ TEST_CASE("an effect's wet level and bypass have a lane, MIDI learn, and follow 
     f.snapshot("fx-host-drawn.png");
 }
 
+TEST_CASE("the parameter page shows what a drawn curve plays, and a hand on a control wins") {
+    // One with named parameters, one with a slider for each that it has, of which this one's goes
+    // from 0 to 1.
+    for (const char* plugin : {"com.suppleaudio.test.gain", "com.suppleaudio.test.fixed-gain"}) {
+        CAPTURE(plugin);
+        Fixture f(true);
+        if (!f.ok) return;
+        const model::Id track = f.addTrack("Drawn");
+        const json::Value made =
+            f.call("fx.add", f.args({{"track", track.str()}, {"plugin", plugin}}));
+        const std::string fx = made.find("fx")->asString();
+        const bool named = std::string_view(plugin).ends_with(".gain");
+        const std::string key = named ? "gain" : "0";
+        REQUIRE(f.fx->open(track));
+        f.fx->select(*model::Id::parse(fx));
+        f.fx->showParamsTab();
+        const auto slider = [&] {
+            auto* node = dynamic_cast<ui::Slider*>(f.uiRoot().find("fx.param." + key));
+            REQUIRE(node);
+            return node;
+        };
+        const auto text = [&] {
+            const auto* node =
+                f.uiRoot().find(named ? "fx.param.text.gain" : std::string("fx.plain.value.0"));
+            REQUIRE(node);
+            return node->valueText();
+        };
+        const auto pass = [&] {  // one turn of the window's loop
+            f.fx->tick();
+            f.frame();
+        };
+        const auto set = [&](double value) {
+            f.exec("fx.param.set", R"({"fx":")" + fx + R"(","values":{")" + key +
+                                       "\":" + std::to_string(value) + "}}");
+            pass();
+            return std::pair{slider()->value(), text()};
+        };
+        const double quiet = named ? -24 : 0.1, loud = named ? -6 : 0.4;
+        const auto low = set(quiet), high = set(loud), own = set(named ? 0 : 0.6);
+        REQUIRE(low.first < high.first);
+        const auto point = [](double beat, double value) {
+            return "{\"beat\":" + std::to_string(beat) + ",\"value\":" + std::to_string(value) +
+                   "}";
+        };
+        f.exec("env.add", R"({"fx":")" + fx + R"(","param":")" + key + R"(","points":[)" +
+                              point(0, quiet) + "," + point(4, quiet) + "," + point(4, loud) + "," +
+                              point(8, loud) + "]}");
+        const auto at = [&](double beat) {
+            f.exec("transport.seek", R"({"beat":)" + std::to_string(beat) + "}");
+            pass();
+            return std::pair{slider()->value(), text()};
+        };
+        CHECK(at(1) == low);
+        CHECK(at(6) == high);
+        f.snapshot("fx-params-drawn.png");
+        // Where nothing moves, nothing is drawn.
+        f.fx->tick();
+        CHECK_FALSE(f.uiRoot().wantsFrame());
+
+        const auto b = slider()->bounds();
+        const ui::Point from{b.x + b.w / 2, b.y + b.h / 2}, to{b.x + b.w * 0.9f, from.y};
+        f.uiRoot().pointer({ui::PointerEvent::Type::Down, from, 1});
+        f.uiRoot().pointer({ui::PointerEvent::Type::Move, to, 1});
+        const auto held = std::pair{slider()->value(), text()};
+        CHECK(held.first > high.first);
+        CHECK(at(1) == held);
+        f.uiRoot().pointer({ui::PointerEvent::Type::Up, to, 1});
+        pass();
+        CHECK(std::pair{slider()->value(), text()} == low);
+
+        if (named) {  // a value half typed stays
+            f.uiRoot().focus(f.uiRoot().find("fx.param.text.gain"));
+            f.key("Ctrl+A");
+            f.type("-1");
+            CHECK(at(6) == std::pair{high.first, std::string("-1")});
+            f.uiRoot().focus(nullptr);
+        }
+        f.exec("env.remove", R"({"env":"en_1"})");
+        pass();
+        CHECK(slider()->value() > high.first);  // its own again: where the hand left it
+        CHECK(own.first > high.first);
+    }
+}
+
 TEST_CASE("a parameter reached through its envelope takes Modulate; an idle route says why") {
     // A plug-in parameter that is automatable but not modulatable (the fixed
     // gain's, as any VST3 one) is marked modulatable_by_envelope. Its row is
