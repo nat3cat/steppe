@@ -537,6 +537,7 @@ struct Meeting {
     }
     void looked() {
         if (!looking.exchange(false)) return;
+        [[maybe_unused]] const supple::rt::ScopedRtsanDisabler off;  // the test's thread
         goOn.release();
         REQUIRE(player->engine.awaitRendered(1));
     }
