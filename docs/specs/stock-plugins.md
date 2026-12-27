@@ -86,8 +86,10 @@ the latency are over, at any setting. It follows the settings, with the time con
 and is endless while something is frozen, feeds back without loss, hisses or plays by itself. A host may then
 [leave the plug-in out](session-plugins.md#when-it-isnt-called), and what comes after sounds as if it had been called
 throughout: free LFOs go on by the time that went by. What cannot be caught up with keeps a plug-in awake: a turning
-rotor, a wind, a loudness meter that counts silence. `plugin.<name>.tail` compares an instance that rests with one
-that doesn't. With `--patient` the check tries every factory patch and many more values.
+rotor, a wind, a loudness meter that counts silence. So does a delay line, a loop or a grain memory until it is empty,
+for as long as it lasts after the last echo written to it: at rest it stands still, and a longer time would bring back
+what it holds. `plugin.<name>.tail` compares an instance that rests with one that doesn't, also while every parameter
+is turned after the rest. With `--patient` the check tries every factory patch and many more values.
 
 **Any saved bytes are safe to load.** A damaged state is refused whole, or accepted and then saves
 and loads the same again. `plugin.<name>.state` damages each state 600 ways.

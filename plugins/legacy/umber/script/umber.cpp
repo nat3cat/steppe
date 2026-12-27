@@ -1119,10 +1119,6 @@ struct Umber : Effect {
             modNoise.value() > -30.0
                 ? 8.0 * modTapeGain * dbToGain(modNoise.value() + level) * steady / field
                 : 0.0;
-        // Everything random is another moment of itself after a rest.
-        const bool random = wow.value() > 0.0 || flutter.value() > 0.0 || scrape.value() > 0.0 ||
-                            dropouts.value() > 0.0 || modNoise.value() > -30.0;
-        setSettling(random ? -1 : lasting(2.0 * rate));
         if (hiss.value() > -30.0 || hum.value() > -100.0 || grain > 1e-6) {
             setTail(-1);
             return;
@@ -1138,7 +1134,14 @@ struct Umber : Effect {
         rings.resonance(3.0 * bumpHz, 1.0 / (3.4 * dbToGain(0.2 * bumpDb)));
         if (nabNow == 1) rings.resonance(15.8, 0.0);
         const double echo = printThrough.value() > -80.0 ? turnSeconds(ips) : 0.0;
-        setTail(lasting((echo + rings.time(level)) * rate));
+        const double ends = rings.time(level);
+        setTail(lasting((echo + ends) * rate));
+        // Everything random is another moment of itself after a rest. The layers
+        // of the reel hold the last turn at the slowest speed, which more
+        // Print-Through or another speed brings back.
+        const bool random = wow.value() > 0.0 || flutter.value() > 0.0 || scrape.value() > 0.0 ||
+                            dropouts.value() > 0.0 || modNoise.value() > -30.0;
+        setSettling(random ? -1 : lasting((ends + turnSeconds(3.75) + 0.1) * rate));
     }
 
     void update() {

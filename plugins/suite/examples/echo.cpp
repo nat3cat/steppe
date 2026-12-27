@@ -24,11 +24,11 @@ struct Echo : Effect {
     }
 
     void update() {
-        // It sounds until a repeat is 120 dB down. The lines hold two seconds,
-        // which a longer Time may still bring back.
+        // It sounds until a repeat is 120 dB down. The lines still hold the two
+        // seconds before that, which a longer Time would bring back.
         const double repeats = 1.0 + ceil(-120.0 / gainToDb(feedback));
         setTail(roundToInt(repeats * time * 0.001 * sampleRate()) + 4);
-        setSettling(toInt(max(repeats * time * 0.001, 2.0) * sampleRate()) + 4);
+        setSettling(toInt((repeats * time * 0.001 + 2.0) * sampleRate()) + 4);
     }
 
     void process(Block& io) {

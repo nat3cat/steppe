@@ -12,8 +12,9 @@ namespace detail {
 // The sample rate of the instance whose hook is running; 48 kHz outside any (a
 // test, a constant).
 double rate();
-// Whether this thread is inside a PristineCopy.
-bool pristineCopy();
+class PristineCopy;
+// The one that this thread is inside, or null.
+PristineCopy* pristineCopy();
 }  // namespace detail
 
 // Each object's state lives in the storage its class declares in script.h.

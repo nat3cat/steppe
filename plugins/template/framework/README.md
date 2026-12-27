@@ -48,10 +48,11 @@ framework asks the host to restart, and the processor builds the new path in `pr
 **Tail and rest.** `tailSamples()` is how long the plug-in sounds on after its input stops, beyond its latency, until it
 stays under -120 dB of full scale. Hosts read it to know when a sound is over. A processor that does not say may go on
 for ever, so no host cuts it off. `settleSamples()` is how long until what it would play next no longer depends on the
-length of the silence, such as a compressor's gain coming back. Once both are over, with no voice sounding (`busy()`) and
-no editor watching, the plug-in answers `CLAP_PROCESS_SLEEP`, and the next event or sound finds it as if it had been
-called all along. `Block::slept` tells an oscillator that runs on by itself how far it is by then. A processor that does
-not say when it has settled is never left out.
+length of the silence, such as a compressor's gain coming back. A delay line has to be empty by then, since a longer
+time would bring back what it holds: one with feedback needs its own length after its last echo. Once both are over,
+with no voice sounding (`busy()`) and no editor watching, the plug-in answers `CLAP_PROCESS_SLEEP`, and the next event
+or sound finds it as if it had been called all along. `Block::slept` tells an oscillator that runs on by itself how far
+it is by then. A processor that does not say when it has settled is never left out.
 
 **Bypass** is the framework's: a 10 ms crossfade to the input delayed by the latency. Extra outputs fade to silence. A
 note effect has no audio to fade, so its bypass is its own.

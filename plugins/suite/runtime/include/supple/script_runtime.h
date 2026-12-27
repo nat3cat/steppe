@@ -355,9 +355,13 @@ class PristineCopy {
     ~PristineCopy();
     PristineCopy(const PristineCopy&) = delete;
     PristineCopy& operator=(const PristineCopy&) = delete;
+    // The longest of those empty ones that the copies found, in samples: how
+    // far back what the plugin hears may be kept. A table has its content, and
+    // so is none of them.
+    int longest = 0;
 
   private:
-    bool previous_;
+    PristineCopy* previous_;
 };
 
 // Where the runtime classes keep what generated code reads directly.

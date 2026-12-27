@@ -110,6 +110,9 @@ tail reported to the host budgets the last tap and its travel, the decay
 to 120 dB below full scale at the set Output, filter and fade time, and
 extra time for diffusion. The
 allowance per turn grows with Blur. This estimate never gates the audio.
+The plug-in [rests](stock-plugins.md) only once both its lines are empty: the
+11.63 seconds of input it keeps, and the eight seconds of returns after the
+tail. A longer cycle, or a slower song, would bring back what is left there.
 The [processor tests](../../plugins/estuary/tests/processor_test.cpp)
 check the release at maximum feedback, both ring wraps and sample-for-sample
 agreement across resets, block sizes and metering modes.

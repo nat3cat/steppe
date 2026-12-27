@@ -188,13 +188,14 @@ when the sample rate, the block size or a parameter that `.restarts()` changes.
   reset returns to what that left, the display included. It keeps nothing the sound
   depends on in `Shared` members, or that would come back too.
 
-**Its tail and its rest are the script's to say.** `.tail` in `Info` or `setTail()` is how long it sounds on after
-its input stops, or an instrument's last voice ends, until it stays below -120 dBFS. The host is told of each change.
-A script that says nothing may go on for ever: the host is told an endless tail and cuts nothing off.
-`setSettling()` is how long until what it plays next no longer depends on the length of the silence. Without it that is
-the tail, and at least ten seconds. The [framework](../../plugins/template/framework/README.md#what-it-promises) lets
-the host stop calling once both are over, no voice sounds and no editor is open, and `io.slept` then gives a free LFO
-the frames that went by. `plugin.player.processor` plays the examples to their tails and beyond.
+**Its tail and its rest are the script's to say.** `.tail` in `Info` or `setTail()` is how long it sounds on after its
+input stops, or an instrument's last voice ends, until it stays below -120 dBFS. The host is told of each change. A
+script that says nothing may go on for ever: the host is told an endless tail and cuts nothing off. `setSettling()` is
+how long until what it plays next no longer depends on the length of the silence. Without it that is the tail and, after
+it, the longest `DelayLine` or `Buffer` that `prepare()` leaves empty, since a longer time would bring back what such a
+line still holds; and at least ten seconds. The [framework](../../plugins/template/framework/README.md#what-it-promises)
+lets the host stop calling once both are over, no voice sounds and no editor is open, and `io.slept` then gives a free
+LFO the frames that went by. `plugin.player.processor` plays the examples to their tails and beyond.
 
 **New code takes over while playing.** Script Player looks at the file twice a
 second. When the parameters are the same, the new code is prepared on the main

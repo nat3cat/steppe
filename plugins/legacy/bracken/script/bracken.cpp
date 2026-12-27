@@ -37,10 +37,12 @@ constexpr double kShortest = 0.001;    // and the shortest
 constexpr double kSliceLongest = 2.5;  // seconds: the longest reversed slice
 constexpr double kWindow = 0.06;       // seconds: the heads' crossfade window
 constexpr double kModReach = 0.004;    // seconds either way at full modulation
-constexpr double kGlide = 0.07;        // seconds: each of a bend's two lags
-constexpr double kDuckFloor = -60.0;   // dBFS: below this the input ducks nothing
-constexpr double kDuckSpan = 30.0;     // and this much above it ducks fully
-constexpr int kTrail = 128;            // the ducking strip's points: 4 s
+// Seconds that each half's ring holds.
+constexpr double kRing = kLongest + kSliceLongest + 2.0 * kModReach + 0.05;
+constexpr double kGlide = 0.07;       // seconds: each of a bend's two lags
+constexpr double kDuckFloor = -60.0;  // dBFS: below this the input ducks nothing
+constexpr double kDuckSpan = 30.0;    // and this much above it ducks fully
+constexpr int kTrail = 128;           // the ducking strip's points: 4 s
 
 // The diffusers' lengths, seconds: 20.2 ms together.
 double diffuseSeconds(int k) {
@@ -767,7 +769,7 @@ struct Bracken : Effect {
         restoreShared();  // the display goes on where it was
         trailAt = trailHead.get();
         rate = sampleRate();
-        const int length = ceilToInt((kLongest + kSliceLongest + 2.0 * kModReach + 0.05) * rate);
+        const int length = ceilToInt(kRing * rate);
         diffuseSum = 0.0;
         for (int k = 0; k < 4; ++k) {
             diffuseLength[k] = roundToInt(diffuseSeconds(k) * rate);
@@ -958,8 +960,9 @@ struct Bracken : Effect {
         const double ends = (longest + extra) * rate;
         setTail(lasting(ends));
         // The slices of a shift and of the reverse, which the modulation
-        // cuts too, are cut elsewhere after a rest.
-        setSettling(shift != 0.0 || reverse.on() ? -1 : lasting(max(ends, 3.0 * rate)));
+        // cuts too, are cut elsewhere after a rest. A longer Time brings back
+        // whatever the rings still hold.
+        setSettling(shift != 0.0 || reverse.on() ? -1 : lasting(ends + kRing * rate));
     }
 
     // --- the sound ----------------------------------------------------------------------------

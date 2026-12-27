@@ -128,12 +128,17 @@ round it up.
 **Rest.** A host may stop calling a plugin that has nothing to do. That is
 when its tail is over and what it would play next no longer depends on how
 long the silence lasts: `setSettling(samples)` says how long after the input
-stops, from the same hooks. Without it that is the tail, and at least ten
-seconds, which covers most gains, envelopes and delay lines. A compressor
-with a slow release needs longer, and a plugin whose random numbers run on
-in silence says `-1`, never. An LFO that runs on by itself moves on by
-`io.slept`, the frames that went by without a call before this block. A
-voice that sounds, an open editor and a tail of `-1` keep a plugin awake.
+stops, from the same hooks. Until then the plugin's delay lines, loops and
+grain buffers have to be empty: they stand still while nobody calls, and a
+longer time would bring back what they hold. So a line that feeds back needs
+the time to its last echo and then its own length. Without `setSettling()`
+that is the tail and, after it, the longest `DelayLine` or `Buffer` that
+`prepare()` leaves empty, and at least ten seconds, which covers most gains
+and envelopes. A compressor with a slow release needs longer, and a plugin
+whose random numbers run on in silence says `-1`, never. An LFO that runs on
+by itself moves on by `io.slept`, the frames that went by without a call
+before this block. A voice that sounds, an open editor and a tail of `-1`
+keep a plugin awake.
 
 **Tracing.** `trace("name", value)` in `prepare()`, `update()`, `process()`
 or a voice hook records a value at the block's start, `trace("name", value,

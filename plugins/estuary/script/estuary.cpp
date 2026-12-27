@@ -165,8 +165,7 @@ struct Estuary : Effect {
     void prepare() {
         sr = sampleRate();
         kernel.prepare();
-        // The last step can be late by 45% even with one step in an eight-second cycle.
-        const int length = ceilToInt(11.63 * sr);
+        const int length = ceilToInt(kHeard * sr);
         inL.prepare(length);
         outL.prepare(sr, false);
         if (channels() > 1) {
@@ -229,8 +228,10 @@ struct Estuary : Effect {
         const double ends =
             max(last, fresh ? 0.0 : 0.5 * sr) + kWing + releaseTime * sr + laps * lap;
         setTail(ceilToInt(ends));
-        // The ducking lets go within two seconds.
-        setSettling(lasting(max(ends, 2.5 * sr)));
+        // A longer cycle, another division or a slower song brings back whatever
+        // the lines still hold: the input, and what was fed back at the end. The
+        // ducking has let go long before.
+        setSettling(lasting(max(ends + kFedBack * sr, kHeard * sr)));
     }
 
     void update() {

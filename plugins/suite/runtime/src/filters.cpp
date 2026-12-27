@@ -184,7 +184,8 @@ DelayLine& DelayLine::operator=(const DelayLine& other) {
         return *this;
     }
     // A different size: this allocates (off the audio thread).
-    if (detail::pristineCopy() && (from.zeros || !from.pushed)) {
+    if (auto* kept = detail::pristineCopy(); kept && (from.zeros || !from.pushed)) {
+        kept->longest = std::max(kept->longest, static_cast<int>(from.size));
         to.ring = std::vector<double>();
         to.mask = from.size - 1;
         to.write = 0;

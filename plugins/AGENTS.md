@@ -40,7 +40,8 @@ stock plugins, DSP scripting suite and plug-in framework).
   across host block sizes, and leave no stale state after `reset()` (checked by
   `clap-reset-check` and `clap-block-check`).
 - **A true tail.** `setTail()` follows the settings, and `setSettling()` says when
-  a rest changes nothing any more. A free LFO moves on by `io.slept`
+  a rest changes nothing any more, whatever is turned after it: a line, a loop
+  or a ring is empty by then. A free LFO moves on by `io.slept`
   (`clap-tail-check`, with `--patient` after changing a plug-in's sound).
 - **No `trace()` left in.** Committed stock scripts must not call `trace()` or
   define a member named `trace`.

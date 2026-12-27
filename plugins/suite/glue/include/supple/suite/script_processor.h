@@ -337,14 +337,18 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         if (set == D::Instance::kInfoTail) return tail_;
         return set < 0 ? UINT32_MAX : static_cast<uint32_t>(set);
     }
-    // setSettling()'s, or for a script that says nothing of it the tail and
-    // at least ten seconds: long enough for the gains, envelopes and delay
-    // lines nobody hears.
+    // setSettling()'s. For a script that says nothing of it, the tail and then
+    // as long as its longest line, which a longer time would bring back; and at
+    // least ten seconds, for the gains and envelopes that nobody hears.
     uint32_t settleSamples() const {
         const int set = instance_.settling;
-        if (set == D::Instance::kWithTail)
-            return std::max(tailSamples(),
+        if (set == D::Instance::kWithTail) {
+            const uint32_t tail = tailSamples();
+            const auto longest = static_cast<uint32_t>(current_->prepared().longest);
+            if (tail > UINT32_MAX - longest) return UINT32_MAX;
+            return std::max(tail + longest,
                             static_cast<uint32_t>(std::lround(10.0 * instance_.sampleRate)));
+        }
         return set < 0 ? UINT32_MAX : static_cast<uint32_t>(set);
     }
     // While a voice sounds, or new code comes in.

@@ -16,6 +16,10 @@ double beatsIn(int division) {
 constexpr int kWing = 16;
 constexpr int kWindow = 2 * kWing;
 constexpr int kPhases = 256;
+// Seconds of the input that are kept: the last step can be late by 45% even with
+// one step in an eight-second cycle.
+constexpr double kHeard = 11.63;
+constexpr double kFedBack = 8.0;  // and of what is fed back
 
 double cycleMs(double requested, int count, double sr) {
     // Even the earliest swung head must have a full interpolation window behind the writer.
@@ -264,7 +268,7 @@ struct Return {
     Scatter a, b, c, d;
 
     void prepare(double sr, bool right) {
-        line.prepare(ceilToInt(sr * 8.0));
+        line.prepare(ceilToInt(sr * kFedBack));
         // Unlike lengths decorrelate a mono return. Fixed allpasses have unit gain.
         a.prepare(sr, right ? 2.63 : 2.21);
         b.prepare(sr, right ? 4.07 : 4.71);

@@ -2103,6 +2103,90 @@ struct T : Effect {
     CHECK(rests(engine, 2));
 }
 
+// What its lines still hold would come back with a longer time.
+TEST(a_script_that_names_no_settling_rests_once_its_lines_are_empty) {
+    const auto rests = [](const char* members, const char* prepare, const char* process) {
+        const auto d = compileText(std::string(R"(#include <supple/script.h>
+struct T : Effect {
+    static constexpr Info info = {.name = "T", .id = "com.example.lines", .tail = 4800};
+)") + members + R"(
+    void prepare() { )" + prepare +
+                                   R"( }
+    void process(Block& io) {
+        for (int i = 0; i < io.frames; ++i) { )" +
+                                   process + R"( }
+    }
+};
+)");
+        if (!d) return -1;
+        Engine engine(d);
+        std::vector<double> left(4800), right(4800);
+        double* io[] = {left.data(), right.data()};
+        int after = 0;
+        for (const int again : {0, 1}) {  // and as long once more after a restart
+            engine.activate(48000.0, 4800, 2, 2);
+            int n = 0;
+            while (!engine.mayRest() && n < 400) {
+                engine.process(io, io, 4800);
+                ++n;
+            }
+            CHECK(!again || n == after);
+            after = n;
+            engine.deactivate();
+        }
+        return after;  // tenths of a second
+    };
+    const auto near = [](int tenths, int expected) {
+        CHECK_MSG(std::abs(tenths - expected) <= 1, "rests after %d, not %d tenths of a second",
+                  tenths, expected);
+    };
+    near(rests("DelayLine line;", "line.prepare(4800);", "line.push(io[0][i]);"), 100);
+    // A line's ring is a power of two, and every sample of it can be read.
+    near(rests("DelayLine line;", "line.prepare(1000000);", "line.push(io[0][i]);"), 219);
+    near(rests("Buffer<double> ring; int at = 0;", "ring.resize(960000);",
+               "ring[at] = io[0][i]; at = at + 1 == ring.size() ? 0 : at + 1;"),
+         201);
+    // A table is no line, nor is scratch.
+    near(rests("Buffer<double> table;",
+               "table.resize(960000); for (int k = 0; k < table.size(); ++k) table[k] = 1.0;",
+               "io[0][i] *= table[i];"),
+         100);
+}
+
+TEST(the_echo_example_lets_go_of_what_a_longer_time_would_bring_back) {
+    const auto d = compileText(exampleScript("echo.cpp"));
+    if (!d) return;
+    constexpr int kBlock = 480;
+    Engine engine(d);
+    const auto value = [&](const char* name, double v) {
+        for (size_t i = 0; i < d->params().count(); ++i)
+            if (std::string(name) == d->params().at(i).name)
+                return setPlain(engine, d->params().at(i).id, v);
+        CHECK_MSG(false, "no %s", name);
+    };
+    value("Time", 150.0);
+    engine.activate(48000.0, kBlock, 2, 2);
+    std::vector<double> left(kBlock), right(kBlock);
+    double* io[] = {left.data(), right.data()};
+    const auto run = [&](double x) {
+        std::fill(left.begin(), left.end(), x);
+        std::fill(right.begin(), right.end(), x);
+        engine.process(io, io, kBlock);
+        return std::fabs(*std::max_element(left.begin(), left.end(), [](double a, double b) {
+            return std::fabs(a) < std::fabs(b);
+        }));
+    };
+    for (int k = 0; k < 100; ++k) run(1.0);
+    int n = 0;
+    for (; n < 100 * 120 && !engine.mayRest(); ++n) run(0.0);
+    CHECK(engine.mayRest());
+    value("Time", 2000.0);
+    value("Mix", 1.0);
+    double loudest = 0.0;
+    for (int k = 0; k < 300; ++k) loudest = std::max(loudest, run(0.0));
+    CHECK_MSG(loudest < 1.01e-6, "%g of what it heard %d hundredths before", loudest, n);
+}
+
 TEST(a_script_says_when_it_has_settled_and_is_told_how_long_it_slept) {
     const auto d = compileText(R"(#include <supple/script.h>
 struct T : Effect {

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 //
 // Buffers: what prepare() sizes, and how a reset copies it.
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -40,7 +41,7 @@ void freeBuffer(void* items) {
 }
 
 // Read only on paths that allocate (prepare(), off the audio thread).
-thread_local bool tPristineCopy = false;
+thread_local detail::PristineCopy* tPristineCopy = nullptr;
 
 template <class T>
 bool allZero(const T* items, int size) {
@@ -63,10 +64,10 @@ detail::Preparing::~Preparing() {
     for (void* block : outgrown_) freeBuffer(block);
 }
 
-detail::PristineCopy::PristineCopy() : previous_(tPristineCopy) { tPristineCopy = true; }
+detail::PristineCopy::PristineCopy() : previous_(tPristineCopy) { tPristineCopy = this; }
 detail::PristineCopy::~PristineCopy() { tPristineCopy = previous_; }
 
-bool detail::pristineCopy() { return tPristineCopy; }
+detail::PristineCopy* detail::pristineCopy() { return tPristineCopy; }
 
 std::size_t detail::bufferAllocations() {
     return gBufferAllocations.load(std::memory_order_relaxed);
@@ -89,6 +90,7 @@ Buffer<T>& Buffer<T>::operator=(const Buffer& other) {
     items_ = nullptr;
     if (tPristineCopy && (zeros || allZero(other.items_, other.size_))) {
         size_ = other.size_;  // kept as its size alone
+        tPristineCopy->longest = std::max(tPristineCopy->longest, size_);
         return *this;
     }
     items_ = allocateBuffer<T>(other.size_);  // calloc: zeros already

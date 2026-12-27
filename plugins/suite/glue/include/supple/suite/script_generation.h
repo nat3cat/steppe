@@ -55,6 +55,7 @@ struct Prepared {
     int latency = -1;  // setLatency()'s, or -1: Info's
     int tail = D::Instance::kInfoTail;
     int settling = D::Instance::kWithTail;
+    int longest = 0;  // of the lines it left empty, in samples
     VoiceSettings voices;
     Observations status;
     bool memoryRefused = false;
@@ -240,6 +241,7 @@ class Generation {
         // their storage.
         D::PristineCopy kept;
         program_->copyAudioState(reset_, self_);
+        prepared_.longest = kept.longest;
     }
     // A new struct in place of the last, and where its members are.
     void make() {

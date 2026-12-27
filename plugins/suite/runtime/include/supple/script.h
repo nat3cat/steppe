@@ -1023,10 +1023,13 @@ class Plugin {
     void setTail(int samples);
     // In prepare(), update() or process(): how long after the input stops
     // what plays next no longer depends on how long the silence lasted, in
-    // samples: the gain of a compressor is back. A host may stop calling the
-    // plugin then, until something happens; an LFO that runs on by itself is
-    // moved on by io.slept. -1 is never: a noise nobody can catch up with.
-    // Until called it is the tail, and at least ten seconds.
+    // samples: the gain of a compressor is back, and nothing is left in a
+    // delay line that a longer time could bring back. A host may stop calling
+    // the plugin then, until something happens, and its lines keep what they
+    // hold; an LFO that runs on by itself is moved on by io.slept. -1 is
+    // never: a noise nobody can catch up with. Until called it is the tail and
+    // the longest DelayLine or Buffer that prepare() leaves empty after it, and
+    // at least ten seconds.
     void setSettling(int samples);
     // Debugging: value, under name (a string literal), at the start of the
     // block or at its frame i, for a host that traces the plugin (dsp.test

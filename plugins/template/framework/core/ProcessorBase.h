@@ -272,9 +272,12 @@ class ProcessorBase {
     uint32_t tailSamples() const { return UINT32_MAX; }
     // How long after its input falls silent what it plays next no longer
     // depends on how much longer the silence lasts: a compressor's gain is
-    // back, a meter is down. It is at least the tail to the framework, which
-    // then lets the host stop calling it until something happens. What runs
-    // on by itself, such as an LFO, may be moved on by Block::slept then.
+    // back, a meter is down, and a delay line holds nothing that a longer time
+    // could still bring back: one with feedback for its own length after its
+    // last echo. It is at least the tail to the framework, which then lets the
+    // host stop calling it until something happens; its lines stand still
+    // then. What runs on by itself, such as an LFO, may be moved on by
+    // Block::slept.
     // UINT32_MAX, the default, is never: a new random value every second, or
     // nobody knows.
     uint32_t settleSamples() const { return UINT32_MAX; }
