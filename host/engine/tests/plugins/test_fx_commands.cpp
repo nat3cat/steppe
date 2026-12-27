@@ -105,6 +105,21 @@ TEST_CASE_FIXTURE(AppRig, "fx.set lets a plug-in rest in silence, and a copy may
     CHECK_FALSE(rests("fx_1"));
 }
 
+TEST_CASE_FIXTURE(AppRig, "session.describe calls an effect bypassed that no envelope plays") {
+    run("track.add");
+    run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
+    const auto bypassed = [&] {
+        return run("session.describe")["text"].asString().find("(bypassed)") != std::string::npos;
+    };
+    CHECK_FALSE(bypassed());
+    run("fx.set", R"({"fx":"fx_1","bypass":true})");
+    CHECK(bypassed());
+    run("env.add", R"({"fx":"fx_1","param":"host.bypass","points":[{"beat":4,"value":false}]})");
+    CHECK_FALSE(bypassed());
+    run("env.set", R"({"env":"en_1","active":false})");
+    CHECK(bypassed());
+}
+
 TEST_CASE_FIXTURE(AppRig, "fx.copy takes the running plugin's state, not the model's") {
     run("track.add", R"({"name":"A"})");
     run("track.add", R"({"name":"B"})");
