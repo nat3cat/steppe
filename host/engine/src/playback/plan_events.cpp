@@ -32,7 +32,11 @@ bool InputNotes::push(const host::Event& e) SUPPLE_RT {
     return true;
 }
 
-void InputNotes::add(const host::Event& e) SUPPLE_RT {
+void InputNotes::add(host::Event e) SUPPLE_RT {
+    pressHeld(stage_.noteSources, e, [&](auto&& held) SUPPLE_RT {
+        for (const HeldVoice& v : stage_.pendingVoices)
+            if (!v.release) held(v.sourceId, v.channel, v.key);
+    });
     if (!push(e)) return;
     follow(e);
     chasing_.hear(e);

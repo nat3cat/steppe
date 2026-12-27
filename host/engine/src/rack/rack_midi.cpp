@@ -46,6 +46,7 @@ host::Event message(std::uint8_t status, int key, int velocity, int voice,
         e.kind = host::Event::Kind::NoteOff;
     else {
         e.kind = host::Event::Kind::Midi;
+        e.key = -1;  // of no note that is written (pressHeld)
         e.midi[0] = status;
         e.midi[1] = static_cast<std::uint8_t>(key);
         e.midi[2] = static_cast<std::uint8_t>(velocity);
@@ -138,6 +139,7 @@ void emit(Node& target, Edge& edge, int voice, std::uint32_t frame, bool on,
 bool throughSend(const Edge& edge, host::Event& e) SUPPLE_RT {
     if (!channelMessage(e)) return true;
     const bool midi = e.kind == host::Event::Kind::Midi;
+    if (midi) e.key = -1;  // where it goes, no note is written for it (pressHeld)
     if (edge.midiFrom && (midi ? e.midi[0] & 15 : e.channel) != edge.midiFrom - 1) return false;
     if (edge.midiTo) {
         e.channel = static_cast<std::int16_t>(edge.midiTo - 1);
@@ -582,6 +584,12 @@ class StreamWriter {
             swept_ |= 1u << channel;
         }
         const bool song = e.noteId == kSongsController || e.noteId == kTakesController;
+        if (song)
+            pressHeld(node_.midiStage.noteSources, e, [&](auto&& held) SUPPLE_RT {
+                for (const auto& v : node_.midiHeld)
+                    if (v.high && !v.orphan && v.kind == MidiSlot::Kind::Timeline)
+                        held(v.input, v.channel, v.key);
+            });
         if (e.noteId == kSongsController) e.noteId = kPlayersController;  // its origin says it now
         emit(e, e.noteId, {}, song);
     }

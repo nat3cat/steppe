@@ -183,6 +183,95 @@ TEST_CASE("a following note's pressure goes to the key it sounds") {
         }
 }
 
+TEST_CASE("a held following note keeps its pressure where the harmony is edited under it") {
+    // It keeps its key, too. The note after it, of the same key, has its new one.
+    const auto song = [](const char* tonic, Where where, double rate) {
+        const auto point = [](const char* key, const char* scale) {
+            return model::ContextPoint{0, model::ContextType::Key, key, scale, {}};
+        };
+        Song made{.rate = rate, .where = where};
+        made.notes = {
+            {0, 6000, 0, 64, 100, 0}, {960, 5040, 0, 71, 90, 0}, {6000, 5000, 0, 64, 80, 0}};
+        for (int at = 0; at < 11000; at += 120)
+            for (const std::uint8_t key : {std::uint8_t(64), std::uint8_t(71)})
+                made.controls.push_back({at, Kind::PolyPressure, 0, key, at / 100 + key % 3});
+        model::EditTxn t(songSession(made), 2);
+        t.create(point(tonic, "minor"));
+        for (const auto& e : t.preview().takes)
+            t.modify<model::Take>(e.id, [&](model::Take& take) {
+                take.context = {point("C", "major")};
+                take.follow = model::ClipFollow::Key;
+            });
+        return requireValue(t.commit());
+    };
+    // With `clip`, the item is a clip that is launched as the song starts.
+    const auto launched = [](const model::Session& session) {
+        model::EditTxn t(session, session.version + 1);
+        const auto& item = *session.items.begin();
+        model::Clip clip;
+        clip.track = item.value->track;
+        clip.scene = t.create(model::Scene{"A", "", 0});
+        clip.length = item.value->length;
+        clip.takes = item.value->takes;
+        clip.activeTake = item.value->activeTake;
+        const model::Take& take = *session.takes.find(*clip.activeTake);
+        clip.context = take.context;
+        clip.follow = take.follow;
+        t.modify<model::Take>(*clip.activeTake, [](model::Take& x) {
+            x.context.clear();
+            x.follow = model::ClipFollow::None;
+        });
+        t.remove<model::Item>(item.id);
+        const Id made = t.create(clip);
+        return std::pair{requireValue(t.commit()),
+                         LaunchRequest{.track = clip.track, .clip = made}};
+    };
+    for (const bool clip : {false, true})
+        for (const Where where : {Where::Track, Where::Take, Where::Sent})
+            for (const double rate : {1.0, 1.25}) {
+                CAPTURE(clip);
+                CAPTURE(int(where));
+                CAPTURE(rate);
+                auto was = song("C", where, rate), is = song("E", where, rate);
+                std::optional<LaunchRequest> launch;
+                if (clip) {
+                    std::tie(was, launch) = launched(was);
+                    is = launched(is).first;
+                }
+                const auto offline = [&](const model::Session& session) {
+                    auto pool = makePool();
+                    OfflineSettings settings{.startSeconds = 0, .endSeconds = 5};
+                    if (launch) {
+                        LaunchLogEntry entry;
+                        entry.track = launch->track;
+                        entry.action = LaunchLogEntry::Action::Clip;
+                        entry.clip = launch->clip;
+                        settings.launches = {entry};
+                    }
+                    return requireValue(renderOffline(session, pool, settings));
+                };
+                const auto before = offline(was), after = offline(is);
+                for (const auto& options :
+                     {kInCallback, EngineOptions{.renderBlock = 64, .workers = 0}}) {
+                    INFO(std::string(nameOf(options)));
+                    Playing live(was, options, 64, 5 * 48000);
+                    if (launch)
+                        REQUIRE(live.engine.launch(std::span(&*launch, 1),
+                                                   model::LaunchQuantize::None));
+                    live.engine.play();
+                    live.run(48000);
+                    REQUIRE(live.engine.load(is));
+                    if (rate == 1.0) REQUIRE(live.engine.awaitPlan());
+                    live.run(4 * 48000 - 4800);
+                    const auto from = live.engine.outputLatency();
+                    const auto turn = std::int64_t(150000 / rate);
+                    live.heard(from + 72000, before, turn - 72000 - 100, 72000, 1);
+                    live.heard(from + turn + 100, after, 60000, turn + 100, 1);
+                    CHECK(before.audio.channels[0][100000] != after.audio.channels[0][100000]);
+                }
+            }
+}
+
 TEST_CASE("a launched following clip's pressures go where its notes do") {
     using namespace clip_player_test;
     Project p;

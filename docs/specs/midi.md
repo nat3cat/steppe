@@ -40,9 +40,10 @@ and ends at that frame: it keeps its order. All-notes-off ends what sounded befo
 **A key's pressure belongs to a note:** the last one of its key that has begun by then. One written where a note starts
 is sent after that start, since an instrument has no use for the pressure of a key that isn't down. Where the note
 sounds another key than written, because its take [follows](launcher.md#following-the-harmony), the pressure goes there
-too, and one without a note is left out. `midi.edit` takes it along with a note it moves. What is played live
-goes by its order, and where a recording or a MIDI file has a pressure, the end of its note and the next note of the key
-within one tick, the pressure moves a tick ahead of that note.
+too, also after an edit of the harmony, under which a held note keeps its key. One without a note is left out.
+`midi.edit` takes it along with a note it moves. What is played live goes by its order, and where a recording or a MIDI
+file has a pressure, the end of its note and the next note of the key within one tick, the pressure moves a tick ahead
+of that note.
 
 **When a track stops hearing its device** (disarmed, no longer monitored, another device or channel), only that device's
 notes end. What items and sends play goes on.

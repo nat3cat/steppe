@@ -19,7 +19,8 @@
 
 namespace supple::engine::detail {
 
-// A clip's or item's controller, pressure, program or bend as a MIDI event.
+// A clip's or item's controller, pressure, program or bend as a MIDI event. The event's own `key`
+// is the one that a key's pressure is written for (pressHeld).
 host::Event controlEvent(const midi::Control& c);
 // And back: the bytes of a channel's message that isn't a note's, on tick 0.
 midi::Control controlOf(const std::uint8_t (&bytes)[3]);
@@ -69,6 +70,27 @@ struct NoteSource {
     }
     auto address() const { return std::tuple_cat(addressWithoutOrdinal(), std::tuple{ordinal}); }
 };
+
+inline bool isKeyPressure(const host::Event& e) SUPPLE_RT {
+    return e.kind == host::Event::Kind::Midi && (e.midi[0] & 0xf0) == 0xa0;
+}
+// A held note keeps its key when the harmony is edited under it (ADR-0098), while its pressures are
+// compiled for the key that it would have now. Gives `e`, one of the song's own, the key that the
+// note of its written key has, unless such a note sounds where it goes already.
+// `each(held)`: held(compiled id, channel, key) for all of the song's notes that are held.
+template <class Each>
+void pressHeld(std::span<const NoteSource> notes, host::Event& e, Each&& each) SUPPLE_RT {
+    if (!isKeyPressure(e)) return;
+    int key = -1;
+    each([&](std::int32_t id, int channel, int sounds) SUPPLE_RT {
+        if (id < 0 || static_cast<std::size_t>(id) >= notes.size() || channel != (e.midi[0] & 15))
+            return;
+        const NoteSource& note = notes[static_cast<std::size_t>(id)];
+        if (note.origin.addressKey(note.key) == e.key && key != e.midi[1]) key = sounds;
+    });
+    if (key >= 0) e.midi[1] = static_cast<std::uint8_t>(key);
+}
+
 struct HeldVoice {
     std::int32_t noteId = -1;
     std::int16_t port = 0, channel = 0, key = 0;

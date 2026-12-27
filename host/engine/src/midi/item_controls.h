@@ -140,6 +140,7 @@ struct PlayedControl {
     Moves moves = Moves::Own;
     bool withOnset = false;  // TimedEvent's
     double beat = 0;         // of a clip's, where in its period
+    std::int16_t key = -1;   // a pressure's, as it is written: `control` has the key that sounds
 };
 // Puts them in order, and leaves out what the edges of items that meet needn't do: letting go of
 // what another item has moved since or moves just there, and setting what is set already. So the

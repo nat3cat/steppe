@@ -48,6 +48,7 @@ host::Event controlEvent(const midi::Control& c) {
             ev.midi[0] = static_cast<std::uint8_t>(0xa0 | ch);
             ev.midi[1] = b7(c.number);
             ev.midi[2] = b7(c.value);
+            ev.key = c.number;
             break;
         case midi::ControlKind::PitchBend: {
             const std::int32_t v = std::clamp(c.value, -8192, 8191) + 8192;
@@ -226,6 +227,7 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
                           }
                           PlayedControl played{at, c, id.n, moves, moves == Moves::OnNotes};
                           if (c.kind == midi::ControlKind::PolyPressure) {
+                              played.key = c.number;
                               if (const auto note = struck.at(c.channel, c.number, beat)) {
                                   played.control.number =
                                       static_cast<std::uint8_t>(out[*note].event.key);
@@ -250,6 +252,7 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
         TimedEvent ev;
         ev.sample = c.at;
         ev.event = controlEvent(c.control);
+        if (c.key >= 0) ev.event.key = c.key;
         ev.origin.item = c.item;
         ev.withOnset = c.withOnset;
         out.push_back(ev);

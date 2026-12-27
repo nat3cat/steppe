@@ -22,8 +22,9 @@ class InputNotes {
   public:
     // `chasing`: the stream's, which hears what the block gets.
     InputNotes(Stage& stage, ChaseState& chasing) SUPPLE_RT;
-    // `e` into the block; past its room it is dropped and counted.
-    void add(const host::Event& e) SUPPLE_RT;
+    // `e` into the block; past its room it is dropped and counted. A pressure goes to the key that
+    // its note has.
+    void add(host::Event e) SUPPLE_RT;
     // `e`, which is in the block already.
     void follow(const host::Event& e) SUPPLE_RT;
     // Ends every held note at frame `at`.
