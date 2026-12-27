@@ -112,8 +112,9 @@ What the song clocks goes back to its first step (`Schedule::rewind`), and plays
 
 - That is a module with inputs named `Clock` and `Reset` and no audio output, if a cable brings the Clock something that
   the Transport module drives, or if it has no cable and the module counts the song's steps with a `StepClock`.
-- Its Reset is raised in a frame of its own before the song goes on, so what was recorded into it stays. One whose Reset
-  plays at once is restarted instead.
+- Its Reset is raised in a frame of its own before the song goes on, so what was recorded into it stays. The Reset has no
+  cable in that frame (`connected()` is false), which tells it from one that is asked for: the Arpeggio's lets go of what is
+  latched, and this one doesn't. One whose Reset plays at once is restarted instead.
 - Its gates close at once. Its other outputs stay where they are until its first step, so nothing that still rings changes
   pitch.
 - One without a Reset, or with an audio output, goes on from the step it is at. One that reads its place in the song is

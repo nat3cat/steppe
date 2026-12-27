@@ -906,6 +906,72 @@ TEST_CASE("rack: a rewind keeps what was played into a module" * doctest::descri
     }
 }
 
+TEST_CASE("rack: a rewind keeps the keys that an arpeggio has latched" *
+          doctest::description("rt")) {
+    // A Reset by a cable lets go of those that are up.
+    for (const bool clocked : {true, false})
+        for (const bool asked : {false, true}) {
+            CAPTURE(clocked);
+            CAPTURE(asked);
+            const Instance::Setup setup;
+            std::vector<std::unique_ptr<Instance>> modules;
+            modules.push_back(host::make(host::transportType(), setup));
+            modules.push_back(host::make(host::notesType(), setup));
+            modules.push_back(Instance::make(
+                ModuleType::fromCode(std::shared_ptr<const sd::Code>(&test::stock("arpeggio"),
+                                                                     [](const sd::Code*) {}),
+                                     Origin::Stock),
+                setup));
+            modules[0]->setParam(0, 4);  // sixteenths
+            const ModuleType& arpeggio = modules[2]->type();
+            modules[2]->setParam(arpeggio.param("latch"), 1);
+            Patch p;
+            for (std::size_t m = 0; m < modules.size(); ++m)
+                p.modules.push_back(
+                    {static_cast<std::uint32_t>(m + 1), modules[m].get(), false, {}});
+            p.cables = {{1, 0, 2, false, arpeggio.input("chord"), 1.0},
+                        {1, 1, 2, false, arpeggio.input("active"), 1.0},
+                        {1, 6, 2, false, arpeggio.input("reset"), 1.0}};
+            if (clocked) p.cables.push_back({0, 4, 2, false, arpeggio.input("clock"), 1.0});
+            std::string error;
+            auto schedule = Schedule::build(p, &error);
+            REQUIRE_MESSAGE(schedule, error);
+            FixedClock clock;
+            clock.t.playing = true;
+            clock.t.tempo = 120;
+            auto* notes = static_cast<host::Notes*>(modules[1]->host());
+            std::int64_t at = 0;
+            bool high = false;
+            const auto steps = [&](int frames) {
+                int rises = 0;
+                for (int done = 0; done < frames; done += kGrid, at += kGrid) {
+                    schedule->process(at, kGrid, clock);
+                    notes->bind({});
+                    const double* gate = schedule->output(2, arpeggio.output("gate"));
+                    for (int i = 0; i < kGrid; ++i) {
+                        rises += gate[i] >= 0.5 && !high;
+                        high = gate[i] >= 0.5;
+                    }
+                }
+                return rises;
+            };
+            const std::vector<host::MidiEvent> on = {{0, 0x90, 60, 100, true, 1},
+                                                     {0, 0x90, 64, 100, true, 1}},
+                                               off = {{0, 0x80, 60, 0, true, 1},
+                                                      {0, 0x80, 64, 0, true, 1}},
+                                               wheel = {{0, 0xB0, 1, 127, true, 1}};
+            notes->bind(on);
+            steps(3200);
+            notes->bind(off);
+            CHECK(steps(24000) == 4);
+            schedule->rewind();
+            at = 96000;
+            CHECK(steps(24000) == 4);
+            if (asked) notes->bind(wheel);  // the Reset's cable
+            CHECK(steps(24000) == (asked ? 0 : 4));
+        }
+}
+
 TEST_CASE("rack: a rewind leaves alone what the song does not clock" * doctest::description("rt")) {
     TimeRig rig;
     auto* notes = static_cast<host::Notes*>(rig.modules[TimeRig::kNotes]->host());

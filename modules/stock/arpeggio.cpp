@@ -145,7 +145,10 @@ struct Arpeggio : Module {
             bool pressed = false;
             for (int c = 0; c < n; ++c)
                 if (held[c].rose(active[c][i])) pressed = true;
-            if ((remember && (pressed || first || !latched)) || (tick && !remember)) collect(i);
+            // (Where the song stops or jumps the rack raises Reset without a cable. The first step
+            // is next then, but who latched the chord has not let go of it.)
+            const bool cleared = first && reset.connected();
+            if ((remember && (pressed || cleared || !latched)) || (tick && !remember)) collect(i);
             latched = remember;
             bool gap = false;
             if (tick && count > 0) {

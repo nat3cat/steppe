@@ -558,12 +558,11 @@ void Schedule::run(ModulePlan& m, int f0, int n, const HostContext& ctx,
         width = std::max(width, ch);
     }
     if (reset) {
-        const auto stand = [&](int input, const double* level) SUPPLE_RT {
-            script::Input& port = in.inputMember(input);
-            sd::PortBinding::bindInput(port, level, zero_.data(), 0, port.channels(), n);
-        };
-        stand(m.clock, zero_.data());
-        stand(m.reset, reset);
+        script::Input& clock = in.inputMember(m.clock);
+        sd::PortBinding::bindInput(clock, zero_.data(), zero_.data(), 0, clock.channels(), n);
+        // Without a cable, as none asks for it: a module whose Reset also clears what was played
+        // into it can tell the two apart.
+        sd::PortBinding::bindInput(in.inputMember(m.reset), reset, zero_.data(), 0, 0, n);
     }
     // A reused instance can enter a schedule without its old cables.
     // Otherwise leave ordinary, uncabled blocks entirely on their base values.
