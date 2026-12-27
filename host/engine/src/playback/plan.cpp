@@ -785,6 +785,11 @@ void carryTakes(Node& n, Plan& from, Node& old, NodeClass fromClass) SUPPLE_RT {
 void carryMix(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT { carryMix(from, to, cls, cls); }
 
 void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
+    for (const bool live : {false, true})
+        if (inClass(toClass, live)) {
+            const bool was = inClass(fromClass, live) ? live : !live;
+            to.stood[live ? 1 : 0] = from.stood[was ? 1 : 0];
+        }
     for (Node& n : to.nodes) {
         if (!inClass(toClass, n.live)) continue;
         // Only what this executor processed (the other one writes the rest).

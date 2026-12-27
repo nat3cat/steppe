@@ -619,6 +619,12 @@ struct Plan {
     std::unique_ptr<MixSlots> mix = std::make_unique<MixSlots>();
     double startSeconds = 0.0;
     Silenced silenced;
+    // The frames processed since the song stands, by the renderer and by the callback's live nodes,
+    // each written by its own executor.
+    std::array<std::int64_t, 2> stood{};
+    SongClock songAt(std::int64_t pos, bool playing, bool live) const SUPPLE_RT {
+        return {pos, playing, stood[live ? 1 : 0]};
+    }
     std::int64_t outputLatency = 0;
     // At unity: how far past the frames it has processed an executor may already
     // have followed the loop, for the chains that run ahead of the song.

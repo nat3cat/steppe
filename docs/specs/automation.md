@@ -129,7 +129,7 @@ position, as after a locate, finds its place by bisection.
   (`kAutomationStep`) inside a segment that moves, when the value differs from the last one sent. The grid is
   the song's, not the block's. Stock plug-ins take normalized values, others plain ones.
 - **While the transport stands, every curve stands** at the playhead (`SongClock`). Blocks go on, and so does what
-  modulation adds.
+  modulation adds: its grid runs on through them, whatever their size.
 - **A step on the first sample of a run takes the last value at that sample**, like a step anywhere else.
 - **An automation item cuts a segment, it does not reshape it.** Outside the item the original curve plays,
   over its original length.

@@ -74,12 +74,14 @@ struct Curve {
 };
 
 // Where the song is in a block: what a curve is read at. While the transport stands the blocks go
-// on and the song does not, so every frame of theirs is at the playhead. `pos` is the first frame's
-// place on the grid of what is sent at intervals, which runs through a block all the same.
+// on and the song does not, so every frame of theirs is at the playhead. `grid` is the first
+// frame's place on the grid of what is sent at intervals: modulation goes on, so that does too, by
+// the frames that were processed since the song stands (Plan::stood).
 struct SongClock {
-    std::int64_t pos = 0, playhead = 0;
+    std::int64_t pos = 0, playhead = 0, grid = 0;
     bool playing = true;
-    SongClock(std::int64_t at, bool plays = true) : pos(at), playhead(at), playing(plays) {}
+    SongClock(std::int64_t at, bool plays = true, std::int64_t stood = 0)
+        : pos(at), playhead(at), grid(plays ? at : at + stood), playing(plays) {}
     std::int64_t at(std::uint32_t frame) const SUPPLE_RT {
         return playing ? pos + static_cast<std::int64_t>(frame) : playhead;
     }
@@ -87,6 +89,7 @@ struct SongClock {
     SongClock after(std::uint32_t frames) const SUPPLE_RT {
         SongClock part = *this;
         part.pos += frames;
+        part.grid += frames;
         return part;
     }
 };

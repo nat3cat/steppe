@@ -320,11 +320,11 @@ void sendFader(Node& node, Edge& e, SongClock song, std::uint32_t n,
 // (delivered one interval early), and each frame's offset is linear between
 // the interval's start and end. A rack the other executor still owns holds:
 // the end stays.
-void fillMixMods(Plan& p, Node& node, std::int64_t pos, std::uint32_t n,
+void fillMixMods(Plan& p, Node& node, std::int64_t grid, std::uint32_t n,
                  std::int64_t origin) SUPPLE_RT {
     if (node.mixMods.empty()) return;
     const auto phase = static_cast<std::uint32_t>(
-        ((pos % kAutomationStep + origin % kAutomationStep) % kAutomationStep + kAutomationStep) %
+        ((grid % kAutomationStep + origin % kAutomationStep) % kAutomationStep + kAutomationStep) %
         kAutomationStep);
     for (Node::MixMod& mm : node.mixMods)
         for (std::uint32_t i = 0; i < n; ++i) {
@@ -352,14 +352,15 @@ void fillMixMods(Plan& p, Node& node, std::int64_t pos, std::uint32_t n,
 class NodeBlock {
   public:
     NodeBlock(Plan& plan, Node& n_, std::int64_t at, std::uint32_t frames, const host::Transport& t,
-              const void* owner, const LoopRange* l) SUPPLE_RT : p(plan),
-                                                                 node(n_),
-                                                                 pos(at),
-                                                                 song(at, t.playing),
-                                                                 n(frames),
-                                                                 transport(t),
-                                                                 self(owner),
-                                                                 loop(l) {}
+              const void* owner, const LoopRange* l) SUPPLE_RT
+        : p(plan),
+          node(n_),
+          pos(at),
+          song(plan.songAt(at, t.playing, n_.live)),
+          n(frames),
+          transport(t),
+          self(owner),
+          loop(l) {}
 
     // False on a plug-in or a source that failed offline.
     bool run() SUPPLE_RT;
@@ -413,7 +414,7 @@ void NodeBlock::modulationIn() SUPPLE_RT {
             me.modOut * rack::host::kModOutInputs + me.input)];
         me.delay.process(source.data(), me.values.data(), n);
     }
-    fillMixMods(p, node, pos, n, time::samplesAt(p.startSeconds, p.rate));
+    fillMixMods(p, node, song.grid, n, time::samplesAt(p.startSeconds, p.rate));
 }
 
 // The inputs in their fixed order, each through its compensation delay.
@@ -767,7 +768,7 @@ void NodeBlock::playNoteTarget() SUPPLE_RT {
 void NodeBlock::automate(Stage& st) SUPPLE_RT {
     automateStage(st, song, n, time::samplesAt(p.startSeconds, p.rate), &p, nullptr,
                   &node.midiSortScratch);
-    modulateStage(p, st, pos, n, time::samplesAt(p.startSeconds, p.rate), self,
+    modulateStage(p, st, song.grid, n, time::samplesAt(p.startSeconds, p.rate), self,
                   &node.midiSortScratch);
 }
 
@@ -910,6 +911,19 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
     return block.run();
 }
 
+namespace {
+
+// After a block of the nodes of `cls`.
+void countStanding(Plan& p, NodeClass cls, std::uint32_t n, bool playing) SUPPLE_RT {
+    for (const bool live : {false, true})
+        if (inClass(cls, live)) {
+            auto& stood = p.stood[live ? 1 : 0];
+            stood = playing ? 0 : stood + n;
+        }
+}
+
+}  // namespace
+
 bool processBlock(Plan& p, std::int64_t pos, std::uint32_t n, bool playing,
                   const LoopRange* loop) SUPPLE_RT {
     const ReadSection reading(p.streams.reader.get());
@@ -919,6 +933,7 @@ bool processBlock(Plan& p, std::int64_t pos, std::uint32_t n, bool playing,
     transport.playing = playing;
     for (std::size_t i = 0; i < p.nodes.size(); ++i)
         if (!processNode(p, i, pos, n, transport, nullptr, loop)) return false;
+    countStanding(p, NodeClass::All, n, playing);
     return true;
 }
 
@@ -958,6 +973,7 @@ bool processCallbackBlock(LiveWorkers* workers, Plan& p, std::int64_t pos, std::
         workers->run(graph, &runNode, &run);
     else
         for (std::uint32_t i = 0; i < graph.size(); ++i) runNode(&run, i);
+    countStanding(p, split ? NodeClass::Live : NodeClass::All, n, playing);
     return run.ok.load(std::memory_order_relaxed);
 }
 
@@ -972,10 +988,12 @@ bool processRendererBlock(Workers* workers, Plan& p, std::int64_t pos, std::uint
         bool ok = true;
         for (std::size_t i : p.rendererNodes)
             ok = processNode(p, i, pos, n, transport, self, loop) && ok;
+        countStanding(p, NodeClass::Rendered, n, playing);
         return ok;
     }
     BlockRun run{&p, pos, n, &transport, &p.rendererNodes, self, loop};
     workers->run(*p.rendererGraph, &runNode, &run);
+    countStanding(p, NodeClass::Rendered, n, playing);
     return run.ok.load(std::memory_order_relaxed);
 }
 

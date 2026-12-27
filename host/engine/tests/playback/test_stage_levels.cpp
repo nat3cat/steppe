@@ -252,6 +252,55 @@ TEST_CASE("levels: while the transport stands, every curve stands where the play
             }
 }
 
+TEST_CASE("levels: modulation goes on evenly while the transport stands, in any block size" *
+          doctest::description("rt")) {
+    // An LFO that runs whatever the transport does, into each kind of target of a strip that is
+    // monitored. It is read every 32 frames, also where blocks are shorter or end in between.
+    const model::FxInstance effect = gain(0);
+    const Monitored m(&effect);
+    const auto moved = [&](Id target, const char* param, double depth, bool drawn = false) {
+        return with(m.s, [&](model::EditTxn& t) {
+            using engine_fixture::addModule;
+            const Id rack = t.create(model::Rack{engine_fixture::addChannel(t), ""});
+            const Id lfo = addModule(t, rack, "com.suppleaudio.rack.lfo");
+            t.modify<model::RackModule>(lfo, [](model::RackModule& x) {
+                x.params = json::parse(R"({"rate": 5})").value();
+            });
+            const Id out = addModule(t, rack, model::kModOutModule);
+            t.create(model::Cable{{lfo, "out"}, {out, "in_1"}, std::nullopt, ""});
+            if (drawn) draw(t, target, param, {{0, 0}, {2, 0}});
+            model::Modulation route;
+            route.source = {out, "in_1"};
+            route.target = {target, param};
+            route.depth = depth;
+            t.create(route);
+        });
+    };
+    struct Case {
+        const char* what;
+        model::Session session;
+    };
+    for (const Case& x : {Case{"level", moved(m.track, "volume", -12)},
+                          Case{"the plug-in's parameter", moved(m.fx, "gain", -.5)},
+                          Case{"the plug-in's parameter, drawn", moved(m.fx, "gain", -.5, true)}})
+        for (const EngineOptions& options : kEngines) {
+            CAPTURE(std::string(x.what));
+            CAPTURE(options.anticipative);
+            const auto play = [&](std::uint32_t block) {
+                Heard h{options, block, 24000};
+                h.load(x.session);
+                h.run(24000);
+                return h.finish();
+            };
+            const auto even = play(64);
+            CHECK(largestDifference(even[0], 2400, 23000) > .2);  // it is heard
+            for (const std::uint32_t block : {16u, 24u, 100u, 333u}) {
+                CAPTURE(block);
+                CHECK(maxDiff(play(block)[0], 0, even[0], 23000) < 1e-6);
+            }
+        }
+}
+
 TEST_CASE("levels: a take's effect starts every pass as it started the first" *
           doctest::description("rt")) {
     // An item that a loop comes back to: its effect goes from dry to wet, or in and out of its
