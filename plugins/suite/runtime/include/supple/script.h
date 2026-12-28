@@ -907,6 +907,8 @@ struct Info {
     int voices = 0;               // an instrument's voice pool, for hosts that ask
     int latency = 0;              // samples, reported to the host
     int tail = 0;                 // samples of output after the input stops; -1 forever
+    // Old patches may still name these parameters. Never reuse their keys.
+    std::initializer_list<const char*> retiredKeys = {};
 };
 
 // Plain read-only views of one channel of audio.

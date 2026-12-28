@@ -6,7 +6,8 @@
 #include <supple/script.h>
 
 struct OnceTable : Effect {
-    static constexpr Info info = {.name = "Once", .id = "com.example.once-table"};
+    static constexpr Info info = {
+        .name = "Once", .id = "com.example.once-table", .retiredKeys = {"table_size", "normalize"}};
     Buffer<double> table;
     double norm = 0.0;
 

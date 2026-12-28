@@ -138,6 +138,9 @@ std::string meaningProblems(const Definition& d, const Meaning& m) {
                     "choice nor a range of a number above it");
         }
     }
+    for (const auto& key : m.retiredKeys)
+        if (!keyValid(key) || key.find('.') != std::string::npos || !keys.insert(key).second)
+            add("retired parameter key '" + key + "' is malformed, repeated or still in use");
     std::set<std::string> propertyKeys;
     for (const PropertyMeaning& pm : m.properties)
         if (!keyValid(pm.key) || pm.key.find('.') != std::string::npos ||

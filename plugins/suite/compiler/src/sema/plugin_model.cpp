@@ -163,6 +163,11 @@ void Sema::extractParams(std::set<std::string>& keys) {
                       std::to_string(pm.id),
                   "give one an explicit id: .withId(n)");
     }
+    for (const auto& key : p.info.retiredKeys)
+        if (!keys.insert(key).second)
+            error(p.decl->loc, "script.plugin.info",
+                  "retired parameter key '" + key + "' is repeated or still in use",
+                  "list each retired key once and give new parameters their own keys");
     resolveActivity();
 }
 
@@ -575,7 +580,8 @@ class InfoReader {
                                {"outputs", &R::outputs},
                                {"voices", &R::number, nullptr, &InfoModel::voices},
                                {"latency", &R::number, nullptr, &InfoModel::latency},
-                               {"tail", &R::number, nullptr, &InfoModel::tail}});
+                               {"tail", &R::number, nullptr, &InfoModel::tail},
+                               {"retiredKeys", &R::retiredKeys}});
             return m;
         }();
         return members;
@@ -677,6 +683,16 @@ class InfoReader {
         if (info_.outputs.size() > 8)
             sema_.error(loc_, code_, "at most eight extra outputs",
                         "keep eight; mix the rest into the main output");
+    }
+    void retiredKeys(const Constant& v, const Member&) {
+        if (v.kind != Constant::Kind::List)
+            return refuse(" is a list of parameter keys", " = {\"old_gain\"}");
+        for (const Constant& c : v.list) {
+            if (c.kind != Constant::Kind::String || !validKey(c.stringValue) ||
+                c.stringValue.find('.') != std::string::npos)
+                return refuse(" lists parameter keys in lower snake case", " = {\"old_gain\"}");
+            info_.retiredKeys.push_back(c.stringValue);
+        }
     }
 
     Sema& sema_;

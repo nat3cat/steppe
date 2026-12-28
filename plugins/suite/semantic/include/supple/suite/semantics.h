@@ -99,6 +99,7 @@ struct Meaning {
     // them as its "routes" member, never among its properties.
     std::vector<SourceMeaning> sources;
     int routes = -1;
+    std::vector<std::string> retiredKeys;  // accepted only when reading old patch parameters
     bool operator==(const Meaning&) const = default;
 };
 

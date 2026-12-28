@@ -397,6 +397,46 @@ TEST_CASE("a patch of another major version is refused, saying which side is beh
     }
 }
 
+TEST_CASE("retired keys are accepted on read and disappear from the patch and schema") {
+    const auto d = fixture(true, [](Meaning& m) { m.retiredKeys = {"old_gain", "old_mode"}; });
+    const PatchCodec codec(*d);
+    REQUIRE(meaningProblems(*d, codec.meaning()).empty());
+    state::Snapshot s(*d);
+    Envelope env;
+    std::vector<Error> errors;
+    const auto old = parsed(R"({"schema":"supple.fixture-patch/1.0",
+        "params":{"old_gain":-6,"gain":3,"old_mode":true}})");
+    REQUIRE(codec.apply(old, false, s, env, errors));
+    const auto saved = codec.patch(s, env, false);
+    CHECK(saved.find("params")->find("gain")->asDouble() == doctest::Approx(3.0));
+
+    // A reader with no retired keys sees the same schema and can open the result.
+    const auto plain = fixture();
+    const PatchCodec strict(*plain);
+    CHECK(codec.schemaDocument() == strict.schemaDocument());
+    state::Snapshot copy(*plain);
+    CHECK_FALSE(strict.apply(old, false, copy, env, errors));
+    REQUIRE(strict.apply(saved, false, copy, env, errors));
+    CHECK(strict.patch(copy, env, false) == saved);
+
+    const auto typo = parsed(R"({"params":{"old_gain":1,"gain":4,"old_mod":false}})");
+    CHECK_FALSE(codec.apply(typo, true, s, env, errors));
+    REQUIRE(errors.size() == 1);
+    CHECK(errors.front().code == "params.unknown_key");
+    CHECK(errors.front().path == "/params/old_mod");
+    CHECK(codec.patch(s, env, false) == saved);
+}
+
+TEST_CASE("a native definition cannot retire a malformed, repeated or live key") {
+    const auto d = fixture();
+    Meaning m = meaningOf(*d);
+    for (const char* key : {"", "badName", "a.b", "old_gain", "gain"}) {
+        CAPTURE(key);
+        m.retiredKeys = {"old_gain", key};
+        CHECK_FALSE(meaningProblems(*d, m).empty());
+    }
+}
+
 TEST_CASE("a saved patch restores leniently and frames round trip") {
     const auto d = fixture();
     const PatchCodec codec(*d);
@@ -519,6 +559,7 @@ std::shared_ptr<const Definition> routed() {
     m.params[2].routable = Routable::Global;
     m.sources = {{"lfo", "LFO", "A wobble.", true, true}, {"macro", "Macro", "", false, false}};
     m.routes = 0;
+    m.retiredKeys = {"old_gain"};
     return std::make_shared<SemanticDefinition>(info, params(), properties(), m);
 }
 
@@ -578,6 +619,7 @@ TEST_CASE("a route that cannot be says which part is wrong and what would do") {
     CHECK(refused(R"({"lfo": 1})") == "routes.key /routes/lfo");
     CHECK(refused(R"({"lfx>cutoff": 1})") == "routes.source /routes/lfx>cutoff");
     CHECK(refused(R"({"lfo>cutof": 1})") == "routes.destination /routes/lfo>cutof");
+    CHECK(refused(R"({"lfo>old_gain": 1})") == "routes.destination /routes/lfo>old_gain");
     CHECK(refused(R"({"lfo>mode": 1})") == "routes.destination /routes/lfo>mode");
     CHECK(refused(R"({"lfo>cutoff": "+2 dB"})") == "routes.unit /routes/lfo>cutoff");
     CHECK(refused(R"({"lfo>cutoff": {"via": "macro"}})") == "routes.amount /routes/lfo>cutoff");

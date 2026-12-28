@@ -216,6 +216,7 @@ struct InfoModel {
     bool sidechain = false;
     std::vector<std::string> outputs;
     int voices = 0, latency = 0, tail = 0;
+    std::vector<std::string> retiredKeys;
     bool operator==(const InfoModel&) const = default;
 };
 

@@ -295,6 +295,7 @@ inline InfoModel model(const Info& i) {
     m.voices = i.voices;
     m.latency = i.latency;
     m.tail = i.tail;
+    for (const char* key : i.retiredKeys) m.retiredKeys.emplace_back(key ? key : "");
     return m;
 }
 inline InfoModel model(const ModuleInfo& i) {

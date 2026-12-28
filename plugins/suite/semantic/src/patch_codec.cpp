@@ -363,6 +363,9 @@ bool PatchCodec::readParam(const json::Member& m, const state::Snapshot& current
     const std::string path = json::pointerJoin("/params", m.key);
     for (index = 0; index < meaning_.params.size() && meaning_.params[index].key != m.key;) ++index;
     if (index == meaning_.params.size()) {
+        // Retired keys have no value to set and no place in the next patch.
+        if (std::ranges::find(meaning_.retiredKeys, m.key) != meaning_.retiredKeys.end())
+            return false;
         std::vector<std::string> keys;
         for (const ParamMeaning& pm : meaning_.params) keys.push_back(pm.key);
         errors.push_back({"params.unknown_key", "this plugin has no parameter '" + m.key + "'",
