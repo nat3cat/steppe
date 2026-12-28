@@ -55,8 +55,9 @@ refuses to finish when:
 
 The smoke test runs the installed app in an isolated user profile. It takes a
 GUI snapshot, finds the stock plug-ins and renders a factory recording through
-Cornice on the master. It also plays a saved session with two private readers
-and creates and exports a playable instrument. While the app is closed the
+[Cornice](cornice.md) on the master. It checks the one-sample delay and the
+peak at full Drive. It also plays a saved session with two private readers and
+creates and exports a playable instrument. While the app is closed the
 [MCP proxy](command-bus.md#mcp) lists its tools and a call gives the command
 to open the installed app.
 

@@ -131,9 +131,11 @@ def main():
                 patch={"properties": {"source": "factory:firn.flac"}})
         in_song("item.add", save=True, track=track, position=0, notation="1: C4:w")
         in_song("fx.add", save=True, track="tr_0", plugin=product["vendor_id"] + ".cornice",
-                patch={"params": {"drive": 22}})
+                patch={"params": {"drive": 30}})
         master = in_song("render.mix", start_beat=0, end_beat=1, tail_s=0, job=False)
-        assert -1.5 < master["peak_dbfs"] <= -1 and not master.get("warnings"), master
+        # Even at full Drive the crest of this note rounds off below the ceiling.
+        assert master["output_latency"] == 1 and not master.get("warnings"), master
+        assert -1.45 < master["peak_dbfs"] < -1.2, master
         # Load a saved instrument and filter by permanent ID from another
         # process. The private folder is never an explicit scan path here.
         project = user / "session.json"
