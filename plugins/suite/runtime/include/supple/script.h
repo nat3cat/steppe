@@ -908,7 +908,8 @@ struct Info {
     int latency = 0;              // samples, reported to the host
     int tail = 0;                 // samples of output after the input stops; -1 forever
     // Old patches may still name these parameters. Never reuse their keys.
-    std::initializer_list<const char*> retiredKeys = {};
+    // MSVC rejects = {} for an initializer_list member (C2797).
+    std::initializer_list<const char*> retiredKeys = std::initializer_list<const char*>();
 };
 
 // Plain read-only views of one channel of audio.
