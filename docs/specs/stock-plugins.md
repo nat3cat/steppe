@@ -15,7 +15,7 @@ test one. Plug-ins with retired IDs live in [session readers](session-readers.md
 | [Ibis](ibis.md) | Gate, expander, ducking and transient shaping | Teach the key the difference between a drum hit and spill. |
 | [Scree](scree.md) | Spectral attenuation and de-essing | Paint where to listen for a ring, sibilant or masking signal. |
 | [Kestrel](kestrel.md) | Limiting | Set the output ceiling and link the two releases. |
-| [Cornice](cornice.md) | Mastering soft clipper | Play through the bend with zero latency. Press L to try shaping both sides of a peak. |
+| [Cornice](cornice.md) | Mastering soft clipper | Round short peaks and colour sustained notes. Drag the joint to soften the attack. |
 | [Meridian](meridian.md) | Loudness, spectrum and stereo comparison | Pin a mix and compare it with a second pass. |
 | [Wren](wren.md) | Strobe tuner and reference tone | Watch the upper partials of a piano string move past the fundamental. |
 

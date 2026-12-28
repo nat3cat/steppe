@@ -5,15 +5,26 @@
 // can add up at a later cut, even when the short meters are well below
 // the ceiling. Track that component on both sides of the bend.
 struct BandEdge {
-    static constexpr double pole = 0.95;
+    static constexpr double pole = 0.98;
+    static constexpr double longPole = 0.9995;
     double input = 0.0, output = 0.0, previous = 0.0, depth = 0.0;
     double scale = 1.0, exposure = 0.0;
 
-    double shape(double point, double sample, double turn, double coefficient) {
+    double shape(double point, double sample, double turn, double coefficient, double distant,
+                 double tonal) {
         input = point - pole * input;
         const double next = sample - pole * output;
-        const double strength = max(abs(input), 0.9 * abs(next));
-        const double demand = clamp((strength - 2.4) / 1.35, 0.0, 1.0);
+        // A quiet alternating component under a second note can reinforce
+        // a crest far back in time. A resolved tone already budgets for
+        // that sum over its whole cycle.
+        const double remote = (0.9 - 0.55 * tonal) * abs(distant);
+        const double strength = max(remote, max(abs(input), 0.9 * abs(next)));
+        if (strength < 2.8 && turn == 0.0 && depth == 0.0 && exposure == 0.0) {
+            previous = sample;
+            scale = 1.0;
+            return sample;
+        }
+        const double demand = clamp((strength - 2.8) / 0.95, 0.0, 1.0);
         // Hold across the troughs of a slowly beating carrier. A two-tap
         // average puts a zero at Nyquist and leaves DC alone. Approach it
         // without reaching it, so alternating samples still have a voice.

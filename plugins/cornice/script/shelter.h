@@ -131,6 +131,7 @@ struct ShelterBank {
 };
 
 struct Shelter {
+    Cycle cycle;
     Array<double, 12> safe;
     Array<double, shelterTaps> past;
     Array<double, 48> recent;
@@ -147,12 +148,17 @@ struct Shelter {
     // ending in silence. Keep only the history and the starting level
     // until a new proposal needs the sums and the continuation.
     void defer(double x, bool taper) {
+        cycle.span = 0;
         release = taper ? x : 0.0;
         deferred = min(deferred + 1, 48);
         remember(x);
     }
 
     void resume() {
+        if (cycle.span == Cycle::history) {
+            cycle.finish(safe);
+            return;
+        }
         const Array<double, 12> fade = {0.9829629131445341,  0.9330127018922193,
                                         0.8535533905932737,  0.75,
                                         0.6294095225512604,  0.5,
@@ -187,22 +193,25 @@ struct Shelter {
     // Each new sample moves every point one group nearer completion.
     // Once even full-scale future samples cannot reach a bound, drop it.
     // The indices stay in ascending order so the shift is safe in place.
+    // Write the next slot unconditionally. A point that misses its
+    // threshold leaves the slot free for its successor.
     void advance(double x, const ShelterBank& bank) {
         int size = 0;
         for (int j = 0; j < count; ++j) {
             const int i = older[j] - 16;
             if (i >= 0) {
                 const double y = past[i + 16] + x * bank.taps[i + 16];
-                if (abs(y) > bank.threshold[i]) {
-                    older[size++] = i;
-                    past[i] = y;
-                }
+                older[size] = i;
+                past[i] = y;
+                size += abs(y) > bank.threshold[i] ? 1 : 0;
             }
         }
         for (int i = shelterStart - 16; i < shelterTaps - 16; ++i)
             past[i] = past[i + 16] + x * bank.taps[i + 16];
-        for (int i = shelterStart - 16; i < shelterStart; ++i)
-            if (abs(past[i]) > bank.threshold[i]) older[size++] = i;
+        for (int i = shelterStart - 16; i < shelterStart; ++i) {
+            older[size] = i;
+            size += abs(past[i]) > bank.threshold[i] ? 1 : 0;
+        }
         count = size;
     }
 
@@ -234,32 +243,37 @@ struct Shelter {
             next = top;
         }
         steps[0] = max(0.0, 1.0 - next);
+        int span = shelterEnd - shelterStart;
         for (int k = shelterStart / 16; k < shelterEnd / 16; ++k) {
             // If all seven steps fit here, they fit at every later centre.
             double bound = 0.0;
             for (int j = 0; j <= 6; ++j) bound += bank.tailSum[k + 1 - 2 * j] * steps[j];
-            if (bound < shelterScreen) break;
-
-            // This screen only selects points for double-precision checks.
-            // Leave room for float roundoff and a small projection even
-            // at the widest bend. The processor test checks every normal.
-            const int first = 16 * k;
-            Array<float, 16> middle;
-            for (int j = 0; j < 16; ++j) middle[j] = static_cast<float>(past[first + j]);
-            // Accumulate four samples together to keep the script loop count low.
-            for (int i = 0; i < 12; i += 4) {
-                const float x = static_cast<float>(path[i]), y = static_cast<float>(path[i + 1]);
-                const float z = static_cast<float>(path[i + 2]);
-                const float w = static_cast<float>(path[i + 3]);
-                const int offset = first - 16 * i;
-                for (int j = 0; j < 16; ++j)
-                    middle[j] += x * bank.screen[offset + j] + y * bank.screen[offset + j - 16] +
-                                 z * bank.screen[offset + j - 32] +
-                                 w * bank.screen[offset + j - 48];
+            if (bound < shelterScreen) {
+                span = 16 * k - shelterStart;
+                break;
             }
-            for (int j = 0; j < 16; ++j)
-                if (middle[j] * middle[j] > shelterScreen * shelterScreen) active[n++] = first + j;
         }
+        // Screen the whole span together so independent phases can run
+        // in parallel. The threshold leaves room for float roundoff and
+        // a small projection. Only double-precision checks change a path.
+        Array<float, shelterEnd - shelterStart> middle;
+        for (int j = 0; j < span; ++j) middle[j] = static_cast<float>(past[shelterStart + j]);
+        for (int i = 0; i < 12; i += 4) {
+            const float x = static_cast<float>(path[i]), y = static_cast<float>(path[i + 1]);
+            const float z = static_cast<float>(path[i + 2]), w = static_cast<float>(path[i + 3]);
+            const int offset = shelterStart - 16 * i;
+            for (int j = 0; j < span; ++j)
+                middle[j] += x * bank.screen[offset + j] + y * bank.screen[offset + j - 16] +
+                             z * bank.screen[offset + j - 32] + w * bank.screen[offset + j - 48];
+        }
+        // Most proposals fit. Count without branching before gathering indices.
+        int hits = 0;
+        for (int j = 0; j < span; ++j)
+            hits += middle[j] * middle[j] > shelterScreen * shelterScreen ? 1 : 0;
+        if (hits > 0)
+            for (int j = 0; j < span; ++j)
+                if (middle[j] * middle[j] > shelterScreen * shelterScreen)
+                    active[n++] = shelterStart + j;
         return n;
     }
 

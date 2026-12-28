@@ -243,12 +243,16 @@ TEST_CASE("an automated master soft clipper prints exactly what every executor p
         return engine_fixture::fixturePlugin(ref);
     };
     host::setBridgeExecutable(BRIDGE_PATH);
-    const auto dry = synthSession(-6);
+    const auto dry = synthSession(0);
     model::EditTxn edit(dry, 2);
     auto clipper = engine_fixture::fxOf("com.suppleaudio.cornice");
-    std::uint32_t expectedLatency = 200;
-    SUBCASE("at the input sample by default") { expectedLatency = 0; }
-    SUBCASE("with lookahead") {
+    constexpr std::uint32_t expectedLatency = 1;
+    SUBCASE("at the default settings") {}
+    SUBCASE("recall a zero-latency patch") {
+        clipper.patch = requireValue(
+            json::parse(R"({"schema":"supple.cornice-patch/1.0","params":{"lookahead":"off"}})"));
+    }
+    SUBCASE("recall a lookahead patch") {
         clipper.patch = requireValue(json::parse(
             R"({"schema":"supple.cornice-patch/1.0","params":{"lookahead":"samples200"}})"));
     }
@@ -257,7 +261,7 @@ TEST_CASE("an automated master soft clipper prints exactly what every executor p
     // samples must survive both the insert and the host's delay trim.
     model::Envelope drive;
     drive.target = {id, "drive"};
-    drive.points = {{0.0, 0.0}, {0.117, 0.0}, {0.277, 27.0}};
+    drive.points = {{0.0, 0.0}, {0.173, 0.0}, {0.191, 30.0}};
     edit.create(drive);
     const auto mix = requireValue(edit.commit());
     constexpr std::int64_t frames = 12000;
@@ -271,7 +275,19 @@ TEST_CASE("an automated master soft clipper prints exactly what every executor p
     REQUIRE(source.audio.frames() == frames);
     const auto& left = print.audio.channels[0];
     CHECK(maxDiff(left, 0, source.audio.channels[0], 2048) == 0);
-    CHECK(peakOf(left, 8000, frames) > 0.88);
+    // The end of the ramp drives a sustained note well into saturation.
+    // A square top would sit at the ceiling and have a crest factor near one.
+    constexpr std::size_t held = 10000;
+    const double peak = peakOf(left, held, frames);
+    double power = 0.0;
+    for (std::size_t i = held; i < frames; ++i) {
+        const auto sample = static_cast<double>(left[i]);
+        power += sample * sample;
+    }
+    const double crest = peak / std::sqrt(power / (frames - held));
+    CHECK(peak == doctest::Approx(0.85).epsilon(0.015));
+    CHECK(crest > 1.20);
+    CHECK(crest < 1.37);
     CHECK(peakOf(left, 0, frames) <= std::pow(10.0, -1.0 / 20.0) + 1e-7);
 
     for (const auto isolation : {model::Isolation::InProcess, model::Isolation::Dedicated,

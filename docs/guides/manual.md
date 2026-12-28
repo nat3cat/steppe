@@ -644,17 +644,24 @@ and leave the master fader at 0 dB. Items placed directly on the master play
 [after its effects](../specs/engine.md#the-graph). To put a stereo mix through
 Cornice, place it on a track that feeds the master.
 
-Cornice starts with **Lookahead** off, so you can play through it with zero
-added latency. Press **L** in its editor to try 200 samples of lookahead.
-This lets Cornice shape a transient from both sides. Switching restarts the
-plug-in. Both settings work at the song's sample rate.
+Cornice adds **one sample** of latency. At the defaults the curve starts to
+bend at −9 dBFS and approaches a **Ceiling** of −1 dBFS. Raise **Drive** to
+hear a sustained sound thicken. Widen **Shoulder** for a gentler attack
+and a softer top when driven. Narrow it to keep more of the snap of a drum.
 
-At the defaults the curve starts to bend at −2.8 dBFS and approaches a ceiling
-of −1 dBFS. Raise **Drive** to hear more colour. Widen **Shoulder** for a gentler
-transition. The amber tips show how much of each sample peak came off.
-Cornice can also round a peak between samples, even when both samples are
-below the bend. Check the final file with **Meridian** after changing the
-sample rate or encoding it.
+Drag the white curve for Drive, the violet joint for Shoulder or the blue
+line for Ceiling. Scroll over a control to adjust it. Hold Shift for finer
+moves. Double-click to reset it. Press **D**, **C** or **S** to focus a
+control, type a number and press Enter. Escape cancels. Tab and Shift-Tab
+move the focus, the arrows nudge, Page Up and Page Down take larger steps
+and Home resets.
+
+The dots on the left show where recent peaks landed. On the right, the
+amber tips show how much came off each peak. Hold and drag there to
+inspect a moment while playback continues. The readings are sample peaks.
+Cornice also checks between samples, even when both samples are below
+the bend. Check the final file with **Meridian** after changing the sample
+rate or encoding it.
 
 For a part, try **Linden** for acoustic pianos or **Firefly** for electric keys.
 **Cairn** puts a drum kit under the fingers, **Strata** a bass. The

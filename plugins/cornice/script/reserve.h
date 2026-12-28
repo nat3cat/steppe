@@ -9,10 +9,19 @@ constexpr double coldRoom = 0.105;
 struct Reserve {
     double one = 0.0, two = 0.0, three = 0.0;
     double power = 0.0, residue = 0.0, brightness = 0.0;
+    double distant = 0.0;
     double fraction = coldRoom, inset = 0.0;
 
+    // Track the long alternating tail separately from the short
+    // band-edge filter. A carrier can leave a significant sum behind
+    // even when all of its samples were quite small.
+    void hear(double x) {
+        distant = x - BandEdge::longPole * distant;
+        if (abs(distant) < 1e-40) distant = 0.0;
+    }
+
     double room(double sample, double energy, double confidence, double coefficient, double tonal,
-                double recentMiss) {
+                double recentMiss, double joint) {
         // The third difference rejects smooth motion. Normalise it to
         // unity gain at Nyquist. Even predictable motion needs some space.
         const double difference = 0.125 * ((sample - three) + 3.0 * (two - one));
@@ -31,6 +40,11 @@ struct Reserve {
         if (abs(residue) < 1e-40) residue = 0.0;
 
         const double miss = sqrt(max(0.0, 1.0 - confidence));
+        // Below this energy coldRoom is the minimum. Here the uncertainty
+        // is below .046 and even the highest spectral floor is below .1,
+        // so none of the other requests can raise it.
+        if (energy < 0.115 && coefficient >= -1.43 && power < 0.25 && abs(distant) < 25.0)
+            return settle(coldRoom, miss);
         // The energy sum has a DC gain of four. Bring the harmonic
         // allowance in only as the recent RMS passes half the ceiling.
         const double weight = clamp(60.0 * miss, 0.063 * 0.063, 1.0);
@@ -51,12 +65,15 @@ struct Reserve {
         const double regular = max(0.0, 1.0 - 50.0 * recentMiss);
         if (regular > 0.0) {
             const double motion = clamp(260.0 * (1.0 - 0.5 * coefficient - 0.0025), 0.0, 1.0);
-            target = max(target, baseRoom + 0.048 * motion * level * regular);
+            target = max(target, baseRoom + (0.048 + 0.092 * max(0.0, -0.5 * coefficient)) *
+                                                motion * level * regular);
             // For a resolved tone, hold the space constant over its cycle.
             // Modulating it at the crests would generate new partials.
             if (tonal > 0.0) {
                 const double speed = max(0.0, 0.2 - 0.5 * coefficient);
-                target += tonal * (baseRoom + 0.012 + 0.075 * speed * speed - target);
+                const double slow = clamp(coefficient, 0.0, 1.0);
+                target +=
+                    tonal * (baseRoom + 0.012 + 0.075 * speed * speed + 0.015 * slow - target);
                 // During the handover the two proposals can differ in phase.
                 target = min(baseRoom + 0.215, target + 0.1 * tonal * (1.0 - tonal));
             }
@@ -65,11 +82,23 @@ struct Reserve {
             const double idle = clamp((1.0 - energy) / 0.75, 0.0, 1.0);
             target = max(target, coldRoom * idle * regular);
         }
-        // On an unpredictable signal the first loud crest can arrive
-        // before the reserve has had time to rise. Keep a small floor.
-        target = max(target, baseRoom + 0.015 * (1.0 - regular));
+        // A new carrier can arrive before this reserve has time to
+        // grow. Allow for both fast motion and imperfect prediction.
+        const double motion = 0.062 * clamp(36.0 * (0.999 - 0.5 * coefficient), 0.0, 1.0);
+        // A narrow shoulder can hold a slow crest near the ceiling.
+        // Leave room for a run near Nyquist to follow it within the
+        // tail of a long reconstruction filter.
+        const double slow = 0.019 + 0.020 * max(0.0, 2.0 * joint - 1.0);
+        const double high = max(slow, 0.007 + 0.13 * max(0.0, -0.5 * coefficient));
+        const double changed = 0.046 * min(1.0, 60.0 * recentMiss);
+        const double tail = min(0.14, 0.004 * max(0.0, abs(distant) - 1.5));
+        const double floor = max(max(high, motion), max(changed, tail));
+        target = max(target, baseRoom + (1.0 - tonal) * floor);
         if (energy < 0.115) target = max(target, coldRoom);
+        return settle(target, miss);
+    }
 
+    double settle(double target, double miss) {
         // History was normalised with earlier limits. Bound their ratio
         // in both directions, including product rounding. See the tap
         // sum in the processor tests.

@@ -18,7 +18,6 @@ void editor(Editor& e) {
 const Param& control(int field) const {
     if (field == 1) return drive;
     if (field == 2) return ceiling;
-    if (field == 4) return lookahead;
     return shoulder;
 }
 int accent(int field) const { return field == 1 ? sun : (field == 2 ? ice : violet); }
@@ -74,21 +73,6 @@ void reading(Canvas& g, const char* title, double centre, int color, double valu
     digits(g, text, centre + 19, 48, 21, amount && value == 0.0 ? air : color, TextAlign::Right);
     caption(g, "dB", centre + 26, 51, 10, air, TextAlign::Left);
 }
-void timing(Canvas& g) {
-    const int index = lookahead.index();
-    caption(g, "LOOKAHEAD", 249, 24, 10, air, TextAlign::Center);
-    g.fillStyle(0x08131F);
-    g.fillRoundRect(202, 35, 94, 24, 6);
-    g.fillStyle(index == 0 ? 0x193E52 : 0x36304F);
-    g.fillRoundRect(index == 0 ? 204 : 238, 37, index == 0 ? 34 : 56, 20, 4);
-    if (hovered == 4 || focused == 4) {
-        g.setStroke(focused == 4 ? ice : air, 1.0);
-        g.strokeRoundRect(202.5, 35.5, 93, 23, 6);
-    }
-    caption(g, "Off", 221, 47, 11, index == 0 ? ice : air, TextAlign::Center);
-    caption(g, "200 smp", 266, 47, 11, index == 1 ? violet : air, TextAlign::Center);
-}
-
 void header(Canvas& g) {
     mark(g);
     g.align(TextAlign::Left, TextBaseline::Middle);
@@ -96,16 +80,15 @@ void header(Canvas& g) {
     g.fillStyle(snow);
     g.fillText("Cornice", 77, 29);
     caption(g, "SOFT CLIPPER", 79, 53, 10, air, TextAlign::Left);
-    timing(g);
     double in = 0.0, out = 0.0;
     for (int i = 0; i < columns; ++i) {
         if (probe >= 0 && probe != i) continue;
         in = max(in, inAt(i));
         out = max(out, outAt(i));
     }
-    reading(g, "IN + DRIVE", 367, sun, gainToDb(in), false);
-    reading(g, "OUTPUT", 508, ice, gainToDb(out), false);
-    reading(g, "REMOVED", 649, coral, max(0.0, gainToDb(in) - gainToDb(out)), true);
+    reading(g, "IN + DRIVE", 292, sun, gainToDb(in), false);
+    reading(g, "OUTPUT", 474, ice, gainToDb(out), false);
+    reading(g, "REMOVED", 656, coral, max(0.0, gainToDb(in) - gainToDb(out)), true);
     line(g, 24, 73.5, 736, 73.5, 1, 0x23364D);
 }
 
@@ -131,7 +114,7 @@ void grid(Canvas& g) {
     digits(g, "now", right, 308, 10, air, TextAlign::Right);
 }
 
-void section(Canvas& g, const Shoulder& curve, int layer) {
+void section(Canvas& g, const Petal& curve, int layer) {
     const double depth = layer * 7.0;
     const double end = lip - 1.5 * depth;
     g.beginPath();
@@ -143,7 +126,8 @@ void section(Canvas& g, const Shoulder& curve, int layer) {
         const double y = level(gainToDb(curve.project(dbToGain(input + drive.value()))));
         g.lineTo(x, y + depth * (0.68 + 0.32 * i / 160.0));
     }
-    const double y = level(ceiling.value()) + depth;
+    const double y =
+        level(gainToDb(curve.project(dbToGain(floorDb() + 42.0 + drive.value())))) + depth;
     const double turn = level(ceiling.value()) + 37.0 + 0.4 * depth;
     g.bezierCurveTo(end + 1, y + 10, end - 36, turn - 16, end - 42, turn);
     g.bezierCurveTo(end - 49, turn + 17, end - 25, foot - 20, end - 25, foot + 16);
@@ -152,7 +136,7 @@ void section(Canvas& g, const Shoulder& curve, int layer) {
 }
 
 void transfer(Canvas& g) {
-    Shoulder curve;
+    Petal curve;
     curve.cap = ceiling.gain();
     curve.joint = curve.cap * dbToGain(-shoulder.value());
     const double capY = level(ceiling.value());
@@ -201,6 +185,20 @@ void transfer(Canvas& g) {
     g.setStroke(hovered == 1 || held == 1 ? sun : snow, 2.6);
     g.stroke();
     g.restore();
+    // Map peak pairs onto the nominal curve. On a loud passage the
+    // actual response can move inside the bend for several columns.
+    for (int i = 0; i < columns; ++i) {
+        if (probe >= 0 && probe != i) continue;
+        if (inAt(i) <= 0.0) continue;
+        const double u = position(gainToDb(inAt(i)) - drive.value());
+        const double v = level(gainToDb(outAt(i)));
+        if (u < left || u > lip || v >= foot || v < 86.0) continue;
+        const bool latest = probe >= 0 || i + 1 == columns;
+        g.fillStyle(latest ? sun : ice);
+        g.globalAlpha(latest ? 1.0 : 0.08 + 0.5 * i / columns);
+        g.fillCircle(u, v, latest ? 3.0 : 1.4);
+    }
+    g.globalAlpha(1.0);
     const double x = hinge(), y = jointY();
     g.fillStyle(0x0E1B2B);
     g.fillCircle(x, y, 6.0);

@@ -5,10 +5,7 @@
 
 #include "../../common/script/entry.h"
 #include "../../common/script/lettering.h"
-#include "shoulder.h"
-
-#include "live.h"
-#include "ridge.h"
+#include "crest.h"
 
 struct Cornice : Effect {
     static constexpr Info info = {
@@ -17,10 +14,12 @@ struct Cornice : Effect {
         .vendor = "Supple Audio",
         .version = "1.0.0",
         .description =
-            "A soft clipper for the master buss. Round peaks and reshape the crests "
-            "between samples at the project rate, with optional lookahead.",
+            "A soft clipper for the master buss. Round transients and colour sustained peaks "
+            "at the project rate with one sample of latency.",
         .features = {"com.suppleaudio:soft-clipper", "mastering", "distortion", "stereo"},
-        .tail = liveTail};
+        .latency = 1,
+        .tail = crestTail,
+        .retiredKeys = {"lookahead"}};
 
     Param drive =
         decibels("Drive", -12, 30, 0)
@@ -30,16 +29,9 @@ struct Cornice : Effect {
         decibels("Ceiling", -12, 0, -1)
             .smoothed(5)
             .help("Maximum sample level. Allow headroom for reconstruction and encoding.");
-    Param shoulder = decibels("Shoulder", 0.25, 6, 1.8)
+    Param shoulder = decibels("Shoulder", 0.25, 16, 8)
                          .smoothed(8)
-                         .help("Distance below the ceiling where the curve starts to round off.");
-    Param lookahead =
-        choice("Lookahead", {"Off", "200 samples"}, 0)
-            .keys({"off", "samples200"})
-            .restarts()
-            .help(
-                "Off responds immediately. Look ahead 200 samples to shape each crest "
-                "from both sides. Changing this restarts the plug-in.");
+                         .help("Start the bend this far below Ceiling. Widen for a gentler onset.");
     Param inputPeak = decibels("Driven peak", -120, 120, -120)
                           .meter()
                           .help("Peak sample level after Drive, before shaping.");
@@ -51,22 +43,18 @@ struct Cornice : Effect {
             .help("Difference between driven and output peak levels in the same interval.");
 
     void factoryPatches(Patches& p) {
-        p.add("Mix finish").set(drive, 0).set(ceiling, -1).set(shoulder, 1.8);
-        p.add("Round the top").set(drive, 1.5).set(ceiling, -1.5).set(shoulder, 4);
-        p.add("Drum peaks").set(drive, 3.5).set(ceiling, -0.5).set(shoulder, 0.6);
-        p.add("Dense master").set(drive, 5).set(ceiling, -1).set(shoulder, 2.5);
-        p.add("Hot print").set(drive, 8).set(ceiling, -0.3).set(shoulder, 1);
+        p.add("Mix finish").set(drive, 0).set(ceiling, -1).set(shoulder, 8);
+        p.add("Round the top").set(drive, 1.5).set(ceiling, -1.5).set(shoulder, 12);
+        p.add("Drum peaks").set(drive, 3.5).set(ceiling, -0.5).set(shoulder, 4);
+        p.add("Dense master").set(drive, 5).set(ceiling, -1).set(shoulder, 9);
+        p.add("Hot print").set(drive, 8).set(ceiling, -0.3).set(shoulder, 14);
     }
 
-    Stencil stencil;
-    Array<Ridge, 2> lines;
     ShelterBank bank;
-    Array<Live, 2> live;
-    bool delayed = false;
-    int head = 0;
-    Shoulder selected, arc;
+    Array<Crest, 2> lines;
+    double requested = 1.0, previousCap = 1.0, previousFraction = 1.0;
     double lastDrive = 0.0, lastCeiling = 1.0, lastShoulder = 0.0;
-    double boost = 1.0, fraction = 0.0;
+    double boost = 1.0, fraction = 0.0, limit = 1.0;
 
     SharedArray<double, 256> before, after;
     Shared<int> newest;
@@ -74,31 +62,20 @@ struct Cornice : Effect {
     double highestIn = 0.0, highestOut = 0.0;
 
     void prepare() {
-        delayed = lookahead.index() == 1;
-        setLatency(delayed ? lag : 0);
-        setTail(delayed ? wing : liveTail);
-        if (delayed) {
-            stencil.prepare();
-            for (auto& line : lines) line.surface.prepare();
-        } else {
-            bank.prepare();
-        }
+        bank.prepare();
+        for (auto& line : lines) line.bloom.prepare(sampleRate());
         window = max(1, roundToInt(0.0025 * sampleRate()));
     }
 
-    void update() {
-        selected.cap = ceiling.gain();
-        selected.joint = selected.cap * dbToGain(-shoulder.value());
-    }
+    void update() { requested = ceiling.gain(); }
 
     void settings(int i) {
         const double d = drive.at(i);
         const double c = ceiling.at(i);
         const double w = shoulder.at(i);
         if (d != lastDrive) boost = dbToGain(d);
-        if (c != lastCeiling) arc.cap = dbToGain(c);
+        if (c != lastCeiling) limit = dbToGain(c);
         if (w != lastShoulder) fraction = dbToGain(-w);
-        arc.joint = arc.cap * fraction;
         lastDrive = d;
         lastCeiling = c;
         lastShoulder = w;
@@ -130,22 +107,22 @@ struct Cornice : Effect {
     void process(Block& io) {
         for (int i = 0; i < io.frames; ++i) {
             settings(i);
+            // Drive belongs to the incoming sample, the curve to the one
+            // buffered. A falling ceiling also covers the sample in flight.
+            Petal arc;
+            arc.cap = min(requested, previousCap);
+            arc.joint = arc.cap * previousFraction;
+            previousCap = limit;
+            previousFraction = fraction;
             for (int c = 0; c < io.channels; ++c) {
+                auto& line = lines[c];
                 const double x = driven(io[c][i]);
-                double y = 0.0;
-                if (delayed) {
-                    auto& line = lines[c];
-                    y = line.process(head, x, arc, selected, stencil);
-                    highestIn = max(highestIn, abs(line.inputs[(head - lag) & 255]));
-                } else {
-                    y = live[c].process(x, arc, selected, bank);
-                    highestIn = max(highestIn, abs(x));
-                }
+                highestIn = max(highestIn, abs(line.forecast.last));
+                const double y = line.process(x, arc, bank);
                 io[c][i] = y;
                 highestOut = max(highestOut, abs(y));
             }
             if (++count == window) record();
-            head = (head + 1) & 255;
         }
     }
 
