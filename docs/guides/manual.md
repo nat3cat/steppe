@@ -644,11 +644,17 @@ and leave the master fader at 0 dB. Items placed directly on the master play
 [after its effects](../specs/engine.md#the-graph). To put a stereo mix through
 Cornice, place it on a track that feeds the master.
 
+Cornice starts with **Lookahead** off, so you can play through it with zero
+added latency. Press **L** in its editor to try 200 samples of lookahead.
+This lets Cornice shape a transient from both sides. Switching restarts the
+plug-in. Both settings work at the song's sample rate.
+
 At the defaults the curve starts to bend at −2.8 dBFS and approaches a ceiling
 of −1 dBFS. Raise **Drive** to hear more colour. Widen **Shoulder** for a gentler
-transition. The amber tips show how much of each peak came off. Cornice also
-checks for peaks between samples. Check the final file again after changing
-the sample rate or encoding it.
+transition. The amber tips show how much of each sample peak came off.
+Cornice can also round a peak between samples, even when both samples are
+below the bend. Check the final file with **Meridian** after changing the
+sample rate or encoding it.
 
 For a part, try **Linden** for acoustic pianos or **Firefly** for electric keys.
 **Cairn** puts a drum kit under the fingers, **Strata** a bass. The

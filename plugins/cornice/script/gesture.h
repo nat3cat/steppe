@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 
 int hit(const Pointer& p) const {
+    if (p.over(201, 34, 96, 26)) return 4;
     for (int i = 1; i <= 3; ++i)
         if (p.over(origin(i) - 12, 337, 232, 80)) return i;
     if (p.within(hinge(), jointY(), 12)) return 3;
@@ -15,6 +16,10 @@ void accept() {
     entry.start(0);
 }
 void change(int field, double steps, bool fine) {
+    if (field == 4) {
+        if (steps != 0.0) lookahead.edit(steps > 0.0 ? 1.0 : 0.0);
+        return;
+    }
     const auto& p = control(field);
     p.edit(p.value() + steps * (fine ? 0.01 : 0.1));
 }
@@ -25,7 +30,11 @@ void key(const Pointer& p) {
     } else if (p.key("Tab")) {
         accept();
         focused =
-            focused == 0 ? (p.shift() ? 3 : 1) : 1 + wrap(focused - 1 + (p.shift() ? -1 : 1), 3);
+            focused == 0 ? (p.shift() ? 4 : 1) : 1 + wrap(focused - 1 + (p.shift() ? -1 : 1), 4);
+    } else if (p.key("l") || (focused == 4 && (p.key("Enter") || p.key("Space")))) {
+        accept();
+        focused = 4;
+        lookahead.edit(1 - lookahead.index());
     } else if (p.key("d") || p.key("c") || p.key("s")) {
         accept();
         focused = p.key("d") ? 1 : (p.key("c") ? 2 : 3);
@@ -46,7 +55,8 @@ void key(const Pointer& p) {
                                  : p.key("Up") || p.key("Right") ? 1.0
                                                                  : -1.0;
             change(focused, steps, p.shift());
-        } else if (entry.field > 0 || p.digit() >= 0 || p.key("-") || p.key(".") || p.key(",")) {
+        } else if (focused < 4 &&
+                   (entry.field > 0 || p.digit() >= 0 || p.key("-") || p.key(".") || p.key(","))) {
             if (entry.field == 0) entry.start(focused);
             entry.type(p, focused != 3, false);
         }
@@ -65,6 +75,10 @@ void press(const Pointer& p) {
         return;
     }
     if (focused == 0) return;
+    if (focused == 4) {
+        lookahead.edit(p.ctrl() || p.x() < 238.0 ? 0.0 : 1.0);
+        return;
+    }
     const auto& field = control(focused);
     if (p.doubleClick() || p.ctrl()) {
         field.reset();

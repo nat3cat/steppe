@@ -5,6 +5,9 @@
 
 #include "../../common/script/entry.h"
 #include "../../common/script/lettering.h"
+#include "shoulder.h"
+
+#include "live.h"
 #include "ridge.h"
 
 struct Cornice : Effect {
@@ -15,10 +18,9 @@ struct Cornice : Effect {
         .version = "1.0.0",
         .description =
             "A soft clipper for the master buss. Round peaks and reshape the crests "
-            "between samples at the project rate.",
+            "between samples at the project rate, with optional lookahead.",
         .features = {"com.suppleaudio:soft-clipper", "mastering", "distortion", "stereo"},
-        .latency = lag,
-        .tail = wing};
+        .tail = liveTail};
 
     Param drive =
         decibels("Drive", -12, 30, 0)
@@ -31,6 +33,13 @@ struct Cornice : Effect {
     Param shoulder = decibels("Shoulder", 0.25, 6, 1.8)
                          .smoothed(8)
                          .help("Distance below the ceiling where the curve starts to round off.");
+    Param lookahead =
+        choice("Lookahead", {"Off", "200 samples"}, 0)
+            .keys({"off", "samples200"})
+            .restarts()
+            .help(
+                "Off responds immediately. Look ahead 200 samples to shape each crest "
+                "from both sides. Changing this restarts the plug-in.");
     Param inputPeak = decibels("Driven peak", -120, 120, -120)
                           .meter()
                           .help("Peak sample level after Drive, before shaping.");
@@ -51,6 +60,9 @@ struct Cornice : Effect {
 
     Stencil stencil;
     Array<Ridge, 2> lines;
+    ShelterBank bank;
+    Array<Live, 2> live;
+    bool delayed = false;
     int head = 0;
     Shoulder selected, arc;
     double lastDrive = 0.0, lastCeiling = 1.0, lastShoulder = 0.0;
@@ -62,8 +74,15 @@ struct Cornice : Effect {
     double highestIn = 0.0, highestOut = 0.0;
 
     void prepare() {
-        stencil.prepare();
-        for (auto& line : lines) line.surface.prepare();
+        delayed = lookahead.index() == 1;
+        setLatency(delayed ? lag : 0);
+        setTail(delayed ? wing : liveTail);
+        if (delayed) {
+            stencil.prepare();
+            for (auto& line : lines) line.surface.prepare();
+        } else {
+            bank.prepare();
+        }
         window = max(1, roundToInt(0.0025 * sampleRate()));
     }
 
@@ -112,11 +131,17 @@ struct Cornice : Effect {
         for (int i = 0; i < io.frames; ++i) {
             settings(i);
             for (int c = 0; c < io.channels; ++c) {
-                auto& line = lines[c];
                 const double x = driven(io[c][i]);
-                const double y = line.process(head, x, arc, selected, stencil);
+                double y = 0.0;
+                if (delayed) {
+                    auto& line = lines[c];
+                    y = line.process(head, x, arc, selected, stencil);
+                    highestIn = max(highestIn, abs(line.inputs[(head - lag) & 255]));
+                } else {
+                    y = live[c].process(x, arc, selected, bank);
+                    highestIn = max(highestIn, abs(x));
+                }
                 io[c][i] = y;
-                highestIn = max(highestIn, abs(line.inputs[(head - lag) & 255]));
                 highestOut = max(highestOut, abs(y));
             }
             if (++count == window) record();

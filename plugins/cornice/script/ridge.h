@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 
-#include "shoulder.h"
-
 constexpr int reach = 175;
 constexpr int revisit = 13;
 constexpr int lag = 2 * wing + reach + 2 + revisit;

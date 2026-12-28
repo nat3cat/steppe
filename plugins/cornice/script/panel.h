@@ -18,6 +18,7 @@ void editor(Editor& e) {
 const Param& control(int field) const {
     if (field == 1) return drive;
     if (field == 2) return ceiling;
+    if (field == 4) return lookahead;
     return shoulder;
 }
 int accent(int field) const { return field == 1 ? sun : (field == 2 ? ice : violet); }
@@ -73,13 +74,29 @@ void reading(Canvas& g, const char* title, double centre, int color, double valu
     digits(g, text, centre + 19, 48, 21, amount && value == 0.0 ? air : color, TextAlign::Right);
     caption(g, "dB", centre + 26, 51, 10, air, TextAlign::Left);
 }
+void timing(Canvas& g) {
+    const int index = lookahead.index();
+    caption(g, "LOOKAHEAD", 249, 24, 10, air, TextAlign::Center);
+    g.fillStyle(0x08131F);
+    g.fillRoundRect(202, 35, 94, 24, 6);
+    g.fillStyle(index == 0 ? 0x193E52 : 0x36304F);
+    g.fillRoundRect(index == 0 ? 204 : 238, 37, index == 0 ? 34 : 56, 20, 4);
+    if (hovered == 4 || focused == 4) {
+        g.setStroke(focused == 4 ? ice : air, 1.0);
+        g.strokeRoundRect(202.5, 35.5, 93, 23, 6);
+    }
+    caption(g, "Off", 221, 47, 11, index == 0 ? ice : air, TextAlign::Center);
+    caption(g, "200 smp", 266, 47, 11, index == 1 ? violet : air, TextAlign::Center);
+}
+
 void header(Canvas& g) {
     mark(g);
     g.align(TextAlign::Left, TextBaseline::Middle);
     g.serifFont(29);
     g.fillStyle(snow);
-    g.fillText("Cornice", 77, 36);
-    caption(g, "SOFT CLIPPER", 194, 40, 10, air, TextAlign::Left);
+    g.fillText("Cornice", 77, 29);
+    caption(g, "SOFT CLIPPER", 79, 53, 10, air, TextAlign::Left);
+    timing(g);
     double in = 0.0, out = 0.0;
     for (int i = 0; i < columns; ++i) {
         if (probe >= 0 && probe != i) continue;

@@ -245,8 +245,14 @@ TEST_CASE("an automated master soft clipper prints exactly what every executor p
     host::setBridgeExecutable(BRIDGE_PATH);
     const auto dry = synthSession(-6);
     model::EditTxn edit(dry, 2);
-    const auto id =
-        engine_fixture::addFx(edit, kMaster, engine_fixture::fxOf("com.suppleaudio.cornice"));
+    auto clipper = engine_fixture::fxOf("com.suppleaudio.cornice");
+    std::uint32_t expectedLatency = 200;
+    SUBCASE("at the input sample by default") { expectedLatency = 0; }
+    SUBCASE("with lookahead") {
+        clipper.patch = requireValue(json::parse(
+            R"({"schema":"supple.cornice-patch/1.0","params":{"lookahead":"samples200"}})"));
+    }
+    const auto id = engine_fixture::addFx(edit, kMaster, clipper);
     // The ramp crosses the bend between block boundaries. The leading
     // samples must survive both the insert and the host's delay trim.
     model::Envelope drive;
@@ -260,7 +266,7 @@ TEST_CASE("an automated master soft clipper prints exactly what every executor p
     const auto source = requireValue(renderOffline(dry, dryPool, span));
     const auto print = requireValue(renderOffline(mix, printPool, span));
     REQUIRE(print.warnings.empty());
-    REQUIRE(print.outputLatency > 0);
+    REQUIRE(print.outputLatency == expectedLatency);
     REQUIRE(print.audio.frames() == frames);
     REQUIRE(source.audio.frames() == frames);
     const auto& left = print.audio.channels[0];

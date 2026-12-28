@@ -28,19 +28,28 @@ def spectrum(samples, hz):
 
 
 def check(t):
+    for latency in (0, 200):
+        response(t, latency)
+
+
+def response(t, latency):
+    select = {"lookahead": "samples200"} if latency else {}
+    mode = f"{latency} samples"
     for rate in (22050, 44100, 48000, 96000, 192000):
         x = [round(7000 * math.sin(2.87 * i)) / 32768 for i in range(6000)]
         path = write_pcm(t.sandbox.work / f"treble-{rate}.wav", rate, x)
-        result = t.dsp(audio_file=path, sample_rate=rate, save=True, clean=True)
-        t.near(f"{rate} Hz fixed delay", result["latency"], 200, 0)
-        t.ok(f"{rate} Hz quiet treble survives exactly",
+        result = t.dsp(audio_file=path, sample_rate=rate, save=True, clean=True,
+                       patch={"params": select})
+        t.near(f"{rate} Hz delay, {mode}", result["latency"], latency, 0)
+        t.ok(f"{rate} Hz quiet treble survives exactly, {mode}",
              list(Sound(result).channel()[:len(x)]) == x)
 
     # Adjacent samples at a quarter of the sample rate give the sine's
     # two quadratures. Both are below the joint at the default settings.
     x = [.6875, .6875, -.6875, -.6875] * 4800
     path = write_pcm(t.sandbox.work / "pairs.wav", RATE, x, [-v for v in x])
-    result = t.dsp(audio_file=path, sample_rate=RATE, save=True, clean=True)
+    result = t.dsp(audio_file=path, sample_rate=RATE, save=True, clean=True,
+                   patch={"params": select})
     wave = Sound(result)
     a = wave.channel(.1, .3)
     b = wave.channel(.1, .3, 1)
@@ -49,8 +58,9 @@ def check(t):
     t.over("Input crests above the ceiling", db(math.hypot(*x[:2])), -1)
     t.within("Reconstructed quarter-rate crest", db(crest), -1.35, -1)
     t.near("Input meter", result.read("input_peak"), db(x[0]), .002)
-    t.near("Output meter", result.read("output_peak"), db(max(a)), .002)
-    t.near("Difference meter", result.read("removed"), db(x[0] / max(a)), .002)
+    peak = max(map(abs, a))
+    t.near("Output meter", result.read("output_peak"), db(peak), .0006)
+    t.near("Difference meter", result.read("removed"), db(x[0] / peak), .0006)
 
     # Compare the same geometric shoulder evaluated point by point.
     joint = 10 ** (-1.8 / 20)
@@ -65,28 +75,31 @@ def check(t):
         baseline = [direct(2 * math.sin(math.tau * hz * i / RATE)) for i in range(4800)]
         raw, fold = spectrum(baseline, hz)
         result = t.dsp(signals=["sine"], frequency_hz=hz, sample_rate=RATE, seconds=.3,
-                       level_db=db(2) - 13, patch={"params": {"drive": 12}}, clean=True, save=True)
+                       level_db=db(2) - 13, patch={"params": {"drive": 12, **select}},
+                       clean=True, save=True)
         tone, aliases = spectrum(Sound(result).channel(.1, .2), hz)
         t.near(f"{hz} Hz fundamental relative to ceiling", tone + 1, raw, 1.2)
-        t.least(f"{hz} Hz rejection of folded energy in dB", fold - aliases, 16)
+        t.least(f"{hz} Hz rejection of folded energy in dB", fold - aliases,
+                16 if latency else 45)
         t.most(f"{hz} Hz sample peak", result.read("peak"), -1)
 
     # Exercise the player with a genuinely bent signal and moving settings.
     work = t.sandbox.work / "player" / "scripts" / "cornice"
-    work.mkdir(parents=True)
+    work.mkdir(parents=True, exist_ok=True)
     script = Path(t.plugin).parents[1] / "stock" / "stock-cornice" / "cornice.cpp"
     shutil.copyfile(script, work / "cornice.cpp")
     noise = random.Random(94)
     series = [noise.randrange(-19000, 19001) / 32768 for _ in range(RATE // 4)]
     path = write_pcm(t.sandbox.work / "motion.wav", RATE, series, [-v for v in series])
     args = dict(audio_file=path, sample_rate=RATE, save=True,
-                patch={"params": {"drive": 9}},
+                patch={"params": {"drive": 9, **select}},
                 automation=[dict(param="ceiling", value=-5.5, at_s=.075),
                             dict(param="drive", value=18, at_s=.125),
                             dict(param="shoulder", value=.55, at_s=.176)])
     native = t.dsp(**args, clean=True)
     player = t.sandbox.exec({"command": "dsp.test", "args": {"script": "cornice", **args}},
                             "player")
+    t.near(f"Player latency, {mode}", player["latency"], latency, 0)
     t.ok("Player reports no faults", not player["problems"], player["problems"])
     t.ok("Player and native renders agree sample for sample",
          Sound(player).audio == Sound(native).audio)
@@ -111,3 +124,13 @@ def editor(t):
     edits = t.preview([dict(action="double_click", x=94, y=360)],
                       patch={"params": {"drive": 7}})
     t.near("Double click resets Drive", edits["drive"], 0, 0)
+
+    edits = t.preview([dict(action="click", x=264, y=46)])
+    t.ok("Select lookahead", edits["lookahead"] == "samples200", edits)
+    edits = t.preview([dict(action="click", x=85, y=360), dict(action="key", key="l")],
+                      patch={"params": {"lookahead": "samples200"}})
+    t.ok("Return to zero latency", edits["lookahead"] == "off", edits)
+    edits = t.preview([dict(action="click", x=85, y=360),
+                       dict(action="key", key="Tab", shift=True),
+                       dict(action="key", key="Right")])
+    t.ok("Reverse tab reaches Lookahead", edits["lookahead"] == "samples200", edits)
