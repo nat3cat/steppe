@@ -230,8 +230,9 @@ std::int64_t unitLatency(const std::vector<Stage>& chain, std::size_t first,
 }
 
 bool playsAlike(const Stage& a, const Stage& b) SUPPLE_RT {
-    return a.fx == b.fx && a.instance == b.instance && a.latency == b.latency && a.os == b.os &&
-           a.osPad == b.osPad && std::equal(a.inPin, a.inPin + 2, b.inPin) &&
+    return a.fx == b.fx && a.instance == b.instance && a.takenOut == b.takenOut &&
+           a.latency == b.latency && a.os == b.os && a.osPad == b.osPad &&
+           std::equal(a.inPin, a.inPin + 2, b.inPin) &&
            std::equal(a.outPin, a.outPin + 2, b.outPin) && a.inMore == b.inMore &&
            a.auxOutPin == b.auxOutPin && a.keyPins == b.keyPins;
 }

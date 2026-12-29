@@ -1207,6 +1207,10 @@ Status prepare(Plan& p, const Session& s) {
     const std::vector<const host::Instance*> restartingNow =
         p.pool ? p.pool->restartingInstances() : std::vector<const host::Instance*>{};
     std::erase_if(p.instances, [&](auto* in) { return !instanceRunnable(in, restartingNow); });
+    for (Node& node : p.nodes)
+        forEachStage(node, [&](Stage& st) {
+            st.takenOut = st.instance && !instanceRunnable(st.instance, restartingNow);
+        });
     solveLatencies(p);
     alignAutomation(p);
     prepareTakeSpans(p, s);

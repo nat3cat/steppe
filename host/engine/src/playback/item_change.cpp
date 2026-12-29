@@ -21,7 +21,8 @@ bool sameLevel(double a, double b) SUPPLE_RT {
 
 bool samePlugins(const std::vector<Stage>& a, const std::vector<Stage>& b) SUPPLE_RT {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const Stage& x, const Stage& y) {
-        return x.fx == y.fx && x.instance == y.instance;
+        return x.fx == y.fx && x.instance == y.instance && x.takenOut == y.takenOut &&
+               x.latency == y.latency;
     });
 }
 
