@@ -279,8 +279,9 @@ The rack processes blocks of at most 32 frames on a grid aligned to the
 timeline. It samples knobs, updates and transport on that grid, regardless
 of the host block size. Acyclic cables have no delay: a module's output
 reaches its dependents in the same block. In a feedback group, modules
-run one frame at a time in fixed id order. Cables going backwards in that
-order, including self-feedback, carry the previous frame.
+run one frame at a time in fixed id order, except that an Align module runs
+right behind what leads to it. Cables going backwards in that order,
+including self-feedback, carry the previous frame.
 
 A host block need not end on the grid (after a seek off it, for one), so
 one grid interval can arrive as two calls, and the offline render splits

@@ -193,6 +193,12 @@ TEST_CASE("rack: modules that pass on run behind what leads to them") {
           std::vector<int>{0, 1, 2, 3});
     CHECK(places({{1}, {3}, {0}, {0, 2}}, {false, false, false, true}) ==
           std::vector<int>{0, 1, 3, 2});
+    // In the cable that leads back, and between its ends.
+    CHECK(places({{2}, {0}, {1}}, {false, true, false}) == std::vector<int>{0, 2, 1});
+    CHECK(places({{2, 3}, {0}, {1}, {1}}, {false, true, false, false}) ==
+          std::vector<int>{0, 3, 1, 2});
+    // Before the first of the loop it leads into it.
+    CHECK(places({{1}, {2}, {0}}, {true, false, false}) == std::vector<int>{0, 1, 2});
     // Only each other.
     CHECK(places({{1}, {0}}, {true, true}) == std::vector<int>{0, 1});
     // Outside a loop they stay where they are.

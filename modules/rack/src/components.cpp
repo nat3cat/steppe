@@ -79,17 +79,20 @@ std::vector<int> runOrder(const std::vector<std::vector<int>>& next,
         for (std::size_t n = 0; n < count; ++n) {
             if (before[n].empty()) continue;
             const auto at = [&](int node) { return place[static_cast<std::size_t>(node)]; };
+            const int node = static_cast<int>(n), old = at(node);
             const int first = std::ranges::min(before[n], {}, at);
             int target = static_cast<int>(count);
+            bool back = false;  // it leads to one that has run
             for (const int to : next[n])
-                if (component[static_cast<std::size_t>(to)] == component[n] && at(to) > at(first) &&
-                    to != static_cast<int>(n))
-                    target = std::min(target, at(to));
-            if (target == static_cast<int>(count)) continue;
+                if (component[static_cast<std::size_t>(to)] == component[n] && to != node) {
+                    if (at(to) > at(first)) target = std::min(target, at(to));
+                    back = back || at(to) < old;
+                }
             int last = at(first);
             for (const int from : before[n])
                 if (at(from) < target) last = std::max(last, at(from));
-            const int node = static_cast<int>(n), old = at(node);
+            // All it leads to runs before all that leads to it: the frame is on its way in or out.
+            if (target == static_cast<int>(count) && (!back || last < old)) continue;
             const int wanted = old > last ? last + 1 : last;  // once it is taken out
             if (wanted == old) continue;
             order.erase(order.begin() + old);
