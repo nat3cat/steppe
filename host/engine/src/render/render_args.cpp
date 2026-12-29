@@ -16,15 +16,13 @@ schema::Schema<RenderSelectors> selectorSchema() {
         .field("master", &RenderSelectors::master,
                schema::string()
                    .pattern("^tr_[0-9]+$", "master id")
-                   .doc("Mix: one master (default: the settings' masters, else tr_0)"))
+                   .doc("Mix: one master (default: the settings', else tr_0)"))
         .field("branch", &RenderSelectors::branch,
-               schema::string().doc("Render this branch's head (default: the current one)"))
+               schema::string().doc("Render this branch's head (default: current)"))
         .field("version", &RenderSelectors::version,
                schema::integer().min(0).doc("Render this version (history.list)"))
-        .field(
-            "branch_name", &RenderSelectors::branchName,
-            schema::string().doc("What {branch} and the result call the branch, for a version of "
-                                 "another one (default: branch, else the current one)"))
+        .field("branch_name", &RenderSelectors::branchName,
+               schema::string().doc("What to call the version's branch"))
         .field("name", &RenderSelectors::name,
                schema::string().doc("A file name instead of the pattern"))
         .field("operation", &RenderSelectors::operation,
@@ -42,9 +40,8 @@ schema::Schema<RenderSelectors> selectorSchema() {
         .field("format", &RenderSelectors::format, rs::formatSchema().doc("Sets outputs[0].format"))
         .field("bit_depth", &RenderSelectors::bitDepth,
                schema::integer().range(16, 32).doc("Sets outputs[0].bit_depth"))
-        .field(
-            "secondary", &RenderSelectors::secondary,
-            schema::any().doc("Replaces outputs[1] ({format, bit_depth}), or \"none\" removes it"))
+        .field("secondary", &RenderSelectors::secondary,
+               schema::any().doc("Replaces outputs[1]: {format, bit_depth} or \"none\""))
         .field("mode", &RenderSelectors::mode,
                schema::enumeration<rs::StemMode>({{rs::StemMode::Isolated, "isolated"},
                                                   {rs::StemMode::ThroughMaster, "through_master"}})
