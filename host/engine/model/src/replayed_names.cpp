@@ -174,6 +174,24 @@ std::vector<Id> StepNames::made(const Created& created) {
     return out;
 }
 
+std::optional<bool> StepNames::makes(const Created& created, Kind kind,
+                                     const std::vector<MadeObject>* there) {
+    if (!name(created)) return std::nullopt;
+    // One that a merge left out made nothing.
+    const auto& calls = step_.txn.invocations;
+    const bool alone = std::ranges::count(calls, false, &Invocation::passed) == 1;
+    if (by_ != By::Copies && !there && !(alone && !calls.at(call_).passed)) return std::nullopt;
+    const auto callOf = [&](const MadeObject& one) {
+        if (by_ == By::Copies) return one.call;
+        if (!there) return call_;
+        const auto found = std::ranges::find(*there, one.id, &MadeObject::id);
+        return found == there->end() ? kSomeCall : found->call;
+    };
+    return std::ranges::any_of(waiting_, [&](const MadeObject& one) {
+        return one.id.kind == kind && !isAbsent(one.id) && callOf(one) == call_;
+    });
+}
+
 void StepNames::found(const Created& created, Id here) {
     if (!name(created)) return;
     const auto one = std::ranges::find_if(waiting_, [&](const MadeObject& there) {

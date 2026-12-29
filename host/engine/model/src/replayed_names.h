@@ -45,6 +45,9 @@ class StepNames {
     Status end(const Created& created);
     // See RecordedTxn.
     std::vector<Id> made(const Created& created);
+    // `there`: what the step made on its branch, if that is known.
+    std::optional<bool> makes(const Created& created, Kind kind,
+                              const std::vector<MadeObject>* there);
     void found(const Created& created, Id here);
     // Once all has run, on the state that is `here` now: what the branch has and this side lacks
     // gets no name here. A lane is made where a control has none: one that is here serves for it.

@@ -367,9 +367,11 @@ on the target than it did on the branch, the merge runs it on the branch's own s
 been so, and leaves out those without which it comes to the same there. A command that is left out whole stays in the
 record as `passed`, so that merging on through another branch leaves it out too.
 
-What was one batch there is one transaction again, since it may do in several commands what
-[the rules](#what-must-hold) allow only together. A step that an older build recorded says so (`minor`, the project
-version of that build), and where a command does something else by now, the merge keeps what the branch has.
+What was one batch there is one transaction again, since it may do in several commands what [the rules](#what-must-hold)
+allow only together. A command that makes an object only in some cases, like `take.extract`, goes by what it made itself
+on the branch and not by what the whole step made (`RecordedTxn::makes`). A step that an older build recorded says so
+(`minor`, the project version of that build), and where a command does something else by now, the merge keeps what the
+branch has.
 Before 2.30 a plug-in that moved to another track kept its pins.
 Before 2.32 a loop didn't play its stretch markers, the copies of a warp bundle were no bundle, each part of a warped take
 that was cut was stretched by itself, and a comp cut warped takes hard. Before 2.33 a take that didn't keep its pitch

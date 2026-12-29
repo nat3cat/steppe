@@ -588,8 +588,10 @@ Result<ItemResult> takeExtract(const TakeExtractArgs& a, Context& ctx) {
     // A merge does what its branch did, where the item may have had more takes, or fewer.
     bool stays = from.takes.size() > 1;
     if (const model::RecordedTxn* step = app(ctx).history().merged()) {
-        const auto made = step->made(t.created());
-        stays = !made.empty() && made.front().kind == model::Kind::Item;
+        // The item that has the take after the step tells it too, unless it went on from there.
+        const auto after = ownerOfTake(*step->to, step->original(*take), "/take");
+        if (after) stays = *after != step->original(*item);
+        stays = step->makes(t.created(), model::Kind::Item).value_or(stays);
     }
     if (!stays) {
         t.modify<model::Item>(*item, [&](model::Item& it) {

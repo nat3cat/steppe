@@ -163,8 +163,13 @@ struct RecordedTxn {
     const Session* to = nullptr;
     std::function<Id(Id here)> original;
     // What the branch made in the step from where this transaction is, which has `created` so far:
-    // first what the command that runs makes, in the same order.
+    // first what the command that runs makes, in the same order. One that made nothing there gets
+    // what later ones made (makes()).
     std::function<std::vector<Id>(const Created& created)> made;
+    // Whether the command that runs made an object of this kind on its branch: what it does may
+    // depend on what is there. None: it isn't known which of the step's commands made what, and
+    // the command does as it would by itself.
+    std::function<std::optional<bool>(const Created& created, Kind kind)> makes;
     // The first of these is not made again: it is `here`, which the target has already.
     std::function<void(const Created& created, Id here)> found;
     // Whether a later command of the step names one of the branch's objects, and so may have

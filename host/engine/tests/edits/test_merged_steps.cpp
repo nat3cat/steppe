@@ -4,7 +4,9 @@
 // batches, and what was made with a file that was rendered from the branch.
 #include <algorithm>
 #include <fstream>
+#include <iterator>
 #include <map>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -712,4 +714,176 @@ TEST_CASE("a send before the effects that this build made on a branch is merged 
     h.merge();
     REQUIRE(h.app->head().routes.size() == 1);
     CHECK_FALSE(h.app->head().routes.begin()->value->mute);
+}
+
+namespace {
+// One history step of several commands.
+struct Batches : Branched {
+    void batch(const std::string& steps) { run("batch", R"({"steps":[)" + steps + "]}"); }
+    // What main lacks of the branch, or has otherwise.
+    std::string lacks(const char* branch, const char* into = "main") const {
+        std::string out;
+        const auto& versions = app->versions();
+        for (const auto& d : model::diff(*versions.head(branch), *versions.head(into)))
+            if (d.id.kind != Kind::Marker) out += d.id.str() + " ";
+        return out;
+    }
+    // Main, which has gone on with a marker, gets the branch, and a third one gets it from main.
+    void mergeOn() {
+        for (const char* branch : {"late", "main"}) {
+            on(branch);
+            run("marker.add", R"({"pos":4})");
+        }
+        merge();
+        CHECK(lacks("idea") == "");
+        merge("main", "late");
+        CHECK(lacks("idea", "late") == "");
+    }
+};
+}  // namespace
+
+TEST_CASE("takes that one batch takes out of several items go where they are on the branch") {
+    const std::string only = R"({"command":"take.extract","args":{"take":"tk_1","position":8}})",
+                      one = R"({"command":"take.extract","args":{"take":"tk_3","position":16}})";
+    for (const bool onlyFirst : {true, false})
+        for (const bool reopened : {false, true}) {
+            CAPTURE(onlyFirst);
+            CAPTURE(reopened);
+            Batches h;
+            h.all({{"item.add", R"({"track":"tr_1","position":4,"length":4})"},
+                   {"take.add", R"({"item":"it_2"})"},
+                   {"branch.create", R"({"name":"late","switch":false})"}});
+            h.branch();
+            h.batch(onlyFirst ? only + "," + one : one + "," + only);
+            // The item that the batch made.
+            h.run("item.set", R"({"item":"it_3","gain_db":-3})");
+            const auto& idea = h.app->head();
+            REQUIRE(idea.items.size() == 3);
+            REQUIRE(idea.items.find({Kind::Item, 3})->takes == std::vector<Id>{{Kind::Take, 3}});
+            if (reopened) h.reopen();
+            h.mergeOn();
+        }
+}
+
+TEST_CASE(
+    "a batch takes out the same as on its branch where main has more takes in one item and fewer "
+    "in another") {
+    for (const bool onlyFirst : {true, false}) {
+        CAPTURE(onlyFirst);
+        const std::string only =
+                              R"({"command":"take.extract","args":{"take":"tk_1","position":8}})",
+                          one =
+                              R"({"command":"take.extract","args":{"take":"tk_3","position":16}})";
+        Batches h;
+        h.all({{"item.add", R"({"track":"tr_1","position":4,"length":4})"},
+               {"take.add", R"({"item":"it_2"})"},
+               {"branch.create", R"({"name":"late","switch":false})"}});
+        h.branch();
+        h.batch(onlyFirst ? only + "," + one : one + "," + only);
+        h.run("item.set", R"({"item":"it_3","gain_db":-3})");
+        h.on("main");
+        h.all({{"take.add", R"({"item":"it_1","from":"tk_1"})"},
+               {"take.remove", R"({"take":"tk_2"})"}});
+        h.merge();
+        const auto& items = h.app->head().items;
+        REQUIRE(items.size() == 2);
+        const auto* moved = items.find({Kind::Item, 1});
+        REQUIRE(moved);  // the only take that the branch knew took its item along
+        CHECK(moved->position == 8);
+        CHECK(moved->takes == std::vector<Id>{{Kind::Take, 1}, {Kind::Take, 4}});
+        const auto* made = items.find({Kind::Item, 3});
+        REQUIRE(made);
+        CHECK(made->position == 16);
+        CHECK(made->gainDb == -3);
+        CHECK(made->takes == std::vector<Id>{{Kind::Take, 3}});
+        // It is the same step where main is merged further.
+        h.on("late");
+        h.run("marker.add", R"({"pos":4})");
+        h.merge("main", "late");
+        CHECK(h.lacks("main", "late") == "");
+    }
+}
+
+TEST_CASE("a batch that names the tempo as it is and then sets another is merged") {
+    const char* const same = R"({"command":"tempo.set","args":{"points":[{"beat":0,"bpm":120}]}})";
+    const char* const other = R"({"command":"tempo.set","args":{"points":[{"beat":0,"bpm":90}]}})";
+    for (const bool twice : {false, true}) {
+        CAPTURE(twice);
+        Batches h;
+        h.run("branch.create", R"({"name":"late","switch":false})");
+        h.branch();
+        h.batch(twice ? std::string(other) + "," + other : std::string(same) + "," + other);
+        h.mergeOn();
+        CHECK(h.app->head().timeMap->bpmAt(0) == 90);
+    }
+}
+
+TEST_CASE("batches of any commands come out on main as on their branch") {
+    int count = 0;
+    for (unsigned seed = 1; seed <= 60; ++seed) {
+        std::minstd_rand random(seed * 7919);
+        const auto pick = [&](std::size_t below) { return random() / 7 % below; };
+        Batches h;
+        h.all({{"track.add", "{}"},
+               {"item.add", R"({"track":"tr_1","position":4,"length":4})"},
+               {"take.add", R"({"item":"it_1","from":"tk_1"})"},
+               {"take.add", R"({"item":"it_2"})"},
+               {"take.add", R"({"item":"it_2"})"},
+               {"branch.create", R"({"name":"late","switch":false})"}});
+        h.branch();
+        std::string log;
+        for (int step = 0; step < 4; ++step) {
+            const auto& s = h.app->head();
+            // One that is there, or that the batch may have made by then.
+            const auto some = [&](const auto& all) {
+                if (all.empty()) return std::string("1");
+                auto n = std::next(all.begin(), static_cast<int>(pick(all.size())))->id.n;
+                if (pick(6) == 0)
+                    for (const auto& e : all) n = std::max(n, e.id.n + 1);
+                return std::to_string(n);
+            };
+            std::string steps;
+            for (std::size_t k = 0, calls = 2 + pick(4); k < calls; ++k) {
+                const std::string item = R"("item":"it_)" + some(s.items) + "\"",
+                                  take = R"("take":"tk_)" + some(s.takes) + "\"",
+                                  at = std::to_string(4 * pick(12));
+                const auto call = [&](const char* command, const std::string& args) {
+                    steps += (steps.empty() ? "" : ",") + std::string(R"({"command":")") + command +
+                             R"(","args":{)" + args + "}}";
+                };
+                switch (pick(10)) {
+                    case 0:
+                    case 1:
+                    case 2:
+                    case 3:
+                        call("take.extract", take + R"(,"position":)" + at);
+                        break;
+                    case 4:
+                    case 5:
+                        call("tempo.set", R"("points":[{"beat":0,"bpm":)" +
+                                              std::string(pick(2) ? "120" : "90") + "}]");
+                        break;
+                    case 6:
+                        call("take.add", item);
+                        break;
+                    case 7:
+                        call("item.move", item + R"(,"track":"tr_2","position":)" + at);
+                        break;
+                    case 8:
+                        call("item.explode-takes", item);
+                        break;
+                    default:
+                        call("take.remove", take);
+                }
+            }
+            // One that names what is not there is refused as a whole.
+            const bool ran(h.call("batch", R"({"steps":[)" + steps + "]}"));
+            count += ran;
+            log += (ran ? "ran " : "refused ") + steps + "\n";
+        }
+        CAPTURE(seed);
+        CAPTURE(log);
+        h.mergeOn();
+    }
+    CHECK(count > 100);
 }

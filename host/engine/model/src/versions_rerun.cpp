@@ -123,6 +123,16 @@ Result<VersionStore::Rerun> VersionStore::rerun(const Version& v, const Session&
             return call;
         };
         txn.made = [&](const Created& created) { return called.made(created); };
+        txn.makes = [&](const Created& created, Kind kind) -> std::optional<bool> {
+            const auto known = run.made.find(v.id);
+            const auto* by = known != run.made.end() && known->second ? &*known->second : nullptr;
+            if (const auto sure = called.makes(created, kind, by)) return sure;
+            if (!less.asked) return std::nullopt;
+            less.asked->any = true;
+            if (!less.asked->next) return std::nullopt;
+            const auto next = called.made(created);
+            return !next.empty() && next.front().kind == kind;
+        };
         txn.found = [&](const Created& created, Id here) { called.found(created, here); };
         txn.namedLater = [&](Id there) {
             return std::any_of(recorded.begin() + static_cast<std::ptrdiff_t>(invocations.size()),
@@ -395,9 +405,24 @@ const std::vector<MadeObject>* VersionStore::madeThere(const Version& v, const R
     const auto [found, fresh] = run.made.try_emplace(v.id);
     if (fresh) {
         const auto undo = run.attempt ? run.attempt() : std::function<void()>();
-        auto again = rerun(v, *previous(v)->session, v.id, run, {}, {}, nullptr);
-        if (undo) undo();
-        if (again && !again->taken) found->second = std::move(again->objects);
+        std::optional<std::vector<MadeObject>> made;
+        // On the same state a command does the same by itself, unless an older build did otherwise
+        // or a merge made it do as on another branch.
+        for (const bool next : {false, true}) {
+            Left::Asked asked{.next = next};
+            Left whole;
+            whole.asked = &asked;
+            auto again = rerun(v, *previous(v)->session, v.id, run, {}, whole, nullptr);
+            if (undo) undo();
+            const bool ran = again && !again->taken;
+            const bool right =
+                ran && (!asked.any ||
+                        same({*v.session, v.changes}, {*again->made.session, again->made.changes},
+                             again->made.mergeRemap));
+            if (ran && (right || !made)) made = std::move(again->objects);
+            if (right || !asked.any) break;
+        }
+        found->second = std::move(made);
     }
     return found->second ? &*found->second : nullptr;
 }
@@ -414,7 +439,14 @@ Result<VersionStore::Rerun> VersionStore::rerunCopies(const Version& v, const Se
     };
     std::optional<Result<Rerun>> made;
     if (madeBy(v) == v.created) {  // else the order says nothing
-        made = rerun(v, state, id, run, names, left, nullptr);
+        Left::Asked asked;
+        Left first = left;
+        first.asked = &asked;
+        made = rerun(v, state, id, run, names, first, nullptr);
+        if (asked.any && madeThere(v, run)) {
+            if (undo) undo();
+            made = rerun(v, state, id, run, names, left, nullptr);
+        }
         if (*made && ((*made)->taken || !copies((*made)->objects))) return *std::move(made);
     }
     const auto* there = madeThere(v, run);

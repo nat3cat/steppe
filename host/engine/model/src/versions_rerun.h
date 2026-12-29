@@ -26,6 +26,12 @@ struct VersionStore::Left {
     const IsGone* dead = nullptr;
     std::map<std::size_t, json::Value> args = {};  // of commands without what is gone
     std::size_t* failed = nullptr;                 // gets the command that did not run
+    // For RecordedTxn::makes() where it isn't known which command made what.
+    struct Asked {
+        bool next = false;  // the answer: it made what the step made next. Else there is none
+        bool any = false;   // gets whether a command asked
+    };
+    Asked* asked = nullptr;
     bool nothing() const { return calls.empty() && values.empty(); }
 };
 
