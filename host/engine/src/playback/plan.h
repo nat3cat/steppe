@@ -137,7 +137,7 @@ struct Edge {
     // runs without a console curve), or the source rack's Out module `rackOut`
     // into a channel (its record input). -1: neither.
     int rackIn = -1, rackOut = -1;
-    std::int64_t rackLatency = 0, rackPadding = 0;
+    std::int64_t rackLatency = 0;
     // A rack send: `rackOut` into a buss or master. Its level and mute run at the
     // rack node into `encoded` (linear, never console encoded), and it joins the
     // destination after the decode. It follows the mute and solo of the rack's home

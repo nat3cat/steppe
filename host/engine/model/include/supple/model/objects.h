@@ -645,6 +645,9 @@ inline constexpr std::string_view kNotesModule = "com.suppleaudio.rack.notes";
 inline constexpr std::string_view kModOutModule = "com.suppleaudio.rack.mod-out";
 inline constexpr int kModOutInputs = 16;
 inline constexpr std::size_t kMaxRackModOuts = 32;
+// Explicit internal latency alignment across up to four paired lanes.
+inline constexpr std::string_view kAlignModule = "com.suppleaudio.rack.align";
+inline constexpr int kAlignLanes = 4;
 
 // A patching space, homed on a channel.
 struct Rack {

@@ -98,6 +98,20 @@ std::string paramText(const sd::ParamModel& p, double v) {
     }
 }
 
+std::string formatLatency(std::int64_t samples, double sampleRate, bool withMs) {
+    std::string out = std::to_string(samples) + " smp";
+    if (withMs && sampleRate > 0.0) {
+        const double ms = static_cast<double>(samples) * 1000.0 / sampleRate;
+        char buf[32];
+        if (ms > 0.0 && ms < 1.0)
+            std::snprintf(buf, sizeof buf, " (%.2f ms)", ms);
+        else
+            std::snprintf(buf, sizeof buf, " (%.1f ms)", ms);
+        out += buf;
+    }
+    return out;
+}
+
 namespace {
 
 // A plugin module's face: its name over its jacks, inputs then outputs on
@@ -170,12 +184,16 @@ RackScene RackScene::build(const model::Session& s, model::Id rackId, const rack
         v.fx = m.fx;
         v.plugin = m.type == model::kPluginModule;
         v.out = m.type == model::kOutModule;
+        v.noteOut = m.type == model::kNotesOutModule;
+        v.modOut = m.type == model::kModOutModule;
+        v.align = m.type == model::kAlignModule;
         if (v.plugin) {
             const model::FxInstance* fx = m.fx ? s.fx.find(*m.fx) : nullptr;
             v.type = engine::pluginModuleType();
             v.title = moduleTitle(s, catalog, e.id);
             if (fx) {
                 v.instrument = instrument(fx->plugin);
+                v.pdcIgnored = fx->pdc == model::PdcMode::Ignore;
                 v.mark = attention.markOf(*m.fx, *fx);
                 v.subtitle = v.mark == FxAttention::Mark::Disabled ? "disabled"
                              : v.mark == FxAttention::Mark::Failed ? "failed"
@@ -229,6 +247,41 @@ RackScene RackScene::build(const model::Session& s, model::Id rackId, const rack
         scene.cables.push_back(std::move(v));
     }
     return scene;
+}
+
+void RackScene::applyLatencies(const engine::RackLatencyInfo& info, bool known) {
+    if (info.sampleRate > 0.0) sampleRate = info.sampleRate;
+    latencySamples = known ? info.latency : 0;
+    latencyKnown = known;
+    for (Module& m : modules) {
+        m.ownLatency = 0;
+        m.rawLatency = 0;
+        m.outputLatencies.clear();
+        m.inputArrival = 0;
+        m.outputArrival = 0;
+        m.modOutInputs = {};
+        m.modOutConnected = {};
+        m.alignInfo = {};
+        if (const auto raw = info.moduleRawLatencies.find(m.id);
+            raw != info.moduleRawLatencies.end())
+            m.rawLatency = raw->second;
+        if (const auto own = info.moduleLatencies.find(m.id); own != info.moduleLatencies.end())
+            m.ownLatency = own->second;
+        if (const auto perOut = info.moduleOutputLatencies.find(m.id);
+            perOut != info.moduleOutputLatencies.end())
+            m.outputLatencies = perOut->second;
+        if (const auto arr = info.moduleInputArrivals.find(m.id);
+            arr != info.moduleInputArrivals.end())
+            m.inputArrival = arr->second;
+        if (const auto outArr = info.outputs.find(m.id); outArr != info.outputs.end())
+            m.outputArrival = outArr->second;
+        if (const auto mi = info.modOutInputs.find(m.id); mi != info.modOutInputs.end())
+            m.modOutInputs = mi->second;
+        if (const auto mc = info.modOutConnected.find(m.id); mc != info.modOutConnected.end())
+            m.modOutConnected = mc->second;
+        if (const auto al = info.aligns.find(m.id); al != info.aligns.end())
+            m.alignInfo = al->second;
+    }
 }
 
 const script::detail::ParamModel* RackScene::Module::param(int index) const {

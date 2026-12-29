@@ -12,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -61,7 +62,7 @@ inline constexpr double kJackPitch = 36;
 inline constexpr double kJackRow = 46;  // a jack, its label and a gap
 inline constexpr double kMargin = 8;
 
-class ModuleType {
+class ModuleType : public std::enable_shared_from_this<ModuleType> {
   public:
     // A script's (stock, library or project), described by its code.
     static std::shared_ptr<const ModuleType> fromCode(std::shared_ptr<const sd::Code> code,
@@ -98,6 +99,10 @@ class ModuleType {
     int input(std::string_view key) const;
     int output(std::string_view key) const;
 
+    // Fixed per-output latencies reported by prepare() at `sampleRate`, in
+    // outputs() order. Cached per sample rate; main thread only.
+    std::vector<std::int64_t> outputLatencies(double sampleRate) const;
+
     // What is wrong with the description (keys, limits, ids), in words; empty
     // when nothing is. A type with problems is not added to a catalog.
     std::string problems() const;
@@ -113,6 +118,8 @@ class ModuleType {
     std::shared_ptr<const sd::Code> code_;
     std::string source_, path_;
     PanelLayout layout_;
+    mutable std::mutex latencyMutex_;
+    mutable std::map<double, std::vector<std::int64_t>> cachedLatencies_;
 };
 
 // A knob's travel: where `value` (physical) sits from 0 to 1 along the knob,

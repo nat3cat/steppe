@@ -579,6 +579,7 @@ void Builtins::addClasses() {
     auto* out = addClass("Output", sizeof(S::Output), alignof(S::Output));
     r.method<&S::Output::channels>(out, "int channels() const", kInit | kAudio);
     r.method<&S::Output::setChannels>(out, "void setChannels(int n)", kAudio);
+    r.method<&S::Output::setLatency>(out, "void setLatency(int samples)", kInit);
 
     // DSP objects.
     auto* biquad = addClass("Biquad", sizeof(S::Biquad), alignof(S::Biquad));

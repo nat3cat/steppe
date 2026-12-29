@@ -470,7 +470,7 @@ auto* samePlugin(Chain& from, const Stage& st) SUPPLE_RT {
 // A locate may still be waiting for pooled module ownership: that reset stays
 // through another plan adoption by this executor. And what its Mod Outs last
 // held, by module and input: a handover holds it.
-void carryRack(RackNode& now, const RackNode& was) SUPPLE_RT {
+void carryRack(RackNode& now, RackNode& was) SUPPLE_RT {
     now.resetNotes |= was.resetNotes;
     now.resetModules |= was.resetModules;
     constexpr auto kModInputs = static_cast<std::size_t>(rack::host::kModOutInputs);
@@ -479,6 +479,16 @@ void carryRack(RackNode& now, const RackNode& was) SUPPLE_RT {
             if (was.modOutIds[j] == now.modOutIds[k])
                 for (std::size_t i = 0; i < kModInputs; ++i)
                     now.modHeld[k * kModInputs + i] = was.modHeld[j * kModInputs + i];
+    for (AlignBinding& cur : now.aligns)
+        for (AlignBinding& prev : was.aligns)
+            if (prev.id == cur.id) {
+                for (int k = 0; k < rack::host::kAlignLanes; ++k) {
+                    auto& to = cur.state.lanes[static_cast<std::size_t>(k)];
+                    auto& from = prev.state.lanes[static_cast<std::size_t>(k)];
+                    if (to.delay == from.delay && to.delay > 0) std::swap(to, from);
+                }
+                break;
+            }
 }
 
 // The modulation reaching a node: its routes' delays, and its mixer targets'

@@ -56,7 +56,7 @@ delete its line.
 - Cables reach the parameters of CLAP plug-ins only, 16 per plug-in. A parameter
   the plug-in cannot modulate per note follows the first voice.
 - The piano roll offers no words for a voice inside a rack.
-- Parallel paths inside a rack are not aligned for latency.
+- Parallel paths inside a rack keep their timing. Place an Align module where parallel audio or control paths must meet on the same sample.
 
 ## Plug-ins
 

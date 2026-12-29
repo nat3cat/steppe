@@ -123,11 +123,29 @@ that send to it and before the channels it feeds.
 **It is live** when it hears a device or a live track, and when it modulates something live. Then everything it feeds is live
 too. Otherwise it is rendered ahead.
 
-**Latency** comes only from plug-ins; scripts have none. For each Out it is the longest way through the patch, without the
-cables that carry the previous frame. The rack counts with the longest of the Outs anyone hears, and shorter ones
-wait at their edge. **Inside a patch nothing is aligned**, as in hardware: a dry path beside a plug-in with latency
-needs a delay module. `rack.get` gives the numbers, and doesn't start plug-ins to find them unless asked for
-`detail: "full"`.
+**Latency** comes from plug-ins and from modules that report a fixed delay per output with `Output::setLatency`
+in `prepare()`. A plug-in set to `pdc: ignore` keeps its dry delay for wet/dry and bypass alignment but contributes
+nothing to mixer compensation. *Spectral Cut* (`out`, `rest`), *Spectral Trail* (`out`, `dry`) and *Imprint* (`out`,
+`dry`) report their inherent processing delay at the current sample rate. Their analysis and status outputs
+(`share`, `age`, `busy`, `ready`) report zero, as do intentional delays, variable pitch shifts and minimum-phase
+oversampling. Projects using these stock modules gain the timing correction on playback and capture.
+Project-local copies keep their saved source until updated.
+
+For each Out, Note Out and Mod Out input, arrival latency is the longest forward signal path through the patch,
+excluding feedback cables and parameter modulation cables (which move knobs or plug-in parameters without delaying
+audio). Each outgoing mixer edge compensates its own output's latency without padding shorter outputs to the rack's
+maximum. The rack total is the largest latency among outputs routed outside the rack. Hosted plug-ins downstream of
+latent modules shift their parameter automation and transport by their upstream arrival inside the rack.
+
+**Inside a patch, ordinary cables keep their timing.** Each of the four paired lanes of `align` (`in_1..4` to
+`out_1..4`) delays its signal to match the slowest forward-connected lane. Unconnected and feedback-only lanes
+add no delay. A lane preserves polyphony and keeps its history across edits while its delay stays the same.
+Changing the delay starts that lane with silence. To bound delay memory, preparation refuses a script output
+declaration or an individual Align lane delay above 1,048,576 samples (`rack.latency`).
+
+`rack.get` reports the rack total,
+per-module and per-output latencies, `applied_samples` on `align`, and arrivals on `outs`, `note_outs` and `mod_outs`
+(per input), without starting cold plug-ins unless asked for `detail: "full"`.
 
 **Notes modules** play the MIDI of their source track (items, clips, sends into it, the device it monitors), the sends that
 go to them, and the device they name. They never hear their own rack's Note Outs through the track, so an arpeggiator can
@@ -144,6 +162,7 @@ keeps running for them. Positions, labels, colours and the sends themselves can 
 | `notes`, `notes_out` | MIDI to voices and back, with the same rules for a gate as captures have |
 | `mod_out` | 16 values for modulation outside the rack, one per grid point |
 | `transport` | play, bar, beat, a clock, their phases, and the tempo |
+| `align` | four paired lanes that delay faster signals to match the slowest connected lane |
 | `plugin` | a CLAP or VST3 plug-in |
 
 Their ports and knobs are in [the generated reference](../../skill/generated/rack-modules.md).

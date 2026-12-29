@@ -134,7 +134,7 @@ std::shared_ptr<const rack::Catalog> builtinModuleCatalog() {
         auto c = std::make_shared<rack::Catalog>();
         for (auto type : {rack::host::outType(), rack::host::inType(), rack::host::notesType(),
                           rack::host::transportType(), rack::host::notesOutType(),
-                          rack::host::modOutType(), pluginModuleType()})
+                          rack::host::modOutType(), rack::host::alignType(), pluginModuleType()})
             c->add(std::move(type));
         for (const rack::StockModule* m : rack::stockModules())
             c->add(

@@ -583,9 +583,20 @@ right.
 - **In** receives sends from tracks, which makes the rack an effect.
 - **Notes** plays its channel's MIDI, or another's, or a keyboard. Each note is a voice of its cables.
 - **Transport** is the song's clock.
+- **Align** delays faster parallel audio or control lanes to match the slowest connected lane.
 - **Plugin…** puts any CLAP or VST3 in the rack. Drop a cable on it and pick a parameter. VST3 parameters can't take
   cables.
 - **Macro** knobs also appear at the top of the channel's **FX** window, named after what they turn.
+
+The mixer compensates each rack output separately. Inside a rack, parallel cables keep their timing.
+To mix a dry signal with a delayed plug-in, patch the dry cable into **Align** input 1 and the plug-in output into
+input 2. Take outputs 1 and 2 to your mixer. Align delays the dry signal by the plug-in’s reported latency and
+shows the delay beside lane 1. Use a separate lane for each signal you want to align. Cables sharing an input
+are summed before Align sees them. Deliberate echoes and reverb tails stay intact.
+
+When a rack adds latency, its status bar shows the total in samples and milliseconds. Hover over a module,
+lane or output for details. The mixer compensates the processing delay of Spectral Cut, Spectral Trail and
+Imprint across tracks. Adding **Fine Delay** on another track to compensate for the same delay shifts it twice.
 
 A rack starts afresh at each play and seek, so it sounds the same every time. A loop doesn't restart it.
 

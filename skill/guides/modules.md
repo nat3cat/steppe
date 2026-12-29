@@ -250,7 +250,7 @@ and evaluation-order rules apply to helpers and their calls.
 
 | Hook | Use |
 |---|---|
-| `void prepare()` | Size Buffers and DelayLines, seed randomness, prepare DSP |
+| `void prepare()` | Size Buffers and DelayLines, seed randomness, prepare DSP, report fixed output latency (`out.setLatency(samples)`) |
 | `void update()` | Knobs changed; `p.changed()` identifies them |
 | `void process(int frames)` | Read input ports and write output ports for `frames` frames |
 | `void panel(Panel& p)` | Optional controls and jacks on the face |
@@ -349,10 +349,18 @@ Modules refuse `Source` members and preset routes (`Patches::route`):
 connect ports and parameters with rack cables. Voice hooks and
 `Instrument` methods are replaced by polyphonic pitch and gate inputs.
 A module has no `AudioFile` or `Convolver` members. There is no
-`setLatency`, `setTail`, `process(Block&)` or `editor()`; use ports,
-`process(int frames)` and `panel(Panel&)`. Refusals use `script.module.*`
-codes and give a hint naming the module way. Plugins in turn cannot use
-module ports, `Panel`, `at(i, c)`, `transport()` or `seed()`.
+module-wide `setLatency`, `setTail`, `process(Block&)` or `editor()`. Use
+ports, `process(int frames)` and `panel(Panel&)`. Refusals use
+`script.module.*` codes and give a hint naming the module way. Plugins in
+turn cannot use module ports, `Panel`, `at(i, c)`, `transport()` or
+`seed()`.
+
+In `prepare()`, report fixed processing delay with `out.setLatency(samples)`
+for each affected output. The delay may depend on sample rate. Keep it
+independent of the seed, knob values and playback mode so a stopped rack
+reports the same timing as playback. Leave analysis outputs, intentional
+delays and variable delays at zero. The engine refuses declarations above
+1,048,576 samples.
 
 Conventions: gate inputs use hysteresis (rise at ≥0.5, fall below 0.25);
 trigger outputs stay high for 1 ms. Keep per-channel state independent, use

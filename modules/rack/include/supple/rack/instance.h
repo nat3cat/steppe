@@ -112,6 +112,10 @@ class Instance {
     // even when watch() is off. Main thread, no consumption; invalid index: 0.
     float outputLevel(int output) const;
 
+    // Fixed per-output latency in samples reported during prepare(). Main thread.
+    std::int64_t outputLatency(int output) const;
+    const std::vector<std::int64_t>& outputLatencies() const { return outputLatencies_; }
+
     // What the module's code found wrong while it ran (budget, indices).
     const sd::Status& status() const { return record_.status; }
     // Back to how prepare() left it: a fresh start. Main thread, while no
@@ -183,6 +187,7 @@ class Instance {
     bool modulated_ = false;  // last processed schedule had cables into knobs
 
     std::unique_ptr<std::atomic<float>[]> outputLevels_;  // sized in bindMembers()
+    std::vector<std::int64_t> outputLatencies_;           // fixed at prepare()
 
     // Telemetry: a triple buffer, the audio side writing `back`.
     std::atomic<bool> watched_{false};

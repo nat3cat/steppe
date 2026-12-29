@@ -417,7 +417,7 @@ Result:
 
 Inspect a rack graph. Trace signal paths upstream, downstream or in feedback.
 
-Brief lists modules, changed knobs, cables, output routes, latency and problems. Full adds port and knob keys and may probe cold plugins. Otherwise unknown latency is null. Graph omits layout and keys modules by alias, with id for edits. Cables are keyed by ID as [from,to,amount?]. Ends use alias.key or alias.@key for plugin parameters. Aliases are local to this snapshot. The feedback array lists previous-frame cable IDs. In any view, module traces wired paths including modulation. The default (both) walks each direction separately. Feedback selects the module's whole loop group. focus.truncated reports cables omitted by depth. Output lists follow the selection. latency_samples covers the whole rack. For measured activity see rack.probe.
+Brief lists modules, changed knobs, cables, output routes, latency and problems. Full adds port and knob keys and may probe cold plugins. Otherwise unknown latency is null. Graph omits layout and keys modules by alias, with id for edits. Cables are keyed by ID as [from,to,amount?]. Ends use alias.key or alias.@key for plugin parameters. Aliases are local to this snapshot. The feedback array lists previous-frame cable IDs. In any view, module traces wired paths including modulation. The default (both) walks each direction separately. Feedback selects the module's whole loop group. focus.truncated reports cables omitted by depth. Output lists (outs, note_outs, mod_outs) follow the selection. latency_samples covers the whole rack; latent modules include latency_samples (and output_latencies when ports differ) and Align modules include applied_samples. For measured activity see rack.probe.
 
 Kind: `query`. Exposure: `mcp-tool`.
 
@@ -475,6 +475,7 @@ Result:
   "outs": "<any>",
   "latency_samples": 0,
   "note_outs": [],
+  "mod_outs": [],
   "problems": []
 }
 
@@ -532,6 +533,7 @@ Result:
   ],
   "latency_samples": 0,
   "note_outs": [],
+  "mod_outs": [],
   "problems": []
 }
 

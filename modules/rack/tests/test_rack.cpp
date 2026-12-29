@@ -779,3 +779,142 @@ TEST_CASE("rack: Mod Out clamps to -1..1, reads NaN as 0 and restarts at 0" *
     CHECK(m->held(0) == 0.0);
     CHECK(m->held(5) == 0.0);  // an unpatched input reads its normal, 0
 }
+
+TEST_CASE(
+    "rack: Align delays independent lanes verbatim, preserves polyphony and block invariance" *
+    doctest::description("rt")) {
+    CHECK(host::alignType()->problems().empty());
+    // Four-channel ramp/CV source with values outside [-1, 1] (like pitch/CV).
+    struct PolySource final : HostModule {
+        std::int64_t sample = 0;
+        bool vary = false;
+        void restart(Instance&) SUPPLE_RT override { sample = 0; }
+        void process(const HostContext& ctx) SUPPLE_RT override {
+            supple::script::Output& out = ctx.instance->outputMember(0);
+            const int width = vary && sample >= 64 && sample < 160 ? 1 : 4;
+            out.setChannels(width);
+            for (int i = 0; i < ctx.frames; ++i) {
+                for (int c = 0; c < width; ++c)
+                    out[c][i] = (c + 1) * 2.5 + static_cast<double>(sample + i) * 0.01;
+            }
+            sample += ctx.frames;
+        }
+    };
+    struct Sink final : HostModule {
+        std::array<std::vector<std::array<double, 4>>, host::kAlignLanes> recorded;
+        std::array<int, host::kAlignLanes> lastChannels{};
+        Sink() {
+            for (auto& lane : recorded) lane.reserve(1024);
+        }
+        void process(const HostContext& ctx) SUPPLE_RT override {
+            for (int k = 0; k < host::kAlignLanes; ++k) {
+                const supple::script::Input& in = ctx.instance->inputMember(k);
+                lastChannels[static_cast<std::size_t>(k)] = in.channels();
+                for (int i = 0; i < ctx.frames; ++i) {
+                    std::array<double, 4> frame{};
+                    for (int c = 0; c < 4; ++c) frame[static_cast<std::size_t>(c)] = in[c][i];
+                    recorded[static_cast<std::size_t>(k)].push_back(frame);
+                }
+            }
+        }
+    };
+    auto srcType = [] {
+        sd::InfoModel i;
+        i.id = "com.suppleaudio.test.polysrc";
+        i.name = "PolySrc";
+        sd::PortModel o;
+        o.key = o.member = "out";
+        o.name = "Out";
+        o.output = true;
+        o.signal = sd::PortModel::Signal::Cv;
+        return ModuleType::host(i, {}, {o});
+    }();
+    auto sinkType = [] {
+        sd::InfoModel i;
+        i.id = "com.suppleaudio.test.polysink";
+        i.name = "PolySink";
+        std::vector<sd::PortModel> ports;
+        for (int k = 0; k < host::kAlignLanes; ++k) {
+            sd::PortModel p;
+            p.key = p.member = "in_" + std::to_string(k + 1);
+            p.name = "In " + std::to_string(k + 1);
+            p.signal = sd::PortModel::Signal::Audio;
+            ports.push_back(p);
+        }
+        return ModuleType::host(i, {}, ports);
+    }();
+
+    const std::array<std::int64_t, host::kAlignLanes> delays = {0, 17, 64, 0};
+    auto runWithBlock = [&](int blockSize, bool vary = false) {
+        auto src = Instance::make(srcType, std::make_unique<PolySource>(), {});
+        static_cast<PolySource*>(src->host())->vary = vary;
+        auto align = host::make(host::alignType(), {});
+        auto sink = Instance::make(sinkType, std::make_unique<Sink>(), {});
+        auto* alignHost = static_cast<host::Align*>(align->host());
+        alignHost->configure(delays);
+        align->watch(true);
+        Patch p;
+        p.modules = {
+            {1, src.get(), false, {}}, {2, align.get(), false, {}}, {3, sink.get(), false, {}}};
+        // Connect lanes 0, 1, 2; leave lane 3 unconnected.
+        for (int k = 0; k < 3; ++k) {
+            p.cables.push_back({0, 0, 1, false, k, 1.0});
+            p.cables.push_back({1, k, 2, false, k, 1.0});
+        }
+        p.cables.push_back({1, 3, 2, false, 3, 1.0});
+        auto sched = Schedule::build(p);
+        REQUIRE(sched);
+        FixedClock clock;
+        for (int at = 0; at < 1024; at += blockSize) {
+            const int n = std::min(blockSize, 1024 - at);
+            sched->process(at, n, clock);
+        }
+        Telemetry tel;
+        REQUIRE(align->readTelemetry(tel));
+        REQUIRE(tel.params.size() == static_cast<std::size_t>(host::kAlignLanes));
+        for (int k = 0; k < host::kAlignLanes; ++k)
+            CHECK(tel.params[static_cast<std::size_t>(k)] ==
+                  static_cast<double>(delays[static_cast<std::size_t>(k)]));
+
+        auto* s = static_cast<Sink*>(sink->host());
+        auto out = s->recorded;
+        CHECK(s->lastChannels[0] == 4);
+        CHECK(s->lastChannels[1] == 4);
+        CHECK(s->lastChannels[2] == 4);
+        CHECK(s->lastChannels[3] == 1);
+        align->restart();
+        src->restart();
+        sched->restart();
+        for (auto& lane : s->recorded) lane.clear();
+        sched->process(0, 64, clock);
+        for (std::size_t k : {1u, 2u})
+            for (std::size_t i = 0; i < static_cast<std::size_t>(delays[k]); ++i)
+                CHECK(s->recorded[k][i][0] == 0.0);
+        return out;
+    };
+
+    // A width change reaches the middle of a grid interval after 17 samples.
+    // Mono must still reach every downstream voice, however the host splits it.
+    const auto varied = runWithBlock(32, true);
+    CHECK(varied == runWithBlock(1, true));
+    CHECK(varied == runWithBlock(7, true));
+    for (std::size_t i = 64; i < 160; ++i) CHECK(varied[1][i + 17][3] == varied[0][i][0]);
+
+    const auto by32 = runWithBlock(32);
+    const auto by1 = runWithBlock(1);
+    const auto by7 = runWithBlock(7);
+    CHECK(by32 == by1);
+    CHECK(by32 == by7);
+    for (int k = 0; k < 3; ++k) {
+        const auto d = static_cast<std::size_t>(delays[static_cast<std::size_t>(k)]);
+        for (std::size_t i = 0; i < d; ++i)
+            for (int c = 0; c < 4; ++c)
+                CHECK(by32[static_cast<std::size_t>(k)][i][static_cast<std::size_t>(c)] == 0.0);
+        for (std::size_t i = d; i < 1024; ++i)
+            for (int c = 0; c < 4; ++c)
+                CHECK(by32[static_cast<std::size_t>(k)][i][static_cast<std::size_t>(c)] ==
+                      doctest::Approx((c + 1) * 2.5 + static_cast<double>(i - d) * 0.01));
+    }
+    // Unconnected lane 3 stays zero.
+    for (std::size_t i = 0; i < 1024; ++i) CHECK(by32[3][i][0] == 0.0);
+}

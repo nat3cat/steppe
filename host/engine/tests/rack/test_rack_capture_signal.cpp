@@ -407,3 +407,62 @@ TEST_CASE(
         CHECK(noPending(*f.app));
     }
 }
+
+TEST_CASE("rack.capture: signal and note captures align behind latent stock modules") {
+    Fixture f;
+    f.rack();
+    // Single-voice Notes so Imprint.in's voice average keeps full gate amplitude (1.0).
+    f.run("module.set", R"({"module":"mo_2","params":{"voices":1}})");
+    // Signal capture through Imprint.dry (128 samples at 48 kHz) matches un-delayed Notes.gate
+    // frame for frame because listenForSamples runs through PDC.
+    f.run("module.add", R"({"rack":"rk_1","type":"imprint"})");
+    f.run("cable.add", R"({"from":"mo_2.gate","to":"mo_3.in"})");
+    const char* notes = "voice v; 1: C4:q r:q G4:q r:q";
+    auto directArgs = json::Value::object({{"rack", "rk_1"},
+                                           {"port", "mo_2.gate"},
+                                           {"track", "tr_2"},
+                                           {"beats", 4},
+                                           {"notes", notes}});
+    auto delayedArgs = json::Value::object({{"rack", "rk_1"},
+                                            {"port", "mo_3.dry"},
+                                            {"track", "tr_2"},
+                                            {"beats", 4},
+                                            {"notes", notes}});
+    auto direct = f.run("rack.capture", json::writeCanonical(directArgs));
+    auto delayed = f.run("rack.capture", json::writeCanonical(delayedArgs));
+    const auto a = f.samples(direct).channels.at(0);
+    const auto b = f.samples(delayed).channels.at(0);
+    REQUIRE(a.size() == b.size());
+    for (std::size_t i = 0; i < a.size(); ++i)
+        CHECK(double(b[i]) == doctest::Approx(double(a[i])).epsilon(1e-5));
+
+    // Note capture behind Imprint.dry (128 samples) aligns with the un-delayed note times.
+    auto noteDirectArgs = json::Value::object({{"rack", "rk_1"},
+                                               {"pitch", "mo_2.pitch"},
+                                               {"gate", "mo_2.gate"},
+                                               {"track", "tr_2"},
+                                               {"beats", 4},
+                                               {"notes", notes}});
+    auto noteDelayedArgs = json::Value::object({{"rack", "rk_1"},
+                                                {"pitch", "mo_2.pitch"},
+                                                {"gate", "mo_3.dry"},
+                                                {"track", "tr_2"},
+                                                {"beats", 4},
+                                                {"notes", notes}});
+    auto noteDirect = f.run("rack.capture", json::writeCanonical(noteDirectArgs));
+    auto noteDelayed = f.run("rack.capture", json::writeCanonical(noteDelayedArgs));
+    auto notesOf = [&](const json::Value& res) {
+        const auto itemId = *model::Id::parse(res.find("item")->asString());
+        const auto& item = *f.app->head().items.find(itemId);
+        const auto& take = *f.app->head().takes.find(*item.activeTake);
+        return f.app->head().midi.find(*take.source)->sequence.notes;
+    };
+    const auto expectedNotes = notesOf(noteDirect);
+    const auto gotNotes = notesOf(noteDelayed);
+    REQUIRE(gotNotes.size() == expectedNotes.size());
+    for (std::size_t i = 0; i < expectedNotes.size(); ++i) {
+        CHECK(gotNotes[i].start == expectedNotes[i].start);
+        CHECK(gotNotes[i].length == expectedNotes[i].length);
+        CHECK(gotNotes[i].pitch == expectedNotes[i].pitch);
+    }
+}

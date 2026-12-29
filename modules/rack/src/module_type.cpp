@@ -7,6 +7,7 @@
 #include <cmath>
 #include <set>
 
+#include "supple/rack/instance.h"
 #include "supple/script_runtime.h"
 
 namespace supple::rack {
@@ -79,6 +80,19 @@ int ModuleType::output(std::string_view key) const {
     for (std::size_t k = 0; k < outputs_.size(); ++k)
         if (ports_[static_cast<std::size_t>(outputs_[k])].key == key) return static_cast<int>(k);
     return -1;
+}
+
+std::vector<std::int64_t> ModuleType::outputLatencies(double sampleRate) const {
+    if (!code_ || !code_->prepare() || outputs_.empty() || !std::isfinite(sampleRate) ||
+        sampleRate <= 0.0)
+        return std::vector<std::int64_t>(outputs_.size(), 0);
+    std::lock_guard lock(latencyMutex_);
+    if (const auto found = cachedLatencies_.find(sampleRate); found != cachedLatencies_.end())
+        return found->second;
+    // Use the same bindings and prepare budget as playback. Only the fixed
+    // numbers survive a cold inspection, never the probe's DSP buffers.
+    auto probe = Instance::make(shared_from_this(), {.sampleRate = sampleRate});
+    return cachedLatencies_.emplace(sampleRate, probe->outputLatencies()).first->second;
 }
 
 namespace {

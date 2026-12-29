@@ -7,6 +7,8 @@
 // GL, so tests read it directly.
 #pragma once
 
+#include <array>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -16,7 +18,9 @@
 #include <vector>
 
 #include "plugins/fx_attention.h"
+#include "supple/engine/realtime.h"
 #include "supple/model/session.h"
+#include "supple/rack/host_modules.h"
 #include "supple/rack/instance.h"
 #include "supple/rack/module_type.h"
 #include "supple/ui/geometry.h"
@@ -34,6 +38,8 @@ const char* signalToken(Signal s);
 double paramOrigin(const script::detail::ParamModel& p);
 // A value as a knob says it: "-6.0 dB", "440 Hz", "Saw", "On".
 std::string paramText(const script::detail::ParamModel& p, double physical);
+// A sample count formatted for the rack editor: "1023 smp" or "1023 smp (21.3 ms)".
+std::string formatLatency(std::int64_t samples, double sampleRate, bool withMs = true);
 
 // A module's name as its face's title shows it: its label (an Out's
 // numbered), else its type's name; a plugin module's plug-in's.
@@ -51,9 +57,19 @@ struct RackScene {
         std::vector<double> values;     // each parameter's knob, physical
         std::set<std::string> learned;  // the knobs a MIDI controller turns (keys)
         bool bypass = false, plugin = false, out = false;
+        bool noteOut = false, modOut = false, align = false, pdcIgnored = false;
         FxAttention::Mark mark = FxAttention::Mark::None;
         bool instrument = false;      // a plugin module's plug-in plays notes
         std::optional<model::Id> fx;  // a plugin module's
+        // Prepared latency info (populated by RackScene::applyLatencies).
+        std::int64_t ownLatency = 0;  // compensated intrinsic latency (max across outputs)
+        std::int64_t rawLatency = 0;  // uncompensated intrinsic latency
+        std::vector<std::int64_t> outputLatencies;  // per output, outputs() order
+        std::int64_t inputArrival = 0;              // max arrival at this module's inputs
+        std::int64_t outputArrival = 0;             // arrival at Out / Note Out / Mod Out
+        std::array<std::int64_t, rack::host::kModOutInputs> modOutInputs{};
+        std::array<bool, rack::host::kModOutInputs> modOutConnected{};
+        engine::RackLatencyInfo::Align alignInfo;
         // A plugin module's plug-in parameters that cables reach (their keys,
         // in the order of their first cable), each a socket on its top edge,
         // and their names for people (filled by the window; else the key).
@@ -90,8 +106,14 @@ struct RackScene {
         double amount = 0;
     };
     model::Id rack;
+    double sampleRate = 48000.0;
+    std::int64_t latencySamples = 0;
+    bool latencyKnown = true;
     std::vector<Module> modules;  // in id order
     std::vector<Cable> cables;
+
+    // Applies prepared latency metadata to the scene and each module.
+    void applyLatencies(const engine::RackLatencyInfo& info, bool known);
 
     // Rack `rack` of `s` (an empty scene when it is not there).
     // `instrument` says whether a plugin module's plug-in plays notes (its

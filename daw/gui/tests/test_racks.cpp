@@ -1826,3 +1826,166 @@ TEST_CASE("modulation: the GUI's signal range agrees with modulation.list on rea
     CHECK(ranges == std::map<std::string, std::string>{
                         {"in_1", "bipolar"}, {"in_2", "unipolar"}, {"in_3", "bipolar"}});
 }
+
+TEST_CASE("rack window: understated latency visibility, Align readouts and hover details") {
+    Fixture f;
+    if (!f.ok) return;
+    // Build a rack with Transport -> Spectral Cut (1023 smp) + dry -> Align -> Out, plus Mod Out.
+    f.exec("rack.add");
+    const std::string transport =
+        f.exec("module.add", R"({"rack":"rk_1","type":"transport","x":20,"y":60})")["module"]
+            .asString();
+    const std::string spectral =
+        f.exec("module.add", R"({"rack":"rk_1","type":"spectral","x":180,"y":40})")["module"]
+            .asString();
+    const std::string align =
+        f.exec("module.add", R"({"rack":"rk_1","type":"align","x":470,"y":60})")["module"]
+            .asString();
+    const std::string modOut =
+        f.exec("module.add", R"({"rack":"rk_1","type":"mod_out","x":670,"y":240})")["module"]
+            .asString();
+    f.exec("module.set", R"({"module":"mo_1","x":670,"y":60})");
+    f.exec("cable.add",
+           R"({"from":")" + transport + R"(.beat_phase","to":")" + align + R"(.in_1"})");
+    f.exec("cable.add",
+           R"({"from":")" + transport + R"(.beat_phase","to":")" + spectral + R"(.in"})");
+    f.exec("cable.add", R"({"from":")" + spectral + R"(.out","to":")" + align + R"(.in_2"})");
+    f.exec("cable.add", R"({"from":")" + align + R"(.out_1","to":"mo_1.l"})");
+    f.exec("cable.add", R"({"from":")" + align + R"(.out_2","to":"mo_1.r"})");
+    f.exec("cable.add", R"({"from":")" + align + R"(.out_1","to":")" + modOut + R"(.in_1"})");
+    f.exec("modulation.add",
+           R"({"source":{"module":")" + modOut +
+               R"(","input":"in_1"},"target":{"track":"tr_1","param":"volume"},"depth":3})");
+
+    f.open();
+    f.racks->space()->frameAll();
+    f.frame();
+
+    const auto& scene = f.racks->space()->scene();
+    CHECK(scene.latencyKnown);
+    CHECK(scene.latencySamples == 1023);
+    CHECK(f.racks->status().find("Latency 1023 smp (21.3 ms)") != std::string::npos);
+
+    const auto specId = *model::Id::parse(spectral);
+    const auto alignId = *model::Id::parse(align);
+    const auto outId = model::Id{model::Kind::Module, 1};
+    const auto modOutId = *model::Id::parse(modOut);
+    const auto* specMod = scene.module(specId);
+    const auto* alignMod = scene.module(alignId);
+    const auto* outMod = scene.module(outId);
+    const auto* modOutMod = scene.module(modOutId);
+    REQUIRE(specMod);
+    REQUIRE(alignMod);
+    REQUIRE(outMod);
+    REQUIRE(modOutMod);
+    CHECK(specMod->ownLatency == 1023);
+    CHECK(outMod->outputArrival == 1023);
+    CHECK(modOutMod->outputArrival == 1023);
+    CHECK(alignMod->align);
+    CHECK(alignMod->alignInfo.applied == std::array<std::int64_t, 4>{1023, 0, 0, 0});
+    CHECK(alignMod->alignInfo.target == 1023);
+
+    // Save snapshot for visual inspection before hovering.
+    f.snapshot("rack-latency-align.png");
+
+    // Hover checks: Spectral Cut body, Match jack, Share jack, Align lane readouts, Out, Mod Out.
+    auto hover = [&](std::optional<ui::Point> p) {
+        REQUIRE(p);
+        f.pointer(ui::PointerEvent::Type::Move, *p);
+        f.frame();
+        return f.racks->space()->hoverText();
+    };
+    CHECK(hover(f.racks->space()->jackAt(specId, "out", true)) ==
+          "Match \u00b7 1023 smp (21.3 ms)");
+    CHECK(hover(f.racks->space()->jackAt(specId, "share", true)) == "Share \u00b7 0 smp");
+    CHECK(hover(f.racks->space()->controlAt(alignId, "lane_1")) ==
+          "Lane 1 \u00b7 in 0 + 1023 = 1023 smp (21.3 ms)");
+    CHECK(hover(f.racks->space()->controlAt(alignId, "lane_2")) ==
+          "Lane 2 \u00b7 in 1023 + 0 = 1023 smp (21.3 ms)");
+    CHECK(hover(f.racks->space()->controlAt(alignId, "lane_3")) == "Lane 3 \u00b7 unconnected");
+    f.snapshot("rack-latency-hover.png");
+    CHECK(hover(f.racks->space()->jackAt(modOutId, "in_1", false)) ==
+          "In 1 \u00b7 arrival 1023 smp (21.3 ms)");
+    CHECK(hover(f.racks->space()->bodyAt(outId)) == "Arrival 1023 smp (21.3 ms)");
+
+    // Zero-latency rack omits the Latency segment from the status bar.
+    f.exec("module.set", R"({"module":")" + spectral + R"(","bypass":true})");
+    f.racks->sync();
+    f.frame();
+    CHECK(f.racks->space()->scene().latencySamples == 0);
+    CHECK(f.racks->status().find("Latency") == std::string::npos);
+}
+
+TEST_CASE("rack window: plugin latency, PDC off badge and live tick updates") {
+    Fixture f(ui::Theme::dark(), {FIXTURE_CLAP_PATH});
+    if (!f.ok) return;
+    f.exec("rack.add");
+    const std::string comp = f.addPlugin("rk_1", "com.suppleaudio.test.gain", 60, 40);
+    const std::string ign = f.addPlugin("rk_1", "com.suppleaudio.test.gain", 60, 190);
+    const std::string align =
+        f.exec("module.add", R"({"rack":"rk_1","type":"align","x":280,"y":60})")["module"]
+            .asString();
+    f.exec("module.set", R"({"module":"mo_1","x":500,"y":60})");
+    f.exec("cable.add", R"({"from":")" + comp + R"(.out_l","to":")" + align + R"(.in_1"})");
+    f.exec("cable.add", R"({"from":")" + ign + R"(.out_l","to":")" + align + R"(.in_2"})");
+    f.exec("cable.add", R"({"from":")" + align + R"(.out_1","to":"mo_1.l"})");
+    const auto compId = *model::Id::parse(comp);
+    const auto ignId = *model::Id::parse(ign);
+    const auto alignId = *model::Id::parse(align);
+    const auto compFx = *f.app->head().modules.find(compId)->fx;
+    const auto ignFx = *f.app->head().modules.find(ignId)->fx;
+    f.exec(
+        "fx.patch.merge",
+        R"({"fx":")" + compFx.str() +
+            R"(","patch":{"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}}})");
+    f.exec(
+        "fx.patch.merge",
+        R"({"fx":")" + ignFx.str() +
+            R"(","patch":{"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}}})");
+    {
+        auto tx = f.app->beginTransaction(cmd::Origin::gui("test"), "Ignore PDC");
+        REQUIRE(tx);
+        f.app->txn().modify<model::FxInstance>(
+            ignFx, [](model::FxInstance& fx) { fx.pdc = model::PdcMode::Ignore; });
+        REQUIRE(f.app->commitTransaction(*tx));
+    }
+
+    f.open();
+    // Cold before engine starts: latency unknown, no crash or cold probe.
+    CHECK_FALSE(f.racks->space()->scene().latencyKnown);
+
+    // Start the engine: tick() sees the new planGeneration() and populates live latency.
+    engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
+    REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
+                               {.anticipative = false, .workers = 0}));
+    REQUIRE(f.racks->tick(std::chrono::steady_clock::now()));
+    f.racks->space()->setView({10, 0, 1.0});
+    f.frame();
+
+    const auto& scene = f.racks->space()->scene();
+    CHECK(scene.latencyKnown);
+    CHECK(scene.latencySamples == 64);
+    CHECK(f.racks->status().find("Latency 64 smp (1.3 ms)") != std::string::npos);
+    const auto* compMod = scene.module(compId);
+    const auto* ignMod = scene.module(ignId);
+    const auto* alignMod = scene.module(alignId);
+    REQUIRE(compMod);
+    REQUIRE(ignMod);
+    REQUIRE(alignMod);
+    CHECK(compMod->ownLatency == 64);
+    CHECK_FALSE(compMod->pdcIgnored);
+    CHECK(ignMod->ownLatency == 0);
+    CHECK(ignMod->rawLatency == 64);
+    CHECK(ignMod->pdcIgnored);
+    CHECK(alignMod->alignInfo.applied == std::array<std::int64_t, 4>{0, 64, 0, 0});
+
+    f.snapshot("rack-plugin-latency-100.png");
+
+    // Hover over PDC-ignored plugin body shows uncompensated detail.
+    const auto ignBody = f.racks->space()->bodyAt(ignId);
+    REQUIRE(ignBody);
+    f.pointer(ui::PointerEvent::Type::Move, *ignBody);
+    f.frame();
+    CHECK(f.racks->space()->hoverText() == "PDC ignored \u00b7 64 smp (1.3 ms) uncompensated");
+    f.app->stopEngine();
+}

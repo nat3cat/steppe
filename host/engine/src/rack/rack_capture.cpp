@@ -88,7 +88,7 @@ Rendered notesOf(const detail::CaptureModule& capture, const model::RackCapture&
     };
     for (const auto& ev : capture.events) {
         Open& o = open[static_cast<std::size_t>(ev.voice)];
-        const double beat = beatOf(ev.frame);
+        const double beat = beatOf(ev.frame - capture.latencyOffset);
         if (o.on) close(o, beat);
         if (!ev.on) continue;
         o.on = true;

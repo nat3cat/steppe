@@ -67,6 +67,7 @@ class ModuleHarness {
             if (m.output) {
                 outputs_.push_back(OutputState{&m, {}, {}, {}});
                 sd::PortBinding::setSlot(outputPort(m), m.index);
+                sd::PortBinding::setLatency(outputPort(m), 0);
             } else {
                 InputState in{&m, {}, 0, {}, {}};
                 in.normal.fill(m.normal);
@@ -79,6 +80,8 @@ class ModuleHarness {
             const sd::Preparing preparing(record_);
             call(code.prepare(), kBudget);
         }
+        for (OutputState& o : outputs_)
+            o.latency = std::max(0, sd::PortBinding::latency(outputPort(*o.model)));
     }
     ~ModuleHarness() { code_.destroy(self_); }
     ModuleHarness(const ModuleHarness&) = delete;
@@ -160,6 +163,10 @@ class ModuleHarness {
     }
     // An output's channels in the last block.
     int channels(std::string_view key) const { return outputs_.at(outputIndex(key)).lastChannels; }
+    // Fixed latency reported by prepare() for an output, in samples.
+    std::int64_t outputLatency(std::string_view key) const {
+        return outputs_.at(outputIndex(key)).latency;
+    }
     std::int64_t frames() const { return frame_; }
     const sd::Status& status() const { return record_.status; }
     template <class T>
@@ -193,6 +200,7 @@ class ModuleHarness {
         std::array<double, kGrid> spare{};
         mutable std::array<std::vector<double>, kChannels> recorded;
         int lastChannels = 0;
+        std::int64_t latency = 0;
         mutable int width = 0;
 
         // Backfill silence only when a channel first sounds or is inspected.

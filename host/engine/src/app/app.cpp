@@ -13,6 +13,7 @@
 #include "app/recording_hashes.h"
 #include "app/scratch_session.h"
 #include "rack/module_library.h"
+#include "rack/rack_latency.h"
 #include "rack/rack_modules.h"
 #include "rack/rack_pool.h"
 #include "supple/base/files.h"
@@ -139,6 +140,48 @@ float EngineApp::moduleOutputLevel(model::Id module, std::string_view port) cons
     const auto* instance = moduleInstance(module);
     if (!instance) return 0.0f;
     return instance->outputLevel(instance->type().output(port));
+}
+
+EngineApp::RackLatencySnapshot EngineApp::rackLatencies(model::Id rack) const {
+    const model::Session& s = head();
+    const double rate = playingRate();
+    if (!s.racks.contains(rack)) {
+        RackLatencySnapshot empty;
+        empty.info.sampleRate = rate;
+        return empty;
+    }
+    if (const Engine* eng = engine())
+        if (auto prepared = eng->rackLatencies(rack, s.version))
+            return {std::move(*prepared), true};
+    detail::RackModuleLatencies costs;
+    bool known = true;
+    for (const auto& module : s.modules) {
+        if (module.value->rack != rack) continue;
+        if (!module.value->fx) {
+            if (modules_)
+                if (const auto* entry = modules_->find(module.value->type); entry && entry->type) {
+                    const auto perOut = entry->type->outputLatencies(rate);
+                    std::int64_t maxOut = 0;
+                    for (std::int64_t v : perOut) maxOut = std::max(maxOut, v);
+                    if (maxOut > 0) {
+                        costs.raw[module.id] = maxOut;
+                        if (!module.value->bypass) costs.outputs[module.id] = perOut;
+                    }
+                }
+            continue;
+        }
+        const auto* fx = s.fx.find(*module.value->fx);
+        if (!fx || fx->offline) continue;
+        if (auto* instance = instanceOf(*module.value->fx); instance && instance->active()) {
+            const auto remembered = pool_->rememberedLatency(*module.value->fx);
+            if (remembered > 0) costs.raw[module.id] = remembered;
+            if (!module.value->bypass)
+                costs.uniform[module.id] = fx->pdc == model::PdcMode::Ignore ? 0 : remembered;
+        } else if (!module.value->bypass && fx->pdc != model::PdcMode::Ignore) {
+            known = false;
+        }
+    }
+    return {detail::rackLatencies(s, rack, costs, modules_.get(), nullptr, rate), known};
 }
 
 void EngineApp::setModules(std::shared_ptr<const rack::Catalog> catalog) {

@@ -39,7 +39,7 @@ full ID `com.suppleaudio.rack.vca`.
   [The rack manual](../docs/guides/manual.md#racks) covers patching and
   performance.
 - The host supplies **In**, **Out**, **Notes**, **Note Out**, **Mod Out**,
-  **Transport** and **Plugin**. Their [connections](../docs/specs/rack.md)
+  **Transport**, **Align** and **Plugin**. Their [connections](../docs/specs/rack.md)
   lead out of the rack into the rest of the session.
 
 ### First cables

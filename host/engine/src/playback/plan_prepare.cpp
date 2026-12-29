@@ -24,7 +24,7 @@ std::int64_t tapOffset(const Node& n, model::Tap tap) {
     return tap == model::Tap::PreFx ? 0 : n.latChain;
 }
 std::int64_t edgeTapOffset(const Node& source, const Edge& edge) {
-    return edge.rackOut >= 0 || edge.rackNotes >= 0 ? edge.rackLatency + edge.rackPadding
+    return edge.rackOut >= 0 || edge.rackNotes >= 0 ? edge.rackLatency
                                                     : tapOffset(source, edge.tap);
 }
 }  // namespace
@@ -322,7 +322,7 @@ Status prepareStages(Plan& p, const Session& s) {
         n.latChain = n.freeze ? time::samplesAt(
                                     double(n.freeze->latencyFrames) / s.project->sampleRate, p.rate)
                               : layoutChain(n.chain, n.auxCount == 0, block);
-        if (n.rack) prepareRackLatencies(n, s);
+        if (n.rack) SUPPLE_TRY(prepareRackLatencies(n, s, p.rate));
         sizeNodeBuffers(n, block);
         if (!n.inputChain.empty() && !n.recordInputs.empty())
             p.processedInputs.push_back(
@@ -432,13 +432,12 @@ void solveLatencies(Plan& p) {
         else if (edge.rackNotes >= 0)
             edge.rackLatency =
                 source.rack->notesOut[static_cast<std::size_t>(edge.rackNotes)].latency;
-        else
-            continue;
-        edge.rackPadding = std::max<std::int64_t>(0, source.latChain - edge.rackLatency);
     }
     for (ModEdge& me : p.modEdges)
-        if (me.modOut >= 0)
-            me.tap = p.nodes[me.from].rack->modOutLatencies[static_cast<std::size_t>(me.modOut)];
+        if (me.modOut >= 0 && me.input >= 0 && me.input < rack::host::kModOutInputs)
+            me.tap =
+                p.nodes[me.from].rack->modOutInputLatencies[static_cast<std::size_t>(me.modOut)]
+                                                           [static_cast<std::size_t>(me.input)];
     auto inputs = [&](std::size_t target, auto&& visit) {
         Node& n = p.nodes[target];
         for (std::size_t ei : n.in) {
@@ -472,7 +471,15 @@ void solveLatencies(Plan& p) {
                 before = (n.postItems ? n.latChain : 0) +
                          tc.chain[static_cast<std::size_t>(me.takeStage)].before - lead;
             } else if (me.inputStage < 0 && me.target.object.kind != Kind::Fx) {
-                before = n.latChain - std::int64_t{kAutomationStep};
+                std::int64_t targetLatency = n.latChain;
+                if (n.rack && me.target.object.kind == Kind::Route) {
+                    for (std::size_t ei : n.out)
+                        if (p.edges[ei].route == me.target.object && p.edges[ei].rackSend) {
+                            targetLatency = p.edges[ei].rackLatency;
+                            break;
+                        }
+                }
+                before = targetLatency - std::int64_t{kAutomationStep};
             }
             visit(me.from, me.tap, before, me.delay);
         }
@@ -530,7 +537,6 @@ void solveLatencies(Plan& p) {
         });
         for (std::size_t ei : n.in) {
             Edge& e = p.edges[ei];
-            if (e.rackPadding) e.delay.init(e.delay.length + e.rackPadding);
             if (e.encode || e.rackSend) e.encoded.init(block);
             zeroed(e.auxTmp, e.auxLinks.empty() ? 0 : block);
         }

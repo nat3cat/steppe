@@ -486,6 +486,8 @@ struct PortBinding {
         out.frames_ = frames;
     }
     static int channels(const Output& out) { return out.channels_; }
+    static int latency(const Output& out) { return out.latency_; }
+    static void setLatency(Output& out, int samples) { out.latency_ = samples < 0 ? 0 : samples; }
     static int slot(const Input& in) { return in.slot_; }
     static int slot(const Output& out) { return out.slot_; }
     static void setSlot(Input& in, int slot) { in.slot_ = slot; }

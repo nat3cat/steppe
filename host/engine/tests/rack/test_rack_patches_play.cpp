@@ -80,12 +80,15 @@ TEST_CASE("factory rack patches: a live seek through a second rack matches expor
                                                        .threads = 1}));
     REQUIRE(reference.audio.frames() == frames);
     REQUIRE(reference.audio.channels.size() == 2);
+    const std::uint32_t expectedLatency = effect == "Borrowed Body" ? 128u : 0u;
+    const std::int64_t padChunks = expectedLatency ? 1 : 0;
     for (bool ahead : {false, true}) {
         CAPTURE(ahead);
         engine_fixture::ManualRig rig(
             {.anticipative = ahead, .workers = ahead ? 2 : 0, .smoothTransport = false},
             {.sampleRate = 48000, .blockSize = block},
-            {.mode = DummyBackend::Mode::Manual, .captureFrames = chunk + frames});
+            {.mode = DummyBackend::Mode::Manual,
+             .captureFrames = chunk + frames + padChunks * chunk});
         REQUIRE(rig.engine.load(scene));
         auto advance = [&] {
             if (ahead) REQUIRE(rig.engine.awaitRendered(chunk));
@@ -94,18 +97,19 @@ TEST_CASE("factory rack patches: a live seek through a second rack matches expor
         rig.engine.play();
         advance();
         rig.engine.seek(start / 48000.0);
-        for (int i = 0; i < frames / chunk; ++i) advance();
+        for (int i = 0; i < frames / chunk + padChunks; ++i) advance();
         rig.engine.stop();
         REQUIRE(rig.engine.processErrors() == 0);
-        REQUIRE(rig.engine.outputLatency() == 0);
+        REQUIRE(rig.engine.outputLatency() == expectedLatency);
         const auto& got = rig.backend.capture();
-        REQUIRE(got.frames() == frames + chunk);
+        REQUIRE(got.frames() == frames + chunk + padChunks * chunk);
         REQUIRE(got.channels.size() == 2);
         for (int c = 0; c < 2; ++c) {
             CAPTURE(c);
             const auto& expected = reference.audio.channels[c];
             REQUIRE(std::any_of(expected.begin(), expected.end(), [](float x) { return x != 0; }));
-            CHECK(std::equal(expected.begin(), expected.end(), got.channels[c].begin() + chunk));
+            CHECK(std::equal(expected.begin(), expected.end(),
+                             got.channels[c].begin() + chunk + expectedLatency));
         }
     }
 }

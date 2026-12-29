@@ -403,9 +403,10 @@ void dumpClip(Dump& d, std::string_view a, const Clip& c) {
 
 void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
     [[maybe_unused]] const auto& [rack, modules, instances, schedule, outs, outIds, outLatencies,
-                                  ins, inIds, modOuts, modOutIds, modOutLatencies, modValues,
-                                  modHeld, modStale, notes, notesOut, plugins, curves, clock,
-                                  origin, midiEpoch, playing, started, own, stoppedAt, live,
+                                  ins, inIds, modOuts, modOutIds, modOutLatencies,
+                                  modOutInputLatencies, modValues, modHeld, latencyInfo,
+                                  captureTail, modStale, notes, notesOut, aligns, plugins, curves,
+                                  clock, origin, midiEpoch, playing, started, own, stoppedAt, live,
                                   resetNotes, resetModules] = r;
     d.put(a, "rack", r.rack);
     d.put(a, "modules", r.modules);
@@ -413,10 +414,18 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
     d.put(a, "schedule", r.schedule != nullptr);
     d.put(a, "outs", r.outIds);
     d.put(a, "outLatencies", r.outLatencies);
+    d.put(a, "captureTail", r.captureTail);
+    for (std::size_t i = 0; i < r.aligns.size(); ++i) {
+        const auto lane = at(a, "aligns", i);
+        d.put(lane, "id", r.aligns[i].id);
+        d.put(lane, "applied", r.aligns[i].applied);
+    }
     d.put(a, "ins", r.inIds);
     // Mod Outs; their values and held values are runtime state.
     d.put(a, "modOuts", r.modOutIds);
     d.put(a, "modOutLatencies", r.modOutLatencies);
+    for (std::size_t i = 0; i < r.modOutInputLatencies.size(); ++i)
+        d.put(at(a, "modOutInputs", i), "latencies", r.modOutInputLatencies[i]);
     for (std::size_t i = 0; i < r.modValues.size(); ++i)
         if (!r.modValues[i].empty()) d.size(at(a, "modValues", i), "frames", r.modValues[i]);
     for (std::size_t i = 0; i < r.notes.size(); ++i) {
@@ -679,8 +688,8 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
                                   holdStripPan, holdStripWidth, holdStripPanLeft, holdStripPanRight,
                                   holdStripPanBoost, encoder, fader, encoded, delay,
                                   preserveDelayOnLocate, auxLinks, auxOnly, auxTmp, rackIn, rackOut,
-                                  rackLatency, rackPadding, rackSend, homeMute, homeSilenced,
-                                  rackHome, modVolume, midi, rackNotes, midiNotes, midiFrom, midiTo,
+                                  rackLatency, rackSend, homeMute, homeSilenced, rackHome,
+                                  modVolume, midi, rackNotes, midiNotes, midiFrom, midiTo,
                                   midiSourceBase, midiQueue, midiHead, midiCount, midiVoices,
                                   midiAddresses, midiReconcile, midiNextVoice, midiEpoch,
                                   midiStarted, midiRelease, midiMuted, frontier, ring,
@@ -726,8 +735,7 @@ void dumpEdge(Dump& d, std::string_view a, const Edge& e) {
     }
     d.put(a, "auxOnly", e.auxOnly);
     d.size(a, "auxTmp", e.auxTmp);
-    d.put(a, "rack",
-          std::array<std::int64_t, 4>{e.rackIn, e.rackOut, e.rackLatency, e.rackPadding});
+    d.put(a, "rack", std::array<std::int64_t, 3>{e.rackIn, e.rackOut, e.rackLatency});
     d.put(a, "rackSend", e.rackSend);
     d.put(a, "home", std::array{e.homeMute, e.homeSilenced});
     d.put(a, "rackHome", e.rackHome);

@@ -306,6 +306,11 @@ module is in the model.
 - **Refusals about a knob** are said in the interface's words, from the command, the
   code and the argument (`racks::knobRefusalWords`). A test walks every code the
   commands can answer.
+- **Latency** appears only when nonzero: the status bar shows the rack total in samples
+  and milliseconds, latent modules show their sample cost (or `PDC off` when ignored),
+  `Align` shows the delay applied to each lane, outputs (`Out`, `Note Out`, `Mod Out`)
+  show their arrival, and hovering a latent module, `Align` lane or port shows the full
+  samples and milliseconds detail.
 
 **Search** in the browser and in the list at the pointer is one function. Exact names
 and short keys come first, then prefixes, tags and other words; "LPF" and its like find
