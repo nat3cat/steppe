@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "supple/model/session.h"
+#include "supple/rack/module_type.h"
 
 namespace supple::engine {
 
@@ -22,7 +23,10 @@ struct RackGraph {
     };
     std::map<Id, int> component;
     std::map<Id, Edge> edges;
-    explicit RackGraph(const model::Session& s, Id rack);
+    // Loops are those of the cables that carry something (detail::carries): `absent` are the
+    // plug-ins that aren't there.
+    RackGraph(const model::Session& s, Id rack, const rack::Catalog& catalog,
+              const std::set<Id>& absent);
 
     struct Selection {
         std::set<Id> modules, cables;

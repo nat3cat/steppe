@@ -67,6 +67,7 @@ struct Patch {
         // Into something that a host module moves itself: `index` is what it reads it by
         // (HostContext::own).
         bool own = false;
+        std::uint64_t id = 0;  // the caller's, which nothing here reads
     };
     std::vector<Module> modules;
     std::vector<Cable> cables;

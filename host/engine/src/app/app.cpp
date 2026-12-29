@@ -175,7 +175,10 @@ EngineApp::RackLatencySnapshot EngineApp::rackLatencies(model::Id rack) const {
             continue;
         }
         const auto* fx = s.fx.find(*module.value->fx);
-        if (!fx || fx->offline) continue;
+        if (!fx || fx->offline) {
+            costs.absent.insert(*module.value->fx);
+            continue;
+        }
         if (auto* instance = instanceOf(*module.value->fx); instance && instance->active()) {
             const auto remembered = pool_->rememberedLatency(*module.value->fx);
             if (remembered > 0) costs.raw[module.id] = remembered;

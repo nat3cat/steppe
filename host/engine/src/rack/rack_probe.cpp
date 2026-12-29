@@ -309,7 +309,9 @@ Result<json::Value> listen(const RenderHost& host, const model::Session& copy, I
     std::vector<std::string> warnings;
     const auto costs =
         rackCosts(copy, rack, *host.modules, pool, rate,
-                  [](Id, const model::FxInstance&) -> Result<std::int64_t> { return 0; });
+                  [](Id, const model::FxInstance&) -> Result<std::optional<std::int64_t>> {
+                      return std::optional<std::int64_t>();
+                  });
     for (const auto& apart :
          detail::rackLatencies(copy, rack, costs.latencies, host.modules.get(), nullptr, rate)
              .apart)

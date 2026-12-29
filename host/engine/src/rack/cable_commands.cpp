@@ -126,7 +126,7 @@ Result<json::Value> cableAdd(const CableAdd& a, Context& ctx) {
     }
     const Id id = e.txn().create(cable);
     const auto preview = e.txn().preview();
-    const RackGraph graph(preview, *rack);
+    const RackGraph graph(preview, *rack, moduleCatalog(e), absentPlugins(e, preview, *rack));
     auto out =
         json::Value::object({{"cable", id.str()}, {"feedback", graph.edges.at(id).feedback}});
     if (carrier) out["envelope"] = carrier->str();

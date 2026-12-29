@@ -5,6 +5,8 @@
 #pragma once
 
 #include <functional>
+#include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -25,11 +27,14 @@ struct RackCosts {
 // What to do about a plug-in that is not running: leave it, start one to ask it, or take it to
 // have some latency.
 enum class ColdPlugins { Leave, Ask, Suppose };
-// `ask`: what a plug-in takes that is not running in `pool`.
-using AskLatency = std::function<Result<std::int64_t>(model::Id fx, const model::FxInstance&)>;
+// `ask`: what a plug-in takes that is not running in `pool`, or none: it is not there.
+using AskLatency =
+    std::function<Result<std::optional<std::int64_t>>(model::Id fx, const model::FxInstance&)>;
 RackCosts rackCosts(const model::Session& s, model::Id rack, const rack::Catalog& catalog,
                     const InstancePool& pool, double rate, const AskLatency& ask);
 RackCosts rackCosts(EngineApp& app, const model::Session& s, model::Id rack, ColdPlugins cold);
+// The rack's plug-ins that aren't there, as far as is known without a search for them.
+std::set<model::Id> absentPlugins(EngineApp& app, const model::Session& s, model::Id rack);
 RackLatencyInfo rackLatencies(EngineApp& app, const model::Session& s, model::Id rack,
                               const RackCosts& costs);
 

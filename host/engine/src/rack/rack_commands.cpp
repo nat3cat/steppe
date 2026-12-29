@@ -431,7 +431,7 @@ Result<json::Value> rackGet(const RackGet& a, Context& ctx) {
                                 : a.detail == "graph" ? ModuleDetail::Graph
                                                       : ModuleDetail::Brief;
     const bool compact = detail == ModuleDetail::Graph;
-    const RackGraph graph(s, *id);
+    const RackGraph graph(s, *id, moduleCatalog(e), absentPlugins(e, s, *id));
     std::optional<RackGraph::Selection> selection;
     if (!a.module && (a.direction || a.port || a.depth))
         return Error("rack.focus", "a signal path needs a starting module", "/module",

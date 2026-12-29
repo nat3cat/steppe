@@ -81,21 +81,45 @@ struct RackCable : SignalEdge {
     bool param = false;  // moves a knob, of the module or of its plug-in
 };
 
-// The rack's cables between ports that exist, with Schedule::build's feedback rule on them all.
+// The rack's cables that carry something, and which of them carry the previous frame: as `schedule`
+// has them, or by its rule.
 std::vector<RackCable> cablesOf(const model::Session& session, const std::vector<Id>& modules,
-                                const std::vector<const rack::ModuleType*>& types) {
+                                const std::vector<const rack::ModuleType*>& types,
+                                const rack::Catalog* catalog, const rack::Schedule* schedule,
+                                const std::set<Id>& absent) {
+    std::vector<RackCable> cables;
+    if (schedule) {
+        const auto& patch = schedule->patch();
+        assert(patch.modules.size() == modules.size());
+        for (std::size_t i = 0; i < modules.size(); ++i)
+            assert(patch.modules[i].id == modules[i].n);
+        for (std::size_t i = 0; i < patch.cables.size(); ++i) {
+            const auto& c = patch.cables[i];
+            const bool param = c.param || c.own;
+            RackCable cable;
+            cable.from = c.from;
+            cable.fromOut = c.output;
+            cable.to = c.to;
+            cable.toIn = param ? -1 : c.index;
+            cable.feedback = schedule->feedback(i);
+            cable.id = {model::Kind::Cable, static_cast<std::uint32_t>(c.id)};
+            cable.param = param;
+            cables.push_back(cable);
+        }
+        return cables;
+    }
     std::map<Id, int> index;
     for (std::size_t i = 0; i < modules.size(); ++i) {
         index[modules[i]] = static_cast<int>(i);
         if (const auto& fx = session.modules.find(modules[i])->fx) index[*fx] = static_cast<int>(i);
     }
-    std::vector<RackCable> cables;
     Graph all(modules.size());
     for (const auto& entry : session.cables) {
         const model::Cable& cb = *entry.value;
         const auto from = index.find(cb.from.object);
         const auto to = index.find(cb.to.object);
         if (from == index.end() || to == index.end()) continue;
+        if (catalog && !carries(session, cb, *catalog, absent)) continue;
         const auto fi = static_cast<std::size_t>(from->second);
         const auto ti = static_cast<std::size_t>(to->second);
         const bool isFx = cb.to.object.kind == model::Kind::Fx;
@@ -123,29 +147,6 @@ std::vector<RackCable> cablesOf(const model::Session& session, const std::vector
                 component[static_cast<std::size_t>(c.to)] &&
             place[static_cast<std::size_t>(c.from)] >= place[static_cast<std::size_t>(c.to)];
     return cables;
-}
-
-std::vector<SignalEdge> signalEdges(const model::Session& session, const std::vector<Id>& modules,
-                                    const std::vector<const rack::ModuleType*>& types,
-                                    const rack::Schedule* schedule) {
-    std::vector<SignalEdge> edges;
-    if (schedule) {
-        const auto& patch = schedule->patch();
-        assert(patch.modules.size() == modules.size());
-        for (std::size_t i = 0; i < modules.size(); ++i)
-            assert(patch.modules[i].id == modules[i].n);
-        for (std::size_t i = 0; i < patch.cables.size(); ++i) {
-            const auto& c = patch.cables[i];
-            // Parameter modulation cables do not delay a module's signal path;
-            // feedback classification already came from the full schedule graph.
-            if (c.param || c.own) continue;
-            edges.push_back({c.from, c.output, c.to, c.index, schedule->feedback(i)});
-        }
-        return edges;
-    }
-    for (const RackCable& c : cablesOf(session, modules, types))
-        if (!c.param) edges.push_back(c);
-    return edges;
 }
 
 // What goes with the song: two of these start together, though no cable says so.
@@ -247,6 +248,18 @@ std::map<Id, std::array<bool, rack::host::kModOutInputs>> heardModInputs(
 
 }  // namespace
 
+bool carries(const model::Session& session, const model::Cable& cable, const rack::Catalog& catalog,
+             const std::set<Id>& absent) {
+    const auto type = [&](Id module) -> const rack::ModuleType* {
+        const auto* m = session.modules.find(module);
+        const auto* entry = m ? catalog.find(m->type) : nullptr;
+        return entry ? entry->type.get() : nullptr;
+    };
+    if (!type(cable.from.object)) return false;
+    if (cable.to.object.kind == model::Kind::Fx) return !absent.contains(cable.to.object);
+    return type(cable.to.object) != nullptr;
+}
+
 RackLatencies rackLatencies(const model::Session& session, Id rack,
                             const RackModuleLatencies& moduleLatencies,
                             const rack::Catalog* catalog, const rack::Schedule* schedule,
@@ -257,7 +270,12 @@ RackLatencies rackLatencies(const model::Session& session, Id rack,
     for (std::size_t i = 0; i < count; ++i)
         types[i] = typeOf(*session.modules.find(modules[i]), catalog, schedule, i);
 
-    const auto edges = signalEdges(session, modules, types, schedule);
+    const auto cables =
+        cablesOf(session, modules, types, catalog, schedule, moduleLatencies.absent);
+    // A parameter's cable doesn't delay the signals of its module.
+    std::vector<SignalEdge> edges;
+    for (const RackCable& c : cables)
+        if (!c.param) edges.push_back(c);
 
     // Input/output port counts per module (at least what edges address).
     std::vector<std::size_t> inCount(count, 1), outCount(count, 1);
@@ -418,8 +436,7 @@ RackLatencies rackLatencies(const model::Session& session, Id rack,
         outArrivals[at] = std::move(outArrival);
     }
     if (!result.moduleLatencies.empty())
-        result.apart = apartIn(session, modules, cablesOf(session, modules, types), order,
-                               outArrivals, silent);
+        result.apart = apartIn(session, modules, cables, order, outArrivals, silent);
 
     const auto heard = heardRoutes(session);
     const auto heardMods = heardModInputs(session);

@@ -236,6 +236,7 @@ void RackCompiler::addCable(Id id, const model::Cable& c) {
     if (!output) return;
     const rack::ModuleType& type = at(to->second).instance->type();
     rack::Patch::Cable cable;
+    cable.id = id.n;
     cable.from = from->second;
     cable.output = *output;
     cable.to = to->second;
@@ -384,6 +385,7 @@ void RackCompiler::addPluginCable(Id id, const model::Cable& c, int from) {
     b.cables +=
         id.str() + " " + c.from.str() + " " + c.to.key + " " + std::string(digits, end) + ";";
     rack::Patch::Cable cable;
+    cable.id = id.n;
     cable.from = from;
     cable.output = *output;
     cable.to = owner->second.module;

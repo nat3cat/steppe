@@ -5,12 +5,14 @@
 #include <algorithm>
 #include <vector>
 
+#include "rack/rack_latency.h"
 #include "supple/rack/components.h"
 
 namespace supple::engine {
 using model::Id;
 
-RackGraph::RackGraph(const model::Session& s, Id rack) {
+RackGraph::RackGraph(const model::Session& s, Id rack, const rack::Catalog& catalog,
+                     const std::set<Id>& absent) {
     std::vector<Id> nodes;
     std::map<Id, int> index;
     std::map<Id, Id> owners;
@@ -31,8 +33,9 @@ RackGraph::RackGraph(const model::Session& s, Id rack) {
         }
         auto a = index.find(e.value->from.object), b = index.find(destination);
         if (a == index.end() || b == index.end()) continue;
-        next[static_cast<std::size_t>(a->second)].push_back(b->second);
-        edges.emplace(e.id, Edge{a->first, b->first, false});
+        const bool plays = detail::carries(s, *e.value, catalog, absent);
+        if (plays) next[static_cast<std::size_t>(a->second)].push_back(b->second);
+        edges.emplace(e.id, Edge{a->first, b->first, plays});
     }
     const auto comp = rack::components(next);
     for (std::size_t i = 0; i < nodes.size(); ++i) component.emplace(nodes[i], comp[i]);
@@ -42,7 +45,7 @@ RackGraph::RackGraph(const model::Session& s, Id rack) {
     const auto place = rack::runOrder(next, comp, passes);
     const auto placeOf = [&](Id id) { return place[static_cast<std::size_t>(index.at(id))]; };
     for (auto& [id, edge] : edges)
-        edge.feedback = placeOf(edge.from) >= placeOf(edge.to) &&
+        edge.feedback = edge.feedback && placeOf(edge.from) >= placeOf(edge.to) &&
                         component.at(edge.from) == component.at(edge.to);
 }
 

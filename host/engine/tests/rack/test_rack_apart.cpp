@@ -171,6 +171,50 @@ TEST_CASE("racks: module.align in a loop keeps the loop's one cable back") {
     r.app->stopEngine();
 }
 
+TEST_CASE("racks: a cable that carries nothing closes no loop") {
+    // Both the dry signal, through the module mo_6, and the late one come to the mixer mo_5. A way
+    // back leads from there through what isn't there: a module (mo_7), or a knob of a plug-in.
+    for (const bool plugin : {false, true}) {
+        CAPTURE(plugin);
+        LateRack r;
+        for (int i = 0; i < 3; ++i) r.run("module.add", R"({"rack": "rk_1", "type": "vca"})");
+        r.connect("mo_2.l", "mo_3.in_l");
+        r.connect("mo_3.out_l", "mo_5.in");
+        r.connect("mo_5.out", "mo_1.l");
+        r.connect("mo_2.l", "mo_6.in");
+        CHECK(r.connect("mo_6.out", "mo_5.in").size() == 1);
+        const auto seen = [&] {
+            const auto graph = r.run("rack.get", R"({"rack": "rk_1", "detail": "graph"})");
+            const auto full = r.run("rack.get", R"({"rack": "rk_1", "detail": "full"})");
+            std::string apart;
+            for (const auto& one : full.find("apart")->asArray())
+                apart += one.find("module")->asString();
+            return std::tuple{json::writeCompact(*graph.find("feedback")), apart,
+                              full.find("latency_samples")->asInt()};
+        };
+        const auto alone = seen();
+        CHECK(alone == std::tuple{std::string("[]"), std::string("mo_5"), std::int64_t{64}});
+        r.connect("mo_5.out", plugin ? "fx_2.gain" : "mo_7.in");
+        r.connect(plugin ? "mo_4.out_l" : "mo_7.out", "mo_6.in");
+        CHECK(std::get<0>(seen()) != "[]");
+        auto tx = requireValue(r.app->beginTransaction(cmd::Origin{}, "Gone"));
+        if (plugin)
+            r.app->txn().modify<model::FxInstance>(
+                {model::Kind::Fx, 2}, [](auto& fx) { fx.plugin.id = "com.example.gone"; });
+        else
+            r.app->txn().modify<model::RackModule>({model::Kind::Module, 7},
+                                                   [](auto& m) { m.type = "com.example.gone"; });
+        REQUIRE(r.app->commitTransaction(tx));
+        CHECK(seen() == alone);
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+        REQUIRE(r.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
+                                   {.anticipative = false, .workers = 0}));
+        CHECK(seen() == alone);
+        r.app->stopEngine();
+        CHECK(r.run("module.align", R"({"module": "mo_5"})").find("modules")->size() == 1);
+    }
+}
+
 TEST_CASE("racks: plug-ins that don't run are asked when both ways lead through one") {
     LateRack r;
     r.run("fx.patch.merge", R"({"fx": "fx_2", "patch": {"params": {"latency": "none"}}})");

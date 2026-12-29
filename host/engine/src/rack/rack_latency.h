@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <vector>
 
 #include "supple/engine/realtime.h"
@@ -25,7 +26,14 @@ struct RackModuleLatencies {
     std::map<model::Id, std::vector<std::int64_t>> outputs;
     std::map<model::Id, std::int64_t> uniform;
     std::map<model::Id, std::int64_t> raw;
+    std::set<model::Id> absent;  // plug-ins that aren't there: no cable moves their parameters
 };
+
+// Whether a cable carries something, in a rack whose modules are of the types in `catalog`: what
+// leads through one that doesn't is no loop. One at a module of a type that isn't installed
+// doesn't, nor one into a plug-in in `absent`.
+bool carries(const model::Session& session, const model::Cable& cable, const rack::Catalog& catalog,
+             const std::set<model::Id>& absent);
 
 // Longest forward signal paths after removing scheduler feedback cables and
 // excluding parameter modulation cables; routed audio, MIDI and Mod Out outputs

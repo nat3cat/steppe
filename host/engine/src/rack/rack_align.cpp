@@ -34,10 +34,10 @@ RackCosts rackCosts(const model::Session& s, Id rack, const rack::Catalog& catal
             }
             continue;
         }
-        if (module.value->bypass) continue;
         const Id id = *module.value->fx;
         const auto* fx = s.fx.find(id);
-        if (!fx || fx->offline) continue;
+        if (!fx || fx->offline) costs.absent.insert(id);
+        if (module.value->bypass || !fx || fx->offline) continue;
         const auto* instance = pool.find(id);
         const bool runs = instance && instance->active();
         if (fx->pdc == model::PdcMode::Ignore) {
@@ -46,7 +46,8 @@ RackCosts rackCosts(const model::Session& s, Id rack, const rack::Catalog& catal
         } else if (runs) {
             costs.raw[module.id] = costs.uniform[module.id] = pool.rememberedLatency(id);
         } else if (auto latency = ask(id, *fx)) {
-            costs.raw[module.id] = costs.uniform[module.id] = *latency;
+            costs.raw[module.id] = costs.uniform[module.id] = latency->value_or(0);
+            if (!*latency) costs.absent.insert(id);
         } else {
             out.known = false;
             out.problems.push_back(module.id.str() + ": " + latency.error().toString());
@@ -61,29 +62,44 @@ RackCosts rackCosts(EngineApp& e, const model::Session& s, Id rack, ColdPlugins 
     // The running plan has a plug-in that could not be loaded silent.
     const bool prepared =
         e.engine() && e.engine()->rackLatencies(rack, e.head().version).has_value();
+    const std::optional<std::int64_t> none;
     auto out = rackCosts(
         s, rack, moduleCatalog(e), e.instances(),
         e.engine() ? e.engine()->config().sampleRate : s.project->sampleRate,
-        [&](Id id, const model::FxInstance& fx) -> Result<std::int64_t> {
+        [&](Id id, const model::FxInstance& fx) -> Result<std::optional<std::int64_t>> {
             if (cold == ColdPlugins::Leave) return Error("rack.latency", "not asked");
             if (cold == ColdPlugins::Suppose) {
                 // Another for each, so that two paths don't come out the same; within what a lane
                 // of an Align module makes up for.
                 std::uint64_t mixed = (std::uint64_t{id.n} + 1) * 0x9E3779B97F4A7C15ULL;
                 mixed ^= mixed >> 29;
-                return 1 +
-                       std::int64_t(mixed % std::uint64_t(rack::host::kMaxAlignDelay / plugins));
+                return std::optional<std::int64_t>(
+                    1 + std::int64_t(mixed % std::uint64_t(rack::host::kMaxAlignDelay / plugins)));
             }
-            if (prepared && e.head().fx.contains(id)) return 0;
+            if (prepared && e.head().fx.contains(id)) return none;
             auto latency = e.fx().latencySamples(id, fx, true);
-            if (latency) return std::int64_t{*latency};
-            // One that is not there is silent.
+            if (latency) return std::optional<std::int64_t>(*latency);
             const auto& code = latency.error().code;
-            if (code == "plugin.unknown" || code == "plugin.disabled") return 0;
+            if (code == "plugin.unknown" || code == "plugin.disabled") return none;
             return std::move(latency).error();
         });
     if (cold == ColdPlugins::Leave) out.problems.clear();
+    out.latencies.absent.merge(absentPlugins(e, s, rack));
     return out;
+}
+
+std::set<Id> absentPlugins(EngineApp& e, const model::Session& s, Id rack) {
+    std::set<Id> absent;
+    const auto known = e.plugins().known();
+    for (const auto& module : s.modules) {
+        if (module.value->rack != rack || !module.value->fx) continue;
+        const auto* fx = s.fx.find(*module.value->fx);
+        if (!fx || fx->offline ||
+            (!known.empty() && (!host::findPlugin(known, fx->plugin.id) ||
+                                e.plugins().modeOf(fx->plugin) == LoadMode::Disable)))
+            absent.insert(*module.value->fx);
+    }
+    return absent;
 }
 
 RackLatencyInfo rackLatencies(EngineApp& e, const model::Session& s, Id rack,
