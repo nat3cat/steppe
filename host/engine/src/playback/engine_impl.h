@@ -327,6 +327,9 @@ struct Engine::Impl {
     // Where the callback plays only what was rendered.
     void smoothOwn(const detail::Plan* p, std::uint32_t k, std::uint32_t valid) SUPPLE_RT;
     void smoothCut() SUPPLE_RT;
+    // Whether `next` waits, 3 ms at the most, for what the song played beside an input to fade out
+    // (`cut`: from now on). Only the plan that this was heard by can tell it from the input.
+    bool fadesFirst(const detail::Plan* now, const detail::Plan& next, bool cut) const SUPPLE_RT;
     void smoothDrop() SUPPLE_RT;
     // `out` advanced by `by` frames, every device channel.
     std::array<float*, model::kMaxDeviceOutputs> advanced(float* const* out,
@@ -1069,6 +1072,7 @@ struct Engine::Impl {
         std::uint64_t placed_ = 0;
         std::uint32_t rtOffset_ = 0;  // audio thread: into the front chunk
         bool rtPrimed_ = false;       // audio thread: played a chunk of rtEpoch_
+        bool fadesFirst_ = false;     // audio thread: the next plan waits for a fade (takeHandoffs)
         // Audio thread, non-split (pullAhead): after a miss, the device frames
         // it may still hold silent while the renderer renders a pre-roll's
         // worth again (bounded: the renderer may wait for what it has to be

@@ -65,6 +65,11 @@ class CutFade {
     // nothing.
     void cut() noexcept SUPPLE_RT { cutPending_ = enabled_; }
 
+    // Audio thread: whether something that played is still ending, or will if this is a `cut`.
+    bool ending(bool cut) const noexcept SUPPLE_RT {
+        return decaying_ || (sounding_ && (cutPending_ || (cut && enabled_)));
+    }
+
     // Audio thread: the device was silenced outright (a process error, a
     // callback longer than the plan's block). No decay goes on under the
     // silence; the program audio after it rises from silence.
@@ -194,6 +199,7 @@ class DeviceSmoother {
     }
     void cut() noexcept SUPPLE_RT { fade_.cut(); }
     void drop(double rate) noexcept SUPPLE_RT { fade_.drop(rate); }
+    bool ending(bool cut) const noexcept SUPPLE_RT { return fade_.ending(cut); }
 
     // Audio thread: the gains of the next part, for what the plan fades itself
     // (CutTail) and then for apply(). Null: the part is longer than a window.

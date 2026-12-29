@@ -436,7 +436,10 @@ detail::Plan* Engine::Impl::nextPlan(std::uint32_t& frames) SUPPLE_RT {
     detail::Plan* plan = exec(Executor::Callback).plan_;
     if (!shared_.rate.rateScheduling_.load(std::memory_order_acquire)) {
         detail::Plan* latest = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
-        return latest && callback().xport_.seekSeq < latest->seekSequence ? plan : latest;
+        const bool waits = latest && (callback().xport_.seekSeq < latest->seekSequence ||
+                                      fadesFirst(plan, *latest,
+                                                 callback().xport_.epoch != callback().rtEpoch_));
+        return waits ? plan : latest;
     }
     const auto epoch = callback().xport_.epoch;
     bool taken = false;
@@ -738,6 +741,12 @@ void Engine::Impl::smoothCut() SUPPLE_RT {
     callback().ownFade_->cut();
 }
 
+bool Engine::Impl::fadesFirst(const detail::Plan* now, const detail::Plan& next,
+                              bool cut) const SUPPLE_RT {
+    return now && (now->monitoredOutputs & ~next.monitoredOutputs) != 0 &&
+           callback().smoother_->ending(cut);
+}
+
 void Engine::Impl::smoothDrop() SUPPLE_RT {
     const double rate = start_.deviceRate_.load(std::memory_order_relaxed);
     callback().smoother_->drop(rate);
@@ -938,6 +947,7 @@ std::uint32_t Engine::Impl::takeHandoffs(std::uint32_t k) SUPPLE_RT {
     ExecutorState& lx = exec(Executor::Live);
     const std::uint64_t e = callback().rtEpoch_;
     const bool playing = wantNow();
+    callback().fadesFirst_ = false;
     takeLoopMoves();
     for (detail::Plan* hand = nullptr; shared_.handoff.planHandoffs_.peek(hand);) {
         takeLoopMoves();  // those the renderer passed on before it
@@ -956,6 +966,10 @@ std::uint32_t Engine::Impl::takeHandoffs(std::uint32_t k) SUPPLE_RT {
             continue;
         }
         if (hand->handEpoch > e) break;
+        // (A new epoch that is not placed yet waits with it, liveRender.)
+        callback().fadesFirst_ =
+            (!playing || (!lx.ready_ && !lx.entered_)) && fadesFirst(lx.plan_, *hand, false);
+        if (callback().fadesFirst_) break;
         const auto here = lx.plan_ && lx.plan_->split && lx.ready_ ? lx.stream_ : playedStream(e);
         if (!oldEpoch && playing && here < hand->handAt)
             return static_cast<std::uint32_t>(std::min<std::int64_t>(k, hand->handAt - here));
@@ -1035,7 +1049,7 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
     // While the renderer places a seek or pause, process monitored input
     // as on a stopped transport. Hold position and leave playback, capture
     // and clicks idle. An exact handoff must preserve the renderer's state.
-    const bool placing = !lx.ready_ && !placeLive(p);
+    const bool placing = !lx.ready_ && (callback().fadesFirst_ || !placeLive(p));
     if (placing && lx.entered_) {
         silence(out, 0, k);
         smoothDevice(&p, out, 0, k, 0, prepareCut(p, k, 0, 0));

@@ -491,24 +491,25 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
              {Arms{{false, true}, {false, false}}, Arms{{false, true}, {true, true}},
               Arms{{false, false}, {false, true}}, Arms{{false, true}, {false, true}},
               Arms{{true, false}, {true, true}}, Arms{{false, true}, {true, true}, true},
-              Arms{{true, false}, {true, true}, true}})
-            for (const bool stops : {false, true}) {
+              Arms{{true, false}, {true, true}, true}, Arms{{true, false}, {false, false}},
+              Arms{{true, false}, {false, false}, true}})
+            for (const double to : {-1., 2., 5.}) {  // a stop, or to where it plays or is over
                 CAPTURE(options.anticipative);
                 CAPTURE(arms.own[1]);
                 CAPTURE(arms.other[0]);
                 CAPTURE(arms.other[1]);
                 CAPTURE(arms.amid);
-                CAPTURE(stops);
+                CAPTURE(to);
                 const model::Session armed = song(arms.own[1], arms.other[1]);
                 Rig rig(smoothing(options, true), song(arms.own[0], arms.other[0]), silence);
                 rig.play();
                 rig.run(9600);
                 const std::int64_t mark = rig.frame();
                 if (!arms.amid) REQUIRE(rig.engine.load(armed));
-                if (stops)
+                if (to < 0)
                     rig.pause();
                 else
-                    rig.engine.seek(2.0);
+                    rig.engine.seek(to);
                 if (arms.amid) {
                     rig.run(kBlock);
                     REQUIRE(rig.engine.load(armed));
@@ -518,7 +519,7 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
                 const auto x = rig.out(0);
                 const double level = double(x[std::size_t(mark - 1)]);
                 CHECK(level > 0.1);
-                CHECK(double(x.back()) == doctest::Approx(stops ? 0 : level));
+                CHECK(double(x.back()) == doctest::Approx(to == 2 ? level : 0));
                 CHECK(largestStep(x, mark) <= kSmoothStep * level);
                 // (What fades out and in may add up to a little more where the edit parts them.)
                 const double most = arms.amid ? 1.4 : 1.01;
