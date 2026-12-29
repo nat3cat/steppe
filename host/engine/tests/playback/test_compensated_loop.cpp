@@ -732,6 +732,8 @@ TEST_CASE("a first playrate plays the end of a pass that is still to be heard" *
             live.engine.seek(1.0);
             live.engine.play();
             live.run(at);
+            // What may be rendered ahead is, so the clock begins as far from `at` each time.
+            if (options.anticipative) engine_fixture::settle(live.engine);
             REQUIRE(live.engine.load(edited));
             return EngineTestAccess::preparedHand(live.engine);
         };
