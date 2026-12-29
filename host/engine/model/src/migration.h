@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "supple/model/session.h"
+#include "supple/model/versions.h"
 #include "supple/schema/schema.h"
 
 namespace supple::model {
@@ -46,4 +47,6 @@ inline constexpr int kProjectMajor = 2, kProjectMinor = 34;  // kProjectSchema's
 Status migrateDocument(json::Value& doc, int minor, std::vector<schema::Warning>* warnings);
 // After, on objects.
 Result<Session> migrateSession(Session s, int minor, std::vector<schema::Warning>* warnings);
+// A step of a branch that an older build recorded, as the commands take it now.
+void migrateStep(Invocation& step);
 }  // namespace supple::model

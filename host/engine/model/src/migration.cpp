@@ -226,6 +226,16 @@ void dropRackAlign(json::Value& doc, const ProjectWarnings& warn) {
     }
 }
 
+}  // namespace
+
+void migrateStep(Invocation& step) {
+    // As dropRackAlign.
+    if (*step.minor < 34 && (step.command == "rack.add" || step.command == "rack.set") &&
+        step.args.isObject())
+        step.args.asObject().erase("align");
+}
+
+namespace {
 // What a track recorded from, for a warning.
 std::string inputText(const Session& s, Id id) {
     const auto* r = s.routes.find(id);

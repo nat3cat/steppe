@@ -402,6 +402,7 @@ Result<Version> versionFrom(const json::Value& e, std::uint64_t id, int minor, c
                               "/invocations/" + std::to_string(i) + "/minor");
             if (const auto by = made ? made->asInt() : minor; by < kProjectMinor)
                 step.minor = static_cast<int>(by);
+            if (step.minor) migrateStep(step);
             const auto* joined = inv.find("joined");
             if (joined && !joined->isBool())
                 return r.fail("expected a boolean",
