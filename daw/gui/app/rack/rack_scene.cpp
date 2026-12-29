@@ -313,6 +313,9 @@ void RackScene::applyLatencies(const engine::RackLatencyInfo& info, bool known) 
             m.modOutConnected = mc->second;
         if (const auto al = info.aligns.find(m.id); al != info.aligns.end())
             m.alignInfo = al->second;
+        const auto apart =
+            std::ranges::find(info.apart, m.id, &engine::RackLatencyInfo::Apart::module);
+        m.apart = known && apart != info.apart.end() ? apart->samples : 0;
     }
 }
 
@@ -331,6 +334,13 @@ double RackScene::Module::value(int index) const {
 double RackScene::Module::shown(int index) const {
     const auto at = played.find(index);
     return at == played.end() ? value(index) : at->second;
+}
+
+ui::Rect RackScene::apartTag(const Module& m) {
+    constexpr float kWidth = 92, kHeight = 14;
+    const ui::Rect r = m.rect();
+    return {r.x + r.w / 2 - kWidth / 2, r.y - kHeight - (m.mods.empty() ? 4.0f : 12.0f), kWidth,
+            kHeight};
 }
 
 const RackScene::Cable* RackScene::cable(model::Id id) const {

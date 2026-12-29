@@ -74,6 +74,8 @@ struct RackScene {
         std::array<std::int64_t, rack::host::kModOutInputs> modOutInputs{};
         std::array<bool, rack::host::kModOutInputs> modOutConnected{};
         engine::RackLatencyInfo::Align alignInfo;
+        // How far apart signals that set out together arrive here (RackLatencyInfo::apart).
+        std::int64_t apart = 0;
         // A plugin module's plug-in parameters that cables reach (their keys,
         // in the order of their first cable), each a socket on its top edge,
         // and their names for people (filled by the window; else the key).
@@ -143,6 +145,8 @@ struct RackScene {
     // The plugin module whose plug-in is `fx`, and its socket `i`'s centre.
     const Module* moduleOfFx(model::Id fx) const;
     static ui::Point modSocket(const Module& m, std::size_t i);
+    // The tag over a module that says so.
+    static ui::Rect apartTag(const Module& m);
     // A port's signal by end (Audio when unknown).
     Signal signalOf(const model::CableEnd& end, bool output) const;
     // The cables into an input or parameter, or out of an output.

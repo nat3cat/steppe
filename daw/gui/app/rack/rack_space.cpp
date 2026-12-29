@@ -260,6 +260,7 @@ RackSpace::Hit RackSpace::hitAt(ui::Point p) const {
     for (auto it = order.rbegin(); it != order.rend(); ++it) {
         const RackScene::Module& m = scene_.modules[*it];
         const ui::Rect r = m.rect();
+        if (m.apart && RackScene::apartTag(m).contains(p)) return {Hit::Kind::Apart, *it, 0, {}};
         if (!ui::Rect{r.x - 8, r.y - 8, r.w + 16, r.h + 16}.contains(p)) continue;
         // A plug-in parameter's socket sets its last cable's amount.
         if (m.fx)
@@ -351,6 +352,13 @@ std::optional<ui::Point> RackSpace::bodyAt(model::Id module) const {
     if (!m) return std::nullopt;
     // The title strip (a plugin module's name plate): never a control.
     return toWindow({static_cast<float>(m->x + m->w / 2), static_cast<float>(m->y + 6)});
+}
+
+std::optional<ui::Point> RackSpace::apartAt(model::Id module) const {
+    const auto* m = scene_.module(module);
+    if (!m || !m->apart) return std::nullopt;
+    const ui::Rect tag = RackScene::apartTag(*m);
+    return toWindow({tag.x + tag.w / 2, tag.y + tag.h / 2});
 }
 
 std::optional<ui::Point> RackSpace::socketAt(model::Id module, const std::string& key) const {
@@ -474,6 +482,12 @@ std::optional<RackSpace::HoverNote> RackSpace::hoverNote() const {
                              at};
         }
         return std::nullopt;
+    }
+    if (h.kind == Hit::Kind::Apart) {
+        const ui::Rect tag = RackScene::apartTag(m);
+        return HoverNote{"Signals of one source arrive " + formatLatency(m.apart, sr, true) +
+                             " apart \u00b7 click to align",
+                         {tag.x + tag.w / 2, tag.y}};
     }
     if (h.kind == Hit::Kind::Body) {
         const ui::Point top{static_cast<float>(m.x + m.w / 2), static_cast<float>(m.y)};
@@ -717,6 +731,8 @@ void RackSpace::openMenuAt(const Hit& h, ui::Point at) {
         host_.paramMenu(m.id, m.face.items[h.item].index, at);
     } else if (h.kind == Hit::Kind::Socket && h.cable) {
         host_.cableMenu(*h.cable, at);
+    } else if (h.kind == Hit::Kind::Apart) {
+        host_.apartMenu(scene_.modules[h.module].id, at);
     } else if (cable) {
         host_.cableMenu(scene_.cables[*cable].id, at);
     } else if (h.kind != Hit::Kind::None) {
@@ -754,6 +770,9 @@ void RackSpace::pressOn(const Hit& h, const ui::PointerEvent& e) {
         }
         case Hit::Kind::Control:
             pressControl(h, e);
+            break;
+        case Hit::Kind::Apart:
+            host_.apartMenu(m.id, e.pos);
             break;
         case Hit::Kind::Display:
             hold(e, PlayDisplay{m.id, nextStep("display", m.id)});
@@ -952,6 +971,7 @@ void RackSpace::dropCable(const DrawCable& cable, ui::Point at) {
     std::optional<model::CableEnd> target;
     switch (h.kind) {
         case Hit::Kind::None:
+        case Hit::Kind::Apart:
             break;
         case Hit::Kind::Socket:  // another cable to the same parameter
             if (cable.fromOutput && m->fx) target = model::CableEnd{*m->fx, m->mods[h.item]};

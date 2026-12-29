@@ -2148,6 +2148,52 @@ TEST_CASE("rack window: understated latency visibility, Align readouts and hover
     CHECK(f.racks->status().find("Latency") == std::string::npos);
 }
 
+TEST_CASE("rack window: signals that meet apart are tagged, and the tag inserts an Align") {
+    Fixture f;
+    if (!f.ok) return;
+    f.exec("rack.add");                                                           // mo_1 Out
+    f.exec("module.add", R"({"rack":"rk_1","type":"transport","x":20,"y":80})");  // mo_2
+    f.exec("module.add", R"({"rack":"rk_1","type":"spectral","x":180,"y":40})");  // mo_3
+    f.exec("module.set", R"({"module":"mo_1","x":670,"y":80})");
+    f.exec("cable.add", R"({"from":"mo_2.beat_phase","to":"mo_3.in"})");
+    f.exec("cable.add", R"({"from":"mo_3.out","to":"mo_1.l"})");
+    f.open();
+    const model::Id out{model::Kind::Module, 1};
+    auto* space = f.racks->space();
+    CHECK_FALSE(space->apartAt(out));
+    f.exec("cable.add", R"({"from":"mo_2.beat_phase","to":"mo_1.l"})");
+    f.racks->sync();
+    space->frameAll();
+    f.frame();
+    const auto tag = space->apartAt(out);
+    REQUIRE(tag);
+    f.pointer(ui::PointerEvent::Type::Move, *tag);
+    f.frame();
+    CHECK(space->hoverText() ==
+          "Signals of one source arrive 1023 smp (21.3 ms) apart \u00b7 click to align");
+    f.snapshot("rack-apart.png");
+    f.click(*tag);
+    f.frame();
+    REQUIRE(f.r().find("rack.apart.menu"));
+    f.snapshot("rack-apart-menu.png");
+    REQUIRE(f.pick("rack.apart.menu", "Insert Align module"));
+    CHECK_FALSE(space->apartAt(out));
+    CHECK(f.app->head().modules.size() == 4);
+    const auto* late = f.app->head().cables.find({model::Kind::Cable, 2});
+    REQUIRE(late);
+    CHECK(late->from.str() == "mo_4.out_1");
+    f.snapshot("rack-apart-aligned.png");
+    f.exec("history.undo");
+    f.frame();
+    REQUIRE(space->apartAt(out));
+    REQUIRE(f.moduleMenu(out));
+    // The module's own menu offers the same, while there is something to align.
+    REQUIRE(f.pick("rack.module.menu", "Insert Align module"));
+    CHECK(f.app->head().modules.size() == 4);
+    REQUIRE(f.moduleMenu(out));
+    CHECK_FALSE(f.pick("rack.module.menu", "Insert Align module"));
+}
+
 TEST_CASE("rack window: plugin latency, PDC off badge and live tick updates") {
     Fixture f(ui::Theme::dark(), {FIXTURE_CLAP_PATH});
     if (!f.ok) return;

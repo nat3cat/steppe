@@ -77,6 +77,7 @@ class RackSpace : public ui::Node {
         virtual void openModule(model::Id module) = 0;  // a plugin module, clicked
         // Right-clicks; a module is selected first.
         virtual void moduleMenu(model::Id module, ui::Point at) = 0;
+        virtual void apartMenu(model::Id module, ui::Point at) = 0;  // its tag, clicked
         virtual void paramMenu(model::Id module, int param, ui::Point at) = 0;
         virtual void cableMenu(model::Id cable, ui::Point at) = 0;
         virtual void spaceMenu(ui::Point at, ui::Point space) = 0;
@@ -166,6 +167,7 @@ class RackSpace : public ui::Node {
     std::optional<ui::Point> socketAt(model::Id module, const std::string& key) const;
     // A point in view on a cable, clear of the modules, as near halfway as it can.
     std::optional<ui::Point> cableAt(model::Id cable) const;
+    std::optional<ui::Point> apartAt(model::Id module) const;  // its tag, if it has one
     // The label a hovered socket or parameter cable shows ("" for none).
     std::string hoverText() const;
     std::string valueText() const override;
@@ -189,7 +191,8 @@ class RackSpace : public ui::Node {
 
   private:
     struct Hit {
-        enum class Kind { None, Body, Control, Jack, Ring, Display, Socket } kind = Kind::None;
+        enum class Kind { None, Body, Control, Jack, Ring, Display, Socket, Apart };
+        Kind kind = Kind::None;
         std::size_t module = 0;
         std::size_t item = 0;            // in the module's face; Socket: in its mods
         std::optional<model::Id> cable;  // Ring, Socket: the modulation cable

@@ -152,6 +152,7 @@ class RackWindow final : private RackSpace::Host {
                   std::optional<RackSpace::LooseEnd> cable) override;
     void openModule(model::Id module) override;
     void moduleMenu(model::Id module, ui::Point at) override;
+    void apartMenu(model::Id module, ui::Point at) override;
     void paramMenu(model::Id module, int index, ui::Point at) override;
     void cableMenu(model::Id cable, ui::Point at) override;
     void spaceMenu(ui::Point at, ui::Point space) override;
@@ -187,6 +188,7 @@ class RackWindow final : private RackSpace::Host {
     void setModule(model::Id module, const char* field, json::Value value);
     void bypass(const std::set<model::Id>& modules, bool on);
     void askAmount(model::Id cable, const std::string& shown, double scale, ui::Point at);
+    ui::MenuItem alignItem(model::Id module);  // before `module`, where signals meet apart
     void addPluginItems(std::vector<ui::MenuItem>& items, model::Id module,
                         const model::RackModule& m, bool one);
     void presetsMenu(model::Id module, ui::Point at);  // the type's factory patches

@@ -544,6 +544,18 @@ void RackSpace::paintModule(ui::Canvas& c, const RackScene::Module& m, bool sele
         c.strokeRound({r.x - w, r.y - w, r.w + 2 * w, r.h + 2 * w}, radius + w, t.color("focus"),
                       w);
     }
+    if (m.apart) {
+        const ui::Rect tag = RackScene::apartTag(m);
+        const ui::Color warm = t.color("meter-hot");
+        c.fillRound(tag, tag.h / 2, t.color("module").withAlpha(0.92f));
+        c.strokeRound({tag.x + 0.5f, tag.y + 0.5f, tag.w - 1, tag.h - 1}, tag.h / 2,
+                      warm.withAlpha(0.7f), 1);
+        c.fillCircle({tag.x + 8, tag.y + tag.h / 2}, 2.2f, warm);
+        if (words())
+            fitText(c, {tag.x + 13, tag.y, tag.w - 18, tag.h},
+                    formatLatency(m.apart, scene_.sampleRate, false) + " apart", ui::Font::Ui, 9.0f,
+                    ink, ui::kCenter | ui::kMiddle);
+    }
     // An Out module's channel hangs under it, as a tag; nonzero arrival joins it.
     if (m.out) {
         const bool fed = !m.subtitle.empty();

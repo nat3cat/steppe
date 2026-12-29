@@ -153,6 +153,23 @@ void RackWindow::notesSourceMenu(model::Id module, ui::Point at) {
     root().openMenu("rack.notes.source", std::move(items), {at.x, at.y, 1, 1});
 }
 
+ui::MenuItem RackWindow::alignItem(model::Id module) {
+    return {.label = "Insert Align module", .run = [this, module] {
+                (void)exec("module.align", json::Value::object({{"module", module.str()}}));
+            }};
+}
+
+void RackWindow::apartMenu(model::Id module, ui::Point at) {
+    const auto* m = space_ ? space_->scene().module(module) : nullptr;
+    if (!m || !m->apart) return;
+    std::vector<ui::MenuItem> items;
+    items.push_back({.label = formatLatency(m->apart, space_->scene().sampleRate, true) +
+                              " apart at " + m->title,
+                     .enabled = false});
+    items.push_back(alignItem(module));
+    root().openMenu("rack.apart.menu", std::move(items), {at.x, at.y, 1, 1});
+}
+
 void RackWindow::moduleMenu(model::Id module, ui::Point at) {
     const model::RackModule* m = app_.head().modules.find(module);
     if (!m || !space_) return;
@@ -166,6 +183,8 @@ void RackWindow::moduleMenu(model::Id module, ui::Point at) {
         {.label = "Rename…", .run = [this, module] { rename(module); }, .enabled = one});
     const model::FxInstance* plugin = m->fx ? app_.head().fx.find(*m->fx) : nullptr;
     const bool bypassed = m->bypass || (plugin && plugin->bypass);
+    if (const auto* shown = space_->scene().module(module); shown && shown->apart && one)
+        items.push_back(alignItem(module));
     items.push_back({.label = "Bypass",
                      .run = [this, selected, on = !bypassed] { bypass(selected, on); },
                      .checked = bypassed});
