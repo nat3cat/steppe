@@ -7,6 +7,7 @@
 
 #include "commands/command_helpers.h"
 #include "rack/module_catalog.h"
+#include "rack/rack_align.h"
 #include "rack/rack_commands.h"
 #include "rack/rack_graph.h"
 #include "rack/rack_latency.h"
@@ -319,57 +320,16 @@ Result<RackGraph::Selection> traceRack(EngineApp& e, const model::Session& s, Id
 // null where a plug-in that is not running has not told; Full starts one to ask it.
 void addLatencies(json::Value& out, json::Value& problems, EngineApp& e, const model::Session& s,
                   Id rack, bool ask, const std::optional<RackGraph::Selection>& selection) {
-    detail::RackModuleLatencies moduleLatencies;
     auto prepared =
         e.engine() ? e.engine()->rackLatencies(rack, s.version) : std::optional<RackLatencyInfo>{};
     bool available = true;
-    const double rate = e.engine() ? e.engine()->config().sampleRate : s.project->sampleRate;
-    if (!prepared)
-        for (const auto& module : s.modules) {
-            if (module.value->rack != rack) continue;
-            if (!module.value->fx) {
-                if (const auto* entry = moduleCatalog(e).find(module.value->type);
-                    entry && entry->type) {
-                    const auto perOut = entry->type->outputLatencies(rate);
-                    std::int64_t maxOut = 0;
-                    for (std::int64_t v : perOut) maxOut = std::max(maxOut, v);
-                    if (maxOut > 0) {
-                        moduleLatencies.raw[module.id] = maxOut;
-                        if (!module.value->bypass) moduleLatencies.outputs[module.id] = perOut;
-                    }
-                }
-                continue;
-            }
-            if (module.value->bypass) continue;
-            const auto* fx = s.fx.find(*module.value->fx);
-            if (!fx || fx->offline) continue;
-            if (fx->pdc == model::PdcMode::Ignore) {
-                if (auto* instance = e.instanceOf(*module.value->fx);
-                    instance && instance->active())
-                    moduleLatencies.raw[module.id] =
-                        e.instances().rememberedLatency(*module.value->fx);
-                moduleLatencies.uniform[module.id] = 0;
-                continue;
-            }
-            if (auto* instance = e.instanceOf(*module.value->fx); instance && instance->active()) {
-                const auto remembered = e.instances().rememberedLatency(*module.value->fx);
-                moduleLatencies.uniform[module.id] = remembered;
-                moduleLatencies.raw[module.id] = remembered;
-            } else if (ask) {
-                auto latency = e.fx().latencySamples(*module.value->fx, *fx, true);
-                if (latency) {
-                    moduleLatencies.uniform[module.id] = *latency;
-                    moduleLatencies.raw[module.id] = *latency;
-                } else {
-                    available = false;
-                    problems.push_back(module.id.str() + ": " + latency.error().toString());
-                }
-            } else
-                available = false;
-        }
-    const auto latencies = prepared ? *prepared
-                                    : detail::rackLatencies(s, rack, moduleLatencies,
-                                                            &moduleCatalog(e), nullptr, rate);
+    if (!prepared) {
+        const auto costs = rackCosts(e, s, rack, ask ? ColdPlugins::Ask : ColdPlugins::Leave);
+        available = costs.known;
+        for (const auto& problem : costs.problems) problems.push_back(problem);
+        prepared = rackLatencies(e, s, rack, costs);
+    }
+    const auto& latencies = *prepared;
     out["latency_samples"] = available ? json::Value(latencies.latency) : json::Value();
     auto annotateModule = [&](json::Value& entry) {
         const json::Value* idVal = entry.find("module");
@@ -417,6 +377,16 @@ void addLatencies(json::Value& out, json::Value& problems, EngineApp& e, const m
         else
             output["latency_samples"] = json::Value();
     }
+    out["apart"] = available ? json::Value::array() : json::Value();
+    if (available)
+        for (const auto& apart : latencies.apart) {
+            if (selection && !selection->modules.contains(apart.module)) continue;
+            auto arrivals = json::Value::object();
+            for (const auto& [cable, at] : apart.arrivals) arrivals[cable.str()] = at;
+            out["apart"].push_back(json::Value::object({{"module", apart.module.str()},
+                                                        {"samples", apart.samples},
+                                                        {"arrivals", std::move(arrivals)}}));
+        }
     out["note_outs"] = json::Value::array();
     out["mod_outs"] = json::Value::array();
     for (const auto& [module, latency] : latencies.outputs) {
@@ -541,7 +511,10 @@ void addRackGet(cmd::Registry& registry) {
         "focus.truncated reports cables omitted by depth. Output lists (outs, note_outs, mod_outs) "
         "follow the selection. latency_samples covers the whole rack; latent modules include "
         "latency_samples (and output_latencies when ports differ) and Align modules include "
-        "applied_samples. For measured activity see rack.probe.";
+        "applied_samples. apart lists the modules where signals that set out together meet at "
+        "different times, with when each cable's arrives (samples: how far apart); they "
+        "comb-filter "
+        "or flam, and module.align makes up for it. For measured activity see rack.probe.";
     c.args =
         schema::object<RackGet>("rack_get_args")
             .field("rack", &RackGet::rack, idOf("rk", "Rack"))
@@ -569,7 +542,7 @@ void addRackGet(cmd::Registry& registry) {
         {"What the rack holds", j(R"({"rack": "rk_1"})"), j(R"({"rack": "rk_1",
                      "name": "Bass", "track": "tr_1", "modules": "<any>",
                      "cables": [{"cable": "cb_1", "from": "mo_3.out", "to": "mo_1.l",
-                     "feedback": false}], "outs": "<any>", "latency_samples": 0,
+                     "feedback": false}], "outs": "<any>", "latency_samples": 0, "apart": [],
                      "note_outs": [], "mod_outs": [], "problems": []})"),
          "song_with_rack"},
         {"Trace the signal entering the left Out",
@@ -580,7 +553,7 @@ void addRackGet(cmd::Registry& registry) {
                "modules":{"out_1":{"id":"mo_1","type":"out"},"vca":{"id":"mo_3","type":"vca"}},
                "cables":{"cb_1":["vca.out","out_1.l"]},
                "outs":[{"module":"mo_1","label":"Out 1","channels":["tr_1"],"latency_samples":0}],
-               "latency_samples":0,"note_outs":[],"mod_outs":[],"problems":[]})"),
+               "latency_samples":0,"apart":[],"note_outs":[],"mod_outs":[],"problems":[]})"),
          "song_with_rack"}};
     c.run = rackGet;
     addChecked(registry, std::move(c));
@@ -597,6 +570,7 @@ void registerRackCommands(cmd::Registry& registry) {
     registerCableCommands(registry);
     registerRackPresetCommands(registry);
     registerRackPatchCommands(registry);
+    registerRackAlign(registry);
 }
 
 }  // namespace supple::engine

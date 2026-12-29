@@ -103,9 +103,13 @@ Plug-ins (unless set to `pdc: ignore`) and modules with fixed per-output
 latency (such as `spectral`, `blur` and `imprint` audio outputs) are
 compensated per output at the rack boundary (`Out`, `Note Out`, `Mod Out`).
 Parameter modulation cables do not add latency to audio paths, and ordinary
-internal cables are not auto-aligned; use `align` when parallel audio or
-control paths need sample-exact alignment. `rack.get` reports rack total
-latency, latent modules' `latency_samples`/`output_latencies`, `applied_samples`
+internal cables are not auto-aligned. A dry path beside a plug-in with latency
+then comb-filters or flams where they meet. `cable.add` and `rack.patch` warn
+when that happens (`rack.apart`), and `rack.get` lists every such place in
+`apart` (null while a plug-in's latency is unknown: ask for `detail: "full"`,
+also after changing a plug-in's settings). `module.align {"module": "mo_N"}`
+puts an `align` module before it. Leave it out when the offset is wanted.
+`rack.get` also reports rack total latency, latent modules' `latency_samples`/`output_latencies`, `applied_samples`
 on `align`, and per-output arrivals on `outs`, `note_outs` and `mod_outs`.
 
 - `rack.levels` reads live telemetry. Stopped or uninstantiated modules can read zero.

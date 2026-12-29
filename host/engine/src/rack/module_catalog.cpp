@@ -72,6 +72,10 @@ std::pair<double, double> moduleSize(const rack::ModuleType* t) {
     return {t->layout().width, t->layout().height};
 }
 
+double clampPlace(double v) {
+    return std::clamp(v, -model::kMaxRackCoordinate, model::kMaxRackCoordinate);
+}
+
 std::pair<double, double> freeRackPlace(EngineApp& a, const model::Session& s, model::Id rack) {
     double right = 0;
     bool any = false;

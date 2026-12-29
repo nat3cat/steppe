@@ -8,6 +8,7 @@
 #include "rack/module_catalog.h"
 #include "rack/module_params.h"
 #include "rack/plugin_cables.h"
+#include "rack/rack_align.h"
 #include "rack/rack_commands.h"
 #include "rack/rack_graph.h"
 #include "supple/engine/app.h"
@@ -129,6 +130,7 @@ Result<json::Value> cableAdd(const CableAdd& a, Context& ctx) {
     auto out =
         json::Value::object({{"cable", id.str()}, {"feedback", graph.edges.at(id).feedback}});
     if (carrier) out["envelope"] = carrier->str();
+    warnApart(ctx, s, *rack);
     return out;
 }
 
@@ -147,7 +149,9 @@ void addCableAdd(cmd::Registry& registry) {
         "accepted (fx_3.12), with no leading zeros except 0; a numeric semantic key takes "
         "precedence. Several cables "
         "into one input sum; a mono cable reaches every voice of a poly module. feedback: "
-        "it closes a loop, so it carries the previous frame (a one-sample delay).";
+        "it closes a loop, so it carries the previous frame (a one-sample delay). A warning "
+        "rack.apart says where signals that set out together now meet at different times, one of "
+        "them late by a plug-in's or a module's latency: module.align makes up for it.";
     c.args = schema::object<CableAdd>("cable_add_args")
                  .field("from", &CableAdd::from, endSchema())
                  .field("to", &CableAdd::to, endSchema())

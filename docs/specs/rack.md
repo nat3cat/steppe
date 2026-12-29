@@ -175,6 +175,14 @@ add no delay. A lane preserves polyphony and keeps its history across edits whil
 Changing the delay starts that lane with silence. To bound delay memory, preparation refuses a script output
 declaration or an individual Align lane delay above 1,048,576 samples (`rack.latency`).
 
+Where signals that set out together meet at one module at different times, they comb-filter or flam, and the rack
+says so without changing it. Together are cables that lead back to one module, and all that follows the song (In,
+Notes, Transport). Cables into knobs count, feedback cables don't, and each input of an Align or a Mod Out is a path
+of its own. The rack window has a tag over such a module, whose menu inserts an Align module. `rack.get` lists them in
+`apart`, `rack.probe` warns of them, and `cable.add` and `rack.patch` warn of those they bring about (`rack.apart`),
+for which they start a plug-in whose latency is not known. `module.align` leads the cables that meet there through
+Align modules.
+
 `rack.get` reports the rack total,
 per-module and per-output latencies, `applied_samples` on `align`, and arrivals on `outs`, `note_outs` and `mod_outs`
 (per input), without starting cold plug-ins unless asked for `detail: "full"`.

@@ -24,10 +24,6 @@ using cmd::Context;
 using cmd::Kind;
 using model::Id;
 
-double clampPlace(double v) {
-    return std::clamp(v, -model::kMaxRackCoordinate, model::kMaxRackCoordinate);
-}
-
 // ---------------------------------------------------------------- rack.arrange
 struct ArrangeArgs {
     std::string rack;
@@ -446,7 +442,7 @@ void addRackPatch(cmd::Registry& registry) {
         "rack.arrange does. A name labels its module unless label is given: \"kick\" is "
         "Kick, \"vco2\" is VCO 2, a type's own key (\"vco\") none. Everything is checked as "
         "module.add and cable.add check it; one error changes nothing. Returns the ids by name, "
-        "and envelopes, those cable.add made.";
+        "and envelopes, those cable.add made. Warns as cable.add does (rack.apart).";
     c.args = patchSchema();
     c.examples = {{"A tremolo into the Out",
                    j(R"({"rack": "rk_1", "modules": {"osc": {"type": "vco"},

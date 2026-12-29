@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cassert>
 #include <charconv>
+#include <cstdlib>
 #include <queue>
 #include <set>
 #include <string_view>
@@ -75,6 +76,50 @@ int outputIndexOf(const model::RackModule& module, const rack::ModuleType* type,
     return 0;
 }
 
+struct RackCable : SignalEdge {
+    Id id;
+    bool param = false;  // moves a knob, of the module or of its plug-in
+};
+
+// The rack's cables between ports that exist, with Schedule::build's feedback rule on them all.
+std::vector<RackCable> cablesOf(const model::Session& session, const std::vector<Id>& modules,
+                                const std::vector<const rack::ModuleType*>& types) {
+    std::map<Id, int> index;
+    for (std::size_t i = 0; i < modules.size(); ++i) {
+        index[modules[i]] = static_cast<int>(i);
+        if (const auto& fx = session.modules.find(modules[i])->fx) index[*fx] = static_cast<int>(i);
+    }
+    std::vector<RackCable> cables;
+    Graph all(modules.size());
+    for (const auto& entry : session.cables) {
+        const model::Cable& cb = *entry.value;
+        const auto from = index.find(cb.from.object);
+        const auto to = index.find(cb.to.object);
+        if (from == index.end() || to == index.end()) continue;
+        const auto fi = static_cast<std::size_t>(from->second);
+        const auto ti = static_cast<std::size_t>(to->second);
+        const bool isFx = cb.to.object.kind == model::Kind::Fx;
+        const auto* dstType = types[ti];
+        const auto& dstMod = *session.modules.find(modules[ti]);
+        RackCable cable;
+        cable.id = entry.id;
+        cable.param = isFx || (dstType ? dstType->input(cb.to.key) < 0 : cb.amount.has_value());
+        cable.from = from->second;
+        cable.to = to->second;
+        cable.fromOut = outputIndexOf(*session.modules.find(modules[fi]), types[fi], cb.from.key);
+        cable.toIn = cable.param ? -1 : inputIndexOf(dstMod, dstType, cb.to.key);
+        if (cable.fromOut < 0 || (!cable.param && cable.toIn < 0)) continue;
+        all[fi].push_back(to->second);
+        cables.push_back(cable);
+    }
+    const auto component = rack::components(all);
+    for (RackCable& c : cables)
+        c.feedback = component[static_cast<std::size_t>(c.from)] ==
+                         component[static_cast<std::size_t>(c.to)] &&
+                     c.from >= c.to;
+    return cables;
+}
+
 std::vector<SignalEdge> signalEdges(const model::Session& session, const std::vector<Id>& modules,
                                     const std::vector<const rack::ModuleType*>& types,
                                     const rack::Schedule* schedule) {
@@ -93,49 +138,84 @@ std::vector<SignalEdge> signalEdges(const model::Session& session, const std::ve
         }
         return edges;
     }
-
-    // Without a compiled Schedule, mirror Schedule::build's SCC feedback rule
-    // on the full cable graph (including parameter cables), then keep only
-    // non-parameter signal cables for latency propagation.
-    std::map<Id, int> index;
-    for (std::size_t i = 0; i < modules.size(); ++i) {
-        index[modules[i]] = static_cast<int>(i);
-        if (const auto& fx = session.modules.find(modules[i])->fx) index[*fx] = static_cast<int>(i);
-    }
-    struct RawCable {
-        int from = 0, fromOut = 0, to = 0, toIn = 0;
-        bool param = false;
-    };
-    std::vector<RawCable> raw;
-    Graph all(modules.size());
-    for (const auto& entry : session.cables) {
-        const model::Cable& cb = *entry.value;
-        const auto from = index.find(cb.from.object);
-        const auto to = index.find(cb.to.object);
-        if (from == index.end() || to == index.end()) continue;
-        const auto fi = static_cast<std::size_t>(from->second);
-        const auto ti = static_cast<std::size_t>(to->second);
-        const bool isFx = cb.to.object.kind == model::Kind::Fx;
-        const auto* dstType = types[ti];
-        const auto& dstMod = *session.modules.find(modules[ti]);
-        const bool isParam =
-            isFx || (dstType ? dstType->input(cb.to.key) < 0 : cb.amount.has_value());
-        const int fromOut =
-            outputIndexOf(*session.modules.find(modules[fi]), types[fi], cb.from.key);
-        const int toIn = isParam ? -1 : inputIndexOf(dstMod, dstType, cb.to.key);
-        if (fromOut < 0 || (!isParam && toIn < 0)) continue;
-        all[fi].push_back(to->second);
-        raw.push_back({from->second, fromOut, to->second, toIn, isParam});
-    }
-    const auto component = rack::components(all);
-    for (const RawCable& c : raw) {
-        if (c.param) continue;
-        const bool feedback = component[static_cast<std::size_t>(c.from)] ==
-                                  component[static_cast<std::size_t>(c.to)] &&
-                              c.from >= c.to;
-        edges.push_back({c.from, c.fromOut, c.to, c.toIn, feedback});
-    }
+    for (const RackCable& c : cablesOf(session, modules, types))
+        if (!c.param) edges.push_back(c);
     return edges;
+}
+
+// What goes with the song: two of these start together, though no cable says so.
+bool followsSong(std::string_view type) {
+    return type == model::kInModule || type == model::kNotesModule ||
+           type == "com.suppleaudio.rack.transport";
+}
+
+// RackLatencyInfo::apart. `order`: the modules, each behind those it hears; `arrivals`: when the
+// signal of each of a module's outputs is there.
+std::vector<RackLatencyInfo::Apart> apartIn(const model::Session& session,
+                                            const std::vector<Id>& modules,
+                                            const std::vector<RackCable>& cables,
+                                            const std::vector<std::size_t>& order,
+                                            const std::vector<std::vector<std::int64_t>>& arrivals,
+                                            const std::map<Id, RackLatencyInfo::Align>& aligns) {
+    std::vector<std::vector<const RackCable*>> into(modules.size());
+    for (const RackCable& c : cables)
+        if (!c.feedback) into[static_cast<std::size_t>(c.to)].push_back(&c);
+    // The modules that each hears, itself included, and last whether it hears the song.
+    std::vector<std::vector<bool>> origins(modules.size());
+    for (const std::size_t at : order) {
+        const auto& module = *session.modules.find(modules[at]);
+        auto& mine = origins[at];
+        mine.assign(modules.size() + 1, false);
+        mine[at] = true;
+        mine[modules.size()] = followsSong(module.type);
+        for (const RackCable* c : into[at]) {
+            if (c->param) continue;
+            const auto& theirs = origins[static_cast<std::size_t>(c->from)];
+            for (std::size_t k = 0; k < theirs.size(); ++k)
+                if (theirs[k]) mine[k] = true;
+        }
+    }
+    // A lane of an Align module that nothing leads to is silent.
+    const auto silent = [&](const RackCable* c) {
+        const auto align = aligns.find(modules[static_cast<std::size_t>(c->from)]);
+        return align != aligns.end() &&
+               !align->second.forwardConnected[static_cast<std::size_t>(c->fromOut)];
+    };
+    std::vector<RackLatencyInfo::Apart> found;
+    // Apart from the pass above: a knob's cable may come from a module further on in `order`.
+    for (const std::size_t at : order) {
+        const auto& module = *session.modules.find(modules[at]);
+        std::erase_if(into[at], silent);
+        // Each input of these is a path of its own.
+        const bool alone = module.bypass || module.type == model::kAlignModule ||
+                           module.type == model::kModOutModule;
+        const auto arrival = [&](const RackCable& c) {
+            const auto& outs = arrivals[static_cast<std::size_t>(c.from)];
+            const auto out = static_cast<std::size_t>(c.fromOut);
+            return out < outs.size() ? outs[out] : 0;
+        };
+        const auto together = [&](const RackCable& a, const RackCable& b) {
+            const auto& x = origins[static_cast<std::size_t>(a.from)];
+            const auto& y = origins[static_cast<std::size_t>(b.from)];
+            for (std::size_t k = 0; k < x.size(); ++k)
+                if (x[k] && y[k]) return true;
+            return false;
+        };
+        RackLatencyInfo::Apart apart{modules[at], {}, 0};
+        for (std::size_t i = 0; i < into[at].size(); ++i)
+            for (std::size_t j = i + 1; j < into[at].size(); ++j) {
+                const RackCable &a = *into[at][i], &b = *into[at][j];
+                if (alone && (a.param || b.param || a.toIn != b.toIn)) continue;
+                const std::int64_t first = arrival(a), second = arrival(b);
+                if (first == second || !together(a, b)) continue;
+                apart.arrivals[a.id] = first;
+                apart.arrivals[b.id] = second;
+                apart.samples = std::max(apart.samples, std::abs(first - second));
+            }
+        if (apart.samples) found.push_back(std::move(apart));
+    }
+    std::ranges::sort(found, {}, &RackLatencyInfo::Apart::module);
+    return found;
 }
 
 // External audio and MIDI destinations heard by the mixer.
@@ -253,6 +333,8 @@ RackLatencies rackLatencies(const model::Session& session, Id rack,
     std::vector<std::vector<std::int64_t>> inArrival(count);
     for (std::size_t i = 0; i < count; ++i) inArrival[i].assign(inCount[i], 0);
 
+    std::vector<std::size_t> order;
+    std::vector<std::vector<std::int64_t>> outArrivals(count);
     std::queue<std::size_t> ready;
     for (std::size_t i = 0; i < count; ++i)
         if (waiting[i] == 0) ready.push(i);
@@ -322,7 +404,12 @@ RackLatencies rackLatencies(const model::Session& session, Id rack,
             inArrival[to][toIn] = std::max(inArrival[to][toIn], outArrival[fromOut]);
             if (--waiting[to] == 0) ready.push(to);
         }
+        order.push_back(at);
+        outArrivals[at] = std::move(outArrival);
     }
+    if (!result.moduleLatencies.empty())
+        result.apart = apartIn(session, modules, cablesOf(session, modules, types), order,
+                               outArrivals, result.aligns);
 
     const auto heard = heardRoutes(session);
     const auto heardMods = heardModInputs(session);

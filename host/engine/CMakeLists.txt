@@ -244,6 +244,7 @@ supple_add_library(engine
     src/rack/rack_clip_commands.cpp
     src/rack/rack_commands.cpp
     src/rack/rack_compile.cpp
+    src/rack/rack_align.cpp
     src/rack/rack_graph.cpp
     src/rack/rack_latency.cpp
     src/rack/rack_layout.cpp
@@ -542,6 +543,7 @@ set(_engine_test_sources
   tests/project/test_scripts.cpp
   tests/rack/test_module_library.cpp
   tests/rack/test_patch_edits.cpp
+  tests/rack/test_rack_apart.cpp
   tests/rack/test_rack_capture_signal.cpp
   tests/rack/test_rack_clip.cpp
   tests/rack/test_rack_levels.cpp

@@ -13,6 +13,7 @@
 #include "app/background_job.h"
 #include "commands/command_helpers.h"
 #include "playrate/song_clock.h"
+#include "rack/rack_align.h"
 #include "rack/rack_capture.h"
 #include "rack/rack_listeners.h"
 #include "rack/rack_pool.h"
@@ -262,7 +263,7 @@ json::Value describe(const std::vector<std::vector<double>>& voices, int width,
 Result<json::Value> listen(const RenderHost& host, const model::Session& copy,
                            const std::vector<std::pair<Id, const sd::PortModel*>>& probes,
                            const std::vector<std::string>& names, double seconds, double fromBeat,
-                           const JobRun& job) {
+                           std::vector<std::string> warnings, const JobRun& job) {
     InstancePool pool(
         [&host](const model::PluginRef& ref) {
             return host::requirePlugin(host.catalogue, ref.id, "plugin.unknown");
@@ -304,10 +305,10 @@ Result<json::Value> listen(const RenderHost& host, const model::Session& copy,
                                  bpm, placeAt));
     }
     out["ports"] = std::move(ports);
-    if (!rendered->warnings.empty()) {
-        json::Value warnings = json::Value::array();
-        for (const auto& w : rendered->warnings) warnings.push_back(w);
-        out["warnings"] = std::move(warnings);
+    warnings.insert(warnings.end(), rendered->warnings.begin(), rendered->warnings.end());
+    if (!warnings.empty()) {
+        out["warnings"] = json::Value::array();
+        for (auto& w : warnings) out["warnings"].push_back(std::move(w));
     }
     return out;
 }
@@ -329,7 +330,8 @@ void registerRackProbe(cmd::Registry& registry) {
         "playrate lengthens what the listeners hold (seconds over the rate), and one that "
         "would need more than 512 MiB in all is refused: rack.probe_size. Note names "
         "follow the key and chord of the context track at the beat each note is heard "
-        "(G# or Ab), the default names with none. Nothing is changed; playback is not "
+        "(G# or Ab), the default names with none. warnings names where signals that set out "
+        "together meet at different times (rack.get's apart). Nothing is changed; playback is not "
         "disturbed.";
     c.tags = {"rack", "modular", "analysis"};
     c.args = schema::object<ProbeArgs>("rack_probe_args")
@@ -397,12 +399,17 @@ void registerRackProbe(cmd::Registry& registry) {
         auto catalog = std::make_shared<rack::Catalog>(*host->modules);
         catalog->add(detail::probeModuleType());
         host->modules = std::move(catalog);
-        return workedOut(
-            ctx, schema::any(),
-            [host = std::move(*host), copy = std::move(*copy), probes = std::move(probes),
-             ports = a.ports, seconds, fromBeat](const JobRun& job, Context&) {
-                return listen(host, copy, probes, ports, seconds, fromBeat, job);
-            });
+        std::vector<std::string> warnings;
+        if (const auto costs = rackCosts(e, s, *rack, ColdPlugins::Ask); costs.known)
+            for (const auto& apart : rackLatencies(e, s, *rack, costs).apart)
+                warnings.push_back(describeApart(e, s, apart, costs.rate));
+        return workedOut(ctx, schema::any(),
+                         [warnings = std::move(warnings), host = std::move(*host),
+                          copy = std::move(*copy), probes = std::move(probes), ports = a.ports,
+                          seconds, fromBeat](const JobRun& job, Context&) {
+                             return listen(host, copy, probes, ports, seconds, fromBeat, warnings,
+                                           job);
+                         });
     };
     registry.add(std::move(c));
 }

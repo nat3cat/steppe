@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Signals that set out together and meet apart in a rack: who is told, and the module that makes
+// up for it (rack.md#latency).
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "rack/rack_latency.h"
+#include "supple/cmd/bus.h"
+
+namespace supple::engine {
+class EngineApp;
+
+// What the modules of a rack take, as far as is known.
+struct RackCosts {
+    detail::RackModuleLatencies latencies;
+    std::vector<std::string> problems;  // plug-ins that could not be asked
+    bool known = true;
+    double rate = 48000;
+};
+// What to do about a plug-in that is not running: leave it, start one to ask it, or take it to
+// have some latency.
+enum class ColdPlugins { Leave, Ask, Suppose };
+RackCosts rackCosts(EngineApp& app, const model::Session& s, model::Id rack, ColdPlugins cold);
+RackLatencyInfo rackLatencies(EngineApp& app, const model::Session& s, model::Id rack,
+                              const RackCosts& costs);
+
+// "mo_5 (Mixer) hears signals that set out together 2048 samples (42.7 ms) apart: ..."
+std::string describeApart(EngineApp& app, const model::Session& s,
+                          const RackLatencyInfo::Apart& apart, double rate);
+// Warns of the places where signals meet apart in the rack as it is now, and did not in `before`.
+void warnApart(cmd::Context& ctx, const model::Session& before, model::Id rack);
+
+void registerRackAlign(cmd::Registry& registry);
+
+}  // namespace supple::engine

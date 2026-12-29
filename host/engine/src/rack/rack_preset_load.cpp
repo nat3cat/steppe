@@ -21,10 +21,6 @@ namespace {
 
 using model::Id;
 
-double clampPlace(double v) {
-    return std::clamp(v, -model::kMaxRackCoordinate, model::kMaxRackCoordinate);
-}
-
 class Loader {
   public:
     Loader(EngineApp& app, const RackPresetLoad& load, RackPreset* record)

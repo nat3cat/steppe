@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Signals of one source that meet in a rack at different times: where rack.get, the warnings and
+// module.align say so, and what they leave alone.
+#include "rack_app.h"
+
+using namespace app_test;
+
+namespace {
+
+constexpr const char* kLate =
+    R"({"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}})";
+
+// rk_1 on tr_1 with its Out mo_1, an In mo_2, and mo_3 and mo_4 (fx_1 and fx_2), whose gains are
+// 64 samples late.
+struct LateRack : RackApp {
+    LateRack() {
+        run("track.add", R"({"name": "Keys"})");
+        run("rack.add", R"({"track": "tr_1"})");
+        run("module.add", R"({"rack": "rk_1", "type": "in"})");
+        for (const char* fx : {"fx_1", "fx_2"}) {
+            run("module.add", R"({"rack": "rk_1", "plugin": "com.suppleaudio.test.gain"})");
+            run("fx.patch.set", std::string(R"({"fx": ")") + fx + R"(", "patch": )" + kLate + "}");
+        }
+    }
+    // The warnings of what a cable from `from` to `to` brings.
+    std::vector<std::string> connect(const std::string& from, const std::string& to) {
+        const auto made =
+            requireValue(call("cable.add", json::Value::object({{"from", from}, {"to", to}})));
+        std::vector<std::string> out;
+        if (const auto* list = made.find("warnings"))
+            for (const auto& w : list->asArray())
+                if (w.find("code")->asString() == "rack.apart")
+                    out.push_back(w.find("message")->asString());
+        return out;
+    }
+    std::string apart(const char* args = R"({"rack": "rk_1", "detail": "full"})") {
+        return json::writeCompact(run("rack.get", args)["apart"]);
+    }
+    std::vector<std::string> cables() {
+        std::vector<std::string> out;
+        for (const auto& c : app->head().cables)
+            out.push_back(c.id.str() + " " + c.value->from.str() + " " + c.value->to.str());
+        return out;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("racks: a dry signal that meets its late one is named, once") {
+    LateRack r;
+    CHECK(r.connect("mo_2.l", "mo_3.in_l").empty());   // cb_1
+    CHECK(r.connect("mo_3.out_l", "mo_1.l").empty());  // cb_2
+    CHECK(r.apart() == "[]");
+    const auto told = r.connect("mo_2.l", "mo_1.l");  // cb_3
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].find("mo_1") != std::string::npos);
+    CHECK(told[0].find("64 samples (1.33 ms) apart: cb_2 comes late") != std::string::npos);
+    CHECK(told[0].find(R"(module.align {"module": "mo_1"})") != std::string::npos);
+    CHECK(r.apart() == R"([{"module":"mo_1","samples":64,"arrivals":{"cb_2":64,"cb_3":0}}])");
+    // A cable elsewhere says nothing of it again.
+    CHECK(r.connect("mo_2.r", "mo_4.in_r").empty());
+    // Not known before the plug-in runs: brief starts none.
+    CHECK(r.apart(R"({"rack": "rk_1"})") == "null");
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    REQUIRE(r.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
+                               {.anticipative = false, .workers = 0}));
+    CHECK(r.apart(R"({"rack": "rk_1"})") ==
+          R"([{"module":"mo_1","samples":64,"arrivals":{"cb_2":64,"cb_3":0}}])");
+    r.app->stopEngine();
+}
+
+TEST_CASE("racks: only what sets out together meets apart") {
+    LateRack r;
+    r.connect("mo_2.l", "mo_3.in_l");
+    r.connect("mo_3.out_l", "mo_1.l");
+    SUBCASE("an oscillator goes its own way") {
+        r.run("module.add", R"({"rack": "rk_1", "type": "vco"})");  // mo_5
+        CHECK(r.connect("mo_5.saw", "mo_1.l").empty());
+        CHECK(r.apart() == "[]");
+    }
+    SUBCASE("a path as late as the other is in time") {
+        r.connect("mo_2.l", "mo_4.in_l");
+        CHECK(r.connect("mo_4.out_l", "mo_1.r").empty());
+        CHECK(r.apart() == "[]");
+    }
+    SUBCASE("notes and input go with the song, also into a knob") {
+        r.run("module.add", R"({"rack": "rk_1", "type": "notes"})");  // mo_5
+        r.run("module.add", R"({"rack": "rk_1", "type": "vca"})");    // mo_6
+        CHECK(r.connect("mo_3.out_l", "mo_6.in").empty());
+        CHECK(r.connect("mo_5.gate", "mo_6.level").size() == 1);
+    }
+    SUBCASE("each input of an Align module and of a Mod Out is a path of its own") {
+        r.run("module.add", R"({"rack": "rk_1", "type": "align"})");    // mo_5
+        r.run("module.add", R"({"rack": "rk_1", "type": "mod_out"})");  // mo_6
+        for (const char* to : {"mo_5.in_1", "mo_6.in_1"})
+            CHECK(r.connect("mo_3.out_l", to).empty());
+        for (const char* to : {"mo_5.in_2", "mo_6.in_2"}) CHECK(r.connect("mo_2.l", to).empty());
+        CHECK(r.connect("mo_2.l", "mo_6.in_1").size() == 1);
+    }
+    SUBCASE("a loop back is of the frame before anyway") {
+        r.run("module.add", R"({"rack": "rk_1", "type": "vca"})");  // mo_5
+        r.connect("mo_3.out_l", "mo_5.in");
+        CHECK(r.connect("mo_5.out", "mo_5.level").empty());
+        CHECK(r.apart() == "[]");
+    }
+}
+
+TEST_CASE("racks: module.align brings what meets apart in step") {
+    LateRack r;
+    r.connect("mo_2.l", "mo_3.in_l");
+    r.connect("mo_3.out_l", "mo_1.l");
+    r.connect("mo_2.l", "mo_1.l");
+    const auto before = r.cables();
+    CHECK(json::writeCompact(r.run("module.align", R"({"module": "mo_1"})")) ==
+          R"({"modules":["mo_5"],"cables":["cb_4","cb_5"]})");
+    CHECK(r.cables() == std::vector<std::string>{"cb_1 mo_2.l mo_3.in_l", "cb_2 mo_5.out_1 mo_1.l",
+                                                 "cb_3 mo_5.out_2 mo_1.l",
+                                                 "cb_4 mo_3.out_l mo_5.in_1",
+                                                 "cb_5 mo_2.l mo_5.in_2"});
+    CHECK(r.apart() == "[]");
+    CHECK(r.run("rack.get", R"({"rack": "rk_1", "detail": "full"})")["latency_samples"].asInt() ==
+          64);
+    CHECK(requireError(r.call("module.align", j(R"({"module": "mo_1"})"))).code ==
+          "module.aligned");
+    r.run("history.undo");
+    CHECK(r.cables() == before);
+}
+
+TEST_CASE("racks: more signals than an Align module takes wait for the same one") {
+    LateRack r;
+    r.run("module.add", R"({"rack": "rk_1", "type": "notes"})");  // mo_5
+    r.connect("mo_2.l", "mo_3.in_l");
+    r.connect("mo_3.out_l", "mo_1.l");
+    for (const char* from : {"mo_2.l", "mo_2.r", "mo_5.gate", "mo_5.pitch", "mo_5.velocity"})
+        r.connect(from, "mo_1.r");
+    const auto made = r.run("module.align", R"({"module": "mo_1"})");
+    CHECK(made.find("modules")->size() == 2);
+    CHECK(made.find("cables")->size() == 7);  // the late one leads both
+    CHECK(r.apart() == "[]");
+    const auto& modules = r.app->head().modules;
+    const auto &first = *modules.find({model::Kind::Module, 6}),
+               &second = *modules.find({model::Kind::Module, 7});
+    CHECK((first.x != second.x || first.y != second.y));
+}
+
+TEST_CASE("racks: a merge aligns the cables that the branch did") {
+    LateRack r;
+    r.connect("mo_2.l", "mo_3.in_l");
+    r.connect("mo_3.out_l", "mo_1.l");
+    r.connect("mo_2.l", "mo_1.l");
+    r.run("branch.create", R"({"name": "fix"})");
+    r.run("branch.switch", R"({"name": "fix"})");
+    r.run("module.align", R"({"module": "mo_1"})");
+    const auto wanted = r.cables();
+    r.run("branch.switch", R"({"name": "main"})");
+    // Nothing is late here any more.
+    r.run("fx.set", R"({"fx": "fx_1", "offline": true})");
+    r.run("branch.merge", R"({"from": "fix"})");
+    CHECK(r.cables() == wanted);
+}
+
+TEST_CASE("racks: a probe says what meets apart in what it measures") {
+    LateRack r;
+    r.connect("mo_2.l", "mo_3.in_l");
+    r.connect("mo_3.out_l", "mo_1.l");
+    const char* probe = R"({"rack": "rk_1", "ports": ["mo_3.out_l"], "seconds": 0.05})";
+    CHECK(r.run("rack.probe", probe).find("warnings") == nullptr);
+    r.connect("mo_2.l", "mo_1.l");
+    const auto told = r.run("rack.probe", probe);
+    REQUIRE(told.find("warnings"));
+    CHECK(told.find("warnings")->at(0).asString().find("64 samples") != std::string::npos);
+}

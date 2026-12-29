@@ -140,8 +140,18 @@ struct RackLatencyInfo {
         std::array<bool, 4> forwardConnected{};
         std::int64_t target = 0;
     };
+    // Signals that set out together, from one module or with the song, and meet at `module` at
+    // different times: by cable, the latency each arrives with. Only an Align module makes up
+    // for that.
+    struct Apart {
+        model::Id module;
+        std::map<model::Id, std::int64_t> arrivals;
+        std::int64_t samples = 0;  // from the first to the last
+        bool operator==(const Apart&) const = default;
+    };
     double sampleRate = 48000.0;
     std::int64_t latency = 0;
+    std::vector<Apart> apart;
     std::map<model::Id, std::int64_t> outputs;
     std::map<model::Id, std::array<std::int64_t, 16>> modOutInputs;
     std::map<model::Id, std::array<bool, 16>> modOutConnected;

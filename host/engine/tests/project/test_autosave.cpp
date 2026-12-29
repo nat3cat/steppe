@@ -623,13 +623,13 @@ TEST_CASE("a branch whose steps let a rack's cables wait opens and merges withou
     REQUIRE(p.app->save("song.json"));
 
     auto doc = json::parse(*readTextFile(p.root / "song.json")).value();
-    doc["schema"] = "supple.project/2.33";
     int steps = 0;
     for (auto& v : doc["branches"]["versions"].asObject())
         if (v.value.find("invocations"))
             for (auto& step : v.value["invocations"].asArray())
                 if (step["command"].asString().starts_with("rack.")) {
                     step["args"]["align"] = true;
+                    step["minor"] = 33;
                     ++steps;
                 }
     REQUIRE(steps == 2);
@@ -671,9 +671,9 @@ TEST_CASE("every edit command a saved branch may replay has been audited") {
         // its recorded performance: no engine
         "launch.commit", "marker.add", "marker.remove", "marker.set", "midi.edit", "midi.write",
         "modulate", "modulation.add", "modulation.remove", "modulation.set", "module.add",
-        "module.duplicate", "module.learn.remove", "module.learn.set", "module.randomize",
-        "module.remove", "module.set", "music.automation.commit", "music.bring.commit",
-        "music.commit", "music.instrument.commit",
+        "module.align", "module.duplicate", "module.learn.remove", "module.learn.set",
+        "module.randomize", "module.remove", "module.set", "music.automation.commit",
+        "music.bring.commit", "music.commit", "music.instrument.commit",
         "music.detach",  // attach verified audio, MIDI or points, or drop the recipe. No Lua.
         // reads only files in the media folder; writes none (its action made the copies)
         "project.media.collect.commit", "project.set", "rack.add", "rack.arrange",

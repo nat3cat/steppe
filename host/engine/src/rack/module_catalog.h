@@ -34,6 +34,8 @@ json::Value describeModuleType(const rack::ModuleType& t);
 
 // What a module's face measures (its type's layout), or a small default.
 std::pair<double, double> moduleSize(const rack::ModuleType* t);
+// Within the space a rack has.
+double clampPlace(double v);
 // A free place in `rack`: right of its modules.
 std::pair<double, double> freeRackPlace(EngineApp& app, const model::Session& s, model::Id rack);
 

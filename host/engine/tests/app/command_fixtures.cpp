@@ -236,6 +236,16 @@ void setupFixture(EngineApp& app, cmd::Dispatcher& d, std::string_view fixture) 
         run("rack.add", R"({"track": "tr_2"})");
         return;
     }
+    if (fixture == "song_with_late_path") {
+        // + rk_1 on tr_1: mo_1 Out, mo_2 In, mo_3 a gain 64 samples late; cb_1 mo_2.l -> mo_3.in_l,
+        // cb_2 mo_3.out_l -> mo_1.l, cb_3 mo_2.l -> mo_1.l
+        run("rack.add", R"({"track": "tr_1"})");
+        run("rack.patch", R"({"rack": "rk_1", "modules": {"in": {"type": "in"},
+            "late": {"plugin": "com.suppleaudio.test.gain"}},
+            "cables": [["in.l", "late.in_l"], ["late.out_l", "mo_1.l"], ["in.l", "mo_1.l"]]})");
+        run("fx.patch.set", R"({"fx": "fx_1", "patch": {"params": {"latency": "short"}}})");
+        return;
+    }
     if (fixture == "song_with_mod_out" || fixture == "song_with_modulation") {
         // + rk_1 on tr_1: mo_1 Out, mo_2 a Mod Out; fx_1 a gain in tr_1's chain;
         // with modulation, mr_1 takes mo_2.in_1 to fx_1's gain at depth 0.25
