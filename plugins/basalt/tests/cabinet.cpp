@@ -13,7 +13,6 @@
 
 namespace supple::script::basalt_test {
 #include "../../common/script/gain_cache.h"
-#include "../../common/script/valve.h"
 #include "../script/amplifier.h"
 
 #include "../script/motor.h"
@@ -27,30 +26,97 @@ namespace {
 using supple::test::StockEngine;
 namespace model = supple::script::basalt_test;
 
-TEST(an_asymmetric_grid_integrates_in_both_directions) {
-    for (double bias : {-.58, .0, .37, .58})
-        for (double x : {-11., -.074, 1.2, 9.6})
-            for (double y : {-2., -.074 + 1.e-13, .0, 1.2, 6.}) {
-                double left = 0., right = 0.;
-                constexpr int n = 16384;
-                for (int j = 0; j < n; ++j) {
-                    const double at = (j + .5) / n;
-                    const double v = x + (y - x) * at;
-                    const double r = v > 0. ? 1. - bias : 1. + bias;
-                    const double u = v / (1.5 * r), s = 1. + u * u;
-                    const double f = r * u / std::sqrt(s) * (1. + .5 / s);
-                    left += f * (1. - at);
-                    right += f * at;
-                }
-                model::Valve v;
-                v.old = x;
-                v.older = x;
-                CHECK_NEAR(v.step(y, bias), 2. * left / n, 2.e-8);
-                CHECK_NEAR(v.step(y, bias), 2. * right / n, 2.e-8);
-                v.old = y;
-                v.older = y;
-                CHECK_NEAR(v.step(x, bias), 2. * right / n, 2.e-8);
+TEST(the_first_wavefront_and_the_dry_reference_share_a_single_frame) {
+    for (int sr : {22050, 44100, 48000, 96000, 192000, 384000}) {
+        for (int quality = 0; quality < 4; ++quality) {
+            for (int tap : {0, 3, 4}) {
+                StockEngine p;
+                p.set("Oversampling", quality);
+                p.set("Listen", tap);
+                CHECK(p.activate(sr, 1, 1, 1));
+                CHECK(p.latency() == 1);
+                supple::NoEvents none;
+                double input = .125;
+                double* bus[]{&input};
+                p.process<double>(bus, bus, 1, none, nullptr);
+                CHECK(input == 0.);
+                p.process<double>(bus, bus, 1, none, nullptr);
+                if (tap == 4)
+                    CHECK(input == .125);
+                else
+                    CHECK(std::abs(input) > 1.e-12);
+                CHECK(p.safetyResets() == 0);
             }
+        }
+    }
+}
+
+TEST(high_notes_keep_the_grid_bound_on_a_sudden_attack) {
+    for (int quality = 0; quality < 4; ++quality) {
+        StockEngine p;
+        p.set("Oversampling", quality);
+        p.set("Head", 3);
+        p.set("Listen", 3);
+        p.set("Drive", 19.);
+        p.set("Power", 6.);
+        p.set("Output", 0.);
+        p.set("Sag", 0.);
+        CHECK(p.activate(48000, 64, 1, 1));
+        double peak = 0.;
+        supple::NoEvents none;
+        for (int block = 0; block < 64; ++block) {
+            double values[64];
+            for (int j = 0; j < 64; ++j) {
+                const int i = 64 * block + j;
+                const double phase = 2. * std::numbers::pi * i / 48000.;
+                const double level = i < 2048 ? .001 : .45;
+                values[j] = level * (std::cos(18793. * phase) + std::sin(11425. * phase));
+            }
+            double* bus[]{values};
+            p.process<double>(bus, bus, 64, none, nullptr);
+            for (double y : values) peak = std::max(peak, std::abs(y));
+        }
+        CHECK(peak > .4);
+        CHECK(peak < 1.35);
+        CHECK(p.safetyResets() == 0);
+    }
+}
+
+TEST(an_input_becoming_stereo_keeps_the_full_history_of_both_cabinets) {
+    // A rigid supply makes two independent amps a reference for the split.
+    for (int quality = 0; quality < 4; ++quality) {
+        StockEngine pair, left, right;
+        for (auto* engine : {&pair, &left, &right}) {
+            engine->set("Oversampling", quality);
+            engine->set("Head", 3);
+            engine->set("Sag", 0.);
+            engine->set("Align", 0.);
+            engine->set("B distance", .8);
+            engine->set("Blend", .5);
+            const int channels = engine == &pair ? 2 : 1;
+            CHECK(engine->activate(48000, 47, channels, channels));
+        }
+        supple::NoEvents none;
+        for (int j = 0; j < 110; ++j) {
+            double l[47], r[47], a[47], b[47];
+            for (int k = 0; k < 47; ++k) {
+                const int t = j * 47 + k;
+                l[k] = a[k] = .2 * std::sin(t * .031);
+                r[k] = b[k] = t < 2471 || t > 3829 ? l[k] : .15 * std::cos(.072 * t);
+            }
+            double* both[]{l, r};
+            double* one[]{a};
+            double* two[]{b};
+            pair.process<double>(both, both, 47, none, nullptr);
+            left.process<double>(one, one, 47, none, nullptr);
+            right.process<double>(two, two, 47, none, nullptr);
+            CHECK(std::equal(l, l + 47, a));
+            CHECK(std::equal(r, r + 47, b));
+        }
+        CHECK(pair.safetyResets() == 0);
+        CHECK(left.safetyResets() == 0);
+        CHECK(right.safetyResets() == 0);
+    }
 }
 
 TEST(the_drawing_predicts_the_phase_and_magnitude_of_both_mics) {
@@ -95,9 +161,9 @@ TEST(the_drawing_predicts_the_phase_and_magnitude_of_both_mics) {
             for (int k = 0; k < model::kBins; k += 21) {
                 Complex u{}, v{};
                 const Complex turn = std::polar(1., -2. * std::numbers::pi * plot.freq(k) / rate);
-                // The four integrated stages cost four samples. The
-                // acoustic travel time is part of each plotted transfer.
-                for (int i = length - 1; i >= 4; --i) {
+                // The plot includes the difference in flight times.
+                // Only the common processing delay precedes it.
+                for (int i = length - 1; i >= 1; --i) {
                     u = u * turn + 4. * l[i];
                     v = v * turn + 4. * r[i];
                 }
@@ -129,6 +195,7 @@ Output moveMics(int block) {
     supple::NoEvents empty;
     for (int j = 0; j < 30; ++j) {
         p.set("Head", j % 4);
+        p.set("Oversampling", (j / 3) % 4);
         p.set("Speaker", (j / 2) % 4);
         p.set("A radius", .035 * j);
         p.set("B distance", .74 - .021 * j);

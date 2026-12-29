@@ -256,8 +256,9 @@ wrong (a bin outside, two transforms of different size, use before `prepare()`)
 does nothing, reads zero and is counted, as an index is. A transform takes
 `size() / 16` from the budget.
 
-**Patches.** State is the script's patch, by key. It opens in an older or newer
-version of the script: unknown keys are ignored, missing ones take their default.
+**Patches.** Restoring state by key skips unknown keys and gives missing ones
+their defaults. Applying a [patch](semantic-params-extension.md#the-patch) checks
+parameter keys and skips only those the script reserves in `Info.retiredKeys`.
 
 ### Editors
 

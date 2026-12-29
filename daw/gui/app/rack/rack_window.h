@@ -123,6 +123,7 @@ class RackWindow final : private RackSpace::Host {
     void show(std::optional<model::Id> rack);
     void reload();   // while open
     void refresh();  // reload even when the session's version stands
+    void refreshLatencies();
     RackScene makeScene();
     void refreshTabs();
     bool readTelemetry(std::chrono::steady_clock::time_point now);
@@ -243,6 +244,8 @@ class RackWindow final : private RackSpace::Host {
     const views::Selection& selection_;
     std::shared_ptr<const rack::Catalog> catalog_;
     std::uint64_t version_ = ~std::uint64_t{0};
+    std::uint64_t planGeneration_ = ~std::uint64_t{0};
+    double latencyRate_ = 0.0;
     LiveCurves liveCurves_{commands_};
     LiveAutomation liveAutomation_{commands_};  // of plug-ins' bypasses
     FxAttention attention_{app_};               // disabled and failed plug-ins, as drawn

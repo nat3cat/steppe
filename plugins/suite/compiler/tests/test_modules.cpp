@@ -841,3 +841,64 @@ TEST_CASE("a step clock starts each of the song's steps once") {
         CHECK(play(*compiled, interpret, 12, jumps).all == jumped.all);
     }
 }
+
+TEST_CASE("Output::setLatency is prepare()-only and agrees across JIT and interpreter") {
+    const std::string bad[] = {
+        moduleScript("Output out = audioOut(\"Out\");",
+                     "void process(int frames) { out.setLatency(16); }"),
+        moduleScript("Output out = audioOut(\"Out\");",
+                     "void update() { out.setLatency(16); } void process(int frames) {}"),
+        moduleScript("Output out = audioOut(\"Out\");",
+                     "void panel(Panel& p) { out.setLatency(16); } void process(int frames) {}"),
+        moduleScript("Output out = audioOut(\"Out\");",
+                     "void draw(Canvas& g) { out.setLatency(16); } void process(int frames) {}"),
+        moduleScript("Output out = audioOut(\"Out\");",
+                     "void pointer(const Pointer& e) { out.setLatency(16); } "
+                     "void process(int frames) {}"),
+    };
+    for (const std::string& src : bad) {
+        CAPTURE(src);
+        CHECK_FALSE(firstError(src).empty());
+    }
+    const std::string good = moduleScript(
+        "Output a = audioOut(\"A\"); Output b = cvOut(\"B\"); Outputs<2> pair = audioOut(\"P\");",
+        "void prepare() {"
+        "  int base = sampleRate() > 50000 ? 128 : 64;"
+        "  a.setLatency(base);"
+        "  b.setLatency(-5);"
+        "  pair[0].setLatency(base * 2);"
+        "  pair[1].setLatency(0);"
+        "}"
+        "void process(int frames) {}");
+    for (bool interpret : {false, true}) {
+        CAPTURE(interpret);
+        auto r = compileOk(good, {.interpret = interpret});
+        const auto& code = *r.program;
+        for (double sr : {48000.0, 96000.0}) {
+            const int base = sr > 50000 ? 128 : 64;
+            void* self = code.create();
+            sd::Instance record;
+            record.sampleRate = sr;
+            record.maxBlockSize = 32;
+            record.channels = 1;
+            sd::Instance::bind(*static_cast<ss::Plugin*>(self), &record);
+            auto* mem = static_cast<unsigned char*>(self);
+            for (const auto& port : code.ports())
+                if (port.output)
+                    sd::PortBinding::setLatency(*reinterpret_cast<ss::Output*>(mem + port.offset),
+                                                0);
+            {
+                const sd::Preparing preparing(record);
+                record.budget = std::int64_t{1} << 22;
+                code.prepare()(&record, self);
+            }
+            std::vector<int> got;
+            for (const auto& port : code.ports())
+                if (port.output)
+                    got.push_back(sd::PortBinding::latency(
+                        *reinterpret_cast<const ss::Output*>(mem + port.offset)));
+            code.destroy(self);
+            CHECK(got == std::vector<int>{base, 0, base * 2, 0});
+        }
+    }
+}

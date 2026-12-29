@@ -50,7 +50,8 @@ void waveform(Canvas& g, int channel, double y, double size, double normal, int 
     const double stride = (last - first) / bins;
     line(g, west, y, east, y, 1, 0x32505d);
     if (stride < 1.1) {
-        g.setStroke(color, 1.6);
+        // A steep oscillation can paint the whole panel at one sample per pixel.
+        g.setStroke(blend(color, well, .34 * clamp(stride - .16, 0.0, 1.0)), 1.6);
         g.beginPath();
         const int a = max(0, floorToInt(first)), b = min(source.frames() - 1, ceilToInt(last));
         for (int i = a; i <= b; ++i) {
@@ -73,13 +74,19 @@ void waveform(Canvas& g, int channel, double y, double size, double normal, int 
     // Peak outlines reveal transients. A separate energy trace inside
     // them shows where a sustained sound is actually loud.
     Array<double, 1060> outer, inner;
+    double coverage = 0.0;
     for (int i = 0; i < bins; ++i) {
         const int a = floorToInt(first + i * stride), b = ceilToInt(first + (i + 1) * stride);
         double value = source.peak(channel, a, b);
         if (overview && source.channels() > 1) value = max(value, source.peak(1, a, b));
         outer[i] = size * normal * value;
-        if (!overview) inner[i] = min(outer[i], size * normal * source.rms(channel, a, b) * 1.37);
+        if (!overview) {
+            inner[i] = min(outer[i], size * normal * source.rms(channel, a, b) * 1.37);
+            coverage += inner[i];
+        }
     }
+    // Let quiet detail glow. A sustained note covers substantially more of the screen.
+    const double shade = .14 + .24 * coverage / (bins * size);
     for (int pass = 0; pass < (overview ? 1 : 2); ++pass) {
         g.beginPath();
         g.moveTo(west, y);
@@ -91,9 +98,10 @@ void waveform(Canvas& g, int channel, double y, double size, double normal, int 
         if (overview)
             g.fillStyle(slate);
         else if (pass == 0)
-            g.fillStyle(channel == 0 ? 0x327b78 : 0x35637d);
+            g.fillStyle(channel == 0 ? 0x275d5e : 0x2c516b);
         else
-            g.linearGradient(0, y - size, 0, y + size, color, channel == 0 ? 0x40baab : 0x6594cf);
+            g.linearGradient(0, y - size, 0, y + size, blend(color, well, shade),
+                             blend(channel == 0 ? 0x40baab : 0x6594cf, well, shade));
         g.fill();
     }
 }

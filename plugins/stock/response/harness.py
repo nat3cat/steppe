@@ -23,6 +23,8 @@ import tempfile
 import traceback
 from pathlib import Path
 
+from light import luminance
+
 HERE = Path(__file__).resolve().parent
 PLUGINS = HERE.parent.parent  # plugins/: the products' own folders and samples
 
@@ -141,6 +143,9 @@ class Response:
                                     "args": {"plugin": self.plugin, "seconds": 0,
                                              "pointer": pointer, **args}})
         self.ok("editor ran without errors", not result["problems"], show(result["problems"]))
+        mean, peak = luminance(result["path"])
+        self.ok("dark editor, including local panels", mean < 0.15 and peak < 0.60,
+                f"{mean:.1%} average, {peak:.1%} in the brightest 56 px square")
         return result.get("edits", {}).get("params", {})
 
     def analyze(self, saved):
@@ -260,7 +265,7 @@ def main(argv=None):
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("name", help="the plugin's folder name (larch, gain, ...)")
+    parser.add_argument("name", help="the plugin's folder name (cirrus, rill, ...)")
     parser.add_argument("--sandbox", required=True, help="the built <slug>-sandbox")
     parser.add_argument("--plugin", required=True, help="the built <Artifact>.clap")
     parser.add_argument("--work", required=True, help="parent folder for a private test directory")
@@ -291,6 +296,7 @@ def measure(args, module, work):
     try:
         module.check(response)
         if args.editors and hasattr(module, "editor"):
+            response.preview([])
             module.editor(response)
     except SetupError as error:
         print(f"\nERROR {error}")

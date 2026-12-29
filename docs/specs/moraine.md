@@ -5,7 +5,14 @@ recording as a pitched instrument, a set of slices or a cloud of grains.
 It has sixteen voices, zero latency and the
 [stock guarantees](stock-plugins.md#what-all-of-them-promise).
 Its [factory recordings](../../plugins/moraine/samples/recipes.json)
-come from scores played through the stock instruments and effects.
+come from scores played through the stock instruments and effects. A saved patch
+plays the embedded FLAC. The score documents how to make it. For a byte comparison
+with `cinders.flac`, use the clarinet in Zephyr and the horn in Aurora from the
+commit that adds the recording. Find it with
+`git log --diff-filter=A -1 --format=%H -- plugins/moraine/samples/cinders.flac`.
+The [renderer](../../tools/factory-samples/render.py) accepts the folder of built
+modules with `--plugins`. Its `--check` compares a private render with the shipped
+file and preserves the sound of saved projects when an instrument changes.
 
 ## The part that plays
 

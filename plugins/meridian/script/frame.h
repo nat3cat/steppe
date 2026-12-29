@@ -30,9 +30,9 @@ void header(Canvas& g) const {
     const Array<const char*, 3> tabs = {"Spectrum", "Image", "History"};
     const Array<const char*, 3> modes = {"Always", "Play", "Hold"};
     for (int i = 0; i < 3; ++i) {
-        keycap(g, 232 + 113 * i, 12, 113, 37, tabs[i], screen.index() == i, 0xd2ea99);
+        keycap(g, 232 + 113 * i, 12, 113, 37, tabs[i], screen.index() == i, 0xb6d780);
         keycap(g, 650 + 93 * i, 12, 93, 37, modes[i], run.index() == i,
-               i == 2 ? 0xffba8a : 0xd8dfed);
+               i == 2 ? 0xf6a476 : 0xa6b9d9);
     }
     keycap(g, 951, 12, 111, 37, "Reset", false, 0xffc58b);
 }
@@ -47,11 +47,11 @@ void selection(Canvas& g) const {
     } else if (screen.index() == 0 && !locked && !onChart())
         caption(g, "Pin this pass or route a reference to the key input", 117, 86, 12.4, 0xa5b4cc,
                 TextAlign::Left);
-    keycap(g, 586, 72, 84, 29, snapshot ? "Unpin" : "Pin", snapshot, 0xc9bbff);
+    keycap(g, 586, 72, 84, 29, snapshot ? "Unpin" : "Pin", snapshot, 0xb4a0ef);
     if (screen.index() == 1)
-        keycap(g, 675, 72, 93, 29, "Broad", broad.on(), 0xd4ec98);
+        keycap(g, 675, 72, 93, 29, "Broad", broad.on(), 0xb6d780);
     else
-        keycap(g, 675, 72, 93, 29, "Match", reference.on(), haveB ? 0xc9bbff : 0xc5cbda);
+        keycap(g, 675, 72, 93, 29, "Match", reference.on(), haveB ? 0xb4a0ef : 0x9caabe);
 }
 void frame(Canvas& g) const {
     g.fillStyle(0x171b27);
@@ -100,18 +100,18 @@ void summary(Canvas& g) const {
 }
 void footer(Canvas& g) const {
     caption(g, "PEAK", 19, 606, 11.3, 0xa8b4c8, TextAlign::Left);
-    keycap(g, 81, 590, 84, 33, "Sample", peakMode.index() == 0, 0xd2dae4);
+    keycap(g, 81, 590, 84, 33, "Sample", peakMode.index() == 0, 0xa6b9d9);
     keycap(g, 165, 590, 84, 33, "4x ISP", peakMode.index() == 1, 0xffbc91);
     if (screen.index() == 2) {
         caption(g, "HISTORY", 268, 606, 11.3, 0xa8b4c8, TextAlign::Left);
         const Array<const char*, 3> times = {"15 s", "1 min", "5 min"};
         for (int j = 0; j < 3; ++j)
-            keycap(g, 348 + 85 * j, 590, 85, 33, times[j], scale.index() == j, 0xd2dae4);
+            keycap(g, 348 + 85 * j, 590, 85, 33, times[j], scale.index() == j, 0xa6b9d9);
     } else {
         caption(g, "AVERAGE", 268, 606, 11.3, 0xa8b4c8, TextAlign::Left);
         const Array<const char*, 3> times = {"Live", "1 s", "5 s"};
         for (int j = 0; j < 3; ++j)
-            keycap(g, 348 + 74 * j, 590, 74, 33, times[j], average.index() == j, 0xd2dae4);
+            keycap(g, 348 + 74 * j, 590, 74, 33, times[j], average.index() == j, 0xa6b9d9);
     }
     if (screen.index() == 0) {
         caption(g, "RANGE", 596, 606, 11.3, 0xa8b4c8, TextAlign::Left);

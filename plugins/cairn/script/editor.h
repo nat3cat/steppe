@@ -125,7 +125,7 @@ void header(Canvas& g) {
     for (int i = 0; i < 3; ++i) {
         const double x = 354 + i * 92;
         if (page == i || hover == kPage + i) {
-            g.fillStyle(page == i ? kPaper : kRim);
+            g.fillStyle(page == i ? kMint : kRim);
             g.fillRoundRect(x, 21, 90, 33, 6);
         }
         textAt(g, views[i], x + 45, 37.5, page == i ? kInk : kDust, 12.5, 1, 1);

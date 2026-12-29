@@ -3,17 +3,13 @@
 
 void button(Canvas& g, int id, const char* label, bool on) const {
     const Cell& b = desk.box[id];
-    const bool dark = id < 10 || id >= 44;
+    const bool global = id < 10 || id >= 44;
     const bool hot = hover == id && enabled(id);
-    int accent = dark ? coral : brick;
+    int accent = global ? coral : brick;
     if (id == 11) accent = 0xb32e23;
     if (id == 12) accent = brass;
-    const int colourOff = dark ? (hot ? 0x514e45 : 0x373630) : (hot ? 0xf8efd8 : 0xd5cbbc);
-    card(g, b.x, b.y, b.w, b.h, 4, on ? accent : colourOff);
-    const int text = on            ? (dark || id == 12 ? ink : paper)
-                     : dark        ? paper
-                     : enabled(id) ? ink
-                                   : smoke;
+    card(g, b.x, b.y, b.w, b.h, 4, on ? accent : hot ? 0x56524a : 0x3d3b36);
+    const int text = on && (global || id == 12) ? ink : enabled(id) ? paper : smoke;
     caption(g, label, b.mid(), b.centre(), 11.5, text, TextAlign::Center);
 }
 void cellText(Canvas& g, int id, double x, double y, int color, double size,
@@ -44,23 +40,20 @@ void cellText(Canvas& g, int id, double x, double y, int color, double size,
 }
 void field(Canvas& g, int id, const char* name) const {
     const Cell& b = desk.box[id];
-    const bool dark = id <= 8;
+    const bool global = id <= 8;
     const bool live = enabled(id);
     const bool lit = hover == id && live;
-    const int backing = dark ? (lit ? 0x48473f : 0x32312d)
-                             : (lit    ? 0xffffff
-                                : live ? paper
-                                       : 0xddd6c9);
+    const int backing = lit ? 0x443f39 : global ? 0x32312d : live ? 0x1b1a19 : 0x242421;
     card(g, b.x, b.y, b.w, b.h, 4, backing);
-    if (focus == id) rim(g, b.x + .5, b.y + .5, b.w - 1, b.h - 1, 4, dark ? coral : brick, 1.2);
-    const int color = dark ? paper : live ? rust : smoke;
-    if (dark) {
+    if (focus == id) rim(g, b.x + .5, b.y + .5, b.w - 1, b.h - 1, 4, coral, 1.2);
+    const int color = global ? paper : live ? rust : smoke;
+    if (global) {
         caption(g, name, b.mid(), b.y + 10, 10.25, letter, TextAlign::Center);
         cellText(g, id, b.mid(), b.y + 27, color, 12.5, TextAlign::Center);
     } else if (value.field == id) {
         value.draw(g, b.mid(), b.centre(), 12, color);
     } else {
-        caption(g, name, b.x + 7, b.centre(), 11, live ? ink : smoke, TextAlign::Left);
+        caption(g, name, b.x + 7, b.centre(), 11, live ? paper : smoke, TextAlign::Left);
         cellText(g, id, b.x + b.w - 7, b.centre(), color, (id >= 20 && id <= 24) ? 10.5 : 12.0,
                  TextAlign::Right);
     }
@@ -69,10 +62,10 @@ void wheel(Canvas& g, int id, const char* name) const {
     const Cell& b = desk.box[id];
     const Param& p = setting(id, current);
     const double x = b.mid(), y = b.y + 41;
-    caption(g, name, x, b.y + 6.5, 12, ink, TextAlign::Center);
+    caption(g, name, x, b.y + 6.5, 12, paper, TextAlign::Center);
     const double angle = pi * (.77 + 1.46 * p.normalized());
     const double from = id == 26 || id == 27 ? 1.5 * pi : .77 * pi;
-    const int accent = hover == id ? brick : id == 28 ? 0x207761 : rust;
+    const int accent = hover == id ? corn : id == 28 ? sea : rust;
     g.beginPath();
     g.arc(x, y, 25, .77 * pi, 2.23 * pi);
     g.setStroke(hair, 3.0);
@@ -88,17 +81,17 @@ void wheel(Canvas& g, int id, const char* name) const {
         line(g, x + 27 * cos(a), y + 27 * sin(a), x + (j % 3 == 0 ? 31 : 29) * cos(a),
              y + (j % 3 == 0 ? 31 : 29) * sin(a), .85, smoke);
     }
-    g.fillStyle(hair);
+    g.fillStyle(floorColor);
     g.fillCircle(x + 1, y + 2.75, 21.5);
     g.fillStyle(0x121311);
     g.fillCircle(x, y, 21);
-    g.radialGradient(x - 5, y - 11, 1, 33, 0x56564f, 0x20201d);
+    g.radialGradient(x - 5, y - 11, 1, 33, 0x706d66, 0x2d2c28);
     g.fillCircle(x, y - .8, 19.8);
     g.setStroke(0x141514, 1.25);
     g.strokeCircle(x, y - .35, 15.4);
     line(g, x + 6 * cos(angle), y + 6 * sin(angle), x + 19 * cos(angle), y + 19 * sin(angle), 3.15,
          0xfff0cd);
-    if (focus == id) card(g, b.x + 4, b.y + 67, b.w - 8, 19, 4, paper);
+    if (focus == id) card(g, b.x + 4, b.y + 67, b.w - 8, 19, 4, floorColor);
     cellText(g, id, x, b.y + 77, accent, 12, TextAlign::Center);
 }
 void logo(Canvas& g) const {
@@ -180,13 +173,13 @@ void controls(Canvas& g) const {
     field(g, 23, "B");
     field(g, 24, "Join");
     const Cell& gate = desk.box[18];
-    card(g, gate.x, gate.y, gate.w, gate.h, 4, 0xd5cbbc);
+    card(g, gate.x, gate.y, gate.w, gate.h, 4, 0x1b1b1a);
     const Array<const char*, 4> names = {"Shot", "Gate", "Repeat", "Return"};
     for (int i = 0; i < 4; ++i) {
         const double x = gate.x + i * gate.w * .25;
         const bool on = i == z.mode.index();
-        if (on) card(g, x + 1, gate.y + 1, gate.w * .25 - 2, gate.h - 2, 4, face);
-        caption(g, names[i], x + .125 * gate.w, gate.centre(), 11.5, on ? paper : ink,
+        if (on) card(g, x + 1, gate.y + 1, gate.w * .25 - 2, gate.h - 2, 4, 0x70544b);
+        caption(g, names[i], x + .125 * gate.w, gate.centre(), 11.5, on ? paper : letter,
                 TextAlign::Center);
     }
     button(g, 16, "Snap", snap.on());

@@ -3412,3 +3412,203 @@ TEST_CASE("rack inputs: conflict errors identify the second input field") {
         CHECK(f.app->head().tracks.find({model::Kind::Track, 1})->record.input == input);
     }
 }
+
+TEST_CASE("rack.get: Ignore PDC reports zero latency and Mod Out reports per-input latencies") {
+    Fixture f;
+    f.run("rack.add");
+    f.run("track.add");
+    f.run("fx.add", R"({"track":"tr_2","plugin":"com.suppleaudio.test.gain"})");
+    f.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.gain"})");
+    f.run("module.add", R"({"rack":"rk_1","type":"transport"})");
+    f.run("module.add", R"({"rack":"rk_1","type":"mod_out"})");
+    f.run("cable.add", R"({"from":"mo_3.beat_phase","to":"mo_2.in_l"})");
+    f.run("cable.add", R"({"from":"mo_2.out_l","to":"mo_4.in_1"})");
+    f.run("cable.add", R"({"from":"mo_3.beat_phase","to":"mo_4.in_2"})");
+    f.run(
+        "modulation.add",
+        R"({"source":{"module":"mo_4","input":"in_1"},"target":{"fx":"fx_1","param":"gain"},"depth":0.25})");
+    auto tx = requireValue(f.app->beginTransaction(origin, "Latency"));
+    f.app->txn().modify<model::FxInstance>({model::Kind::Fx, 2}, [](auto& fx) {
+        fx.patch =
+            *json::parse(R"({"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}})");
+    });
+    REQUIRE(f.app->commitTransaction(tx));
+
+    // Stopped with detail=full: probes the plugin and reports mod_outs.
+    auto full = f.run("rack.get", R"({"rack":"rk_1","detail":"full"})");
+    CHECK(full["latency_samples"].asInt() == 64);
+    REQUIRE(full["mod_outs"].asArray().size() == 1);
+    auto& moFull = full["mod_outs"].asArray()[0];
+    CHECK(moFull["module"].asString() == "mo_4");
+    CHECK(moFull["latency_samples"].asInt() == 64);
+    CHECK(moFull["inputs"]["in_1"].asInt() == 64);
+    CHECK(moFull["inputs"]["in_2"].asInt() == 0);
+
+    // Running engine: Engine::rackLatencies and brief rack.get both expose Mod Out.
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
+                               {.anticipative = false, .workers = 0}));
+    const auto info = f.app->engine()->rackLatencies({model::Kind::Rack, 1}, f.app->head().version);
+    REQUIRE(info);
+    CHECK(info->latency == 64);
+    CHECK(info->outputs.at({model::Kind::Module, 4}) == 64);
+    CHECK(info->modOutInputs.at({model::Kind::Module, 4})[0] == 64);
+    CHECK(info->modOutInputs.at({model::Kind::Module, 4})[1] == 0);
+    auto live = f.run("rack.get", R"({"rack":"rk_1"})");
+    CHECK(live["latency_samples"].asInt() == 64);
+    REQUIRE(live["mod_outs"].asArray().size() == 1);
+    CHECK(live["mod_outs"].asArray()[0]["inputs"]["in_1"].asInt() == 64);
+    CHECK(live["mod_outs"].asArray()[0]["inputs"]["in_2"].asInt() == 0);
+    f.app->stopEngine();
+
+    // Hosted Ignore PDC: brief rack.get reports 0 without probing cold plug-ins.
+    auto txIgnore = requireValue(f.app->beginTransaction(origin, "Ignore PDC"));
+    f.app->txn().modify<model::FxInstance>({model::Kind::Fx, 2},
+                                           [](auto& fx) { fx.pdc = model::PdcMode::Ignore; });
+    REQUIRE(f.app->commitTransaction(txIgnore));
+    auto ignored = f.run("rack.get", R"({"rack":"rk_1"})");
+    CHECK(ignored["latency_samples"].asInt() == 0);
+    CHECK(ignored["mod_outs"].asArray()[0]["latency_samples"].asInt() == 0);
+    CHECK(ignored["mod_outs"].asArray()[0]["inputs"]["in_1"].asInt() == 0);
+}
+
+TEST_CASE("rack.get: stock and JIT script modules report per-output latency stopped and live") {
+    Fixture f;
+    f.run("rack.add");
+    f.run("module.add", R"({"rack":"rk_1","type":"spectral"})");
+    f.run("cable.add", R"({"from":"mo_2.out","to":"mo_1.l"})");
+    // Stopped brief rack.get already reports stock module latency without probing plugins.
+    auto stopped = f.run("rack.get", R"({"rack":"rk_1"})");
+    CHECK(stopped["latency_samples"].asInt() == 1023);
+    CHECK(stopped["outs"].asArray()[0]["latency_samples"].asInt() == 1023);
+    bool foundSpectral = false;
+    for (auto& m : stopped["modules"].asArray()) {
+        if (m["module"].asString() != "mo_2") continue;
+        foundSpectral = true;
+        CHECK(m["latency_samples"].asInt() == 1023);
+        REQUIRE(m.find("output_latencies"));
+        CHECK(m["output_latencies"]["out"].asInt() == 1023);
+        CHECK(m["output_latencies"]["rest"].asInt() == 1023);
+        CHECK(m["output_latencies"]["share"].asInt() == 0);
+    }
+    CHECK(foundSpectral);
+
+    // Custom JIT module with sample-rate-dependent per-output latency.
+    const std::string jitSource = R"(#include <supple/script.h>
+struct FixedLag : Module {
+    static constexpr ModuleInfo info = {
+        .name = "Fixed Lag",
+        .id = "local.test.fixedlag",
+        .vendor = "Test",
+        .description = "Fixed per-output latency test module.",
+        .tags = {"test"}};
+    Input in = audioIn("In");
+    Output delayed = audioOut("Delayed");
+    Output fast = cvOut("Fast");
+    DelayLine line;
+    int lag = 0;
+    void prepare() {
+        lag = sampleRate() > 50000 ? 96 : 48;
+        line.prepare(lag + 4);
+        delayed.setLatency(lag);
+    }
+    void process(int frames) {
+        delayed.setChannels(1);
+        fast.setChannels(1);
+        for (int i = 0; i < frames; ++i) {
+            double x = in.mono(i);
+            line.push(x);
+            delayed[0][i] = line.read(lag);
+            fast[0][i] = x;
+        }
+    }
+};)";
+    f.write("fixedlag", jitSource);
+    f.run("module.add", R"({"rack":"rk_1","type":"local.test.fixedlag"})");
+    f.run("cable.add", R"({"from":"mo_3.delayed","to":"mo_2.in"})");
+    auto chained = f.run("rack.get", R"({"rack":"rk_1"})");
+    CHECK(chained["latency_samples"].asInt() == 1023 + 48);
+
+    // Running at 96 kHz scales both stock and JIT module latencies.
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    REQUIRE(f.app->startEngine(backend, {.sampleRate = 96000, .blockSize = 128},
+                               {.anticipative = false, .workers = 0}));
+    auto live96 = f.run("rack.get", R"({"rack":"rk_1"})");
+    CHECK(live96["latency_samples"].asInt() == 2047 + 96);
+    CHECK(f.app->engine()->outputLatency() == 2047 + 96);
+    f.app->stopEngine();
+}
+
+TEST_CASE("rack.get and rack.preset: Align reports applied_samples and round-trips in presets") {
+    Fixture f;
+    f.run("rack.add");
+    f.run("module.add", R"({"rack":"rk_1","type":"transport"})");
+    f.run("module.add", R"({"rack":"rk_1","type":"spectral"})");
+    f.run("module.add", R"({"rack":"rk_1","type":"align"})");
+    f.run("cable.add", R"({"from":"mo_2.beat_phase","to":"mo_4.in_1"})");
+    f.run("cable.add", R"({"from":"mo_2.beat_phase","to":"mo_3.in"})");
+    f.run("cable.add", R"({"from":"mo_3.out","to":"mo_4.in_2"})");
+    f.run("cable.add", R"({"from":"mo_4.out_1","to":"mo_1.l"})");
+    f.run("cable.add", R"({"from":"mo_4.out_2","to":"mo_1.r"})");
+
+    auto checkAlign = [&](const std::string& rackId, std::int64_t expected) {
+        auto info = f.run("rack.get", std::string(R"({"rack":")") + rackId + R"("})");
+        CHECK(info["latency_samples"].asInt() == expected);
+        bool sawAlign = false;
+        for (auto& m : info["modules"].asArray()) {
+            if (m["type"].asString() != std::string(model::kAlignModule)) continue;
+            sawAlign = true;
+            REQUIRE(m.find("applied_samples"));
+            auto& arr = m["applied_samples"].asArray();
+            REQUIRE(arr.size() == 4);
+            CHECK(arr[0].asInt() == expected);
+            CHECK(arr[1].asInt() == 0);
+            CHECK(arr[2].asInt() == 0);
+            CHECK(arr[3].asInt() == 0);
+        }
+        CHECK(sawAlign);
+    };
+    checkAlign("rk_1", 1023);
+
+    // Save and load as a rack preset into a new rack.
+    auto saved = f.run("rack.preset.save", R"({"rack":"rk_1","name":"Aligned Split"})");
+    REQUIRE(saved.find("path"));
+    auto second = f.run("rack.add");
+    const std::string rk2 = second["rack"].asString();
+    auto loadArgs = json::Value::object({{"rack", rk2}, {"name", "Aligned Split"}});
+    f.run("rack.preset.load", json::writeCanonical(loadArgs));
+    checkAlign(rk2, 1023);
+}
+
+TEST_CASE(
+    "racks: oversized latency declarations and unachievable alignment fail before allocation") {
+    for (bool chain : {false, true}) {
+        CAPTURE(chain);
+        Fixture f;
+        f.run("rack.add");
+        std::string source = kLevel;
+        source.insert(source.find("void process"),
+                      chain ? "void prepare() { out.setLatency(1048576); }\n"
+                            : "void prepare() { out.setLatency(2147483647); }\n");
+        f.write("level", source);
+        f.run("module.add", R"({"rack":"rk_1","type":"com.example.level"})");
+        if (chain) {
+            f.run("module.add", R"({"rack":"rk_1","type":"imprint"})");
+            f.run("module.add", R"({"rack":"rk_1","type":"transport"})");
+            f.run("module.add", R"({"rack":"rk_1","type":"align"})");
+            f.run("cable.add", R"({"from":"mo_2.out","to":"mo_3.in"})");
+            f.run("cable.add", R"({"from":"mo_3.dry","to":"mo_5.in_1"})");
+            f.run("cable.add", R"({"from":"mo_4.beat_phase","to":"mo_5.in_2"})");
+            f.run("cable.add", R"({"from":"mo_5.out_1","to":"mo_1.l"})");
+        } else {
+            f.run("cable.add", R"({"from":"mo_2.out","to":"mo_1.l"})");
+        }
+        MediaCache media;
+        auto plan =
+            requireValue(engine::detail::compile(f.app->head(), f.app->instances(), 0, 128));
+        plan.media = &media;
+        const auto prepared = engine::detail::prepare(plan, f.app->head());
+        REQUIRE_FALSE(prepared);
+        CHECK(prepared.error().code == "rack.latency");
+    }
+}

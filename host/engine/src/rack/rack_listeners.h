@@ -68,8 +68,9 @@ class CaptureModule final : public rack::HostModule {
     void process(const rack::HostContext& ctx) SUPPLE_RT override;
     void reserve() { events.reserve(kCaptureEvents); }
     std::vector<Event> events;
-    std::int64_t frames = 0;  // processed so far
-    bool full = false;        // events were dropped
+    std::int64_t frames = 0;         // processed so far
+    std::int64_t latencyOffset = 0;  // timelineShift + upstream arrival at capture inputs
+    bool full = false;               // events were dropped
   private:
     std::array<rack::host::NoteGate, kCaptureVoices> gates_{};
 };

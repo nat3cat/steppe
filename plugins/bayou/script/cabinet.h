@@ -125,7 +125,7 @@ void switchSet(Canvas& g, int id) const {
                         : id == 53 ? mint
                         : id == 52 ? leaf
                         : id == 51 ? honey
-                                   : cream;
+                                   : 0xeac792;
         const double ax = a + i * ww;
         const double dy = on ? 2. : 0.;
         plate(g, ax + 1., b + 3., ww - 2., h - 1., 3., on ? 0x8e6c37 : 0x0c1815);
@@ -160,37 +160,37 @@ void rotorMark(Canvas& g, double a, double b, double pos, int color) const {
     line(g, a, b, a + cos(twoPi * pos) * 11., b + sin(twoPi * pos) * 11., 1.4, color);
 }
 void rockerBox(Canvas& g) const {
-    g.linearGradient(0., 78., 0., 354., leaf, 0x89b69f);
+    g.linearGradient(0., 78., 0., 354., 0x34564b, 0x1c3632);
     g.fillRoundRect(861., 77., 271., 282., 6.);
-    frame(g, 862., 78., 269., 280., 6., steel);
-    caption(g, "PERCUSSION", 876., 95., 12.1, bark, TextAlign::Left);
+    frame(g, 862., 78., 269., 280., 6., 0x638776);
+    caption(g, "PERCUSSION", 876., 95., 12.1, leaf, TextAlign::Left);
     const bool phrase = relay.index() == 0 && harmonic.index() != 0;
     const double chargeNow = capacitor.value();
     if (!phrase) g.globalAlpha(.45);
     for (int i = 0; i < 18; ++i) {
         const double v = 1. * i / 18.;
-        const int col = v < chargeNow ? green : v < tongue.get() ? copper : 0x99b79f;
+        const int col = v < chargeNow ? mint : v < tongue.get() ? copper : 0x0d211e;
         plate(g, 989. + 7.1 * i, 90., 5., 10., 1., col);
     }
     g.globalAlpha(1.);
     switchSet(g, 51);
     switchSet(g, 52);
-    line(g, 877., 157.5, 1116., 157.5, 1., 0x80a087);
-    caption(g, "SCANNER", 876., 180., 12.1, bark, TextAlign::Left);
+    line(g, 877., 157.5, 1116., 157.5, 1., 0x4f7061);
+    caption(g, "SCANNER", 876., 180., 12.1, leaf, TextAlign::Left);
     const double scan = brush.get();
     for (int j = 0; j < 19; ++j) {
         const double d = abs(j - scan);
         const bool on = d < 1.5 && scanner.index() != 0;
-        g.fillStyle(on ? copper : green);
+        g.fillStyle(on ? copper : 0x729686);
         g.fillCircle(980. + 7.35 * j, 180., on ? 3.35 : 1.45);
     }
     switchSet(g, 53);
-    line(g, 877., 249.5, 1116., 249.5, 1., 0x71927e);
+    line(g, 877., 249.5, 1116., 249.5, 1., 0x4e6b5f);
     rotorMark(g, 894., 273., wheelPosition.get(), honey);
     rotorMark(g, 1026., 273., drumPosition.get(), mint);
-    digits(g, format("%+.0f", 60. * treble), 944., 269., 15., green, TextAlign::Center);
-    digits(g, format("%+.0f", 60. * bass), 1079., 269., 15., green, TextAlign::Center);
-    caption(g, "HORN RPM", 944., 285., 10., green, TextAlign::Center);
-    caption(g, "DRUM RPM", 1079., 285., 10., green, TextAlign::Center);
+    digits(g, format("%+.0f", 60. * treble), 944., 269., 15., mint, TextAlign::Center);
+    digits(g, format("%+.0f", 60. * bass), 1079., 269., 15., mint, TextAlign::Center);
+    caption(g, "HORN RPM", 944., 285., 10., steel, TextAlign::Center);
+    caption(g, "DRUM RPM", 1079., 285., 10., steel, TextAlign::Center);
     switchSet(g, 54);
 }

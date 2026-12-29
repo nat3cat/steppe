@@ -1743,6 +1743,8 @@ TEST_CASE("the plugin browsers find instruments inside a family and processors b
     CHECK(first("OBoe") == "Zephyr (woodwinds)");
     CHECK(first("tromb") == "Aurora (brass)");
     CHECK(first("marimba") == "Flint (percussion)");
+    CHECK(first("gong") == "Rime (percussion)");
+    CHECK(first("granular") == "Moraine (sampler)");
     CHECK(first("electric piano") == "Firefly (electric piano)");
     CHECK(first("piano") == "Linden (piano)");
     const auto& pianos = catalog.shown();
@@ -1753,6 +1755,15 @@ TEST_CASE("the plugin browsers find instruments inside a family and processors b
     CHECK(first("de-esser") == "Scree (spectral)");
     CHECK(first("deesser") == "Scree (spectral)");
     CHECK(first("analyzer") == "Meridian (analyzer)");  // ahead of a mention in the EQ
+    for (const char* term :
+         {"clipper", "soft clipper", "soft-clipper", "softclipper", "master bus", "master buss"}) {
+        CAPTURE(term);
+        CHECK(first(term) == "Cornice (soft clipper)");
+    }
+    CHECK(first("mastering") == "Cornice (soft clipper)");
+    const auto& mastering = catalog.shown();
+    for (const char* id : {"com.suppleaudio.kestrel", "com.suppleaudio.meridian"})
+        CHECK(std::find(mastering.begin(), mastering.end(), id) != mastering.end());
     CHECK(first("eq") == "Cirrus (eq)");
     f.key("Return");
     CHECK(added == "com.suppleaudio.cirrus");

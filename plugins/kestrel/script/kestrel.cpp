@@ -27,7 +27,7 @@ struct Kestrel : Effect {
                                   .description =
                                       "Lookahead limiter with bass support, independent stereo "
                                       "recovery and an optional true peak detector.",
-                                  .features = {"limiter", "stereo"},
+                                  .features = {"limiter", "mastering", "stereo"},
                                   .tail = 0};
 
     Param drive =

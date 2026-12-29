@@ -131,6 +131,13 @@ def editor(t):
     def load(name):
         return {"properties": {"source": "factory:" + name + ".flac"}}
 
+    # Fill both the peak and energy traces for the luminance check.
+    tone = write_pcm(t.sandbox.work / "sustain.wav", 48000,
+                     [0.6 * math.sin(math.tau * 440 * i / 48000) for i in range(96000)])
+    t.preview([], patch={"properties": {"source": tone}})
+    # The individual-sample path can also cover the display at one sample per pixel.
+    edge = write_pcm(t.sandbox.work / "edge.wav", 48000, [.5, -.5] * 512)
+    t.preview([], patch={"properties": {"source": edge}})
     name_reads = [
         {"command": "plugin.load", "args": {"plugin": t.plugin}, "as": "voice"},
         {"command": "plugin.describe", "args": {"instance": "${voice.instance}"}},

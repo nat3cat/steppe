@@ -83,8 +83,8 @@ void symbol(Canvas& g, int which, bool picked) {
             g.strokeArc(0, 0, r - 2.8, 0.47, 4.91);
         } else {
             g.linearGradient(-11, -10, 11, 10,
-                             which == 2 ? 0xe6cf9e : (which == 0 ? 0xfcd680 : 0x926146),
-                             which == 2 ? 0xa9937d : (which == 0 ? 0xa45224 : 0x3d2428));
+                             which == 2 ? 0xc89274 : (which == 0 ? 0xfcd680 : 0x926146),
+                             which == 2 ? 0x483233 : (which == 0 ? 0xa45224 : 0x3d2428));
             g.fillCircle(0, 0, r);
             g.setStroke(line, 0.78);
             g.strokeCircle(0, 0, r);

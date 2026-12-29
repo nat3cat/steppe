@@ -156,6 +156,22 @@ TEST_CASE("every stock module agrees with JIT and MIR interpreter") {
             const auto fork = ModuleType::fromCode(jit, Origin::Library);
             REQUIRE_MESSAGE(fork->problems().empty(), fork->problems());
             test::sameLayout(stockType->layout(), fork->layout());
+            for (double sr : {8000.0, 44100.0, 48000.0, 96000.0, 192000.0}) {
+                CAPTURE(sr);
+                const auto nativeLat = stockType->outputLatencies(sr);
+                const auto jitLat = fork->outputLatencies(sr);
+                CHECK(nativeLat == jitLat);
+                if (sr == 48000.0 || !std::all_of(nativeLat.begin(), nativeLat.end(),
+                                                  [](std::int64_t v) { return v == 0; })) {
+                    const auto nativeInst =
+                        Instance::make(stockType, {.sampleRate = sr, .seed = 1});
+                    const auto jitInst = Instance::make(fork, {.sampleRate = sr, .seed = 1});
+                    REQUIRE(nativeInst);
+                    REQUIRE(jitInst);
+                    CHECK(nativeInst->outputLatencies() == nativeLat);
+                    CHECK(jitInst->outputLatencies() == jitLat);
+                }
+            }
             for (int channels : {1, 4}) {
                 CAPTURE(channels);
                 ModuleHarness native(*stock->code), compiled(*jit);

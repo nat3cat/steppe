@@ -31,11 +31,11 @@ void screw(Canvas& g, double x, double y, double r) {
 void bezel(Canvas& g, double x, double y, double w, double h, double r) {
     g.fillStyle(0x2b211e);
     g.fillRoundRect(x - 1.5, y + 1.0, w + 3.0, h + 3.0, r + 1.5);
-    g.linearGradient(x, y, x + w, y + h * 0.55, 0xf7e7cc, 0x636e70);
+    g.linearGradient(x, y, x + w, y + h * 0.55, 0xc5bba4, 0x636e70);
     g.fillRoundRect(x, y, w, h, r);
-    g.setStroke(0xf3f2dc, 1.3);
+    g.setStroke(0xc3c5b6, 1.3);
     g.strokeRoundRect(x + 1.3, y + 1.0, w - 2.6, h - 3.0, r - 1.0);
-    g.linearGradient(x, y, x - w * 0.85, y + h * 0.1, 0xb4c0bb, 0x515a5a);
+    g.linearGradient(x, y, x - w * 0.85, y + h * 0.1, 0x8d9995, 0x515a5a);
     g.fillRoundRect(x + 3.0, y + 2.5, w - 6.0, h - 6.5, r - 2.5);
     g.setStroke(0x525958, 1.1);
     g.strokeLine(x + r, y + h - 3.6, x + w - r, y + h - 3.6);
@@ -65,7 +65,7 @@ void coil(Canvas& g, double x, bool black) {
     } else {
         g.fillStyle(0x252827);
         g.fillRoundRect(x - 16.0, y + 11.0, 32.0, h - 22.0, 7.0);
-        g.linearGradient(x - 12.0, y, x + 9.0, y, 0xe5e3d6, 0x717b7b);
+        g.linearGradient(x - 12.0, y, x + 9.0, y, 0xc7caba, 0x717b7b);
         g.fillRoundRect(x - 10.5, y + 13.5, 21.0, h - 27.0, 4.0);
         for (int i = 0; i < 4; ++i) screw(g, x, stringY(x, i), 6.0);
     }
@@ -100,7 +100,7 @@ void tailpiece(Canvas& g) {
 }
 
 void body(Canvas& g) {
-    g.radialGradient(801.0, 187.0, 29.0, 288.0, 0xed9c3f, 0x6d1717);
+    g.radialGradient(801.0, 187.0, 29.0, 288.0, 0xd28333, 0x6d1717);
     g.beginPath();
     g.moveTo(494.0, 69.0);
     g.bezierCurveTo(426.0, 149.0, 581.0, 74.0, 582.0, 148.0);
@@ -136,7 +136,7 @@ void body(Canvas& g) {
     g.globalAlpha(1.0);
     // The guard ends under the bridge pickup. Its dark lamination and
     // separate bevel keep the two pieces distinct under the strings.
-    g.linearGradient(550.0, 121.0, 784.0, 293.0, 0xf9ebce, 0xd7bf94);
+    g.linearGradient(550.0, 121.0, 784.0, 293.0, 0x455454, 0x202627);
     g.beginPath();
     g.moveTo(614.0, 82.0);
     g.bezierCurveTo(670.0, 93.0, 706.0, 104.0, 751.0, 104.0);
@@ -149,7 +149,7 @@ void body(Canvas& g) {
     g.closePath();
     g.setStroke(0x572516, 5.0);
     g.stroke();
-    g.setStroke(0xffedcf, 2.2);
+    g.setStroke(0xd5b885, 2.2);
     g.stroke();
     g.fill();
     screw(g, 640.0, 112.0, 3.0);
@@ -173,7 +173,7 @@ void fretwood(Canvas& g) {
     g.closePath();
     g.setStroke(0x281a12, 10.0);
     g.stroke();
-    g.setStroke(0xe6c894, 6.0);
+    g.setStroke(0xb79667, 6.0);
     g.stroke();
     g.linearGradient(0.0, 140.0, 2.0, 252.0, 0x70412a, 0x311e19);
     g.fill();
@@ -204,7 +204,7 @@ void fretwood(Canvas& g) {
             int count = i == 12 ? 2 : 1;
             for (int j = 0; j < count; ++j) {
                 double y = centreY - h + 3.8 + j * h;
-                g.linearGradient(a, y, b, y + h, 0xfff3d6, 0x99a9a4);
+                g.linearGradient(a, y, b, y + h, 0xd9c8a4, 0x8e9085);
                 g.beginPath();
                 g.moveTo(a, y + 1.1);
                 g.lineTo(b, y);
@@ -219,7 +219,7 @@ void fretwood(Canvas& g) {
         }
         g.fillStyle(0x1b100c);
         g.fillRect(x - w * 0.5 - 0.7, centreY - h, w + 1.5, 2.0 * h);
-        g.linearGradient(x - w * 0.5, centreY, x + w * 0.5, centreY, i == 0 ? 0xfef1c9 : 0xf5ecd4,
+        g.linearGradient(x - w * 0.5, centreY, x + w * 0.5, centreY, i == 0 ? 0xfef1c9 : 0xd0c6b2,
                          i == 0 ? 0xb8945b : 0x737679);
         g.fillRect(x - w * 0.5, centreY - h, w, 2.0 * h);
     }
@@ -237,7 +237,7 @@ void winding(Canvas& g, int course, double fret, double vigour) {
     g.strokeLine(24.0, y, 921.0, end);
     g.setStroke(0xc1b8a8, w);
     g.strokeLine(24.0, y - 0.33, 921.0, end - 0.33);
-    g.setStroke(0xf4f5e8, w * 0.36);
+    g.setStroke(0xe3e1cb, w * 0.36);
     g.strokeLine(24.0, y - 0.22 * w, 921.0, end - 0.22 * w);
     if (course < 3) {
         g.beginPath();

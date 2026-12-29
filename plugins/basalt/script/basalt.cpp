@@ -7,8 +7,6 @@
 #include "../../common/script/entry.h"
 #include "../../common/script/gain_cache.h"
 #include "../../common/script/lettering.h"
-#include "../../common/script/lookahead.h"
-#include "../../common/script/valve.h"
 
 #include "amplifier.h"
 
@@ -152,8 +150,8 @@ struct Basalt : Effect {
     Param align = toggle("Align", true)
                       .in("Pair")
                       .help(
-                          "Delay the nearer microphone until the average path lengths agree. Keeps "
-                          "the colour of each mic.");
+                          "Match the average arrival times of both microphones. Off keeps the "
+                          "difference in flight time.");
     Param invert = toggle("Flip B", false)
                        .in("Pair")
                        .help("Reverse B polarity, including when listening to it alone.");
@@ -181,11 +179,10 @@ struct Basalt : Effect {
     Param quality = choice("Oversampling", {"Off", "2x", "4x", "8x"}, 0)
                         .keys({"off", "x2", "x4", "x8"})
                         .withKey("oversampling")
-                        .restarts()
                         .in("Output")
                         .help(
-                            "Off runs at project rate. Raise the processing rate in the head for "
-                            "greater alias rejection, at extra latency and CPU cost.");
+                            "Off runs at project rate. Higher rates take finer steps through "
+                            "the head and use more CPU. Every setting costs one sample.");
     Param supply =
         percent("Voltage", 100)
             .meter()

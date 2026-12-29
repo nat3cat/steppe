@@ -84,68 +84,55 @@ int tint(int i) const {
 }
 void button(Canvas& g, int id, const char* title, bool on) const {
     const Field& b = ui.box[id];
-    const int color = tint(id);
-    const bool white = id > 28;
     const bool active = lit(id);
-    const bool hot = active && hover == id;
-    const bool selectedOn = on && active;
-    plaque(g, b.x, b.y, b.w, b.h,
-           white ? (selectedOn ? pine
-                    : hot      ? shade
-                               : paper)
-                 : (selectedOn ? color
-                    : hot      ? slate
-                               : mark));
+    const int color = id == 30 ? green : tint(id);
+    const int idle = id == 30 ? ink : mark;
+    plaque(g, b.x, b.y, b.w, b.h, active && on ? color : active && hover == id ? hoverFill : idle);
     caption(g, title, b.centre(), b.middle(), 12,
-            white     ? (!active ? slate
-                         : on    ? ice
-                                 : ink)
-            : !active ? dim
-            : on      ? well
-                      : ice,
+            !active ? dim
+            : on    ? well
+                    : ice,
             TextAlign::Center);
 }
 void segment(Canvas& g, int id, int selectedId, int index, const char* title) const {
     const Field& b = ui.box[id];
-    const bool pale = id == 42;
+    const bool filterMode = id == 42;
     const bool on = selectedId == index && lit(id);
     const double dx = b.w / b.count;
     const double x = b.x + dx * index;
-    if (index == 0) plaque(g, b.x, b.y, b.w, b.h, pale ? shade : mark);
+    if (index == 0) plaque(g, b.x, b.y, b.w, b.h, filterMode ? ink : mark);
     if (on)
-        plaque(g, x + 2, b.y + 2, dx - 4, b.h - 4, pale ? ink : tint(id));
+        plaque(g, x + 2, b.y + 2, dx - 4, b.h - 4, filterMode ? green : tint(id));
     else if (hover == id && b.choiceAt(mouse) == index && lit(id))
-        plaque(g, x + 2, b.y + 2, dx - 4, b.h - 4, pale ? paper : slate);
-    caption(g, title, x + .5 * dx, b.middle(), pale ? 11 : 12,
-            pale ? (on ? paper : ink)
-                 : (!lit(id) ? dim
-                    : on     ? well
-                             : ice),
+        plaque(g, x + 2, b.y + 2, dx - 4, b.h - 4, hoverFill);
+    caption(g, title, x + .5 * dx, b.middle(), filterMode ? 11 : 12,
+            !lit(id) ? dim
+            : on     ? well
+                     : ice,
             TextAlign::Center);
 }
 void field(Canvas& g, int i, const char* title) const {
     const Field& b = ui.box[i];
     const Param& p = control(i);
-    const bool pale = i >= 38;
+    const bool compact = i >= 38;
     const double y = b.middle();
-    const int fg = lit(i) ? pale ? pine : tint(i) : dim;
+    const int fg = lit(i) ? compact ? green : tint(i) : dim;
     plaque(g, b.x, b.y, b.w, b.h,
-           pale ? (hover == i ? shade : paper)
-                : (lit(i) && (hover == i || held == i) ? 0x2a4c5b : mark));
+           lit(i) && (hover == i || held == i) ? hoverFill
+           : compact                           ? ink
+                                               : mark);
     if (focus == i) {
-        g.setStroke(pale ? pine : tint(i), 1.0);
+        g.setStroke(compact ? green : tint(i), 1.0);
         g.strokeRoundRect(b.x + .5, b.y + .5, b.w - 1, b.h - 1, 4);
     }
     if (entry.field == i) {
-        entry.draw(g, b.centre(), y, 13, fg);
+        entry.draw(g, b.centre(), y, compact && entry.length >= 6 ? 10 : 13, fg);
         return;
     }
-    caption(g, title, b.x + 8, y, pale ? 10 : 11,
-            pale     ? slate
-            : lit(i) ? ice
-                     : hint,
+    const double pad = compact ? 5. : 8.;
+    caption(g, title, b.x + pad, y, compact ? 10 : 11, compact || !lit(i) ? hint : ice,
             TextAlign::Left);
-    const double x = b.x + b.w - 8;
+    const double x = b.x + b.w - pad;
     if (i == 21) {
         g.align(TextAlign::Right, TextBaseline::Middle);
         g.fillStyle(fg);
@@ -159,7 +146,7 @@ void field(Canvas& g, int i, const char* title) const {
     } else {
         const char* label = p.text();
         g.monoFont(11.5);
-        const double available = b.w - 14 - g.measureText(title);
+        const double available = b.w - 2 * pad - 3 - g.measureText(title);
         digits(g, label, x, y, g.measureText(label) > available ? 9.75 : 11.5, fg,
                TextAlign::Right);
     }
@@ -168,23 +155,23 @@ void field(Canvas& g, int i, const char* title) const {
 void fader(Canvas& g, int i) const {
     const Field& b = ui.box[i];
     const Param& p = control(i);
-    const int color = i == 47 || (i >= 43 && i < 46) ? rust : pine;
+    const int color = i == 47 || (i >= 43 && i < 46) ? copper : green;
     const double x = b.x + 9, w = b.w - 18, y = b.y + .5 * b.h;
     const double u = x + p.normalized() * w;
-    caption(g, p.name(), b.centre(), y - 19, 12, lit(i) ? ink : slate, TextAlign::Center);
-    g.fillStyle(shade);
+    caption(g, p.name(), b.centre(), y - 19, 12, lit(i) ? ice : dim, TextAlign::Center);
+    g.fillStyle(rail);
     g.fillRoundRect(x, y - 2, w, 4, 2);
     if (lit(i)) {
         g.fillStyle(color);
         g.fillRoundRect(x, y - 2, max(.1, u - x), 4, 2);
-        g.fillStyle(hover == i || held == i ? color : ink);
+        g.fillStyle(hover == i || held == i ? color : steel);
         g.fillRoundRect(u - 4.5, y - 7, 9, 14, 2.2);
-        line(g, u, y - 4, u, y + 4, 1, paper);
+        line(g, u, y - 4, u, y + 4, 1, well);
     }
     if (entry.field == i)
         entry.draw(g, b.centre(), y + 18, 13, color);
     else
-        digits(g, lit(i) ? p.text() : "—", b.centre(), y + 18, 12, lit(i) ? color : slate,
+        digits(g, lit(i) ? p.text() : "—", b.centre(), y + 18, 12, lit(i) ? color : dim,
                TextAlign::Center);
     if (focus == i) {
         g.setStroke(color, 1);

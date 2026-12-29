@@ -107,6 +107,8 @@ def editor(t):
                 x[RATE*j + i] = a*math.sin(math.tau*i*hz/RATE)
         return write_pcm(t.sandbox.work/(name+".wav"), RATE, x, [-v for v in x])
 
+    # A loud broadband signal lights all twelve rows at once.
+    t.preview([], signal="noise", level_db=0, seconds=4.1)
     learn = notes("examples", .4, .02)
     test = notes("test", .009, .6)
     events = [click(475, 87), click(680, 87), drag(66, 205, 113, 205),

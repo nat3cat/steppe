@@ -34,6 +34,7 @@ the whole loop group and takes neither port nor depth.
 | Note Out | Converts pitch, gate, velocity and pressure to MIDI for a routed destination channel. |
 | Transport | Reads the project clock. Reset pulses on play and locate. |
 | Mod Out | Exposes its inputs to session modulation routes. Each uses channel zero, clamped to −1…1. |
+| Align | Four independent paired lanes (`in_1..4` to `out_1..4`) that automatically delay faster signals to match the slowest forward-connected lane. |
 | Plugin | Hosts a plugin instance in the graph. It has both a module ID and an FX ID. A cable at `key_l`, or at `key_l` and `key_r`, is the sidechain of a ducker or a gate. |
 
 A rack can run without any arrangement items. A connected graph can also
@@ -97,6 +98,15 @@ in `feedback`. Moving a panel leaves this order intact.
 
 Bypass passes inputs to outputs of matching kind in declaration order.
 Unmatched outputs go silent.
+
+Plug-ins (unless set to `pdc: ignore`) and modules with fixed per-output
+latency (such as `spectral`, `blur` and `imprint` audio outputs) are
+compensated per output at the rack boundary (`Out`, `Note Out`, `Mod Out`).
+Parameter modulation cables do not add latency to audio paths, and ordinary
+internal cables are not auto-aligned; use `align` when parallel audio or
+control paths need sample-exact alignment. `rack.get` reports rack total
+latency, latent modules' `latency_samples`/`output_latencies`, `applied_samples`
+on `align`, and per-output arrivals on `outs`, `note_outs` and `mod_outs`.
 
 - `rack.levels` reads live telemetry. Stopped or uninstantiated modules can read zero.
 - `rack.probe` renders a specified interval offline and measures named output ports.

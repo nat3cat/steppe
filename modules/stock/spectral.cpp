@@ -60,6 +60,8 @@ struct Spectral : Module {
         sound.prepare(n, 4);
         guide.prepareAnalysis(n, 4);
         direct.prepare(n);
+        out.setLatency(sound.latency());
+        rest.setLatency(sound.latency());
         memory.resize(sound.bins());
         shape.resize(sound.bins());
         column.resize(sound.bins());

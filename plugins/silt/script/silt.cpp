@@ -7,7 +7,6 @@
 #include "../../common/script/entry.h"
 #include "../../common/script/gain_cache.h"
 #include "../../common/script/lettering.h"
-#include "../../common/script/lookahead.h"
 
 #include "projection.h"
 
@@ -99,10 +98,9 @@ struct Silt : Effect {
                         .keys({"off", "x2", "x4", "x8"})
                         .withKey("oversampling")
                         .in("Signal")
-                        .restarts()
                         .help(
-                            "Off processes at project rate. Higher rates add linear-phase "
-                            "filtering and latency.");
+                            "Off runs at project rate. Higher rates take finer steps through the "
+                            "springs and heat reservoir. Every setting costs one sample.");
 
     Param heatMeter =
         percent("Temperature", 0)

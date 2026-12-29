@@ -35,6 +35,9 @@ TEST_CASE("Spectral Cut's halves reconstruct the input after one window less one
                         : sr <= 48000 ? 1023
                         : sr <= 96000 ? 2047
                                       : 4095;
+        CHECK(h.outputLatency("out") == lag);
+        CHECK(h.outputLatency("rest") == lag);
+        CHECK(h.outputLatency("share") == 0);
         h.input("in", 2, [](int c, std::int64_t n) { return c == 0 ? interval(n) : 0.0; });
         h.modulate("threshold", 1, [](int, std::int64_t n) { return sine(n, 61); }, 40);
         h.runSplit(10000, {1, 511, 63, 33, 41});

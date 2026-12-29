@@ -112,16 +112,17 @@ void keyboard(Canvas& g) {
             const double w = keys.right[j] - x;
             const bool inRange = j + 24 >= low && j + 24 <= high;
             const double height = black ? keys.blackLength : keys.bottom - keys.top;
-            if (down[j] || sounding == j) {
+            const bool hit = down[j] || sounding == j;
+            if (hit) {
                 g.linearGradient(x, 553, x, 641, 0xc98034, kGold);
             } else if (hover == 200 + j) {
                 g.fillStyle(kLeaf);
             } else if (black) {
-                g.linearGradient(x, 553, x + w, 553, 0x0e1c24, 0x26383c);
+                g.linearGradient(x, 553, x + w, 553, 0x061218, 0x1d292c);
             } else if (inRange) {
-                g.linearGradient(x, 553, x, 640, 0xadac99, 0xfff5d9);
+                g.linearGradient(x, 553, x, 640, 0x495d64, 0x72817c);
             } else {
-                g.linearGradient(x, 553, x, 640, 0x707f7d, 0xb4c0b5);
+                g.linearGradient(x, 553, x, 640, 0x2f4348, 0x475a5e);
             }
             g.fillRoundRect(x + 0.48, keys.top, w - 0.96, height, 1.8);
             if (black) {
@@ -132,7 +133,7 @@ void keyboard(Canvas& g) {
             } else if (j % 12 == 0) {
                 g.align(TextAlign::Center, TextBaseline::Middle);
                 g.monoFont(9.0);
-                g.fillStyle(0x344347);
+                g.fillStyle(hit || hover == 200 + j ? 0x0d2024 : 0xfff3d6);
                 g.fillText(format("C%d", 1 + j / 12), x + 0.5 * w, keys.bottom - 10);
             }
         }

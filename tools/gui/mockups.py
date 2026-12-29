@@ -4,13 +4,15 @@
 
   mockups.py --build build/dev --out DIR [--theme ochre] [--view mixer] [--transport bottom]
   mockups.py --build build/dev --out DIR --view playback --size 1600x1080
+  mockups.py --build build/dev --out DIR --theme slate --view mix --size 1530x1212
 
 The engine's MCP server builds Nocturne.json with original percussion, a
-synth bus, automation, sends, a mix print and four scenes. The rack and music
-editor also use Instruments.json. Sessions and their UI files are rewritten
-under DIR/session. The transport uses a private DIR/profile and defaults
-to the top. Each capture is DIR/<theme>-<view>.png. Floating windows
-also write their own <theme>-<view>.<window>.png beside the main window.
+trio of instruments, automation, sends, a mix print and four scenes.
+The rack and music editor also use Instruments.json. Sessions and their
+UI files are rewritten under DIR/session. The transport uses a private
+DIR/profile and defaults to the top. Each capture is DIR/<theme>-<view>.png.
+Floating windows also write their own <theme>-<view>.<window>.png beside
+the main window.
 """
 
 import argparse
@@ -29,23 +31,6 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "integration"))
 from mcp_stdio import session  # noqa: E402
 
-SYNTH = "com.suppleaudio.marram"
-BASS = {"schema": "supple.marram-patch/1.0", "name": "Round bass",
-        "params": {"voice.mode": "mono", "voice.glide": "30 ms",
-                   "osc2.type": "sub", "osc2.wave": "sine", "osc2.level": "-6 dB",
-                   "filter1.cutoff": "400 Hz", "filter1.resonance": "20 %",
-                   "amp.attack": "3 ms", "amp.sustain": "90 %", "amp.release": "80 ms"}}
-PAD = {"schema": "supple.marram-patch/1.0", "name": "Warm pad",
-       "params": {"voice.unison": 3, "voice.unison_detune": "10 ct",
-                  "filter1.type": "svf", "filter1.cutoff": "1.5 kHz",
-                  "amp.attack": "300 ms", "amp.sustain": "80 %", "amp.release": "600 ms"}}
-LEAD = {"schema": "supple.marram-patch/1.0", "name": "Bright lead",
-        "params": {"osc1.wave": "square", "filter1.type": "svf", "filter1.cutoff": "3 kHz",
-                   "amp.attack": "5 ms", "amp.sustain": "70 %", "amp.release": "150 ms"}}
-ARP = {"schema": "supple.marram-patch/1.0", "name": "Glass arp",
-       "params": {"osc1.wave": "triangle", "filter1.type": "svf", "filter1.cutoff": "2.4 kHz",
-                  "amp.attack": "2 ms", "amp.sustain": "20 %", "amp.release": "120 ms"}}
-
 BASS_LINE = ("voice bass; 1: A1:q A1:q A1:e C2:e E2:q | F1:q F1:q F1:e A1:e C2:q | "
              "G1:q G1:q G1:e B1:e D2:q | E1:q E1:q E1:h")
 PAD_CHORDS = "voice pad; 1: [A2 C3 E3]:w | [F2 A2 C3]:w | [G2 B2 D3]:w | [E2 G#2 B2]:w"
@@ -60,6 +45,7 @@ ARP_LINE = ("voice arp; 1: A3:s C4:s E4:s A4:s E4:s C4:s A3:s E3:s A3:s C4:s E4:
 VIEWS = {
     "arrange": ([], "bass-item"),
     "mixer": (["ui.mixer"], "bass-item"),
+    "mix": (["ui.mixer", "ui.marker.next", "ui.browser", "transport.toggle"], "bass-item"),
     "playback": (["ui.mixer", "ui.marker.next", "transport.toggle"], "bass-item"),
     "midi": (["ui.midi.edit"], "lead-item"),
     "fx": (['ui.fx.chain {"track": "{bass-track}"}'], "bass-item"),
@@ -154,7 +140,7 @@ def build_session(engine, plugin_dir, workdir, instruments):
             percussion(path, key == "air")
             steps += [step("track.add", {"name": name}, key),
                       step("track.set", {"track": "${%s.track}" % key, "color": color,
-                                         "volume_db": -6 if key == "kit" else -15, "pan": pan})]
+                                         "volume_db": -8 if key == "kit" else -17, "pan": pan})]
             for bar in bars:
                 label = "Backbeat" if key == "kit" else "Shaker"
                 item = f"{key}_item_{bar}"
@@ -162,22 +148,32 @@ def build_session(engine, plugin_dir, workdir, instruments):
                 steps.append(step("item.add", {"track": "${%s.track}" % key, "bar": bar,
                                                "audio_file": str(path), "name": label}, item))
         steps += [
-            step("track.add", {"name": "Sub bass"}, "bass"),
-            step("fx.add", {"track": "${bass.track}", "plugin": SYNTH, "patch": BASS}),
-            step("fx.add", {"track": "${bass.track}", "plugin": "com.suppleaudio.yarrow"}),
-            step("fx.add", {"track": "${bass.track}", "plugin": "com.suppleaudio.sundew"}),
-            step("track.add", {"name": "Synths", "type": "buss"}, "synths"),
+            step("track.add", {"name": "Bass"}, "bass"),
+            step("fx.add", {"track": "${bass.track}", "plugin": "com.suppleaudio.strata",
+                            "patch": {"params": {"mute": 21, "tone": 64, "freshness": 46}}}),
+            step("fx.add", {"track": "${bass.track}", "plugin": "com.suppleaudio.cirrus",
+                            "patch": {"params": {"band1.enabled": True, "band1.freq": 240,
+                                                 "band1.gain": -2.5}}}),
+            step("fx.add", {"track": "${bass.track}", "plugin": "com.suppleaudio.undertow"}),
+            step("track.add", {"name": "Trio", "type": "buss"}, "voices"),
         ]
-        for name, patch in (("Pad", PAD), ("Lead", LEAD), ("Arp", ARP)):
-            key = name.lower()
-            steps += [step("track.add", {"name": {"Pad": "Silk pad", "Lead": "Lead", "Arp": "Glass arp"}[name],
-                                        "parent": "${synths.track}"}, key),
+        for key, name, instrument, params in (
+            ("pad", "Silk pad", "sundog", {"attack": 300, "sustain": 80, "release": 600,
+                                           "cutoff": 1500, "sub": 0, "output": -10}),
+            ("lead", "Flute", "zephyr", {"pressure": 71, "vibrato": 28, "room": 10}),
+            ("arp", "Glass arp", "firefly", {"mechanism": "pluck", "touch": 42, "tone": 3,
+                                             "pickup": 57, "release": 175}),
+        ):
+            steps += [step("track.add", {"name": name, "parent": "${voices.track}"}, key),
                       step("fx.add", {"track": "${%s.track}" % key,
-                                      "plugin": SYNTH, "patch": patch})]
-        steps += [step("track.add", {"name": "Plate", "type": "buss"}, "verb"),
-                  step("fx.add", {"track": "${verb.track}", "plugin": "com.suppleaudio.ghyll"}),
+                                      "plugin": "com.suppleaudio." + instrument,
+                                      "patch": {"params": params}})]
+        steps += [step("track.add", {"name": "Chamber", "type": "buss"}, "verb"),
+                  step("fx.add", {"track": "${verb.track}", "plugin": "com.suppleaudio.cavern",
+                                  "patch": {"params": {"mix": 100, "decay": 1680}}}),
                   step("route.add", {"from": "${pad.track}", "to": "${verb.track}", "volume_db": -8}),
-                  step("route.add", {"from": "${lead.track}", "to": "${verb.track}", "volume_db": -12})]
+                  step("route.add", {"from": "${lead.track}", "to": "${verb.track}", "volume_db": -12}),
+                  step("fx.add", {"track": "tr_0", "plugin": "com.suppleaudio.cornice"})]
         for key, line, bars in (("bass", BASS_LINE, (1, 5, 13)), ("pad", PAD_CHORDS, (1, 5, 9, 13)),
                                 ("arp", ARP_LINE, (1, 9, 13)), ("lead", LEAD_LINE, (9, 13))):
             for bar in bars:
@@ -186,8 +182,8 @@ def build_session(engine, plugin_dir, workdir, instruments):
                 steps.append(step("item.add", {"track": "${%s.track}" % key, "bar": bar,
                                                "notation": line, "name": key.capitalize()},
                                   item))
-        for key, vol, pan in (("bass", -4, 0), ("pad", -14, -30), ("lead", -9, 20), ("arp", -16, 45),
-                              ("synths", -2, 0), ("verb", -6, 0)):
+        for key, vol, pan in (("bass", -6, 0), ("pad", -14, -30), ("lead", -3, 20), ("arp", -5, 45),
+                              ("voices", -2, 0), ("verb", -4, 0)):
             steps.append(step("track.set", {"track": "${%s.track}" % key, "volume_db": vol, "pan": pan}))
         for key, colour in (("bass", "red"), ("pad", "teal"), ("lead", "violet"), ("arp", "blue")):
             steps.append(step("track.set", {"track": "${%s.track}" % key, "color": colour}))
@@ -252,14 +248,14 @@ def snapshot(app, plugin_dir, project, theme, view, ids, out, size, transport):
           "selection": {"tracks": [ids["bass-track"]], "items": [ids[selected]]},
           "arrange": {"start_seconds": 0, "pixels_per_second": 21 if view == "launcher" else 30,
                       "scroll_y": 0, "row_height": 76, "clips": {"shown": False}}}
-    if view == "playback":
+    if view in ("playback", "mix"):
         # At 1600x1080 the first six tracks fit above the meters. Start at
         # the Verse region so the shaker and room print are sounding too.
         ui["arrange"]["row_height"] = 64
         ui["mixer"] = {"height": 451}
     project.with_suffix(".ui.json").write_text(json.dumps(ui, indent=2) + "\n")
     png = out / f"{theme}-{view}.png"
-    frames = "132" if view == "playback" else "12"
+    frames = "132" if view in ("playback", "mix") else "12"
     argv = [str(app), str(project), "--offscreen", "--size", size, "--frames", frames,
             "--snapshot", str(png), "--no-socket", "--audio", "dummy", "--theme", theme,
             "--workdir", str(project.parent),

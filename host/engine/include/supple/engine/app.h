@@ -340,6 +340,14 @@ class EngineApp : public cmd::Host,
     // Latest rack-block peak |sample| over all channels, independent of watch().
     // Main thread; zero while stopped or for unknown modules/outputs.
     float moduleOutputLevel(model::Id module, std::string_view port) const;
+    // Prepared latency snapshot for a rack (from the running engine when
+    // current, else computed from module types and active plug-in instances
+    // without probing cold plug-ins). Main thread.
+    struct RackLatencySnapshot {
+        RackLatencyInfo info;
+        bool known = true;
+    };
+    RackLatencySnapshot rackLatencies(model::Id rack) const;
     // Main-thread clipboard: independent of the session and undo history.
     const std::shared_ptr<const RackClip>& rackClipboard() const { return rackClipboard_; }
     void setRackClipboard(std::shared_ptr<const RackClip> clip) {

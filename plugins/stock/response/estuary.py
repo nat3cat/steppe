@@ -226,7 +226,7 @@ def test_music(t):
         t.near(f"{name} stays aligned", result["latency_samples"], 0, 0)
 
 
-def test_brush(t):
+def editor(t):
     def point(x, y, action="click", **flags):
         return {"action": action, "x": x, "y": y, **flags}
 
@@ -263,4 +263,3 @@ def check(t):
     test_splice(t)
     test_return(t)
     test_music(t)
-    test_brush(t)

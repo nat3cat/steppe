@@ -36,7 +36,7 @@ delete its line.
   VST3, follows the first voice.
 - A voice inside a rack has no words on the piano roll, since gates play it. Put
   it on the track to use them; **Try a word…** says so.
-- Parallel paths inside a rack are not aligned for latency.
+- Parallel paths inside a rack keep their timing. Place an Align module where parallel audio or control paths must meet on the same sample.
 
 ## Plug-ins
 

@@ -526,16 +526,16 @@ void keybed(Canvas& g) {
         const bool held = down[i] > 0.0 || playing == i;
         const bool hot = overKey == i;
         const double front = held ? 620 : 616;
-        g.linearGradient(0, front, 0, 623, held ? 0x678E76 : 0xA19278, held ? 0x416E5F : 0x71604D);
+        g.linearGradient(0, front, 0, 623, held ? 0x678E76 : 0x4d4c46, held ? 0x416E5F : 0x37332f);
         g.fillRoundRect(x + 0.55, 603, w - 1.1, 20, 2.1);
-        g.linearGradient(0, 523, 0, 599, held ? 0x70998A : 0xC5BDA9,
-                         held ? 0xA4E6C5 : (hot ? 0xFFE3A2 : 0xF7F1DE));
+        g.linearGradient(0, 523, 0, 599, held ? 0x4e7e6a : 0x544e47,
+                         held ? 0x8bd3b6 : (hot ? 0xd6af73 : 0x706959));
         g.fillRoundRect(x + 0.55, 522.5, w - 1.1, front - 522.5, 1.7);
-        line(g, held ? 0xCEFFE2 : 0xFFFFEF, 0.82, x + 1.6, 534, x + 1.6, front - 2);
-        line(g, held ? 0x86B48F : 0xCEBEA2, 0.83, x + w - 1.4, 534, x + w - 1.4, front - 2);
+        line(g, held ? 0xCEFFE2 : 0x9b9583, 0.82, x + 1.6, 534, x + 1.6, front - 2);
+        line(g, held ? 0x86B48F : 0x4e493e, 0.83, x + w - 1.4, 534, x + w - 1.4, front - 2);
         if ((i + 21) % 12 == 0)
             textAt(g, format("C%.0f", 1.0 * ((i + 21) / 12 - 1)), x + w * 0.5, front - 10,
-                   0x706A58);
+                   held || hot ? 0x1d241e : 0xfff1d9);
         if (energy[i] > 0.01) {
             g.globalAlpha(energy[i]);
             g.fillStyle(0xC98840);
@@ -544,7 +544,7 @@ void keybed(Canvas& g) {
         }
     }
     g.globalAlpha(0.33);
-    g.linearGradient(0, 523, 0, 538, 0x1A110E, 0xDAD3BD);
+    g.linearGradient(0, 523, 0, 538, 0x1A110E, 0x5d5341);
     g.fillRect(25, 523, 938, 15);
     g.globalAlpha(1);
     for (int i = 0; i < 88; ++i) {
@@ -560,7 +560,7 @@ void keybed(Canvas& g) {
         g.globalAlpha(1);
         g.fillStyle(held ? 0x214D40 : 0x080A0A);
         g.fillRoundRect(x, 521.5, w, 63.5, 1.7);
-        g.linearGradient(x, tip - 10, x + w, tip - 6, held ? 0x539982 : (hot ? 0x846A47 : 0x494B45),
+        g.linearGradient(x, tip - 10, x + w, tip - 6, held ? 0x539982 : (hot ? 0x846A47 : 0x303531),
                          held ? 0x1D4437 : 0x101717);
         g.fillRoundRect(x + 0.9, 522, w - 1.8, tip - 522, 1.2);
         line(g, held ? 0x9DE8BF : 0x6D6B60, 0.73, x + 1.7, 524, x + 1.7, tip - 1.5);

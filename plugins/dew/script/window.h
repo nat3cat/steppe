@@ -121,29 +121,29 @@ void pointer(const Pointer& p) {
 }
 
 void drawHand(Canvas& pen) {
-    type(pen, "HAND", 706, 18, 10.5, kMoss, TextAlign::Left);
-    line(pen, 751, 18, 940, 18, 0xbec6af, 1);
-    type(pen, "STRINGS", 706, 185, 10.5, kMoss, TextAlign::Left);
-    line(pen, 764, 185, 940, 185, 0xbec6af, 1);
-    type(pen, "SOUNDBOARD", 706, 307, 10.5, kMoss, TextAlign::Left);
-    line(pen, 794, 307, 940, 307, 0xbec6af, 1);
-    line(pen, 706, 505, 940, 505, 0xbec6af, 1);
+    type(pen, "HAND", 706, 18, 10.5, kBrass, TextAlign::Left);
+    line(pen, 751, 18, 940, 18, 0x3a564c, 1);
+    type(pen, "STRINGS", 706, 185, 10.5, kBrass, TextAlign::Left);
+    line(pen, 764, 185, 940, 185, 0x3a564c, 1);
+    type(pen, "SOUNDBOARD", 706, 307, 10.5, kBrass, TextAlign::Left);
+    line(pen, 794, 307, 940, 307, 0x3a564c, 1);
+    line(pen, 706, 505, 940, 505, 0x3a564c, 1);
     for (int i = 0; i < 10; ++i) {
         const auto& par = ribbon(i);
         const bool lit = overSlide == i || slider == i;
-        const int shade = lit ? 0xb04b28 : kMoss;
+        const int shade = lit ? 0xffc17e : kMoss;
         const double y = slideY(i);
         const double x = 706 + 233 * par.normalized();
         type(pen, par.name(), 706, y - 12, 13, lit ? shade : kInk, TextAlign::Left);
         dialText(pen, par.text(), 939, y - 12, 13, shade, TextAlign::Right);
-        line(pen, 706, y + 7, 939, y + 7, 0xbac6b5, 2);
+        line(pen, 706, y + 7, 939, y + 7, 0x48685d, 2);
         const double origin = 706 + 233 * (i == 1 ? .5 : i == 9 ? .8 : 0.0);
-        if (i == 1 || i == 9) line(pen, origin, y + 2, origin, y + 12, 0x769080, 1);
+        if (i == 1 || i == 9) line(pen, origin, y + 2, origin, y + 12, 0x7b998c, 1);
         line(pen, origin, y + 7, x, y + 7, shade, 2);
         pen.fillStyle(shade);
         pen.fillCircle(x, y + 7, lit ? 6.2 : 5.1);
-        pen.fillStyle(kIvory);
-        pen.fillCircle(x, y + 7, 1.6);
+        pen.fillStyle(kPine);
+        pen.fillCircle(x, y + 7, 1.8);
     }
 }
 
@@ -217,8 +217,9 @@ void harp(Canvas& pen) {
 }
 
 void draw(Canvas& pen) {
-    pen.fillStyle(kIvory);
-    pen.fillRect(0, 0, 966, 580);
+    pen.linearGradient(678, 0, 966, 580, 0x19332e, 0x10221f);
+    pen.fillRect(678, 0, 288, 580);
+    line(pen, 679, 0, 679, 580, 0x35564d, 1);
     pen.fillStyle(0x102d2b);
     pen.fillRect(0, 0, 678, 580);
     pen.save();

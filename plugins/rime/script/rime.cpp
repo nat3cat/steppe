@@ -51,8 +51,10 @@ struct Rime : Instrument {
         .id = "com.suppleaudio.rime",
         .vendor = "Supple Audio",
         .version = "1.0.0",
-        .description = "Bowed, rubbed, scraped and struck metal and skin with two moving contacts.",
-        .features = {"synthesizer", "stereo"},
+        .description =
+            "Bowed, rubbed, scraped and struck percussion. Move two contacts across a cymbal, "
+            "gong, drum skin or steel ring.",
+        .features = {"com.suppleaudio:percussion", "synthesizer", "stereo"},
         .voices = kPolyphony};
 
     Param surface = choice("Surface", {"Cymbal", "Gong", "Skin", "Ring"}, 0)
@@ -79,8 +81,8 @@ struct Rime : Instrument {
                          .in("Hand")
                          .polyModulated()
                          .help(
-                             "Press the tool harder against the moving surface. Aftertouch adds "
-                             "pressure. Sets the force of the next mallet blow.");
+                             "Press the tool harder against the moving surface. Note pressure adds "
+                             "to the load. Sets the force of the next mallet blow.");
     Param speed = percent("Speed", 54)
                       .in("Hand")
                       .polyModulated()
@@ -110,8 +112,8 @@ struct Rime : Instrument {
                        .in("Hand")
                        .polyModulated()
                        .help(
-                           "Vary the hand position and the freedom of a metal surface to swing and "
-                           "twist on its support.");
+                           "Vary the hand position, the reach of a rub and how freely a metal "
+                           "surface swings on its support.");
     Param colour = percent("Colour", 62)
                        .in("Contact")
                        .polyModulated()
@@ -261,7 +263,7 @@ struct Rime : Instrument {
         Array<double, kPlot> power;
         for (int i = 0; i < s.count; ++i) {
             const Wave& w = s.waves[i];
-            const double e = (sq(w.x) + sq(w.y)) * sq(w.outgoing * w.projection);
+            const double e = (sq(w.x) + sq(w.y)) * sq(w.outgoing * sq(w.projection));
             power[i % kPlot] += e;
             if (e > best) {
                 best = e;

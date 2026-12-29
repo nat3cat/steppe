@@ -18,17 +18,17 @@ void keyboard(Canvas& g) const {
             const double h = black ? p.blackLength : p.bottom - p.top;
             const double x = p.left[j], y = p.top;
             const bool active = isDown(k) > .0;
-            const int color = active ? gold : k == root.index() ? mint : black ? ink : snow;
+            const int color = active ? gold : k == root.index() ? mint : black ? well : 0x506b77;
             plaque(g, x, y, w, h, color);
             if (black) {
                 plaque(g, x + 1.0, y, w - 2, h - 4,
                        active              ? gold
                        : k == root.index() ? mint
-                                           : mark);
+                                           : 0x182e3b);
                 line(g, x + 2, y + h - 4, x + w - 2, y + h - 4, 1.5, slate);
             } else if (k % 12 == 0 || k == root.index()) {
                 g.align(TextAlign::Center, TextBaseline::Middle);
-                g.fillStyle(ink);
+                g.fillStyle(active || k == root.index() ? well : ice);
                 g.monoFont(9);
                 fillNote(g, k, x + .5 * w, y + h - 10);
             }
@@ -43,7 +43,7 @@ void pads(Canvas& g) const {
         const bool playing = isDown(root.index() + i) > .0;
         const bool enabled = i + root.index() < 128;
         const bool chosen = i == selected && enabled;
-        const int color = !enabled ? slate : playing ? ink : chosen ? violet : ice;
+        const int color = !enabled ? dim : playing ? ink : chosen ? violet : ice;
         plaque(g, x + 1, 641, w - 3, 49, playing ? gold : chosen ? 0x443e60 : mark);
         if (source.loaded()) {
             const int a = boundary(i), size = boundary(i + 1) - a;

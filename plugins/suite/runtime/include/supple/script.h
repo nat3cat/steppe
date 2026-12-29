@@ -909,6 +909,9 @@ struct Info {
     // Samples of output after the input stops: 0 stops with it, -1 may go on
     // for ever, which is also what saying nothing means.
     int tail = -1;
+    // Old patches may still name these parameters. Never reuse their keys.
+    // MSVC rejects = {} for an initializer_list member (C2797).
+    std::initializer_list<const char*> retiredKeys = std::initializer_list<const char*>();
 };
 
 // Plain read-only views of one channel of audio.
@@ -1276,6 +1279,8 @@ class Output {
     int channels() const { return channels_; }
     // In process(): how many channels this output carries this block, 1..16.
     void setChannels(int n) { channels_ = n < 1 ? 1 : (n > kMaxChannels ? kMaxChannels : n); }
+    // In prepare(): fixed latency of this output in samples (>= 0), for PDC and Align.
+    void setLatency(int samples) { latency_ = samples < 0 ? 0 : samples; }
 
   private:
     friend struct detail::Layout;
@@ -1286,6 +1291,7 @@ class Output {
     int channels_ = 1;
     int frames_ = 0;
     int slot_ = -1;
+    int latency_ = 0;
 };
 
 namespace detail {

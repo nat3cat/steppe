@@ -315,56 +315,138 @@ Result<RackGraph::Selection> traceRack(EngineApp& e, const model::Session& s, Id
     return graph.trace(s, *start, direction, a.port, a.depth);
 }
 
-// Adds the rack's latency, its Outs' and its Note Outs' to `out`, null where a
-// plug-in that is not running has not told; Full starts one to ask it.
+// Adds the rack's latency, its Outs', its Note Outs' and its Mod Outs' to `out`,
+// null where a plug-in that is not running has not told; Full starts one to ask it.
 void addLatencies(json::Value& out, json::Value& problems, EngineApp& e, const model::Session& s,
                   Id rack, bool ask, const std::optional<RackGraph::Selection>& selection) {
-    std::map<Id, std::int64_t> moduleLatencies;
+    detail::RackModuleLatencies moduleLatencies;
     auto prepared =
         e.engine() ? e.engine()->rackLatencies(rack, s.version) : std::optional<RackLatencyInfo>{};
     bool available = true;
+    const double rate = e.engine() ? e.engine()->config().sampleRate : s.project->sampleRate;
     if (!prepared)
         for (const auto& module : s.modules) {
-            if (module.value->rack != rack || !module.value->fx || module.value->bypass) continue;
+            if (module.value->rack != rack) continue;
+            if (!module.value->fx) {
+                if (const auto* entry = moduleCatalog(e).find(module.value->type);
+                    entry && entry->type) {
+                    const auto perOut = entry->type->outputLatencies(rate);
+                    std::int64_t maxOut = 0;
+                    for (std::int64_t v : perOut) maxOut = std::max(maxOut, v);
+                    if (maxOut > 0) {
+                        moduleLatencies.raw[module.id] = maxOut;
+                        if (!module.value->bypass) moduleLatencies.outputs[module.id] = perOut;
+                    }
+                }
+                continue;
+            }
+            if (module.value->bypass) continue;
             const auto* fx = s.fx.find(*module.value->fx);
             if (!fx || fx->offline) continue;
+            if (fx->pdc == model::PdcMode::Ignore) {
+                if (auto* instance = e.instanceOf(*module.value->fx);
+                    instance && instance->active())
+                    moduleLatencies.raw[module.id] =
+                        e.instances().rememberedLatency(*module.value->fx);
+                moduleLatencies.uniform[module.id] = 0;
+                continue;
+            }
             if (auto* instance = e.instanceOf(*module.value->fx); instance && instance->active()) {
-                moduleLatencies[module.id] = e.instances().rememberedLatency(*module.value->fx);
+                const auto remembered = e.instances().rememberedLatency(*module.value->fx);
+                moduleLatencies.uniform[module.id] = remembered;
+                moduleLatencies.raw[module.id] = remembered;
             } else if (ask) {
                 auto latency = e.fx().latencySamples(*module.value->fx, *fx, true);
-                if (latency)
-                    moduleLatencies[module.id] = *latency;
-                else {
+                if (latency) {
+                    moduleLatencies.uniform[module.id] = *latency;
+                    moduleLatencies.raw[module.id] = *latency;
+                } else {
                     available = false;
                     problems.push_back(module.id.str() + ": " + latency.error().toString());
                 }
             } else
                 available = false;
         }
-    const auto estimated = detail::rackLatencies(s, rack, moduleLatencies);
-    const auto latencies =
-        prepared ? detail::RackLatencies{prepared->latency, prepared->outputs} : estimated;
+    const auto latencies = prepared ? *prepared
+                                    : detail::rackLatencies(s, rack, moduleLatencies,
+                                                            &moduleCatalog(e), nullptr, rate);
     out["latency_samples"] = available ? json::Value(latencies.latency) : json::Value();
+    auto annotateModule = [&](json::Value& entry) {
+        const json::Value* idVal = entry.find("module");
+        if (!idVal) idVal = entry.find("id");
+        if (!idVal || !idVal->isString()) return;
+        const auto id = Id::parse(idVal->asString());
+        if (!id) return;
+        if (!available) {
+            if (const auto* m = s.modules.find(*id); m && m->type == model::kAlignModule)
+                entry["applied_samples"] = json::Value();
+            return;
+        }
+        if (const auto al = latencies.aligns.find(*id); al != latencies.aligns.end()) {
+            auto arr = json::Value::array();
+            for (std::int64_t d : al->second.applied) arr.push_back(d);
+            entry["applied_samples"] = std::move(arr);
+        }
+        if (const auto own = latencies.moduleLatencies.find(*id);
+            own != latencies.moduleLatencies.end() && own->second > 0) {
+            entry["latency_samples"] = own->second;
+            if (const auto perOut = latencies.moduleOutputLatencies.find(*id);
+                perOut != latencies.moduleOutputLatencies.end() && perOut->second.size() > 1) {
+                const bool varies = std::any_of(perOut->second.begin(), perOut->second.end(),
+                                                [&](std::int64_t v) { return v != own->second; });
+                const auto* m = s.modules.find(*id);
+                const auto type = m ? typeOfModule(e, *m) : nullptr;
+                if (varies && type && type->outputs().size() == perOut->second.size()) {
+                    auto map = json::Value::object();
+                    for (std::size_t k = 0; k < perOut->second.size(); ++k)
+                        map[type->output(static_cast<int>(k)).key] = perOut->second[k];
+                    entry["output_latencies"] = std::move(map);
+                }
+            }
+        }
+    };
+    if (out["modules"].isArray())
+        for (auto& entry : out["modules"].asArray()) annotateModule(entry);
+    else if (out["modules"].isObject())
+        for (auto& [alias, entry] : out["modules"].asObject()) annotateModule(entry);
     for (auto& output : out["outs"].asArray()) {
         const auto module = *Id::parse(output["module"].asString());
         auto found = latencies.outputs.find(module);
         if (found != latencies.outputs.end() && available)
             output["latency_samples"] = found->second;
-        else if (const auto fallback = estimated.outputs.find(module);
-                 fallback != estimated.outputs.end() && available)
-            output["latency_samples"] = fallback->second;
         else
             output["latency_samples"] = json::Value();
     }
     out["note_outs"] = json::Value::array();
-    for (const auto& [module, latency] : latencies.outputs)
-        if ((!selection || selection->modules.contains(module)) && s.modules.find(module) &&
-            s.modules.find(module)->type == model::kNotesOutModule) {
+    out["mod_outs"] = json::Value::array();
+    for (const auto& [module, latency] : latencies.outputs) {
+        if (selection && !selection->modules.contains(module)) continue;
+        const auto* m = s.modules.find(module);
+        if (!m) continue;
+        if (m->type == model::kNotesOutModule) {
             auto output = json::Value::object(
                 {{"module", module.str()},
                  {"latency_samples", available ? json::Value(latency) : json::Value()}});
             out["note_outs"].push_back(std::move(output));
+        } else if (m->type == model::kModOutModule) {
+            auto output = json::Value::object(
+                {{"module", module.str()},
+                 {"latency_samples", available ? json::Value(latency) : json::Value()}});
+            auto inputs = json::Value::object();
+            const auto vals = latencies.modOutInputs.find(module);
+            const auto conn = latencies.modOutConnected.find(module);
+            if (vals != latencies.modOutInputs.end() && conn != latencies.modOutConnected.end()) {
+                for (int k = 0; k < rack::host::kModOutInputs; ++k) {
+                    if (!conn->second[static_cast<std::size_t>(k)]) continue;
+                    inputs["in_" + std::to_string(k + 1)] =
+                        available ? json::Value(vals->second[static_cast<std::size_t>(k)])
+                                  : json::Value();
+                }
+            }
+            output["inputs"] = std::move(inputs);
+            out["mod_outs"].push_back(std::move(output));
         }
+    }
 }
 
 Result<json::Value> rackGet(const RackGet& a, Context& ctx) {
@@ -456,8 +538,10 @@ void addRackGet(cmd::Registry& registry) {
         "Aliases are local to this snapshot. The feedback array lists previous-frame cable IDs. "
         "In any view, module traces wired paths including modulation. The default (both) walks "
         "each direction separately. Feedback selects the module's whole loop group. "
-        "focus.truncated reports cables omitted by depth. Output lists follow the selection. "
-        "latency_samples covers the whole rack. For measured activity see rack.probe.";
+        "focus.truncated reports cables omitted by depth. Output lists (outs, note_outs, mod_outs) "
+        "follow the selection. latency_samples covers the whole rack; latent modules include "
+        "latency_samples (and output_latencies when ports differ) and Align modules include "
+        "applied_samples. For measured activity see rack.probe.";
     c.args =
         schema::object<RackGet>("rack_get_args")
             .field("rack", &RackGet::rack, idOf("rk", "Rack"))
@@ -486,7 +570,7 @@ void addRackGet(cmd::Registry& registry) {
                      "name": "Bass", "track": "tr_1", "modules": "<any>",
                      "cables": [{"cable": "cb_1", "from": "mo_3.out", "to": "mo_1.l",
                      "feedback": false}], "outs": "<any>", "latency_samples": 0,
-                     "note_outs": [], "problems": []})"),
+                     "note_outs": [], "mod_outs": [], "problems": []})"),
          "song_with_rack"},
         {"Trace the signal entering the left Out",
          j(R"({"rack":"rk_1","detail":"graph","module":"mo_1","port":"l","direction":"upstream","depth":2})"),
@@ -496,7 +580,7 @@ void addRackGet(cmd::Registry& registry) {
                "modules":{"out_1":{"id":"mo_1","type":"out"},"vca":{"id":"mo_3","type":"vca"}},
                "cables":{"cb_1":["vca.out","out_1.l"]},
                "outs":[{"module":"mo_1","label":"Out 1","channels":["tr_1"],"latency_samples":0}],
-               "latency_samples":0,"note_outs":[],"problems":[]})"),
+               "latency_samples":0,"note_outs":[],"mod_outs":[],"problems":[]})"),
          "song_with_rack"}};
     c.run = rackGet;
     addChecked(registry, std::move(c));

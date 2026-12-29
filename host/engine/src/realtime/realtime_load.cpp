@@ -672,14 +672,7 @@ std::optional<RackLatencyInfo> Engine::Impl::rackLatencies(model::Id id,
     const auto* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (!plan || plan->sessionVersion != version) return {};
     for (const auto& node : plan->nodes)
-        if (node.rack && node.rack->rack == id) {
-            RackLatencyInfo result;
-            result.latency = node.latChain;
-            for (std::size_t i = 0; i < node.rack->outIds.size(); ++i)
-                result.outputs[node.rack->outIds[i]] = node.rack->outLatencies[i];
-            for (const auto& out : node.rack->notesOut) result.outputs[out.id] = out.latency;
-            return result;
-        }
+        if (node.rack && node.rack->rack == id) return node.rack->latencyInfo;
     return {};
 }
 

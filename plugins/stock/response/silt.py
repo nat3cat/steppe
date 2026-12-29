@@ -28,39 +28,81 @@ def check(t):
                      frequency_hz=hz, seconds=seconds, level_db=level, clean=True, allow=allow,
                      patch={"params": params}, **args)
 
-    # Integer periods, projection and oversampling latency. In the absence of
-    # a slip, pre-emphasis and the interpolation filters must do nothing.
+    # An untouched bank should pass the input exactly, even with a shelf.
     linear = dict(memory=0, heat=0, recover=0, dc_block=False)
     for rate in (22050, 44100, 48000, 96000, 192000, 384000):
-        for choice, latency in (("off", 16), ("x2", 73), ("x4", 76), ("x8", 76)):
+        for choice in ("off", "x2", "x4", "x8"):
             params = dict(tilt=-18, drive=0, oversampling=choice, hardness=95, **linear)
             r = render(rate, level=-21, seconds=.1, **params)
             label = f"{rate} Hz {choice}"
-            t.near("Delay " + label, r["latency"], latency, 0)
+            t.near("Delay " + label, r["latency"], 1, 0)
             dry = Sound(render(rate, level=-21, seconds=.1, listen="dry", **params))
             n = round(.1 * rate)
             t.ok("Linear path " + label, Sound(r).channel()[:n] == dry.channel()[:n])
 
-    for hz, plain, improved, rise in ((3410, -39.9, -63, .148), (4700, -35.0, -61, .275),
-                                       (6500, -26.5, -46, .527)):
-        # Twelve independent clamps, no correction. The first few slips
-        # should not move or vanish as a side effect of suppressing aliases.
-        lengths = (.048664, .099199, .181553, .308827, .440780, .614846, .800142, .990117,
-                   1.181028, 1.435576, 1.745339, 2.713929)
-        limits = [.15 * .88 + .85 * r for r in lengths]
-        raw = [2 * math.sin(math.tau * hz * i / RATE) for i in range(4800)]
-        clamped = [sum(min(r, max(-r, v)) for r in limits) / 12 for v in raw]
+    # Compute a reference cycle by quadrature. At these frequencies just
+    # the first few harmonics of a symmetric bank fit below Nyquist.
+    lengths = (.048664, .099199, .181553, .308827, .440780, .614846, .800142, .990117,
+               1.181028, 1.435576, 1.745339, 2.713929)
+    limits = [.15 * .88 + .85 * r for r in lengths]
+
+    def force(phase):
+        v = 2 * math.cos(phase)
+        return sum(min(r, max(-r, v)) for r in limits) / 12
+
+    n = 8192
+    cycle = [force(math.tau * i / n) for i in range(n)]
+    harmonics = {k: 2 * math.fsum(v * math.cos(k * math.tau * i / n)
+                                   for i, v in enumerate(cycle)) / n for k in (1, 3, 5)}
+
+    def taper(hz, k):
+        if k == 1:
+            return 1
+        edge = math.cos(math.pi / k)
+        x = (math.cos(math.tau * hz / RATE) - edge) / (math.cos(.78 * math.pi / k) - edge)
+        u = max(0, min(1, x))
+        return u * u * (3 - 2 * u)
+
+    for hz, plain in ((3410, -39.9), (4700, -35.), (6500, -26.5)):
+        clamped = [force(math.tau * hz * i / RATE) for i in range(4800)]
         t.near(f"{hz} Hz uncorrected", residual(clamped, hz), plain, .12)
-        for mode, bound in (("off", improved), ("x2", -79), ("x4", -87), ("x8", -98)):
+        expected = math.sqrt(.5 * sum((a * taper(hz, k)) ** 2 for k, a in harmonics.items()))
+        for mode in ("off", "x2", "x4", "x8"):
             params = dict(drive=18, hardness=15, oversampling=mode, **linear)
             sound = Sound(render(hz=hz, level=db(2) - 18, **params))
             y = [v * 10 ** .9 for v in sound.channel(.2, .3)]
-            t.under(f"{hz} Hz non-harmonic energy, {mode}", residual(y, hz), bound)
-            t.near(f"{hz} Hz fundamental, {mode}", tone(y, hz, RATE) - tone(clamped, hz, RATE),
-                   0, .4 if mode == "off" else .1)
-            # Linear segments leave a small, reproducible high-frequency lift.
-            if mode == "off":
-                t.near(f"{hz} Hz change in RMS", db(rms(y) / rms(clamped)), rise, .004)
+            t.under(f"{hz} Hz non-harmonic energy, {mode}", residual(y, hz), -110)
+            t.near(f"{hz} Hz fundamental, {mode}", tone(y, hz, RATE), db(harmonics[1]), .01)
+            t.near(f"{hz} Hz retained energy, {mode}", db(rms(y) / expected), 0, .004)
+
+    # Include slower contacts and moving stops. A stationary, memoryless
+    # sine alone would exercise only the periodic branch.
+    for hz, bound in ((470, -78), (1070, -72), (1900, -57), (3410, -85), (4700, -85), (6500, -85)):
+        params = dict(drive=18, hardness=15, **linear)
+        if hz >= 3410:
+            params.update(memory=65, heat=35)
+        sound = Sound(render(hz=hz, level=db(2) - 18, seconds=.9, **params))
+        y = [v * 10 ** .9 for v in sound.channel(.6, .7)]
+        t.under(f"{hz} Hz spring residual", residual(y, hz), bound)
+
+    # Beat two high notes against one another. All legitimate sum and
+    # difference products are multiples of the common pitch. Folded
+    # harmonics and modulation at the coefficient update rate are not.
+    params = dict(drive=18, hardness=15, memory=65, heat=35, recover=0, dc_block=False)
+    for pitch, a, b, bound in ((710, 5, 6, -43), (570, 11, 13, -65), (1070, 9, 10, -60)):
+        ratio = (a / b) ** .84
+        x = [2 * 10 ** (-.9) * (math.sin(a * w) + ratio * math.sin(b * w + .137)) / (1 + ratio)
+             for w in (math.tau * pitch * i / RATE for i in range(43200))]
+        path = write_pcm(t.sandbox.work / f"pair-{pitch}.wav", RATE, x, x)
+        sound = Sound(render(path=path, seconds=.9, **params))
+        y = sound.channel(.6, .7)
+        label = f"{a * pitch} and {b * pitch} Hz"
+        # Intermodulation can also land at DC with the blocker off.
+        offset = math.fsum(y) / len(y)
+        t.under("Rest position on " + label, abs(offset), .001)
+        ac = [v - offset for v in y]
+        t.under("Fold on " + label, residual(ac, pitch) - db(math.sqrt(2) * rms(ac)), bound)
+        t.over("Pair level " + label, db(rms(y)), -30)
 
     # Recover knows the fundamental of a clipped quarter-scale sinusoid.
     for pressure in (0, 12, 24, 31):
@@ -85,6 +127,16 @@ def check(t):
             t.near(f"Anchor {ms} ms after {i} frames", s.channel()[4800 + i], expected, 2e-6)
             t.near("Opposite load", s.channel(index=1)[4800 + i], -expected, 2e-6)
     t.near("No displacement", relax(95, 0).channel()[4850], .0625, 1e-8)
+
+    # A single fast contact cannot start a sustained vibration. The
+    # first return to rest still follows the physical anchor.
+    pulse = [.875] + [0.] * 4799
+    path = write_pcm(t.sandbox.work / "pulse.wav", RATE, pulse, pulse)
+    s = Sound(render(path=path, seconds=.1, allow=("a DC offset",), drive=db(2),
+                     hardness=100, relax=24, **{**linear, "memory": 70}))
+    for i in (2, 24, 32, 70, 240, 1100):
+        anchor = .88 * .95 * .7 * math.exp(-1000 * i / (24 * RATE))
+        t.near("Release after one contact", s.channel()[i], -.5 * anchor, 2e-6)
 
     a = [((i * 673) % 21017 - 10450) / 32768 for i in range(15900)]
     b = [((i * 301) % 9243 - 4451) / 32768 for i in range(15900)]

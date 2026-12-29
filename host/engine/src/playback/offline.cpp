@@ -535,11 +535,15 @@ Status OfflineRender::placeInTime() {
     launches_ = opt_.launches;
     contentFrames_ = songFrame(opt_.endSeconds);
     if (plan_.rateEnabled) SUPPLE_TRY(placeOnRate(contentFrames_));
-    total_ = contentFrames_ + tailFrames_ + outputLatency_;
+    std::int64_t captureTail = 0;
+    for (const Node& node : plan_.nodes)
+        if (node.rack) captureTail = std::max(captureTail, node.rack->captureTail);
+    const std::int64_t late = std::max(outputLatency_, captureTail);
+    total_ = contentFrames_ + tailFrames_ + late;
     // A tail that goes on until it is quiet has most often ended by then.
-    expectedFrames_ = opt_.freezeTail ? contentFrames_ + outputLatency_ + minimumTail_ +
-                                            time::samplesAt(1., plan_.rate)
-                                      : total_;
+    expectedFrames_ = opt_.freezeTail
+                          ? contentFrames_ + late + minimumTail_ + time::samplesAt(1., plan_.rate)
+                          : total_;
     if (total_ > mostFrames())
         return Error("engine.too_long", "render too long", {},
                      "shorten the render range or use a lower sample rate");

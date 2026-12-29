@@ -95,6 +95,8 @@ struct Imprint : Module {
     void prepare() {
         hop = 32;
         while (hop * 375.0 < sampleRate() && hop < 1024) hop *= 2;
+        out.setLatency(hop);
+        dry.setLatency(hop);
         bins = hop + 1;
         inputFrame.prepare(2 * hop);
         fragment.prepare(2 * hop);

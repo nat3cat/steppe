@@ -299,6 +299,51 @@ std::shared_ptr<const ModuleType> modOutType() {
     return t;
 }
 
+std::shared_ptr<const ModuleType> alignType() {
+    static const auto t = [] {
+        sd::InfoModel mod =
+            info(kAlign, "Align",
+                 "Time-align up to four parallel signals by delaying faster lanes to match the "
+                 "slowest connected lane.",
+                 {"utility", "timing", "delay"});
+        mod.width = 160;
+        std::vector<sd::ParamModel> params;
+        std::vector<sd::PortModel> ports;
+        static const std::array<std::string, kAlignLanes> laneKeys = {"lane_1", "lane_2", "lane_3",
+                                                                      "lane_4"};
+        static const std::array<std::string, kAlignLanes> laneNames = {"Lane 1", "Lane 2", "Lane 3",
+                                                                       "Lane 4"};
+        static const std::array<std::string, kAlignLanes> inKeys = {"in_1", "in_2", "in_3", "in_4"};
+        static const std::array<std::string, kAlignLanes> inNames = {"In 1", "In 2", "In 3",
+                                                                     "In 4"};
+        static const std::array<std::string, kAlignLanes> outKeys = {"out_1", "out_2", "out_3",
+                                                                     "out_4"};
+        static const std::array<std::string, kAlignLanes> outNames = {"Out 1", "Out 2", "Out 3",
+                                                                      "Out 4"};
+        for (std::size_t k = 0; k < static_cast<std::size_t>(kAlignLanes); ++k) {
+            sd::ParamModel p =
+                param(laneKeys[k].c_str(), laneNames[k].c_str(), Kind::Continuous, 0.0,
+                      static_cast<double>(kMaxAlignDelay), 0.0, Unit::Samples,
+                      "Delay applied to this lane in samples to match the slowest connected lane.");
+            p.automatable = false;
+            p.modulatable = false;
+            p.output = true;
+            params.push_back(std::move(p));
+        }
+        for (std::size_t k = 0; k < static_cast<std::size_t>(kAlignLanes); ++k)
+            ports.push_back(port(inKeys[k].c_str(), inNames[k].c_str(), Signal::Audio, false,
+                                 "Signal to align (audio or control, mono or poly)."));
+        for (std::size_t k = 0; k < static_cast<std::size_t>(kAlignLanes); ++k) {
+            const std::string help =
+                "Time-aligned signal matching lane " + std::to_string(k + 1) + ".";
+            ports.push_back(
+                port(outKeys[k].c_str(), outNames[k].c_str(), Signal::Audio, true, help.c_str()));
+        }
+        return ModuleType::host(std::move(mod), std::move(params), std::move(ports));
+    }();
+    return t;
+}
+
 std::unique_ptr<Instance> make(std::shared_ptr<const ModuleType> type,
                                const Instance::Setup& setup) {
     if (!type) return nullptr;
@@ -315,6 +360,8 @@ std::unique_ptr<Instance> make(std::shared_ptr<const ModuleType> type,
         host = std::make_unique<Transport>();
     else if (type->id() == kModOut)
         host = std::make_unique<ModOut>();
+    else if (type->id() == kAlign)
+        host = std::make_unique<Align>();
     else
         return nullptr;
     return Instance::make(std::move(type), std::move(host), setup);
@@ -356,6 +403,58 @@ void ModOut::process(const HostContext& ctx) SUPPLE_RT {
         if (onGrid) held = std::clamp(in.inputMember(k)[0][0], -1.0, 1.0);
         if (double* out = values_[static_cast<std::size_t>(k)])
             std::fill_n(out + ctx.offset, ctx.frames, held);
+    }
+}
+
+// --- Align ---------------------------------------------------------------------------
+
+void Align::restart(Instance&) SUPPLE_RT { owned_.clear(); }
+
+void Align::process(const HostContext& ctx) SUPPLE_RT {
+    Instance& inst = *ctx.instance;
+    State& st = state_ ? *state_ : owned_;
+    for (int k = 0; k < kAlignLanes; ++k) {
+        const script::Input& in = inst.inputMember(k);
+        script::Output& out = inst.outputMember(k);
+        Lane& lane = st.lanes[static_cast<std::size_t>(k)];
+        const std::size_t delay = static_cast<std::size_t>(lane.delay);
+        sd::ParamBinding::setReported(inst.paramMember(k), static_cast<double>(lane.delay));
+        const int inCh = in.connected() ? std::clamp(in.channels(), 1, kChannels) : 1;
+        if (delay == 0) {
+            out.setChannels(inCh);
+            for (int c = 0; c < inCh; ++c) {
+                script::Channel dst = out[c];
+                const script::InputChannel src = in[c];
+                for (int i = 0; i < ctx.frames; ++i) dst[i] = src[i];
+            }
+            continue;
+        }
+        // A port has one width for a whole call. Choose it for the song grid,
+        // including any change still in the line, so shorter calls agree.
+        if (ctx.grid.offset == 0 || lane.gridWidth == 0) {
+            const auto remaining = static_cast<std::size_t>(kGrid - ctx.grid.offset);
+            lane.gridWidth = delay < remaining ? inCh : 1;
+            auto pos = lane.write + lane.priming;
+            if (pos >= delay) pos -= delay;
+            for (auto j = lane.priming; j < std::min(delay, remaining); ++j) {
+                lane.gridWidth = std::max<int>(lane.gridWidth, lane.widths[pos]);
+                if (++pos == delay) pos = 0;
+            }
+        }
+        out.setChannels(lane.gridWidth);
+        for (int i = 0; i < ctx.frames; ++i) {
+            const auto pos = lane.write;
+            double* slot = lane.samples.data() + pos * kChannels;
+            const int width = lane.priming ? 0 : lane.widths[pos];
+            // Mono broadcasts across a polyphonic cable. Missing voices of a
+            // polyphonic frame, and frames before the first write, are silent.
+            for (int c = 0; c < lane.gridWidth; ++c)
+                out[c][i] = width == 1 ? slot[0] : c < width ? slot[c] : 0.0;
+            for (int c = 0; c < inCh; ++c) slot[c] = in[c][i];
+            lane.widths[pos] = static_cast<std::uint8_t>(inCh);
+            if (lane.priming) --lane.priming;
+            lane.write = pos + 1 == delay ? 0 : pos + 1;
+        }
     }
 }
 

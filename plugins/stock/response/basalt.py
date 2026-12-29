@@ -4,7 +4,7 @@
 
 import math
 
-from sound import Sound, db, write_pcm
+from sound import Sound, db, tone, write_pcm
 
 
 def residual(x, hz):
@@ -28,11 +28,11 @@ def check(t):
 
     same = {"b.mic": "coil", "b.radius": 19, "b.angle": 0, "b.distance": .045}
     for rate in (22050, 44100, 48000, 96000, 192000, 384000):
-        for mode, frames in (("off", 4), ("x2", 67), ("x4", 73), ("x8", 75)):
+        for mode in ("off", "x2", "x4", "x8"):
             opts = dict(oversampling=mode, rate=rate, seconds=.1)
             label = f"{rate} {mode}"
             dry = run(**opts, listen="dry", output=-35)
-            t.near(label + " latency", dry["latency"], frames, 0)
+            t.near(label + " latency", dry["latency"], 1, 0)
             line = run(**opts, stage="line", listen="head", output=0)
             t.ok(label + " direct feed and dry agree", Sound(dry).audio == Sound(line).audio)
         null = Sound(run(invert=True, balance=50, silent=True, rate=rate, seconds=.19, **same))
@@ -66,7 +66,17 @@ def check(t):
     t.within("Unaligned flight in frames", peak(free.channel(index=1))-peak(free.channel()), 76, 99)
     t.under("Aligned flight in frames",
             abs(peak(split.channel(index=1))-peak(split.channel())), 7)
-    t.ok("The further mic keeps its delay", free.channel(index=1) == split.channel(index=1))
+    # Moving the time origin must leave the colour of the distant mic
+    # intact. Its fractional interpolation changes with the new origin.
+    distant, aligned = free.channel(index=1), split.channel(index=1)
+    t.over("Removing common flight brings the far mic forward",
+           peak(distant) - peak(aligned), 76)
+    for hz in (110, 500, 1400, 3800, 6500):
+        def magnitude(audio):
+            w = math.tau * hz / 48000
+            return db(math.hypot(math.fsum(v * math.cos(w * i) for i, v in enumerate(audio)),
+                                 math.fsum(v * math.sin(w * i) for i, v in enumerate(audio))))
+        t.near(f"Aligned distant mic at {hz} Hz", magnitude(aligned), magnitude(distant), .12)
 
     def level(hz, **kwargs):
         return Sound(run(hz, stage="line", listen="a", output=0, **kwargs)).tone(hz, .16, .35)
@@ -81,10 +91,27 @@ def check(t):
     # The tenth of a second after settling contains whole cycles at each
     # of these frequencies. Compare only at the same drive and level.
     for hz in (470, 1070, 1900, 3490):
-        for os, ceiling in (("off", -54), ("x4", -66), ("x8", -74)):
+        for os, ceiling in (("off", -76), ("x2", -88), ("x4", -88), ("x8", -88)):
             x = Sound(run(hz, level=-8, drive=19, power=6, stage="stack", bias=23, sag=0,
                           oversampling=os, output=-12)).channel(.2, .3)
             t.under(f"Stack {hz} Hz, {os} inharmonic dB", residual(x, hz), ceiling)
+            if hz == 1070:
+                t.within(f"Driven level, {os}", tone(x, hz, 48000), -12., -9.)
+                t.over(f"Stack still breaks up, {os}", tone(x, 3 * hz, 48000), -24.)
+
+    # A high chord tests the interaction between grids. The difference
+    # tone and every other legitimate product lie on the pitch grid.
+    for pitch, a, b, floor in ((1310, 3, 4, -18), (1070, 4, 7, -21), (570, 11, 13, -35)):
+        ratio = (a / b) ** .84
+        x = [10 ** (-.4) * (math.sin(a * w) + ratio * math.sin(b * w + .137)) / (1 + ratio)
+             for w in (math.tau * pitch * i / 48000 for i in range(24000))]
+        path = write_pcm(t.sandbox.work / f"chord-{pitch}.wav", 48000, x, x)
+        sound = Sound(run(path=path, seconds=.5, drive=19, power=6, stage="stack",
+                          bias=23, sag=0, output=-12))
+        label = f"Stack {a * pitch} and {b * pitch} Hz"
+        t.under(label + " fold", residual(sound.channel(.3, .4), pitch), -73)
+        t.over(label + " level", sound.level(.3, .4), floor)
+
     hard = dict(stage="stack", drive=21, power=9, bias=0, output=-12)
     stiff = run(210, sag=0, **hard)
     soft = run(210, sag=100, **hard)

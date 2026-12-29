@@ -644,7 +644,7 @@ add_dependencies(engine.tests clap-host-fixtures clap-host-preset-fixture clap-h
                  ${PRODUCT_SLUG}-bridge)
 if(SUPPLE_BUILD_PLUGINS)
   add_dependencies(engine.tests plugin-player plugin-marram plugin-drumlin plugin-yarrow plugin-cirrus plugin-linden plugin-sundog
-                   plugin-eddy plugin-estuary plugin-scree script-export-kit)
+                   plugin-eddy plugin-estuary plugin-scree plugin-cornice script-export-kit)
 endif()
 target_compile_definitions(engine.tests PRIVATE FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>"
                            FIXTURE_PRESETS_PATH="$<TARGET_FILE:clap-host-preset-fixture>"

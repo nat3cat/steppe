@@ -8,6 +8,9 @@ TEST_CASE("Spectral Trail with one band is a pure hop-quantised delay at any sam
         const int hop = window / 4;
         const int extra = hop * static_cast<int>(std::round(sr * 0.025 / hop));
         ModuleHarness h(stock("blur"), sr);
+        CHECK(h.outputLatency("out") == window - 1);
+        CHECK(h.outputLatency("dry") == window - 1);
+        CHECK(h.outputLatency("age") == 0);
         h.set("bands", 1);
         h.set("feedback", 0);
         h.set("time", 25);

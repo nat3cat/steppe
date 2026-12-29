@@ -31,18 +31,18 @@ class Take:
 def takes(library):
     folder = library / "Percussion"
 
-    # point, span, pressure, speed, motion, grain, colour, flex, stroke, catch, lift
+    # point, span, pressure, speed, motion, grain, colour, flex, stroke, ring, catch, lift
     bows = [
-        (42, 65, 40, 51, 57, 77, 66, 78, 2154, 2.4, 5.82),
-        (14, 51, 52, 48, 47, 88, 44, 32, 820, 22, 1.26),
-        (76.7, 86, 55, 64, 81, 100, 67, 25, 2252, 1.5, 5.8),
-        (53, 78, 59, 63, 37, 100, 96, 21, 1403, 16, 4.61),
+        (53.3, 73.5, 45, 97.8, 24.1, 79.9, 65.1, 90.8, 1443, 105.1, 2.4, 5.82),
+        (21, 30, 31.2, 62.7, 4.6, 83.7, 29.8, 14.8, 447, 107.2, 22, 1.26),
+        (76, 73.4, 58.6, 64.7, 5.5, 98.7, 74, 17.2, 3744, 87, 1.5, 5.8),
+        (55.6, 66.3, 52.8, 92.9, 5.8, 100, 100, 61.1, 2119, 101.5, 16, 4.61),
     ]
     rubs = [
-        (28, 58, 72, 41, 75, 93, 60, 42, 1280, 8, 1.52),
-        (87, 45, 55, 65, 37, 53, 75, 23, 1893, 13, 1.93),
-        (35, 52, 64, 62, 67, 94, 84, 19, 2070, 5.8, 6.52),
-        (39, 32, 50, 76, 43, 75, 65, 61, 273, 6.3, 4.75),
+        (26.8, 83.3, 82.3, 92.9, 45.8, 54.9, 65.3, 68.8, 1864, 117.1, 6.4, 1.38),
+        (93.4, 54.2, 35.5, 52.5, 30.6, 37.6, 88.6, 23.1, 1523, 97.7, 8.1, 1.8),
+        (37.7, 100, 36.5, 42.5, 90.6, 32.3, 86.7, 27.2, 2513, 129.4, 5.8, 6.52),
+        (39.5, 11.9, 35.6, 83.8, 40.5, 61.4, 48.5, 62.7, 293, 122, 11.8, 4.03),
     ]
     for gesture, rows, surface, tool, file, decay in (
         ("bow", bows, "cymbal", "bow", "susCymb1-bow-{}.wav",
@@ -50,10 +50,12 @@ def takes(library):
         ("rub", rubs, "skin", "rubber", "bassdrum_rub{}_v1.wav",
          [(1.66, 3.5), (2.22, 5.8), (7.42, 9.4), (4.82, 6.6)]),
     ):
-        for i, (point, span, load, speed, motion, grain, colour, flex, stroke, catch, hold) in enumerate(rows):
+        for i, row in enumerate(rows):
+            point, span, load, speed, motion, grain, colour, flex, stroke, ring, catch, hold = row
             patch = dict(surface=surface, tool=tool, pitch="natural", point=point, ribbon=span,
                          pressure=load, speed=speed, motion=motion, grain=grain, colour=colour,
-                         flex=flex, stroke=stroke, damping=catch)
+                         flex=flex, stroke=stroke, ring=ring, damping=catch,
+                         width=65 if tool == "bow" else 25)
             yield Take(f"{gesture}-{i+1}", folder / file.format(i+1), .91, patch, hold, *decay[i])
 
     def patch(surface, tool, point, pressure, grain, colour, flex, ring, damping, **other):
@@ -77,8 +79,8 @@ def takes(library):
         yield Take("scrape-gong", folder / f"gongscrape_{layer}.wav", velocity,
                    scrape, .53, .56, 4.31)
 
-    cymbal = patch("cymbal", "scraper", 38, 75, 81, 98, 34, 119, 2.2,
-                   ribbon=43, speed=45, motion=52, stroke=409)
+    cymbal = patch("cymbal", "scraper", 37.4, 80.8, 85.8, 100, 33.4, 111.7, 2.2,
+                   ribbon=35.2, speed=35.9, motion=55.9, stroke=447)
     steel = patch("ring", "mallet", 35, 75, 85, 44, 33, 104, 8)
     for i in (1, 2):
         yield Take("scrape-cymbal", folder / f"susCymb1-scrape{i}_v1.wav", .91,

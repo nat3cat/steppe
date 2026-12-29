@@ -107,6 +107,7 @@ void restartRack(RackNode& r) SUPPLE_RT {
         // render's, whatever the modules played. The feedback cables' last
         // samples are the schedule's, not a module's.
         for (rack::Instance* in : r.instances) in->restart();
+        for (AlignBinding& b : r.aligns) b.state.clear();
         if (r.schedule) r.schedule->restart();
         r.resetModules = false;
     }
@@ -195,6 +196,7 @@ void attachModules(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
         }
         r.modOuts[k]->bind(buffers);
     }
+    for (AlignBinding& b : r.aligns) b.module->bind(&b.state);
 }
 
 // Sends into the In modules, each through its compensation delay.
@@ -462,6 +464,7 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
     mixInputs(p, n, song, frames);
     feedNotes(p, n, pos, frames, transport.playing, cut);
     runSchedule(p, n, pos, frames, transport.playing);
+    for (AlignBinding& b : r.aligns) b.module->unbind();
     for (const PluginBinding& b : r.plugins)
         if (b.module->failed) return false;
     for (std::size_t ei : n.out) {

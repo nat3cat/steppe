@@ -26,8 +26,8 @@ void top(Canvas& g) const {
     const Array<const char*, 3> place = {"Stereo", "Mid", "Side"};
     const Array<const char*, 3> menu = {"Mix", "Change", "Dry"};
     for (int i = 0; i < 3; ++i) {
-        band(g, 368 + 87 * i, 13, 87, 38, place[i], target.index() == i, 0xeac6a2);
-        band(g, 678 + 89 * i, 13, 89, 38, menu[i], listen.index() == i, i ? 0xff9962 : 0xaed7c6);
+        band(g, 368 + 87 * i, 13, 87, 38, place[i], target.index() == i, 0xdfb394);
+        band(g, 678 + 89 * i, 13, 89, 38, menu[i], listen.index() == i, i ? 0xff9962 : 0x91cbb7);
     }
 }
 void amount(Canvas& g, int i, double at, int ink) const {
@@ -134,14 +134,14 @@ void foot(Canvas& g) const {
     caption(g, "OVERSAMPLING", 21, 563, 11.5, 0xc4aba0, TextAlign::Left);
     const Array<const char*, 4> rates = {"Off", "2x", "4x", "8x"};
     for (int i = 0; i < 4; ++i)
-        band(g, 146 + 53 * i, 543, 53, 39, rates[i], quality.index() == i, i ? 0xff9b65 : 0xdac0a9);
-    band(g, 371, 543, 109, 39, "DC block", dc.on(), 0xaed7c6);
+        band(g, 146 + 53 * i, 543, 53, 39, rates[i], quality.index() == i, i ? 0xff9b65 : 0xd4b299);
+    band(g, 371, 543, 109, 39, "DC block", dc.on(), 0x91cbb7);
     caption(g, "RETURN", 507, 549, 11.4, 0xbda79c, TextAlign::Left);
     digits(g, format("+%.1f dB", calibration.get()), 507, 572, 13.8, 0xfec997, TextAlign::Left);
     fader(g, 11);
     g.fillStyle(0x1a161a);
     g.fillRect(0, 593, 964, 45);
-    digits(g, format("PDC  %d", latencyFrames.get()), 782, 616, 12.5, 0xd6c3b9, TextAlign::Right);
+    digits(g, format("PDC  %d smp", kDelay), 782, 616, 12.5, 0xd6c3b9, TextAlign::Right);
     digits(g, peak.value() < -119 ? "OUT    — dB" : format("OUT %+.1f dB", peak.value()), 944, 616,
            13.5, peak.value() > 0 ? 0xff8565 : 0xaed7c6, TextAlign::Right);
     const int i = grab ? grab : under();
@@ -164,7 +164,7 @@ void foot(Canvas& g) const {
         : over(19, 64, 449, 457)
             ? "Rise and Fall show pressure at the springs. Dots include filtering and Trim."
         : over(146, 543, 212, 39)
-            ? "Off runs at project rate. Higher rates add filtering and latency."
+            ? "Off runs at project rate. Higher rates use more CPU. All rates cost one sample."
             : "Click a value to type   /   Shift fine   /   Double-click resets   /   G for Drive  "
               " /   E for Change";
     g.font(12.4);

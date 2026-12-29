@@ -8,6 +8,7 @@
 // Schedule::process. Plugin modules are the engine's (they need its plugin hosting).
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <limits>
@@ -15,6 +16,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include "supple/base/rt.h"
 #include "supple/rack/instance.h"
@@ -28,6 +30,9 @@ inline constexpr std::string_view kNotesOut = "com.suppleaudio.rack.notes-out";
 inline constexpr std::string_view kTransport = "com.suppleaudio.rack.transport";
 inline constexpr std::string_view kModOut = "com.suppleaudio.rack.mod-out";
 inline constexpr int kModOutInputs = 16;
+inline constexpr std::string_view kAlign = "com.suppleaudio.rack.align";
+inline constexpr int kAlignLanes = 4;
+inline constexpr std::int64_t kMaxAlignDelay = 1048576;
 
 // Their types, described (each made once).
 std::shared_ptr<const ModuleType> outType();
@@ -36,6 +41,7 @@ std::shared_ptr<const ModuleType> notesType();
 std::shared_ptr<const ModuleType> notesOutType();
 std::shared_ptr<const ModuleType> transportType();
 std::shared_ptr<const ModuleType> modOutType();
+std::shared_ptr<const ModuleType> alignType();
 // Their instances (main thread).
 std::unique_ptr<Instance> make(std::shared_ptr<const ModuleType> type,
                                const Instance::Setup& setup);
@@ -235,6 +241,56 @@ class ModOut final : public HostModule {
   private:
     Buffers values_{};
     std::array<double, kModOutInputs> held_{};
+};
+
+// Align: four independent paired lanes (in_1..4 -> out_1..4). The host
+// sets each lane's delay to match the slowest forward-connected upstream
+// arrival; lanes pass audio or control signals (1..16 channels) verbatim.
+class Align final : public HostModule {
+  public:
+    struct Lane {
+        std::int64_t delay = 0;
+        std::size_t write = 0;
+        std::size_t priming = 0;
+        int gridWidth = 0;
+        std::vector<double> samples;  // one frame of up to kChannels per slot
+        std::vector<std::uint8_t> widths;
+
+        void init(std::int64_t d) {
+            delay = std::clamp<std::int64_t>(d, 0, kMaxAlignDelay);
+            samples.resize(static_cast<std::size_t>(delay) * kChannels);
+            widths.resize(static_cast<std::size_t>(delay));
+            clear();
+        }
+        void clear() SUPPLE_RT {
+            // A seek invalidates all slots without touching a potentially long line.
+            write = 0;
+            priming = static_cast<std::size_t>(delay);
+            gridWidth = 0;
+        }
+    };
+    struct State {
+        std::array<Lane, kAlignLanes> lanes{};
+        void init(const std::array<std::int64_t, kAlignLanes>& delays) {
+            for (int k = 0; k < kAlignLanes; ++k)
+                lanes[static_cast<std::size_t>(k)].init(delays[static_cast<std::size_t>(k)]);
+        }
+        void clear() SUPPLE_RT {
+            for (Lane& lane : lanes) lane.clear();
+        }
+    };
+
+    // Standalone configuration (without a host Plan). Main thread.
+    void configure(const std::array<std::int64_t, kAlignLanes>& delays) { owned_.init(delays); }
+    // Plan-owned delay buffers bound for the duration of a block. Audio thread.
+    void bind(State* state) SUPPLE_RT { state_ = state ? state : &owned_; }
+    void unbind() SUPPLE_RT { state_ = &owned_; }
+    void restart(Instance& instance) SUPPLE_RT override;
+    void process(const HostContext& ctx) SUPPLE_RT override;
+
+  private:
+    State owned_;
+    State* state_ = &owned_;
 };
 
 // Transport: the timeline as gates, clocks and phases.

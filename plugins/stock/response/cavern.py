@@ -325,4 +325,3 @@ def check(t):
     diffuse(t)
     capture(t)
     music(t)
-    editor(t)

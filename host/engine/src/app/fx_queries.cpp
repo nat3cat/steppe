@@ -272,7 +272,7 @@ Result<std::uint32_t> FxQueries::latencySamples(Id id, const model::FxInstance& 
     // A running instance already knows the plan's rate and block. Otherwise
     // activate a throwaway instance at the project rate: a plugin reports its
     // latency in samples, so a rate is needed even when nothing is playing.
-    if (compensated && fx.offline) return 0;
+    if (compensated && (fx.offline || fx.pdc == model::PdcMode::Ignore)) return 0;
     const int os =
         compensated && (fx.oversampling == 2 || fx.oversampling == 4 || fx.oversampling == 8)
             ? fx.oversampling

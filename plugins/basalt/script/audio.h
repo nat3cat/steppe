@@ -4,25 +4,32 @@
 struct Channel {
     Amplifier amp;
     Motor speaker;
-    SampleDelay dry;
+    double next = 0.;
     Radiation cone;
     Microphone a, b;
     double first = 0., second = 0., x = 0., head = 0.;
 
-    void prepare(int f, double sr) {
-        amp.prepare(f);
-        dry.prepare(amp.converter.latency() + max(1, idiv(4, f)));
-        cone.prepare(sr);
+    void prepare(double sr) {
         a.prepare(sr);
         b.prepare(sr);
     }
-    void load(double sample) {
-        const double v = isFinite(sample) ? sample : 0.;
-        amp.converter.up(clamp(v, -128., 128.));
-        x = dry.step(v);
+    // While the inputs agree, both cabinets hear the same loudspeaker.
+    // Keep both histories current so the first stereo sample only needs
+    // the small circuit and filter states.
+    void split(const Channel& mono) {
+        amp = mono.amp;
+        speaker = mono.speaker;
+        a = mono.a;
+        b = mono.b;
+        next = mono.next;
+    }
+    void load(double sample, const Circuit& p) {
+        x = next;
+        next = sample;
+        if (p.on > 0.) amp.lead.load(clamp(x, -128., 128.), clamp(next, -128., 128.), p);
     }
     void capture(const Circuit& p, const Driver& model, const Scene& s) {
-        head = lerp(x, amp.converter.down(), p.on);
+        head = p.on == 1. ? amp.out : lerp(x, amp.out, p.on);
         speaker.run(clamp(head, -128., 128.), model);
         cone.write(speaker);
         first = a.take(cone, s.shot[s.current].a, s.shot[1 - s.current].a, s.mix);
@@ -36,35 +43,40 @@ Rails rails;
 Driver model;
 Scene stageView;
 GainCache level;
-int factor = 1, stride = 0;
+int factor = 0, stride = 0;
 double click = 0., flip = 1., top = 0., drop = 0., slow = 0.;
-bool first = true;
+bool first = true, common = true;
+double inverse = 1.;
 Array<double, 5> tap;
 int listening = -1, fadeFrames = 1, toGo = 0;
 int hold = 0, hang = 0, marker = 0;
-Shared<int> delay, pointerAt;
+Shared<int> pointerAt;
 Shared<double> srView;
 SharedArray<float, 512> travel, fromA, fromB;
 
 void prepare() {
-    const Array<int, 4> times = {1, 2, 4, 8};
-    factor = times[quality.index()];
     const double sr = sampleRate();
     srView.set(sr);
-    l.prepare(factor, sr);
-    r.prepare(factor, sr);
-    circuit.prepare(sr * factor);
-    const int frames = l.amp.converter.latency() + max(1, idiv(4, factor));
-    setLatency(frames);
-    delay.set(frames);
-    stageView.prepare(sr, l.cone.size);
+    l.prepare(sr);
+    r.prepare(sr);
+    setLatency(kDelay);
+    stageView.prepare(sr);
     fadeFrames = max(1, roundToInt(.005 * sr));
     click = 1. / fadeFrames;
     drop = dbToGain(-24. / sr);
     hang = roundToInt(.31 * sr);
 }
 
-void update() { setTail(ceilToInt(.9 * sampleRate())); }
+void update() {
+    const Array<int, 4> times = {1, 2, 4, 8};
+    const int steps = times[quality.index()];
+    if (steps != factor) {
+        factor = steps;
+        inverse = 1. / factor;
+        circuit.prepare(sampleRate(), factor);
+    }
+    setTail(ceilToInt(.9 * sampleRate()));
+}
 
 void point() {
     Aim x, y;
@@ -81,45 +93,81 @@ double route(const Channel& v, double b, double trim) const {
 
 // Fading all taps over the same remaining time keeps their weights
 // summing to one even if a third tap interrupts a crossfade.
-void monitor() {
-    if (listen.index() != listening) {
+void monitor(int tapIndex) {
+    if (tapIndex != listening) {
         toGo = first ? 1 : fadeFrames;
-        listening = listen.index();
+        listening = tapIndex;
     }
     if (toGo <= 0) return;
     const double u = 1. / toGo;
     for (int j = 0; j < 5; ++j) tap[j] += u * ((j == listening ? 1. : 0.) - tap[j]);
     --toGo;
 }
+// Drop a disconnected stage's capacitors at the end of the fade.
+// A later switch must not bring back a charge from minutes ago.
+void switchHead(int kind, double step) {
+    const double was = circuit.on, twin = circuit.two, stack = circuit.three;
+    circuit.select(kind, step);
+    if (was > 0. && circuit.on == 0.) {
+        Amplifier cold;
+        l.amp = cold;
+        r.amp = cold;
+    } else {
+        const bool offTwo = twin > 0. && circuit.two == 0.;
+        const bool offThree = stack > 0. && circuit.three == 0.;
+        if (offTwo || offThree) {
+            l.amp.disconnect(offTwo, offThree);
+            r.amp.disconnect(offTwo, offThree);
+        }
+    }
+}
+
+double clean(double x) const { return isFinite(x) ? x : 0.; }
+
 void process(Block& io) {
     const bool stereo = io.channels > 1;
     const double sr = sampleRate();
+    const int kind = stage.index(), box = cone.index(), tapIndex = listen.index();
     for (int i = 0; i < io.frames; ++i) {
         const double step = first ? 1. : click;
-        circuit.select(stage.index(), step);
+        switchHead(kind, step);
         circuit.tune(drive.at(i), cut.at(i), bias.at(i), bass.at(i), mid.at(i), centre.at(i),
                      treble.at(i), power.at(i), sag.at(i));
-        model.tune(cone.index(), brake.at(i), edge.at(i), breakup.at(i), sr);
+        model.tune(box, brake.at(i), edge.at(i), breakup.at(i), sr);
         if (stride == 0) point();
         stride = (stride + 1) & 15;
-        l.load(io[0][i]);
-        r.load(stereo ? io[1][i] : io[0][i]);
-        for (int j = 0; j < factor; ++j) {
-            const double rail = rails.voltage(circuit);
-            l.amp.run(j, circuit, rail);
-            r.amp.run(j, circuit, rail);
-            rails.draw(l.amp.current, r.amp.current, circuit);
+        const double x = clean(io[0][i]);
+        const double y = stereo ? clean(io[1][i]) : x;
+        if (common && x != y) {
+            r.split(l);
+            common = false;
         }
+        l.load(x, circuit);
+        if (!common) r.load(y, circuit);
+        if (circuit.on > 0.) {
+            for (int j = 0; j < factor; ++j) {
+                const double rail = rails.voltage(circuit);
+                l.amp.step(j, factor, inverse, circuit, rail);
+                if (!common) r.amp.step(j, factor, inverse, circuit, rail);
+                rails.draw(l.amp.current, common ? l.amp.current : r.amp.current, circuit);
+            }
+        } else
+            rails.draw(0., 0., circuit);
         stageView.advance();
         l.capture(circuit, model, stageView);
-        r.capture(circuit, model, stageView);
-        monitor();
+        if (!common)
+            r.capture(circuit, model, stageView);
+        else if (stereo)
+            r.cone.write(l.speaker);
+        monitor(tapIndex);
         flip = 2. * circuit.move(.5 * (flip + 1.), !invert.on(), step) - 1.;
         first = false;
         const double blendB = balance.at(i);
         const double pan = stereo ? spread.at(i) * min(blendB, 1. - blendB) : 0.;
         const double trim = level.get(output.at(i));
-        const double a = route(l, blendB - pan, trim), b = route(r, blendB + pan, trim);
+        const double a = route(l, blendB - pan, trim);
+        const double b =
+            common ? (pan == 0. ? a : route(l, blendB + pan, trim)) : route(r, blendB + pan, trim);
         io[0][i] = a;
         if (stereo) io[1][i] = b;
         const double maxSample = max(abs(a), abs(b));

@@ -4594,3 +4594,666 @@ TEST_CASE("reused buffers: a steady compile allocates none") {
     CHECK(engine.buffersReused() > reused);
     engine.stop();
 }
+
+namespace {
+
+struct ImpulseFixture {
+    std::filesystem::path dir;
+    std::filesystem::path path;
+    explicit ImpulseFixture(const char* prefix) : dir(supple::test::uniqueTempDir(prefix)) {
+        std::filesystem::create_directories(dir);
+        audio::AudioData audio;
+        audio.sampleRate = 48000;
+        audio.channels.assign(2, std::vector<float>(8192));
+        for (auto at : {17, 479, 480, 2027, 4095})
+            audio.channels[0][at] = audio.channels[1][at] = 0.25f;
+        path = dir / "impulses.wav";
+        REQUIRE(audio::writeWav(path, audio));
+    }
+    ~ImpulseFixture() { std::filesystem::remove_all(dir); }
+
+    Id addItem(model::EditTxn& t, Id track) const {
+        const auto mediaId = t.create(model::MediaSource{path.string(), "", "wav", 48000, 2, 8192});
+        model::Take take;
+        take.source = mediaId;
+        const auto tk = t.create(take);
+        model::Item item;
+        item.track = track;
+        item.length = 8192. / 24000.;
+        item.takes = {tk};
+        item.activeTake = tk;
+        return t.create(item);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("racks: independent Outs need only their downstream compensation" *
+          doctest::description("rt")) {
+    // 64-sample Out A -> empty Track A, 0-sample Out B -> 128-sample chain on Track B.
+    // Total output latency must be 128, not 64 + 128 = 192, and both tracks align with reference.
+    const ImpulseFixture impulses("rack-no-pad-");
+    model::Project project;
+    project.setConsole9(false);
+    model::EditTxn t(model::Session::create(project), 1);
+    const Id source = addChannel(t), trackA = addChannel(t), trackB = addChannel(t),
+             reference = addChannel(t);
+    impulses.addItem(t, source);
+    t.modify<model::Track>(source, [](auto& tr) { tr.mute = true; });
+    addFx(t, trackB, "com.suppleaudio.test.gain", true);
+    addFx(t, trackB, "com.suppleaudio.test.gain", true);
+    const Id rack = t.create(model::Rack{trackA, "Split"});
+    const Id in = addModule(t, rack, model::kInModule);
+    const Id delayed = addPlugin(
+        t, rack, "com.suppleaudio.test.gain",
+        *json::parse(R"({"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}})"));
+    const Id outA = addModule(t, rack, model::kOutModule);
+    const Id outB = addModule(t, rack, model::kOutModule);
+    cable(t, in, "l", delayed, "in_l");
+    cable(t, delayed, "out_l", outA, "l");
+    cable(t, in, "l", outB, "l");
+    listen(t, outA, trackA);
+    listen(t, outB, trackB);
+    model::Route send;
+    send.from.track = source;
+    send.to.module = in;
+    send.tap = model::Tap::PreFader;
+    t.create(send);
+    const Id refRack = t.create(model::Rack{reference, "Ref"});
+    const Id refIn = addModule(t, refRack, model::kInModule);
+    const Id refOut = addModule(t, refRack, model::kOutModule);
+    cable(t, refIn, "l", refOut, "l");
+    listen(t, refOut, reference);
+    send.to.module = refIn;
+    t.create(send);
+    const auto s = commit(t);
+    {
+        auto pool = makePool();
+        MediaCache media;
+        auto plan = requireValue(supple::engine::detail::compile(s, pool, 0, 128));
+        plan.media = &media;
+        REQUIRE(supple::engine::detail::prepare(plan, s));
+        CHECK(plan.outputLatency == 128);
+    }
+    const auto ref = renderLeft(s, 0.15, 512, reference);
+    REQUIRE(*std::max_element(ref.begin(), ref.end()) > 0.02f);
+    CHECK(renderLeft(s, 0.15, 37, trackA) == ref);
+    CHECK(renderLeft(s, 0.15, 37, trackB) == ref);
+    const auto offline = renderLeft(s, 0.15, 37);
+    for (const EngineOptions& options : rackExecutors(2)) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 37}, {.captureFrames = 12288});
+        REQUIRE(engine.load(s));
+        CHECK(engine.outputLatency() == 128);
+        engine.play();
+        runBlocks(engine, backend, options.anticipative, 320, 37);
+        engine.stop();
+        CHECK(engine.processErrors() == 0);
+        const auto& cap = backend.capture().channels[0];
+        const auto L = engine.outputLatency();
+        REQUIRE(cap.size() >= L + offline.size());
+        CHECK(std::equal(offline.begin(), offline.end(), cap.begin() + L));
+    }
+}
+
+TEST_CASE("racks: hosted Ignore PDC removes external compensation while keeping wet/dry aligned" *
+          doctest::description("rt")) {
+    const ImpulseFixture impulses("rack-pdc-ignore-");
+    model::Project project;
+    project.setConsole9(false);
+    model::EditTxn t(model::Session::create(project), 1);
+    const Id source = addChannel(t), target = addChannel(t), reference = addChannel(t);
+    impulses.addItem(t, source);
+    t.modify<model::Track>(source, [](auto& tr) { tr.mute = true; });
+    const Id rack = t.create(model::Rack{target, "Ignore"});
+    const Id in = addModule(t, rack, model::kInModule);
+    const Id plugin = addPlugin(
+        t, rack, "com.suppleaudio.test.gain",
+        *json::parse(R"({"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}})"));
+    const Id fxId = *t.preview().modules.find(plugin)->fx;
+    t.modify<model::FxInstance>(fxId, [](auto& fx) {
+        fx.pdc = model::PdcMode::Ignore;
+        fx.wet = 50.0;
+    });
+    const Id out = addModule(t, rack, model::kOutModule);
+    cable(t, in, "l", plugin, "in_l");
+    cable(t, plugin, "out_l", out, "l");
+    listen(t, out, target);
+    model::Route send;
+    send.from.track = source;
+    send.to.module = in;
+    send.tap = model::Tap::PreFader;
+    t.create(send);
+    const Id refRack = t.create(model::Rack{reference, "Ref"});
+    const Id refIn = addModule(t, refRack, model::kInModule);
+    const Id refOut = addModule(t, refRack, model::kOutModule);
+    cable(t, refIn, "l", refOut, "l");
+    listen(t, refOut, reference);
+    send.to.module = refIn;
+    t.create(send);
+    const auto ignored = commit(t);
+    {
+        auto pool = makePool();
+        MediaCache media;
+        auto plan = requireValue(supple::engine::detail::compile(ignored, pool, 0, 128));
+        plan.media = &media;
+        REQUIRE(supple::engine::detail::prepare(plan, ignored));
+        CHECK(plan.outputLatency == 0);
+        for (const auto& node : plan.nodes)
+            if (node.rack && node.rack->rack == rack) {
+                CHECK(node.latChain == 0);
+                CHECK(node.rack->outLatencies == std::vector<std::int64_t>{0});
+                CHECK(node.rack->latencyInfo.moduleRawLatencies.at(plugin) == 64);
+                CHECK_FALSE(node.rack->latencyInfo.moduleLatencies.contains(plugin));
+            }
+    }
+    const auto ref = renderLeft(ignored, 0.15, 128, reference);
+    const auto heard = renderLeft(ignored, 0.15, 128, target);
+    // Uncompensated: impulses arrive 64 samples late, and the 50% dry mix stays aligned with wet.
+    for (std::size_t i = 0; i + 64 < ref.size(); ++i)
+        CHECK(double(heard[i + 64]) == doctest::Approx(double(ref[i])).epsilon(1e-5));
+    // Toggling Ignore -> Normal recompiles and restores 64-sample PDC.
+    model::EditTxn restore(ignored, 2);
+    restore.modify<model::FxInstance>(fxId, [](auto& fx) { fx.pdc = model::PdcMode::Compensate; });
+    const auto normal = commit(restore);
+    auto [pool, media, backend, engine] =
+        ManualRig({.anticipative = false, .workers = 0}, {.sampleRate = 48000, .blockSize = 128});
+    REQUIRE(engine.load(ignored));
+    CHECK(engine.outputLatency() == 0);
+    const auto gen = engine.planGeneration();
+    REQUIRE(engine.load(normal));
+    CHECK(engine.planGeneration() == gen + 1);
+    CHECK(engine.outputLatency() == 64);
+    engine.stop();
+}
+
+TEST_CASE("racks: parameter modulation cables do not delay dry audio paths") {
+    const ImpulseFixture impulses("rack-param-mod-pdc-");
+    for (const bool fxTarget : {false, true}) {
+        CAPTURE(fxTarget);
+        model::Project project;
+        project.setConsole9(false);
+        model::EditTxn t(model::Session::create(project), 1);
+        const Id source = addChannel(t), target = addChannel(t), reference = addChannel(t);
+        impulses.addItem(t, source);
+        t.modify<model::Track>(source, [](auto& tr) { tr.mute = true; });
+        const Id rack = t.create(model::Rack{target, "ParamMod"});
+        const Id in = addModule(t, rack, model::kInModule);
+        const Id latent = addPlugin(
+            t, rack, "com.suppleaudio.test.gain",
+            *json::parse(
+                R"({"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}})"));
+        const Id follower = addModule(t, rack, "com.suppleaudio.rack.follower");
+        const Id out = addModule(t, rack, model::kOutModule);
+        cable(t, in, "l", latent, "in_l");
+        cable(t, latent, "out_l", follower, "in");
+        if (fxTarget) {
+            const Id dryPlugin = addPlugin(
+                t, rack, "com.suppleaudio.test.gain",
+                *json::parse(R"({"schema":"supple.test-gain-patch/1.0","params":{"gain":0}})"));
+            const Id dryFx = *t.preview().modules.find(dryPlugin)->fx;
+            cable(t, in, "l", dryPlugin, "in_l");
+            cable(t, dryPlugin, "out_l", out, "l");
+            cable(t, follower, "envelope", dryFx, "gain", 0.0);
+        } else {
+            const Id vca = addModule(t, rack, "com.suppleaudio.rack.vca");
+            cable(t, in, "l", vca, "in");
+            cable(t, vca, "out", out, "l");
+            cable(t, follower, "envelope", vca, "level", 0.0);
+        }
+        listen(t, out, target);
+        model::Route send;
+        send.from.track = source;
+        send.to.module = in;
+        send.tap = model::Tap::PreFader;
+        t.create(send);
+        const Id refRack = t.create(model::Rack{reference, "Ref"});
+        const Id refIn = addModule(t, refRack, model::kInModule);
+        const Id refOut = addModule(t, refRack, model::kOutModule);
+        cable(t, refIn, "l", refOut, "l");
+        listen(t, refOut, reference);
+        send.to.module = refIn;
+        t.create(send);
+        const auto s = commit(t);
+        {
+            auto pool = makePool();
+            MediaCache media;
+            auto plan = requireValue(supple::engine::detail::compile(s, pool, 0, 128));
+            plan.media = &media;
+            REQUIRE(supple::engine::detail::prepare(plan, s));
+            CHECK(plan.outputLatency == 0);
+            for (const auto& node : plan.nodes)
+                if (node.rack && node.rack->rack == rack) CHECK(node.latChain == 0);
+        }
+        const auto ref = renderLeft(s, 0.15, 128, reference);
+        const auto heard = renderLeft(s, 0.15, 128, target);
+        REQUIRE(*std::max_element(ref.begin(), ref.end()) > 0.02f);
+        CHECK(heard == ref);
+    }
+}
+
+TEST_CASE("racks: downstream hosted plugin automation aligns with upstream rack latency" *
+          doctest::description("rt")) {
+    // Transport `playing` (constant 1) -> Latent Plugin A (64) -> Plain Plugin B (gain
+    // automated with a step from -60 dB to 0 dB at 0.25 s = sample 12000) -> Out -> Track A.
+    // Reference: Transport `playing` -> Out -> Track B -> Plain Plugin (same automation).
+    model::Project project;
+    project.setConsole9(false);
+    model::EditTxn t(model::Session::create(project), 1);
+    const Id trackA = addChannel(t), trackB = addChannel(t);
+    const Id rack = t.create(model::Rack{trackA, "Series"});
+    const Id transport = addModule(t, rack, "com.suppleaudio.rack.transport");
+    const Id first = addPlugin(
+        t, rack, "com.suppleaudio.test.gain",
+        *json::parse(R"({"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}})"));
+    const Id second =
+        addPlugin(t, rack, "com.suppleaudio.test.gain",
+                  *json::parse(R"({"schema":"supple.test-gain-patch/1.0","params":{"gain":-60}})"));
+    const Id secondFx = *t.preview().modules.find(second)->fx;
+    const Id outA = addModule(t, rack, model::kOutModule);
+    const Id outB = addModule(t, rack, model::kOutModule);
+    cable(t, transport, "playing", first, "in_l");
+    cable(t, first, "out_l", second, "in_l");
+    cable(t, second, "out_l", outA, "l");
+    cable(t, transport, "playing", outB, "l");
+    listen(t, outA, trackA);
+    listen(t, outB, trackB);
+    const Id refFx = addFx(t, trackB, "com.suppleaudio.test.gain", false);
+    t.modify<model::FxInstance>(refFx, [](auto& fx) {
+        fx.patch = *json::parse(R"({"schema":"supple.test-gain-patch/1.0","params":{"gain":-60}})");
+    });
+    for (Id targetFx : {secondFx, refFx}) {
+        model::Envelope env;
+        env.target = {targetFx, "gain"};
+        env.timebase = model::Timebase::Time;
+        env.points = {{0.0, -60.0, model::PointShape::Square}, {0.25, 0.0}};
+        t.create(env);
+    }
+    const auto s = commit(t);
+    const auto gotA = renderLeft(s, 0.5, 96, trackA);
+    const auto gotB = renderLeft(s, 0.5, 96, trackB);
+    auto firstHigh = [](const std::vector<float>& v) {
+        for (std::size_t i = 0; i < v.size(); ++i)
+            if (v[i] > 0.5f) return i;
+        return v.size();
+    };
+    const std::size_t stepA = firstHigh(gotA);
+    const std::size_t stepB = firstHigh(gotB);
+    REQUIRE(stepB == 12000);
+    CHECK(stepA == stepB);  // not 64 samples early
+    const auto offline = renderLeft(s, 0.5, 96);
+    for (const EngineOptions& options : rackExecutors(2)) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 96}, {.captureFrames = 32768});
+        REQUIRE(engine.load(s));
+        engine.play();
+        runBlocks(engine, backend, options.anticipative, 300, 96);
+        engine.stop();
+        CHECK(engine.processErrors() == 0);
+        const auto& cap = backend.capture().channels[0];
+        const auto L = engine.outputLatency();
+        REQUIRE(cap.size() >= L + offline.size());
+        CHECK(std::equal(offline.begin(), offline.end(), cap.begin() + L));
+    }
+}
+
+TEST_CASE("racks: stock spectral and imprint modules report per-output latency to mixer PDC" *
+          doctest::description("rt")) {
+    // At 48 kHz: Spectral Cut out/rest = 1023, share = 0; Spectral Trail out/dry = 1023, age = 0;
+    // Imprint out/dry = 128, busy/ready = 0. At 96 kHz: Spectral = 2047, Imprint = 256.
+    const ImpulseFixture impulses("rack-stock-pdc-");
+    for (const double sr : {44100.0, 48000.0, 96000.0}) {
+        CAPTURE(sr);
+        const std::int64_t spectralLag = sr <= 48000.0 ? 1023 : 2047;
+        const std::int64_t imprintLag = sr <= 48000.0 ? 128 : 256;
+        for (const auto& [type, port, expected] :
+             std::vector<std::tuple<const char*, const char*, std::int64_t>>{
+                 {"com.suppleaudio.rack.spectral", "out", spectralLag},
+                 {"com.suppleaudio.rack.spectral", "rest", spectralLag},
+                 {"com.suppleaudio.rack.spectral", "share", 0},
+                 {"com.suppleaudio.rack.blur", "dry", spectralLag},
+                 {"com.suppleaudio.rack.blur", "age", 0},
+                 {"com.suppleaudio.rack.imprint", "dry", imprintLag},
+                 {"com.suppleaudio.rack.imprint", "busy", 0}}) {
+            CAPTURE(type);
+            CAPTURE(port);
+            model::Project project;
+            project.sampleRate = sr;
+            project.setConsole9(false);
+            model::EditTxn t(model::Session::create(project), 1);
+            const Id source = addChannel(t), wet = addChannel(t), dry = addChannel(t);
+            impulses.addItem(t, source);
+            t.modify<model::Track>(source, [](auto& tr) { tr.mute = true; });
+            const Id rack = t.create(model::Rack{wet, "StockPdc"});
+            const Id in = addModule(t, rack, model::kInModule);
+            const Id mod = addModule(t, rack, type);
+            const Id outWet = addModule(t, rack, model::kOutModule);
+            const Id outDry = addModule(t, rack, model::kOutModule);
+            cable(t, in, "l", mod, "in");
+            cable(t, mod, port, outWet, "l");
+            cable(t, in, "l", outDry, "l");
+            listen(t, outWet, wet);
+            listen(t, outDry, dry);
+            model::Route send;
+            send.from.track = source;
+            send.to.module = in;
+            send.tap = model::Tap::PreFader;
+            t.create(send);
+            const auto s = commit(t);
+            auto pool = makePool();
+            MediaCache media;
+            auto plan = requireValue(supple::engine::detail::compile(s, pool, 0, 128, sr));
+            plan.media = &media;
+            REQUIRE(supple::engine::detail::prepare(plan, s));
+            CHECK(plan.outputLatency == expected);
+            for (const auto& node : plan.nodes)
+                if (node.rack && node.rack->rack == rack) {
+                    CHECK(node.latChain == expected);
+                    CHECK(node.rack->outLatencies == std::vector<std::int64_t>{expected, 0});
+                }
+        }
+    }
+    // Verify actual impulse alignment on Imprint (dry) + Spectral Cut (out + rest) offline & live.
+    model::Project project;
+    project.setConsole9(false);
+    model::EditTxn t(model::Session::create(project), 1);
+    const Id source = addChannel(t), imprintTrack = addChannel(t), spectralTrack = addChannel(t),
+             refTrack = addChannel(t);
+    impulses.addItem(t, source);
+    t.modify<model::Track>(source, [](auto& tr) { tr.mute = true; });
+    const Id rack = t.create(model::Rack{spectralTrack, "AlignedStock"});
+    const Id in = addModule(t, rack, model::kInModule);
+    const Id imprint = addModule(t, rack, "com.suppleaudio.rack.imprint");
+    const Id spectral = addModule(t, rack, "com.suppleaudio.rack.spectral");
+    const Id outImp = addModule(t, rack, model::kOutModule);
+    const Id outSpec = addModule(t, rack, model::kOutModule);
+    const Id outRef = addModule(t, rack, model::kOutModule);
+    cable(t, in, "l", imprint, "in");
+    cable(t, imprint, "dry", outImp, "l");
+    cable(t, in, "l", spectral, "in");
+    cable(t, spectral, "out", outSpec, "l");
+    cable(t, spectral, "rest", outSpec, "l");  // out + rest reconstructs delayed input
+    cable(t, in, "l", outRef, "l");
+    listen(t, outImp, imprintTrack);
+    listen(t, outSpec, spectralTrack);
+    listen(t, outRef, refTrack);
+    model::Route send;
+    send.from.track = source;
+    send.to.module = in;
+    send.tap = model::Tap::PreFader;
+    t.create(send);
+    const auto s = commit(t);
+    const auto ref = renderLeft(s, 0.15, 128, refTrack);
+    const auto imp = renderLeft(s, 0.15, 128, imprintTrack);
+    const auto spec = renderLeft(s, 0.15, 128, spectralTrack);
+    REQUIRE(*std::max_element(ref.begin(), ref.end()) > 0.02f);
+    for (std::size_t i = 0; i < ref.size(); ++i) {
+        CHECK(double(imp[i]) == doctest::Approx(double(ref[i])).epsilon(1e-5));
+        CHECK(double(spec[i]) == doctest::Approx(double(ref[i])).epsilon(1e-5));
+    }
+    const auto offline = renderLeft(s, 0.15, 96);
+    for (const EngineOptions& options : rackExecutors(2)) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 96}, {.captureFrames = 16384});
+        REQUIRE(engine.load(s));
+        CHECK(engine.outputLatency() == 1023);
+        engine.play();
+        runBlocks(engine, backend, options.anticipative, 140, 96);
+        engine.stop();
+        CHECK(engine.processErrors() == 0);
+        const auto& cap = backend.capture().channels[0];
+        const auto L = engine.outputLatency();
+        REQUIRE(cap.size() >= L + offline.size());
+        CHECK(std::equal(offline.begin(), offline.end(), cap.begin() + L));
+    }
+}
+
+TEST_CASE("racks: Align aligns parallel audio and control paths without altering ordinary cables" *
+          doctest::description("rt")) {
+    const ImpulseFixture impulses("rack-align-");
+    // 1. Without Align, dry + Imprint.dry summed into one Out arrive 128 samples apart (no
+    // auto-PDC).
+    //    With Align, dry (lane 1) is delayed by 128 to match Imprint.dry (lane 2)
+    //    sample-for-sample.
+    auto build = [&](bool useAlign, bool bypassAlign = false) {
+        model::Project project;
+        project.setConsole9(false);
+        model::EditTxn t(model::Session::create(project), 1);
+        const Id source = addChannel(t), target = addChannel(t), reference = addChannel(t);
+        impulses.addItem(t, source);
+        t.modify<model::Track>(source, [](auto& tr) { tr.mute = true; });
+        const Id rack = t.create(model::Rack{target, "AlignTest"});
+        const Id in = addModule(t, rack, model::kInModule);
+        const Id imprint = addModule(t, rack, "com.suppleaudio.rack.imprint");
+        const Id out = addModule(t, rack, model::kOutModule);
+        const Id outRef = addModule(t, rack, model::kOutModule);
+        cable(t, in, "l", imprint, "in");
+        if (useAlign) {
+            const Id align = addModule(t, rack, model::kAlignModule);
+            if (bypassAlign) t.modify<model::RackModule>(align, [](auto& m) { m.bypass = true; });
+            cable(t, in, "l", align, "in_1");
+            cable(t, imprint, "dry", align, "in_2");
+            // The aligned sum must be twice the reference at each impulse.
+            cable(t, align, "out_1", out, "l");
+            cable(t, align, "out_2", out, "l");
+        } else {
+            cable(t, in, "l", out, "l");
+            cable(t, imprint, "dry", out, "l");
+        }
+        cable(t, in, "l", outRef, "l");
+        listen(t, out, target);
+        listen(t, outRef, reference);
+        model::Route send;
+        send.from.track = source;
+        send.to.module = in;
+        send.tap = model::Tap::PreFader;
+        t.create(send);
+        return std::tuple{commit(t), target, reference, rack};
+    };
+
+    const auto [unaligned, uTarget, uRef, uRack] = build(false);
+    const auto uHeard = renderLeft(unaligned, 0.15, 128, uTarget);
+    const auto uExpected = renderLeft(unaligned, 0.15, 128, uRef);
+    // The mixer compensates Out by 128 samples, so the dry impulse arrives early.
+    CHECK(std::fabs(uHeard[479] - uExpected[479] * 2.0f) > 0.1f);
+
+    const auto [aligned, aTarget, aRef, aRack] = build(true);
+    const auto aHeard = renderLeft(aligned, 0.15, 96, aTarget);
+    const auto aExpected = renderLeft(aligned, 0.15, 96, aRef);
+    REQUIRE(*std::max_element(aExpected.begin(), aExpected.end()) > 0.02f);
+    for (std::size_t i = 0; i < aExpected.size(); ++i)
+        CHECK(double(aHeard[i]) == doctest::Approx(double(aExpected[i]) * 2.0).epsilon(1e-5));
+
+    // Bypassed Align applies 0 delay and matches the unaligned patch.
+    const auto [bypassed, bTarget, bRef, bRack] = build(true, true);
+    CHECK(renderLeft(bypassed, 0.15, 128, bTarget) == uHeard);
+
+    // The transport gate passes through two Aligns alongside Spectral Cut.
+    {
+        model::Project project;
+        project.setConsole9(false);
+        model::EditTxn t(model::Session::create(project), 1);
+        const Id ch = addChannel(t), gateCh = addChannel(t);
+        const Id rack = t.create(model::Rack{ch, "ControlAlign"});
+        const Id transport = addModule(t, rack, "com.suppleaudio.rack.transport");
+        const Id spectral = addModule(t, rack, "com.suppleaudio.rack.spectral");
+        const Id imprint = addModule(t, rack, "com.suppleaudio.rack.imprint");
+        const Id align1 = addModule(t, rack, model::kAlignModule);
+        const Id align2 = addModule(t, rack, model::kAlignModule);
+        const Id outSpec = addModule(t, rack, model::kOutModule);
+        const Id outGate = addModule(t, rack, model::kOutModule);
+        cable(t, transport, "playing", spectral, "in");
+        cable(t, transport, "playing", imprint, "in");
+        // Align 1: transport.playing (0) + imprint.dry (128) -> both out at 128.
+        cable(t, transport, "playing", align1, "in_1");
+        cable(t, imprint, "dry", align1, "in_2");
+        // Align 2: align1.out_1 (128) + spectral.out (1023) -> lane 1 delayed by 895, both at 1023.
+        cable(t, align1, "out_1", align2, "in_1");
+        cable(t, spectral, "out", align2, "in_2");
+        cable(t, align2, "out_1", outGate, "l");
+        cable(t, align2, "out_2", outSpec, "l");
+        listen(t, outSpec, ch);
+        listen(t, outGate, gateCh);
+        const auto s = commit(t);
+        auto pool = makePool();
+        MediaCache media;
+        auto plan = requireValue(supple::engine::detail::compile(s, pool, 0, 128));
+        plan.media = &media;
+        REQUIRE(supple::engine::detail::prepare(plan, s));
+        for (const auto& node : plan.nodes)
+            if (node.rack && node.rack->rack == rack) {
+                const auto& info = node.rack->latencyInfo;
+                CHECK(info.aligns.at(align1).applied == std::array<std::int64_t, 4>{128, 0, 0, 0});
+                CHECK(info.aligns.at(align2).applied == std::array<std::int64_t, 4>{895, 0, 0, 0});
+                CHECK(info.outputs.at(outGate) == 1023);
+                CHECK(info.outputs.at(outSpec) == 1023);
+            }
+    }
+
+    // RT-safe state carry across unrelated plan swaps in both executors.
+    const auto offline = renderLeft(aligned, 0.25, 128);
+    for (const EngineOptions& options : rackExecutors(2)) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        auto [pool, media, backend, engine] =
+            ManualRig(engine::test::patient(options), {.sampleRate = 48000, .blockSize = 128},
+                      {.captureFrames = 16384});
+        REQUIRE(engine.load(aligned));
+        CHECK(engine.outputLatency() == 128);
+        engine.play();
+        // At frame 2048 the impulse at 2027 is still in the delay line.
+        runBlocks(engine, backend, options.anticipative, 16, 128);
+        const auto gen = engine.planGeneration();
+        REQUIRE(engine.load(engine_fixture::recompiled(aligned)));
+        CHECK(engine.planGeneration() == gen + 1);
+        runBlocks(engine, backend, options.anticipative, 94, 128);
+        engine.stop();
+        CHECK(engine.processErrors() == 0);
+        const auto& cap = backend.capture().channels[0];
+        const auto L = engine.outputLatency();
+        REQUIRE(cap.size() >= L + offline.size());
+        CHECK(std::equal(offline.begin(), offline.end(), cap.begin() + L));
+    }
+}
+
+TEST_CASE("racks: Align adapts to dynamic upstream latency changes and stays safe in feedback" *
+          doctest::description("rt")) {
+    // Part A: dynamic plugin latency change (0 -> 64) updates Align from {0,0,0,0} to {64,0,0,0}.
+    {
+        model::Project project;
+        project.setConsole9(false);
+        model::EditTxn t(model::Session::create(project), 1);
+        const Id track = addChannel(t);
+        const Id rack = t.create(model::Rack{track, "DynamicAlign"});
+        const Id transport = addModule(t, rack, "com.suppleaudio.rack.transport");
+        const Id plugin = addPlugin(t, rack, "com.suppleaudio.test.gain");
+        const Id fxId = *t.preview().modules.find(plugin)->fx;
+        const Id align = addModule(t, rack, model::kAlignModule);
+        const Id out = addModule(t, rack, model::kOutModule);
+        cable(t, transport, "clock", align, "in_1");
+        cable(t, transport, "clock", plugin, "in_l");
+        cable(t, plugin, "out_l", align, "in_2");
+        cable(t, align, "out_1", out, "l");
+        cable(t, align, "out_2", out, "r");
+        listen(t, out, track);
+        const auto s = commit(t);
+        for (bool anticipative : {false, true}) {
+            CAPTURE(anticipative);
+            auto [pool, media, backend, engine] =
+                ManualRig(engine::test::patient({.anticipative = anticipative, .workers = 2}),
+                          {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 65536});
+            REQUIRE(engine.load(s));
+            engine.play();
+            auto step = [&] {
+                if (anticipative) REQUIRE(engine.awaitRendered(128));
+                backend.run(1);
+                engine.service();
+            };
+            for (int i = 0; i < 20; ++i) step();
+            auto info = engine.rackLatencies(rack, s.version);
+            REQUIRE(info);
+            CHECK(info->aligns.at(align).applied == std::array<std::int64_t, 4>{0, 0, 0, 0});
+            auto* inst = pool.find(fxId);
+            REQUIRE(inst);
+            const auto* ctrl = supple::test::gainControlOf(inst->raw());
+            REQUIRE(ctrl);
+            ctrl->latency(inst->raw(), true);
+            for (int i = 0; i < 160 && (inst->latency() != 64 || !inst->processing()); ++i) step();
+            REQUIRE(inst->latency() == 64);
+            for (int i = 0; i < 40; ++i) step();
+            info = engine.rackLatencies(rack, s.version);
+            REQUIRE(info);
+            CHECK(info->aligns.at(align).applied == std::array<std::int64_t, 4>{64, 0, 0, 0});
+            CHECK(engine.outputLatency() == 64);
+            // After settling, L (aligned dry) and R (64-sample plugin) match sample-for-sample.
+            const auto compareFrom = static_cast<std::size_t>(backend.cycles() * 128) + 4096;
+            for (int i = 0; i < 120; ++i) step();
+            engine.stop();
+            CHECK(engine.processErrors() == 0);
+            const auto& cap = backend.capture();
+            const auto end = static_cast<std::size_t>(backend.cycles() * 128);
+            REQUIRE(end > compareFrom);
+            CHECK(std::equal(cap.channels[0].begin() + compareFrom, cap.channels[0].begin() + end,
+                             cap.channels[1].begin() + compareFrom));
+            CHECK(*std::max_element(cap.channels[0].begin() + compareFrom,
+                                    cap.channels[0].begin() + end) > 0.1f);
+        }
+    }
+
+    // Part B: feedback loop through Align (Align.out_1 -> Imprint -> Align.in_2) stays safe,
+    // adds no spurious delay on feedback-only lane 2, and matches offline == realtime.
+    {
+        model::Project project;
+        project.setConsole9(false);
+        model::EditTxn t(model::Session::create(project), 1);
+        const Id track = addChannel(t);
+        const Id rack = t.create(model::Rack{track, "FeedbackAlign"});
+        const Id transport = addModule(t, rack, "com.suppleaudio.rack.transport");
+        const Id align = addModule(t, rack, model::kAlignModule);
+        const Id imprint = addModule(t, rack, "com.suppleaudio.rack.imprint");
+        const Id vca =
+            addModule(t, rack, "com.suppleaudio.rack.vca", *json::parse(R"({"level":-12})"));
+        const Id out = addModule(t, rack, model::kOutModule);
+        cable(t, transport, "beat_phase", align, "in_1");
+        cable(t, align, "out_1", imprint, "in");
+        cable(t, imprint, "dry", vca, "in");
+        cable(t, vca, "out", align, "in_2");  // feedback edge back into Align lane 2
+        cable(t, align, "out_1", out, "l");
+        cable(t, align, "out_2", out, "r");
+        listen(t, out, track);
+        const auto s = commit(t);
+        auto pool = makePool();
+        MediaCache media;
+        auto plan = requireValue(supple::engine::detail::compile(s, pool, 0, 128));
+        plan.media = &media;
+        REQUIRE(supple::engine::detail::prepare(plan, s));
+        for (const auto& node : plan.nodes)
+            if (node.rack && node.rack->rack == rack) {
+                const auto& al = node.rack->latencyInfo.aligns.at(align);
+                // Feedback-only lane 2 adds no delay; forward lane 1 has arrival 0.
+                CHECK(al.applied == std::array<std::int64_t, 4>{0, 0, 0, 0});
+                CHECK(al.connected[0]);
+                CHECK(al.connected[1]);
+                CHECK(al.forwardConnected[0]);
+                CHECK_FALSE(al.forwardConnected[1]);
+            }
+        const auto offline = renderLeft(s, 0.2, 64);
+        CHECK(
+            std::all_of(offline.begin(), offline.end(), [](float x) { return std::isfinite(x); }));
+        for (const EngineOptions& options : rackExecutors(0)) {
+            auto [p, m, backend, engine] = ManualRig(
+                options, {.sampleRate = 48000, .blockSize = 64}, {.captureFrames = 16384});
+            REQUIRE(engine.load(s));
+            engine.play();
+            runBlocks(engine, backend, options.anticipative, 180, 64);
+            engine.stop();
+            CHECK(engine.processErrors() == 0);
+            const auto& cap = backend.capture().channels[0];
+            const auto L = engine.outputLatency();
+            REQUIRE(cap.size() >= L + offline.size());
+            CHECK(std::equal(offline.begin(), offline.end(), cap.begin() + L));
+        }
+    }
+}

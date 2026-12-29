@@ -75,6 +75,42 @@ TEST(flex_moves_energy_between_modes_without_creating_or_dissipating_it) {
     }
 }
 
+TEST(hair_and_mallet_open_additional_paths_between_near_harmonics) {
+    for (const double sr : {8000., 44100., 48000., 96000., 384000.}) {
+        for (const int body : {0, 1}) {
+            F::Surface plate;
+            plate.open(body, sr);
+            const int initial = plate.count;
+            if (body == 0)
+                plate.hair();
+            else
+                plate.impact(.86);
+            CHECK(plate.count > initial);
+            CHECK(plate.count <= F::kWaves);
+            plate.strain = .76;
+            plate.retune(1., 1.);
+            // Start the extra modes at rest. A pair of existing waves
+            // must be able to pump a third without adding total energy.
+            for (int i = 0; i < initial; ++i) {
+                plate.waves[i].x = .12 / (1 + i);
+                plate.waves[i].y = .4 / (1 + i);
+            }
+            const double before = plate.energy();
+            for (int i = 0; i < 4096; ++i) plate.flex(.81);
+            double share = 0.;
+            for (int i = initial; i < plate.count; ++i) {
+                const auto& w = plate.waves[i];
+                share += w.x * w.x + w.y * w.y;
+            }
+            CHECK(share > 1.e-11);
+            CHECK_NEAR(plate.energy() / before, 1., 2.e-11);
+            plate.open(body, sr);
+            CHECK(plate.count == initial);
+            CHECK(plate.energy() == 0.);
+        }
+    }
+}
+
 TEST(a_stationary_ribbon_removes_energy_even_when_both_edges_share_a_contact) {
     for (double sr : {8000., 44100., 48000., 96000., 384000.}) {
         for (int kind = 0; kind < 4; ++kind) {
@@ -99,10 +135,10 @@ TEST(a_stationary_ribbon_removes_energy_even_when_both_edges_share_a_contact) {
 }
 
 namespace {
-std::vector<double> stroke(int tool, int block) {
+std::vector<double> stroke(int body, int tool, int block) {
     supple::test::StockEngine engine;
     engine.set("Tool", tool);
-    engine.set("Surface", tool);
+    engine.set("Surface", body);
     engine.set("Pitch", 1.);
     engine.set("Return", 1.);
     engine.set("Stroke", 155.);
@@ -135,7 +171,9 @@ std::vector<double> stroke(int tool, int block) {
 }  // namespace
 
 TEST(contact_motion_and_reversals_run_on_note_time_across_a_parameter_edit) {
-    for (int tool = 0; tool < 4; ++tool) CHECK(stroke(tool, 31) == stroke(tool, 509));
+    for (int body = 0; body < 4; ++body)
+        for (int tool = 0; tool < 4; ++tool)
+            CHECK(stroke(body, tool, 31) == stroke(body, tool, 509));
 }
 
 SUPPLE_TEST_MAIN

@@ -71,8 +71,9 @@ the plug-in's state in every host.
 
 - `schema`, `name`, `author`, `tags` and `notes` belong to every patch. The rest is the plug-in's, as below.
 - **A missing value is the default**, so a patch with only the changes is complete. In a merge, what is missing stays.
-- A member or a key the plug-in doesn't have is an error, with the closest one as a hint. A value out of range is an error
-  too, never clamped. Paths in errors refer to the merged document.
+- An unknown member or key is an error, with the closest one as a hint. A plug-in may reserve retired parameter keys
+  permanently. It discards their values in `params` and leaves them out of the schema and saved patches. Routes to
+  them still fail. A value out of range is an error too, never clamped. Paths in errors refer to the merged document.
 - The stock plug-ins report continuous parameter values to twelve significant digits. A round trip
   through a normalized knob position can otherwise change the last digit of a physical value.
 - Values that only report, such as meters, are never in a patch.

@@ -122,6 +122,7 @@ void resetMember(Output& p, double* spare) {
     *spare = 0.0;
     PortBinding::bindOutput(p, nullptr, spare, 0, 1, 0);
     PortBinding::setSlot(p, -1);
+    PortBinding::setLatency(p, 0);
 }
 }  // namespace detail
 

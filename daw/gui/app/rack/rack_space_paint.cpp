@@ -282,16 +282,41 @@ void RackSpace::paintItem(ui::Canvas& c, const RackScene::Module& m, const Panel
         case Kind::Readout: {
             const ui::Rect r = rectOf(m, item);
             c.fillRound(r, 2, well);
-            const double shown =
-                m.live && static_cast<std::size_t>(item.index) < m.telemetry.params.size()
-                    ? m.telemetry.params[static_cast<std::size_t>(item.index)]
-                    : v;
             if (words())
                 fitText(c, {r.x + 4, r.y, r.w / 2, r.h}, p.name, ui::Font::Ui, kLabel, quiet,
                         ui::kLeft | ui::kMiddle);
-            if (words())
-                c.text({r.x + r.w / 2, r.y, r.w / 2 - 4, r.h}, paramText(p, shown), ui::Font::Mono,
-                       kLabel, ink, ui::kRight | ui::kMiddle);
+            if (words()) {
+                std::string right;
+                ui::Color col = ink;
+                if (m.align && item.index >= 0 && item.index < rack::host::kAlignLanes) {
+                    const auto u = static_cast<std::size_t>(item.index);
+                    if (!scene_.latencyKnown) {
+                        right = "?";
+                        col = quiet;
+                    } else if (!m.alignInfo.connected[u]) {
+                        right = "\u2014";
+                        col = t.color("ink-faint");
+                    } else if (!m.alignInfo.forwardConnected[u]) {
+                        right = "loop";
+                        col = t.color("ink-faint");
+                    } else if (m.bypass) {
+                        right = "0 smp";
+                        col = t.color("ink-faint");
+                    } else {
+                        const std::int64_t d = m.alignInfo.applied[u];
+                        right = d > 0 ? "+" + std::to_string(d) + " smp" : "0 smp";
+                        col = d > 0 ? ink : quiet;
+                    }
+                } else {
+                    const double shown =
+                        m.live && static_cast<std::size_t>(item.index) < m.telemetry.params.size()
+                            ? m.telemetry.params[static_cast<std::size_t>(item.index)]
+                            : v;
+                    right = paramText(p, shown);
+                }
+                c.text({r.x + r.w / 2, r.y, r.w / 2 - 4, r.h}, right, ui::Font::Mono, kLabel, col,
+                       ui::kRight | ui::kMiddle);
+            }
             break;
         }
         default:
@@ -415,6 +440,16 @@ void RackSpace::paintModule(ui::Canvas& c, const RackScene::Module& m, bool sele
                    ui::Font::Ui, 9.5f,
                    t.color(m.mark == FxAttention::Mark::Failed ? "meter-clip" : "ink-quiet"),
                    ui::kCenter | ui::kMiddle);
+        if (words() && !m.bypass) {
+            if (m.ownLatency > 0)
+                c.text({r.x + 10, r.y + 45, r.w - 20, 11},
+                       formatLatency(m.ownLatency, scene_.sampleRate, false), ui::Font::Mono, 8.0f,
+                       t.color("ink-quiet"), ui::kCenter | ui::kMiddle);
+            else if (m.pdcIgnored && m.rawLatency > 0)
+                c.text({r.x + 10, r.y + 45, r.w - 20, 11},
+                       formatLatency(m.rawLatency, scene_.sampleRate, false) + " \u00b7 PDC off",
+                       ui::Font::Mono, 7.5f, t.color("ink-faint"), ui::kCenter | ui::kMiddle);
+        }
         // A cable over it: a drop picks one of its plug-in's parameters.
         if (const auto* cable = inHand<DrawCable>();
             cable && cable->fromOutput && pointer_ && r.contains(toSpace(*pointer_))) {
@@ -430,10 +465,28 @@ void RackSpace::paintModule(ui::Canvas& c, const RackScene::Module& m, bool sele
         c.strokeRound(w, 1.5f, mark, 1.2f);
         c.fillRect({w.x, w.y, w.w, 2.2f}, mark);
     } else {
-        if (words())
-            fitText(c, {r.x + 7, r.y + 0.5f, r.w - 14, head}, m.title,
-                    ion ? ui::Font::MonoBold : ui::Font::UiBold, kTitleFont, ink,
-                    ui::kCenter | ui::kMiddle);
+        if (words()) {
+            const bool showBadge = !m.bypass && m.ownLatency > 0;
+            if (showBadge) {
+                const std::string badge = formatLatency(m.ownLatency, scene_.sampleRate, false);
+                const float badgeW = c.textWidth(badge, ui::Font::Mono, 8.0f) + 2;
+                if (r.w >= badgeW + 52) {
+                    fitText(c, {r.x + 9, r.y + 0.5f, r.w - badgeW - 18, head}, m.title,
+                            ion ? ui::Font::MonoBold : ui::Font::UiBold, kTitleFont, ink,
+                            ui::kLeft | ui::kMiddle);
+                    c.text({r.right() - badgeW - 6, r.y + 0.5f, badgeW, head}, badge,
+                           ui::Font::Mono, 8.0f, t.color("ink-quiet"), ui::kRight | ui::kMiddle);
+                } else {
+                    fitText(c, {r.x + 7, r.y + 0.5f, r.w - 14, head}, m.title,
+                            ion ? ui::Font::MonoBold : ui::Font::UiBold, kTitleFont, ink,
+                            ui::kCenter | ui::kMiddle);
+                }
+            } else {
+                fitText(c, {r.x + 7, r.y + 0.5f, r.w - 14, head}, m.title,
+                        ion ? ui::Font::MonoBold : ui::Font::UiBold, kTitleFont, ink,
+                        ui::kCenter | ui::kMiddle);
+            }
+        }
     }
     // The module's own drawing, under its controls.
     if (m.type && m.type->code() && m.type->code()->draw()) {
@@ -491,13 +544,21 @@ void RackSpace::paintModule(ui::Canvas& c, const RackScene::Module& m, bool sele
         c.strokeRound({r.x - w, r.y - w, r.w + 2 * w, r.h + 2 * w}, radius + w, t.color("focus"),
                       w);
     }
-    // An Out module's channel hangs under it, as a tag.
+    // An Out module's channel hangs under it, as a tag; nonzero arrival joins it.
     if (m.out) {
         const bool fed = !m.subtitle.empty();
-        const std::string tag = fed ? "→ " + m.subtitle : "→ no channel";
+        std::string tag = fed ? "→ " + m.subtitle : "→ no channel";
+        const bool hasLag = scene_.latencyKnown && m.outputArrival > 0;
+        if (hasLag) tag += " \u00b7 " + formatLatency(m.outputArrival, scene_.sampleRate, false);
+        const float pad = hasLag ? 40.0f : 20.0f;
         if (words())
-            c.text({r.x - 20, r.bottom() + 4, r.w + 40, 12}, tag, ui::Font::Ui, 9.5f,
+            c.text({r.x - pad, r.bottom() + 4, r.w + 2 * pad, 12}, tag, ui::Font::Ui, 9.5f,
                    fed ? t.color("ink-quiet") : t.color("ink-faint"), ui::kCenter | ui::kMiddle);
+    } else if ((m.noteOut || m.modOut) && scene_.latencyKnown && m.outputArrival > 0) {
+        if (words())
+            c.text({r.x - 20, r.bottom() + 4, r.w + 40, 12},
+                   formatLatency(m.outputArrival, scene_.sampleRate, false), ui::Font::Mono, 8.5f,
+                   t.color("ink-quiet"), ui::kCenter | ui::kMiddle);
     }
 }
 
@@ -581,19 +642,21 @@ void RackSpace::paintNames(ui::Canvas& c) const {
     }
 }
 
-// The hovered plug-in parameter's name and amount, over its socket.
+// The hovered plug-in parameter's name and amount, or latency detail.
 void RackSpace::paintHover(ui::Canvas& c) const {
-    const auto h = hovered();
-    if (!h) return;
-    const std::string text = hoverText();
+    const auto h = hoverNote();
+    if (!h || h->text.empty()) return;
     const ui::Theme& t = c.theme();
-    const float w = c.textWidth(text, ui::Font::Ui, 10.5f) + 14;
-    const ui::Point at = toWindow(h->second);
-    const float top = at.y - static_cast<float>(D(kSocketR + 6) * view_.zoom) - 20;
-    const ui::Rect box{at.x - w / 2, top, w, 18};
+    const ui::Rect b = bounds();
+    const float w = c.textWidth(h->text, ui::Font::Ui, 10.5f) + 14;
+    const ui::Point at = toWindow(h->at);
+    const float x = std::clamp(at.x - w / 2, b.x + 4, std::max(b.x + 4, b.right() - w - 4));
+    float top = at.y - static_cast<float>(D(kSocketR + 6) * view_.zoom) - 20;
+    if (top < b.y + 4) top = std::min(b.bottom() - 22, at.y + 14);
+    const ui::Rect box{x, top, w, 18};
     c.fillRound(box, 4, t.color("panel"));
     c.strokeRound(box, 4, t.color("rule"));
-    c.text(box, text, ui::Font::Ui, 10.5f, t.color("ink"), ui::kCenter | ui::kMiddle);
+    c.text(box, h->text, ui::Font::Ui, 10.5f, t.color("ink"), ui::kCenter | ui::kMiddle);
 }
 
 namespace {

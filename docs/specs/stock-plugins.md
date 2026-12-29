@@ -15,6 +15,7 @@ test one. Plug-ins with retired IDs live in [session readers](session-readers.md
 | [Ibis](ibis.md) | Gate, expander, ducking and transient shaping | Teach the key the difference between a drum hit and spill. |
 | [Scree](scree.md) | Spectral attenuation and de-essing | Paint where to listen for a ring, sibilant or masking signal. |
 | [Kestrel](kestrel.md) | Limiting | Set the output ceiling and link the two releases. |
+| [Cornice](cornice.md) | Mastering soft clipper | Round short peaks and colour sustained notes. Drag the joint to soften the attack. |
 | [Meridian](meridian.md) | Loudness, spectrum and stereo comparison | Pin a mix and compare it with a second pass. |
 | [Wren](wren.md) | Strobe tuner and reference tone | Watch the upper partials of a piano string move past the fundamental. |
 
@@ -49,6 +50,7 @@ test one. Plug-ins with retired IDs live in [session readers](session-readers.md
 | [Zephyr](zephyr.md) | Woodwinds | Connect notes on flute, piccolo, clarinet, oboe or bassoon. |
 | [Aurora](aurora.md) | Brass | Shape notes on trumpet, horn, trombone or tuba. |
 | [Flint](flint.md) | Concert percussion | Play bars, bells, timpani and the unpitched section. |
+| [Rime](rime.md) | Bowed, rubbed, scraped and struck surfaces | Drag the bow towards the edge of a cymbal and listen for a change of mode. |
 
 ## Synthesis and sampling
 
@@ -63,6 +65,10 @@ test one. Plug-ins with retired IDs live in [session readers](session-readers.md
 Each processor starts at the project rate. A factory sound must not enable
 oversampling. A display may decimate an analysis copy. This leaves the
 signal path and the conversion of time constants at the project rate.
+
+Stock editors keep the background, graphs and playable surfaces dark.
+Bright marks pick out the signal, a control you can grab or a note in play.
+A keyboard keeps the light and dark keys distinct even at rest.
 
 The display name is the capitalized folder name and the CLAP ID is
 `com.suppleaudio.<folder>`. Both, every saved parameter key and all factory

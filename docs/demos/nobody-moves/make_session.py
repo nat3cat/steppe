@@ -44,10 +44,10 @@ def write(run):
     run("track.set", track=track, color="#619c94")
     item = run("music.write", name=TITLE, track=track, position=0, length=116,
                source=(HERE / "pressure.lua").read_text(encoding="utf-8"))["item"]
-    run("fx.add", track=track, plugin="Ghyll",
+    run("fx.add", track=track, plugin="com.suppleaudio.ghyll",
         patch=dict(params=dict(mix=33, low_cut=132, high_cut=10400, decay=201,
                                predelay=15, scatter=72, width=124)))
-    run("fx.add", track="tr_0", plugin="Treeline",
+    run("fx.add", track="tr_0", plugin="com.suppleaudio.treeline",
         patch=dict(params=dict(gain=5.85, ceiling=-1.58, release=148)))
     return live, item
 

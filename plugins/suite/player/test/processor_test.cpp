@@ -508,6 +508,18 @@ std::vector<std::pair<const char*, DefinitionPtr>> threeWays(
     return all;
 }
 
+TEST(retiring_the_last_parameters_leaves_no_controls_in_either_build) {
+    using Native = script::native_restarts::OnceTable;
+    const auto ways = threeWays<Native>("once_table.h", nullptr);
+    for (const auto& [way, d] : ways) {
+        CHECK_MSG(d != nullptr, "%s", way);
+        if (!d) continue;
+        CHECK(d->params().count() == 0);
+        const PatchCodec codec(*d);
+        CHECK(codec.meaning().retiredKeys == (std::vector<std::string>{"table_size", "normalize"}));
+    }
+}
+
 // A script's author need not know that a host stops and starts a plugin.
 TEST(an_activation_is_a_new_instances_whatever_prepare_takes_for_granted) {
     namespace N = script::native_restarts;
@@ -1004,6 +1016,9 @@ struct L : Effect {
     CHECK(!sameShape(*edited("12, 0)", "12, 0).help(\"How loud.\")"), *d));
     CHECK(!sameShape(*edited("\"com.example.level\"", "\"com.example.level\", .latency = 4"), *d));
     CHECK(!sameShape(*edited("\"com.example.level\"", "\"com.example.level\", .tail = 100"), *d));
+    CHECK(!sameShape(
+        *edited("\"com.example.level\"", "\"com.example.level\", .retiredKeys = {\"old_level\"}"),
+        *d));
 }
 
 TEST(a_replacement_reporting_another_latency_is_not_swapped) {

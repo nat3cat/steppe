@@ -3,6 +3,7 @@
 
 #include <supple/script.h>
 
+#include "../../common/script/blend.h"
 #include "../../common/script/entry.h"
 #include "../../common/script/gain_cache.h"
 #include "../../common/script/hash.h"
@@ -28,7 +29,7 @@ struct Moraine : Instrument {
                                   .description =
                                       "Stereo sampler with waveform-matched stretching, granular "
                                       "chords, loop tuning and slice mapping.",
-                                  .features = {"sampler", "stereo"},
+                                  .features = {"sampler", "granular", "stereo"},
                                   .channels = {2, 1},
                                   .voices = kVoices};
 

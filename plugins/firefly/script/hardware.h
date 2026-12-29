@@ -53,10 +53,10 @@ void knob(Canvas& g, int id, const Param& param, bool hover, bool enabled) {
     g.linearGradient(0, -radius, 0, radius,
                      trimDial ? 0x454944
                      : master ? 0xf89845
-                              : 0xfff0c9,
+                              : 0xd9b174,
                      trimDial ? 0x121311
                      : master ? 0x92421d
-                              : 0x987e56);
+                              : 0x876843);
     g.fillCircle(0, 0, radius);
     ribs(g, radius, turn, trimDial ? 35 : 43, trimDial);
     if (trimDial) {
@@ -64,22 +64,22 @@ void knob(Canvas& g, int id, const Param& param, bool hover, bool enabled) {
         g.fillCircle(0, -1.0, radius - 3);
         g.setStroke(0x070906, 0.85);
         g.strokeCircle(0.0, -1.0, radius - 4.8);
-        g.linearGradient(-8, -12, 6, 11, 0xead6a7, 0x8d754c);
+        g.linearGradient(-8, -12, 6, 11, 0xc9ad75, 0x8d754c);
         g.fillCircle(0, -1.2, radius - 6.5);
-        g.setStroke(0xf9e2ad, 0.9);
+        g.setStroke(0xd6b77c, 0.9);
         g.strokeCircle(0, -1.2, radius - 7.0);
-        g.linearGradient(-12.0, -10.0, 10.0, 12.0, 0xfbecc4, 0xbca475);
+        g.linearGradient(-12.0, -10.0, 10.0, 12.0, 0xd7bb82, 0x93764a);
         g.fillCircle(0, -1.2, radius - 8.4);
     } else {
-        g.linearGradient(0, -radius, 0, radius, master ? 0xffb655 : 0xfff7da,
-                         master ? 0xd4642a : 0xc6ae7d);
+        g.linearGradient(0, -radius, 0, radius, master ? 0xffb655 : 0xdbbc83,
+                         master ? 0xd4642a : 0x947042);
         g.fillCircle(0.0, -1.7, radius - 3.8);
-        g.setStroke(master ? 0xffd586 : 0xfff7da, 1.3);
+        g.setStroke(master ? 0xffd586 : 0xdbbc83, 1.3);
         g.strokeArc(0, -1.7, radius - 4.5, -2.85, -0.44);
-        g.setStroke(master ? 0xb85527 : 0xb29a70, 0.9);
+        g.setStroke(master ? 0xb85527 : 0x886437, 0.9);
         g.strokeCircle(0, -1.7, radius - 6.3);
-        g.radialGradient(-9.0, -11.0, 3, 33, master ? 0xfdaa50 : 0xfff0ce,
-                         master ? 0xdf6c2d : 0xe0c89b);
+        g.radialGradient(-9.0, -11.0, 3, 33, master ? 0xfdaa50 : 0xe3c58b,
+                         master ? 0xdf6c2d : 0xb19260);
         g.fillCircle(0, -1.7, radius - 7.0);
     }
     g.lineCap(LineCap::Round);
@@ -115,12 +115,12 @@ void jewel(Canvas& g, double x, double y, double amount) {
     g.globalAlpha(1.0);
 }
 
-void emblem(Canvas& g, int kind) {
+void emblem(Canvas& g, int kind, int color) {
     g.save();
     g.lineCap(LineCap::Round);
     g.lineJoin(LineJoin::Round);
-    g.setStroke(kInk, 1.5);
-    g.fillStyle(kInk);
+    g.setStroke(color, 1.5);
+    g.fillStyle(color);
     if (kind == kGrand) {
         for (int j = 0; j < 3; ++j) {
             const double at = j * 6.0 - 6.0;
@@ -128,7 +128,7 @@ void emblem(Canvas& g, int kind) {
             g.fillCircle(-14.0, at, 1.8);
             g.fillCircle(14.0, at, 1.8);
         }
-        g.setStroke(kInk, 2.25);
+        g.setStroke(color, 2.25);
         g.strokeLine(7, -10, 4, 10);
     } else {
         g.fillRoundRect(-15, -6, 5.5, 14, 1);
@@ -136,7 +136,7 @@ void emblem(Canvas& g, int kind) {
             g.strokeLine(-11, 1, 15, 1);
             g.strokeLine(-4, 11.5, 9, 6.5);
             g.fillRoundRect(5.0, 3.8, 8.5, 5.6, 1.7);
-            g.setStroke(kInk, 1.4);
+            g.setStroke(color, 1.4);
             g.strokeLine(4.0, -7.0, 14.0, -7.0);
             g.strokeLine(4.0, -7.0, 4.0, -2.5);
             g.strokeLine(14.0, -7.0, 14.0, -2.5);
@@ -147,7 +147,7 @@ void emblem(Canvas& g, int kind) {
             g.stroke();
             g.fillRoundRect(3, -10, 11, 5.4, 1.8);
             g.strokeLine(-7, -10, 9, -9);
-            g.setStroke(kInk, 1.0);
+            g.setStroke(color, 1.0);
             g.strokeLine(5, 5, 13, 4);
             g.strokeLine(5, 8, 13, 7);
             g.strokeLine(5, 11, 13, 10);
@@ -162,25 +162,26 @@ void selector(Canvas& g, int kind, bool chosen, bool hot) {
     const double mid = x + 34;
     g.fillStyle(0x0b0c09);
     g.fillRoundRect(x, 217, 68, 80, 4);
-    g.linearGradient(x, top, x, 297, chosen ? 0xb76125 : 0xffefbb, chosen ? 0xf7a346 : 0x9e8459);
+    g.linearGradient(x, top, x, 297, chosen ? 0xb76125 : 0x817458, chosen ? 0xf7a346 : 0x373427);
     g.fillRoundRect(x + 1.0, top, 66.0, 296 - top, 3.0);
-    g.linearGradient(x, top, x, 288, chosen ? 0xe78032 : 0xfff1ca, chosen ? 0xffb657 : 0xd8c18f);
+    g.linearGradient(x, top, x, 288, chosen ? 0xe78032 : 0x58564b, chosen ? 0xffb657 : 0x35352d);
     g.fillRoundRect(x + 2.2, top + 1.1, 63.6, 285.6 - top, 2.4);
-    g.setStroke(hot ? 0xfff8da : chosen ? 0xcf7130 : 0xeed49f, hot ? 1.5 : 0.8);
+    g.setStroke(hot ? 0xfff8da : chosen ? 0xcf7130 : 0x817859, hot ? 1.5 : 0.8);
     g.strokeRoundRect(x + 2.5, top + 1.7, 63.0, 285.0 - top, 2.2);
-    hairline(g, x + 3.5, x + 64.5, 286.2, 0xffeee3, 0.78);
+    hairline(g, x + 3.5, x + 64.5, 286.2, 0x8e8068, 0.78);
     g.save();
     g.translate(mid, top + 19);
-    emblem(g, kind);
+    const int text = chosen ? kInk : kIvory;
+    emblem(g, kind, text);
     g.restore();
     centre(g);
-    g.fillStyle(kInk);
+    g.fillStyle(text);
     g.boldFont(11.7);
     g.fillText(kind == kHammer  ? "Strike"
                : kind == kPluck ? "Pluck"
                                 : "Grand",
                mid, chosen ? 273 : 266);
-    for (int j = 0; j < 2; ++j) hairline(g, x + 10, x + 58, 290.2 + 2.4 * j, 0x654d2c, 0.68);
+    for (int j = 0; j < 2; ++j) hairline(g, x + 10, x + 58, 290.2 + 2.4 * j, 0x1c1c17, 0.68);
     if (chosen) {
         g.fillStyle(0x653517);
         g.fillRoundRect(mid - 18, 219, 36, 7, 3.2);

@@ -5,18 +5,18 @@ void whiteKey(Canvas& g, double x, double w, double strength, bool hover) {
     const double dip = strength > 0.02 ? 3.4 : 0.0;
     const double top = 351.0 + dip;
     const double front = 471.8 + dip;
-    g.linearGradient(0, front, 0, 483, 0x897762, 0xdbcbab);
+    g.linearGradient(0, front, 0, 483, 0x484134, 0x786e59);
     g.fillRoundRect(x, 436, w, 46.5, 2.3);
-    g.linearGradient(0, 394, 0, front, 0xe9ddbf, 0xfff4d9);
+    g.linearGradient(0, 394, 0, front, 0x766e5f, 0x898270);
     g.fillRoundRect(x, top, w, front - top, 2.15);
-    g.linearGradient(0, top, 0, 394, 0x7f705c, 0xe9ddbf);
+    g.linearGradient(0, top, 0, 394, 0x433e32, 0x766e5f);
     g.fillRect(x + 0.15, top, w - 0.3, 394 - top);
 
-    g.setStroke(0xfffbe4, 0.76);
+    g.setStroke(0xb0a283, 0.76);
     g.globalAlpha(0.55);
     g.strokeLine(x + 0.85, top + 14, x + 0.85, front - 2.3);
     g.globalAlpha(0.90);
-    g.setStroke(0xb6a785, 0.80);
+    g.setStroke(0x685738, 0.80);
     g.strokeLine(x + w - 0.66, top + 0.7, x + w - 0.66, front - 2);
     g.globalAlpha(1.0);
     if (strength > 0.0 || hover) {
@@ -25,8 +25,8 @@ void whiteKey(Canvas& g, double x, double w, double strength, bool hover) {
         g.fillRoundRect(x, top, w, front - top, 1.6);
         g.globalAlpha(1.0);
     }
-    hairline(g, x + 1.7, x + w - 1.8, front - 1.6, 0xfffbe1, 0.92);
-    hairline(g, x + 1.9, x + w - 2.0, front - 0.3, 0xb89c6c, 0.75);
+    hairline(g, x + 1.7, x + w - 1.8, front - 1.6, 0xcaba91, 0.92);
+    hairline(g, x + 1.9, x + w - 2.0, front - 0.3, 0x594830, 0.75);
 }
 
 void blackKey(Canvas& g, double x, double w, double strength, bool hover) {
@@ -37,13 +37,13 @@ void blackKey(Canvas& g, double x, double w, double strength, bool hover) {
     for (int j = 0; j < 6; ++j)
         g.fillRoundRect(x + 0.92 * j, top + 2.0, w + 1.0, bottom - top + j, 2.5);
     g.globalAlpha(1.0);
-    g.linearGradient(x, 0.0, x + w, 0.0, 0x34342f, 0x0a0b09);
+    g.linearGradient(x, 0.0, x + w, 0.0, 0x292a27, 0x0a0b09);
     g.fillRoundRect(x, top, w, bottom - top, 2.1);
-    g.linearGradient(0.0, top, 0.0, bottom - 9.0, 0x0b0c0c, 0x363635);
+    g.linearGradient(0.0, top, 0.0, bottom - 9.0, 0x0b0c0c, 0x232320);
     g.fillRoundRect(x + 1.45, top + 0.2, w - 3.3, bottom - top - 10, 1.7);
-    g.linearGradient(0.0, top + 8.0, 0.0, bottom - 12.5, 0x141511, 0x2f302e);
+    g.linearGradient(0.0, top + 8.0, 0.0, bottom - 12.5, 0x141511, 0x262622);
     g.fillRoundRect(x + 2.8, top + 2.5, w - 5.6, bottom - top - 15, 1.1);
-    g.setStroke(0x51534b, 0.86);
+    g.setStroke(0x4a4940, 0.86);
     g.strokeLine(x + 1.2, top + 6.5, x + 1.2, bottom - 12.0);
     g.linearGradient(0, bottom - 10, 0, bottom, 0x262624, 0x080906);
     g.fillRoundRect(x + 0.85, bottom - 10.8, w - 1.7, 9.9, 1.4);

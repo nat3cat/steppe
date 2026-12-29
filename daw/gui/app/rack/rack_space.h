@@ -222,8 +222,12 @@ class RackSpace : public ui::Node {
     void paintSockets(ui::Canvas& c, const RackScene::Module& m) const;
     void paintHover(ui::Canvas& c) const;
     ui::Color cableColor(const ui::Theme& t, const RackScene::Cable& k) const;
-    // The parameter cable a hover label is about, and where (space).
-    std::optional<std::pair<const RackScene::Cable*, ui::Point>> hovered() const;
+    // The hovered parameter cable or latency detail, and where (space).
+    struct HoverNote {
+        std::string text;
+        ui::Point at;
+    };
+    std::optional<HoverNote> hoverNote() const;
     double jackLevel(const RackScene::Module& m, const rack::PanelItem& item) const;
     // How strong `src`'s output `out` is, 0..1, from its telemetry or, out of
     // view, its measured level.

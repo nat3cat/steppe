@@ -85,7 +85,8 @@ The sidebar button at the far right, or `Alt+S`, opens and closes it. Each proje
   mute, loop, lock and takes. For a track: name, colour, volume, pan and your notes about it. With several
   selected, a field that differs reads "mixed", and what you type goes to all of them.
 - **Browser** (`B`) has four pages. Select tracks and press Enter, or drag what you want onto a track.
-  - **Plug-ins**, searchable by name, maker or kind ("reverb"). **Rescan** finds newly installed ones.
+  - **Plug-ins**. Search by name, maker, kind or use. Type *gong* for Rime or *mastering*
+    for Cornice, Kestrel and Meridian. **Rescan** finds newly installed plug-ins.
   - **Chains**, the effect chains you saved.
   - **Files** on disk. **Play** previews an audio file on the same outputs as the song, but beside it: no meter,
     recording or render contains it. The bar beside the button shows the place in the file. Click or drag in it
@@ -666,10 +667,21 @@ right.
 - **In** receives sends from tracks, which makes the rack an effect.
 - **Notes** plays its channel's MIDI, or another's, or a keyboard. Each note is a voice of its cables.
 - **Transport** is the song's clock.
+- **Align** delays faster parallel audio or control lanes to match the slowest connected lane.
 - **Plugin…** puts any CLAP or VST3 in the rack. Drop a cable on it and pick a parameter. A parameter that takes no
   modulation of its own, as in every VST3, gets an envelope, and the cable moves it around the envelope's value. A
   plug-in that listens to a second signal, such as a ducker or a gate, has **Key L** and **Key R** for it.
 - **Macro** knobs also appear at the top of the channel's **FX** window, named after what they turn.
+
+The mixer compensates each rack output separately. Inside a rack, parallel cables keep their timing.
+To mix a dry signal with a delayed plug-in, patch the dry cable into **Align** input 1 and the plug-in output into
+input 2. Take outputs 1 and 2 to your mixer. Align delays the dry signal by the plug-in’s reported latency and
+shows the delay beside lane 1. Use a separate lane for each signal you want to align. Cables sharing an input
+are summed before Align sees them. Deliberate echoes and reverb tails stay intact.
+
+When a rack adds latency, its status bar shows the total in samples and milliseconds. Hover over a module,
+lane or output for details. The mixer compensates the processing delay of Spectral Cut, Spectral Trail and
+Imprint across tracks. Adding **Fine Delay** on another track to compensate for the same delay shifts it twice.
 
 A rack starts afresh at each play and seek, so it sounds the same every time. A loop doesn't restart it. While you play
 into one, only its sequencers and clocks begin again: your notes and its tails go on. To end them, press Stop once more.
@@ -736,12 +748,40 @@ tries again. If it fails during a render, the render stops, so you never get a f
 For a recording, start with **Rill** to align the microphones, **Cirrus** to balance
 frequencies and **Undertow** to even out levels. Use **Scree** for a sharp sound that moves
 around, **Ibis** to control spill and **Meridian** to compare passes. On a send, try
-**Estuary** for echoes or **Cavern** for a room. **Kestrel** sets a ceiling on the finished mix.
-All start at the song's sample rate. Where a plug-in offers oversampling, you turn it on yourself.
+**Estuary** for echoes or **Cavern** for a room. All start at the song's sample rate.
+Where a plug-in offers oversampling, you turn it on yourself.
+
+On the master, use **Kestrel** to bring the level down around a peak or
+[**Cornice**](../specs/cornice.md) to round the peak itself. Put Cornice last
+and leave the master fader at 0 dB. Items placed directly on the master play
+[after its effects](../specs/engine.md#the-graph). To put a stereo mix through
+Cornice, place it on a track that feeds the master.
+
+Cornice adds **one sample** of latency. By default the curve starts to
+bend at −9 dBFS and **Ceiling** is set to −1 dBFS. The ceiling is an upper
+bound. Even a heavily driven mix can peak a few tenths of a decibel below
+it. Raise **Drive** to hear a sustained sound thicken. Widen **Shoulder**
+for a gentler attack and a softer top when driven. Narrow it to keep more
+of the snap of a drum.
+
+Drag the white curve for Drive, the violet joint for Shoulder or the blue
+line for Ceiling. Scroll over a control to adjust it. Hold Shift for finer
+moves. Double-click to reset it. Press **D**, **C** or **S** to focus a
+control, type a number and press Enter. Escape cancels. Tab and Shift-Tab
+move the focus, the arrows nudge, Page Up and Page Down take larger steps
+and Home resets.
+
+The dots on the left show where recent peaks landed. On the right, the
+amber tips show how much came off each peak. Hold and drag there to
+inspect a moment while playback continues. The readings are sample peaks.
+Cornice also checks between samples, even when both samples are below
+the bend. Check the final file with **Meridian** after changing the sample
+rate or encoding it.
 
 For a part, try **Linden** for acoustic pianos or **Firefly** for electric keys.
 **Cairn** puts a drum kit under the fingers, **Strata** a bass. The
 [orchestra](../specs/stock-plugins.md#orchestra) includes both solos and sections.
+Try **Flint** for tuned percussion and rolls, or drag a bow across the cymbal in [Rime](../specs/rime.md#playing-the-surface).
 To play a recording of your own, drop one sound into **Moraine** or arrange a set
 of sounds in **Shoal**. A plug-in retired from the browser still opens and plays
 in a [saved project](../specs/session-readers.md).

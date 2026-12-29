@@ -169,17 +169,17 @@ struct Stage {
         g.fillCircle(0, 0, r - 3.3);
         g.linearGradient(-r, r, r, -r, 0xD3C4AA, 0x655B49);
         g.fillCircle(0, 0, r - 5);
-        g.radialGradient(-r * 0.33, -r * 0.37, 0, r * 1.29, snare ? 0xFFF6DF : 0xE4D5AE,
-                         snare ? 0xC4B595 : 0x978465);
+        g.radialGradient(-r * 0.33, -r * 0.37, 0, r * 1.29, snare ? 0x968575 : 0x607577,
+                         snare ? 0x493b35 : 0x1e3031);
         g.fillCircle(0, 0, r - 6);
-        g.setStroke(0x756D57, 0.82);
+        g.setStroke(0x212c29, 0.82);
         g.strokeCircle(0, 0, r - 6);
         g.setStroke(0xF5EAD4, 1.1);
         g.strokeArc(0, 0, r - 1.5, 0.17, 1.85);
         g.strokeArc(0, 0, r - 2.1, 2.85, 4.15);
         g.save();
         g.globalAlpha(0.18);
-        g.setStroke(0x614F36, 0.76);
+        g.setStroke(0x141c1a, 0.76);
         g.strokeCircle(0, 0, r - 10);
         g.strokeCircle(0, 0, r - 12.4);
         for (int j = 0; j < 26; ++j) {
@@ -190,7 +190,7 @@ struct Stage {
             g.strokeLine(u, v, u + 3.0 + cos(a) * 4.71, v + 1.96 * sin(3.1 * a));
         }
         g.globalAlpha(0.46);
-        stones(g, 0, -0.58 * r, 0.269, 0x4C4333);
+        stones(g, 0, -0.58 * r, 0.269, 0x131915);
         g.globalAlpha(0.2 * pulse);
         g.fillStyle(0xFFF1BB);
         g.fillCircle(0, 0, r - 7.0);
@@ -212,8 +212,8 @@ struct Stage {
         const bool copper = i == 13 || i == 15 || i == 17;
         const bool pale = i == 9 || i == 11 || i == 14 || i == 18;
         const bool lip = i == 15 || i == 16;
-        const int warm = copper ? 0xDA8952 : (pale ? 0xE1BE7E : 0xDAA354);
-        const int deep = copper ? 0x703521 : (pale ? 0x785A35 : 0x714523);
+        const int warm = copper ? 0xb56339 : (pale ? 0xb2945d : 0xb57a37);
+        const int deep = copper ? 0x522114 : (pale ? 0x574125 : 0x4a2e10);
         g.fillStyle(0x332316);
         g.fillCircle(0, i == 9 ? 4.7 : 1.75, r);
         g.radialGradient(0, 0, 1, r, deep, warm);
@@ -226,7 +226,7 @@ struct Stage {
             const double light = cos(2.0 * (a - offset));
             const double sparkle = pow(abs(cos(a + 0.58 - offset)), 36.0);
             g.globalAlpha(min(0.66, 0.31 * abs(light) + 0.32 * sparkle));
-            g.fillStyle(light > 0.0 || sparkle > 0.39 ? 0xFFF0AC : 0x4A2C18);
+            g.fillStyle(light > 0.0 || sparkle > 0.39 ? 0xf8d589 : 0x4A2C18);
             g.beginPath();
             g.moveTo(0, 0);
             g.arc(0, 0, r - 0.3, a, a + 0.125);

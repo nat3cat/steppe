@@ -174,6 +174,8 @@ std::string RackWindow::status() const {
         model::rackLabel(app_.head(), *rack_) + "  ·  " + std::to_string(s.modules.size()) +
         (s.modules.size() == 1 ? " module" : " modules") + "  ·  " +
         std::to_string(s.cables.size()) + (s.cables.size() == 1 ? " cable" : " cables");
+    if (s.latencyKnown && s.latencySamples > 0)
+        out += "  ·  Latency " + formatLatency(s.latencySamples, s.sampleRate, true);
     if (!space_->selection().empty())
         out += "  ·  " + std::to_string(space_->selection().size()) + " selected";
     if (capture_) out += "  ·  " + capture_->progress;
@@ -343,6 +345,9 @@ void RackWindow::reload() {
     const bool other = rack_ && space_->scene().rack != *rack_;
     space_->setScene(makeScene());
     (void)followCurves();
+    const engine::Engine* eng = app_.engine();
+    planGeneration_ = eng ? eng->planGeneration() : ~std::uint64_t{0};
+    latencyRate_ = space_->scene().sampleRate;
     space_->setEmptyText(s.racks.empty() ? "The rack opens on the selected channel." : "");
     space_->setStartHint(s.racks.empty() || rackEmpty());
     if (other) {
@@ -382,7 +387,17 @@ RackScene RackWindow::makeScene() {
     for (auto& m : scene.modules)
         if (m.fx)
             for (const std::string& key : m.mods) m.modNames[key] = pluginParams_.name(*m.fx, key);
+    const auto latency = app_.rackLatencies(*rack_);
+    scene.applyLatencies(latency.info, latency.known);
     return scene;
+}
+
+void RackWindow::refreshLatencies() {
+    if (!isOpen() || !rack_ || !space_) return;
+    const auto latency = app_.rackLatencies(*rack_);
+    space_->scene().applyLatencies(latency.info, latency.known);
+    space_->telemetryChanged();
+    if (status_) status_->setText(status());
 }
 
 void RackWindow::refreshTabs() {
@@ -452,6 +467,15 @@ bool RackWindow::tick(std::chrono::steady_clock::time_point now) {
     if (waitsForPlay() != waiting_) {  // played or stopped, from anywhere
         waiting_ = !waiting_;
         status_->setText(status());
+        shown = true;
+    }
+    const engine::Engine* eng = app_.engine();
+    const std::uint64_t gen = eng ? eng->planGeneration() : ~std::uint64_t{0};
+    const double rate = eng ? eng->config().sampleRate : app_.head().project->sampleRate;
+    if (gen != planGeneration_ || rate != latencyRate_) {
+        planGeneration_ = gen;
+        latencyRate_ = rate;
+        refreshLatencies();
         shown = true;
     }
     if (nextTelemetry_ && now >= *nextTelemetry_ && readTelemetry(now)) {

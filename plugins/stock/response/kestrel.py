@@ -77,6 +77,8 @@ def editor(t):
     def click(x, y):
         return {"action": "click", "x": x, "y": y}
 
+    # A sustained tone fills the output history all the way to both rails.
+    t.preview([], signal="sine", frequency_hz=438, level_db=0, seconds=4.1)
     values = t.preview([click(69, 383), *keys("8", ".", "5", "Tab", "1", ".", "3", "Tab",
                                             "2", "Tab", "1", ".", "2", "k", "Tab",
                                             "7", "1", "Enter", "e")])

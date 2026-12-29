@@ -98,9 +98,9 @@ void listen(Canvas& g) {
             for (int v = 0; v < kPolyphony; ++v)
                 if (keys[v] % 128 == key) strength = max(strength, light[v]);
             const double amount = key == held ? 1.0 : (i == aimed ? 0.44 : strength);
-            const int top = blend(black ? 0x212b3a : 0x8699ac, 0x4199bc, amount);
-            const int front = blend(black ? 0x080f1a : 0xe3f0f7, 0x78dbff, amount);
-            g.fillStyle(black ? 0x030611 : 0x879fb4);
+            const int top = blend(black ? 0x1c2430 : 0x384957, 0x317e9c, amount);
+            const int front = blend(black ? 0x080f1a : 0x647389, 0x71caef, amount);
+            g.fillStyle(black ? 0x030611 : 0x35485a);
             g.fillRoundRect(x + 0.65, y, width - 1.3, h, 1.91);
             g.linearGradient(x, y, x, y + h * 0.81, top, front);
             g.fillRoundRect(x + 0.65, y, width - 1.3, h - 2.1, 1.71);
@@ -109,7 +109,7 @@ void listen(Canvas& g) {
                 g.fillRoundRect(x + 1.6, y + h - 5.6, width - 3.2, 2.6, 0.99);
             } else if (key % 12 == 0) {
                 g.monoFont(10.2);
-                g.fillStyle(0x3c5468);
+                g.fillStyle(amount > 0.28 ? 0x071725 : 0xf0f7ff);
                 fillNote(g, key, x + width * 0.5, y + h - 11.0);
             }
             if (chosen == key) {

@@ -146,10 +146,10 @@ void barFace(Canvas& g, const PlayingSurface& b, int key, int desk, double light
     const int timber =
         desk == 0 ? blend(0x8a3523, 0xbd6835, seed) : blend(0xb66129, 0xde9842, seed);
     const int bark = sharp ? blend(timber, 0x371717, 0.46) : timber;
-    const int material = metal ? (sharp ? 0x607375 : 0xaab5b7) : bark;
+    const int material = metal ? (sharp ? 0x283a3e : 0x475e65) : bark;
     const int base = blend(material, 0xffcc57, shine);
-    const int shade = metal ? 0x263231 : 0x30120c;
-    const int top = blend(base, metal ? 0xffffff : 0xffcf85, metal ? 0.63 : 0.28);
+    const int shade = metal ? 0x152020 : 0x30120c;
+    const int top = blend(base, metal ? 0xc3d5d4 : 0xffcf85, metal ? 0.35 : 0.28);
     g.fillStyle(0x080909);
     g.globalAlpha(0.65);
     g.fillRoundRect(x - 0.3, y + 4, b.w + 3, b.h + 4, 3.5);
@@ -194,11 +194,11 @@ void barFace(Canvas& g, const PlayingSurface& b, int key, int desk, double light
     if (!sharp || desk > 0) {
         g.boldFont(desk == 0 ? 9.7 : 10.8);
         g.align(TextAlign::Center, TextBaseline::Middle);
-        g.fillStyle(metal ? 0x243234 : 0x351a0b);
+        g.fillStyle(metal ? 0x112124 : 0x351a0b);
         g.globalAlpha(0.94);
         fillNote(g, key, b.x, y + b.h * 0.5 + 0.9);
-        g.fillStyle(metal ? 0xe6f1f8 : 0xffeabc);
-        if (light < 0.51 && !metal) fillNote(g, key, b.x, y + b.h * 0.5);
+        g.fillStyle(metal ? 0xe7eff4 : 0xffeabc);
+        if (shine < 0.38) fillNote(g, key, b.x, y + b.h * 0.5);
         g.globalAlpha(1.0);
     }
     if (shine > 0.07) {
@@ -279,9 +279,9 @@ void chimeFace(Canvas& g, const PlayingSurface& b, int key, double light, bool h
     const double tip = y + b.h;
     const bool sharp = accidental(key);
     const double shine = min(1.0, 0.72 * light + (hover ? 0.28 : 0.0));
-    const int copper = blend(sharp ? 0xa35d2a : 0xd89236, 0xffc95b, shine);
+    const int copper = blend(sharp ? 0x834828 : 0xbe762b, 0xffc95b, shine);
     const int dark = blend(copper, 0x281905, 0.76);
-    const int bright = blend(copper, 0xfff6cf, 0.75 + shine * 0.22);
+    const int bright = blend(copper, 0xf6d696, 0.61 + shine * 0.37);
     g.setStroke(0x987648, 1.4);
     g.strokeLine(b.x - 7, 99, b.x - 16, y + 12);
     g.strokeLine(b.x + 7, 99, b.x + 16, y + 12);
@@ -297,7 +297,7 @@ void chimeFace(Canvas& g, const PlayingSurface& b, int key, double light, bool h
     g.fillRect(x + 9, y, 18, b.h);
     g.linearGradient(x + 27, 0, x + b.w, 0, dark, copper);
     g.fillRect(x + 27, y, b.w - 27, b.h);
-    g.fillStyle(0xfff9d2);
+    g.fillStyle(0xffe8b4);
     g.globalAlpha(0.75);
     g.fillRect(x + 7.2, y, 1.1, b.h);
     g.fillRect(x + 32.8, y, 0.85, b.h);
@@ -320,10 +320,12 @@ void chimeFace(Canvas& g, const PlayingSurface& b, int key, double light, bool h
             g.fillRoundRect(x - 0.8, y + 7.5, b.w + 1.6, 5, 1.5);
         }
     }
-    g.fillStyle(0x392813);
+    g.linearGradient(x, 0, x + b.w, 0, sharp ? 0x192423 : 0x4b3217, 0x241608);
+    g.fillRect(x, y + 29.5, b.w, 18.5);
+    g.fillStyle(0xffe3ab);
     g.align(TextAlign::Center, TextBaseline::Middle);
     g.boldFont(11.1);
-    fillNote(g, key, b.x - 1, y + 39);
+    fillNote(g, key, b.x, y + 39);
     g.setStroke(dark, 1);
     for (int i = 0; i < 2; ++i) g.strokeLine(x, tip - 8.0 - i * 2.6, x + b.w, tip - 8.0 - i * 2.6);
     g.fillStyle(bright);
@@ -384,9 +386,9 @@ void copperBowl(Canvas& g, const PlayingSurface& b, int key, double light, bool 
     g.fillStyle(0x141f1c);
     g.fillEllipse(x, y, w - 3.1, h - 2.5);
     g.radialGradient(x - w * 0.18, y - 0.37 * h, 9, w * 1.12,
-                     blend(0xf6ecd5, 0xffdf75, 0.9 * light), blend(0xb59670, 0xf3b350, light));
+                     blend(0x917052, 0xedbe6e, 0.9 * light), blend(0x483327, 0xb5753c, light));
     g.fillEllipse(x, y + light * 1.75, w - 7, h - 6.7);
-    g.setStroke(hover ? 0xffdc7d : 0xffe7ba, hover ? 2.0 : 0.88);
+    g.setStroke(hover ? 0xffdc7d : 0xc3a07c, hover ? 2.0 : 0.88);
     g.stroke();
     g.setStroke(0x9e8257, 0.57);
     g.globalAlpha(0.5);
@@ -394,7 +396,7 @@ void copperBowl(Canvas& g, const PlayingSurface& b, int key, double light, bool 
     g.ellipse(x, y, w - 10.0, h - 9.5);
     g.stroke();
     g.globalAlpha(1.0);
-    g.radialGradient(x + w * 0.27, y + h * 0.29, 5.0, w * 0.34, 0xbba37a, 0xf0dcb7);
+    g.radialGradient(x + w * 0.27, y + h * 0.29, 5.0, w * 0.34, 0x80553a, 0xbe945f);
     g.globalAlpha(0.18);
     g.fillEllipse(x + w * 0.27, y + h * 0.29, 0.36 * w, 0.4 * h);
     g.globalAlpha(1.0);
@@ -417,7 +419,7 @@ void copperBowl(Canvas& g, const PlayingSurface& b, int key, double light, bool 
         g.fillStyle(0x383229);
         g.fillCircle(xx, yy, 1.7);
     }
-    g.fillStyle(0x715338);
+    g.fillStyle(light < 0.38 ? 0xffecd5 : 0x39210f);
     g.align(TextAlign::Center, TextBaseline::Middle);
     g.serifFont(16);
     fillNote(g, key, x, y - 0.5);
@@ -430,16 +432,16 @@ void pedalFace(Canvas& g, const PlayingSurface& b, int key, double light, bool h
     const double x = b.x - b.w * 0.5;
     const double y = b.y - b.h * 0.5 + light * 1.8;
     const int face =
-        blend(black ? 0x23302e : 0xddd2bc, 0xffc454, light * 0.85 + (hover ? 0.61 : 0.0));
+        blend(black ? 0x23302e : 0x566660, 0xffc454, light * 0.85 + (hover ? 0.61 : 0.0));
     g.fillStyle(0x080f0d);
     g.fillRoundRect(x - 1, y - 1.3, b.w + 2, b.h + 6, 3.1);
-    g.fillStyle(black ? 0x101716 : 0x94846d);
+    g.fillStyle(black ? 0x101716 : 0x303e39);
     g.fillRoundRect(x, y + 3, b.w, b.h, 2.5);
-    g.linearGradient(x, y, x, y + b.h, blend(face, 0xeee2c6, 0.23), face);
+    g.linearGradient(x, y, x, y + b.h, blend(face, 0xc1bba5, 0.23), face);
     g.fillRoundRect(x, y, b.w, b.h, 2.5);
-    g.setStroke(black ? 0x727665 : 0xf9eed7, 0.7);
+    g.setStroke(black ? 0x727665 : 0xb6c1af, 0.7);
     g.strokeLine(x + 2.4, y + 1, x + b.w - 2.4, y + 1);
-    g.fillStyle(black && light < 0.5 && !hover ? 0xece1cb : 0x20312f);
+    g.fillStyle(light < 0.31 && !hover ? 0xfff0d9 : 0x11221e);
     g.align(TextAlign::Center, TextBaseline::Middle);
     g.boldFont(10.5);
     fillNote(g, key, b.x, b.y + 1);

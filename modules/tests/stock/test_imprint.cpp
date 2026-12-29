@@ -25,6 +25,10 @@ TEST_CASE("Imprint matches linear convolution through all partitions in both dir
         for (int reverse : {0, 1}) {
             CAPTURE(reverse);
             ModuleHarness h(stock("imprint"), rate);
+            CHECK(h.outputLatency("out") == hop);
+            CHECK(h.outputLatency("dry") == hop);
+            CHECK(h.outputLatency("busy") == 0);
+            CHECK(h.outputLatency("ready") == 0);
             h.set("length", 39.7);
             h.set("reverse", reverse);
             h.set("scale", 2);

@@ -41,51 +41,58 @@ show magnitude, so polarity reversal changes just the sum. The small scope
 compares both mics on the left cabinet, including polarity. Its signed
 readout uses 512 samples taken at 12 kHz.
 
-## Head
+## Head and timing
 
-The [valve law](../../plugins/common/script/valve.h) has unit slope
-at rest. For the rail *r* of the current half cycle, let
-`u = x / (1.5 r)`. Voltage tends towards the rail as
+**Every setting reports one sample of latency.** Dry and Line into Head
+are exact copies one sample later. The default Pair also starts responding
+then. The speaker and microphones shape the attack, so its peak can come
+later. At 48 kHz a 0.125 impulse through Warm valves peaks at sample 8,
+counting the input as sample 0.
 
-```
-r u (1 + 0.5 / (1 + u²)) / √(1 + u²)
-```
+The [amp](../../plugins/basalt/script/amplifier.h) spends that sample on
+a centred measurement of voltage and motion. At each project frame the
+neighbours give a slope `(next − previous) / 2`. Both coordinates pass
+through matching filters. Every grid uses their joint size to work out
+how much headroom remains. Only the voltage reaches the speaker.
 
-At each step integrate this law over all convex combinations of three
-successive inputs with uniform weight on the triangle of coefficients.
-The result is twice the second divided difference of
+For a sine at angular frequency *w*, the mean of the neighbours is the
+centre voltage times `cos(w)`. A running cross product divided by running
+energy estimates this ratio. It adjusts the width of the slope measurement
+on fast notes and fades out the asymmetric term as the second harmonic
+approaches Nyquist. With voltage *u* and scaled slope *v* at the grid,
+both see gain `g = 1 / √(1 + u² + v²)`. A steep zero crossing spends more
+swing on motion and changes gain less abruptly. Bias multiplies both
+coordinates by `1 − bias × u × g`.
 
-```
-G(x) = 0.75 r² x (√(1 + u²) − 1).
-```
+On a high chord the instantaneous load can dip every time two notes
+beat against each other. This can reopen a grid many times a second.
+For fast motion each stage also estimates the upper swing of the load
+`u² + v²` from its mean plus 2.8 standard deviations. Both moments use
+two successive 2.8 ms averages. Blend towards the larger of this estimate
+and the instantaneous load. A sustained sine with a constant load needs
+no reserve. An attack can always consume the full instantaneous swing.
 
-On a single branch, use the divided differences of the square root.
-Its first difference reduces to a quotient of sums. The product rule
-applied twice to its square gives its second difference with another sum
-in the denominator. Across zero use symmetry to put the most distant
-arguments on the outside. This also works with two equal inputs. The
-linear limit is the average of all three inputs, with a one-sample delay.
+Overload charges the coupling capacitor. Its time constant runs from
+38 ms at rest towards 0.62 ms under heavy drive. Twin and Stack add
+successive stages. The three tone controls precede the symmetric power
+pair. Both channels draw on one supply, with a 9 ms attack and 126 ms
+recovery. A mono guitar feeding a stereo track runs one amp and cabinet
+until the inputs differ. Both microphone histories stay current.
 
-Bias changes the two rails independently. Overload charges a blocking
-capacitor with a 0.62 ms attack and 38 ms recovery. Twin and Stack add
-successive stages. Unused stages keep the linear limit and the delay.
-The three tone controls precede the symmetric power pair. Both channels
-draw on the same supply, with a 9 ms attack and 126 ms recovery.
+All factory sounds use the project rate. At 2×, 4× and 8× the circuit
+takes finer steps between adjacent voltage and motion measurements.
+The trapezoidal mean of the output over this interval plus half the
+endpoint change reproduces a ramp at its later endpoint. Changing rate
+keeps the circuit state and the same latency. The cabinet always runs at
+the project rate.
 
-| Head processing | Reported samples |
-| --- | ---: |
-| Project rate, all factory sounds | 4 |
-| 2× | 67 |
-| 4× | 73 |
-| 8× | 75 |
-
-The higher rates apply to the head. The cabinet always runs at the
-project rate. For sustained notes under heavy clipping, harmonics above
-Nyquist can still fold into the audible range. In the
+Strong drive can still fold harmonics into the audible range. In the
 [48 kHz test](../../plugins/stock/response/basalt.py) a 1070 Hz sine at
 −8 dBFS drives Stack with Drive at 19 dB, Power at 6 dB, Bias at 23%
-and Sag at zero. The nonharmonic power in the mic mix is 56.6 dB below
-total power at project rate and 71.8 dB below at 4×.
+and Sag at zero. Nonharmonic power in the mic mix is 82 dB below total
+power at project rate and about 94 dB below at 4×. A second test drives
+pairs of high notes and measures energy outside the set of frequencies
+made by adding and subtracting multiples of the two pitches.
 
 ## Cabinet
 
@@ -109,14 +116,17 @@ diameters. They have no measured impulse files.
 A ray carries its share of radiating area divided by distance, times the
 directional response of the capsule. Dividing by the total area weighted
 by inverse distance removes the gross level change when pulling back.
-Delay follows the path length at 343 m/s. Align delays the earlier
-area-weighted mean arrival to meet the later one. Different ring weights
-can still put peaks at different times. Acoustic travel remains part of
-the effect. A mic move fades between fixed sets of paths over 6 ms.
+Delay follows the path length at 343 m/s. Align matches the area-weighted
+mean arrival times. Then, with Align either on or off, subtract the
+earliest arrival from every path. This keeps the phase differences within
+and between microphones. With Align off a distant mic can still sound
+later than its partner, even when soloed.
 
-[Processor tests](../../plugins/basalt/tests/cabinet.cpp) compare both
-complex [display curves](../../plugins/basalt/script/response.h) with
-impulses through the built processor, including phase on either side of a
-cancellation. They also exercise moving controls, interrupted solo fades
-and the integrated valve at unequal and coincident inputs. The
+Each path contributes four fractional delay weights. Paths that use the
+same frame share a set of weights for the four rings. A mic move fades
+between two fixed sets over 6 ms. The [display](../../plugins/basalt/script/response.h)
+sums the individual paths independently. [Processor tests](../../plugins/basalt/tests/cabinet.cpp)
+compare both complex curves with impulses through the processor, including
+phase on either side of a cancellation. They also check the first audible
+frame and the transition from a mono input to stereo. The
 [stock guarantees](stock-plugins.md#what-all-of-them-promise) apply.

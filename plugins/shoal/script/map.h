@@ -48,28 +48,37 @@ void range(Canvas& g, int i) const {
     if (top && (z.feather.index() > 0 || z.blend.index() > 0)) {
         const double dx = view.x(z.feather.index()) - view.x(0);
         const double dy = z.blend.index() * fieldH / 127.0;
-        g.globalAlpha(.34);
+        g.globalAlpha(.13);
         card(g, b.x - dx, y - dy, w + 2 * dx, h + 2 * dy, 2, base);
     }
-    g.globalAlpha(muted ? .29 : highlight ? 1.0 : .73);
+    g.globalAlpha(muted ? .14 : highlight ? .36 : .21);
     card(g, b.x + .6, y + .6, max(1., w - 1.2), max(1., h - 1.2), 2, base);
     g.restore();
     if (w >= 7 && h >= 7) {
         rim(g, b.x + 1, y + 1, w - 2, h - 2, 2,
             highlight ? paper
             : muted   ? smoke
-                      : base,
+                      : blend(floorColor, base, .5),
             highlight ? 1.65 : 1.0);
         if (top && w > 65) {
             for (int k = 0; k < 2; ++k) {
                 const double x = b.x + (k == 1 ? w - 4 : 4);
-                line(g, x, y + .31 * h, x, y + .69 * h, 1.7, ink);
+                line(g, x, y + .31 * h, x, y + .69 * h, 1.7, paper);
             }
         }
+    } else if (top) {
+        // The current take remains visible even with sixteen stacked ranges.
+        line(g, a, b.centre(), c, b.centre(), min(1.5, h), base);
     }
-    const int label = muted ? letter : floorColor;
+    const int label = muted ? letter : highlight ? paper : blend(base, paper, .25);
     if (c - a >= 14 && h >= 12) {
-        if (c - a >= 86) {
+        const bool named = c - a >= 86;
+        const double labelWidth = named ? 76. : min(22., c - a - 3.);
+        const double left = named ? a + 7 : (a + c - labelWidth) * .5;
+        const double height = min(17., h - 2.);
+        card(g, left, b.centre() - .5 * height, labelWidth, height, 2.5,
+             blend(floorColor, base, highlight ? .24 : .12));
+        if (named) {
             digits(g, format("%02d", i + 1), a + 10, b.centre(), 10.5, label, TextAlign::Left);
             caption(g, z.role.text(), a + 29, b.centre(), 11.5, label, TextAlign::Left);
         } else
@@ -113,8 +122,8 @@ void mapping(Canvas& g) const {
         const int color = soundKey == k ? coral
                           : root        ? colour(current)
                           : over        ? corn
-                          : black       ? 0x43443e
-                                        : 0xe0d9cb;
+                          : black       ? 0x33342f
+                                        : 0x64645a;
         g.fillStyle(black ? 0x171816 : 0x252622);
         g.fillRect(x, fieldY, w, fieldH);
         if (pc == 0) line(g, x, fieldY, x, fieldY + fieldH, 1.2, 0x727065);
@@ -123,7 +132,7 @@ void mapping(Canvas& g) const {
         if (black) line(g, x + .5, foot - 4, x + w - .5, foot - 4, 1.4, 0x151714);
         if (pc == 0 && w > 13.0) {
             g.align(TextAlign::Center, TextBaseline::Middle);
-            g.fillStyle(ink);
+            g.fillStyle(root || over || soundKey == k ? ink : paper);
             g.monoFont(w > 17 ? 9.6 : 8.8);
             fillNote(g, k, x + .5 * w, foot - 9);
         }

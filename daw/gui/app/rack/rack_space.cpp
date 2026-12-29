@@ -380,7 +380,7 @@ std::optional<ui::Point> RackSpace::cableAt(model::Id cable) const {
     return std::nullopt;
 }
 
-std::optional<std::pair<const RackScene::Cable*, ui::Point>> RackSpace::hovered() const {
+std::optional<RackSpace::HoverNote> RackSpace::hoverNote() const {
     std::optional<model::Id> id;
     if (const auto* amount = inHand<SetAmount>(); amount && amount->fraction)
         id = amount->cable;
@@ -391,20 +391,119 @@ std::optional<std::pair<const RackScene::Cable*, ui::Point>> RackSpace::hovered(
                  scene_.cables[*hotCable_].to.object.kind == model::Kind::Fx)
             id = scene_.cables[*hotCable_].id;
     }
-    const auto* k = id ? scene_.cable(*id) : nullptr;
-    const auto end = k ? scene_.endPoint(k->to, false) : std::nullopt;
-    if (!end) return std::nullopt;
-    return std::pair{k, *end};
+    if (const auto* k = id ? scene_.cable(*id) : nullptr)
+        if (const auto end = scene_.endPoint(k->to, false)) {
+            const RackScene::Module* m = scene_.moduleOfFx(k->to.object);
+            char amount[32];
+            std::snprintf(amount, sizeof amount, "%+.0f %%", k->amount * 100);
+            return HoverNote{(m ? m->modName(k->to.key) : k->to.key) + " \u00b7 " + amount, *end};
+        }
+    if (drag_ || !pointer_ || !words()) return std::nullopt;
+    const Hit h = hitAt(toSpace(*pointer_));
+    if (h.kind == Hit::Kind::None || h.module >= scene_.modules.size()) return std::nullopt;
+    const RackScene::Module& m = scene_.modules[h.module];
+    const double sr = scene_.sampleRate;
+    if (h.kind == Hit::Kind::Jack && m.type && h.item < m.face.items.size()) {
+        const PanelItem& item = m.face.items[h.item];
+        const ui::Point at = centreOf(m, item);
+        if (item.kind == Kind::Output) {
+            const auto& port = m.type->output(item.index);
+            if (m.align && item.index >= 0 && item.index < rack::host::kAlignLanes) {
+                const auto u = static_cast<std::size_t>(item.index);
+                if (!scene_.latencyKnown)
+                    return HoverNote{port.name + " \u00b7 latency unknown", at};
+                if (!m.alignInfo.connected[u]) return std::nullopt;
+                if (!m.alignInfo.forwardConnected[u])
+                    return HoverNote{port.name + " \u00b7 feedback loop (0 smp added)", at};
+                const std::int64_t applied = m.alignInfo.applied[u];
+                const std::int64_t arrival = m.alignInfo.inputArrival[u] + applied;
+                if (arrival > 0 || applied > 0) {
+                    const std::string detail =
+                        applied > 0 ? "+" + std::to_string(applied) + " smp \u00b7 aligned " +
+                                          formatLatency(arrival, sr, true)
+                                    : "slowest \u00b7 " + formatLatency(arrival, sr, true);
+                    return HoverNote{port.name + " \u00b7 " + detail, at};
+                }
+                return std::nullopt;
+            }
+            const auto idx = static_cast<std::size_t>(item.index);
+            const std::int64_t outLat = idx < m.outputLatencies.size() ? m.outputLatencies[idx] : 0;
+            if (outLat > 0) {
+                if (m.inputArrival > 0)
+                    return HoverNote{port.name + " \u00b7 +" + std::to_string(outLat) +
+                                         " smp \u00b7 total " +
+                                         formatLatency(m.inputArrival + outLat, sr, true),
+                                     at};
+                return HoverNote{port.name + " \u00b7 " + formatLatency(outLat, sr, true), at};
+            }
+            if (m.ownLatency > 0) return HoverNote{port.name + " \u00b7 0 smp", at};
+            return std::nullopt;
+        }
+        if (item.kind == Kind::Input) {
+            const auto& port = m.type->input(item.index);
+            if (m.modOut && item.index >= 0 && item.index < rack::host::kModOutInputs) {
+                const auto u = static_cast<std::size_t>(item.index);
+                if (scene_.latencyKnown && m.modOutConnected[u] && m.modOutInputs[u] > 0)
+                    return HoverNote{
+                        port.name + " \u00b7 arrival " + formatLatency(m.modOutInputs[u], sr, true),
+                        at};
+            } else if ((m.out || m.noteOut) && scene_.latencyKnown && m.outputArrival > 0) {
+                return HoverNote{
+                    port.name + " \u00b7 arrival " + formatLatency(m.outputArrival, sr, true), at};
+            }
+        }
+        return std::nullopt;
+    }
+    if (h.kind == Hit::Kind::Control && m.align && h.item < m.face.items.size()) {
+        const PanelItem& item = m.face.items[h.item];
+        if (item.kind == Kind::Readout && item.index >= 0 && item.index < rack::host::kAlignLanes) {
+            const auto u = static_cast<std::size_t>(item.index);
+            const ui::Rect r = rectOf(m, item);
+            const ui::Point at{r.x + r.w / 2, r.y};
+            const std::string lane = "Lane " + std::to_string(item.index + 1);
+            if (!scene_.latencyKnown) return HoverNote{lane + " \u00b7 latency unknown", at};
+            if (!m.alignInfo.connected[u]) return HoverNote{lane + " \u00b7 unconnected", at};
+            if (!m.alignInfo.forwardConnected[u])
+                return HoverNote{lane + " \u00b7 feedback loop (0 smp added)", at};
+            if (m.bypass) return HoverNote{lane + " \u00b7 bypassed (0 smp)", at};
+            const std::int64_t inArr = m.alignInfo.inputArrival[u];
+            const std::int64_t applied = m.alignInfo.applied[u];
+            const std::int64_t total = inArr + applied;
+            return HoverNote{lane + " \u00b7 in " + std::to_string(inArr) + " + " +
+                                 std::to_string(applied) + " = " + formatLatency(total, sr, true),
+                             at};
+        }
+        return std::nullopt;
+    }
+    if (h.kind == Hit::Kind::Body) {
+        const ui::Point top{static_cast<float>(m.x + m.w / 2), static_cast<float>(m.y)};
+        if (m.plugin && m.pdcIgnored && m.rawLatency > 0)
+            return HoverNote{
+                "PDC ignored \u00b7 " + formatLatency(m.rawLatency, sr, true) + " uncompensated",
+                top};
+        if (m.bypass && m.rawLatency > 0)
+            return HoverNote{
+                "Bypassed \u00b7 0 smp (normally " + formatLatency(m.rawLatency, sr, true) + ")",
+                top};
+        if (m.ownLatency > 0) {
+            if (m.inputArrival > 0)
+                return HoverNote{"Latency " + formatLatency(m.ownLatency, sr, true) +
+                                     " \u00b7 in " + std::to_string(m.inputArrival) + " smp",
+                                 top};
+            return HoverNote{"Latency " + formatLatency(m.ownLatency, sr, true), top};
+        }
+        if (m.align && scene_.latencyKnown && m.alignInfo.target > 0 && !m.bypass)
+            return HoverNote{"Align \u00b7 target " + formatLatency(m.alignInfo.target, sr, true),
+                             top};
+        if ((m.out || m.noteOut || m.modOut) && scene_.latencyKnown && m.outputArrival > 0)
+            return HoverNote{"Arrival " + formatLatency(m.outputArrival, sr, true), top};
+    }
+    return std::nullopt;
 }
 
 std::string RackSpace::hoverText() const {
-    const auto h = hovered();
-    if (!h) return {};
-    const RackScene::Cable& k = *h->first;
-    const RackScene::Module* m = scene_.moduleOfFx(k.to.object);
-    char amount[32];
-    std::snprintf(amount, sizeof amount, "%+.0f %%", k.amount * 100);
-    return (m ? m->modName(k.to.key) : k.to.key) + " \u00b7 " + amount;
+    const auto h = hoverNote();
+    return h ? h->text : std::string{};
 }
 
 std::string RackSpace::valueText() const {
@@ -701,10 +800,10 @@ void RackSpace::pressControl(const Hit& h, const ui::PointerEvent& e) {
             m.values[static_cast<std::size_t>(item.index)] = value;
         host_.setParams(m.id, {{item.index, value}}, {});
     };
+    if (item.kind == Kind::Readout) return;
     if (item.kind == Kind::Toggle) return set(v >= 0.5 ? 0.0 : 1.0);
     if (e.clicks >= 2) return set(p->def);
     if (item.kind == Kind::Choice) return set(v + 1 > p->max ? p->min : v + 1);  // round
-    if (item.kind == Kind::Readout) return;
     const double position = rack::knobPosition(*p, v);
     if (static_cast<std::size_t>(item.index) < m.values.size())
         m.values[static_cast<std::size_t>(item.index)] = v;  // turned from where it is seen

@@ -42,7 +42,7 @@ void handle(Canvas& g, int bank, int i) const {
     plate(g, a - 18., 152., 36., 187., 3., hot ? 0x253b34 : 0x17221f);
     plate(g, a - 13., 154., 26., 184., 2., dark);
     if (amountHere > 0) {
-        g.linearGradient(a - 11., 0., a + 11., 0., 0x958d72, 0xe2d3ad);
+        g.linearGradient(a - 11., 0., a + 11., 0., 0x817759, 0xcbbb8e);
         g.fillRect(a - 10., 154., 20., stop - 154.);
         line(g, a - 9.5, 154., a - 9.5, stop, 1., cream);
         line(g, a + 8.5, 154., a + 8.5, stop, 1., 0x7a7861);
@@ -54,12 +54,12 @@ void handle(Canvas& g, int bank, int i) const {
         line(g, a - 16., y0, a - 13., y0, 1., edge);
         line(g, a + 13., y0, a + 16., y0, 1., edge);
         if (j == amountHere) continue;
-        stepLabel(g, j, a, y0, 10.6, filled ? bark : hot ? steel : dull);
+        stepLabel(g, j, a, y0, 10.6, filled ? 0x0a1410 : hot ? steel : dull);
     }
     const bool first = i < 2;
     const bool black = i == 4 || i == 6 || i == 7;
-    const int top = first ? 0xb45e37 : black ? 0x35443f : cream;
-    const int base = first ? 0x78341f : black ? 0x142522 : 0xd4c29c;
+    const int top = first ? 0xb45e37 : black ? 0x35443f : 0xe9d9b3;
+    const int base = first ? 0x78341f : black ? 0x142522 : 0xba9e69;
     plate(g, a - 20., stop - 12., 40., 32., 4., 0x0a1211);
     plate(g, a - 19., stop - 12., 38., 28., 4., blend(base, dark, .25));
     g.linearGradient(0., stop - 12., 0., stop + 11., top, base);
@@ -138,21 +138,21 @@ void keys(Canvas& g) {
             const int col = mode == 0 ? blend(honey, mint, blendAB) : mode == 2 ? mint : honey;
             const int hcol = note <= splitAt ? mint : honey;
             if (!pass) {
-                plate(g, a, 524., w, 100., 2., on ? col : 0xa08f71);
-                g.linearGradient(0., 524., 0., 622., on ? blend(col, cream, .35) : 0xcdc4a5,
-                                 on ? col : cream);
+                plate(g, a, 524., w, 100., 2., on ? col : 0x3a4840);
+                g.linearGradient(0., 524., 0., 622., on ? blend(col, bark, .28) : 0x506258,
+                                 on ? col : 0x687362);
                 g.fillRoundRect(a, 524., w, on ? 99. : 94., 2.);
                 if (note % 12 == 0 || (split && note == splitAt)) {
                     g.align(TextAlign::Center, TextBaseline::Middle);
                     g.monoFont(10.4);
-                    g.fillStyle(on ? bark : dull);
+                    g.fillStyle(on ? bark : cream);
                     fillNote(g, note, mid, 605.);
                 }
             } else {
                 plate(g, a - 1.5, 524., w + 3., 64., 3., 0x17221f);
-                g.linearGradient(0., 524., 0., 582., dark, on ? col : 0x3a423b);
+                g.linearGradient(0., 524., 0., 582., dark, on ? col : 0x212a26);
                 g.fillRoundRect(a, 524., w, on ? 61. : 57., 2.);
-                line(g, a + 1., 581., a + w - 1., 581., 1., on ? col : 0x646962);
+                line(g, a + 1., 581., a + w - 1., 581., 1., on ? col : 0x575c4c);
             }
             if (split) plate(g, mid - 3., pass ? 573. : 615., 6., 3., 1., hcol);
         }

@@ -513,6 +513,16 @@ TEST_CASE(
     for (float x : copy) REQUIRE(x == 0.0f);
 }
 
+TEST_CASE("retired parameter keys must be distinct, unused snake case names") {
+    for (const char* keys : {R"("old")", "{1}", R"({""})", R"({"oldGain"})", R"({"a.b"})",
+                             R"({"old", "old"})", R"({"gain"})"}) {
+        CAPTURE(keys);
+        std::string s = kGain;
+        s.insert(s.find("};"), std::string(", .retiredKeys = ") + keys);
+        CHECK(firstError(s) == "script.plugin.info");
+    }
+}
+
 TEST_CASE("factory patches are constant checked declarations with physical values") {
     const auto source = [](const std::string& declarations, const std::string& extra = "") {
         std::string s = kGain;

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 
-constexpr int kIvory = 0xf4efdf, kInk = 0x1a3d37, kBrass = 0xe6b974;
-constexpr int kPale = 0x9dc3b4, kPine = 0x123833, kMoss = 0x27715e;
+constexpr int kIvory = 0xf4efdf, kInk = 0xe3f0e8, kBrass = 0xe6b974;
+constexpr int kPale = 0x9dc3b4, kPine = 0x123833, kMoss = 0x85d2b7;
 constexpr int kStrings = 44;
 constexpr double kSpacing = 14.0;
 double column(int i) { return 38.0 + i * kSpacing; }

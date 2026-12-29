@@ -117,11 +117,11 @@ void screen(Canvas& g) {
     g.restore();
 }
 
-int stopTone(int i) {
-    if (i == 7 || i == 8 || i >= 14) return kEmber;
-    if (i == 0 || i == 1 || i == 9 || i == 10 || i == 11) return kWater;
-    if (i == 4 || i == 6 || i == 13) return kViolet;
-    return kGold;
+int stopFamily(int i) {
+    if (i == 7 || i == 8 || i >= 14) return 3;
+    if (i == 0 || i == 1 || i == 9 || i == 10 || i == 11) return 0;
+    if (i == 4 || i == 6 || i == 13) return 2;
+    return 1;
 }
 
 void porcelain(Canvas& g, int i, double value, bool selected, bool enabled) {
@@ -134,7 +134,11 @@ void porcelain(Canvas& g, int i, double value, bool selected, bool enabled) {
                                              "8'", "IV",  "16'", "8'",  "32'"};
     const double x = stopX(i), home = stopY(i);
     const bool open = value > .0001;
-    const int tint = stopTone(i);
+    const Array<int, 4> accents = {kWater, kGold, kViolet, kEmber};
+    const Array<int, 4> glaze = {0x397368, 0x865734, 0x725c95, 0x954844};
+    const Array<int, 4> edges = {0x183735, 0x432721, 0x362746, 0x441b24};
+    const int family = stopFamily(i);
+    const int tint = accents[family];
     const double y = home + (open ? 3.0 : -.5);
     g.fillStyle(0x130f19);
     g.fillCircle(x, home + 3, 44.7);
@@ -149,15 +153,16 @@ void porcelain(Canvas& g, int i, double value, bool selected, bool enabled) {
         g.strokeArc(x, home, 39.5, .75 * pi, 2.25 * pi);
     g.fillStyle(open ? 0x84684c : 0x170f18);
     g.fillCircle(x, y + (open ? 2.5 : 1.0), 35.5);
-    if (open)
-        g.radialGradient(x - 10, y - 18, 6, 58, 0xfffcdf, 0xdfc99f);
-    else
-        g.radialGradient(x - 9, y - 20, 4, 55, 0x564458, 0x2b2031);
+    if (open) {
+        g.radialGradient(x - 10, y - 18, 6, 58, glaze[family], edges[family]);
+    } else {
+        g.radialGradient(x - 9, y - 20, 4, 55, 0x433547, 0x231c2a);
+    }
     g.fillCircle(x, y, 35.4);
-    const int ink = open ? 0x332038 : kParchment;
-    g.setStroke(open ? 0x9e845d : 0x756674, .8);
+    const int ink = open ? 0xfff3de : kParchment;
+    g.setStroke(open ? tint : 0x665966, .8);
     g.strokeCircle(x, y, 32.5);
-    diamond(g, x, y - 21, 3.4, 4.6, open ? 0x78573c : tint);
+    diamond(g, x, y - 21, 3.4, 4.6, open ? kParchment : tint);
     text(g, names[i], x, y - 6, i == 16 ? 10.5 : 11.2, ink, TextAlign::Center);
     g.align(TextAlign::Center, TextBaseline::Middle);
     g.serifFont(16);

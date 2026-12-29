@@ -13,6 +13,7 @@
 // output latency (the transport reports the render position).
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -132,8 +133,23 @@ void setAwaitSeconds(double seconds);
 
 // Prepared main-thread rack timing, without instantiating plug-ins for queries.
 struct RackLatencyInfo {
+    struct Align {
+        std::array<std::int64_t, 4> applied{};
+        std::array<std::int64_t, 4> inputArrival{};
+        std::array<bool, 4> connected{};
+        std::array<bool, 4> forwardConnected{};
+        std::int64_t target = 0;
+    };
+    double sampleRate = 48000.0;
     std::int64_t latency = 0;
     std::map<model::Id, std::int64_t> outputs;
+    std::map<model::Id, std::array<std::int64_t, 16>> modOutInputs;
+    std::map<model::Id, std::array<bool, 16>> modOutConnected;
+    std::map<model::Id, std::int64_t> moduleLatencies;
+    std::map<model::Id, std::int64_t> moduleRawLatencies;
+    std::map<model::Id, std::vector<std::int64_t>> moduleOutputLatencies;
+    std::map<model::Id, std::int64_t> moduleInputArrivals;
+    std::map<model::Id, Align> aligns;
 };
 
 class Engine {

@@ -17,6 +17,7 @@
 #include "playback/executors.h"
 #include "playback/plan.h"
 #include "rack/plugin_module.h"
+#include "supple/engine/realtime.h"
 #include "supple/rack/host_modules.h"
 #include "supple/rack/schedule.h"
 
@@ -99,6 +100,15 @@ struct NotesOutBinding {
     std::int64_t latency = 0;
 };
 
+// One Align host module's plan-owned delay state, sized on the main thread
+// in prepareRackLatencies and carried across edits in carryRack.
+struct AlignBinding {
+    model::Id id;
+    rack::host::Align* module = nullptr;
+    rack::host::Align::State state;
+    std::array<std::int64_t, rack::host::kAlignLanes> applied{};
+};
+
 struct RackNode {
     Id rack;
     std::vector<Id> modules;  // the patch's, in id order
@@ -118,13 +128,18 @@ struct RackNode {
     std::vector<rack::host::ModOut*> modOuts;
     std::vector<Id> modOutIds;
     std::vector<std::int64_t> modOutLatencies;
+    std::vector<std::array<std::int64_t, rack::host::kModOutInputs>> modOutInputLatencies;
     std::vector<std::vector<double>> modValues;
     std::vector<double> modHeld;
+    // Main-thread snapshot of prepared latencies for rack.get and the UI.
+    RackLatencyInfo latencyInfo;
+    std::int64_t captureTail = 0;  // extra frames needed for an offline CaptureModule
     // This block the modules were the other executor's: Mod Outs held their
     // last values and emitters send nothing.
     bool modStale = false;
     std::vector<NotesFeed> notes;
     std::vector<NotesOutBinding> notesOut;
+    std::vector<AlignBinding> aligns;
     std::vector<PluginBinding> plugins;
     std::vector<std::unique_ptr<RackCurve>> curves;
     RackClock clock;

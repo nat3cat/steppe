@@ -77,6 +77,7 @@ void Instance::bindMembers() {
         sd::ParamBinding::setSlot(*state.member, static_cast<int>(i));
         sd::ParamBinding::setRange(*state.member, params[i].min * state.scale,
                                    params[i].offAtMinimum);
+        sd::ParamBinding::setReported(*state.member, params[i].def * state.scale);
     }
     inputs_.clear();
     outputs_.clear();
@@ -85,6 +86,7 @@ void Instance::bindMembers() {
             script::Output* o = base ? reinterpret_cast<script::Output*>(base + p.offset)
                                      : hostOutputs_[static_cast<std::size_t>(p.index)].get();
             sd::PortBinding::setSlot(*o, p.index);
+            sd::PortBinding::setLatency(*o, 0);
             outputs_.push_back(o);
         } else {
             script::Input* in = base ? reinterpret_cast<script::Input*>(base + p.offset)
@@ -142,8 +144,15 @@ void Instance::prepare() {
     record_.channels = 1;
     record_.offline = setup_.offline;
     record_.seed = setup_.seed;
+    for (script::Output* o : outputs_) sd::PortBinding::setLatency(*o, 0);
+    auto captureLatencies = [&] {
+        outputLatencies_.resize(outputs_.size());
+        for (std::size_t o = 0; o < outputs_.size(); ++o)
+            outputLatencies_[o] = std::max(0, sd::PortBinding::latency(*outputs_[o]));
+    };
     if (host_) {
         host_->prepare(*this);
+        captureLatencies();
         return;
     }
     if (auto hook = type_->code()->prepare()) {
@@ -151,6 +160,7 @@ void Instance::prepare() {
         record_.budget = kHookBudget;
         hook(&record_, self_);
     }
+    captureLatencies();
     first_ = true;
     // What restart() returns to: a copy of the prepared struct, bound to
     // the same record (its runtime objects sized as prepare() sized them,
@@ -172,6 +182,11 @@ void Instance::prepare() {
 float Instance::outputLevel(int output) const {
     if (output < 0 || static_cast<std::size_t>(output) >= outputs_.size()) return 0.0f;
     return outputLevels_[static_cast<std::size_t>(output)].load(std::memory_order_relaxed);
+}
+
+std::int64_t Instance::outputLatency(int output) const {
+    if (output < 0 || static_cast<std::size_t>(output) >= outputLatencies_.size()) return 0;
+    return outputLatencies_[static_cast<std::size_t>(output)];
 }
 
 void Instance::reset() {
@@ -312,7 +327,9 @@ void Instance::publish(int frames) SUPPLE_RT {
     const auto& params = type_->params();
     for (std::size_t i = 0; i < params.size(); ++i) {
         const script::Param& p = *params_[i].member;
-        t.params[i] = p.at(std::max(frames, 1) - 1, 0) / params_[i].scale;
+        const double raw =
+            params[i].output ? sd::ParamBinding::reported(p) : p.at(std::max(frames, 1) - 1, 0);
+        t.params[i] = raw / params_[i].scale;
     }
     if (self_ && type_->code()) {
         std::size_t at = 0;

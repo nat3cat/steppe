@@ -4,8 +4,10 @@
 
 #include <algorithm>
 #include <cassert>
+#include <charconv>
 #include <queue>
 #include <set>
+#include <string_view>
 #include <vector>
 
 #include "rack/rack_node.h"
@@ -17,6 +19,14 @@ namespace {
 using model::Id;
 using Graph = std::vector<std::vector<int>>;  // each module's successors
 
+struct SignalEdge {
+    int from = 0;
+    int fromOut = 0;
+    int to = 0;
+    int toIn = 0;
+    bool feedback = false;
+};
+
 std::vector<Id> modulesOf(const model::Session& session, Id rack) {
     std::vector<Id> modules;
     for (const auto& entry : session.modules)
@@ -24,71 +34,112 @@ std::vector<Id> modulesOf(const model::Session& session, Id rack) {
     return modules;
 }
 
-Graph cableGraph(const model::Session& session, const std::vector<Id>& modules) {
-    std::map<Id, int> index;  // a module, and the plug-in it plays
+int parseIndexedPort(std::string_view key, std::string_view prefix, int maxCount) {
+    if (!key.starts_with(prefix)) return -1;
+    key.remove_prefix(prefix.size());
+    if (key.empty()) return -1;
+    int value = 0;
+    const auto [end, ec] = std::from_chars(key.data(), key.data() + key.size(), value);
+    if (ec != std::errc{} || end != key.data() + key.size() || value < 1 || value > maxCount)
+        return -1;
+    return value - 1;
+}
+
+const rack::ModuleType* typeOf(const model::RackModule& module, const rack::Catalog* catalog,
+                               const rack::Schedule* schedule, std::size_t index) {
+    if (schedule && index < schedule->patch().modules.size())
+        if (const auto* inst = schedule->patch().modules[index].instance) return &inst->type();
+    if (catalog)
+        if (const auto* entry = catalog->find(module.type)) return entry->type.get();
+    return nullptr;
+}
+
+int inputIndexOf(const model::RackModule& module, const rack::ModuleType* type,
+                 std::string_view key) {
+    if (type) return type->input(key);
+    if (module.type == model::kModOutModule)
+        return parseIndexedPort(key, "in_", rack::host::kModOutInputs);
+    if (module.type == model::kAlignModule)
+        return parseIndexedPort(key, "in_", rack::host::kAlignLanes);
+    if (module.type == model::kOutModule) return key == "l" ? 0 : key == "r" ? 1 : -1;
+    if (module.type == model::kNotesOutModule)
+        return key == "pitch" ? 0 : key == "gate" ? 1 : key == "velocity" ? 2 : -1;
+    return 0;
+}
+
+int outputIndexOf(const model::RackModule& module, const rack::ModuleType* type,
+                  std::string_view key) {
+    if (type) return type->output(key);
+    if (module.type == model::kAlignModule)
+        return parseIndexedPort(key, "out_", rack::host::kAlignLanes);
+    return 0;
+}
+
+std::vector<SignalEdge> signalEdges(const model::Session& session, const std::vector<Id>& modules,
+                                    const std::vector<const rack::ModuleType*>& types,
+                                    const rack::Schedule* schedule) {
+    std::vector<SignalEdge> edges;
+    if (schedule) {
+        const auto& patch = schedule->patch();
+        assert(patch.modules.size() == modules.size());
+        for (std::size_t i = 0; i < modules.size(); ++i)
+            assert(patch.modules[i].id == modules[i].n);
+        for (std::size_t i = 0; i < patch.cables.size(); ++i) {
+            const auto& c = patch.cables[i];
+            // Parameter modulation cables do not delay a module's signal path;
+            // feedback classification already came from the full schedule graph.
+            if (c.param) continue;
+            edges.push_back({c.from, c.output, c.to, c.index, schedule->feedback(i)});
+        }
+        return edges;
+    }
+
+    // Without a compiled Schedule, mirror Schedule::build's SCC feedback rule
+    // on the full cable graph (including parameter cables), then keep only
+    // non-parameter signal cables for latency propagation.
+    std::map<Id, int> index;
     for (std::size_t i = 0; i < modules.size(); ++i) {
         index[modules[i]] = static_cast<int>(i);
         if (const auto& fx = session.modules.find(modules[i])->fx) index[*fx] = static_cast<int>(i);
     }
-    Graph next(modules.size());
+    struct RawCable {
+        int from = 0, fromOut = 0, to = 0, toIn = 0;
+        bool param = false;
+    };
+    std::vector<RawCable> raw;
+    Graph all(modules.size());
     for (const auto& entry : session.cables) {
-        const auto from = index.find(entry.value->from.object);
-        const auto to = index.find(entry.value->to.object);
-        if (from != index.end() && to != index.end())
-            next[static_cast<std::size_t>(from->second)].push_back(to->second);
+        const model::Cable& cb = *entry.value;
+        const auto from = index.find(cb.from.object);
+        const auto to = index.find(cb.to.object);
+        if (from == index.end() || to == index.end()) continue;
+        const auto fi = static_cast<std::size_t>(from->second);
+        const auto ti = static_cast<std::size_t>(to->second);
+        const bool isFx = cb.to.object.kind == model::Kind::Fx;
+        const auto* dstType = types[ti];
+        const auto& dstMod = *session.modules.find(modules[ti]);
+        const bool isParam =
+            isFx || (dstType ? dstType->input(cb.to.key) < 0 : cb.amount.has_value());
+        const int fromOut =
+            outputIndexOf(*session.modules.find(modules[fi]), types[fi], cb.from.key);
+        const int toIn = isParam ? -1 : inputIndexOf(dstMod, dstType, cb.to.key);
+        if (fromOut < 0 || (!isParam && toIn < 0)) continue;
+        all[fi].push_back(to->second);
+        raw.push_back({from->second, fromOut, to->second, toIn, isParam});
     }
-    return next;
-}
-
-// Without the cables that carry the previous frame, as the scheduler chooses
-// them: the backward ones between modules that feed each other. The rest has
-// no loop, and keeps the plug-ins on the way forward through one.
-Graph withoutFeedback(const Graph& cables) {
-    const auto component = rack::components(cables);
-    Graph forward(cables.size());
-    for (std::size_t from = 0; from < cables.size(); ++from)
-        for (const int to : cables[from])
-            if (component[from] != component[static_cast<std::size_t>(to)] ||
-                static_cast<int>(from) < to)
-                forward[from].push_back(to);
-    return forward;
-}
-
-Graph withoutFeedback(const rack::Schedule& schedule, const std::vector<Id>& modules) {
-    const auto& patch = schedule.patch();
-    assert(patch.modules.size() == modules.size());
-    for (std::size_t i = 0; i < modules.size(); ++i) assert(patch.modules[i].id == modules[i].n);
-    Graph forward(modules.size());
-    for (std::size_t i = 0; i < patch.cables.size(); ++i)
-        if (!schedule.feedback(i))
-            forward[static_cast<std::size_t>(patch.cables[i].from)].push_back(patch.cables[i].to);
-    return forward;
-}
-
-// When each module's output arrives: the longest way to it, its own cost included.
-std::vector<std::int64_t> arrivals(const Graph& forward, const std::vector<std::int64_t>& costs) {
-    std::vector<int> waiting(forward.size());
-    for (const auto& targets : forward)
-        for (const int to : targets) ++waiting[static_cast<std::size_t>(to)];
-    std::vector<std::int64_t> arrival(forward.size());
-    std::queue<std::size_t> ready;
-    for (std::size_t i = 0; i < forward.size(); ++i)
-        if (!waiting[i]) ready.push(i);
-    for (; !ready.empty(); ready.pop()) {
-        const std::size_t at = ready.front();
-        arrival[at] += costs[at];
-        for (const int next : forward[at]) {
-            const auto to = static_cast<std::size_t>(next);
-            arrival[to] = std::max(arrival[to], arrival[at]);
-            if (!--waiting[to]) ready.push(to);
-        }
+    const auto component = rack::components(all);
+    for (const RawCable& c : raw) {
+        if (c.param) continue;
+        const bool feedback = component[static_cast<std::size_t>(c.from)] ==
+                                  component[static_cast<std::size_t>(c.to)] &&
+                              c.from >= c.to;
+        edges.push_back({c.from, c.fromOut, c.to, c.toIn, feedback});
     }
-    return arrival;
+    return edges;
 }
 
-// The modules something outside the rack hears: a route's, and a Mod Out with
-// a modulation route, enabled or not (ADR-0096).
-std::set<Id> waysOut(const model::Session& session) {
+// External audio and MIDI destinations heard by the mixer.
+std::set<Id> heardRoutes(const model::Session& session) {
     std::set<Id> out;
     for (const auto& entry : session.routes) {
         const auto& route = *entry.value;
@@ -98,52 +149,297 @@ std::set<Id> waysOut(const model::Session& session) {
              (route.midi && to.module && session.modules.contains(*to.module))))
             out.insert(*route.from.module);
     }
-    for (const auto& entry : session.modulations) out.insert(entry.value->source.module);
+    return out;
+}
+
+// External modulation routes, per (Mod Out module, input index 0..15).
+std::map<Id, std::array<bool, rack::host::kModOutInputs>> heardModInputs(
+    const model::Session& session) {
+    std::map<Id, std::array<bool, rack::host::kModOutInputs>> out;
+    for (const auto& entry : session.modulations) {
+        const auto& src = entry.value->source;
+        const int k = parseIndexedPort(src.input, "in_", rack::host::kModOutInputs);
+        if (k >= 0) out[src.module][static_cast<std::size_t>(k)] = true;
+    }
     return out;
 }
 
 }  // namespace
 
 RackLatencies rackLatencies(const model::Session& session, Id rack,
-                            const std::map<Id, std::int64_t>& moduleLatencies,
-                            const rack::Schedule* schedule) {
+                            const RackModuleLatencies& moduleLatencies,
+                            const rack::Catalog* catalog, const rack::Schedule* schedule,
+                            double sampleRate) {
     const auto modules = modulesOf(session, rack);
-    std::vector<std::int64_t> costs(modules.size());
-    for (std::size_t i = 0; i < modules.size(); ++i)
-        if (const auto cost = moduleLatencies.find(modules[i]); cost != moduleLatencies.end())
-            costs[i] = cost->second;
-    const auto arrival = arrivals(schedule ? withoutFeedback(*schedule, modules)
-                                           : withoutFeedback(cableGraph(session, modules)),
-                                  costs);
-    const auto heard = waysOut(session);
+    const std::size_t count = modules.size();
+    std::vector<const rack::ModuleType*> types(count, nullptr);
+    for (std::size_t i = 0; i < count; ++i)
+        types[i] = typeOf(*session.modules.find(modules[i]), catalog, schedule, i);
+
+    const auto edges = signalEdges(session, modules, types, schedule);
+
+    // Input/output port counts per module (at least what edges address).
+    std::vector<std::size_t> inCount(count, 1), outCount(count, 1);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& m = *session.modules.find(modules[i]);
+        if (types[i]) {
+            inCount[i] = std::max<std::size_t>(1, types[i]->inputs().size());
+            outCount[i] = std::max<std::size_t>(1, types[i]->outputs().size());
+        } else if (m.type == model::kModOutModule) {
+            inCount[i] = static_cast<std::size_t>(rack::host::kModOutInputs);
+        } else if (m.type == model::kAlignModule) {
+            inCount[i] = static_cast<std::size_t>(rack::host::kAlignLanes);
+            outCount[i] = static_cast<std::size_t>(rack::host::kAlignLanes);
+        } else if (m.type == model::kOutModule) {
+            inCount[i] = 2;
+        } else if (m.type == model::kNotesOutModule) {
+            inCount[i] = 3;
+        }
+    }
+    for (const SignalEdge& e : edges) {
+        const auto f = static_cast<std::size_t>(e.from);
+        const auto t = static_cast<std::size_t>(e.to);
+        outCount[f] = std::max(outCount[f], static_cast<std::size_t>(e.fromOut + 1));
+        inCount[t] = std::max(inCount[t], static_cast<std::size_t>(e.toIn + 1));
+    }
+
+    // Per-module intrinsic output latencies (0 when bypassed).
     RackLatencies result;
-    for (std::size_t i = 0; i < modules.size(); ++i) {
-        const auto& type = session.modules.find(modules[i])->type;
-        if (type != model::kOutModule && type != model::kNotesOutModule &&
-            type != model::kModOutModule)
-            continue;
-        result.outputs[modules[i]] = arrival[i];
-        if (heard.contains(modules[i])) result.latency = std::max(result.latency, arrival[i]);
+    result.sampleRate = sampleRate;
+    std::vector<std::vector<std::int64_t>> ownOutputs(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const Id id = modules[i];
+        const auto& mod = *session.modules.find(id);
+        ownOutputs[i].assign(outCount[i], 0);
+        if (const auto raw = moduleLatencies.raw.find(id);
+            raw != moduleLatencies.raw.end() && raw->second > 0)
+            result.moduleRawLatencies[id] = raw->second;
+        if (mod.bypass) continue;
+        if (const auto perOut = moduleLatencies.outputs.find(id);
+            perOut != moduleLatencies.outputs.end()) {
+            const std::size_t n = std::min(ownOutputs[i].size(), perOut->second.size());
+            for (std::size_t o = 0; o < n; ++o)
+                ownOutputs[i][o] = std::max<std::int64_t>(0, perOut->second[o]);
+        } else if (const auto uni = moduleLatencies.uniform.find(id);
+                   uni != moduleLatencies.uniform.end()) {
+            std::fill(ownOutputs[i].begin(), ownOutputs[i].end(),
+                      std::max<std::int64_t>(0, uni->second));
+        }
+        std::int64_t maxOwn = 0;
+        for (std::int64_t v : ownOutputs[i]) maxOwn = std::max(maxOwn, v);
+        if (maxOwn > 0) {
+            result.moduleLatencies[id] = maxOwn;
+            result.moduleOutputLatencies[id] = ownOutputs[i];
+        }
+    }
+
+    // Forward signal DAG and per-input connectivity.
+    std::vector<std::vector<SignalEdge>> forward(count);
+    std::vector<int> waiting(count, 0);
+    std::vector<std::vector<bool>> inHasAny(count), inHasForward(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        inHasAny[i].assign(inCount[i], false);
+        inHasForward[i].assign(inCount[i], false);
+    }
+    for (const SignalEdge& e : edges) {
+        const auto ti = static_cast<std::size_t>(e.to);
+        inHasAny[ti][static_cast<std::size_t>(e.toIn)] = true;
+        if (e.feedback) continue;
+        inHasForward[ti][static_cast<std::size_t>(e.toIn)] = true;
+        forward[static_cast<std::size_t>(e.from)].push_back(e);
+        ++waiting[ti];
+    }
+
+    std::vector<std::vector<std::int64_t>> inArrival(count);
+    for (std::size_t i = 0; i < count; ++i) inArrival[i].assign(inCount[i], 0);
+
+    std::queue<std::size_t> ready;
+    for (std::size_t i = 0; i < count; ++i)
+        if (waiting[i] == 0) ready.push(i);
+
+    for (; !ready.empty(); ready.pop()) {
+        const std::size_t at = ready.front();
+        const Id id = modules[at];
+        const auto& mod = *session.modules.find(id);
+        std::int64_t inMax = 0;
+        for (std::int64_t v : inArrival[at]) inMax = std::max(inMax, v);
+        result.moduleInputArrivals[id] = inMax;
+
+        std::vector<std::int64_t> outArrival(outCount[at], 0);
+        if (mod.type == model::kAlignModule) {
+            RackLatencyInfo::Align info;
+            for (int k = 0; k < rack::host::kAlignLanes; ++k) {
+                const auto u = static_cast<std::size_t>(k);
+                info.connected[u] = u < inHasAny[at].size() && inHasAny[at][u];
+                info.forwardConnected[u] = u < inHasForward[at].size() && inHasForward[at][u];
+                info.inputArrival[u] = u < inArrival[at].size() ? inArrival[at][u] : 0;
+                if (!mod.bypass && info.forwardConnected[u])
+                    info.target = std::max(info.target, info.inputArrival[u]);
+            }
+            for (int k = 0; k < rack::host::kAlignLanes; ++k) {
+                const auto u = static_cast<std::size_t>(k);
+                if (mod.bypass) {
+                    info.applied[u] = 0;
+                    if (u < outArrival.size()) outArrival[u] = info.inputArrival[u];
+                } else if (info.forwardConnected[u]) {
+                    info.applied[u] = std::clamp<std::int64_t>(info.target - info.inputArrival[u],
+                                                               0, rack::host::kMaxAlignDelay);
+                    if (u < outArrival.size())
+                        outArrival[u] = info.inputArrival[u] + info.applied[u];
+                } else {
+                    // Unconnected or feedback-only lanes add no delay.
+                    info.applied[u] = 0;
+                    if (u < outArrival.size()) outArrival[u] = 0;
+                }
+            }
+            result.aligns[id] = info;
+        } else if (mod.bypass) {
+            if (types[at]) {
+                // Mirror Schedule::run's bypass routing: first matching input per output.
+                std::vector<char> passed(types[at]->inputs().size(), 0);
+                for (std::size_t o = 0; o < types[at]->outputs().size(); ++o) {
+                    const auto sig = types[at]->output(static_cast<int>(o)).signal;
+                    for (std::size_t k = 0; k < types[at]->inputs().size(); ++k) {
+                        if (passed[k] || types[at]->input(static_cast<int>(k)).signal != sig)
+                            continue;
+                        passed[k] = 1;
+                        outArrival[o] = inArrival[at][k];
+                        break;
+                    }
+                }
+            } else {
+                std::fill(outArrival.begin(), outArrival.end(), inMax);
+            }
+        } else {
+            for (std::size_t o = 0; o < outCount[at]; ++o)
+                outArrival[o] = inMax + ownOutputs[at][o];
+        }
+
+        for (const SignalEdge& e : forward[at]) {
+            const auto to = static_cast<std::size_t>(e.to);
+            const auto toIn = static_cast<std::size_t>(e.toIn);
+            const auto fromOut = static_cast<std::size_t>(e.fromOut);
+            inArrival[to][toIn] = std::max(inArrival[to][toIn], outArrival[fromOut]);
+            if (--waiting[to] == 0) ready.push(to);
+        }
+    }
+
+    const auto heard = heardRoutes(session);
+    const auto heardMods = heardModInputs(session);
+    for (std::size_t i = 0; i < count; ++i) {
+        const Id id = modules[i];
+        const auto& type = session.modules.find(id)->type;
+        if (type == model::kOutModule || type == model::kNotesOutModule) {
+            const std::int64_t arrival = result.moduleInputArrivals[id];
+            result.outputs[id] = arrival;
+            if (heard.contains(id)) result.latency = std::max(result.latency, arrival);
+        } else if (type == model::kModOutModule) {
+            std::array<std::int64_t, rack::host::kModOutInputs> inputs{};
+            std::array<bool, rack::host::kModOutInputs> connected{};
+            const auto routedIt = heardMods.find(id);
+            bool anyRouted = false;
+            std::int64_t routedMax = 0, connectedMax = 0;
+            for (std::size_t k = 0; k < static_cast<std::size_t>(rack::host::kModOutInputs); ++k) {
+                const std::int64_t arr = k < inArrival[i].size() ? inArrival[i][k] : 0;
+                const bool wired = k < inHasAny[i].size() && inHasAny[i][k];
+                const bool routed = routedIt != heardMods.end() && routedIt->second[k];
+                inputs[k] = arr;
+                connected[k] = wired || routed;
+                if (wired) connectedMax = std::max(connectedMax, arr);
+                if (routed) {
+                    anyRouted = true;
+                    routedMax = std::max(routedMax, arr);
+                    result.latency = std::max(result.latency, arr);
+                }
+            }
+            result.modOutInputs[id] = inputs;
+            result.modOutConnected[id] = connected;
+            result.outputs[id] = anyRouted ? routedMax : connectedMax;
+        }
     }
     return result;
 }
 
-void prepareRackLatencies(Node& node, const model::Session& session) {
+RackLatencies rackLatencies(const model::Session& session, Id rack,
+                            const std::map<Id, std::int64_t>& moduleLatencies,
+                            const rack::Schedule* schedule) {
+    RackModuleLatencies latencies;
+    latencies.uniform = moduleLatencies;
+    return rackLatencies(session, rack, latencies, nullptr, schedule);
+}
+
+Status prepareRackLatencies(Node& node, const model::Session& session, double sampleRate) {
     auto& rack = *node.rack;
-    std::map<Id, std::int64_t> costs;
-    for (Id id : rack.modules) {
+    RackModuleLatencies costs;
+    const auto* patchModules = rack.schedule ? &rack.schedule->patch().modules : nullptr;
+    for (std::size_t i = 0; i < rack.modules.size(); ++i) {
+        const Id id = rack.modules[i];
         const auto* module = session.modules.find(id);
-        if (!module || !module->fx || module->bypass) continue;
-        for (const auto& stage : node.rackStages)
-            if (stage.fx == *module->fx) costs[id] = stage.latency;
+        if (!module) continue;
+        if (module->fx) {
+            for (const auto& stage : node.rackStages)
+                if (stage.fx == *module->fx) {
+                    if (stage.latency > 0) costs.raw[id] = stage.latency;
+                    if (!module->bypass) costs.uniform[id] = compLatency(stage);
+                }
+            continue;
+        }
+        if (patchModules && i < patchModules->size()) {
+            const rack::Instance* inst = (*patchModules)[i].instance;
+            if (!inst) continue;
+            const auto& perOut = inst->outputLatencies();
+            std::int64_t maxOut = 0;
+            for (std::int64_t v : perOut) maxOut = std::max(maxOut, v);
+            // A script declaration sizes other nodes' delay lines, outside the
+            // script's own memory budget. Reject oversized claims before allocation.
+            if (!module->bypass && maxOut > rack::host::kMaxAlignDelay)
+                return Error("rack.latency",
+                             id.str() + " reports more than " +
+                                 std::to_string(rack::host::kMaxAlignDelay) + " samples of latency",
+                             "/module", "check the output latency declared in prepare()");
+            if (maxOut > 0) {
+                costs.raw[id] = maxOut;
+                if (!module->bypass) costs.outputs[id] = perOut;
+            }
+        }
     }
-    const auto result = rackLatencies(session, rack.rack, costs, rack.schedule.get());
+    const auto result =
+        rackLatencies(session, rack.rack, costs, nullptr, rack.schedule.get(), sampleRate);
     node.latChain = result.latency;
     rack.outLatencies.clear();
     for (Id id : rack.outIds) rack.outLatencies.push_back(result.outputs.at(id));
     for (auto& out : rack.notesOut) out.latency = result.outputs.at(out.id);
     rack.modOutLatencies.clear();
-    for (Id id : rack.modOutIds) rack.modOutLatencies.push_back(result.outputs.at(id));
+    rack.modOutInputLatencies.clear();
+    for (Id id : rack.modOutIds) {
+        rack.modOutLatencies.push_back(result.outputs.at(id));
+        rack.modOutInputLatencies.push_back(result.modOutInputs.at(id));
+    }
+    // Upstream arrival at each hosted plug-in module's inputs sets its stage's
+    // automation and transport timing in prepareRack.
+    for (Id id : rack.modules) {
+        const auto* module = session.modules.find(id);
+        if (!module || !module->fx) continue;
+        const auto arrived = result.moduleInputArrivals.find(id);
+        const std::int64_t before =
+            arrived == result.moduleInputArrivals.end() ? 0 : arrived->second;
+        for (Stage& stage : node.rackStages)
+            if (stage.fx == *module->fx) stage.before = before;
+    }
+    for (AlignBinding& binding : rack.aligns) {
+        const auto& info = result.aligns.at(binding.id);
+        for (std::size_t i = 0; i < info.applied.size(); ++i)
+            if (info.forwardConnected[i] && info.inputArrival[i] + info.applied[i] < info.target)
+                return Error("rack.latency",
+                             binding.id.str() + " needs more than " +
+                                 std::to_string(rack::host::kMaxAlignDelay) +
+                                 " samples of alignment",
+                             "/module", "reduce the latency difference between lanes");
+        binding.applied = info.applied;
+        binding.state.init(binding.applied);
+    }
+    rack.latencyInfo = result;
+    return okStatus();
 }
 
 }  // namespace supple::engine::detail

@@ -308,8 +308,10 @@ void Sema::callPluginMethod(CallExpr* c, const std::string& name) {
               : name == "setLatency" ? "script.module.latency"
                                      : "script.module.tail",
               name + "() is not a module method",
-              "modules use polyphonic pitch/gate cables and a fixed grid without "
-              "latency or tail reporting");
+              name == "setLatency"
+                  ? "report per-output latency with out.setLatency(samples) in prepare()"
+                  : "modules use polyphonic pitch/gate cables and a fixed grid without "
+                    "tail reporting");
     else if (method->instrument && self_ && kind != PluginKind::Instrument)
         error(c->loc, "script.plugin.instrument",
               name + "() is an instrument's, and " + self_->name + " has no voices",

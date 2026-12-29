@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Supple Audio
 
 constexpr int green = 0x183934, bark = 0x152624, dark = 0x0a1918, teal = 0x2e625b;
-constexpr int mint = 0x8fd0a7, leaf = 0xc6dbb0, honey = 0xfbb55d;
+constexpr int mint = 0x8fd0a7, leaf = 0xa6c899, honey = 0xfbb55d;
 constexpr int cream = 0xfff0cf, bone = 0xe7dfc1, steel = 0xabbea6, dull = 0x54726a;
-constexpr int copper = 0x9c4026;
+constexpr int copper = 0xee844b;
 constexpr int lowKey = 24, nKeys = 73;
 int light(int bank) { return bank == 0 ? honey : mint; }
 double rack(int bank) { return 16. + 419. * bank; }

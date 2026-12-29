@@ -137,6 +137,7 @@ std::shared_ptr<const ScriptDefinition> makeScriptDefinition(
         if (c == '_') c = '-';
     meaning.patchType = "supple." + slug + "-patch/1.0";
     meaning.docs = i.description;
+    meaning.retiredKeys = i.retiredKeys;
     for (const ParamModel& m : code->params()) {
         ParamMeaning pm;
         pm.key = m.key;

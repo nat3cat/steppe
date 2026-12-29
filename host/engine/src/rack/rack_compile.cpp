@@ -17,6 +17,7 @@
 #include "playback/plan_compile.h"
 #include "playback/plan_events.h"
 #include "playback/plan_internal.h"
+#include "rack/rack_listeners.h"
 #include "rack/rack_pool.h"
 #include "rack/rack_process.h"
 #include "supple/engine/instance_pool.h"
@@ -149,6 +150,11 @@ void RackCompiler::addModule(Id id, const model::RackModule& m) {
         output.id = id;
         output.events.resize(static_cast<std::size_t>(rack::kChannels) * (p_.block + 1));
         r_->notesOut.push_back(std::move(output));
+    } else if (auto* align = dynamic_cast<rack::host::Align*>(in->host())) {
+        AlignBinding binding;
+        binding.id = id;
+        binding.module = align;
+        r_->aligns.push_back(std::move(binding));
     } else if (auto* plugin = dynamic_cast<PluginModule*>(in->host())) {
         bindPlugin(m, *plugin, index);
     }
@@ -181,6 +187,7 @@ void RackCompiler::bindPlugin(const model::RackModule& m, PluginModule& module, 
         st.bypass = fx->bypass || fx->offline;
         st.wet = fx->wet / 100.0;
         st.autoBypassOnSilence = fx->autoBypassOnSilence;
+        st.pdcIgnore = fx->pdc == model::PdcMode::Ignore;
         st.ownNoteIds = true;  // the module numbers its notes
         st.unpinnedHint = "cables at its in_more, out_more and key_more ports connect the others";
         st.os = fx->oversampling == 2 || fx->oversampling == 4 || fx->oversampling == 8
@@ -456,10 +463,10 @@ void prepareFeed(const Plan& p, const Node& n, NotesFeed& feed, const Session& s
 
 void prepareRack(Plan& p, Node& n, const Session& s) {
     RackNode& r = *n.rack;
-    // Plugin modules' stages: their input is the rack's, and their automation
-    // lines up with it.
+    // Plugin modules' stages: their input is the rack's, delayed by the
+    // upstream signal latency arriving at the module (`st.before`).
     for (Stage& st : n.rackStages) {
-        st.inputLatency = n.timelineShift;
+        st.inputLatency = n.timelineShift + st.before;
         for (ParamLane& lane : st.lanes) lane.curve.shift(st.inputLatency);
         st.levels.eachCurve([&](Automation& a) { a.shift(st.inputLatency + st.latency); });
     }
@@ -482,6 +489,20 @@ void prepareRack(Plan& p, Node& n, const Session& s) {
         prepareFeed(p, n, feed, s);
         compileFeedClips(p, feed, s);  // its source track's launches (ADR-0097)
         if (feed.follows && !n.launchUndos) n.launchUndos = std::make_unique<LaunchUndos>();
+    }
+    r.captureTail = 0;
+    if (r.schedule) {
+        const auto& patchModules = r.schedule->patch().modules;
+        for (std::size_t i = 0; i < patchModules.size() && i < r.modules.size(); ++i) {
+            auto* inst = patchModules[i].instance;
+            auto* capture = inst ? dynamic_cast<CaptureModule*>(inst->host()) : nullptr;
+            if (!capture) continue;
+            const auto arrived = r.latencyInfo.moduleInputArrivals.find(r.modules[i]);
+            const std::int64_t arrival =
+                arrived == r.latencyInfo.moduleInputArrivals.end() ? 0 : arrived->second;
+            capture->latencyOffset = n.timelineShift + arrival;
+            r.captureTail = std::max(r.captureTail, capture->latencyOffset);
+        }
     }
     for (auto& curve : r.curves) curve->curve.cursor = 0;
 }

@@ -4,9 +4,9 @@
 int energyColor(double db) const {
     if (db < -88) return 0x0d202b;
     if (db < -64) return blend(0x0e2331, 0x254663, (db + 88) / 24.0);
-    if (db < -42) return blend(0x254663, 0x2ea49f, (db + 64) / 22.0);
-    if (db < -27) return blend(0x2ea49f, 0xebc977, (db + 42) / 15.0);
-    return blend(0xebc977, 0xff866e, (db + 27) / 17.0);
+    if (db < -42) return blend(0x254663, 0x238384, (db + 64) / 22.0);
+    if (db < -27) return blend(0x238384, 0xd3a052, (db + 42) / 15.0);
+    return blend(0xd3a052, 0xfa735d, (db + 27) / 17.0);
 }
 void overview(Canvas& g) const {
     g.fillStyle(0x11232d);

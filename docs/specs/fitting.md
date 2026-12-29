@@ -32,6 +32,7 @@ fit programs are original MIT work.
 | [Zephyr](zephyr.md) · [fit](../../plugins/zephyr/fit/README.md) | Attack, radiation and motion across the compass of each pipe | Whether air and pitch arrive together, a slur across a register change |
 | [Aurora](aurora.md) · [fit](../../plugins/aurora/fit/README.md) | Bell and mute loads and how the balance of harmonics changes with pressure | The transition between lip noise and a centred pitch, a quiet high entry |
 | [Flint](flint.md) · [fit](flint.md#checking-the-fit) | Impact, mode shape, damping and radiation of each desk | Bar pitch after the mallet leaves, the changing surface under a roll |
+| [Rime](rime.md) · [fit](rime.md#checking-the-fit) | Suspended metal, membrane modes and moving friction contacts | Which resonance takes over as a bow turns, how a hard gong strike blooms |
 
 ## Estimating the mechanism
 

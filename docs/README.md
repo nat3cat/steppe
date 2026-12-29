@@ -59,6 +59,7 @@ One file per part. Past about 450 lines, cut one in two by subject.
 | [Ibis](specs/ibis.md) | Gate, expander, ducking and transient shaping | `plugins/ibis` |
 | [Scree](specs/scree.md) | Spectral attenuation and de-essing | `plugins/scree` |
 | [Kestrel](specs/kestrel.md) | Limiting | `plugins/kestrel` |
+| [Cornice](specs/cornice.md) | Mastering soft clipper | `plugins/cornice` |
 | [Meridian](specs/meridian.md) | Loudness, spectrum and stereo comparison | `plugins/meridian` |
 | [Wren](specs/wren.md) | Strobe tuner and reference tone | `plugins/wren` |
 | [Silt](specs/silt.md) | Saturation | `plugins/silt` |
@@ -78,6 +79,7 @@ One file per part. Past about 450 lines, cut one in two by subject.
 | [Zephyr](specs/zephyr.md) | Woodwinds | `plugins/zephyr` |
 | [Aurora](specs/aurora.md) | Brass | `plugins/aurora` |
 | [Flint](specs/flint.md) | Concert percussion | `plugins/flint` |
+| [Rime](specs/rime.md) | Bowed, rubbed, scraped and struck surfaces | `plugins/rime` |
 | [Sundog](specs/sundog.md) | Synthesizer | `plugins/sundog` |
 | [Moraine](specs/moraine.md) | One recording | `plugins/moraine` |
 | [Shoal](specs/shoal.md) | Multisampler | `plugins/shoal` |

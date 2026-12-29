@@ -136,25 +136,36 @@ void hide() {
     pole(59.07, 6.1, .547, .118, 1.13);
     pole(72.24, 2.7, .86, .291, 1.17);
     pole(87.15, 2.79, .66, .53, 1.08);
-    pole(95.8, 2.6, .58, .61, .94);
+    pole(100.18, 2.6, .334, .61, 1.01);
     pole(121.62, 2.8, .59, .672, .93);
     pole(130.73, 3.37, .88, .781, 1.24);
     pole(142.29, 1.97, .49, .286, .86);
     pole(155.04, 3.7, .471, .91, .99);
     pole(160.32, 2.37, .417, .416, .71);
     pole(169.16, 1.84, .331, .857, .59);
-    pole(191.13, 4.1, .34, .548, .68);
+    pole(199.52, 4.94, .73, .631, 1.098);
     pole(213.31, 3.46, .44, .351, .91);
     pole(230.25, 3.51, .37, .91, .42);
-    pole(261.13, 3.01, .34, .778, .46);
+    pole(261.13, 3.01, .25, .778, .46);
     pole(287.92, 4.31, .33, .635, .48);
     pole(298.18, 2.19, .21, .18, .56);
-    pole(393.2, 3.55, .22, .789, .46);
+    pole(393.2, 3.55, .145, .789, .46);
     pole(517.82, 2.76, .23, .076, .39);
     pole(526.07, 2.31, .21, .873, .48);
     pole(653.1, 2.18, .161, .803, .38);
     pole(842.2, .81, .14, .241, .37);
     pole(1150.36, .45, .11, .938, .35);
+    pole(489.71, 1.88, .127, .665, .51);
+    pole(293.66, 2.36, .188, .555, .61);
+
+    // When the two heads of a drum move together they radiate in
+    // opposite phase at long wavelengths. The cancellation falls
+    // away as the time to travel around the rim becomes significant.
+    for (int i = 0; i < count; ++i) {
+        Wave& w = waves[i];
+        const double ka = w.pitch / 375.0;
+        w.radiation *= 0.75 + 4.59 * sq(ka) / (1.0 + sq(ka));
+    }
 }
 
 // A flexing ring with a much shorter outer band.

@@ -2380,3 +2380,59 @@ TEST_CASE("modulation: a take FX route through the bridge plays as in process" *
         }
     }
 }
+
+TEST_CASE("modulation: Mod Out tracks per-input latencies independently") {
+    model::Project project;
+    project.setConsole9(false);
+    model::EditTxn t(model::Session::create(project), 1);
+    const Id channel = addChannel(t), targetA = addChannel(t), targetB = addChannel(t);
+    const Id fxA = addFx(t, targetA), fxB = addFx(t, targetB);
+    const Id rack = t.create(model::Rack{channel, ""});
+    const Id transport = addModule(t, rack, "com.suppleaudio.rack.transport");
+    model::FxInstance latentFx;
+    latentFx.plugin.id = kGain;
+    latentFx.patch =
+        json::parse(R"({"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}})")
+            .value();
+    model::RackModule plugin;
+    plugin.rack = rack;
+    plugin.type = std::string(model::kPluginModule);
+    plugin.version = "1.0.0";
+    plugin.fx = t.create(latentFx);
+    const Id effect = t.create(plugin);
+    const Id modOut = addModule(t, rack, model::kModOutModule);
+    cable(t, transport, "beat_phase", effect, "in_l");
+    cable(t, effect, "out_l", modOut, "in_1");
+    cable(t, transport, "beat_phase", modOut, "in_2");
+
+    // Only immediate in_2 routed: unrouted latent in_1 must not force rack latency to 64.
+    model::Modulation routeB;
+    routeB.source = {modOut, "in_2"};
+    routeB.target = {fxB, "gain"};
+    routeB.depth = 0.25;
+    t.create(routeB);
+    const auto onlyImmediate = commit(t);
+    {
+        Prepared p(onlyImmediate);
+        const d::Node& node = p.plan.nodes[p.node(rack)];
+        CHECK(node.latChain == 0);
+        REQUIRE(p.plan.modEdges.size() == 1);
+        CHECK(p.plan.modEdges[0].tap == 0);
+    }
+
+    // Both routed: in_1 gets tap 64, in_2 keeps tap 0.
+    model::EditTxn t2(onlyImmediate, 2);
+    modulate(t2, modOut, fxA, "gain", 0.25);
+    Prepared both(commit(t2));
+    const d::Node& node = both.plan.nodes[both.node(rack)];
+    CHECK(node.latChain == 64);
+    REQUIRE(both.plan.modEdges.size() == 2);
+    for (const d::ModEdge& me : both.plan.modEdges) {
+        if (me.input == 0)
+            CHECK(me.tap == 64);
+        else if (me.input == 1)
+            CHECK(me.tap == 0);
+        else
+            FAIL("unexpected input " << me.input);
+    }
+}

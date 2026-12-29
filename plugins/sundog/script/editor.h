@@ -377,15 +377,15 @@ void keysView(Canvas& g) const {
             const double x = k.left[i], w = k.right[i] - x - 1;
             const double h = black ? k.blackLength : k.bottom - k.top;
             const bool press = playing == i || liveKeys[i] > .001;
-            g.fillStyle(press ? (black ? rose : gold) : black ? night : 0xD6CEDE);
+            g.fillStyle(press ? (black ? rose : gold) : black ? night : 0x6e657e);
             g.fillRoundRect(x, k.top, w, h, 2.5);
             if (black && !press) {
-                g.fillStyle(0x393448);
+                g.fillStyle(0x2a243a);
                 g.fillRoundRect(x + 1.5, k.top + 1.5, w - 3, h - 5, 2);
             }
             if (i % 12 == 0)
-                digits(g, format("C%d", i / 12 + 1), x + .5 * w, k.bottom - 7.5, 9.3, 0x504963,
-                       TextAlign::Center);
+                digits(g, format("C%d", i / 12 + 1), x + .5 * w, k.bottom - 7.5, 9.3,
+                       press ? night : paper, TextAlign::Center);
         }
     }
 }

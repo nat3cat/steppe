@@ -76,6 +76,8 @@ struct Blur : Module {
                     : (sr <= 24000 ? 512 : (sr <= 48000 ? 1024 : (sr <= 96000 ? 2048 : 4096)));
         bank.prepare(n, 4);
         align.prepare(n);
+        out.setLatency(bank.latency());
+        dry.setLatency(bank.latency());
         slots = ceilToInt(sr / bank.hop()) + 1;
         // A second of complex spectra in single precision, approximately
         // 16 bytes per input frame rather than a delay line per band.

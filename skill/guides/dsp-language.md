@@ -71,6 +71,7 @@ A parameter's patch key and CLAP ID identify it across edits.
 | `voices` | An instrument's voices, 1 to 64 (8 when not given) |
 | `latency` | Samples of delay the plugin adds, reported to the host |
 | `tail` | Samples of output after the input stops, or after an instrument's last voice: `0` stops with it. `-1`, which is also what leaving it out means, may go on for ever, so no host cuts it off. `setTail()` when it follows the settings |
+| `retiredKeys` | Removed parameter keys, e.g. `{"old_gain"}`. List each lower snake case key once and never reuse it. The plugin discards its value when reading old patches. |
 
 ## Types and statements
 

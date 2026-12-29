@@ -24,7 +24,7 @@ void skyMap(Canvas& g, double x, double y, double force, bool hot) {
     g.clip(692, 0, 412, 257);
     g.linearGradient(0, 8, 0, 218, 0x232043, 0x935369);
     g.fillRect(692, 0, 412, 256);
-    g.radialGradient(x, y, 12, 210, 0xF9845A, 0x644768);
+    g.radialGradient(x, y, 12, 210, 0xe57046, 0x553f63);
     g.globalAlpha(.76);
     g.fillRect(692, 0, 412, 256);
     g.globalAlpha(1);
@@ -71,7 +71,7 @@ void skyMap(Canvas& g, double x, double y, double force, bool hot) {
         }
         g.globalAlpha(1);
         if (side == 0) {
-            g.fillStyle(0xFFF3BF);
+            g.fillStyle(0xffe39e);
             g.fillCircle(x, y, r);
             g.setStroke(hot ? paper : gold, 1.15);
             g.strokeCircle(x, y, r + 4);
