@@ -109,7 +109,8 @@ struct LaunchQueue::Pass {
     ExecutorMask mine;
     std::uint64_t epoch;
     std::int64_t stream;
-    LastPass before;  // its look before this one
+    std::int64_t end;  // no other plan comes to it before this frame
+    LastPass before;   // its look before this one
     // A look again at the same stream (a block that did not advance) has
     // switched what was due there already.
     bool repeats() const SUPPLE_RT {
@@ -152,8 +153,8 @@ std::uint32_t LaunchQueue::switchesAt(Plan& p, NodeClass cls, std::uint64_t epoc
         renderPending(epoch);
         return k;
     }
-    const Pass pass{
-        p, cls, side, mine, epoch, stream, std::exchange(last_[side], {epoch, stream, true})};
+    const Pass pass{p,     cls,    side,       mine,
+                    epoch, stream, stream + k, std::exchange(last_[side], {epoch, stream, true})};
     if (queued_.load() == 0) return k;
     std::int64_t soonest = INT64_MAX;
     for (LaunchSlot& slot : *slots_) {
@@ -202,7 +203,7 @@ LaunchSlot* LaunchQueue::missedBy(const Node& n, const NotesFeed& feed, const Pa
 
 void LaunchQueue::joinFeeds(Plan& p, NodeClass cls, std::uint64_t epoch, std::int64_t stream,
                             std::int64_t wrappedAt, Side side) SUPPLE_RT {
-    const Pass x{p, cls, side, executorMask(cls, side), epoch, stream, last_[side]};
+    const Pass x{p, cls, side, executorMask(cls, side), epoch, stream, stream, last_[side]};
     for (Node& n : p.nodes) {
         if (!n.rack || !inClass(cls, n.live)) continue;
         for (std::size_t f = 0; f < n.rack->notes.size(); ++f) {
@@ -257,7 +258,7 @@ std::int64_t LaunchQueue::actOn(LaunchSlot& slot, const SlotView& v, const Pass&
     if (!any) {
         // Nothing of it runs here, unless an edit brings a Notes feed to the track before its
         // frame.
-        if (v.status == LaunchSlot::kApplied && v.target < x.stream) done(slot, x.mine);
+        if (v.status == LaunchSlot::kApplied && v.target < x.end) done(slot, x.mine);
         return INT64_MAX;
     }
     // Applied by the other executor while this one passed its frames without
