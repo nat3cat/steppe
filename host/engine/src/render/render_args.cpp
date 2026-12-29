@@ -57,9 +57,8 @@ schema::Schema<RenderSelectors> selectorSchema() {
                    {{RenderAnalyze::Summary, "summary"}, {RenderAnalyze::Full, "full"}})
                    .doc("Mix: a supple.analysis-report/1.0 inline"))
         .field("performance", &RenderSelectors::performance,
-               schema::any().doc("Mix, stems: play a launcher performance: \"captured\", a "
-                                 "captured_performance, or {from: \"launcher\", start_beat, "
-                                 "end_beat}; its range replaces bounds"))
+               schema::any().doc("Mix, stems: \"captured\", a captured_performance or "
+                                 "{from: \"launcher\", start_beat, end_beat}; sets the range"))
         .field("job", &RenderSelectors::job)
         .defaultValue(false)
         .omitIfDefault()
