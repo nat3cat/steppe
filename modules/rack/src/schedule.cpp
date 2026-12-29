@@ -94,13 +94,25 @@ std::unique_ptr<Schedule> Schedule::build(Patch patch, std::string* error) {
     }
     patch.cables = std::move(kept);
 
-    // The modules that feed each other, each group in id (index) order.
+    // The modules that feed each other, each group in the order it runs in.
     const std::vector<int> component = components(next);
+    std::vector<bool> passes(patch.modules.size());
+    for (std::size_t v = 0; v < passes.size(); ++v)
+        passes[v] =
+            patch.modules[v].instance && patch.modules[v].instance->type().id() == host::kAlign;
+    const std::vector<int> place = runOrder(next, component, passes);
     std::vector<std::vector<int>> groups;
     for (int v = 0; v < count; ++v) {
         const auto c = static_cast<std::size_t>(component[static_cast<std::size_t>(v)]);
         if (c >= groups.size()) groups.resize(c + 1);
         groups[c].push_back(v);
+    }
+    std::vector<int> lowest;  // each group's lowest index
+    for (auto& group : groups) {
+        lowest.push_back(group.front());
+        std::sort(group.begin(), group.end(), [&](int a, int b) {
+            return place[static_cast<std::size_t>(a)] < place[static_cast<std::size_t>(b)];
+        });
     }
 
     // The groups in topological order, the lowest id first among those
@@ -122,7 +134,7 @@ std::unique_ptr<Schedule> Schedule::build(Patch patch, std::string* error) {
     using Ready = std::pair<int, int>;  // (lowest module index, component)
     std::priority_queue<Ready, std::vector<Ready>, std::greater<>> ready;
     for (std::size_t c = 0; c < nc; ++c)
-        if (indegree[c] == 0) ready.push({groups[c].front(), static_cast<int>(c)});
+        if (indegree[c] == 0) ready.push({lowest[c], static_cast<int>(c)});
     while (!ready.empty()) {
         const int c = ready.top().second;
         ready.pop();
@@ -132,18 +144,19 @@ std::unique_ptr<Schedule> Schedule::build(Patch patch, std::string* error) {
         s->steps_.push_back(std::move(step));
         for (int d : cnext[static_cast<std::size_t>(c)])
             if (--indegree[static_cast<std::size_t>(d)] == 0)
-                ready.push({groups[static_cast<std::size_t>(d)].front(), d});
+                ready.push({lowest[static_cast<std::size_t>(d)], d});
     }
 
-    // Each cable's source; a cable inside a group that does not run forward
-    // in id order carries the previous frame.
+    // Each cable's source; a cable inside a group that does not lead on in its
+    // order carries the previous frame.
     s->feedback_.assign(patch.cables.size(), false);
     for (std::size_t k = 0; k < patch.cables.size(); ++k) {
         const Patch::Cable& c = patch.cables[k];
         const bool loop = component[static_cast<std::size_t>(c.from)] ==
                               component[static_cast<std::size_t>(c.to)] &&
                           s->steps_.size() > 0;
-        const bool feedback = loop && c.from >= c.to;
+        const bool feedback = loop && place[static_cast<std::size_t>(c.from)] >=
+                                          place[static_cast<std::size_t>(c.to)];
         s->feedback_[k] = feedback;
         Source src{static_cast<int>(k), c.from, c.output, feedback, c.amount};
         ModulePlan& to = s->modules_[static_cast<std::size_t>(c.to)];

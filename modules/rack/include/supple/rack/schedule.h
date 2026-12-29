@@ -105,7 +105,7 @@ class Schedule {
     // The order modules run in (indices), feedback groups bracketed by
     // group().
     struct Step {
-        std::vector<int> modules;  // one, or a feedback group in id order
+        std::vector<int> modules;  // one, or a feedback group (runOrder)
         bool group = false;
     };
     const std::vector<Step>& steps() const { return steps_; }

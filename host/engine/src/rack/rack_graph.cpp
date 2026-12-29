@@ -36,9 +36,14 @@ RackGraph::RackGraph(const model::Session& s, Id rack) {
     }
     const auto comp = rack::components(next);
     for (std::size_t i = 0; i < nodes.size(); ++i) component.emplace(nodes[i], comp[i]);
-    // The runtime visits each feedback group in module ID order (rack.md#running).
+    // As the runtime visits each feedback group (rack.md#running).
+    std::vector<bool> passes;
+    for (const Id id : nodes) passes.push_back(s.modules.find(id)->type == model::kAlignModule);
+    const auto place = rack::runOrder(next, comp, passes);
+    const auto placeOf = [&](Id id) { return place[static_cast<std::size_t>(index.at(id))]; };
     for (auto& [id, edge] : edges)
-        edge.feedback = edge.from >= edge.to && component.at(edge.from) == component.at(edge.to);
+        edge.feedback = placeOf(edge.from) >= placeOf(edge.to) &&
+                        component.at(edge.from) == component.at(edge.to);
 }
 
 RackGraph::Selection RackGraph::trace(const model::Session& s, Id start, std::string_view direction,

@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "supple/rack/components.h"
+#include "supple/rack/host_modules.h"
 #include "supple/rack/schedule.h"
 
 using namespace supple::rack;
@@ -85,8 +87,14 @@ struct Rig {
     int wave() { return add(std::make_unique<Wave>(), 0, 1); }
     int mix() { return add(std::make_unique<Mix>(), 2, 1); }
     int ear() { return add(std::make_unique<Ear>(), 1, 0); }
-    void cable(int from, int to, int input = 0) {
-        patch.cables.push_back({from, 0, to, false, input, 1.0});
+    int align() {
+        modules.push_back(Instance::make(host::alignType(), std::make_unique<host::Align>(), {}));
+        const auto id = static_cast<std::uint32_t>(modules.size());
+        patch.modules.push_back({id, modules.back().get(), false, {}});
+        return static_cast<int>(id) - 1;
+    }
+    void cable(int from, int to, int input = 0, int output = 0) {
+        patch.cables.push_back({from, output, to, false, input, 1.0});
     }
     std::unique_ptr<Schedule> scheduled() const {
         std::string error;
@@ -134,4 +142,59 @@ TEST_CASE("rack: a loop goes on through an edit as if there had been none" *
     CHECK((play(1024, 512) == expected));
     CHECK((play(1000, 64, 2) == expected));
     CHECK((play(1000, 64, 3) == expected));
+}
+
+TEST_CASE("rack: an Align module put into a loop's cables adds no frame to them") {
+    // The wave and what a second module makes of it meet in the sum, which leads back to that.
+    const auto play = [](bool aligned) {
+        Rig rig;
+        const int source = rig.wave(), late = rig.mix(), sum = rig.mix(), ear = rig.ear();
+        rig.modules[static_cast<std::size_t>(late)]->setParam(0, 0.5);
+        rig.cable(source, late);
+        rig.cable(sum, late, 1);
+        rig.cable(sum, ear);
+        if (aligned) {
+            const int align = rig.align();
+            rig.cable(late, align, 0);
+            rig.cable(source, align, 1);
+            rig.cable(align, sum, 0, 0);
+            rig.cable(align, sum, 1, 1);
+        } else {
+            rig.cable(late, sum, 0);
+            rig.cable(source, sum, 1);
+        }
+        rig.schedule = rig.scheduled();
+        int back = 0;
+        for (std::size_t k = 0; k < rig.patch.cables.size(); ++k) back += rig.schedule->feedback(k);
+        CHECK(back == 1);
+        rig.play(1000, 64);
+        return rig.heard(ear);
+    };
+    CHECK((play(true) == play(false)));
+}
+
+TEST_CASE("rack: modules that pass on run behind what leads to them") {
+    const auto places = [](const std::vector<std::vector<int>>& next, std::vector<bool> passes) {
+        return runOrder(next, components(next), passes);
+    };
+    // 0 -> 1 -> 2 -> 0, and 3 in the cable from 1 to 2.
+    CHECK(places({{1}, {3}, {0}, {2}}, {false, false, false, true}) ==
+          std::vector<int>{0, 1, 3, 2});
+    // Two of them in a row, the later one first.
+    CHECK(places({{1}, {4}, {0}, {2}, {3}}, {false, false, false, true, true}) ==
+          std::vector<int>{0, 1, 4, 3, 2});
+    // In the cable that leads back, and one that hears both what is before and behind.
+    CHECK(places({{1}, {2}, {3}, {0}}, {false, false, false, true}) ==
+          std::vector<int>{0, 1, 2, 3});
+    CHECK(places({{1}, {3}, {0, 3}, {2}}, {false, false, false, true}) ==
+          std::vector<int>{0, 1, 3, 2});
+    // It leads to one that is before all it hears, and to one behind.
+    CHECK(places({{1}, {2}, {0, 3}, {0, 1, 2}}, {false, false, false, true}) ==
+          std::vector<int>{0, 1, 2, 3});
+    CHECK(places({{1}, {3}, {0}, {0, 2}}, {false, false, false, true}) ==
+          std::vector<int>{0, 1, 3, 2});
+    // Only each other.
+    CHECK(places({{1}, {0}}, {true, true}) == std::vector<int>{0, 1});
+    // Outside a loop they stay where they are.
+    CHECK(places({{1}, {}}, {true, false}) == std::vector<int>{0, 1});
 }

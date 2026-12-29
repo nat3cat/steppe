@@ -90,7 +90,9 @@ random value or a lost trigger. Positions are computed from the interval's start
 whatever call a frame falls in. `rack-stock.tests` holds every stock module to this, with split and with whole calls.
 
 **The order** is that of the cables, and the lowest id first where they leave a choice. Inside a group modules run by
-id, and a cable against that order carries the previous frame. `cable.add` and `rack.get` say which ones do.
+id, and a cable against that order carries the previous frame. `cable.add` and `rack.get` say which ones do. Only an
+Align module leaves that order: it runs right behind what leads to it, before what it leads to (`rack::runOrder`), so
+putting one into a cable of a loop delays nothing by a frame.
 
 **A sample that isn't finite becomes 0** as its module finishes, so that no module has to guard against another. A
 module that runs past its budget of steps is silent until it is reset.

@@ -91,8 +91,9 @@ an audio send addressed to its In module. For your own patches, use
 ## Timing and observation
 
 Modules run in dependency order on a 32-frame grid. Inside a feedback group
-they run one frame at a time in module ID order. A cable back to an earlier
-module or to itself reads the previous frame, initially zero. These cables
+they run one frame at a time in module ID order, except that an `align` runs
+right behind what leads to it, so it adds no frame to a loop. A cable back to
+an earlier module or to itself reads the previous frame, initially zero. These cables
 carry `feedback:true` in brief and full views. The graph view lists their IDs
 in `feedback`. Moving a panel leaves this order intact.
 

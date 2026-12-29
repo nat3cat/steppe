@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <numeric>
 #include <utility>
 
 namespace supple::rack {
@@ -49,6 +50,55 @@ std::vector<int> components(const std::vector<std::vector<int>>& next) {
     for (std::size_t n = 0; n < next.size(); ++n)
         if (search.order[n] < 0) search.visit(static_cast<int>(n));
     return std::move(search.component);
+}
+
+std::vector<int> runOrder(const std::vector<std::vector<int>>& next,
+                          const std::vector<int>& component, const std::vector<bool>& passes) {
+    const std::size_t count = next.size();
+    std::vector<int> order(count), place(count);
+    const auto number = [&] {
+        for (std::size_t k = 0; k < count; ++k)
+            place[static_cast<std::size_t>(order[k])] = static_cast<int>(k);
+    };
+    std::iota(order.begin(), order.end(), 0);
+    number();
+    std::vector<std::vector<int>> before(count);  // what leads to it in its component
+    int movable = 0;
+    for (std::size_t n = 0; n < count; ++n) {
+        movable += passes[n];
+        for (const int to : next[n]) {
+            const auto t = static_cast<std::size_t>(to);
+            if (passes[t] && t != n && component[t] == component[n])
+                before[t].push_back(static_cast<int>(n));
+        }
+    }
+    // Again as long as one moves: some lead to each other.
+    bool moved = movable > 0;
+    for (int round = 0; moved && round < movable; ++round) {
+        moved = false;
+        for (std::size_t n = 0; n < count; ++n) {
+            if (before[n].empty()) continue;
+            const auto at = [&](int node) { return place[static_cast<std::size_t>(node)]; };
+            const int first = std::ranges::min(before[n], {}, at);
+            int target = static_cast<int>(count);
+            for (const int to : next[n])
+                if (component[static_cast<std::size_t>(to)] == component[n] && at(to) > at(first) &&
+                    to != static_cast<int>(n))
+                    target = std::min(target, at(to));
+            if (target == static_cast<int>(count)) continue;
+            int last = at(first);
+            for (const int from : before[n])
+                if (at(from) < target) last = std::max(last, at(from));
+            const int node = static_cast<int>(n), old = at(node);
+            const int wanted = old > last ? last + 1 : last;  // once it is taken out
+            if (wanted == old) continue;
+            order.erase(order.begin() + old);
+            order.insert(order.begin() + wanted, node);
+            number();
+            moved = true;
+        }
+    }
+    return place;
 }
 
 }  // namespace supple::rack
