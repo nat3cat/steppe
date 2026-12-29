@@ -126,7 +126,7 @@ struct Plot {
         bend = breakup;
         speaker.lastType = -1.;
         speaker.tune(type, damping, edge, bend, sr);
-        geometry.prepare(sr, ceilToInt(1.4 * sr / 343.) + 12);
+        geometry.prepare(sr);
         geometry.radius = -1.;
         geometry.frame(x, y, pinned, speaker.radius);
         Wave w;

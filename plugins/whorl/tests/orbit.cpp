@@ -23,6 +23,32 @@ namespace supple::script::whorl_test {
 namespace W = supple::script::whorl_test;
 using supple::dsp::kPi;
 
+TEST(an_asymmetric_grid_integrates_in_both_directions) {
+    for (double bias : {-.58, .0, .37, .58})
+        for (double x : {-11., -.074, 1.2, 9.6})
+            for (double y : {-2., -.074 + 1.e-13, .0, 1.2, 6.}) {
+                double left = 0., right = 0.;
+                constexpr int n = 16384;
+                for (int j = 0; j < n; ++j) {
+                    const double at = (j + .5) / n;
+                    const double v = x + (y - x) * at;
+                    const double r = v > 0. ? 1. - bias : 1. + bias;
+                    const double u = v / (1.5 * r), s = 1. + u * u;
+                    const double f = r * u / std::sqrt(s) * (1. + .5 / s);
+                    left += f * (1. - at);
+                    right += f * at;
+                }
+                W::Valve v;
+                v.old = x;
+                v.older = x;
+                CHECK_NEAR(v.step(y, bias), 2. * left / n, 2.e-8);
+                CHECK_NEAR(v.step(y, bias), 2. * right / n, 2.e-8);
+                v.old = y;
+                v.older = y;
+                CHECK_NEAR(v.step(x, bias), 2. * right / n, 2.e-8);
+            }
+}
+
 TEST(the_split_is_flat_and_in_phase_even_at_a_fractional_length) {
     for (double sr : {22050., 32000., 44100., 48000., 96000., 192000., 384000.}) {
         W::SplitLaw law;

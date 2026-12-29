@@ -57,54 +57,68 @@ struct Grille {
     }
 };
 
+// Even the longest path across the deep cabinet at 768 kHz fits in
+// 2048 frames. Keep the four ring pressures together at each arrival.
+constexpr int kHistory = 2048;
 struct Radiation {
-    Buffer<double> ring;
-    int size = 1, at = 0;
-    void prepare(double rate) {
-        size = ceilToInt(1.4 * rate / 343.) + 12;
-        ring.resize(8 * size);
-        ring.fill(0.);
-    }
+    Array<Array<double, 4>, kHistory> ring;
+    int at = 0;
     void write(const Motor& speaker) {
-        at = at + 1 == size ? 0 : at + 1;
-        for (int i = 0; i < 4; ++i) {
-            const int k = (2 * i) * size + at;
-            ring[k] = speaker.source[i];
-            ring[k + size] = speaker.source[i];
-        }
+        at = (at + 1) & (kHistory - 1);
+        ring[at] = speaker.source;
     }
 };
 
 // Store the four Lagrange weights with the distance. Motion exchanges
 // snapshots, keeping the pitch steady even on long moves.
 struct Ray {
-    int offset = 0, frames = 0;
+    int frames = 0;
     double a = 0., b = 0., c = 0., d = 0.;
-    void set(double seconds, double gain, double rate, int index, int size) {
-        const double t = seconds * rate;
-        const int n = clamp(floorToInt(t) - 1, 0, size - 4);
+    void set(double seconds, double gain, double rate) {
+        const double t = seconds * min(768000., rate);
+        const int n = clamp(floorToInt(t) - 1, 0, kHistory - 4);
         const double u = t - n;
         frames = n;
-        offset = (2 * index + 1) * size - n;
         a = -gain * (u - 1.) * (u - 2.) * (u - 3.) / 6.;
         b = gain * u * (u - 2.) * (u - 3.) * .5;
         c = -gain * u * (u - 1.) * (u - 3.) * .5;
         d = gain * u * (u - 1.) * (u - 2.) / 6.;
     }
-    double read(const Radiation& cone) const {
-        const int k = offset + cone.at;
-        return a * cone.ring[k] + b * cone.ring[k - 1] + c * cone.ring[k - 2] +
-               d * cone.ring[k - 3];
-    }
 };
 
 struct Position {
     Array<Ray, kRays> rays;
+    Array<Array<double, 4>, 4 * kRays> tap;
+    Array<int, 4 * kRays> index;
+    int count = 0;
+
+    // Many rays hit the same sample. Collect one vector of ring
+    // pressures per arrival and skip empty stretches between them.
+    void collect(Array<int, kHistory>& bins, int frame, int ring, double value) {
+        int k = bins[frame] - 1;
+        if (k < 0) {
+            k = count;
+            ++count;
+            bins[frame] = count;
+            index[k] = frame;
+            tap[k].fill(0.);
+        }
+        tap[k][ring] += value;
+    }
     double bass = 0., colour = 0., ceiling = 0., rumble = 0.;
     Mode presence;
-    void locate(const Grille& g, int mic, double offset, double rate, int size) {
-        for (int i = 0; i < kRays; ++i)
-            rays[i].set((g.route[i] + offset) / 343., g.weight[i], rate, idiv(i, kBearings), size);
+    void locate(const Grille& g, int mic, double offset, double rate) {
+        count = 0;
+        Array<int, kHistory> bins;
+        for (int i = 0; i < kRays; ++i) {
+            Ray& r = rays[i];
+            r.set(max(0., g.route[i] + offset) / 343., g.weight[i], rate);
+            const int ring = idiv(i, kBearings);
+            collect(bins, r.frames, ring, r.a);
+            collect(bins, r.frames + 1, ring, r.b);
+            collect(bins, r.frames + 2, ring, r.c);
+            collect(bins, r.frames + 3, ring, r.d);
+        }
         bass = g.proximity;
         colour = mic == 0 ? 1.18 : mic == 1 ? .3 : .46;
         presence.tune(mic == 0 ? 4320. : mic == 1 ? 1720. : 8100., mic == 0 ? 1.65 : 1.12, rate);
@@ -112,9 +126,16 @@ struct Position {
         rumble = bilinear(mic == 0 ? 66. : mic == 1 ? 29. : 43., rate);
     }
     double read(const Radiation& source) const {
-        double x = 0.;
-        for (int j = 0; j < kRays; ++j) x += rays[j].read(source);
-        return x;
+        double a = 0., b = 0., c = 0., d = 0.;
+        const int n = min(4 * kRays, count);
+        for (int j = 0; j < n; ++j) {
+            const Array<double, 4>& x = source.ring[(source.at - index[j]) & (kHistory - 1)];
+            a += tap[j][0] * x[0];
+            b += tap[j][1] * x[1];
+            c += tap[j][2] * x[2];
+            d += tap[j][3] * x[3];
+        }
+        return a + b + c + d;
     }
 };
 
@@ -124,14 +145,18 @@ struct Microphone {
     double low = 0.;
     void prepare(double rate) { low = bilinear(215., rate); }
     double take(const Radiation& cone, const Position& p, const Position& old, double t) {
-        const double y = p.read(cone);
-        const double x = t >= 1. ? y : lerp(old.read(cone), y, t);
-        const double level = lerp(old.bass, p.bass, t);
-        const double a = hp.high(x, lerp(old.rumble, p.rumble, t));
+        double x = p.read(cone), level = p.bass, corner = p.rumble;
+        double colour = p.colour, limit = p.ceiling;
+        if (t < 1.) {
+            x = lerp(old.read(cone), x, t);
+            level = lerp(old.bass, level, t);
+            corner = lerp(old.rumble, corner, t);
+            colour = lerp(old.colour, colour, t);
+            limit = lerp(old.ceiling, limit, t);
+        }
+        const double a = hp.high(x, corner);
         const double b = a + level * bass.low(a, low);
-        const double c =
-            b + lerp(old.colour, p.colour, t) * p.presence.loss * bell.step(b, p.presence);
-        const double limit = lerp(old.ceiling, p.ceiling, t);
+        const double c = b + colour * p.presence.loss * bell.step(b, p.presence);
         return lp2.low(lp.low(c, limit), limit);
     }
 };
@@ -141,15 +166,14 @@ struct Stage {
 };
 struct Scene {
     Array<Stage, 2> shot;
-    int current = 0, size = 0;
+    int current = 0;
     Aim a, b;
     Grille left, right;
     double rate = 0., radius = -1., mix = 1., fade = 1.;
     bool locked = true;
 
-    void prepare(double sr, int length) {
+    void prepare(double sr) {
         rate = sr;
-        size = length;
         fade = 1. / (.006 * sr);
     }
     void frame(const Aim& x, const Aim& y, bool pin, double cone) {
@@ -161,10 +185,13 @@ struct Scene {
         radius = cone;
         left.measure(a, cone);
         right.measure(b, cone);
-        const double ref = pin ? max(left.centre, right.centre) : 0.;
+        // The listener needs the *difference* in flight times. Put the
+        // first wavefront at zero after optionally matching the centroids.
+        const double da = pin ? -left.centre : 0., db = pin ? -right.centre : 0.;
+        const double origin = min(left.shortest + da, right.shortest + db);
         current = 1 - current;
-        shot[current].a.locate(left, a.mic, max(0., ref - left.centre), rate, size);
-        shot[current].b.locate(right, b.mic, max(0., ref - right.centre), rate, size);
+        shot[current].a.locate(left, a.mic, da - origin, rate);
+        shot[current].b.locate(right, b.mic, db - origin, rate);
         mix = first ? 1. : 0.;
     }
     void advance() { mix = min(1., mix + fade); }

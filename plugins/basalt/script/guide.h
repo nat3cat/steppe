@@ -24,7 +24,7 @@ void helpPanel(Canvas& g) const {
     guideLine(g, 42, 571, "Click · type", "Enter sets the value. Use cm for distance.");
     guideLine(g, 42, 607, "Double-click", "Restore a control or a whole mic position.");
 
-    guideLine(g, 588, 319, "L    Align", "Delay the earlier average arrival.");
+    guideLine(g, 588, 319, "L    Align", "Match the average arrival times.");
     guideLine(g, 588, 355, "I    Flip B", "Check what cancels when B is inverted.");
     guideLine(g, 588, 391, "P    Pin", "Keep the current mono curve for comparison.");
     guideLine(g, 588, 427, "D    Dry", "Hear the input at unity. Repeat to hear Pair.");
@@ -32,7 +32,7 @@ void helpPanel(Canvas& g) const {
     guideLine(g, 588, 499, "Line", "Connect the input straight to the cabinet.");
     guideLine(g, 588, 535, "Cabinet", "Curves start after the amp, before trim.");
     guideLine(g, 588, 571, "A · B", "The two mic signals and their correlation.");
-    guideLine(g, 588, 607, "1×", "Project rate. 2× and up add latency.");
+    guideLine(g, 588, 607, "1×", "Project rate. All rates cost one sample.");
 }
 
 void notes(Canvas& g) const {
@@ -40,7 +40,7 @@ void notes(Canvas& g) const {
     const char* text =
         guide ? "Escape or click to return to the cabinet"
         : hover == 29
-            ? "1× runs the head at the project rate. Higher rates reduce aliasing and add latency."
+            ? "1× runs at project rate. Higher rates use more CPU. All rates cost one sample."
         : hover == 23
             ? "Align matches average arrival times. Off keeps the full difference in distance."
         : hover == 24 ? "Invert microphone B. Use equal blend to find what cancels."
@@ -60,7 +60,7 @@ void notes(Canvas& g) const {
             ? "Arrows move the selected mic. Alt and arrows tilt. Tab selects the other mic."
             : "Drag a microphone by its cap. Turn the body to aim. Click the response to pin it.";
     caption(g, text, 22, 670, 12.5, mute, TextAlign::Left);
-    digits(g, format("PDC   %.0f smp", 1. * delay.get()), 939, 670, 12., mute, TextAlign::Right);
+    digits(g, format("PDC   %.0f smp", 1. * kDelay), 939, 670, 12., mute, TextAlign::Right);
     digits(g, guide ? "H   Close" : "H   Guide", 1113, 670, 12.2, hover == 33 ? paper : straw,
            TextAlign::Right);
 }

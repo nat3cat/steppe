@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 
+constexpr int kDelay = 1;
+
 struct Capacitor {
     double state = 0.;
     double low(double x, double a) {
@@ -44,6 +46,7 @@ struct Motion {
 };
 
 struct Circuit {
+    double follow = 0.;
     double rate = 48000., attack = 0., release = 0., link = 0., cap = 0., bright = 0.;
     double input = 1., low = 0., high = 0., bass = 0., middle = 0., treble = 0.;
     double roll = 0., squeeze = 0., power = 1., bias = 0.;
@@ -52,8 +55,13 @@ struct Circuit {
     Mode shape;
     GainCache drive, master;
 
-    void prepare(double workRate) {
-        rate = workRate;
+    void prepare(double projectRate, int factor) {
+        rate = projectRate * factor;
+        last = -1.;
+        lastTight = -1.;
+        lastHigh = -200.;
+        lastBass = -200.;
+        follow = 1. - exp(-1. / (.00052 * projectRate));
         link = bilinear(24., rate);
         cap = bilinear(8., rate);
         bright = bilinear(7200., rate);
@@ -66,7 +74,7 @@ struct Circuit {
               double db, double sag) {
         input = drive.get(gain);
         power = master.get(db);
-        bias = .58 * lean;
+        bias = .46 * lean;
         squeeze = .63 * sag;
         if (lastTight != cutoff) {
             lastTight = cutoff;
@@ -100,24 +108,52 @@ struct Circuit {
     }
 };
 
+// A single centred difference serves every stage. The second coordinate
+// measures how far the voltage is travelling, in the same units as x.
+// Passing it through the same filters keeps the two in quadrature on a
+// sustained note. Only x drives the speaker.
+struct Swing {
+    double x = 0., d = 0.;
+};
+
+struct Pickup {
+    Swing before, now;
+    double energy = 0., adjacent = 0., skew = 0.;
+    void load(double x, double next, const Circuit& p) {
+        before = now;
+        now.x = x;
+        // On a sinusoid the mean of the neighbours is x cos(w). At
+        // high frequencies the difference shrinks again as Nyquist
+        // approaches. Correct its scale, with a bounded wideband gain.
+        energy += p.follow * (x * x - energy);
+        adjacent += p.follow * (.5 * x * (before.x + next) - adjacent);
+        const double c = clamp(adjacent / (energy + 1.e-15), -1., 1.);
+        const double w = max(0., c);
+        skew = p.bias * w * w * (3. - 2. * w);
+        const double width = c > .6 ? 1.25 : 1. / sqrt(max(.04, 1. - c * c));
+        now.d = .5 * width * (next - before.x);
+    }
+};
+
 struct Grid {
-    Valve valve;
-    double charge = 0., prev = 0., old = 0.;
-    Capacitor coupling;
-    double stage(double x, double amount, double gain, double bias, const Circuit& p) {
-        const double u = x * gain;
-        const double v = u - charge;
-        const double y = valve.step(v, bias);
-        // Excess over either grid threshold charges the coupling
-        // capacitor. The valve conducts only into that half of the cycle.
-        const double over = u - clamp(u, -1. - bias, 1. - bias);
-        const double goal = .6 * over / (1. + abs(over));
-        const double k = abs(goal) > abs(charge) ? p.attack : p.release;
-        charge += k * (goal - charge);
-        const double plain = (prev + old + x) / 3.;
-        prev = old;
-        old = x;
-        return lerp(plain, coupling.high(y, p.link), amount);
+    Swing charge;
+    Capacitor coupling, shunt;
+    void stage(Swing& s, double amount, double gain, double bias, const Circuit& p) {
+        const double u = s.x * gain - charge.x;
+        const double v = s.d * gain - charge.d;
+        // A fast crossing spends some of the available swing on motion.
+        // Both coordinates see the same gain, even when the grid blocks.
+        const double g = 1. / sqrt(1. + u * u + v * v);
+        const double x = u * g, d = v * g;
+        const double lean = 1. - bias * x;
+        const double y = coupling.high(x * lean, p.link);
+        const double z = shunt.high(d * lean, p.link);
+        const double over = 1. - g;
+        const double rise = lerp(p.release, p.attack, over * over);
+        charge.x += rise * (.4 * (x + .5 * bias) * over - charge.x);
+        charge.d += rise * (.4 * d * over - charge.d);
+        s.x = amount == 1. ? y : lerp(s.x, y, amount);
+        s.d = amount == 1. ? z : lerp(s.d, z, amount);
     }
 };
 
@@ -125,45 +161,76 @@ struct Rails {
     double loss = 0.;
     double voltage(const Circuit& p) const { return 1. - p.squeeze * loss; }
     void draw(double l, double r, const Circuit& p) {
-        const double load = .5 * (abs(l) + abs(r));
-        const double target = load / (.27 + load);
+        const double load = .5 * (l + r);
+        const double target = load / (.18 + load);
         loss += (target > loss ? p.attackSag : p.releaseSag) * (target - loss);
     }
 };
 
-struct Amplifier {
-    Oversampler converter;
-    Capacitor tight, plate, bypass, lows, highs, dc;
+struct Network {
+    Capacitor tight, plate, bypass, lows, highs;
     Motion mid;
-    Grid one, two, three;
-    Valve pair;
-    double current = 0.;
-    Array<double, 8> pad;
-    int at = 0, count = 0;
-
-    void prepare(int factor) {
-        converter.prepare(factor, Oversampler::Phase::Linear);
-        count = max(0, factor - 4);
-    }
-    void run(int j, const Circuit& p, double voltage) {
-        const double x = tight.high(converter.sample(j), p.roll);
-        const double y = one.stage(plate.low(x, p.bright), 1., p.input, p.bias, p);
-        const double bite = y + p.two * .65 * bypass.high(y, p.roll);
-        const double z = two.stage(bite, p.two, 3.1, -.77 * p.bias, p);
-        const double w = three.stage(z, p.three, 3.8, .64 * p.bias, p);
+    double feed(double x, const Circuit& p) { return plate.low(tight.high(x, p.roll), p.bright); }
+    double bite(double x, const Circuit& p) { return x + p.two * .65 * bypass.high(x, p.roll); }
+    double tone(double w, const Circuit& p) {
         const double a = w + p.bass * lows.low(w, p.low);
         const double b = a + p.middle * mid.step(a, p.shape);
-        const double c = b + p.treble * highs.high(b, p.high);
-        current = c * p.power;
-        // The output pair has common headroom but equal and opposite knees.
-        const double v = pair.step(current / voltage, 0.);
-        double s = dc.high(v * voltage, p.cap);
-        if (count > 0) {
-            const double next = pad[at];
-            pad[at] = s;
-            s = next;
-            at = at + 1 == count ? 0 : at + 1;
+        return (b + p.treble * highs.high(b, p.high)) * p.power;
+    }
+};
+
+struct Amplifier {
+    Pickup lead;
+    Network signal, motion;
+    Capacitor dc;
+    Grid one, two, three;
+    double current = 0., out = 0., previous = 0., sum = 0.;
+
+    void disconnect(bool twin, bool stack) {
+        Grid cold;
+        if (twin) {
+            two = cold;
+            signal.bypass.state = 0.;
+            motion.bypass.state = 0.;
         }
-        converter.set(j, s);
+        if (stack) three = cold;
+    }
+
+    double run(double x, double d, const Circuit& p, double voltage) {
+        Swing s;
+        s.x = signal.feed(x, p);
+        s.d = motion.feed(d, p);
+        one.stage(s, 1., p.input, lead.skew, p);
+        if (p.two > 0.) {
+            s.x = signal.bite(s.x, p);
+            s.d = motion.bite(s.d, p);
+            two.stage(s, p.two, 3.1, -.77 * lead.skew, p);
+            if (p.three > 0.) three.stage(s, p.three, 3.8, .64 * lead.skew, p);
+        }
+        const double a = signal.tone(s.x, p), b = motion.tone(s.d, p);
+        const double load = a * a + b * b;
+        current = load;
+        return dc.high(a * voltage / sqrt(voltage * voltage + load), p.cap);
+    }
+
+    // Advance the circuit between two known points. Average the output
+    // over the interval and return half the endpoint change to centre it
+    // on the later sample. A ramp then arrives exactly on time.
+    void step(int j, int factor, double inverse, const Circuit& p, double voltage) {
+        if (factor == 1) {
+            out = run(lead.now.x, lead.now.d, p, voltage);
+            previous = out;
+            return;
+        }
+        const double t = (j + 1) * inverse;
+        const double x = lerp(lead.before.x, lead.now.x, t);
+        const double d = lerp(lead.before.d, lead.now.d, t);
+        const double y = run(x, d, p, voltage);
+        if (j == 0) sum = .5 * (inverse - 1.) * previous;
+        if (j + 1 == factor) {
+            out = sum + .5 * (1. + inverse) * y;
+            previous = y;
+        } else
+            sum += inverse * y;
     }
 };
