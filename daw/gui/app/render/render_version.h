@@ -24,7 +24,8 @@ class RenderVersion {
     RenderVersion(const engine::EngineApp& app, RenderSettings& settings)
         : app_(app), settings_(settings) {}
 
-    void open();  // the head, and nothing is ticked otherwise in another version
+    void open();   // the head, and nothing is ticked otherwise in another version
+    void close();  // no version is held any more
     // "current", "branch:<name>" or "version:<n>"; one that isn't there changes nothing.
     void choose(const std::string& choice);
     const std::string& choice() const { return choice_; }

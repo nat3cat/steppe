@@ -39,13 +39,19 @@ RenderVersion::Outline RenderVersion::outlineOf(const model::Session& s) {
 }
 
 void RenderVersion::open() {
+    close();
+    settle();
+}
+
+void RenderVersion::close() {
     choice_ = "current";
     wasBranch_.clear();
     played_.reset();
     own_.clear();
+    chosen_.reset();
+    held_.reset();
     regions_ = {};
     names_.reset();
-    settle();
 }
 
 void RenderVersion::choose(const std::string& choice) {

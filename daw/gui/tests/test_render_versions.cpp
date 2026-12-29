@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -684,4 +685,30 @@ TEST_CASE("the render matrix keeps its cell while the project gets other tracks 
     f.pass();
     CHECK(status().substr(status().find("  /  ")) == was.substr(was.find("  /  ")));
     CHECK_FALSE(status().starts_with("Project"));
+}
+
+TEST_CASE("the render dialog holds no version once it is closed") {
+    Branched f;
+    if (!f.ok) return;
+    f.open(From::Stems);
+    f.version("branch:idea");
+    f.tick("render.stems.tracks", "Drums");
+    const std::uint64_t last = f.app->versions().headVersion("idea");
+    const std::weak_ptr<const model::Session> idea = f.app->versions().pin(last);
+    f.exec("branch.delete", R"({"name":"idea"})");
+    f.pass();
+    REQUIRE(f.app->versions().version(last));
+    SUBCASE("after a render of it") {
+        f.render->run();
+        f.finishRender();
+    }
+    SUBCASE("after another was chosen") { f.version("current"); }
+    SUBCASE("as it is") {}
+    f.root->closePopup();
+    REQUIRE_FALSE(f.render->isOpen());
+    f.track("Horns");  // the history lets go of what nobody holds
+    CHECK_FALSE(f.app->versions().version(last));
+    CHECK(idea.expired());
+    f.open(From::Stems);
+    CHECK(f.text("render.version") == "Current");
 }

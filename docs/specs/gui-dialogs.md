@@ -161,7 +161,8 @@ It is a form over `render.settings` and `render.dry-run`; what a render does is 
 [render](render.md). It edits a copy (`daw/gui/app/render/render_settings.h`).
 
 - **The project changes only with Render or Add to queue**, by one "Render settings" step,
-  and only when something is different. A dialog that was closed leaves nothing behind.
+  and only when something is different. A dialog that was closed leaves nothing behind, and
+  holds no version in memory.
 - The version, what is ticked in another version than the current one, the ticked regions,
   what Plays and an answer to "Ask" are for this render alone and are not saved.
 - **The dialog shows the version that is chosen**, another branch or an earlier one: its

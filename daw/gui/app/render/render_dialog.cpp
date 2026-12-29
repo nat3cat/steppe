@@ -58,6 +58,7 @@ void RenderDialog::open() {
         previewBlock_ = resultsBlock_ = nullptr;
         queueButton_ = renderButton_ = nullptr;
         patternField_ = nullptr;
+        version_.close();
         resultsOf_.clear();
     });
     edited();
