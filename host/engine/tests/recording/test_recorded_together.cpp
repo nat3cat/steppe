@@ -555,7 +555,7 @@ TEST_CASE("a stem writes what the next one plays of a long recording") {
 
 TEST_CASE("clips play files recorded together in phase") {
     Mics m(.03);
-    double seconds = 3.75;
+    double seconds = kLength;  // of the clip
     // The items it_`first` and the one after it.
     const auto intoClips = [&](unsigned first, const char* mode) {
         m.run("scene.add");
@@ -575,8 +575,10 @@ TEST_CASE("clips play files recorded together in phase") {
             requireValue(cache.prepareSources(m.app->head(), m.app->projectDir(), kRate));
         const PreparedSource& source = sources->takes.at({Kind::Take, take});
         REQUIRE(source.data);
+        const auto frames = static_cast<std::int64_t>(seconds * kRate);
+        REQUIRE(source.data->frames() >= source.first + frames);
         Samples out;
-        for (std::int64_t n = 0; n < static_cast<std::int64_t>(seconds * kRate); ++n)
+        for (std::int64_t n = 0; n < frames; ++n)
             out.push_back(source.data->sample(0, source.first + n, engine::detail::Miss::Wait));
         return out;
     };

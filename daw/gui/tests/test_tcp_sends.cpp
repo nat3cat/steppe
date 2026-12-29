@@ -40,10 +40,10 @@ struct SendsFixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::te
     std::vector<std::pair<model::Id, ui::Rect>> opened;
 
     explicit SendsFixture(bool busses = false) {
-        dir = std::filesystem::path(SUPPLE_SKILL_DIR).parent_path() / "build" /
+        REQUIRE(openWindow("send-test", 1100, 600));
+        dir = std::filesystem::temp_directory_path() /
               ("supple-sends-" + std::to_string(testProcessId()));
         std::filesystem::create_directories(dir);
-        REQUIRE(openWindow("send-test", 1100, 600));
         engine::AppOptions options;
         options.workdir = dir;
         startEngine(std::move(options), gui::test::Attach::Yes);
