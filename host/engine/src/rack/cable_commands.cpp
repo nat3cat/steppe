@@ -130,7 +130,7 @@ Result<json::Value> cableAdd(const CableAdd& a, Context& ctx) {
     auto out =
         json::Value::object({{"cable", id.str()}, {"feedback", graph.edges.at(id).feedback}});
     if (carrier) out["envelope"] = carrier->str();
-    warnApart(ctx, s, *rack);
+    if (!ctx.nested()) warnApart(ctx, s, *rack);  // else more is still to come
     return out;
 }
 

@@ -10,6 +10,7 @@
 #include "commands/command_helpers.h"
 #include "rack/module_catalog.h"
 #include "rack/module_params.h"
+#include "rack/rack_align.h"
 #include "rack/rack_commands.h"
 #include "rack/rack_layout.h"
 #include "supple/base/ascii.h"
@@ -205,6 +206,7 @@ class PatchBuilder {
         auto cables = addCables();
         if (!cables) return cables;
         ctx_.setResolvedArgs(recorded());
+        warnApart(ctx_, s_, *rack);
         auto out =
             json::Value::object({{"modules", std::move(*modules)}, {"cables", std::move(*cables)}});
         if (envelopes_.size() > 0) out["envelopes"] = std::move(envelopes_);
@@ -442,7 +444,8 @@ void addRackPatch(cmd::Registry& registry) {
         "rack.arrange does. A name labels its module unless label is given: \"kick\" is "
         "Kick, \"vco2\" is VCO 2, a type's own key (\"vco\") none. Everything is checked as "
         "module.add and cable.add check it; one error changes nothing. Returns the ids by name, "
-        "and envelopes, those cable.add made. Warns as cable.add does (rack.apart).";
+        "and envelopes, those cable.add made. Warns as cable.add does (rack.apart), of the whole "
+        "patch.";
     c.args = patchSchema();
     c.examples = {{"A tremolo into the Out",
                    j(R"({"rack": "rk_1", "modules": {"osc": {"type": "vco"},

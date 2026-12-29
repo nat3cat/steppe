@@ -205,9 +205,7 @@ Result<json::Value> moduleAlign(const ModuleAlign& a, Context& ctx) {
     const auto corner = placeBefore(e, s, *module);
     const std::size_t room = rack::host::kAlignLanes;
     json::Value modules = json::Value::array(), cables = json::Value::array();
-    // The output that each input is to take. The latest signal leads each module that the others
-    // need.
-    std::vector<std::pair<model::CableEnd, std::string>> joins;
+    // The latest signal leads each module that the others need.
     for (std::size_t next = 0; next < lanes.size();) {
         auto added = invokeCommand(
             "module.add",
@@ -218,25 +216,26 @@ Result<json::Value> moduleAlign(const ModuleAlign& a, Context& ctx) {
             ctx);
         if (!added) return added;
         const std::string align = (*added)["module"].asString();
+        const auto lead = [&](const model::CableEnd& from, std::size_t lane) -> Status {
+            auto joined =
+                invokeCommand("cable.add",
+                              json::Value::object({{"from", from.str()},
+                                                   {"to", align + ".in_" + std::to_string(lane)}}),
+                              ctx);
+            if (!joined) return std::move(joined).error();
+            cables.push_back((*joined)["cable"]);
+            return {};
+        };
         std::size_t lane = 1;
-        if (modules.size())
-            joins.emplace_back(lanes[0].first, align + ".in_" + std::to_string(lane++));
-        modules.push_back(align);
+        if (next > 0) SUPPLE_TRY(lead(lanes[0].first, lane++));
         for (; lane <= room && next < lanes.size(); ++lane, ++next) {
-            const std::string number = std::to_string(lane);
             for (const Id id : lanes[next].second)
                 e.txn().modify<model::Cable>(id, [&](model::Cable& c) {
-                    c.from = *model::CableEnd::parse(align + ".out_" + number);
+                    c.from = *model::CableEnd::parse(align + ".out_" + std::to_string(lane));
                 });
-            joins.emplace_back(lanes[next].first, align + ".in_" + number);
+            SUPPLE_TRY(lead(lanes[next].first, lane));
         }
-    }
-    // Once every cable starts at a lane: a warning of the half-made state would be wrong.
-    for (const auto& [from, to] : joins) {
-        auto joined = invokeCommand("cable.add",
-                                    json::Value::object({{"from", from.str()}, {"to", to}}), ctx);
-        if (!joined) return joined;
-        cables.push_back((*joined)["cable"]);
+        modules.push_back(align);
     }
     return json::Value::object({{"modules", std::move(modules)}, {"cables", std::move(cables)}});
 }

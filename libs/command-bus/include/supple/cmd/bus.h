@@ -86,7 +86,9 @@ class Context {
     // command with long work then starts a job for it and returns answerLater(), so that the
     // model thread, which is the window's, stays free. Never inside a transaction or for a
     // command that another one runs.
-    bool canAnswerLater() const { return laterAllowed_ && depth_ <= 1; }
+    bool canAnswerLater() const { return laterAllowed_ && !nested(); }
+    // Whether another command runs this one with this context.
+    bool nested() const { return depth_ > 1; }
     // What such a handler returns: not a failure, though it has an error's type so that a
     // handler with any result can return it.
     Error answerLater(Later later) {

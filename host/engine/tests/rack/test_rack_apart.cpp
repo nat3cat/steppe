@@ -106,6 +106,23 @@ TEST_CASE("racks: only what sets out together meets apart") {
     }
 }
 
+TEST_CASE("racks: a patch is judged as a whole") {
+    LateRack r;
+    const auto told = [&](const char* cables) {
+        const auto made = requireValue(
+            r.call("rack.patch",
+                   j(std::string(
+                         R"({"rack": "rk_1", "modules": {"both": {"type": "align"}}, "cables": )") +
+                     cables + "}")));
+        const auto* list = made.find("warnings");
+        return list ? list->size() : 0;
+    };
+    // The late signal joins the others only with the last cable.
+    CHECK(told(R"([["mo_2.l", "mo_3.in_l"], ["mo_2.l", "both.in_1"], ["both.out_1", "mo_1.l"],
+        ["mo_3.out_l", "mo_1.l"], ["mo_3.out_l", "both.in_2"]])") == 0);
+    CHECK(told(R"([["mo_2.l", "mo_1.r"], ["mo_3.out_l", "mo_1.r"]])") == 1);
+}
+
 TEST_CASE("racks: module.align brings what meets apart in step") {
     LateRack r;
     r.connect("mo_2.l", "mo_3.in_l");
