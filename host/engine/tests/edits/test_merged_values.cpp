@@ -201,7 +201,7 @@ TEST_CASE("what a merge may leave out of a step has been looked through") {
         {"project.set",
          "author console9 console_decode console_encode history_budget_bytes name "
          "notes pan_law render timebase timecode title"},
-        {"rack.set", "align name track"},
+        {"rack.set", "name track"},
         {"region.set", "color end name section start"},
         {"route.set", "channels from fx midi mono mute pan phase_invert tap to to_midi volume_db"},
         {"scene.set", "color name"},

@@ -305,8 +305,8 @@ Result<Empty> fxSet(const FxSetArgs& a, Context& ctx) {
         return Error("fx.chain_only",
                      std::string(a.parallel == true ? "parallel" : "pdc") + " is for an FX chain",
                      a.parallel == true ? "/parallel" : "/pdc",
-                     "in a rack cables run plug-ins side by side, and rack.set {align} says "
-                     "whether their latency is made up for");
+                     "in a rack cables run plug-ins side by side, and an Align module where they "
+                     "meet makes up for their latency");
     app.txn().modify<model::FxInstance>(*id, [&](model::FxInstance& f) {
         if (a.bypass) f.bypass = *a.bypass;
         if (a.offline) f.offline = *a.offline;
@@ -358,10 +358,11 @@ void addFxSet(cmd::Registry& registry) {
         "auto_bypass_on_silence: true leaves a plugin out while it hears nothing, once it says "
         "that it may rest, which saves its work. Only CLAP plugins can say so; the stock ones do.";
     c.tags = {"fx"};
-    c.errors = {{"fx.pins", "a pin names a channel that its place does not have",
-                 "track.set channels gives a track more"},
-                {"fx.chain_only", "parallel and pdc are for a chain, not for a rack",
-                 "connect the plug-ins with cable.add; rack.set aligns their latency"}};
+    c.errors = {
+        {"fx.pins", "a pin names a channel that its place does not have",
+         "track.set channels gives a track more"},
+        {"fx.chain_only", "parallel and pdc are for a chain, not for a rack",
+         "connect the plug-ins with cable.add; an Align module makes up for their latency"}};
     c.args =
         schema::object<FxSetArgs>("fx_set_args")
             .field("fx", &FxSetArgs::fx, idArg("fx", "Plugin instance"))
