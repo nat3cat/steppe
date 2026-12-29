@@ -41,40 +41,89 @@ struct Source {
         return pass > 0 ? std::clamp<std::int64_t>(frame, 0, recorded->audio->frames() - 1)
                         : std::max<std::int64_t>(frame, -1);
     }
+    // What is played at frame `frame` of the clip, or of the items that lie against it, `k` samples
+    // into one of them. Null: silence. Outside their span the converter reads nothing, for what was
+    // trimmed off is not on the timeline. A loop wrap keeps its history (ADR-0045): past the seam
+    // it reads the loop end's material, silent here when the item had ended there, as before the
+    // item on the first pass.
+    struct Place {
+        const Clip* clip;
+        std::int64_t k, song;
+    };
+    Place placeOf(std::int64_t frame) const SUPPLE_RT {
+        const double project = double(frame - clip.offset + clip.start - clip.deviceShift);
+        const double song = timeline.wrapped(project);
+        if (song < double(gateFrom) || song >= double(gateUntil)) return {nullptr, 0, 0};
+        const auto away = static_cast<std::int64_t>(std::llround(song - project));
+        std::int64_t k = frame - clip.offset + away - at.from;
+        while (k < 0 && at.clip->before) {
+            at.clip = at.clip->before;
+            at.from -= at.clip->length;
+            k += at.clip->length;
+        }
+        while (k >= at.clip->length && at.clip->after) {
+            k -= at.clip->length;
+            at.from += at.clip->length;
+            at.clip = at.clip->after;
+        }
+        return {k >= 0 && k < at.clip->length ? at.clip : nullptr, k, away};
+    }
+    // Where it found the last one: `from` samples after the start of the clip.
+    struct Found {
+        const Clip* clip;
+        std::int64_t from;
+    };
+    mutable Found at{&clip, 0};
+    void lookFrom(const Clip& near) SUPPLE_RT {
+        at = {&near, near.start - near.deviceShift - (clip.start - clip.deviceShift)};
+    }
+
     const float* fetch(std::size_t channel, std::int64_t first,
                        std::span<float> scratch) const SUPPLE_RT {
-        const SourceAudio& data = recorded ? *recorded->audio : *clip.data;
-        const std::int64_t size = data.frames();
-        // A frame of the source, or -1 for silence: outside the item's span
-        // the converter reads nothing (its trimmed media is not on the
-        // timeline). A loop wrap keeps the converter's history (ADR-0045):
-        // past the seam it reads the loop end's material, silent here when
-        // the item had ended there, as before the item on the first pass.
-        auto frameAt = [&](std::int64_t frame) -> std::int64_t {
-            if (recorded) return recordedAt(frame);
-            const double project = double(frame - clip.offset + clip.start - clip.deviceShift);
-            const double song = timeline.wrapped(project);
-            if (song < double(gateFrom) || song >= double(gateUntil)) return -1;
-            frame += static_cast<std::int64_t>(std::llround(song - project));
-            const auto k = frame - clip.offset;  // within the item
-            if (k < 0 || k >= clip.length) return -1;
-            if (clip.loop && size > 0) frame = (frame % size + size) % size;
-            return frame;
-        };
-        const auto begin = frameAt(first);
-        const auto last = frameAt(first + static_cast<std::int64_t>(scratch.size()) - 1);
-        if (begin >= 0 && last < size &&
-            last == begin + static_cast<std::int64_t>(scratch.size()) - 1) {
-            const auto run = data.run(channel, begin, miss);
-            if (run.data && last < run.to) return run.data + (begin - run.from);
+        const auto count = static_cast<std::int64_t>(scratch.size());
+        if (recorded) {
+            const SourceAudio& data = *recorded->audio;
+            const auto begin = recordedAt(first), last = recordedAt(first + count - 1);
+            if (begin >= 0 && last < data.frames() && last == begin + count - 1) {
+                const auto run = data.run(channel, begin, miss);
+                if (run.data && last < run.to) return run.data + (begin - run.from);
+            }
+            for (std::int64_t i = 0; i < count; ++i) {
+                const auto frame = recordedAt(first + i);
+                scratch[static_cast<std::size_t>(i)] =
+                    frame >= 0 && frame < data.frames() ? data.sample(channel, frame, miss) : 0;
+            }
+            return scratch.data();
+        }
+        // As a rule all of it lies together in memory.
+        const Place begin = placeOf(first), last = placeOf(first + count - 1);
+        if (begin.clip && begin.clip == last.clip && begin.song == last.song) {
+            const Heard heard = begin.clip->heardAt(begin.k);
+            if (!heard.seam && heard.frame >= 0 && heard.until > last.k) {
+                const auto run = begin.clip->data->run(channel, heard.frame, miss);
+                if (run.data && heard.frame + count <= run.to)
+                    return run.data + (heard.frame - run.from);
+            }
         }
         SourceAudio::Run run;
-        for (std::size_t i = 0; i < scratch.size(); ++i) {
-            const auto frame = frameAt(first + static_cast<std::int64_t>(i));
-            scratch[i] = 0;
-            if (frame < 0 || frame >= size) continue;
-            if (frame < run.from || frame >= run.to) run = data.run(channel, frame, miss);
-            if (run.data) scratch[i] = run.data[frame - run.from];
+        const SourceAudio* of = nullptr;
+        for (std::int64_t i = 0; i < count; ++i) {
+            float& out = scratch[static_cast<std::size_t>(i)];
+            out = 0;
+            const Place place = placeOf(first + i);
+            if (!place.clip) continue;
+            const Heard heard = place.clip->heardAt(place.k);
+            if (heard.seam) {
+                out = heard.seam->channels[channel][static_cast<std::size_t>(heard.frame)];
+                continue;
+            }
+            const SourceAudio& data = *place.clip->data;
+            if (heard.frame < 0 || heard.frame >= data.frames()) continue;
+            if (&data != of || heard.frame < run.from || heard.frame >= run.to) {
+                run = data.run(channel, heard.frame, miss);
+                of = &data;
+            }
+            if (run.data) out = run.data[heard.frame - run.from];
         }
         return scratch.data();
     }
@@ -100,10 +149,14 @@ double recordedFrame(const RecordedReading& recorded, const Clip& clip,
     return std::ceil(recorded.offset + k * recorded.speed - .5 - 1e-4);
 }
 
-bool processQuantum(RateClipState& state, const Clip& clip, const PlayrateTimeline& timeline,
-                    std::int64_t q, Miss miss) SUPPLE_RT {
+// The converter's next output, for the quantum at `q`. `clip` has it, and `near` is where the song
+// is.
+bool processQuantum(RateClipState& state, const Clip& clip, const Clip& near,
+                    const PlayrateTimeline& timeline, std::int64_t q, Miss miss) SUPPLE_RT {
     Source source{clip, timeline};
     source.miss = miss;
+    source.lookFrom(near);
+    state.turn(q);
     if (state.recorded.audio) source.recorded = &state.recorded;
     if (!state.preserve) {
         source.gateFrom = clip.gateFrom;
@@ -131,13 +184,12 @@ bool processQuantum(RateClipState& state, const Clip& clip, const PlayrateTimeli
     state.failed |= !ok;
     if (!ok)
         for (auto& channel : state.output) channel.fill(0);
-    state.quantum = q;
     return ok;
 }
 
 bool primeClip(RateClipState& state, const Clip& clip, PlayrateTimeline& timeline,
                std::int64_t device) {
-    state.quantum = INT64_MIN;
+    state.quantum = state.earlierQuantum = INT64_MIN;
     if (!state.preserve) return true;
     Source source{clip, timeline};
     source.miss = Miss::Wait;
@@ -152,10 +204,36 @@ bool primeClip(RateClipState& state, const Clip& clip, PlayrateTimeline& timelin
         const double end = sourcePosition(clip, timeline, at) + state.stretch->analysisLookahead();
         if (!state.stretch->primeTo(source.reader(), end)) return false;
     }
+    for (auto& channel : state.output) channel.fill(0);
+    state.quantum = device - kRateQuantum;
     state.primed = true;
     return true;
 }
 }  // namespace
+
+void joinItems(Node& node) {
+    const auto startOf = [](const Clip& clip) { return clip.start - clip.deviceShift; };
+    std::map<std::pair<const SourceAudio*, std::int64_t>, Clip*> begins;
+    for (Clip& clip : node.clips) {
+        clip.before = clip.after = nullptr;
+        clip.reader = &clip;
+        if (!clip.recorded.audio && clip.length > 0)
+            begins.try_emplace({clip.data.get(), startOf(clip)}, &clip);
+    }
+    for (Clip& clip : node.clips) {
+        if (clip.recorded.audio || clip.length <= 0) continue;
+        const auto next = begins.find({clip.data.get(), startOf(clip) + clip.length});
+        if (next == begins.end() || next->second->before) continue;
+        clip.after = next->second;
+        clip.after->before = &clip;
+    }
+    for (Clip& clip : node.clips) {
+        if (clip.before) continue;
+        std::map<std::int64_t, Clip*> readers;  // by how far ahead they are read
+        for (Clip* c = &clip; c; c = c->after)
+            c->reader = readers.try_emplace(node.leadOf(*c), c).first->second;
+    }
+}
 
 std::int64_t quantumAt(const Plan& p, std::int64_t pos) SUPPLE_RT {
     const auto offset = pos - p.rateOrigin;
@@ -185,7 +263,8 @@ Status prepareRateSources(Plan& p, std::int64_t device, double timeline, const L
     p.rateSwitchDevice = p.rateSafeDevice = INT64_MIN;
     for (auto& clock : p.previousTimelines) clock.reset();
     for (auto& node : p.nodes)
-        for (auto& clip : node.clips) clip.rateState->previous.reset();
+        for (auto& clip : node.clips)
+            if (clip.rateState) clip.rateState->previous.reset();
     for (auto& clock : p.timelines) clock->reset(device, timeline);
     prepareRateWindow(p, device, p.block, NodeClass::All, loop);
     return primeRateSources(p, device);
@@ -204,6 +283,7 @@ Status primeRateSources(Plan& p, std::int64_t device) {
     for (auto& node : p.nodes) {
         auto& clock = *p.timelines[node.live ? 1 : 0];
         for (auto& clip : node.clips) {
+            if (!clip.rateState) continue;
             auto& state = *clip.rateState;
             const auto first = quantumAt(p, device + node.leadOf(clip));
             const auto start = p.rateControlsChanged ? p.rateSwitchDevice : commonStart;
@@ -213,7 +293,7 @@ Status primeRateSources(Plan& p, std::int64_t device) {
                              "restore a 0.25..4 rate envelope and seek again");
             if (!p.rateControlsChanged && state.preserve)
                 for (auto q = start; q < first; q += kRateQuantum)
-                    if (!processQuantum(state, clip, clock, q, Miss::Wait))
+                    if (!processQuantum(state, clip, clip, clock, q, Miss::Wait))
                         return Error("playrate.trajectory",
                                      "source preroll exceeds the supported trajectory", {},
                                      "seek again");
@@ -224,7 +304,7 @@ Status primeRateSources(Plan& p, std::int64_t device) {
                                  "seek again");
                 if (state.previous->preserve)
                     for (auto q = commonStart; q < first; q += kRateQuantum)
-                        if (!processQuantum(*state.previous, clip, old, q, Miss::Wait))
+                        if (!processQuantum(*state.previous, clip, clip, old, q, Miss::Wait))
                             return Error("playrate.trajectory", "previous source preroll failed",
                                          {}, "seek again");
             }
@@ -334,6 +414,7 @@ std::int64_t makeFallbacks(Plan& p, bool read, bool stretch) {
     std::int64_t ahead = 0;
     for (auto& node : p.nodes)
         for (auto& clip : node.clips) {
+            if (!clip.rateState) continue;
             auto& fallback = clip.rateState->previous;
             fallback.reset();
             if (!read) continue;
@@ -444,7 +525,37 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
     return primeRateSources(p, device);
 }
 
-void carryRateSources(Plan& from, Plan& to, NodeClass cls, const LoopRange* loop) SUPPLE_RT {
+namespace {
+// Whether `clip` is what `old` was.
+bool goesOnWith(const Clip& clip, const Clip& old) SUPPLE_RT {
+    return old.item == clip.item && old.take == clip.take && sameAudio(old.data, clip.data) &&
+           old.offset == clip.offset &&
+           old.start - old.deviceShift == clip.start - clip.deviceShift && old.loop == clip.loop;
+}
+
+// The converter of `old` plays on for `clip`, both the readers of their rows. `old`'s plan gets the
+// one that was made for `clip`: these swaps never destroy a converter on an audio executor.
+void handOver(Clip& old, Clip& clip, bool changed) SUPPLE_RT {
+    RateClipState& state = *old.rateState;
+    // They may count the frames of their audio from another item of the row.
+    const auto origin = [](const Clip& c)
+                            SUPPLE_RT { return c.offset - (c.start - c.deviceShift); };
+    const std::int64_t by = origin(clip) - origin(old);
+    for (RateClipState* s : {&state, state.previous.get()})
+        if (s && s->stretch) s->stretch->moveInput(by);
+    if (!changed) {
+        clip.rateState.swap(old.rateState);
+        return;
+    }
+    clip.rateState->previous.swap(old.rateState);
+    // Retire the completed fade through the old plan.
+    if (clip.rateState->previous->previous)
+        clip.rateState->previous->previous.swap(old.rateState->previous);
+}
+}  // namespace
+
+void carryRateSources(Plan& from, Plan& to, NodeClass cls, const LoopRange* loop,
+                      std::int64_t pos) SUPPLE_RT {
     if (!from.rateEnabled || !to.rateEnabled || to.rateSeekSequence != 0) return;
     const ReadSection reading(to.streams.reader.get());
     for (auto& oldNode : from.nodes) {
@@ -459,41 +570,59 @@ void carryRateSources(Plan& from, Plan& to, NodeClass cls, const LoopRange* loop
             carryLaunchReaders(oldNode, node);
         else
             carryLaunchAcross(to, oldNode, node, inClass(cls, node.live) ? loop : nullptr);
-        for (auto& old : oldNode.clips)
+        // An edit may part a row of items that share a converter, or join two. The one that is
+        // heard goes on with the item that plays.
+        const PlayrateTimeline& clock = *from.timelines[oldNode.live ? 1 : 0];
+        const auto plays = [&](const Clip& clip) SUPPLE_RT {
+            if (pos == INT64_MIN) return false;
+            const double k = clock.absolutePosition(pos + node.leadOf(clip)) - clock.origin() -
+                             double(clip.start - clip.deviceShift);
+            return k >= 0 && k < double(clip.length);
+        };
+        for (const bool heard : {true, false})
             for (auto& clip : node.clips) {
-                if (old.item != clip.item || old.take != clip.take ||
-                    !sameAudio(old.data, clip.data) || old.offset != clip.offset ||
-                    old.start - old.deviceShift != clip.start - clip.deviceShift ||
-                    old.loop != clip.loop)
-                    continue;
-                if (!to.rateControlsChanged && old.recorded != clip.recorded) continue;
-                if (oldNode.leadOf(old) != node.leadOf(clip)) continue;
-                if (!to.rateControlsChanged)
-                    clip.rateState.swap(old.rateState);
-                else if (clip.rateState->previous) {
-                    clip.rateState->previous.swap(old.rateState);
-                    // Retire the completed fade through the old plan. These
-                    // swaps never destroy a converter on an audio executor.
-                    if (clip.rateState->previous->previous)
-                        clip.rateState->previous->previous.swap(old.rateState->previous);
+                Clip& reader = *clip.reader;
+                if (reader.tookOver || (heard && !plays(clip))) continue;
+                for (auto& old : oldNode.clips) {
+                    if (!goesOnWith(clip, old) || old.reader->handedOn) continue;
+                    if (!to.rateControlsChanged && old.recorded != clip.recorded) continue;
+                    if (oldNode.leadOf(old) != node.leadOf(clip)) continue;
+                    if (to.rateControlsChanged && !reader.rateState->previous) continue;
+                    handOver(*old.reader, reader, to.rateControlsChanged);
+                    reader.tookOver = old.reader->handedOn = true;
+                    break;
                 }
-                break;
             }
     }
 }
 
 namespace {
-// A tape quantum read under another cut than the clip's now (a stretch
-// converter's is never read again: its history runs on).
-bool stale(const RateClipState& state, const Clip& clip) SUPPLE_RT {
-    return !state.preserve &&
-           (state.gateFrom != clip.gateFrom || state.gateUntil != clip.gateUntil);
+// What the converter that `clip` is played through has for the quantum at `q`.
+const RateClipState::Output& quantumOf(RateClipState& state, const Clip& clip,
+                                       const PlayrateTimeline& timeline, std::int64_t q,
+                                       Miss miss) SUPPLE_RT {
+    // One of tape read under another cut than the clip's now is read again. (A stretch converter's
+    // is not: its history runs on.)
+    if (!state.preserve && (state.gateFrom != clip.gateFrom || state.gateUntil != clip.gateUntil))
+        state.quantum = state.earlierQuantum = INT64_MIN;
+    if (q == state.earlierQuantum) return state.earlier;
+    if (q != state.quantum) {
+        const Clip& reader = *clip.reader;
+        // It takes them all, in order, whatever each of those that share it asks for.
+        if (state.preserve && state.quantum != INT64_MIN)
+            while (
+                state.quantum < q - kRateQuantum &&
+                processQuantum(state, reader, clip, timeline, state.quantum + kRateQuantum, miss)) {
+            }
+        processQuantum(state, reader, clip, timeline, q, miss);
+    }
+    return state.output;
 }
 }  // namespace
 
 void playRateClip(Plan& p, Clip& clip, const ChainAudio& into, std::int64_t pos,
                   std::uint32_t frames, std::int64_t ahead, bool live) SUPPLE_RT {
-    auto& selected = *clip.rateState;
+    auto& selected = *clip.reader->rateState;
     auto& clock = *p.timelines[live ? 1 : 0];
     const auto channels = clip.data->channels();
     if (channels == 0 || !frames) return;
@@ -501,8 +630,9 @@ void playRateClip(Plan& p, Clip& clip, const ChainAudio& into, std::int64_t pos,
     const auto first = pos + ahead - clip.deviceShift;
     const std::size_t further = std::min(channels, into.more.size() + 2);
     // Tape has no history. A linear pass that misses the item needs no
-    // reads at all. Stretch still needs every quantum to stay in phase.
-    if (!selected.preserve && !(selected.previous && selected.previous->preserve) &&
+    // reads at all. Stretch still needs every quantum to stay in phase, one item of a row for all.
+    const bool keeps = clip.reader == &clip;
+    if (!(keeps && (selected.preserve || (selected.previous && selected.previous->preserve))) &&
         !clock.looping() &&
         (clock.absolutePosition(first + frames - 1) < start ||
          clock.absolutePosition(first) - start >= double(clip.length)))
@@ -513,26 +643,23 @@ void playRateClip(Plan& p, Clip& clip, const ChainAudio& into, std::int64_t pos,
         const bool inside = k >= 0 && k < double(clip.length);
         const bool before = selected.previous && device < p.rateSwitchDevice;
         auto& state = before ? *selected.previous : selected;
-        if (!inside && !state.preserve) continue;
+        if (!inside && !(keeps && state.preserve)) continue;
         const auto q = quantumAt(p, device);
         auto& trajectory = before ? *p.previousTimelines[live ? 1 : 0] : clock;
-        if (q != state.quantum || stale(state, clip))
-            processQuantum(state, clip, trajectory, q, p.diskMiss);
+        const RateClipState::Output& output = quantumOf(state, clip, trajectory, q, p.diskMiss);
         if (!inside) continue;
         const auto index = static_cast<std::size_t>(device - q);
-        const RateClipState* old = nullptr;
+        const RateClipState::Output* old = nullptr;
         float mix = 1;
         if (!before && selected.previous && device < p.rateSwitchDevice + p.smoothFrames) {
-            old = selected.previous.get();
-            if (q != old->quantum || stale(*old, clip))
-                processQuantum(*selected.previous, clip, *p.previousTimelines[live ? 1 : 0], q,
-                               p.diskMiss);
+            old = &quantumOf(*selected.previous, clip, *p.previousTimelines[live ? 1 : 0], q,
+                             p.diskMiss);
             mix = static_cast<float>(double(device - p.rateSwitchDevice) / p.smoothFrames);
         }
         const auto heard = [&](std::size_t channel) SUPPLE_RT {
-            const float now = state.output[channel][index];
+            const float now = output[channel][index];
             if (!old) return now;
-            const float was = old->output[channel][index];
+            const float was = (*old)[channel][index];
             return was + mix * (now - was);
         };
         float left = heard(0), right = heard(channels > 1 ? 1 : 0);

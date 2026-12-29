@@ -16,6 +16,8 @@ namespace supple::engine::detail {
 Status prepareRateSources(Plan& p, std::int64_t device, double timeline,
                           const LoopRange* loop = nullptr);
 Status primeRateSources(Plan& p, std::int64_t device);
+// Finds the items of a node that lie against each other and play the same audio (Clip::before).
+void joinItems(Node& node);
 // How far past the end of a window starting at device frame `pos` its
 // timelines are prepared: a guard for a quantum's reads and rounding, the
 // device margin (latencies, a clip chain's launch lead) and the converters'
@@ -40,9 +42,10 @@ RateAdoption rateAdoption(const Plan& p, const Plan* previous, std::int64_t stre
 Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old, std::int64_t device);
 // `loop`: the loop the adopting executor applies to the timeline of class
 // `cls` from its first window (prepareRateWindow), or null when it cannot
-// say; a launch spare is taken only against it (carryLaunchAcross).
-void carryRateSources(Plan& from, Plan& to, NodeClass cls,
-                      const LoopRange* loop = nullptr) SUPPLE_RT;
+// say; a launch spare is taken only against it (carryLaunchAcross). `pos`: the
+// device frame it takes over at, if it plays.
+void carryRateSources(Plan& from, Plan& to, NodeClass cls, const LoopRange* loop = nullptr,
+                      std::int64_t pos = INT64_MIN) SUPPLE_RT;
 // The 64-frame rate quantum (from Plan::rateOrigin) that device frame `pos`
 // falls in (rate_sources.cpp).
 std::int64_t quantumAt(const Plan& p, std::int64_t pos) SUPPLE_RT;

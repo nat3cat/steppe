@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Resampled audio where what plays goes on from another place of it: at the end of a loop or of a
+// clip's period, and where two items of it meet. A resampler reads half its kernel to either side.
+// There that is what comes next and what came before, and not what the file has there.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "playrate/stretch.h"
+#include "supple/audio/audio_file.h"
+#include "supple/base/result.h"
+#include "supple/base/rt.h"
+#include "supple/dsp/dsp.h"
+
+namespace supple::engine::detail {
+
+// What is heard around such a place instead of the audio's own frames: the last ones before it,
+// then the first ones after it.
+struct Seam {
+    audio::AudioData audio;
+    std::int64_t before = 0, after = 0;
+};
+
+// Those of an item or a clip.
+struct Seams {
+    // With the item before it and the one after it; a clip's with its own period. Null: none.
+    std::shared_ptr<const Seam> start, end;
+    // Of its loop. One that is all of a pass is played in the first and the last one as well.
+    std::shared_ptr<const Seam> pass;
+};
+
+// Where a frame is, and up to where the ones after it come after it there too.
+struct Heard {
+    const audio::AudioData* seam = nullptr;  // null: in the audio itself
+    std::int64_t frame = 0, until = 0;
+};
+// Frame `k` of something `length` long, whose edges have the seams `start` and `end` (null: they
+// have none), or nothing if it is not near them.
+std::optional<Heard> heardAtEdge(const Seam* start, const Seam* end, std::int64_t length,
+                                 std::int64_t k) SUPPLE_RT;
+// Frame `n` of a pass of `length` frames, `k` where that is counted from. `first` and `last`: no
+// pass comes before it, or after it.
+std::optional<Heard> heardInPass(const Seams& seams, std::int64_t length, std::int64_t n,
+                                 std::int64_t k, bool first, bool last) SUPPLE_RT;
+
+// `count` frames of the resampled audio from `from` on. They begin and end at the frames `start`
+// and `end` of the file, to where these are known better than the resampled ones tell.
+struct Piece {
+    std::int64_t from = 0, count = 0;
+    double start = 0, end = 0;
+};
+// The piece `n` places after the seam (0: the first after it, -1: the last before it), or nothing.
+using Pieces = std::function<std::optional<Piece>(std::int64_t n)>;
+
+// What is played one after the other around a seam, as far as any frame made for it hears. Pieces
+// that go on from each other are one here, so that a split changes nothing.
+struct Meeting {
+    std::vector<Piece> pieces;
+    // The seam: after `end` frames of one of them, and before frame `start` of one.
+    std::size_t last = 0, next = 0;
+    std::int64_t end = 0, start = 0;
+
+    // Whether anything is heard otherwise there.
+    explicit operator bool() const { return pieces.size() > 1; }
+    std::string name() const;  // the same for the same
+};
+// `step`: frames of the file for one of the resampled audio.
+Meeting meetingOf(const Pieces& pieces, double step);
+// `file` is what `resampler` reads.
+Result<Seam> seamOf(const FrameInput& file, const dsp::WindowedResampler& resampler,
+                    const Meeting& meeting);
+
+}  // namespace supple::engine::detail

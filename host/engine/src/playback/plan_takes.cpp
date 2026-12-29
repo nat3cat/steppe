@@ -35,33 +35,42 @@ ItemLevel levelOf(double gainDb, const model::Take& take, const model::Fade& fad
 
 namespace {
 
-// Calls part(t, end, f) for each part of the frames [from, to), the clip at t + shift, that is
-// inside the clip and whose audio starts at frame f; it returns how far it got.
+// Calls part(t, end, heard) for each part of the frames [from, to), the clip at t + shift, that is
+// inside the clip and is played from one place on; it returns how far it got.
 template <class Part>
 void sourceParts(const Clip& c, std::int64_t from, std::int64_t to, std::int64_t shift,
-                 std::int64_t frames, Part&& part) SUPPLE_RT {
+                 Part&& part) SUPPLE_RT {
+    const std::int64_t frames = c.data->frames();
     from = std::max(from, c.start - shift);
     to = std::min(to, c.start + c.length - shift);
     for (std::int64_t t = from; t < to;) {
-        std::int64_t f = c.offset + (t + shift - c.start);
-        if (c.loop) f = ((f % frames) + frames) % frames;
-        if (f < 0) {  // before its audio begins
-            t = std::min(to, t - f);
-            continue;
-        }
-        if (f >= frames) return;
-        t = part(t, to, f);
+        const std::int64_t k = t + shift - c.start;
+        const Heard heard = c.heardAt(k);
+        const std::int64_t end = heard.until - k < to - t ? t + (heard.until - k) : to;
+        if (!heard.seam && heard.frame < 0)  // before its audio begins
+            t = std::min(end, t - heard.frame);
+        else if (!heard.seam && heard.frame >= frames)
+            t = end;
+        else
+            t = part(t, end, heard);
     }
+}
+// The samples of `heard` that lie together in memory.
+SourceAudio::Run runOf(const Clip& c, std::size_t channel, const Heard& heard,
+                       Miss miss) SUPPLE_RT {
+    if (!heard.seam) return c.data->run(channel, heard.frame, miss);
+    return {heard.seam->channels[channel].data(), 0,
+            static_cast<std::int64_t>(heard.seam->frames())};
 }
 
 // playClip's frames [from, to) of the block at `pos`, the clip at t + shift.
 void playSpan(Clip& c, const ChainAudio& into, std::int64_t pos, std::int64_t from, std::int64_t to,
-              std::int64_t shift, std::int64_t frames, Miss miss) SUPPLE_RT {
+              std::int64_t shift, Miss miss) SUPPLE_RT {
     const std::size_t right = c.data->channels() > 1 ? 1 : 0;
-    const auto pair = [&](std::int64_t t, std::int64_t stop, std::int64_t f) SUPPLE_RT {
-        // As far as its samples lie together in memory.
-        const auto left = c.data->run(0, f, miss);
-        const auto other = right ? c.data->run(right, f, miss) : left;
+    const auto pair = [&](std::int64_t t, std::int64_t stop, const Heard& heard) SUPPLE_RT {
+        const std::int64_t f = heard.frame;
+        const auto left = runOf(c, 0, heard, miss);
+        const auto other = right ? runOf(c, right, heard, miss) : left;
         const std::int64_t end = std::min(stop, t + (left.to - f));
         if (!left.data || !other.data) return end;
         const float* const ls = left.data + (f - left.from);
@@ -77,12 +86,13 @@ void playSpan(Clip& c, const ChainAudio& into, std::int64_t pos, std::int64_t fr
         }
         return end;
     };
-    sourceParts(c, from, to, shift, frames, pair);
+    sourceParts(c, from, to, shift, pair);
     for (std::size_t ch = 2; ch < std::min(c.data->channels(), into.more.size() + 2); ++ch) {
         float* const out = into.more[ch - 2].data();
-        sourceParts(c, from, to, shift, frames,
-                    [&](std::int64_t t, std::int64_t stop, std::int64_t f) SUPPLE_RT {
-                        const auto run = c.data->run(ch, f, miss);
+        sourceParts(c, from, to, shift,
+                    [&](std::int64_t t, std::int64_t stop, const Heard& heard) SUPPLE_RT {
+                        const std::int64_t f = heard.frame;
+                        const auto run = runOf(c, ch, heard, miss);
                         const std::int64_t end = std::min(stop, t + (run.to - f));
                         if (run.data)
                             for (std::int64_t i = t; i < end; ++i)
@@ -105,8 +115,7 @@ void playClip(Plan& p, Clip& c, const ChainAudio& into, std::int64_t pos, std::u
     // ahead), all of a block in one pass of the loop (untilPasses).
     if (c.data->empty()) return;
     const std::int64_t input = pos + shift - c.deviceShift;
-    playSpan(c, into, pos, pos, pos + n, shift + p.fold(live).song(input) - input, c.data->frames(),
-             p.diskMiss);
+    playSpan(c, into, pos, pos, pos + n, shift + p.fold(live).song(input) - input, p.diskMiss);
 }
 
 namespace {

@@ -17,10 +17,11 @@ delete its line.
 ## Launcher and stretch
 
 - `launch.commit` lays items whose stretch phase differs from what you heard, and
-  warns, if the playrate kept the pitch or a warped clip was repeated: the clip
-  goes round without a seam, and an item is stretched from its own start. Render
-  the performance with `as_heard` for the exact sound. A capture during which a
-  plug-in failed cannot promise that.
+  warns, if the playrate kept the pitch or a clip was repeated that is warped or
+  stretched. (Not if it is only stretched, and its period is its whole content once
+  or more often, in whole samples.) The clip goes round without a seam, and an item
+  is stretched from its own start. Render the performance with `as_heard` for the
+  exact sound. A capture during which a plug-in failed cannot promise that.
 
 ## Editing
 

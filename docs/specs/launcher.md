@@ -129,10 +129,12 @@ reads its clip that far ahead and is delayed back by what it doesn't need, so a 
 and not later. A chain is reset when its clip starts, and runs on through the clip's passes and through a
 relaunch of the same clip. Envelopes on it count from the start of each pass.
 
-**A warped clip that repeats goes round without a seam.** Its [buffer](playrate.md#warp) is one period of the clip, with
-the loop inside it, stretched as one with what comes before and after. A looped item is stretched from its own start and
-never repeats a phase, so it does not equal the clip bit for bit, and `launch.commit` says so
-(`launch.commit.stretched`). A clip that plays once equals its item.
+**A clip that repeats goes round without a seam**, [resampled](playrate.md#stretch) or stretched. If it is stretched
+without markers and its period is its whole content, once or more often, in whole frames, it plays the loop that its items
+play as well. For any other that is stretched the [buffer](playrate.md#warp) is one period of the clip, with the loop
+inside it, stretched as one with what comes before and after. An item is stretched from its own start and never repeats a
+phase, so it does not equal such a clip bit for bit, and `launch.commit` says so (`launch.commit.stretched`). A clip that
+plays once equals its item.
 
 **A rack's Notes module follows the track it listens to**, clip by clip: it switches with the same launch, on
 the frame of its own node, and is silent under an audio clip. One that comes to the track by an edit plays at once what
@@ -269,8 +271,7 @@ after it, since they were placed on the old trajectory. Launches are always plac
 render of the same song frame switches on the same stream frame.
 
 **Audio on a plan that doesn't keep the pitch** reads through a tape converter, which has no history: a launch
-prepares nothing. A clip that a commit would lay as one item per period reads each period by itself, as those
-items will.
+prepares nothing. It reads on from one period into the next, as it does over the items that a commit lays for them.
 
 **Audio on a plan that keeps the pitch** needs a stretch converter that has been fed before it is heard.
 
@@ -392,7 +393,7 @@ the capture's start plus *f*, whatever the loop did.
   isn't copied.
 - **A clip becomes copies of its takes** at the phase in which it was heard: one looped item where the clip's
   period is its whole content, no note lasts past its end and it has no fades, and one item per period otherwise.
-  It is split where the loop wrapped.
+  It is split where the loop wrapped. Items of a clip that is stretched as a loop loop as well, however short they are.
 - **Crossfades become fades**: a piece fades in over 5 ms, and the piece before it runs 5 ms on and fades out.
   What a take's own instrument plays isn't heard past the end of its item, so there the piece before fades out
   ahead of the switch, and the next begins without a fade. A clip's own fades take their place as they did while
@@ -406,7 +407,8 @@ the capture's start plus *f*, whatever the loop did.
 crossfades. These are the exceptions:
 
 - Audio that was heard through a pitch-keeping playrate went through converters whose history no item shares.
-  The commit warns with `launch.commit.stretched` and names the tracks. Rendering the capture itself is exact.
+  The commit warns with `launch.commit.stretched` and names the tracks, as it does for [a stretched clip whose loop no
+  item has](#what-a-track-plays). Rendering the capture itself is exact.
 - Under a playrate, audio within 128 song samples of the capture's two ends differs, because the converter
   there read past the end.
 - A MIDI note already sounding when the capture began is struck again at its start.

@@ -91,13 +91,13 @@ std::vector<LaunchLogEntry> played(double from, double to) {
 }
 
 // Commits cl_1 anchored on beat 4, heard over [from, to).
-void commit(Project& p, double from, double to) {
+json::Value commit(Project& p, double from, double to) {
     json::Value perf = j(R"({"sample_rate": 48000, "launches": [
         {"frame": 0, "track": "tr_1", "action": "clip", "clip": "cl_1",
          "anchor": 96000, "anchor_beat": 4}]})");
     perf["start"] = std::llround(from * kBeat);
     perf["frames"] = std::llround((to - from) * kBeat);
-    p.runArgs("launch.commit", json::Value::object({{"performance", perf}}));
+    return p.runArgs("launch.commit", json::Value::object({{"performance", perf}}));
 }
 
 const Window kWholeWindows[] = {
@@ -304,6 +304,10 @@ TEST_CASE("an audio clip that loops its content from inside it sounds as its ite
             // (Over a launch's fade.)
             const double from = 4 / rate + .02;
             p.run("item.add", R"({"track": "tr_1", "bar": 2, "clip": "cl_1"})");
+            // The clip goes on into its next period, and so do its items.
+            p.runArgs(
+                "item.add",
+                json::Value::object({{"track", "tr_1"}, {"position", 4 + pass}, {"clip", "cl_1"}}));
             const Sound item = sounds(p, 40);
             // (A playrate's converter reads both to within a rounding.)
             const auto begin = std::llround(from * kBeat),
@@ -318,4 +322,48 @@ TEST_CASE("an audio clip that loops its content from inside it sounds as its ite
             commit(p, 4, to);
             CHECK(apart(clip, sounds(p, 40), from, to) == to);
         }
+}
+
+TEST_CASE("an audio clip whose take has a speed of its own is committed as it was heard") {
+    struct Heard {
+        double playrate;
+        bool keep;
+        double seconds;  // of the period
+        bool loop;
+        bool warns = false;
+    };
+    // A second of audio: once a period, twice, and a time and a half.
+    for (const Heard& h : std::vector<Heard>{{.8, false, 1.25, false},
+                                             {.8, false, 2.5, true},
+                                             {.8, false, 1.875, true},
+                                             {1.7, false, 1.3, true},
+                                             {.8, true, 1.25, false},
+                                             {.8, true, 2.5, true},
+                                             {1.6, true, .625, false},
+                                             {.8, true, 1.875, true, true}}) {
+        CAPTURE(h.playrate);
+        CAPTURE(h.keep);
+        CAPTURE(h.seconds);
+        // One period and a part of it, and three and a part.
+        for (const double periods : {.6, 1.3, 3.4}) {
+            CAPTURE(periods);
+            Project p;
+            auto args = j(R"({"track": "tr_1", "scene": "sc_1"})");
+            args["audio_file"] = p.ramp("second.wav", 48000).string();
+            p.runArgs("clip.add", args);
+            p.runArgs("take.set", json::Value::object({{"take", takeOf(p, "cl_1")},
+                                                       {"playrate", h.playrate},
+                                                       {"preserve_pitch", h.keep}}));
+            auto set = json::Value::object({{"clip", "cl_1"}, {"length", h.seconds}});
+            if (h.loop) set["loop"] = j(R"({"on": true, "start": 0})");
+            if (h.loop) set["loop"]["length"] = 1 / h.playrate;
+            p.runArgs("clip.set", set);
+            const double to = 4 + periods * h.seconds * 2;
+            const Sound clip = sounds(p, 24, played(4, to));
+            const auto done = commit(p, 4, to);
+            const auto* const stretched = done.find("stretched");
+            CHECK((stretched && stretched->asArray().size() == 1) == h.warns);
+            if (!h.warns) CHECK(apart(clip, sounds(p, 24), 4.02, to) == to);
+        }
+    }
 }

@@ -81,7 +81,18 @@ class WindowedResampler {
     // `input` holds the frames reads() names for it. Does not allocate.
     void process(std::int64_t first, std::span<const float> input, std::span<float> output) const;
 
+    // The same for an input that doesn't go straight on: what is heard `position` input frames in,
+    // of the taps() frames from firstTap(position) on.
+    double position(std::int64_t frame) const { return static_cast<double>(frame) / rateRatio_; }
+    int taps() const { return taps_; }
+    static int tapsFor(double step);
+    std::int64_t firstTap(double position) const;
+    float at(double position, std::span<const float> input) const;
+
   private:
+    // The taps for what lies between two input frames.
+    const double* phaseOf(double position, std::int64_t base) const;
+
     std::int64_t inputFrames_ = 0, frames_ = 0;
     double rateRatio_ = 1;
     int taps_ = 0, center_ = 0;

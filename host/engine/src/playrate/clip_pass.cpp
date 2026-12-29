@@ -53,8 +53,23 @@ Result<ClipPass> clipPass(const model::Take& take, const model::ClipWindow& wind
     return out;
 }
 
+std::vector<ClipPass::Frames> ClipPass::frames(double rate) const {
+    const auto frame = [&](double at) {
+        return static_cast<std::int64_t>(std::llround(at * rate));
+    };
+    const std::int64_t round = std::max<std::int64_t>(1, frame(seconds));
+    std::vector<Frames> out;
+    for (std::size_t i = 0; i < runs.size(); ++i) {
+        const std::int64_t end =
+            i + 1 < runs.size() ? std::min(frame(runs[i + 1].at), round) : round;
+        out.push_back({frame(runs[i].source), end - frame(runs[i].at)});
+    }
+    return out;
+}
+
 Status playRound(ClipPass pass, const FrameInput& audio, std::int64_t frames,
-                 const FrameOutput& out, const std::function<bool()>& cancelled) {
+                 const FrameOutput& out, const RunSeams& seams,
+                 const std::function<bool()>& cancelled) {
     const double rate = audio.sampleRate;
     const auto frame = [&](double seconds) {
         return static_cast<std::int64_t>(std::llround(seconds * rate));
@@ -80,6 +95,9 @@ Status playRound(ClipPass pass, const FrameInput& audio, std::int64_t frames,
                 const std::size_t some = std::min(count - done, static_cast<std::size_t>(end - at));
                 for (std::size_t c = 0; c < here.size(); ++c) here[c] = to[c] + done;
                 SUPPLE_TRY(audio.read(run.source + at - run.at, some, here.data()));
+                if (seams)
+                    seams(static_cast<std::size_t>(&run - runs.data()), at - run.at, some,
+                          here.data());
                 done += some;
             }
             return okStatus();

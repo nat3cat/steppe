@@ -11,6 +11,7 @@ playrate are in [the launcher spec](launcher.md#under-a-master-playrate).
 | sources of a plan read through converters | `host/engine/src/playrate/rate_sources.cpp` |
 | moving the rate while playing, preparing a new trajectory | `host/engine/src/playrate/rate_runtime.cpp` |
 | takes with a speed, a pitch or warp markers | `host/engine/src/project/media_cache.cpp`, `host/engine/src/playrate/stretch.cpp` |
+| where they go on from another place of their audio | `host/engine/src/project/spliced_takes.cpp`, `host/engine/src/playrate/seams.cpp` |
 | the background worker that prepares them | `host/engine/src/app/plan_media.cpp` |
 
 There are two different things here, and they meet only at the source of an item:
@@ -67,6 +68,8 @@ the callback each advance their own; nodes only read. The promises:
   fails, because silence isn't an answer.
 - **An item is silent outside its span**, also to the converter. What a trimmed item sounds like doesn't
   depend on the audio that was trimmed off.
+- **Items of the same audio that lie edge to edge go through one converter**, so an item that was split sounds as it
+  did. Those that are read ahead by different amounts have one each, which reads on into the others.
 
 `host/engine/tests/playback/test_playrate_dsp.cpp` proves the clock, the converters' alignment, and that spreading the
 work changes no sample.
@@ -131,6 +134,18 @@ converted once at the plan's sample rate (`MediaCache`), in memory or [on the di
   plan or a cache holds it. Media is known by its content's hash, or by the file's identity, size and time if
   it has none. A file that changed gets new buffers; plans that play keep theirs.
 - Preparing is deterministic, so offline and real time read the same buffer.
+- **Where what plays goes on from another place of the audio, it has no seam that the audio itself doesn't have there**:
+  where a loop goes round, between two periods of a clip, and between items of the same audio and speed that meet. So an
+  item sounds the same before and after a split.
+  - *Resampled*, a frame hears 32 frames of the file to either side, and more if it plays faster. Near such a place
+    these are the ones that are played there, across as many short passes as it takes. The frames that differ from the
+    variant's own are computed from the file and held beside it, and are read instead of them.
+  - *Stretched*, all that go round play one buffer that is a loop, whichever pass they are in, if a pass lasts a whole
+    number of frames. An item that loops plays it even if it ends before the first turn, so lengthening it changes
+    nothing of what was there. If a pass doesn't last whole frames, one stretcher goes round for as long as the longest
+    of them, and a clip that repeats has [a buffer of one period](launcher.md#what-a-track-plays).
+  - At the speed and sample rate of the file, the file's own frames are played.
+- A loop's pass lasts whole frames of the song, rounded. A seam knows by how much and hears the file at its true place.
 - A take that would last more than 2^34 frames is refused with `media.budget` by the edit, or with
   `engine.media_too_long` when it is prepared.
 
@@ -182,7 +197,7 @@ of more files, the rest go through another. Takes belong together in three ways:
   Audio that is stretched to a new tempo stays together too: those that sound at once get one map, made for all the
   beats that they play (`model::followTempo`). Whatever renders or compares a part of the project (a stem, a freeze, a
   print) takes in all of them.
-- Without markers the files are stretched whole. With markers the buffer begins at the first of them, or with the
+- Without markers the files are stretched whole, or [as a loop](#stretch) for the takes that go round. With markers the buffer begins at the first of them, or with the
   earliest item before it, and each take begins at its own frame of it. It ends with the last item. One of more than
   2^24 samples goes on to the end of the files, so that a long recording is stretched once for every later trim.
 - A take that is slipped keeps its place against the others up to 100 ms, which puts two microphones in phase. One that

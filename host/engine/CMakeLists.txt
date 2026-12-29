@@ -197,6 +197,7 @@ supple_add_library(engine
     src/playrate/rate_runtime.cpp
     src/playrate/rate_sources.cpp
     src/playrate/clip_pass.cpp
+    src/playrate/seams.cpp
     src/playrate/stretch.cpp
     src/plugins/fx_chain_commands.cpp
     src/plugins/fx_commands.cpp
@@ -212,6 +213,7 @@ supple_add_library(engine
     src/project/importable.cpp
     src/project/known_hashes.cpp
     src/project/media_cache.cpp
+    src/project/spliced_takes.cpp
     src/project/media_collect_commands.cpp
     src/project/media_collect_plan.cpp
     src/project/media_locate_command.cpp
@@ -490,6 +492,7 @@ set(_engine_test_sources
   tests/playback/test_instrument_joins.cpp
   tests/playback/test_item_change.cpp
   tests/playback/test_item_edges.cpp
+  tests/playback/test_loop_seam.cpp
   tests/playback/test_meters.cpp
   tests/playback/test_muted_sends.cpp
   tests/playback/test_native_engine.cpp
@@ -673,7 +676,7 @@ endforeach()
 # time (tests/disk/disk_audio.cpp): what these expect holds however audio is played,
 # and no page may be missing when it is.
 foreach(_audio audio_warp clip_player clip_player_fade_out clip_player_live clip_player_rate
-        clip_player_rate_stretch device_transitions freeze launch_unheard_f6 offline playrate
+        clip_player_rate_stretch device_transitions freeze launch_unheard_f6 loop_seam offline playrate
         realtime_mix realtime_plans recorded_together take_comp warped_clips warped_loops)
   add_test(NAME engine.disk-audio.${_audio}
     COMMAND engine.tests "-sf=*/test_${_audio}.cpp,*\\test_${_audio}.cpp")

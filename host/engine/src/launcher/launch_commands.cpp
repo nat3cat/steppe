@@ -606,8 +606,10 @@ void addLaunchCommit(cmd::Registry& registry) {
         "pitch (the capture's, else the project's now), launched audio and arrangement audio "
         "a switch cut were read through stretch converters live, which the items do not "
         "share: it warns launch.commit.stretched naming those tracks, and the capture's "
-        "render (performance: \"captured\", as_heard) is the exact one; so it is for a warped "
-        "clip that repeats, whose items are each stretched from their own start. A running "
+        "render (performance: \"captured\", as_heard) is the exact one; so it is for a clip "
+        "that repeats and has stretch markers, or that its take's playrate or pitch stretches "
+        "unless its period is its whole content, once or more often, in whole samples: its items "
+        "are stretched from their own start. A running "
         "capture ends first, unless a quantized end is pending (launch.capture.ending); the "
         "capture stays, so committing again writes it again over itself. performance is "
         "what history records: leave it out and launch.commit fills it from the capture.";
@@ -634,7 +636,7 @@ void addLaunchCommit(cmd::Registry& registry) {
                           schema::arrayOf(schema::string())
                               .doc("The tracks where it laid launched audio or cut "
                                    "arrangement audio played under a master playrate that "
-                                   "kept the pitch, or a warped clip that repeats, as its "
+                                   "kept the pitch, or a stretched clip that repeats, as its "
                                    "launch.commit.stretched warning says: those items do not play "
                                    "it back bit for bit."))
                    .field("from", &CommitDone::from)

@@ -154,11 +154,7 @@ std::pair<std::size_t, std::size_t> midiSizing(const ClipPlayer& pl, double beat
 // the pitch preserved by a stretch converter. The node's own read any of its
 // clips as stereo (playerFrame's channels); a chain's reads all its clip's file has.
 void makeReader(PlayerReader& r, const Plan& p, std::size_t channels) {
-    if (!r.state) {
-        r.state = std::make_unique<RateClipState>(channels, p.rate, p.rateStretch);
-        r.state->later.resize(channels);
-        for (auto& x : r.state->later) r.state->laterPointers.push_back(x.data());
-    }
+    if (!r.state) r.state = std::make_unique<RateClipState>(channels, p.rate, p.rateStretch);
     // Room for the previous plan's reading across a trajectory change; its
     // state comes from that plan at adoption.
     if (!r.previous) r.previous = std::make_unique<PlayerReader>();
@@ -293,6 +289,7 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
                     c.item = id;
                     c.take = *clip.activeTake;
                     c.data = found->second.data;
+                    c.seams = found->second.seams;
                     c.offset = time::samplesAt(take->startOffset, p.rate / variant.speed());
                     if (pl.loopsWhole) pl.loopFrames = c.data->frames();
                     if (found->second.itemLocal) {  // a period as it plays, its loops in it

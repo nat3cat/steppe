@@ -290,6 +290,9 @@ bool StretchReader::ready() const SUPPLE_RT { return state_->positioned && state
 int StretchReader::lookahead() const SUPPLE_RT { return state_->stretch.outputLatency(); }
 int StretchReader::analysisLookahead() const SUPPLE_RT { return state_->stretch.inputLatency(); }
 double StretchReader::inputPosition() const SUPPLE_RT { return state_->cursor; }
+void StretchReader::moveInput(std::int64_t by) SUPPLE_RT {
+    state_->cursor += static_cast<double>(by);
+}
 bool StretchReader::process(RateSource source, double end,
                             std::span<float* const> output) SUPPLE_RT {
     const double advance = end - state_->cursor;

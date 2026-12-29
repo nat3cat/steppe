@@ -23,6 +23,7 @@
 #include "playback/plan_signal.h"
 #include "playback/plan_stage.h"
 #include "playrate/playrate_timeline.h"
+#include "playrate/seams.h"
 #include "supple/base/rt.h"
 #include "supple/model/fade_shape.h"
 #include "supple/model/session.h"
@@ -42,13 +43,15 @@ struct RateClipState {
     TapeReader tape;
     std::unique_ptr<StretchReader> stretch;
     std::unique_ptr<RateClipState> previous;
-    std::vector<std::array<float, kRateQuantum>> output;
+    using Output = std::vector<std::array<float, kRateQuantum>>;
+    Output output;
     std::vector<float*> pointers;
-    // A launched clip's reader: a quantum crossing a period of a ClipPlayer::periodItems clip
-    // takes the later period's reading for its frames (playerQuantum). As `output`.
-    std::vector<std::array<float, kRateQuantum>> later;
-    std::vector<float*> laterPointers;
     std::int64_t quantum = std::numeric_limits<std::int64_t>::min();
+    // The quantum before that. The items that share a converter each play their own frames of a
+    // block, which may lie in two.
+    Output earlier;
+    std::vector<float*> earlierPointers;
+    std::int64_t earlierQuantum = std::numeric_limits<std::int64_t>::min();
     std::int64_t gateFrom = INT64_MIN, gateUntil = INT64_MAX;  // the quantum's (Clip::gateFrom)
     bool primed = false, failed = false;
     bool preserve = false;
@@ -58,8 +61,20 @@ struct RateClipState {
           stretch(mode ? std::make_unique<StretchReader>(rate, channels) : nullptr),
           output(channels),
           pointers(channels),
+          earlier(channels),
+          earlierPointers(channels),
           preserve(mode) {
-        for (std::size_t c = 0; c < channels; ++c) pointers[c] = output[c].data();
+        for (std::size_t c = 0; c < channels; ++c) {
+            pointers[c] = output[c].data();
+            earlierPointers[c] = earlier[c].data();
+        }
+    }
+    // The next quantum is `q`: this one becomes the one before it.
+    void turn(std::int64_t q) SUPPLE_RT {
+        std::swap(output, earlier);
+        std::swap(pointers, earlierPointers);
+        earlierQuantum = quantum;
+        quantum = q;
     }
     std::size_t channels() const SUPPLE_RT { return output.size(); }
 };
@@ -170,7 +185,7 @@ using LaunchSpares = std::array<std::unique_ptr<LaunchSpare>, 2>;
 struct Clip {
     Id item, take;
     ItemLevel level;
-    std::unique_ptr<RateClipState> rateState;
+    std::unique_ptr<RateClipState> rateState;  // null: `reader` has it
     std::shared_ptr<const SourceAudio> data;
     std::int64_t start = 0, length = 0;  // samples on the track's timeline (PDC-shifted)
     std::int64_t deviceShift = 0;
@@ -184,6 +199,36 @@ struct Clip {
     model::ChannelMode mode = model::ChannelMode::Normal;
     int takeChain = -1;  // >= 0: it plays into that take chain, not the track's sum
     RecordedReading recorded;
+    // On a playrate plan, the items of its track that lie against it and play the same audio. The
+    // converter reads on into them, so that a row of them sounds as one item. Those that are read
+    // equally far ahead share the converter of one, `reader`.
+    Clip *before = nullptr, *after = nullptr, *reader = nullptr;
+    bool tookOver = false, handedOn = false;  // the converter: the last plan's, to the next one's
+    std::shared_ptr<const Seams> seams;       // null: nothing is heard but `data`
+    // What is played `k` samples into the item: a frame of `data`, or of what is heard where that
+    // goes on from another place. Outside of `data` it is silent.
+    Heard heardAt(std::int64_t k) const SUPPLE_RT {
+        const std::int64_t frames = data->frames();
+        std::int64_t frame = offset + k, until = INT64_MAX;
+        if (loop && frames > 0) {
+            frame = (frame % frames + frames) % frames;
+            until = k + frames - frame;
+        }
+        if (!seams) return {nullptr, frame, until};
+        if (const auto edge = heardAtEdge(seams->start.get(), seams->end.get(), length, k))
+            return *edge;
+        if (seams->end) until = std::min(until, length - seams->end->before);
+        if (loop && seams->pass) {
+            const bool first = k <= frame, last = k - frame + frames >= length;
+            if (auto pass = heardInPass(*seams, frames, frame, k, first, last)) {
+                if (seams->end) pass->until = std::min(pass->until, until);
+                return *pass;
+            }
+            const std::int64_t tail = frames - seams->pass->before - frame;
+            if (tail > 0) until = std::min(until, k + tail);
+        }
+        return {nullptr, frame, until};
+    }
 };
 
 // A clip of the clip launcher (launcher.md), compiled into its channel's
@@ -224,8 +269,29 @@ struct ClipPlayer {
         const std::int64_t frame = (audio.offset + phase) % loopFrames;
         return frame < 0 ? frame + loopFrames : frame;
     }
-    // launch.commit lays it one item per period (clipLaysAsOneItem false): on
-    // a playrate plan each period is read alone, as its item is.
+    // The same as Clip::heardAt tells it, a frame at a time. `began`: the clip was played before
+    // this period, whose start then has a seam. `ends`: nothing comes after the period, and it may
+    // be played beyond its end.
+    Heard heardAt(std::int64_t phase, bool began, bool ends = false) const SUPPLE_RT {
+        const Heard plain{nullptr, frameAt(phase), phase + 1};
+        if (!audio.seams) return plain;
+        ends = ends || once;
+        const Seams& seams = *audio.seams;
+        // (A period that is a short loop is the same each time.)
+        const bool starts = !once && (began || (seams.start && seams.start->after == periodFrames));
+        if (const auto edge = heardAtEdge(starts ? seams.start.get() : nullptr,
+                                          ends ? nullptr : seams.end.get(), periodFrames, phase))
+            return *edge;
+        if (!loopOn) return plain;
+        // A loop that the period holds a number of times goes on into the next one.
+        const std::int64_t in = loopsWhole ? plain.frame : phase % loopFrames;
+        const bool on = !ends && !seams.end;
+        const bool first = phase <= in && !(on && began);
+        const bool last = phase - in + loopFrames >= periodFrames && !on;
+        return heardInPass(seams, loopFrames, in, phase, first, last).value_or(plain);
+    }
+    // launch.commit lays it one item per period (clipLaysAsOneItem false): going out at a switch
+    // it plays on in the period it was in, as the last of them does.
     bool periodItems = false;
     // MIDI: the period in beats and its events, sorted by beat (offs first at
     // a beat), every pass of the loop window already laid out.

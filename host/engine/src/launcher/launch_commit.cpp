@@ -10,6 +10,7 @@
 #include "commands/command_helpers.h"
 #include "launcher/capture_tempo.h"
 #include "launcher/performance_layout.h"
+#include "project/spliced_takes.h"
 #include "supple/model/audio_warp.h"
 
 namespace supple::engine {
@@ -203,13 +204,16 @@ std::vector<CommittedSection> writeSections(model::EditTxn& t, const CapturedPer
     return sections;
 }
 
-// Whether a track launched a warped clip that repeats.
-bool repeatsWarped(const model::Session& s, const std::vector<const CapturedLaunch*>& launches) {
+// Whether a track launched a clip that repeats what is stretched for its period.
+bool repeatsStretched(const model::Session& s, const std::vector<const CapturedLaunch*>& launches,
+                      double rate) {
     return std::ranges::any_of(launches, [&](const CapturedLaunch* launch) {
         if (launch->action != "clip") return false;
         const model::Clip& clip = *s.clips.find(*Id::parse(*launch->clip));
+        const model::Take& take = *s.takes.find(*clip.activeTake);
         return clip.mode == model::ClipMode::Loop &&
-               model::activeWarp(*s.takes.find(*clip.activeTake));
+               (model::activeWarp(take) || variantOf(take).stretch()) &&
+               !detail::SplicedTakes::loops(s, clip, rate);
     });
 }
 
@@ -238,10 +242,10 @@ Result<CommitDone> commitPerformance(Context& ctx, const CapturedPerformance& pe
     const std::int64_t reach = stretched ? converterReach(app.view(), perf.sampleRate) : 0;
     std::vector<std::string> audioTracks;
     for (const auto& [track, launches] : byTrack) {
-        const bool warps = repeatsWarped(app.view(), launches);
+        const bool repeats = repeatsStretched(app.view(), launches, perf.sampleRate);
         auto audio = layPerformanceTrack(ctx, {perf, clock, track, launches, pooled, reach}, done);
         if (!audio) return std::move(audio).error();
-        if (stretched ? *audio : warps) audioTracks.push_back(track.str());
+        if (stretched ? *audio : repeats) audioTracks.push_back(track.str());
     }
     if (audioTracks.empty()) return done;
     std::string names;
@@ -251,8 +255,8 @@ Result<CommitDone> commitPerformance(Context& ctx, const CapturedPerformance& pe
         (stretched ? "the master playrate kept the pitch during the performance: the audio laid or "
                      "cut on " +
                          names + " was read through stretch converters live"
-                   : "a warped clip goes round without a break when it is launched, and an item is "
-                     "stretched from its own start: so it is on " +
+                   : "a stretched clip goes round without a break when it is launched, and an item "
+                     "is stretched from its own start: so it is on " +
                          names) +
             ", so the committed items do not play it back bit for bit (render the capture with "
             "as_heard for that)",

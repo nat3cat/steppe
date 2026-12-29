@@ -68,6 +68,15 @@ std::int64_t outgoingEnd(const Node& n, int player, std::int64_t anchor,
 
 namespace {
 
+// Whether `heard` lies in what `c` plays, and a sample of it.
+bool sounds(const Clip& c, const Heard& heard) SUPPLE_RT {
+    return heard.seam || (heard.frame >= 0 && heard.frame < c.data->frames());
+}
+float sampleOf(const Clip& c, std::size_t channel, const Heard& heard, Miss miss) SUPPLE_RT {
+    return heard.seam ? heard.seam->channels[channel][static_cast<std::size_t>(heard.frame)]
+                      : c.data->sample(channel, heard.frame, miss);
+}
+
 // An audio player's sample at song sample `t`, anchored at `anchor`, scaled
 // by `weight`, added into `into` at frame i. Before the anchor it is silent
 // unless `unanchored` (a wrap or relocation since its launch) lets a loop
@@ -85,10 +94,10 @@ void playerFrame(const ClipPlayer& pl, std::int64_t anchor, bool unanchored, std
     const std::int64_t phase = held != INT64_MIN
                                    ? q - held * pl.periodFrames
                                    : (q % pl.periodFrames + pl.periodFrames) % pl.periodFrames;
-    const std::int64_t f = pl.frameAt(phase);
-    if (c.data->empty() || f < 0 || f >= c.data->frames()) return;
-    float l = c.data->sample(0, f, miss);
-    float r = c.data->channels() > 1 ? c.data->sample(1, f, miss) : l;
+    const Heard heard = pl.heardAt(phase, q > phase || unanchored, held != INT64_MIN);
+    if (c.data->empty() || !sounds(c, heard)) return;
+    float l = sampleOf(c, 0, heard, miss);
+    float r = c.data->channels() > 1 ? sampleOf(c, 1, heard, miss) : l;
     // Its own fades by the phase; a clip chain's apply after it.
     if (!raw && clipFades(pl)) weight *= clipFade(pl, double(phase));
     applyChannelMode(c.mode, l, r);
@@ -97,7 +106,7 @@ void playerFrame(const ClipPlayer& pl, std::int64_t anchor, bool unanchored, std
     into.pair.r[i] +=
         static_cast<float>(static_cast<double>(r) * (raw ? 1.0 : c.level.gainR) * weight);
     for (std::size_t ch = 2; ch < std::min(c.data->channels(), into.more.size() + 2); ++ch)
-        into.more[ch - 2][i] += static_cast<float>(double(c.data->sample(ch, f, miss)) * weight);
+        into.more[ch - 2][i] += static_cast<float>(double(sampleOf(c, ch, heard, miss)) * weight);
 }
 
 // --- The playrate path ---
@@ -114,9 +123,6 @@ struct PlayerSource {
     std::int64_t anchor, pass;
     bool unanchored;
     Miss miss;
-    // A periodItems clip's period read alone (others outside it are silent,
-    // as outside its committed item); INT64_MIN: every period.
-    std::int64_t period = INT64_MIN;
     // Going out: silent from this song sample, the switch's crossfade end,
     // where the committed piece ends.
     std::int64_t until = INT64_MAX;
@@ -130,17 +136,14 @@ struct PlayerSource {
         const bool anywhere = unanchored || timeline.cycle(song) > pass;
         const std::int64_t q = s - anchor;
         if ((q < 0 && (pl.once || !anywhere)) || (pl.once && q >= pl.periodFrames)) return 0;
-        const std::int64_t k = held != INT64_MIN && s >= hold ? held : periodOf(q);
-        if (period != INT64_MIN && k != period) return 0;
         if (s >= until) return 0;
+        const bool ends = held != INT64_MIN && s >= hold;
+        const std::int64_t k = ends ? held : passOf(pl, q);
         const std::int64_t phase = q - k * pl.periodFrames;
-        const SourceAudio& audio = *pl.audio.data;
-        const std::int64_t frame = pl.frameAt(phase);
-        if (frame < 0 || frame >= audio.frames()) return 0;
-        return audio.sample(std::min(channel, audio.channels() - 1), frame, miss);
+        const Heard heard = pl.heardAt(phase, k > 0 || anywhere, ends);
+        if (!sounds(pl.audio, heard)) return 0;
+        return sampleOf(pl.audio, std::min(channel, pl.audio.data->channels() - 1), heard, miss);
     }
-    // Which period song frame `q` from the anchor falls in.
-    std::int64_t periodOf(std::int64_t q) const SUPPLE_RT { return passOf(pl, q); }
     static const float* read(const void* context, std::size_t channel, std::int64_t first,
                              std::span<float> scratch) noexcept {
         const auto& self = *static_cast<const PlayerSource*>(context);
@@ -173,31 +176,8 @@ const RateClipState& playerQuantum(PlayerReader& r, const ClipPlayer& pl, std::i
     std::array<double, kRateQuantum + 1> positions;
     for (std::size_t j = 0; j < positions.size(); ++j)
         positions[j] = timeline.phase(q + static_cast<std::int64_t>(j));
-    // A periodItems clip: each output frame reads its own period alone, as
-    // the committed item there would. The tape reader keeps no state between
-    // calls, so a quantum crossing a period reads it again for the later
-    // frames.
-    const auto periodAt = [&](std::size_t j) SUPPLE_RT {
-        const auto song = static_cast<std::int64_t>(std::floor(timeline.wrapped(positions[j])));
-        return source.held != INT64_MIN && song >= hold ? source.held
-                                                        : source.periodOf(song - anchor);
-    };
-    if (pl.periodItems) source.period = periodAt(0);
     const RateSource from{&source, PlayerSource::read, st.channels()};
-    bool ok = st.tape.process(from, positions, st.pointers);
-    if (ok && pl.periodItems) {
-        const std::int64_t first = source.period;
-        for (std::size_t j = 1; j < kRateQuantum; ++j) {
-            const std::int64_t here = periodAt(j);
-            if (here == first) continue;
-            if (here != source.period) {
-                source.period = here;
-                ok = ok && st.tape.process(from, positions, st.laterPointers);
-            }
-            for (std::size_t c = 0; c < st.channels(); ++c) st.output[c][j] = st.later[c][j];
-        }
-    }
-    if (!ok) {
+    if (!st.tape.process(from, positions, st.pointers)) {
         st.failed = true;
         for (auto& channel : st.output) channel.fill(0);
     }

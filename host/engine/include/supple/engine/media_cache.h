@@ -24,8 +24,12 @@
 #include "supple/model/session.h"
 
 namespace supple::engine {
+struct FrameInput;
 namespace detail {
 class DiskReader;
+struct Seam;
+struct Seams;
+class SplicedTakes;
 class SourceAudio;
 }  // namespace detail
 
@@ -71,6 +75,8 @@ struct PreparedSource {
     std::optional<Error> error;
     // Its own audio, if the project's playrate undoes its speed (recordedSpeed).
     std::shared_ptr<const detail::SourceAudio> recorded;
+    // What is heard where `data` is resampled and goes on from another place of it; null: nothing.
+    std::shared_ptr<const detail::Seams> seams;
 };
 // Complete immutable source snapshot. Preparation never owns plug-in instances.
 struct PreparedSources {
@@ -231,8 +237,19 @@ class MediaCache {
     Result<std::vector<Audio>> stretch(Bundle& bundle, double rate, bool streamed,
                                        const std::function<bool()>& cancelled);
 
+    class SeamMaker;
+    // The file as it is, to read some of it: `whole` if that is what it takes and fits.
+    Result<FrameInput> original(const File& file, bool whole,
+                                const std::function<bool()>& cancelled);
+    // What is heard where the takes `playing` this variant of a file go on from another place of
+    // it. One that the file can't be read for any more does without.
+    void addSeams(PreparedSources& to, const detail::SplicedTakes& spliced, const File& file,
+                  const MediaVariant& variant, const std::vector<model::Id>& playing,
+                  const std::function<bool()>& cancelled);
+
     MediaCacheOptions options_;
     bool ofJob_ = false;
+    std::map<std::string, std::weak_ptr<const detail::Seam>> seams_;
     std::map<std::uint64_t, std::weak_ptr<const detail::SourceAudio>> known_;  // by content
     std::map<std::string, std::shared_ptr<const audio::AudioData>> supplied_;  // by identity
     std::map<std::string, std::weak_ptr<const audio::AudioData>> decoded_;

@@ -22,16 +22,28 @@ struct ClipPass {
     std::vector<Run> runs;
     double seconds = 0;  // of all runs
     model::Take map;     // the take, its markers from a place among the runs to one in the period
+
+    // The runs in frames: where in the audio each begins, and how long it is.
+    struct Frames {
+        std::int64_t source, count;
+    };
+    std::vector<Frames> frames(double rate) const;
 };
 
 // `take` in a clip that repeats `window`. `loop` is how long its audio is if the window is all of
 // it (model::loopSeconds): a run then goes on past its end, to be read round.
 Result<ClipPass> clipPass(const model::Take& take, const model::ClipWindow& window, double loop);
 
+// Gets `count` frames of run `run` from its frame `first` on, as they were read, to give what is
+// heard otherwise where one run goes on in the next.
+using RunSeams = std::function<void(std::size_t run, std::int64_t first, std::size_t count,
+                                    float* const* channels)>;
+
 // `frames` of a period, from `audio` that is read from any frame of the source. It is stretched as
 // one with what comes before and after it, and its end fades into what leads up to its start:
 // played again and again it has no seam that the source doesn't have there.
 Status playRound(ClipPass pass, const FrameInput& audio, std::int64_t frames,
-                 const FrameOutput& out, const std::function<bool()>& cancelled = {});
+                 const FrameOutput& out, const RunSeams& seams = {},
+                 const std::function<bool()>& cancelled = {});
 
 }  // namespace supple::engine

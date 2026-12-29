@@ -421,7 +421,8 @@ void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
 void dumpClip(Dump& d, std::string_view a, const Clip& c) {
     // The launcher's gates are block state (launchAudio sets them), not the plan's.
     [[maybe_unused]] const auto& [item, take, level, rateState, data, start, length, deviceShift,
-                                  offset, loop, gateFrom, gateUntil, mode, takeChain, recorded] = c;
+                                  offset, loop, gateFrom, gateUntil, mode, takeChain, recorded,
+                                  before, after, reader, tookOver, handedOn, seams] = c;
     d.put(a, "item", c.item);
     d.put(a, "take", c.take);
     d.put(a, "rateState", c.rateState != nullptr);
@@ -439,6 +440,16 @@ void dumpClip(Dump& d, std::string_view a, const Clip& c) {
     d.put(a, "takeChain", c.takeChain);
     d.put(a, "recorded", c.recorded.audio != nullptr);
     d.put(a, "recordedFrom", std::array{c.recorded.offset, c.recorded.speed});
+    for (const auto& [name, other] : {std::pair{"before", c.before}, std::pair{"after", c.after},
+                                      std::pair{"reader", c.reader}})
+        if (other) d.put(a, name, other->item);
+    if (!c.seams) return;
+    const auto width = [](const std::shared_ptr<const Seam>& seam) {
+        return seam ? std::array{seam->before, seam->after} : std::array<std::int64_t, 2>{};
+    };
+    d.put(a, "start seam", width(c.seams->start));
+    d.put(a, "end seam", width(c.seams->end));
+    d.put(a, "pass seam", width(c.seams->pass));
 }
 
 void dumpRack(Dump& d, std::string_view a, const RackNode& r) {

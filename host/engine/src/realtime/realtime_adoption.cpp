@@ -289,7 +289,7 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
         const LoopRange* loop = nullptr;
         if (args.epoch == next->handEpoch)
             loop = args.executor == Executor::Renderer ? &x.loop_ : &callback().loopC_;
-        detail::carryRateSources(*previous, *next, cls, loop);
+        detail::carryRateSources(*previous, *next, cls, loop, x.playing_ ? x.pos_ : INT64_MIN);
         detail::carryMix(*previous, *next, cls);
         shared_.launch.joinFeeds(*next, cls, args.epoch, args.handsOff() ? x.stream_ : args.stream,
                                  x.wrappedAt_, args.handsOff() ? Side::Renderer : Side::Callback);

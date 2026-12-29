@@ -126,6 +126,8 @@ class StretchReader {
     int analysisLookahead() const SUPPLE_RT;  // source frames
     int lookahead() const SUPPLE_RT;          // device frames
     double inputPosition() const SUPPLE_RT;
+    // The source it goes on with counts its frames from `by` further back.
+    void moveInput(std::int64_t by) SUPPLE_RT;
     // end is timeline(quantum end + lookahead()) + analysisLookahead(), in
     // source frames. It must advance by 16..256 source frames, give or take
     // kRateQuantum * kRateSlack (likewise primeTo's).

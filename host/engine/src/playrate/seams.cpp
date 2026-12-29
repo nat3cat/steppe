@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "playrate/seams.h"
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#include "supple/json/json.h"
+
+namespace supple::engine::detail {
+namespace {
+
+// A piece lasts whole frames of the output, which its audio may not, and a clip's last pass of its
+// loop makes up for the ones before it. This many frames before the end come gradually closer or
+// further, by less than anyone hears. A rest of more frames than kMostRest is not made up for.
+constexpr std::int64_t kSettle = 512;
+constexpr double kMostRest = 4;
+
+// How far a frame of the output is from the last one that it hears.
+std::int64_t reachOf(double step) {
+    return static_cast<std::int64_t>(std::ceil(dsp::WindowedResampler::tapsFor(step) / 2. / step)) +
+           1;
+}
+
+// How much of a piece may sound otherwise at one of its ends.
+std::int64_t mostOf(double step) { return reachOf(step) + kSettle; }
+// A shorter one is made as a whole and makes up for its rest all over.
+bool isShort(const Piece& piece, double step) { return piece.count < 2 * mostOf(step); }
+
+bool goesOn(const Piece& a, const Piece& b) { return a.from + a.count == b.from; }
+Piece joined(const Piece& a, const Piece& b) { return {a.from, a.count + b.count, a.start, b.end}; }
+
+// The file as the pieces play it.
+class Spliced {
+  public:
+    struct Part {
+        Piece piece;
+        // Of the file: where the piece begins, and how far from there on the next one goes back.
+        std::int64_t first = 0, back = 0;
+        double off = 0;  // how far its end is from there
+    };
+    Spliced(const FrameInput& file, double step) : file_(file), step_(step) {}
+
+    std::vector<Part> parts;
+
+    void meet() {
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            Part& part = parts[i];
+            part.first = static_cast<std::int64_t>(
+                std::ceil(static_cast<double>(part.piece.from) * step_ - 1e-6));
+            if (i + 1 == parts.size()) break;
+            const Piece &a = part.piece, &b = parts[i + 1].piece;
+            if (goesOn(a, b)) continue;
+            // (Where its frames end, and where its audio does.)
+            const double there = static_cast<double>(a.from + a.count) * step_;
+            const double end = std::abs(a.end - there) <= kMostRest * step_ ? a.end : there;
+            part.back = std::llround(end - b.start);
+            part.off = static_cast<double>(part.back) +
+                       static_cast<double>(b.from - a.from - a.count) * step_;
+        }
+    }
+    // `count` frames of the file from `first` on, as heard in part `at`: into scratch().
+    Status read(std::size_t at, std::int64_t first, int count) {
+        scratch_.resize(file_.channels);
+        for (auto& channel : scratch_) channel.resize(static_cast<std::size_t>(count));
+        for (int done = 0; done < count;) {
+            std::size_t part = at;
+            std::int64_t s = first + done;
+            while (part > 0 && s < parts[part].first) s += parts[--part].back;
+            const auto end = [&](std::size_t p) {
+                return p + 1 < parts.size() ? parts[p + 1].first + parts[p].back : INT64_MAX;
+            };
+            while (s >= end(part)) s -= parts[part++].back;
+            const auto run = static_cast<int>(std::min<std::int64_t>(count - done, end(part) - s));
+            SUPPLE_TRY(copy(s, run, done));
+            done += run;
+        }
+        return okStatus();
+    }
+    const std::vector<std::vector<float>>& scratch() const { return scratch_; }
+
+  private:
+    static constexpr std::int64_t kBlock = 8192;
+    struct Block {
+        std::int64_t first = INT64_MIN;
+        std::vector<std::vector<float>> channels;
+    };
+    Status copy(std::int64_t s, int count, int to) {
+        for (int done = 0; done < count;) {
+            const std::int64_t first =
+                (s + done >= 0 ? (s + done) / kBlock : -((-(s + done) - 1) / kBlock) - 1) * kBlock;
+            auto found = std::find_if(blocks_.begin(), blocks_.end(),
+                                      [&](const Block& b) { return b.first == first; });
+            if (found == blocks_.end()) {
+                Block block{first, std::vector<std::vector<float>>(
+                                       file_.channels, std::vector<float>(std::size_t{kBlock}))};
+                std::vector<float*> pointers;
+                for (auto& channel : block.channels) pointers.push_back(channel.data());
+                const std::int64_t some = std::min(kBlock, file_.frames - first);
+                if (first >= 0 && some > 0)
+                    SUPPLE_TRY(file_.read(first, static_cast<std::size_t>(some), pointers.data()));
+                blocks_.push_back(std::move(block));
+                found = std::prev(blocks_.end());
+            }
+            const auto at = static_cast<int>(s + done - first);
+            const int run = std::min(count - done, static_cast<int>(kBlock) - at);
+            for (std::size_t c = 0; c < scratch_.size(); ++c)
+                std::copy_n(found->channels[c].begin() + at, run, scratch_[c].begin() + to + done);
+            done += run;
+        }
+        return okStatus();
+    }
+
+    const FrameInput& file_;
+    double step_;
+    std::vector<Block> blocks_;
+    std::vector<std::vector<float>> scratch_;
+};
+
+}  // namespace
+
+std::string Meeting::name() const {
+    std::string out = "seam-" + std::to_string(last) + "+" + std::to_string(end) + "-" +
+                      std::to_string(next) + "+" + std::to_string(start);
+    for (const Piece& piece : pieces)
+        out += "|" + std::to_string(piece.from) + "+" + std::to_string(piece.count) + "@" +
+               json::formatDouble(piece.start) + "-" + json::formatDouble(piece.end);
+    return out;
+}
+
+Meeting meetingOf(const Pieces& pieces, double step) {
+    // As far as the frames of two short pieces hear, whose own ends give way before them. A piece
+    // there is known well enough once it isn't short.
+    const std::int64_t most = 2 * mostOf(step) + reachOf(step) + kSettle;
+    // (Those before it the nearest first.)
+    const auto gather = [&](std::int64_t first, std::int64_t by) {
+        std::vector<Piece> out;
+        std::int64_t heard = 0;
+        for (std::int64_t n = first;; n += by) {
+            const auto piece = pieces(n);
+            if (!piece || piece->count <= 0) break;
+            const bool same =
+                !out.empty() && (by > 0 ? goesOn(out.back(), *piece) : goesOn(*piece, out.back()));
+            if (heard >= most && !(same && isShort(out.back(), step))) break;
+            if (!same)
+                out.push_back(*piece);
+            else if (by > 0)
+                out.back() = joined(out.back(), *piece);
+            else
+                out.back() = joined(*piece, out.back());
+            heard += piece->count;
+        }
+        return out;
+    };
+    const std::vector<Piece> before = gather(-1, -1), after = gather(0, 1);
+    Meeting out;
+    if (before.empty() || after.empty()) return out;
+    out.pieces.assign(before.rbegin(), before.rend());
+    out.last = out.next = out.pieces.size() - 1;
+    out.end = before.front().count;
+    if (goesOn(before.front(), after.front())) {
+        out.start = out.end;
+        out.pieces.back() = joined(before.front(), after.front());
+        out.pieces.insert(out.pieces.end(), after.begin() + 1, after.end());
+    } else {
+        ++out.next;
+        out.pieces.insert(out.pieces.end(), after.begin(), after.end());
+    }
+    return out;
+}
+
+Result<Seam> seamOf(const FrameInput& file, const dsp::WindowedResampler& resampler,
+                    const Meeting& meeting) {
+    const double step = resampler.position(1);
+    Spliced spliced(file, step);
+    for (const Piece& piece : meeting.pieces) spliced.parts.push_back({piece, 0, 0, 0});
+    spliced.meet();
+
+    const auto much = [&](std::size_t part, std::int64_t frames) {
+        return isShort(meeting.pieces[part], step) ? frames : std::min(frames, mostOf(step));
+    };
+    Seam seam;
+    seam.before = much(meeting.last, meeting.end);
+    seam.after = much(meeting.next, meeting.pieces[meeting.next].count - meeting.start);
+    seam.audio.sampleRate = file.sampleRate / step;
+    seam.audio.channels.assign(
+        file.channels, std::vector<float>(static_cast<std::size_t>(seam.before + seam.after)));
+    const auto make = [&](std::size_t part, std::int64_t from, std::int64_t count,
+                          std::int64_t to) -> Status {
+        const Spliced::Part& p = spliced.parts[part];
+        for (std::int64_t k = from; k < from + count; ++k) {
+            double position = resampler.position(p.piece.from + k);
+            if (isShort(p.piece, step)) {
+                position += p.off * static_cast<double>(k) / static_cast<double>(p.piece.count);
+            } else {
+                const double x = std::max(0., static_cast<double>(k - p.piece.count + kSettle) /
+                                                  static_cast<double>(kSettle));
+                position += p.off * x * x * (3 - 2 * x);
+            }
+            SUPPLE_TRY(spliced.read(part, resampler.firstTap(position), resampler.taps()));
+            for (std::size_t c = 0; c < file.channels; ++c)
+                seam.audio.channels[c][static_cast<std::size_t>(to + k - from)] =
+                    resampler.at(position, spliced.scratch()[c]);
+        }
+        return okStatus();
+    };
+    SUPPLE_TRY(make(meeting.last, meeting.end - seam.before, seam.before, 0));
+    SUPPLE_TRY(make(meeting.next, meeting.start, seam.after, seam.before));
+    return seam;
+}
+
+std::optional<Heard> heardAtEdge(const Seam* start, const Seam* end, std::int64_t length,
+                                 std::int64_t k) SUPPLE_RT {
+    if (start && k >= 0 && k < start->after)
+        return Heard{&start->audio, start->before + k, start->after};
+    if (end && k < length && k >= length - end->before)
+        return Heard{&end->audio, k - (length - end->before), length};
+    return std::nullopt;
+}
+
+std::optional<Heard> heardInPass(const Seams& seams, std::int64_t length, std::int64_t n,
+                                 std::int64_t k, bool first, bool last) SUPPLE_RT {
+    if (!seams.pass) return std::nullopt;
+    const Seam& pass = *seams.pass;
+    if (n < pass.after && (!first || pass.after == length))
+        return Heard{&pass.audio, pass.before + n, k + pass.after - n};
+    if (n >= length - pass.before && !last)
+        return Heard{&pass.audio, n - (length - pass.before), k + length - n};
+    return std::nullopt;
+}
+
+}  // namespace supple::engine::detail

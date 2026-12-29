@@ -25,6 +25,7 @@
 #include "launcher/follow_tables.h"
 #include "launcher/performance_controls.h"
 #include "playback/plan.h"
+#include "project/spliced_takes.h"
 #include "supple/midi/parameter_order.h"
 #include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
@@ -589,6 +590,8 @@ class ClipLayer {
         if (!shaped) return std::move(shaped).error();
         Piece p{std::move(shaped->item), position, 0, 0, {}, nullptr};
         p.item.fadeIn = p.item.fadeOut = {};  // each piece has its own
+        // It was heard stretched as a loop, which only an item that loops is by itself.
+        p.item.loop |= detail::SplicedTakes::loops(now, clip_, in_.perf.sampleRate);
         return p;
     }
 

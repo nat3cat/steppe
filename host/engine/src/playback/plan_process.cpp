@@ -1012,8 +1012,8 @@ bool NodeBlock::run() SUPPLE_RT {
     }
     if (p.rateEnabled)
         for (const auto& clip : node.clips)
-            if (clip.rateState->failed ||
-                (clip.rateState->previous && clip.rateState->previous->failed))
+            if (clip.rateState && (clip.rateState->failed ||
+                                   (clip.rateState->previous && clip.rateState->previous->failed)))
                 return false;
     return true;
 }

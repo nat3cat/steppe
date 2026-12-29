@@ -6,6 +6,7 @@
 #include "playback/plan_compile.h"
 #include "playback/plan_internal.h"
 #include "playback/plan_takes.h"
+#include "playrate/rate_sources.h"
 
 #include <algorithm>
 #include <atomic>
@@ -904,6 +905,7 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
                            ? data.first
                            : time::samplesAt(take->startOffset, p.rate / variant.speed());
             c.loop = it.loop && !data.itemLocal;  // else the passes are in it
+            c.seams = data.seams;
             if (const auto speed = recordedSpeed(s, *take)) {
                 p.recordedSpeeds.push_back(*speed);
                 if (p.rateEnabled && !p.rateGlides && !p.syncRate && !p.rateEnvelope.active() &&
@@ -1069,9 +1071,11 @@ Status prepareRate(Plan& p) {
             std::make_unique<PlayrateTimeline>(capacity, p.masterPlayrate.rate, points,
                                                double(time::samplesAt(p.startSeconds, p.rate)));
     for (auto& node : p.nodes) {
+        joinItems(node);
         // Use the actual readers. A tape or MIDI-only plan needs no extra
         // lead, and a launch may prime its switch from launchWarm ahead.
         for (auto& clip : node.clips) {
+            if (clip.reader != &clip) continue;
             clip.rateState = std::make_unique<RateClipState>(clip.data->channels(), p.rate,
                                                              preserve && !clip.recorded.audio);
             clip.rateState->recorded = clip.recorded;
