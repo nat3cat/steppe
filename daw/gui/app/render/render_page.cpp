@@ -109,7 +109,7 @@ std::unique_ptr<ui::Node> RenderDialog::buildPage() {
 }
 
 void RenderDialog::rebuild() {
-    version_.play(performs() ? performance_.playedOn() : std::nullopt);
+    showPlayed();
     if (const auto& bars = shown().timeMap; bars != bars_) {
         bars_ = bars;
         settings_.retime(shown());

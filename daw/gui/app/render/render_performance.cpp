@@ -50,7 +50,6 @@ void RenderPerformance::choose(Plays plays) {
     forgetAnswer();
     typed_.clear();
     problems_.clear();
-    if (plays == Plays::Launcher) settle();
 }
 
 void RenderPerformance::open() {
@@ -59,6 +58,7 @@ void RenderPerformance::open() {
     offered_ = unavailable().empty();
     capture_ = captureNow();
     choose(captured() && !offered_ ? Plays::Arrangement : plays_);
+    if (plays_ == Plays::Launcher) settle();
 }
 
 void RenderPerformance::forgetAnswer() {

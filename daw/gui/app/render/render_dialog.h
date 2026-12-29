@@ -188,6 +188,7 @@ class RenderDialog {
     void relist();
     // The tracks and regions chosen, in the page and an open matrix, go on under their new ids.
     void idsMoved(const NotedIds& ids);
+    void showPlayed();  // the version that what plays was played on
     // A performance applies: Last capture or Launcher, and not Regions.
     bool performs() const { return plays() != Plays::Arrangement && source() != Source::Regions; }
     // The file name a performance renders under: the one typed, or the

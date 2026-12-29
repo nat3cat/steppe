@@ -188,7 +188,13 @@ void RenderDialog::setSource(Source source) {
 
 void RenderDialog::setPlays(Plays plays) {
     performance_.choose(plays);
+    showPlayed();  // whose bars the range is in
+    if (plays == Plays::Launcher) performance_.settle();
     edited(true);
+}
+
+void RenderDialog::showPlayed() {
+    version_.play(performs() ? performance_.playedOn() : std::nullopt);
 }
 
 bool RenderDialog::addToProject() const { return json::flag(settings(), "add_to_project"); }

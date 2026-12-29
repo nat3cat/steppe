@@ -596,3 +596,42 @@ TEST_CASE("a version whose branch is deleted keeps the branch's name, and one ca
         CHECK(f.app->head().tracks.find({model::Kind::Track, 3})->name == "Strings");
     }
 }
+
+TEST_CASE("the launcher's range is of the version that is shown, whatever was chosen before") {
+    Branched f;
+    if (!f.ok) return;
+    f.exec("scene.add", R"({"name":"A"})");
+    f.exec("clip.add", R"({"track":"tr_3","scene":"sc_1","notation":"1: C3:q r:*"})");
+    engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
+    gui::test::EngineStop stop{*f.app};
+    REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
+                               {.anticipative = false}));
+    f.exec("launch.capture", R"({"on":true})");
+    f.exec("launch.clip", R"({"clip":"cl_1"})");
+    f.exec("transport.play", "{}");
+    backend.run(96000 / 256);
+    f.app->tick();
+    f.exec("transport.stop", "{}");
+    backend.run(1);
+    f.app->tick();
+    f.exec("branch.switch", R"({"name":"idea"})");
+    f.exec("transport.seek", R"({"beat":6})");  // its third bar, of three; in the second of four
+    backend.run(1);
+    f.app->tick();
+    using Plays = gui::RenderDialog::Plays;
+    const auto range = [&](bool captureFirst) {
+        f.open(From::Master);
+        if (captureFirst) {
+            f.render->setPlays(Plays::Capture);
+            REQUIRE(f.render->plays() == Plays::Capture);
+        }
+        f.render->setPlays(Plays::Launcher);
+        const std::string sent = f.sent("performance");
+        f.render->setPlays(Plays::Arrangement);
+        f.render->close();
+        return sent;
+    };
+    const std::string direct = range(false);
+    CHECK(direct.find(R"("start_beat":6.0)") != std::string::npos);
+    CHECK(range(true) == direct);
+}

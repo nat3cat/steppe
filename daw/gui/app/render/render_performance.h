@@ -30,6 +30,7 @@ class RenderPerformance {
     // arrangement again.
     Plays plays() const { return plays_; }
     bool captured() const { return plays_ == Plays::Capture; }
+    // The launcher then needs settle(), once its version is shown.
     void choose(Plays plays);
     void open();  // the dialog opens: the launcher's range starts from its default
 
