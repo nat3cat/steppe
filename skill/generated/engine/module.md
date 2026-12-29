@@ -118,6 +118,55 @@ Result:
 
 ```
 
+## `module.align@1`
+
+Align the signals that set out together and meet at a module at different times.
+
+A plug-in or a module with latency makes its path late beside another from the same source, or beside another that follows the song: they comb-filter or flam where they meet. rack.get lists such places in apart, and cable.add and rack.patch warn of them (rack.apart). This leads the cables that meet there through Align modules, which delay the early ones to the latest. The cables keep their ids, amounts and colours. cables: these instead, the latest first; needed only for signals of other sources. Returns the modules and the cables it adds.
+
+Kind: `edit`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `module` | string |  |  |  | Matches `^mo_[0-9]+$`. |
+| `cables` | array |  |  |  |  |
+
+### Result
+
+```json
+{}
+
+```
+
+### Errors
+
+- `module.aligned`: what meets there arrives together Hint: rack.get shows apart
+- `module.align_cable`: a cable that leads elsewhere Hint: name the module's cables
+- `rack.latency`: a plug-in could not be asked for its latency Hint: name the cables, the latest first
+
+### Examples
+
+**A dry signal beside a late one** (`song_with_late_path`)
+
+```json
+{
+  "module": "mo_1"
+}
+
+```
+
+Result:
+
+```json
+{
+  "modules": ["mo_4"],
+  "cables": ["cb_4", "cb_5"]
+}
+
+```
+
 ## `module.check@1`
 
 Compile a module without saving; return diagnostics and description.

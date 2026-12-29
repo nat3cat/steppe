@@ -129,7 +129,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `normalize.target` | number |  | -100.0..0.0 |  | LUFS or dB [-14] |
 | `normalize.only_reduce` | boolean |  |  |  | Never raise the level |
 | `normalize.scope` | string |  |  |  | file (default), or master: stems share the master mix's gain One of: file, master. |
-| `limit_true_peak_db` | number |  | -60.0..0.0 |  | A true-peak ceiling (dBTP) |
+| `limit_true_peak_db` | number or null |  | -60.0..0.0 |  | A true-peak ceiling (dBTP); null: none |
 | `trim` | object |  |  |  |  |
 | `trim.start` | boolean |  |  |  |  |
 | `trim.end` | boolean |  |  |  |  |
@@ -161,7 +161,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `branch` | string |  |  |  | Render this branch's head (default: the current one) |
 | `version` | integer |  | 0.0.. |  | Render this version (history.list) |
 | `name` | string |  |  |  | A file name instead of the pattern |
-| `operation` | string |  |  |  | Dry run and render.settings: mix, stems or regions (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
+| `operation` | string |  |  |  | Dry run and render.settings only (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
 | `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks) |
 | `format` | string |  |  |  | Sets outputs[0].format One of: wav, aiff, flac, mp3, vorbis. |
@@ -274,7 +274,7 @@ Result:
 
 Render the mix offline to audio files using project defaults.
 
-Arguments override the render settings (render.settings) for this call. Files go to the renders folder, named by pattern. job: true answers at once with a job. Each file lists its outputs (with checks of a loudness target or ceiling), branch, version, start_beat, seconds, a render id (for analyze.render), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out. add_to_project puts each file on a new track, rendered without the master playrate. performance plays a launcher performance instead of the arrangement: "captured" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: "launcher", start_beat, end_beat}. The result adds performance, range, as_heard and not_heard_because. The mix answers with its file's entry at the top level (path, secondary_path, outputs, peak_dbfs, …); analyze: summary or full adds the report inline. masters renders several, a file each (the first on top, all in files).
+Arguments override the render settings (render.settings) for this call. Files go to the renders folder, named by pattern. job: true answers at once with a job. Each file lists its outputs (with checks of a loudness target or ceiling), branch, version, start_beat, seconds, a render id (for analyze.render), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out. add_to_project puts each file on a new track, rendered without the master playrate. performance plays a launcher performance instead of the arrangement: "captured" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: "launcher", start_beat, end_beat}. The result adds performance, range, as_heard and not_heard_because. The mix answers with its file's entry at the top level; analyze adds the report inline. masters renders several, a file each (the first on top, all in files).
 
 Kind: `action`. Exposure: `mcp-tool`.
 
@@ -308,7 +308,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 | `normalize.target` | number |  | -100.0..0.0 |  | LUFS or dB [-14] |
 | `normalize.only_reduce` | boolean |  |  |  | Never raise the level |
 | `normalize.scope` | string |  |  |  | file (default), or master: stems share the master mix's gain One of: file, master. |
-| `limit_true_peak_db` | number |  | -60.0..0.0 |  | A true-peak ceiling (dBTP) |
+| `limit_true_peak_db` | number or null |  | -60.0..0.0 |  | A true-peak ceiling (dBTP); null: none |
 | `trim` | object |  |  |  |  |
 | `trim.start` | boolean |  |  |  |  |
 | `trim.end` | boolean |  |  |  |  |
@@ -340,7 +340,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 | `branch` | string |  |  |  | Render this branch's head (default: the current one) |
 | `version` | integer |  | 0.0.. |  | Render this version (history.list) |
 | `name` | string |  |  |  | A file name instead of the pattern |
-| `operation` | string |  |  |  | Dry run and render.settings: mix, stems or regions (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
+| `operation` | string |  |  |  | Dry run and render.settings only (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
 | `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks) |
 | `format` | string |  |  |  | Sets outputs[0].format One of: wav, aiff, flac, mp3, vorbis. |
@@ -584,7 +584,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `settings.channels` | integer or string |  |  |  | 1 (mono, (L+R)/2), 2 (stereo) or "track" (stems: mono files for 1-channel tracks) |
 | `settings.outputs` | array |  |  |  | 1-4 encodings of the same audio [[{format: wav, bit_depth: 32}]] |
 | `settings.normalize` | object |  |  |  |  |
-| `settings.limit_true_peak_db` | number |  | -60.0..0.0 |  | A true-peak ceiling (dBTP) |
+| `settings.limit_true_peak_db` | number or null |  | -60.0..0.0 |  | A true-peak ceiling (dBTP); null: none |
 | `settings.trim` | object |  |  |  |  |
 | `settings.seamless_loop` | boolean |  |  |  | Sum the tail into the start (needs tail_s) |
 | `settings.handles_s` | number |  | 0.0..60.0 |  | Regions: seconds added at both ends |
@@ -658,7 +658,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `settings.channels` | integer or string |  |  |  | 1 (mono, (L+R)/2), 2 (stereo) or "track" (stems: mono files for 1-channel tracks) |
 | `settings.outputs` | array |  |  |  | 1-4 encodings of the same audio [[{format: wav, bit_depth: 32}]] |
 | `settings.normalize` | object |  |  |  |  |
-| `settings.limit_true_peak_db` | number |  | -60.0..0.0 |  | A true-peak ceiling (dBTP) |
+| `settings.limit_true_peak_db` | number or null |  | -60.0..0.0 |  | A true-peak ceiling (dBTP); null: none |
 | `settings.trim` | object |  |  |  |  |
 | `settings.seamless_loop` | boolean |  |  |  | Sum the tail into the start (needs tail_s) |
 | `settings.handles_s` | number |  | 0.0..60.0 |  | Regions: seconds added at both ends |
@@ -1065,7 +1065,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `normalize.target` | number |  | -100.0..0.0 |  | LUFS or dB [-14] |
 | `normalize.only_reduce` | boolean |  |  |  | Never raise the level |
 | `normalize.scope` | string |  |  |  | file (default), or master: stems share the master mix's gain One of: file, master. |
-| `limit_true_peak_db` | number |  | -60.0..0.0 |  | A true-peak ceiling (dBTP) |
+| `limit_true_peak_db` | number or null |  | -60.0..0.0 |  | A true-peak ceiling (dBTP); null: none |
 | `trim` | object |  |  |  |  |
 | `trim.start` | boolean |  |  |  |  |
 | `trim.end` | boolean |  |  |  |  |
@@ -1097,7 +1097,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `branch` | string |  |  |  | Render this branch's head (default: the current one) |
 | `version` | integer |  | 0.0.. |  | Render this version (history.list) |
 | `name` | string |  |  |  | A file name instead of the pattern |
-| `operation` | string |  |  |  | Dry run and render.settings: mix, stems or regions (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
+| `operation` | string |  |  |  | Dry run and render.settings only (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
 | `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks) |
 | `format` | string |  |  |  | Sets outputs[0].format One of: wav, aiff, flac, mp3, vorbis. |
@@ -1240,7 +1240,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `normalize.target` | number |  | -100.0..0.0 |  | LUFS or dB [-14] |
 | `normalize.only_reduce` | boolean |  |  |  | Never raise the level |
 | `normalize.scope` | string |  |  |  | file (default), or master: stems share the master mix's gain One of: file, master. |
-| `limit_true_peak_db` | number |  | -60.0..0.0 |  | A true-peak ceiling (dBTP) |
+| `limit_true_peak_db` | number or null |  | -60.0..0.0 |  | A true-peak ceiling (dBTP); null: none |
 | `trim` | object |  |  |  |  |
 | `trim.start` | boolean |  |  |  |  |
 | `trim.end` | boolean |  |  |  |  |
@@ -1272,7 +1272,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `branch` | string |  |  |  | Render this branch's head (default: the current one) |
 | `version` | integer |  | 0.0.. |  | Render this version (history.list) |
 | `name` | string |  |  |  | A file name instead of the pattern |
-| `operation` | string |  |  |  | Dry run and render.settings: mix, stems or regions (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
+| `operation` | string |  |  |  | Dry run and render.settings only (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
 | `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks) |
 | `format` | string |  |  |  | Sets outputs[0].format One of: wav, aiff, flac, mp3, vorbis. |
@@ -1367,7 +1367,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `normalize.target` | number |  | -100.0..0.0 |  | LUFS or dB [-14] |
 | `normalize.only_reduce` | boolean |  |  |  | Never raise the level |
 | `normalize.scope` | string |  |  |  | file (default), or master: stems share the master mix's gain One of: file, master. |
-| `limit_true_peak_db` | number |  | -60.0..0.0 |  | A true-peak ceiling (dBTP) |
+| `limit_true_peak_db` | number or null |  | -60.0..0.0 |  | A true-peak ceiling (dBTP); null: none |
 | `trim` | object |  |  |  |  |
 | `trim.start` | boolean |  |  |  |  |
 | `trim.end` | boolean |  |  |  |  |
@@ -1399,7 +1399,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `branch` | string |  |  |  | Render this branch's head (default: the current one) |
 | `version` | integer |  | 0.0.. |  | Render this version (history.list) |
 | `name` | string |  |  |  | A file name instead of the pattern |
-| `operation` | string |  |  |  | Dry run and render.settings: mix, stems or regions (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
+| `operation` | string |  |  |  | Dry run and render.settings only (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
 | `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks) |
 | `format` | string |  |  |  | Sets outputs[0].format One of: wav, aiff, flac, mp3, vorbis. |

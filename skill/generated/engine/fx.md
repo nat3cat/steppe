@@ -1757,7 +1757,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 ### Errors
 
 - `fx.pins`: a pin names a channel that its place does not have Hint: track.set channels gives a track more
-- `fx.chain_only`: parallel and pdc are for a chain, not for a rack Hint: connect the plug-ins with cable.add; rack.set aligns their latency
+- `fx.chain_only`: parallel and pdc are for a chain, not for a rack Hint: connect the plug-ins with cable.add; an Align module makes up for their latency
 
 ### Examples
 

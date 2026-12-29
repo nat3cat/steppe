@@ -31,7 +31,7 @@ Generated from the command registry. Read this index, then the file of the group
 | [`midi`](midi.md) | 11 | MIDI items and ports: edit notes and CCs, inputs and outputs. |
 | [`modulate`](modulate.md) | 1 | Modulate one parameter or mixer level with an LFO or follower. |
 | [`modulation`](modulation.md) | 5 | Rack modulation routes: Mod Out to plug-in parameters. |
-| [`module`](module.md) | 16 | Rack modules: add, edit, copy, fork, and their knobs. |
+| [`module`](module.md) | 17 | Rack modules: add, edit, copy, fork, and their knobs. |
 | [`music`](music.md) ([result fields](music.results.md)) | 17 | Music Code: Lua scores, instruments, MIDI, audio and automation. |
 | [`plugin`](plugin.md) | 5 | Find plug-ins by feature and inspect controls before adding one. |
 | [`project`](project.md) | 16 | The project: new, open, save, recover, templates and its settings. |

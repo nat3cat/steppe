@@ -1151,7 +1151,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `render.channels` | integer or string |  |  |  | 1 (mono, (L+R)/2), 2 (stereo) or "track" (stems: mono files for 1-channel tracks) |
 | `render.outputs` | array |  |  |  | 1-4 encodings of the same audio [[{format: wav, bit_depth: 32}]] |
 | `render.normalize` | object |  |  |  |  |
-| `render.limit_true_peak_db` | number |  | -60.0..0.0 |  | A true-peak ceiling (dBTP) |
+| `render.limit_true_peak_db` | number or null |  | -60.0..0.0 |  | A true-peak ceiling (dBTP); null: none |
 | `render.trim` | object |  |  |  |  |
 | `render.seamless_loop` | boolean |  |  |  | Sum the tail into the start (needs tail_s) |
 | `render.handles_s` | number |  | 0.0..60.0 |  | Regions: seconds added at both ends |
