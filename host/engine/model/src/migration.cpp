@@ -206,23 +206,23 @@ Status migrateOpaqueGroups(json::Value& doc, const ProjectWarnings& warn) {
 // A rack said whether its cables wait for each other beside a plug-in with latency. They never do
 // now; it is heard only where the rack has a plug-in.
 void dropRackAlign(json::Value& doc, const ProjectWarnings& warn) {
-    json::Value* const racks = doc.find("racks");
+    auto* racks = doc.asObject().find("racks");
     if (!racks || !racks->isObject()) return;
     std::set<std::string> withPlugins;
-    if (const json::Value* modules = doc.find("modules"); modules && modules->isObject())
-        for (const auto& [id, module] : modules->asObject())
-            if (module.isObject() && module.find("fx"))
-                withPlugins.insert(text(module.find("rack")));
-    for (auto& [id, rack] : racks->asObject()) {
-        if (!rack.isObject()) continue;
-        const json::Value* const align = rack.find("align");
+    if (const auto* modules = doc.find("modules"); modules && modules->isObject())
+        for (const auto& m : modules->asObject())
+            if (m.value.find("fx")) withPlugins.insert(text(m.value.find("rack")));
+    for (auto& r : racks->asObject()) {
+        const auto* align = r.value.find("align");
         if (!align) continue;
         const bool on = align->isBool() && align->asBool();
-        rack.asObject().erase("align");
-        if (on && withPlugins.contains(id))
+        r.value.asObject().erase("align");
+        if (on && withPlugins.contains(r.key))
             warn("project.rack_align",
-                 "the cables of rack " + id + " no longer wait for a plug-in with latency",
-                 "/racks/" + id, "put an Align module where its paths meet");
+                 "the cables of rack " + r.key +
+                     " no longer wait for a plug-in with latency: put an Align module where its "
+                     "paths meet",
+                 "/racks/" + r.key);
     }
 }
 
