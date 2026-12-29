@@ -35,11 +35,14 @@ std::shared_ptr<const rack::ModuleType> probeModuleType() {
 void ProbeModule::process(const rack::HostContext& ctx) SUPPLE_RT {
     const script::Input& in = ctx.instance->inputMember(0);
     width = std::max(width, in.channels());
+    const auto first = static_cast<int>(
+        std::clamp<std::int64_t>(latencyOffset - frames_, 0, std::int64_t{ctx.frames}));
     for (int c = 0; c < kProbeChannels; ++c) {
         std::vector<float>& to = recorded[static_cast<std::size_t>(c)];
-        for (int i = 0; i < ctx.frames && to.size() < to.capacity(); ++i)
+        for (int i = first; i < ctx.frames && to.size() < to.capacity(); ++i)
             to.push_back(static_cast<float>(in[c][i]));
     }
+    frames_ += ctx.frames;
 }
 
 std::shared_ptr<const rack::ModuleType> captureModuleType() {

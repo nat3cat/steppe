@@ -495,13 +495,16 @@ void prepareRack(Plan& p, Node& n, const Session& s) {
         const auto& patchModules = r.schedule->patch().modules;
         for (std::size_t i = 0; i < patchModules.size() && i < r.modules.size(); ++i) {
             auto* inst = patchModules[i].instance;
-            auto* capture = inst ? dynamic_cast<CaptureModule*>(inst->host()) : nullptr;
-            if (!capture) continue;
+            auto* const host = inst ? inst->host() : nullptr;
+            auto* capture = dynamic_cast<CaptureModule*>(host);
+            auto* probe = dynamic_cast<ProbeModule*>(host);
+            if (!capture && !probe) continue;
             const auto arrived = r.latencyInfo.moduleInputArrivals.find(r.modules[i]);
             const std::int64_t arrival =
                 arrived == r.latencyInfo.moduleInputArrivals.end() ? 0 : arrived->second;
-            capture->latencyOffset = n.timelineShift + arrival;
-            r.captureTail = std::max(r.captureTail, capture->latencyOffset);
+            const std::int64_t offset = n.timelineShift + arrival;
+            (capture ? capture->latencyOffset : probe->latencyOffset) = offset;
+            r.captureTail = std::max(r.captureTail, offset);
         }
     }
     for (auto& curve : r.curves) curve->curve.cursor = 0;

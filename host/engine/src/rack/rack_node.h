@@ -133,7 +133,7 @@ struct RackNode {
     std::vector<double> modHeld;
     // Main-thread snapshot of prepared latencies for rack.get and the UI.
     RackLatencyInfo latencyInfo;
-    std::int64_t captureTail = 0;  // extra frames needed for an offline CaptureModule
+    std::int64_t captureTail = 0;  // extra frames that an offline listener needs
     // This block the modules were the other executor's: Mod Outs held their
     // last values and emitters send nothing.
     bool modStale = false;

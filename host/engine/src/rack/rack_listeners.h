@@ -46,6 +46,11 @@ class ProbeModule final : public rack::HostModule {
     }
     std::array<std::vector<float>, kProbeChannels> recorded;
     int width = 0;  // the most channels its input had
+    // timelineShift + upstream arrival at its input: what comes before is of before the window.
+    std::int64_t latencyOffset = 0;
+
+  private:
+    std::int64_t frames_ = 0;  // processed so far
 };
 
 // rack.capture's listener (never saved, in no catalog but a capture's): the

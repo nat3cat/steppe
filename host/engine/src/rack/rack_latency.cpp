@@ -88,7 +88,7 @@ std::vector<SignalEdge> signalEdges(const model::Session& session, const std::ve
             const auto& c = patch.cables[i];
             // Parameter modulation cables do not delay a module's signal path;
             // feedback classification already came from the full schedule graph.
-            if (c.param) continue;
+            if (c.param || c.own) continue;
             edges.push_back({c.from, c.output, c.to, c.index, schedule->feedback(i)});
         }
         return edges;

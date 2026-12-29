@@ -2244,6 +2244,53 @@ TEST_CASE("rack.get: brief uses prepared timing and full alone probes a cold plu
     f.app->stopEngine();
 }
 
+TEST_CASE("rack.get: a cable into a plug-in's parameter delays nothing, with an engine too") {
+    Fixture f;
+    f.run("rack.add");                                                               // mo_1 Out
+    f.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.gain"})");  // mo_2, fx_1
+    f.run("module.add", R"({"rack":"rk_1","type":"follower"})");                     // mo_3
+    f.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.gain"})");  // mo_4, fx_2
+    f.run("cable.add", R"({"from":"mo_2.out_l","to":"mo_3.in"})");
+    f.run("cable.add", R"({"from":"mo_3.envelope","to":"fx_2.gain","amount":0.5})");
+    f.run("cable.add", R"({"from":"mo_4.out_l","to":"mo_1.l"})");
+    auto tx = requireValue(f.app->beginTransaction(origin, "Latency"));
+    f.app->txn().modify<model::FxInstance>({model::Kind::Fx, 1}, [](auto& fx) {
+        fx.patch =
+            *json::parse(R"({"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}})");
+    });
+    REQUIRE(f.app->commitTransaction(tx));
+    const auto latency = [&] {
+        return f.run("rack.get", R"({"rack":"rk_1","detail":"full"})")["latency_samples"].asInt();
+    };
+    CHECK(latency() == 0);
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
+                               {.anticipative = false, .workers = 0}));
+    CHECK(latency() == 0);
+    f.app->stopEngine();
+}
+
+TEST_CASE("rack.probe: a port behind a plug-in with latency is measured from the same place") {
+    Fixture f;
+    f.run("track.add", R"({"name": "Synth"})");
+    f.run("rack.add", R"({"track": "tr_1"})");                                       // mo_1 Out
+    f.run("module.add", R"({"rack": "rk_1", "type": "notes"})");                     // mo_2
+    f.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.gain"})");  // mo_3, fx_1
+    f.run("cable.add", R"({"from":"mo_2.gate","to":"mo_3.in_l"})");
+    // The gate falls 48 samples before the window's end.
+    const char* args = R"({"rack": "rk_1", "seconds": 0.051, "ports": ["mo_3.out_l"],
+        "notes": "voice v; 1: C4:q", "from_beat": 0})";
+    f.run("tempo.set", R"({"points": [{"beat": 0, "bpm": 960}]})");
+    const json::Value prompt = f.run("rack.probe", args);
+    auto tx = requireValue(f.app->beginTransaction(origin, "Latency"));
+    f.app->txn().modify<model::FxInstance>({model::Kind::Fx, 1}, [](auto& fx) {
+        fx.patch =
+            *json::parse(R"({"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}})");
+    });
+    REQUIRE(f.app->commitTransaction(tx));
+    CHECK(json::writeCanonical(f.run("rack.probe", args)) == json::writeCanonical(prompt));
+}
+
 TEST_CASE("rack.get: a deferred structural edit cannot use the older prepared plan") {
     for (bool anticipative : {false, true}) {
         CAPTURE(anticipative);
