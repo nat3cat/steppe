@@ -317,7 +317,6 @@ TEST_CASE("levels: a take's effect starts every pass as it started the first" *
     struct Loop {
         double start, length;
     };
-    constexpr std::size_t kLatency = 64;
     const auto session = [&](std::string_view param, const Points& points, Late late, double rate) {
         model::Project project = model::Project::linear();
         project.playrate = {rate, false};
@@ -401,12 +400,12 @@ TEST_CASE("levels: a take's effect starts every pass as it started the first" *
                         for (std::size_t c = 0; c < 2; ++c)
                             for (const std::size_t k : {0u, 1u, 2u}) {
                                 CAPTURE(k);
-                                // Where it starts with the song, nothing makes up for its
-                                // latency. What waits comes to the start from before it, and
-                                // glides where the envelope has a step there.
-                                const std::size_t gap = k > 0 || start == 0   ? 0
-                                                        : late == Late::Waits ? std::size_t(kFade)
-                                                                              : kLatency;
+                                // What waits comes to the start from before it, and glides where
+                                // the envelope has a step there.
+                                const bool glides =
+                                    k == 0 && start > 0 &&
+                                    (late == Late::Waits || late == Late::WaitsAhead);
+                                const std::size_t gap = glides ? std::size_t(kFade) : 0;
                                 const std::size_t from = k * pass + gap;
                                 const std::vector<float> want(
                                     plain[c].begin() + std::ptrdiff_t(from), plain[c].end());
