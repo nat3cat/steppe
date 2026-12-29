@@ -1318,8 +1318,8 @@ TEST_CASE("readAudioHead reads a file's start as readAudio decodes it, and no fu
 namespace {}  // namespace
 
 TEST_CASE("inspect counts the frames of a compressed WAV as decoding it does") {
-    const fs::path dir = fs::temp_directory_path() / "supple-audio-coded";
-    fs::remove_all(dir);
+    const fs::path dir = fs::temp_directory_path() /
+                         ("supple-audio-coded-" + std::to_string(supple::test::processId()));
     fs::create_directories(dir);
     std::vector<std::uint8_t> data(72 * 50, 0);  // silence: every ADPCM block header is valid
     struct Coded {
@@ -1341,6 +1341,7 @@ TEST_CASE("inspect counts the frames of a compressed WAV as decoding it does") {
         CHECK(requireValue(inspect(path)).frames == c.frames);
         CHECK(requireValue(readAudio(path)).frames() == static_cast<std::size_t>(c.frames));
     }
+    fs::remove_all(dir);
 }
 
 namespace {

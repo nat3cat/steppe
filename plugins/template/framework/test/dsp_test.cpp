@@ -75,12 +75,18 @@ double aliasRatio(const std::vector<double>& x, size_t bin) {
 
 double db(double ratio) { return 20.0 * std::log10(std::max(ratio, 1e-300)); }
 
-std::filesystem::path scratchFolder(const char* name) {
-    const std::filesystem::path p = std::filesystem::temp_directory_path() /
-                                    ("supple-dsp-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())) / name;
-    std::filesystem::create_directories(p);
-    return p;
-}
+// A folder of its own, gone with the test.
+struct ScratchFolder {
+    std::filesystem::path path = std::filesystem::temp_directory_path() /
+                                 ("supple-dsp-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    ScratchFolder() { std::filesystem::create_directories(path); }
+    ~ScratchFolder() {
+        std::error_code ignored;
+        std::filesystem::remove_all(path, ignored);
+    }
+    ScratchFolder(const ScratchFolder&) = delete;
+    ScratchFolder& operator=(const ScratchFolder&) = delete;
+};
 
 }  // namespace
 
@@ -939,7 +945,8 @@ const unsigned char kRampFlac[] = {
 }  // namespace
 
 TEST(non_finite_samples_in_a_file_load_as_zero) {
-    const auto path = scratchFolder("nonfinite-file") / "float.wav";
+    const ScratchFolder folder;
+    const auto path = folder.path / "float.wav";
     AudioData input;
     input.sampleRate = kRate;
     input.channel = {{0.25f, std::numeric_limits<float>::infinity(),
@@ -951,7 +958,8 @@ TEST(non_finite_samples_in_a_file_load_as_zero) {
 }
 
 TEST(a_long_file_loads_only_as_far_as_asked) {
-    const auto path = scratchFolder("max-seconds") / "long.wav";
+    const ScratchFolder folder;
+    const auto path = folder.path / "long.wav";
     AudioData input;
     input.sampleRate = 1000.0;
     input.channel.assign(2, std::vector<float>(3000));
@@ -965,7 +973,7 @@ TEST(a_long_file_loads_only_as_far_as_asked) {
     CHECK(loadAudioFile(path.string(), start, nullptr, 60.0) && start.frames() == 3000);
     CHECK(loadAudioFile(path.string(), start, nullptr, -1.0) && start.frames() == 3000);
     // So is one that does not say how long it is, cut where asked.
-    const auto flac = scratchFolder("max-seconds") / "unknown.flac";
+    const auto flac = folder.path / "unknown.flac";
     std::vector<unsigned char> bytes(std::begin(kRampFlac), std::end(kRampFlac));
     bytes[21] &= 0xf0;
     std::fill(bytes.begin() + 22, bytes.begin() + 26, 0);
@@ -976,7 +984,8 @@ TEST(a_long_file_loads_only_as_far_as_asked) {
 }
 
 TEST(wav_aiff_and_flac_decode_and_wav_round_trips) {
-    const std::filesystem::path dir = scratchFolder("files");
+    const ScratchFolder folder;
+    const std::filesystem::path& dir = folder.path;
     AudioData a;
     a.sampleRate = 44100.0;
     a.channel = {std::vector<float>(1000), std::vector<float>(1000)};
@@ -1040,11 +1049,11 @@ TEST(wav_aiff_and_flac_decode_and_wav_round_trips) {
     CHECK(!loadAudioFile((dir / "nothing.wav").string(), none, &error) && !error.empty());
     std::ofstream((dir / "text.wav").string()) << "not audio";
     CHECK(!loadAudioFile((dir / "text.wav").string(), none, &error));
-    std::filesystem::remove_all(dir.parent_path());
 }
 
 TEST(wav_writer_rejects_invalid_audio_before_opening_the_file) {
-    const std::filesystem::path dir = scratchFolder("invalid-wav");
+    const ScratchFolder folder;
+    const std::filesystem::path& dir = folder.path;
     const std::string path = (dir / "keep.wav").string();
     std::ofstream(path) << "keep";
     AudioData a;
@@ -1064,7 +1073,6 @@ TEST(wav_writer_rejects_invalid_audio_before_opening_the_file) {
     std::string contents;
     std::ifstream(path) >> contents;
     CHECK(contents == "keep");
-    std::filesystem::remove_all(dir.parent_path());
 }
 
 #ifdef __linux__

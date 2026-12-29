@@ -39,13 +39,20 @@ audio::AudioData tone(std::size_t frames, double rate = 48000.0) {
     return a;
 }
 
-std::filesystem::path scratch(const char* name) {
-    auto dir = std::filesystem::temp_directory_path() /
-               ("supple-peaks-test-" + std::to_string(testProcessId())) / name;
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
-    return dir;
-}
+struct Scratch {
+    std::filesystem::path dir = std::filesystem::temp_directory_path() /
+                                ("supple-peaks-test-" + std::to_string(testProcessId()));
+    Scratch() {
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+    }
+    ~Scratch() {
+        std::error_code ignored;
+        std::filesystem::remove_all(dir, ignored);
+    }
+    Scratch(const Scratch&) = delete;
+    Scratch& operator=(const Scratch&) = delete;
+};
 
 }  // namespace
 
@@ -143,7 +150,8 @@ TEST_CASE("pyramids serialize exactly and reject foreign or truncated files") {
 }
 
 TEST_CASE("the peak service builds once off-thread, caches on disk and loads the cache") {
-    const auto dir = scratch("service");
+    const Scratch scratch;
+    const auto& dir = scratch.dir;
     const auto wav = dir / "tone.wav";
     REQUIRE(writeFileAtomic(wav, std::span<const std::uint8_t>(*audio::encodeWav(tone(48000)))));
     const std::string hash = "sha256:00ff00ff";
@@ -232,7 +240,6 @@ TEST_CASE("the peak service builds once off-thread, caches on disk and loads the
         service.reset();
         drain();
     }
-    std::filesystem::remove_all(dir.parent_path());
 }
 
 namespace {
@@ -260,7 +267,8 @@ std::vector<std::string> openFilesNamed([[maybe_unused]] const std::string& name
 // it there, which Windows refuses while the waveform worker has it open: a
 // hold makes the worker let go between two chunks and open nothing there.
 TEST_CASE("a hold makes the peak worker let go of the files under a folder until it ends") {
-    const auto dir = scratch("hold");
+    const Scratch scratch;
+    const auto& dir = scratch.dir;
     const auto media = dir / "media";
     std::filesystem::create_directories(media);
     const auto wav = media / "Vocal-1.wav";  // several 16384-frame chunks
@@ -371,7 +379,8 @@ TEST_CASE("peak cache rejects inconsistent metadata") {
 }
 
 TEST_CASE("peaks rebuild replaced files and retry after a missing file appears") {
-    const auto dir = scratch("revisions");
+    const Scratch scratch;
+    const auto& dir = scratch.dir;
     const auto wav = dir / "tone.wav";
     std::mutex mutex;
     std::condition_variable ready;
@@ -422,7 +431,6 @@ TEST_CASE("peaks rebuild replaced files and retry after a missing file appears")
     drain();
     REQUIRE(service.get("sha256:beef", lost));
     CHECK(service.get("sha256:beef", lost)->frames() == 12000);
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("a file that claims an impossible length gets the peaks of what it holds") {
