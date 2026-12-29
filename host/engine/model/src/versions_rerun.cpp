@@ -38,8 +38,8 @@ Result<VersionStore::Rerun> VersionStore::rerun(const Version& v, const Session&
     // A merge may have passed over a command for a copy that its target never had. Here it is.
     std::set<std::size_t> again;
     for (std::size_t k = 0; k < recorded.size(); ++k)
-        if (recorded[k].passed && std::ranges::any_of(idsIn(recorded[k].args), [&](Id id) {
-                return isAbsent(id) && entryInfo(state, named(id, remap)).exists;
+        if (recorded[k].passed && std::ranges::any_of(idsIn(recorded[k].args), [&](Id used) {
+                return isAbsent(used) && entryInfo(state, named(used, remap)).exists;
             }))
             again.insert(k);
     const auto passed = [&](std::size_t k) { return recorded[k].passed && !again.contains(k); };
@@ -67,18 +67,18 @@ Result<VersionStore::Rerun> VersionStore::rerun(const Version& v, const Session&
     };
     const auto lacking = [&](const Invocation& call) {
         std::string which;
-        for (const Id id : idsIn(call.args))
-            if (isAbsent(named(id, remap))) which += (which.empty() ? "" : ", ") + id.str();
+        for (const Id used : idsIn(call.args))
+            if (isAbsent(named(used, remap))) which += (which.empty() ? "" : ", ") + used.str();
         return Error("branch.replay", call.command + " uses " + which + std::string(kNotCopied));
     };
     // What was one transaction is one again: a batch may do in several commands what the rules
     // of the session allow only together. A step that was joined from several has several.
     StepNames called(v, before, state, id, there, remap);
-    const auto isGone = [&](Id id) {
-        const Id here = named(id, remap);
-        return (*less.dead)(id) &&
+    const auto isGone = [&](Id object) {
+        const Id here = named(object, remap);
+        return (*less.dead)(object) &&
                (isAbsent(here) || (!entryInfo(result.session, here).exists &&
-                                   std::ranges::find(v.created, id) == v.created.end()));
+                                   std::ranges::find(v.created, object) == v.created.end()));
     };
     // A command about what is gone is left out, and so is one about what that made.
     const auto leaveGone = [&](std::size_t k, bool alone) -> Status {
@@ -135,10 +135,10 @@ Result<VersionStore::Rerun> VersionStore::rerun(const Version& v, const Session&
             return !next.empty() && next.front().kind == kind;
         };
         txn.found = [&](const Created& created, Id here) { called.found(created, here); };
-        txn.namedLater = [&](Id there) {
+        txn.namedLater = [&](Id object) {
             return std::any_of(recorded.begin() + static_cast<std::ptrdiff_t>(invocations.size()),
                                recorded.end(),
-                               [&](const Invocation& i) { return names(i.args, there.str()); });
+                               [&](const Invocation& i) { return names(i.args, object.str()); });
         };
         auto next = run.replay(result.session, txn, id);
         if (!next && next.error().code == kTakeResult) {

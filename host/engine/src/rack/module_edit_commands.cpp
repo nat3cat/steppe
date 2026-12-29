@@ -549,9 +549,9 @@ Result<json::Value> moduleDuplicate(const ModuleDuplicate& a, Context& ctx) {
                 carrier && carried.insert(carrier).second) {
                 model::Envelope envelope = *carrier;
                 envelope.target.object = to->second;
-                const auto lane = std::ranges::find_if(
-                    s.envelopes, [&](const auto& e) { return e.value.get() == carrier; });
-                envelopes.push_back(t.create(std::move(envelope), (*lane).id).str());
+                const auto found = std::ranges::find_if(
+                    s.envelopes, [&](const auto& lane) { return lane.value.get() == carrier; });
+                envelopes.push_back(t.create(std::move(envelope), (*found).id).str());
             }
             cables.push_back(t.create(copy, cb.id).str());
         }
