@@ -3,10 +3,12 @@
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 #include <algorithm>
+#include <atomic>
 #include <limits>
 #include <map>
 #include "../../../../tests/file_platform.h"
 #include "engine_fixture.h"
+#include "engine_test_access.h"
 #include "midi/hardware_midi.h"
 #include "playback/playback_fixture.h"
 #include "rack/rack_node.h"
@@ -505,6 +507,69 @@ TEST_CASE("hardware MIDI: a stop ends what a rack's Note Out holds, on every por
             CHECK(events(backend, 0x94).size() == 1);
             engine.stop();
         }
+}
+
+TEST_CASE("hardware MIDI: what a rack's Note Out lets go of while the renderer finds its place") {
+    // The callback goes on meanwhile, and nothing of the rack is heard until then. A port that
+    // doesn't reset has no other end of the note.
+    Session base(model::Tap::PreFx, false, false);
+    model::EditTxn edit(base.value, 2);
+    const auto rack = edit.create(model::Rack{base.track, "Hardware rack"});
+    auto module = [&](std::string_view type) {
+        model::RackModule m;
+        m.rack = rack;
+        m.type = std::string(type);
+        m.version = "1.0.0";
+        return edit.create(m);
+    };
+    const auto notes = module(model::kNotesModule), out = module(model::kNotesOutModule);
+    edit.modify<model::RackModule>(out, [](auto& m) { m.params["channel"] = 3; });
+    for (const auto* port : {"pitch", "gate", "velocity"})
+        edit.create(model::Cable{{notes, port}, {out, port}, std::nullopt, ""});
+    edit.modify<model::Route>(base.route, [&](auto& r) {
+        r.from = {};
+        r.from.module = out;
+    });
+    // Armed, it runs in the callback.
+    edit.modify<model::Track>(base.track, [](auto& t) { t.record.armed = true; });
+    const auto s = requireValue(edit.commit());
+    // The renderer asks it until the engine is gone.
+    struct Between {
+        DummyBackend* device = nullptr;
+        std::atomic<bool> armed{false};
+        std::atomic<bool> done{false};
+    } between;
+    auto pool = makePool();
+    MediaCache media;
+    DummyBackend backend({.midiOutputPorts = {"Synth"}});
+    Engine engine(pool, media,
+                  {.anticipative = true, .renderBlock = 64, .renderAheadMs = 10, .workers = 0});
+    between.device = &backend;
+    using PassStep = EngineTestAccess::PassStep;
+    EngineTestAccess::whileItMoves(
+        engine,
+        [](void* context, PassStep at) {
+            auto& b = *static_cast<Between*>(context);
+            if (at != PassStep::Placed || !b.armed.load() || b.done.load()) return;
+            b.device->run(10);
+            b.done.store(true);
+            b.done.notify_one();
+        },
+        nullptr, &between);
+    REQUIRE(engine.start(backend, {.blockSize = 64, .midiOutputs = true}));
+    engine.setMidiPreferences({}, outputSettings(0, true, false));
+    REQUIRE(engine.load(s));
+    engine.play();
+    run(engine, backend, true, 10);
+    REQUIRE(events(backend, 0x94).size() == 1);
+    REQUIRE(events(backend, 0x84).empty());
+    between.armed = true;
+    engine.pause();
+    between.done.wait(false);
+    run(engine, backend, true, 100);
+    CHECK(events(backend, 0x84).size() == 1);
+    CHECK(events(backend, 0x94).size() == 1);
+    engine.stop();
 }
 
 TEST_CASE("hardware MIDI: route and source mute automation follow compensated MIDI time") {

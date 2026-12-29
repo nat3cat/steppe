@@ -611,7 +611,8 @@ void HardwareMidiRuntime::collectRoute(Plan& plan, HardwareRoute& route, std::si
                                        bool playing) SUPPLE_RT {
     RouteState& state = routes_[slot];
     Node& source = plan.nodes[route.source];
-    if (plan.waitsForPlace(source)) return;
+    const bool waits = plan.waitsForPlace(source);
+    if (waits && !state.started) return;
     const auto* rack = source.rack && route.rackNotes >= 0
                            ? &source.rack->notesOut[static_cast<std::size_t>(route.rackNotes)]
                            : nullptr;
@@ -619,7 +620,7 @@ void HardwareMidiRuntime::collectRoute(Plan& plan, HardwareRoute& route, std::si
     const auto& stream = before ? source.midiPreFx : source.midiPostFx;
     const auto& origins = before ? source.midiPreTimeline : source.midiPostTimeline;
     if (!state.started) startSounding(state, route, source, playing);
-    if (playing && !state.settled) endStrayNotes(slot, route, stream, origins, offset);
+    if (playing && !state.settled && !waits) endStrayNotes(slot, route, stream, origins, offset);
 
     const auto silentAt = [&](std::int64_t at) SUPPLE_RT {
         bool silent = route.muteCurve.active() ? route.muteCurve.at(at) >= .5 : route.mute;
@@ -672,6 +673,24 @@ void HardwareMidiRuntime::collectRoute(Plan& plan, HardwareRoute& route, std::si
         state.values.hear(event.bytes, song);
         if (state.started && !state.muted) schedule(slot, event, route.delay, offset, song);
     };
+
+    if (waits) {
+        // Nothing of it is heard before it is at its place, but what it lets go of on the way there
+        // would hang at a port that does not reset: only the song's notes are ended from there.
+        if (rack && (playing || !state.reset))
+            for (std::size_t i = 0; i < rack->count; ++i) {
+                const auto& e = rack->events[i].midi;
+                if ((e.status & 0xf0) == 0x80)
+                    play(convert(e.frame, {e.status, e.data1, e.data2}, state.key.from), false, -1);
+            }
+        if (!rack)
+            for (std::size_t i = 0; i < stream.size(); ++i)
+                if (const auto& e = stream[i]; e.kind == host::Event::Kind::NoteOff &&
+                                               e.time < frames && !streamHolds(e) &&
+                                               (i >= origins.size() || origins[i] == 0))
+                    play(convert(e, state.key.from), false, e.noteId);
+        return;
+    }
 
     const auto hearPast = [&](const StreamPast& past, std::uint32_t f) SUPPLE_RT {
         for (const auto& h : past.held)
