@@ -558,6 +558,23 @@ TEST_CASE("a setting turned off after Save as default stays off in the project")
     CHECK_FALSE(f.at<ui::Checkbox>("render.limit.on").checked());
 }
 
+TEST_CASE("a default that somebody else saves changes nothing under the open dialog") {
+    Branched f;
+    if (!f.ok) return;
+    f.open(From::Master);
+    CHECK_FALSE(f.at<ui::Checkbox>("render.limit.on").checked());
+    f.exec("render.preset.save", R"({"default":true,"settings":{"limit_true_peak_db":-1,
+        "metadata":{"title":"Demo"},"channels":1,"tail_s":4}})");
+    f.render->addToQueue();
+    CHECK(f.render->refusal().empty());
+    REQUIRE(f.app->renders().queue().size() == 1);
+    const json::Value args = f.app->renders().queue()[0].args;
+    CHECK(f.textOf(args, "limit_true_peak_db") == "null");
+    CHECK(f.textOf(args, "metadata") == "{}");
+    CHECK(f.textOf(args, "channels") == "2");
+    CHECK(f.textOf(args, "tail_s") != "4");
+}
+
 TEST_CASE("a version whose branch is deleted keeps the branch's name, and one can start from it") {
     for (const bool merged : {false, true}) {
         CAPTURE(merged);

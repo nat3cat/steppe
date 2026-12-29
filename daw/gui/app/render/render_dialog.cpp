@@ -263,9 +263,16 @@ json::Value RenderDialog::renderArguments() const {
     // What is left out the engine takes from the settings of the version that it renders. Those
     // are others than the dialog's in another version, and once a member was taken out here.
     const auto say = [&](const char* member, json::Value value) {
-        if (!args.find(member) && (!version_.isHead() || settings_.owns(member)))
+        if (!args.find(member) &&
+            (!version_.isHead() || settings_.owns(member) || settings_.defaults().find(member)))
             args[member] = std::move(value);
     };
+    // Nor may a default that was saved elsewhere since say otherwise than the page does.
+    if (settings_.defaults().isObject())
+        for (const auto& [member, value] : settings_.defaults().asObject())
+            if (const json::Value* here = settings_.effective().find(member);
+                here && *here != value && !args.find(member))
+                args[member] = *here;
     const auto ticks = [&](json::Value& in, const char* member, Ticks of) {
         in.asObject().erase(member);
         if (json::Value ticked = version_.ticked(of); !ticked.isNull())
@@ -731,14 +738,15 @@ void RenderDialog::openResultMenu(std::size_t index, const ui::Rect& anchor) {
     const std::filesystem::path folder =
         std::filesystem::path(json::text(file, "path")).parent_path();
     const std::int64_t version = json::integer(file, "version");
-    root_.openMenu(
-        "render.result.menu",
-        {{.label = "Open folder", .run = [this, folder] { dialogs_.reveal(folder); }},
-         {.label = "Add to project", .run = [this, file] { addResult(file); }},
-         {.label = "Branch from this version",
-          .run = [this, version] { branchFrom(version); },
-          .enabled = version > 0 && app_.versions().version(static_cast<std::uint64_t>(version))}},
-        anchor);
+    const auto* kept =
+        version > 0 ? app_.versions().version(static_cast<std::uint64_t>(version)) : nullptr;
+    root_.openMenu("render.result.menu",
+                   {{.label = "Open folder", .run = [this, folder] { dialogs_.reveal(folder); }},
+                    {.label = "Add to project", .run = [this, file] { addResult(file); }},
+                    {.label = "Branch from this version",
+                     .run = [this, version] { branchFrom(version); },
+                     .enabled = kept && !kept->replaced}},
+                   anchor);
 }
 
 void RenderDialog::addResult(const json::Value& file) {

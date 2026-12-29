@@ -46,6 +46,8 @@ class RenderSettings {
     const json::Value& effective() const { return all_; }
     json::Value project() const;
     bool owns(const std::string& member) const { return owned_.contains(member); }
+    // The user's defaults, by member, as they were last read; null without any.
+    const json::Value& defaults() const { return default_; }
     // The value is the user's default, not the project's: drawn quiet.
     bool fromDefault(const std::string& member) const;
     // The rate that the project or the user's default sets; none: the project's own.
