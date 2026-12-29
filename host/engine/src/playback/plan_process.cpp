@@ -137,6 +137,14 @@ void addEdge(Plan& p, Edge& e, Stereo& into, SongClock song, std::uint32_t n) SU
     float* const outR = into.r.data();
     RestartTail& stepL = e.restartTails[0];
     RestartTail& stepR = e.restartTails[1];
+    if (e.stage >= 0) {
+        LevelMark mark;
+        e.addTo(mark);
+        mark.add(e.autoMute.mark()).add(e.muted ? 1. : 0.);
+        if (const auto was = std::exchange(e.keyMark, mark.value()); was && was != mark.value())
+            for (RestartTail& tail : e.restartTails)
+                if (!tail.restarts) tail.restart(p.rate, true, tail.again);
+    }
     const bool steps = stepL.running() || stepR.running();
     const CutWindow* const window = p.split && e.frontier ? p.cutAhead : p.cut;
     const CutWindow* cut = e.cutsHere ? window : nullptr;
@@ -228,6 +236,16 @@ void stripFader(Node& node, SongClock song, std::uint32_t n, std::uint32_t smoot
     const bool automated = volumeCurve || node.vcas.automated() || panCurve ||
                            node.extraPanCurve() || !node.mixMods.empty();
     const bool keyed = node.postKeyed || node.postLinked;
+    LevelMark mark;
+    mark.add(node.volumeDb).add(node.autoVolume.mark(volumeCurve));
+    mark.add(node.pan).add(node.autoPan.mark(panCurve)).add(node.panSettings);
+    mark.add(node.autoWidth.mark(!node.holdWidth)).add(node.autoPanLeft.mark(!node.holdPanLeft));
+    mark.add(node.autoPanRight.mark(!node.holdPanRight));
+    mark.add(node.autoPanBoost.mark(!node.holdPanBoost));
+    node.vcas.addTo(mark);
+    for (const int mod : {node.modVolume, node.modPan, node.modWidth}) mark.add(node.modSet(mod));
+    node.fader.follow(mark, smooth);
+    node.keyFader.follow(mark, smooth);
     const auto update = [&](std::uint32_t i) {
         double db = volumeCurve ? node.autoVolume.at(song, i) : node.volumeDb;
         // Modulation adds after automation; the sum stays in range.
@@ -330,6 +348,15 @@ void sendFader(Node& node, Edge& e, SongClock song, std::uint32_t n,
                            (post && (stripVolumeCurve || e.vcas.automated())) ||
                            (e.followPan && stripPanCurve) || e.extraPanCurve() ||
                            ((post || e.followPan) && !node.mixMods.empty());
+    LevelMark mark;
+    e.addTo(mark);
+    mark.add(node.modSet(e.modVolume)).add(node.modSet(modPan)).add(node.modSet(modWidth));
+    if (post) {
+        mark.add(node.volumeDb).add(e.stripVolume.mark(stripVolumeCurve));
+        mark.add(node.modSet(node.modVolume));
+        e.vcas.addTo(mark);
+    }
+    e.fader.follow(mark, smooth);
     const auto update = [&](std::uint32_t i) {
         double sourceDb = stripVolumeCurve ? e.stripVolume.at(song, i) : node.volumeDb;
         bool sourceMute = e.stripMute.active() ? e.stripMute.at(song, i) >= .5 : node.mute;
@@ -400,6 +427,9 @@ void sendLinks(Node& node, Edge& e, SongClock song, std::uint32_t n,
                std::uint32_t smooth) SUPPLE_RT {
     const bool volumeCurve = e.volumeCurve();
     const bool automated = volumeCurve || e.modVolume >= 0;
+    LevelMark mark;
+    mark.add(e.volumeDb).add(e.autoVolume.mark(volumeCurve)).add(node.modSet(e.modVolume));
+    e.linkFader.follow(mark, smooth);
     const auto update = [&](std::uint32_t i) SUPPLE_RT {
         double db = volumeCurve ? e.autoVolume.at(song, i) : e.volumeDb;
         if (e.modVolume >= 0 && db > model::kSilenceDb)
@@ -427,7 +457,12 @@ void fillMixMods(Plan& p, Node& node, std::int64_t grid, std::uint32_t n,
     const auto phase = static_cast<std::uint32_t>(
         ((grid % kAutomationStep + origin % kAutomationStep) % kAutomationStep + kAutomationStep) %
         kAutomationStep);
-    for (Node::MixMod& mm : node.mixMods)
+    for (Node::MixMod& mm : node.mixMods) {
+        mm.set = {};
+        for (const std::uint32_t mi : mm.routes) {
+            const ModEdge& me = p.modEdges[mi];
+            if (me.enabled) mm.set.add(std::uint64_t{me.route.n}).add(me.depth);
+        }
         for (std::uint32_t i = 0; i < n; ++i) {
             const std::uint32_t k = (phase + i) % kAutomationStep;
             if (k == 0) {
@@ -443,6 +478,7 @@ void fillMixMods(Plan& p, Node& node, std::int64_t grid, std::uint32_t n,
             }
             mm.offsets[i] = mm.prev + (mm.next - mm.prev) * double(k) / double(kAutomationStep);
         }
+    }
     for (const Node::MixMod& mm : node.mixMods)
         if (mm.telemetry >= 0 && n > 0)
             p.modOffsets[static_cast<std::size_t>(mm.telemetry)].store(mm.offsets[n - 1],

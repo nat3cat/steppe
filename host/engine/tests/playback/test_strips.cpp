@@ -396,9 +396,12 @@ TEST_CASE("Console 9: envelope activation and reversed mode fades preserve contr
     envelope(automation, source(ramp).id, "volume", -12, -12);
     const auto automated = requireValue(automation.commit());
     auto controlled = plan(automated, pool);
+    const float faded = source(ramp).post.l[63];
     carryMix(ramp, controlled, NodeClass::All);
-    const auto samples = run(controlled, .25f, 64, 64);
-    CHECK(static_cast<double>(samples[0]) ==
+    // It begins to be followed where the fader was, and is caught up with in 10 ms.
+    const auto samples = run(controlled, .25f, 64, 640);
+    CHECK(std::abs(samples[0] - faded) < 1e-3f);
+    CHECK(static_cast<double>(samples[480]) ==
           doctest::Approx(.25 * std::pow(10.0, -12.0 / 20)).epsilon(1e-6));
     CHECK(source(controlled).fader.gain.left == 0);
 

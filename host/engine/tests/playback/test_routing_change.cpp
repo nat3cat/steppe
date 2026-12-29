@@ -82,6 +82,13 @@ const Edit kEdits[] = {
      {{"route.remove", R"({"route": "sd_1"})"}},
      2,
      1},
+    {"the level of a key whose pan is drawn",
+     {{"fx.add", R"({"track": "tr_2", "plugin": "Test Key Mix"})"},
+      {"route.add", R"({"from": "tr_1", "fx": "fx_1"})"},
+      {"env.add", R"({"route": "sd_1", "param": "pan", "points": [{"beat": 0, "value": 0}]})"}},
+     {{"route.set", R"({"route": "sd_1", "volume_db": -6})"}},
+     2,
+     1 + kHalf},
     {"one of two keys removed",
      {{"fx.add", R"({"track": "tr_2", "plugin": "Test Key Mix"})"},
       {"route.add", R"({"from": "tr_1", "fx": "fx_1"})"},
@@ -239,6 +246,66 @@ TEST_CASE("an edit of the ways a sound takes makes no step" * doctest::descripti
             }
 }
 
+TEST_CASE("a lane that comes or goes makes no step" * doctest::description("rt")) {
+    const char* const down = R"({"track": "tr_1", "volume_db": -6})";
+    const char* const lane =
+        R"({"track": "tr_1", "param": "volume", "points": [{"beat": 0, "value": -6}]})";
+    const char* const pan =
+        R"({"track": "tr_1", "param": "pan", "points": [{"beat": 0, "value": 0}]})";
+    const Edit edits[] = {
+        {"a lane at another level than the fader", {}, {{"env.add", lane}}, 1, kHalf},
+        {"its end", {{"env.add", lane}}, {{"env.remove", R"({"env": "en_1"})"}}, kHalf, 1},
+        // The fader is still on its way when the lane takes it.
+        {"a fader and at once its lane", {}, {{"track.set", down}, {"env.add", lane}}, 1, kHalf},
+        {"a lane of the mute",
+         {},
+         {{"env.add",
+           R"({"track": "tr_1", "param": "mute", "points": [{"beat": 0, "value": 1}]})"}},
+         1,
+         0},
+        {"a lane of a send",
+         {{"route.add", R"({"from": "tr_1", "to": "tr_2"})"}},
+         {{"env.add",
+           R"({"route": "sd_1", "param": "volume", "points": [{"beat": 0, "value": -6}]})"}},
+         2,
+         1 + kHalf},
+        {"other values in a lane",
+         {{"env.add", R"({"track": "tr_1", "param": "volume", "points": [
+             {"beat": 0, "value": -6}, {"beat": 9, "value": -6}]})"}},
+         {{"env.points.set", R"({"env": "en_1", "points": [
+             {"beat": 0, "value": 0}, {"beat": 9, "value": 0}]})"}},
+         kHalf,
+         1},
+        {"the fader of a track whose pan is drawn",
+         {{"env.add", pan}},
+         {{"track.set", down}},
+         1,
+         kHalf},
+        {"a send whose pan is drawn",
+         {{"route.add", R"({"from": "tr_1", "to": "tr_2"})"},
+          {"env.add", R"({"route": "sd_1", "param": "pan", "points": [{"beat": 0, "value": 0}]})"}},
+         {{"route.set", R"({"route": "sd_1", "volume_db": -6})"}},
+         2,
+         1 + kHalf},
+    };
+    for (const EngineOptions& options : kExecutors)
+        for (const Edit& edit : edits) {
+            INFO(std::string(edit.name)
+                 << ", anticipative " << options.anticipative << ", workers " << options.workers);
+            const auto out = heard(options, edit.before, edit.edit);
+            const auto off = [&](std::int64_t i, double times) {
+                return std::fabs(double(out.at(std::size_t(i))) -
+                                 times * wave(double(i) / kSecond));
+            };
+            CHECK(off(kSecond - 1, edit.from) < 1e-3);
+            CHECK(off(kSecond * 3 / 2 - 1, edit.to) < 1e-3);
+            float step = 0;
+            for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                step = std::max(step, std::fabs(out[i] - out[i - 1]));
+            CHECK(step < 0.5 * 1.6 / 480);  // 10 ms
+        }
+}
+
 TEST_CASE("an edit of ways that nothing takes is not heard" * doctest::description("rt")) {
     // tr_2, tr_3 and what is made here are silent, and an effect at 0 dB changes nothing.
     const Edit edits[] = {
@@ -297,6 +364,22 @@ TEST_CASE("an edit of ways that nothing takes is not heard" * doctest::descripti
             REQUIRE(plain.size() == edited.size());
             CHECK((plain == edited));  // too long to print
         }
+}
+
+TEST_CASE("an edit elsewhere on a lane is not heard" * doctest::description("rt")) {
+    const Steps drawn = {{"route.add", R"({"from": "tr_1", "to": "tr_2"})"},
+                         {"env.add", R"({"track": "tr_1", "param": "volume", "points": [
+                             {"beat": 0, "value": -40}, {"beat": 5, "value": 0}]})"},
+                         {"env.add", R"({"route": "sd_1", "param": "pan", "points": [
+                             {"beat": 0, "value": -100}, {"beat": 5, "value": 100}]})"}};
+    const Steps edit = {{"env.points.set", R"({"env": "en_1", "points": [
+                             {"beat": 0, "value": -40}, {"beat": 5, "value": 0},
+                             {"beat": 7, "value": -9}]})"},
+                        {"env.points.set", R"({"env": "en_2", "points": [
+                             {"beat": 0, "value": -100}, {"beat": 5, "value": 100},
+                             {"beat": 7, "value": 0}]})"}};
+    for (const EngineOptions& options : kExecutors)
+        CHECK(heard(options, drawn, edit) == heard(options, drawn, {}));
 }
 
 TEST_CASE("an effect with latency comes and goes without a step" * doctest::description("rt")) {

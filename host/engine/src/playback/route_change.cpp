@@ -166,6 +166,7 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass)
                 edge.tails[c].changeClock(frames);
         }
         edge.restartTails = was.restartTails;
+        edge.keyMark = was.keyMark;
         const bool longer = edge.delay.length != was.delay.length;
         const std::int64_t silent = carryWaiting(edge.delay, was.delay);
         edge.preserveDelayOnLocate = true;

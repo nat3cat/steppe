@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <type_traits>
+#include "playback/level_mark.h"
 #include "playback/pan.h"
 #include "supple/console/console9.h"
 #include "supple/console/everyconsole.h"
@@ -38,9 +39,14 @@ struct FaderControl {
     ControlRamp gain, gate;
     ControlRamp pan[4];  // ll, rl, lr, rr
     bool valid = false;
-    // Automation is followed to the sample, but where the song jumped while this is heard it is
-    // caught up with: how many frames are left for that.
+    // Automation is followed to the sample, but where the song jumped while this is heard, or where
+    // someone set what it follows, it is caught up with: how many frames are left for that.
     std::uint32_t catchUp = 0;
+    std::uint64_t mark = 0;  // LevelMark, of the last block
+    void follow(const LevelMark& now, std::uint32_t frames) SUPPLE_RT {
+        if (now.value() != mark && valid) catchUp = frames;
+        mark = now.value();
+    }
     void set(double g, const PanMatrix& m, bool muted, bool automated,
              std::uint32_t frames) SUPPLE_RT {
         const double c[4] = {m.ll, m.rl, m.lr, m.rr};

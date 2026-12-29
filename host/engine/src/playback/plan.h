@@ -99,11 +99,13 @@ struct Edge {
     VcaControls vcas;
     Automation stripWidth, stripPanLeft, stripPanRight, stripPanBoost;
     Automation stripVolume, stripPan, stripMute;  // private copies: source-owned
+    static constexpr Automation Edge::* kCurves[] = {
+        &Edge::autoVolume, &Edge::autoPan,      &Edge::autoMute,      &Edge::stripVolume,
+        &Edge::stripWidth, &Edge::stripPanLeft, &Edge::stripPanRight, &Edge::stripPanBoost,
+        &Edge::stripPan,   &Edge::stripMute};
     template <class F>
     void eachCurve(F&& f) SUPPLE_RT {
-        for (Automation* a : {&autoVolume, &autoPan, &autoMute, &stripVolume, &stripWidth,
-                              &stripPanLeft, &stripPanRight, &stripPanBoost, &stripPan, &stripMute})
-            f(*a);
+        for (const auto curve : kCurves) f(this->*curve);
     }
     bool encode = false, followPan = true, muted = false;
     // A write pass holds the route's or its source strip's level or pan at
@@ -120,6 +122,14 @@ struct Edge {
                (followPan && ((stripWidth.active() && !holdStripWidth) ||
                               (stripPanLeft.active() && !holdStripPanLeft) ||
                               (stripPanRight.active() && !holdStripPanRight)));
+    }
+    void addTo(LevelMark& mark) const SUPPLE_RT {
+        mark.add(volumeDb).add(autoVolume.mark(volumeCurve()));
+        mark.add(pan).add(autoPan.mark(panCurve())).add(source);
+        mark.add(stripPanBoost.mark(!holdStripPanBoost));
+        if (!followPan) return;
+        mark.add(stripPan.mark(stripPanCurve())).add(stripWidth.mark(!holdStripWidth));
+        mark.add(stripPanLeft.mark(!holdStripPanLeft)).add(stripPanRight.mark(!holdStripPanRight));
     }
     ConsoleEncode encoder;
     FaderControl fader;
@@ -138,6 +148,8 @@ struct Edge {
     // Where a new plan or a restart changes what the edge brings, the step is
     // taken off here (carryMix, smoothRestart).
     std::array<RestartTail, 2> restartTails{};
+    // LevelMark of a key route, whose level has no ramp of its own; 0: it has not played.
+    std::uint64_t keyMark = 0;
     bool goesOn = false;  // adoption: the new plan has it too
     // Channel pairs that touch a strip's auxiliary channels (0-based channels:
     // 0/1 the main pair): linear, at the route's level, mute and polarity, but
@@ -316,6 +328,7 @@ struct Node {
         // delivers each value one interval early (`before` less 32), so the
         // end is known when the interval plays.
         double prev = 0, next = 0;
+        LevelMark set;                  // its routes and their depths
         bool preserveOnLocate = false;  // a swap just carried it
         std::vector<double> offsets;    // this block's, per frame
         int telemetry = -1;             // its Plan::modOffsets slot
@@ -324,6 +337,9 @@ struct Node {
     int modVolume = -1, modPan = -1, modWidth = -1;
     double modOffset(int mod, std::uint32_t i) const SUPPLE_RT {
         return mod < 0 ? 0.0 : mixMods[static_cast<std::size_t>(mod)].offsets[i];
+    }
+    std::uint64_t modSet(int mod) const SUPPLE_RT {
+        return mod < 0 ? 0 : mixMods[static_cast<std::size_t>(mod)].set.value();
     }
     std::vector<Stage> chain;
     // Input FX (a channel's input_chain): they process its record input, which
@@ -476,11 +492,12 @@ struct Node {
     bool live = false;
     Automation autoVolume, autoPan, autoMute;
     Automation autoWidth, autoPanLeft, autoPanRight, autoPanBoost;
+    static constexpr Automation Node::* kCurves[] = {
+        &Node::autoVolume,   &Node::autoPan,      &Node::autoWidth, &Node::autoPanLeft,
+        &Node::autoPanRight, &Node::autoPanBoost, &Node::autoMute};
     template <class F>
     void eachCurve(F&& f) SUPPLE_RT {
-        for (Automation* a : {&autoVolume, &autoPan, &autoWidth, &autoPanLeft, &autoPanRight,
-                              &autoPanBoost, &autoMute})
-            f(*a);
+        for (const auto curve : kCurves) f(this->*curve);
     }
     bool holdWidth = false, holdPanLeft = false, holdPanRight = false, holdPanBoost = false;
     bool extraPanCurve() const SUPPLE_RT {

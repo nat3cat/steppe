@@ -682,6 +682,13 @@ void carryModulation(Plan& to, Node& n, Plan& from, Node& old) SUPPLE_RT {
             }
 }
 
+// The curves of a strip or of an edge, each from its own in the plan before.
+template <class T>
+void carryCurves(T& now, const T& was) SUPPLE_RT {
+    for (const auto curve : T::kCurves) (now.*curve).carry(was.*curve);
+    now.vcas.carry(was.vcas);
+}
+
 // The strip's own state: faders, polarity and mono, and the console's.
 void carryStrip(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_RT {
     if (n.type != old.type) return;
@@ -691,11 +698,13 @@ void carryStrip(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_RT 
     n.keyEncoder.carry(old.keyEncoder, to.smoothFrames);
     n.keyFader = old.keyFader;
     n.decoder.carry(old.decoder, to.smoothFrames);
+    carryCurves(n, old);
     for (std::size_t ei : n.out)
         for (std::size_t oi : old.out) {
             Edge& e = to.edges[ei];
             const Edge& oe = from.edges[oi];
             if (e.route == oe.route && e.tap == oe.tap) {
+                carryCurves(e, oe);
                 e.linkFader = oe.linkFader;
                 if (e.encode != oe.encode) break;  // the other never ran
                 e.fader = oe.fader;

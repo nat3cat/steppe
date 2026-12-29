@@ -206,6 +206,11 @@ step to its first sample taken off, over the same time (`carryInEdges`, `carryCh
 of the old plan runs on for it. A signal that is as it was stays so to the bit: a silent track, or an effect that
 changes nothing, comes and goes unheard. A start, a seek and an offline render have none of this.
 
+**A level that someone sets glides there in 10 ms**, also while an envelope or a modulation plays on the same strip or
+send: by its control, by the points of its envelope, by a VCA, or by the depth of what modulates it (`LevelMark`). The
+key of an effect takes 3 ms. What the song has drawn is followed to the sample, and an edit elsewhere on the curve
+isn't heard.
+
 **An effect with latency moves the song.** Everything is heard later by it from then on, or earlier. A track whose
 items are read ahead repeats that much of the song, or skips it. What goes through a delay that is longer now, and
 the new effect itself, if it isn't a take's, is silent until that has filled; a shorter one skips what it no longer

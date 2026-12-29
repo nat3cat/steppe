@@ -418,6 +418,9 @@ void sendOut(const Plan& p, const Node& n, Edge& e, SongClock song,
              std::uint32_t frames) SUPPLE_RT {
     const Stereo& out = n.rackOuts[static_cast<std::size_t>(e.rackOut)];
     const bool volumeCurve = e.volumeCurve(), modulated = e.modVolume >= 0;
+    LevelMark mark;
+    mark.add(e.volumeDb).add(e.autoVolume.mark(volumeCurve)).add(n.modSet(e.modVolume));
+    e.fader.follow(mark, p.smoothFrames);
     for (std::uint32_t i = 0; i < frames; ++i) {
         bool homeMute = e.stripMute.active() ? e.stripMute.at(song, i) >= .5 : e.homeMute;
         double unused = 0;

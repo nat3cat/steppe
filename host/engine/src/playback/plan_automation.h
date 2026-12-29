@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "playback/level_mark.h"
 #include "playback/loop_fold.h"
 #include "playback/plan_signal.h"
 #include "playrate/playrate_timeline.h"
@@ -49,6 +50,20 @@ struct Curve {
     };
     std::vector<Pt> points;
     std::vector<Anchors> originals;
+    std::uint64_t mark = 0;  // tells it from a curve that is drawn otherwise (LevelMark)
+
+    // Whether the segment from point `i` runs as the one of `other` from its point `k`.
+    bool drawnAlike(std::size_t i, const Curve& other, std::size_t k) const SUPPLE_RT {
+        const auto same = [](const Pt& a, const Pt& b) SUPPLE_RT {
+            return a.sample == b.sample && a.value == b.value && a.shape == b.shape &&
+                   a.tension == b.tension;
+        };
+        const Pt &a = points[i], &b = other.points[k];
+        if (!same(a, b) || !a.original != !b.original) return false;
+        if (!a.original) return true;
+        const Anchors &x = originals[a.original - 1], &y = other.originals[b.original - 1];
+        return same(x.from, y.from) && same(x.to, y.to);
+    }
 
     // `anchor` places a point of the envelope as it did those in `points`.
     template <class Anchor>
@@ -126,10 +141,22 @@ struct Automation {
     std::int64_t deviceShift = 0;
     // Where, as it is drawn, it is first heard: before, it has the value there.
     std::int64_t begins = std::numeric_limits<std::int64_t>::min();
+    std::uint64_t carried = 0;  // the mark that it goes on with (carry)
     Automation() = default;
     explicit Automation(Curve made) { draw(std::move(made)); }
     void draw(Curve made) {
         made.settle();
+        LevelMark mark;
+        const auto add = [&mark](const Curve::Pt& pt) {
+            mark.add(static_cast<std::uint64_t>(pt.sample)).add(pt.value).add(pt.tension);
+            mark.add((std::uint64_t{pt.original} << 8) | static_cast<std::uint64_t>(pt.shape));
+        };
+        for (const Curve::Pt& pt : made.points) add(pt);
+        for (const Curve::Anchors& whole : made.originals) {
+            add(whole.from);
+            add(whole.to);
+        }
+        made.mark = mark.value();
         curve = made.points.empty() ? nullptr : std::make_shared<const Curve>(std::move(made));
         cursor = 0;
     }
@@ -137,6 +164,31 @@ struct Automation {
     std::span<const Curve::Pt> points() const {
         return active() ? std::span<const Curve::Pt>(curve.get()->points)
                         : std::span<const Curve::Pt>();
+    }
+    // For a LevelMark: 0 where it is not what is `played`.
+    std::uint64_t mark(bool played = true) const SUPPLE_RT {
+        if (!played || !active()) return 0;
+        if (carried) return carried;
+        LevelMark mark;
+        mark.add(curve.get()->mark).add(static_cast<std::uint64_t>(deviceShift));
+        return mark.add(static_cast<std::uint64_t>(begins)).value();
+    }
+    // It goes on from another plan's. Where that has read it last it is drawn the same: what an
+    // edit did elsewhere on it is no other level here.
+    void carry(const Automation& was) SUPPLE_RT {
+        if (!active() || !was.active() || deviceShift != was.deviceShift || begins != was.begins)
+            return;
+        const auto now = points(), before = was.points();
+        const auto at = static_cast<std::size_t>(
+            std::lower_bound(now.begin(), now.end(), before[was.cursor].sample,
+                             [](const Curve::Pt& pt, std::int64_t x) { return pt.sample < x; }) -
+            now.begin());
+        const auto alike = [&](std::size_t next) SUPPLE_RT {
+            const std::size_t i = at + next, k = was.cursor + next;
+            if (i >= now.size() || k >= before.size()) return i >= now.size() && k >= before.size();
+            return curve.get()->drawnAlike(i, *was.curve.get(), k);
+        };
+        if ((at == 0) == (was.cursor == 0) && alike(0) && alike(1)) carried = was.mark();
     }
     std::int64_t sampleOf(const Curve::Pt& pt) const { return pt.sample + deviceShift; }
     void shift(std::int64_t by) { deviceShift += by; }
@@ -223,6 +275,15 @@ struct VcaControls {
             muted |= v.gate.active() ? v.gate.at(song, frame) >= .5 : v.mute;
         }
         if (silence) db = model::kSilenceDb;
+    }
+    // (The curve of the same place may be another group's: then it is drawn otherwise.)
+    void carry(const VcaControls& was) SUPPLE_RT {
+        for (std::size_t i = 0; i < std::min(values.size(), was.values.size()); ++i)
+            values[i].volume.carry(was.values[i].volume);
+    }
+    // (A mute has a fade of its own.)
+    void addTo(LevelMark& mark) const SUPPLE_RT {
+        for (const auto& v : values) mark.add(v.volumeDb).add(v.volume.mark(v.curve()));
     }
     void shift(std::int64_t at) {
         for (auto& v : values) {
