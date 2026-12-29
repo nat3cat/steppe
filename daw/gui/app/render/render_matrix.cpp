@@ -7,8 +7,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -69,12 +72,8 @@ class OutputGrid : public ui::Node {
     };
 
   public:
-    OutputGrid(std::vector<AxisEntry> rows, std::vector<AxisEntry> tracks,
-               const json::Value& matrix, ui::Label& status)
-        : Node("render.matrix.grid", ui::Role::List),
-          rows_(std::move(rows)),
-          tracks_(std::move(tracks)),
-          status_(status) {
+    explicit OutputGrid(ui::Label& status)
+        : Node("render.matrix.grid", ui::Role::List), status_(status) {
         layout.height = ui::SizeRule::content();
         interactive = focusable = true;
         cells_ = &emplace<ui::Node>("render.matrix.cells");
@@ -84,10 +83,39 @@ class OutputGrid : public ui::Node {
             relayout();
             invalidate();
         };
+    }
+
+    // What there is to choose from now, and what is chosen. `now` says what one that was listed is
+    // called. The keyboard stays on its cell, and the cell where it is seen. If its row or column
+    // went, it is on what came in that place.
+    void list(std::vector<AxisEntry> rows, std::vector<AxisEntry> tracks, const json::Value& matrix,
+              const std::function<std::optional<std::string>(const std::string&)>& now) {
+        const auto place = [&](int at, const std::vector<AxisEntry>& was,
+                               const std::vector<AxisEntry>& is) {
+            const auto key = was.empty() ? std::nullopt : now(was[at].key);
+            const auto same = key ? std::ranges::find(is, *key, &AxisEntry::key) : is.end();
+            if (same != is.end()) return static_cast<int>(same - is.begin());
+            return std::clamp(at, 0, std::max(0, static_cast<int>(is.size()) - 1));
+        };
+        const int row = place(row_, rows_, rows), col = place(col_, tracks_, tracks);
+        const int down = row - std::exchange(row_, row), right = col - std::exchange(col_, col);
+        rows_ = std::move(rows);
+        tracks_ = std::move(tracks);
+        chosen_.clear();
         if (matrix.isObject())
-            for (const auto& [row, group] : matrix.asObject())
-                for (const auto& track : group.asArray()) chosen_.emplace(row, track.asString());
+            for (const auto& [region, group] : matrix.asObject())
+                for (const auto& track : group.asArray()) chosen_.emplace(region, track.asString());
+        view_.width = std::min(view_.width, columnCount());
+        view_.height = std::min(view_.height, rowCount());
+        x_->setRange(static_cast<float>(columnCount()), static_cast<float>(view_.width));
+        y_->setRange(static_cast<float>(rowCount()), static_cast<float>(view_.height));
+        x_->setValue(static_cast<float>(view_.col + right));
+        y_->setValue(static_cast<float>(view_.row + down));
+        view_.col = static_cast<int>(std::round(x_->value()));
+        view_.row = static_cast<int>(std::round(y_->value()));
+        populate();
         describe();
+        invalidate();
     }
 
     std::function<void(const std::string&, const std::string&, bool)> onChange;
@@ -264,28 +292,50 @@ class OutputGrid : public ui::Node {
     int row_ = 0, col_ = 0;
     float gutter_ = 0, pitch_ = 0, height_ = 0;
 };
+
+// The tracks and masters that a render of regions can give files of.
+std::vector<model::Id> matrixTracks(const model::Session& s) {
+    std::vector<model::Id> out = views::stripOrder(s);
+    std::erase_if(out, [&](model::Id id) {
+        const auto* track = s.tracks.find(id);
+        return track->type != model::StripType::Master && track->parent != model::kMaster;
+    });
+    return out;
+}
 }  // namespace
 
-void RenderDialog::openMatrix() {
-    using Ticks = RenderVersion::Ticks;
+void RenderDialog::relistMatrix(const views::Selection::Renamed& now) {
+    auto* grid = dynamic_cast<OutputGrid*>(root_.find("render.matrix.grid"));
+    if (!grid) return;
     const model::Session& s = shown();
     std::vector<AxisEntry> rows{{"project", "Project", {}}}, tracks;
     for (const auto& e : s.regions) rows.push_back({e.id.str(), views::objectName(s, e.id), {}});
-    for (const auto id : views::stripOrder(s)) {
-        const auto* track = s.tracks.find(id);
-        if (track->type == model::StripType::Master || track->parent == model::kMaster)
-            tracks.push_back({id.str(), views::objectName(s, id), track->color});
-    }
+    for (const auto id : matrixTracks(s))
+        tracks.push_back({id.str(), views::objectName(s, id), s.tracks.find(id)->color});
+    const std::uint64_t from = std::exchange(matrixOf_, s.version);
+    grid->list(std::move(rows), std::move(tracks), version_.ticked(RenderVersion::Ticks::Matrix),
+               [&](const std::string& key) -> std::optional<std::string> {
+                   auto id = model::Id::parse(key);
+                   if (!id) return key;  // the project's
+                   if (!version_.isHead())
+                       id = version_.here(from, *id);
+                   else if (now)
+                       id = now(*id);
+                   return id ? std::optional(id->str()) : std::nullopt;
+               });
+}
+
+void RenderDialog::openMatrix() {
+    using Ticks = RenderVersion::Ticks;
     const float width =
-        std::clamp(220.f + 110.f * static_cast<float>(tracks.size()), 520.f, 1120.f);
+        std::clamp(220.f + 110.f * static_cast<float>(matrixTracks(shown()).size()), 520.f, 1120.f);
     auto panel = std::make_unique<ui::Dialog>("render.matrix.panel", ui::Icon::Grid,
                                               "Render matrix", width, "render.matrix.title");
     auto& bar = panel->actions();
     auto& status =
         bar.emplace<ui::Label>("render.matrix.status", "", ui::Font::Ui, "small", "ink-quiet");
     status.layout.width = ui::SizeRule::fraction();
-    auto& grid = panel->body().emplace<OutputGrid>(std::move(rows), std::move(tracks),
-                                                   version_.ticked(Ticks::Matrix), status);
+    auto& grid = panel->body().emplace<OutputGrid>(status);
     grid.onChange = [this](const std::string& region, const std::string& track, bool checked) {
         json::Value matrix = version_.ticked(Ticks::Matrix);
         if (matrix.isNull()) matrix = json::Value::object();
@@ -305,5 +355,6 @@ void RenderDialog::openMatrix() {
     done.icon = ui::Icon::Check;
     done.primary = true;
     root_.openPopup(std::move(panel), {}, ui::Placement::Center, [this] { rebuild(); });
+    relistMatrix({});
 }
 }  // namespace supple::gui

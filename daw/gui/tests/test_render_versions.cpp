@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // The render dialog over another branch or an earlier version: it shows the project as it is
 // there, and what it sends is of that version.
+#include <SDL3/SDL_keycode.h>
 #include <doctest/doctest.h>
 
 #include <cstdint>
@@ -634,4 +635,53 @@ TEST_CASE("the launcher's range is of the version that is shown, whatever was ch
     const std::string direct = range(false);
     CHECK(direct.find(R"("start_beat":6.0)") != std::string::npos);
     CHECK(range(true) == direct);
+}
+
+TEST_CASE("the render matrix keeps its cell while the project gets other tracks and regions") {
+    Branched f;
+    if (!f.ok) return;
+    for (int i = 0; i < 14; ++i) {
+        f.track("T" + std::to_string(i));
+        f.region("R" + std::to_string(i), 2 * i + 4, 2 * i + 5);
+    }
+    f.open(From::Regions);
+    f.render->openMatrix();
+    f.frame();
+    const auto status = [&] { return f.text("render.matrix.status"); };  // "Verse  /  Drums"
+    for (int i = 0; i < 14; ++i) f.root->key(SDLK_DOWN, 0);
+    for (int i = 0; i < 11; ++i) f.root->key(SDLK_RIGHT, 0);
+    f.frame();
+    const std::string was = status();
+    const auto cell = [&] {
+        const auto& s = f.app->head();
+        const auto slash = was.find("  /  ");
+        std::string out = "render.matrix.";
+        for (const auto& e : s.regions)
+            if (e.value->name == was.substr(0, slash)) out += e.id.str() + ".";
+        for (const auto& e : s.tracks)
+            if (e.value->name == was.substr(slash + 5)) out += e.id.str();
+        return out;
+    };
+    const ui::Rect place = f.at<ui::Checkbox>(cell()).bounds();
+    SUBCASE("a track comes last") { f.track("Horns"); }
+    SUBCASE("a track before it goes") { f.exec("track.remove", R"({"track":"tr_1"})"); }
+    SUBCASE("a region before it goes") { f.exec("region.remove", R"({"id":"rg_1"})"); }
+    f.pass();
+    f.frame();
+    CHECK(status() == was);
+    CHECK(f.root->focused() == f.root->find("render.matrix.grid"));
+    const auto& now = f.at<ui::Checkbox>(cell());
+    CHECK(now.bounds().x == doctest::Approx(place.x));
+    CHECK(now.bounds().y == doctest::Approx(place.y));
+    f.root->key(SDLK_SPACE, 0);
+    CHECK(now.checked());
+    const json::Value matrix = f.render->renderArguments()["matrix"];
+    CHECK(matrix.size() == 1);
+
+    // Its region goes: the keyboard stays where that was.
+    const std::string region = cell().substr(14, cell().rfind('.') - 14);
+    f.exec("region.remove", R"({"id":")" + region + "\"}");
+    f.pass();
+    CHECK(status().substr(status().find("  /  ")) == was.substr(was.find("  /  ")));
+    CHECK_FALSE(status().starts_with("Project"));
 }

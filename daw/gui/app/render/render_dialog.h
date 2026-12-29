@@ -183,9 +183,11 @@ class RenderDialog {
     // Goes on with a project that has moved: what is shown, and the settings that were not edited.
     void follow();
     // The preview again for what moved in the project, and what the page `lists`.
-    void restate(bool lists);
-    // The page, and the matrix if it is open, for other objects to choose from.
-    void relist();
+    void restate(bool lists, const views::Selection::Renamed& now = {});
+    // The page, and the matrix if it is open, for other objects to choose from. The head's are
+    // called what `now` says.
+    void relist(const views::Selection::Renamed& now = {});
+    void relistMatrix(const views::Selection::Renamed& now);
     // The tracks and regions chosen, in the page and an open matrix, go on under their new ids.
     void idsMoved(const NotedIds& ids);
     void showPlayed();  // the version that what plays was played on
@@ -261,6 +263,7 @@ class RenderDialog {
     std::vector<json::Value> results_;
     // The versions they are of, for a branch from one: while the dialog is open.
     std::vector<std::shared_ptr<const model::Session>> resultsOf_;
+    std::uint64_t matrixOf_ = 0;  // the version that the matrix lists
 
     using Clock = std::chrono::steady_clock;
     bool dirty_ = true;

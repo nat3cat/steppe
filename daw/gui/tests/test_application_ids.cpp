@@ -924,6 +924,23 @@ TEST_CASE("the render dialog's tracks, regions and matrix stay those that were c
         REQUIRE(root.click("render.matrix.close"));
         CHECK(render.isOpen());
     }
+    SUBCASE("the cell of the matrix where the keyboard is") {
+        render.setSource(gui::RenderDialog::Source::Regions);
+        f.a.frame();
+        REQUIRE(root.click("render.matrix"));
+        f.a.frame();
+        for (const auto key : {SDLK_DOWN, SDLK_DOWN, SDLK_HOME}) root.key(key);
+        while (!root.find("render.matrix.status")->valueText().ends_with("Keys")) {
+            const std::string before = root.find("render.matrix.status")->valueText();
+            root.key(SDLK_RIGHT);
+            REQUIRE(root.find("render.matrix.status")->valueText() != before);
+        }
+        f.merge();
+        root.key(SDLK_SPACE);
+        const json::Value& matrix = *render.settings().find("matrix");
+        CHECK(matrix.size() == 1);
+        CHECK(*matrix.find(f.now("rg_2").str()) == one("tr_2"));
+    }
 }
 
 TEST_CASE("the knob of the send touched last moves that send") {

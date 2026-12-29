@@ -170,8 +170,8 @@ It is a form over `render.settings` and `render.dry-run`; what a render does is 
   the same object, and is as it was when the choice goes back. The settings stay the
   project's. Where that version has other ones of its own, those shown are sent.
 - **It follows the project while it is open**, and a chosen branch. What was edited stays,
-  and so does the keyboard. A branch that is deleted stays as the version it had last, and
-  gives the files its name.
+  and so does the keyboard, also on its cell of the matrix. A branch that is deleted stays as
+  the version it had last, and gives the files its name.
 - A setting that comes from the user's defaults and not from the project is shown
   quieter. One that is turned off here is written as off if the defaults have it, also if
   they were saved from this dialog.

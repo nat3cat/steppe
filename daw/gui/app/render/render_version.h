@@ -53,6 +53,8 @@ class RenderVersion {
     enum class Ticks { Masters, Stems, Regions, Matrix };
     json::Value ticked(Ticks of) const;
     void tick(Ticks of, json::Value value);
+    // What the object of version `from` is called in the one shown; none if it isn't there.
+    std::optional<model::Id> here(std::uint64_t from, model::Id id) const;
     // The objects of the head are called otherwise now.
     void rename(const views::Selection::Renamed& now);
 
@@ -78,8 +80,6 @@ class RenderVersion {
 
     void settle();
     json::Value ofHead(Ticks of) const;
-    // What the object of version `from` is called in the one shown; none if it isn't there.
-    std::optional<model::Id> here(std::uint64_t from, model::Id id) const;
     json::Value translated(const json::Value& ticks, std::uint64_t from) const;
 
     const engine::EngineApp& app_;

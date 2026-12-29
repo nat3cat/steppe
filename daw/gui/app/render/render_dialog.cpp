@@ -136,15 +136,17 @@ void RenderDialog::edited(bool controls) {
 
 void RenderDialog::idsMoved(const NotedIds& ids) {
     if (!page_) return;  // opening reads the settings again
-    version_.rename([&ids](model::Id id) { return ids.now(id); });
+    const auto now = [&ids](model::Id id) { return ids.now(id); };
+    version_.rename(now);
     (void)version_.follow();
-    restate(true);
+    restate(true, now);
 }
 
 void RenderDialog::follow() {
     if (app_.projectGeneration() != project_) {
         begin();
         clearResults();  // their versions are the other project's
+        while (root_.find("render.matrix.panel")) root_.closePopup();
         return relist();
     }
     const RenderVersion::Moved moved = version_.follow();
@@ -160,20 +162,18 @@ void RenderDialog::follow() {
     restate(false);
 }
 
-void RenderDialog::restate(bool lists) {
+void RenderDialog::restate(bool lists, const views::Selection::Renamed& now) {
     const bool edits = dirty_ && !aside_;
     if (lists)
-        relist();
+        relist(now);
     else
         edited();
     aside_ = !edits;
 }
 
-void RenderDialog::relist() {
-    const bool matrix = root_.find("render.matrix.panel") != nullptr;
-    while (root_.find("render.matrix.panel")) root_.closePopup();
+void RenderDialog::relist(const views::Selection::Renamed& now) {
     edited(true);
-    if (matrix) openMatrix();  // its rows and columns are those of when it opens
+    relistMatrix(now);
 }
 
 void RenderDialog::setVersion(const std::string& choice) {
