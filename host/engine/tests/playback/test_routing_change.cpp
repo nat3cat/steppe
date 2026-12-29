@@ -188,7 +188,8 @@ const Edit kEdits[] = {
      1},
 };
 
-// `live`: tr_1 is armed, for a keyboard that nobody plays.
+// `live`: tr_1 is armed, for a keyboard that nobody plays. The plan of each step is taken before
+// the next comes, all of them at one frame.
 std::vector<float> heard(const EngineOptions& options, const Steps& before, const Steps& edit,
                          bool live = false) {
     Playing f;
@@ -203,21 +204,20 @@ std::vector<float> heard(const EngineOptions& options, const Steps& before, cons
             std::string text = args;  // its input is the first route then
             if (const auto at = text.find("sd_1"); live && at != text.npos) text[at + 3] = '2';
             f.run(name, text.c_str());
+            if (f.app->engine()) f.settle();
         }
     };
     run(before);
     f.play(options);
     f.to(kSecond);
     run(edit);
-    f.settle();
     f.to(kSecond * 3 / 2);
     return f.stop();
 }
 }  // namespace
 
 TEST_CASE("an edit of the ways a sound takes makes no step" * doctest::description("rt")) {
-    // Where tr_1 is live, the renderer has nothing to play before a way leads there, and the busses
-    // turn live with the first.
+    // Where tr_1 is live, the busses are the renderer's until a way leads there.
     for (const EngineOptions& options : kExecutors)
         for (const bool live : {false, true})
             for (const Edit& edit : kEdits) {
@@ -244,6 +244,32 @@ TEST_CASE("an edit of the ways a sound takes makes no step" * doctest::descripti
                 CHECK(step < 0.5 * 1.6 / 144);  // 3 ms
                 CHECK(beside < 1e-3);           // no dip on the way
             }
+}
+
+TEST_CASE("a send into a buss that was made just before makes no step" *
+          doctest::description("rt")) {
+    // Where tr_1 is live the renderer has nothing to play but the new buss, and that not yet. The
+    // send waits there for the effect of tr_1, so what it brings begins amid what the buss plays.
+    for (const EngineOptions& options : kExecutors)
+        for (const bool live : {false, true}) {
+            INFO("anticipative " << options.anticipative << ", workers " << options.workers
+                                 << ", live " << live);
+            const auto out =
+                heard(options,
+                      {{"track.remove", R"({"track": "tr_2"})"},
+                       {"track.remove", R"({"track": "tr_3"})"},
+                       {"fx.add", R"({"track": "tr_1", "plugin": "Test Gain",
+                                      "patch": {"params": {"latency": "short"}}})"}},
+                      {{"track.add", R"({"type": "buss"})"},
+                       {"route.add", R"({"from": "tr_1", "to": "tr_4", "tap": "pre_fx"})"}},
+                      live);
+            CHECK(std::fabs(double(out.at(kSecond - 1)) - wave(1)) < 1e-3);
+            CHECK(std::fabs(double(out.at(kSecond * 3 / 2 - 1)) - 2 * wave(1.5)) < 5e-3);
+            float step = 0;
+            for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                step = std::max(step, std::fabs(out[i] - out[i - 1]));
+            CHECK(step < 0.5 * 1.6 / 144);
+        }
 }
 
 TEST_CASE("a lane that comes or goes makes no step" * doctest::description("rt")) {
@@ -656,8 +682,10 @@ TEST_CASE("a track that becomes live, or is no longer, goes on without a step" *
             for (const auto& [name, args] : edit.before) f.run(name, args);
             f.play(options, 1);
             f.to(kSecond);
-            for (const auto& [name, args] : edit.edit) f.run(name, args);
-            f.settle();
+            for (const auto& [name, args] : edit.edit) {
+                f.run(name, args);
+                f.settle();  // it is taken before the next comes, at the same frame
+            }
             f.to(kSecond * 3 / 2);
             const auto out = f.stop();
             const auto off = [&](std::int64_t i, double times) {
