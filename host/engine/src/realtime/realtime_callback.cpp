@@ -727,6 +727,12 @@ void Engine::Impl::smoothDevice(const detail::Plan* p, float* const* out, std::u
                                     start_.deviceRate_.load(std::memory_order_relaxed));
 }
 
+void Engine::Impl::smoothOwn(const detail::Plan* p, std::uint32_t k,
+                             std::uint32_t valid) SUPPLE_RT {
+    callback().ownFade_->pass(k, valid, p ? p->latest : 0,
+                              start_.deviceRate_.load(std::memory_order_relaxed));
+}
+
 void Engine::Impl::smoothCut() SUPPLE_RT {
     callback().smoother_->cut();
     callback().ownFade_->cut();
@@ -917,10 +923,9 @@ void Engine::Impl::anticipativeCycle(const float* const* in, float* const* out,
         } else if (callback().countHold_) {  // counting in: the rendered audio waits
             silence(outAt.data(), 0, k);
             smoothDevice(lx.plan_, outAt.data(), 0, k, 0);
-            callback().ownFade_->idle();
+            smoothOwn(lx.plan_, k, 0);
         } else {
             k = playRendered(ins, outAt.data(), k, midiBase + done);
-            callback().ownFade_->idle();
         }
         done += k;
     }
@@ -986,6 +991,7 @@ std::uint32_t Engine::Impl::playRendered(const float* const* in, float* const* o
     if (played.wrapped) k = played.frames;  // the rest continues at the loop start
     // What it played is program audio, the rest pre-roll or a gap.
     smoothDevice(plan, out, 0, k, played.frames);
+    smoothOwn(plan, k, played.frames);
     const bool heard = played.first != kNothingPlayed;
     if (heard && plan) {
         metronome_.play(*plan, callback().wrapLoop_, true, beside(out), played.first,

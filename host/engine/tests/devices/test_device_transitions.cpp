@@ -452,6 +452,80 @@ TEST_CASE("what plays after a jump rises from where it arrives behind a plug-in'
         }
 }
 
+TEST_CASE("a jump just before or after the track that plays is armed fades as any other" *
+          doctest::description("rt")) {
+    // The renderer still plays the track when the callback cuts, and its playback goes on in the
+    // callback, joined to an input there: neither may start or end at once, nor sound twice. The
+    // same with an input on another track, before the edit or from it on.
+    engine_fixture::ProcessTempDir dir("supple-transitions-", true);
+    const fs::path file = dcFile(dir.path, kFile);
+    const auto song = [&](bool own, bool other) {
+        const model::Session plain = dcSession(file);
+        model::EditTxn edit(plain, 1);
+        const auto listen = [&](Id track) {
+            model::Route input;
+            input.from.hwChannels = std::vector<int>{1, 2};
+            input.to.track = track;
+            const Id in = edit.create(input);
+            edit.modify<model::Track>(track, [&](model::Track& x) {
+                x.record.input = in;
+                x.record.monitor = model::Monitor::On;
+                x.record.armed = true;
+            });
+        };
+        model::Track empty;
+        empty.parent = kMaster;
+        const Id beside = edit.create(empty);
+        edit.modify<model::Track>(kMaster, [&](model::Track& x) { x.children.push_back(beside); });
+        if (own) listen(plain.tracks.find(kMaster)->children.front());
+        if (other) listen(beside);
+        return edit.commit().value();
+    };
+    struct Arms {
+        bool own[2], other[2];  // before, and in the edit
+        bool amid = false;      // the edit comes while what the jump ends still fades
+    };
+    const auto silence = [](std::int64_t, std::uint32_t) { return 0.0f; };
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        for (const Arms& arms :
+             {Arms{{false, true}, {false, false}}, Arms{{false, true}, {true, true}},
+              Arms{{false, false}, {false, true}}, Arms{{false, true}, {false, true}},
+              Arms{{true, false}, {true, true}}, Arms{{false, true}, {true, true}, true},
+              Arms{{true, false}, {true, true}, true}})
+            for (const bool stops : {false, true}) {
+                CAPTURE(options.anticipative);
+                CAPTURE(arms.own[1]);
+                CAPTURE(arms.other[0]);
+                CAPTURE(arms.other[1]);
+                CAPTURE(arms.amid);
+                CAPTURE(stops);
+                const model::Session armed = song(arms.own[1], arms.other[1]);
+                Rig rig(smoothing(options, true), song(arms.own[0], arms.other[0]), silence);
+                rig.play();
+                rig.run(9600);
+                const std::int64_t mark = rig.frame();
+                if (!arms.amid) REQUIRE(rig.engine.load(armed));
+                if (stops)
+                    rig.pause();
+                else
+                    rig.engine.seek(2.0);
+                if (arms.amid) {
+                    rig.run(kBlock);
+                    REQUIRE(rig.engine.load(armed));
+                    REQUIRE(rig.engine.awaitPlan(60));
+                }
+                rig.run(9600);
+                const auto x = rig.out(0);
+                const double level = double(x[std::size_t(mark - 1)]);
+                CHECK(level > 0.1);
+                CHECK(double(x.back()) == doctest::Approx(stops ? 0 : level));
+                CHECK(largestStep(x, mark) <= kSmoothStep * level);
+                // (What fades out and in may add up to a little more where the edit parts them.)
+                const double most = arms.amid ? 1.4 : 1.01;
+                CHECK(double(*std::max_element(x.begin(), x.end())) < most * level);
+            }
+}
+
 TEST_CASE("live monitoring is heard unchanged beside playback that stops and seeks" *
           doctest::description("rt")) {
     // Inputs 1/2, monitored, on outputs 1/2; playback on 3/4, on the same

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <utility>
 
 #include "realtime/sample_safety.h"
 #include "supple/base/rt.h"
@@ -55,29 +56,6 @@ struct CutWindow {
     bool fades = false;        // false: every frame passes, the gains are not filled
 };
 
-// One channel of a signal that fades at cuts: its last sample, and the one the
-// fade under way decays from.
-struct CutTail {
-    float last = 0, held = 0;
-    std::uint64_t fade = 0;  // the fade `held` belongs to
-
-    // Frame `i` of the part, `x` as it plays, `late` as CutWindow::up has it. Frames come in order
-    // from 0.
-    float at(const CutWindow& cut, std::uint32_t i, float x, std::int64_t late) noexcept SUPPLE_RT {
-        if (i == 0) enter(cut.first, cut.firstStarts);
-        if (i == cut.split) enter(cut.second, true);
-        return last = held * cut.down[i] + x * cut.up(i, late);
-    }
-
-  private:
-    // A signal that did not run when a fade started has nothing to decay from.
-    void enter(std::uint64_t number, bool starts) noexcept SUPPLE_RT {
-        if (fade == number) return;
-        fade = number;
-        held = starts && !nonFinite(last) ? last : 0.0f;
-    }
-};
-
 // A step in one channel, taken off over a few ms: what is added to the signal from the frame that
 // has the step in it. It runs on its own, so that it outlives what made it.
 struct FadingStep {
@@ -114,6 +92,59 @@ struct FadingStep {
 
   private:
     static constexpr double kSeconds = 0.003;
+};
+
+// One channel of a signal that fades at cuts: its last sample, and the one the
+// fade under way decays from.
+struct CutTail {
+    float last = 0, held = 0;
+    float ending = 0;        // the share in `last` of what it played before the cut
+    bool joined = false;     // it has played, but its fades begin here (join)
+    std::uint64_t fade = 0;  // the fade `held` belongs to
+    FadingStep departing;    // what was ending by another clock (changeClock)
+
+    // Frame `i` of the part, `x` as it plays, `late` as CutWindow::up has it. Frames come in order
+    // from 0.
+    float at(const CutWindow& cut, std::uint32_t i, float x, std::int64_t late) noexcept SUPPLE_RT {
+        const float y = decay(cut, i) + x * cut.up(i, late);
+        if (i == 0 && joined) {
+            joined = false;
+            if (!cut.firstStarts) departing.set(last - y, departing.length);
+        }
+        return last = y;
+    }
+    // A part in which nothing fades, `x` the last frame of it.
+    void passed(float x) noexcept SUPPLE_RT {
+        last = x;
+        ending = 0;
+        joined = false;
+    }
+    // What is left of what it played before the cut.
+    float decay(const CutWindow& cut, std::uint32_t i) noexcept SUPPLE_RT {
+        if (i == 0) enter(cut.first, cut.firstStarts);
+        if (i == cut.split) enter(cut.second, true);
+        return ending = held * cut.down[i];
+    }
+    // Its fades go by another clock from now on, which doesn't know of the one under way: what is
+    // still ending does so on its own.
+    void changeClock(std::uint32_t frames) noexcept SUPPLE_RT {
+        last -= ending;
+        departing.add(std::exchange(ending, 0.0f), frames);
+        fade = 0;
+    }
+    // Until now what comes here was shaped before it came, and `x` was the last of it. In the
+    // middle of a fade it goes on from there.
+    void join(float x, std::uint32_t frames) noexcept SUPPLE_RT {
+        *this = {.last = x, .joined = true, .departing = {.length = frames}};
+    }
+
+  private:
+    // A signal that did not run when a fade started has nothing to decay from.
+    void enter(std::uint64_t number, bool starts) noexcept SUPPLE_RT {
+        if (fade == number) return;
+        fade = number;
+        held = starts && !nonFinite(last) ? last : 0.0f;
+    }
 };
 
 // One channel of what goes on otherwise from one frame to the next: a rack or a strip that starts

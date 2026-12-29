@@ -343,19 +343,21 @@ void Engine::Impl::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Pla
         }
         if (args.queuedRate) shared_.handoff.ratePlanRequests_.consume();
     } else if (next.split) {
+        // Nodes joining the live region continue only from an exact handoff; otherwise what the
+        // renderer carried (or left in the instance) belongs elsewhere in time, and the device's
+        // own fade ends what was heard of them.
+        const auto joined = [&](const detail::Node& n) SUPPLE_RT {
+            if (!n.live || args.continuous) return false;
+            const detail::Node* const old =
+                previous && previous->split ? detail::findNode(*previous, n.id) : nullptr;
+            return !old || !old->live;
+        };
+        for (detail::Node& n : next.nodes)
+            if (joined(n)) detail::forgetPlayed(next, n);
         if (previous && previous->split && (x.ready_ || (x.ringsOn_ && !args.continuous))) {
             detail::locateClass(next, x.pos_, true, false);  // continue at the switch position
-            // Nodes joining the live region continue only from an exact
-            // handoff; otherwise what the renderer carried (or left in the
-            // instance) belongs elsewhere in time: they start afresh.
-            if (!args.continuous)
-                for (detail::Node& n : next.nodes) {
-                    if (!n.live) continue;
-                    const bool joined = std::none_of(
-                        previous->nodes.begin(), previous->nodes.end(),
-                        [&](const detail::Node& old) { return old.id == n.id && old.live; });
-                    if (joined) restartJoined(next, n, x.pos_, &x.processing_);
-                }
+            for (detail::Node& n : next.nodes)               // they start afresh
+                if (joined(n)) restartJoined(next, n, x.pos_, &x.processing_);
         } else {
             x.ready_ = x.ringsOn_ = false;  // entering the live mode: liveRender takes the position
             // Taken over at the handoff while playing, the renderer's nodes

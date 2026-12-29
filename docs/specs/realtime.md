@@ -169,9 +169,10 @@ channel the device doesn't have is skipped, with a warning.
 
 **Cuts don't click.** Where program audio stops or jumps (a stop, a seek, a gap), each output channel fades
 from its last sample to silence in 3 ms, and what comes next fades in, from where it arrives: that is as many
-frames after the start as the way there has latency. A loop's wrap and a new plan are not cuts. The input someone plays is never shaped, because they would hear it. So on a channel that carries
-monitored input as well, playback fades where it joins the input: every edge into a strip that input reaches,
-and that strip's own items and clips.
+frames after the start as the way there has latency. A loop's wrap and a new plan are not cuts. The input
+someone plays is never shaped, because they would hear it. So on a channel that carries monitored input as
+well, playback fades where it joins the input: every edge into a strip that input reaches, and that strip's
+own items and clips.
 
 **What someone is heard through plays on.** A cut doesn't reset a strip or a rack that monitored input reaches
 (`Node::heard`), because a reset would take the player's notes and the tails of their effects with it. There

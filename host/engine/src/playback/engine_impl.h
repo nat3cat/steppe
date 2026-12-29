@@ -324,6 +324,8 @@ struct Engine::Impl {
     void smoothDevice(const detail::Plan* p, float* const* out, std::uint32_t offset,
                       std::uint32_t k, std::uint32_t valid,
                       const detail::CutWindow* cut = nullptr) SUPPLE_RT;
+    // Where the callback plays only what was rendered.
+    void smoothOwn(const detail::Plan* p, std::uint32_t k, std::uint32_t valid) SUPPLE_RT;
     void smoothCut() SUPPLE_RT;
     void smoothDrop() SUPPLE_RT;
     // `out` advanced by `by` frames, every device channel.

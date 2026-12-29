@@ -229,6 +229,20 @@ void dropSteps(Plan& p, Node& n) SUPPLE_RT {
 }
 }  // namespace
 
+void forgetPlayed(Plan& p, Node& n) SUPPLE_RT {
+    dropSteps(p, n);
+    const auto forget = [](auto& tails) SUPPLE_RT {
+        for (auto& tail : tails) tail.last = 0;
+    };
+    for (ChainStep& step : n.chainEnd) step.tail.last = 0;
+    forget(n.itemTails);
+    for (const std::size_t ei : n.in) {
+        forget(p.edges[ei].restartTails);
+        forget(p.edges[ei].tails);
+        for (Edge::AuxLink& link : p.edges[ei].auxLinks) link.restart.last = link.tail.last = 0;
+    }
+}
+
 // The one seek on the audio path: locateClass and locate run it per node.
 void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
     const auto restart = [](Automation& a) SUPPLE_RT { a.cursor = 0; };

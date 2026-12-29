@@ -78,7 +78,18 @@ class CutFade {
         sounding_ = false;
     }
 
-    // Audio thread: nothing that this clock is for runs any more.
+    // Audio thread: a part in which nothing runs that this clock is for. It goes on with the
+    // other, so that what joins later, even at a cut, fades as all else does.
+    void pass(std::uint32_t frames, std::uint32_t valid, std::int64_t late,
+              double rate) noexcept SUPPLE_RT {
+        for (std::uint32_t done = 0; done < frames && most() > 0;) {
+            const std::uint32_t k = std::min(frames - done, most());
+            (void)window(k, valid > done ? valid - done : 0, late, rate);
+            done += k;
+        }
+    }
+
+    // Main thread, before the backend runs: nothing sounds.
     void idle() noexcept SUPPLE_RT { cutPending_ = sounding_ = decaying_ = rising_ = false; }
 
     // Audio thread: the gains of the next `frames` (1 to most()) frames. The
@@ -199,16 +210,20 @@ class DeviceSmoother {
                std::uint32_t frames, std::uint64_t exclude, std::int64_t late,
                const CutWindow& cut) noexcept SUPPLE_RT {
         if (frames == 0) return;
-        // A plan can change the routing exactly at the cut. The held sample
-        // belongs to the previous plan, so its monitored paths stay excluded
-        // too. Otherwise disconnecting a monitor could replay its input.
+        // A plan can change the routing exactly at the cut. A monitored channel's samples are
+        // not held, or disconnecting a monitor could replay its input; one that is monitored
+        // from the cut on still ends what the song played there.
         exclude_ = cut.continues ? exclude_ | exclude : exclude;
         for (std::uint32_t c = 0; c < std::min(channels, kChannels); ++c) {
             float* x = out[c] + offset;
-            if (cut.fades && !((exclude_ >> c) & 1u))
+            const bool played = (exclude_ >> c) & 1u;
+            if (cut.fades && !played) {
                 for (std::uint32_t i = 0; i < frames; ++i) x[i] = tails_[c].at(cut, i, x[i], late);
-            else
-                tails_[c].last = x[frames - 1];
+                continue;
+            }
+            if (cut.fades)
+                for (std::uint32_t i = 0; i < frames; ++i) x[i] += tails_[c].decay(cut, i);
+            tails_[c].last = played ? 0.0f : x[frames - 1];
         }
     }
 

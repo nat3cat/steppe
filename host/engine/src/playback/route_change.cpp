@@ -142,6 +142,9 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass)
                 if (old->rack->inIds[k] == n.rack->inIds[i]) n.goneIn[i] = old->goneIn[k];
         for (const std::size_t ei : old->in) from.edges[ei].goesOn = false;
     }
+    // (Where nobody was heard through it, playback was shaped behind it, at the device.)
+    const auto joins = [&](const Edge& edge, const Edge& was)
+                           SUPPLE_RT { return edge.cutsHere && !was.cutsHere && old->heard; };
     for (const std::size_t ei : n.in) {
         Edge& edge = to.edges[ei];
         const std::size_t oi = old ? matchInEdge(edge, n, from, *old) : kNoEdge;
@@ -155,6 +158,13 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass)
         was.goesOn = true;
         if (edge.midi) continue;
         edge.tails = was.tails;
+        for (std::size_t c = 0; c < 2; ++c) {
+            const std::uint32_t frames = FadingStep::framesAt(to.rate);
+            if (joins(edge, was)) edge.tails[c].join(was.restartTails[c].last, frames);
+            // (What the renderer brings fades by a clock of its own, CutFade.)
+            else if ((to.split && edge.frontier) != (from.split && was.frontier))
+                edge.tails[c].changeClock(frames);
+        }
         edge.restartTails = was.restartTails;
         const bool longer = edge.delay.length != was.delay.length;
         const std::int64_t silent = carryWaiting(edge.delay, was.delay);
@@ -171,6 +181,8 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass)
                 continue;
             }
             link.tail = before->tail;
+            if (joins(edge, was))
+                link.tail.join(before->restart.last, FadingStep::framesAt(to.rate));
             link.restart = before->restart;
             const bool moves = link.delay.length != before->delay.length;
             const std::int64_t gap = carryWaiting(link.delay, before->delay);

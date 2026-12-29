@@ -71,6 +71,8 @@ void endSong(Plan& p, NodeClass cls) SUPPLE_RT;
 // them: the step in its own signal, and in what those racks send it, is taken
 // off (RestartTail). Nothing for a node nobody is heard through.
 void smoothRestart(Plan& p, Node& n) SUPPLE_RT;
+// What `n` keeps of the sound that it and what comes to it played last, to go on from there.
+void forgetPlayed(Plan& p, Node& n) SUPPLE_RT;
 // Audio thread: repositions every playback cursor at `pos` (events,
 // automation) and clears delay lines: locateNode for every node. Plugins
 // are not touched. Plan adoption passes restartConsole=false to preserve
