@@ -870,9 +870,15 @@ bool moved(const Node& n, const TakeChain& tc, const Node& old, const TakeChain&
 // A take chain playing on keeps playing (no reset at the swap).
 void carryTake(const Node& n, TakeChain& tc, const Node& old, TakeChain& otc) SUPPLE_RT {
     tc.active = otc.active;
+    // Those that start with this plan have heard nothing yet.
+    std::int64_t fresh = 0;
+    for (const Stage& st : tc.chain)
+        if (const Stage* os = samePlugin(otc.chain, st); !os || (os->takenOut && !st.takenOut))
+            fresh += st.latency;
     if (otc.active && !tc.clipChain)
-        tc.lacks = moved(n, tc, old, otc) ? tc.latency
-                                          : otc.lacks + old.inputShift(otc) - n.inputShift(tc);
+        tc.lacks = moved(n, tc, old, otc)
+                       ? tc.latency
+                       : std::max(fresh, otc.lacks + old.inputShift(otc) - n.inputShift(tc));
     tc.held = otc.held;
     // With other latencies its input goes on elsewhere, which is not another pass.
     if (otc.inputNext != INT64_MIN)

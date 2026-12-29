@@ -453,37 +453,48 @@ TEST_CASE("an effect with latency comes and goes without a step" * doctest::desc
 TEST_CASE("an effect that starts again with another latency makes no step" *
           doctest::description("rt")) {
     // It is taken out for that, and what it hears passes by it meanwhile. tr_2 has to stay in time.
+    // Or it had that latency, and only starts again.
     for (const EngineOptions& options : kExecutors)
-        for (const char* on : {R"("track": "tr_1")", R"("track": "tr_0")", R"("take": "tk_1")"}) {
-            INFO(std::string(on) << ", anticipative " << options.anticipative << ", workers "
-                                 << options.workers);
-            Playing f;
-            for (int i = 0; i < 2; ++i) f.run("track.add", "{}");
-            f.add("tr_1", 0);
-            f.add("tr_2", 0);
-            f.run("fx.add",
-                  std::string(R"({"plugin": "Test Gain", "patch": {"params": {"gain": -6}}, )") +
-                      on + "}");
-            f.play(options);
-            f.to(kSecond);
-            f.run("fx.patch.merge", R"({"fx": "fx_1", "patch": {"params": {"latency": "short"}}})");
-            for (int i = 0; i < 4; ++i) {
-                f.app->tick();
-                f.settle();
-                f.to((f.backend.cycles() + 4) * kBlock);
+        for (const bool had : {false, true})
+            for (const char* on :
+                 {R"("track": "tr_1")", R"("track": "tr_0")", R"("take": "tk_1")"}) {
+                INFO(std::string(on) << ", anticipative " << options.anticipative << ", workers "
+                                     << options.workers << ", had " << had);
+                Playing f;
+                for (int i = 0; i < 2; ++i) f.run("track.add", "{}");
+                f.add("tr_1", 0);
+                f.add("tr_2", 0);
+                f.run(
+                    "fx.add",
+                    std::string(R"({"plugin": "Test Gain", "patch": {"params": {"gain": -6}}, )") +
+                        on + "}");
+                const auto late = [&](const char* choice) {
+                    f.run("fx.patch.merge",
+                          std::string(R"({"fx": "fx_1", "patch": {"params": {"latency": ")") +
+                              choice + "\"}}}");
+                };
+                if (had) late("short");
+                f.play(options);
+                f.to(kSecond);
+                if (had) late("none");
+                late("short");
+                for (int i = 0; i < 4; ++i) {
+                    f.app->tick();
+                    f.settle();
+                    f.to((f.backend.cycles() + 4) * kBlock);
+                }
+                f.to(kSecond * 3 / 2);
+                const auto out = f.stop();
+                const double times =
+                    std::string(on).find("tr_0") == std::string::npos ? 1 + kHalf : 2 * kHalf;
+                for (const std::int64_t i : {kSecond - 1, kSecond * 3 / 2 - 1})
+                    CHECK(std::fabs(double(out.at(std::size_t(i))) -
+                                    times * wave(double(i) / kSecond)) < 5e-3);
+                float step = 0;
+                for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                    step = std::max(step, std::fabs(out[i] - out[i - 1]));
+                CHECK(step < 0.5 * 1.6 / 144);
             }
-            f.to(kSecond * 3 / 2);
-            const auto out = f.stop();
-            const double times =
-                std::string(on).find("tr_0") == std::string::npos ? 1 + kHalf : 2 * kHalf;
-            for (const std::int64_t i : {kSecond - 1, kSecond * 3 / 2 - 1})
-                CHECK(std::fabs(double(out.at(std::size_t(i))) -
-                                times * wave(double(i) / kSecond)) < 5e-3);
-            float step = 0;
-            for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
-                step = std::max(step, std::fabs(out[i] - out[i - 1]));
-            CHECK(step < 0.5 * 1.6 / 144);
-        }
 }
 
 TEST_CASE("a rack comes and goes without a step" * doctest::description("rt")) {
