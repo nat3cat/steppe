@@ -260,10 +260,10 @@ json::Value describe(const std::vector<std::vector<double>>& voices, int width,
 }
 
 // Renders the copy and describes what its listeners heard.
-Result<json::Value> listen(const RenderHost& host, const model::Session& copy,
+Result<json::Value> listen(const RenderHost& host, const model::Session& copy, Id rack,
                            const std::vector<std::pair<Id, const sd::PortModel*>>& probes,
                            const std::vector<std::string>& names, double seconds, double fromBeat,
-                           std::vector<std::string> warnings, const JobRun& job) {
+                           const JobRun& job) {
     InstancePool pool(
         [&host](const model::PluginRef& ref) {
             return host::requirePlugin(host.catalogue, ref.id, "plugin.unknown");
@@ -305,6 +305,15 @@ Result<json::Value> listen(const RenderHost& host, const model::Session& copy,
                                  bpm, placeAt));
     }
     out["ports"] = std::move(ports);
+    // As the render has found the plug-ins; one that it could not load was silent.
+    std::vector<std::string> warnings;
+    const auto costs =
+        rackCosts(copy, rack, *host.modules, pool, rate,
+                  [](Id, const model::FxInstance&) -> Result<std::int64_t> { return 0; });
+    for (const auto& apart :
+         detail::rackLatencies(copy, rack, costs.latencies, host.modules.get(), nullptr, rate)
+             .apart)
+        warnings.push_back(describeApart(*host.modules, copy, apart, rate));
     warnings.insert(warnings.end(), rendered->warnings.begin(), rendered->warnings.end());
     if (!warnings.empty()) {
         out["warnings"] = json::Value::array();
@@ -399,16 +408,11 @@ void registerRackProbe(cmd::Registry& registry) {
         auto catalog = std::make_shared<rack::Catalog>(*host->modules);
         catalog->add(detail::probeModuleType());
         host->modules = std::move(catalog);
-        std::vector<std::string> warnings;
-        if (const auto costs = rackCosts(e, s, *rack, ColdPlugins::Ask); costs.known)
-            for (const auto& apart : rackLatencies(e, s, *rack, costs).apart)
-                warnings.push_back(describeApart(e, s, apart, costs.rate));
         return workedOut(ctx, schema::any(),
-                         [warnings = std::move(warnings), host = std::move(*host),
-                          copy = std::move(*copy), probes = std::move(probes), ports = a.ports,
-                          seconds, fromBeat](const JobRun& job, Context&) {
-                             return listen(host, copy, probes, ports, seconds, fromBeat, warnings,
-                                           job);
+                         [rack = *rack, host = std::move(*host), copy = std::move(*copy),
+                          probes = std::move(probes), ports = a.ports, seconds,
+                          fromBeat](const JobRun& job, Context&) {
+                             return listen(host, copy, rack, probes, ports, seconds, fromBeat, job);
                          });
     };
     registry.add(std::move(c));

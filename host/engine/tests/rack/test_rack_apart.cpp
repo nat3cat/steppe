@@ -144,6 +144,68 @@ TEST_CASE("racks: module.align brings what meets apart in step") {
     CHECK(r.cables() == before);
 }
 
+TEST_CASE("racks: module.align in a loop keeps the loop's one cable back") {
+    // The gain mo_3 is late in a loop through the mixer mo_5, which the dry signal reaches too.
+    LateRack r;
+    r.run("module.add", R"({"rack": "rk_1", "type": "vca"})");
+    r.connect("mo_2.l", "mo_3.in_l");
+    r.connect("mo_3.out_l", "mo_5.in");
+    r.connect("mo_5.out", "mo_1.l");
+    r.connect("mo_5.out", "mo_3.in_r");
+    CHECK(r.connect("mo_2.l", "mo_5.in").size() == 1);
+    const auto loop = [&] {
+        auto rack = r.run("rack.get", R"({"rack": "rk_1", "detail": "graph"})");
+        const auto full = r.run("rack.get", R"({"rack": "rk_1", "detail": "full"})");
+        return std::pair{json::writeCompact(rack["feedback"]),
+                         full.find("latency_samples")->asInt()};
+    };
+    CHECK(loop() == std::pair{std::string(R"(["cb_4"])"), std::int64_t{64}});
+    r.run("module.align", R"({"module": "mo_5"})");
+    CHECK(loop() == std::pair{std::string(R"(["cb_4"])"), std::int64_t{64}});
+    CHECK(r.apart() == "[]");
+    // As it is compiled for playing, too.
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    REQUIRE(r.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
+                               {.anticipative = false, .workers = 0}));
+    CHECK(loop() == std::pair{std::string(R"(["cb_4"])"), std::int64_t{64}});
+    r.app->stopEngine();
+}
+
+TEST_CASE("racks: plug-ins that don't run are asked when both ways lead through one") {
+    LateRack r;
+    r.run("fx.patch.merge", R"({"fx": "fx_2", "patch": {"params": {"latency": "none"}}})");
+    r.connect("mo_2.l", "mo_3.in_l");
+    r.connect("mo_3.out_l", "mo_1.l");
+    r.connect("mo_2.l", "mo_4.in_l");
+    CHECK(r.connect("mo_4.out_l", "mo_1.l").size() == 1);
+}
+
+TEST_CASE("racks: a plug-in that is not there is silent, and hides nothing") {
+    LateRack r;
+    r.connect("mo_2.l", "mo_3.in_l");
+    r.connect("mo_3.out_l", "mo_1.l");
+    auto tx = requireValue(r.app->beginTransaction(cmd::Origin{}, "Gone"));
+    r.app->txn().modify<model::FxInstance>({model::Kind::Fx, 2},
+                                           [](auto& fx) { fx.plugin.id = "com.example.gone"; });
+    REQUIRE(r.app->commitTransaction(tx));
+    CHECK(r.connect("mo_2.l", "mo_1.l").size() == 1);
+    CHECK(r.run("module.align", R"({"module": "mo_1"})").find("modules")->size() == 1);
+}
+
+TEST_CASE("racks: what a bypassed module doesn't pass on is not early") {
+    LateRack r;
+    r.run("fx.patch.merge", R"({"fx": "fx_2", "patch": {"params": {"latency": "none"}}})");
+    r.connect("mo_2.l", "mo_3.in_l");
+    r.connect("mo_3.out_l", "mo_4.in_l");
+    r.connect("mo_4.out_l", "mo_1.l");
+    r.connect("mo_4.out_r", "mo_1.r");
+    CHECK(r.apart() == "[]");
+    r.run("module.set", R"({"module": "mo_4", "bypass": true})");
+    CHECK(r.apart() == "[]");
+    r.connect("mo_2.r", "mo_4.in_r");
+    CHECK(r.apart() != "[]");
+}
+
 TEST_CASE("racks: more signals than an Align module takes wait for the same one") {
     LateRack r;
     r.run("module.add", R"({"rack": "rk_1", "type": "notes"})");  // mo_5
@@ -184,7 +246,9 @@ TEST_CASE("racks: a probe says what meets apart in what it measures") {
     const char* probe = R"({"rack": "rk_1", "ports": ["mo_3.out_l"], "seconds": 0.05})";
     CHECK(r.run("rack.probe", probe).find("warnings") == nullptr);
     r.connect("mo_2.l", "mo_1.l");
+    const auto made = r.app->plugins().instancesMade();
     const auto told = r.run("rack.probe", probe);
     REQUIRE(told.find("warnings"));
     CHECK(told.find("warnings")->at(0).asString().find("64 samples") != std::string::npos);
+    CHECK(r.app->plugins().instancesMade() == made);  // the render has its own
 }

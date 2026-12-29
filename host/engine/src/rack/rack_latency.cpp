@@ -113,10 +113,15 @@ std::vector<RackCable> cablesOf(const model::Session& session, const std::vector
         cables.push_back(cable);
     }
     const auto component = rack::components(all);
+    std::vector<bool> passes;
+    for (const Id id : modules)
+        passes.push_back(session.modules.find(id)->type == model::kAlignModule);
+    const auto place = rack::runOrder(all, component, passes);
     for (RackCable& c : cables)
-        c.feedback = component[static_cast<std::size_t>(c.from)] ==
-                         component[static_cast<std::size_t>(c.to)] &&
-                     c.from >= c.to;
+        c.feedback =
+            component[static_cast<std::size_t>(c.from)] ==
+                component[static_cast<std::size_t>(c.to)] &&
+            place[static_cast<std::size_t>(c.from)] >= place[static_cast<std::size_t>(c.to)];
     return cables;
 }
 
@@ -150,16 +155,18 @@ bool followsSong(std::string_view type) {
 }
 
 // RackLatencyInfo::apart. `order`: the modules, each behind those it hears; `arrivals`: when the
-// signal of each of a module's outputs is there.
+// signal of each of a module's outputs is there; `silent`: the outputs that have none.
 std::vector<RackLatencyInfo::Apart> apartIn(const model::Session& session,
                                             const std::vector<Id>& modules,
                                             const std::vector<RackCable>& cables,
                                             const std::vector<std::size_t>& order,
                                             const std::vector<std::vector<std::int64_t>>& arrivals,
-                                            const std::map<Id, RackLatencyInfo::Align>& aligns) {
+                                            const std::vector<std::vector<bool>>& silent) {
     std::vector<std::vector<const RackCable*>> into(modules.size());
     for (const RackCable& c : cables)
-        if (!c.feedback) into[static_cast<std::size_t>(c.to)].push_back(&c);
+        if (!c.feedback &&
+            !silent[static_cast<std::size_t>(c.from)][static_cast<std::size_t>(c.fromOut)])
+            into[static_cast<std::size_t>(c.to)].push_back(&c);
     // The modules that each hears, itself included, and last whether it hears the song.
     std::vector<std::vector<bool>> origins(modules.size());
     for (const std::size_t at : order) {
@@ -175,17 +182,11 @@ std::vector<RackLatencyInfo::Apart> apartIn(const model::Session& session,
                 if (theirs[k]) mine[k] = true;
         }
     }
-    // A lane of an Align module that nothing leads to is silent.
-    const auto silent = [&](const RackCable* c) {
-        const auto align = aligns.find(modules[static_cast<std::size_t>(c->from)]);
-        return align != aligns.end() &&
-               !align->second.forwardConnected[static_cast<std::size_t>(c->fromOut)];
-    };
     std::vector<RackLatencyInfo::Apart> found;
     // Apart from the pass above: a knob's cable may come from a module further on in `order`.
     for (const std::size_t at : order) {
         const auto& module = *session.modules.find(modules[at]);
-        std::erase_if(into[at], silent);
+
         // Each input of these is a path of its own.
         const bool alone = module.bypass || module.type == model::kAlignModule ||
                            module.type == model::kModOutModule;
@@ -321,6 +322,7 @@ RackLatencies rackLatencies(const model::Session& session, Id rack,
         inHasAny[i].assign(inCount[i], false);
         inHasForward[i].assign(inCount[i], false);
     }
+    auto sounding = inHasForward;  // the inputs that a signal reaches
     for (const SignalEdge& e : edges) {
         const auto ti = static_cast<std::size_t>(e.to);
         inHasAny[ti][static_cast<std::size_t>(e.toIn)] = true;
@@ -335,6 +337,10 @@ RackLatencies rackLatencies(const model::Session& session, Id rack,
 
     std::vector<std::size_t> order;
     std::vector<std::vector<std::int64_t>> outArrivals(count);
+    std::vector<std::vector<bool>> silent(count);
+    for (std::size_t i = 0; i < count; ++i)
+        silent[i].assign(outCount[i],
+                         (catalog || schedule) && !types[i]);  // a type that is not installed
     std::queue<std::size_t> ready;
     for (std::size_t i = 0; i < count; ++i)
         if (waiting[i] == 0) ready.push(i);
@@ -373,12 +379,14 @@ RackLatencies rackLatencies(const model::Session& session, Id rack,
                     info.applied[u] = 0;
                     if (u < outArrival.size()) outArrival[u] = 0;
                 }
+                if (u < silent[at].size()) silent[at][u] = !sounding[at][u];
             }
             result.aligns[id] = info;
         } else if (mod.bypass) {
             if (types[at]) {
                 // Mirror Schedule::run's bypass routing: first matching input per output.
                 std::vector<char> passed(types[at]->inputs().size(), 0);
+                silent[at].assign(outCount[at], true);
                 for (std::size_t o = 0; o < types[at]->outputs().size(); ++o) {
                     const auto sig = types[at]->output(static_cast<int>(o)).signal;
                     for (std::size_t k = 0; k < types[at]->inputs().size(); ++k) {
@@ -386,6 +394,7 @@ RackLatencies rackLatencies(const model::Session& session, Id rack,
                             continue;
                         passed[k] = 1;
                         outArrival[o] = inArrival[at][k];
+                        silent[at][o] = !sounding[at][k];
                         break;
                     }
                 }
@@ -401,6 +410,7 @@ RackLatencies rackLatencies(const model::Session& session, Id rack,
             const auto to = static_cast<std::size_t>(e.to);
             const auto toIn = static_cast<std::size_t>(e.toIn);
             const auto fromOut = static_cast<std::size_t>(e.fromOut);
+            if (!silent[at][fromOut]) sounding[to][toIn] = true;
             inArrival[to][toIn] = std::max(inArrival[to][toIn], outArrival[fromOut]);
             if (--waiting[to] == 0) ready.push(to);
         }
@@ -409,7 +419,7 @@ RackLatencies rackLatencies(const model::Session& session, Id rack,
     }
     if (!result.moduleLatencies.empty())
         result.apart = apartIn(session, modules, cablesOf(session, modules, types), order,
-                               outArrivals, result.aligns);
+                               outArrivals, silent);
 
     const auto heard = heardRoutes(session);
     const auto heardMods = heardModInputs(session);

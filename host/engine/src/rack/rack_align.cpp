@@ -15,16 +15,16 @@
 
 namespace supple::engine {
 
-RackCosts rackCosts(EngineApp& e, const model::Session& s, Id rack, ColdPlugins cold) {
+RackCosts rackCosts(const model::Session& s, Id rack, const rack::Catalog& catalog,
+                    const InstancePool& pool, double rate, const AskLatency& ask) {
     RackCosts out;
-    out.rate = e.engine() ? e.engine()->config().sampleRate : s.project->sampleRate;
+    out.rate = rate;
     auto& costs = out.latencies;
     for (const auto& module : s.modules) {
         if (module.value->rack != rack) continue;
         if (!module.value->fx) {
-            if (const auto* entry = moduleCatalog(e).find(module.value->type);
-                entry && entry->type) {
-                const auto perOut = entry->type->outputLatencies(out.rate);
+            if (const auto* entry = catalog.find(module.value->type); entry && entry->type) {
+                const auto perOut = entry->type->outputLatencies(rate);
                 std::int64_t maxOut = 0;
                 for (std::int64_t v : perOut) maxOut = std::max(maxOut, v);
                 if (maxOut > 0) {
@@ -38,24 +38,51 @@ RackCosts rackCosts(EngineApp& e, const model::Session& s, Id rack, ColdPlugins 
         const Id id = *module.value->fx;
         const auto* fx = s.fx.find(id);
         if (!fx || fx->offline) continue;
-        const auto* instance = e.instanceOf(id);
+        const auto* instance = pool.find(id);
         const bool runs = instance && instance->active();
         if (fx->pdc == model::PdcMode::Ignore) {
-            if (runs) costs.raw[module.id] = e.instances().rememberedLatency(id);
+            if (runs) costs.raw[module.id] = pool.rememberedLatency(id);
             costs.uniform[module.id] = 0;
         } else if (runs) {
-            costs.raw[module.id] = costs.uniform[module.id] = e.instances().rememberedLatency(id);
-        } else if (cold == ColdPlugins::Suppose) {
-            costs.uniform[module.id] = 1;
-        } else if (cold == ColdPlugins::Leave) {
-            out.known = false;
-        } else if (auto latency = e.fx().latencySamples(id, *fx, true)) {
+            costs.raw[module.id] = costs.uniform[module.id] = pool.rememberedLatency(id);
+        } else if (auto latency = ask(id, *fx)) {
             costs.raw[module.id] = costs.uniform[module.id] = *latency;
         } else {
             out.known = false;
             out.problems.push_back(module.id.str() + ": " + latency.error().toString());
         }
     }
+    return out;
+}
+
+RackCosts rackCosts(EngineApp& e, const model::Session& s, Id rack, ColdPlugins cold) {
+    std::int64_t plugins = 1;
+    for (const auto& module : s.modules) plugins += module.value->rack == rack && module.value->fx;
+    // The running plan has a plug-in that could not be loaded silent.
+    const bool prepared =
+        e.engine() && e.engine()->rackLatencies(rack, e.head().version).has_value();
+    auto out = rackCosts(
+        s, rack, moduleCatalog(e), e.instances(),
+        e.engine() ? e.engine()->config().sampleRate : s.project->sampleRate,
+        [&](Id id, const model::FxInstance& fx) -> Result<std::int64_t> {
+            if (cold == ColdPlugins::Leave) return Error("rack.latency", "not asked");
+            if (cold == ColdPlugins::Suppose) {
+                // Another for each, so that two paths don't come out the same; within what a lane
+                // of an Align module makes up for.
+                std::uint64_t mixed = (std::uint64_t{id.n} + 1) * 0x9E3779B97F4A7C15ULL;
+                mixed ^= mixed >> 29;
+                return 1 +
+                       std::int64_t(mixed % std::uint64_t(rack::host::kMaxAlignDelay / plugins));
+            }
+            if (prepared && e.head().fx.contains(id)) return 0;
+            auto latency = e.fx().latencySamples(id, fx, true);
+            if (latency) return std::int64_t{*latency};
+            // One that is not there is silent.
+            const auto& code = latency.error().code;
+            if (code == "plugin.unknown" || code == "plugin.disabled") return 0;
+            return std::move(latency).error();
+        });
+    if (cold == ColdPlugins::Leave) out.problems.clear();
     return out;
 }
 
@@ -66,10 +93,12 @@ RackLatencyInfo rackLatencies(EngineApp& e, const model::Session& s, Id rack,
 
 namespace {
 
-std::string named(EngineApp& e, const model::Session& s, Id module) {
+std::string named(const rack::Catalog& catalog, const model::Session& s, Id module) {
     const auto& m = *s.modules.find(module);
-    const auto type = typeOfModule(e, m);
-    const std::string name = !m.label.empty() ? m.label : type ? type->info().name : std::string();
+    const auto* entry = catalog.find(m.type);
+    const std::string name = !m.label.empty()       ? m.label
+                             : entry && entry->type ? entry->type->info().name
+                                                    : std::string();
     return module.str() + (name.empty() ? "" : " (" + name + ")");
 }
 
@@ -80,7 +109,7 @@ const RackLatencyInfo::Apart* apartAt(const RackLatencyInfo& latencies, Id modul
 
 }  // namespace
 
-std::string describeApart(EngineApp& e, const model::Session& s,
+std::string describeApart(const rack::Catalog& catalog, const model::Session& s,
                           const RackLatencyInfo::Apart& apart, double rate) {
     char ms[32];
     std::snprintf(ms, sizeof ms, "%.3g", 1000. * double(apart.samples) / rate);
@@ -90,7 +119,7 @@ std::string describeApart(EngineApp& e, const model::Session& s,
     for (const auto& [cable, at] : apart.arrivals) first = std::min(first, at);
     for (const auto& [cable, at] : apart.arrivals)
         if (at > first) late += (count++ ? ", " : "") + cable.str();
-    return named(e, s, apart.module) + " hears signals that set out together " +
+    return named(catalog, s, apart.module) + " hears signals that set out together " +
            std::to_string(apart.samples) + (apart.samples == 1 ? " sample (" : " samples (") + ms +
            " ms) apart: " + late + (count == 1 ? " comes" : " come") +
            " late. module.align {\"module\": \"" + apart.module.str() +
@@ -101,22 +130,22 @@ void warnApart(Context& ctx, const model::Session& before, Id rack) {
     EngineApp& e = app(ctx);
     if (e.history().replaying()) return;  // it was told when the step was made
     const model::Session s = e.txn().preview();
-    const auto news = [&](const RackCosts& costs) {
+    const auto news = [&](const RackCosts& costs, bool any) {
         auto apart = rackLatencies(e, s, rack, costs).apart;
         if (apart.empty()) return apart;
         const auto was = rackLatencies(e, before, rack, costs);
         std::erase_if(apart, [&](const auto& a) {
             const auto* old = apartAt(was, a.module);
-            return old && old->samples == a.samples;
+            return old && (any ? old->arrivals == a.arrivals : old->samples == a.samples);
         });
         return apart;
     };
     // A plug-in is started only where its latency can tell.
-    if (news(rackCosts(e, s, rack, ColdPlugins::Suppose)).empty()) return;
+    if (news(rackCosts(e, s, rack, ColdPlugins::Suppose), true).empty()) return;
     const auto costs = rackCosts(e, s, rack, ColdPlugins::Ask);
     if (!costs.known) return;
-    for (const auto& apart : news(costs))
-        ctx.warn("rack.apart", describeApart(e, s, apart, costs.rate));
+    for (const auto& apart : news(costs, false))
+        ctx.warn("rack.apart", describeApart(moduleCatalog(e), s, apart, costs.rate));
 }
 
 namespace {
