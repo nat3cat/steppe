@@ -315,7 +315,7 @@ Schema<Settings> settingsSchema() {
             .field("normalize", &Settings::normalize, normalizeSchema())
             .field("limit_true_peak_db", &Settings::limitTruePeakDb,
                    schema::clearable(schema::number().range(-60, 0))
-                       .doc("A true-peak ceiling (dBTP); null: none, whatever your default says"))
+                       .doc("A true-peak ceiling (dBTP); null: none"))
             .field("trim", &Settings::trim,
                    schema::object<Trim>("trim")
                        .field("start", &Trim::start)

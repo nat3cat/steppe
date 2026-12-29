@@ -27,7 +27,7 @@ schema::Schema<RenderSelectors> selectorSchema() {
                schema::enumeration<rs::Source>({{rs::Source::Mix, "mix"},
                                                 {rs::Source::Stems, "stems"},
                                                 {rs::Source::Regions, "regions"}})
-                   .doc("Dry run and render.settings: mix, stems or regions (default: tracks or "
+                   .doc("Dry run and render.settings only (default: tracks or "
                         "regions given, else the settings' source)"))
         .field("regions", &RenderSelectors::regions,
                schema::arrayOf(schema::string().pattern("^rg_[0-9]+$", "region id"))

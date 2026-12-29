@@ -130,8 +130,8 @@ void addRender(cmd::Registry& registry, const std::string& name) {
             "not_heard_because.";
     if (which == "render.mix")
         c.description +=
-            " The mix answers with its file's entry at the top level (path, secondary_path, "
-            "outputs, peak_dbfs, …); analyze: summary or full adds the report inline. "
+            " The mix answers with its file's entry at the top level; analyze adds the report "
+            "inline. "
             "masters renders several, a file each (the first on top, all in files).";
     if (which == "render.dry-run")
         c.description =
