@@ -106,11 +106,28 @@ void RenderSettings::rename(const views::Selection::Renamed& now) {
 void RenderSettings::read(const json::Value& answer, std::string_view owner) {
     all_ = *answer.find("effective");
     from_ = *answer.find("from");
-    const json::Value* usual = answer.find("default");
-    default_ = usual ? *usual : json::Value();
+    readDefault(answer);
     owned_.clear();
     for (const auto& [member, layer] : from_.asObject())
         if (layer.isString() && layer.asString() == owner) owned_.insert(member);
+}
+
+void RenderSettings::readDefault(const json::Value& answer) {
+    const json::Value* usual = answer.find("default");
+    default_ = usual ? *usual : json::Value();
+}
+
+void RenderSettings::usual(const json::Value& answer) {
+    readDefault(answer);
+    for (const std::string& member : owned_)
+        if (!all_.find(member)) leaveOut(member);
+}
+
+void RenderSettings::leaveOut(const std::string& member) {
+    if (default_.find(member))  // which would be used if this said nothing
+        all_[member] = member == "metadata" ? json::Value::object() : json::Value();
+    else
+        all_.asObject().erase(member);
 }
 
 void RenderSettings::load(const json::Value& answer, bool preset) {
@@ -139,7 +156,7 @@ bool RenderSettings::follow(const json::Value& answer) {
         if (const json::Value* value = all.find(member))
             all_[member] = *value;
         else
-            all_.asObject().erase(member);
+            leaveOut(member);
         if (owned.contains(member))
             owned_.insert(member);
         else
@@ -170,10 +187,8 @@ std::optional<std::int64_t> RenderSettings::sampleRate() const {
 void RenderSettings::set(const std::string& member, json::Value value) {
     if (!value.isNull())
         all_[member] = std::move(value);
-    else if (default_.find(member))  // left out, it would be the default's
-        all_[member] = member == "metadata" ? json::Value::object() : json::Value();
     else
-        all_.asObject().erase(member);
+        leaveOut(member);
     owned_.insert(member);
 }
 

@@ -31,6 +31,9 @@ class RenderSettings {
     // takes only when they are written to it.
     void load(const json::Value& answer, bool preset);
     void written();  // to the project: unchanged from here on
+    // render.settings' answer once the user's default may be another: what was taken out here stays
+    // out, though that has it now.
+    void usual(const json::Value& answer);
     // render.settings' answer now that the project has other settings: what was not changed here
     // goes with them. Whether anything did.
     bool follow(const json::Value& answer);
@@ -89,6 +92,8 @@ class RenderSettings {
   private:
     // render.settings' answer, of which the layer `owner` is the project's.
     void read(const json::Value& answer, std::string_view owner);
+    void readDefault(const json::Value& answer);
+    void leaveOut(const std::string& member);
     struct NumberField;
     static const NumberField* numberField(std::string_view id);
     void typeNumber(const NumberField& field, const std::string& text,

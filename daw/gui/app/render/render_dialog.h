@@ -197,6 +197,7 @@ class RenderDialog {
     std::optional<std::string> problem() const;
     const char* command() const;
     json::Value dryRunArguments() const;
+    void readDefault();                  // the user's, which may be another by now
     Status writeSettings();              // to the project, when something changed
     json::Value presetSettings() const;  // the settings, as a preset keeps them
     bool ready();  // the fields are in order and the settings written; else says why

@@ -303,7 +303,12 @@ json::Value RenderDialog::dryRunArguments() const {
     return args;
 }
 
+void RenderDialog::readDefault() {
+    if (const auto answer = commands_.tryRun("render.settings")) settings_.usual(*answer);
+}
+
 Status RenderDialog::writeSettings() {
+    readDefault();  // somebody else may have saved one
     if (!settings_.changed()) return {};
     SUPPLE_TRY(commands_.tryTransact("Render settings", [&]() -> Status {
         auto set =
@@ -438,6 +443,7 @@ Status RenderDialog::saveAsDefault() {
     SUPPLE_TRY(
         commands_.tryRun("render.preset.save",
                          json::Value::object({{"default", true}, {"settings", presetSettings()}})));
+    readDefault();
     actionDone("saved as your default");
     // It repairs a default that could not be read, which every other render
     // command reads: the presets are listed again, and so is the preview.

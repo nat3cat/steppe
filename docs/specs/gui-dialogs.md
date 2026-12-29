@@ -173,7 +173,8 @@ It is a form over `render.settings` and `render.dry-run`; what a render does is 
   and so does the keyboard. A branch that is deleted stays as the version it had last, and
   gives the files its name.
 - A setting that comes from the user's defaults and not from the project is shown
-  quieter.
+  quieter. One that is turned off here is written as off if the defaults have it, also if
+  they were saved from this dialog.
 - **The preview is `render.dry-run`** of what Render would send, shortly after the last
   edit. Nothing is asked while nothing changes, except that a capture still running is
   followed.

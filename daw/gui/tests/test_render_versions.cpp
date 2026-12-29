@@ -517,6 +517,45 @@ TEST_CASE("the render dialog shows the version that the last capture played on")
     CHECK(f.list("render.stems.tracks") == Texts{"+Drums", "+Bass", "+Strings"});
 }
 
+TEST_CASE("a setting turned off after Save as default stays off in the project") {
+    Branched f;
+    if (!f.ok) return;
+    f.open(From::Master);
+    f.at<ui::Checkbox>("render.limit.on").toggle();
+    f.render->setField("render.sample_rate", "44100");
+    f.render->setField("render.meta.title", "Demo");
+    const auto off = [&] {
+        f.at<ui::Checkbox>("render.limit.on").toggle();
+        f.render->setField("render.sample_rate", "");
+        f.render->setField("render.meta.title", "");
+    };
+    SUBCASE("at once") {
+        REQUIRE(f.render->saveAsDefault());
+        off();
+    }
+    SUBCASE("somebody else saved it, before that") {
+        f.exec("render.preset.save", json::writeCompact(json::Value::object(
+                                         {{"default", true}, {"settings", f.render->settings()}})));
+        f.at<ui::Checkbox>("render.limit.on").toggle();
+        f.render->setField("render.meta.title", "");
+        f.render->setField("render.sample_rate", "48000");
+    }
+    SUBCASE("and somebody changed the project's settings since") {
+        REQUIRE(f.render->saveAsDefault());
+        off();
+        f.exec("project.set", R"({"render":{"tail_s":3}})");
+        f.pass();
+    }
+    f.render->addToQueue();
+    CHECK(f.render->refusal().empty());
+    json::Value kept = f.exec("render.settings", "{}");
+    CHECK(f.textOf(kept["project"], "limit_true_peak_db") == "null");
+    CHECK(f.textOf(kept["effective"], "limit_true_peak_db") == "null");
+    CHECK(f.textOf(kept["effective"], "metadata") == "{}");
+    CHECK(f.textOf(kept["effective"], "sample_rate") == "48000");
+    CHECK_FALSE(f.at<ui::Checkbox>("render.limit.on").checked());
+}
+
 TEST_CASE("a version whose branch is deleted keeps the branch's name, and one can start from it") {
     for (const bool merged : {false, true}) {
         CAPTURE(merged);
