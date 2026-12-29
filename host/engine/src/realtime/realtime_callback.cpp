@@ -970,6 +970,9 @@ std::uint32_t Engine::Impl::takeHandoffs(std::uint32_t k) SUPPLE_RT {
         };
         callback().classBase_ = nullptr;
         adopt(lx, hand, args);
+        // One that goes on from the renderer is placed at once: another plan may begin at the same
+        // frame, and carries on from here what this one has not played yet.
+        if (lx.entered_) (void)placeLive(*hand);
         shared_.handoff.planHandoffs_.consume();
         wakeRenderer();
     }
