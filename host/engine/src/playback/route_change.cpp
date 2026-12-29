@@ -202,6 +202,16 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass)
         if (const Edge& was = from.edges[ei]; !was.goesOn && !was.midi) end(to, n, *old, was);
 }
 
+void joinInEdges(Plan& to, Node& n, Plan& from) SUPPLE_RT {
+    if (!from.ran[1]) return;
+    for (const std::size_t ei : n.in) {
+        Edge& edge = to.edges[ei];
+        const Node* const source = findNode(from, edge.fromId);
+        if (source && source->live && !edge.midi)
+            begin(to, edge, elsewhere(from, edge, NodeClass::Live));
+    }
+}
+
 namespace {
 
 // The stages of a chain that take what comes to `first` at once: a parallel group, or one alone.

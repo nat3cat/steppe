@@ -890,7 +890,10 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         // Only what this executor processed (the other one writes the rest).
         Node* const counterpart = carriedNode(from, n, fromClass);
         if (!counterpart) {
-            if (!findNode(from, n.id)) carryInEdges(to, n, from, nullptr, fromClass);
+            if (!findNode(from, n.id))
+                carryInEdges(to, n, from, nullptr, fromClass);
+            else if (toClass == NodeClass::Live && fromClass == NodeClass::Live)
+                joinInEdges(to, n, from);
             continue;
         }
         Node& old = *counterpart;

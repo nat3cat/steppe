@@ -181,15 +181,27 @@ const Edit kEdits[] = {
      1},
 };
 
-std::vector<float> heard(const EngineOptions& options, const Steps& before, const Steps& edit) {
+// `live`: tr_1 is armed, for a keyboard that nobody plays.
+std::vector<float> heard(const EngineOptions& options, const Steps& before, const Steps& edit,
+                         bool live = false) {
     Playing f;
     f.run("track.add", "{}");
+    if (live)
+        f.run("track.set",
+              R"({"track": "tr_1", "record_midi": "Keyboard", "monitor": "on", "armed": true})");
     for (int i = 0; i < 2; ++i) f.run("track.add", R"({"type": "buss"})");
     f.add("tr_1", 0);
-    for (const auto& [name, args] : before) f.run(name, args);
+    const auto run = [&](const Steps& steps) {
+        for (const auto& [name, args] : steps) {
+            std::string text = args;  // its input is the first route then
+            if (const auto at = text.find("sd_1"); live && at != text.npos) text[at + 3] = '2';
+            f.run(name, text.c_str());
+        }
+    };
+    run(before);
     f.play(options);
     f.to(kSecond);
-    for (const auto& [name, args] : edit) f.run(name, args);
+    run(edit);
     f.settle();
     f.to(kSecond * 3 / 2);
     return f.stop();
@@ -197,29 +209,34 @@ std::vector<float> heard(const EngineOptions& options, const Steps& before, cons
 }  // namespace
 
 TEST_CASE("an edit of the ways a sound takes makes no step" * doctest::description("rt")) {
+    // Where tr_1 is live, the renderer has nothing to play before a way leads there, and the busses
+    // turn live with the first.
     for (const EngineOptions& options : kExecutors)
-        for (const Edit& edit : kEdits) {
-            INFO(std::string(edit.name)
-                 << ", anticipative " << options.anticipative << ", workers " << options.workers);
-            const auto out = heard(options, edit.before, edit.edit);
-            REQUIRE(out.size() >= std::size_t(kSecond * 3 / 2));
-            const auto off = [&](std::int64_t i, double times) {
-                return std::fabs(double(out[std::size_t(i)]) - times * wave(double(i) / kSecond));
-            };
-            CHECK(off(kSecond - 1, edit.from) < 1e-3);
-            CHECK(off(kSecond * 3 / 2 - 1, edit.to) < 1e-3);
-            float step = 0;
-            double beside = 0;
-            for (std::int64_t i = kSecond / 2; i < kSecond * 3 / 2; ++i) {
-                step = std::max(step, std::fabs(out[std::size_t(i)] - out[std::size_t(i - 1)]));
-                const double at = wave(double(i) / kSecond);
-                const auto [low, high] = std::minmax({edit.from * at, edit.to * at});
-                beside = std::max({beside, low - double(out[std::size_t(i)]),
-                                   double(out[std::size_t(i)]) - high});
+        for (const bool live : {false, true})
+            for (const Edit& edit : kEdits) {
+                INFO(std::string(edit.name)
+                     << ", anticipative " << options.anticipative << ", workers " << options.workers
+                     << ", live " << live);
+                const auto out = heard(options, edit.before, edit.edit, live);
+                REQUIRE(out.size() >= std::size_t(kSecond * 3 / 2));
+                const auto off = [&](std::int64_t i, double times) {
+                    return std::fabs(double(out[std::size_t(i)]) -
+                                     times * wave(double(i) / kSecond));
+                };
+                CHECK(off(kSecond - 1, edit.from) < 1e-3);
+                CHECK(off(kSecond * 3 / 2 - 1, edit.to) < 1e-3);
+                float step = 0;
+                double beside = 0;
+                for (std::int64_t i = kSecond / 2; i < kSecond * 3 / 2; ++i) {
+                    step = std::max(step, std::fabs(out[std::size_t(i)] - out[std::size_t(i - 1)]));
+                    const double at = wave(double(i) / kSecond);
+                    const auto [low, high] = std::minmax({edit.from * at, edit.to * at});
+                    beside = std::max({beside, low - double(out[std::size_t(i)]),
+                                       double(out[std::size_t(i)]) - high});
+                }
+                CHECK(step < 0.5 * 1.6 / 144);  // 3 ms
+                CHECK(beside < 1e-3);           // no dip on the way
             }
-            CHECK(step < 0.5 * 1.6 / 144);  // 3 ms
-            CHECK(beside < 1e-3);           // no dip on the way
-        }
 }
 
 TEST_CASE("an edit of ways that nothing takes is not heard" * doctest::description("rt")) {
