@@ -393,8 +393,7 @@ TEST_CASE_FIXTURE(Copies, "track.duplicate: a step from before copies the strip 
 TEST_CASE_FIXTURE(Copies, "track.duplicate: racks and clips past the project's limits refuse it") {
     synth();
     model::EditTxn t(s(), s().version + 1);
-    while (t.all<model::Rack>().size() < model::kMaxRacks)
-        t.create(model::Rack{id("tr_1"), ""});
+    while (t.all<model::Rack>().size() < model::kMaxRacks) t.create(model::Rack{id("tr_1"), ""});
     reopen(model::serializeProject(requireValue(t.commit())));
     const auto refused = requireError(call("track.duplicate", j(R"({"tracks":["tr_1"]})")));
     CHECK(refused.code == "rack.limit");

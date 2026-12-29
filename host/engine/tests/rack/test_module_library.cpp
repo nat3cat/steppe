@@ -2279,7 +2279,7 @@ TEST_CASE("rack.probe: a port behind a plug-in with latency is measured from the
     f.run("cable.add", R"({"from":"mo_2.gate","to":"mo_3.in_l"})");
     // The gate falls 48 samples before the window's end.
     const char* args = R"({"rack": "rk_1", "seconds": 0.051, "ports": ["mo_3.out_l"],
-        "notes": "voice v; 1: C4:q", "from_beat": 0})";
+        "notes": "voice v; 1: C4:q r:*", "from_beat": 0})";
     f.run("tempo.set", R"({"points": [{"beat": 0, "bpm": 960}]})");
     const json::Value prompt = f.run("rack.probe", args);
     auto tx = requireValue(f.app->beginTransaction(origin, "Latency"));
