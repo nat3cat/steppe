@@ -3,7 +3,8 @@
 [Silt](../../plugins/silt/script/silt.cpp) adds the change in spring force
 to delayed dry audio. At zero Mix or in Dry the path is exact. In Mid the
 change has equal channels. In Side they are opposites. Change includes Mix
-and Trim so adding it to Dry reconstructs Mix. All three taps share a delay.
+and Trim so adding it to Dry reconstructs Mix. All three taps delay the
+signal by one sample, at every rate.
 
 ## A spring can remember how it got here
 
@@ -38,52 +39,75 @@ at one, its gain is `2/π × (asin(u) + u √(1 − u²))`. Average the 24 gains
 and return up to 24 dB of loss. This estimate is independent of program
 level, temperature and anchor position.
 
-## Between samples
+## Spending one sample on contact
 
-At project rate [the correction](../../plugins/silt/script/projection.h)
-works on crossings only. Assume that the signed gap to a stop is linear
-between frames. When the endpoints *a* and *b* have different signs the
-stop is crossed at `t = a / (a − b)`. Linear interpolation of the clipped
-endpoints misses a triangle of height `|a − b| × t × (1 − t)`. An upper
-stop adds this triangle, a lower one subtracts it.
-
-Project each triangle onto integer translates of a centred quintic
-B-spline. If *F* is a second primitive of the spline, the weight at
-offset *k* from the interval start, before scaling by the gap difference
-and sign, is
+[The contact model](../../plugins/silt/script/projection.h) uses the loads
+on both sides of the sample about to leave the plug-in. Call them *l* and
+*r*. At the centre *x*, the slope is `(r − l) / 2` and the bend is
+`x − (r + l) / 2`. Average the force over a uniform range of pressure on
+either side of *x*, with half-width
 
 ```
-(1 − t) F(k) + t F(k − 1) − F(k − t)
+w = 0.91 √(slope² + 2.25 bend²)
 ```
 
-Take *F* as the sixth difference of `max(x + 3, 0)^7 / 5040`. Only six
-weights survive. The implementation mirrors the two halves to avoid
-cancellation between large powers.
+For a stop at distance *d*, the magnitude of the correction is
+`max(0, w − d)² / (4w)`. Add it at the lower stop and subtract it at the
+upper one. This spreads contact on a fast attack. At rest the correction
+is zero. The actual excursion still sets the anchor. Spreading contact
+cannot slide a spring past its stop.
 
-Projecting a straight interpolant with this kernel gives the centred
-stencil `[1, 120, 1191, 2416, 1191, 120, 1] / 5040`. Invert its real,
-positive frequency response on 512 equally spaced bins. Keep the central
-27 coefficients of the inverse transform and normalize their sum to one.
-Apply this symmetric filter only to the sum of triangle contributions.
-The three frames of support and thirteen of inverse filtering cost
-sixteen frames at project rate. The optional higher rates use that same
-delay at the selected rate plus the linear-phase converters' delay.
+## Fast notes
 
-This approximation can raise high frequencies and produce peaks above a
-static stop. At 48 kHz, 15% Hardness and driven peak 2, the
-[response measurement](../../plugins/stock/response/silt.py) compares the
-stationary model to simple sample clamps. It removes all harmonics below
-Nyquist over whole periods at the spring level.
+For a sine with angular frequency *ω*, the mean of the neighbours is
+`x cos(ω)`. Estimate the cosine from a millisecond of running products.
+When this relation predicts the motion well for several milliseconds
+and the note is high enough, crossfade to a periodic estimate of the
+force. The prediction error is measured relative to the squared sine of
+the frequency. This helps distinguish two notes beating against each
+other from one stable pitch.
 
-| Sine | Residual with clamps | Residual with correction | Change in RMS |
-| --- | ---: | ---: | ---: |
-| 3410 Hz | −39.9 dB | −64.4 dB | +0.15 dB |
-| 4700 Hz | −35.0 dB | −62.3 dB | +0.28 dB |
-| 6500 Hz | −26.5 dB | −47.2 dB | +0.53 dB |
+Each spring travels down from one extreme with a displaced anchor and
+back up with another. Estimate the anchor in each direction from the
+travel limit and a quarter cycle of relaxation. Integrate the resulting
+clipped cosine over each half cycle for DC and the first five harmonics.
+The force has a slope of one between stops and zero outside them, so
+integration by parts needs only the endpoints and the contact angles.
+Each harmonic above the fundamental fades out between 78% of Nyquist and
+Nyquist. This reduces folding without filtering the dry signal.
 
-A harmonic just beyond Nyquist can still fold almost in full. For example
-the third harmonic of 8100 Hz lands at 23700 Hz. Oversampling is optional
-and off in every patch.
+The fit takes one half of one spring per project sample. The two most
+recent fits supply the coefficients. The present load and slope supply
+the phase. When the amplitude changes too far for either fit, Silt
+returns to the local force immediately. The physical anchors and heat
+keep evolving throughout.
+
+At the top of the band, even the third harmonic can fold down into the
+midrange. For sustained fast motion with several pitches, estimate the
+part of the change in force proportional to pressure. Divide the running
+product of pressure and force change by the running squared pressure.
+Multiply the current pressure by this gain and add back the slow shift
+in rest position. A sharp hit that dies before the fit settles keeps
+the local force throughout.
+
+The [response tests](../../plugins/stock/response/silt.py) compare the
+level and fundamental with an independently integrated cycle. At 48 kHz
+with 15% Hardness, no Memory, Heat or Bias and driven peak 2, they check
+that the residual after removing in-band harmonics falls below −110 dB
+at 3410, 4700 and 6500 Hz. Separate tests cover pairs of high notes with
+moving stops and the return to rest after a single hit. Broadband material
+and changing loads can still produce aliases.
+
+## Higher rates
+
+All patches start at project rate. At 2×, 4× or 8× the springs and heat
+reservoir take finer steps between successive loads. The interpolation
+accounts for the shorter radius of a chord through a circular motion.
+Undo that scaling on the change in force. Take its trapezoidal average
+over the interval and add half the endpoint difference. This gives the
+later endpoint exactly for a linear ramp. Changing the rate preserves the
+anchors and the delay. [Processor tests](../../plugins/silt/tests/springs.cpp)
+exercise rate and routing changes across block boundaries.
 
 ## Reading the plot
 
@@ -91,5 +115,6 @@ The curves use the third excursion of a 60 Hz triangle through the
 springs, at the current temperature, Drive, Recover and Trim. The axes
 are signed linear amplitudes. The dotted diagonal shows unity. The live
 points include both shelves, the correction and the DC blocker, before
-Mix. Hold freezes the points. The spring load bars show recent peaks of
-force relative to each stop, before averaging the springs.
+Mix. Hold freezes the points. Every 16 samples the spring load bars
+compare the largest positive and negative loads with the current anchors
+and stops. They fall with a 180 ms time constant.

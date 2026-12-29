@@ -141,7 +141,7 @@ void foot(Canvas& g) const {
     fader(g, 11);
     g.fillStyle(0x1a161a);
     g.fillRect(0, 593, 964, 45);
-    digits(g, format("PDC  %d", latencyFrames.get()), 782, 616, 12.5, 0xd6c3b9, TextAlign::Right);
+    digits(g, format("PDC  %d smp", kDelay), 782, 616, 12.5, 0xd6c3b9, TextAlign::Right);
     digits(g, peak.value() < -119 ? "OUT    — dB" : format("OUT %+.1f dB", peak.value()), 944, 616,
            13.5, peak.value() > 0 ? 0xff8565 : 0xaed7c6, TextAlign::Right);
     const int i = grab ? grab : under();
@@ -164,7 +164,7 @@ void foot(Canvas& g) const {
         : over(19, 64, 449, 457)
             ? "Rise and Fall show pressure at the springs. Dots include filtering and Trim."
         : over(146, 543, 212, 39)
-            ? "Off runs at project rate. Higher rates add filtering and latency."
+            ? "Off runs at project rate. Higher rates use more CPU. All rates cost one sample."
             : "Click a value to type   /   Shift fine   /   Double-click resets   /   G for Drive  "
               " /   E for Change";
     g.font(12.4);
