@@ -212,6 +212,7 @@ Result<std::uint64_t> VersionStore::commit(Session session, TxnRecord txn,
         inv.insert(inv.end(), std::make_move_iterator(v.txn.invocations.begin()),
                    std::make_move_iterator(v.txn.invocations.end()));
         v.txn.invocations = std::move(inv);
+        head.replaced = true;
         b.head = v.id;
         versions_.emplace(v.id, std::move(v));
     } else {
@@ -288,6 +289,10 @@ Status VersionStore::createBranchAt(const std::string& name, std::uint64_t versi
     if (at == versions_.end() || !at->second.session)
         return Error("history.version", "no version " + std::to_string(version), "/version",
                      "history.list shows the versions of the current branch");
+    if (at->second.replaced)  // a branch could not say what was done
+        return Error("history.version",
+                     "version " + std::to_string(version) + " was a moment of a longer move",
+                     "/version", "start from the version that the move ended in");
     // The current branch's history first, then any other branch's (a render
     // of another branch's head names that branch's version); the new branch
     // takes the ID counters of the lineage it starts from.

@@ -110,6 +110,7 @@ Result<VersionStore::Rerun> VersionStore::rerun(const Version& v, const Session&
         txn.minor = recorded[first].minor;
         txn.from = &before;
         txn.to = v.session.get();
+        txn.home = less.asked && less.asked->home;
         txn.original = [&remap](Id here) {
             const auto renamed =
                 std::ranges::find(remap, here, &std::map<Id, Id>::value_type::second);
@@ -408,8 +409,7 @@ const std::vector<MadeObject>* VersionStore::madeThere(const Version& v, const R
         std::optional<std::vector<MadeObject>> made;
         // On the same state a command does the same by itself, unless an older build did otherwise
         // or a merge made it do as on another branch.
-        for (const bool next : {false, true}) {
-            Left::Asked asked{.next = next};
+        for (Left::Asked asked : {Left::Asked{.home = true}, {}, {.next = true}}) {
             Left whole;
             whole.asked = &asked;
             auto again = rerun(v, *previous(v)->session, v.id, run, {}, whole, nullptr);

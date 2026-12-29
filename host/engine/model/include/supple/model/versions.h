@@ -106,6 +106,9 @@ struct Version {
     // place of the one before, which stays here while somebody reads it. A file keeps the last
     // move alone, so this isn't saved.
     std::uint64_t gesture = 0;
+    // A later move of the gesture took its place and its commands: only its session is left to
+    // read. Not saved either.
+    bool replaced = false;
 };
 
 struct Conflict {
@@ -166,6 +169,9 @@ struct RecordedTxn {
     // first what the command that runs makes, in the same order. One that made nothing there gets
     // what later ones made (makes()).
     std::function<std::vector<Id>(const Created& created)> made;
+    // The step runs again on its own branch: the command does as it would by itself, as far as
+    // makes() doesn't say otherwise.
+    bool home = false;
     // Whether the command that runs made an object of this kind on its branch: what it does may
     // depend on what is there. None: it isn't known which of the step's commands made what, and
     // the command does as it would by itself.

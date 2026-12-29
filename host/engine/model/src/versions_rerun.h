@@ -28,6 +28,7 @@ struct VersionStore::Left {
     std::size_t* failed = nullptr;                 // gets the command that did not run
     // For RecordedTxn::makes() where it isn't known which command made what.
     struct Asked {
+        bool home = false;  // RecordedTxn::home
         bool next = false;  // the answer: it made what the step made next. Else there is none
         bool any = false;   // gets whether a command asked
     };

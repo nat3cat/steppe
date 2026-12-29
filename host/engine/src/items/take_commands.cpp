@@ -590,7 +590,7 @@ Result<ItemResult> takeExtract(const TakeExtractArgs& a, Context& ctx) {
     if (const model::RecordedTxn* step = app(ctx).history().merged()) {
         // The item that has the take after the step tells it too, unless it went on from there.
         const auto after = ownerOfTake(*step->to, step->original(*take), "/take");
-        if (after) stays = *after != step->original(*item);
+        if (after && !step->home) stays = *after != step->original(*item);
         stays = step->makes(t.created(), model::Kind::Item).value_or(stays);
     }
     if (!stays) {

@@ -804,6 +804,24 @@ TEST_CASE(
     }
 }
 
+TEST_CASE("a take that moves its item and leaves it later in the same batch is merged") {
+    for (const bool reopened : {false, true}) {
+        CAPTURE(reopened);
+        Batches h;
+        h.all({{"item.add", R"({"track":"tr_1","position":4,"length":4})"},
+               {"take.add", R"({"item":"it_2"})"},
+               {"branch.create", R"({"name":"late","switch":false})"}});
+        h.branch();
+        h.batch(R"({"command":"take.extract","args":{"take":"tk_1","position":8}},
+                   {"command":"take.extract","args":{"take":"tk_3","position":16}},
+                   {"command":"take.add","args":{"item":"it_1"}},
+                   {"command":"take.extract","args":{"take":"tk_1","position":24}})");
+        REQUIRE(h.app->head().items.size() == 4);
+        if (reopened) h.reopen();
+        h.mergeOn();
+    }
+}
+
 TEST_CASE("a batch that names the tempo as it is and then sets another is merged") {
     const char* const same = R"({"command":"tempo.set","args":{"points":[{"beat":0,"bpm":120}]}})";
     const char* const other = R"({"command":"tempo.set","args":{"points":[{"beat":0,"bpm":90}]}})";

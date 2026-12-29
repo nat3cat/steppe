@@ -271,6 +271,22 @@ TEST_CASE("a branch starts at a version of the current or of another branch") {
     CHECK(vs.createBranchAt("nowhere", 999).error().code == "history.version");
 }
 
+TEST_CASE("no branch starts at a moment of a move that went on") {
+    VersionStore vs(Session::create());
+    run(vs, {inv("track.add", R"({"name": "A"})")});
+    const auto move = [&](const char* db) {
+        return run(vs,
+                   {inv("track.set", R"({"track": "tr_1", "volume_db": )" + std::string(db) + "}")},
+                   "fader:tr_1");
+    };
+    const auto moment = move("-1");
+    const auto held = vs.pin(moment);
+    const auto end = move("-2");
+    REQUIRE(vs.version(moment));  // its commands are the later one's by now
+    CHECK(vs.createBranchAt("early", moment).error().code == "history.version");
+    REQUIRE(vs.createBranchAt("ended", end));
+}
+
 TEST_CASE("a branch starts at a version of a branch that was deleted") {
     for (const bool merged : {false, true}) {
         CAPTURE(merged);
