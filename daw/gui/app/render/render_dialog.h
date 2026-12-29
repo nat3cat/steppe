@@ -257,6 +257,8 @@ class RenderDialog {
     bool previewOfDefault_ = false;  // the preview refused: the default cannot be read
     std::vector<std::string> resultFiles_;
     std::vector<json::Value> results_;
+    // The versions they are of, for a branch from one: while the dialog is open.
+    std::vector<std::shared_ptr<const model::Session>> resultsOf_;
 
     using Clock = std::chrono::steady_clock;
     bool dirty_ = true;

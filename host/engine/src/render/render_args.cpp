@@ -21,6 +21,10 @@ schema::Schema<RenderSelectors> selectorSchema() {
                schema::string().doc("Render this branch's head (default: the current one)"))
         .field("version", &RenderSelectors::version,
                schema::integer().min(0).doc("Render this version (history.list)"))
+        .field(
+            "branch_name", &RenderSelectors::branchName,
+            schema::string().doc("What {branch} and the result call the branch, for a version of "
+                                 "another one (default: branch, else the current one)"))
         .field("name", &RenderSelectors::name,
                schema::string().doc("A file name instead of the pattern"))
         .field("operation", &RenderSelectors::operation,

@@ -94,6 +94,8 @@ A pattern names the files, for example `{project}-{track|lower}-{region_number:0
 
 - **Only the pattern and `folder_path` make folders.** A `/` in the name of a track becomes `-`, as does every character that some system
   refuses, so the same project gives the same names everywhere.
+- `branch` is the branch that was asked for, else the current one. `branch_name` says what it is for a version of
+  another, such as one that was deleted.
 - A token without a value takes the separator beside it along.
 - With several outputs, tokens about the format speak of the first. A later output with the same extension gets a suffix.
 - Two files that would have one name, also through a linked folder, are refused before anything is rendered.

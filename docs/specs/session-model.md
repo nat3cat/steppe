@@ -345,6 +345,7 @@ once. While `main` is the only branch, no merge can ask for the states that only
 ## Branches
 
 A branch is a name for a version. It has its own head, its own undo and its own id counters. `main` cannot be deleted.
+A new one can start at any version that is still there, also at one whose branch was deleted.
 
 ### Merging
 

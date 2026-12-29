@@ -284,6 +284,11 @@ TEST_CASE("file names: version and branch tokens, subfolders and if_exists") {
         "if_exists":"error"})")
               .code == "render.exists");
     CHECK(r.fails("render.mix", R"({"pattern":"../out"})").code == "render.path");
+    // A version of another branch than the current one, which may be gone.
+    auto other = r.run("render.mix", R"({"pattern":"{branch}-v{version}","version":4,
+        "branch_name":"old/idea"})");
+    CHECK(fs::path(other["path"].asString()).filename() == "old-idea-v4.wav");
+    CHECK(other["branch"] == "old/idea");
 }
 
 TEST_CASE("stems: shared master gain, silent stems skipped, mono tracks as mono") {

@@ -16,7 +16,7 @@ enum class RenderAnalyze { Summary, Full };
 // What a call names beside the render settings, and short forms that set one of
 // them (format, bit_depth, secondary, mode, tap, target).
 struct RenderSelectors {
-    std::optional<std::string> master, branch, name;
+    std::optional<std::string> master, branch, branchName, name;
     std::optional<std::int64_t> version;
     std::optional<rs::Source> operation;
     std::optional<std::vector<std::string>> regions, tracks;

@@ -1988,6 +1988,13 @@ TEST_CASE_FIXTURE(Commands,
         run(bus, "render.queue.run", "{}").find("renders")->at(0).find("files")->at(0);
     CHECK(onAlt.find("path")->asString() == alt.find("files")->at(0).asString());
     CHECK(fs::path(onAlt.find("path")->asString()).filename() == "on-alt.wav");
+    // So does the one a version is said to be of.
+    run(bus, "render.queue.add",
+        R"({"command":"render.mix","args":{"branch_name":"gone","end_beat":1,
+            "pattern":"on-{branch}"}})");
+    const auto onGone =
+        run(bus, "render.queue.run", "{}").find("renders")->at(0).find("files")->at(0);
+    CHECK(fs::path(onGone.find("path")->asString()).filename() == "on-gone.wav");
     // A branch's head is read once and pinned as the queued version.
     const auto otherVersion = static_cast<std::int64_t>(app->head().version);
     run(bus, "branch.create", R"({"name":"other","switch":false})");

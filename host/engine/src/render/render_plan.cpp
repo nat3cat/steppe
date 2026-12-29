@@ -716,7 +716,7 @@ Result<RenderInput> renderInput(EngineApp& app, std::string_view command, const 
     if (!resolved) return std::move(resolved).error();
     RenderInput in;
     in.session = std::move(*session);
-    in.branch = a.sel.branch.value_or(app.versions().branch());
+    in.branch = a.sel.branchName.value_or(a.sel.branch.value_or(app.versions().branch()));
     in.operation = operationOf(command, a.sel, resolved->effective);
     in.settings = std::move(resolved->effective);
     in.sel = a.sel;

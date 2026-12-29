@@ -8,6 +8,7 @@
 #include <supple/test/result.h>
 #include <algorithm>
 #include <random>
+#include <set>
 
 #if defined(__linux__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
 #if defined(__has_feature)
@@ -268,6 +269,34 @@ TEST_CASE("a branch starts at a version of the current or of another branch") {
     run(vs, {inv("track.add", R"({"name": "D"})")});  // counters follow "other": no reused id
     CHECK(track(vs, "from-other", "tr_4"));
     CHECK(vs.createBranchAt("nowhere", 999).error().code == "history.version");
+}
+
+TEST_CASE("a branch starts at a version of a branch that was deleted") {
+    for (const bool merged : {false, true}) {
+        CAPTURE(merged);
+        VersionStore vs(Session::create());
+        run(vs, {inv("track.add", R"({"name": "A"})")});
+        REQUIRE(vs.createBranch("idea", "main"));
+        REQUIRE(vs.switchBranch("idea"));
+        const auto theirs = run(vs, {inv("track.add", R"({"name": "B"})")});
+        run(vs, {inv("track.add", R"({"name": "C"})")});
+        REQUIRE(vs.switchBranch("main"));
+        run(vs, {inv("track.add", R"({"name": "M"})")});
+        if (merged) REQUIRE(vs.merge("idea", "main", apply, schemas).conflicts.empty());
+        const auto held = vs.pin(theirs);
+        REQUIRE(vs.deleteBranch("idea"));
+        REQUIRE(vs.createBranchAt("again", theirs));
+        CHECK(vs.headVersion("again") == theirs);
+        // What follows is no object of the deleted branch, whose third track main may have.
+        REQUIRE(vs.switchBranch("again"));
+        run(vs, {inv("track.add", R"({"name": "D"})")});
+        REQUIRE(vs.merge("again", "main", apply, schemas).conflicts.empty());
+        std::multiset<std::string> names;
+        for (const auto& e : vs.head("main")->tracks)
+            if (e.id != kMaster) names.insert(e.value->name);
+        CHECK(names == (merged ? std::multiset<std::string>{"A", "B", "C", "D", "M"}
+                               : std::multiset<std::string>{"A", "B", "D", "M"}));
+    }
 }
 
 TEST_CASE("merge by replay remaps IDs created on both sides") {

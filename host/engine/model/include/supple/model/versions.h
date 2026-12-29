@@ -284,8 +284,9 @@ class VersionStore {
     void forEachVersion(const std::function<void(const Version&)>& visit) const;
 
     Status createBranch(const std::string& name, std::string_view from);  // at from's head
-    // At an earlier version: in the current branch's first-parent history,
-    // else in another branch's (taking that branch's ID counters).
+    // At any version that is there. It takes the ID counters of the current branch if that has the
+    // version in its first-parent history, else those of another that has. A deleted branch's
+    // version may still be there, for a merge or because somebody holds it.
     Status createBranchAt(const std::string& name, std::uint64_t version);
     Status switchBranch(std::string_view name);
     Status deleteBranch(std::string_view name);  // not "main", not the current branch

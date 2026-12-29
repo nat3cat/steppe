@@ -516,3 +516,44 @@ TEST_CASE("the render dialog shows the version that the last capture played on")
     f.render->setPlays(gui::RenderDialog::Plays::Arrangement);
     CHECK(f.list("render.stems.tracks") == Texts{"+Drums", "+Bass", "+Strings"});
 }
+
+TEST_CASE("a version whose branch is deleted keeps the branch's name, and one can start from it") {
+    for (const bool merged : {false, true}) {
+        CAPTURE(merged);
+        Branched f;
+        if (!f.ok) return;
+        f.open(From::Master);
+        f.version("branch:idea");
+        f.render->setField("render.pattern", "song-{branch}");
+        const std::uint64_t last = f.app->versions().headVersion("idea");
+        if (merged) f.exec("branch.merge", R"({"from":"idea"})");
+        f.exec("branch.delete", R"({"name":"idea"})");
+        f.pass();
+        CHECK(f.previews("song-idea.wav"));
+        f.render->addToQueue();
+        REQUIRE(f.app->renders().queue().size() == 1);
+        CHECK(f.app->renders().queue()[0].branch == "idea");
+        f.exec("render.queue.remove", R"({"all":true})");
+        f.render->run();
+        f.finishRender();
+        REQUIRE(f.render->resultFiles().size() == 1);
+        CHECK(std::filesystem::path(f.render->resultFiles()[0]).filename() == "song-idea.wav");
+        // The file is there to go back to, whatever the next render is of.
+        f.version("current");
+        f.track("Horns");
+        f.pass();
+        f.frame();
+        f.at<ui::Button>("render.result.actions").onClick();
+        f.frame();
+        const auto items = ui::menuItems(f.at<ui::Node>("render.result.menu"));
+        REQUIRE(items.size() == 3);
+        REQUIRE(items[2].label == "Branch from this version");
+        CHECK(items[2].enabled);
+        f.root->closePopup();
+        items[2].run();
+        CHECK(f.render->refusal().empty());
+        CHECK(f.app->versions().branch() == "from-v" + std::to_string(last));
+        CHECK(f.head() == last);
+        CHECK(f.app->head().tracks.find({model::Kind::Track, 3})->name == "Strings");
+    }
+}

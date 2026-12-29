@@ -58,6 +58,7 @@ void RenderDialog::open() {
         previewBlock_ = resultsBlock_ = nullptr;
         queueButton_ = renderButton_ = nullptr;
         patternField_ = nullptr;
+        resultsOf_.clear();
     });
     edited();
     refreshPreview();
@@ -251,6 +252,7 @@ json::Value RenderDialog::renderArguments() const {
         args["branch"] = version.substr(7);
     else if (version.starts_with("version:"))
         args["version"] = static_cast<std::int64_t>(std::stoll(version.substr(8)));
+    if (!version_.wasBranch().empty()) args["branch_name"] = version_.wasBranch();
     // What is left out the engine takes from the settings of the version that it renders. Those
     // are others than the dialog's in another version, and once a member was taken out here.
     const auto say = [&](const char* member, json::Value value) {
@@ -284,7 +286,7 @@ json::Value RenderDialog::renderArguments() const {
         for (const char* key : {"bounds", "start_beat", "end_beat"}) args.asObject().erase(key);
         args["seamless_loop"] = false;
         if (performance_.captured())
-            for (const char* key : {"version", "branch"}) args.asObject().erase(key);
+            for (const char* key : {"version", "branch", "branch_name"}) args.asObject().erase(key);
         args["performance"] = performance_.argument();
         args["pattern"] = performancePattern();
     }
@@ -618,6 +620,8 @@ void RenderDialog::start(const std::string& command, json::Value args) {
     mixing_ = false;
     auto reply = job_.start(command, std::move(args));
     if (!reply) return showRefusal(words(reply.error()), true);
+    resultsOf_.clear();
+    if (page_) resultsOf_.push_back(app_.versions().pin(shown().version));
     if (*reply) return showResults(**reply, false);
     resultFiles_.clear();
     setStatus("rendering…");
@@ -701,6 +705,7 @@ void RenderDialog::showResults(const json::Value& reply, bool cancelled) {
 void RenderDialog::clearResults() {
     resultFiles_.clear();
     results_.clear();
+    resultsOf_.clear();
     if (resultsBlock_) resultsBlock_->setText("");
     if (!resultsRow_) return;
     root_.releaseWithin(resultsRow_);
@@ -713,13 +718,14 @@ void RenderDialog::openResultMenu(std::size_t index, const ui::Rect& anchor) {
     const std::filesystem::path folder =
         std::filesystem::path(json::text(file, "path")).parent_path();
     const std::int64_t version = json::integer(file, "version");
-    root_.openMenu("render.result.menu",
-                   {{.label = "Open folder", .run = [this, folder] { dialogs_.reveal(folder); }},
-                    {.label = "Add to project", .run = [this, file] { addResult(file); }},
-                    {.label = "Branch from this version",
-                     .run = [this, version] { branchFrom(version); },
-                     .enabled = version > 0}},
-                   anchor);
+    root_.openMenu(
+        "render.result.menu",
+        {{.label = "Open folder", .run = [this, folder] { dialogs_.reveal(folder); }},
+         {.label = "Add to project", .run = [this, file] { addResult(file); }},
+         {.label = "Branch from this version",
+          .run = [this, version] { branchFrom(version); },
+          .enabled = version > 0 && app_.versions().version(static_cast<std::uint64_t>(version))}},
+        anchor);
 }
 
 void RenderDialog::addResult(const json::Value& file) {
@@ -772,8 +778,12 @@ void RenderDialog::refreshQueueButton() {
 
 void RenderDialog::runQueue() {
     if (job_.running()) return showRefusal(kBusy);
+    std::vector<std::shared_ptr<const model::Session>> queued;
+    for (const auto& q : app_.renders().queue()) queued.push_back(q.pin);
     start("render.queue.run", json::Value::object());
-    if (job_.running()) setStatus("rendering the queue…");
+    if (!job_.running()) return;
+    if (page_) resultsOf_ = std::move(queued);
+    setStatus("rendering the queue…");
 }
 
 void RenderDialog::removeFromQueue(json::Value args, bool all) {

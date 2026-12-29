@@ -296,11 +296,17 @@ Status VersionStore::createBranchAt(const std::string& name, std::uint64_t versi
         from = current;
     for (const auto& [branchName, branch] : branches_)
         if (!from && descends(branch.head, version)) from = &branch;
-    if (!from)
-        return Error("history.version",
-                     "version " + std::to_string(version) + " is in no branch's history",
-                     "/version", "history.list shows the versions of the current branch");
-    const Counters allocated = from->allocated;
+    Counters allocated = from ? from->allocated : at->second.session->next;
+    if (!from) {  // its branch is gone: past the IDs of what is left of that
+        std::set<std::uint64_t> line{version};
+        for (auto it = std::next(at); it != versions_.end(); ++it) {
+            const Version& later = it->second;
+            if (later.parents.empty() || !line.contains(later.parents.front())) continue;
+            line.insert(later.id);
+            for (std::size_t k = 0; later.session && k < kKindCount; ++k)
+                allocated.next[k] = std::max(allocated.next[k], later.session->next.next[k]);
+        }
+    }
     branches_.emplace(name, Branch{version, version, {}, allocated});
     return okStatus();
 }
