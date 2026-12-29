@@ -34,9 +34,9 @@ OfflineResult looped(const model::Session& session, double from, double seconds,
 }
 
 // The first frame where they differ, or -1.
-std::int64_t apart(const OfflineResult& a, const OfflineResult& b, std::size_t from = 0) {
+std::int64_t apart(const OfflineResult& a, const OfflineResult& b) {
     REQUIRE(a.audio.frames() == b.audio.frames());
-    for (std::size_t t = from; t < a.audio.frames(); ++t)
+    for (std::size_t t = 0; t < a.audio.frames(); ++t)
         for (std::size_t side = 0; side < 2; ++side)
             if (a.audio.channels[side][t] != b.audio.channels[side][t]) return std::int64_t(t);
     return -1;
@@ -53,8 +53,8 @@ TEST_CASE("a loop's passes end the same on a track that waits for another's late
             CHECK(apart(looped(songSession(loopedSong(Where::Waiting)), from, 4, block), plain) ==
                   -1);
             const auto take = looped(songSession(loopedSong(Where::Take)), from, 4, block);
-            CHECK(apart(looped(songSession(loopedSong(Where::LateTake)), from, 4, block), take,
-                        64) == -1);
+            CHECK(apart(looped(songSession(loopedSong(Where::LateTake)), from, 4, block), take) ==
+                  -1);
         }
     }
 }
@@ -524,11 +524,10 @@ TEST_CASE("a loop is the same where a take's or a clip's own effect is late") {
             if (waiting) wait(p);
             for (const std::uint32_t block : {512u, 48u}) {
                 CAPTURE(block);
-                // (Before the start nothing has gone into it.)
-                CHECK(apart(looped(p, content, 4, block), plain, 640) == -1);
+                CHECK(apart(looped(p, content, 4, block), plain) == -1);
                 for (std::size_t i = 0; i < shorter.size(); ++i)
-                    CHECK(apart(looped(p, content, 1.1, block, kShorterLoops[i]), shorter[i],
-                                640) == -1);
+                    CHECK(apart(looped(p, content, 1.1, block, kShorterLoops[i]), shorter[i]) ==
+                          -1);
             }
         }
     }
@@ -562,7 +561,7 @@ TEST_CASE("an item's envelopes are the same in a short loop, however late its ef
                   R"({"fx": ")" + fx + R"(", "patch": {"params": {"latency": "short"}}})");
         for (const std::uint32_t block : {512u, 48u}) {
             CAPTURE(block);
-            CHECK(apart(looped(p, content, 1.2, block, loop), plain, 30 * 64) == -1);
+            CHECK(apart(looped(p, content, 1.2, block, loop), plain) == -1);
         }
     }
 }

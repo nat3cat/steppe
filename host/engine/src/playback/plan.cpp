@@ -433,11 +433,26 @@ void loopWithin(Plan& p, const LoopRange& loop, std::int64_t pos, NodeClass cls)
         if (inClass(cls, live)) p.fold(live).within(loop, pos);
 }
 
+std::uint32_t inOnePass(const Plan& p, std::int64_t pos, std::uint32_t frames,
+                        bool live) SUPPLE_RT {
+    for (const std::int64_t shift : p.passShifts)
+        frames = p.rateEnabled ? p.timelines[live ? 1 : 0]->untilWrap(pos - shift, frames)
+                               : p.fold(live).until(pos - shift, frames);
+    return frames;
+}
+
+void beginPasses(const Plan& p, std::vector<Stage>& chain, std::int64_t from, std::int64_t to,
+                 bool live) SUPPLE_RT {
+    for (Stage& st : chain)
+        if (p.rateEnabled ? rateWrapped(p, from - st.inputLatency, to - st.inputLatency, live)
+                          : p.fold(live).begins(to - st.inputLatency))
+            beginPass(st);
+}
+
 std::uint32_t untilPasses(Plan& p, const LoopRange& loop, std::int64_t pos, std::uint32_t frames,
                           NodeClass cls) SUPPLE_RT {
     loopWithin(p, loop, pos, cls);
-    const LoopFold& fold = p.fold(cls == NodeClass::Live);
-    for (const std::int64_t shift : p.passShifts) frames = fold.until(pos - shift, frames);
+    frames = inOnePass(p, pos, frames, cls == NodeClass::Live);
     if (loop.active())
         for (const Node& n : p.nodes)
             if (inClass(cls, n.live)) frames = untilLeft(p, n, pos, frames);
@@ -823,9 +838,27 @@ void carryMoved(std::vector<Stage>& chain, const std::vector<Stage>& oldChain) S
         if (const Stage* os = samePlugin(oldChain, st)) carrySent(st, *os);
 }
 
+// Whether an item with a chain of its own plays something else at the same place in the song. (A
+// split may round its own by a frame.)
+bool moved(const Node& n, const TakeChain& tc, const Node& old, const TakeChain& otc) SUPPLE_RT {
+    const auto clip = [](const Node& node, const TakeChain& chain) SUPPLE_RT {
+        return chain.clip < 0 ? nullptr : &node.clips[static_cast<std::size_t>(chain.clip)];
+    };
+    const Clip *now = clip(n, tc), *was = clip(old, otc);
+    if (!now != !was || (now && (now->mode != was->mode || !sameAudio(now->data, was->data))))
+        return true;
+    const auto begins = [](const Node& node, const TakeChain& chain, const Clip* audio) SUPPLE_RT {
+        return chain.start - node.itemShift - (audio ? audio->offset : 0);
+    };
+    return std::abs(begins(n, tc, now) - begins(old, otc, was)) > 1;
+}
+
 // A take chain playing on keeps playing (no reset at the swap).
 void carryTake(const Node& n, TakeChain& tc, const Node& old, TakeChain& otc) SUPPLE_RT {
     tc.active = otc.active;
+    if (otc.active && !tc.clipChain)
+        tc.lacks = moved(n, tc, old, otc) ? tc.latency
+                                          : otc.lacks + old.inputShift(otc) - n.inputShift(tc);
     tc.held = otc.held;
     // With other latencies its input goes on elsewhere, which is not another pass.
     if (otc.inputNext != INT64_MIN)

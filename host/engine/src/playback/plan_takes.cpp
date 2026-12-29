@@ -373,18 +373,146 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
     return true;
 }
 
+void restTakeChain(TakeChain& tc) SUPPLE_RT {
+    skipModulation(tc.chain);
+    tc.active = false;
+}
+
+std::uint32_t untilLeft(const ItemRun& run, std::int64_t pos, std::uint32_t n) SUPPLE_RT {
+    const std::uint32_t left = run.leaves(pos, n);
+    return left > 0 && left < n && !run.at(pos + left) &&
+                   run.begins(pos + left, n - left) < n - left
+               ? left
+               : n;
+}
+
+// What a take's chain hears in `n` frames of the device from `pos` on, in which it runs: its input
+// that comes there, through its stages into its buffers.
+struct TakeBlock {
+    Plan& p;
+    Node& node;
+    TakeChain& tc;
+    const ItemRun& run;
+    const host::Transport& transport;
+    const void* self;
+    // Of a time before the block (catchUp), and where the song starts then (SongClock).
+    bool before = false;
+    std::int64_t starts = SongClock(0).starts;
+
+    void play(std::int64_t pos, std::uint32_t n) const SUPPLE_RT {
+        tc.audio().clear(n);
+        if (tc.clip >= 0)
+            playClip(p, node.clips[static_cast<std::size_t>(tc.clip)], tc.audio(), pos, n,
+                     tc.latency, node.live);
+    }
+    void notes(std::int64_t pos, std::uint32_t n, bool starting) const SUPPLE_RT;
+    // `from`: how far behind the start of its node's block it begins.
+    bool hear(std::int64_t pos, std::uint32_t n, std::uint32_t from = 0) const SUPPLE_RT;
+};
+
+void TakeBlock::notes(std::int64_t pos, std::uint32_t n, bool starting) const SUPPLE_RT {
+    if (tc.noteTarget < 0) return;
+    Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
+    const std::int64_t shift = node.inputShift(tc);
+    const double at = mappedAt(p, node.live, pos, shift);
+    // A note is over when its input side has left the note's span.
+    releaseVoices(target, true, true, static_cast<std::int64_t>(at));
+    bool again = false;
+    if (p.rateEnabled) {
+        tc.inputNext = INT64_MIN;
+    } else {
+        const std::int64_t song = static_cast<std::int64_t>(at) - shift;
+        again = !starting && song < tc.inputNext;
+        tc.inputNext = song + n;
+        if (starting || again) tc.chasing.due = true;
+    }
+    // What it catches up with comes in its turn: nothing is due late.
+    if (before && tc.chasing.due) tc.chasing.joins = true;
+    mendTake(p, node, tc, pos);
+    if (p.rateEnabled)
+        rateEvents(p, node.live, streamOf(tc), target, pos, n, shift);
+    else
+        unityTakeEvents(p, node.live, tc, target, shift, pos, n, again);
+}
+
+bool TakeBlock::hear(std::int64_t pos, std::uint32_t n, std::uint32_t from) const SUPPLE_RT {
+    const bool starting = !tc.active;
+    if (starting) restartTakeChain(tc, self);
+    if (takeJoins(tc, self) && !starting) {
+        tc.chasing.joins = !tc.chasing.due;
+        tc.chasing.restart();
+    }
+    notes(pos, n, starting);
+    // What its curves are read at, on the way into the loop's next pass.
+    SongClock song = p.songAt(pos - from, true, node.live).after(from);
+    song.between = betweenPasses(p, node, tc, pos, n);
+    song.before = before;
+    song.starts = starts;
+    for (Stage& st : tc.chain) {  // then their modulation
+        automateStage(st, song, n, time::samplesAt(p.startSeconds, p.rate), &p, nullptr,
+                      &node.midiSortScratch);
+        modulateStage(p, st, song, n, time::samplesAt(p.startSeconds, p.rate), self,
+                      &node.midiSortScratch);
+    }
+    if (!runTakeChain(p, tc, song, n, transport, self)) return false;
+    if (!run.at(pos + n - 1)) restTakeChain(tc);
+    return true;
+}
+
+// Whether a chain can hear `lacks` frames at once: not too many for its executor, and not through a
+// stretch converter, which runs forward only.
+bool catchesUp(const Plan& p, const Node& node, const TakeChain& tc, std::int64_t lacks) SUPPLE_RT {
+    if (lacks > p.catchesUp[node.live ? 1 : 0]) return false;
+    if (!p.rateEnabled || tc.clip < 0) return true;
+    const RateClipState& s = *node.clips[static_cast<std::size_t>(tc.clip)].rateState;
+    return !s.preserve && !(s.previous && s.previous->preserve);
+}
+
+// The effects of a take hold its sound back, so their input runs ahead of what they play. A chain
+// that begins amid its item, or that a new plan has moved, hears here, before the block at `pos`,
+// the `lacks` frames of it that it would have heard by now: the item sounds from this block's first
+// frame on. What it plays meanwhile is not heard.
+bool catchUp(TakeBlock block, std::int64_t pos, std::int64_t lacks) SUPPLE_RT {
+    Plan& p = block.p;
+    TakeChain& tc = block.tc;
+    const bool live = block.node.live;
+    const auto quiet = [&]() SUPPLE_RT {
+        for (Stage& st : tc.chain) {
+            st.blockEvents.clear();
+            st.outEvents.clear();
+        }
+    };
+    block.before = true;
+    if (!tc.active) {
+        block.starts = pos - block.node.itemShift;
+        tc.chasing.restart();
+    }
+    tc.inputNext = INT64_MIN;  // its input goes back, which is not another pass
+    for (std::int64_t at = pos - lacks; at < pos;) {
+        auto k = static_cast<std::uint32_t>(std::min<std::int64_t>(pos - at, p.block));
+        if (p.rateEnabled)
+            k = std::min(k, 64 - static_cast<std::uint32_t>(
+                                     static_cast<std::uint64_t>(at - p.rateOrigin) & 63));
+        k = untilLeft(block.run, at, inOnePass(p, at, k, live));
+        const std::uint32_t from = block.run.begins(at, k);
+        if (from > 0) restTakeChain(tc);
+        if (from < k) {
+            block.play(at + from, k - from);
+            if (!block.hear(at + from, k - from)) return false;
+        }
+        quiet();
+        at += k;
+        beginPasses(p, tc.chain, at - k, at, live);
+    }
+    return true;
+}
+
 }  // namespace
 
 std::uint32_t untilLeft(const Plan& p, const Node& node, std::int64_t pos,
                         std::uint32_t n) SUPPLE_RT {
-    for (const TakeChain& tc : node.takeChains) {
-        if (tc.clipChain) continue;
-        const ItemRun run(p, node, tc);
-        const std::uint32_t left = run.leaves(pos, n);
-        if (left > 0 && left < n && !run.at(pos + left) &&
-            run.begins(pos + left, n - left) < n - left)
-            n = left;
-    }
+    for (const TakeChain& tc : node.takeChains)
+        if (!tc.clipChain) n = untilLeft(ItemRun(p, node, tc), pos, n);
     return n;
 }
 
@@ -395,22 +523,29 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
         st.blockEvents.clear();
         st.outEvents.clear();
     }
-    tc.audio().clear(n);
-    const auto playItem = [&] {
-        if (tc.clip >= 0)
-            playClip(p, node.clips[static_cast<std::size_t>(tc.clip)], tc.audio(), pos, n,
-                     tc.latency, node.live);
-    };
-    // The converters of a playrate plan are to read each of the device's frames.
-    if (p.rateEnabled && transport.playing) playItem();
-    const auto rest = [&] {
-        skipModulation(tc.chain);
-        tc.active = false;
-    };
     const ItemRun run(p, node, tc);
     const std::uint32_t from = transport.playing ? run.begins(pos, n) : n;
-    if (from > 0) rest();
+    if (from > 0) restTakeChain(tc);
     if (!transport.playing) tc.chasing.due = true;
+    const TakeBlock block{p, node, tc, run, transport, self};
+    if (from < n) {
+        // One that is entered at the block's start, though its item came to it before, begins amid
+        // it: where the song starts, or where an edit has brought it.
+        const std::int64_t missed = std::exchange(tc.lacks, 0);
+        const std::int64_t lacks = std::min(
+            tc.active ? missed : (from == 0 && run.at(pos - 1) ? tc.latency : 0), tc.latency);
+        if (lacks > 0 && catchesUp(p, node, tc, lacks)) {
+            if (!catchUp(block, pos, lacks)) return false;
+        } else if (lacks > 0) {
+            // It plays silence, until what it hears from now on gets through.
+            for (RestartTail& tail : node.itemSteps) {
+                tail.length = FadingStep::framesAt(p.rate);
+                tail.again = std::max(tail.again, static_cast<std::uint32_t>(lacks));
+            }
+        }
+    }
+    // The converters of a playrate plan are to read each of the device's frames.
+    if (p.rateEnabled && transport.playing) block.play(pos, n);
     if (from == n) return true;
     // From here on the block is the part in which it runs.
     pos += from;
@@ -418,45 +553,10 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
     if (p.rateEnabled)
         tc.audio().skip(from, n);
     else
-        playItem();
-    const bool starting = !tc.active;
-    if (starting) restartTakeChain(tc, self);
-    if (takeJoins(tc, self) && !starting) {
-        tc.chasing.joins = !tc.chasing.due;
-        tc.chasing.restart();
-    }
-    if (tc.noteTarget >= 0) {
-        Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
-        const std::int64_t shift = node.inputShift(tc);
-        const double at = mappedAt(p, node.live, pos, shift);
-        // A note is over when its input side has left the note's span.
-        releaseVoices(target, true, true, static_cast<std::int64_t>(at));
-        if (p.rateEnabled) {
-            tc.inputNext = INT64_MIN;
-            mendTake(p, node, tc, pos);
-            rateEvents(p, node.live, streamOf(tc), target, pos, n, shift);
-        } else {
-            const std::int64_t song = static_cast<std::int64_t>(at) - shift;
-            const bool again = !starting && song < tc.inputNext;
-            tc.inputNext = song + n;
-            if (starting || again) tc.chasing.due = true;
-            mendTake(p, node, tc, pos);
-            unityTakeEvents(p, node.live, tc, target, shift, pos, n, again);
-        }
-    }
-    // What its curves are read at, on the way into the loop's next pass.
-    SongClock song = p.songAt(pos - from, true, node.live).after(from);
-    song.between = betweenPasses(p, node, tc, pos, n);
-    for (Stage& st : tc.chain) {  // then their modulation
-        automateStage(st, song, n, time::samplesAt(p.startSeconds, p.rate), &p, nullptr,
-                      &node.midiSortScratch);
-        modulateStage(p, st, song, n, time::samplesAt(p.startSeconds, p.rate), self,
-                      &node.midiSortScratch);
-    }
-    if (!runTakeChain(p, tc, song, n, transport, self)) return false;
+        block.play(pos, n);
+    if (!block.hear(pos, n, from)) return false;
     for (Stage& st : tc.chain)  // what is read of them once the block is over is by its frames
         for (std::size_t k = 0; k < st.outEvents.count; ++k) st.outEvents.storage[k].time += from;
-    if (!run.at(pos + n - 1)) rest();
     const std::int64_t length = tc.end - tc.start;
     for (std::uint32_t i = 0; i < n; ++i) {
         const std::int64_t t = pos + i;

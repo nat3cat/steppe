@@ -74,11 +74,14 @@ TEST_CASE("an edit of the audio under the playhead makes no step" * doctest::des
          wave,
          [](double at) { return 2 * wave(at); }},
     };
-    enum { Plain, Plugins, Varispeed } way = Plain;
+    enum { Plain, Plugins, Late, Varispeed, LateVarispeed } way = Plain;
     SUBCASE("as it is") {}
     SUBCASE("through its own plug-ins") { way = Plugins; }
+    SUBCASE("through a plug-in of its own that is late") { way = Late; }
+    SUBCASE("through one that is late, at another playrate") { way = LateVarispeed; }
     SUBCASE("at another playrate") { way = Varispeed; }
-    const double rate = way == Varispeed ? 0.8 : 1;
+    const bool varispeed = way == Varispeed || way == LateVarispeed;
+    const double rate = varispeed ? 0.8 : 1;
     for (const EngineOptions& options : kExecutors)
         for (const Edit& edit : edits) {
             INFO(std::string(edit.name)
@@ -88,7 +91,10 @@ TEST_CASE("an edit of the audio under the playhead makes no step" * doctest::des
             f.run("track.add", "{}");
             f.add("tr_1", 0);
             if (way == Plugins) f.run("fx.add", R"({"take": "tk_1", "plugin": "Test Gain"})");
-            if (way == Varispeed)
+            if (way == Late || way == LateVarispeed)
+                f.run("fx.add", R"({"take": "tk_1", "plugin": "Test Gain",
+                                    "patch": {"params": {"latency": "short"}}})");
+            if (varispeed)
                 f.run("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": false})");
             for (const auto& [name, args] : edit.before) f.run(name, args);
             f.play(options);

@@ -172,6 +172,8 @@ Status Engine::Impl::loadNow(const model::Session& session,
     plan->rateBackendLatency += plan->hardwareLead;
     plan->rateDeviceMargin += plan->hardwareLead;
     plan->processErrors = &shared_.counters.processErrors_;
+    plan->catchesUp[1] = detail::Plan::kCallbackCatchesUp;
+    if (!start_.options_.anticipative) plan->catchesUp[0] = detail::Plan::kCallbackCatchesUp;
     auto recovery = prepareRate(*plan);
     if (!recovery) return std::move(recovery).error();
     publishPlan(std::move(plan), session, *recovery);

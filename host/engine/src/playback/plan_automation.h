@@ -84,6 +84,12 @@ struct SongClock {
     // How far behind the start of its node's block this one starts: what modulation has worked out
     // for that (ModEdge::values) begins there.
     std::uint32_t skipped = 0;
+    // Of a take's chain that hears frames from before the block (catchUp): what modulates it was
+    // not kept, and stands as in the block's first.
+    bool before = false;
+    // Where the song starts amid that take: what is heard before this frame isn't, and has every
+    // curve where it is then.
+    std::int64_t starts = std::numeric_limits<std::int64_t>::min() / 2;
     // Of a take's chain, whose input comes to a loop's next pass ahead of the song (processTake).
     // In frames [over, again) of the device its item is over in this pass, so what it plays is for
     // the next: past the item's `end`, its curves have what they have at the loop's `start`, both
@@ -96,6 +102,10 @@ struct SongClock {
         : pos(at), playhead(at), grid(plays ? at : at + stood), playing(plays) {}
     std::int64_t at(std::uint32_t frame) const SUPPLE_RT {
         return playing ? pos + static_cast<std::int64_t>(frame) : playhead;
+    }
+    // The place of a frame in what modulation has worked out for the block (ModEdge::values).
+    std::uint32_t modulated(std::uint32_t frame) const SUPPLE_RT {
+        return before ? 0 : skipped + frame;
     }
     // The part of the block from a frame on.
     SongClock after(std::uint32_t frames) const SUPPLE_RT {
@@ -139,7 +149,7 @@ struct Automation {
     double at(const SongClock& song, std::uint32_t frame) SUPPLE_RT {
         const std::int64_t device = song.at(frame);
         const SongClock::Between& between = song.between;
-        double s = placeAt(device);
+        double s = placeAt(std::max(device, song.starts + deviceShift));
         if (device >= between.over && device < between.again) {
             const double drawn = double(deviceShift) + (timeline ? timeline->origin() : 0);
             if (s >= double(between.end) + drawn) s = double(between.start) + drawn;

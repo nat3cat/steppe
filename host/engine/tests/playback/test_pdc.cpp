@@ -348,6 +348,82 @@ TEST_CASE("read-ahead PDC: non-grid latency aligns exact automation points with 
     CHECK(samples[479] == doctest::Approx(double(samples[480]) * .01).epsilon(1e-6));
 }
 
+TEST_CASE("read-ahead PDC: a take behind a late effect of its own sounds from the first frame" *
+          doctest::description("rt")) {
+    // It is heard from the frame on where the song starts, as if the effect weren't late: from the
+    // item's start, from its middle, and after a jump.
+    AudioFile file;
+    struct Way {
+        bool ahead, live;  // the callback plays all of the song, or what is live of it
+        double rate;
+    };
+    const auto song = [&](unsigned late, const Way& way) {
+        model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
+        const Id owner = track(edit);
+        file.add(edit, owner);
+        const Id take = *edit.all<model::Item>().begin()->value->activeTake;
+        const Id fx = delay(edit, kMaster, late);
+        edit.modify<model::Track>(kMaster, [&](auto& value) { value.chain.clear(); });
+        edit.modify<model::Take>(take, [&](auto& value) { value.chain.push_back(fx); });
+        if (way.live) monitor(edit, owner);
+        if (way.rate != 1) {
+            auto project = edit.project();
+            project.playrate.rate = way.rate;
+            project.playrate.preservePitch = false;
+            edit.setProject(project);
+        }
+        return commit(edit);
+    };
+    constexpr std::size_t kStretch = 48 * 128;
+    const auto heard = [&](unsigned late, const Way& way, double from) {
+        auto [pool, media, backend, engine] =
+            ManualRig({.anticipative = way.ahead, .workers = 0},
+                      {.sampleRate = 48000, .blockSize = 128, .inputs = 2, .outputs = 2},
+                      {.mode = DummyBackend::Mode::Manual, .captureFrames = 2 * kStretch});
+        REQUIRE(engine.load(song(late, way)));
+        engine.seek(from);
+        engine.play();
+        run(engine, backend, way.ahead, kStretch / 128);
+        engine.seek(.05);
+        for (std::size_t i = 0; i < kStretch / 128; ++i) {
+            engine_fixture::settle(engine);
+            backend.run(1);
+        }
+        CHECK(engine.processErrors() == 0);
+        CHECK(engine.anticipationMisses() == 0);
+        engine.stop();
+        return backend.capture().channels[0];
+    };
+    for (const Way& way : {Way{false, false, 1}, Way{true, false, 1}, Way{true, true, 1},
+                           Way{false, false, .8}, Way{true, false, .8}})
+        for (const double from : {0., .1})
+            for (const unsigned late : {37u, 1000u, 5000u}) {
+                CAPTURE(way.ahead);
+                CAPTURE(way.live);
+                CAPTURE(way.rate);
+                CAPTURE(from);
+                CAPTURE(late);
+                const auto plain = heard(0, way, from), out = heard(late, way, from);
+                REQUIRE(plain.size() == 2 * kStretch);
+                REQUIRE(out.size() == plain.size());
+                CHECK(engine_fixture::peakOf(plain, 0, 200) > .05);
+                // The device doesn't wait until the callback has caught up with so much: what the
+                // effect lets out rises over 3 ms.
+                const bool waits =
+                    late > detail::Plan::kCallbackCatchesUp && (!way.ahead || way.live);
+                const std::size_t gap = waits ? late : 0, rise = waits ? 144 : 0;
+                for (const std::size_t start : {std::size_t{0}, kStretch}) {
+                    CAPTURE(start);
+                    // (What played before the jump fades out as long.)
+                    CHECK(engine_fixture::peakOf(out, start + rise, start + gap) == 0);
+                    double off = 0;
+                    for (std::size_t i = start + gap + rise; i < start + kStretch; ++i)
+                        off = std::max(off, std::fabs(double(out[i]) - double(plain[i])));
+                    CHECK(off < 1e-6);
+                }
+            }
+}
+
 TEST_CASE("read-ahead PDC: unity plugin transport follows its stage input" *
           doctest::description("rt")) {
     model::EditTxn edit(model::Session::create(model::Project::linear()), 1);

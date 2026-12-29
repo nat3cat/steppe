@@ -98,7 +98,7 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
         for (std::uint32_t k = 0; k < ln.modCount; ++k) {
             const ModEdge& me = p->modEdges[st.laneModRoutes[ln.modFirst + k]];
             held = held || p->nodes[me.from].rack->modStale;
-            if (me.enabled) sum += me.values[song.skipped + frame] * me.depth * ln.modRange;
+            if (me.enabled) sum += me.values[song.modulated(frame)] * me.depth * ln.modRange;
         }
         if (held) {
             sum = ln.modSum;
@@ -240,7 +240,7 @@ void modulateStage(Plan& p, Stage& st, const SongClock& song, std::uint32_t n, s
         for (ModParam& m : st.mods) m.stale = true;
         return;
     }
-    const std::size_t before = st.blockEvents.size();
+    const std::size_t sent = st.blockEvents.size();
     // A bridged block carries at most kBridgeBlockEvents: past that the
     // event waits here instead of being cut there.
     const std::size_t room =
@@ -265,7 +265,7 @@ void modulateStage(Plan& p, Stage& st, const SongClock& song, std::uint32_t n, s
             for (std::uint32_t k = 0; k < m.count; ++k) {
                 const ModEdge& me = p.modEdges[st.modRoutes[m.first + k]];
                 held = held || p.nodes[me.from].rack->modStale;
-                if (me.enabled) sum += me.values[song.skipped + g] * me.depth * m.range;
+                if (me.enabled) sum += me.values[song.modulated(g)] * me.depth * m.range;
             }
             // Telemetry: the sum at every grid point, sent or not (a carried
             // memo may not need to send it again).
@@ -287,7 +287,7 @@ void modulateStage(Plan& p, Stage& st, const SongClock& song, std::uint32_t n, s
             m.stale = false;
             m.listed = m.count > 0;
         }
-    if (st.blockEvents.size() > before) sortEventsByTime(st.blockEvents, sortScratch);
+    if (st.blockEvents.size() > sent) sortEventsByTime(st.blockEvents, sortScratch);
 }
 
 // A chain that does not run this block (an input chain while its track is

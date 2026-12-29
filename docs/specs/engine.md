@@ -112,6 +112,11 @@ What follows from it:
 - Around the loop's end, a take that runs ahead reaches the end early. It ends its notes and takes those of
   the loop's start there, and its effects follow their envelopes from there, so all of it is heard on time in
   every pass. A take that is late by several passes runs as many passes ahead.
+- **A take's effects catch up.** Where the song starts amid an item, or an edit moves the item or makes its effects
+  later, they hear at once what they would have heard by then, and what they play to it is dropped (`catchUp` in
+  `plan_takes.cpp`). So the item sounds from the first frame, as it does without the latency. The device's callback
+  does so for up to 2048 frames (`Plan::kCallbackCatchesUp`), and a converter that keeps the pitch can't: there the
+  item fades in when its sound arrives.
 
 An effect set to `pdc: ignore` is left out of the solve and really is late. Input effects are outside it; the
 recorder removes their latency from the file.
@@ -203,8 +208,8 @@ changes nothing, comes and goes unheard. A start, a seek and an offline render h
 
 **An effect with latency moves the song.** Everything is heard later by it from then on, or earlier. A track whose
 items are read ahead repeats that much of the song, or skips it. What goes through a delay that is longer now, and
-the new effect itself, is silent until that has filled; a shorter one skips what it no longer holds. The seams fade as
-above.
+the new effect itself, if it isn't a take's, is silent until that has filled; a shorter one skips what it no longer
+holds. The seams fade as above.
 
 **Audio items change without a click.** Where an item, a take or a launched clip that sounds at the playhead is
 gone, new or another in the new plan, the step this leaves in the track is taken off over 3 ms, before the effects

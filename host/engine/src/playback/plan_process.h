@@ -90,6 +90,12 @@ std::int64_t passOn(Plan& p, const LoopRange& loop, std::int64_t pos, std::uint3
 // that the next pass enters again (untilLeft): a block ends there.
 std::uint32_t untilPasses(Plan& p, const LoopRange& loop, std::int64_t pos, std::uint32_t frames,
                           NodeClass cls) SUPPLE_RT;
+// Of the frames [pos, pos + frames), those before one where a pass begins, at the transport or at
+// something behind or ahead of it.
+std::uint32_t inOnePass(const Plan& p, std::int64_t pos, std::uint32_t frames, bool live) SUPPLE_RT;
+// passOn for the stages of `chain`, which have heard the frames [from, to).
+void beginPasses(const Plan& p, std::vector<Stage>& chain, std::int64_t from, std::int64_t to,
+                 bool live) SUPPLE_RT;
 // The transport goes on from `pos` in `loop`: the passes of `cls` know what comes (LoopFold).
 void loopWithin(Plan& p, const LoopRange& loop, std::int64_t pos, NodeClass cls) SUPPLE_RT;
 // The song jumps for the nodes of `cls`: what is behind has no pass before to play to its end.

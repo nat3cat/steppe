@@ -321,7 +321,7 @@ std::uint32_t rateUntil(Plan& p, std::int64_t pos, std::uint32_t frames, const L
     frames = std::min(frames, static_cast<std::uint32_t>(64 - offset));
     prepareRateWindow(p, pos, frames, cls, &loop);
     const PlayrateTimeline& timeline = *p.timelines[cls == NodeClass::Live ? 1 : 0];
-    for (const std::int64_t shift : p.passShifts) frames = timeline.untilWrap(pos - shift, frames);
+    frames = inOnePass(p, pos, frames, cls == NodeClass::Live);
     if (timeline.looping())
         for (const Node& n : p.nodes)
             if (inClass(cls, n.live)) frames = untilLeft(p, n, pos, frames);
