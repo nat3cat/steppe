@@ -216,6 +216,9 @@ void dropSteps(Plan& p, Node& n) SUPPLE_RT {
     for (ChainStep& step : n.chainEnd) step.tail.settle();
     for (ChainStep& step : n.inputEnd) step.tail.settle();
     for (RestartTail& tail : n.printSteps) tail.settle();
+    if (n.rack)
+        for (auto& steps : n.rack->outSteps)
+            for (RestartTail& tail : steps) tail.settle();
     for (auto* chain : {&n.inputChain, &n.chain})
         for (Stage& st : *chain) {
             st.arrives = false;
@@ -235,6 +238,8 @@ void forgetPlayed(Plan& p, Node& n) SUPPLE_RT {
         for (auto& tail : tails) tail.last = 0;
     };
     for (ChainStep& step : n.chainEnd) step.tail.last = 0;
+    if (n.rack)
+        for (auto& steps : n.rack->outSteps) forget(steps);
     forget(n.itemTails);
     for (const std::size_t ei : n.in) {
         forget(p.edges[ei].restartTails);
@@ -948,7 +953,10 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         // over.
         if (from.rateEnabled != to.rateEnabled && n.launch.now.fadeStart != kFadeAtNext)
             n.launch.now.fade = LaunchState::Fade::None;
-        if (n.rack && old.rack) carryRack(*n.rack, *old.rack);
+        if (n.rack && old.rack) {
+            carryRack(*n.rack, *old.rack);
+            carryRackOuts(to, n, from, old);
+        }
         carryModulation(to, n, from, old);
         carryInEdges(to, n, from, &old, fromClass);
         n.itemTails = old.itemTails;

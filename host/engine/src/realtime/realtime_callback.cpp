@@ -436,9 +436,9 @@ detail::Plan* Engine::Impl::nextPlan(std::uint32_t& frames) SUPPLE_RT {
     detail::Plan* plan = exec(Executor::Callback).plan_;
     if (!shared_.rate.rateScheduling_.load(std::memory_order_acquire)) {
         detail::Plan* latest = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
-        const bool waits = latest && (callback().xport_.seekSeq < latest->seekSequence ||
-                                      fadesFirst(plan, *latest,
-                                                 callback().xport_.epoch != callback().rtEpoch_));
+        const bool waits =
+            latest && (callback().xport_.seekSeq < latest->seekSequence ||
+                       fadesFirst(plan, *latest, callback().xport_.epoch != callback().rtEpoch_));
         return waits ? plan : latest;
     }
     const auto epoch = callback().xport_.epoch;

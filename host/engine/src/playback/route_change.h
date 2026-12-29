@@ -15,6 +15,8 @@ namespace supple::engine::detail {
 // The edges into `n`, a node of `to`: what waits in their delays, and their steps. `old`: the node
 // it continues, of `from` and of `fromClass`; null: it is new.
 void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass) SUPPLE_RT;
+// What each Out of a rack plays, by what plays into it now and before.
+void carryRackOuts(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_RT;
 // The edges into `n`, live in `to` and the renderer's in `from`, from strips that were live there:
 // each is new, as nothing live fed the renderer, and what it brings has been playing.
 void joinInEdges(Plan& to, Node& n, Plan& from) SUPPLE_RT;

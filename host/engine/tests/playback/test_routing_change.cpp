@@ -534,6 +534,64 @@ TEST_CASE("a rack comes and goes without a step" * doctest::description("rt")) {
         }
 }
 
+TEST_CASE("a patch that is edited while its rack plays makes no step" *
+          doctest::description("rt")) {
+    // What comes out of the rack waits for a late effect on another track: an edit of the patch is
+    // heard that much later. Its plug-in starts again with a latency.
+    const Edit edits[] = {
+        {"a cable removed", {}, {{"cable.remove", R"({"cable": "cb_1"})"}}, 1 + kHalf, 1},
+        {"another latency",
+         {},
+         {{"fx.patch.merge", R"({"fx": "fx_1", "patch": {"params": {"latency": "short"}}})"}},
+         1 + kHalf,
+         1 + kHalf},
+    };
+    for (const EngineOptions& options : kExecutors)
+        for (const bool waits : {false, true})
+            for (const Edit& edit : edits) {
+                INFO(std::string(edit.name)
+                     << ", anticipative " << options.anticipative << ", workers " << options.workers
+                     << ", waits " << waits);
+                Playing f;
+                for (int i = 0; i < 3; ++i) f.run("track.add", "{}");
+                f.add("tr_1", 0);
+                for (const auto& [name, args] : Steps{
+                         {"rack.add", R"({"track": "tr_2"})"},
+                         {"module.add", R"({"rack": "rk_1", "type": "in"})"},
+                         {"module.add", R"({"rack": "rk_1", "plugin": "Test Gain"})"},
+                         {"fx.patch.merge", R"({"fx": "fx_1", "patch": {"params": {"gain": -6}}})"},
+                         {"route.add", R"({"from": "tr_1", "to": {"module": "mo_2"}})"},
+                         {"cable.add", R"({"from": "mo_2.l", "to": "mo_3.in_l"})"},
+                         {"cable.add", R"({"from": "mo_2.r", "to": "mo_3.in_r"})"},
+                         {"cable.add", R"({"from": "mo_3.out_l", "to": "mo_1.l"})"},
+                         {"cable.add", R"({"from": "mo_3.out_r", "to": "mo_1.r"})"}})
+                    f.run(name, args);
+                if (waits)
+                    f.run("fx.add", R"({"track": "tr_3", "plugin": "Test Gain",
+                                        "patch": {"params": {"latency": "short"}}})");
+                f.play(options);
+                f.to(kSecond);
+                for (const auto& [name, args] : edit.edit) f.run(name, args);
+                for (int i = 0; i < 4; ++i) {
+                    f.app->tick();
+                    f.settle();
+                    f.to((f.backend.cycles() + 4) * kBlock);
+                }
+                f.to(kSecond * 3 / 2);
+                const auto out = f.stop();
+                const auto off = [&](std::int64_t i, double times) {
+                    return std::fabs(double(out.at(std::size_t(i))) -
+                                     times * wave(double(i) / kSecond));
+                };
+                CHECK(off(kSecond - 1, edit.from) < 5e-3);
+                CHECK(off(kSecond * 3 / 2 - 1, edit.to) < 5e-3);
+                float step = 0;
+                for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                    step = std::max(step, std::fabs(out[i] - out[i - 1]));
+                CHECK(step < 0.5 * 1.6 / 144);
+            }
+}
+
 TEST_CASE("a send to another place in the same rack makes no step" * doctest::description("rt")) {
     // Each In has an output channel of its own, so that the one that goes does not hide behind the
     // one that comes.

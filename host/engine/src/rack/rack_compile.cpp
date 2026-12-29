@@ -44,13 +44,21 @@ class RackCompiler {
         for (const auto& e : s_.cables) addCable(e.id, *e.value);
         pinPlugins();
         for (const auto& e : s_.envelopes) addEnvelope(e.id, *e.value);
-        for (const Id out : r_->outIds) r_->outPatches.push_back(patchAhead(modules_.at(out)));
+        for (const Id out : r_->outIds) {
+            const std::vector<bool> heard = heardBy(modules_.at(out));
+            r_->outPatches.push_back(patchOf(heard));
+            std::vector<int>& stages = r_->outStages.emplace_back();
+            for (const auto& [fx, plugin] : pluginOfFx_)
+                if (heard[static_cast<std::size_t>(plugin.module)])
+                    stages.push_back(r_->plugins[plugin.binding].stage);
+        }
         std::string error;
         r_->schedule = rack::Schedule::build(std::move(patch_), &error);
         if (!r_->schedule)
             return Error("rack.compile", r_->rack.str() + ": " + error, "/racks/" + r_->rack.str(),
                          "remove the cable or module the message names");
         n_.rackOuts.assign(r_->outs.size(), {});
+        r_->outSteps.assign(r_->outs.size(), {});
         n_.rackIns.assign(r_->ins.size(), {});
         n_.rack = std::move(r_);
         return {};
@@ -68,7 +76,8 @@ class RackCompiler {
     void addPluginCable(Id id, const model::Cable& c, int from);
     void pinPlugins();
     std::optional<int> outputOf(Id cable, const model::Cable& c, int from);
-    std::uint64_t patchAhead(int module) const;
+    std::vector<bool> heardBy(int module) const;
+    std::uint64_t patchOf(const std::vector<bool>& heard) const;
     const json::Value* semanticSchema(host::Instance& plugin);
     void addEnvelope(Id id, const model::Envelope& env);
 
@@ -290,9 +299,8 @@ void RackCompiler::pinPlugins() {
     }
 }
 
-// What `module` plays from, as one number: another one, for a patch that is edited there
-// (RackNode::outPatches).
-std::uint64_t RackCompiler::patchAhead(int module) const {
+// The modules that `module` plays from, and itself.
+std::vector<bool> RackCompiler::heardBy(int module) const {
     std::vector<bool> heard(patch_.modules.size());
     heard[static_cast<std::size_t>(module)] = true;
     for (bool more = true; more;) {
@@ -301,6 +309,12 @@ std::uint64_t RackCompiler::patchAhead(int module) const {
             if (heard[static_cast<std::size_t>(c.to)] && !heard[static_cast<std::size_t>(c.from)])
                 heard[static_cast<std::size_t>(c.from)] = more = true;
     }
+    return heard;
+}
+
+// Those modules and their cables as one number: another one, for a patch that is edited there
+// (RackNode::outPatches).
+std::uint64_t RackCompiler::patchOf(const std::vector<bool>& heard) const {
     std::uint64_t number = 0xcbf29ce484222325ULL;
     const auto add = [&](std::uint64_t x) {
         number = (number ^ x) * 0x100000001b3ULL;

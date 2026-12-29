@@ -50,18 +50,14 @@ Edge* elsewhere(Plan& from, const Edge& edge, NodeClass fromClass) SUPPLE_RT {
 }
 
 // Whether the edge treats its source as its predecessor did. (Levels move on their own.)
-bool bringsAlike(const Plan& to, const Edge& edge, const Plan& from, const Edge& was) SUPPLE_RT {
-    if (edge.mono != was.mono || edge.invert != was.invert || edge.encode != was.encode ||
+bool bringsAlike(const Edge& edge, const Edge& was) SUPPLE_RT {
+    return !(
+        edge.mono != was.mono || edge.invert != was.invert || edge.encode != was.encode ||
         edge.auxOnly != was.auxOnly || edge.mapped != was.mapped ||
         (edge.mapped && !std::equal(std::begin(edge.map), std::end(edge.map), std::begin(was.map),
                                     [](const auto& a, const auto& b)
                                         SUPPLE_RT { return a[0] == b[0] && a[1] == b[1]; })) ||
-        (edge.stage >= 0 && edge.muted != was.muted))
-        return false;
-    if (edge.rackOut < 0) return true;
-    const Node &source = to.nodes[edge.from], &before = from.nodes[was.from];
-    return source.rack->outPatches[static_cast<std::size_t>(edge.rackOut)] ==
-           before.rack->outPatches[static_cast<std::size_t>(was.rackOut)];
+        (edge.stage >= 0 && edge.muted != was.muted));
 }
 
 void restart(std::array<RestartTail, 2>& tails, double rate, std::int64_t silent) SUPPLE_RT {
@@ -170,7 +166,7 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass)
         const bool longer = edge.delay.length != was.delay.length;
         const std::int64_t silent = carryWaiting(edge.delay, was.delay);
         edge.preserveDelayOnLocate = true;
-        const bool alike = bringsAlike(to, edge, from, was);
+        const bool alike = bringsAlike(edge, was);
         if (ran && (longer || !alike)) restart(edge.restartTails, to.rate, silent);
         for (Edge::AuxLink& link : edge.auxLinks) {
             const auto before = std::find_if(was.auxLinks.begin(), was.auxLinks.end(),
@@ -201,6 +197,31 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node* old, NodeClass fromClass)
     if (!old || !ran) return;
     for (const std::size_t ei : old->in)
         if (const Edge& was = from.edges[ei]; !was.goesOn && !was.midi) end(to, n, *old, was);
+}
+
+void carryRackOuts(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_RT {
+    RackNode& now = *n.rack;
+    const RackNode& was = *old.rack;
+    const bool ran = from.ran[old.live ? 1 : 0];
+    for (std::size_t i = 0; i < now.outIds.size(); ++i)
+        for (std::size_t k = 0; k < was.outIds.size(); ++k) {
+            if (now.outIds[i] != was.outIds[k]) continue;
+            now.outSteps[i] = was.outSteps[k];
+            const auto &stages = now.outStages[i], &before = was.outStages[k];
+            const bool alike =
+                now.outPatches[i] == was.outPatches[k] &&
+                std::equal(stages.begin(), stages.end(), before.begin(), before.end(),
+                           [&](int a, int b) SUPPLE_RT {
+                               const Stage& x = n.rackStages[static_cast<std::size_t>(a)];
+                               const Stage& y = old.rackStages[static_cast<std::size_t>(b)];
+                               return x.latency == y.latency && x.takenOut == y.takenOut;
+                           });
+            // (What comes through a plug-in that is late, or later, arrives after its latency.)
+            if (ran && !alike)
+                for (RestartTail& tail : now.outSteps[i])
+                    tail.restart(to.rate, true, now.outLatencies[i]);
+            break;
+        }
 }
 
 void joinInEdges(Plan& to, Node& n, Plan& from) SUPPLE_RT {

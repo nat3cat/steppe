@@ -409,6 +409,10 @@ void runSchedule(const Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
     if (frames > 0)
         for (std::size_t i = 0; i < r.modValues.size(); ++i)
             if (!r.modValues[i].empty()) r.modHeld[i] = r.modValues[i][frames - 1];
+    for (std::size_t k = 0; k < r.outSteps.size(); ++k) {
+        r.outSteps[k][0].run(n.rackOuts[k].l.data(), frames);
+        r.outSteps[k][1].run(n.rackOuts[k].r.data(), frames);
+    }
 }
 
 // A rack send: an Out's signal at its route's level and mute, following its

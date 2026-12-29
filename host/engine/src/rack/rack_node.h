@@ -118,7 +118,10 @@ struct RackNode {
     std::vector<Id> outIds;
     // For each, what it plays from: the modules and cables ahead of it, as one number.
     std::vector<std::uint64_t> outPatches;
+    std::vector<std::vector<int>> outStages;  // the plug-ins among them, in Node::rackStages
     std::vector<std::int64_t> outLatencies;
+    // The step where a new plan makes another patch of it is taken off here (carryRackOuts).
+    std::vector<std::array<RestartTail, 2>> outSteps;
     std::vector<rack::host::In*> ins;  // Node::rackIns
     std::vector<Id> inIds;
     // Mod Out modules, in module id order, and their latencies. `modValues[k *
