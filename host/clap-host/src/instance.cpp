@@ -576,6 +576,29 @@ bool Instance::claimOwner(const void* owner) SUPPLE_RT {
                                           std::memory_order_acquire);
 }
 
+void Instance::forgetRefusal() SUPPLE_RT {
+    const void* refused = &kStartRefused;
+    owner_.compare_exchange_strong(refused, nullptr, std::memory_order_acq_rel);
+}
+
+Instance::Hold::Hold(Instance& instance) : instance_(instance) {
+    for (const void* from :
+         {static_cast<const void*>(nullptr), static_cast<const void*>(&kStartRefused)}) {
+        const void* expected = from;
+        if (!instance.owner_.compare_exchange_strong(expected, this, std::memory_order_acq_rel,
+                                                     std::memory_order_acquire))
+            continue;
+        before_ = from;
+        held_ = !instance.processing_;  // a host with one audio thread may name no owner
+        if (!held_) instance.setOwner(from);
+        return;
+    }
+}
+
+Instance::Hold::~Hold() {
+    if (held_) instance_.setOwner(before_);
+}
+
 // --- the main thread's servicing ------------------------------------------------------------
 
 void Instance::setMainThreadWake(MainThreadWake& wake) {
@@ -599,9 +622,12 @@ bool Instance::serviceMainThread() {
     bool did = backend_->service();
     if (!active_) {
         (void)backend_->takeRestart();  // the next activation is one
-    } else if (!processing_ && backend_->takeRestart()) {
-        restart();
-        did = true;
+    } else if (!processing_ && backend_->restartPending()) {
+        // An executor may be about to start it; then the restart waits for that one's end.
+        if (const Hold hold(*this); hold && backend_->takeRestart()) {
+            restart();
+            did = true;
+        }
     }
     return did;
 }

@@ -631,10 +631,17 @@ TEST_CASE("lifecycle: a restart requested while processing waits until processin
         logged = logged || line.find("deactivate") != std::string::npos;
     CHECK(logged);
     g.stopProcessing();
+    const char executor = 0;
+    REQUIRE(g.claimOwner(&executor));  // another one is about to start it
+    g.serviceMainThread();
+    CHECK(g.latency() == 0);
+    CHECK(g.restartPending());
+    g.setOwner(nullptr);
     CHECK(g.serviceMainThread());
     CHECK(g.active());
     CHECK(g.latency() == 64);
     CHECK_FALSE(g.restartPending());
+    CHECK(g.owner() == nullptr);
 }
 
 TEST_CASE("lifecycle: request_flush while active is served on the audio thread") {

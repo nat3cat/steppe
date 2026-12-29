@@ -24,7 +24,10 @@ Threads follow CLAP. The thread that creates an instance is its main thread:
 parameters, state, editors, activation and destruction belong to it. One audio
 thread at a time starts, processes, flushes and resets it. A host with several
 audio threads takes an instance with `claimOwner()`, one compare-exchange, and
-never by asking for the owner first: two threads could both find it free.
+never by asking for the owner first: two threads could both find it free. The
+main thread takes it the same way (`Instance::Hold`) for what a plug-in allows only
+while nobody processes it: a state, a restart, another rate or key input. Where an
+executor has it already, a new state goes into a fresh instance.
 
 - **The lifecycle is enforced, not trusted.** A plug-in that refuses to start is
   not processed. Deactivating while it processes is ignored and logged.

@@ -299,6 +299,26 @@ class Instance {
     // Takes the instance for `owner` if nobody owns it (owner() is null), in
     // one compare-exchange; false if another token holds it.
     bool claimOwner(const void* owner) SUPPLE_RT;
+    // The owner of one that would not start: no executor tries it again until it adopts a plan
+    // that uses it.
+    static constexpr char kStartRefused = 0;
+    void forgetRefusal() SUPPLE_RT;  // that executor: it may be tried again
+    // Main thread: keeps executors from starting it for as long as this lives, for what a plug-in
+    // allows only while nobody processes it (a state, a restart). An executor that comes meanwhile
+    // tries again with its next block. False if one has it already, or is just taking it.
+    class Hold {
+      public:
+        explicit Hold(Instance& instance);
+        ~Hold();
+        Hold(const Hold&) = delete;
+        Hold& operator=(const Hold&) = delete;
+        explicit operator bool() const { return held_; }
+
+      private:
+        Instance& instance_;
+        const void* before_ = nullptr;
+        bool held_ = false;
+    };
     // What one processBlock() call did; it never quarantines (the caller does).
     // Ok: the plug-in processed (a VST3 kResultFalse with its audio counts).
     // Skipped: not called and outputs untouched: no frames or more than

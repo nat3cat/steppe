@@ -60,6 +60,47 @@ TEST_CASE("undo to an FX without saved settings restores its factory state") {
     }
 }
 
+TEST_CASE("a state is never loaded into a plug-in that an executor is about to start") {
+    const std::filesystem::path fixture = FIXTURE_CLAP_PATH;
+    const auto plugins = requireValue(host::scan(std::span(&fixture, 1)));
+    InstancePool pool([&](const model::PluginRef& ref) -> Result<host::PluginInfo> {
+        for (const auto& plugin : plugins)
+            if (plugin.id == ref.id) return plugin;
+        return Error("engine.plugin_missing", ref.id);
+    });
+    auto session = model::Session::create();
+    const model::Id id{model::Kind::Fx, 1};
+    const auto edge = [&](std::uint8_t tail) {
+        model::FxInstance fx;
+        fx.plugin.id = "com.suppleaudio.test.edge";
+        fx.state = "sha256:" + std::to_string(tail);
+        session.blobs.put(*fx.state,
+                          std::make_shared<const model::Blob>(model::Blob{{0, tail, 0, 0}}));
+        return fx;
+    };
+    auto* first = requireValue(pool.get(id, edge(7), session));
+    REQUIRE(first->activate(48000, 1, 256));
+    // Nobody is near it: it takes the state itself, and is free again.
+    CHECK(pool.get(id, edge(8), session).value() == first);
+    CHECK(first->owner() == nullptr);
+
+    const char executor = 0;
+    REQUIRE(first->claimOwner(&executor));  // and has not called start_processing yet
+    auto* next = requireValue(pool.get(id, edge(9), session));
+    CHECK(next != first);
+    CHECK(first->tail() == 8);
+    CHECK(next->tail() == 9);
+    first->setOwner(nullptr);
+
+    // One that would not start has an owner too, and nobody who would start it.
+    REQUIRE(next->activate(48000, 1, 256));
+    next->setOwner(&host::Instance::kStartRefused);
+    CHECK(pool.get(id, edge(10), session).value() == next);
+    CHECK(next->owner() == &host::Instance::kStartRefused);
+    next->forgetRefusal();
+    CHECK(next->owner() == nullptr);
+}
+
 TEST_CASE("a plug-in that takes another's place has a record of its own") {
     const std::filesystem::path fixture = FIXTURE_CLAP_PATH;
     const auto plugins = requireValue(host::scan(std::span(&fixture, 1)));

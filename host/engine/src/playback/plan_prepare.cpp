@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cassert>
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 
@@ -231,10 +232,10 @@ Status prepareInstance(Plan& p, Stage& st) {
     const auto failed = [&] {
         return p.pool->failure(st.fx) || in.processFault() != host::Instance::ProcessFault::None;
     };
-    if (in.active() && !failed() &&
-        (in.sampleRate() != p.rate * os || in.maxFrames() < p.block * os ||
-         (keyChanged && !in.processing())))
-        in.deactivate();
+    const bool wrongSize = in.sampleRate() != p.rate * os || in.maxFrames() < p.block * os;
+    std::optional<host::Instance::Hold> hold;  // until it is active again
+    if (in.active() && !failed() && (wrongSize || keyChanged)) hold.emplace(in);
+    if (hold && (wrongSize || *hold)) in.deactivate();
     if (!in.active() && !failed()) {
         SUPPLE_TRY(in.setSidechainActive(st.keyed));
         // A quarantine landing during activation refuses it: the

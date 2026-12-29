@@ -20,10 +20,6 @@
 namespace supple::engine {
 
 namespace {
-// An instance whose start_processing() failed: nobody retries it until a plan
-// that uses it is adopted again (its stage passes audio through).
-const char kRefused = 0;
-
 // The executor's own rack modules and instances in a plan.
 const std::vector<rack::Instance*>& ownModules(const detail::Plan& p, NodeClass cls) SUPPLE_RT {
     return cls == NodeClass::Live       ? p.liveModules
@@ -61,8 +57,7 @@ void Engine::Impl::adoptShare(std::vector<host::Instance*>& owned,
     }
     owned.resize(kept);  // shrinking never allocates
     if (next)
-        for (host::Instance* in : *next)
-            if (in->owner() == &kRefused) in->setOwner(nullptr);  // retry with a new plan
+        for (host::Instance* in : *next) in->forgetRefusal();  // retry with a new plan
     startFree(owned, next, self);
 }
 
@@ -91,7 +86,7 @@ void Engine::Impl::startFree(std::vector<host::Instance*>& owned,
                 in->setOwner(nullptr);
                 continue;
             }
-            in->setOwner(&kRefused);
+            in->setOwner(&host::Instance::kStartRefused);
             shared_.counters.processErrors_.fetch_add(1);
             notifyMain();
             continue;

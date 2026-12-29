@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <optional>
 
 #include "music/music_material.h"
 #include "rack/rack_pool.h"
@@ -198,15 +199,16 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
         desired = settingsKey(fx);
     }
     // A new state blob is loaded into a fresh instance when the current one
-    // may be processing: CLAP's state.load runs on the main thread and a
-    // plugin need not guard its DSP against a concurrent process() (semantic
-    // patches are designed for live changes and stay in place). A quarantined
-    // instance is never recreated implicitly on edits: fx.restart or replacing
-    // the plug-in/isolation recreates it.
+    // is processing, or an executor is about to start it: CLAP's state.load runs on the main thread
+    // and a plugin need not guard its DSP against a concurrent process() (semantic patches are
+    // designed for live changes and stay in place). A quarantined instance is never recreated
+    // implicitly on edits: fx.restart or replacing the plug-in/isolation recreates it.
     const bool quarantined =
         e.instance && e.instance->processFault() != host::Instance::ProcessFault::None;
-    const bool freshForState = !quarantined && e.instance && !fx.patch && fx.state &&
-                               desired != e.appliedState && e.instance->processing();
+    std::optional<host::Instance::Hold> hold;
+    if (!quarantined && e.instance && !fx.patch && fx.state && desired != e.appliedState)
+        hold.emplace(*e.instance);
+    const bool freshForState = hold && !*hold;
     // Undo can return to the just-added FX, before it had any saved settings.
     // No state document exists to load in that case; recreate its defaults,
     // keeping any processing instance alive until its old plan is retired.
@@ -215,6 +217,7 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
     const bool fresh = !e.instance || e.pluginId != fx.plugin.id || e.isolation != fx.isolation ||
                        freshForState || freshForDefaults;
     if (fresh) {
+        hold.reset();
         // The plan playing now may still use the old instance: keep it alive
         // until prune() says every plan that could use it is gone.
         if (e.instance) {
@@ -301,6 +304,7 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
         e.appliedState = desired;
         e.latencyMoves = 0;
     }
+    hold.reset();  // a restart that the state asked for takes it itself
     if (e.instance->processFault() == host::Instance::ProcessFault::None) e.appliedFx = own;
     service(id);
     return e.instance.get();
