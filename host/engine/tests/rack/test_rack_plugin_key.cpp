@@ -131,16 +131,29 @@ TEST_CASE("the plug-in module is found by what it can do, and names its key port
         CHECK(json::writeCompact(described).find(name) != std::string::npos);
 }
 
-TEST_CASE("a rack's key waits for the signal it meets, and the signal for the key") {
+TEST_CASE("a rack's key and the signal it meets are brought in step, whichever is late") {
     const Pair direct = keyed(kKeyMix, R"(,["c.out","p.key_l"],["d.out","p.key_r"])").heard();
-    // fx_1 stays the key mix; the gain, 64 samples late, is on one of the two ways to it.
-    const auto late = [](const std::string& cables) {
+    // fx_1 stays the key mix; the gain, 64 samples late, is on one of the two ways to it. No cable
+    // says that the four oscillators belong together, so the cables are named.
+    const auto late = [&](const std::string& cables) {
         Rig rig(R"(,"p":{"plugin":")" + std::string(kKeyMix) +
                     R"("},"g":{"plugin":"com.suppleaudio.test.gain"})",
                 R"(["p.out_l","mo_1.l"],["p.out_r","mo_1.r"],)" + cables);
         rig.run("fx.patch.merge", R"({"fx":"fx_2","patch":{"params":{"latency":"short"}}})");
         auto latency = rig.run("rack.get", R"({"rack":"rk_1","detail":"full"})");
         CHECK(latency["latency_samples"].asInt() == 64);
+        CHECK(latency["apart"].size() == 0);
+        const Pair apart = rig.heard();
+        auto meeting = json::Value::array();
+        for (const bool lateOnes : {true, false})
+            for (const auto& c : rig.app->head().cables)
+                if (c.value->to.object.str() == "mo_6" &&
+                    (c.value->from.object.str() == "mo_7") == lateOnes)
+                    meeting.push_back(c.id.str());
+        REQUIRE(meeting.size() == 4);
+        CHECK(off(apart, direct) > 0.1);
+        requireValue(rig.call("module.align",
+                              json::Value::object({{"module", "mo_6"}, {"cables", meeting}})));
         return rig.heard();
     };
     CHECK(off(late(R"(["a.out","g.in_l"],["b.out","g.in_r"],["g.out_l","p.in_l"],

@@ -243,7 +243,8 @@ void setupFixture(EngineApp& app, cmd::Dispatcher& d, std::string_view fixture) 
         run("rack.patch", R"({"rack": "rk_1", "modules": {"in": {"type": "in"},
             "late": {"plugin": "com.suppleaudio.test.gain"}},
             "cables": [["in.l", "late.in_l"], ["late.out_l", "mo_1.l"], ["in.l", "mo_1.l"]]})");
-        run("fx.patch.set", R"({"fx": "fx_1", "patch": {"params": {"latency": "short"}}})");
+        run("fx.patch.set", R"({"fx": "fx_1", "patch": {
+            "schema": "supple.test-gain-patch/1.0", "params": {"latency": "short"}}})");
         return;
     }
     if (fixture == "song_with_mod_out" || fixture == "song_with_modulation") {

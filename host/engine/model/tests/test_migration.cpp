@@ -255,7 +255,7 @@ TEST_CASE("a rack that let its cables wait opens without, and says so where it i
                  "rk_2":{"track":"tr_1","name":"Without","align":true},
                  "rk_3":{"track":"tr_1","name":"Off","align":false}},
         "fx":{"fx_1":{"plugin":{"format":"clap","id":"x.y"}}},
-        "modules":{"mo_1":{"rack":"rk_1","type":"plugin","fx":"fx_1"},
+        "modules":{"mo_1":{"rack":"rk_1","type":"com.suppleaudio.rack.plugin","fx":"fx_1"},
                    "mo_2":{"rack":"rk_2","type":"vca"}})"),
                              &warnings);
     CHECK(s.racks.size() == 3);
