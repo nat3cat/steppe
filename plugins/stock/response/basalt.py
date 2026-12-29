@@ -98,6 +98,20 @@ def check(t):
             if hz == 1070:
                 t.within(f"Driven level, {os}", tone(x, hz, 48000), -12., -9.)
                 t.over(f"Stack still breaks up, {os}", tone(x, 3 * hz, 48000), -24.)
+
+    # A high chord tests the interaction between grids. The difference
+    # tone and every other legitimate product lie on the pitch grid.
+    for pitch, a, b, floor in ((1310, 3, 4, -18), (1070, 4, 7, -21), (570, 11, 13, -35)):
+        ratio = (a / b) ** .84
+        x = [10 ** (-.4) * (math.sin(a * w) + ratio * math.sin(b * w + .137)) / (1 + ratio)
+             for w in (math.tau * pitch * i / 48000 for i in range(24000))]
+        path = write_pcm(t.sandbox.work / f"chord-{pitch}.wav", 48000, x, x)
+        sound = Sound(run(path=path, seconds=.5, drive=19, power=6, stage="stack",
+                          bias=23, sag=0, output=-12))
+        label = f"Stack {a * pitch} and {b * pitch} Hz"
+        t.under(label + " fold", residual(sound.channel(.3, .4), pitch), -73)
+        t.over(label + " level", sound.level(.3, .4), floor)
+
     hard = dict(stage="stack", drive=21, power=9, bias=0, output=-12)
     stiff = run(210, sag=0, **hard)
     soft = run(210, sag=100, **hard)

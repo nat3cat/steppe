@@ -64,6 +64,14 @@ both see gain `g = 1 / √(1 + u² + v²)`. A steep zero crossing spends more
 swing on motion and changes gain less abruptly. Bias multiplies both
 coordinates by `1 − bias × u × g`.
 
+On a high chord the instantaneous load can dip every time two notes
+beat against each other. This can reopen a grid many times a second.
+For fast motion each stage also estimates the upper swing of the load
+`u² + v²` from its mean plus 2.8 standard deviations. Both moments use
+two successive 2.8 ms averages. Blend towards the larger of this estimate
+and the instantaneous load. A sustained sine with a constant load needs
+no reserve. An attack can always consume the full instantaneous swing.
+
 Overload charges the coupling capacitor. Its time constant runs from
 38 ms at rest towards 0.62 ms under heavy drive. Twin and Stack add
 successive stages. The three tone controls precede the symmetric power
@@ -81,8 +89,10 @@ the project rate.
 Strong drive can still fold harmonics into the audible range. In the
 [48 kHz test](../../plugins/stock/response/basalt.py) a 1070 Hz sine at
 −8 dBFS drives Stack with Drive at 19 dB, Power at 6 dB, Bias at 23%
-and Sag at zero. Nonharmonic power in the mic mix is 82 dB below harmonic
-power at project rate and about 94 dB below at 4×.
+and Sag at zero. Nonharmonic power in the mic mix is 82 dB below total
+power at project rate and about 94 dB below at 4×. A second test drives
+pairs of high notes and measures energy outside the set of frequencies
+made by adding and subtracting multiples of the two pitches.
 
 ## Cabinet
 

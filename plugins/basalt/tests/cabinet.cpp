@@ -51,6 +51,37 @@ TEST(the_first_wavefront_and_the_dry_reference_share_a_single_frame) {
     }
 }
 
+TEST(high_notes_keep_the_grid_bound_on_a_sudden_attack) {
+    for (int quality = 0; quality < 4; ++quality) {
+        StockEngine p;
+        p.set("Oversampling", quality);
+        p.set("Head", 3);
+        p.set("Listen", 3);
+        p.set("Drive", 19.);
+        p.set("Power", 6.);
+        p.set("Output", 0.);
+        p.set("Sag", 0.);
+        CHECK(p.activate(48000, 64, 1, 1));
+        double peak = 0.;
+        supple::NoEvents none;
+        for (int block = 0; block < 64; ++block) {
+            double values[64];
+            for (int j = 0; j < 64; ++j) {
+                const int i = 64 * block + j;
+                const double phase = 2. * std::numbers::pi * i / 48000.;
+                const double level = i < 2048 ? .001 : .45;
+                values[j] = level * (std::cos(18793. * phase) + std::sin(11425. * phase));
+            }
+            double* bus[]{values};
+            p.process<double>(bus, bus, 64, none, nullptr);
+            for (double y : values) peak = std::max(peak, std::abs(y));
+        }
+        CHECK(peak > .4);
+        CHECK(peak < 1.35);
+        CHECK(p.safetyResets() == 0);
+    }
+}
+
 TEST(an_input_becoming_stereo_keeps_the_full_history_of_both_cabinets) {
     // A rigid supply makes two independent amps a reference for the split.
     for (int quality = 0; quality < 4; ++quality) {

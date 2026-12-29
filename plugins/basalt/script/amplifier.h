@@ -46,7 +46,7 @@ struct Motion {
 };
 
 struct Circuit {
-    double follow = 0.;
+    double follow = 0., reserve = 0.;
     double rate = 48000., attack = 0., release = 0., link = 0., cap = 0., bright = 0.;
     double input = 1., low = 0., high = 0., bass = 0., middle = 0., treble = 0.;
     double roll = 0., squeeze = 0., power = 1., bias = 0.;
@@ -62,6 +62,7 @@ struct Circuit {
         lastHigh = -200.;
         lastBass = -200.;
         follow = 1. - exp(-1. / (.00052 * projectRate));
+        reserve = 1. - exp(-1. / (.0028 * rate));
         link = bilinear(24., rate);
         cap = bilinear(8., rate);
         bright = bilinear(7200., rate);
@@ -118,7 +119,7 @@ struct Swing {
 
 struct Pickup {
     Swing before, now;
-    double energy = 0., adjacent = 0., skew = 0.;
+    double energy = 0., adjacent = 0., skew = 0., shade = 0.;
     void load(double x, double next, const Circuit& p) {
         before = now;
         now.x = x;
@@ -127,23 +128,51 @@ struct Pickup {
         // approaches. Correct its scale, with a bounded wideband gain.
         energy += p.follow * (x * x - energy);
         adjacent += p.follow * (.5 * x * (before.x + next) - adjacent);
-        const double c = clamp(adjacent / (energy + 1.e-15), -1., 1.);
+        const double c = clamp((adjacent + 1.e-18) / (energy + 1.e-18), -1., 1.);
         const double w = max(0., c);
         skew = p.bias * w * w * (3. - 2. * w);
+        const double t = clamp((.9 - c) * 4., 0., 1.);
+        shade = t * t * (3. - 2. * t);
         const double width = c > .6 ? 1.25 : 1. / sqrt(max(.04, 1. - c * c));
-        now.d = .5 * width * (next - before.x);
+        // A first hit must not begin charging a biased grid one
+        // sample early, even across several internal circuit steps.
+        now.d = x == 0. && before.x == 0. ? 0. : .5 * width * (next - before.x);
+    }
+};
+
+// On high chords the grid can reopen at every beat between notes.
+// Estimate an upper excursion from two smoothed moments of the load.
+// A single note with constant load needs no extra reserve. A new hit
+// always uses at least the instantaneous load, even during the attack.
+struct Headroom {
+    double first = 0., second = 0., mean = 0., meanSquare = 0.;
+    double load(double x, double amount, const Circuit& p) {
+        if (amount == 0.) {
+            first = 0.;
+            second = 0.;
+            mean = 0.;
+            meanSquare = 0.;
+            return x;
+        }
+        first += p.reserve * (x - first);
+        mean += p.reserve * (first - mean);
+        second += p.reserve * (x * x - second);
+        meanSquare += p.reserve * (second - meanSquare);
+        const double expected = mean + 2.8 * sqrt(max(0., meanSquare - mean * mean));
+        return lerp(x, max(x, expected), amount);
     }
 };
 
 struct Grid {
+    Headroom demand;
     Swing charge;
     Capacitor coupling, shunt;
-    void stage(Swing& s, double amount, double gain, double bias, const Circuit& p) {
+    void stage(Swing& s, double amount, double gain, double bias, double shade, const Circuit& p) {
         const double u = s.x * gain - charge.x;
         const double v = s.d * gain - charge.d;
         // A fast crossing spends some of the available swing on motion.
         // Both coordinates see the same gain, even when the grid blocks.
-        const double g = 1. / sqrt(1. + u * u + v * v);
+        const double g = 1. / sqrt(1. + demand.load(u * u + v * v, shade, p));
         const double x = u * g, d = v * g;
         const double lean = 1. - bias * x;
         const double y = coupling.high(x * lean, p.link);
@@ -184,6 +213,7 @@ struct Amplifier {
     Network signal, motion;
     Capacitor dc;
     Grid one, two, three;
+    Headroom pair;
     double current = 0., out = 0., previous = 0., sum = 0.;
 
     void disconnect(bool twin, bool stack) {
@@ -200,17 +230,18 @@ struct Amplifier {
         Swing s;
         s.x = signal.feed(x, p);
         s.d = motion.feed(d, p);
-        one.stage(s, 1., p.input, lead.skew, p);
+        one.stage(s, 1., p.input, lead.skew, lead.shade, p);
         if (p.two > 0.) {
             s.x = signal.bite(s.x, p);
             s.d = motion.bite(s.d, p);
-            two.stage(s, p.two, 3.1, -.77 * lead.skew, p);
-            if (p.three > 0.) three.stage(s, p.three, 3.8, .64 * lead.skew, p);
+            two.stage(s, p.two, 3.1, -.77 * lead.skew, lead.shade, p);
+            if (p.three > 0.) three.stage(s, p.three, 3.8, .64 * lead.skew, lead.shade, p);
         }
         const double a = signal.tone(s.x, p), b = motion.tone(s.d, p);
         const double load = a * a + b * b;
         current = load;
-        return dc.high(a * voltage / sqrt(voltage * voltage + load), p.cap);
+        return dc.high(a * voltage / sqrt(voltage * voltage + pair.load(load, lead.shade, p)),
+                       p.cap);
     }
 
     // Advance the circuit between two known points. Average the output
