@@ -6,7 +6,6 @@
 
 # --- the rack runtime ---------------------------------------------------------------------
 add_library(rack STATIC
-  rack/src/alignment.cpp
   rack/src/components.cpp
   rack/src/host_modules.cpp
   rack/src/instance.cpp
@@ -20,7 +19,7 @@ set_target_properties(rack PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(supple::rack ALIAS rack)
 
 if(SUPPLE_BUILD_TESTS)
-  add_executable(rack.tests rack/tests/test_alignment.cpp rack/tests/test_rack.cpp)
+  add_executable(rack.tests rack/tests/test_loops.cpp rack/tests/test_rack.cpp)
   target_include_directories(rack.tests PRIVATE tests)
   target_link_libraries(rack.tests PRIVATE supple::rack supple::rack-stock supple::doctest-main)
   supple_target_defaults(rack.tests)

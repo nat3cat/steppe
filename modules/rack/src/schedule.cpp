@@ -3,7 +3,6 @@
 #include "supple/rack/schedule.h"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -239,7 +238,7 @@ void Schedule::rewind() SUPPLE_RT {
             read(m, last, m.held);
             std::copy(m.channels.begin(), m.channels.end(), m.heldChannels.begin());
         }
-        HostContext standing = moments_[m.moment].context;
+        HostContext standing = context_;
         standing.transport.playing = standing.grid.playing = false;
         static constexpr double kHigh = 1.0;
         run(m, last, 1, standing, &kHigh);
@@ -312,56 +311,6 @@ int Schedule::outputChannels(int module, int output) const {
     return modules_[static_cast<std::size_t>(module)].channels[static_cast<std::size_t>(output)];
 }
 
-void Schedule::align(const Alignment& alignment) {
-    const auto at = [](int index) { return static_cast<std::size_t>(index); };
-    moments_.assign(1, Moment{});
-    for (std::size_t m = 0; m < modules_.size(); ++m) {
-        const std::int64_t late = alignment.input[m];
-        auto moment = std::find_if(moments_.begin(), moments_.end(),
-                                   [&](const Moment& known) { return known.late == late; });
-        if (moment == moments_.end()) moment = moments_.insert(moment, Moment{late, {}});
-        modules_[m].late = late;
-        modules_[m].moment = static_cast<std::size_t>(moment - moments_.begin());
-    }
-    taps_.clear();
-    for (ModulePlan& m : modules_) m.lines.clear();
-    const auto tapOf = [&](const Source& s) -> int {
-        const std::int64_t delay = alignment.delay[at(s.cable)];
-        if (delay <= 0) return -1;
-        auto& lines = modules_[at(s.module)].lines;
-        auto line = std::find_if(lines.begin(), lines.end(),
-                                 [&](const Line& known) { return known.output == s.output; });
-        if (line == lines.end()) {
-            line = lines.insert(line, Line{});
-            line->output = s.output;
-        }
-        for (const int known : line->taps)
-            if (taps_[at(known)].delay == delay) return known;
-        taps_.push_back({delay, std::vector<double>(kPortFrames, 0.0), 1});
-        line->taps.push_back(static_cast<int>(taps_.size()) - 1);
-        return line->taps.back();
-    };
-    for (ModulePlan& m : modules_) {
-        for (InputPlan& in : m.inputs)
-            for (Source& s : in.sources) s.tap = tapOf(s);
-        for (ParamPlan& param : m.params)
-            for (Source& s : param.sources) s.tap = tapOf(s);
-        for (Source& s : m.own)
-            if (s.cable >= 0) s.tap = tapOf(s);
-    }
-    for (ModulePlan& m : modules_)
-        for (Line& line : m.lines) {
-            std::int64_t longest = 0;
-            for (const int tap : line.taps) longest = std::max(longest, taps_[at(tap)].delay);
-            // Behind the longest wait: the rest of its grid interval, and the
-            // block that is being written.
-            const auto frames = static_cast<std::size_t>(
-                std::bit_ceil(static_cast<std::uint64_t>(longest) + 2 * std::uint64_t{kGrid}));
-            line.samples.assign(frames * kChannels, 0.0);
-            line.channels.assign(frames, 0);
-        }
-}
-
 void Schedule::carry(Schedule& previous) SUPPLE_RT {
     const auto before = [&](std::size_t module) SUPPLE_RT -> ModulePlan* {
         const auto& known = previous.patch_.modules;  // in id order
@@ -388,13 +337,6 @@ void Schedule::carry(Schedule& previous) SUPPLE_RT {
             now.waits = was->waits;
             now.rewound = was->rewound;
         }
-        for (Line& line : modules_[m].lines)
-            for (Line& old : was->lines)
-                if (old.output == line.output && old.channels.size() == line.channels.size()) {
-                    std::swap(line.samples, old.samples);
-                    std::swap(line.channels, old.channels);
-                    line.written = old.written;
-                }
     }
     for (std::size_t k = 0; k < feedback_.size(); ++k) {
         if (!feedback_[k]) continue;
@@ -429,66 +371,25 @@ void Schedule::keep(std::size_t cable, const ModulePlan& from, std::size_t outpu
             from.outputs[output][static_cast<std::size_t>(c * kGrid + frames - 1)];
 }
 
-void Schedule::wait(ModulePlan& m, int phase, int n) SUPPLE_RT {
-    for (Line& line : m.lines) {
-        const auto frames = static_cast<std::int64_t>(line.channels.size());
-        const auto slot = [frames](std::int64_t frame)
-                              SUPPLE_RT { return static_cast<std::size_t>(frame & (frames - 1)); };
-        const auto channel = [&](int c) SUPPLE_RT { return line.samples.data() + c * frames; };
-        const std::int64_t now = line.written;
-        const int width = m.channels[static_cast<std::size_t>(line.output)];
-        const double* played = m.outputs[static_cast<std::size_t>(line.output)].data();
-        for (int f = 0; f < n; ++f) line.channels[slot(now + f)] = static_cast<std::uint8_t>(width);
-        for (int c = 0; c < width; ++c)
-            for (int f = 0; f < n; ++f) channel(c)[slot(now + f)] = played[c * kGrid + f];
-        line.written = now + n;
-        for (const int index : line.taps) {
-            Tap& tap = taps_[static_cast<std::size_t>(index)];
-            // As many channels as the output had anywhere in what is this grid
-            // interval for the tap: the same however the host splits it. A
-            // channel is 0 in the frames in which the output did not have it.
-            const auto had = [&](std::int64_t frame) SUPPLE_RT {
-                return frame < 0 ? 0 : static_cast<int>(line.channels[slot(frame)]);
-            };
-            const std::int64_t interval = now - phase - tap.delay;
-            int fewest = kChannels, most = 1;
-            for (std::int64_t frame = interval; frame < std::min(interval + kGrid, now + n);
-                 ++frame) {
-                fewest = std::min(fewest, had(frame));
-                most = std::max(most, had(frame));
-            }
-            tap.channels = most;
-            const std::int64_t first = now - tap.delay;
-            for (int c = 0; c < most; ++c) {
-                double* to = tap.samples.data() + c * kGrid;
-                for (int f = 0; f < n; ++f)
-                    to[f] = c < fewest || c < had(first + f) ? channel(c)[slot(first + f)] : 0.0;
-            }
-        }
-    }
-}
-
-Schedule::Signal Schedule::signal(const Source& s) const SUPPLE_RT {
-    if (s.tap >= 0) {
-        const Tap& tap = taps_[static_cast<std::size_t>(s.tap)];
-        return {tap.samples.data(), tap.channels};
-    }
-    const ModulePlan& src = modules_[static_cast<std::size_t>(s.module)];
-    const auto o = static_cast<std::size_t>(s.output);
-    return {src.outputs[o].data(), src.channels[o]};
+int Schedule::sourceChannels(const Source& s) const SUPPLE_RT {
+    return modules_[static_cast<std::size_t>(s.module)]
+        .channels[static_cast<std::size_t>(s.output)];
 }
 
 double Schedule::value(const Source& s, int c, int f) const SUPPLE_RT {
+    const ModulePlan& src = modules_[static_cast<std::size_t>(s.module)];
     if (s.feedback && f == 0) {
         const int ch = carryChannels_[static_cast<std::size_t>(s.cable)];
         const int k = ch == 1 ? 0 : c;
         return k < ch ? carry_[static_cast<std::size_t>(s.cable)][static_cast<std::size_t>(k)]
                       : 0.0;
     }
-    const Signal from = signal(s);
-    const int k = from.channels == 1 ? 0 : c;
-    if (k >= from.channels) return 0.0;
-    return from.samples[k * kGrid + (s.feedback ? f - 1 : f)];
+    const int ch = src.channels[static_cast<std::size_t>(s.output)];
+    const int k = ch == 1 ? 0 : c;
+    if (k >= ch) return 0.0;
+    const int at = s.feedback ? f - 1 : f;
+    return src
+        .outputs[static_cast<std::size_t>(s.output)][static_cast<std::size_t>(k * kGrid + at)];
 }
 
 double Schedule::own(int module, int index, int frame, int channel) const SUPPLE_RT {
@@ -497,7 +398,7 @@ double Schedule::own(int module, int index, int frame, int channel) const SUPPLE
     const Source& s = own[static_cast<std::size_t>(index)];
     if (s.cable < 0) return 0.0;
     // As into a knob: a mono output reaches every channel, one with several only those.
-    const int channels = signal(s).channels;
+    const int channels = sourceChannels(s);
     if (channels > 1 && channel >= channels) return 0.0;
     const double x = s.amount * value(s, channels > 1 ? channel : 0, frame);
     return std::isfinite(x) ? std::clamp(x, -1.0, 1.0) : 0.0;
@@ -513,7 +414,7 @@ void Schedule::beginBlock(ModulePlan& m, std::int64_t grid, int frames,
     Instance& in = *m.instance;
     if (sampleAutomation) {
         for (const auto& [index, curve] : m.automation)
-            m.automated[static_cast<std::size_t>(index)] = curve->at(grid, m.late);
+            m.automated[static_cast<std::size_t>(index)] = curve->at(grid);
     }
     const bool changed = in.beginParams(m.automated, frames);
     if (!changed || in.host() || m.bypass || in.status().silent.load(std::memory_order_relaxed))
@@ -538,14 +439,17 @@ void Schedule::run(ModulePlan& m, int f0, int n, const HostContext& ctx,
             continue;
         }
         if (ip.direct) {
-            const Signal from = signal(ip.sources.front());
-            sd::PortBinding::bindInput(port, from.samples + f0, zero_.data(),
-                                       from.channels == 1 ? 0 : kGrid, from.channels, n);
-            width = std::max(width, from.channels);
+            const Source& s = ip.sources.front();
+            const ModulePlan& src = modules_[static_cast<std::size_t>(s.module)];
+            const int ch = src.channels[static_cast<std::size_t>(s.output)];
+            sd::PortBinding::bindInput(port,
+                                       src.outputs[static_cast<std::size_t>(s.output)].data() + f0,
+                                       zero_.data(), ch == 1 ? 0 : kGrid, ch, n);
+            width = std::max(width, ch);
             continue;
         }
         int ch = 0;
-        for (const Source& s : ip.sources) ch = std::max(ch, signal(s).channels);
+        for (const Source& s : ip.sources) ch = std::max(ch, sourceChannels(s));
         ch = std::max(ch, 1);
         for (int c = 0; c < ch; ++c)
             for (int f = f0; f < f0 + n; ++f) {
@@ -581,7 +485,7 @@ void Schedule::run(ModulePlan& m, int f0, int n, const HostContext& ctx,
         }
         const double* glide = in.params_[i].ramp();
         int ch = 0;
-        for (const Source& s : pp.sources) ch = std::max(ch, signal(s).channels);
+        for (const Source& s : pp.sources) ch = std::max(ch, sourceChannels(s));
         ch = std::max(ch, 1);
         double* mod = pp.modulation;
         for (int c = 0; c < ch; ++c)
@@ -680,7 +584,6 @@ void Schedule::restart() SUPPLE_RT {
         for (auto& out : m.outputs) std::fill(out.begin(), out.end(), 0.0);
         std::fill(m.channels.begin(), m.channels.end(), 1);
         std::fill(m.lastChannels.begin(), m.lastChannels.end(), kChannels);
-        for (Line& line : m.lines) line.written = 0;
         m.waits = m.rewound = false;
     }
     for (auto& carried : carry_) carried.fill(0.0);
@@ -697,20 +600,18 @@ void Schedule::process(std::int64_t position, int frames, Clock& clock) SUPPLE_R
         const std::int64_t pos = position + done;
         const int phase = static_cast<int>(((pos % kGrid) + kGrid) % kGrid);
         const int n = std::min(frames - done, kGrid - phase);
-        for (Moment& moment : moments_) {
-            HostContext& ctx = moment.context;
-            ctx.frames = n;
-            ctx.offset = done;
-            ctx.position = pos;
-            // The transport at the call's start, as transport() has always
-            // given it (a module's saved source computes from it), and at the
-            // grid interval's start with how far into it this call starts, from
-            // which a frame's song position is computed alike however host
-            // blocks split the interval (gridTransport()).
-            ctx.transport = clock.callTransport(pos, moment.late);
-            ctx.grid = clock.transport(pos - phase, moment.late);
-            ctx.grid.offset = phase;
-        }
+        HostContext& ctx = context_;
+        ctx.frames = n;
+        ctx.offset = done;
+        ctx.position = pos;
+        // The transport at the call's start, as transport() has always
+        // given it (a module's saved source computes from it), and at the
+        // grid interval's start with how far into it this call starts, from
+        // which a frame's song position is computed alike however host
+        // blocks split the interval (gridTransport()).
+        ctx.transport = clock.callTransport(pos);
+        ctx.grid = clock.transport(pos - phase);
+        ctx.grid.offset = phase;
         // Host blocks may split one grid interval into several calls. Keep
         // its sampled automation target while smoothing still advances every
         // frame. A first call or locate samples the grid containing its start.
@@ -718,21 +619,15 @@ void Schedule::process(std::int64_t position, int frames, Clock& clock) SUPPLE_R
             phase == 0 || lastFrames_ == 0 || (done == 0 && position != expected_);
         for (ModulePlan& m : modules_) beginBlock(m, pos - phase, n, sampleAutomation);
         for (const Step& step : steps_) {
-            const auto play = [&](int module, int first, int count) SUPPLE_RT {
-                ModulePlan& m = modules_[static_cast<std::size_t>(module)];
-                run(m, first, count, moments_[m.moment].context);
-            };
             if (!step.group) {
-                play(step.modules.front(), 0, n);
-            } else {
-                for (int f = 0; f < n; ++f)
-                    for (int mi : step.modules) play(mi, f, 1);
-                // Only feedback groups bind one-frame slices: telemetry reads the
-                // whole block's last frame.
-                for (int mi : step.modules)
-                    bindWholeBlock(modules_[static_cast<std::size_t>(mi)], n);
+                run(modules_[static_cast<std::size_t>(step.modules.front())], 0, n, ctx);
+                continue;
             }
-            for (int mi : step.modules) wait(modules_[static_cast<std::size_t>(mi)], phase, n);
+            for (int f = 0; f < n; ++f)
+                for (int mi : step.modules) run(modules_[static_cast<std::size_t>(mi)], f, 1, ctx);
+            // Only feedback groups bind one-frame slices: telemetry reads the
+            // whole block's last frame.
+            for (int mi : step.modules) bindWholeBlock(modules_[static_cast<std::size_t>(mi)], n);
         }
         for (std::size_t k = 0; k < feedback_.size(); ++k)
             if (feedback_[k])

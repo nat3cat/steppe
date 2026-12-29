@@ -37,14 +37,6 @@ void keepModules(const ReplayedStep& at, const Session& made, EditTxn& txn) {
     }
 }
 
-void keepAlignment(const ReplayedStep& at, const Session& made, EditTxn& txn) {
-    for (const auto& e : at.branchAfter.racks) {
-        const Rack* now = made.racks.find(at.here(e.id));
-        if (now && !at.branchBefore.racks.contains(e.id) && now->align != e.value->align)
-            txn.modify<Rack>(at.here(e.id), [&](Rack& r) { r.align = e.value->align; });
-    }
-}
-
 // Without an amount a cable gets half the range of its knob, which may be another in this build.
 void keepAmounts(const ReplayedStep& at, const Session& made, EditTxn& txn) {
     for (const auto& e : at.branchAfter.cables) {
@@ -74,7 +66,6 @@ void keepPins(const ReplayedStep& at, const Session& made, EditTxn& txn) {
 Status keepPlaces(const ReplayedStep& at, Replayed& step) {
     EditTxn txn(step.session, step.session.version);
     keepModules(at, step.session, txn);
-    keepAlignment(at, step.session, txn);
     keepAmounts(at, step.session, txn);
     keepPins(at, step.session, txn);
     return changeStep(step, txn);

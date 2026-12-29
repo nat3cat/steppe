@@ -23,11 +23,11 @@
 namespace supple::rack::test {
 
 struct SongClock final : Clock {
-    script::Transport transport(std::int64_t position, std::int64_t late) override {
+    script::Transport transport(std::int64_t position) override {
         script::Transport x;
         x.playing = true;
         x.tempo = 133;
-        x.beats = static_cast<double>(position - late) * 133.0 / 60.0 / 48000.0;
+        x.beats = static_cast<double>(position) * 133.0 / 60.0 / 48000.0;
         return x;
     }
 };

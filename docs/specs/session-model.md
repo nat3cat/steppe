@@ -370,7 +370,7 @@ record as `passed`, so that merging on through another branch leaves it out too.
 What was one batch there is one transaction again, since it may do in several commands what
 [the rules](#what-must-hold) allow only together. A step that an older build recorded says so (`minor`, the project
 version of that build), and where a command does something else by now, the merge keeps what the branch has.
-Before 2.30 `modulate` made racks that weren't aligned, and a plug-in that moved to another track kept its pins.
+Before 2.30 a plug-in that moved to another track kept its pins.
 Before 2.32 a loop didn't play its stretch markers, the copies of a warp bundle were no bundle, each part of a warped take
 that was cut was stretched by itself, and a comp cut warped takes hard. Before 2.33 a take that didn't keep its pitch
 didn't play its stretch markers either, a gain on MIDI that the track's instrument plays wasn't heard, a plug-in's state
@@ -465,7 +465,7 @@ lacks (`host/engine/tests/edits/test_taken_steps.cpp`, `host/engine/tests/projec
 
 ## The project file
 
-The file is one JSON document, `supple.project/2.33`. Equal sessions give equal bytes. Fields at their default are left
+The file is one JSON document, `supple.project/2.34`. Equal sessions give equal bytes. Fields at their default are left
 out. Sound, plug-in states and text are inside; audio files are beside it. A save that would write more than
 `kMaxProjectBytes` (8 GiB) is refused, so that whatever was saved opens again.
 
@@ -526,6 +526,7 @@ the head of a branch lost by it, and `main` didn't, is said with the branch's na
 | 2.33 | MIDI items that begin or end within their source, played without [its controllers from outside them](midi.md#the-edges-of-an-item) | the same, with a warning that names those for which it matters |
 | 2.33 | a send before the effects of a channel, which carried neither its audio items nor its MIDI items with an instrument of their own | muted if it was silent for that, with a warning, and a drawn mute turned off; one that carried something else goes on, with a warning |
 | 2.33 | such a send, or one of a buss, of channels past the first pair, which it took behind the effects | before the fader if it takes no others; if it was silent but for them, it keeps only those, with a warning; otherwise it goes on, with a warning |
+| 2.34 | `align` of a rack, whose cables waited for each other beside a plug-in with latency | gone, with a warning if the rack has plug-ins: an [Align](rack.md#host-modules) module does it where it is wanted |
 
 Other old spellings are read where they are declared: `console9`, and the old render settings.
 

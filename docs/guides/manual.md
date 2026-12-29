@@ -671,9 +671,6 @@ right.
   plug-in that listens to a second signal, such as a ducker or a gate, has **Key L** and **Key R** for it.
 - **Macro** knobs also appear at the top of the channel's **FX** window, named after what they turn.
 
-When a plug-in in the rack has latency, the other ways through the patch wait for it, so a dry signal beside it stays in
-time. In a rack from an older project this is off: right-click its tab and choose **Align plugin latency**.
-
 A rack starts afresh at each play and seek, so it sounds the same every time. A loop doesn't restart it. While you play
 into one, only its sequencers and clocks begin again: your notes and its tails go on. To end them, press Stop once more.
 

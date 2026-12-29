@@ -244,28 +244,25 @@ TEST_CASE("files of 2.24, 2.27 and 2.29 open as they were saved") {
     }
 }
 
-TEST_CASE("a 2.29 file: its racks play their cables as they come, and a newer one says so") {
-    const std::string rack = R"(
+TEST_CASE("a rack that let its cables wait opens without, and says so where it is heard") {
+    std::vector<schema::Warning> warnings;
+    const Session s = opened(file("33", R"(
         "project":{"name":"Song","masters":["tr_0"],
-                   "next_ids":{"tp":2,"ts":2,"tr":2,"rk":3,"mo":2}},
+                   "next_ids":{"tp":2,"ts":2,"tr":2,"rk":4,"mo":3,"fx":2}},
         "tracks":{"tr_0":{"name":"Master","type":"master","children":["tr_1"]},
                   "tr_1":{"name":"Keys","type":"channel","parent":"tr_0"}},
-        "racks":{"rk_1":{"track":"tr_1","name":"Before"}%},
-        "modules":{"mo_1":{"rack":"rk_1","type":"vca"}})";
-    const auto with = [&](const std::string& minor, const std::string& more) {
-        std::string text = rack;
-        std::vector<schema::Warning> warnings;
-        const Session s = opened(file(minor, text.replace(text.find('%'), 1, more)), &warnings);
-        CHECK(warnings.empty());
-        return s;
-    };
-    const Session old = with("29", "");
-    CHECK_FALSE(old.racks.find({Kind::Rack, 1})->align);
-    CHECK(serializeProject(old).find("\"align\"") == std::string::npos);
-    const Session now = with("30", R"(,"rk_2":{"track":"tr_1","name":"New","align":true})");
-    CHECK_FALSE(now.racks.find({Kind::Rack, 1})->align);
-    CHECK(now.racks.find({Kind::Rack, 2})->align);
-    CHECK(requireValue(parseProject(serializeProject(now))).racks.find({Kind::Rack, 2})->align);
+        "racks":{"rk_1":{"track":"tr_1","name":"With","align":true},
+                 "rk_2":{"track":"tr_1","name":"Without","align":true},
+                 "rk_3":{"track":"tr_1","name":"Off","align":false}},
+        "fx":{"fx_1":{"plugin":{"format":"clap","id":"x.y"}}},
+        "modules":{"mo_1":{"rack":"rk_1","type":"plugin","fx":"fx_1"},
+                   "mo_2":{"rack":"rk_2","type":"vca"}})"),
+                             &warnings);
+    CHECK(s.racks.size() == 3);
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings[0].code == "project.rack_align");
+    CHECK(warnings[0].path == "/racks/rk_1");
+    CHECK(serializeProject(s).find("\"align\"") == std::string::npos);
 }
 
 TEST_CASE("a project keeps the quality plug-ins render at, and an older one has none") {

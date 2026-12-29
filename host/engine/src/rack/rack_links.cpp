@@ -124,7 +124,7 @@ model::RackCaptureFingerprint fingerprint(const rack::Catalog& catalog, const mo
     std::set<std::string> types;
     json::Value graph = json::Value::array(), automation = json::Value::array(),
                 timing = json::Value::array(), inputs = json::Value::array();
-    if (const auto* r = s.racks.find(rack)) row(graph, rack, model::Rack{r->track, {}, r->align});
+    if (const auto* r = s.racks.find(rack)) row(graph, rack, model::Rack{r->track, {}});
     for (const auto& m : s.modules) {
         if (m.value->rack != rack) continue;
         modules.insert(m.id);

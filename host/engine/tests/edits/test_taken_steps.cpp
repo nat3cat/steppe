@@ -436,23 +436,6 @@ TEST_CASE("a plug-in that an older branch moved keeps its channels") {
     }
 }
 
-TEST_CASE("the racks of an older branch are merged as they play there: not aligned") {
-    for (const bool older : {false, true}) {
-        CAPTURE(older);
-        Taken h;
-        h.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
-        h.branch();
-        h.ran("modulate", R"({"target":{"fx":"fx_1","param":"gain"},"source":"lfo"})",
-              [&](model::EditTxn& t) {
-                  t.modify<model::Rack>({Kind::Rack, 1}, [&](auto& r) { r.align = !older; });
-              });
-        h.saved(older);
-        h.merge();
-        h.same("racks");
-        CHECK(h.app->head().racks.begin()->value->align == !older);
-    }
-}
-
 TEST_CASE("a cable that an older branch made without an amount keeps the one it got") {
     Taken h;
     h.run("rack.add", R"({"track":"tr_1"})");

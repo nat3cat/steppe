@@ -443,11 +443,11 @@ void dumpClip(Dump& d, std::string_view a, const Clip& c) {
 
 void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
     [[maybe_unused]] const auto& [rack, modules, instances, schedule, outs, outIds, outPatches,
-                                  outLatencies, ins, inIds, inLate, modOuts, modOutIds,
-                                  modOutLatencies, modValues, modHeld, modStale, notes, notesOut,
-                                  plugins, curves, clock, origin, midiEpoch, playing, started, own,
-                                  stoppedAt, passed, live, resetNotes, resetOutputs, resetModules,
-                                  cut, wrapped] = r;
+                                  outLatencies, ins, inIds, modOuts, modOutIds, modOutLatencies,
+                                  modValues, modHeld, modStale, notes, notesOut, plugins, curves,
+                                  clock, origin, midiEpoch, playing, started, own, stoppedAt,
+                                  passed, live, resetNotes, resetOutputs, resetModules, cut,
+                                  wrapped] = r;
     d.put(a, "rack", r.rack);
     d.put(a, "modules", r.modules);
     d.put(a, "instances", static_cast<std::uint64_t>(r.instances.size()));
@@ -456,7 +456,6 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
     d.size(a, "outPatches", r.outPatches);  // each is of instances, by address
     d.put(a, "outLatencies", r.outLatencies);
     d.put(a, "ins", r.inIds);
-    d.put(a, "inLate", r.inLate);
     // Mod Outs; their values and held values are runtime state.
     d.put(a, "modOuts", r.modOutIds);
     d.put(a, "modOutLatencies", r.modOutLatencies);

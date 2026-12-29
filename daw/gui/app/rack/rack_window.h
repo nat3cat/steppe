@@ -190,7 +190,6 @@ class RackWindow final : private RackSpace::Host {
                         const model::RackModule& m, bool one);
     void presetsMenu(model::Id module, ui::Point at);  // the type's factory patches
     void tabMenu(model::Id rack, ui::Point at);
-    ui::MenuItem alignItem(model::Id rack);
     // MIDI learn for a knob: the learn dialog listens, then module.learn.set.
     void learn(model::Id module, int index);
     // Rack presets (rack.preset.*): listed in the browser after the types.

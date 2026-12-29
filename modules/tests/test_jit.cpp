@@ -340,15 +340,15 @@ std::vector<double> songPhase(const std::string& body, int block, bool feedback,
     auto schedule = Schedule::build(p, &error);
     REQUIRE_MESSAGE(schedule, error);
     struct Song final : Clock {
-        supple::script::Transport transport(std::int64_t position, std::int64_t late) override {
+        supple::script::Transport transport(std::int64_t position) override {
             supple::script::Transport t;
             t.playing = true;
             t.tempo = 128;
-            t.beats = 0.25 + static_cast<double>(position - late - 3217) * 128.0 / 60.0 / 48000.0;
+            t.beats = 0.25 + static_cast<double>(position - 3217) * 128.0 / 60.0 / 48000.0;
             return t;
         }
-        supple::script::Transport callTransport(std::int64_t position, std::int64_t late) override {
-            auto t = transport(position, late);
+        supple::script::Transport callTransport(std::int64_t position) override {
+            auto t = transport(position);
             t.beats += shift;
             return t;
         }

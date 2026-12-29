@@ -57,8 +57,6 @@ const Schema<Rack>& schemaOf<Rack>() {
         b.field("track", &Rack::track, idSchema());
         b.field("name", &Rack::name, str());
         dflt(b, d.name);
-        b.field("align", &Rack::align, schema::boolean());  // 2.30
-        dflt(b, d.align);
         return b.build();
     }();
     return s;
