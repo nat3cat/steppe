@@ -25,15 +25,19 @@ struct Petal {
         return p > 0.0 ? point(x, p, length(p)) : x;
     }
 
+    // Above the joint the excess has primitive h (r - run²/(2r)).
+    // Rationalise both differences together, even for equal endpoints.
+    double excess(double sum, double r, double s) const {
+        const double h = cap - joint, run = 1.5 * h;
+        const double ratio = 0.5 * run * run / (r * s);
+        return h * (sum / (r + s)) * (1.0 + ratio);
+    }
+
     double chord(double x, double y, double p, double r) const {
         const double q = abs(y) - joint;
         const double a = max(p, q), b = min(p, q);
         if (a <= 0.0) return 0.5 * (x + y);
-        const double h = cap - joint, run = 1.5 * h, s = length(q);
-        // Above the joint the excess has primitive h (r - run²/(2r)).
-        // Rationalise both differences together, even for equal endpoints.
-        const double ratio = h > 0.0 ? 0.5 * run * run / (r * s) : 0.0;
-        const double bend = h * ((a + max(b, 0.0)) / (r + s)) * (1.0 + ratio);
+        const double bend = cap > joint ? excess(a + max(b, 0.0), r, length(q)) : 0.0;
         const double m = joint + (b < 0.0 ? (a * bend - 0.5 * b * b) / (a - b) : bend);
         // Opposite signs cancel the area up to the smaller magnitude.
         return min(cap, m) * ((x + y) / (abs(x) + abs(y)));
@@ -160,8 +164,22 @@ struct Bloom {
         const double x = centre * scale;
         const double p = abs(x) - arc.joint, radius = arc.length(p);
         const double point = arc.point(x, p, radius);
-        const double average =
-            0.5 * (arc.chord(x, left * scale, p, radius) + arc.chord(x, right * scale, p, radius));
+        const double l = left * scale, r = right * scale;
+        double average = 0.0;
+        // Across a driven crest both chords often lie entirely on one
+        // shoulder. They share a sign and neither crosses the joint.
+        const double positive = min(x, min(l, r));
+        const double negative = -max(x, max(l, r));
+        if (max(positive, negative) > arc.joint) {
+            const double a = abs(l) - arc.joint, b = abs(r) - arc.joint;
+            const double run = 1.5 * (cap - arc.joint);
+            const double first = arc.excess(p + a, radius, sqrt(run * run + a * a));
+            const double second = arc.excess(p + b, radius, sqrt(run * run + b * b));
+            average = (x < 0.0 ? -0.5 : 0.5) *
+                      (min(cap, arc.joint + first) + min(cap, arc.joint + second));
+        } else {
+            average = 0.5 * (arc.chord(x, l, p, radius) + arc.chord(x, r, p, radius));
+        }
         const double lip = max(0.0, abs(point) - arc.joint) / cap;
         const double send = 0.85 * (mix + (1.0 - mix) * lip * lip);
         double y = point + send * (average - point);

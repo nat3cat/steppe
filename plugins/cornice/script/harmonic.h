@@ -28,6 +28,7 @@ struct Taper {
 // both this sample and every point of its proposed continuation.
 struct Harmonic {
     static constexpr double maxMiss = 0.005;
+    static constexpr double maxCoefficient = 1.99;
     double mix = 0.0;
     Petal curve;
     double amplitude = 0.0, inverse = 0.0, peak = 0.0, slope = 0.0;
@@ -48,7 +49,7 @@ struct Harmonic {
         // Leave the lows to the two chords. At Nyquist both neighbours
         // coincide, so keep the estimate defined even for an exact
         // alternating sequence. The in-phase part still measures its peak.
-        if (miss >= maxMiss || coefficient >= 1.99) return;
+        if (miss >= maxMiss || coefficient >= maxCoefficient) return;
         const double cosine = 0.5 * coefficient;
         const double sine2 = max(1e-8, 1.0 - cosine * cosine);
         // Tighten the confidence test as the quadrature estimate
@@ -80,8 +81,8 @@ struct Harmonic {
         amplitude = sqrt(square);
         inverse = 1.0 / amplitude;
         const double span = min(0.1 * (arc.cap - onset), 0.2 * arc.cap * edge);
-        mix = rise(-miss, -tolerance, -0.1 * tolerance) * rise(-coefficient, -1.99, -1.97) *
-              rise(amplitude - onset, 0.0, span);
+        mix = rise(-miss, -tolerance, -0.1 * tolerance) *
+              rise(-coefficient, -maxCoefficient, -1.97) * rise(amplitude - onset, 0.0, span);
 
         // Keep the diagonal and round the fitted crest a little earlier
         // to leave room for reconstruction, even on a narrow shoulder.

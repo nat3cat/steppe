@@ -125,8 +125,9 @@ struct Crest {
         turn = max(0.0, turn - 0.05);
         // A slight error can mark the start of a new note on a pure
         // tone. On a mix, allow for the normal variation of the fit.
+        if (miss >= 0.035 || reserve.fraction >= 0.12) return trust;
         const double surprise = 1.0 - trust - miss - 0.005 - min(0.075, 5.0 * miss);
-        if (surprise > 0.0 && miss < 0.035 && reserve.fraction < 0.12) {
+        if (surprise > 0.0) {
             const double energy = max(recentCrest, prior / (cap * cap));
             if (energy <= 0.62) return trust;
             const double level = min(1.0, 2.0 * (energy - 0.62));
@@ -245,7 +246,8 @@ struct Crest {
         // On the attack a new pitch can already be clear in the short
         // fit while the longer one still remembers the preceding silence.
         const double miss = min(forecast.miss, 0.3 * (1.0 - trust));
-        if (miss < Harmonic::maxMiss) tone.fit(x, left, right, forecast.coefficient, miss, arc);
+        if (forecast.coefficient < Harmonic::maxCoefficient && miss < Harmonic::maxMiss)
+            tone.fit(x, left, right, forecast.coefficient, miss, arc);
         const double energy = forecast.energy / (cap * cap);
         double shape = bend, projection = bend;
         if (tone.mix > 0.0) {
@@ -259,15 +261,18 @@ struct Crest {
         // Until the pitch is resolved, a hot, fast attack needs space
         // for a reversal. Otherwise the guard can end up steering the
         // waveform for several cycles. The fitted tone has its own limit.
-        const double speed = clamp((1.45 - forecast.coefficient) * (1.0 / 0.82), 0.0, 1.0);
-        // Require energy here as well as in the fit. An isolated impulse
-        // must not push the following quiet treble into the bend.
-        const double local = (left * left + x * x + right * right) * inverse * inverse;
-        const double level = clamp((min(energy, local) - 0.52) * 3.0, 0.0, 1.0);
-        // A stable, subthreshold note might never need the harmonic
-        // curve. Restore the full diagonal once the fit is reliable.
-        const double unresolved = clamp((forecast.miss - 1e-6) * 100.0, 0.0, 1.0);
-        const double room = 0.45 * speed * level * unresolved;
+        double room = 0.0;
+        if (forecast.coefficient < 1.45) {
+            const double speed = min(1.0, (1.45 - forecast.coefficient) * (1.0 / 0.82));
+            // Require energy here as well as in the fit. An isolated impulse
+            // must not push the following quiet treble into the bend.
+            const double local = (left * left + x * x + right * right) * inverse * inverse;
+            const double level = clamp((min(energy, local) - 0.52) * 3.0, 0.0, 1.0);
+            // A stable, subthreshold note might never need the harmonic
+            // curve. Restore the full diagonal once the fit is reliable.
+            const double unresolved = clamp((forecast.miss - 1e-6) * 100.0, 0.0, 1.0);
+            room = 0.45 * speed * level * unresolved;
+        }
         const double top = bendLimit * (1.0 - max(max(reserve.inset, recovery), room));
         double scale = 1.0, point = arc.project(x), shaped = bend;
         if (tone.mix < 1.0) {
@@ -284,13 +289,15 @@ struct Crest {
         // at Nyquist. Listen for alternation after both bends.
         const double unit = shaped * inverse;
         const double previous = edge.previous;
-        const double high = edge.shape(point * inverse, unit, turn, forecast.coefficient,
-                                       reserve.distant, tone.mix);
+        const double filtered = edge.shape(point * inverse, unit, turn, forecast.coefficient,
+                                           reserve.distant, tone.mix);
+        const bool draining = silent >= bloomTail + 2;
+        const double high = edge.afterCrest(filtered, tone.mix, margin, reserve.distant, draining);
         if (high != unit) shaped = high * cap;
         // Ease a sharp reversal towards the last requested and delivered
         // samples. Stop feeding back before the continuation starts to drain.
         const double target = high / (1.0 - margin);
-        const double lean = silent >= bloomTail + 2 ? 0.0 : 0.35 * turn;
+        const double lean = draining ? 0.0 : 0.35 * turn;
         const double sample =
             lean > 0.0 ? target + lean * (0.5 * (last + previous) - target) : target;
         double y = sample;

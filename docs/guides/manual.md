@@ -655,10 +655,12 @@ and leave the master fader at 0 dB. Items placed directly on the master play
 [after its effects](../specs/engine.md#the-graph). To put a stereo mix through
 Cornice, place it on a track that feeds the master.
 
-Cornice adds **one sample** of latency. At the defaults the curve starts to
-bend at −9 dBFS and approaches a **Ceiling** of −1 dBFS. Raise **Drive** to
-hear a sustained sound thicken. Widen **Shoulder** for a gentler attack
-and a softer top when driven. Narrow it to keep more of the snap of a drum.
+Cornice adds **one sample** of latency. By default the curve starts to
+bend at −9 dBFS and **Ceiling** is set to −1 dBFS. The ceiling is an upper
+bound. Even a heavily driven mix can peak a few tenths of a decibel below
+it. Raise **Drive** to hear a sustained sound thicken. Widen **Shoulder**
+for a gentler attack and a softer top when driven. Narrow it to keep more
+of the snap of a drum.
 
 Drag the white curve for Drive, the violet joint for Shoulder or the blue
 line for Ceiling. Scroll over a control to adjust it. Hold Shift for finer

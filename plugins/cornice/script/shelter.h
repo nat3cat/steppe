@@ -31,6 +31,8 @@ struct ShelterPoint {
 };
 
 struct ShelterBank {
+    // Only the eight meter bounds have any taps past this lag.
+    static constexpr int deliveryLast = 39;
     // The longest filter spans lags 0 to 48, including the preceding three-quarter point.
     Array<double, shelterTaps> taps;
     Array<float, shelterEnd> screen;
@@ -56,10 +58,10 @@ struct ShelterBank {
                 const double a = pi * 0.94 * (j - 15.25 - 0.25 * phase);
                 const double w = kaiser((j - 15.5) / 15.5, 8.6);
                 const double tap = w * (a == 0.0 ? 1.0 : sin(a) / a);
-                taps[16 * (39 - j) + phase] = tap;
+                taps[16 * (deliveryLast - j) + phase] = tap;
                 dc += tap;
             }
-            for (int k = 8; k < 40; ++k) taps[16 * k + phase] /= dc;
+            for (int k = 8; k <= deliveryLast; ++k) taps[16 * k + phase] /= dc;
         }
         // Keep the small DC ripple of the raw Hann reconstruction.
         for (int phase = 1; phase <= 3; ++phase) {
@@ -174,7 +176,11 @@ struct Shelter {
         for (int i = 1; i < 49; ++i) recentByAge[i] = recent[(48 + head - i) % 48];
         for (int k = 0; k < 48; ++k) {
             Array<double, 16> sum;
-            for (int i = 48; i > k; --i) {
+            for (int i = 48; i > max(ShelterBank::deliveryLast, k); --i) {
+                const double x = recentByAge[i - k];
+                for (int j = 8; j < 16; ++j) sum[j] += x * bank.taps[16 * i + j];
+            }
+            for (int i = ShelterBank::deliveryLast; i > k; --i) {
                 const double x = recentByAge[i - k];
                 for (int j = 0; j < 16; j += 4) {
                     sum[j] += x * bank.taps[16 * i + j];
@@ -206,8 +212,13 @@ struct Shelter {
                 size += abs(y) > bank.threshold[i] ? 1 : 0;
             }
         }
-        for (int i = shelterStart - 16; i < shelterTaps - 16; ++i)
+        // Past sums at lag k start with tap k + 1. Once that tap is
+        // beyond both shorter filters, their sums stay zero.
+        for (int i = shelterStart - 16; i < ShelterBank::deliveryLast * 16; ++i)
             past[i] = past[i + 16] + x * bank.taps[i + 16];
+        for (int k = ShelterBank::deliveryLast; k < 48; ++k)
+            for (int i = 16 * k + 8; i < 16 * k + 16; ++i)
+                past[i] = past[i + 16] + x * bank.taps[i + 16];
         for (int i = shelterStart - 16; i < shelterStart; ++i) {
             older[size] = i;
             size += abs(past[i]) > bank.threshold[i] ? 1 : 0;

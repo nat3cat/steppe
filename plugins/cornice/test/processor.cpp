@@ -147,6 +147,28 @@ TEST(the_quiet_path_covers_every_filter_even_if_the_signal_stops_now) {
         }
 }
 
+TEST(resuming_the_guard_matches_accumulating_every_filter_in_order) {
+    C::ShelterBank bank{};
+    bank.prepare();
+    C::Shelter running{}, resumed{};
+    std::array<double, C::shelterTaps> reference{};
+    bool identical = true;
+    for (int frame = 0; frame < 150; ++frame) {
+        const double x = std::cos(.163 * frame) * std::sin(1.94 * frame);
+        running.advance(x, bank);
+        resumed.remember(x);
+        for (int i = 0; i < C::shelterTaps - 16; ++i)
+            reference[i] = reference[i + 16] + x * bank.taps[i + 16];
+        if (frame % 11 != 0) continue;
+        resumed.rebuild(bank);
+        // The running path retires older rows as they fall out of reach.
+        // Both paths must still have every sum from the active centre on.
+        for (int i = C::shelterStart; i < C::shelterTaps; ++i)
+            identical &= reference[i] == running.past[i] && reference[i] == resumed.past[i];
+    }
+    CHECK(identical);
+}
+
 TEST(the_curvature_bound_covers_every_phase_and_every_end_of_the_fade) {
     C::ShelterBank bank{};
     bank.prepare();
@@ -722,6 +744,26 @@ TEST(any_prefix_can_finish_within_the_declared_tail) {
     }
 }
 
+TEST(overlapping_bass_notes_can_drive_the_default_shoulder_close_to_the_ceiling) {
+    StockEngine engine;
+    CHECK(engine.activate(48000, 257, 1, 1));
+    const double cap = dbToGain(-1.);
+    std::array<double, 257> block{};
+    double* io[] = {block.data()};
+    double peak = 0.;
+    for (int start = 0; start < 12000; start += 257) {
+        for (int i = 0; i < 257; ++i) {
+            const double t = 2. * kPi * (start + i) / 48000.;
+            block[i] = cap * (10. * std::sin(45. * t) + 4.8 * std::sin(65. * t));
+        }
+        engine.process(io, io, 257);
+        if (start >= 3000)
+            for (double y : block) peak = std::max(peak, std::abs(y));
+    }
+    CHECK(peak > cap * dbToGain(-.23));
+    CHECK(peak <= cap);
+}
+
 TEST(a_new_carrier_cannot_lift_the_last_crest_on_these_abrupt_changes) {
     C::ShelterBank bank{};
     bank.prepare();
@@ -789,6 +831,37 @@ TEST(a_new_carrier_cannot_lift_the_last_crest_on_these_abrupt_changes) {
                          : .6626 * std::cos(3.1415 * n - 1.4688);
         },
         192000.);
+    // A quieter alternating component can hide under another low note.
+    // The wide shoulder leaves less space at the preceding bass crest.
+    check(
+        6.62,
+        [](int i) {
+            const int t = i - 228;
+            return t < 0 ? 42.36 * std::cos(.008418 * t - 1.02196)
+                         : 1.8028 * std::cos(3.135788 * t + .07155) +
+                               11.2955 * std::sin(.002935 * t + 2.57923);
+        },
+        8000.);
+    // A short bass note between carriers of opposite polarity. The
+    // long filter sees both carriers at its last crest.
+    check(
+        7.587,
+        [](int i) {
+            const int t = i - 553;
+            if (t >= 0 && t < 29) return 17.5512 * std::cos(.00362174 * t - 1.566498);
+            return (t < 0 ? .217474 : -1.81813) * std::cos(3.05031344 * t - 1.78856);
+        },
+        192000.);
+    // Even a crest below 0.86 can need protection when the carriers
+    // are close enough to Nyquist to reinforce many successive lobes.
+    check(
+        11.033,
+        [](int i) {
+            const int t = i - 636;
+            if (t >= 0 && t < 41) return 1.84465 * std::cos(.00932157 * t - 1.183485);
+            return (t < 0 ? .121375 : -.348576) * std::cos(3.1357651 * t - .12488);
+        },
+        384000.);
 }
 
 TEST(a_quiet_alternating_tail_under_another_note_cannot_lift_the_last_bass_crest) {

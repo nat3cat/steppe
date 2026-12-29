@@ -92,6 +92,15 @@ tracks alternating energy on both sides of the bend. It blends adjacent
 samples where this energy builds up. This can soften the very top of
 a driven sound.
 
+A faint carrier can hide under a louder note until its first few cycles
+have already lifted an earlier crest. When a crest has little headroom,
+Cornice briefly filters the band edge before the peak check. It starts
+earlier if the long alternating sum still remembers a previous carrier.
+At full strength the filter has response
+`(1 + r)(1 + z⁻¹) / (2(1 + r z⁻¹))` with `r = 0.84`. This leaves DC
+unchanged and places a zero at Nyquist. The filter fades out as the
+crest recedes into the past. It stops before the guard drains its tail.
+
 ## Keeping a safe continuation
 
 The [peak check](../../plugins/cornice/script/shelter.h) proposes a path
@@ -151,7 +160,10 @@ room near the top of its range. A filter that removes some of that
 partial can raise a flattened crest.
 
 The [reserve](../../plugins/cornice/script/reserve.h) leaves extra space
-for longer filters. At a fixed Ceiling the peak check works in units of
+for longer filters. It keeps room for a sudden attack after quiet audio
+and releases some of it when a wide shoulder rounds a predictable,
+heavily driven crest. A change in pitch or a narrow shoulder can hold
+more in reserve. At a fixed Ceiling the peak check works in units of
 `C (1 − m)`, where the reserve fraction `m` changes by a factor of at
 most 1.1 per sample in either direction. For a window centred on a sample
 with reserve `m`, applying the varying scale costs at most
