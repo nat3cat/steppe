@@ -566,6 +566,47 @@ TEST_CASE("an item's envelopes are the same in a short loop, however late its ef
     }
 }
 
+TEST_CASE("an effect of a take that keeps time itself starts with it, whatever the blocks") {
+    // An oscillator that runs on by itself, times what comes in.
+    const std::vector<std::uint8_t> state{26, CLAP_PROCESS_CONTINUE, 0, 0};
+    for (const double rate : {1.0, 0.9}) {
+        CAPTURE(rate);
+        Project p;
+        rampItem(p);
+        p.run("item.set", R"({"item": "it_1", "position": 0.7013, "length": 2.5})");
+        p.runArgs("transport.playrate.set",
+                  json::Value::object({{"rate", rate}, {"preserve_pitch", false}}));
+        model::EditTxn t(p.app->head(), p.app->head().version + 1);
+        model::FxInstance fx;
+        fx.plugin.id = "com.suppleaudio.test.edge";
+        fx.state = "sha256:oscillator";
+        t.putBlob(*fx.state, std::make_shared<const model::Blob>(model::Blob{state}));
+        const model::Id id = t.create(fx);
+        t.modify<model::Take>(*model::Id::parse("tk_1"), [&](auto& x) { x.chain = {id}; });
+        const auto session = requireValue(t.commit());
+        // From the start; from behind the item, which the loop then enters in its middle.
+        for (const auto& [from, loop] :
+             {std::pair{0.0, std::pair{0.0, 0.0}}, {0.0, {0.2, 1.3}}, {1.7, {1.0, 2.0}}}) {
+            if (rate != 1 && loop.second > 0) continue;  // no render follows both
+            CAPTURE(from);
+            const auto render = [&, from = from, loop = loop](std::uint32_t block) {
+                auto pool = makePool();
+                OfflineSettings settings{
+                    .startSeconds = from, .endSeconds = from + 3, .blockSize = block};
+                if (loop.second > 0) settings.loop = loop;
+                settings.projectDir = p.app->projectDir();
+                return requireValue(renderOffline(session, pool, settings));
+            };
+            const auto want = render(512);
+            CHECK(std::ranges::any_of(want.audio.channels[0], [](float x) { return x != 0; }));
+            for (const std::uint32_t block : {37u, 48u, 1024u}) {
+                CAPTURE(block);
+                CHECK(apart(render(block), want) == -1);
+            }
+        }
+    }
+}
+
 TEST_CASE("a loop is the same where a clip's own instrument is late") {
     // One note over the loop's end, one at its start.
     Project p;
