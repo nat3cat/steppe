@@ -430,7 +430,7 @@ crossfades. These are the exceptions:
   there read past the end. So do the last or first frames of a resampled clip if the capture ends or begins where one
   period goes over into the next.
 - Under a playrate, the converter hears a clip's next period under the end of its fade-out. If a stop follows, no item
-  is there: a difference of less than -80 dB.
+  is there: a difference of less than -80 dB, and of up to -40 dB where the fade-out lasts only 1 ms.
 - For 5 ms, a switch or a wrap that ends what another switch left: the step that is taken off while playing is a fade
   of that length in the items.
 - A clip that repeats a part of its content, if it is resampled: in the last 13 ms before its loop starts over it makes

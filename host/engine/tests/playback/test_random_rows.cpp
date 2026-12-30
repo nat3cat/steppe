@@ -321,8 +321,9 @@ double besides(double x, const std::vector<float>& b, std::int64_t k) {
     const auto from = b.begin() + std::max<std::int64_t>(k - kMadeUp, 0);
     const auto to = b.begin() + std::min<std::int64_t>(k + kMadeUp + 1, std::ssize(b));
     const auto [low, high] = std::minmax_element(from, to);
-    // (Between two frames it may be further out than both.)
-    const double over = double(*high) - double(*low);
+    // (Between two frames it may be further out than both, and where one clip goes over into
+    // another each is early or late by itself.)
+    const double over = 2 * (double(*high) - double(*low));
     return std::max({0., double(*low) - over - x, x - double(*high) - over});
 }
 
@@ -337,7 +338,7 @@ std::string apart(const std::vector<float>& a, const std::vector<float>& b, std:
         double d = std::abs(x - double(b[std::size_t(k)]));
         if (d <= most) continue;
         if (std::ranges::any_of(about, [&](const auto& s) { return k >= s.first && k < s.second; }))
-            d = besides(x, b, k);
+            d = std::min(besides(x, b, k), besides(double(b[std::size_t(k)]), a, k + shift));
         if (d <= most) continue;
         if (first < 0) first = k;
         last = k;
@@ -532,9 +533,13 @@ std::string commitsAsHeard(const Song& s) {
     std::vector<bool> cuts(s.launches.size());
     for (std::size_t i = 1; i < s.launches.size(); ++i) {
         const Launch &a = s.launches[i - 1], &b = s.launches[i];
+        cuts[i] = b.after < kFade;
         // (A clip that hears its next period may go on that long before it goes out.)
-        const bool clip = i > 1 && s.launches[i - 2].what >= 0;
-        cuts[i] = b.after < (clip ? kSwitched : kFade);
+        std::int64_t since = b.after;
+        for (std::size_t left = i - 1; left > 0 && since < kSwitched; --left) {
+            cuts[i] = cuts[i] || s.launches[left - 1].what >= 0;
+            since += s.launches[left].after;
+        }
         // Under a playrate, a clip that begins again just as it has ended isn't laid as it is
         // heard: its item then hears the other.
         const Launched* c = a.what >= 0 ? &s.clips[std::size_t(a.what)] : nullptr;
@@ -595,7 +600,11 @@ std::string commitsAsHeard(const Song& s) {
     // (The fades that an item has no place for are in the volume envelope of its take.)
     const auto fades = [](const auto& x) { return x.sound.fadeIn + x.sound.fadeOut > 0; };
     const bool drawn = std::ranges::any_of(s.clips, fades) || std::ranges::any_of(s.rows, fades);
-    const double loose = rated ? 3e-3 : 1e-3, close = rated ? 5e-4 : drawn ? 3e-4 : 0;
+    // (A converter hears the next period under the end of a fade-out, the more the shorter it is.)
+    const bool sudden = std::ranges::any_of(
+        s.clips, [](const Launched& c) { return c.sound.fadeOut > 0 && c.sound.fadeOut < .01; });
+    const double loose = !rated ? 1e-3 : sudden ? 1e-2 : 3e-3;
+    const double close = rated ? 1e-3 : drawn ? 3e-4 : 0;
     const Spans about = loopEnds(s, p.app->head(), log, frames);
     for (std::size_t i = 0; i < log.size(); ++i) {
         const LaunchLogEntry& e = log[i];

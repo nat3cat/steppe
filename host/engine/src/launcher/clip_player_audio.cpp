@@ -538,7 +538,11 @@ void launchAudio(Plan& p, Node& n, Stereo& into, std::int64_t pos, std::uint32_t
     const Outgoing leaves = left ? leaving(n) : Outgoing{};
     const bool goingOut = left && clock0 < double(leaves.end);
     if (fading || goingOut) {
-        const double next = launchClock(p, n, pos + frames - 1) + 1;
+        const std::int64_t last = pos + frames - 1;
+        const double step =
+            p.rateEnabled ? p.timelines[n.live ? 1 : 0]->rate(last - n.timelineShift) : 1;
+        // (Of its clock, where a rate makes it hit the end of a crossfade but for rounding.)
+        const double next = launchClock(p, n, last) + step + 1e-6;
         n.launch.crossfades =
             next < double(std::max(fading ? L.fadeStart + F : 0, goingOut ? leaves.end : 0));
     }

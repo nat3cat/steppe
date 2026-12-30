@@ -142,6 +142,22 @@ TEST_CASE("nothing clicks however close together the switches of a track are") {
     }
 }
 
+TEST_CASE("a switch just as the one before it is over takes nothing off") {
+    for (const double rate : {1., .75, 1.25}) {
+        CAPTURE(rate);
+        Project p;
+        lay(p, {.name = "", .master = rate});
+        const auto at = std::int64_t(20040 / rate), over = std::int64_t(20280 / rate);
+        std::vector<LaunchLogEntry> log = {launch(20040, "cl_1")};
+        log[0].runningFrame = at;
+        const auto alone = p.render(1, log);
+        log.push_back(back(20280, LaunchLogEntry::Action::Stop));
+        log[1].runningFrame = over;
+        const auto [worst, first] = compare(alone, 0, p.render(1, log), at, over + 1, 1e-6);
+        CHECK_MESSAGE(first < 0, "from frame " << first << ", at most " << worst);
+    }
+}
+
 TEST_CASE("switches close together play live as offline, over the song's loop too" *
           doctest::description("rt")) {
     for (const Kind& k : kKinds) {
