@@ -157,21 +157,22 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `metadata.markers` | boolean |  |  |  | WAV cue points or AIFF markers for markers and regions |
 | `report` | boolean |  |  |  | Write <file>.loudness.txt beside each file |
 | `add_to_project` | boolean |  |  |  |  |
-| `master` | string |  |  |  | Mix: one master (default: the settings' masters, else tr_0) |
-| `branch` | string |  |  |  | Render this branch's head (default: the current one) |
+| `master` | string |  |  |  | Mix: one master (default: the settings', else tr_0) |
+| `branch` | string |  |  |  | Render this branch's head (default: current) |
 | `version` | integer |  | 0.0.. |  | Render this version (history.list) |
+| `branch_name` | string |  |  |  | What to call the version's branch |
 | `name` | string |  |  |  | A file name instead of the pattern |
 | `operation` | string |  |  |  | Dry run and render.settings only (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
 | `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks) |
 | `format` | string |  |  |  | Sets outputs[0].format One of: wav, aiff, flac, mp3, vorbis. |
 | `bit_depth` | integer |  | 16.0..32.0 |  | Sets outputs[0].bit_depth |
-| `secondary` | value |  |  |  | Replaces outputs[1] ({format, bit_depth}), or "none" removes it |
+| `secondary` | value |  |  |  | Replaces outputs[1]: {format, bit_depth} or "none" |
 | `mode` | string |  |  |  | Sets stems.mode One of: isolated, through_master. |
 | `tap` | string |  |  |  | Sets stems.tap One of: post_fader, pre_fader, pre_fx. |
 | `target` | number |  |  |  | Sets normalize.target |
 | `analyze` | string |  |  |  | Mix: a supple.analysis-report/1.0 inline One of: summary, full. |
-| `performance` | value |  |  |  | Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds |
+| `performance` | value |  |  |  | Mix, stems: "captured", a captured_performance or {from: "launcher", start_beat, end_beat}; sets the range |
 | `job` | boolean |  |  | false |  |
 | `as_heard` | boolean |  |  | false | With performance: refuse unless it renders as heard |
 | `include_audio` | boolean |  |  | false |  |
@@ -336,21 +337,22 @@ Kind: `action`. Exposure: `mcp-tool`.
 | `metadata.markers` | boolean |  |  |  | WAV cue points or AIFF markers for markers and regions |
 | `report` | boolean |  |  |  | Write <file>.loudness.txt beside each file |
 | `add_to_project` | boolean |  |  |  |  |
-| `master` | string |  |  |  | Mix: one master (default: the settings' masters, else tr_0) |
-| `branch` | string |  |  |  | Render this branch's head (default: the current one) |
+| `master` | string |  |  |  | Mix: one master (default: the settings', else tr_0) |
+| `branch` | string |  |  |  | Render this branch's head (default: current) |
 | `version` | integer |  | 0.0.. |  | Render this version (history.list) |
+| `branch_name` | string |  |  |  | What to call the version's branch |
 | `name` | string |  |  |  | A file name instead of the pattern |
 | `operation` | string |  |  |  | Dry run and render.settings only (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
 | `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks) |
 | `format` | string |  |  |  | Sets outputs[0].format One of: wav, aiff, flac, mp3, vorbis. |
 | `bit_depth` | integer |  | 16.0..32.0 |  | Sets outputs[0].bit_depth |
-| `secondary` | value |  |  |  | Replaces outputs[1] ({format, bit_depth}), or "none" removes it |
+| `secondary` | value |  |  |  | Replaces outputs[1]: {format, bit_depth} or "none" |
 | `mode` | string |  |  |  | Sets stems.mode One of: isolated, through_master. |
 | `tap` | string |  |  |  | Sets stems.tap One of: post_fader, pre_fader, pre_fx. |
 | `target` | number |  |  |  | Sets normalize.target |
 | `analyze` | string |  |  |  | Mix: a supple.analysis-report/1.0 inline One of: summary, full. |
-| `performance` | value |  |  |  | Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds |
+| `performance` | value |  |  |  | Mix, stems: "captured", a captured_performance or {from: "launcher", start_beat, end_beat}; sets the range |
 | `job` | boolean |  |  | false |  |
 | `as_heard` | boolean |  |  | false | With performance: refuse unless it renders as heard |
 | `include_audio` | boolean |  |  | false |  |
@@ -1093,21 +1095,22 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `metadata.markers` | boolean |  |  |  | WAV cue points or AIFF markers for markers and regions |
 | `report` | boolean |  |  |  | Write <file>.loudness.txt beside each file |
 | `add_to_project` | boolean |  |  |  |  |
-| `master` | string |  |  |  | Mix: one master (default: the settings' masters, else tr_0) |
-| `branch` | string |  |  |  | Render this branch's head (default: the current one) |
+| `master` | string |  |  |  | Mix: one master (default: the settings', else tr_0) |
+| `branch` | string |  |  |  | Render this branch's head (default: current) |
 | `version` | integer |  | 0.0.. |  | Render this version (history.list) |
+| `branch_name` | string |  |  |  | What to call the version's branch |
 | `name` | string |  |  |  | A file name instead of the pattern |
 | `operation` | string |  |  |  | Dry run and render.settings only (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
 | `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks) |
 | `format` | string |  |  |  | Sets outputs[0].format One of: wav, aiff, flac, mp3, vorbis. |
 | `bit_depth` | integer |  | 16.0..32.0 |  | Sets outputs[0].bit_depth |
-| `secondary` | value |  |  |  | Replaces outputs[1] ({format, bit_depth}), or "none" removes it |
+| `secondary` | value |  |  |  | Replaces outputs[1]: {format, bit_depth} or "none" |
 | `mode` | string |  |  |  | Sets stems.mode One of: isolated, through_master. |
 | `tap` | string |  |  |  | Sets stems.tap One of: post_fader, pre_fader, pre_fx. |
 | `target` | number |  |  |  | Sets normalize.target |
 | `analyze` | string |  |  |  | Mix: a supple.analysis-report/1.0 inline One of: summary, full. |
-| `performance` | value |  |  |  | Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds |
+| `performance` | value |  |  |  | Mix, stems: "captured", a captured_performance or {from: "launcher", start_beat, end_beat}; sets the range |
 | `job` | boolean |  |  | false |  |
 | `as_heard` | boolean |  |  | false | With performance: refuse unless it renders as heard |
 | `include_audio` | boolean |  |  | false |  |
@@ -1268,21 +1271,22 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `metadata.markers` | boolean |  |  |  | WAV cue points or AIFF markers for markers and regions |
 | `report` | boolean |  |  |  | Write <file>.loudness.txt beside each file |
 | `add_to_project` | boolean |  |  |  |  |
-| `master` | string |  |  |  | Mix: one master (default: the settings' masters, else tr_0) |
-| `branch` | string |  |  |  | Render this branch's head (default: the current one) |
+| `master` | string |  |  |  | Mix: one master (default: the settings', else tr_0) |
+| `branch` | string |  |  |  | Render this branch's head (default: current) |
 | `version` | integer |  | 0.0.. |  | Render this version (history.list) |
+| `branch_name` | string |  |  |  | What to call the version's branch |
 | `name` | string |  |  |  | A file name instead of the pattern |
 | `operation` | string |  |  |  | Dry run and render.settings only (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
 | `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks) |
 | `format` | string |  |  |  | Sets outputs[0].format One of: wav, aiff, flac, mp3, vorbis. |
 | `bit_depth` | integer |  | 16.0..32.0 |  | Sets outputs[0].bit_depth |
-| `secondary` | value |  |  |  | Replaces outputs[1] ({format, bit_depth}), or "none" removes it |
+| `secondary` | value |  |  |  | Replaces outputs[1]: {format, bit_depth} or "none" |
 | `mode` | string |  |  |  | Sets stems.mode One of: isolated, through_master. |
 | `tap` | string |  |  |  | Sets stems.tap One of: post_fader, pre_fader, pre_fx. |
 | `target` | number |  |  |  | Sets normalize.target |
 | `analyze` | string |  |  |  | Mix: a supple.analysis-report/1.0 inline One of: summary, full. |
-| `performance` | value |  |  |  | Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds |
+| `performance` | value |  |  |  | Mix, stems: "captured", a captured_performance or {from: "launcher", start_beat, end_beat}; sets the range |
 | `job` | boolean |  |  | false |  |
 | `as_heard` | boolean |  |  | false | With performance: refuse unless it renders as heard |
 | `include_audio` | boolean |  |  | false |  |
@@ -1395,21 +1399,22 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `metadata.markers` | boolean |  |  |  | WAV cue points or AIFF markers for markers and regions |
 | `report` | boolean |  |  |  | Write <file>.loudness.txt beside each file |
 | `add_to_project` | boolean |  |  |  |  |
-| `master` | string |  |  |  | Mix: one master (default: the settings' masters, else tr_0) |
-| `branch` | string |  |  |  | Render this branch's head (default: the current one) |
+| `master` | string |  |  |  | Mix: one master (default: the settings', else tr_0) |
+| `branch` | string |  |  |  | Render this branch's head (default: current) |
 | `version` | integer |  | 0.0.. |  | Render this version (history.list) |
+| `branch_name` | string |  |  |  | What to call the version's branch |
 | `name` | string |  |  |  | A file name instead of the pattern |
 | `operation` | string |  |  |  | Dry run and render.settings only (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
 | `tracks` | array |  |  |  | Stems: track ids (sets stems.tracks) |
 | `format` | string |  |  |  | Sets outputs[0].format One of: wav, aiff, flac, mp3, vorbis. |
 | `bit_depth` | integer |  | 16.0..32.0 |  | Sets outputs[0].bit_depth |
-| `secondary` | value |  |  |  | Replaces outputs[1] ({format, bit_depth}), or "none" removes it |
+| `secondary` | value |  |  |  | Replaces outputs[1]: {format, bit_depth} or "none" |
 | `mode` | string |  |  |  | Sets stems.mode One of: isolated, through_master. |
 | `tap` | string |  |  |  | Sets stems.tap One of: post_fader, pre_fader, pre_fx. |
 | `target` | number |  |  |  | Sets normalize.target |
 | `analyze` | string |  |  |  | Mix: a supple.analysis-report/1.0 inline One of: summary, full. |
-| `performance` | value |  |  |  | Mix, stems: play a launcher performance: "captured", a captured_performance, or {from: "launcher", start_beat, end_beat}; its range replaces bounds |
+| `performance` | value |  |  |  | Mix, stems: "captured", a captured_performance or {from: "launcher", start_beat, end_beat}; sets the range |
 | `job` | boolean |  |  | false |  |
 | `as_heard` | boolean |  |  | false | With performance: refuse unless it renders as heard |
 | `include_audio` | boolean |  |  | false |  |
