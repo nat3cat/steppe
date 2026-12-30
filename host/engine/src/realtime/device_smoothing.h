@@ -94,6 +94,9 @@ class CutFade {
         }
     }
 
+    // Audio thread: the frames of the fade begun last.
+    std::uint32_t length() const noexcept SUPPLE_RT { return length_; }
+
     // Main thread, before the backend runs: nothing sounds.
     void idle() noexcept SUPPLE_RT { cutPending_ = sounding_ = decaying_ = rising_ = false; }
 
@@ -186,7 +189,8 @@ class CutFade {
 
 // The device's channels, faded at cuts on the finished output. Channels a
 // monitored path reaches are left alone, because whoever plays into them would
-// hear it, as are, while a fade runs, those any plan excluded since it began.
+// hear it. What the song plays there fades where the two join, in the plan that has
+// the input: a plan without one leaves the rest of that fade to this.
 class DeviceSmoother {
   public:
     static constexpr std::uint32_t kChannels = 64;
@@ -196,6 +200,7 @@ class DeviceSmoother {
         fade_.reset(enabled, most);
         exclude_ = 0;
         tails_.fill({});
+        heard_.fill(0);
     }
     void cut() noexcept SUPPLE_RT { fade_.cut(); }
     void drop(double rate) noexcept SUPPLE_RT { fade_.drop(rate); }
@@ -216,20 +221,25 @@ class DeviceSmoother {
                std::uint32_t frames, std::uint64_t exclude, std::int64_t late,
                const CutWindow& cut) noexcept SUPPLE_RT {
         if (frames == 0) return;
-        // A plan can change the routing exactly at the cut. A monitored channel's samples are
-        // not held, or disconnecting a monitor could replay its input; one that is monitored
-        // from the cut on still ends what the song played there.
-        exclude_ = cut.continues ? exclude_ | exclude : exclude;
+        const std::uint64_t left = exclude_ & ~exclude;
+        exclude_ = exclude;
         for (std::uint32_t c = 0; c < std::min(channels, kChannels); ++c) {
             float* x = out[c] + offset;
-            const bool played = (exclude_ >> c) & 1u;
-            if (cut.fades && !played) {
-                for (std::uint32_t i = 0; i < frames; ++i) x[i] = tails_[c].at(cut, i, x[i], late);
-                continue;
+            CutTail& tail = tails_[c];
+            if ((exclude >> c) & 1u) {
+                // One that is monitored from the cut on still ends what the song played there. Its
+                // own samples are not held, or disconnecting a monitor could replay its input.
+                if (cut.fades)
+                    for (std::uint32_t i = 0; i < frames; ++i) x[i] += tail.decay(cut, i);
+                tail.last = 0;
+            } else if (cut.fades) {
+                if (((left >> c) & 1u) && !cut.firstStarts) tail.join(heard_[c], fade_.length());
+                for (std::uint32_t i = 0; i < frames; ++i) x[i] = tail.at(cut, i, x[i], late);
+            } else {
+                tail.last = x[frames - 1];
             }
-            if (cut.fades)
-                for (std::uint32_t i = 0; i < frames; ++i) x[i] += tails_[c].decay(cut, i);
-            tails_[c].last = played ? 0.0f : x[frames - 1];
+            tail.departing.run(x, frames);
+            heard_[c] = x[frames - 1];
         }
     }
 
@@ -248,7 +258,8 @@ class DeviceSmoother {
   private:
     CutFade fade_;
     std::array<CutTail, kChannels> tails_{};
-    std::uint64_t exclude_ = 0;  // the channels left alone (a fade's union)
+    std::array<float, kChannels> heard_{};  // the last frame of each
+    std::uint64_t exclude_ = 0;             // the channels left alone
 };
 
 }  // namespace supple::engine::detail

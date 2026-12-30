@@ -173,7 +173,8 @@ from its last sample to silence in 3 ms, and what comes next fades in, from wher
 frames after the start as the way there has latency. A loop's wrap and a new plan are not cuts. The input
 someone plays is never shaped, because they would hear it. So on a channel that carries monitored input as
 well, playback fades where it joins the input: every edge into a strip that input reaches, and that strip's
-own items and clips. A plan that no longer plays that input waits for such a fade to end, at most those 3 ms.
+own items and clips. A plan that no longer plays that input waits for what ends there, at most those 3 ms, and
+what is still fading in goes on doing so at the output.
 
 **What someone is heard through plays on.** A cut doesn't reset a strip or a rack that monitored input reaches
 (`Node::heard`), because a reset would take the player's notes and the tails of their effects with it. There

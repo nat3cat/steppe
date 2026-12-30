@@ -452,6 +452,45 @@ TEST_CASE("what plays after a jump rises from where it arrives behind a plug-in'
         }
 }
 
+TEST_CASE("what rises after a jump goes on rising when the input beside it goes" *
+          doctest::description("rt")) {
+    // Until then it rises where it joins the input, and from there on at the device.
+    engine_fixture::ProcessTempDir dir("supple-transitions-", true);
+    const fs::path file = dcFile(dir.path, kFile);
+    const auto silence = [](std::int64_t, std::uint32_t) { return 0.0f; };
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        for (const auto late : {Layout::Late::Track, Layout::Late::Master})
+            for (const bool own : {false, true})
+                for (const std::uint32_t after : {0u, kBlock, 512u, 512u + kBlock}) {
+                    CAPTURE(options.anticipative);
+                    CAPTURE(int(late));
+                    CAPTURE(own);
+                    CAPTURE(after);
+                    Layout layout{.monitor = true, .own = own, .late = late};
+                    const model::Session heard = dcSession(file, layout);
+                    model::EditTxn edit(heard, 1);
+                    for (const auto& track : heard.tracks)
+                        if (track.value->record.armed)
+                            edit.modify<model::Track>(track.id, [](model::Track& x) {
+                                x.record.armed = false;
+                                x.record.monitor = model::Monitor::Off;
+                            });
+                    Rig rig(smoothing(options, true), heard, silence);
+                    rig.play();
+                    rig.run(9600);
+                    const std::int64_t mark = rig.frame();
+                    rig.engine.seek(2.0);
+                    if (after > 0) rig.run(after);
+                    REQUIRE(rig.engine.load(edit.commit().value()));
+                    rig.run(9600);
+                    const auto x = rig.out(0);
+                    const double level = double(x[std::size_t(mark - 1)]);
+                    CHECK(level > 0.1);
+                    CHECK(double(x.back()) == doctest::Approx(level));
+                    CHECK(largestStep(x, mark) <= kSmoothStep * level);
+                }
+}
+
 TEST_CASE("a jump just before or after the track that plays is armed fades as any other" *
           doctest::description("rt")) {
     // The renderer still plays the track when the callback cuts, and its playback goes on in the
