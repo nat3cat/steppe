@@ -929,3 +929,33 @@ TEST_CASE("a plug-in that someone plays through is off for a moment when it star
         CHECK(step < 1.6 * 0.75 * 0.25 / 144);
     }
 }
+
+// An effect may play its key, as a vocoder does.
+TEST_CASE("what a track someone plays through is keyed by fades where the song stops or jumps" *
+          doctest::description("rt")) {
+    for (const EngineOptions& options : kExecutors) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        Playing f;
+        for (int i = 0; i < 2; ++i) f.run("track.add", "{}");
+        f.add("tr_1", 0);
+        f.run("track.set", R"({"track": "tr_1", "parent_send": false})");
+        f.run("track.set",
+              R"({"track": "tr_2", "record_input": [1], "monitor": "on", "armed": true})");
+        f.run("fx.add", R"({"track": "tr_2", "plugin": "Test Key Mix"})");
+        f.run("route.add", R"({"from": "tr_1", "fx": "fx_1"})");
+        f.play(options, 1);
+        f.to(kSecond / 4);
+        f.run("transport.seek", R"({"seconds": 1.0})");
+        f.to(kSecond / 2);
+        f.run("transport.stop");
+        f.to(kSecond * 3 / 4);
+        const auto out = f.stop();
+        CHECK(std::fabs(double(out[kSecond / 4 - 1])) > 0.1);
+        CHECK(std::fabs(double(out[kSecond / 2 - 1])) > 0.1);
+        CHECK(out[kSecond * 3 / 4 - 1] == 0);
+        float step = 0;
+        for (std::size_t i = kSecond / 8; i < kSecond * 3 / 4; ++i)
+            step = std::max(step, std::fabs(out[i] - out[i - 1]));
+        CHECK(step < 0.5 * 1.6 / 144);
+    }
+}

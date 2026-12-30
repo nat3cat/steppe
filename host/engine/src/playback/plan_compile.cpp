@@ -878,9 +878,8 @@ void compileLiveRegion(Plan& p, const Session& s, const std::vector<model::Id>* 
     // Playback in them fades at a cut where it joins what monitoring reaches.
     for (Edge& e : p.edges) {
         const Node &from = p.nodes[e.from], &to = p.nodes[e.to];
-        const bool audible = !e.midi && e.stage < 0;
-        e.cutsHere = audible && !from.heard && to.heard;
-        e.restartsHere = audible && from.heard && from.rack;
+        e.cutsHere = !e.midi && !from.heard && to.heard;
+        e.restartsHere = !e.midi && from.heard && from.rack;
     }
     for (Node& n : p.nodes) {
         n.cutsItems = n.heard && !n.rack;
