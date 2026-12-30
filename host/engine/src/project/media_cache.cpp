@@ -737,10 +737,15 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
     key.push_back(rate);
     // A save may move the files, or go into another folder, while they play. Without a hash the
     // file itself says what is in it, which also catches changes from outside.
-    const auto fileKey = [&](const model::MediaSource& md) {
+    // Many takes may play one file.
+    std::map<const model::MediaSource*, json::Value> files;
+    const auto fileKey = [&](const model::MediaSource& md) -> const json::Value& {
+        json::Value& file = files[&md];
+        if (!file.isNull()) return file;
         json::Value known = model::toJson(md);
         known.asObject().erase("path");
-        json::Value file = json::Value::array();
+        known.asObject().erase("prints");  // below, once
+        file = json::Value::array();
         file.push_back(std::move(known));
         if (md.hash.empty())
             file.push_back(fileIdentity(detail::mediaFile(s, md, dir)).value_or("missing"));
@@ -759,6 +764,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
     };
     const model::TakeOwners owners(s);
     const detail::SplicedTakes spliced(s, owners, rate);
+    std::set<model::Id> prints;  // that are played
     for (const auto& e : s.takes) {
         const auto& t = *e.value;
         const auto* md = t.source ? s.media.find(*t.source) : nullptr;
@@ -782,6 +788,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
             key.push_back(detail::firstFrame(t, span.startSec, rate));
         }
         if (auto printed = spliced.printedBeside(e.id); !printed.empty()) {
+            prints.insert(*t.source);
             key.push_back(std::move(printed));
             for (const auto& part : spliced.printedIn(e.id)) {
                 if (part.unrolled) key.push_back(printedSpan(s, part, rate).first);
@@ -804,6 +811,10 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         }
         if (md->recording != model::kRecordingUnknown && model::activeWarp(t)) pushSpan(t);
         addFiles(key, t);
+    }
+    for (const model::Id id : prints) {
+        key.push_back(id.str());
+        key.push_back(std::move(model::toJson(*s.media.find(id))["prints"]));
     }
     for (const auto& e : s.tracks)
         if (const auto& freeze = e.value->freeze)

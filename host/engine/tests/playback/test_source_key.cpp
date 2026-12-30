@@ -173,3 +173,30 @@ TEST_CASE("a clip is heard as it is prepared anew when it or the playrate change
         p.edited(5, [&] { p.run(command, args); }, log);
     }
 }
+
+TEST_CASE("what a file is a print of is in the key once, however many items play a part of it") {
+    // A comp of a thousand pieces that was consolidated and cut up again made a key of 70 MB.
+    Song p(44100, .5, 120);
+    p.item("1", 0, 8);
+    auto txn = requireValue(p.app->beginTransaction(kOrigin, "Print"));
+    const auto s = p.app->head();
+    const auto source = *s.takes.find(id("tk_1"))->source;
+    p.app->txn().modify<model::MediaSource>(source, [&](model::MediaSource& md) {
+        for (int i = 0; i < 40; ++i)
+            md.prints.push_back({.start = i * .0125,
+                                 .end = (i + 1) * .0125,
+                                 .from = i * .0125,
+                                 .to = (i + 1) * .0125,
+                                 .source = source,
+                                 .startOffset = i + .125});
+    });
+    REQUIRE(p.app->commitTransaction(txn));
+    for (int i = 1; i < 20; ++i)
+        p.runArgs("item.split",
+                  json::Value::object({{"item", "it_" + std::to_string(i)}, {"at", i * .05}}));
+    const auto key = requireValue(sourcePreparationKey(p.app->head(), p.root, 48000));
+    const std::string one = "\"start_offset\": 17.125";
+    const auto found = key.find(one);
+    REQUIRE(found != std::string::npos);
+    CHECK(key.find(one, found + 1) == std::string::npos);
+}

@@ -164,6 +164,11 @@ void SplicedTakes::layPrinted(const model::Item& item, const Laid& own,
     for (const model::PrintedAudio& printed : media.prints) {
         const std::int64_t starts = std::llround(printed.start * rate_),
                            ends = std::llround(printed.end * rate_);
+        // (Of a print of many items, one that was split plays a few.)
+        if (std::ranges::none_of(passes, [&](std::int64_t at) {
+                return at + starts < own.end && at + ends > own.begin;
+            }))
+            continue;
         model::Take take;
         take.source = printed.source;
         take.startOffset = printed.startOffset;
