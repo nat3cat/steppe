@@ -197,9 +197,16 @@ Heard Player::play(const How& how) const {
     // both executors; and what the plug-ins ask for is done.
     bool clocked = rated(song.heads[0]);  // then a plan waits for its place in the song that plays
     bool playing = false;
+    const auto taken = [&] {
+        if (clocked && playing) return true;
+        // (A plan that can't take over where the song stands asks the main thread to go there.)
+        for (int wait = 0; wait < 600; ++wait, engine.service())
+            if (engine.awaitPlan(0.1)) return true;
+        return false;
+    };
     const auto settle = [&]() -> bool {
         for (int pass = 0; pass < 12; ++pass) {
-            if ((!clocked || !playing) && !engine.awaitPlan(60)) return false;
+            if (!taken()) return false;
             engine_fixture::settle(engine);
             const auto generation = engine.planGeneration();
             engine.service();

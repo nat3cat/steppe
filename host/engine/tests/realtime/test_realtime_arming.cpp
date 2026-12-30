@@ -117,11 +117,6 @@ TEST_CASE("arming or monitoring mid-song keeps an instrument's held timeline not
         }
 }
 
-// An effect's tail crosses into the live region with its strip: a short note
-// ends before the strip is armed (or starts monitoring), and its echo, still
-// inside the effect's delay line at the handoff, is heard as offline. Alone
-// the strip opens the live region; beside an armed track (`pads`) it joins
-// the region that exists (the live region's continuing adoption, adopt()).
 // The live region lets go of an instrument in its next cycle. The renderer, which could be far
 // ahead by then, waits for it where the song starts.
 TEST_CASE("a track that is disarmed just before a start is heard from the first frame" *
@@ -160,6 +155,11 @@ TEST_CASE("a track that is disarmed just before a start is heard from the first 
     }
 }
 
+// An effect's tail crosses into the live region with its strip: a short note
+// ends before the strip is armed (or starts monitoring), and its echo, still
+// inside the effect's delay line at the handoff, is heard as offline. Alone
+// the strip opens the live region; beside an armed track (`pads`) it joins
+// the region that exists (the live region's continuing adoption, adopt()).
 TEST_CASE("arming or monitoring mid-song keeps an effect's tail" * doctest::description("rt")) {
     constexpr std::int64_t kEdit = 12800, kFrames = 64000;
     struct Change {
