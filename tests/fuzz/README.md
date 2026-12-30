@@ -81,6 +81,10 @@ What must be equal is compared bit for bit:
 - what plays from a start, or once an edit has settled, and a render from there
 - after a stop, silence
 
+A rack whose cable takes a plug-in's output back into it holds the roundings of all that
+it has heard: there a millionth of the loudest may differ, and where nothing is taken
+away on the way round only what plays from the start is compared.
+
 With the fades on, no two frames may be further apart than the song before or
 after the edit, and a fade of its level, make them.
 

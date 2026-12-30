@@ -73,7 +73,8 @@ struct Player {
                                  std::int64_t frames, std::uint32_t blockSize,
                                  unsigned threads = 1) const;
     bool startsAlike(const Stretch& played) const;
-    double rounding(const std::vector<std::vector<float>>& audio) const;
+    double rounding(const model::Session& session,
+                    const std::vector<std::vector<float>>& audio) const;
     bool played(std::int64_t from, std::int64_t to) const;  // a key is held between them
     bool goesBack() const;
     bool hurries() const;
@@ -110,14 +111,40 @@ bool runsFaster(const model::Session& session) {
                                [](const auto& fx) { return fx.value->oversampling > 1; });
 }
 
-// By how much the last bits of `audio` differ where an effect rings with all that it has heard, or
-// the filters of one that runs faster do.
-double Player::rounding(const std::vector<std::vector<float>>& audio) const {
+// What share of what a rack's plug-in plays a cable takes back into the same channel of it: 0 where
+// none does. (The gain is the only one the songs do this with.)
+double fedBack(const model::Session& session) {
+    double share = 0;
+    for (const auto& c : session.cables) {
+        const auto &from = c.value->from, &to = c.value->to;
+        if (from.object != to.object || !from.key.ends_with("_l") || !to.key.ends_with("_l"))
+            continue;
+        const auto* module = session.modules.find(from.object);
+        const auto* fx = module && module->fx ? session.fx.find(*module->fx) : nullptr;
+        const auto* params = fx && fx->patch ? std::as_const(*fx->patch).find("params") : nullptr;
+        const auto* gain = params ? params->find("gain") : nullptr;
+        share = std::max(share, std::pow(10, (gain ? gain->asDouble() : 0) / 20));
+    }
+    return share;
+}
+
+// By how much the last bits of `audio`, which `session` plays, differ where an effect rings with
+// all that it has heard, or the filters of one that runs faster do. What goes round a rack's cable
+// back dies away, but a sum is rounded to where it is already: a step or two of a float beside
+// where it would be from silence.
+double Player::rounding(const model::Session& session,
+                        const std::vector<std::vector<float>>& audio) const {
     double peak = 1;
     for (const auto& c : audio) peak = std::max(peak, engine_fixture::peakOf(c, 0, c.size()));
     if (song.rings) return 1e-5 * peak;
-    // (What goes round a rack's cable back dies away below what a sum can hold.)
-    return std::ranges::any_of(song.heads, runsFaster) ? 1e-7 * peak : 1e-18;
+    double allowed = std::ranges::any_of(song.heads, runsFaster) ? 1e-7 * peak : 1e-18;
+    if (fedBack(session) > 0) {
+        double loudest = 0;
+        for (const auto& c : audio)
+            loudest = std::max(loudest, engine_fixture::peakOf(c, 0, c.size()));
+        allowed = std::max(allowed, 1e-6 * loudest);
+    }
+    return allowed;
 }
 
 bool Player::played(std::int64_t from, std::int64_t to) const {
@@ -620,7 +647,7 @@ Failure Player::check() const {
             const auto part = render(song.heads[head], middle, 96000 - from, 512);
             if (!part) return {"render", part.error().message};
             if (auto why = differs(one->audio.channels, from, part->audio.channels, 96000 - from,
-                                   warm, rounding(part->audio.channels));
+                                   warm, rounding(song.heads[head], part->audio.channels));
                 !why.empty())
                 return {"middle", "head " + std::to_string(head) + ": " + why};
         }
@@ -669,6 +696,8 @@ Failure Player::check() const {
                    << ", song at " << stretch.song * kRate;
                 if (played(stretch.from - kLatency, stretch.to)) continue;
                 if (!startsAlike(stretch)) continue;
+                // A loop that takes nothing away holds all that ever went into it.
+                if (stretch.warm && fedBack(song.heads[stretch.head]) >= 1) continue;
                 // What someone is heard through runs on through a stop.
                 if (song.runs && (stretch.warm || std::ranges::any_of(song.heads, live))) continue;
                 if (stretch.silent) {
@@ -694,8 +723,9 @@ Failure Player::check() const {
                     stretch.warm
                         ? stretch.warm
                         : std::max(glides(head), how.ahead && !live(head) ? 0 : fadesIn(head));
-                if (auto why = differs(heard.back().out, stretch.from, want->audio.channels, frames,
-                                       from, stretch.warm ? rounding(want->audio.channels) : 0);
+                if (auto why =
+                        differs(heard.back().out, stretch.from, want->audio.channels, frames, from,
+                                stretch.warm ? rounding(head, want->audio.channels) : 0);
                     !why.empty())
                     return {how.name + std::string(stretch.warm ? "-settled" : "-start"),
                             at.str() + ": " + why};
