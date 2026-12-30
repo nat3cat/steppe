@@ -11,6 +11,8 @@
 #include "launcher/clip_follow.h"
 #include "project/media_import.h"
 #include "supple/model/active_take.h"
+#include "supple/model/audio_warp.h"
+#include "supple/model/follow.h"
 #include "supple/model/note_gain.h"
 #include "supple/model/numeric.h"
 #include "supple/model/schemas.h"
@@ -440,6 +442,17 @@ Result<Empty> itemSet(const ItemSetArgs& a, Context& ctx) {
                      "select an existing take with take.activate before setting name, or "
                      "add a take to the item");
     auto& t = app(ctx).txn();
+    if (original.loop && !it.loop)
+        for (const model::Id take : it.takes)
+            t.modify<model::Take>(take, [&](model::Take& tk) {
+                const auto* midi = tk.source ? s.midi.find(*tk.source) : nullptr;
+                const auto* seq = midi ? &midi->sequence : nullptr;
+                const double beats = seq ? static_cast<double>(seq->length) / seq->ppq : 0;
+                if (!seq)
+                    model::leaveLoop(tk, model::loopSeconds(s, original, tk));
+                else if (tk.startOffset >= beats)
+                    model::wrapStartOffset(tk, beats);
+            });
     if (a.name) t.modify<model::Take>(*it.activeTake, [&](model::Take& tk) { tk.name = *a.name; });
     t.put<model::Item>(*id, std::move(it));
     return Empty{};

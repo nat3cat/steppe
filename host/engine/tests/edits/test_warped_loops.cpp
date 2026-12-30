@@ -10,6 +10,7 @@
 #include "items/transients.h"
 #include "supple/audio/audio_file.h"
 #include "supple/model/audio_warp.h"
+#include "supple/model/follow.h"
 
 using namespace warp_test;
 using model::Id;
@@ -197,6 +198,62 @@ TEST_CASE("a split warped loop plays on, and heals") {
     song.run("item.heal", R"({"items":[")" + song.item.str() + "\",\"" + right.str() + "\"]}");
     CHECK(song.app->head().items.size() == 1);
     CHECK(song.taken().stretchMarkers == whole.stretchMarkers);
+}
+
+TEST_CASE("a part of a loop plays on to the end of its pass when it no longer loops") {
+    Loop song(noise(48000, 48000, 1), 8, .2);
+    bool markers = false;
+    SUBCASE("as it is") {}
+    SUBCASE("through markers") {
+        markers = true;
+        song.edit("take.stretch.add",
+                  {{"take", song.take.str()}, {"source_pos", .5}, {"item_pos", .35}});
+    }
+    const auto split = song.edit("item.split", {{"item", song.item.str()}, {"at", 5}});
+    song.item = *Id::parse(split.find("right")->asString());
+    song.take = *song.app->head().items.find(song.item)->activeTake;
+    const model::Take whole = song.taken();
+    const double loop = song.loop();
+    const auto before = song.play(4).channels[0];
+    song.edit("item.set", {{"item", song.item.str()}, {"loop", false}});
+    const auto after = song.play(4).channels[0];
+    // From 2.5 s on, .3 s of its third pass are left, or .33 through the markers.
+    for (const double at : {0., .1, .2, .29})
+        CHECK(model::audioSourceAt(song.taken(), at) + 2 ==
+              doctest::Approx(model::audioSourceAt(whole, at, loop)));
+    const auto loudest = [&](std::size_t from, std::size_t to) {
+        float most = 0;
+        for (std::size_t k = from; k < to; ++k) most = std::max(most, std::abs(after[k]));
+        return most;
+    };
+    CHECK(loudest(130000, 134000) > .1f);
+    CHECK(loudest(150000, after.size()) < 1e-6f);
+    if (!markers) CHECK(std::equal(before.begin(), before.begin() + 134400, after.begin()));
+}
+
+TEST_CASE("a part of a loop of notes plays on to the end of its pass when it no longer loops") {
+    WarpHost song;
+    const auto made = requireValue(
+        song.bus->execute({"item.add",
+                           *json::parse(R"({"track": "tr_1", "position": 0, "length": 16,
+            "notation": "1: C4:q D4:q E4:q F4:q"})"),
+                           {cmd::Origin::Type::Test, "warp", {}}}));
+    const auto item = made.find("item")->asString();
+    song.run("item.set", R"({"item": ")" + item + R"(", "loop": true})");
+    const auto split =
+        requireValue(song.bus->execute({"item.split",
+                                        json::Value::object({{"item", item}, {"at", 10}}),
+                                        {cmd::Origin::Type::Test, "warp", {}}}));
+    const auto right = split.find("right")->asString();
+    const auto keys = [&] {
+        std::vector<int> out;
+        for (const auto& note : model::soundingNoteList(song.app->head(), *Id::parse(right), 960))
+            out.push_back(note.pitch);
+        return out;
+    };
+    CHECK(keys() == std::vector{64, 65, 60, 62, 64, 65});
+    song.run("item.set", R"({"item": ")" + right + R"(", "loop": false})");
+    CHECK(keys() == std::vector{64, 65});
 }
 
 TEST_CASE("peers that loop keep their phase over every pass") {

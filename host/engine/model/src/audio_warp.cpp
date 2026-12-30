@@ -144,6 +144,14 @@ void rebaseAudioTake(Take& t, double seconds, double loopSeconds) {
     t.startOffset = audioSourceAt(t, seconds, loopSeconds);
     for (auto& m : t.stretchMarkers) m.itemPos -= seconds;
 }
+void leaveLoop(Take& t, double loopSeconds) {
+    if (!(loopSeconds > 0)) return;
+    const AudioWarpMap map(t, loopSeconds);
+    const double passes = std::floor(map.sourceAt(0) / loopSeconds + 1e-9);
+    if (!(passes >= 1)) return;
+    t.startOffset -= passes * loopSeconds;
+    for (auto& m : t.stretchMarkers) m.itemPos += passes * map.passSeconds();
+}
 void slipAudioTake(Take& t, double delta) {
     t.startOffset += delta;
     for (auto& m : t.stretchMarkers) m.sourcePos += delta;

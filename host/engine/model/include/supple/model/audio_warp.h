@@ -66,6 +66,9 @@ double audioItemAt(const Take& take, double sourceSeconds);
 void anchorWarp(Take& take, double itemSeconds, double loopSeconds = 0);
 // Rebase a take at a split/trim while retaining its complete source mapping.
 void rebaseAudioTake(Take& take, double itemSeconds, double loopSeconds = 0);
+// Of a take that begins in a later pass of its loop, as the second part of one that was split may,
+// makes that the first, which is all that is left of it once it doesn't loop.
+void leaveLoop(Take& take, double loopSeconds);
 void slipAudioTake(Take& take, double sourceDelta);
 void rateAudioTake(Take& take, double rate);
 // Whether two takes can be stretched as one: their items span the same time and
