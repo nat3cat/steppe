@@ -63,6 +63,7 @@ TEST_CASE("a print is saved with what it was made of") {
     second.pitchMode = "";
     second.loop = second.fadesIn = second.fadesOut = true;
     second.round = 1.375;
+    second.stretchMarkers = {{0, .1, 0}, {.5, .75, .2}};
     const Session s = song({first, second});
     const std::string saved = serializeProject(s);
     const Session again = requireValue(parseProject(saved));
@@ -91,6 +92,10 @@ TEST_CASE("a print of what isn't there is refused") {
     CHECK(refused([](json::Value& p) { p["source"] = "md_9"; }) ==
           "/sources/media/md_2/prints/0/source");
     CHECK(refused([](json::Value& p) { p["end"] = 0; }) == "/sources/media/md_2/prints/0");
+    CHECK(refused([](json::Value& p) {
+              p["stretch_markers"] = requireValue(json::parse(
+                  R"([{"source_pos": 0, "item_pos": 1}, {"source_pos": 1, "item_pos": 0}])"));
+          }) == "/sources/media/md_2/prints/0/stretch_markers/1");
 }
 
 TEST_CASE("what a print was made of matters only beside what plays that") {

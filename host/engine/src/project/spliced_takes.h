@@ -60,8 +60,10 @@ class SplicedTakes {
         double startSec = 0;          // where it truly begins, in the song
         std::optional<double> round;  // goesRound()
         bool loops = false;           // loops()
-        bool meets = false;           // something it goes on from or to
-        std::size_t at = 0;           // for of()
+        // Whether its audio is made for all that it goes on from and to, however often it goes
+        // round.
+        bool unrolled = false;
+        std::size_t at = 0;  // for of()
     };
     std::vector<Printed> printedIn(model::Id take) const;
     // The same in words, with what meets it: how those beside the take go on there.

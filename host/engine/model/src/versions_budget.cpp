@@ -89,7 +89,8 @@ std::uint64_t objectBytes(const T& v) {
     }
     if constexpr (requires { v.prints; }) {
         bytes += v.prints.size() * sizeof(PrintedAudio);
-        for (const auto& part : v.prints) bytes += part.pitchMode.size();
+        for (const auto& part : v.prints)
+            bytes += part.pitchMode.size() + part.stretchMarkers.size() * sizeof(StretchMarker);
     }
     if constexpr (requires { v.music; })
         if (v.music) {

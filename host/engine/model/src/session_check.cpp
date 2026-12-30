@@ -713,6 +713,9 @@ Status validateNumbers(const Session& s) {
             if (!s.media.contains(part.source))
                 return Error("audio.source", "a print of a file that isn't here", at + "/source",
                              "leave it out");
+            Take warped;
+            warped.stretchMarkers = part.stretchMarkers;
+            SUPPLE_TRY(validateWarpMap(warped, at));
         }
     }
     const auto checkSequence = [](const midi::Sequence& seq, const std::string& p) -> Status {

@@ -504,6 +504,7 @@ struct PrintedAudio {
     // Of audio that is stretched and goes round: how far on from its start it began, all passes
     // counted. The stretch has that phase there.
     std::optional<double> round;
+    std::vector<StretchMarker> stretchMarkers = {};  // from `from` on
     bool operator==(const PrintedAudio&) const = default;
 };
 

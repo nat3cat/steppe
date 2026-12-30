@@ -575,7 +575,7 @@ again.
   [how they are stretched](playrate.md#stretched-together), also by those that no take plays any more. It means nothing
   else, and a file without one is a recording of its own.
 - **A print says what it was made of** (`prints`, from 2.35): which part of which file each item played, at what speed,
-  looped or not, with a fade or not, and in which phase it was stretched. Only
+  looped or not, with a fade or not, in which phase it was stretched and between which stretch markers. Only
   [the items beside it](playrate.md#stretch) use that. It belongs to the file, so every copy and every part of the print
   has it, and a file that replaces it hasn't.
 - **An import finds them by their sound** (`host/engine/src/project/same_sound.cpp`). Files that are as long as each

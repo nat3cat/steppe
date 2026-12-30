@@ -317,3 +317,60 @@ TEST_CASE("a stretch keeps the phase it was printed in") {
     const auto from = p.frames("it_2").first;
     CHECK(apart(p.all(), before, 0, from).beside == 0);
 }
+
+TEST_CASE("a warped row sounds as before one of its items is printed") {
+    struct Case {
+        bool keep = true, loop = false;
+        double rate = 1;     // the master playrate
+        bool early = false;  // it begins before its first marker
+    };
+    for (const Case& c :
+         {Case{}, Case{.early = true}, Case{.rate = .9}, Case{.rate = .9, .early = true},
+          Case{.keep = false}, Case{.keep = false, .rate = .9}, Case{.loop = true},
+          Case{.loop = true, .rate = .9}})
+        for (const std::size_t printed : {0U, 1U, 2U}) {
+            CAPTURE(c.keep);
+            CAPTURE(c.loop);
+            CAPTURE(c.rate);
+            CAPTURE(c.early);
+            CAPTURE(printed);
+            Printer p({.name = "", .fileRate = 48000, .keep = c.keep, .seconds = 1});
+            for (const char* other : {"it_2", "it_3", "it_4", "it_5"})
+                p.runArgs("item.remove", json::Value::object({{"item", other}}));
+            const double lead = c.early ? .25 : 0;
+            if (c.early) {
+                p.runArgs("take.set",
+                          json::Value::object({{"take", "tk_1"}, {"start_offset", lead}}));
+            }
+            for (const auto& [source, item] :
+                 {std::pair{.12, .1}, std::pair{.5, .6}, std::pair{.7, .75}})
+                p.runArgs("take.stretch.add", json::Value::object({{"take", "tk_1"},
+                                                                   {"source_pos", lead + source},
+                                                                   {"item_pos", item}}));
+            if (c.early)
+                p.runArgs("take.set",
+                          json::Value::object({{"take", "tk_1"}, {"rebase_seconds", -.2}}));
+            p.runArgs("item.set",
+                      json::Value::object(
+                          {{"item", "it_1"}, {"length", c.loop ? 6 : 2}, {"loop", c.loop}}));
+            std::vector<std::string> parts{"it_1"};
+            for (const double at : {.55, 1.1})
+                parts.emplace_back(
+                    p.runArgs("item.split",
+                              json::Value::object({{"item", parts.back()}, {"at", at}}))
+                        .find("right")
+                        ->asString());
+            p.runArgs("transport.playrate.set",
+                      json::Value::object({{"rate", c.rate}, {"preserve_pitch", false}}));
+            const double lasts = c.loop ? 3 : 1.2;
+            const auto before = p.render(lasts, {});
+            const auto [first, end] = p.frames(parts[printed].c_str());
+            const auto from = std::int64_t(std::ceil(double(first) / c.rate)),
+                       to = std::min(std::int64_t(std::ceil(double(end) / c.rate)),
+                                     std::ssize(before));
+            p.finish("item.render-fx", "[\"" + parts[printed] + "\"]");
+            const Apart now = apart(p.render(lasts, {}), before, from, to);
+            CHECK(now.in < 1e-6);
+            CHECK(now.beside == 0);
+        }
+}

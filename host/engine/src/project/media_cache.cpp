@@ -680,12 +680,23 @@ model::Take marked(const model::Take& take, double seconds, double from) {
                           {seconds, (seconds - from) / take.playrate, 0}};
     return out;
 }
-// The same of a stretched part of what is printed.
+// The same of a part of what is printed that is stretched or warped.
 WarpedSpan printedSpan(const model::Session& s, const detail::SplicedTakes::Printed& part,
                        double rate) {
     const double end = part.startSec + static_cast<double>(part.length) / rate;
-    return warpedSpan({0, part.startSec, end},
-                      marked(part.take, model::sourceSeconds(s, part.take), *part.round), rate);
+    return warpedSpan(
+        {0, part.startSec, end},
+        part.round ? marked(part.take, model::sourceSeconds(s, part.take), *part.round) : part.take,
+        rate);
+}
+// Whether that is what `take`, which `item` plays, has another part of.
+bool isPartOf(const model::Item& item, const model::Take& take,
+              const detail::SplicedTakes::Printed& part) {
+    const bool warped = model::activeWarp(take);
+    return take.source == part.take.source && model::sameSpeed(take, part.take) &&
+           warped == model::activeWarp(part.take) &&
+           (!warped || (item.loop == part.loop &&
+                        model::sameShape(take.stretchMarkers, part.take.stretchMarkers)));
 }
 // Passes of a loop that an item plays, rounded up so that one which is pulled longer needn't be
 // stretched anew each time: by a quarter of them at most.
@@ -764,9 +775,10 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         }
         if (auto printed = spliced.printedBeside(e.id); !printed.empty()) {
             key.push_back(std::move(printed));
-            for (const auto& part : spliced.printedIn(e.id))
-                if (part.meets && part.round && !part.loops)
-                    key.push_back(printedSpan(s, part, rate).first);
+            for (const auto& part : spliced.printedIn(e.id)) {
+                if (part.unrolled) key.push_back(printedSpan(s, part, rate).first);
+                if (model::activeWarp(part.take)) key.push_back(model::toJson(soundOf(part.take)));
+            }
         }
         const auto pushSpan = [&](const model::Take& take) {
             const WarpedSpan frames = warpedSpan(span, take, rate);
@@ -1420,11 +1432,11 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         shape.round = true;
         addBundles(run, shape, std::vector<std::int64_t>(run.takes.size()));
     };
-    // The stretched parts of prints that something goes on from or to, which reads on into them.
+    // The parts of prints that something goes on from or to, which reads on into them.
     std::vector<detail::SplicedTakes::Printed> readInto;
     for (const model::Id id : needed)
         for (auto& part : spliced.printedIn(id))
-            if (part.meets && part.round && !part.loops) readInto.push_back(std::move(part));
+            if (part.unrolled) readInto.push_back(std::move(part));
     const auto addRun = [&](model::Id id, double loop) {
         // As the first of its takes sees it: so it is the same run in every render.
         model::StretchedRun run = together.of(together.with(id).front());
@@ -1444,9 +1456,9 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
             all = {std::min(all.first, spans[i].first), std::max(all.end, spans[i].end)};
         }
         for (const auto& part : readInto)
-            if (round && std::ranges::any_of(run.takes, [&](const auto& play) {
-                    const model::Take& take = *s.takes.find(play.take);
-                    return take.source == part.take.source && model::sameSpeed(take, part.take);
+            if (warped && std::ranges::any_of(run.takes, [&](const auto& play) {
+                    const auto* item = ownerOf(s, owners, play.take);
+                    return item && isPartOf(*item, *s.takes.find(play.take), part);
                 })) {
                 const WarpedSpan span = printedSpan(s, part, rate);
                 all = {std::min(all.first, span.first), std::max(all.end, span.end)};
@@ -1674,11 +1686,13 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     const auto playsPrinted = [&](const detail::SplicedTakes::Printed& part, model::Id id) {
         const model::Take& take = *s.takes.find(id);
         const auto audio = out->takes.find(id);
+        const auto* item = ownerOf(s, owners, id);
+        if (!item || audio == out->takes.end() || !audio->second.data) return false;
+        if (model::activeWarp(take) || model::activeWarp(part.take))
+            return isPartOf(*item, take, part) && audio->second.itemLocal;
         const auto sound = [&](const model::Take& t) { return variantName(rate, variantOf(t)); };
         return (model::sameSpeed(take, part.take) || sound(take) == sound(part.take)) &&
-               !model::activeWarp(take) && ownerOf(s, owners, id) && audio != out->takes.end() &&
-               audio->second.data && loops(id) == part.loops &&
-               roundOf(id).has_value() == (part.round && !part.loops);
+               loops(id) == part.loops && roundOf(id).has_value() == (part.round && !part.loops);
     };
     for (const model::Id id : needed) {
         const auto* t = s.takes.find(id);
@@ -1697,10 +1711,18 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
             if (as != last) {
                 if (stopped()) return preparationCancelled();
                 to.data = out->takes[as->second].data;
-                if (part.round && !part.loops) {  // as addRun has it
+                const model::Take& take = *s.takes.find(as->second);
+                const bool warped = model::activeWarp(take);
+                if (warped || (part.round && !part.loops)) {  // as addRun has it
                     to.first = printedSpan(s, part, rate).first;
+                    if (warped)
+                        to.first += out->takes[as->second].first -
+                                    warpedSpan(model::itemSpan(s, *ownerOf(s, owners, as->second)),
+                                               take, rate)
+                                        .first;
                     to.loop = false;
-                    if (!part.loop) to.end = to.first + endAfter(part.take, part.startSec);
+                    if (!warped && !part.loop)
+                        to.end = to.first + endAfter(part.take, part.startSec);
                 }
                 if (spliced.resampled(as->second)) {
                     const model::MediaSource& of = *s.media.find(*part.take.source);

@@ -695,19 +695,21 @@ const Schema<Item>& schemaOf<Item>() {
 namespace {
 // A `follow` member (a clip's, schema 2.20, or a take's, 2.21).
 Schema<ClipFollow> followSchema(const char* resetCode, const char* what);
+Schema<StretchMarker> stretchMarkerSchema() {
+    return schema::object<StretchMarker>("stretch_marker")
+        .field("source_pos", &StretchMarker::sourcePos, num())
+        .field("item_pos", &StretchMarker::itemPos, num())
+        .field("slope", &StretchMarker::slope, num())
+        .defaultValue(0.0)
+        .omitIfDefault()
+        .build();
+}
 }  // namespace
 
 template <>
 const Schema<Take>& schemaOf<Take>() {
     static const Schema<Take> s = [] {
         const Take d;
-        auto stretch = schema::object<StretchMarker>("stretch_marker")
-                           .field("source_pos", &StretchMarker::sourcePos, num())
-                           .field("item_pos", &StretchMarker::itemPos, num())
-                           .field("slope", &StretchMarker::slope, num())
-                           .defaultValue(0.0)
-                           .omitIfDefault()
-                           .build();
         auto marker = schema::object<TakeMarker>("take_marker")
                           .field("pos", &TakeMarker::pos, num())
                           .field("name", &TakeMarker::name, str())
@@ -740,7 +742,7 @@ const Schema<Take>& schemaOf<Take>() {
         b.field("channel_mode", &Take::channelMode, schemaOf<ChannelMode>());
         dflt(b, d.channelMode);
         b.field("stretch_markers", &Take::stretchMarkers,
-                schema::arrayOf(stretch).maxItems(kMaxAudioMarkers));
+                schema::arrayOf(stretchMarkerSchema()).maxItems(kMaxAudioMarkers));
         dflt(b, d.stretchMarkers);
         const auto hits = schema::object<Transients>("transients")
                               .field("algorithm", &Transients::algorithm, str())
@@ -818,6 +820,9 @@ const Schema<MediaSource>& schemaOf<MediaSource>() {
         p.field("fades_out", &PrintedAudio::fadesOut, boolean());
         dflt(p, d.fadesOut);
         p.field("round", &PrintedAudio::round, num());
+        p.field("stretch_markers", &PrintedAudio::stretchMarkers,
+                schema::arrayOf(stretchMarkerSchema()).maxItems(kMaxAudioMarkers));
+        dflt(p, d.stretchMarkers);
         b.field("prints", &MediaSource::prints, schema::arrayOf(p.build()));  // 2.35
         dflt(b, std::vector<PrintedAudio>{});
         return b.build();

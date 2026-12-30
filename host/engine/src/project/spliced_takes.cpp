@@ -94,12 +94,15 @@ SplicedTakes::SplicedTakes(const model::Session& session, const model::TakeOwner
             const model::Take& take = takeOf(laid);
             if (!laid.part && !matters(take)) continue;
             begins_.emplace(laid.take, laid_.size());
-            begins.insert({{e.value->track, *take.source, laid.begin}, laid_.size()});
+            // (The parts of what is warped are one audio.)
+            if (!model::activeWarp(take))
+                begins.insert({{e.value->track, *take.source, laid.begin}, laid_.size()});
             laid_.push_back(std::move(laid));
         }
     }
     for (std::size_t i = 0; i < laid_.size(); ++i) {
         const model::Take& take = takeOf(laid_[i]);
+        if (model::activeWarp(take)) continue;
         auto [next, over] = begins.equal_range({trackOf(laid_[i]), *take.source, laid_[i].end});
         // (One at another speed may lie under it.)
         while (next != over && !model::sameSpeed(takeOf(laid_[next->second]), take)) ++next;
@@ -115,7 +118,7 @@ std::vector<SplicedTakes::Laid> SplicedTakes::lay(const model::Item& item) const
     std::vector<Laid> out;
     const model::Take& take = *s_.takes.find(*item.activeTake);
     const auto* media = take.source ? s_.media.find(*take.source) : nullptr;
-    if (!media || !(media->sampleRate > 0) || model::activeWarp(take)) return out;
+    if (!media || !(media->sampleRate > 0)) return out;
     const model::ItemSpan span = model::itemSpan(s_, item);
     Laid own;
     own.take = *item.activeTake;
@@ -130,7 +133,8 @@ std::vector<SplicedTakes::Laid> SplicedTakes::lay(const model::Item& item) const
     own.seconds = span.endSec - span.startSec;
     out.push_back(own);
     // At another speed it is no longer what the others went on into.
-    if (!media->prints.empty() && !variantOf(take).stretch() && variantOf(take).speed() == 1)
+    if (!media->prints.empty() && !model::activeWarp(take) && !variantOf(take).stretch() &&
+        variantOf(take).speed() == 1)
         layPrinted(item, own, out);
     return out;
 }
@@ -158,6 +162,7 @@ void SplicedTakes::layPrinted(const model::Item& item, const Laid& own,
         take.preservePitch = printed.preservePitch;
         take.pitch = printed.pitch;
         take.pitchMode = printed.pitchMode;
+        take.stretchMarkers = printed.stretchMarkers;
         const auto whole = std::make_shared<const model::Take>(take);
         const std::int64_t starts = std::llround(printed.start * rate_),
                            ends = std::llround(printed.end * rate_);
@@ -173,8 +178,9 @@ void SplicedTakes::layPrinted(const model::Item& item, const Laid& own,
             const double after = in > 0 ? (static_cast<double>(in) + late) / rate_ : 0;
             laid.part = whole;
             if (in > 0) {
-                take.startOffset = printed.startOffset + after * take.playrate;
-                laid.part = std::make_shared<const model::Take>(take);
+                model::Take rest = *whole;
+                model::rebaseAudioTake(rest, after);
+                laid.part = std::make_shared<const model::Take>(std::move(rest));
             }
             laid.first = firstFrameBehind(*whole, late, rate_) + in;
             laid.late = in > 0 ? 0 : late;
@@ -213,6 +219,7 @@ std::vector<model::PrintedAudio> SplicedTakes::printsOf(const std::vector<model:
             part.pitch = take.pitch;
             part.pitchMode = take.pitchMode;
             part.loop = laid.loop;
+            if (model::activeWarp(take)) part.stretchMarkers = take.stretchMarkers;
             part.fadesIn = faded && laid.fadesIn;
             part.fadesOut = faded && laid.fadesOut;
             const auto from = begins_.find(id);
@@ -410,7 +417,8 @@ std::vector<SplicedTakes::Printed> SplicedTakes::printedIn(model::Id take) const
             part.round = round->second;
             part.loops = wholePass(s_, *laid.part, rate_) > 0;
         }
-        part.meets = laid.before || laid.after;
+        part.unrolled = model::activeWarp(*laid.part) ||
+                        (part.round && !part.loops && (laid.before || laid.after));
         part.at = i;
         out.push_back(std::move(part));
     });
