@@ -890,10 +890,15 @@ Failure Player::steps(const How& how, const Heard& heard) const {
         const double begins = from.loop.active() ? double(from.loop.start) / kRate : 0;
         // (Behind a loop's end the song goes on, where a render from before it would turn back.)
         if (from.loop.active() && from.song * kRate >= double(from.loop.end)) from.loop = {};
+        // Just behind a loop's turn that is the end of the pass before.
+        const double turned =
+            from.loop.active() && from.song >= begins && from.song - ahead < begins
+                ? double(from.loop.end - from.loop.start) / kRate
+                : 0;
         if ((done == Action::Do::Load || done == Action::Do::Loop) &&
             !rated(song.heads[from.head]) && from.launches.empty() && from.later.empty() &&
-            from.song - ahead >= begins) {
-            from.song -= ahead;
+            from.song - ahead + turned >= begins) {
+            from.song += turned - ahead;
             from.from -= from.late;
         }
         clocked |= rated(song.heads[from.head]);
