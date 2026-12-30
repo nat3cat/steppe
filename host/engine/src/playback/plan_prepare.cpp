@@ -15,6 +15,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <tuple>
 
 #include "commands/param_ref.h"
 #include "midi/track_midi.h"
@@ -937,6 +938,13 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
             }
             c.mode = take->channelMode;
             c.level = levelOf(it.gainDb, *take, it.fadeIn, it.fadeOut, p.rate);
+            if (p.rateEnabled) {
+                std::tie(c.fromStart, c.toEnd) = detail::SplicedTakes::playsEnds(
+                    s, *take, it.loop, detail::firstFrame(*take, span.startSec, p.rate), c.length,
+                    p.rate);
+                c.fadesIn = c.level.fadeIn > 0;
+                c.fadesOut = c.level.fadeOut > 0;
+            }
             silence(p, id, c.start - n.itemShift, c.level);
             for (std::size_t k = 0; k < n.takeChains.size(); ++k) {
                 if (n.takeChains[k].item != id) continue;
@@ -959,6 +967,10 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
                 was.end = part.end;
                 was.loop = part.loop;
                 was.seams = part.seams;
+                was.fromStart = part.fromStart;
+                was.toEnd = part.toEnd;
+                was.fadesIn = part.fadesIn;
+                was.fadesOut = part.fadesOut;
             }
             n.clips.push_back(std::move(c));
         }
@@ -1106,7 +1118,7 @@ Status prepareRate(Plan& p) {
             std::make_unique<PlayrateTimeline>(capacity, p.masterPlayrate.rate, points,
                                                double(time::samplesAt(p.startSeconds, p.rate)));
     for (auto& node : p.nodes) {
-        joinItems(node);
+        joinItems(node, preserve);
         // Use the actual readers. A tape or MIDI-only plan needs no extra
         // lead, and a launch may prime its switch from launchWarm ahead.
         for (auto& clip : node.clips) {

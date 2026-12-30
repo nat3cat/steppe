@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Resampled audio where what plays goes on from another place of it: at the end of a loop or of a
-// clip's period, and where two items of it meet. A resampler reads half its kernel to either side.
-// There that is what comes next and what came before, and not what the file has there.
+// Resampled audio where what plays goes on from another place of it, or from another file: at the
+// end of a loop or of a clip's period, and where two items meet. A resampler reads half its kernel
+// to either side. There that is what comes next and what came before, and not what the file has
+// there, or the silence around it.
 #pragma once
 
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -17,6 +19,7 @@
 #include "supple/base/result.h"
 #include "supple/base/rt.h"
 #include "supple/dsp/dsp.h"
+#include "supple/model/ids.h"
 
 namespace supple::engine::detail {
 
@@ -65,6 +68,9 @@ struct Piece {
     double lead = 0, drift = 0;
     // How many frames of its pass are before it. That one came closer to its end over all of it.
     std::int64_t in = 0;
+    // 0: of the file that the seam is in. Else of Meeting::others[other - 1], though all that is
+    // counted in frames of a file here is in those of the first one.
+    std::size_t other = 0;
 };
 // By how much of the file's frames each of a loop's comes closer or further, if it is so short that
 // a pass of it is made as a whole. Else none does but the last ones.
@@ -75,7 +81,17 @@ using Pieces = std::function<std::optional<Piece>(std::int64_t n)>;
 // What is played one after the other around a seam, as far as any frame made for it hears. Pieces
 // that go on from each other are one here, so that a split changes nothing.
 struct Meeting {
+    // What else is played there.
+    struct Other {
+        model::Id source{};
+        double scale = 1;  // frames of it for one of the first
+        // Instead: audio of which nobody knows here what it does. The first file's frame `holds` is
+        // heard on, so that the last ones before it are neither lower nor silent.
+        std::optional<std::int64_t> holds;
+        bool operator==(const Other&) const = default;
+    };
     std::vector<Piece> pieces;
+    std::vector<Other> others;
     // The seam: after `end` frames of one of them, and before frame `start` of one.
     std::size_t last = 0, next = 0;
     std::int64_t end = 0, start = 0;
@@ -92,8 +108,9 @@ std::int64_t heardOtherwise(std::int64_t count, double step);
 std::int64_t heardBehind(std::int64_t count, double step);
 // `step`: frames of the file for one of the resampled audio.
 Meeting meetingOf(const Pieces& pieces, double step);
-// `file` is what `resampler` reads.
-Result<Seam> seamOf(const FrameInput& file, const dsp::WindowedResampler& resampler,
-                    const Meeting& meeting);
+// `file` is what `resampler` reads, and `others` the meeting's. Nothing is made of what these are
+// heard to play, which has seams of its own.
+Result<Seam> seamOf(const FrameInput& file, std::span<const FrameInput> others,
+                    const dsp::WindowedResampler& resampler, const Meeting& meeting);
 
 }  // namespace supple::engine::detail

@@ -152,6 +152,43 @@ TEST_CASE("items that meet are heard as they are prepared anew when one of them 
     }
 }
 
+TEST_CASE("a file is prepared anew when what lies against its end changes") {
+    for (const auto& [command, args] : std::vector<std::pair<std::string, std::string>>{
+             {"item.set", R"({"item": "it_2", "mute": true})"},
+             {"item.set", R"({"item": "it_2", "fade_in": 0.1})"},
+             {"item.move", R"({"item": "it_2", "position": 2.5})"},
+             {"take.set", R"({"take": "tk_2", "start_offset": 0.1})"},
+             {"take.set", R"({"take": "tk_2", "playrate": 1.1, "preserve_pitch": false})"},
+             {"take.set", R"({"take": "tk_2", "playrate": 1.1, "preserve_pitch": true})"},
+             {"item.remove", R"({"item": "it_2"})"}}) {
+        CAPTURE(command);
+        CAPTURE(args);
+        Song p(44100, 1, 120);
+        p.item("1", 0, 2);
+        // Of the project's rate, and so not resampled itself.
+        const auto path = p.root / "other.wav";
+        REQUIRE(audio::writeWav(path, disk_audio::noise(1, 1, 4, 48000),
+                                {.format = audio::SampleFormat::Float32}));
+        p.file = path.string();
+        p.item("2", 2, 2);
+        const auto keyOf = [&] {
+            return requireValue(sourcePreparationKey(p.app->head(), p.root, 48000));
+        };
+        const auto ends = [&](MediaCache& media) {  // the last frames of the first
+            auto y = p.with(media, 1, {});
+            return std::vector<float>(y.end() - 32, y.end());
+        };
+        MediaCache first, kept;
+        const auto before = ends(first);
+        const auto key = keyOf();
+        p.run("item.set", R"({"item": "it_2", "gain_db": -6})");
+        CHECK(keyOf() == key);
+        p.edited(1.5, [&] { p.run(command, args); });
+        CHECK(keyOf() != key);
+        CHECK(ends(kept) != before);
+    }
+}
+
 TEST_CASE("a clip is heard as it is prepared anew when it or the playrate changes") {
     const std::vector<LaunchLogEntry> log{launch(0, "cl_1")};
     // Two passes of whole frames in a period, or one and a half.

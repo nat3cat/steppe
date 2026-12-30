@@ -428,7 +428,8 @@ void dumpClip(Dump& d, std::string_view a, const Clip& c) {
     // The launcher's gates are block state (launchAudio sets them), not the plan's.
     [[maybe_unused]] const auto& [item, take, level, rateState, data, start, length, deviceShift,
                                   offset, end, loop, gateFrom, gateUntil, mode, takeChain, recorded,
-                                  before, after, reader, tookOver, handedOn, seams, printed] = c;
+                                  before, after, reader, tookOver, handedOn, seams, printed,
+                                  fromStart, toEnd, fadesIn, fadesOut] = c;
     d.put(a, "item", c.item);
     d.put(a, "take", c.take);
     d.put(a, "rateState", c.rateState != nullptr);
@@ -451,6 +452,7 @@ void dumpClip(Dump& d, std::string_view a, const Clip& c) {
                                       std::pair{"reader", c.reader}})
         if (other) d.put(a, name, other->item);
     d.put(a, "printed", c.printed);
+    d.put(a, "edges", std::array{c.fromStart, c.toEnd, c.fadesIn, c.fadesOut});
     if (!c.seams) return;
     const auto width = [](const std::shared_ptr<const Seam>& seam) {
         return seam ? std::array{seam->before, seam->after} : std::array<std::int64_t, 2>{};

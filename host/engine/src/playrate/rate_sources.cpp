@@ -215,7 +215,53 @@ bool primeClip(RateClipState& state, const Clip& clip, PlayrateTimeline& timelin
 }
 }  // namespace
 
-void joinItems(Node& node) {
+namespace {
+// What lies against each other in `all` and plays different audio. `after` and `before` have those
+// that play the same, and get these.
+void joinOthers(const std::vector<Clip*>& all, bool preserve, std::map<Clip*, Clip*>& after,
+                std::map<Clip*, Clip*>& before) {
+    const auto startOf = [](const Clip& clip) { return clip.start - clip.deviceShift; };
+    // What stands for an item there is what it is a print of, as it did before it was printed. If
+    // nothing has that audio any more, the print does.
+    struct Edge {
+        Clip* clip = nullptr;
+        bool file = false, fades = false;
+    };
+    std::map<std::int64_t, std::vector<Edge>> begins, ends;
+    const auto add = [&](std::vector<Edge>& there, Clip& clip, bool file, bool fades) {
+        if (there.empty() || there.front().clip->item == clip.item)
+            there.push_back({&clip, file, fades});
+    };
+    for (Clip* clip : all) {
+        if (clip->length <= 0) continue;
+        add(begins[startOf(*clip)], *clip, clip->fromStart, clip->fadesIn);
+        add(ends[startOf(*clip) + clip->length], *clip, clip->toEnd, clip->fadesOut);
+    }
+    const auto standsFor = [](const std::vector<Edge>& there) {
+        Edge out;
+        for (const Edge& edge : there) {
+            if (!edge.clip->printed || edge.clip->data) out.clip = edge.clip;
+            out.file = edge.file;  // the audio's, whether it is there or not
+            out.fades = edge.fades;
+        }
+        return out;
+    };
+    for (const auto& [at, there] : ends) {
+        const auto next = begins.find(at);
+        if (next == begins.end()) continue;
+        const Edge end = standsFor(there), begin = standsFor(next->second);
+        if (!end.clip || !begin.clip || end.fades || begin.fades) continue;
+        if (preserve && !(end.file && begin.file)) continue;
+        if (after.contains(end.clip) || before.contains(begin.clip)) continue;
+        after.emplace(end.clip, begin.clip);
+        before.emplace(begin.clip, end.clip);
+        end.clip->after = begin.clip;
+        begin.clip->before = end.clip;
+    }
+}
+}  // namespace
+
+void joinItems(Node& node, bool preserve) {
     const auto startOf = [](const Clip& clip) { return clip.start - clip.deviceShift; };
     std::erase_if(node.beside, [](const Clip& clip) { return !clip.printed; });
     std::vector<Clip*> all;
@@ -241,15 +287,18 @@ void joinItems(Node& node) {
         clip->after = next->second;
         clip->after->before = clip;
     }
+    joinOthers(all, preserve, after, before);
     std::vector<std::vector<Clip*>> printed;  // the rows with something in them that is
     for (Clip* clip : all) {
         if (before.contains(clip)) continue;
-        std::map<std::int64_t, Clip*> readers;  // by how far ahead they are read
+        // By how far ahead they are read, and how many channels that is.
+        std::map<std::pair<std::int64_t, std::size_t>, Clip*> readers;
         std::vector<Clip*> row;
         for (Clip* c = clip; c;) {
             row.push_back(c);
             if (!c->printed && !c->recorded.audio)
-                c->reader = readers.try_emplace(node.leadOf(*c), c).first->second;
+                c->reader =
+                    readers.try_emplace({node.leadOf(*c), c->data->channels()}, c).first->second;
             const auto next = after.find(c);
             c = next == after.end() ? nullptr : next->second;
         }

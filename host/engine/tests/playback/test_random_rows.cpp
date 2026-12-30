@@ -844,13 +844,25 @@ std::string printsUnderPlayrate(const Song& song) {
         for (at = std::max(at, from); at < until; ++at)
             before.audio[std::size_t(at)] = after.audio[std::size_t(at)];
     };
+    const auto quiet = [&](std::int64_t at, std::int64_t until) {
+        for (; at < std::min<std::int64_t>(until, std::ssize(before.audio)); ++at)
+            if (before.audio[std::size_t(at)] != 0) return false;
+        return true;
+    };
     if (std::abs(speed * s.master - 1) < 1e-9) {
         leaveOut(from, to);  // it was read as it was recorded, which no print is
+    } else if (quiet(from, to)) {
+        // It may be too short for a stretcher. Then nothing was there for the next item to go on
+        // from, and its print is.
+        leaveOut(from, to);
     } else if (s.way % 3 == 2) {
         // Its fades are in the file, and go through the converter with it.
         const auto reach = [&](const model::Fade& fade) {
-            return std::int64_t((fade.length * s.rate + hears(s.rate)) / s.master);
+            return fade.length > 0 ? std::int64_t((fade.length * s.rate + hears(s.rate)) / s.master)
+                                   : 0;
         };
+        // (What is beside it hears one that is as long as the item at its other end too.)
+        if (std::max(reach(item.fadeIn), reach(item.fadeOut)) >= to - from) return {};
         const bool all = s.keep;  // a stretcher finds other places for all that follows
         if (item.fadeIn.length > 0) leaveOut(from, all ? to : from + reach(item.fadeIn));
         if (item.fadeOut.length > 0) leaveOut(all ? from : to - reach(item.fadeOut), to);
@@ -1202,6 +1214,23 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
                      .length = .125,
                      .loopFor = .054895223875072154}},
           .launches = {{12000, 0}},
+          .rate = 88200}},
+        // Before another file: longer than its own and printed twice, cut off in it, and one that
+        // is the only resampled one until it is printed.
+        {"prints as heard",
+         {.rows = {row(.625, {.file = 0, .speed = .8}), row(4.125, {.file = 1})}, .way = 62}},
+        {"splits",
+         {.rows = {row(4.875, {.file = 0, .speed = .8}), row(.024629567072228142, {.file = 7}, .1),
+                   row(1.337, {.file = 2, .loop = true})},
+          .chosen = 1,
+          .part = .5,
+          .rate = 88200}},
+        {"prints under a playrate",
+         {.rows = {{.sound = {.file = 3, .speed = 1.6, .loop = true}, .length = 1, .mute = true},
+                   row(.75, {.file = 3, .speed = 1.6, .loop = true}),
+                   row(1.2, {.file = 3, .speed = .5, .keep = true, .offset = .15})},
+          .master = .75,
+          .way = 61,
           .rate = 88200}},
         // From half a frame into its file.
         {"commits",

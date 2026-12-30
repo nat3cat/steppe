@@ -498,6 +498,7 @@ set(_engine_test_sources
   tests/playback/test_item_change.cpp
   tests/playback/test_item_edges.cpp
   tests/playback/test_loop_seam.cpp
+  tests/playback/test_file_joins.cpp
   tests/playback/test_random_rows.cpp
   tests/playback/test_source_key.cpp
   tests/playback/test_meters.cpp
@@ -686,8 +687,9 @@ endforeach()
 # time (tests/disk/disk_audio.cpp): what these expect holds however audio is played,
 # and no page may be missing when it is.
 foreach(_audio audio_warp clip_player clip_player_fade_out clip_player_live clip_player_rate
-        clip_player_rate_stretch device_transitions freeze launch_unheard_f6 loop_seam offline playrate
-        realtime_mix realtime_plans recorded_together take_comp warped_clips warped_loops)
+        clip_player_rate_stretch device_transitions file_joins freeze launch_unheard_f6 loop_seam
+        offline playrate realtime_mix realtime_plans recorded_together take_comp warped_clips
+        warped_loops)
   add_test(NAME engine.disk-audio.${_audio}
     COMMAND engine.tests "-sf=*/test_${_audio}.cpp,*\\test_${_audio}.cpp")
   set_tests_properties(engine.disk-audio.${_audio} PROPERTIES LABELS "engine;rt;gcc-skip" TIMEOUT 1200

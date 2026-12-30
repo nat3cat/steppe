@@ -3,7 +3,9 @@
 #include "playrate/seams.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <deque>
 #include <vector>
 
 #include "supple/json/json.h"
@@ -33,11 +35,11 @@ double driftedBy(const Piece& piece) {
     return piece.lead + piece.drift * static_cast<double>(piece.count);
 }
 bool goesOn(const Piece& a, const Piece& b) {
-    return a.from + a.count == b.from && a.drift == b.drift &&
+    return a.other == b.other && a.from + a.count == b.from && a.drift == b.drift &&
            std::abs(driftedBy(a) - b.lead) < 1e-9;
 }
 Piece joined(const Piece& a, const Piece& b) {
-    return {a.from, a.count + b.count, a.start, b.end, a.lead, a.drift, a.in};
+    return {a.from, a.count + b.count, a.start, b.end, a.lead, a.drift, a.in, a.other};
 }
 
 // From the end of `a` to the start of `b`, in whole frames of the file.
@@ -68,22 +70,15 @@ class Spliced {
         std::int64_t first = 0, back = 0;
         double off = 0;  // how far its end is from there
     };
-    Spliced(const FrameInput& file, double step) : file_(file), step_(step) {}
+    Spliced(const FrameInput& file, std::span<const FrameInput> others, const Meeting& meeting,
+            double step)
+        : file_(file), others_(others), scales_(meeting.others), step_(step) {
+        for (const Piece& piece : meeting.pieces) parts.push_back({piece, 0, 0, 0});
+        meet();
+    }
 
     std::vector<Part> parts;
 
-    void meet() {
-        for (std::size_t i = 0; i < parts.size(); ++i) {
-            Part& part = parts[i];
-            part.first = static_cast<std::int64_t>(
-                std::ceil(static_cast<double>(part.piece.from) * step_ + part.piece.lead - 1e-6));
-            if (i + 1 == parts.size()) break;
-            const Piece &a = part.piece, &b = parts[i + 1].piece;
-            if (goesOn(a, b)) continue;
-            part.back = backFrom(a, b, step_);
-            part.off = offAt(a, b, part.back, step_);
-        }
-    }
     // `count` frames of the file from `first` on, as heard in part `at`: into scratch().
     Status read(std::size_t at, std::int64_t first, int count) {
         scratch_.resize(file_.channels);
@@ -97,7 +92,8 @@ class Spliced {
             };
             while (s >= end(part)) s -= parts[part++].back;
             const auto run = static_cast<int>(std::min<std::int64_t>(count - done, end(part) - s));
-            SUPPLE_TRY(copy(s, run, done));
+            const std::size_t other = parts[part].piece.other;
+            SUPPLE_TRY(other ? copyOther(other - 1, s, run, done) : copy(s, run, done));
             done += run;
         }
         return okStatus();
@@ -105,40 +101,103 @@ class Spliced {
     const std::vector<std::vector<float>>& scratch() const { return scratch_; }
 
   private:
+    void meet() {
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            Part& part = parts[i];
+            part.first = static_cast<std::int64_t>(
+                std::ceil(static_cast<double>(part.piece.from) * step_ + part.piece.lead - 1e-6));
+            if (i + 1 == parts.size()) break;
+            const Piece &a = part.piece, &b = parts[i + 1].piece;
+            if (goesOn(a, b)) continue;
+            part.back = backFrom(a, b, step_);
+            part.off = offAt(a, b, part.back, step_);
+        }
+    }
+
     static constexpr std::int64_t kBlock = 8192;
     struct Block {
+        std::size_t file = 0;  // 0, or one more than the place of another
         std::int64_t first = INT64_MIN;
         std::vector<std::vector<float>> channels;
     };
+    // The one that frame `s` of a file is in, silent outside the file.
+    Result<const Block*> blockOf(std::size_t of, std::int64_t s) {
+        const FrameInput& file = of ? others_[of - 1] : file_;
+        const std::int64_t first = (s >= 0 ? s / kBlock : -((-s - 1) / kBlock) - 1) * kBlock;
+        const auto found = std::find_if(blocks_.begin(), blocks_.end(), [&](const Block& b) {
+            return b.file == of && b.first == first;
+        });
+        if (found != blocks_.end()) return &*found;
+        Block block{of, first,
+                    std::vector<std::vector<float>>(file.channels,
+                                                    std::vector<float>(std::size_t{kBlock}))};
+        std::vector<float*> pointers;
+        for (auto& channel : block.channels) pointers.push_back(channel.data());
+        const std::int64_t some = std::min(kBlock, file.frames - first);
+        if (first >= 0 && some > 0)
+            SUPPLE_TRY(file.read(first, static_cast<std::size_t>(some), pointers.data()));
+        return &blocks_.emplace_back(std::move(block));
+    }
     Status copy(std::int64_t s, int count, int to) {
         for (int done = 0; done < count;) {
-            const std::int64_t first =
-                (s + done >= 0 ? (s + done) / kBlock : -((-(s + done) - 1) / kBlock) - 1) * kBlock;
-            auto found = std::find_if(blocks_.begin(), blocks_.end(),
-                                      [&](const Block& b) { return b.first == first; });
-            if (found == blocks_.end()) {
-                Block block{first, std::vector<std::vector<float>>(
-                                       file_.channels, std::vector<float>(std::size_t{kBlock}))};
-                std::vector<float*> pointers;
-                for (auto& channel : block.channels) pointers.push_back(channel.data());
-                const std::int64_t some = std::min(kBlock, file_.frames - first);
-                if (first >= 0 && some > 0)
-                    SUPPLE_TRY(file_.read(first, static_cast<std::size_t>(some), pointers.data()));
-                blocks_.push_back(std::move(block));
-                found = std::prev(blocks_.end());
-            }
-            const auto at = static_cast<int>(s + done - first);
+            const auto block = blockOf(0, s + done);
+            if (!block) return block.error();
+            const auto at = static_cast<int>(s + done - (*block)->first);
             const int run = std::min(count - done, static_cast<int>(kBlock) - at);
             for (std::size_t c = 0; c < scratch_.size(); ++c)
-                std::copy_n(found->channels[c].begin() + at, run, scratch_[c].begin() + to + done);
+                std::copy_n((*block)->channels[c].begin() + at, run,
+                            scratch_[c].begin() + to + done);
             done += run;
         }
         return okStatus();
     }
+    // What another one has at those frames of the file: between two of its own on a curve through
+    // these and the next ones. Its first and its last frame go on for as much of one as is asked.
+    Status copyOther(std::size_t other, std::int64_t s, int count, int to) {
+        const std::int64_t frames = others_[other].frames;
+        const double scale = scales_[other].scale;
+        for (int i = 0; i < count; ++i) {
+            const double x = static_cast<double>(s + i) * scale;
+            const double base = std::floor(x), t = x - base;
+            if (!(x > -1 && x < static_cast<double>(frames))) {
+                for (auto& channel : scratch_) channel[static_cast<std::size_t>(to + i)] = 0;
+                continue;
+            }
+            for (std::size_t c = 0; c < scratch_.size(); ++c) {
+                std::array<double, 4> y{};
+                for (std::int64_t k = t == 0 ? 1 : 0; k < (t == 0 ? 2 : 4); ++k) {
+                    const std::int64_t frame = std::clamp<std::int64_t>(
+                        static_cast<std::int64_t>(base) + k - 1, 0, frames - 1);
+                    const auto block = blockOf(other + 1, frame);
+                    if (!block) return block.error();
+                    y[static_cast<std::size_t>(k)] = heardIn(
+                        (*block)->channels, c, static_cast<std::size_t>(frame - (*block)->first));
+                }
+                const double bend = y[3] - y[0] + 3 * (y[1] - y[2]);
+                const double dip = 2 * y[0] - 5 * y[1] + 4 * y[2] - y[3];
+                scratch_[c][static_cast<std::size_t>(to + i)] =
+                    static_cast<float>(y[1] + t / 2 * (y[2] - y[0] + t * (dip + t * bend)));
+            }
+        }
+        return okStatus();
+    }
+    // Mono is heard on both channels, and both are in mono.
+    double heardIn(const std::vector<std::vector<float>>& from, std::size_t channel,
+                   std::size_t frame) const {
+        if (from.size() == 1) return static_cast<double>(from[0][frame]);
+        if (scratch_.size() == 1) {
+            double sum = 0;
+            for (const auto& each : from) sum += static_cast<double>(each[frame]);
+            return sum / static_cast<double>(from.size());
+        }
+        return channel < from.size() ? static_cast<double>(from[channel][frame]) : 0;
+    }
 
     const FrameInput& file_;
+    std::span<const FrameInput> others_;
+    const std::vector<Meeting::Other>& scales_;
     double step_;
-    std::vector<Block> blocks_;
+    std::deque<Block> blocks_;
     std::vector<std::vector<float>> scratch_;
 };
 
@@ -166,7 +225,11 @@ std::string Meeting::name() const {
                (piece.drift != 0
                     ? "~" + json::formatDouble(piece.lead) + "+" + json::formatDouble(piece.drift)
                     : "") +
-               (piece.in != 0 ? "/" + std::to_string(piece.in) : "");
+               (piece.in != 0 ? "/" + std::to_string(piece.in) : "") +
+               (piece.other != 0 ? "#" + std::to_string(piece.other) : "");
+    for (const Other& other : others)
+        out += "|" + (other.holds ? "holds " + std::to_string(*other.holds)
+                                  : other.source.str() + "*" + json::formatDouble(other.scale));
     return out;
 }
 
@@ -211,12 +274,10 @@ Meeting meetingOf(const Pieces& pieces, double step) {
     return out;
 }
 
-Result<Seam> seamOf(const FrameInput& file, const dsp::WindowedResampler& resampler,
-                    const Meeting& meeting) {
+Result<Seam> seamOf(const FrameInput& file, std::span<const FrameInput> others,
+                    const dsp::WindowedResampler& resampler, const Meeting& meeting) {
     const double step = resampler.position(1);
-    Spliced spliced(file, step);
-    for (const Piece& piece : meeting.pieces) spliced.parts.push_back({piece, 0, 0, 0});
-    spliced.meet();
+    Spliced spliced(file, others, meeting, step);
 
     const auto much = [&](std::size_t part, std::int64_t frames) {
         return std::min(frames, heardOtherwise(meeting.pieces[part].count, step));
@@ -240,6 +301,7 @@ Result<Seam> seamOf(const FrameInput& file, const dsp::WindowedResampler& resamp
     const auto make = [&](std::size_t part, std::int64_t from, std::int64_t count,
                           std::int64_t to) -> Status {
         const Spliced::Part& p = spliced.parts[part];
+        if (p.piece.other != 0) return okStatus();
         for (std::int64_t k = from; k < from + count; ++k) {
             double position = resampler.position(p.piece.from + k) + p.piece.lead +
                               p.piece.drift * static_cast<double>(k);

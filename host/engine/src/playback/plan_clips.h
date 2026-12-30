@@ -200,15 +200,17 @@ struct Clip {
     model::ChannelMode mode = model::ChannelMode::Normal;
     int takeChain = -1;  // >= 0: it plays into that take chain, not the track's sum
     RecordedReading recorded;
-    // On a playrate plan, the items of its track that lie against it and play the same audio. The
-    // converter reads on into them, so that a row of them sounds as one item. Those that are read
-    // equally far ahead share the converter of one, `reader`.
+    // On a playrate plan, the items of its track that lie against it and go on from it or to it.
+    // The converter reads on into them, so that a row of them sounds as one item. Those that are
+    // read equally far ahead share the converter of one, `reader`.
     Clip *before = nullptr, *after = nullptr, *reader = nullptr;
     bool tookOver = false, handedOn = false;  // the converter: the last plan's, to the next one's
     std::shared_ptr<const Seams> seams;       // null: nothing is heard but `data`
     // One that is never heard (Node::beside) and that a converter alone reads: `item` plays a print
     // of it. If no take has its audio, `data` is null, and `take` the file that it was.
     bool printed = false;
+    // Whether its file begins and ends with it, and whether it fades there (joinItems).
+    bool fromStart = false, toEnd = false, fadesIn = false, fadesOut = false;
     // What is played `k` samples into the item: a frame of `data`, or of what is heard where that
     // goes on from another place. Outside of `data` it is silent.
     Heard heardAt(std::int64_t k) const SUPPLE_RT {

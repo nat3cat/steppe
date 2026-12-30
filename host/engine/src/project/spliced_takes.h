@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Supple Audio
 // Which takes go on from one place of their audio to another: items and clips that loop, clips that
 // repeat, and items that meet. Where the audio is resampled for them they get seams there
-// (playrate/seams.h). Where it is stretched, and a pass of it lasts whole frames, all that go round
-// play one loop of it; else one stretcher goes round for all of them.
+// (playrate/seams.h), and also where a file comes to its end and an item of another one follows.
+// Where it is stretched, and a pass of it lasts whole frames, all that go round play one loop of
+// it; else one stretcher goes round for all of them.
 //
 // An item that plays a print (model::MediaSource::prints) lies there for what was printed too: so
 // the ones beside it go on into the same audio as before, whatever the print itself sounds like.
@@ -46,14 +47,18 @@ class SplicedTakes {
     // Whether it goes through a stretcher as it is, without markers.
     bool stretched(model::Id take) const;
     // Of an item: the takes that are played up to its start and from its end on, if they are of the
-    // same audio at the same speed.
+    // same audio at the same speed, or one of the two is resampled and its file ends there or
+    // begins.
     struct Joins {
         std::optional<model::Id> before, after;
     };
     Joins joins(model::Id take) const;
     // Those of them that a resampled take is heard to go on from and to: what fades isn't.
     Joins goesOver(model::Id take) const;
-    // `takes` with all in the rows of items that they are in.
+    // The same in words, if one of them is of other audio.
+    std::string heardOfFiles(model::Id take) const;
+    // `takes` with all in the rows of items that they are in, and what is heard at the ends of
+    // their files.
     std::set<model::Id> rowsOf(const std::set<model::Id>& takes) const;
     // What an item's take has of the ones it meets, in words that are the same for the same. Empty
     // if they don't matter.
@@ -67,6 +72,7 @@ class SplicedTakes {
         double startSec = 0;          // where it truly begins, in the song
         std::optional<double> round;  // goesRound()
         bool loops = false;           // loops()
+        bool fadesIn = false, fadesOut = false;
         // Whether its audio is made for all that it goes on from and to, however often it goes
         // round.
         bool unrolled = false;
@@ -91,6 +97,11 @@ class SplicedTakes {
     // How many frames a pass of all of a take's audio lasts, stretched or not; 0 if they aren't
     // whole, or it has none.
     static std::int64_t passOf(const model::Session& session, const model::Take& take, double rate);
+    // Whether the audio of a take begins with the `length` frames that it plays from `first` on,
+    // and whether it ends with them, to a frame. What is warped has no such place.
+    static std::pair<bool, bool> playsEnds(const model::Session& session, const model::Take& take,
+                                           bool loop, std::int64_t first, std::int64_t length,
+                                           double rate);
     // Whether a clip's period is all of its audio a whole number of times, by a loop that then goes
     // on into the next one.
     static bool goesOnByItsLoop(const model::Session& session, const model::Clip& clip,
@@ -122,7 +133,9 @@ class SplicedTakes {
         double late = 0;                  // how many frames `begin` is behind where it truly begins
         double seconds = 0;               // how long it truly lasts
         std::optional<double> round;      // PrintedAudio's
-        std::optional<std::size_t> before, after;  // those it meets
+        std::optional<std::size_t> before, after;   // those it meets of the same audio
+        std::optional<std::size_t> previous, next;  // of other audio, if there are none of that
+        bool plain = false;  // plays its file frame for frame: not for itself
     };
     // What an item or a clip plays, one piece after the other.
     struct Played {
@@ -145,8 +158,16 @@ class SplicedTakes {
         std::optional<Piece> beyond(std::int64_t n) const;
         double begins() const;  // `start` as a place in the loop
     };
-    // By what lies in an item, that is.
+    // By what lies in an item, that is. The first is as if nothing was behind it.
+    Played playedAlone(const Laid& laid, const Piece& whole, double step) const;
     Played played(const Laid& laid, const Piece& whole, double step) const;
+    // What is played as frames of its file: all of that, and how many of them last one of the song.
+    struct File {
+        Piece whole;
+        double step = 1;
+    };
+    std::optional<File> fileOf(const Laid& laid) const;  // none: it goes through a stretcher
+    std::optional<std::pair<double, double>> spanIn(const Laid& laid, const File& file) const;
     // Whether each of a clip's periods is all of the audio, as a pass of the item that loops it.
     static bool playsAll(const model::Session& session, const model::Clip& clip,
                          const model::Take& take);
@@ -159,12 +180,27 @@ class SplicedTakes {
     void layPrinted(const model::Item& item, const Laid& own, std::vector<Laid>& to) const;
     const model::Take& takeOf(const Laid& laid) const;
     const Laid* laidOf(model::Id take) const;
+    // Finds what the ends of files meet. A resampler hears silence behind them otherwise, and the
+    // last frame, which may lie half way behind the last one of the file, is low or silent.
+    void meetFiles();
+    bool playsOn(const Laid& a, const Laid& b) const;  // the same audio at one speed, or could
+    // Whether `laid` is resampled, and its first or last frames hear what is beside its file.
+    bool hearsBefore(const Laid& laid) const;
+    bool hearsBehind(const Laid& laid) const;
+    // Whether it plays at its own start, or up to its end.
+    bool playsFirst(const Laid& laid) const;
+    bool playsLast(const Laid& laid) const;
     // Those it meets, or is heard to go on from and to.
     using Beside = std::pair<const Laid*, const Laid*>;
     Beside beside(const Laid& laid) const;
     Beside goesOver(const Laid& laid) const;
+    // Those of them that it hears itself, and not only they it.
+    Beside heardBy(const Laid& laid) const;
     static Joins takesOf(const Beside& beside);
     Meetings of(const Laid& laid, std::int64_t frames, double step) const;
+    std::string namesOf(const Laid& laid) const;
+    // The same, if other audio is heard there: they say all that decides how.
+    std::string heardOfFiles(const Laid& laid) const;
     // Visits the parts of what a take plays a print of, by their place in laid_.
     template <class Visit>
     void eachPrinted(model::Id take, Visit&& visit) const;

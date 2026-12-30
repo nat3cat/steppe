@@ -16,8 +16,11 @@ namespace supple::engine::detail {
 Status prepareRateSources(Plan& p, std::int64_t device, double timeline,
                           const LoopRange* loop = nullptr);
 Status primeRateSources(Plan& p, std::int64_t device);
-// Finds the items of a node that lie against each other and play the same audio (Clip::before).
-void joinItems(Node& node);
+// Finds the items of a node that lie against each other and sound as one (Clip::before): those of
+// the same audio, and those of others that don't fade there. Where the pitch is kept (`preserve`),
+// these have to be the end of one file and the beginning of the next. A stretcher hears so far
+// around it that a hit would be heard before its item, in one that was cut off there.
+void joinItems(Node& node, bool preserve);
 // How far past the end of a window starting at device frame `pos` its
 // timelines are prepared: a guard for a quantum's reads and rounding, the
 // device margin (latencies, a clip chain's launch lead) and the converters'

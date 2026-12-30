@@ -336,7 +336,13 @@ TEST_CASE("what is beside a print is heard as it should be once the print is cha
             p.runArgs(command, with);
             heard[print] = p.all();
         }
-        CHECK(apart(heard[1], heard[0], frames.first, frames.second).beside == 0);
+        const Apart now = apart(heard[1], heard[0], frames.first, frames.second);
+        // At another speed the print no longer stands for what it is a print of. It is a file of
+        // another rate that begins and ends a little otherwise, and what lies against it hears that
+        // as far as a resampler does.
+        const bool faster = command == "take.set" && args.find("start_offset") == args.npos;
+        CHECK(now.beside <= (faster ? .05 : 0));
+        CHECK(apart(heard[1], heard[0], frames.first - 40, frames.second + 40).beside == 0);
     }
 }
 

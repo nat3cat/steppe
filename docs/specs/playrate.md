@@ -68,9 +68,13 @@ the callback each advance their own; nodes only read. The promises:
   fails, because silence isn't an answer.
 - **An item is silent outside its span**, also to the converter. What a trimmed item sounds like doesn't
   depend on the audio that was trimmed off.
-- **Items of the same audio that lie edge to edge go through one converter**, so an item that was split sounds as it
-  did. Those that are read ahead by different amounts have one each, which reads on into the others. So have a print and
-  the items beside it: the print reads on into them, and they into what it is a print of (`Node::beside`).
+- **Items that lie edge to edge go through one converter**, so an item that was split sounds as it did, and so does a
+  recording that was cut into files. Those that are read ahead by different amounts or have other channels have one each,
+  which reads on into the others. So have a print and the items beside it: the print reads on into them, and they into
+  what it is a print of (`Node::beside`), or into the print once no take plays that any more.
+- **Items of different audio do so only where neither fades.** Where the pitch is kept, one also has to end with its file
+  and the next one to begin with its own. A stretcher hears so far ahead that a hit would otherwise be heard before its
+  item, at the end of one that was cut off there. Each of those ends and begins alone.
 
 `host/engine/tests/playback/test_playrate_dsp.cpp` proves the clock, the converters' alignment, and that spreading the
 work changes no sample.
@@ -155,6 +159,16 @@ converted once at the plan's sample rate (`MediaCache`), in memory or [on the di
     (`OfflineSettings::leftOut`). And they sound as before, because the file says what it is a print of
     (`MediaSource::prints`): what lies there for them is the audio that was printed, cut where the print is cut, and with
     the phase that it was stretched in. That ends when the print gets another speed, a pitch or a warp.
+- **A resampled file that comes to its end, or begins, where an item of another file lies directly against it hears that
+  one there**, and not the silence around the file. Otherwise its last frame, which may lie half way behind the last one
+  of the file, would be low or silent: a recording that is cut into files plays on without a gap at any rate. This needs
+  the same track, the same frame of the song, and no fade on either side.
+  - Nothing else changes how a file ends. With a gap behind it, however short, it ends as if it were alone, without a tail
+    or a frame that is held. An item that ends before its file does hears the rest of the file.
+  - The other file is read at its own rate and speed, between its frames on a cubic curve. If it is stretched or warped,
+    the first one's last frame (or its first) is held instead. The stretched one still hears silence there.
+  - Of a print, what it is a print of is heard. An item that is longer than its file by less than a frame of it, as a print
+    may be, ends with it.
 - A loop's pass lasts whole frames of the song, rounded. A seam knows by how much and hears the file at its true place:
   the last 512 frames before it come gradually closer to that, and all of a pass that is shorter than about 1100.
 - `host/engine/tests/playback/test_random_rows.cpp` renders random rows of items and launched clips, plays them, splits,
