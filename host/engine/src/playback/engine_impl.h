@@ -205,6 +205,12 @@ struct Engine::Impl {
     const Scheduling& scheduling() const { return control().scheduling_; }
     void service(const BackendStatus* device = nullptr);
     std::vector<model::Id> takeDirtyStates();
+    // What the callback has played, all three of one moment.
+    struct PlayedPosition {
+        std::uint64_t epoch = 0;
+        std::int64_t stream = 0, pos = 0;
+    };
+    PlayedPosition readPosition() const;
     std::int64_t playedStream(std::uint64_t epoch) const;
     std::optional<RackLatencyInfo> rackLatencies(model::Id rack, std::uint64_t version) const;
     std::uint64_t planGeneration() const { return control().publishedGen_; }
@@ -909,7 +915,25 @@ struct Engine::Impl {
             std::array<std::atomic<std::uint64_t>, 13> rateClockWords_{};
             std::atomic<std::uint64_t> rateClockSequence_{0};
             std::atomic<std::int64_t> rtStream_{0};     // (frames played in the epoch)
-            std::atomic<std::uint64_t> rtPosEpoch_{0};  // ...in this epoch
+            std::atomic<std::uint64_t> rtPosEpoch_{0};  // ...in this epoch: stored after both
+            // Odd while the callback writes these three, for who needs them of one moment.
+            std::atomic<std::uint64_t> positionSequence_{0};
+            class PositionWrite {
+              public:
+                explicit PositionWrite(Played& played) SUPPLE_RT
+                    : sequence_(played.positionSequence_),
+                      at_(sequence_.load(std::memory_order_relaxed)) {
+                    sequence_.store(at_ + 1, std::memory_order_relaxed);
+                    std::atomic_thread_fence(std::memory_order_release);
+                }
+                ~PositionWrite() SUPPLE_RT { sequence_.store(at_ + 2, std::memory_order_release); }
+                PositionWrite(const PositionWrite&) = delete;
+                PositionWrite& operator=(const PositionWrite&) = delete;
+
+              private:
+                std::atomic<std::uint64_t>& sequence_;
+                const std::uint64_t at_;
+            };
             // Linux only, for start-time CPU placement and deadlineThreads().
             std::atomic<std::thread::native_handle_type> callbackThread_{};
         };

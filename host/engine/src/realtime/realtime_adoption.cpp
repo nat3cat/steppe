@@ -476,7 +476,6 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         callback().rtEpoch_ = t.epoch;
         callback().loopC_ = t.startLoop;
         callback().rateEpochStart_ = double(x.pos_);
-        shared_.played.rtStream_.store(0, std::memory_order_relaxed);
         // Its position with it: stopped, nothing else stores it, so a play
         // start's launch clock (launchClock) read the last position played
         // before the stop, and a capture switched on before the first cycle
@@ -484,9 +483,13 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         // transport() reads once the epoch is taken (callbackPosition), so a
         // launch or capture made during this cycle does not take the position
         // before a stopped seek.
-        shared_.played.rtPos_.store(x.pos_, std::memory_order_relaxed);
         shared_.played.reportedPos_.store(x.pos_);
-        shared_.played.rtPosEpoch_.store(callback().rtEpoch_, std::memory_order_release);
+        {
+            const Shared::Played::PositionWrite write(shared_.played);
+            shared_.played.rtPos_.store(x.pos_, std::memory_order_relaxed);
+            shared_.played.rtStream_.store(0, std::memory_order_relaxed);
+            shared_.played.rtPosEpoch_.store(callback().rtEpoch_, std::memory_order_release);
+        }
         actAsMain(shared_.testHooks.epochTaken);
     } else {
         callback().rtEpoch_ = t.epoch;

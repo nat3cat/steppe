@@ -664,14 +664,17 @@ void Engine::Impl::publishPlayed(detail::Plan& plan, std::int64_t pos, std::int6
 void Engine::Impl::publishPosition(std::int64_t pos, std::int64_t stream, double timeline,
                                    double rate) SUPPLE_RT {
     const std::uint64_t epoch = callback().rtEpoch_;
-    shared_.played.rtPos_.store(pos, std::memory_order_relaxed);
     shared_.played.rtTimeline_.store(timeline, std::memory_order_relaxed);
     shared_.played.effectivePlayrate_.store(rate, std::memory_order_relaxed);
     shared_.played.timelineEpoch_.store(epoch, std::memory_order_release);
-    // Sequentially consistent, for the renderer's and the main thread's wakes
-    // at a played frame.
-    shared_.played.rtStream_.store(stream);
-    shared_.played.rtPosEpoch_.store(epoch);
+    {
+        const Shared::Played::PositionWrite write(shared_.played);
+        shared_.played.rtPos_.store(pos, std::memory_order_relaxed);
+        // Sequentially consistent, for the renderer's and the main thread's wakes
+        // at a played frame.
+        shared_.played.rtStream_.store(stream);
+        shared_.played.rtPosEpoch_.store(epoch);
+    }
     // Last: the main thread decides by the position stored above.
     wakeDeferredEdit(epoch, stream);
 }

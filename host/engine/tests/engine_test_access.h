@@ -38,6 +38,17 @@ struct EngineTestAccess {
         e.impl_->shared_.played.rtPosEpoch_.store(epoch);
         if (e.impl_->outputAlarm_.reached(epoch, stream)) e.impl_->notifyMain();
     }
+    // The callback of an engine that hasn't started gets as far as this.
+    static void publishPosition(Engine& e, std::uint64_t epoch, std::int64_t pos,
+                                std::int64_t stream) {
+        e.impl_->callback_.rtEpoch_ = epoch;
+        e.impl_->publishPosition(pos, stream, double(pos), 1);
+    }
+    static std::optional<std::pair<std::int64_t, std::int64_t>> heard(const Engine& e,
+                                                                      std::uint64_t epoch) {
+        const auto h = detail::PlaybackView(*e.impl_).heard(epoch);
+        return h ? std::optional(std::pair(h->stream, h->pos)) : std::nullopt;
+    }
     static std::uint64_t outputSeen(const Engine& e) { return e.impl_->outputAlarm_.seen_; }
     static std::uint64_t outputSerial(const Engine& e) {
         return e.impl_->outputAlarm_.serial_.load();

@@ -1261,3 +1261,39 @@ TEST_CASE("a transport request a stalled device never acts on is reported, not t
     CHECK(waited.error().hint.find("still queued") != std::string::npos);
     engine.stop();
 }
+
+TEST_CASE("what the callback has played is read of one moment, also as an epoch begins") {
+    // By turns epochs that have played far and ones that have just begun, whose song is
+    // `epoch` seconds ahead of what they have played.
+    constexpr std::int64_t kFar = std::int64_t{1} << 40, kChunk = 64;
+    constexpr std::uint64_t kEpochs = 200000;
+    auto pool = makePool();
+    MediaCache media;
+    Engine engine(pool, media, kInCallback);
+    const auto ahead = [](std::uint64_t epoch) { return std::int64_t(epoch) * 48000; };
+    std::atomic<std::uint64_t> latest{0};
+    std::atomic<bool> done{false};
+    std::thread callback([&] {
+        for (std::uint64_t epoch = 1; epoch <= kEpochs; ++epoch) {
+            for (std::int64_t k = 0; k < 4; ++k) {
+                const std::int64_t stream = (epoch % 2 ? 0 : kFar) + k * kChunk;
+                EngineTestAccess::publishPosition(engine, epoch, stream + ahead(epoch), stream);
+            }
+            latest.store(epoch);
+        }
+        done.store(true);
+    });
+    std::int64_t farthest = 0;
+    int torn = 0;
+    while (!done.load()) {
+        // The next that has only begun, or this one.
+        const std::uint64_t epoch = (latest.load() + 1) | 1;
+        farthest = std::max(farthest, engine.playedStream(epoch));
+        for (const std::uint64_t e : {epoch - 1, epoch})
+            if (const auto heard = EngineTestAccess::heard(engine, e))
+                torn += heard->second - heard->first != ahead(e);
+    }
+    callback.join();
+    CHECK(torn == 0);
+    CHECK(farthest < kFar);
+}

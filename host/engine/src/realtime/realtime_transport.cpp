@@ -155,9 +155,8 @@ Engine::Impl::TransportSnapshot Engine::Impl::transportSnapshot() const {
 }
 
 std::int64_t Engine::Impl::playedPosition(std::uint64_t epoch, std::int64_t epochStart) const {
-    return shared_.played.rtPosEpoch_.load(std::memory_order_acquire) == epoch
-               ? shared_.played.rtPos_.load()
-               : epochStart;
+    const auto position = readPosition();
+    return position.epoch == epoch ? position.pos : epochStart;
 }
 
 std::optional<std::int64_t> Engine::Impl::seekSince(std::uint64_t taken) const {
@@ -197,9 +196,26 @@ std::int64_t Engine::Impl::callbackPosition(std::uint64_t epoch) const {
     return shared_.played.reportedPos_.load();
 }
 
+Engine::Impl::PlayedPosition Engine::Impl::readPosition() const {
+    const auto& played = shared_.played;
+    for (;;) {
+        // (Never odd for the callback itself, which writes them.)
+        const auto sequence = played.positionSequence_.load(std::memory_order_acquire);
+        if (sequence % 2 != 0) {
+            std::this_thread::yield();
+            continue;
+        }
+        const PlayedPosition out{.epoch = played.rtPosEpoch_.load(std::memory_order_relaxed),
+                                 .stream = played.rtStream_.load(),  // consumption/renderer-arm
+                                 .pos = played.rtPos_.load(std::memory_order_relaxed)};
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (sequence == played.positionSequence_.load(std::memory_order_relaxed)) return out;
+    }
+}
+
 std::int64_t Engine::Impl::playedStream(std::uint64_t epoch) const {
-    const auto stream = shared_.played.rtStream_.load();  // consumption/renderer-arm handshake
-    return shared_.played.rtPosEpoch_.load(std::memory_order_acquire) == epoch ? stream : 0;
+    const auto position = readPosition();
+    return position.epoch == epoch ? position.stream : 0;
 }
 
 TransportState Engine::Impl::transport() const {

@@ -50,19 +50,9 @@ PlaybackView::Epoch PlaybackView::epochAndLoop() const {
 }
 
 std::optional<PlaybackView::Heard> PlaybackView::heard(std::uint64_t epoch) const {
-    const auto& played = engine_.shared_.played;
-    // Read until they belong together.
-    for (int tries = 0; tries < 64; ++tries) {
-        const auto e1 = played.rtPosEpoch_.load(std::memory_order_acquire);
-        const auto s1 = played.rtStream_.load();
-        const auto pos = played.rtPos_.load();
-        const auto s2 = played.rtStream_.load();
-        const auto e2 = played.rtPosEpoch_.load(std::memory_order_acquire);
-        if (e1 != e2 || s1 != s2) continue;
-        if (e1 != epoch) return std::nullopt;
-        return Heard{s1, pos};
-    }
-    return std::nullopt;
+    const auto position = engine_.readPosition();
+    if (position.epoch != epoch) return std::nullopt;
+    return Heard{position.stream, position.pos};
 }
 
 std::int64_t PlaybackView::playedStream(std::uint64_t epoch) const {
