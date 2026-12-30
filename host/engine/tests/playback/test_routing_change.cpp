@@ -844,11 +844,14 @@ TEST_CASE("a track that becomes live, or is no longer, goes on without a step" *
         const char* name;
         Steps before, edit;
         double from, to;
+        double within = 1e-3;
     };
     const char* const armed = R"({"track": "tr_1", "armed": true})";
     const char* const disarmed = R"({"track": "tr_1", "armed": false})";
     const char* const louder =
         R"({"track": "tr_1", "plugin": "Test Gain", "patch": {"params": {"gain": -6}}})";
+    const char* const late = R"({"track": "tr_1", "plugin": "Test Gain",
+                                  "patch": {"params": {"gain": -6, "latency": "short"}}})";
     const Edit edits[] = {
         {"armed", {}, {{"track.set", armed}}, 1, 1},
         {"disarmed", {{"track.set", armed}}, {{"track.set", disarmed}}, 1, 1},
@@ -875,6 +878,21 @@ TEST_CASE("a track that becomes live, or is no longer, goes on without a step" *
          {{"track.set", disarmed}, {"item.set", R"({"item": "it_1", "mute": true})"}},
          1,
          0},
+        // (The change is heard behind the latency.)
+        {"armed, and at once its late effect beside another",
+         {{"fx.add", R"({"track": "tr_1", "plugin": "Test Gain"})"}, {"fx.add", late}},
+         {{"track.set", armed}, {"fx.set", R"({"fx": "fx_2", "parallel": true})"}},
+         kHalf,
+         1 + kHalf,
+         5e-3},
+        {"disarmed, and at once its late effect beside another",
+         {{"fx.add", R"({"track": "tr_1", "plugin": "Test Gain"})"},
+          {"fx.add", late},
+          {"track.set", armed}},
+         {{"track.set", disarmed}, {"fx.set", R"({"fx": "fx_2", "parallel": true})"}},
+         kHalf,
+         1 + kHalf,
+         5e-3},
         {"armed and its item heard again",
          {{"item.set", R"({"item": "it_1", "mute": true})"}},
          {{"batch", R"({"steps": [
@@ -935,8 +953,8 @@ TEST_CASE("a track that becomes live, or is no longer, goes on without a step" *
                 return std::fabs(double(out.at(std::size_t(i))) -
                                  times * wave(double(i) / kSecond));
             };
-            CHECK(off(kSecond - 1, edit.from) < 1e-3);
-            CHECK(off(kSecond * 3 / 2 - 1, edit.to) < 1e-3);
+            CHECK(off(kSecond - 1, edit.from) < edit.within);
+            CHECK(off(kSecond * 3 / 2 - 1, edit.to) < edit.within);
             float step = 0;
             for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
                 step = std::max(step, std::fabs(out[i] - out[i - 1]));

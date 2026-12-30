@@ -965,15 +965,16 @@ void carryTakes(Node& n, Plan& from, Node& old, NodeClass fromClass, double rate
 void carryMix(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT { carryMix(from, to, cls, cls); }
 
 void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
-    // (Where the renderer ran every node of `from`, nobody followed the live ones' passes: what it
-    // has given `to` for them stays.)
-    if (!from.rateEnabled && !to.rateEnabled && (fromClass != NodeClass::Live || from.split))
+    // (Where the renderer ran every node of `from`, nobody followed the live ones' passes or what
+    // they have played: what it has given `to` for them stays.)
+    const bool followed = fromClass != NodeClass::Live || from.split;
+    if (!from.rateEnabled && !to.rateEnabled && followed)
         for (const bool live : {false, true})
             if (inClass(toClass, live))
                 to.fold(live) =
                     from.fold(toClass == fromClass ? live : fromClass == NodeClass::Live);
     for (const bool live : {false, true})
-        if (inClass(toClass, live)) {
+        if (followed && inClass(toClass, live)) {
             const bool was = inClass(fromClass, live) ? live : !live;
             to.stood[live ? 1 : 0] = from.stood[was ? 1 : 0];
             to.ran[live ? 1 : 0] = from.ran[was ? 1 : 0];
