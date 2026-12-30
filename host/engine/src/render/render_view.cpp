@@ -167,8 +167,8 @@ class Meetings {
     void add(const detail::SplicedTakes& spliced, Id take) {
         ++count_;
         const auto [before, after] = spliced.joins(take);
-        if (before || after)
-            told_ += std::to_string(count_) + " " + spliced.heardOfOthers(take) + "\n";
+        const std::string heard = spliced.heardOfOthers(take);
+        if (before || after || !heard.empty()) told_ += std::to_string(count_) + " " + heard + "\n";
     }
     std::string hash() const { return told_.empty() ? "" : "," + sha256Hex(told_); }
 

@@ -8,6 +8,8 @@
 #include <numbers>
 
 #include "launcher/clip_player_support.h"
+#include "render/heard_alone.h"
+#include "render/render_view.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -560,6 +562,32 @@ TEST_CASE("stretched items that meet are joined again only where one of them cha
     CHECK(seams(after, "tk_2").start == seams(before, "tk_2").start);
     CHECK(!seams(after, "tk_2").end);
     CHECK(!seams(after, "tk_3").start);
+}
+
+TEST_CASE("a print of a stretched item is another one once what it meets is") {
+    const Part slow{.seconds = 1, .speed = .8, .keep = true};
+    Song p({slow, slow}, 220.3);
+    const auto read = [&] {
+        const model::Session now = p.app->head();
+        const std::vector<PrintedItem> print{
+            {*model::Id::parse("it_1"), *model::Id::parse("tk_1")}};
+        const HeardAlone heard(now, print);
+        return printsFingerprint(
+            now, print, [&](const PrintedItem& one) -> auto& { return heard.spliced(one); });
+    };
+    const std::string before = read();
+    const auto changed = [&](const char* command, const char* args) {
+        p.runArgs(command, json::parse(args).value());
+        const bool out = read() != before;
+        p.run("history.undo", "{}");
+        REQUIRE(read() == before);
+        return out;
+    };
+    CHECK(changed("item.set", R"({"item": "it_2", "position": 9})"));
+    CHECK(changed("item.set", R"({"item": "it_2", "fade_in": 0.1})"));
+    CHECK(changed("take.set", R"({"take": "tk_2", "pitch": 2})"));
+    CHECK(!changed("item.set", R"({"item": "it_2", "gain_db": -6})"));
+    CHECK(!changed("item.set", R"({"item": "it_2", "length": 1.5})"));
 }
 
 TEST_CASE("stretched items that meet are given back as they were recorded") {

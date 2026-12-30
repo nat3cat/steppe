@@ -781,11 +781,39 @@ std::string SplicedTakes::printedBeside(model::Id take) const {
 }
 
 std::string SplicedTakes::heardOfOthers(model::Id id) const {
+    std::string out = heardOfStretched(id);
     const auto [before, after] = joins(id);
-    if (!before && !after) return {};
+    if (!before && !after) return out;
     if (const auto from = goesRound(id))
-        return (loops(id) ? "loop " : "round ") + json::formatDouble(*from);
-    return resampled(id) || fillsLast(id) ? namesOf(*laidOf(id)) : std::string();
+        return out + (loops(id) ? "loop " : "round ") + json::formatDouble(*from);
+    return resampled(id) || fillsLast(id) ? out + namesOf(*laidOf(id)) : out;
+}
+
+std::string SplicedTakes::heardOfStretched(model::Id id) const {
+    // No further from where they meet is anything of the other one heard (joinStretched).
+    const auto near = static_cast<std::int64_t>(std::ceil(rate_ / 2));
+    std::string out;
+    for (const auto& [before, after] : stretchedMeetings_)
+        for (const bool first : {true, false}) {
+            const auto &own = first ? before : after, &other = first ? after : before;
+            if (!stretches(s_, *own.plays)) continue;  // it keeps its frames
+            for (const auto& part : own.parts) {
+                if (part.take != id || part.print || part.begin >= near ||
+                    part.begin + part.length <= -near)
+                    continue;
+                const auto& file = *s_.media.find(*other.plays->source);
+                const MediaVariant variant = variantOf(*other.plays);
+                out +=
+                    (first ? "before " : "behind ") + (file.hash.empty() ? file.path : file.hash);
+                for (const double x :
+                     {variant.playrate, variant.pitch, static_cast<double>(variant.stretch()),
+                      static_cast<double>(own.join), static_cast<double>(other.join),
+                      static_cast<double>(part.begin)})
+                    out += " " + json::formatDouble(x);
+                out += ";";
+            }
+        }
+    return out;
 }
 
 std::string SplicedTakes::namesOf(const Laid& laid) const {

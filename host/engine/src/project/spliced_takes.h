@@ -237,6 +237,7 @@ class SplicedTakes {
     std::string namesOf(const Laid& laid) const;
     // The same, if other audio is heard there: they say all that decides how.
     std::string heardOfFiles(const Laid& laid) const;
+    std::string heardOfStretched(model::Id take) const;  // of stretchedMeetings()
     // Visits the parts of what a take plays a print of, by their place in laid_.
     template <class Visit>
     void eachPrinted(model::Id take, Visit&& visit) const;
