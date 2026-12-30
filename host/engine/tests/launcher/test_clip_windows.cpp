@@ -63,12 +63,10 @@ TEST_CASE("item.add and take.extract make an item for each pass of a clip's loop
             CAPTURE(fade);
             Windowed w(1, false, fade);
             const auto played = w.launched();
-            const auto done =
-                moves ? w.p.runArgs("take.extract",
-                                    w.atBeat4(json::Value::object({{"take", w.take}})))
-                      : w.p.runArgs(
-                            "item.add",
-                            w.atBeat4(json::Value::object({{"track", "tr_1"}, {"clip", w.clip}})));
+            auto args = json::Value::object({{"position", 4}});
+            args[moves ? "take" : "clip"] = moves ? w.take : w.clip;
+            if (!moves) args["track"] = "tr_1";
+            const auto done = w.p.runArgs(moves ? "take.extract" : "item.add", args);
             const auto items = itemsOf(done);
             REQUIRE(items.size() == 4);
             const model::Session& s = w.p.app->head();
