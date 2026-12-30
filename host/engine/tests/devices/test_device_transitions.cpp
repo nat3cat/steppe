@@ -699,6 +699,94 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
             }
 }
 
+TEST_CASE("a send made or taken away beside a jump comes and goes with what rings on" *
+          doctest::description("rt")) {
+    // The track is live, so what the jump ends of it rings on in its strip. A buss that nobody was
+    // heard through before begins afresh with the send, and gets what still rings from here on.
+    engine_fixture::ProcessTempDir dir("supple-transitions-", true);
+    const fs::path file = dcFile(dir.path, kFile);
+    const auto silence = [](std::int64_t, std::uint32_t) { return 0.0f; };
+    for (const auto late : {Layout::Late::None, Layout::Late::Track}) {
+        const model::Session plain = dcSession(file, {.monitor = true, .own = true, .late = late});
+        const Id player = [&] {
+            for (const auto& track : plain.tracks)
+                if (track.value->record.armed) return track.id;
+            return Id{};
+        }();
+        // `heard`: another input is heard through the buss all along.
+        const auto song = [&](bool sends, bool heard, model::Tap tap) {
+            model::EditTxn edit(plain, 1);
+            model::Track buss;
+            buss.type = model::StripType::Buss;
+            buss.parent = kMaster;
+            const Id to = edit.create(buss);
+            edit.modify<model::Track>(kMaster, [&](model::Track& x) { x.children.push_back(to); });
+            if (heard) {
+                model::Track beside;
+                beside.parent = to;
+                const Id mic = edit.create(beside);
+                edit.modify<model::Track>(to, [&](model::Track& x) { x.children.push_back(mic); });
+                model::Route input;
+                input.from.hwChannels = std::vector<int>{1, 2};
+                input.to.track = mic;
+                const Id in = edit.create(input);
+                edit.modify<model::Track>(mic, [&](model::Track& x) {
+                    x.record.input = in;
+                    x.record.monitor = model::Monitor::On;
+                    x.record.armed = true;
+                });
+            }
+            if (sends) {
+                model::Route send;
+                send.from.track = player;
+                send.to.track = to;
+                send.tap = tap;
+                edit.create(send);
+            }
+            return edit.commit().value();
+        };
+        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+            for (const bool comes : {true, false})
+                for (const bool heard : {false, true})
+                    for (const model::Tap tap : {model::Tap::PreFader, model::Tap::PostFader})
+                        for (const double to : {-1., 2., 5.})  // a stop, where it plays, or is over
+                            for (const int after : {-1, 0, 1, 2}) {  // blocks from edit to jump
+                                CAPTURE(options.anticipative);
+                                CAPTURE(int(late));
+                                CAPTURE(comes);
+                                CAPTURE(heard);
+                                CAPTURE(int(tap));
+                                CAPTURE(to);
+                                CAPTURE(after);
+                                Rig rig(smoothing(options, true), song(!comes, heard, tap),
+                                        silence);
+                                rig.play();
+                                rig.run(9600);
+                                const std::int64_t mark = rig.frame();
+                                const auto jump = [&] {
+                                    if (to < 0)
+                                        rig.pause();
+                                    else
+                                        rig.engine.seek(to);
+                                };
+                                if (after < 0) {
+                                    jump();
+                                    rig.runInStep(kBlock);
+                                }
+                                REQUIRE(rig.engine.load(song(comes, heard, tap)));
+                                rig.rendererRests();
+                                if (after > 0) rig.runInStep(after * kBlock);
+                                if (after >= 0) jump();
+                                rig.runInStep(4800);
+                                rig.run(4800);
+                                const auto x = rig.out(0);
+                                const double level = peak(x, 0);
+                                CHECK(level > 0.1);
+                                CHECK(largestStep(x, mark) <= kSmoothStep * level);
+                            }
+    }
+}
+
 TEST_CASE("a new tempo that comes as the track that plays is disarmed plays from its own place" *
           doctest::description("rt")) {
     // What is heard of the track fades before the plan without its input comes, and until then the

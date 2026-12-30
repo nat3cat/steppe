@@ -194,7 +194,8 @@ position until its tails have ended (`host/engine/tests/realtime/test_realtime_p
   such a strip in the callback plays by itself until then reaches no other strip and no device (`Plan::placing`), or it
   would be heard twice.
 - **What somebody is heard through only from the cut on begins afresh** (`Node::ringsOn`): a track that is armed as the
-  song jumps holds nothing yet but the song, and that has faded at the output.
+  song jumps holds nothing yet but the song, and that has faded at the output. What rings on into such a strip through a new send
+  fades in there.
 - **What is recorded equals the render.** While a master or a rack's Out is being recorded, every strip and rack
   starts afresh and nothing fades. If a strip rang on before such a recording, it is reset once as the song starts.
 

@@ -13,6 +13,7 @@
 #include "playback/plan.h"
 #include "playback/plan_carry.h"
 #include "playback/plan_process.h"
+#include "playback/route_change.h"
 #include "playrate/rate_sources.h"
 #include "rack/rack_process.h"
 #include "realtime/device_smoothing.h"
@@ -243,6 +244,7 @@ void restartJoined(detail::Plan& plan, detail::Node& n, std::int64_t pos,
     n.held.fill(0);
     n.liveHeld.fill(0);
     detail::locateNode(plan, n, pos, detail::Relocation::Afresh);
+    detail::hearRingingIns(plan, n);
 }
 
 }  // namespace

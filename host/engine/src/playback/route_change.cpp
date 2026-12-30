@@ -256,6 +256,12 @@ void joinInEdges(Plan& to, Node& n, Plan& from) SUPPLE_RT {
     }
 }
 
+void hearRingingIns(Plan& p, Node& n) SUPPLE_RT {
+    for (const std::size_t ei : n.in)
+        if (Edge& edge = p.edges[ei]; !edge.midi && p.nodes[edge.from].ringsOn())
+            begin(p, edge, nullptr);
+}
+
 namespace {
 
 // The unit of `was` that runs plug-ins of the one of `chain` in [first, end), by its first stage.
