@@ -56,6 +56,10 @@ struct CutWindow {
     bool firstStarts = false;  // `first` starts with the part's first frame
     bool continues = false;    // the part begins inside a fade, or with a cut
     bool fades = false;        // false: every frame passes, the gains are not filled
+    // Whether a cut is at frame `i`.
+    bool cutsAt(std::uint32_t i) const noexcept SUPPLE_RT {
+        return i == split || (i == 0 && firstStarts);
+    }
 };
 
 // A step in one channel, taken off over a few ms: what is added to the signal from the frame that
@@ -106,13 +110,15 @@ struct CutTail {
     bool alone = false;       // and nothing goes on fading where it did (staysHere)
     std::uint64_t fade = 0;   // the fade `held` belongs to
     std::uint64_t other = 0;  // the one whose rise is where the plan before had it
+    std::int64_t late = 0;    // from where what plays after it rises (CutWindow::up)
     FadingStep departing;     // what was ending by another clock (changeClock)
 
-    // Frame `i` of the part, `x` as it plays, `late` as CutWindow::up has it. Frames come in order
-    // from 0. `here`: whether the plan has it fade here. What it played before a cut ends where it
-    // was heard then, and what has begun to rise goes on where it began: a plug-in's delay may
-    // still hold what has not risen, or what has already.
-    float at(const CutWindow& cut, std::uint32_t i, float x, std::int64_t late,
+    // Frame `i` of the part, `x` as it plays, `arrives` where the plan has it arrive (`late`).
+    // Frames come in order from 0. `here`: whether the plan has it fade here. What it played before
+    // a cut ends where it was heard then, and what has begun to rise goes on where and as it began:
+    // a plug-in's delay may still hold what has not risen, or what has already, and a plan in which
+    // it arrives sooner or later doesn't move the rise.
+    float at(const CutWindow& cut, std::uint32_t i, float x, std::int64_t arrives,
              bool here = true) noexcept SUPPLE_RT {
         const bool begins = i == 0 && std::exchange(moved, false);
         if (begins)
@@ -120,7 +126,8 @@ struct CutTail {
                 !std::exchange(alone, false) && cut.rises() && other != cut.first ? cut.first : 0;
         const bool rises =
             here != (other != 0 && other == (i < cut.split ? cut.first : cut.second));
-        const float y = decay(cut, i) + (rises ? x * cut.up(i, late) : x);
+        const float ends = decay(cut, i, arrives);
+        const float y = ends + (rises ? x * cut.up(i, late) : x);
         if (begins && known && !cut.firstStarts) departing.add(last - y, departing.length);
         last = here ? y : 0;
         return y;
@@ -133,9 +140,12 @@ struct CutTail {
         other = 0;
     }
     // What is left of what it played before the cut.
-    float decay(const CutWindow& cut, std::uint32_t i) noexcept SUPPLE_RT {
-        if (i == 0) enter(cut.first, cut.firstStarts);
-        if (i == cut.split) enter(cut.second, true);
+    float decay(const CutWindow& cut, std::uint32_t i, std::int64_t arrives) noexcept SUPPLE_RT {
+        if (i == 0) {
+            enter(cut.first, cut.firstStarts, arrives);
+            if (cut.curve && cut.risen <= std::min(late, arrives)) late = arrives;  // not begun
+        }
+        if (i == cut.split) enter(cut.second, true, arrives);
         return ending = held * cut.down[i];
     }
     // Its fades go by another clock from now on, which doesn't know of the one under way: what is
@@ -162,9 +172,10 @@ struct CutTail {
 
   private:
     // A signal that did not run when a fade started has nothing to decay from.
-    void enter(std::uint64_t number, bool starts) noexcept SUPPLE_RT {
+    void enter(std::uint64_t number, bool starts, std::int64_t arrives) noexcept SUPPLE_RT {
         if (fade == number) return;
         fade = number;
+        late = arrives;
         held = starts && !nonFinite(last) ? last : 0.0f;
     }
 };

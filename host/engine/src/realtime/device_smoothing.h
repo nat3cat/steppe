@@ -88,7 +88,7 @@ class CutFade {
         if (!sounding_) return;
         setLength(rate);
         rising_ = true;
-        upAt_ = 0;
+        upAt_ = late_ = 0;
         sounding_ = false;
     }
 
@@ -137,7 +137,8 @@ class CutFade {
             window_.length = length_;
             window_.valid = valid;
             upAt_ += valid;
-            rising_ = upAt_ < length_ + late;
+            late_ = std::max(late_, late);
+            rising_ = upAt_ < length_ + late_;
         }
         if (window_.fades) decay(0, valid);
         if (valid > 0) sounding_ = true;
@@ -176,6 +177,7 @@ class CutFade {
         downAt_ = 0;
         upAt_ = 0;
         since_ = 0;
+        late_ = 0;
         decaying_ = rising_ = true;
         sounding_ = false;
     }
@@ -196,6 +198,7 @@ class CutFade {
     std::uint64_t number_ = 0;  // of the last fade begun
     std::uint32_t length_ = 1, downAt_ = 0;
     std::int64_t upAt_ = 0;
+    std::int64_t late_ = 0;          // the longest way there of any plan since the last fade began
     std::int64_t since_ = kLongAgo;  // the fade begun last began
     float scale_ = static_cast<float>(FadeCurve::kSegments);
     bool enabled_ = false;

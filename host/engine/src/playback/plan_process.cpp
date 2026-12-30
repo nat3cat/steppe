@@ -148,6 +148,11 @@ void addEdge(Plan& p, Edge& e, Stereo& into, SongClock song, std::uint32_t n) SU
     const CutWindow* const cut = p.cutAt(e);
     if (steps || cut || waits) {
         streamEdge(p, e, song, n, [&](std::uint32_t i, float l, float r) SUPPLE_RT {
+            // (What a cut ends here ends with all that a new plan was still taking off it.)
+            if (cut && e.cutsHere && cut->cutsAt(i)) {
+                stepL.settle();
+                stepR.settle();
+            }
             l = waits ? 0 : stepL.at(l);
             r = waits ? 0 : stepR.at(r);
             outL[i] += cut ? e.tails[0].at(*cut, i, l, e.late, e.cutsHere) : l;
@@ -191,13 +196,18 @@ void addLink(Plan& p, Edge& e, Edge::AuxLink& link, float* to, std::uint32_t n) 
     if (e.stage < 0) level();
     link.delay.process(x.data(), n);
     if (e.stage >= 0) level();
+    const CutWindow* const cut = p.cutAt(p.nodes[e.to]);
     if (p.waitsForPlace(src)) {
         std::fill_n(x.begin(), n, 0.0f);
         link.restart.beginAgain(p.rate);
+    } else if (cut && e.cutsHere) {
+        for (std::uint32_t i = 0; i < n; ++i) {
+            if (cut->cutsAt(i)) link.restart.settle();
+            x[i] = link.restart.at(x[i]);
+        }
     } else {
         link.restart.run(x.data(), n);
     }
-    const CutWindow* const cut = p.cutAt(p.nodes[e.to]);
     if (cut)
         for (std::uint32_t i = 0; i < n; ++i)
             to[i] += link.tail.at(*cut, i, x[i], e.late, e.cutsHere);

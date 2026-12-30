@@ -787,6 +787,84 @@ TEST_CASE("a send made or taken away beside a jump comes and goes with what ring
     }
 }
 
+TEST_CASE("an edit that a jump follows at once doesn't let what ends sound twice" *
+          doctest::description("rt")) {
+    // Playback that joins an input fades there, and so does what an edit changes on the way.
+    engine_fixture::ProcessTempDir dir("supple-transitions-", true);
+    const fs::path file = dcFile(dir.path, kFile);
+    const auto silence = [](std::int64_t, std::uint32_t) { return 0.0f; };
+    const model::Session plain = dcSession(file, {.monitor = true});
+    enum class Edit : std::uint8_t { LateBeside, Inverted };
+    const auto song = [&](Edit what, bool done) {
+        model::EditTxn edit(plain, 1);
+        const auto& tracks = plain.tracks.find(kMaster)->children;
+        if (what == Edit::LateBeside && done) {
+            const std::vector<std::uint8_t> state{49, 100, 0, 0};  // as Layout::Late
+            model::FxInstance fx;
+            fx.plugin.id = "com.suppleaudio.test.edge";
+            fx.state = "sha256:" + sha256Hex(state);
+            edit.putBlob(*fx.state, std::make_shared<const model::Blob>(model::Blob{state}));
+            const Id made = edit.create(fx);
+            model::Track beside;
+            beside.parent = kMaster;
+            beside.chain.push_back(made);
+            const Id track = edit.create(beside);
+            edit.modify<model::Track>(kMaster,
+                                      [&](model::Track& x) { x.children.push_back(track); });
+        }
+        if (what == Edit::Inverted) {
+            model::Track buss;  // that the input is heard through
+            buss.type = model::StripType::Buss;
+            buss.parent = kMaster;
+            buss.children = {tracks.back()};
+            const Id joint = edit.create(buss);
+            edit.modify<model::Track>(tracks.back(), [&](model::Track& x) { x.parent = joint; });
+            edit.modify<model::Track>(kMaster, [&](model::Track& x) { x.children.back() = joint; });
+            model::Route send;
+            send.from.track = tracks.front();
+            send.to.track = joint;
+            send.phaseInvert = done;
+            send.volumeDb = -6;
+            edit.create(send);
+        }
+        return edit.commit().value();
+    };
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        for (const Edit what : {Edit::LateBeside, Edit::Inverted})
+            for (const bool comes : {true, false})
+                for (const double to : {-1., 2., 5.})  // a stop, where it plays, or is over
+                    for (const int after : {-3, -1, 0, 1, 2}) {  // blocks from the edit to the jump
+                        CAPTURE(options.anticipative);
+                        CAPTURE(int(what));
+                        CAPTURE(comes);
+                        CAPTURE(to);
+                        CAPTURE(after);
+                        Rig rig(smoothing(options, true), song(what, !comes), silence);
+                        rig.play();
+                        rig.run(9600);
+                        const std::int64_t mark = rig.frame();
+                        const auto jump = [&] {
+                            if (to < 0)
+                                rig.pause();
+                            else
+                                rig.engine.seek(to);
+                        };
+                        if (after < 0) {
+                            jump();
+                            rig.runInStep(-after * kBlock);
+                        }
+                        REQUIRE(rig.engine.load(song(what, comes)));
+                        rig.rendererRests();
+                        if (after > 0) rig.runInStep(after * kBlock);
+                        if (after >= 0) jump();
+                        rig.runInStep(4800);
+                        rig.run(4800);
+                        const auto x = rig.out(0);
+                        CHECK(peak(x, 0) > 0.1);
+                        CHECK(largestStep(x, mark) <= kSmoothStep * peak(x, 0));
+                    }
+}
+
 TEST_CASE("a new tempo that comes as the track that plays is disarmed plays from its own place" *
           doctest::description("rt")) {
     // What is heard of the track fades before the plan without its input comes, and until then the

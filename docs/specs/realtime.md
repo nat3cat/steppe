@@ -177,7 +177,8 @@ own items and clips. A plan that no longer plays that input waits for what ends 
 stopped, the latency of the way to the output. Where the song jumps with that plan (under a playrate, or in
 another tempo), the jump waits too, and the song stands until then. What has begun to fade in when a plan changes
 where that happens goes on where it began (`CutTail::move`), because a plug-in in between still holds what has
-not risen yet.
+not risen yet. It also goes on at the pace it had when the new plan makes the way there longer or shorter
+(`CutTail::late`). What a cut ends takes with it whatever a new plan was still smoothing on that edge.
 
 **What someone is heard through plays on.** A cut doesn't reset a strip or a rack that monitored input reaches
 (`Node::heard`), because a reset would take the player's notes and the tails of their effects with it. There
