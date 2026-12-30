@@ -132,6 +132,7 @@ class SplicedTakes {
         std::int64_t first = 0;           // the frame of its audio at `begin`
         double late = 0;                  // how many frames `begin` is behind where it truly begins
         double seconds = 0;               // how long it truly lasts
+        double gainDb = 0;                // the item's and the take's
         std::optional<double> round;      // PrintedAudio's
         std::optional<std::size_t> before, after;   // those it meets of the same audio
         std::optional<std::size_t> previous, next;  // of other audio, if there are none of that

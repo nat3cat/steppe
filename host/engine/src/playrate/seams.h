@@ -106,6 +106,10 @@ struct Meeting {
 std::int64_t heardOtherwise(std::int64_t count, double step);
 // How many at the end of the one before it, or at the start of the one after it, may as well.
 std::int64_t heardBehind(std::int64_t count, double step);
+// Whether what is played at `gainDb` may hear audio of another file that is played at `otherDb`.
+// Gains are applied to what a resampler or a converter gives, so a quiet file that is played much
+// louder than the one beside it would play that one's first or last frames louder than they are.
+inline bool hearsAt(double gainDb, double otherDb) { return gainDb - otherDb < 6.1; }
 // `step`: frames of the file for one of the resampled audio.
 Meeting meetingOf(const Pieces& pieces, double step);
 // `file` is what `resampler` reads, and `others` the meeting's. Nothing is made of what these are

@@ -253,6 +253,7 @@ std::vector<SplicedTakes::Laid> SplicedTakes::lay(const model::Item& item) const
     own.first = firstFrame(take, span.startSec, rate_);
     own.late = static_cast<double>(own.begin) - span.startSec * rate_;
     own.seconds = span.endSec - span.startSec;
+    own.gainDb = item.gainDb + take.gainDb;
     out.push_back(own);
     // At another speed it is no longer what the others went on into.
     if (!media->prints.empty() && !model::activeWarp(take) && !variantOf(take).stretch() &&
@@ -323,6 +324,7 @@ void SplicedTakes::layPrinted(const model::Item& item, const Laid& own,
             laid.seconds = printed.to - printed.from - after;
             if (stops > laid.end)
                 laid.seconds = (static_cast<double>(laid.end - laid.begin) + laid.late) / rate_;
+            laid.gainDb = own.gainDb;
             laid.loop = printed.loop;
             laid.fadesIn = (in == 0 && printed.fadesIn) || (laid.begin == own.begin && own.fadesIn);
             laid.fadesOut =
@@ -855,13 +857,14 @@ SplicedTakes::Meetings SplicedTakes::of(const Laid& laid, std::int64_t frames, d
     };
     const auto rowOf = [&](const Laid& at) -> std::optional<Row> {
         if (&at == &laid || playsOn(at, laid)) return Row{played(at, whole, step)};
-        const auto file = fileOf(at);
+        const auto file = hearsAt(laid.gainDb, at.gainDb) ? fileOf(at) : std::nullopt;
         if (!file) return std::nullopt;
         const double scale = file->step / step;
         return Row{played(at, file->whole, file->step), scale,
                    numbered({*takeOf(at).source, scale, std::nullopt})};
     };
-    // Beside what is stretched the last frame of this file is heard on, as long as anything hears.
+    // Beside what is stretched, or much quieter, the last frame of this file is heard on, as long
+    // as anything hears.
     const auto held = [&](const Row& last, bool behind) -> std::optional<Piece> {
         if (last.other != 0) return std::nullopt;
         const double edge =

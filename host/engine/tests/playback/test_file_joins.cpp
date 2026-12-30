@@ -25,6 +25,7 @@ struct Part {
     bool keep = false;
     double level = .5;
     std::size_t channels = 1;
+    double gain = 0;  // dB of its item, for which the file is quieter
 };
 
 struct Song : Project {
@@ -46,8 +47,9 @@ struct Song : Project {
         a.channels.assign(part.channels,
                           std::vector<float>(heard + std::size_t(std::llround(trim * part.rate))));
         for (std::size_t k = 0; k < heard; ++k)
-            a.channels[0][k] = float(
-                part.level * (hz > 0 ? wave(hz, ends + double(k) / part.rate / part.speed) : 1));
+            a.channels[0][k] =
+                float(part.level * std::pow(10, -part.gain / 20) *
+                      (hz > 0 ? wave(hz, ends + double(k) / part.rate / part.speed) : 1));
         for (auto& channel : a.channels) channel = a.channels[0];
         const auto path = root / (number + ".wav");
         REQUIRE(audio::writeWav(path, a, {.format = audio::SampleFormat::Float32}));
@@ -62,6 +64,7 @@ struct Song : Project {
         runArgs("item.set", json::Value::object({{"item", "it_" + number},
                                                  {"loop", part.passes > 1},
                                                  {"length", lasts * 2},
+                                                 {"gain_db", part.gain},
                                                  {"fade_in", part.fadeIn},
                                                  {"fade_out", part.fadeOut}}));
         // (Two files with the same in them are one.)
@@ -150,6 +153,24 @@ TEST_CASE("a file doesn't end low where another one is stretched beside it") {
             const std::int64_t join = p.frameAt(p.begins[1]);
             CHECK(furthest(y, first ? join - 500 : join, first ? join : join + 500,
                            [](auto) { return .5; }) < 1e-4);
+        }
+}
+
+TEST_CASE("a quiet file that is turned up doesn't play the start of a loud one beside it") {
+    for (const auto& [first, second] :
+         std::vector<std::pair<double, double>>{{24, 0}, {0, 24}, {24, -20}, {-20, 24}})
+        for (const double by : {1., 1.25}) {  // resampled, and through a converter
+            CAPTURE(first);
+            CAPTURE(second);
+            CAPTURE(by);
+            Song p({{.gain = first}, {.seconds = .26, .gain = second}});
+            if (by == 1)
+                p.setRate(44100);
+            else
+                p.playrate(by, false);
+            const auto y = p.render(p.ends + .1, {});
+            // As they begin and end alone, which rings a little.
+            CHECK(furthest(y, 0, std::ssize(y), [](auto) { return 0.; }) < .56);
         }
 }
 

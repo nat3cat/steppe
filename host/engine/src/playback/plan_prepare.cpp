@@ -944,6 +944,7 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
                     p.rate);
                 c.fadesIn = c.level.fadeIn > 0;
                 c.fadesOut = c.level.fadeOut > 0;
+                c.gainDb = it.gainDb + take->gainDb;
             }
             silence(p, id, c.start - n.itemShift, c.level);
             for (std::size_t k = 0; k < n.takeChains.size(); ++k) {
@@ -971,6 +972,7 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
                 was.toEnd = part.toEnd;
                 was.fadesIn = part.fadesIn;
                 was.fadesOut = part.fadesOut;
+                was.gainDb = it.gainDb + take->gainDb;
             }
             n.clips.push_back(std::move(c));
         }

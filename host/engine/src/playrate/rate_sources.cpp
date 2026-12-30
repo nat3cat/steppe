@@ -253,6 +253,9 @@ void joinOthers(const std::vector<Clip*>& all, bool preserve, std::map<Clip*, Cl
         const Edge end = standsFor(there), begin = standsFor(next->second);
         if (!end.clip || !begin.clip || end.fades || begin.fades) continue;
         if (preserve && !(end.file && begin.file)) continue;
+        if (!hearsAt(end.clip->gainDb, begin.clip->gainDb) ||
+            !hearsAt(begin.clip->gainDb, end.clip->gainDb))
+            continue;
         if (after.contains(end.clip) || before.contains(begin.clip)) continue;
         after.emplace(end.clip, begin.clip);
         before.emplace(begin.clip, end.clip);

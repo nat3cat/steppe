@@ -72,9 +72,11 @@ the callback each advance their own; nodes only read. The promises:
   recording that was cut into files. Those that are read ahead by different amounts or have other channels have one each,
   which reads on into the others. So have a print and the items beside it: the print reads on into them, and they into
   what it is a print of (`Node::beside`), or into the print once no take plays that any more.
-- **Items of different audio do so only where neither fades.** Where the pitch is kept, one also has to end with its file
-  and the next one to begin with its own. A stretcher hears so far ahead that a hit would otherwise be heard before its
-  item, at the end of one that was cut off there. Each of those ends and begins alone.
+- **Items of different audio do so only where neither fades and neither is played 6 dB louder than the other.** Gains come
+  after the converter, so an item that is turned up would play what it hears of a loud one beside it louder than that is.
+  Where the pitch is kept, one also has to end with its file and the next one to begin with its own. A stretcher hears so
+  far ahead that a hit would otherwise be heard before its item, at the end of one that was cut off there. Each of those
+  ends and begins alone.
 
 `host/engine/tests/playback/test_playrate_dsp.cpp` proves the clock, the converters' alignment, and that spreading the
 work changes no sample.
@@ -162,11 +164,14 @@ converted once at the plan's sample rate (`MediaCache`), in memory or [on the di
 - **A resampled file that comes to its end, or begins, where an item of another file lies directly against it hears that
   one there**, and not the silence around the file. Otherwise its last frame, which may lie half way behind the last one
   of the file, would be low or silent: a recording that is cut into files plays on without a gap at any rate. This needs
-  the same track, the same frame of the song, and no fade on either side.
+  the same track, the same frame of the song, and no fade on either side. If its own last frame lies between two of the
+  song's, the last 512 frames come gradually closer to that, by at most about half a frame of the file.
   - Nothing else changes how a file ends. With a gap behind it, however short, it ends as if it were alone, without a tail
     or a frame that is held. An item that ends before its file does hears the rest of the file.
   - The other file is read at its own rate and speed, between its frames on a cubic curve. If it is stretched or warped,
-    the first one's last frame (or its first) is held instead. The stretched one still hears silence there.
+    the first one's last frame (or its first) is held instead, and also if it is played more than 6 dB more quietly: gains
+    come later, and a quiet file that is turned up would play the start of a loud one far too loud. The stretched one still
+    hears silence there.
   - Of a print, what it is a print of is heard. An item that is longer than its file by less than a frame of it, as a print
     may be, ends with it.
 - A loop's pass lasts whole frames of the song, rounded. A seam knows by how much and hears the file at its true place:
@@ -248,8 +253,8 @@ immutable set, keyed by take, with the prints of frozen tracks.
   missing or plays unwarped for the moment.
 - There is one pending request. A newer one replaces it and cancels work that is no longer wanted. When a set
   arrives, the project may have moved on, so the key of its sources (`sourcePreparationKey`) is compared again
-  before it is used. The key ignores what doesn't change samples, such as gain, mute and effects, and where a file with
-  a hash is: an edit after a save into another folder waits for nothing.
+  before it is used. The key ignores what doesn't change samples, such as effects, or a gain or a mute that nothing beside
+  the item hears, and where a file with a hash is: an edit after a save into another folder waits for nothing.
 - **An engine starts before its set is there.** What is in the cache arrives within the quarter of a second that a start
   waits (`EngineOptions::mediaWaitMs`). If something is still to be decoded or stretched then, the first plan awaits it:
   live input is heard, faders move, and a play begins once the set has come, its time standing still as when [the disk is
