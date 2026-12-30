@@ -357,6 +357,7 @@ class ClipLayer {
           own_(own),
           done_(done),
           s_(app_.view()),
+          scales_(scalesOf(app_, s_)),
           clipId_(stretch().clip()),
           clip_(*s_.clips.find(clipId_)),
           take_(*s_.takes.find(*clip_.activeTake)),
@@ -703,13 +704,12 @@ class ClipLayer {
         std::optional<std::int64_t> frame = {};  // layPiece's
     };
 
-    Result<Piece> piece(const model::Session& now, double position) const {
-        auto shaped =
-            itemFromClip(now, clip_, take_, in_.track, position, path_, scalesOf(app_, now));
+    Result<Piece> piece(double position) const {
+        auto shaped = itemFromClip(s_, clip_, take_, in_.track, position, path_, scales_);
         if (!shaped) return std::move(shaped).error();
         Piece p{std::move(shaped->item),
                 position,
-                now.timeMap->secondsAt(position),
+                s_.timeMap->secondsAt(position),
                 0,
                 0,
                 {},
@@ -717,15 +717,14 @@ class ClipLayer {
                 {}};
         p.item.fadeIn = p.item.fadeOut = {};  // each piece has its own
         // It was heard stretched as a loop, which only an item that loops is by itself.
-        p.item.loop |= detail::SplicedTakes::loops(now, clip_, in_.perf.sampleRate);
+        p.item.loop |= detail::SplicedTakes::loops(s_, clip_, in_.perf.sampleRate);
         return p;
     }
 
     Status layMidi(const Part& part) {
-        const model::Session now = app_.view();
-        auto p = piece(now, part.from);
+        auto p = piece(part.from);
         if (!p) return std::move(p).error();
-        model::placeItem(now, p->item, part.from, part.span());
+        model::placeItem(s_, p->item, part.from, part.span());
         p->phase = part.phase;
         p->span = part.span();
         if (part.phase != 0)
@@ -734,8 +733,8 @@ class ClipLayer {
         if (ownPlugins_ && part.switched) p->item.fadeOut = crossfade();
         p->item.loop |= part.loop;
         p->part = &part;
-        SUPPLE_TRY(lay(now, *p, clip_.length));
-        warnMismatch(now, *p);
+        SUPPLE_TRY(lay(*p, clip_.length));
+        warnMismatch(*p);
         return {};
     }
 
@@ -856,8 +855,7 @@ class ClipLayer {
                     const std::vector<LaidFade>& fades) {
         const double rate = clock_.rate();
         const double position = clock_.beatOfFrame(from);
-        const model::Session now = app_.view();
-        auto p = piece(now, position);
+        auto p = piece(position);
         if (!p) return std::move(p).error();
         const double startSec = double(clock_.start() + from) / rate;
         double endSec = double(clock_.start() + end) / rate;
@@ -871,7 +869,7 @@ class ClipLayer {
                     break;
                 }
         }
-        model::placeItemSeconds(now, p->item, startSec, endSec);
+        model::placeItemSeconds(s_, p->item, startSec, endSec);
         p->startSec = startSec;
         p->phase = double(phase) / rate;
         p->span = double(end - from) / rate;
@@ -880,7 +878,7 @@ class ClipLayer {
         };
         p->item.loop |= loop;
         p->frame = frame;
-        SUPPLE_TRY(lay(now, *p, double(samples_.period) / rate));
+        SUPPLE_TRY(lay(*p, double(samples_.period) / rate));
         if (!layFades(app_.txn(), *Id::parse(done_.items.back()), fades, rate) &&
             !std::exchange(fadeGiven_, true))
             ctx_.warn("launch.commit.fade",
@@ -932,15 +930,14 @@ class ClipLayer {
     // The item's takes with their envelopes. On an item a take's envelopes run
     // once, so a piece that passes the clip's period, or starts inside it, takes
     // them windowed from the phase heard, pass after pass; its take FX's always.
-    Status lay(const model::Session& now, Piece& p, double period) {
+    Status lay(Piece& p, double period) {
         const double tolerance = 1e-9 * std::max(1.0, period);
         const bool passes =
             (p.item.loop && p.phase + p.span > period + tolerance) || p.phase > tolerance;
         auto copied = copyTakesFor(
-            app_.txn(), now, clip_.takes, in_.pooled, p.envelopePos, path_,
-            fxEnvelopesFromClip(now, scalesOf(app_, now), clip_.kind, p.position, p.phase, period,
-                                p.span),
-            passes ? takeEnvelopesFromClip(now, clip_.kind, p.position, p.phase, period, p.span)
+            app_.txn(), s_, clip_.takes, in_.pooled, p.envelopePos, path_,
+            fxEnvelopesFromClip(s_, scales_, clip_.kind, p.position, p.phase, period, p.span),
+            passes ? takeEnvelopesFromClip(s_, clip_.kind, p.position, p.phase, period, p.span)
                    : FxEnvelopeMap{});
         if (!copied) return std::move(copied).error();
         // (Of passes in seconds, as those of the player are, each a whole number of frames long.)
@@ -949,7 +946,7 @@ class ClipLayer {
             content =
                 window_.from +
                 double(*p.frame - time::samplesAt(window_.from, clock_.rate())) / clock_.rate();
-        const double audio = model::loopSeconds(now, clip_, take_);
+        const double audio = model::loopSeconds(s_, clip_, take_);
         for (const Id id : *copied)
             app_.txn().modify<model::Take>(id, [&](model::Take& take) {
                 if (model::activeWarp(take))
@@ -992,11 +989,11 @@ class ClipLayer {
 
     // A clip played as written says when its key is not the project's under the
     // item, once for the stretch however many items it is laid as.
-    void warnMismatch(const model::Session& now, const Piece& p) {
+    void warnMismatch(const Piece& p) {
         if (follow_ != model::ClipFollow::None || mismatchGiven_) return;
         detail::ContextMismatch what;
         const auto note =
-            detail::mismatchNote(now, clipId_, clip_, p.position, p.span, p.phase, path_, &what);
+            detail::mismatchNote(s_, clipId_, clip_, p.position, p.span, p.phase, path_, &what);
         if (!note) return;
         mismatchGiven_ = true;
         ctx_.warn(note->code, note->message, note->path);
@@ -1015,7 +1012,8 @@ class ClipLayer {
     ControlTrail& trail_;
     TakeControls& own_;
     CommitDone& done_;
-    const model::Session s_;
+    const model::Session s_;  // (once: a view held at a change copies all it holds)
+    const model::ScaleOf scales_;
     const Id clipId_;
     const model::Clip& clip_;
     const model::Take& take_;

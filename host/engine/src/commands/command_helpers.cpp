@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <map>
+#include <memory>
 #include <set>
 #include <utility>
 
@@ -377,7 +379,13 @@ void carryTakeLanes(EngineApp& app, const model::Session& from, const model::Ite
 }
 
 model::ScaleOf scalesOf(EngineApp& app, const model::Session& s) {
-    return [&app, &s](const model::EnvTarget& target) { return app.evenScale(s, target); };
+    // Kept, as a plug-in answers with the text of all its parameters.
+    auto known = std::make_shared<std::map<std::pair<model::Id, std::string>, model::EvenScale>>();
+    return [&app, &s, known](const model::EnvTarget& target) {
+        const auto [at, fresh] = known->try_emplace({target.object, target.param});
+        if (fresh) at->second = app.evenScale(s, target);
+        return at->second;
+    };
 }
 
 model::Track newStrip(EngineApp& app, model::StripType type) {

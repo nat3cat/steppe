@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 #include "supple/model/env_shape.h"
 #include "supple/model/fade_shape.h"
@@ -82,9 +83,10 @@ std::vector<LaidFade> fadesOf(const model::Session& s, const model::Item& item, 
 }
 
 bool layFades(model::EditTxn& t, Id id, const std::vector<LaidFade>& fades, double rate) {
-    const model::Session s = t.preview();
-    const model::Item& item = *s.items.find(id);
-    const model::ItemSpan span = model::itemSpan(s, item);
+    std::optional<model::Session> s = t.preview();
+    const auto map = s->timeMap;
+    const model::ItemSpan span = model::itemSpan(*s, *s->items.find(id));
+    const std::optional<Id> take = s->items.find(id)->activeTake;
     const std::int64_t from = time::samplesAt(span.startSec, rate),
                        to = time::samplesAt(span.endSec, rate);
     // Those that begin where the item does, or end where it does, are its own; of more than one the
@@ -111,18 +113,23 @@ bool layFades(model::EditTxn& t, Id id, const std::vector<LaidFade>& fades, doub
         out.length = (fade->to - fade->from) / rate;
         return out;
     };
+    const bool drawn = !within.empty() && take && to > from;
+    Id envelope;
+    std::optional<model::Envelope> was;
+    if (drawn)
+        if (const model::Envelope* volume = volumeOf(*s, *take, envelope)) was = *volume;
+    const bool fixed =
+        was && (!was->active || std::ranges::any_of(s->autoItems, [&](const auto& e) {
+            return e.value->envelope == envelope;
+        }));
+    // While someone holds them, the first change copies all items of the project.
+    s.reset();
     t.modify<model::Item>(id, [&](model::Item& x) {
         x.fadeIn = own(in);
         x.fadeOut = own(off);
     });
-    if (within.empty() || !item.activeTake || to <= from) return true;
-
-    Id envelope;
-    const model::Envelope* const was = volumeOf(s, *item.activeTake, envelope);
-    if (was && (!was->active || std::ranges::any_of(s.autoItems, [&](const auto& e) {
-            return e.value->envelope == envelope;
-        })))
-        return false;
+    if (!drawn) return true;
+    if (fixed) return false;
     // Where the envelope is drawn anew: from the first sample that one of them changes to the last.
     std::int64_t first = to, last = from;
     for (const LaidFade* fade : within) {
@@ -136,7 +143,7 @@ bool layFades(model::EditTxn& t, Id id, const std::vector<LaidFade>& fades, doub
     // The points that are there have places of their own, between samples as well.
     std::vector<EnvPoint> before, after;
     const auto placed = [&](const EnvPoint& p) {
-        return double(time::samplesAt(s.timeMap->secondsAt(span.startBeat + p.pos), rate));
+        return double(time::samplesAt(map->secondsAt(span.startBeat + p.pos), rate));
     };
     std::vector<EnvPoint> there;  // by sample
     if (was)
@@ -160,7 +167,7 @@ bool layFades(model::EditTxn& t, Id id, const std::vector<LaidFade>& fades, doub
     if (last > ends.back()) ends.push_back(last);
     std::vector<EnvPoint> points = std::move(before);
     const auto draw = [&](std::int64_t sample) {
-        const double pos = s.timeMap->beatAt(double(sample) / rate) - span.startBeat;
+        const double pos = map->beatAt(double(sample) / rate) - span.startBeat;
         points.push_back({std::max(pos, 0.), dbOf(gain(sample)), model::PointShape::Linear, 0});
     };
     // (What bends into the first of them goes on to it by steps of its own.)
@@ -181,7 +188,7 @@ bool layFades(model::EditTxn& t, Id id, const std::vector<LaidFade>& fades, doub
                                   [&](model::Envelope& e) { e.points = std::move(points); });
     } else {
         model::Envelope e;
-        e.target = {*item.activeTake, "volume"};
+        e.target = {*take, "volume"};
         e.points = std::move(points);
         t.create(std::move(e));
     }
