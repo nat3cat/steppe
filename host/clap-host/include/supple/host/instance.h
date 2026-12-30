@@ -513,6 +513,8 @@ class Instance {
                                                  std::shared_ptr<BridgeProcess> bridge);
     // Deactivates and activates again as it was, for a plug-in that asked.
     void restart();
+    // It has been activated, with this latency.
+    void cameBack(std::uint32_t latency);
     PluginLog& collectedLog();
     bool faulted() const noexcept SUPPLE_RT { return processFault() != ProcessFault::None; }
 

@@ -22,7 +22,7 @@ namespace supple::host::bridge {
 // Raised with any change to a message, to the shared memory or to what either means. A bridge
 // runs only with the host it was built with; Subscribe, which every version starts with and
 // which never changes, tells the two apart.
-inline constexpr std::uint32_t kVersion = 38;
+inline constexpr std::uint32_t kVersion = 39;
 
 inline constexpr std::uint32_t kMaxChannels = 64;  // of the main input, main output and key
 // A plug-in's further auxiliary output channels go to scratch in the bridge.
@@ -212,9 +212,13 @@ struct Destroy : Nothing {
 struct Delays {
     std::uint32_t latency = 0, tail = 0;
     bool reportsTail = false;
+    // Instance::activations() and activeLatency() in the bridge, which restarts it by itself.
+    std::uint32_t activations = 0, activeLatency = 0;
     bool operator==(const Delays&) const = default;
 };
-inline auto fields(Wire, Delays& m) { return std::tie(m.latency, m.tail, m.reportsTail); }
+inline auto fields(Wire, Delays& m) {
+    return std::tie(m.latency, m.tail, m.reportsTail, m.activations, m.activeLatency);
+}
 struct Latency : Nothing {
     static constexpr Op kOp = Op::Latency;
     using Reply = Delays;

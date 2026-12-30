@@ -111,6 +111,7 @@ Status RemoteInstance::activate(const Activation& how) {
         ports_ = std::move(*settled);
         if (asAsked) {
             if (const auto delays = ask(msg::Latency{})) take(*delays);
+            returned_.reset();  // this one the host knows of
             return okStatus();
         }
         deactivate();
@@ -194,6 +195,8 @@ void RemoteInstance::take(const msg::Delays& delays) {
     latency_ = delays.latency;
     tail_ = delays.tail;
     reportsTail_ = delays.reportsTail;
+    if (std::exchange(activations_, delays.activations) != delays.activations)
+        returned_ = delays.activeLatency;
 }
 
 // --- parameters, documents and state --------------------------------------------------------

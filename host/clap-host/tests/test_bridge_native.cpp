@@ -404,6 +404,37 @@ TEST_CASE("native bridge deadlines kill a hung audio worker and return silence")
     CHECK(remote->processBlock(audio.block()) == Instance::ProcessResult::Late);
     CHECK(audio.silent());
 }
+TEST_CASE("a plug-in that restarts is known by its new latency, in a bridge too") {
+    setBridgeExecutable(BRIDGE_PATH);
+    bool inBridge = false;
+    SUBCASE("in this process") {}
+    SUBCASE("in a bridge") { inBridge = true; }
+    const auto made = requireValue(Instance::create(
+        nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.gain"), {}, inBridge));
+    Instance& p = *made;
+    activateAndStart(p);
+    CHECK(p.activeLatency() == 0);
+    const auto activations = p.activations();
+    REQUIRE(p.setParam(1, 1));  // its latency, for which it asks to be restarted
+    Audio audio;
+    REQUIRE(p.process(audio.block()));
+    (void)p.serviceMainThread();
+    CHECK(p.activeLatency() == 0);
+    CHECK(p.activations() == activations);
+    p.stopProcessing();
+    (void)p.serviceMainThread();
+    REQUIRE(p.latency() == 64);
+    CHECK(p.activeLatency() == 64);
+    CHECK(p.activations() == activations + 1);
+    (void)p.serviceMainThread();
+    CHECK(p.activations() == activations + 1);
+    p.deactivate();
+    REQUIRE(p.activate(48000, 1, 64));
+    (void)p.serviceMainThread();
+    CHECK(p.activeLatency() == 64);
+    CHECK(p.activations() == activations + 2);
+    p.deactivate();
+}
 TEST_CASE("a bridged instance's own call deadline outlasts a stall the process-wide one fails") {
     // An instance's own deadline replaces the process-wide one. The bridge
     // stops for 1.5 s, three times the process-wide deadline here and far

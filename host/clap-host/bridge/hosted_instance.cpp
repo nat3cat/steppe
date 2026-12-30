@@ -26,7 +26,8 @@ PluginPorts HostedInstance::ports() const {
 }
 
 msg::Delays HostedInstance::delays() const {
-    return {instance_->latency(), instance_->tail(), instance_->reportsTail()};
+    return {instance_->latency(), instance_->tail(), instance_->reportsTail(),
+            instance_->activations(), instance_->activeLatency()};
 }
 
 Result<PluginPorts> HostedInstance::activate(const msg::Activate& how, Resource memory) {

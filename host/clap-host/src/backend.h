@@ -109,6 +109,8 @@ class Backend {
     bool restartPending() const SUPPLE_RT { return restart_.load(std::memory_order_acquire); }
     // The same, taken by the caller, who then does it.
     virtual bool takeRestart() { return restart_.exchange(false); }
+    // The latency it has if it was restarted other than by takeRestart() since this was asked last.
+    virtual std::optional<std::uint32_t> takeReturn() { return {}; }
     // The plug-in is not called again: forget what it asked for.
     virtual void dropRequests() { restart_ = false; }
     virtual Instance::Notifications takeNotifications() = 0;

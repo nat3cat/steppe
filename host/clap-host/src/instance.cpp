@@ -273,13 +273,17 @@ Status Instance::activate(double sampleRate, std::uint32_t minFrames, std::uint3
     if (!status) return status;
     monoIn_.assign(ports_.in == 1 ? maxFrames : 0, 0.0f);
     active_ = true;
-    activeLatency_.store(backend_->latency(), std::memory_order_release);
-    activations_.fetch_add(1, std::memory_order_release);
+    cameBack(backend_->latency());
     sampleRate_ = sampleRate;
     minFrames_ = minFrames;
     maxFrames_ = maxFrames;
     diagctx::announceState(cell_.id(), diagctx::InstanceState::Active);
     return okStatus();
+}
+
+void Instance::cameBack(std::uint32_t latency) {
+    activeLatency_.store(latency, std::memory_order_release);
+    activations_.fetch_add(1, std::memory_order_release);
 }
 
 void Instance::deactivate() {
@@ -627,6 +631,7 @@ bool Instance::serviceMainThread() {
         return true;
     }
     bool did = backend_->service();
+    if (const auto latency = backend_->takeReturn()) cameBack(*latency);
     if (!active_) {
         (void)backend_->takeRestart();  // the next activation is one
     } else if (!processing_ && backend_->restartPending()) {

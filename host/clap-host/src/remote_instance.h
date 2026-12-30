@@ -65,6 +65,7 @@ class RemoteInstance final : public Backend {
     bool service() override;
     // The bridge restarts the plug-in itself. restartPending() is as of the last service().
     bool takeRestart() override { return false; }
+    std::optional<std::uint32_t> takeReturn() override { return std::exchange(returned_, {}); }
     Instance::Notifications takeNotifications() override { return std::exchange(notes_, {}); }
     Instance::IdleOutputs takeIdleOutputs() override;
     std::uint64_t restsFor() const SUPPLE_RT override {
@@ -203,7 +204,8 @@ class RemoteInstance final : public Backend {
     std::int64_t lateSince_ = 0;            // steady ns of the first of consecutive late calls
     std::int64_t lateFailNs_ = 50'000'000;  // consecutive late calls fail it after this
     bool spun_ = false;                     // the last answer came while spinning, before a wait
-    std::uint32_t latency_ = 0, tail_ = 0;
+    std::uint32_t latency_ = 0, tail_ = 0, activations_ = 0;
+    std::optional<std::uint32_t> returned_;  // takeReturn()
     bool reportsTail_ = false;
     // Control servicing publishes this flag while audio checks for idle work.
     std::atomic<bool> needsAudioFlush_{false};
