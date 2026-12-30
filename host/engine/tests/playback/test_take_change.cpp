@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "playback/playback_fixture.h"
 #include "playback/playing_rig.h"
 #include "supple/host/instance.h"
 #include "supple/test/result.h"
@@ -204,6 +205,52 @@ TEST_CASE("a take goes on through its late effects as one of them comes, goes or
             CHECK(way.beside < edit.within);
             const Heard then = heard(out, kEnd - 100, kEnd, times(edit.to), times(edit.to));
             CHECK(then.beside < 1e-3);
+        }
+}
+
+TEST_CASE("an edit elsewhere while a take's effect starts again changes nothing of the take" *
+          doctest::description("rt")) {
+    // The next plan can come before the effect that starts again has played its first block. A gain
+    // behind it and one in front go on.
+    for (const char* letters : {"B", "GB", "BG", "GBA"})
+        for (const EngineOptions& options : kExecutors) {
+            INFO(std::string(letters)
+                 << ", anticipative " << options.anticipative << ", workers " << options.workers);
+            const auto played = [&](int edits) {
+                TakeRig f;
+                f.run("track.add", "{}");
+                f.add("tr_1", 0);
+                f.chain(letters);
+                f.play(options);
+                f.to(kEdit);
+                // (The renderer is as far ahead whenever it is given a plan.)
+                const auto wait = [&] {
+                    f.settle();
+                    engine_fixture::settle(*f.app->engine());
+                };
+                wait();
+                f.run("fx.restart", json::Value::object({{"fx", f.effects.at('B').str()}}));
+                for (int i = 0; i < 6; ++i) {
+                    wait();
+                    f.app->tick();
+                    wait();
+                    if (i < edits) {
+                        f.run("track.add", "{}");
+                        wait();
+                    }
+                    f.to((f.backend.cycles() + 1) * kBlock);
+                }
+                f.to(kEdit + kSecond / 4);
+                return f.stop();
+            };
+            const auto alone = played(0);
+            for (const int edits : {1, 6}) {
+                const auto beside = played(edits);
+                REQUIRE(beside.size() == alone.size());
+                CHECK(std::mismatch(beside.begin(), beside.end(), alone.begin()).first -
+                          beside.begin() ==
+                      std::ptrdiff_t(alone.size()));
+            }
         }
 }
 

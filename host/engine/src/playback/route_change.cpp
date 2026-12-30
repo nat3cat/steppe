@@ -376,6 +376,14 @@ std::size_t playedIn(const std::vector<Stage>& chain, std::size_t first, std::si
     return kNone;
 }
 
+// Whether the unit at `at` has played at all: a plan can go before its first block, and what was
+// new in it is new in the next one too.
+bool hasPlayed(const std::vector<Stage>& was, std::size_t at) SUPPLE_RT {
+    for (std::size_t k = at; k < unitEnd(was, at); ++k)
+        if (was[k].lacks == 0 || was[k].enters != Stage::Enters::First) return true;
+    return false;
+}
+
 // Whether a unit is the same as before, and has what it hears as long.
 bool sameUnit(const std::vector<Stage>& chain, std::size_t first, std::size_t end,
               const std::vector<Stage>& was, std::size_t at) SUPPLE_RT {
@@ -443,7 +451,7 @@ void carryTakeChain(TakeChain& tc, const TakeChain& otc, bool moved, double rate
     for (std::size_t first = 0, end = 0; first < chain.size(); first = end) {
         end = unitEnd(chain, first);
         const std::size_t at = playedIn(chain, first, end, was);
-        if (at == kNone) {
+        if (at == kNone || !hasPlayed(was, at)) {
             otherwise = true;
             continue;
         }
