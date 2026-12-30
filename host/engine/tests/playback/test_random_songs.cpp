@@ -323,13 +323,15 @@ Heard Player::play(const How& how) const {
     };
     // What each track was told in this epoch, and before it what it was told last, from where it
     // was told it. Without the epoch's `course`, as all of it stands. (One that nobody sent back to
-    // the arrangement and that is there from the epoch's first frame, as a track that is disarmed
-    // in a stop is, has nothing to fade from.)
+    // the arrangement and that is there from the epoch's first frame, or before it as the track is
+    // late, as one that is disarmed in a stop is, has nothing to fade from.)
+    std::size_t given = 0;  // the actions so far
     const auto sentBack = [&](Id track) {
-        return std::ranges::any_of(song.actions, [&](const Action& a) {
-            return a.what == Action::Do::Launch && a.launch.track == track &&
-                   a.launch.action == LaunchLogEntry::Action::Arrangement;
-        });
+        for (std::size_t i = given; i-- > 0;)
+            if (const Action& a = song.actions[i];
+                a.what == Action::Do::Launch && a.launch.track == track)
+                return a.launch.action == LaunchLogEntry::Action::Arrangement;
+        return false;
     };
     // One that an executor had made ahead of what was `left` with a jump is placed again: nobody
     // heard it.
@@ -340,7 +342,7 @@ Heard Player::play(const How& how) const {
         for (auto entry : engine.launchLog()) {
             if (entry.epoch == left.first && entry.runningFrame >= left.second) continue;
             const bool starts = entry.action == LaunchLogEntry::Action::Arrangement &&
-                                entry.runningFrame == 0 && !sentBack(entry.track);
+                                entry.runningFrame <= 0 && !sentBack(entry.track);
             if (!course || starts || entry.epoch != engine.meterClock().epoch) {
                 std::erase_if(out, [&](const auto& e) { return e.track == entry.track; });
                 entry.runningFrame = 0;
@@ -356,6 +358,7 @@ Heard Player::play(const How& how) const {
     bool untouched = false;
     double began = 0;  // where the epoch did, in seconds
     for (std::size_t i = 0; i <= song.actions.size(); ++i) {
+        given = i;
         const bool over = i == song.actions.size();
         const std::int64_t until = over ? total : song.actions[i].at;
         // What comes before it, once the last action is over.
@@ -472,6 +475,7 @@ Heard Player::play(const How& how) const {
             case Action::Do::Key:
                 break;
         }
+        given = i + 1;
         if (!settle()) return fail("the renderer took no plan");
         if (how.smooth && action.what != Action::Do::Key) {
             const auto now = engine.transport();
