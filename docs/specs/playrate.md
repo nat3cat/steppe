@@ -162,7 +162,8 @@ converted once at the plan's sample rate (`MediaCache`), in memory or [on the di
   - A print of one item in a row sounds as the item did there: the ones beside it aren't rendered, but still have their say
     (`OfflineSettings::leftOut`). And they sound as before, because the file says what it is a print of
     (`MediaSource::prints`): what lies there for them is the audio that was printed, cut where the print is cut, and with
-    the phase that it was stretched in. That ends when the print gets another speed, a pitch or a warp.
+    the phase that it was stretched in. At another sample rate it lies on the frames that it would have fallen on there,
+    not on those of the print. That ends when the print gets another speed, a pitch or a warp.
 - **A resampled file that comes to its end, or begins, where an item of another file lies directly against it hears that
   one there**, and not the silence around the file. Otherwise its last frame, which may lie half way behind the last one
   of the file, would be low or silent: a recording that is cut into files plays on without a gap at any rate. This needs

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <tuple>
 #include <utility>
 
@@ -20,6 +21,9 @@ namespace {
 constexpr std::int64_t kMostRest = 4;
 // The most frames that are stretched before what is heard, an hour and a half at 48 kHz.
 constexpr double kMostBefore = static_cast<double>(std::int64_t{1} << 28);
+// Frames by which printsOf() says a part to be later than it is, for each one that rounding put it
+// on.
+constexpr double kHalfWentUp = 1e-5;
 // Further than anything hears across the end of an item (meetingOf).
 constexpr std::int64_t kHeardOfPasses = 8192;
 
@@ -66,6 +70,16 @@ std::int64_t framesOf(const model::MediaSource& media, const model::Take& take, 
 // `last`, though really only up to `end`, less than one after the file.
 bool lacksFrame(std::int64_t frames, std::int64_t last, double end) {
     return last == frames + 1 && end - static_cast<double>(frames) < 1 - 1e-6;
+}
+
+// By how much of a frame of the print a part of it began late there, without what printsOf() adds
+// to tell which way a half was rounded: at another rate it is none.
+double lateIn(const model::PrintedAudio& part, double rate) {
+    const double late = (part.start - part.from) * rate;
+    if (!part.stretchMarkers.empty()) return late;
+    const double at = part.startOffset / part.playrate * rate + late,
+                 off = at - std::floor(at) - .5;
+    return std::abs(off) < 2 * kHalfWentUp ? late - off : late;
 }
 
 // Whether what fades has faded there for at least a frame.
@@ -183,6 +197,7 @@ void SplicedTakes::meetFiles() {
         return out;
     };
     for (Laid& laid : laid_) {
+        laid.touches = beside(begins, laid, laid.end) || beside(ends, laid, laid.begin);
         if (!laid.after)
             if (const auto next = beside(begins, laid, laid.end);
                 next && playsLast(laid) && playsFirst(laid_[*next]) &&
@@ -305,12 +320,17 @@ void SplicedTakes::layPrinted(const model::Item& item, const Laid& own,
     const auto& media = *s_.media.find(*s_.takes.find(own.take)->source);
     const std::int64_t frames = framesOf(media, *s_.takes.find(own.take), rate_);
     if (frames <= 0) return;
+    const double left = static_cast<double>(media.frames) / media.sampleRate -
+                        s_.takes.find(own.take)->startOffset - own.seconds;
+    const bool elsewhere = media.sampleRate != rate_;
+    // (A print keeps the loop of its item, which it has all the passes of.)
+    const bool loops = item.loop && !(elsewhere && left * media.sampleRate > -1 - 1e-6);
     // Of an item that loops only the passes near its ends: what is beside it hears no further.
     const std::int64_t near = std::max(2 * frames, kHeardOfPasses);
     std::vector<std::int64_t> passes;  // the frame of the song each begins at
     std::int64_t pass = own.begin - own.first;
-    if (item.loop) pass = own.begin - modulo(own.first, frames);
-    for (; pass < own.end && (passes.empty() || item.loop); pass += frames) {
+    if (loops) pass = own.begin - modulo(own.first, frames);
+    for (; pass < own.end && (passes.empty() || loops); pass += frames) {
         if (pass > own.begin + near && pass < own.end - near)
             pass += (own.end - near - pass) / frames * frames;
         passes.push_back(pass);
@@ -318,13 +338,36 @@ void SplicedTakes::layPrinted(const model::Item& item, const Laid& own,
     // At another rate than its own the item and its file, which lasts whole frames of that one, may
     // end on different frames, and so may one that was moved. What is behind the item still goes on
     // from what was printed.
-    const double left = static_cast<double>(media.frames) / media.sampleRate -
-                        s_.takes.find(own.take)->startOffset - own.seconds;
-    const bool endsWithFile = own.lacks || (!item.loop && media.sampleRate != rate_ &&
-                                            std::abs(left) * media.sampleRate < 1 + 1e-6);
+    const bool endsWithFile =
+        own.lacks || (!loops && elsewhere && std::abs(left) * media.sampleRate < 1 + 1e-6);
+    // What was printed began and ended between two frames, and was rounded at the print's rate. At
+    // another one it falls on the frames that it would have fallen on there: beside the item, that
+    // is, and not inside of its file. `began`: when the file begins, had it not been rounded.
+    const bool placed = elsewhere && !loops;
+    const auto startOf = [&](const model::PrintedAudio& part) {
+        return part.start - lateIn(part, media.sampleRate) / media.sampleRate;
+    };
+    const double audioFrom =
+        model::itemSpan(s_, item).startSec - s_.takes.find(own.take)->startOffset;
+    double began = std::numeric_limits<double>::infinity();
+    if (placed) {
+        for (const model::PrintedAudio& part : media.prints)
+            if (part.start * media.sampleRate < .5)
+                began = std::min(began, startOf(part));  // the item's own start was this one
+        began = std::isfinite(began)
+                    ? audioFrom - began
+                    : static_cast<double>(time::samplesAt(audioFrom, media.sampleRate)) /
+                          media.sampleRate;
+    }
     for (const model::PrintedAudio& printed : media.prints) {
-        const std::int64_t starts = std::llround(printed.start * rate_),
-                           ends = std::llround(printed.end * rate_);
+        const double from = placed ? began + startOf(printed) : 0;
+        const std::int64_t starts = placed ? time::samplesAt(from, rate_) - passes.front()
+                                           : std::llround(printed.start * rate_),
+                           ends = placed
+                                      ? time::samplesAt(from + printed.to - printed.from, rate_) -
+                                            passes.front()
+                                      : std::llround(printed.end * rate_);
+        if (ends <= starts) continue;
         // (Of a print of many items, one that was split plays a few.)
         if (std::ranges::none_of(passes, [&](std::int64_t at) {
                 return at + starts < own.end && at + ends > own.begin;
@@ -339,7 +382,8 @@ void SplicedTakes::layPrinted(const model::Item& item, const Laid& own,
         take.pitchMode = printed.pitchMode;
         take.stretchMarkers = printed.stretchMarkers;
         const auto whole = std::make_shared<const model::Take>(std::move(take));
-        const double late = (printed.start - printed.from) * rate_;
+        const double late = placed ? static_cast<double>(passes.front() + starts) - from * rate_
+                                   : (printed.start - printed.from) * rate_;
         const bool last = endsWithFile && std::abs(printed.end * media.sampleRate -
                                                    static_cast<double>(media.frames)) < .5;
         for (const std::int64_t at : passes) {
@@ -358,7 +402,9 @@ void SplicedTakes::layPrinted(const model::Item& item, const Laid& own,
                 model::rebaseAudioTake(rest, after);
                 laid.part = std::make_shared<const model::Take>(std::move(rest));
             }
-            laid.first = firstFrameBehind(*whole, late, rate_) + in;
+            laid.first =
+                (placed ? firstFrame(*whole, from, rate_) : firstFrameBehind(*whole, late, rate_)) +
+                in;
             laid.late = in > 0 ? 0 : late;
             laid.seconds = printed.to - printed.from - after;
             if (stops > laid.end)
@@ -395,8 +441,8 @@ std::vector<model::PrintedAudio> SplicedTakes::printsOf(const std::vector<model:
             // leave.)
             double late = laid.late;
             if (!model::activeWarp(take))
-                late +=
-                    1e-5 * static_cast<double>(laid.first - firstFrameBehind(take, late, rate_));
+                late += kHalfWentUp *
+                        static_cast<double>(laid.first - firstFrameBehind(take, late, rate_));
             part.from = part.start - late / rate_;
             part.to = part.from + laid.seconds;
             part.source = *take.source;
@@ -639,7 +685,7 @@ std::vector<SplicedTakes::Printed> SplicedTakes::printedIn(model::Id take) const
             part.loops = wholePass(s_, *laid.part, rate_) > 0;
         }
         part.unrolled = model::activeWarp(*laid.part) ||
-                        (part.round && !part.loops && (laid.before || laid.after));
+                        (part.round && !part.loops && (laid.before || laid.after || laid.touches));
         part.lacks = laid.lacks;
         part.at = i;
         out.push_back(std::move(part));

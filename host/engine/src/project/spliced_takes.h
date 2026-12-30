@@ -141,8 +141,9 @@ class SplicedTakes {
         std::optional<double> round;      // PrintedAudio's
         std::optional<std::size_t> before, after;   // those it meets of the same audio
         std::optional<std::size_t> previous, next;  // of other audio, if there are none of that
-        bool plain = false;  // plays its file frame for frame: not for itself
-        bool lacks = false;  // and has one frame less than its item, whose length is rounded
+        bool plain = false;    // plays its file frame for frame: not for itself
+        bool touches = false;  // something lies directly against it, which a converter reads into
+        bool lacks = false;    // and has one frame less than its item, whose length is rounded
     };
     // What an item or a clip plays, one piece after the other.
     struct Played {

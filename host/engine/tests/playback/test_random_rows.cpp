@@ -837,6 +837,51 @@ std::string printsAsHeard(const Song& song) {
     return {};
 }
 
+// At other rates than the one it was printed at.
+std::string printsForOtherRates(const Song& song) {
+    Song s = song;
+    s.master = 1;
+    s.launches.clear();
+    // (Whether what is stretched goes round, from one item to the next too, is told to a frame.
+    // Where that is another length, those beside a print keep the phase that it was printed with.)
+    for (std::size_t i = 0; i < s.rows.size(); ++i) {
+        const Sound& x = s.rows[i].sound;
+        const auto again = [&](const Row& r) { return r.sound.keep && r.sound.file == x.file; };
+        if (x.keep &&
+            (x.loop || std::any_of(s.rows.begin() + std::ptrdiff_t(i) + 1, s.rows.end(), again)))
+            return {};
+    }
+    Project p;
+    lay(p, s);
+    const auto items = heardItems(p.app->head());
+    if (items.empty()) return {};
+    const model::Id chosen = items[std::size_t(s.chosen) % items.size()];
+    const auto now = p.app->head();
+    const auto span = model::itemSpan(now, *now.items.find(chosen));
+    const double end = lasts(s);
+    std::vector<std::pair<double, Heard>> before;
+    for (const double rate : {44100., 48000., 96000., s.device}) {
+        if (rate == s.rate) continue;
+        setRate(p, rate);
+        before.emplace_back(rate, heard(p, 0, end));
+        if (!before.back().second.error.empty()) return "rendering: " + before.back().second.error;
+    }
+    setRate(p, s.rate);
+    if (const Printing done = print(p, chosen, s.way % 3); !done.done) return done.wrong;
+    for (const auto& [rate, was] : before) {
+        setRate(p, rate);
+        const Heard is = heard(p, 0, end);
+        if (!is.error.empty()) return "rendering the print: " + is.error;
+        for (const auto& [from, to] :
+             {std::pair{std::int64_t{0}, time::samplesAt(span.startSec, rate)},
+              std::pair{time::samplesAt(span.endSec, rate), std::int64_t(std::ssize(was.audio))}})
+            if (auto e = apart(is.audio, was.audio, from, to, 0); !e.empty())
+                return (from == 0 ? "before it at " : "behind it at ") + std::to_string(int(rate)) +
+                       " Hz: " + e;
+    }
+    return {};
+}
+
 // Under a playrate, whose converters read on from one item into the next.
 std::string printsUnderPlayrate(const Song& song) {
     if (song.master == 1) return {};
@@ -991,6 +1036,7 @@ const std::vector<std::pair<std::string, Check>> kChecks = {
     {"plays as rendered", playsAsRendered},
     {"commits as heard", commitsAsHeard},
     {"prints as heard", printsAsHeard},
+    {"prints for other rates", printsForOtherRates},
     {"prints under a playrate", printsUnderPlayrate},
     {"edits beside prints", editsBesidePrints},
     {"splits as heard", splitsAsHeard}};
@@ -1254,6 +1300,17 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
           .master = .75,
           .way = 61,
           .rate = 88200}},
+        // Longer than another that goes round the same file, whose audio stands for what was
+        // printed.
+        {"prints under a playrate",
+         {.rows = {{.sound = {.file = 4, .speed = 1.6, .keep = true, .loop = true},
+                    .length = 1,
+                    .splits = {.5}},
+                   row(2.125, {.file = 4, .speed = 1.6, .keep = true, .loop = true}, .25),
+                   row(.35, {.file = 2, .speed = .918})},
+          .master = 1.3,
+          .chosen = 1,
+          .way = 88}},
         // Given back as it was recorded, and split: at each turn of the loop its first frame.
         {"splits",
          {.rows = {row(2.25, {.speed = .8, .keep = true, .loop = true})},
@@ -1261,6 +1318,17 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
           .master = 1.25,
           .keep = true,
           .part = .66675011916516191}},
+        // Printed at one rate and played at others: behind another part of its item, before one,
+        // and
+        // as an item that keeps its loop.
+        {"prints for other rates",
+         {.rows =
+              {{.sound = {.file = 6, .speed = .8}, .length = 1, .splits = {.94085291176747743}}},
+          .chosen = 1}},
+        {"prints for other rates",
+         {.rows = {{.sound = {.file = 0, .speed = .8, .loop = true},
+                    .length = .062333333333333338,
+                    .splits = {.28763198653039596}}}}},
         // A loop of a file that is played so slowly that its seam is heard for longer.
         {"commits",
          {.clips = {{.sound = {.file = 3, .speed = .5, .loop = true},
