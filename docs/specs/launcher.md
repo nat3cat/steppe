@@ -236,6 +236,8 @@ two executors would go on from different states and the log would name launches 
 - **Each executor takes back its own.** A node keeps a record of what each launch changed (`LaunchUndo`, 16 of
   them). On leaving the epoch the executor undoes the unheard ones, newest first. An early half undoes only
   what an early half set, since a launch that was heard may have switched after it.
+  A node that the renderer handed to the callback in an epoch that is over by the time the callback takes it is
+  undone there.
 - **The renderer waits for the verdict** before it takes back. It never renders past a launch it hasn't
   switched: it holds, and the callback's next cycle, which publishes the end, wakes it.
 - **What was taken back is placed again**, in its own slot, unless a newer launch replaced it: the track's
@@ -264,7 +266,8 @@ never folds at the loop. Under a playrate only the song frame measures musical t
 **Replaying a whole log offline equals what was played, bit for bit.** Everything that changes what a track
 plays must therefore be logged: also a return caused by a plan, and a track that changes between live and
 rendered while stopped. (Such a track starts again on the arrangement: the renderer can't take a player from a
-node the callback still runs.)
+node the callback still runs. It is there from the first frame, where a replay that starts from what the track
+did before fades to it.)
 
 A ring holds 1,024 entries. A full one drops the entry and counts it. After a lost return the main thread logs
 the return where it guesses it; after a lost launch the log is incomplete for the rest of the engine's life,

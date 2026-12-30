@@ -1633,6 +1633,50 @@ TEST_CASE("a scene that a seek takes back before it was heard is placed again to
     }
 }
 
+TEST_CASE("a launch that a seek takes back stays taken back on a track that is armed beside it" *
+          doctest::description("rt")) {
+    // Rendered ahead at its frame and not heard yet, as the track is armed: the renderer hands its
+    // node to the callback, which takes it only in the epoch the seek begins. What it was launched
+    // with is no more heard there than on a track the renderer keeps. In either order: armed after
+    // the seek, the renderer has taken it back itself.
+    for (const bool seekFirst : {false, true}) {
+        CAPTURE(seekFirst);
+        Project p;
+        twoAudioClips(p);
+        const model::Session before = p.app->head();
+        p.run("track.set",
+              R"({"track": "tr_1", "armed": true, "record_midi": "*", "monitor": "on"})");
+        const model::Session after = p.app->head();
+        Manual e(before, p.app->projectDir(), EngineOptions{.workers = 0}, 32, 48000 * 8);
+        e.engine.play();
+        e.run(100);
+        const std::int64_t unheard = e.place(request("tr_1", "cl_1"), model::LaunchQuantize::None);
+        e.run(e.done + 100);
+        e.settle();
+        CHECK(EngineTestAccess::playedStream(e.engine) < unheard);
+        CHECK(e.node() == "clip cl_1");
+        if (seekFirst) e.engine.seek(3);
+        REQUIRE(e.engine.load(after, p.app->projectDir()));
+        e.settle();
+        REQUIRE(tr1Live(e.engine));
+        CHECK(e.node() == (seekFirst ? "arrangement" : "clip cl_1"));
+        if (!seekFirst) e.engine.seek(3);
+        e.run(e.done + 1);
+        CHECK(e.node() == "arrangement");
+        for (int k = 0; k < 40; ++k) {
+            e.engine.service();
+            e.run(e.done + 30);
+        }
+        e.engine.service();
+        const auto log = e.engine.launchLog();
+        INFO("log:" << describe(log));
+        REQUIRE(log.size() == 1);  // placed again
+        CHECK(log[0].anchorSample >= 48000 * 3);
+        CHECK(e.node() == "clip cl_1");
+        e.engine.stop();
+    }
+}
+
 TEST_CASE("a launch that no attempt could place says so, and names its frame once it has one" *
           doctest::description("rt")) {
     // The main thread stands still before each attempt is decided, for longer than the frame it

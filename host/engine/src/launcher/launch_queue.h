@@ -222,6 +222,10 @@ class LaunchQueue {
     // device. Absent while the callback is still in it, or once its entry was
     // reused (kHeardEnds epochs on). Any thread.
     std::optional<std::int64_t> heardEnd(std::uint64_t epoch) const SUPPLE_RT;
+    // The callback, in `entered`, taking over the live nodes of `p`, which the renderer handed on
+    // in an epoch that has been left since: what it had switched there and the listener did not
+    // hear is taken back, as the renderer does with the nodes it keeps.
+    void takeBackJoined(Plan& p, std::uint64_t entered) SUPPLE_RT;
     std::uint64_t entered() const SUPPLE_RT {  // the newest epoch the callback entered
         return entered_.load(std::memory_order_acquire);
     }
@@ -417,6 +421,7 @@ class LaunchQueue {
     void leaveSlots(ExecutorMask mine, const Plan* plan, std::uint64_t left, std::int64_t end,
                     bool judge = false, std::uint64_t entered = 0) SUPPLE_RT;
     void takeBackNodes(Plan& p, NodeClass cls, std::uint64_t epoch, std::int64_t end) SUPPLE_RT;
+    void takeBackNode(Plan& p, Node& n, std::uint64_t epoch, std::int64_t end) SUPPLE_RT;
     // The applied slots of the epochs [left, entered) are left by `mine`.
     void markLeft(ExecutorMask mine, std::uint64_t left, std::uint64_t entered) SUPPLE_RT;
     void ackReturn(Side side, const Node& n, std::uint64_t epoch, std::int64_t stream,

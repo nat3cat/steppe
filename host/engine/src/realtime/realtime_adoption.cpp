@@ -336,6 +336,7 @@ detail::Plan* Engine::Impl::adoptSwap(ExecutorState& x, detail::Plan* next,
         }
     }
     if (next && args.handsOff()) next->handContinuable = next->liveCarried = continuable;
+    if (next && args.executor == Executor::Live) shared_.launch.takeBackJoined(*next, args.epoch);
     // (b) Its rack modules, then its share of the instances.
     detail::adoptRackModules(previous ? &ownModules(*previous, cls) : nullptr,
                              next ? &ownModules(*next, cls) : nullptr, &x.processing_);

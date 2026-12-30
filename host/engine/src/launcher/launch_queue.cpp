@@ -619,31 +619,43 @@ void LaunchQueue::leaveSlots(ExecutorMask mine, const Plan* plan, std::uint64_t 
 
 void LaunchQueue::takeBackNodes(Plan& p, NodeClass cls, std::uint64_t epoch,
                                 std::int64_t end) SUPPLE_RT {
+    for (Node& n : p.nodes)
+        if (inClass(cls, n.live)) takeBackNode(p, n, epoch, end);
+}
+
+void LaunchQueue::takeBackJoined(Plan& p, std::uint64_t entered) SUPPLE_RT {
     for (Node& n : p.nodes) {
-        if (!inClass(cls, n.live) || !n.launchUndos || n.launchUndos->count == 0) continue;
-        // Each record is judged once, here: by its slot's verdict, or, applied
-        // as a relocation in this epoch, by its frame against the end. A slot
-        // reused since was spent heard (it is free again only once its switch is
-        // known heard), so its record stays, whatever the end says.
-        for (std::size_t i = 0; i < n.launchUndos->count; ++i) {
-            LaunchUndo& u = n.launchUndos->records[i];
-            if (u.epoch != epoch) continue;
-            const LaunchSlot* slot = u.slot >= 0 && std::size_t(u.slot) < kSlots
-                                         ? &(*slots_)[std::size_t(u.slot)]
-                                         : nullptr;
-            if (u.relocated || !slot)
-                u.undo = u.key >= end;
-            else if (LaunchSlot::generation(slot->state.load(std::memory_order_acquire)) !=
-                     u.generation)
-                u.undo = false;
-            else
-                u.undo = !slotHeard(*slot, &p, end);
-        }
-        bool inexact = false;
-        if (takeBackLaunches(n, epoch, end, &inexact) && inexact) {
-            faults.undoLost.fetch_add(1, std::memory_order_relaxed);
-            notifyMain();
-        }
+        if (!n.live || !n.launchUndos || n.launchUndos->count == 0) continue;
+        // (The renderer applies nothing in an epoch while its leave of the one before is pending,
+        // so all are of one.)
+        const std::uint64_t left = n.launchUndos->records[0].epoch;
+        if (left < entered) takeBackNode(p, n, left, heardEnd(left).value_or(INT64_MIN));
+    }
+}
+
+void LaunchQueue::takeBackNode(Plan& p, Node& n, std::uint64_t epoch, std::int64_t end) SUPPLE_RT {
+    if (!n.launchUndos || n.launchUndos->count == 0) return;
+    // Each record is judged once, here: by its slot's verdict, or, applied
+    // as a relocation in this epoch, by its frame against the end. A slot
+    // reused since was spent heard (it is free again only once its switch is
+    // known heard), so its record stays, whatever the end says.
+    for (std::size_t i = 0; i < n.launchUndos->count; ++i) {
+        LaunchUndo& u = n.launchUndos->records[i];
+        if (u.epoch != epoch) continue;
+        const LaunchSlot* slot =
+            u.slot >= 0 && std::size_t(u.slot) < kSlots ? &(*slots_)[std::size_t(u.slot)] : nullptr;
+        if (u.relocated || !slot)
+            u.undo = u.key >= end;
+        else if (LaunchSlot::generation(slot->state.load(std::memory_order_acquire)) !=
+                 u.generation)
+            u.undo = false;
+        else
+            u.undo = !slotHeard(*slot, &p, end);
+    }
+    bool inexact = false;
+    if (takeBackLaunches(n, epoch, end, &inexact) && inexact) {
+        faults.undoLost.fetch_add(1, std::memory_order_relaxed);
+        notifyMain();
     }
 }
 
