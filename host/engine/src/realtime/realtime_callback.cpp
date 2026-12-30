@@ -392,15 +392,25 @@ void Engine::Impl::callbackCycle(const float* const* in, float* const* out, std:
               {.executor = Executor::Callback,
                .epoch = callback().rtEpoch_,
                .stream = shared_.played.rtStream_.load(std::memory_order_relaxed)});
-    const bool newEpoch = callback().xport_.epoch != callback().rtEpoch_;
+    // Where the song jumps to is the next plan's to say: while that one waits, the song stands
+    // where it is and what it played ends there, and the epoch with the jump waits as well.
+    const bool stands = callback().fadesFirst_;
+    if (stands)
+        frames = std::min(frames, callback().smoother_->endsIn(
+                                      start_.deviceRate_.load(std::memory_order_relaxed)));
+    const bool newEpoch = !stands && callback().xport_.epoch != callback().rtEpoch_;
     if (newEpoch) {
         enterEpoch(cx);
         takeLoop(cx);  // one asked for since that epoch began
     }
-    if (const bool want = wantNow(); want != cx.playing_) {
+    if (const bool want = wantNow() && !stands; want != cx.playing_) {
         // A pause always resets at the epoch boundary. Only starting a
-        // count-in during playback can stop this executor without one.
-        if (!newEpoch && callback().countHold_) {
+        // count-in during playback can stop this executor without one, or a jump that waits.
+        if (stands) {
+            const Cut cut = cutFor(plan, false);
+            if (cut == Cut::RingOn) detail::endSong(*plan, NodeClass::All);
+            relocateOwn(cx, NodeClass::All, cut);
+        } else if (!newEpoch && callback().countHold_) {
             const Cut cut = plan ? cutFor(plan, false) : Cut::Hard;
             if (cut == Cut::RingOn) detail::endSong(*plan, NodeClass::All);
             resetOwned(cx, NodeClass::All, cut);
@@ -422,8 +432,10 @@ void Engine::Impl::callbackCycle(const float* const* in, float* const* out, std:
         silence(out, 0, frames);
         smoothDrop();
     }
-    shared_.played.reportedPos_.store(cx.pos_);
-    shared_.played.reportedPlaying_.store(cx.playing_);
+    if (!stands) {
+        shared_.played.reportedPos_.store(cx.pos_);
+        shared_.played.reportedPlaying_.store(cx.playing_);
+    }
     if (frames == cycle) return;
     // The next queued plan takes over inside this cycle.
     std::array<const float*, model::kMaxDeviceInputs> input{};
@@ -435,14 +447,18 @@ void Engine::Impl::callbackCycle(const float* const* in, float* const* out, std:
 
 detail::Plan* Engine::Impl::nextPlan(std::uint32_t& frames) SUPPLE_RT {
     detail::Plan* plan = exec(Executor::Callback).plan_;
+    const auto epoch = callback().xport_.epoch;
+    const bool jumps = epoch != callback().rtEpoch_;
+    callback().fadesFirst_ = false;
     if (!shared_.rate.rateScheduling_.load(std::memory_order_acquire)) {
         detail::Plan* latest = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
-        const bool waits =
-            latest && (callback().xport_.seekSeq < latest->seekSequence ||
-                       fadesFirst(plan, *latest, callback().xport_.epoch != callback().rtEpoch_));
-        return waits ? plan : latest;
+        if (!latest || callback().xport_.seekSeq < latest->seekSequence) return plan;
+        if (!fadesFirst(plan, *latest, jumps)) return latest;
+        // (In another tempo the song is elsewhere at the same second.)
+        callback().fadesFirst_ = jumps && wantNow() && latest->seekSequence > plan->seekSequence &&
+                                 latest->timeMap != plan->timeMap;
+        return plan;
     }
-    const auto epoch = callback().xport_.epoch;
     bool taken = false;
     for (detail::Plan* candidate = nullptr; shared_.handoff.planHandoffs_.peek(candidate);) {
         if (candidate->handEpoch < epoch) {
@@ -466,7 +482,10 @@ detail::Plan* Engine::Impl::nextPlan(std::uint32_t& frames) SUPPLE_RT {
         if (candidate->rateEnabled && shared_.xport.loop_.request.load(std::memory_order_relaxed) !=
                                           callback().xport_.loopSeq)
             break;
-        if (immediate && fadesFirst(plan, *candidate, epoch != callback().rtEpoch_)) break;
+        if (immediate && fadesFirst(plan, *candidate, jumps)) {
+            callback().fadesFirst_ = jumps && wantNow();
+            break;
+        }
         // Each trajectory is prepared against the preceding queued plan; never
         // skip a ready plan and its source transition.
         shared_.handoff.planHandoffs_.consume();

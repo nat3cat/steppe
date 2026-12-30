@@ -174,9 +174,10 @@ frames after the start as the way there has latency. A loop's wrap and a new pla
 someone plays is never shaped, because they would hear it. So on a channel that carries monitored input as
 well, playback fades where it joins the input: every edge into a strip that input reaches, and that strip's
 own items and clips. A plan that no longer plays that input waits for what ends there, those 3 ms and, where the song
-stopped, the latency of the way to the output. What has begun to fade in when a
-plan changes where that happens goes on where it began (`CutTail::move`), because a plug-in in between still
-holds what has not risen yet.
+stopped, the latency of the way to the output. Where the song jumps with that plan (under a playrate, or in
+another tempo), the jump waits too, and the song stands until then. What has begun to fade in when a plan changes
+where that happens goes on where it began (`CutTail::move`), because a plug-in in between still holds what has
+not risen yet.
 
 **What someone is heard through plays on.** A cut doesn't reset a strip or a rack that monitored input reaches
 (`Node::heard`), because a reset would take the player's notes and the tails of their effects with it. There

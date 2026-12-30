@@ -1107,7 +1107,9 @@ struct Engine::Impl {
         std::uint64_t placed_ = 0;
         std::uint32_t rtOffset_ = 0;  // audio thread: into the front chunk
         bool rtPrimed_ = false;       // audio thread: played a chunk of rtEpoch_
-        bool fadesFirst_ = false;     // audio thread: the next plan waits for a fade (takeHandoffs)
+        // Audio thread: the next plan waits for a fade, and the place it belongs to with it
+        // (nextPlan, takeHandoffs).
+        bool fadesFirst_ = false;
         // Audio thread, non-split (pullAhead): after a miss, the device frames
         // it may still hold silent while the renderer renders a pre-roll's
         // worth again (bounded: the renderer may wait for what it has to be

@@ -625,6 +625,8 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
                   {5., 1., false, Layout::Late::None},
                   {-1., 1.5, false, Layout::Late::None},
                   {2., 1.5, false, Layout::Late::None},
+                  {-1., 1.5, true, Layout::Late::None},
+                  {2., 1.5, true, Layout::Late::None},
                   {-1., 1., false, Layout::Late::Track},
                   {2., 1., false, Layout::Late::Track},
                   {5., 1., false, Layout::Late::Track},
@@ -695,6 +697,38 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
                 const double most = arms.amid ? 1.4 : 1.01;
                 CHECK(double(*std::max_element(x.begin() + mark, x.end())) < most * level);
             }
+}
+
+TEST_CASE("a new tempo that comes as the track that plays is disarmed plays from its own place" *
+          doctest::description("rt")) {
+    // What is heard of the track fades before the plan without its input comes, and until then the
+    // song does not play on where the new tempo has it: the old plan has other bars there.
+    engine_fixture::ProcessTempDir dir("supple-transitions-", true);
+    const fs::path file = dcFile(dir.path, kFile);
+    const auto silence = [](std::int64_t, std::uint32_t) { return 0.0f; };
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+        CAPTURE(options.anticipative);
+        // It plays the bar before the item, which half the tempo puts beyond where the item is now.
+        const model::Session armed =
+            dcSession(file, {.monitor = true, .own = true, .at = 4 * kBeat});
+        model::EditTxn edit(armed, 1);
+        for (const auto& track : armed.tracks)
+            if (track.value->record.armed)
+                edit.modify<model::Track>(track.id, [](model::Track& x) {
+                    x.record.armed = false;
+                    x.record.monitor = model::Monitor::Off;
+                });
+        for (const auto& point : armed.tempo)
+            edit.modify<model::TempoPointObj>(point.id, [](auto& x) { x.bpm = 60; });
+        Rig rig(smoothing(options, true), armed, silence);
+        rig.play();
+        rig.run(3 * kBeat);
+        REQUIRE(rig.engine.loadOnBeats(edit.commit().value(), {}, 0, 0, false));
+        rig.run(kBeat);
+        CHECK(peak(rig.out(0), 0) == 0);
+        rig.run(2 * kBeat);  // (the last beat before it is twice as long)
+        CHECK(peak(rig.out(0), 0) > 0.1);
+    }
 }
 
 TEST_CASE("live monitoring is heard unchanged beside playback that stops and seeks" *
