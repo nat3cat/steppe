@@ -494,6 +494,7 @@ set(_engine_test_sources
   tests/playback/test_item_change.cpp
   tests/playback/test_item_edges.cpp
   tests/playback/test_loop_seam.cpp
+  tests/playback/test_source_key.cpp
   tests/playback/test_meters.cpp
   tests/playback/test_muted_sends.cpp
   tests/playback/test_native_engine.cpp

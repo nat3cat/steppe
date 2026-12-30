@@ -31,6 +31,8 @@ class SplicedTakes {
         std::optional<model::Id> before, after;
     };
     Joins joins(model::Id take) const;
+    // Those of them that a resampled take is heard to go on from and to: what fades isn't.
+    Joins goesOver(model::Id take) const;
     // Of an item whose audio is stretched and goes round, by itself or from one item to the next,
     // or that plays the loop below: how far on from the audio's start it begins, in seconds of it,
     // all passes counted.
@@ -44,6 +46,8 @@ class SplicedTakes {
     // on into the next one.
     static bool goesOnByItsLoop(const model::Session& session, const model::Clip& clip,
                                 double rate);
+    // Whether a clip fades in or out, over a frame at least. No period is then heard to go on.
+    static bool fadesAnywhere(const model::Clip& clip, double rate);
     // Of a clip that repeats and is resampled for it: how many frames before the end of its period
     // the next one is heard. None: there it only hears what the file has there, or a loop of it
     // that goes on.
@@ -74,9 +78,6 @@ class SplicedTakes {
     // The same of one period of a clip.
     static Played playedOnce(const model::Session& session, const model::Clip& clip,
                              const model::Take& take, const Piece& whole, double step, double rate);
-
-    // joins(), but for those that fade there: what fades is not heard to go on.
-    Joins goesOver(model::Id take) const;
 
     void findRounds();
     void findLoops();

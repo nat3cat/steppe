@@ -262,6 +262,10 @@ SplicedTakes::Played SplicedTakes::playedOnce(const model::Session& s, const mod
     return plays;
 }
 
+bool SplicedTakes::fadesAnywhere(const model::Clip& clip, double rate) {
+    return fades(clip.fadeIn, rate) || fades(clip.fadeOut, rate);
+}
+
 bool SplicedTakes::goesOnByItsLoop(const model::Session& s, const model::Clip& clip, double rate) {
     const model::Take* take = clip.activeTake ? s.takes.find(*clip.activeTake) : nullptr;
     const auto* media = take && take->source ? s.media.find(*take->source) : nullptr;
@@ -281,7 +285,7 @@ std::optional<std::int64_t> SplicedTakes::hearsNextPeriod(const model::Session& 
     const double step = 1 / (rate / variantOf(*take).speed() / media->sampleRate);
     const Played plays = playedOnce(s, clip, *take, whole, step, rate);
     if (whole.count <= 0 || plays.length <= 0) return std::nullopt;
-    if (fades(clip.fadeIn, rate) || fades(clip.fadeOut, rate)) return 0;
+    if (fadesAnywhere(clip, rate)) return 0;
     if (goesOnByItsLoop(s, clip, rate)) return std::nullopt;
     return heardOtherwise(plays.at(plays.pieces() - 1).count, step);
 }
@@ -331,8 +335,8 @@ SplicedTakes::Meetings SplicedTakes::of(model::Id id, std::int64_t frames, doubl
     const std::int64_t count = plays.pieces();
     // (A loop that is played whole each time goes on into the next period, and what fades does
     // not.)
-    if (clip->mode == model::ClipMode::Once || count <= 0 || fades(clip->fadeIn, rate_) ||
-        fades(clip->fadeOut, rate_) || goesOnByItsLoop(s_, *clip, rate_))
+    if (clip->mode == model::ClipMode::Once || count <= 0 || fadesAnywhere(*clip, rate_) ||
+        goesOnByItsLoop(s_, *clip, rate_))
         return out;
     out.end =
         meetingOf([&](std::int64_t n) { return std::optional(plays.at(modulo(n, count))); }, step);

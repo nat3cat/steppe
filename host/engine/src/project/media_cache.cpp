@@ -744,17 +744,26 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         const auto span = model::itemSpan(s, *it);
         key.push_back(span.endSec - span.startSec);
         key.push_back(it->loop);
-        if (spliced.resampled(e.id) || spliced.stretched(e.id)) {
-            const auto joins = spliced.joins(e.id);
-            for (const auto& other : {joins.before, joins.after})
+        // What it meets, whose entries say the rest, and where in frames.
+        const auto joins = spliced.joins(e.id), over = spliced.goesOver(e.id);
+        if (spliced.resampled(e.id) && (joins.before || joins.after)) {
+            for (const auto& other : {joins.before, joins.after, over.before, over.after})
                 key.push_back(other ? other->str() : "");
-            key.push_back(spliced.loops(e.id));
+            key.push_back(time::samplesAt(span.endSec, rate) -
+                          time::samplesAt(span.startSec, rate));
         }
-        if (md->recording != model::kRecordingUnknown && model::activeWarp(t)) {
-            const WarpedSpan frames = warpedSpan(span, t, rate);
+        const auto pushSpan = [&](const model::Take& take) {
+            const WarpedSpan frames = warpedSpan(span, take, rate);
             key.push_back(frames.first);
             key.push_back(frames.end);
+        };
+        if (spliced.loops(e.id)) {
+            key.push_back(true);
+        } else if (const auto from = spliced.goesRound(e.id)) {
+            key.push_back(*from);
+            pushSpan(marked(t, model::sourceSeconds(s, t), *from));
         }
+        if (md->recording != model::kRecordingUnknown && model::activeWarp(t)) pushSpan(t);
         addFiles(key, t);
     }
     for (const auto& e : s.tracks)
@@ -783,6 +792,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
             entry.push_back(clip.loop.on);
             entry.push_back(clip.loop.start);
             entry.push_back(clip.loop.length);
+            entry.push_back(detail::SplicedTakes::fadesAnywhere(clip, rate));
         }
         key.push_back(std::move(entry));
     }
@@ -1319,14 +1329,15 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     // (docs/specs/playrate.md#stretched-together).
     const model::StretchedTogether together(s);
     const detail::SplicedTakes spliced(s, owners, rate);
-    const auto loops = [&](model::Id id) {
-        return spliced.loops(id) && !playsRecorded(s, *s.takes.find(id));
+    // An item whose speed the playrate undoes is heard from `recorded`. A clip never is.
+    const auto heardRecorded = [&](model::Id id) {
+        return ownerOf(s, owners, id) && playsRecorded(s, *s.takes.find(id));
     };
+    const auto loops = [&](model::Id id) { return spliced.loops(id) && !heardRecorded(id); };
     // Of a take that is stretched without markers and goes round, though not in whole frames: where
     // in the round it begins.
     const auto roundOf = [&](model::Id id) {
-        return playsRecorded(s, *s.takes.find(id)) || spliced.loops(id) ? std::nullopt
-                                                                        : spliced.goesRound(id);
+        return heardRecorded(id) || spliced.loops(id) ? std::nullopt : spliced.goesRound(id);
     };
     const auto spanOf = [&](model::Id take) {  // in the song, or of a clip from its start
         const auto* item = ownerOf(s, owners, take);
