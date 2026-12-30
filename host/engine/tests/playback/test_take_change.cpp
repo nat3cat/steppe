@@ -116,3 +116,49 @@ TEST_CASE("an item that an edit puts behind the playhead begins with its envelop
         CHECK(off < 1e-5);
     }
 }
+
+TEST_CASE("what is set in the window of a take's plug-in while the song stands is an edit") {
+    // The plug-in says so in its next calls, which it gets as the song starts amid the item: with a
+    // late effect behind it, to catch up.
+    for (const EngineOptions& options : kExecutors) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        TakeRig f;
+        f.run("track.add", "{}");
+        f.add("tr_1", 0);
+        f.run("fx.add", R"({"take": "tk_1", "plugin": "com.suppleaudio.test.edge"})");
+        const Id fx{model::Kind::Fx, 1};
+        setEdgeMode(*f.app, fx, 54);  // only process() takes over what its editor sets
+        f.edit([&](model::EditTxn& t) {
+            const Id late = t.create(TakeRig::made(t, 'A'));
+            t.modify<model::Take>({model::Kind::Take, 1},
+                                  [&](auto& take) { take.chain.push_back(late); });
+        });
+        f.play(options);
+        f.to(kSecond / 10);
+        f.run("transport.stop");
+        const auto turn = [&](int times) {
+            for (int i = 0; i < times; ++i) {
+                f.app->tick();
+                f.settle();
+                f.to((f.backend.cycles() + 1) * kBlock);
+            }
+        };
+        turn(4);
+        host::Instance* instance = f.app->instanceOf(fx);
+        REQUIRE(instance);
+        const auto version = f.app->head().version;
+        REQUIRE(instance->openEditor({nativeWindowKind(), 0x123456789abULL}, 1));
+        turn(4);
+        REQUIRE(f.app->head().version == version);
+        f.run("transport.seek", R"({"beat": 2})");
+        f.run("transport.play");
+        turn(8);
+        const auto& params = f.app->head().fx.find(fx)->params;
+        REQUIRE(params.contains(7));
+        CHECK(params.at(7) == 10);
+        CHECK(f.app->head().version == version + 1);
+        CHECK(f.app->versions().history(1).front()->txn.label == "Plug-in parameter edit");
+        instance->closeEditor();
+        f.stop();
+    }
+}

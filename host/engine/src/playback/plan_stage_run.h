@@ -36,6 +36,21 @@ void enterGroup(std::vector<Stage>& chain, Stage& st, const ChainAudio& audio,
 bool runChainStage(Plan& p, std::vector<Stage>& chain, Stage& st, const ChainAudio& audio,
                    std::uint32_t n, const host::Transport& transport, SongClock song,
                    const void* self) SUPPLE_RT;
+// While it lives, a run of `st` is a part of its block: it sees what the plug-in says in it alone.
+// What the main thread takes of that goes behind what it said in the parts before, which start
+// `offset` frames earlier. (Notes and MIDI stay on the audio path, and were for their part.)
+class ReportsOfPart {
+  public:
+    ReportsOfPart(Stage& st, std::uint32_t offset) SUPPLE_RT;
+    ~ReportsOfPart() SUPPLE_RT;
+    ReportsOfPart(const ReportsOfPart&) = delete;
+    ReportsOfPart& operator=(const ReportsOfPart&) = delete;
+
+  private:
+    host::OutputEvents& out_;
+    const host::OutputEvents before_;
+    const std::uint32_t offset_;
+};
 // A keyed stage's key for one block: silence, then what brings it, last its key pins. In the end
 // it is as wide as the plug-in's: addKeyPins does that too.
 void clearKey(Stage& st, std::uint32_t n) SUPPLE_RT;

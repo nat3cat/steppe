@@ -224,16 +224,17 @@ void restartTakeChain(TakeChain& tc, const void* self) SUPPLE_RT {
 // Its stages in place on its channels, then what its note target holds.
 bool runTakeChain(Plan& p, TakeChain& tc, const SongClock& song, std::uint32_t n,
                   const host::Transport& transport, const void* self) SUPPLE_RT {
-    for (Stage& st : tc.chain) {
+    for (std::size_t k = 0; k < tc.chain.size(); ++k) {
+        Stage& st = tc.chain[k];
+        const ReportsOfPart reports(st, 0);
         enterGroup(tc.chain, st, tc.audio(), n);
         if (st.keyed) {
             clearKey(st, n);
             addKeyPins(st, tc.audio(), n);
         }
         if (!runChainStage(p, tc.chain, st, tc.audio(), n, transport, song, self)) return false;
+        if (static_cast<int>(k) == tc.noteTarget) trackVoices(st, &tc.held);
     }
-    if (tc.noteTarget >= 0)
-        trackVoices(tc.chain[static_cast<std::size_t>(tc.noteTarget)], &tc.held);
     return true;
 }
 
@@ -472,17 +473,12 @@ bool catchesUp(const Plan& p, const Node& node, const TakeChain& tc, std::int64_
 // The effects of a take hold its sound back, so their input runs ahead of what they play. A chain
 // that begins amid its item, or that a new plan has moved, hears here, before the block at `pos`,
 // the `lacks` frames of it that it would have heard by now: the item sounds from this block's first
-// frame on. What it plays meanwhile is not heard.
+// frame on. What it plays meanwhile is not heard. What its plug-ins say of their parameters is the
+// block's, at its start.
 bool catchUp(TakeBlock block, std::int64_t pos, std::int64_t lacks) SUPPLE_RT {
     Plan& p = block.p;
     TakeChain& tc = block.tc;
     const bool live = block.node.live;
-    const auto quiet = [&]() SUPPLE_RT {
-        for (Stage& st : tc.chain) {
-            st.blockEvents.clear();
-            st.outEvents.clear();
-        }
-    };
     block.before = true;
     if (!tc.active) {
         block.starts = pos - block.node.itemShift;
@@ -501,7 +497,10 @@ bool catchUp(TakeBlock block, std::int64_t pos, std::int64_t lacks) SUPPLE_RT {
             block.play(at + from, k - from);
             if (!block.hear(at + from, k - from)) return false;
         }
-        quiet();
+        for (Stage& st : tc.chain) {
+            st.blockEvents.clear();
+            for (host::OutputEvent& e : st.outEvents.storage.first(st.outEvents.count)) e.time = 0;
+        }
         at += k;
         beginPasses(p, tc.chain, at - k, at, live);
     }

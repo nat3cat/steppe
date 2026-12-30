@@ -1004,6 +1004,26 @@ bool runChainStage(Plan& p, std::vector<Stage>& chain, Stage& st, const ChainAud
     return ran;
 }
 
+ReportsOfPart::ReportsOfPart(Stage& st, std::uint32_t offset) SUPPLE_RT : out_(st.outEvents),
+                                                                          before_(st.outEvents),
+                                                                          offset_(offset) {
+    out_.storage = before_.storage.subspan(before_.count);
+}
+
+ReportsOfPart::~ReportsOfPart() SUPPLE_RT {
+    std::size_t kept = before_.count;
+    for (host::OutputEvent e : out_.storage.first(out_.count)) {
+        if (e.kind == host::OutputEvent::Kind::NoteEnd || e.midiOutput()) continue;
+        e.time += offset_;
+        before_.storage[kept++] = e;
+    }
+    out_.storage = before_.storage;
+    out_.count = kept;
+    out_.dropped += before_.dropped;
+    out_.unsupported += before_.unsupported;
+    out_.lost = out_.lost || before_.lost;
+}
+
 void clearKey(Stage& st, std::uint32_t n) SUPPLE_RT {
     st.key.clear(n);
     for (auto& channel : st.keyMore) std::fill_n(channel.begin(), n, 0.0f);
@@ -1044,26 +1064,10 @@ bool runModuleStage(Plan& p, Stage& st, const ChainAudio& audio, std::uint32_t o
     st.sourceIds.clear();
     st.releases = 0;
     st.processed = false;
-    // What the main thread takes of its reports is read once the block is over, so this part's go
-    // behind those of the parts before it. The run sees its own alone.
-    const host::OutputEvents before = st.outEvents;
-    st.outEvents.storage = before.storage.subspan(before.count);
-    const bool ran = st.chanDelay.empty()
-                         ? runStage(p, st, audio.pair, n, transport, song, self) != StageRun::Failed
-                         : runPinned(p, audio, st, n, transport, song, self);
-    host::OutputEvents& out = st.outEvents;
-    std::size_t kept = before.count;
-    for (host::OutputEvent e : out.storage.first(out.count)) {
-        if (e.kind == host::OutputEvent::Kind::NoteEnd || e.midiOutput()) continue;
-        e.time += offset;
-        before.storage[kept++] = e;
-    }
-    out.storage = before.storage;
-    out.count = kept;
-    out.dropped += before.dropped;
-    out.unsupported += before.unsupported;
-    out.lost = out.lost || before.lost;
-    return ran;
+    const ReportsOfPart reports(st, offset);
+    return st.chanDelay.empty()
+               ? runStage(p, st, audio.pair, n, transport, song, self) != StageRun::Failed
+               : runPinned(p, audio, st, n, transport, song, self);
 }
 
 }  // namespace supple::engine::detail
