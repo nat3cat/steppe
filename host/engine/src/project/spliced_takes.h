@@ -119,6 +119,26 @@ class SplicedTakes {
     static std::optional<std::int64_t> hearsNextPeriod(const model::Session& session,
                                                        const model::Clip& clip, double rate);
 
+    // Two items that meet of which one is stretched as it is, without markers, and comes to the end
+    // of its file there or begins with it, as the other does with its own, which isn't warped and
+    // goes round neither. A stretcher then has to hear them both (joinStretched).
+    struct StretchedMeeting {
+        struct Side {
+            // All that plays this audio at its place there: the item, and what else is left of it
+            // if it was split or cut.
+            struct Part {
+                model::Id take;                      // the item's
+                std::optional<std::size_t> print;    // Printed::at: that is a print of this
+                std::int64_t begin = 0, length = 0;  // frames, from where the two meet
+            };
+            std::vector<Part> parts;             // the one that meets the other is first
+            const model::Take* plays = nullptr;  // of that
+            std::int64_t join = 0;               // the frame of its audio where they meet
+        };
+        Side before, after;
+    };
+    const std::vector<StretchedMeeting>& stretchedMeetings() const { return stretchedMeetings_; }
+
     struct Meetings {
         Meeting start, end, first, pass;  // Seams'
         bool fadesOut = false;
@@ -198,6 +218,7 @@ class SplicedTakes {
     // Finds what the ends of files meet. A resampler hears silence behind them otherwise, and the
     // last frame, which may lie half way behind the last one of the file, is low or silent.
     void meetFiles();
+    void meetStretched();
     bool playsOn(const Laid& a, const Laid& b) const;  // the same audio at one speed, or could
     // Whether `laid` is resampled, and its first or last frames hear what is beside its file.
     bool hearsBefore(const Laid& laid) const;
@@ -230,7 +251,8 @@ class SplicedTakes {
     std::map<model::Id, std::size_t> begins_;  // the first of a take in laid_, itself or a part
     std::map<model::Id, std::size_t> fills_;   // the takes of items that fillsLast()
     std::map<std::size_t, double> rounds_;     // of laid_
-    std::map<model::Id, double> clipRounds_;   // of the takes of clips
+    std::vector<StretchedMeeting> stretchedMeetings_;
+    std::map<model::Id, double> clipRounds_;  // of the takes of clips
     std::set<model::Id> loops_;
 };
 

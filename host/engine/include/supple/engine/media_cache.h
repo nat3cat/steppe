@@ -27,6 +27,7 @@ namespace supple::engine {
 struct FrameInput;
 namespace detail {
 class DiskReader;
+struct Joined;
 struct Seam;
 struct Seams;
 class SplicedTakes;
@@ -106,6 +107,10 @@ struct PreparedSources {
     // Files that no take plays, but that takes recorded with them should be stretched
     // with, and that can't be read.
     std::map<model::Id, Error> unheard;
+    // What was made where stretched audio meets another file (MediaCache::addJoins), by what it was
+    // made of. It isn't made again as long as these are there, nor is it found out again where
+    // nothing had to be.
+    std::map<std::string, std::shared_ptr<const detail::Joined>> joins;
     // More of them are being made. A plan with these stands still until they have come.
     bool pending = false;
     // False once reading one of them from the disk has failed.
@@ -264,10 +269,17 @@ class MediaCache {
     void addSeams(PreparedSources& to, const detail::SplicedTakes& spliced, const File& file,
                   const MediaVariant& variant, const std::vector<model::Id>& playing,
                   HeardFiles& heard, const std::function<bool()>& cancelled);
+    // The same where an item that is stretched meets one of another file. By what each lies in: a
+    // take, or the part of a print (SplicedTakes::Printed::at), which `to` gets no place for.
+    using PartSeams = std::map<std::size_t, detail::Seams>;
+    Result<PartSeams> addJoins(PreparedSources& to, const detail::SplicedTakes& spliced,
+                               const std::set<model::Id>& needed, HeardFiles& heard,
+                               const std::function<bool()>& cancelled);
 
     MediaCacheOptions options_;
     bool ofJob_ = false;
     std::map<std::string, std::weak_ptr<const detail::Seam>> seams_;
+    std::map<std::string, std::weak_ptr<const detail::Joined>> joins_;
     std::map<std::uint64_t, std::weak_ptr<const detail::SourceAudio>> known_;  // by content
     std::map<std::string, std::shared_ptr<const audio::AudioData>> supplied_;  // by identity
     std::map<std::string, std::weak_ptr<const audio::AudioData>> decoded_;

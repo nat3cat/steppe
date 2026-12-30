@@ -200,6 +200,7 @@ supple_add_library(engine
     src/playrate/clip_pass.cpp
     src/playrate/seams.cpp
     src/playrate/stretch.cpp
+    src/playrate/stretch_join.cpp
     src/plugins/fx_chain_commands.cpp
     src/plugins/fx_commands.cpp
     src/plugins/fx_describe_command.cpp

@@ -201,6 +201,11 @@ class Spliced {
     std::vector<std::vector<float>> scratch_;
 };
 
+// Between the middle ones of four frames, on a cubic curve through them.
+float halfWay(float a, float b, float c, float d) {
+    return static_cast<float>((9 * (double(b) + double(c)) - double(a) - double(d)) / 16);
+}
+
 }  // namespace
 
 std::int64_t heardOtherwise(std::int64_t count, double step) {
@@ -285,8 +290,7 @@ Result<Seam> seamOf(const FrameInput& file, std::span<const FrameInput> others,
         seam.audio.sampleRate = file.sampleRate;
         SUPPLE_TRY(spliced.read(meeting.last, file.frames - 2, 4));
         for (const auto& y : spliced.scratch())
-            seam.audio.channels.push_back({static_cast<float>(
-                (9 * (double(y[1]) + double(y[2])) - double(y[0]) - double(y[3])) / 16)});
+            seam.audio.channels.push_back({halfWay(y[0], y[1], y[2], y[3])});
         return seam;
     }
 
@@ -336,6 +340,24 @@ Result<Seam> seamOf(const FrameInput& file, std::span<const FrameInput> others,
     SUPPLE_TRY(make(meeting.last, meeting.end - before, before, earlier));
     SUPPLE_TRY(make(meeting.next, meeting.start, after, seam.before));
     if (later > 0) SUPPLE_TRY(make(meeting.next + 1, 0, later, seam.before + after));
+    return seam;
+}
+
+Result<Seam> fillLast(const FrameInput& heard, const FrameInput& next) {
+    std::vector<std::array<float, 4>> around(heard.channels);
+    std::vector<std::array<float, 2>> after(next.channels);
+    std::vector<float*> last, first;
+    for (auto& y : around) last.push_back(y.data());
+    for (auto& y : after) first.push_back(y.data());
+    SUPPLE_TRY(heard.read(-3, 2, last.data()));
+    SUPPLE_TRY(next.read(0, 2, first.data()));
+    Seam seam;
+    seam.before = 1;
+    seam.audio.sampleRate = heard.sampleRate;
+    for (std::size_t c = 0; c < around.size(); ++c) {
+        const auto& then = after[std::min(c, after.size() - 1)];
+        seam.audio.channels.push_back({halfWay(around[c][0], around[c][1], then[0], then[1])});
+    }
     return seam;
 }
 

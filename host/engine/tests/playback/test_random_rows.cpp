@@ -29,7 +29,9 @@ struct File {
     double rate, seconds;
 };
 const std::vector<File> kFiles = {{48000, .25},  {44100, .25}, {96000, .2},    {22050, .3},
-                                  {44100, .013}, {48000, .02}, {44100, .5001}, {48000, .4}};
+                                  {44100, .013}, {48000, .02}, {44100, .5001}, {48000, .4},
+                                  {48000, .8},   {44100, .75}, {96000, .7}};
+constexpr int kLongFiles = 3;  // the last ones, which are long enough to be stretched as one
 
 struct Sound {
     int file = 0;
@@ -121,7 +123,7 @@ std::int64_t fadeAt(double rate) {
 
 Sound soundOf(Dice& d, bool fades) {
     Sound s;
-    s.file = d.below(int(kFiles.size()));
+    s.file = d.below(int(kFiles.size()) - kLongFiles);
     s.speed = d.of({1., 1., 1., .8, 1.25, .5, 2., 1.37, .7, 1.6, .918, 1.0002});
     s.keep = d.one(3);
     s.loop = d.one(2);
@@ -213,6 +215,24 @@ Song songOf(std::uint64_t seed) {
             c.length = std::clamp(c.loopFor * (d.one(3) ? 2 : 1), .02, .6);
         }
         if (!d.one(3)) s.rate = s.device = d.of({48000., 44100., 96000.});
+    }
+    // Or one recording after the other, as the tempo changed since.
+    if (!s.rows.empty() && d.one(5)) {
+        const double speed = d.of({.8, .918, 1.25});
+        const int first = d.below(kLongFiles);
+        s.rows.clear();
+        for (int i = 0; i < kLongFiles; ++i) {
+            Row r;
+            r.sound.file = int(kFiles.size()) - 1 - (first + i) % kLongFiles;
+            r.sound.keep = !d.one(4);
+            r.sound.speed = d.one(4) ? 1 : speed;
+            if (d.one(8)) r.sound.fadeOut = .01;
+            r.gap = i == 0 || d.one(8) ? .1 : 0;
+            r.length = r.sound.pass() * s.bpm / 60;
+            r.mute = d.one(12);
+            if (d.one(4)) r.splits.push_back(d.real(.02, .98));
+            s.rows.push_back(r);
+        }
     }
     return s;
 }
@@ -586,6 +606,25 @@ Spans loopEnds(const Song& s, const model::Session& session, const std::vector<L
     return out;
 }
 
+// Where a stretched item sounds as it does alone once what was launched lies over the place where
+// it met another one. The rest of it was heard to go on into that before.
+Spans coveredJoins(const Song& s, const model::Session& session,
+                   const std::vector<LaunchLogEntry>& log) {
+    Spans out;
+    if (std::ranges::none_of(s.rows, [](const Row& r) { return r.sound.keep; })) return out;
+    const double reach = .43 * s.rate, near = double(fadeAt(s.rate) + 2);
+    for (const auto& e : session.items) {
+        const double join = model::itemSpan(session, *e.value).startSec * s.rate;
+        for (std::size_t i = 0; i < log.size(); ++i)
+            if (log[i].action != LaunchLogEntry::Action::Arrangement &&
+                double(log[i].runningFrame) < join + near &&
+                (i + 1 == log.size() || double(log[i + 1].runningFrame) > join - near))
+                out.emplace_back(std::int64_t((join - reach) / s.master),
+                                 std::int64_t((join + reach) / s.master));
+    }
+    return out;
+}
+
 std::string commitsAsHeard(const Song& s) {
     if (s.keep && s.master != 1) return {};
     Project p;
@@ -620,6 +659,7 @@ std::string commitsAsHeard(const Song& s) {
         edges.emplace_back(span.startSec, span.startSec + e.value->fadeIn.length);
         edges.emplace_back(span.endSec - e.value->fadeOut.length, span.endSec);
     }
+    const Spans unmet = coveredJoins(s, p.app->head(), log);
     const std::int64_t frames = log.back().runningFrame + 40000;
     const double end = double(frames) / s.rate;
     const Heard played = heard(p, 0, end + .1, log, nullptr, 512, true);
@@ -669,7 +709,8 @@ std::string commitsAsHeard(const Song& s) {
         s.clips, [](const Launched& c) { return c.sound.fadeOut > 0 && c.sound.fadeOut <= .01; });
     const double loose = !rated ? 1e-3 : sudden ? 1.8e-2 : 4e-3;
     const double close = rated ? 1e-3 : drawn ? 3e-4 : 0;
-    const Spans about = loopEnds(s, p.app->head(), log, frames);
+    Spans about = loopEnds(s, p.app->head(), log, frames);
+    about.insert(about.end(), unmet.begin(), unmet.end());
     for (std::size_t i = 0; i < log.size(); ++i) {
         const LaunchLogEntry& e = log[i];
         const auto at = std::int64_t(double(e.runningFrame) / s.master);
@@ -1347,6 +1388,28 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
          {.clips = {{.sound = {.file = 6, .offset = .125}, .length = .25}},
           .launches = {{12001, 0}, {5001, -1}},
           .rate = 44100}},
+        // Stretched files side by side, one of them split, printed or cut far from there.
+        {"",
+         {.rows = {row(1.2731481481481481, {.file = 9, .speed = .918, .keep = true}),
+                   row(1.5, {.file = 8, .speed = .8})},
+          .bpm = 93.5,
+          .way = 25,
+          .part = .5}},
+        {"",
+         {.rows =
+              {{.sound = {.file = 9, .speed = 1.25, .keep = true}, .length = .935, .splits = {.5}},
+               {.sound = {.file = 8, .speed = .8, .keep = true},
+                .length = 1.5,
+                .splits = {.93537188779048341}}},
+          .bpm = 93.5,
+          .chosen = 11,
+          .way = 43,
+          .part = .5}},
+        {"commits",
+         {.rows = {row(1.875, {.file = 9, .speed = .8, .keep = true}),
+                   row(1.625, {.file = 0, .speed = .8})},
+          .clips = {{.sound = {.file = 5}, .length = .02, .loopFor = .0085729004090239706}},
+          .launches = {{11996, -1}, {12000, -2}}}},
     };
     for (const auto& [name, song] : known)
         for (const auto& [check, of] : kChecks) {

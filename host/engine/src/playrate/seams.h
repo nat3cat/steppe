@@ -49,6 +49,10 @@ struct Heard {
     const audio::AudioData* seam = nullptr;  // null: in the audio itself
     std::int64_t frame = 0, until = 0;
 };
+// The one frame that what is heard before `next` lacks at its end (Meeting::fills). Both count
+// from there: the last frame of the first that it has is -2.
+Result<Seam> fillLast(const FrameInput& heard, const FrameInput& next);
+
 // Frame `k` of something `length` long, whose edges have the seams `start` and `end` (null: they
 // have none), or nothing if it is not near them.
 std::optional<Heard> heardAtEdge(const Seam* start, const Seam* end, std::int64_t length,

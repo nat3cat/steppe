@@ -38,6 +38,22 @@ std::int64_t stretchedFrames(std::int64_t frames, double playrate);
 Status stretchLong(const FrameInput& in, double playrate, double pitchSemitones,
                    const FrameOutput& out, const std::function<bool()>& cancelled = {});
 
+// Audio that goes on from what was stretched before, with the phase that this has there: `known` is
+// heard at its own speed up to output frame `turns`, from its frame `from` at output 0 on, and then
+// `raw` through the stretcher. That crosses from one file to another at its frame `join`, on output
+// frame `meets`, and each has its own speed and pitch.
+struct StretchOn {
+    struct Side {
+        double speed = 1, pitch = 0;
+    };
+    const audio::AudioData& known;
+    const audio::AudioData& raw;  // of as many channels
+    std::int64_t from = 0, turns = 0;
+    double join = 0, meets = 0;
+    Side before, after;
+};
+Result<audio::AudioData> stretchOn(const StretchOn& in, std::int64_t frames);
+
 // Offline preparation only. All bundle channels share one synthesis state. A loop
 // is stretched on over its seam, so no pass begins with a phase of its own. A take that
 // doesn't keep its pitch is read as a tape.

@@ -119,14 +119,16 @@ SplicedTakes::SplicedTakes(const model::Session& session, const model::TakeOwner
     const auto trackOf = [&](const Laid& laid) {
         return s_.items.find(*owners_.of(laid.take))->track;
     };
-    // Whether any file is resampled, or may have been before it was printed, or is a frame short.
+    // Whether any file is resampled or stretched, or may have been before it was printed, or is a
+    // frame short.
     // What is beside it then matters, though it is not.
     const bool rated = std::ranges::any_of(s_.items, [&](const auto& e) {
         if (e.value->mute || !e.value->activeTake) return false;
         const model::Take& take = *s_.takes.find(*e.value->activeTake);
         const auto* media = take.source ? s_.media.find(*take.source) : nullptr;
         if (!media) return false;
-        if (!media->prints.empty() || resampledFile(s_, take, rate_)) return true;
+        if (!media->prints.empty() || resampledFile(s_, take, rate_) || stretches(s_, take))
+            return true;
         if (e.value->loop || !playsFrames(media, take, rate_)) return false;
         const std::vector<Laid> laid = lay(*e.value);
         return !laid.empty() && laid.front().lacks;
@@ -169,6 +171,7 @@ SplicedTakes::SplicedTakes(const model::Session& session, const model::TakeOwner
     if (rated) meetFiles();
     findRounds();
     findLoops();
+    meetStretched();
 }
 
 void SplicedTakes::meetFiles() {
@@ -212,6 +215,68 @@ void SplicedTakes::meetFiles() {
     for (std::size_t i = 0; i < laid_.size(); ++i)
         if (laid_[i].lacks && !laid_[i].part && goesOver(laid_[i]).second)
             fills_.emplace(laid_[i].take, i);
+}
+
+void SplicedTakes::meetStretched() {
+    if (std::ranges::none_of(laid_, [&](const Laid& laid) { return stretches(s_, takeOf(laid)); }))
+        return;
+    // Of the first item there, as in meetFiles(). What it is a print of stands for a print.
+    std::map<std::pair<model::Id, std::int64_t>, std::size_t> begins, ends;
+    for (std::size_t i = 0; i < laid_.size(); ++i) {
+        const Laid& laid = laid_[i];
+        const model::Id track = s_.items.find(*owners_.of(laid.take))->track;
+        for (const auto& [there, at] : {std::pair{&begins, laid.begin}, std::pair{&ends, laid.end}})
+            if (const auto [known, added] = there->try_emplace({track, at}, i);
+                !added && laid.part && laid_[known->second].take == laid.take)
+                known->second = i;
+    }
+    // By where its audio would begin.
+    std::multimap<std::tuple<model::Id, model::Id, std::int64_t>, std::size_t> placed;
+    const auto placeOf = [&](const Laid& laid) {
+        return std::tuple(s_.items.find(*owners_.of(laid.take))->track, *takeOf(laid).source,
+                          laid.begin - laid.first);
+    };
+    const auto passes = [&](std::size_t at) {
+        return laid_[at].loop || model::activeWarp(takeOf(laid_[at])) || rounds_.contains(at);
+    };
+    for (std::size_t i = 0; i < laid_.size(); ++i)
+        if (!passes(i)) placed.emplace(placeOf(laid_[i]), i);
+    const auto side = [&](std::size_t at, bool isEnd) -> std::optional<StretchedMeeting::Side> {
+        const Laid& meets = laid_[at];
+        const model::Take& take = takeOf(meets);
+        if (passes(at)) return std::nullopt;
+        // It plays the file to its last frame, or from its first one on, to a frame.
+        const double speed = variantOf(take).speed(), from = take.startOffset,
+                     off = isEnd ? from + meets.seconds * speed - model::sourceSeconds(s_, take)
+                                 : from;
+        if (!(std::abs(off) * rate_ < std::max(1., speed) + 1e-6)) return std::nullopt;
+        const std::int64_t join = isEnd ? meets.end : meets.begin;
+        StretchedMeeting::Side out{{}, &take, meets.first + join - meets.begin};
+        const auto add = [&](std::size_t i) {
+            const Laid& laid = laid_[i];
+            out.parts.push_back({laid.take, laid.part ? std::optional(i) : std::nullopt,
+                                 laid.begin - join, laid.end - laid.begin});
+        };
+        add(at);
+        const auto [first, last] = placed.equal_range(placeOf(meets));
+        for (auto i = first; i != last; ++i)
+            if (const Laid& laid = laid_[i->second];
+                i->second != at && playsOn(meets, laid) &&
+                (isEnd ? laid.end <= meets.begin : laid.begin >= meets.end))
+                add(i->second);
+        return out;
+    };
+    for (const auto& [at, i] : ends) {
+        const auto next = begins.find(at);
+        if (next == begins.end()) continue;
+        const Laid &a = laid_[i], &b = laid_[next->second];
+        if (a.take == b.take || a.fadesOut || b.fadesIn || playsOn(a, b) ||
+            !hearsAt(a.gainDb, b.gainDb) || !hearsAt(b.gainDb, a.gainDb) ||
+            !(stretches(s_, takeOf(a)) || stretches(s_, takeOf(b))))
+            continue;
+        if (auto before = side(i, true), after = side(next->second, false); before && after)
+            stretchedMeetings_.push_back({std::move(*before), std::move(*after)});
+    }
 }
 
 bool SplicedTakes::fillsLast(model::Id take) const {
@@ -651,6 +716,15 @@ std::set<model::Id> SplicedTakes::rowsOf(const std::set<model::Id>& takes) const
             out.insert(laid_[*at].take);
         for (auto at = laid_[begin].after; at && done.insert(*at).second; at = laid_[*at].after)
             out.insert(laid_[*at].take);
+    }
+    for (const auto& [before, after] : stretchedMeetings_) {
+        const auto any = [&](const StretchedMeeting::Side& side) {
+            return std::ranges::any_of(side.parts,
+                                       [&](const auto& part) { return takes.contains(part.take); });
+        };
+        if (!any(before) && !any(after)) continue;
+        for (const auto* side : {&before, &after})
+            for (const auto& part : side->parts) out.insert(part.take);
     }
     return out;
 }

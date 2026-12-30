@@ -173,9 +173,22 @@ converted once at the plan's sample rate (`MediaCache`), in memory or [on the di
     held. An item that ends before its file does hears the rest of the file.
   - The other file is read at its own rate and speed, between its frames on a cubic curve. If it is stretched or warped,
     the first one's last frame (or its first) is held instead, and also if it is played more than 6 dB more quietly: gains
-    come later, and a quiet file that is turned up would play the start of a loud one far too loud. The stretched one still
-    hears silence there.
+    come later, and a quiet file that is turned up would play the start of a loud one far too loud.
   - Of a print, what it is a print of is heard.
+- **A stretched file that meets another one there goes on over the join without a click**, under the same conditions
+  (`joinStretched`). A stretcher hears 60 ms to either side, and from each file alone only silence there: a held note
+  would break off in one phase and begin in another. So one short stretch reads both files around the join, each at its own
+  speed and pitch, and goes on from the audio of one side in the phase that it has. The other side's audio is turned to
+  that phase over up to .3 s, each frequency by its own angle, and so none is lower on the way.
+  - It changes at most the last .42 s before the join and the first .2 s after it, and nothing of an item that isn't
+    stretched. These frames are held beside the variant, which stays as it is, and are made again only if one of the two
+    files, its speed or its pitch is another. A cut elsewhere in the item leaves them as they are. If the other item goes, or
+    something is launched or laid over the join, the item sounds as it does alone.
+  - Where a hit begins with the second file (its first 10 ms are ten times as loud as the 20 ms before it) each keeps its
+    own sound. Alone the hit is sharper, and it covers what breaks off. So does each if one is played more than 6 dB
+    louder than the other.
+  - There is no such join for what loops or goes round, is warped with markers, was recorded together with other files,
+    or lasts less than half a second, or three quarters of one if it follows on an item that isn't stretched.
 - **An item that is longer than its file by less than a frame isn't silent at its end where something follows
   directly.** A beat at 130 bpm that is printed to a file, and repeated along the grid, lasts a frame more in some places
   than the file does, as its ends are rounded. A silent frame there would be a click.

@@ -32,6 +32,7 @@ struct Part {
 struct Song : Project {
     int items = 0;
     double ends = kBegins;       // the last item
+    double ahead = 0;            // of that, the sine in the files, once some keep their pitch
     std::vector<double> begins;  // each
 
     // Files that together are a constant, or a sine of `hz`, each played by an item. Each file is
@@ -47,10 +48,11 @@ struct Song : Project {
         a.sampleRate = part.rate;
         a.channels.assign(part.channels,
                           std::vector<float>(heard + std::size_t(std::llround(trim * part.rate))));
+        const double pitched = part.keep ? 1 : part.speed;
         for (std::size_t k = 0; k < heard; ++k)
             a.channels[0][k] =
                 float(part.level * std::pow(10, -part.gain / 20) *
-                      (hz > 0 ? wave(hz, ends + double(k) / part.rate / part.speed) : 1));
+                      (hz > 0 ? wave(hz, ends + ahead + double(k) / part.rate / pitched) : 1));
         for (auto& channel : a.channels) channel = a.channels[0];
         const auto path = root / (number + ".wav");
         REQUIRE(audio::writeWav(path, a, {.format = audio::SampleFormat::Float32}));
@@ -72,6 +74,7 @@ struct Song : Project {
         REQUIRE(app->head().media.size() == std::size_t(items));
         begins.push_back(ends);
         ends += lasts;
+        if (part.keep) ahead += double(heard) / part.rate - lasts;
     }
     static double wave(double hz, double at) {
         return std::sin(2 * std::numbers::pi * hz * (at - kBegins) + .7);
@@ -419,4 +422,153 @@ TEST_CASE("takes that are given back as they were recorded have no silent frame 
                                p.frameAt(p.begins.back() * speed) + 4800,
                                [](auto) { return .5; }) < 1e-3);
             }
+}
+
+namespace {
+// How sharply it turns at most from `from` up to `to`: a click does more than any low sound.
+double sharpest(const std::vector<float>& y, std::int64_t from, std::int64_t to) {
+    double worst = 0;
+    for (std::int64_t k = from; k < to; ++k) {
+        const auto at = [&](std::int64_t n) { return double(y[std::size_t(k + n)]); };
+        worst = std::max(worst, std::abs(at(-1) - 2 * at(0) + at(1)));
+    }
+    return worst;
+}
+}  // namespace
+
+TEST_CASE("stretched items of different files that lie edge to edge sound without a click") {
+    struct Case {
+        std::string name;
+        Part first, second;
+    };
+    constexpr double hz = 220.3;
+    const Part slow{.seconds = 1, .speed = .8, .keep = true};
+    const auto with = [&](auto&& change) {
+        Part out = slow;
+        change(out);
+        return out;
+    };
+    const std::vector<Case> cases = {
+        {"both", slow, slow},
+        {"at two speeds", slow, with([](Part& p) { p.speed = 1.2; })},
+        {"before one that isn't", slow, {.seconds = 1}},
+        {"behind one that isn't", {.seconds = 1}, slow},
+        {"before one of another rate", slow, {.rate = 44100, .seconds = 1}},
+        {"of two rates", with([](Part& p) { p.rate = 44100; }), slow},
+        {"mono and stereo", slow, with([](Part& p) { p.channels = 2; })},
+        {"longer than its file by a part of a frame", with([](Part& p) { p.longer = .7; }), slow},
+    };
+    for (const auto& [name, first, second] : cases)
+        for (const double rate : {48000., 44100.}) {
+            CAPTURE(name);
+            CAPTURE(rate);
+            Song p({first, second}, hz);
+            p.setRate(rate);
+            const auto y = p.render(p.ends + .1, {});
+            const std::int64_t join = p.frameAt(p.begins[1]), near = p.frameAt(.5);
+            // (The stretcher makes that of a sine, wherever it is.)
+            CHECK(sharpest(y, join - near, join + near) < .0025);
+            // And isn't lower there for a moment.
+            for (std::int64_t k = join - near; k < join + near; k += 240) {
+                double sum = 0;
+                for (std::int64_t n = 0; n < 480; ++n) {
+                    const double x = double(y[std::size_t(k + n)]);
+                    sum += x * x / 480;
+                }
+                CHECK(sum == doctest::Approx(.125).epsilon(.25));
+            }
+        }
+}
+
+TEST_CASE("only what is near where stretched items meet is another sound than alone") {
+    const Part slow{.seconds = 1, .speed = .8, .keep = true};
+    const auto with = [&](auto&& change) {
+        Part out = slow;
+        change(out);
+        return out;
+    };
+    struct Case {
+        std::string name;
+        Part first, second;
+        bool joined = false;
+        bool together = false;  // recorded
+    };
+    const std::vector<Case> cases = {
+        {"meet", slow, slow, true},
+        {"one that isn't stretched is first", {.seconds = 1}, slow, true},
+        {"one that isn't stretched is second", slow, {.seconds = 1}, true},
+        {"a gap", slow, with([](Part& p) { p.gap = .001; })},
+        {"a fade-out", with([](Part& p) { p.fadeOut = .01; }), slow},
+        {"a fade-in", slow, with([](Part& p) { p.fadeIn = .01; })},
+        {"a hit", with([](Part& p) { p.level = .02; }), slow},
+        {"no room", with([](Part& p) { p.seconds = .2; }), slow},
+        {"a loop", slow, with([](Part& p) { p.passes = 2; })},
+        {"with others", slow, slow, false, true},
+    };
+    for (const auto& [name, first, second, joined, together] : cases) {
+        CAPTURE(name);
+        Song p({first, second}, 220.3);
+        if (together)
+            p.runArgs("audio.recording.join",
+                      json::Value::object({{"items", json::Value(json::Array{"it_1", "it_2"})}}));
+        const auto both = p.render(p.ends + .1, {});
+        const auto alone = [&](const char* other) {
+            p.runArgs("item.set", json::Value::object({{"item", other}, {"mute", true}}));
+            auto out = p.render(p.ends + .1, {});
+            p.runArgs("item.set", json::Value::object({{"item", other}, {"mute", false}}));
+            return out;
+        };
+        const auto one = alone("it_2"), two = alone("it_1");
+        const std::int64_t join = p.frameAt(p.begins[1]);
+        const auto apart = [&](std::int64_t from, std::int64_t to) {
+            return furthest(both, from, to, [&](auto k) {
+                return double(one[std::size_t(k)]) + double(two[std::size_t(k)]);
+            });
+        };
+        const std::int64_t within = joined ? p.frameAt(.43) : 0;
+        CHECK(apart(0, join - within) == 0);
+        CHECK(apart(join + within, std::ssize(both)) == 0);
+        if (!joined) continue;
+        // One that isn't stretched keeps every frame.
+        CHECK((apart(join - within, join) > .01) == first.keep);
+        CHECK((apart(join, join + within) > .01) == second.keep);
+    }
+}
+
+TEST_CASE("stretched items that meet are joined again only where one of them changed") {
+    const auto part = [](double level) {
+        return Part{.seconds = 1, .speed = .8, .keep = true, .level = level};
+    };
+    Song p({part(.5), part(.51), part(.52)}, 220.3);
+    const auto prepare = [&] {
+        return requireValue(
+            p.app->media().prepareSources(p.app->head(), p.app->projectDir(), 48000));
+    };
+    const auto seams = [](const auto& prepared, const char* take) {
+        const auto& all = prepared->takes.at(*model::Id::parse(take)).seams;
+        return all ? *all : detail::Seams{};
+    };
+    const auto before = prepare();
+    REQUIRE(seams(before, "tk_1").end);
+    REQUIRE(seams(before, "tk_2").start);
+    REQUIRE(seams(before, "tk_2").end);
+    REQUIRE(seams(before, "tk_3").start);
+    p.runArgs("item.set", json::Value::object({{"item", "it_3"}, {"position", 20}}));
+    const auto after = prepare();
+    CHECK(after->key != before->key);
+    CHECK(seams(after, "tk_1").end == seams(before, "tk_1").end);
+    CHECK(seams(after, "tk_2").start == seams(before, "tk_2").start);
+    CHECK(!seams(after, "tk_2").end);
+    CHECK(!seams(after, "tk_3").start);
+}
+
+TEST_CASE("stretched items that meet are given back as they were recorded") {
+    // The playrate undoes their speed.
+    const Part slow{.seconds = 1, .speed = .8, .keep = true};
+    Song p({slow, slow}, 220.3);
+    p.playrate(1.25, true);
+    const auto y = p.render(p.ends + .1, {});
+    CHECK(furthest(y, p.frameAt(kBegins) + 100, p.frameAt(p.ends / 1.25) - 200, [&](auto k) {
+              return .5 * Song::wave(220.3, double(k) / p.rate + kBegins * (1 - 1 / 1.25));
+          }) < 2e-3);
 }

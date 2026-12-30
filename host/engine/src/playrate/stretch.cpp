@@ -335,6 +335,103 @@ Status stretchLong(const FrameInput& in, double playrate, double pitchSemitones,
         cancelled);
 }
 
+Result<audio::AudioData> stretchOn(const StretchOn& in, std::int64_t frames) {
+    dsp::DenormalGuard denormals;
+    const std::size_t channels = in.known.channelCount();
+    const auto inputOf = [channels](const audio::AudioData& audio) {
+        const auto length = static_cast<std::int64_t>(audio.frames());
+        return FrameInput{
+            audio.sampleRate, channels, length,
+            [&audio, length](std::int64_t first, std::size_t count, float* const* out) {
+                const std::int64_t end = first + static_cast<std::int64_t>(count);
+                const std::int64_t from = std::clamp<std::int64_t>(first, 0, length),
+                                   to = std::clamp<std::int64_t>(end, from, length);
+                for (std::size_t c = 0; c < audio.channels.size(); ++c) {
+                    std::fill_n(out[c], count, 0.f);
+                    std::copy(audio.channels[c].begin() + from, audio.channels[c].begin() + to,
+                              out[c] + (from - first));
+                }
+                return okStatus();
+            }};
+    };
+    const FrameInput known = inputOf(in.known), raw = inputOf(in.raw);
+    // Channels that are the same stay so, as in renderStretch, if they are in both.
+    auto same = sameChannels(known, {});
+    if (!same) return same.error();
+    const auto sameRaw = sameChannels(raw, {});
+    if (!sameRaw) return sameRaw.error();
+    for (std::size_t c = 0; c < channels; ++c)
+        if (const auto of = same->representatives[c];
+            sameRaw->representatives[c] != of ||
+            same->signs[c] * same->signs[of] != sameRaw->signs[c] * sameRaw->signs[of])
+            same->representatives[c] = c;
+
+    Stretch stretch(kStretchSeed);
+    stretch.presetDefault(static_cast<int>(channels), static_cast<float>(in.known.sampleRate));
+    constexpr int quantum = 64;
+    const int history = stretch.seekLength();
+    // A block and more before the first frame that is kept: each hears the one before it.
+    const int priming =
+        ((stretch.outputLatency() + stretch.blockSamples()) / quantum + 1) * quantum;
+    // How much was read by then: what is heard at an output frame is in the middle of that.
+    const auto knownAt = [&](std::int64_t pos) {
+        return in.from + pos + stretch.outputLatency() + stretch.inputLatency();
+    };
+    const auto rawAt = [&](std::int64_t pos) {
+        const double off = static_cast<double>(pos + stretch.outputLatency()) - in.meets;
+        const double speed = off < 0 ? in.before.speed : in.after.speed;
+        return static_cast<std::int64_t>(std::floor(in.join + off * speed)) +
+               stretch.inputLatency();
+    };
+    InputRuns knownRuns(known), rawRuns(raw);
+    bool turned = false;
+    std::int64_t cursor = 0;
+    const auto seek = [&](InputRuns& runs, double speed) -> Status {
+        auto before = runs.at(cursor - history, static_cast<std::size_t>(history));
+        if (!before) return before.error();
+        stretch.seek(*before, history, speed);
+        return okStatus();
+    };
+    cursor = knownAt(-priming);
+    SUPPLE_TRY(seek(knownRuns, 1));
+
+    audio::AudioData out;
+    out.sampleRate = in.known.sampleRate;
+    out.channels.assign(channels, std::vector<float>(static_cast<std::size_t>(frames)));
+    std::vector<std::vector<float>> block(channels, std::vector<float>(quantum));
+    std::vector<float*> outputs;
+    for (auto& channel : block) outputs.push_back(channel.data());
+    for (std::int64_t pos = -priming; pos < frames; pos += quantum) {
+        const std::int64_t heard = pos + stretch.outputLatency();
+        if (heard >= in.turns) {
+            const StretchOn::Side& side =
+                static_cast<double>(heard) < in.meets ? in.before : in.after;
+            stretch.setTransposeSemitones(static_cast<float>(side.pitch));
+            if (!turned) {
+                turned = true;
+                cursor = rawAt(pos);
+                SUPPLE_TRY(seek(rawRuns, side.speed));
+            }
+        }
+        const std::int64_t end = turned ? rawAt(pos + quantum) : knownAt(pos + quantum);
+        auto run =
+            (turned ? rawRuns : knownRuns).at(cursor, static_cast<std::size_t>(end - cursor));
+        if (!run) return run.error();
+        stretch.process(*run, static_cast<int>(end - cursor), outputs, quantum);
+        cursor = end;
+        const std::int64_t from = std::max<std::int64_t>(0, -pos),
+                           to = std::min<std::int64_t>(quantum, frames - pos);
+        for (std::size_t c = 0; c < channels; ++c) {
+            const auto of = same->representatives[c];
+            const float sign = of == c ? 1.f : same->signs[c] * same->signs[of];
+            for (std::int64_t n = from; n < to; ++n)
+                out.channels[c][static_cast<std::size_t>(pos + n)] =
+                    sign * block[of][static_cast<std::size_t>(n)];
+        }
+    }
+    return out;
+}
+
 Status warpFrames(const FrameInput& in, const model::Take& mapping, std::int64_t frames,
                   const FrameOutput& out, const std::function<bool()>& cancelled) {
     dsp::DenormalGuard denormals;
