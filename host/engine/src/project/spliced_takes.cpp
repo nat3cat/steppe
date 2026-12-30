@@ -808,10 +808,14 @@ SplicedTakes::Played SplicedTakes::playedOnce(const model::Session& s, const mod
     } else if (window.looping) {
         plays.offset += time::samplesAt(window.from, rate);
         plays.start += window.from * speed * file;
-        const double end = plays.start + window.length * speed * file;
-        // (Longer than the file by less than a frame it ends with that, as at() has it.)
-        plays.loop = {plays.offset, time::samplesAt(window.length, rate), plays.start,
-                      end > whole.end && end - whole.end < 1 - 1e-6 ? whole.end : end};
+        const std::int64_t pass = time::samplesAt(window.length, rate);
+        const double end = plays.start + window.length * speed * file,
+                     over =
+                         std::min(end, plays.start + static_cast<double>(pass) * step) - whole.end;
+        // (Longer than the file by less than a frame it ends with that, as at() has it. An item of
+        // a pass lasts its frames.)
+        plays.loop = {plays.offset, pass, plays.start,
+                      over > 0 && over < 1 - 1e-6 ? whole.end : end};
     }
     plays.drift = driftOf(plays.loop, step);
     if (playsAll(s, clip, take)) plays.drift = driftOf(whole, step);

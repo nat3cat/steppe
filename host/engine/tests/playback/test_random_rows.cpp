@@ -1267,6 +1267,13 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
                      .length = .41,
                      .loopFor = .14380496384877658}},
           .launches = {{12000, 0}}}},
+        // A loop whose passes are rounded to within a frame of the end of its file.
+        {"commits",
+         {.clips = {{.sound = {.file = 4, .loop = true, .offset = .0065},
+                     .length = .125,
+                     .loopFor = .0065187794765640275}},
+          .launches = {{12000, 0}},
+          .rate = 44100}},
         // From half a frame into its file.
         {"commits",
          {.clips = {{.sound = {.file = 6, .offset = .125}, .length = .25}},
