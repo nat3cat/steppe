@@ -62,9 +62,10 @@ struct Song : Project {
         return requireValue(renderOffline(app->head(), pool, settings)).audio.channels[0];
     }
     // What `edit` makes is heard alike from a cache that held what was there before it, and from
-    // a new one.
+    // a new one. It is heard at all, unless it only `maybe` is.
     template <typename Edit>
-    void edited(double seconds, Edit&& edit, const std::vector<LaunchLogEntry>& log = {}) {
+    void edited(double seconds, Edit&& edit, const std::vector<LaunchLogEntry>& log = {},
+                bool maybe = false) {
         MediaCache kept, fresh;
         const auto before = with(kept, seconds, log);
         edit();
@@ -73,7 +74,8 @@ struct Song : Project {
         std::size_t differ = 0;
         for (std::size_t i = 0; i < want.size(); ++i) differ += after[i] != want[i];
         CHECK(differ == 0);
-        CHECK(before != want);
+        const bool heard = before != want;
+        CHECK((heard || maybe));
     }
 };
 
@@ -102,6 +104,33 @@ TEST_CASE("items that meet are heard as they are prepared anew, wherever they ar
                 p.move("it_1", from + .25);
             });
         }
+}
+
+TEST_CASE("items that meet are prepared anew when a move by less than a frame changes them") {
+    // Each lasts as long as before, to the last digit, and as many frames; but which of its audio's
+    // it begins or ends with may be another one.
+    for (const double by : {-1 / 65536., -1 / 131072., 1 / 131072., 1 / 65536.}) {  // .37 of one
+        CAPTURE(by);
+        const auto moved = [&](Song& p, double meet) {
+            p.edited(
+                2,
+                [&] {
+                    p.move("it_2", meet + by);
+                    p.move("it_1", 1 + by);
+                },
+                {}, true);
+        };
+        Song p(44100, .5, 120);
+        p.item("1", 1, .5);
+        p.item("2", 1.5, 1);
+        p.run("take.set", R"({"take": "tk_2", "start_offset": 0.20001})");  // 9600.48 frames
+        moved(p, 1.5);
+        // A copy of a stretched loop, and another one that is longer than its audio.
+        Song q(96000, 48001 / 96000., 120);
+        q.item("1", 1, 1.25, .8, true);
+        q.item("2", 2.25, 2, .8, true);
+        moved(q, 2.25);
+    }
 }
 
 TEST_CASE("items that meet are heard as they are prepared anew when one of them changes") {

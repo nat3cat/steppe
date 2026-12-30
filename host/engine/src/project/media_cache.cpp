@@ -668,6 +668,12 @@ WarpedSpan warpedSpan(const model::ItemSpan& item, const model::Take& take, doub
     return {time::samplesAt(item.startSec, rate) - marker,
             time::samplesAt(item.endSec, rate) - marker};
 }
+// How many frames after its start at `from` seconds the audio of an item ends that doesn't loop and
+// has no markers.
+std::int64_t audioEnds(const model::Session& s, const model::Take& take, double from, double rate) {
+    const double lasts = (model::sourceSeconds(s, take) - take.startOffset) / take.playrate;
+    return time::samplesAt(from + lasts, rate) - time::samplesAt(from, rate);
+}
 // An edit may have moved the markers of one take a little on the last digit, which must
 // not make another run of the same.
 double rounded(double seconds) { return std::round(seconds * 1e9) / 1e9; }
@@ -772,11 +778,14 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
             for (const auto& other : {before, after}) key.push_back(other ? other->str() : "");
             key.push_back(time::samplesAt(span.endSec, rate) -
                           time::samplesAt(span.startSec, rate));
+            key.push_back(detail::firstFrame(t, span.startSec, rate));
         }
         if (auto printed = spliced.printedBeside(e.id); !printed.empty()) {
             key.push_back(std::move(printed));
             for (const auto& part : spliced.printedIn(e.id)) {
                 if (part.unrolled) key.push_back(printedSpan(s, part, rate).first);
+                if (part.round && !part.loop)
+                    key.push_back(audioEnds(s, part.take, part.startSec, rate));
                 if (model::activeWarp(part.take)) key.push_back(model::toJson(soundOf(part.take)));
             }
         }
@@ -790,6 +799,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         } else if (const auto from = spliced.goesRound(e.id)) {
             key.push_back(*from);
             pushSpan(marked(t, model::sourceSeconds(s, t), *from));
+            if (!it->loop) key.push_back(audioEnds(s, t, span.startSec, rate));
         }
         if (md->recording != model::kRecordingUnknown && model::activeWarp(t)) pushSpan(t);
         addFiles(key, t);
@@ -1649,15 +1659,11 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         for (const model::Id id : v.recorded)
             if (audio) out->takes[id].recorded = *audio;
     }
-    // How many frames after its start at `from` an item is silent that plays `take` once.
-    const auto endAfter = [&](const model::Take& take, double from) {
-        const double lasts = (model::sourceSeconds(s, take) - take.startOffset) / take.playrate;
-        return time::samplesAt(from + lasts, rate) - time::samplesAt(from, rate);
-    };
     const auto endOf = [&](const Bundle::Play& play) -> std::int64_t {
         const auto* item = ownerOf(s, owners, play.take);
         if (!item || item->loop || !roundOf(play.take)) return INT64_MAX;
-        return play.first + endAfter(*s.takes.find(play.take), model::itemSpan(s, *item).startSec);
+        return play.first +
+               audioEnds(s, *s.takes.find(play.take), model::itemSpan(s, *item).startSec, rate);
     };
     for (std::size_t i = 0; i < bundles.size(); ++i) {
         if (stopped()) return preparationCancelled();
@@ -1722,7 +1728,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
                                         .first;
                     to.loop = false;
                     if (!warped && !part.loop)
-                        to.end = to.first + endAfter(part.take, part.startSec);
+                        to.end = to.first + audioEnds(s, part.take, part.startSec, rate);
                 }
                 if (spliced.resampled(as->second)) {
                     const model::MediaSource& of = *s.media.find(*part.take.source);
