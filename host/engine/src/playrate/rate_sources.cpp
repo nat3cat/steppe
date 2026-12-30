@@ -37,7 +37,9 @@ struct Source {
         // A pass is as long as in the audio that is read at any other rate, whose frames are the
         // song's: to a frame its own length.
         const double pass = clip.loop ? double(clip.data->frames()) : 0;
-        const double before = pass > 0 ? std::floor((double(clip.offset) + k) / pass) * pass : 0;
+        // (The next one begins on its first frame, whichever way the clock's last digits go.)
+        const double before =
+            pass > 0 ? std::floor((double(clip.offset) + k + 1e-4) / pass) * pass : 0;
         frame += std::llround((song - project - before) * recorded->speed);
         const std::int64_t last = recorded->audio->frames() - 1;
         if (pass > 0) return std::clamp<std::int64_t>(frame, 0, last);

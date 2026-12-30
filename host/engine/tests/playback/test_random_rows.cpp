@@ -1254,6 +1254,13 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
           .master = .75,
           .way = 61,
           .rate = 88200}},
+        // Given back as it was recorded, and split: at each turn of the loop its first frame.
+        {"splits",
+         {.rows = {row(2.25, {.speed = .8, .keep = true, .loop = true})},
+          .bpm = 97,
+          .master = 1.25,
+          .keep = true,
+          .part = .66675011916516191}},
         // A loop of a file that is played so slowly that its seam is heard for longer.
         {"commits",
          {.clips = {{.sound = {.file = 3, .speed = .5, .loop = true},
