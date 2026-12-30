@@ -44,9 +44,12 @@ bool processBlockOn(Workers& workers, Plan& p, std::int64_t pos, std::uint32_t f
                     const LoopRange* loop = nullptr);
 // Callback fork-join; split selects the live subgraph, otherwise all nodes.
 // Transport/device input and buffers stay immutable until all helpers depart.
+// `catchesUp`: what is left of the frames that take chains may hear besides in this callback
+// (shareCatchUp); null: they hear all they lack.
 bool processCallbackBlock(LiveWorkers* workers, Plan& p, std::int64_t pos, std::uint32_t frames,
                           bool playing, bool split, const void* self,
-                          const LoopRange* loop = nullptr) SUPPLE_RT;
+                          const LoopRange* loop = nullptr,
+                          std::int64_t* catchesUp = nullptr) SUPPLE_RT;
 // The renderer's nodes only: on `workers`' pool over rendererGraph (the
 // caller helps), or serially in rendererNodes order when `workers` is null or
 // has no helpers. `playing` as for processBlock.

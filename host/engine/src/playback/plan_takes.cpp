@@ -561,6 +561,34 @@ std::uint32_t untilLeft(const Plan& p, const Node& node, std::int64_t pos,
     return n;
 }
 
+void shareCatchUp(Plan& p, NodeClass cls, std::int64_t pos, std::int64_t& left) SUPPLE_RT {
+    const auto each = [&](auto&& chain) SUPPLE_RT {
+        for (Node& n : p.nodes)
+            if (inClass(cls, n.live))
+                for (TakeChain& tc : n.takeChains)
+                    if (!tc.clipChain) chain(n, tc);
+    };
+    // The longest wait of those that have not been asked yet and that there is room for.
+    std::int64_t most = 0;
+    each([&](const Node& n, TakeChain& tc) SUPPLE_RT {
+        tc.asks = goesBack(p, n, tc) ? lacksAt(ItemRun(p, n, tc), tc, pos) : 0;
+        tc.refused = tc.asks > 0;
+        if (tc.asks <= left) most = std::max(most, tc.asks);
+    });
+    while (most > 0) {
+        std::int64_t next = 0;
+        each([&](const Node&, TakeChain& tc) SUPPLE_RT {
+            if (tc.asks == most && most <= left) {
+                tc.refused = false;
+                left -= most;
+            } else if (tc.asks < most && tc.asks <= left) {
+                next = std::max(next, tc.asks);
+            }
+        });
+        most = next;
+    }
+}
+
 bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint32_t n,
                  const host::Transport& transport, const void* self) SUPPLE_RT {
     if (tc.clipChain) return processClipChain(p, node, tc, pos, n, transport, self);
@@ -573,6 +601,7 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
     if (from > 0) restTakeChain(tc);
     if (!transport.playing) tc.chasing.due = true;
     const TakeBlock block{p, node, tc, run, transport, self};
+    const bool refused = std::exchange(tc.refused, false);
     if (from < n) {
         const std::int64_t lacks = lacksAt(run, tc, pos);
         if (!tc.active) {
@@ -583,7 +612,7 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
             }
         }
         if (lacks > 0) {
-            if (lacks > p.catchesUp[node.live ? 1 : 0] || !goesBack(p, node, tc))
+            if (refused || !goesBack(p, node, tc))
                 goWithout(tc, p.rate);
             else if (!catchUp(block, pos, lacks))
                 return false;

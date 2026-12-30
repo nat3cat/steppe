@@ -112,11 +112,13 @@ What follows from it:
 - Around the loop's end, a take that runs ahead reaches the end early. It ends its notes and takes those of
   the loop's start there, and its effects follow their envelopes from there, so all of it is heard on time in
   every pass. A take that is late by several passes runs as many passes ahead.
-- **A take's effects catch up.** Where the song starts amid an item, or an edit moves the item or makes its effects
-  later, they hear at once what they would have heard by then, and what they play to it is dropped (`catchUp` in
-  `plan_takes.cpp`). So the item sounds from the first frame, as it does without the latency. The device's callback
-  does so for up to 2048 frames (`Plan::kCallbackCatchesUp`), and a converter that keeps the pitch can't: there the
-  item fades in when its sound arrives.
+- **A take's effects catch up.** Where the song starts amid an item, or an edit moves the item, they hear at once
+  what they would have heard by then, and what they play to it is dropped (`catchUp` in `plan_takes.cpp`). So the
+  item sounds from the first frame, as it does without the latency. Where an edit changes one effect of a take that
+  plays, each of the others goes on where it was if it can (`carryTakeChain`): it hears again only what one behind it
+  needs once more, and keeps its state. The device's callback catches up with 2048 frames
+  (`Plan::kCallbackCatchesUp`), all takes together, those first that would be silent longest (`shareCatchUp`). A take
+  that finds no room there, or whose converter keeps the pitch, fades in when its sound arrives.
 
 An effect set to `pdc: ignore` is left out of the solve and really is late. Input effects are outside it; the
 recorder removes their latency from the file.

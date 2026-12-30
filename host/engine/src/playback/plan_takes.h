@@ -5,6 +5,7 @@
 
 #include <cstdint>
 
+#include "playback/executors.h"
 #include "playback/plan.h"
 #include "supple/base/rt.h"
 
@@ -22,6 +23,10 @@ void playClip(Plan& p, Clip& c, const ChainAudio& into, std::int64_t pos, std::u
 // chain begins afresh (processTake) whatever the block's size.
 std::uint32_t untilLeft(const Plan& p, const Node& node, std::int64_t pos,
                         std::uint32_t n) SUPPLE_RT;
+// Which chains of `cls` that begin amid their item, or that a new plan has moved, catch up in the
+// callback's block at `pos` (Stage::lacks), as `left` more frames allow: first those that would be
+// silent longest, in the plan's order where as long. The others go without (TakeChain::refused).
+void shareCatchUp(Plan& p, NodeClass cls, std::int64_t pos, std::int64_t& left) SUPPLE_RT;
 bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint32_t n,
                  const host::Transport& transport, const void* self) SUPPLE_RT;
 

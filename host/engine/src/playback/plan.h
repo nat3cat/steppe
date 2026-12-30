@@ -717,11 +717,9 @@ struct Plan {
     std::uint32_t smoothFrames = 480;  // 10 ms: ramps at plan swaps (carryMix)
     std::unique_ptr<MixSlots> mix = std::make_unique<MixSlots>();
     double startSeconds = 0.0;
-    // The most frames that a take's chain, the renderer's or a live one, hears at once to catch up
-    // (processTake). The device waits for the callback.
+    // The most frames that the chains of takes, all of them together, hear besides in one callback
+    // to catch up (shareCatchUp): the device waits for it.
     static constexpr std::int64_t kCallbackCatchesUp = 2048;
-    std::array<std::int64_t, 2> catchesUp{std::numeric_limits<std::int64_t>::max(),
-                                          std::numeric_limits<std::int64_t>::max()};
     Silenced silenced;
     // The frames processed since the song stands, by the renderer and by the callback's live nodes,
     // each written by its own executor.

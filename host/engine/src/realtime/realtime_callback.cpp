@@ -213,6 +213,7 @@ void Engine::Impl::cycle(const float* const* in, float* const* out,
     // After bridgeCycle, so that the quantum's time includes the hardware
     // MIDI lead's delay and the wakes (~InCycle).
     InCycle inCycle(*this, out, frames);
+    callback().catchesUp_ = detail::Plan::kCallbackCatchesUp;
     start_.hardwareMidi_->begin(start_.midiSource_->midi(), frames);
     if (frames == 0) {
         finalCallback();
@@ -567,7 +568,7 @@ bool Engine::Impl::playBlocks(ExecutorState& cx, const float* const* in, float* 
         const auto patchSequence = shared_.handoff.patchSeq_.load(std::memory_order_acquire);
         ok = detail::processCallbackBlock(
             shared_.handoff.liveWorkersReady_.load(std::memory_order_acquire), plan, cx.pos_, k,
-            true, false, &cx.processing_, &loop);
+            true, false, &cx.processing_, &loop, &callback().catchesUp_);
         if (!ok) break;
         start_.hardwareMidi_->collect(plan, cx.pos_, k, midiBase + done, true, callback().rtEpoch_);
         publishPluginOutputs(plan, Side::Callback,
@@ -1090,7 +1091,7 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
     const auto patchSequence = shared_.handoff.patchSeq_.load(std::memory_order_acquire);
     const bool ok = detail::processCallbackBlock(
         shared_.handoff.liveWorkersReady_.load(std::memory_order_acquire), p, lx.pos_, k, playing,
-        true, self, &callback().loopC_);
+        true, self, &callback().loopC_, &callback().catchesUp_);
     if (!ok) {
         shared_.counters.processErrors_.fetch_add(1);
         notifyMain();

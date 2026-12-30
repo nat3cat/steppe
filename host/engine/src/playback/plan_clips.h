@@ -471,6 +471,10 @@ struct TakeChain {
     // Its pair as it leaves the chain: a new plan's step there, or the end of the silence of one
     // that could not catch up, is taken off.
     std::array<RestartTail, 2> ends{};
+    // What it asks of the frames that all chains of one callback may catch up with, and whether it
+    // goes without (shareCatchUp).
+    std::int64_t asks = 0;
+    bool refused = false;
     // A clip launcher clip's chain: `item` is the clip, `player` its
     // Node::players entry (-1: none, it never plays). Its input runs the
     // node's launch lead ahead (Node::launchLead), its output is delayed by

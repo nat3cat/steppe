@@ -504,6 +504,98 @@ TEST_CASE("read-ahead PDC: a split take behind a late effect begins amid its sec
             }
 }
 
+TEST_CASE("read-ahead PDC: takes behind late effects share what a callback catches up with" *
+          doctest::description("rt")) {
+    // The device waits for all of them, however many there are: those that were to wait longest for
+    // their effect are heard from the first frame on, the others once it lets something out.
+    AudioFile file;
+    {
+        audio::AudioData one;
+        one.sampleRate = 48000;
+        one.channels.assign(2, std::vector<float>(16384, 1.f));
+        REQUIRE(audio::writeWav(file.path, one, {.format = audio::SampleFormat::Float32}));
+    }
+    struct Way {
+        const char* name;
+        bool ahead, live;
+        int workers;
+        unsigned block;
+        std::vector<unsigned> late;
+        std::vector<int> atOnce;  // of them, heard from the first frame on
+    };
+    const std::vector<unsigned> alike(10, 2000), mixed{260, 1500, 900, 1200, 1500, 512};
+    const Way ways[] = {
+        {"alike", false, false, 0, 128, alike, {0}},
+        {"alike, by workers", false, false, 2, 128, alike, {0}},
+        {"alike, live", true, true, 0, 128, alike, {0}},
+        {"alike, in long blocks", false, false, 0, 1024, alike, {0}},
+        // 1500, then 512, and 36 are left.
+        {"mixed", false, false, 0, 128, mixed, {1, 5}},
+        {"mixed, live, by workers", true, true, 2, 128, mixed, {1, 5}},
+        // The rendering ahead has the time.
+        {"alike, ahead", true, false, 0, 128, alike, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}},
+    };
+    for (const Way& way : ways) {
+        INFO(std::string(way.name));
+        // Each plays a level of its own, a bit of what is heard.
+        const auto bit = [](std::size_t k) { return std::ldexp(1., -int(k) - 2); };
+        model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
+        for (std::size_t k = 0; k < way.late.size(); ++k) {
+            const Id owner = track(edit);
+            file.add(edit, owner);
+            Id item;
+            for (const auto& entry : edit.all<model::Item>())
+                if (entry.value->track == owner) item = entry.id;
+            const Id fx = delay(edit, owner, way.late[k]);
+            edit.modify<model::Track>(owner, [&](auto& value) { value.chain.clear(); });
+            edit.modify<model::Take>(*edit.get<model::Item>(item)->activeTake,
+                                     [&](auto& value) { value.chain = {fx}; });
+            edit.modify<model::Item>(item,
+                                     [&](auto& value) { value.gainDb = 20 * std::log10(bit(k)); });
+            if (way.live) monitor(edit, owner);
+        }
+        auto [pool, media, backend, engine] =
+            ManualRig({.anticipative = way.ahead, .workers = way.workers},
+                      {.sampleRate = 48000, .blockSize = way.block, .inputs = 2, .outputs = 2},
+                      {.mode = DummyBackend::Mode::Manual, .captureFrames = 4096});
+        REQUIRE(engine.load(commit(edit)));
+        engine.seek(.1);
+        engine.play();
+        for (unsigned i = 0; i < 4096 / way.block; ++i) {
+            if (way.ahead) REQUIRE(engine.awaitRendered((backend.cycles() + 1) * way.block));
+            backend.run(1);
+        }
+        CHECK(engine.processErrors() == 0);
+        engine.stop();
+        const auto& out = backend.capture().channels[0];
+        // Which of them are heard at a frame, clear of the 3 ms in which another rises.
+        const auto heard = [&](std::int64_t at) {
+            std::vector<int> all;
+            double left = double(out.at(std::size_t(at)));
+            for (std::size_t k = 0; k < way.late.size(); ++k)
+                if (left > bit(k) * (1 - 1e-3)) {
+                    left -= bit(k);
+                    all.push_back(int(k));
+                }
+            CHECK(std::fabs(left) < 1e-4);
+            return all;
+        };
+        CHECK(heard(200) == way.atOnce);
+        CHECK(heard(4000).size() == way.late.size());
+        for (std::size_t k = 0; k < way.late.size(); ++k) {
+            const auto at = std::int64_t(way.late[k]);
+            const auto before = heard(at - 1), after = heard(at + 160);
+            const bool once = std::ranges::find(way.atOnce, int(k)) != way.atOnce.end();
+            CHECK((std::ranges::find(before, int(k)) != before.end()) == once);
+            CHECK(std::ranges::find(after, int(k)) != after.end());
+        }
+        float step = 0;
+        for (std::size_t i = 1; i < out.size(); ++i)
+            step = std::max(step, std::fabs(out[i] - out[i - 1]));
+        CHECK(step < 1.6 / 144);
+    }
+}
+
 TEST_CASE("read-ahead PDC: unity plugin transport follows its stage input" *
           doctest::description("rt")) {
     model::EditTxn edit(model::Session::create(model::Project::linear()), 1);

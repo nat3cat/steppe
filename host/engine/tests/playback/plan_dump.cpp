@@ -395,8 +395,8 @@ void dumpLevel(Dump& d, std::string_view a, const ItemLevel& level) {
 void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
     [[maybe_unused]] const auto& [item, take, level, start, end, latency, clip, events, inputNext,
                                   chase, chasing, past, noteTarget, held, chain, volume, pan, mute,
-                                  buf, more, active, ends, clipChain, player, delay, delayAt,
-                                  inputPlayer, inputAnchor, clipReader, clipWarm] = tc;
+                                  buf, more, active, ends, asks, refused, clipChain, player, delay,
+                                  delayAt, inputPlayer, inputAnchor, clipReader, clipWarm] = tc;
     d.put(a, "item", tc.item);
     d.put(a, "take", tc.take);
     d.put(a, "span", std::array{tc.start, tc.end});
@@ -887,11 +887,11 @@ std::string dumpPlan(const Plan& p) {
                                   rateSwitchDevice, rateSafeDevice, rateHorizon, rateCrossHorizon,
                                   rateControlsChanged, scalarPublication, scalarHistory,
                                   requestedScalar, folds, passShifts, rate, smoothFrames, mix,
-                                  startSeconds, catchesUp, silenced, stood, ran, placing,
-                                  outputLatency, latest, loopReach, block, timeMap, warnings,
-                                  clipPlayers, follow, gestureHolds, projectDir, preparedSources,
-                                  awaitsMedia, media, streams, diskMiss, instances, graph, anyLive,
-                                  heldLive, rendererNodes, liveNodes, rendererGraph, liveGraph,
+                                  startSeconds, silenced, stood, ran, placing, outputLatency,
+                                  latest, loopReach, block, timeMap, warnings, clipPlayers, follow,
+                                  gestureHolds, projectDir, preparedSources, awaitsMedia, media,
+                                  streams, diskMiss, instances, graph, anyLive, heldLive,
+                                  rendererNodes, liveNodes, rendererGraph, liveGraph,
                                   rendererInstances, liveInstances, heardInstances, modules,
                                   rendererModules, liveModules, rendererMeterNodes, liveMeterNodes,
                                   meterNodes, frontier, rateOutput, frontierRings, recordTaps,

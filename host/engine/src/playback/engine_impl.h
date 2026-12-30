@@ -1099,6 +1099,9 @@ struct Engine::Impl {
             double rate = 0;
             bool operator==(const RateRest&) const = default;
         } rateRest_;
+        // Audio thread: the frames that takes behind late effects may still catch up with in this
+        // callback, whatever the parts it is played in (shareCatchUp).
+        std::int64_t catchesUp_ = 0;
         LoopRange loopC_;     // audio thread: the loop it plays
         LoopRange wrapLoop_;  // audio thread: the loop of its latest wrap
         // Audio thread: it refused a loop the renderer plays, so no later one of

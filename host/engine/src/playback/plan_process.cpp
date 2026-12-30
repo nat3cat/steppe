@@ -1150,13 +1150,15 @@ void runNode(void* ctx, std::uint32_t task) SUPPLE_RT {
 }  // namespace
 
 bool processCallbackBlock(LiveWorkers* workers, Plan& p, std::int64_t pos, std::uint32_t n,
-                          bool playing, bool split, const void* self,
-                          const LoopRange* loop) SUPPLE_RT {
+                          bool playing, bool split, const void* self, const LoopRange* loop,
+                          std::int64_t* catchesUp) SUPPLE_RT {
     const ReadSection reading(p.streams.reader.get());
     prepareRateWindow(p, pos, n, split ? NodeClass::Live : NodeClass::All, loop);
     syncMix(p, split ? NodeClass::Live : NodeClass::All);
     host::Transport transport = transportAt(p, pos, loop, split);
     transport.playing = playing;
+    if (playing && catchesUp)
+        shareCatchUp(p, split ? NodeClass::Live : NodeClass::All, pos, *catchesUp);
     BlockRun run{&p, pos, n, &transport, split ? &p.liveNodes : nullptr, self};
     TaskGraph& graph = split ? *p.liveGraph : *p.graph;
     if (workers)
