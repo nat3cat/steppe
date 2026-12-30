@@ -276,6 +276,43 @@ TEST_CASE(
     CHECK(carried.player == d::playerOf(now.rack->notes.at(0), id("cl_2")));
 }
 
+TEST_CASE("a stop of a stopped track taken back leaves what goes out where it is read") {
+    Project p;
+    auto audio = j(R"({"track": "tr_1", "scene": "sc_1"})");
+    audio["audio_file"] = p.ramp("ramp.wav", 48000).string();
+    p.run("track.add", "{}");
+    p.run("scene.add", "{}");
+    p.runArgs("clip.add", audio);
+    p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");  // it has readers
+    const model::Session s = p.app->head();
+    InstancePool pool = makePool();
+    MediaCache media;
+    auto plan = requireValue(d::compile(s, pool, 0, 128));
+    plan.media = &media;
+    plan.projectDir = p.app->projectDir();
+    REQUIRE(d::prepare(plan, s));
+    d::Node& n = *std::ranges::find(plan.nodes, id("tr_1"), &d::Node::id);
+    REQUIRE(n.launchReaders[0].state);
+    using Kind = d::LaunchState::Kind;
+    d::applyLaunch(n, {.kind = Kind::Clip, .player = d::playerOf(n, id("cl_1"))});
+    const auto readers = [&] {
+        return std::vector<const void*>{n.launchReaders[0].state.get(),
+                                        n.launchReaders[1].state.get(),
+                                        n.launchReaders[2].state.get()};
+    };
+    const auto playing = readers();
+    for (const std::int64_t at : {48000, 48100}) {
+        d::LaunchUndo* undo = d::noteLaunchUndo(n, -1, at, 1);
+        REQUIRE(undo);
+        undo->undo = true;
+        d::applyLaunch(n, {.kind = Kind::Stopped, .anchorSample = at}, undo);
+    }
+    REQUIRE(readers() != playing);
+    REQUIRE(d::takeBackLaunches(n, 1, 0));
+    CHECK(n.launch.now.kind == Kind::Clip);
+    CHECK(readers() == playing);
+}
+
 TEST_CASE("a rack's Notes module goes with its track where an edit leaves that" *
           doctest::description("rt")) {
     // Under the clips a note of the arrangement goes on, and others begin. Left: what tr_1's own
