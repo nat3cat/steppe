@@ -420,7 +420,7 @@ void Engine::Impl::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Pla
     if (args.executor == Executor::Live && previous)
         shared_.launch.ackClassMoves(*previous, args.skipped, next, next.liveCarried, args.epoch,
                                      args.stream);
-    shared_.launch.ackReturns(next, args.returnsOf(),
+    shared_.launch.ackReturns(previous, next, args.returnsOf(),
                               args.handsOff() ? Side::Renderer : Side::Callback, args.epoch,
                               args.handsOff() ? x.stream_ : args.stream);
     // (f) Publish its generation. The renderer queues the plan for the

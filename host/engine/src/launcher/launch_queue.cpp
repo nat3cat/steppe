@@ -690,9 +690,19 @@ void LaunchQueue::ackReturn(Side side, const Node& n, std::uint64_t epoch, std::
     if (!acks_[side]->push(ack)) faults.returnsDropped.fetch_add(1, std::memory_order_relaxed);
 }
 
-void LaunchQueue::ackReturns(Plan& next, NodeClass cls, Side side, std::uint64_t epoch,
-                             std::int64_t stream) SUPPLE_RT {
+void LaunchQueue::ackReturns(const Plan* previous, Plan& next, NodeClass cls, Side side,
+                             std::uint64_t epoch, std::int64_t stream) SUPPLE_RT {
     bool any = false;
+    // (The renderer hands on nodes that were the callback's, but it has not run them.)
+    const NodeClass ran = side == Side::Renderer ? NodeClass::Rendered : cls;
+    if (previous)
+        for (const Node& n : previous->nodes) {
+            if (!inClass(ran, n.live) || n.launch.now.kind == LaunchState::Kind::Arrangement ||
+                findNode(next, n.id))
+                continue;
+            ackReturn(side, n, epoch, stream, next.generation);
+            any = true;
+        }
     for (Node& n : next.nodes) {
         if (!n.launchReturned || !inClass(cls, n.live)) continue;
         n.launchReturned = false;

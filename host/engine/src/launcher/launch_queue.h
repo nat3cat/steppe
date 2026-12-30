@@ -251,8 +251,10 @@ class LaunchQueue {
 
     // Returns to the arrangement (LaunchAck::returned). The executor adopting
     // `next`: one ack per node of `cls` that carryLaunch returned, at `stream`
-    // of `epoch`.
-    void ackReturns(Plan& next, NodeClass cls, Side side, std::uint64_t epoch,
+    // of `epoch`, and one per node it ran in `previous` with something launched
+    // that `next` lacks: a track that is removed is on the arrangement should
+    // it come back.
+    void ackReturns(const Plan* previous, Plan& next, NodeClass cls, Side side, std::uint64_t epoch,
                     std::int64_t stream) SUPPLE_RT;
     // The callback adopting `next` from `old`, its own previous plan (the
     // anticipative executor's handoff): a node that changed class without a

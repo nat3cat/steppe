@@ -127,8 +127,8 @@ switch before it is over does end it, and so does a wrap of the loop, but not wi
 clips add up to goes on from its last value and is off it within 3 ms (`glideItems`). A one-shot that a wrap silences
 ends in the same way. Of several launches on one sample only the last is heard.
 
-**A plan that lacks the clip a track plays** (it was removed, its track frozen, or its audio no longer fits)
-puts the track back on the arrangement as it is adopted. Audio still fades out, from a copy of the player that
+**A plan that lacks the clip a track plays** (it was removed, its track frozen, or its audio no longer fits), or the
+track with it, puts the track back on the arrangement as it is adopted. One that an undo brings back plays that. Audio still fades out, from a copy of the player that
 the new plan carries (`Node::retiring`). The plug-ins of a clip with take FX leave with the old plan, so there only
 the step is [taken off](engine.md#from-one-plan-to-the-next). This counts as a launch of the arrangement and is
 logged as one.

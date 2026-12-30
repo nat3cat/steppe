@@ -430,6 +430,44 @@ TEST_CASE("a plan swap keeps what a track plays, and a clip removed returns it t
     }
 }
 
+TEST_CASE("a track that is removed and comes back plays the arrangement, and is said to" *
+          doctest::description("rt")) {
+    // An undo brings the track and its clips back, but not what was launched on it.
+    for (const bool armed : {false, true}) {
+        Project p;
+        twoTracks(p);
+        if (armed)
+            p.run("track.set",
+                  R"({"track": "tr_2", "armed": true, "monitor": "on", "record_midi": "*"})");
+        const model::Session s = p.app->head();
+        p.run("track.remove", R"({"track": "tr_2"})");
+        const model::Session removed = p.app->head();
+        InstancePool pool = makePool();
+        OfflineSettings settings;
+        settings.endSeconds = 6.0;
+        settings.projectDir = p.app->projectDir();
+        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+            INFO("armed " << armed << ", anticipative " << options.anticipative);
+            const std::int64_t goes = (96000 + 20000) / 128, comes = goes + 24000 / 128;
+            const Live live = playLive(s, p.app->projectDir(), options, 128, 48000 * 6 + 8192,
+                                       {{20, {request("tr_1", "cl_1"), request("tr_2", "cl_2")}},
+                                        {goes, {}, {}, &removed},
+                                        {comes, {}, {}, &s}});
+            REQUIRE(live.log.size() == 3);
+            CHECK(live.log[2].track == id("tr_2"));
+            CHECK(live.log[2].action == LaunchLogEntry::Action::Arrangement);
+            CHECK(live.log[2].runningFrame >= goes * 128);
+            CHECK(live.log[2].runningFrame < comes * 128);
+            settings.launches = live.log;
+            auto offline = requireValue(renderOffline(s, pool, settings));
+            constexpr std::size_t from = 4 * 48000;  // it is back by then
+            const auto& whole = offline.audio.channels[0];
+            const std::vector<float> tail(whole.begin() + from, whole.end());
+            CHECK(maxDiff(live.left, live.latency + from, tail, 2 * 48000) == 0.0);
+        }
+    }
+}
+
 TEST_CASE("removing the playing clip, or freezing its track, crossfades to the arrangement" *
           doctest::description("rt")) {
     // A ramp clip on a track whose arrangement is silent: from the block the
