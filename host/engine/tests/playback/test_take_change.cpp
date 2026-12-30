@@ -162,3 +162,42 @@ TEST_CASE("what is set in the window of a take's plug-in while the song stands i
         f.stop();
     }
 }
+
+TEST_CASE("a take's instrument behind a late effect plays its notes in time" *
+          doctest::description("rt")) {
+    double rate = 1;
+    SUBCASE("at the project's tempo") {}
+    SUBCASE("at another playrate") { rate = .8; }
+    const auto onset = [&](bool clip, bool late, const EngineOptions& options) {
+        Playing f;
+        f.run("track.add", "{}");
+        if (clip) {
+            f.run("scene.add", "{}");
+            f.run("clip.add", R"({"track": "tr_1", "scene": "sc_1",
+                                  "notation": "1: r:q C4:q r:h"})");
+            f.run("clip.set", R"({"clip": "cl_1", "quantize": "beat"})");
+        } else {
+            f.run("item.add", R"({"track": "tr_1", "position": 0, "length": 4,
+                                  "notation": "1: r:q C4:q r:h"})");
+        }
+        if (late)
+            f.run("fx.add", R"({"take": "tk_1", "plugin": "Test Gain",
+                                "patch": {"params": {"latency": "short"}}})");
+        f.run("fx.add", R"({"take": "tk_1", "plugin": "Test MIDI State"})");
+        if (rate != 1) f.run("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": false})");
+        f.play(options);
+        if (clip) f.to(kSecond / 5);
+        if (clip) f.run("launch.clip", R"({"clip": "cl_1"})");
+        f.to(kSecond * 3 / 2);
+        const auto out = f.stop();
+        const auto first = std::ranges::find_if(out, [](float x) { return x != 0; });
+        return first - out.begin();
+    };
+    const auto at = std::llround(double(kSecond) / 2 / rate);
+    for (const EngineOptions& options : kExecutors) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        CHECK(std::llabs(onset(false, true, options) - at) <= 1);
+    }
+    // Launched before the second beat, where it begins. (A launch comes behind what is rendered.)
+    CHECK(std::llabs(onset(true, true, kExecutors[0]) - 2 * at) <= 1);
+}

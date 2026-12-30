@@ -326,7 +326,7 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
                                     : starting || joins ? ClipWindow::Here
                                                         : ClipWindow::After;
             if (from == ClipWindow::After) mendTake(p, node, tc, pos);
-            clipChainMidi(p, node, tc, in, pos, lead, n, target, from);
+            clipChainMidi(p, node, tc, in, pos, lead - target.before, n, target, from);
         }
     }
     tc.inputPlayer = inputPlayer;
@@ -414,7 +414,7 @@ struct TakeBlock {
 void TakeBlock::notes(std::int64_t pos, std::uint32_t n, bool starting) const SUPPLE_RT {
     if (tc.noteTarget < 0) return;
     Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
-    const std::int64_t shift = node.inputShift(tc);
+    const std::int64_t shift = node.notesShift(tc);
     const double at = mappedAt(p, node.live, pos, shift);
     // A note is over when its input side has left the note's span.
     releaseVoices(target, true, true, static_cast<std::int64_t>(at));

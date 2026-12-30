@@ -435,6 +435,11 @@ struct Node {
     std::int64_t inputShift(const TakeChain& tc) const SUPPLE_RT {
         return itemShift - (tc.clipChain ? launchLead : tc.latency);
     }
+    // The same for its instrument, which has the notes at its own input.
+    std::int64_t notesShift(const TakeChain& tc) const SUPPLE_RT {
+        return inputShift(tc) +
+               (tc.noteTarget < 0 ? 0 : tc.chain[static_cast<std::size_t>(tc.noteTarget)].before);
+    }
     Stereo items, mix;
     // While it records, a master's items are silent in the punch range (plan
     // samples of the timeline); silent everywhere, they are left out of the

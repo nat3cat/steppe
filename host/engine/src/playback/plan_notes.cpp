@@ -361,10 +361,10 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
                     tc.events =
                         itemEvents(s, {&tc.item, 1}, p.startSeconds, p.rate, p.silenced, true);
                 }
-                // Its input runs the chain's latency ahead. (Notes before the
+                // Its input runs ahead of the song. (Notes before the
                 // song's start are due at once at the first frame: the locate
                 // there takes them, locateTakes and rateEvents.)
-                const std::int64_t ahead = n.itemShift - tc.latency;
+                const std::int64_t ahead = n.notesShift(tc);
                 for (auto& ev : tc.events) ev.sample += ahead;
                 tc.chase = chaseIndexOf(tc.events);
                 tc.past.reserve(tc.chase.most());

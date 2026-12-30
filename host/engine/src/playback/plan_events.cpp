@@ -387,8 +387,7 @@ void ownPast(const Plan& p, const Node& node, std::int64_t device, StreamPast& p
 void takePast(const Plan& p, const Node& node, const TakeChain& tc, std::int64_t device,
               StreamPast& past) SUPPLE_RT {
     if (tc.clipChain) return clipChainPast(p, node, tc, device, past);
-    timelinePast(tc.events, tc.chase, mappedAt(p, node.live, device, node.itemShift - tc.latency),
-                 past);
+    timelinePast(tc.events, tc.chase, mappedAt(p, node.live, device, node.notesShift(tc)), past);
 }
 
 void feedPast(const Plan& p, const Node& node, const NotesFeed& feed, std::int64_t device,

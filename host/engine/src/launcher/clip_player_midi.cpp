@@ -380,15 +380,17 @@ void clipChainPast(const Plan& p, const Node& n, const TakeChain& tc, std::int64
     const ClipChainInput in = clipChainInput(n, tc.player);
     if (!in.on || tc.player < 0) return;
     const std::int64_t output = device - n.timelineShift;
+    // How far its instrument is ahead, which has the notes at its own input.
+    const std::int64_t lead = n.itemShift - n.notesShift(tc);
     std::int64_t folded = 0;
     const auto pass = [&](std::int64_t at) SUPPLE_RT {
         const PlayrateTimeline& tl = *p.timelines[n.live ? 1 : 0];
         return tl.cycle(tl.phase(at));
     };
-    const bool later = p.rateEnabled ? pass(output + n.launchLead) > pass(output)
-                                     : foldInput(p.fold(n.live), output, n.launchLead, folded);
+    const bool later = p.rateEnabled ? pass(output + lead) > pass(output)
+                                     : foldInput(p.fold(n.live), output, lead, folded);
     playerPast(p, n.players[static_cast<std::size_t>(tc.player)], inputState(tc.player, in, later),
-               p.songSample(output + n.launchLead, n.live), past);
+               p.songSample(output + lead, n.live), past);
 }
 
 namespace {

@@ -877,7 +877,7 @@ void carryTake(const Node& n, TakeChain& tc, const Node& old, TakeChain& otc) SU
     tc.held = otc.held;
     // With other latencies its input goes on elsewhere, which is not another pass.
     if (otc.inputNext != INT64_MIN)
-        tc.inputNext = otc.inputNext + old.inputShift(otc) - n.inputShift(tc);
+        tc.inputNext = otc.inputNext + old.notesShift(otc) - n.notesShift(tc);
     tc.chasing.carry(otc.chasing);
     // A clip chain: what its input last read, and its delay back to the
     // switch while that keeps its length.
