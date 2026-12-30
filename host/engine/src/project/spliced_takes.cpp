@@ -262,7 +262,7 @@ void SplicedTakes::meetStretched() {
         for (auto i = first; i != last; ++i)
             if (const Laid& laid = laid_[i->second];
                 i->second != at && playsOn(meets, laid) &&
-                (isEnd ? laid.end <= meets.begin : laid.begin >= meets.end))
+                (isEnd ? laid.end <= meets.end : laid.begin >= meets.begin))
                 add(i->second);
         return out;
     };

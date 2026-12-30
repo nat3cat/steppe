@@ -1410,6 +1410,12 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
                    row(1.625, {.file = 0, .speed = .8})},
           .clips = {{.sound = {.file = 5}, .length = .02, .loopFor = .0085729004090239706}},
           .launches = {{11996, -1}, {12000, -2}}}},
+        // The parts of the one that was cut fade over each other.
+        {"commits",
+         {.rows = {row(.97, {.file = 9, .speed = 1.25, .keep = true}), row(2.375, {.file = 0})},
+          .clips = {{.sound = {.file = 2, .speed = .8}, .length = .16, .loopFor = .16}},
+          .launches = {{15322, -1}, {168, -2}},
+          .bpm = 97}},
         // A pass within the period of a clip, a part of a frame longer than what is left of the
         // file.
         {"commits",

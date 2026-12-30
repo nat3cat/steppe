@@ -774,9 +774,9 @@ Result<MediaCache::PartSeams> MediaCache::addJoins(PreparedSources& to,
                 side.parts, [&](const Side::Part& part) { return needed.contains(part.take); });
         };
         if (!isNeeded(before) && !isNeeded(after)) continue;
-        const model::MediaSource &first = *to.session.media.find(*before.plays->source),
-                                 &second = *to.session.media.find(*after.plays->source);
-        if (!alone(first) || !alone(second)) continue;
+        if (!alone(*to.session.media.find(*before.plays->source)) ||
+            !alone(*to.session.media.find(*after.plays->source)))
+            continue;
         const Sound a = soundOf(before, before.parts.front()),
                     b = soundOf(after, after.parts.front());
         if (!a.audio || !b.audio || a.audio->empty() || b.audio->empty()) continue;
