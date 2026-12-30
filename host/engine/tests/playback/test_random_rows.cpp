@@ -515,10 +515,19 @@ std::int64_t asLong(std::int64_t frames, double rate) {
 constexpr std::int64_t kSettles = 512;
 // As long after a switch what is left may still be heard.
 std::int64_t switchedBy(double rate) { return kSettles + asLong(888, rate); }
+// How far behind a seam it is heard, where nothing makes up for a rest. A resampler hears 32 frames
+// of a file, which last the longer the slower that is played.
+std::int64_t nearEnd(const Song& s) {
+    double slowest = s.rate;
+    const auto hear = [&](const Sound& x) {
+        slowest = std::min(slowest, kFiles[std::size_t(x.file)].rate * x.speed);
+    };
+    for (const Row& r : s.rows) hear(r.sound);
+    for (const Launched& c : s.clips) hear(c.sound);
+    return std::max(asLong(80, s.rate), std::int64_t(std::ceil(32 * s.rate / slowest)) + 1);
+}
 // How far from where two items meet they hear it.
-std::int64_t hears(double rate) { return kSettles + asLong(88, rate); }
-// And how far behind it, where nothing makes up for a rest.
-std::int64_t nearEnd(double rate) { return asLong(80, rate); }
+std::int64_t hears(const Song& s) { return kSettles + asLong(8, s.rate) + nearEnd(s); }
 
 // Where the loop of a resampled clip goes back to a place inside its audio. A pass lasts whole
 // frames, and by its end the clip makes up for what the loop is longer or shorter. The items of the
@@ -541,12 +550,10 @@ Spans loopEnds(const Song& s, const model::Session& session, const std::vector<L
         const auto period = time::samplesAt(c.length, s.rate),
                    pass = time::samplesAt(c.loopFor, s.rate);
         // (A short pass makes up for it all over.)
-        const std::int64_t before = pass < 2 * hears(s.rate) ? 2 * hears(s.rate) : hears(s.rate);
-        const std::int64_t after =
-            s.master == 1 ? nearEnd(s.rate) : hears(s.rate);  // (a converter hears it)
+        const std::int64_t before = pass < 2 * hears(s) ? 2 * hears(s) : hears(s);
+        const std::int64_t after = s.master == 1 ? nearEnd(s) : hears(s);  // (a converter hears it)
         const std::int64_t to =
-            (i + 1 < log.size() ? log[i + 1].runningFrame + switchedBy(s.rate) : frames) +
-            hears(s.rate);
+            (i + 1 < log.size() ? log[i + 1].runningFrame + switchedBy(s.rate) : frames) + hears(s);
         if (ends) {
             const std::int64_t end = log[i].runningFrame + period;
             out.emplace_back(std::int64_t(double(end - before) / s.master),
@@ -633,8 +640,8 @@ std::string commitsAsHeard(const Song& s) {
         });
     const auto beside = [&](std::int64_t at) {
         return converts && std::ranges::any_of(edges, [&](const auto& edge) {
-                   return edge.second * s.rate > double(at - hears(s.rate)) &&
-                          edge.first * s.rate < double(at + fadeAt(s.rate) + hears(s.rate));
+                   return edge.second * s.rate > double(at - hears(s)) &&
+                          edge.first * s.rate < double(at + fadeAt(s.rate) + hears(s));
                });
     };
     std::int64_t from = 0;
@@ -664,7 +671,7 @@ std::string commitsAsHeard(const Song& s) {
         auto until = double(rated ? at - std::int64_t(200 / s.master) : at - 2);
         for (const auto& edge : edges)
             if (converts && edge.second * s.rate > double(e.runningFrame))
-                until = std::min(until, (edge.first * s.rate - hears(s.rate)) / s.master);
+                until = std::min(until, (edge.first * s.rate - hears(s)) / s.master);
         if (auto w = apart(laid.audio, played.audio, from, std::min(std::int64_t(until), last),
                            close, 0, about);
             !w.empty())
@@ -858,8 +865,7 @@ std::string printsUnderPlayrate(const Song& song) {
     } else if (s.way % 3 == 2) {
         // Its fades are in the file, and go through the converter with it.
         const auto reach = [&](const model::Fade& fade) {
-            return fade.length > 0 ? std::int64_t((fade.length * s.rate + hears(s.rate)) / s.master)
-                                   : 0;
+            return fade.length > 0 ? std::int64_t((fade.length * s.rate + hears(s)) / s.master) : 0;
         };
         // (What is beside it hears one that is as long as the item at its other end too.)
         if (std::max(reach(item.fadeIn), reach(item.fadeOut)) >= to - from) return {};
@@ -1232,6 +1238,12 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
           .master = .75,
           .way = 61,
           .rate = 88200}},
+        // A loop of a file that is played so slowly that its seam is heard for longer.
+        {"commits",
+         {.clips = {{.sound = {.file = 3, .speed = .5, .loop = true},
+                     .length = .41,
+                     .loopFor = .14380496384877658}},
+          .launches = {{12000, 0}}}},
         // From half a frame into its file.
         {"commits",
          {.clips = {{.sound = {.file = 6, .offset = .125}, .length = .25}},
