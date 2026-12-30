@@ -311,7 +311,7 @@ schema::Schema<std::vector<std::string>> furtherItemsSchema() {
 
 void playFrom(model::Take& take, double from) {
     if (from == 0) return;
-    if (model::activeWarp(take))
+    if (take.source && take.source->kind == model::Kind::Media)
         model::rebaseAudioTake(take, from);
     else
         take.startOffset += from * (take.playrate > 0 ? take.playrate : 1.0);

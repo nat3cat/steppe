@@ -86,6 +86,33 @@ TEST_CASE("item.add and take.extract make an item for each pass of a clip's loop
         }
 }
 
+TEST_CASE("each pass of a clip's loop begins where it did, however its audio is pitched") {
+    // An octave up by speed alone, so that a loop from .05 s on begins at .1 s of the file.
+    for (const std::string command : {"item.add", "take.extract", "scene.insert", "item.export"}) {
+        CAPTURE(command);
+        Windowed w;
+        w.p.runArgs("take.set", json::Value::object(
+                                    {{"take", w.take}, {"preserve_pitch", false}, {"pitch", 12}}));
+        const auto played = w.launched();
+        const auto path = w.p.root / "out.wav";
+        w.p.runArgs(command,
+                    command == "item.add"
+                        ? w.atBeat4(json::Value::object({{"track", "tr_1"}, {"clip", w.clip}}))
+                    : command == "take.extract" ? w.atBeat4(json::Value::object({{"take", w.take}}))
+                    : command == "scene.insert"
+                        ? json::Value::object({{"scene", "sc_1"}, {"bar", 2}, {"bars", 1}})
+                        : json::Value::object({{"item", w.clip}, {"path", path.string()}}));
+        if (command == "item.export") {
+            CHECK(requireValue(audio::readAudio(path)).channels[0][0] == rampAt(4800));
+            continue;
+        }
+        // (Within two frames of the file: what is resampled is smoothed where its passes meet.)
+        const auto [worst, first] =
+            compare(played, 0, w.p.render(3, {}), kFrom, kFrom + 4000, 2. / (1 << 20));
+        CHECK_MESSAGE(first < 0, "from frame " << first << ", at most " << worst);
+    }
+}
+
 TEST_CASE("scene.insert repeats the passes of a clip's loop with each of its periods") {
     Windowed w;
     const auto played =
