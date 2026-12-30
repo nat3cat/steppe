@@ -148,6 +148,10 @@ std::int64_t heardOtherwise(std::int64_t count, double step) {
     return isShort({0, count, 0, 0}, step) ? count : mostOf(step);
 }
 
+std::int64_t heardBehind(std::int64_t count, double step) {
+    return std::max<std::int64_t>(0, reachOf(step) - count);
+}
+
 double driftOf(const Piece& loop, double step) {
     if (loop.count <= 0 || !isShort(loop, step)) return 0;
     return offAt(loop, loop, backFrom(loop, loop, step), step) / static_cast<double>(loop.count);
@@ -218,8 +222,18 @@ Result<Seam> seamOf(const FrameInput& file, const dsp::WindowedResampler& resamp
         return std::min(frames, heardOtherwise(meeting.pieces[part].count, step));
     };
     Seam seam;
-    seam.before = much(meeting.last, meeting.end);
-    seam.after = much(meeting.next, meeting.pieces[meeting.next].count - meeting.start);
+    const std::int64_t rest = meeting.pieces[meeting.next].count - meeting.start;
+    const std::int64_t before = much(meeting.last, meeting.end), after = much(meeting.next, rest);
+    // A piece that is only a few frames long doesn't keep what is behind it from hearing further.
+    const std::int64_t earlier = meeting.last > 0 ? std::min(heardBehind(meeting.end, step),
+                                                             meeting.pieces[meeting.last - 1].count)
+                                                  : 0;
+    const std::int64_t later =
+        meeting.next + 1 < meeting.pieces.size()
+            ? std::min(heardBehind(rest, step), meeting.pieces[meeting.next + 1].count)
+            : 0;
+    seam.before = earlier + before;
+    seam.after = after + later;
     seam.audio.sampleRate = file.sampleRate / step;
     seam.audio.channels.assign(
         file.channels, std::vector<float>(static_cast<std::size_t>(seam.before + seam.after)));
@@ -243,8 +257,12 @@ Result<Seam> seamOf(const FrameInput& file, const dsp::WindowedResampler& resamp
         }
         return okStatus();
     };
-    SUPPLE_TRY(make(meeting.last, meeting.end - seam.before, seam.before, 0));
-    SUPPLE_TRY(make(meeting.next, meeting.start, seam.after, seam.before));
+    if (earlier > 0)
+        SUPPLE_TRY(
+            make(meeting.last - 1, meeting.pieces[meeting.last - 1].count - earlier, earlier, 0));
+    SUPPLE_TRY(make(meeting.last, meeting.end - before, before, earlier));
+    SUPPLE_TRY(make(meeting.next, meeting.start, after, seam.before));
+    if (later > 0) SUPPLE_TRY(make(meeting.next + 1, 0, later, seam.before + after));
     return seam;
 }
 

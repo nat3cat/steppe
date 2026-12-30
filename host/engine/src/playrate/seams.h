@@ -88,6 +88,8 @@ struct Meeting {
 };
 // How many frames at the end of a piece of `count` may sound otherwise for what comes after it.
 std::int64_t heardOtherwise(std::int64_t count, double step);
+// How many at the end of the one before it, or at the start of the one after it, may as well.
+std::int64_t heardBehind(std::int64_t count, double step);
 // `step`: frames of the file for one of the resampled audio.
 Meeting meetingOf(const Pieces& pieces, double step);
 // `file` is what `resampler` reads.

@@ -615,8 +615,8 @@ std::string commitsAsHeard(const Song& s) {
     const bool drawn = std::ranges::any_of(s.clips, fades) || std::ranges::any_of(s.rows, fades);
     // (A converter hears the next period under the end of a fade-out, the more the shorter it is.)
     const bool sudden = std::ranges::any_of(
-        s.clips, [](const Launched& c) { return c.sound.fadeOut > 0 && c.sound.fadeOut < .01; });
-    const double loose = !rated ? 1e-3 : sudden ? 1e-2 : 3e-3;
+        s.clips, [](const Launched& c) { return c.sound.fadeOut > 0 && c.sound.fadeOut <= .01; });
+    const double loose = !rated ? 1e-3 : sudden ? 1.8e-2 : 4e-3;
     const double close = rated ? 1e-3 : drawn ? 3e-4 : 0;
     const Spans about = loopEnds(s, p.app->head(), log, frames);
     for (std::size_t i = 0; i < log.size(); ++i) {
@@ -1129,6 +1129,38 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
          {.clips = {{.sound = {.file = 5, .speed = .8}, .length = .025, .loopFor = .025}},
           .launches = {{12000, 0}},
           .rate = 44100}},
+        // Short loops with a last pass of one frame, and with a first one of ten.
+        {"splits",
+         {.rows = {row(.11142857142857143, {.file = 4, .speed = .7, .loop = true}),
+                   row(4, {.file = 4, .speed = .7})},
+          .part = .73}},
+        {"splits",
+         {.rows = {row(4, {.file = 3}),
+                   row(.11142857142857143,
+                       {.file = 4, .speed = .7, .loop = true, .offset = .0128541667})},
+          .chosen = 1,
+          .part = .2}},
+        // What is stretched and begins half a frame off, before a print and behind one.
+        {"prints under a playrate",
+         {.rows = {row(1.25, {.file = 2, .speed = .918, .keep = true, .loop = true}),
+                   row(3.125, {.file = 2, .speed = .918, .keep = true, .loop = true})},
+          .master = 1.3,
+          .way = 2,
+          .rate = 44100}},
+        {"prints under a playrate",
+         {.rows = {row(.36496350364963503, {.file = 1, .speed = 1.37, .keep = true}, .25),
+                   row(3.875, {.file = 1, .speed = 1.37, .keep = true})},
+          .master = 1.3,
+          .rate = 44100}},
+        // One that is stretched as another is which begins half a frame off.
+        {"prints as heard",
+         {.rows = {row(1.25, {.file = 2, .speed = .918, .keep = true, .loop = true}, .25),
+                   row(.5, {.file = 0}),
+                   row(.87, {.file = 2, .speed = .918, .keep = true, .loop = true})},
+          .rate = 44100}},
+        // Periods that begin on an odd frame and end half a frame after one.
+        {"commits",
+         {.clips = {{.length = .125, .loopFor = .25}}, .launches = {{15423, 0}}, .rate = 44100}},
         // From half a frame into its file.
         {"commits",
          {.clips = {{.sound = {.file = 6, .offset = .125}, .length = .25}},

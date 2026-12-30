@@ -610,7 +610,8 @@ std::optional<std::int64_t> SplicedTakes::hearsNextPeriod(const model::Session& 
         return ends ? heardOtherwise(plays.loop.count, step) : 0;
     }
     if (goesOnByItsLoop(s, clip, rate)) return std::nullopt;
-    return heardOtherwise(plays.at(plays.pieces() - 1).count, step);
+    const std::int64_t last = plays.at(plays.pieces() - 1).count;
+    return heardOtherwise(last, step) + (plays.pieces() > 1 ? heardBehind(last, step) : 0);
 }
 
 SplicedTakes::Meetings SplicedTakes::of(const Printed& part, std::int64_t frames,
