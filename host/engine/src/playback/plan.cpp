@@ -250,9 +250,9 @@ void forgetPlayed(Plan& p, Node& n) SUPPLE_RT {
 
 // The one seek on the audio path: locateClass and locate run it per node.
 void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
-    const auto restart = [](Automation& a) SUPPLE_RT { a.cursor = 0; };
     // The song jumps; and what the node holds of what played goes with it.
     const bool jumps = how != Relocation::Continue, afresh = how == Relocation::Afresh;
+    const auto restart = [jumps](Automation& a) SUPPLE_RT { a.restart(jumps); };
     // A delay line of what comes from `from` empties: what waited in it is the
     // song's, unless a swap just carried it or someone is heard through both.
     const auto empties = [&](std::size_t from, bool preserve) SUPPLE_RT {
@@ -306,11 +306,11 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
             e.fader.catchUp = e.linkFader.catchUp = p.smoothFrames;
         }
         e.eachCurve(restart);
-        e.vcas.reset();
+        e.vcas.restart(jumps);
     }
     if (afresh && !n.releaseHeld) n.held.fill(0);
     n.eachCurve(restart);
-    n.vcas.reset();
+    n.vcas.restart(jumps);
     locateRackStages(n, how);
     if (jumps) restartModulation(n);
     for (Stage& st : n.chain) {

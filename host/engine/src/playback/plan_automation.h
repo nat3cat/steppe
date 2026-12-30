@@ -5,6 +5,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -142,6 +143,9 @@ struct Automation {
     // Where, as it is drawn, it is first heard: before, it has the value there.
     std::int64_t begins = std::numeric_limits<std::int64_t>::min();
     std::uint64_t carried = 0;  // the mark that it goes on with (carry)
+    // Where it was read last, as it is drawn, by the plans before too: NaN where that is unknown,
+    // and after a jump.
+    double heard = std::numeric_limits<double>::quiet_NaN();
     Automation() = default;
     explicit Automation(Curve made) { draw(std::move(made)); }
     void draw(Curve made) {
@@ -173,22 +177,21 @@ struct Automation {
         mark.add(curve.get()->mark).add(static_cast<std::uint64_t>(deviceShift));
         return mark.add(static_cast<std::uint64_t>(begins)).value();
     }
-    // It goes on from another plan's. Where that has read it last it is drawn the same: what an
-    // edit did elsewhere on it is no other level here.
+    // It goes on from another plan's. Where the song is it is drawn the same: what an edit did
+    // elsewhere on it is no other level here.
     void carry(const Automation& was) SUPPLE_RT {
-        if (!active() || !was.active() || deviceShift != was.deviceShift || begins != was.begins)
-            return;
-        const auto now = points(), before = was.points();
-        const auto at = static_cast<std::size_t>(
-            std::lower_bound(now.begin(), now.end(), before[was.cursor].sample,
-                             [](const Curve::Pt& pt, std::int64_t x) { return pt.sample < x; }) -
-            now.begin());
-        const auto alike = [&](std::size_t next) SUPPLE_RT {
-            const std::size_t i = at + next, k = was.cursor + next;
-            if (i >= now.size() || k >= before.size()) return i >= now.size() && k >= before.size();
-            return curve.get()->drawnAlike(i, *was.curve.get(), k);
-        };
-        if ((at == 0) == (was.cursor == 0) && alike(0) && alike(1)) carried = was.mark();
+        if (!active() || !was.active()) return;
+        heard = was.heard;
+        if (deviceShift != was.deviceShift || begins != was.begins) return;
+        if (drawnAlikeHere(was))
+            carried = was.mark();
+        else if (mark() == was.mark())  // the one that `was` went on with was drawn as this
+            carried = LevelMark().add(was.mark()).value();
+    }
+    // Before a block from another place, or from the same one in a plan that is taken over.
+    void restart(bool jumps) SUPPLE_RT {
+        cursor = 0;
+        if (jumps) heard = std::numeric_limits<double>::quiet_NaN();
     }
     std::int64_t sampleOf(const Curve::Pt& pt) const { return pt.sample + deviceShift; }
     void shift(std::int64_t by) { deviceShift += by; }
@@ -196,7 +199,7 @@ struct Automation {
     std::int64_t drawnAt(std::int64_t device) const SUPPLE_RT {
         return fold ? fold->song(device - deviceShift) : device - deviceShift;
     }
-    double at(std::int64_t device) SUPPLE_RT { return read(cursor, placeAt(device)); }
+    double at(std::int64_t device) SUPPLE_RT { return read(placeAt(device)); }
     // At a frame of a block.
     double at(const SongClock& song, std::uint32_t frame) SUPPLE_RT {
         const std::int64_t device = song.at(frame);
@@ -206,21 +209,44 @@ struct Automation {
             const double drawn = double(deviceShift) + (timeline ? timeline->origin() : 0);
             if (s >= double(between.end) + drawn) s = double(between.start) + drawn;
         }
-        return read(cursor, s);
+        return read(s);
     }
     // The same without its cursor, for another reader than the one it plays for.
     double peek(std::int64_t device) const SUPPLE_RT {
         std::size_t anywhere = 0;
-        return read(anywhere, placeAt(device));
+        return valueAt(anywhere, placeAt(device));
     }
 
   private:
+    // Whether the segment that was read last is drawn as in `was`.
+    bool drawnAlikeHere(const Automation& was) const SUPPLE_RT {
+        const Curve &mine = *curve.get(), &theirs = *was.curve.get();
+        if (std::isnan(heard)) return mine.mark == theirs.mark;
+        const double at = std::max(heard, double(begins));
+        // How many points are behind the song.
+        const auto passed = [at](std::span<const Curve::Pt> pts) SUPPLE_RT {
+            return static_cast<std::size_t>(std::upper_bound(pts.begin(), pts.end(), at,
+                                                             [](double x, const Curve::Pt& pt) {
+                                                                 return x < double(pt.sample);
+                                                             }) -
+                                            pts.begin());
+        };
+        const std::size_t i = passed(points()), k = passed(was.points());
+        if (!i != !k) return false;
+        if (i && !mine.drawnAlike(i - 1, theirs, k - 1)) return false;
+        const bool last = i == mine.points.size(), wasLast = k == theirs.points.size();
+        return last || wasLast ? last && wasLast : mine.drawnAlike(i, theirs, k);
+    }
     // Where the song is at a frame of the device, on the line that sampleOf gives places on.
     double placeAt(std::int64_t device) const SUPPLE_RT {
         return timeline ? timeline->absolutePosition(device - deviceShift) + double(deviceShift)
                         : double(drawnAt(device) + deviceShift);
     }
-    double read(std::size_t& last, double s) const SUPPLE_RT {
+    double read(double s) SUPPLE_RT {
+        heard = s - double(deviceShift) - (timeline ? timeline->origin() : 0);
+        return valueAt(cursor, s);
+    }
+    double valueAt(std::size_t& last, double s) const SUPPLE_RT {
         const auto pts = points();
         const double origin = timeline ? timeline->origin() : 0;
         if (begins != std::numeric_limits<std::int64_t>::min())
@@ -305,10 +331,10 @@ struct VcaControls {
             f(v.gate);
         }
     }
-    void reset() SUPPLE_RT {
+    void restart(bool jumps) SUPPLE_RT {
         for (auto& v : values) {
-            v.volume.cursor = 0;
-            v.gate.cursor = 0;
+            v.volume.restart(jumps);
+            v.gate.restart(jumps);
         }
     }
 };

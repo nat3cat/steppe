@@ -138,7 +138,8 @@ struct Names {
 };
 
 void dumpAutomation(Dump& d, std::string_view a, const Automation& x) {
-    [[maybe_unused]] const auto& [curve, cursor, timeline, fold, deviceShift, begins, carried] = x;
+    [[maybe_unused]] const auto& [curve, cursor, timeline, fold, deviceShift, begins, carried,
+                                  heard] = x;
     if (!x.active() && !x.timeline && x.deviceShift == 0) return;  // unused: one line less
     if (x.begins != std::numeric_limits<std::int64_t>::min()) d.put(a, "begins", x.begins);
     const auto points = x.points();

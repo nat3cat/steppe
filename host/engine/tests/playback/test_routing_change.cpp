@@ -302,6 +302,17 @@ TEST_CASE("a lane that comes or goes makes no step" * doctest::description("rt")
              {"beat": 0, "value": 0}, {"beat": 9, "value": 0}]})"}},
          kHalf,
          1},
+        {"other values where the song is, at once after an edit elsewhere",
+         {{"env.add", R"({"track": "tr_1", "param": "volume", "points": [
+             {"beat": 0, "value": 0}, {"beat": 1, "value": 0}, {"beat": 9, "value": 0}]})"}},
+         {{"env.points.set", R"({"env": "en_1", "points": [
+             {"beat": 0, "value": 0}, {"beat": 1, "value": 0}, {"beat": 9, "value": 0},
+             {"beat": 12, "value": -3}]})"},
+          {"env.points.set", R"({"env": "en_1", "points": [
+             {"beat": 0, "value": 0}, {"beat": 1, "value": 0}, {"beat": 1.5, "value": -6},
+             {"beat": 9, "value": -6}]})"}},
+         1,
+         kHalf},
         {"the fader of a track whose pan is drawn",
          {{"env.add", pan}},
          {{"track.set", down}},
@@ -330,6 +341,38 @@ TEST_CASE("a lane that comes or goes makes no step" * doctest::description("rt")
                 step = std::max(step, std::fabs(out[i] - out[i - 1]));
             CHECK(step < 0.5 * 1.6 / 480);  // 10 ms
         }
+}
+
+TEST_CASE("a lane that is drawn as it once was makes no step" * doctest::description("rt")) {
+    // The edit is ahead of the song, and undone after the song has come to it.
+    for (const EngineOptions& options : kExecutors) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        Playing f;
+        f.run("track.add", "{}");
+        f.add("tr_1", 0);
+        f.run("env.add", R"({"track": "tr_1", "param": "volume", "points": [
+            {"beat": 0, "value": 0}, {"beat": 1.5, "value": 0}, {"beat": 9, "value": 0}]})");
+        f.play(options);
+        f.to(kSecond / 2);
+        f.run("env.points.set", R"({"env": "en_1", "points": [
+            {"beat": 0, "value": 0}, {"beat": 1.5, "value": 0}, {"beat": 1.75, "value": -6},
+            {"beat": 9, "value": -6}]})");
+        f.settle();
+        f.to(kSecond);
+        f.run("history.undo", "{}");
+        f.settle();
+        f.to(kSecond * 3 / 2);
+        const auto out = f.stop();
+        const auto off = [&](std::int64_t i, double times) {
+            return std::fabs(double(out.at(std::size_t(i))) - times * wave(double(i) / kSecond));
+        };
+        CHECK(off(kSecond - 1, kHalf) < 1e-3);
+        CHECK(off(kSecond * 3 / 2 - 1, 1) < 1e-3);
+        float step = 0;
+        for (std::size_t i = kSecond / 4; i < kSecond * 3 / 2; ++i)
+            step = std::max(step, std::fabs(out[i] - out[i - 1]));
+        CHECK(step < 0.5 * 1.6 / 480);  // 10 ms
+    }
 }
 
 TEST_CASE("an edit of ways that nothing takes is not heard" * doctest::description("rt")) {
