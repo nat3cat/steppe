@@ -706,9 +706,18 @@ Failure Player::steps(const How& how, const Heard& heard) const {
         const auto until = i + 1 < heard.songs.size() ? heard.songs[i + 1].from : total;
         const auto frames = std::min(until + lead, total) - from.from;
         if (frames <= 0) continue;
-        // The test's gain turns at once, as no plug-in should.
-        const bool turned =
-            gains(song.heads[from.head]) != std::exchange(set, gains(song.heads[from.head]));
+        // The test's gain turns at once, as no plug-in should: at an edit, and where its curves or
+        // what moves it are elsewhere at once.
+        const auto turns = [&](const Stretch& at) {
+            const auto now = gains(song.heads[at.head]);
+            const auto action = song.actions[at.action].what;
+            return now != set || ((action == Action::Do::Play || action == Action::Do::Stop ||
+                                   action == Action::Do::Seek) &&
+                                  std::ranges::any_of(now, [](const auto& g) { return g.first; }));
+        };
+        const bool turned = turns(from);
+        set = gains(song.heads[from.head]);
+        const bool turning = turned || (i + 1 < heard.songs.size() && turns(heard.songs[i + 1]));
         // A launch comes at a beat of its own, before the next action or behind it.
         auto launched = from;
         launched.launches = from.later;
@@ -735,7 +744,7 @@ Failure Player::steps(const How& how, const Heard& heard) const {
             allow(step, from.from, clocked ? 2 : 1);
             // The filters of an effect that runs faster ring at a sound's first frame.
             allow(peak, from.from, kFade + (runsFaster(song.heads[from.head]) ? 0.01 : 0));
-            if (turned) allow(peak, from.from, 1);
+            if (turning) allow(peak, from.from, 1);
             // The wrap of a loop ends the crossfade of a launch (launcher.md).
             if (played == &launched && played->loop.active()) allow(peak, from.from, 1);
         }
