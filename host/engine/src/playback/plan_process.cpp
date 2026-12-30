@@ -143,7 +143,7 @@ void addEdge(Plan& p, Edge& e, Stereo& into, SongClock song, std::uint32_t n) SU
         mark.add(e.autoMute.mark()).add(e.muted ? 1. : 0.);
         if (const auto was = std::exchange(e.keyMark, mark.value()); was && was != mark.value()) {
             const auto glide = [&](RestartTail& tail) SUPPLE_RT {
-                if (!tail.restarts) tail.restart(p.rate, true, tail.again);
+                if (!tail.restarts) tail.restart(p.rate, true);
             };
             for (RestartTail& tail : e.restartTails) glide(tail);
             for (Edge::AuxLink& link : e.auxLinks) glide(link.restart);  // (addLink comes next)

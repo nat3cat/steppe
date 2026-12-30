@@ -236,7 +236,7 @@ void carryRackOuts(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_
             if (st.fx != other.fx) continue;
             carrySteps(b.steps, before.steps);
             if (ran && !playsAlike(st, other))
-                for (RestartTail& tail : b.steps) tail.restart(to.rate, true, st.latency);
+                for (RestartTail& tail : b.steps) tail.restart(to.rate, true, latencyNow(st));
             break;
         }
 }
@@ -320,7 +320,7 @@ void carryChain(ChainPart to, OldChainPart from, double rate, const Plan& plan,
                 step.tail.restart(rate, true, silent);
             else if (silent > 0) {
                 step.tail.length = FadingStep::framesAt(rate);
-                step.tail.again = static_cast<std::uint32_t>(silent);
+                step.tail.restartIn(silent);
             }
         }
         if (ends) return;

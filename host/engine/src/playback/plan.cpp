@@ -800,7 +800,12 @@ void carryResamplers(std::vector<OversampledChannel>& to,
                      std::vector<OversampledChannel>& from) SUPPLE_RT {
     for (std::size_t c = 0; c < std::min(to.size(), from.size()); ++c) {
         std::swap(to[c].filter, from[c].filter);
-        carryDelay(to[c].pad, from[c].pad);
+        MonoDelay &pad = to[c].pad, &was = from[c].pad;
+        to[c].last = from[c].last;
+        if (carryDelay(pad, was)) continue;
+        pad.takeFrom(was);
+        for (std::int64_t i = 0; i < pad.length - was.length; ++i)
+            pad.buf[static_cast<std::size_t>(i)] = from[c].last;
     }
 }
 
@@ -821,17 +826,22 @@ void carryStages(std::vector<Stage>& chain, std::vector<Stage>& oldChain) SUPPLE
         carryVoices(st, *os);
         carrySent(st, *os);
         st.levels.carry(os->levels);
-        if (carryDelay(st.dry, os->dry)) {
-            st.preserveDryOnLocate = true;
+        st.activation = os->activation;
+        const bool sameDelay = carryDelay(st.dry, os->dry);
+        if (sameDelay)
             for (std::size_t k = 0; k < std::min(st.branch.size(), os->branch.size()); ++k)
                 if (st.branch[k].channel == os->branch[k].channel)
                     carryDelay(st.branch[k].align, os->branch[k].align);
-            if (st.os == os->os && st.osPad == os->osPad) {
-                carryResamplers(st.osIn, os->osIn);
-                carryResamplers(st.osKey, os->osKey);
-                carryResamplers(st.osOut, os->osOut);
-            }
+        // What the resamplers hold is on its way through the plug-in, whatever its own latency is
+        // now said to be, unless it has restarted.
+        const bool playsOn = os->activation == st.instance->activations();
+        const bool sameRate = st.os == os->os && (playsOn || (sameDelay && st.osPad == os->osPad));
+        if (sameRate) {
+            carryResamplers(st.osIn, os->osIn);
+            carryResamplers(st.osKey, os->osKey);
+            carryResamplers(st.osOut, os->osOut);
         }
+        st.preserveDryOnLocate = sameDelay || sameRate;
         if (st.chanDelay.size() == os->chanDelay.size() &&
             std::equal(std::begin(st.outPin), std::end(st.outPin), std::begin(os->outPin)))
             for (std::size_t c = 0; c < st.chanDelay.size(); ++c)

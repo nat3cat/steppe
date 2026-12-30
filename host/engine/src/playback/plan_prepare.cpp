@@ -190,7 +190,7 @@ void oversampledLatency(Stage& st) {
     dsp::HalfbandOversampler filter;
     filter.prepare(st.os);
     const std::int64_t trip = filter.latency() * os;
-    const std::int64_t high = st.instance->latency() + (st.instrument ? trip / 2 : trip);
+    const std::int64_t high = st.reported + (st.instrument ? trip / 2 : trip);
     st.osPad = (os - high % os) % os;
     st.latency = (high + st.osPad) / os;
 }
@@ -250,12 +250,13 @@ Status prepareInstance(Plan& p, Stage& st) {
     warnOfUnnamedChannels(p, st);
     // One reading for the latency used and the latency remembered.
     const bool faulted = failed();
+    st.reported = in.latency();
     if (faulted) {
         st.latency = p.pool->rememberedLatency(st.fx);
     } else if (os > 1) {
         oversampledLatency(st);
     } else {
-        st.latency = in.latency();
+        st.latency = st.reported;
     }
     if (in.active() && !faulted)
         p.pool->rememberLatency(st.fx, static_cast<std::uint32_t>(st.latency));

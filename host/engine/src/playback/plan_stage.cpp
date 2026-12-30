@@ -491,6 +491,7 @@ bool downsampleOutputs(Stage& st, std::uint32_t n) SUPPLE_RT {
         float* to = c == 0 ? st.out.l.data() : c == 1 ? st.out.r.data() : st.auxOut[c - 2].data();
         OversampledChannel& from = st.osOut[c];
         from.pad.process(from.high.data(), n * os);
+        if (n > 0) from.last = from.high[std::size_t{n} * os - 1];
         if (downsample(*from.filter, from.high.data(), to, n, os) != 0) valid = false;
     }
     return valid;
@@ -802,12 +803,8 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
         return StageRun::Dry;
     }
     if (const auto returns = st.instance->returns();
-        std::exchange(st.levels.returns, returns) != returns && st.levels.gate == 0.0) {
-        // (An oversampled one is behind by its filters as well, which are in the plan's.)
-        const std::int64_t late = st.instance->returnedLatency();
-        st.levels.behind =
-            st.os > 1 ? st.latency + late / st.os : std::max<std::int64_t>(st.latency, late);
-    }
+        std::exchange(st.levels.returns, returns) != returns && st.levels.gate == 0.0)
+        st.levels.behind = latencyNow(st);
     const bool off = !moveLevels(p, st, song, n) && st.levels.staysBypassed();
     const bool requested = st.instance->takeProcessRequest();
     if (off && st.blockEvents.empty() && !requested &&
@@ -816,6 +813,7 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
         st.dry.process(sum.l.data(), sum.r.data(), n);
         return StageRun::Ran;
     }
+    st.activation = st.instance->activations();
     const auto os = static_cast<std::uint32_t>(st.os);
     const float* in[2] = {sum.l.data(), sum.r.data()};
     float* out[2] = {st.out.l.data(), st.out.r.data()};

@@ -156,8 +156,8 @@ struct RestartTail {
     FadingStep fade;
     std::uint32_t length = 0;
     // The frames until it restarts once more, midway: at the first one behind a delay that has to
-    // fill. 0: it does not.
-    std::uint32_t again = 0;
+    // fill. 0: it does not. A plan that comes while one fills may start another.
+    std::array<std::uint32_t, 4> again{};
     bool restarts = false;  // with the next frame
     bool midway = false;
 
@@ -165,21 +165,32 @@ struct RestartTail {
         length = FadingStep::framesAt(rate);
         restarts = true;
         midway = playedOn;
-        again = static_cast<std::uint32_t>(silent > 0 ? silent : 0);
+        restartIn(silent);
+    }
+    // Beside those that are still to come; one too many takes the place of the last.
+    void restartIn(std::int64_t frames) noexcept SUPPLE_RT {
+        const auto in = static_cast<std::uint32_t>(std::max<std::int64_t>(frames, 0));
+        if (in == 0 || std::find(again.begin(), again.end(), in) != again.end()) return;
+        const auto free = std::find(again.begin(), again.end(), 0u);
+        *(free != again.end() ? free : std::max_element(again.begin(), again.end())) = in;
+    }
+    bool waits() const noexcept SUPPLE_RT {
+        return std::any_of(again.begin(), again.end(), [](std::uint32_t in) { return in > 0; });
     }
     // It goes on from here as it comes.
     void settle() noexcept SUPPLE_RT {
         fade = {};
-        again = 0;
+        again = {};
         restarts = false;
     }
-    bool running() const noexcept SUPPLE_RT { return restarts || again > 0 || fade.running(); }
+    bool running() const noexcept SUPPLE_RT { return restarts || fade.running() || waits(); }
     float at(float x) noexcept SUPPLE_RT {
         if (restarts) {
             restarts = false;
             fade.set(last == 0 && !midway ? 0.0f : last - x, length);
         }
-        if (again > 0 && --again == 0) restarts = midway = true;
+        for (std::uint32_t& in : again)
+            if (in > 0 && --in == 0) restarts = midway = true;
         if (fade.running()) x += fade.take();
         return last = x;
     }

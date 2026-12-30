@@ -959,3 +959,37 @@ TEST_CASE("what a track someone plays through is keyed by fades where the song s
         CHECK(step < 0.5 * 1.6 / 144);
     }
 }
+
+// Under a playrate every plan waits for its place, and what the plug-in is told doesn't.
+TEST_CASE("an effect that gets a latency before it is heard makes no step" *
+          doctest::description("rt")) {
+    for (const EngineOptions& options : kExecutors) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        Playing f;
+        f.run("track.add", "{}");
+        f.add("tr_1", 0);
+        f.run("env.add", R"({"track": "tr_0", "param": "playrate",
+                             "points": [{"beat": 0, "value": 1.5}]})");
+        f.play(options);
+        f.to(kSecond / 2);
+        f.run("batch", R"({"steps": [
+            {"command": "fx.add", "args": {"track": "tr_1", "plugin": "Test Gain"}},
+            {"command": "fx.set", "args": {"fx": "fx_1", "oversampling": 2}}]})");
+        for (int i = 0; i < 20000 && (i < 3 || f.app->engineStatus().preparingAudio); ++i) {
+            f.app->tick();  // the plan with it is on its way
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        f.run("fx.patch.merge", R"({"fx": "fx_1", "patch": {"params": {"latency": "short"}}})");
+        while (f.backend.cycles() * kBlock < kSecond) {
+            f.to((f.backend.cycles() + 1) * kBlock);
+            f.app->tick();
+        }
+        const auto out = f.stop();
+        CHECK(std::fabs(double(out[kSecond / 2])) > 0.1);
+        float step = 0;
+        for (std::size_t i = kSecond / 4; i < kSecond; ++i)
+            step = std::max(step, std::fabs(out[i] - out[i - 1]));
+        // (Its filters ring where the first sound arrives.)
+        CHECK(step < 0.25 * (1.6 / 144 + 0.02));
+    }
+}

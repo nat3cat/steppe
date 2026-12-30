@@ -84,6 +84,7 @@ struct OversampledChannel {
     std::unique_ptr<dsp::HalfbandOversampler> filter;
     std::vector<float> high;
     MonoDelay pad;
+    float last = 0;  // the last sample out of the pad
 };
 
 // One channel of a chain between two of its plug-ins, where the step that a new plan makes there is
@@ -171,7 +172,9 @@ struct Stage {
     // Its plug-in is taken out while this plan plays, to restart: what it hears passes by it.
     bool takenOut = false;
     std::int64_t latency = 0;
-    Delay dry;  // bypassed or partly-dry signal, delayed to match the stage
+    std::int64_t reported = 0;     // the plug-in's own part of it, at its rate
+    std::uint32_t activation = 0;  // Instance::activations() as it ran last
+    Delay dry;                     // bypassed or partly-dry signal, delayed to match the stage
     Stereo out;
     // The key (ADR-0020): what key edges and key pins bring sums here before the stage runs.
     // `keyMore`: its channels past the pair, as far as one of those names them and the plug-in has
@@ -305,10 +308,17 @@ inline std::size_t unitStart(const std::vector<Stage>& chain, std::size_t end) S
     const int group = chain[end - 1].group;
     return group < 0 ? end - 1 : static_cast<std::size_t>(group);
 }
+// A stage's latency as its plug-in has it now. It may have changed since the plan was made, and the
+// next one is on its way.
+inline std::int64_t latencyNow(const Stage& st) SUPPLE_RT {
+    if (!st.instance || st.takenOut) return st.latency;
+    const std::int64_t more = std::int64_t{st.instance->knownLatency()} - st.reported;
+    return std::max<std::int64_t>(st.latency + more / st.os, 0);
+}
 inline std::int64_t unitLatency(const std::vector<Stage>& chain, std::size_t first,
                                 std::size_t end) SUPPLE_RT {
     std::int64_t most = 0;
-    for (std::size_t k = first; k < end; ++k) most = std::max(most, chain[k].latency);
+    for (std::size_t k = first; k < end; ++k) most = std::max(most, latencyNow(chain[k]));
     return most;
 }
 

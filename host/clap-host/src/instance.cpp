@@ -273,6 +273,7 @@ Status Instance::activate(double sampleRate, std::uint32_t minFrames, std::uint3
     if (!status) return status;
     monoIn_.assign(ports_.in == 1 ? maxFrames : 0, 0.0f);
     active_ = true;
+    activations_.fetch_add(1, std::memory_order_release);
     sampleRate_ = sampleRate;
     minFrames_ = minFrames;
     maxFrames_ = maxFrames;
@@ -302,7 +303,7 @@ void Instance::restart() {
 
 void Instance::leave(bool leaves) {
     if (!leaves) {
-        returnedLatency_.store(latency(), std::memory_order_release);
+        (void)latency();  // knownLatency()
         returns_.fetch_add(1, std::memory_order_release);
     }
     leaving_.store(leaves, std::memory_order_release);
@@ -310,7 +311,9 @@ void Instance::leave(bool leaves) {
 
 std::uint32_t Instance::latency() const {
     MainEntry entry(cell_.id(), isolated(), Entry::Params);
-    return active_ ? backend_->latency() : 0;
+    const std::uint32_t latency = active_ ? backend_->latency() : 0;
+    knownLatency_.store(latency, std::memory_order_release);
+    return latency;
 }
 
 std::uint32_t Instance::tail() const {
