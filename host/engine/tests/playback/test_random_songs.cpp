@@ -313,12 +313,22 @@ Heard Player::play(const How& how) const {
         }
     };
     // What each track was told in this epoch, and before it what it was told last, from where it
-    // was told it. Without the epoch's `course`, as all of it stands.
+    // was told it. Without the epoch's `course`, as all of it stands. (One that nobody sent back to
+    // the arrangement and that is there from the epoch's first frame, as a track that is disarmed
+    // in a stop is, has nothing to fade from.)
+    const auto sentBack = [&](Id track) {
+        return std::ranges::any_of(song.actions, [&](const Action& a) {
+            return a.what == Action::Do::Launch && a.launch.track == track &&
+                   a.launch.action == LaunchLogEntry::Action::Arrangement;
+        });
+    };
     const auto launches = [&](bool course) {
         engine.service();
         std::vector<LaunchLogEntry> out;
         for (auto entry : engine.launchLog()) {
-            if (!course || entry.epoch != engine.meterClock().epoch) {
+            const bool starts = entry.action == LaunchLogEntry::Action::Arrangement &&
+                                entry.runningFrame == 0 && !sentBack(entry.track);
+            if (!course || starts || entry.epoch != engine.meterClock().epoch) {
                 std::erase_if(out, [&](const auto& e) { return e.track == entry.track; });
                 entry.runningFrame = 0;
             }
