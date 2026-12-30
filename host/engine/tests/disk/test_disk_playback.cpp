@@ -232,6 +232,31 @@ TEST_CASE("a take plays from the disk as it was recorded at the song's playrate"
     }
 }
 
+TEST_CASE("an item that is longer than its file plays from the disk under a playrate") {
+    const SlowDisk disk("supple-disk-longer-");
+    const model::Session made = session(disk.folder.path, {{"short.wav", .5}});
+    for (const bool keep : {false, true}) {
+        CAPTURE(keep);
+        model::EditTxn t(made, 2);
+        t.modify<model::Item>(made.items.begin()->id, [](model::Item& item) { item.length = 3; });
+        model::Project project = *made.project;
+        project.playrate = {.rate = 1.25, .preservePitch = keep};
+        t.setProject(project);
+        const model::Session longer = t.commit().value();
+        std::vector<audio::AudioData> heard;
+        for (const MediaCacheOptions& options : {disk.streamed(), SlowDisk::held()}) {
+            InstancePool pool = makePool();
+            MediaCache media(options);
+            OfflineSettings settings;
+            settings.endSeconds = 1.5;
+            settings.projectDir = disk.folder.path;
+            settings.media = &media;
+            heard.push_back(std::move(requireValue(renderOffline(longer, pool, settings)).audio));
+        }
+        CHECK(heard[0].channels == heard[1].channels);
+    }
+}
+
 TEST_CASE("playing reads the next three seconds, each page once") {
     SlowDisk disk("supple-read-ahead-");
     const auto s = session(disk.folder.path, {{"long.wav", 30}});

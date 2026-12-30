@@ -82,6 +82,7 @@ std::pair<std::size_t, std::size_t> DiskStream::pagesOf(std::int64_t first,
 
 DiskStream::Run DiskStream::run(std::size_t channel, std::int64_t frame,
                                 Miss miss) const SUPPLE_RT {
+    assert(frame >= 0 && frame < frames_);
     const std::int64_t page = reader_->pageFrames();
     const std::int64_t index = frame / page;
     PageSlot& slot = pages_->slots[static_cast<std::size_t>(index)];

@@ -104,9 +104,10 @@ struct Source {
         const Place begin = placeOf(first), last = placeOf(first + count - 1);
         if (begin.clip && begin.clip == last.clip && begin.song == last.song) {
             const Heard heard = begin.clip->heardAt(begin.k);
-            if (!heard.seam && heard.frame >= 0 && heard.until > last.k) {
-                const auto run =
-                    begin.clip->data->run(channelOf(*begin.clip, channel), heard.frame, miss);
+            const SourceAudio& data = *begin.clip->data;
+            if (!heard.seam && heard.frame >= 0 && heard.frame < data.frames() &&
+                heard.until > last.k) {
+                const auto run = data.run(channelOf(*begin.clip, channel), heard.frame, miss);
                 if (run.data && heard.frame + count <= run.to)
                     return run.data + (heard.frame - run.from);
             }
