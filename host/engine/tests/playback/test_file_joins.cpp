@@ -180,6 +180,27 @@ TEST_CASE("a quiet file that is turned up doesn't play the start of a loud one b
         }
 }
 
+TEST_CASE("a stretched file that is turned up isn't joined with a loud one") {
+    // A sine that goes on: joined, neither would sound as it does alone.
+    const Part part{.seconds = 1, .speed = .8, .keep = true};
+    for (const auto& [first, second] :
+         std::vector<std::pair<double, double>>{{3, 0}, {24, 0}, {0, 24}}) {
+        CAPTURE(first);
+        CAPTURE(second);
+        std::vector<Part> parts(2, part);
+        parts[0].gain = first;
+        parts[1].gain = second;
+        Song p(parts, 220.3);
+        const auto both = p.render(p.ends + .1, {});
+        const std::int64_t join = p.frameAt(p.begins[1]);
+        p.run("item.set", R"({"item": "it_2", "mute": true})");
+        const auto one = p.render(p.ends + .1, {});
+        const double changed =
+            furthest(both, 0, join, [&](auto k) { return double(one[std::size_t(k)]); });
+        CHECK((changed == 0) == (std::abs(first - second) > 6));
+    }
+}
+
 TEST_CASE("items go on into each other though the file before them is missing") {
     Song p({{.seconds = .2}, {}, {.seconds = .26}});
     p.setRate(44100);
