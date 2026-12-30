@@ -141,9 +141,13 @@ void addEdge(Plan& p, Edge& e, Stereo& into, SongClock song, std::uint32_t n) SU
         LevelMark mark;
         e.addTo(mark);
         mark.add(e.autoMute.mark()).add(e.muted ? 1. : 0.);
-        if (const auto was = std::exchange(e.keyMark, mark.value()); was && was != mark.value())
-            for (RestartTail& tail : e.restartTails)
+        if (const auto was = std::exchange(e.keyMark, mark.value()); was && was != mark.value()) {
+            const auto glide = [&](RestartTail& tail) SUPPLE_RT {
                 if (!tail.restarts) tail.restart(p.rate, true, tail.again);
+            };
+            for (RestartTail& tail : e.restartTails) glide(tail);
+            for (Edge::AuxLink& link : e.auxLinks) glide(link.restart);  // (addLink comes next)
+        }
     }
     const bool steps = stepL.running() || stepR.running();
     const CutWindow* const window = p.split && e.frontier ? p.cutAhead : p.cut;
