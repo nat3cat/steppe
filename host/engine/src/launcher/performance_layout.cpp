@@ -375,7 +375,7 @@ class ClipLayer {
         ControlLayer silent(app_, in_, trail_, done_);
         if (!heard()) silent.lay(x.from, x.to, next());
         if (!(clip_.length > 0) || (!midi_ && samples_.period <= 0)) return {};
-        single_ = clipLaysAsOneItem(s_, clip_, take_);
+        single_ = clipLaysAsOneItem(s_, clip_, take_, clock_.rate());
         content_ = model::contentLength(s_, take_);
         window_ = model::clipWindow(s_, clip_, take_);
         loopsContent_ = window_.begins.has_value();

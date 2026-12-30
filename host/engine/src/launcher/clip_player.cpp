@@ -269,7 +269,7 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
         } else {
             pl.periodFrames = time::samplesAt(clip.length, p.rate);
             pl.loopOn = clip.loop.on && clip.loop.length > 0;
-            pl.periodItems = take && !clipLaysAsOneItem(s, clip, *take);
+            pl.periodItems = take && !clipLaysAsOneItem(s, clip, *take, p.rate);
             pl.loopStartFrames = time::samplesAt(clip.loop.start, p.rate);
             pl.loopFrames = time::samplesAt(clip.loop.length, p.rate);
             pl.loopsWhole = take && model::clipWindow(s, clip, *take).begins;

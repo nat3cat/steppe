@@ -102,11 +102,12 @@ std::optional<std::vector<std::string>> furtherItems(const std::vector<ItemOfCli
 schema::Schema<std::vector<std::string>> furtherItemsSchema();
 
 // Whether launch.commit lays a stretch of `clip` (its active take `take`) as
-// one looped item: its period is its content's pass, from the start, with no
-// loop window inside it, no fade and no note that lasts past its end, which the
+// one looped item: its period is its content's pass, from the start and to the frame at `rate`,
+// with no loop window inside it, no fade and no note that lasts past its end, which the
 // clip cuts and the item plays on. Otherwise it lays one item per period, and the
 // launched player on a playrate plan reads each period as that item does.
-bool clipLaysAsOneItem(const model::Session& s, const model::Clip& clip, const model::Take& take);
+bool clipLaysAsOneItem(const model::Session& s, const model::Clip& clip, const model::Take& take,
+                       double rate);
 // Of an audio clip: a switch less than this many frames of the song before the end of a period lets
 // it play to that end first, at full weight. So it does what plays once and would end inside the
 // crossfade, and what hears the next period there: resampled audio, and all under a playrate. It

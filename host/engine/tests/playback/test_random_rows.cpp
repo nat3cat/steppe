@@ -1120,6 +1120,15 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
          {.rows = {row(.4, {.speed = 1.25, .keep = true}), row(1.5, {.speed = 1.25, .keep = true})},
           .clips = {{}},
           .launches = {{12000, -1}, {2400, -2}}}},
+        // Half a frame longer than its period, which it is all of.
+        {"commits",
+         {.clips = {{.sound = {.file = 2, .speed = 1.6}, .length = .125, .loopFor = .125}},
+          .launches = {{12000, 0}},
+          .rate = 44100}},
+        {"commits",
+         {.clips = {{.sound = {.file = 5, .speed = .8}, .length = .025, .loopFor = .025}},
+          .launches = {{12000, 0}},
+          .rate = 44100}},
         // From half a frame into its file.
         {"commits",
          {.clips = {{.sound = {.file = 6, .offset = .125}, .length = .25}},

@@ -81,6 +81,9 @@ class SplicedTakes {
     // Whether a clip that repeats does. An item that loops and is laid for some of it then sounds
     // as it.
     static bool loops(const model::Session& session, const model::Clip& clip, double rate);
+    // How many frames a pass of all of a take's audio lasts, stretched or not; 0 if they aren't
+    // whole, or it has none.
+    static std::int64_t passOf(const model::Session& session, const model::Take& take, double rate);
     // Whether a clip's period is all of its audio a whole number of times, by a loop that then goes
     // on into the next one.
     static bool goesOnByItsLoop(const model::Session& session, const model::Clip& clip,

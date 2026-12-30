@@ -580,13 +580,16 @@ bool SplicedTakes::fadesAnywhere(const model::Clip& clip, double rate) {
     return fades(clip.fadeIn, rate) || fades(clip.fadeOut, rate);
 }
 
+std::int64_t SplicedTakes::passOf(const model::Session& s, const model::Take& take, double rate) {
+    const auto* media = take.source ? s.media.find(*take.source) : nullptr;
+    if (!media || !(media->sampleRate > 0)) return 0;
+    return variantOf(take).stretch() ? wholePass(s, take, rate) : framesOf(*media, take, rate);
+}
+
 bool SplicedTakes::goesOnByItsLoop(const model::Session& s, const model::Clip& clip, double rate) {
     const model::Take* take = clip.activeTake ? s.takes.find(*clip.activeTake) : nullptr;
-    const auto* media = take && take->source ? s.media.find(*take->source) : nullptr;
-    if (!media || !(media->sampleRate > 0) || !model::clipWindow(s, clip, *take).begins)
-        return false;
-    const std::int64_t pass =
-        variantOf(*take).stretch() ? wholePass(s, *take, rate) : framesOf(*media, *take, rate);
+    if (!take || !model::clipWindow(s, clip, *take).begins) return false;
+    const std::int64_t pass = passOf(s, *take, rate);
     return pass > 0 && time::samplesAt(clip.length, rate) % pass == 0;
 }
 

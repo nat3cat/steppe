@@ -76,8 +76,12 @@ bool periodsMeetCleanly(const model::Session& s, const model::Clip& clip, const 
 }
 }  // namespace
 
-bool clipLaysAsOneItem(const model::Session& s, const model::Clip& clip, const model::Take& take) {
+bool clipLaysAsOneItem(const model::Session& s, const model::Clip& clip, const model::Take& take,
+                       double rate) {
     const double P = clip.length;
+    // Of half a frame, the audio may be given one and the period none.
+    const std::int64_t pass = detail::SplicedTakes::passOf(s, take, rate);
+    if (pass > 0 && time::samplesAt(P, rate) % pass != 0) return false;
     const double content = model::contentLength(s, take);
     // A clip's fades shape every pass, and an item's only its outer edges.
     const bool fades = clip.fadeIn.length > 0 || clip.fadeOut.length > 0;
@@ -95,7 +99,7 @@ std::int64_t playsOutBefore(const model::Session& s, const model::Clip& clip,
     if (fades(clip.fadeOut)) return 0;  // which ends it
     if (clip.mode == model::ClipMode::Once) return fade;
     // One laid as one item goes on by itself, and so does what is stretched for the clip.
-    if (clipLaysAsOneItem(s, clip, take) || model::activeWarp(take) ||
+    if (clipLaysAsOneItem(s, clip, take, rate) || model::activeWarp(take) ||
         (variantOf(take).stretch() && !detail::SplicedTakes::loops(s, clip, rate)))
         return 0;
     const auto hears = detail::SplicedTakes::hearsNextPeriod(s, clip, rate);
