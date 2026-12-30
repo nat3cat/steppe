@@ -389,3 +389,22 @@ TEST_CASE("a print of a print still ends as it faded") {
         CHECK(now.beside == 0);
     }
 }
+
+TEST_CASE("what is beside a print goes on into it at another rate than it was made for") {
+    // 13781.25 frames each at 44.1 kHz: some items are one longer than others, and than the file.
+    const Row row{.name = "", .take = .8};
+    std::vector<float> heard[2];
+    for (const bool print : {false, true}) {
+        Printer p(row);
+        if (print) p.finish("item.render-fx", R"(["it_3"])");
+        auto txn = requireValue(p.app->beginTransaction(kOrigin, "Rate"));
+        model::Project project = p.app->txn().project();
+        project.sampleRate = 44100;
+        p.app->txn().setProject(std::move(project));
+        REQUIRE(p.app->commitTransaction(txn));
+        heard[print] = p.all();
+    }
+    const auto at = [&](int item) { return time::samplesAt(item * row.seconds / row.take, 44100); };
+    REQUIRE(at(3) - at(2) == 13782);
+    CHECK(apart(heard[1], heard[0], at(2), at(3)).beside == 0);
+}

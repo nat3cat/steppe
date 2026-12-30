@@ -155,7 +155,15 @@ void SplicedTakes::layPrinted(const model::Item& item, const Laid& own,
             pass += (own.end - near - pass) / frames * frames;
         passes.push_back(pass);
     }
+    // At another rate than its own the item and its file, which lasts whole frames of that one, may
+    // end on different frames. What is behind the item still goes on from what was printed.
+    const double left = static_cast<double>(media.frames) / media.sampleRate -
+                        s_.takes.find(own.take)->startOffset - own.seconds;
+    const bool endsWithFile =
+        !item.loop && media.sampleRate != rate_ && std::abs(left) * media.sampleRate < 1 + 1e-6;
     for (const model::PrintedAudio& printed : media.prints) {
+        const std::int64_t starts = std::llround(printed.start * rate_),
+                           ends = std::llround(printed.end * rate_);
         model::Take take;
         take.source = printed.source;
         take.startOffset = printed.startOffset;
@@ -164,15 +172,16 @@ void SplicedTakes::layPrinted(const model::Item& item, const Laid& own,
         take.pitch = printed.pitch;
         take.pitchMode = printed.pitchMode;
         take.stretchMarkers = printed.stretchMarkers;
-        const auto whole = std::make_shared<const model::Take>(take);
-        const std::int64_t starts = std::llround(printed.start * rate_),
-                           ends = std::llround(printed.end * rate_);
+        const auto whole = std::make_shared<const model::Take>(std::move(take));
         const double late = (printed.start - printed.from) * rate_;
+        const bool last = endsWithFile && std::abs(printed.end * media.sampleRate -
+                                                   static_cast<double>(media.frames)) < .5;
         for (const std::int64_t at : passes) {
+            const std::int64_t stops = last ? own.end : at + ends;
             Laid laid;
             laid.take = own.take;
             laid.begin = std::max(at + starts, own.begin);
-            laid.end = std::min(at + ends, own.end);
+            laid.end = std::min(stops, own.end);
             if (laid.end <= laid.begin) continue;
             // Cut there as an item is that was split.
             const std::int64_t in = laid.begin - at - starts;
@@ -186,12 +195,12 @@ void SplicedTakes::layPrinted(const model::Item& item, const Laid& own,
             laid.first = firstFrameBehind(*whole, late, rate_) + in;
             laid.late = in > 0 ? 0 : late;
             laid.seconds = printed.to - printed.from - after;
-            if (const std::int64_t left = at + ends - laid.end; left > 0)
+            if (stops > laid.end)
                 laid.seconds = (static_cast<double>(laid.end - laid.begin) + laid.late) / rate_;
             laid.loop = printed.loop;
             laid.fadesIn = (in == 0 && printed.fadesIn) || (laid.begin == own.begin && own.fadesIn);
-            laid.fadesOut = (laid.end == at + ends && printed.fadesOut) ||
-                            (laid.end == own.end && own.fadesOut);
+            laid.fadesOut =
+                (laid.end == stops && printed.fadesOut) || (laid.end == own.end && own.fadesOut);
             if (printed.round) laid.round = *printed.round + after * take.playrate;
             to.push_back(std::move(laid));
         }
