@@ -160,6 +160,34 @@ TEST_CASE("a row sounds as before once one of its items is printed") {
     }
 }
 
+TEST_CASE("muted items of a row that are printed at once are printed as each is by itself") {
+    // What a file is a print of, and what is in it.
+    const auto printOf = [](const Printer& p, const char* item) {
+        const auto& s = p.app->head();
+        const auto& take = *s.takes.find(*s.items.find(id(item))->activeTake);
+        const model::MediaSource& media = *s.media.find(*take.source);
+        REQUIRE_FALSE(media.prints.empty());
+        return std::pair(media.hash, media.prints);
+    };
+    for (const Row& row : kRows) {
+        CAPTURE(row.name);
+        const auto mute = [](Printer& p) {
+            p.run("item.set", R"({"item": "it_2", "mute": true})");
+            p.run("item.set", R"({"item": "it_3", "mute": true})");
+        };
+        Printer together(row);
+        mute(together);
+        together.finish("item.render-fx", R"(["it_2", "it_3", "it_4"])");
+        for (const char* item : {"it_2", "it_3", "it_4"}) {
+            CAPTURE(item);
+            Printer alone(row);
+            mute(alone);
+            alone.finish("item.render-fx", "[\"" + std::string(item) + "\"]");
+            CHECK(bool(printOf(together, item) == printOf(alone, item)));
+        }
+    }
+}
+
 TEST_CASE("a row sounds as before a print under a playrate") {
     for (const Row& row : kRows) {
         // (A fade that is in the file goes through the converter with it.)

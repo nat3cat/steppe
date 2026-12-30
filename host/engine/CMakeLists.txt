@@ -301,6 +301,7 @@ supple_add_library(engine
     src/render/render_run.cpp
     src/render/render_settings.cpp
     src/render/render_settings_commands.cpp
+    src/render/heard_alone.cpp
     src/render/render_view.cpp
     src/sync/midi_clock_outputs.cpp
     src/sync/sync_commands.cpp
@@ -615,6 +616,7 @@ set(_engine_test_sources
   tests/render/test_offline_bridge.cpp
   tests/render/test_plugin_quality.cpp
   tests/render/test_print_row.cpp
+  tests/render/test_prints_together.cpp
   tests/render/test_render.cpp
   tests/render/test_render_audition.cpp
   tests/render/test_render_commands.cpp

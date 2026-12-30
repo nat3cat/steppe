@@ -4,14 +4,15 @@
 // as one edit that a batch or a saved step can hold. item.render-fx: the same
 // for many items in a background job.
 #include <algorithm>
-#include <cmath>
+#include <map>
+#include <set>
 
 #include "app/background_job.h"
 #include "commands/command_helpers.h"
 #include "commands/owner_args.h"
 #include "project/media_files.h"
 #include "project/new_media.h"
-#include "project/spliced_takes.h"
+#include "render/heard_alone.h"
 #include "render/made_from.h"
 #include "render/render_view.h"
 #include "supple/model/active_take.h"
@@ -49,13 +50,11 @@ schema::Schema<std::string> modeArg() {
 }
 
 // An item to render and the take it is rendered from.
-struct Part {
-    Id item, take;
-};
+using Part = PrintedItem;
 
-Result<Part> partOf(const model::Session& s, Id item, std::optional<Id> take,
-                    const std::string& path) {
-    SUPPLE_TRY(checkUnlocked(s, item, path));
+Result<Part> partOf(const model::Session& s, const model::FrozenObjects& frozen, Id item,
+                    std::optional<Id> take, const std::string& path) {
+    SUPPLE_TRY(checkUnlocked(s, frozen, item, path));
     const model::Item& it = *s.items.find(item);
     if (!take) take = it.activeTake;
     const model::Take* heard = take ? s.takes.find(*take) : nullptr;
@@ -76,20 +75,14 @@ struct Alone {
 };
 // The item alone, as its take and FX shape it: other items on the track not
 // heard, its own fades and gain left for playback.
-Result<Alone> alone(const model::Session& s, const Part& part) {
-    model::EditTxn view(s, s.version);
-    const model::Item& own = *s.items.find(part.item);
+Alone alone(const model::Session& s, const Part& part) {
+    const Id track = s.items.find(part.item)->track;
     std::set<Id> others;
     for (const auto& e : s.items)
-        if (e.value->track == own.track && e.id != part.item) others.insert(e.id);
-    view.modify<model::Item>(part.item, [&](model::Item& x) {
-        x.activeTake = part.take;
-        x.mute = false;
-        x.gainDb = 0;
-    });
-    auto session = view.commit();
-    if (!session) return std::move(session).error();
-    return Alone{std::move(*session), std::move(others)};
+        if (e.value->track == track && e.id != part.item) others.insert(e.id);
+    model::EditTxn view(s, s.version);
+    hearAlone(view, part);
+    return {view.preview(), std::move(others)};
 }
 
 // Passes a render on to its file and hears whether there is any sound in it.
@@ -123,9 +116,8 @@ template <class Render>
 Result<std::vector<Warned>> print(const model::Session& s, const Part& part, NewMedia& media,
                                   Render render, OfflineSettings settings = {},
                                   const std::function<bool()>& cancelled = {}) {
-    auto view = alone(s, part);
-    if (!view) return std::move(view).error();
-    settings.leftOut = std::move(view->leftOut);
+    Alone view = alone(s, part);
+    settings.leftOut = std::move(view.leftOut);
     settings.unfaded = {part.item};
     const model::Item& it = *s.items.find(part.item);
     const model::ItemSpan span = model::itemSpan(s, it);
@@ -140,7 +132,7 @@ Result<std::vector<Warned>> print(const model::Session& s, const Part& part, New
         [&](FrameSink& to) -> Status {
             HeardSink sink(to);
             settings.sink = &sink;
-            auto rendered = render(view->session, settings);
+            auto rendered = render(view.session, settings);
             if (!rendered) return std::move(rendered).error();
             for (auto& w : rendered->warnings) warnings.push_back({"render.warning", std::move(w)});
             if (!sink.heard())
@@ -153,45 +145,19 @@ Result<std::vector<Warned>> print(const model::Session& s, const Part& part, New
     return warnings;
 }
 
-// What renders of a session's items are prints of. It is worked out for all of them at once.
-class PrintedOf {
-  public:
-    explicit PrintedOf(const model::Session& s)
-        : session_(s), owners_(session_), spliced_(session_, owners_, s.project->sampleRate) {}
-
-    Result<std::vector<model::PrintedAudio>> operator()(const Part& part) const {
-        const model::Item& item = *session_.items.find(part.item);
-        if (item.activeTake == part.take && !item.mute)
-            return spliced_.printsOf({part.take}, model::itemSpan(session_, item).startSec, false);
-        auto view = alone(session_, part);  // in which it is heard
-        if (!view) return std::move(view).error();
-        return PrintedOf(view->session)(part);
-    }
-
-  private:
-    const model::Session session_;
-    const model::TakeOwners owners_;
-    const detail::SplicedTakes spliced_;
-};
-
-// The rendered file as the item's new take, heard.
-Result<ApplyFxResult> putTake(EngineApp& engine, const Part& part, bool replace,
-                              model::MediaSource file, const PrintedOf& printed) {
-    const model::Session s = engine.view();
+// The rendered file as the item's new take, heard. With `replace` the caller removes the one that
+// was. `s`: the session before any of them, in which `heard` has the item.
+ApplyFxResult putTake(EngineApp& engine, const model::Session& s, const HeardAlone& heard,
+                      const Part& part, bool replace, model::MediaSource file) {
     model::EditTxn& t = engine.txn();
     const std::string path = detail::mediaFile(s, file, engine.projectDir()).string();
-    auto prints = printed(part);
-    if (!prints) return std::move(prints).error();
-    file.prints = std::move(*prints);
+    const double start = model::itemSpan(s, *s.items.find(part.item)).startSec;
+    file.prints = heard.spliced(part).printsOf({part.take}, start, false);
     const Id source = t.create(std::move(file));
     model::Take take;
     take.source = source;
     take.name = nameOf(s, part, "Take") + " (FX)";
     const Id made = t.create(std::move(take));
-    if (replace) {
-        SUPPLE_TRY(checkTakesLeave(s, {&part.take, 1}, "/item"));
-        model::removeTakes(t, {&part.take, 1});
-    }
     t.modify<model::Item>(part.item, [&](model::Item& x) {
         auto at = std::find(x.takes.begin(), x.takes.end(), part.take);
         if (replace && at != x.takes.end())
@@ -209,7 +175,7 @@ Result<ApplyFxResult> itemApplyFx(const ApplyFxArgs& a, Context& ctx) {
     const model::Session s = engine.view();
     auto item = existing<model::Item>(s, a.item, "/item");
     if (!item) return std::move(item).error();
-    auto part = partOf(s, *item, {}, "/item");
+    auto part = partOf(s, model::FrozenObjects(s), *item, {}, "/item");
     if (!part) return std::move(part).error();
     NewMedia media(engine);
     auto warnings =
@@ -218,8 +184,13 @@ Result<ApplyFxResult> itemApplyFx(const ApplyFxArgs& a, Context& ctx) {
         });
     if (!warnings) return std::move(warnings).error();
     for (auto& w : *warnings) ctx.warn(w.code, w.message);
+    const bool replace = a.mode == "replace";
+    if (replace) SUPPLE_TRY(checkTakesLeave(s, {&part->take, 1}, "/item"));
     return media.attach(engine, [&](std::vector<model::MediaSource> files) {
-        return putTake(engine, *part, a.mode == "replace", std::move(files.front()), PrintedOf(s));
+        auto made = putTake(engine, s, HeardAlone(s, {&*part, 1}), *part, replace,
+                            std::move(files.front()));
+        if (replace) model::removeTakes(engine.txn(), {&part->take, 1});
+        return Result<ApplyFxResult>(std::move(made));
     });
 }
 
@@ -235,22 +206,26 @@ Error stale() {
 Result<std::vector<Part>> partsOf(const model::Session& s, const RenderFxArgs& a) {
     SUPPLE_TRY(refuseClipIds(a.items, "/items", kLayFirst));
     std::vector<Part> parts;
+    const model::FrozenObjects frozen(s);
+    const std::set<Id> takes(a.takes.begin(), a.takes.end());
+    std::set<Id> items, rendered;
     for (std::size_t i = 0; i < a.items.size(); ++i) {
         const std::string path = "/items/" + std::to_string(i);
         auto item = existing<model::Item>(s, a.items[i].str(), path);
         if (!item) return std::move(item).error();
-        if (std::ranges::count(a.items.begin(), a.items.begin() + static_cast<std::ptrdiff_t>(i),
-                               *item))
+        if (!items.insert(*item).second)
             return Error("item.selection", item->str() + " is there twice", path,
                          "name each item once");
         const auto& own = s.items.find(*item)->takes;
-        const auto asked = std::ranges::find_first_of(own, a.takes);
-        auto part = partOf(s, *item, asked == own.end() ? std::optional<Id>() : *asked, path);
+        const auto asked = std::ranges::find_if(own, [&](Id id) { return takes.contains(id); });
+        auto part =
+            partOf(s, frozen, *item, asked == own.end() ? std::optional<Id>() : *asked, path);
         if (!part) return std::move(part).error();
+        rendered.insert(part->take);
         parts.push_back(*part);
     }
     for (std::size_t i = 0; i < a.takes.size(); ++i)
-        if (std::ranges::none_of(parts, [&](const Part& p) { return p.take == a.takes[i]; }))
+        if (!rendered.contains(a.takes[i]))
             return Error("take.unknown", a.takes[i].str() + " is not a take of these items",
                          "/takes/" + std::to_string(i), "name one take of an item in items");
     return parts;
@@ -260,14 +235,9 @@ Result<std::vector<Part>> partsOf(const model::Session& s, const RenderFxArgs& a
 // other items on a part's track may change, but for what the part goes on from or to.
 std::string fingerprint(const model::Session& s, const std::vector<Part>& parts,
                         const RenderFxArgs& a) {
-    std::string out = model::itemEditFingerprint(s, a.items);
-    for (const Part& part : parts) {
-        auto view = alone(s, part);
-        if (!view) return out + ";" + view.error().code;
-        const Id track = s.items.find(part.item)->track;
-        out += ";" + printFingerprint(std::move(view->session), track, view->leftOut);
-    }
-    return out;
+    const HeardAlone heard(s, parts);
+    return model::itemEditFingerprint(s, a.items) + ";" +
+           printsFingerprint(s, parts, [&](const Part& p) -> auto& { return heard.spliced(p); });
 }
 
 struct Printed {
@@ -349,21 +319,28 @@ Result<json::Value> itemRenderFxCommit(const RenderFxCommit& a, Context& ctx) {
     if (!stillAsRendered(engine, a.expected, named, described)) return stale();
     auto out = json::Value::object({{"items", json::Value::array()}});
     std::set<Id> tracks;
-    const PrintedOf printed(s);
+    const HeardAlone heard(s, *parts);
+    std::map<Id, const model::MediaSource*> files;
+    for (const Print& print : a.prints) files.emplace(print.item, &print.source);
+    const bool replace = a.asked.mode == "replace";
+    std::vector<Id> replaced;
+    for (const Part& part : *parts)
+        if (replace) replaced.push_back(part.take);
+    SUPPLE_TRY(checkTakesLeave(s, replaced, "/item"));
     for (const Part& part : *parts) {
-        const auto print = std::ranges::find(a.prints, part.item, &Print::item);
-        if (print == a.prints.end())
+        const auto print = files.find(part.item);
+        if (print == files.end())
             return Error("item.render_fx_media", "no render of " + part.item.str(), "/prints",
                          "run item.render-fx again");
-        SUPPLE_TRY(checkedMedia(engine, print->source));
-        auto made = putTake(engine, part, a.asked.mode == "replace", print->source, printed);
-        if (!made) return std::move(made).error();
+        SUPPLE_TRY(checkedMedia(engine, *print->second));
+        const auto made = putTake(engine, s, heard, part, replace, *print->second);
         out["items"].push_back(json::Value::object({{"item", part.item.str()},
-                                                    {"take", made->take},
-                                                    {"source", made->source},
-                                                    {"path", made->path}}));
+                                                    {"take", made.take},
+                                                    {"source", made.source},
+                                                    {"path", made.path}}));
         tracks.insert(s.items.find(part.item)->track);
     }
+    model::removeTakes(engine.txn(), replaced);
     if (a.asked.deleteFx)
         for (const Id track : tracks)
             for (const Id fx : s.tracks.find(track)->chain) model::removeFx(engine.txn(), fx);

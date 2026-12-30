@@ -123,6 +123,26 @@ std::optional<Id> modulationTargetNode(const Session& s, const EnvTarget& target
     return std::nullopt;
 }
 
+std::optional<Id> ModulationNodes::of(const EnvTarget& target) {
+    if (target.object.kind != Kind::Fx) return modulationTargetNode(s_, target);
+    if (!fxTracks_) {
+        fxTracks_.emplace();
+        for (const auto& e : s_.tracks)
+            for (const auto* chain : {&e.value->chain, &e.value->inputChain})
+                for (const Id fx : *chain) fxTracks_->emplace(fx, e.id);
+        const auto add = [&](const auto& owners) {
+            for (const auto& e : owners)
+                for (const Id id : e.value->takes)
+                    if (const Take* take = s_.takes.find(id))
+                        for (const Id fx : take->chain) fxTracks_->emplace(fx, e.value->track);
+        };
+        add(s_.items);
+        add(s_.clips);
+    }
+    const auto found = fxTracks_->find(target.object);
+    return found == fxTracks_->end() ? std::nullopt : std::optional(found->second);
+}
+
 std::optional<Id> trackOfFx(const Session& s, Id fx) {
     for (const auto& e : s.tracks)
         if (std::find(e.value->chain.begin(), e.value->chain.end(), fx) != e.value->chain.end())

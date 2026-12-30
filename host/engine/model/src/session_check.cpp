@@ -76,38 +76,9 @@ std::vector<Id> findCycle(const CycleGraph& g) {
 struct Checker {
     const Session& s;
     std::vector<Error> errors;
-    // Each FX a route may target, to its track: those in a track's chain or
-    // input chain, and those in a take's chain, to the track of the take's
-    // item or clip (ADR-0096). Built once per check, on the first
-    // modulation route that asks (it scans every chain).
-    std::optional<std::map<Id, Id>> chainFx;
     // Routes the cycle check leaves out (modulationsClosingCycles).
     const std::set<Id>* skipRoutes = nullptr;
-
-    std::optional<Id> trackOfChainFx(Id fx) {
-        if (!chainFx) {
-            chainFx.emplace();
-            for (const auto& e : s.tracks) {
-                for (Id id : e.value->chain) chainFx->emplace(id, e.id);
-                for (Id id : e.value->inputChain) chainFx->emplace(id, e.id);
-            }
-            const auto takes = [&](const std::vector<Id>& ids, Id track) {
-                for (Id take : ids)
-                    if (const Take* tk = s.takes.find(take))
-                        for (Id id : tk->chain) chainFx->emplace(id, track);
-            };
-            for (const auto& e : s.items) takes(e.value->takes, e.value->track);
-            for (const auto& e : s.clips) takes(e.value->takes, e.value->track);
-        }
-        const auto found = chainFx->find(fx);
-        if (found == chainFx->end()) return std::nullopt;
-        return found->second;
-    }
-    // modulationTargetNode, through the map.
-    std::optional<Id> targetNode(const EnvTarget& target) {
-        if (target.object.kind == Kind::Fx) return trackOfChainFx(target.object);
-        return modulationTargetNode(s, target);
-    }
+    ModulationNodes nodes{s};
 
     void fail(std::string path, std::string message) {
         if (errors.size() < 50)
@@ -297,7 +268,7 @@ struct Checker {
         for (const auto& e : s.modulations) {
             if (skipRoutes && skipRoutes->count(e.id)) continue;
             const RackModule* m = s.modules.find(e.value->source.module);
-            const auto target = targetNode(e.value->target);
+            const auto target = nodes.of(e.value->target);
             if (!m || !target) continue;  // reported by modulations()
             add(CycleEdgeKind::Modulation, m->rack, *target, false, e.id);
         }
@@ -554,7 +525,7 @@ struct Checker {
             const Id o = m.target.object;
             const std::string& param = m.target.param;
             double range = 0;  // the depth's bound; 0: not a target
-            if (o.kind == Kind::Fx && trackOfChainFx(o)) {
+            if (o.kind == Kind::Fx && nodes.of(m.target)) {
                 range = 1;
             } else if (const Track* t = o.kind == Kind::Track ? s.tracks.find(o) : nullptr) {
                 if (param == "volume") range = 48;
@@ -916,7 +887,7 @@ Status validateNumbers(const Session& s) {
 Status checkStructure(const Session& s, bool editValidated, EditTxn::Source source) {
     SUPPLE_TRY(validateAudioWarp(s));
     if (!editValidated) SUPPLE_TRY(validateNumbers(s));
-    Checker c{s, {}, {}, nullptr};
+    Checker c{s, {}, nullptr};
     if (!(s.project->sampleRate >= 8000 && s.project->sampleRate <= 384000))
         c.fail("/project/sample_rate", "sample rate out of range");
     if (source == EditTxn::Source::Model) {
@@ -959,7 +930,7 @@ std::vector<std::pair<Id, std::string>> dropUnplayableModulations(Session& s) {
     std::vector<std::pair<Id, std::string>> dropped;
     const std::string prefix = "/modulations/mr_";
     while (!s.modulations.empty()) {
-        Checker c{s, {}, {}, nullptr};
+        Checker c{s, {}, nullptr};
         c.modulations();  // gone or unfit referents first, then cycles
         if (c.errors.empty()) c.routes();
         std::optional<Id> id;
@@ -988,7 +959,7 @@ std::vector<Id> modulationsClosingCycles(const Session& s, const std::vector<Id>
     std::vector<Id> closing;
     for (Id id : ordered) {
         skip.erase(id);
-        Checker c{s, {}, {}, &skip};
+        Checker c{s, {}, &skip};
         c.routes();
         if (std::any_of(c.errors.begin(), c.errors.end(),
                         [](const Error& e) { return e.code == "modulation.cycle"; })) {
@@ -1016,7 +987,7 @@ std::string_view cycleEdgeWord(CycleEdgeKind kind) {
 }
 
 SignalPaths::SignalPaths(const Session& s, Scope scope, std::optional<Id> ignoredRoute) {
-    Checker c{s, {}, {}, nullptr};
+    Checker c{s, {}, nullptr};
     c.visitEdges([this](CycleEdge edge, Connection) { next_[edge.from].push_back(edge.to); }, scope,
                  ignoredRoute);
 }
@@ -1051,20 +1022,20 @@ std::optional<std::vector<Id>> SignalPaths::cycle(Id from, Id to) {
 }
 
 std::vector<CycleEdge> cycleEdges(const Session& s) {
-    Checker c{s, {}, {}, nullptr};
+    Checker c{s, {}, nullptr};
     std::vector<CycleEdge> out;
     c.visitEdges([&](CycleEdge edge, Connection) { out.push_back(edge); });
     return out;
 }
 
 bool hasCycleWithout(const Session& s, const std::vector<CycleEdge>& removed) {
-    Checker c{s, {}, {}, nullptr};
+    Checker c{s, {}, nullptr};
     return !findCycle(c.cycleGraph(removed)).empty();
 }
 
 std::vector<StrandedModulation> strandedModulations(const Session& s) {
     std::vector<StrandedModulation> out;
-    Checker c{s, {}, {}, nullptr};
+    Checker c{s, {}, nullptr};
     c.modulations();
     const std::string prefix = "/modulations/";
     for (const Error& e : c.errors) {

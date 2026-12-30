@@ -3,9 +3,12 @@
 // What an offline render of one track reads of the session.
 #pragma once
 
+#include <functional>
 #include <set>
 #include <string>
+#include <vector>
 
+#include "project/spliced_takes.h"
 #include "supple/model/session.h"
 
 namespace supple::engine {
@@ -35,9 +38,19 @@ std::set<model::Id> tracksInto(const model::Session& session, model::Id target);
 // in others.
 std::string upstreamFingerprint(const model::Session& session, model::Id track,
                                 const std::set<model::Id>& leftOut = {});
-// The same for a print of `track`, taken before its fader: what acts behind that, or is only
-// looked at, may change meanwhile (model::printedTrack).
-std::string printFingerprint(model::Session session, model::Id track,
-                             const std::set<model::Id>& leftOut = {});
+
+// An item in a print of its track, and the take that is heard there.
+struct PrintedItem {
+    model::Id item, take;
+};
+// The same for prints of tracks that are made at once, before their faders: what acts behind these,
+// or is only looked at, may change meanwhile (model::printedTrack). It is equal while all is that
+// any of them reads. Of a track whose items are printed the others may change, but for how those
+// that are printed meet them: `spliced` tells that of each. `setUp` puts a track as its print has
+// it, where that is without its effects, say; a track that another print reads is read as it is.
+using Spliced = std::function<const detail::SplicedTakes&(const PrintedItem&)>;
+using SetUp = std::function<void(model::EditTxn&, model::Id track)>;
+std::string printsFingerprint(const model::Session& session, const std::vector<PrintedItem>& prints,
+                              const Spliced& spliced, const SetUp& setUp = {});
 
 }  // namespace supple::engine

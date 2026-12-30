@@ -16,6 +16,9 @@
 
 namespace supple::engine {
 Status checkUnlocked(const model::Session& s, model::Id item, std::string path = "/item");
+// The same for one of many items, with the frozen objects of the session.
+Status checkUnlocked(const model::Session& s, const model::FrozenObjects& frozen, model::Id item,
+                     std::string path);
 Status checkUnlockedTake(const model::Session& s, model::Id take, std::string path);
 Status checkItemTrack(const model::Session& s, model::Id track, const std::vector<model::Id>& takes,
                       std::string path, const model::Session* from = nullptr);

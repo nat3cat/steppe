@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 #include <set>
 #include <utility>
 
@@ -37,136 +38,243 @@ std::pair<std::optional<Id>, std::optional<Id>> routeNodes(const Session& s,
     return {from, to};
 }
 
+// The track whose notes a Notes module plays.
+Id notesTrack(const Session& s, const model::RackModule& module) {
+    const model::Rack* rack = s.racks.find(module.rack);
+    return module.source.value_or(rack ? rack->track : model::kMaster);
+}
+
+// `to` sounds of `from`. Both are tracks or racks.
+struct Feed {
+    Id from, to;
+};
+void addParentSends(const Session& s, std::vector<Feed>& feeds) {
+    for (const auto& e : s.tracks)
+        if (e.value->parentSend.enabled && e.value->parent)
+            feeds.push_back({e.id, *e.value->parent});
+}
+// All other ways. `modulated`: with what moves something of a node too.
+void addSends(const Session& s, bool modulated, const std::function<bool(const model::Route&)>& no,
+              std::vector<Feed>& feeds) {
+    for (const auto& entry : s.routes) {
+        if (no(*entry.value)) continue;
+        const auto [from, to] = routeNodes(s, *entry.value);
+        if (!to) continue;
+        if (from) feeds.push_back({*from, *to});
+        // A rack send follows its home channel's mute.
+        if (const auto home = model::rackSendHome(s, *entry.value)) feeds.push_back({*home, *to});
+    }
+    // A modulation's source rack runs before its target (ADR-0096).
+    if (modulated) {
+        model::ModulationNodes nodes(s);
+        for (const auto& entry : s.modulations) {
+            const auto node = nodes.of(entry.value->target);
+            const model::RackModule* module = s.modules.find(entry.value->source.module);
+            if (!node || !module) continue;
+            feeds.push_back({module->rack, *node});
+            if (const model::Rack* rack = s.racks.find(module->rack))
+                feeds.push_back({rack->track, *node});
+        }
+    }
+    // A Notes source includes incoming sends, whose channel node must
+    // remain available so its implicit reader edges can be compiled.
+    for (const auto& entry : s.modules) {
+        const auto& module = *entry.value;
+        if (module.type != model::kNotesModule || module.sourceOff || !module.sourceSends) continue;
+        feeds.push_back({notesTrack(s, module), module.rack});
+    }
+}
+
+// What reaches a node directly.
+class Feeds {
+  public:
+    explicit Feeds(std::vector<Feed> feeds) : feeds_(std::move(feeds)) {
+        std::ranges::sort(feeds_, {}, &Feed::to);
+    }
+    auto into(Id node) const { return std::ranges::equal_range(feeds_, node, {}, &Feed::to); }
+    // Adds to `reached` what reaches one of `next`, they included.
+    void follow(std::vector<Id> next, std::set<Id>& reached) const {
+        while (!next.empty()) {
+            const Id node = next.back();
+            next.pop_back();
+            if (!reached.insert(node).second) continue;
+            for (const Feed& feed : into(node)) next.push_back(feed.from);
+        }
+    }
+
+  private:
+    std::vector<Feed> feeds_;
+};
+
 // The nodes whose sound or notes reach a target, it included, and the tracks whose MIDI items a
 // Notes module among them plays.
 struct Upstream {
     std::set<Id> keep, midiSources;
 };
 
-// `modulated`: with what moves any of them too.
-Upstream upstreamOf(const Session& source, Id target, bool auditionNotes, bool modulated) {
-    const auto excluded = [&](const model::Route& r) {
-        return auditionNotes && r.midi && r.to.track == target;
-    };
-    std::set<Id> keep{target};
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        for (const auto& entry : source.tracks) {
-            const auto& track = *entry.value;
-            if (track.parentSend.enabled && track.parent && keep.count(*track.parent))
-                changed |= keep.insert(entry.id).second;
-        }
-        for (const auto& entry : source.routes) {
-            if (excluded(*entry.value)) continue;
-            const auto [from, to] = routeNodes(source, *entry.value);
-            if (from && to && keep.count(*to)) changed |= keep.insert(*from).second;
-            // A rack send follows its home channel's mute.
-            if (const auto home = model::rackSendHome(source, *entry.value);
-                home && to && keep.count(*to))
-                changed |= keep.insert(*home).second;
-        }
-        // A modulation's source rack runs before its target (ADR-0096).
-        for (const auto& entry : source.modulations) {
-            if (!modulated) break;
-            const auto node = model::modulationTargetNode(source, entry.value->target);
-            const model::RackModule* module = source.modules.find(entry.value->source.module);
-            if (!node || !module || !keep.count(*node)) continue;
-            changed |= keep.insert(module->rack).second;
-            if (const model::Rack* rack = source.racks.find(module->rack))
-                changed |= keep.insert(rack->track).second;
-        }
-        // A Notes source includes incoming sends, whose channel node must
-        // remain available so its implicit reader edges can be compiled.
-        for (const auto& entry : source.modules) {
-            const auto& module = *entry.value;
-            if (module.type != model::kNotesModule || module.sourceOff || !module.sourceSends ||
-                !keep.count(module.rack))
-                continue;
-            const auto* rack = source.racks.find(module.rack);
-            const auto track = module.source.value_or(rack ? rack->track : model::kMaster);
-            changed |= keep.insert(track).second;
-        }
-    }
-    // A kept rack's Notes modules still play their tracks' MIDI items.
-    std::set<Id> midiSources;
-    for (const auto& entry : source.modules) {
+std::set<Id> notesHeardIn(const Session& s, const std::set<Id>& nodes) {
+    std::set<Id> tracks;
+    for (const auto& entry : s.modules) {
         const model::RackModule& m = *entry.value;
-        if (m.type != model::kNotesModule || m.sourceOff || !keep.count(m.rack)) continue;
-        if (m.source)
-            midiSources.insert(*m.source);
-        else if (const model::Rack* rack = source.racks.find(m.rack))
-            midiSources.insert(rack->track);
+        if (m.type != model::kNotesModule || m.sourceOff || !nodes.count(m.rack)) continue;
+        if (m.source || s.racks.contains(m.rack)) tracks.insert(notesTrack(s, m));
     }
-    return {std::move(keep), std::move(midiSources)};
+    return tracks;
 }
 
-// Takes items out of a private view, and nothing of what they own. One whose take is stretched with
-// those that are left (model::StretchedTogether) stays there, silent. What is told: how those meet
-// the ones that are gone.
-std::string leaveOutItems(Session& view, const std::set<Id>& leaving) {
-    std::string met;
-    {
-        const model::TakeOwners owners(view);
-        const detail::SplicedTakes spliced(view, owners, view.project->sampleRate);
-        const auto gone = [&](const std::optional<Id>& take) {
-            return take && leaving.contains(*owners.of(*take));
-        };
-        for (const auto& e : view.items) {
-            if (!e.value->activeTake || leaving.contains(e.id)) continue;
-            const auto joins = spliced.joins(*e.value->activeTake);
-            if (gone(joins.before) || gone(joins.after))
-                met += spliced.heardOfOthers(*e.value->activeTake) + "\n";
-        }
-    }
-    std::set<Id> heard;
-    for (const auto& e : view.items)
-        if (e.value->activeTake && !leaving.contains(e.id)) heard.insert(*e.value->activeTake);
-    heard = model::StretchedTogether(view).with(heard);
+// Whether a route brings notes into a track that is auditioned with others.
+bool auditioned(const std::set<Id>& targets, const model::Route& r) {
+    return r.midi && r.to.track && targets.contains(*r.to.track);
+}
+
+Upstream upstreamOf(const Session& source, const std::set<Id>& targets, bool auditionNotes,
+                    bool modulated) {
+    std::vector<Feed> feeds;
+    addParentSends(source, feeds);
+    addSends(
+        source, modulated,
+        [&](const model::Route& r) { return auditionNotes && auditioned(targets, r); }, feeds);
+    Upstream up;
+    Feeds(std::move(feeds)).follow({targets.begin(), targets.end()}, up.keep);
+    up.midiSources = notesHeardIn(source, up.keep);
+    return up;
+}
+
+// Takes items out of a private view in which `heard` are played, and nothing of what they own. One
+// whose take is stretched with one of these (model::StretchedTogether) stays there, silent.
+void leaveOutItems(Session& view, const std::set<Id>& leaving, const std::set<Id>& heard) {
+    const auto stay = model::StretchedTogether(view).with(heard);
+    std::set<Id> gone;
     model::IdMap<model::Item>::Builder items(view.items);
     for (const Id id : leaving) {
         const auto* entry = view.items.entry(id);
         if (!entry) continue;
         const auto& takes = entry->value->takes;
-        if (std::none_of(takes.begin(), takes.end(), [&](Id t) { return heard.contains(t); })) {
-            items.erase(id);
+        if (std::none_of(takes.begin(), takes.end(), [&](Id t) { return stay.contains(t); })) {
+            gone.insert(id);
             continue;
         }
         auto silent = std::make_shared<model::Item>(*entry->value);
         silent->activeTake.reset();
         items.put(id, entry->rev, std::move(silent));
     }
-    view.items = items.build();
-    return met;
+    view.items = items.build().where([&](const auto& e) { return !gone.contains(e.id); });
+}
+
+// How takes that are heard meet what lies beside them, whether that is heard or left out.
+class Meetings {
+  public:
+    void add(const detail::SplicedTakes& spliced, Id take) {
+        ++count_;
+        const auto [before, after] = spliced.joins(take);
+        if (before || after)
+            told_ += std::to_string(count_) + " " + spliced.heardOfOthers(take) + "\n";
+    }
+    std::string hash() const { return told_.empty() ? "" : "," + sha256Hex(told_); }
+
+  private:
+    std::size_t count_ = 0;
+    std::string told_;
+};
+
+// Of the tracks that are printed at once, those that a print of another one reads.
+struct ReadByOthers {
+    std::set<Id> tracks;  // all of it
+    std::set<Id> items;   // at least the notes in its items
+};
+
+// What `prints` read of the session.
+Session printView(const Session& session, const std::vector<PrintedItem>& prints,
+                  const ReadByOthers& read, const SetUp& setUp) {
+    model::EditTxn view(session, session.version);
+    std::set<Id> alone, played, heard;
+    for (const auto& [item, take] : prints) {
+        played.insert(item);
+        heard.insert(take);
+        const Id track = session.items.find(item)->track;
+        if (read.tracks.contains(track) || !alone.insert(track).second) continue;
+        if (setUp) setUp(view, track);
+        view.modify<model::Track>(track, [](model::Track& t) { t = model::printedTrack(t); });
+    }
+    Session s = view.preview();
+    // Where a printed track goes is not read, nor so its place among others.
+    model::IdMap<model::Track>::Builder parents(s.tracks);
+    for (const auto& e : s.tracks) {
+        if (std::ranges::none_of(e.value->children, [&](Id id) { return alone.contains(id); }))
+            continue;
+        auto parent = std::make_shared<model::Track>(*e.value);
+        std::erase_if(parent->children, [&](Id id) { return alone.contains(id); });
+        parents.put(e.id, e.rev, std::move(parent));
+    }
+    s.tracks = parents.build();
+    // No envelope or modulation of a strip acts before its fader.
+    const auto before = [&](const auto& e) { return !alone.contains(e.value->target.object); };
+    s.envelopes = s.envelopes.where(before);
+    s.modulations = s.modulations.where(before);
+    std::set<Id> leaving;
+    for (const auto& e : s.items) {
+        if (!alone.contains(e.value->track) || read.items.contains(e.value->track)) {
+            if (e.value->activeTake) heard.insert(*e.value->activeTake);
+        } else if (!played.contains(e.id)) {
+            leaving.insert(e.id);
+        }
+    }
+    if (!leaving.empty()) leaveOutItems(s, leaving, heard);
+    return s;
+}
+
+// `view`: with all of `tracks` as they are printed.
+ReadByOthers readByOthers(const Session& session, const Session& view, const std::set<Id>& tracks) {
+    ReadByOthers out;
+    if (tracks.contains(model::kMaster)) {  // whose print reads everything
+        out.tracks = tracks;
+        out.tracks.erase(model::kMaster);
+        return out;
+    }
+    const auto feedsOf = [&](const Session& s) {
+        std::vector<Feed> feeds;
+        addParentSends(session, feeds);
+        addSends(s, true, [](const model::Route&) { return false; }, feeds);
+        return Feeds(std::move(feeds));
+    };
+    const Feeds printed = feedsOf(view), others = feedsOf(session);
+    for (const Id track : tracks) {
+        std::vector<Id> next;
+        for (const Feed& feed : printed.into(track)) next.push_back(feed.from);
+        std::set<Id> reached{track};
+        others.follow(std::move(next), reached);
+        reached.erase(track);
+        std::ranges::set_intersection(reached, tracks, std::inserter(out.tracks, out.tracks.end()));
+        for (const Id played : notesHeardIn(session, reached))
+            if (played != track && tracks.contains(played)) out.items.insert(played);
+    }
+    return out;
 }
 
 }  // namespace
 
 std::set<Id> tracksInto(const Session& source, Id target) {
-    const Upstream up = upstreamOf(source, target, false, false);
+    const Upstream up = upstreamOf(source, {target}, false, false);
     std::set<Id> tracks = up.midiSources;
     for (Id id : up.keep)
         if (id.kind == Kind::Track) tracks.insert(id);
     return tracks;
 }
 
-Session upstreamSession(const Session& source, Id target, bool auditionNotes) {
-    if (target == model::kMaster) return source;
+namespace {
+Session upstreamSession(const Session& source, const std::set<Id>& targets, bool auditionNotes) {
+    if (targets.contains(model::kMaster)) return source;
     Session s = source;
-    const auto excluded = [&](const model::Route& r) {
-        return auditionNotes && r.midi && r.to.track == target;
-    };
-    auto [keep, midiSources] = upstreamOf(source, target, auditionNotes, true);
+    auto [keep, midiSources] = upstreamOf(source, targets, auditionNotes, true);
     const bool masterFeedsTarget = keep.count(model::kMaster) != 0;
     keep.insert(model::kMaster);
     // A target's sends toward the master are irrelevant to its tap. Retain a
     // harmless root connection so the compiler still orders the master last.
-    model::IdMap<model::Track>::Builder tracks(source.tracks);
+    const auto kept = [&](const auto& entry) { return keep.count(entry.id) != 0; };
+    s.tracks = source.tracks.where(kept);
+    model::IdMap<model::Track>::Builder tracks(s.tracks);
     for (const auto& entry : source.tracks) {
-        if (!keep.count(entry.id)) {
-            tracks.erase(entry.id);
-            continue;
-        }
+        if (!kept(entry)) continue;
         if (entry.id == model::kMaster && !masterFeedsTarget) {
             auto master = std::make_shared<model::Track>(*entry.value);
             master->chain.clear();
@@ -186,42 +294,29 @@ Session upstreamSession(const Session& source, Id target, bool auditionNotes) {
         std::erase_if(project->masters, gone);
         s.project = std::move(project);
     }
-    model::IdMap<model::Item>::Builder items(source.items);
-    for (const auto& entry : source.items)
-        if ((!keep.count(entry.value->track) && !midiSources.count(entry.value->track)) ||
-            entry.value->track == model::kMaster)
-            items.erase(entry.id);
-    s.items = items.build();
-    model::IdMap<model::Route>::Builder routes(source.routes);
-    for (const auto& entry : source.routes) {
+    s.items = source.items.where([&](const auto& entry) {
+        const Id track = entry.value->track;
+        return track != model::kMaster && (keep.count(track) || midiSources.count(track));
+    });
+    s.routes = source.routes.where([&](const auto& entry) {
         const auto [from, to] = routeNodes(source, *entry.value);
-        if (excluded(*entry.value) || !from || !to || !keep.count(*from) || !keep.count(*to))
-            routes.erase(entry.id);
-    }
-    s.routes = routes.build();
-    model::IdMap<model::Rack>::Builder racks(source.racks);
-    for (const auto& entry : source.racks)
-        if (!keep.count(entry.id)) racks.erase(entry.id);
-    s.racks = racks.build();
+        return from && to && keep.count(*from) && keep.count(*to) &&
+               !(auditionNotes && auditioned(targets, *entry.value));
+    });
+    s.racks = source.racks.where(kept);
     // Modulation routes whose source rack or target went with the rest.
-    model::IdMap<model::Modulation>::Builder modulations(source.modulations);
-    for (const auto& entry : source.modulations) {
-        const auto node = model::modulationTargetNode(source, entry.value->target);
+    model::ModulationNodes nodes(source);
+    s.modulations = source.modulations.where([&](const auto& entry) {
+        const auto node = nodes.of(entry.value->target);
         const model::RackModule* module = source.modules.find(entry.value->source.module);
-        if (!node || !module || !keep.count(*node) || !keep.count(module->rack))
-            modulations.erase(entry.id);
-    }
-    s.modulations = modulations.build();
+        return node && module && keep.count(*node) && keep.count(module->rack);
+    });
     return s;
 }
 
-std::string upstreamFingerprint(const Session& source, Id target, const std::set<Id>& leftOut) {
-    if (!leftOut.empty()) {
-        Session view = source;
-        const std::string met = leaveOutItems(view, leftOut);
-        return upstreamFingerprint(view, target) + (met.empty() ? "" : "," + sha256Hex(met));
-    }
-    const Session s = upstreamSession(source, target);
+// What renders of `targets` read together.
+std::string readHash(const Session& source, const std::set<Id>& targets) {
+    const Session s = upstreamSession(source, targets, false);
     std::set<Id> ids;
     for (const auto& e : s.tracks) {
         ids.insert(e.id);
@@ -339,23 +434,38 @@ std::string upstreamFingerprint(const Session& source, Id target, const std::set
     return "sha256:" + sha256Hex(json::writeCompact(value));
 }
 
-std::string printFingerprint(Session session, Id target, const std::set<Id>& leftOut) {
-    if (const auto* entry = session.tracks.entry(target)) {
-        model::IdMap<model::Track>::Builder tracks(session.tracks);
-        tracks.put(target, entry->rev,
-                   std::make_shared<model::Track>(model::printedTrack(*entry->value)));
-        session.tracks = tracks.build();
+}  // namespace
+
+Session upstreamSession(const Session& source, Id target, bool auditionNotes) {
+    return upstreamSession(source, std::set<Id>{target}, auditionNotes);
+}
+
+std::string upstreamFingerprint(const Session& source, Id target, const std::set<Id>& leftOut) {
+    if (leftOut.empty()) return readHash(source, {target});
+    std::set<Id> heard;
+    Meetings met;
+    const model::TakeOwners owners(source);
+    const detail::SplicedTakes spliced(source, owners, source.project->sampleRate);
+    for (const auto& e : source.items) {
+        if (!e.value->activeTake || leftOut.contains(e.id)) continue;
+        heard.insert(*e.value->activeTake);
+        met.add(spliced, *e.value->activeTake);
     }
-    // No envelope or modulation of a strip acts before its fader.
-    const auto leaveOut = [&]<class T>(model::IdMap<T>& map) {
-        typename model::IdMap<T>::Builder kept(map);
-        for (const auto& e : map)
-            if (e.value->target.object == target) kept.erase(e.id);
-        map = kept.build();
-    };
-    leaveOut(session.envelopes);
-    leaveOut(session.modulations);
-    return upstreamFingerprint(session, target, leftOut);
+    Session view = source;
+    leaveOutItems(view, leftOut, heard);
+    return readHash(view, {target}) + met.hash();
+}
+
+std::string printsFingerprint(const Session& session, const std::vector<PrintedItem>& prints,
+                              const Spliced& spliced, const SetUp& setUp) {
+    std::set<Id> tracks;
+    for (const PrintedItem& print : prints) tracks.insert(session.items.find(print.item)->track);
+    const ReadByOthers read =
+        tracks.size() < 2 ? ReadByOthers{}
+                          : readByOthers(session, printView(session, prints, {}, setUp), tracks);
+    Meetings met;
+    for (const PrintedItem& print : prints) met.add(spliced(print), print.take);
+    return readHash(printView(session, prints, read, setUp), tracks) + met.hash();
 }
 
 }  // namespace supple::engine

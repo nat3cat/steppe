@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <algorithm>
 #include <set>
+#include <utility>
 
 #include "app/background_job.h"
 #include "commands/command_validation.h"
@@ -64,38 +65,40 @@ std::set<Id> playedTakes(const model::Session& s, const std::vector<model::ItemE
 
 // What the file of a group is a print of.
 std::vector<model::PrintedAudio> printsOf(const model::Session& s,
+                                          const detail::SplicedTakes& takes,
                                           const model::ItemEditGroup& group) {
-    std::vector<Id> takes;
-    for (const Id id : group.items) takes.push_back(*s.items.find(id)->activeTake);
-    const model::TakeOwners owners(s);
-    return detail::SplicedTakes(s, owners, s.project->sampleRate)
-        .printsOf(takes, group.start, true);
+    std::vector<Id> played;
+    for (const Id id : group.items) played.push_back(*s.items.find(id)->activeTake);
+    return takes.printsOf(played, group.start, true);
 }
 
 struct View {
     model::Session session;
     std::set<Id> leftOut;  // of its items (OfflineSettings)
 };
-// What a group's render hears: its track's take processing alone (the
-// pre-fader tap becomes a source-only capture: no track chain, input chain,
-// external input, mute or solo) and only the selected items on that track.
+// The ordinary pre-fader tap becomes a source-only capture: all take
+// processing remains, while track processing (its chains, mute and solo) and
+// external inputs do not.
+void captureTakes(model::EditTxn& capture, Id track) {
+    std::vector<Id> chains;
+    capture.modify<model::Track>(track, [&](model::Track& t) {
+        chains = std::exchange(t.chain, {});
+        chains.insert(chains.end(), t.inputChain.begin(), t.inputChain.end());
+        t.inputChain.clear();
+        t.record = {};
+        t.phaseInvert = t.mono = t.mute = false;
+        t.solo = model::Solo::Off;
+    });
+    for (const Id fx : chains) capture.remove<model::FxInstance>(fx);
+    capture.removeWhere<model::Route>(
+        [&](const model::Route& route) { return route.to.track == track; });
+}
+// What a group's render hears: its track's take processing alone and only the selected items on
+// that track.
 Result<View> captureView(const model::Session& source, const model::ItemEditGroup& group) {
     model::EditTxn capture(source, source.version);
     const std::set<Id> selected(group.items.begin(), group.items.end());
-    // The ordinary pre-fader tap becomes a source-only capture: all take
-    // processing remains, while track processing and external inputs do not.
-    capture.modify<model::Track>(group.track, [](auto& track) {
-        track.chain.clear();
-        track.inputChain.clear();
-        track.record = {};
-        track.phaseInvert = track.mono = track.mute = false;
-        track.solo = model::Solo::Off;
-    });
-    const auto& originalTrack = *source.tracks.find(group.track);
-    for (const auto* chain : {&originalTrack.chain, &originalTrack.inputChain})
-        for (Id fx : *chain) capture.remove<model::FxInstance>(fx);
-    capture.removeWhere<model::Route>(
-        [&](const model::Route& route) { return route.to.track == group.track; });
+    captureTakes(capture, group.track);
     auto snapshot = capture.commit();
     if (!snapshot) return snapshot.error();
     std::set<Id> others;
@@ -111,13 +114,16 @@ std::string bakeFingerprint(const model::Session& s, const std::vector<Id>& item
     std::string out = model::itemEditFingerprint(s, items);
     auto groups = model::consolidationGroups(s, items);
     if (!groups) return out + ";" + groups.error().code;
-    for (const auto& group : *groups) {
-        if (!group.audio) continue;
-        auto view = captureView(s, group);
-        if (!view) return out + ";" + view.error().code;
-        out += ";" + printFingerprint(std::move(view->session), group.track, view->leftOut);
-    }
-    return out;
+    std::vector<PrintedItem> prints;
+    for (const auto& group : *groups)
+        for (const Id id : group.items)
+            if (group.audio) prints.push_back({id, *s.items.find(id)->activeTake});
+    if (prints.empty()) return out;
+    const model::TakeOwners owners(s);
+    const detail::SplicedTakes spliced(s, owners, s.project->sampleRate);
+    return out + ";" +
+           printsFingerprint(
+               s, prints, [&](const PrintedItem&) -> auto& { return spliced; }, captureTakes);
 }
 struct Made {
     NewMedia media;
@@ -164,6 +170,15 @@ Result<json::Value> itemConsolidateCommit(const Commit& a, cmd::Context& ctx) {
     if (!stillAsRendered(app, a.expected, a.items, bakeFingerprint)) return stale();
     auto out =
         json::Value::object({{"items", json::Value::array()}, {"files", json::Value::array()}});
+    const model::TakeOwners owners(s);
+    const detail::SplicedTakes spliced(s, owners, s.project->sampleRate);
+    std::vector<Id> leaving;
+    for (const auto& group : *groups)
+        for (const Id id : group.items) {
+            const auto& takes = s.items.find(id)->takes;
+            if (group.audio) leaving.insert(leaving.end(), takes.begin(), takes.end());
+        }
+    SUPPLE_TRY(checkTakesLeave(s, leaving, "/items"));
     for (const auto& group : *groups) {
         const Id base = group.items.front();
         if (!group.audio) {
@@ -186,12 +201,10 @@ Result<json::Value> itemConsolidateCommit(const Commit& a, cmd::Context& ctx) {
                          "/media", "run item.consolidate again");
         auto path = checkedMedia(app, media);
         if (!path) return path.error();
-        media.prints = printsOf(s, group);
+        media.prints = printsOf(s, spliced, group);
         auto item = *s.items.find(base);
         for (Id id : group.items) {
-            const auto now = app.view();
-            const auto& takes = now.items.find(id)->takes;
-            SUPPLE_TRY(checkTakesLeave(now, takes, "/items"));
+            const auto& takes = s.items.find(id)->takes;
             if (id == base)
                 model::removeTakes(app.txn(), takes);
             else

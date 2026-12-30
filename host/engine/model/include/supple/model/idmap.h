@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <vector>
 
@@ -45,6 +46,15 @@ class IdMap {
     // True when both maps share storage (then they are equal) — lets diffs
     // skip untouched collections in O(1).
     bool sameStorage(const IdMap& other) const { return data_ == other.data_; }
+
+    // Without the entries that `keep` does not hold for.
+    template <class Keep>
+    IdMap where(Keep&& keep) const {
+        IdMap result;
+        result.data_ = std::make_shared<Vec>();
+        std::copy_if(begin(), end(), std::back_inserter(*result.data_), keep);
+        return result;
+    }
 
     // Loaders assemble a collection without an EditTxn.
     class Builder {

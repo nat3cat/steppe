@@ -385,6 +385,17 @@ std::optional<Id> trackOfTakeFx(const Session& s, Id fx);
 // the node that applies it (its source strip, or the rack of a rack send).
 // nullopt for a target no route may have.
 std::optional<Id> modulationTargetNode(const Session& s, const EnvTarget& target);
+// The same for code that asks about many targets: it finds the track of every plug-in in one pass,
+// the first time that it needs one. Borrows the session.
+class ModulationNodes {
+  public:
+    explicit ModulationNodes(const Session& s) : s_(s) {}
+    std::optional<Id> of(const EnvTarget& target);
+
+  private:
+    const Session& s_;
+    std::optional<std::map<Id, Id>> fxTracks_;
+};
 // Removes the modulation routes whose source or target is gone or no longer
 // fits the invariants, or that close a cycle: a file that went through an
 // older build. Returns each with the reason, in the order removed.

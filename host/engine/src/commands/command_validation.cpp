@@ -3,6 +3,7 @@
 #include "commands/command_validation.h"
 
 #include <algorithm>
+#include <set>
 
 #include "automation/cycle_refusals.h"
 #include "supple/model/take_copy.h"
@@ -11,7 +12,11 @@ namespace supple::engine {
 // A locked item refuses every change except being unlocked (item.set
 // {locked: false}); its takes and MIDI with it.
 Status checkUnlocked(const model::Session& s, model::Id item, std::string path) {
-    if (auto owner = model::frozenOwner(s, item)) return model::frozenError(s, *owner, path);
+    return checkUnlocked(s, model::FrozenObjects(s), item, std::move(path));
+}
+Status checkUnlocked(const model::Session& s, const model::FrozenObjects& frozen, model::Id item,
+                     std::string path) {
+    if (const auto owner = frozen.owner(item)) return model::frozenError(s, *owner, path);
     if (const model::Item* it = s.items.find(item); it && it->locked)
         return Error("item.locked", item.str() + " is locked", std::move(path),
                      "unlock it with item.set {item: \"" + item.str() + "\", locked: false}");
@@ -26,13 +31,18 @@ Status checkUnlockedTake(const model::Session& s, model::Id take, std::string pa
 
 Status checkTakesLeave(const model::Session& s, std::span<const model::Id> takes,
                        const std::string& path) {
-    for (const model::Id id : takes) {
-        const model::Take* take = s.takes.find(id);
-        if (!take) continue;
-        for (const model::Id peer : take->warpPeers)
-            if (std::find(takes.begin(), takes.end(), peer) == takes.end())
-                SUPPLE_TRY(checkUnlockedTake(s, peer, path));
-    }
+    const std::set<model::Id> leaving(takes.begin(), takes.end());
+    std::set<model::Id> peers;
+    for (const model::Id id : takes)
+        if (const model::Take* take = s.takes.find(id))
+            for (const model::Id peer : take->warpPeers)
+                if (!leaving.contains(peer)) peers.insert(peer);
+    if (peers.empty()) return {};
+    const model::TakeOwners owners(s);
+    const model::FrozenObjects frozen(s);
+    for (const model::Id peer : peers)
+        if (const auto owner = owners.of(peer); owner && owner->kind == model::Kind::Item)
+            SUPPLE_TRY(checkUnlocked(s, frozen, *owner, path));
     return {};
 }
 

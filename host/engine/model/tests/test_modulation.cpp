@@ -665,6 +665,15 @@ TEST_CASE("modulation: a take FX is a target; its node is the track that holds t
     CHECK(modulationTargetNode(routed, {on.fx, "cutoff"}) == f.b);
     CHECK(trackOfTakeFx(routed, on.fx) == f.b);
     CHECK_FALSE(trackOfChainFx(routed, on.fx));
+    ModulationNodes nodes(routed);  // for many of them
+    std::vector<Id> objects{Id{Kind::Fx, 99}, on.item};
+    forEachCollection(routed, [&](const auto& all) {
+        for (const auto& e : all) objects.push_back(e.id);
+    });
+    for (const Id object : objects) {
+        CAPTURE(object.str());
+        CHECK(nodes.of({object, "volume"}) == modulationTargetNode(routed, {object, "volume"}));
+    }
     const auto owner = takeFxOwner(routed, on.fx);
     REQUIRE(owner);
     CHECK(owner->take == on.take);
