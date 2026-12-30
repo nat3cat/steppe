@@ -885,13 +885,7 @@ void Writer::edit() {
         case 37:
         case 38:
             // Who plays it changes: the renderer or the device's callback.
-            if (!synths_.empty()) {
-                const bool on = r.one(2);
-                auto args = json::Value::object(
-                    {{"track", r.of(synths_)}, {"armed", on}, {"monitor", on ? "on" : "off"}});
-                if (on) args["record_midi"] = "key";
-                row("track.set", args);
-            }
+            if (!synths_.empty()) arm(r.of(synths_));
             break;
         case 39:
             if (const auto* it = item()) row("item.apply-fx", json::Value::object({{"item", *it}}));
@@ -982,6 +976,33 @@ void Writer::edit() {
     }
 }
 
+void Writer::arm(const std::string& track) {
+    const bool on = r.one(2);
+    auto args =
+        json::Value::object({{"track", track}, {"armed", on}, {"monitor", on ? "on" : "off"}});
+    if (on) args["record_midi"] = "key";
+    row("track.set", args);
+}
+
+// At one frame, within a fade of 3 ms or its latency, or a few blocks apart.
+void Writer::crowd() {
+    for (auto n = r.from(2, 6); n > 0; --n) {
+        switch (r.pick(5)) {
+            case 0:
+            case 1:
+                transport();
+                break;
+            case 2:
+                arm(r.of(tracks_));
+                break;
+            default:
+                edit();
+        }
+        const std::int64_t furthest[] = {0, 144, 600, 4000};
+        at_ += r.from(0, furthest[r.pick(4)]);
+    }
+}
+
 void Writer::transport() {
     switch (r.pick(5)) {
         case 0:
@@ -990,7 +1011,7 @@ void Writer::transport() {
             break;
         case 1:
             row("stop", json::Value::object());
-            at_ += r.from(1, 30) * 480;
+            at_ += crowded_ && r.one(2) ? r.from(0, 600) : r.from(1, 30) * 480;
             row("play", json::Value::object());
             break;
         case 2:
@@ -1090,6 +1111,7 @@ Rows Writer::write() {
     for (auto phrase = r.from(2, 5); phrase > 0; --phrase) {
         // What is played long enough to be compared, then a few things at once.
         at_ += r.from(18000, 52000);
+        if (crowded_) crowd();
         for (auto n = r.one(5) ? 0 : r.from(1, 4); n > 0; --n) {
             edit();
             if (r.one(3)) at_ += r.from(1, r.one(2) ? 200 : 4000);

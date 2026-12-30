@@ -128,7 +128,7 @@ struct Style {
 
 class Writer {
   public:
-    explicit Writer(std::uint64_t seed) : r{seed} {}
+    explicit Writer(std::uint64_t seed) : r{seed}, crowded_(Random{~seed}.one(3)) {}
     Rows write();
     Style style;
 
@@ -162,9 +162,12 @@ class Writer {
     void rack();
     void clip(const std::string& track);
     void edit();
+    void arm(const std::string& track);
     void transport();
+    void crowd();
 
     Random r;
+    bool crowded_;  // jumps, edits and arms come before what the last one changed has faded
     Rows rows_;
     std::int64_t at_ = -1;
     int made_ = 0;
