@@ -319,6 +319,23 @@ TEST_CASE("a start in the middle of the song has its held notes and controllers"
             }
 }
 
+TEST_CASE("a sostenuto pedal pressed where the song starts catches what is held, not what begins") {
+    for (const Where where :
+         {Where::Track, Where::Take, Where::LateTake, Where::Sent, Where::Waiting})
+        for (const double rate : {1.0, 1.25})
+            for (const int key : {60, 64}) {
+                CAPTURE(static_cast<int>(where));
+                CAPTURE(key);
+                Song song;
+                song.notes = {{0, 1400, 0, 60, 65, 0},
+                              {960, 1900, 0, static_cast<std::uint8_t>(key), 81, 0}};
+                song.controls = {{960, midi::ControlKind::CC, 0, 66, 127}};
+                song.where = where;
+                song.rate = rate;
+                for (const double at : {0.25, 0.5}) checkStart(song, at);
+            }
+}
+
 TEST_CASE("a wrap puts every controller back that has a rest") {
     using Kinds = engine::detail::RestingControllers;
     for (std::size_t kind = 0; kind < Kinds::kCount; ++kind) {

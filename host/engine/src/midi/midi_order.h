@@ -178,6 +178,8 @@ struct MidiOrder {
             if (at.key < 0) continue;
             const auto key = static_cast<std::size_t>(at.key);
             if (at.onset) {
+                // (One that a start strikes again began before what plays at this frame.)
+                if (rankOf(events[i]) != kOnsetRank) continue;
                 struck[key] = struck[kMidiKeys + key / 128] = i;
                 continue;
             }
