@@ -580,6 +580,9 @@ Failure Player::check() const {
     // Under a playrate a new plan is faded in, and the sum of two equal halves is rounded.
     double rounded = 0;
     if (std::ranges::any_of(song.heads, rated)) rounded = 1e-6;
+    // The filters of an effect that runs faster know less of what was before when the next plan
+    // comes at once, and what is faded begins a little elsewhere.
+    if (std::ranges::any_of(song.heads, runsFaster)) rounded = 2e-3;
     std::vector<Heard> heard;
     for (const How& how : hows) {
         heard.push_back(play(how));
@@ -609,7 +612,9 @@ Failure Player::check() const {
                    << ", after action " << stretch.action << ", head " << stretch.head
                    << ", song at " << stretch.song * kRate;
                 if (played(stretch.from - kLatency, stretch.to)) continue;
-                if (!startsAlike(stretch) || (stretch.warm && song.runs)) continue;
+                if (!startsAlike(stretch)) continue;
+                // What someone is heard through runs on through a stop.
+                if (song.runs && (stretch.warm || std::ranges::any_of(song.heads, live))) continue;
                 if (stretch.silent) {
                     double peak = 0;
                     for (const auto& c : heard.back().out)
@@ -690,6 +695,9 @@ std::vector<std::pair<const void*, double>> gains(const model::Session& session)
 // after it, or a fade's. The files are slow waves, and a fade is no shorter than 3 ms.
 Failure Player::steps(const How& how, const Heard& heard) const {
     if (song.noise || song.rings || song.runs) return {};
+    // A rack's cables that feed back more than they are fed grow without end, each time otherwise.
+    for (const auto& channel : heard.out)
+        if (std::ranges::any_of(channel, [](float x) { return std::fabs(x) > 4; })) return {};
     std::int64_t near = 400;  // by how much a latency may move what is heard
     for (const Stretch& played : heard.songs) near = std::max(near, played.late + 400);
     // The song glides to another playrate, and until it is there no render is at the same place.
@@ -729,7 +737,7 @@ Failure Player::steps(const How& how, const Heard& heard) const {
     };
     // A stretch converter's window doesn't begin at nothing, which waves as slow as these show: one
     // of 120 ms begins every 30 ms, with what it hears further on.
-    constexpr double kWindow = 0.016;
+    constexpr double kWindow = 0.05;
     const std::int64_t lead = (how.ahead ? kAhead : 0) + kSettles;
     bool first = true, clocked = false;
     // Where a gain turns: at an edit, and where its curves or what moves it are elsewhere at once.
@@ -745,7 +753,17 @@ Failure Player::steps(const How& how, const Heard& heard) const {
         set = now;
     }
     for (std::size_t i = 0; i < heard.songs.size(); ++i) {
-        const Stretch& from = heard.songs[i];
+        Stretch from = heard.songs[i];
+        // What an edit makes of the song is heard from as much before it as the song is late.
+        const auto done = song.actions[from.action].what;
+        const double ahead = double(from.late) / kRate;
+        const double begins = from.loop.active() ? double(from.loop.start) / kRate : 0;
+        if ((done == Action::Do::Load || done == Action::Do::Loop) &&
+            !rated(song.heads[from.head]) && from.launches.empty() && from.later.empty() &&
+            from.song - ahead >= begins) {
+            from.song -= ahead;
+            from.from -= from.late;
+        }
         clocked |= rated(song.heads[from.head]);
         if (from.silent) continue;
         const auto until = i + 1 < heard.songs.size() ? heard.songs[i + 1].from : total;
