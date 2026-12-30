@@ -46,9 +46,12 @@ struct Outgoing {
         return 1.0 - std::clamp((clock - double(end - fade)) / double(fade), 0.0, 1.0);
     }
 };
-// `player`, anchored at `anchor`, at a switch on song sample `start`.
+// `player`, anchored at `anchor`, at a switch on song sample `start`. `unanchored`: it plays before
+// its anchor too.
 Outgoing outgoing(const Node& n, int player, std::int64_t anchor, bool unanchored,
                   std::int64_t start) SUPPLE_RT;
+// The player that the last switch left (LaunchState::Fade::Player).
+Outgoing leaving(const Node& n) SUPPLE_RT;
 
 // How many frames of quanta a stretched reading runs to reach the block that
 // reads it; from further behind it starts again there.

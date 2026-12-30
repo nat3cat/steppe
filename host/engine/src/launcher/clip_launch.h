@@ -22,8 +22,8 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
 // Applies a launch at the start of the block where the channel's song
 // position is `a.anchorSample`: notes sounding end there, audio crossfades
 // from that song sample (LaunchState::fadeStart, launchClock).
-// `warmSwapped`, when given: set when reader 2's warm-up came in.
-void applyLaunch(Node& n, const LaunchAction& a, bool* warmSwapped = nullptr) SUPPLE_RT;
+// `undo`, when given, notes what it does to the readers.
+void applyLaunch(Node& n, const LaunchAction& a, LaunchUndo* undo = nullptr) SUPPLE_RT;
 // The node's player for `clip`, or -1.
 int playerOf(const Node& n, Id clip) SUPPLE_RT;
 // This block's arrangement gain (Node::arrangementGain; null when the
@@ -183,6 +183,8 @@ struct ClipChainInput {
     // Going out: the switch's song sample, from which a periodItems clip
     // reads on in the pass it was in, not wrapping mid-fade (playerFrame).
     std::int64_t hold = INT64_MAX;
+    // It was launched while it played already.
+    bool again = false;
 };
 ClipChainInput clipChainInput(const Node& n, int player) SUPPLE_RT;
 // The clock a switch's crossfade runs on (LaunchState::fadeStart) at the

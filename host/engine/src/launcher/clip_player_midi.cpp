@@ -553,33 +553,48 @@ void feedClipMidi(Plan& p, const Node& rack, NotesFeed& feed, std::int64_t pos,
 }
 
 ClipChainInput clipChainInput(const Node& n, int player) SUPPLE_RT {
-    ClipChainInput in;
-    if (player < 0) return in;
+    if (player < 0) return {};
     const ClipPlayer& pl = n.players[static_cast<std::size_t>(player)];
     const LaunchState& L = n.launch.now;
-    const bool current = L.plays(player);
-    std::int64_t until = INT64_MAX, hold = INT64_MAX;
-    if (n.launch.next.on) {
-        const LaunchAction& a = n.launch.next.action;
-        // Coming in (or relaunched): from its new anchor.
-        if (a.kind == LaunchState::Kind::Clip && a.player == player)
-            return {true, a.anchorSample, a.anchorBeat, false};
-        // Going out: its notes end where the switch is heard; its audio reads
-        // on through the switch's crossfade, as launchAudio's does, and on
-        // the playrate path nothing past its end.
-        if (pl.midi) return in;
-        until = current ? outgoing(n, player, L.anchorSample, L.unanchored, a.anchorSample).end
-                        : a.anchorSample + n.launchFadeFrames;
-        hold = a.anchorSample;
-    }
-    if (current) return {true, L.anchorSample, L.anchorBeat, L.unanchored, until, hold};
-    if (!pl.midi && L.fadesOut(player))
-        return {true,
-                L.fadeAnchorSample,
-                L.fadeAnchorBeat,
-                L.fadeUnanchored,
-                outgoing(n, player, L.fadeAnchorSample, L.fadeUnanchored, L.fadeStart).end,
-                L.fadeStart};
+    // What it reads by the last switch, and then by each that has reached the node early.
+    ClipChainInput in;
+    bool current = L.plays(player);
+    if (current)
+        in = {.on = true,
+              .anchorSample = L.anchorSample,
+              .anchorBeat = L.anchorBeat,
+              .unanchored = L.unanchored,
+              .again = L.fadesOut(player)};
+    else if (!pl.midi && L.fadesOut(player))
+        in = {.on = true,
+              .anchorSample = L.fadeAnchorSample,
+              .anchorBeat = L.fadeAnchorBeat,
+              .unanchored = L.fadeUnanchored,
+              .until = leaving(n).end,
+              .hold = L.fadeStart};
+    const auto then = [&](const PendingSwitch& s) SUPPLE_RT {
+        if (!s.on) return;
+        const LaunchAction& a = s.action;
+        if (a.kind == LaunchState::Kind::Clip && a.player == player) {
+            // Coming in (or relaunched): from its new anchor.
+            in = {.on = true,
+                  .anchorSample = a.anchorSample,
+                  .anchorBeat = a.anchorBeat,
+                  .again = std::exchange(current, true)};
+        } else if (std::exchange(current, false)) {
+            // Going out: its notes end where the switch is heard; its audio reads
+            // on through the switch's crossfade, as launchAudio's does, and on
+            // the playrate path nothing past its end.
+            if (pl.midi) {
+                in = {};
+            } else {
+                in.until = outgoing(n, player, in.anchorSample, in.unanchored, a.anchorSample).end;
+                in.hold = a.anchorSample;
+            }
+        }
+    };
+    then(n.launch.next);
+    for (const PendingSwitch& s : n.launch.later) then(s);
     return in;
 }
 
@@ -587,9 +602,7 @@ bool clipChainHeard(const Node& n, int player, double clock) SUPPLE_RT {
     const LaunchState& L = n.launch.now;
     if (player < 0) return false;
     if (L.plays(player)) return true;
-    return L.fadesOut(player) &&
-           clock <
-               double(outgoing(n, player, L.fadeAnchorSample, L.fadeUnanchored, L.fadeStart).end);
+    return L.fadesOut(player) && clock < double(leaving(n).end);
 }
 
 double launchWeight(const Node& n, int player, double clock) SUPPLE_RT {
@@ -598,13 +611,14 @@ double launchWeight(const Node& n, int player, double clock) SUPPLE_RT {
     const bool fading = L.fade != LaunchState::Fade::None && clock < double(L.fadeStart + F);
     const double x = fading ? std::clamp((clock - double(L.fadeStart)) / double(F), 0.0, 1.0) : 1.0;
     double w = 0;
-    // An instrument was silent before its clip: a fade would only dull its first attack.
-    if (L.plays(player) && n.players[static_cast<std::size_t>(player)].midi) return 1.0;
+    // An instrument was silent before its clip: a fade would only dull its first attack. And a clip
+    // that was launched again has one chain, whose input went to its start (TakeChain::inputSteps).
+    if (L.plays(player) && (n.players[static_cast<std::size_t>(player)].midi || L.fadesOut(player)))
+        return 1.0;
     // Coming in with a fade-in, or going out inside its fade-out, the clip's
     // own fade stands in for the switch's.
     if (L.plays(player)) w += incomingStandsIn(n) ? 1.0 : x;
-    if (L.fadesOut(player))
-        w += outgoing(n, player, L.fadeAnchorSample, L.fadeUnanchored, L.fadeStart).weight(clock);
+    if (L.fadesOut(player)) w += leaving(n).weight(clock);
     return w;
 }
 

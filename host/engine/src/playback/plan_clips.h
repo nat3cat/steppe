@@ -352,7 +352,9 @@ struct LaunchState {
     int fadePlayer = -1;  // Player: its Node::players entry; Retiring: Node::retiring's
     std::int64_t fadeStart = 0, fadeAnchorSample = 0;  // the outgoing player's anchor
     double fadeAnchorBeat = 0;
-    bool fadeUnanchored = false;  // and whether it played unanchored
+    bool fadeUnanchored = false;  // whether it played unanchored
+    // The arrangement returned in the middle of an item, which fades in then.
+    bool comesIn = false;
     bool plays(int p) const SUPPLE_RT { return kind == Kind::Clip && player == p; }
     bool fadesOut(int p) const SUPPLE_RT { return fade == Fade::Player && fadePlayer == p; }
 };
@@ -387,6 +389,8 @@ struct PendingSwitch {
 struct NodeLaunch {
     LaunchState now;
     PendingSwitch next, warm;
+    // Those that have reached it behind `next`, closer to it than the lead, in their order.
+    std::array<PendingSwitch, 3> later{};
     // The stream frame of `warm`'s switch (the slot's target, or a replay's
     // running frame), without the node's shift, so a plan that moves the shift
     // during the warm-up keeps it.
@@ -404,6 +408,45 @@ struct NodeLaunch {
     bool switchPending = false;
     std::int64_t switchAt = INT64_MIN;
     double switchPhase = std::numeric_limits<double>::quiet_NaN();
+    // The frame after the last one it played lies in the crossfade of a switch, or in what a clip
+    // still plays after one: what ends or jumps there needs a glide (glideItems).
+    bool crossfades = false;
+
+    template <class F>
+    void eachEarly(F&& f) SUPPLE_RT {
+        f(next);
+        for (PendingSwitch& s : later) f(s);
+        f(warm);
+    }
+    // Another launch has reached it early.
+    void reach(const LaunchAction& a, std::int64_t key) SUPPLE_RT {
+        PendingSwitch* at = &next;
+        for (PendingSwitch& s : later)
+            if (at->on) at = &s;
+        *at = {a, key, true};
+    }
+    // The switch `a` has been made: it is no longer pending, nor is what came before it.
+    void taken(const LaunchAction& a) SUPPLE_RT {
+        warm.taken(a);
+        next.taken(a);
+        for (std::size_t i = 0; i < later.size(); ++i) {
+            const bool was = later[i].on;
+            later[i].taken(a);
+            if (!was || later[i].on) continue;
+            next.on = false;
+            for (std::size_t before = 0; before < i; ++before) later[before].on = false;
+        }
+        closeUp();
+    }
+    // `next` is the first of those that are still on their way.
+    void closeUp() SUPPLE_RT {
+        std::size_t to = 0;
+        for (PendingSwitch& s : later) {
+            if (!s.on) continue;
+            PendingSwitch& at = !next.on ? next : later[to++];
+            if (&at != &s) at = std::exchange(s, {});
+        }
+    }
 };
 // A crossfade's length at a switch: 5 ms of timeline samples.
 inline constexpr double kLaunchFadeSeconds = 0.005;
@@ -499,7 +542,9 @@ struct TakeChain {
     std::size_t delayAt = 0;  // its next write
     int inputPlayer = -1;     // the player and anchor its input last read
     std::int64_t inputAnchor = INT64_MIN;
-    PlayerReader clipReader;  // its audio input on the playrate path
+    // Launched again while it plays, its input goes from one place of the clip to another.
+    std::vector<RestartTail> inputSteps;  // by channel
+    PlayerReader clipReader;              // its audio input on the playrate path
     // On a pitch-keeping plan, the reading a launch of its clip warms up
     // while clipReader may still play the current one (prewarm): its input takes whichever of the
     // two holds the reading it reads (clipChainAudio).

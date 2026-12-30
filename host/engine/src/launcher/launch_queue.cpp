@@ -375,11 +375,8 @@ void LaunchQueue::switchTargets(LaunchSlot& slot, const SlotView& v, const Pass&
             return;
         }
         LaunchUndo* undo = noteUndo(slot, n, -1, recordKey, x);
-        if (undo) {
-            undo->relocated = relocated;
-            undo->rotated = true;
-        }
-        applyLaunch(n, v.on(n), undo ? &undo->warmSwapped : nullptr);
+        if (undo) undo->relocated = relocated;
+        applyLaunch(n, v.on(n), undo);
         n.launch.now.tempo = v.tempo;
         if (relocated) {
             retimeLaunch(n, x.p);

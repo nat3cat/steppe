@@ -115,6 +115,8 @@ Sounding collect(Node& n, const Plan& p, bool live, std::int64_t pos) SUPPLE_RT 
 bool launchedChanges(const Node& old, const Node& n) SUPPLE_RT {
     const LaunchState &was = old.launch.now, &now = n.launch.now;
     if (n.launchReturned && now.fade == LaunchState::Fade::None) return true;
+    // What still went out is gone.
+    if (old.launch.crossfades && was.fade != now.fade) return true;
     if (!was.plays(was.player) || !now.plays(now.player) || was.player < 0 || now.player < 0)
         return false;
     const ClipPlayer& a = old.players[static_cast<std::size_t>(was.player)];

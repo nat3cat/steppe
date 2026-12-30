@@ -113,13 +113,16 @@ launches gives the same samples:
 samples, so under a master playrate it is heard as 5 ms divided by the rate. A MIDI clip with an instrument of its
 own fades out in the same way, and begins at full weight: nothing sounded there before, and a fade would dull the
 first attack. Going back to the arrangement starts [in the middle of it](midi.md#starting-in-the-middle): with the
-notes that began earlier and haven't ended, and with its controllers. A clip's own fade takes the place of the
+notes that began earlier and haven't ended, and with its controllers. Audio fades in there if an item has begun
+before: one that begins on the switch or after it starts as it is. A clip's own fade takes the place of the
 switch's fade: a clip with a fade-in starts at full weight under it, and a clip left just before its fade-out plays
 on to the end of its pass under that. Where a clip is resampled, or a playrate that moves the pitch reads it, the last
 frames of a period [hear the next one](playrate.md#stretch). Left so close to a period's end that its crossfade would
 reach them, it plays on to that end and fades out over the first 5 ms of the next period. A clip that plays once and is
-left in its last 5 ms plays them (`outgoing`, `playsOutBefore`). What goes out isn't cut off by another stop. A clip
-launched before it is over does cut it off.
+left in its last 5 ms plays them (`outgoing`, `playsOutBefore`). What goes out isn't cut off by another stop. Another
+switch before it is over does end it, and so does a wrap of the loop, but not with a step: what the track's items and
+clips add up to goes on from its last value and is off it within 3 ms (`glideItems`). A one-shot that a wrap silences
+ends in the same way. Of several launches on one sample only the last is heard.
 
 **A plan that lacks the clip a track plays** (it was removed, its track frozen, or its audio no longer fits)
 puts the track back on the arrangement as it is adopted. Audio still fades out, from a copy of the player that
@@ -131,7 +134,8 @@ logged as one.
 as an item's take does. The channel's `launchLead` is the greatest latency among those chains. Every chain
 reads its clip that far ahead and is delayed back by what it doesn't need, so a clip is heard on its switch
 and not later. A chain is reset when its clip starts, and runs on through the clip's passes and through a
-relaunch of the same clip. Envelopes on it count from the start of each pass.
+relaunch of the same clip, at which only what it reads goes over from one place to the other, in 3 ms. Envelopes on it
+count from the start of each pass.
 
 **A clip that repeats goes round without a seam**, [resampled](playrate.md#stretch) or stretched. If it is stretched
 without markers and its period is its whole content, once or more often, in whole frames, it plays the loop that its items

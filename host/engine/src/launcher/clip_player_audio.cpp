@@ -68,6 +68,10 @@ Outgoing outgoing(const Node& n, int player, std::int64_t anchor, bool unanchore
     if (end - start >= pl.playsOut) return crossfade;
     return pl.once ? Outgoing{end, 0} : Outgoing{end + F, F};
 }
+Outgoing leaving(const Node& n) SUPPLE_RT {
+    const LaunchState& L = n.launch.now;
+    return outgoing(n, L.fadePlayer, L.fadeAnchorSample, L.fadeUnanchored, L.fadeStart);
+}
 
 namespace {
 
@@ -487,6 +491,25 @@ void playerRate(const Plan& p, const Node& n, PlayerReader& reader, const ClipPl
 
 }  // namespace
 
+namespace {
+
+// Whether an audio item of the arrangement has begun before song sample `at` and goes on there.
+// (What begins there begins as it is: a fade would only dull its attack.)
+bool underWay(const Node& n, std::int64_t at) SUPPLE_RT {
+    return std::any_of(n.clips.begin(), n.clips.end(),
+                       [&](const Clip& c) SUPPLE_RT {
+                           const std::int64_t start = c.start - c.deviceShift;
+                           return c.takeChain < 0 && start < at && at < start + c.length;
+                       }) ||
+           std::any_of(n.takeChains.begin(), n.takeChains.end(),
+                       [&](const TakeChain& tc) SUPPLE_RT {
+                           return !tc.clipChain && tc.clip >= 0 && tc.start - n.itemShift < at &&
+                                  at < tc.end - n.itemShift;
+                       });
+}
+
+}  // namespace
+
 void launchAudio(Plan& p, Node& n, Stereo& into, std::int64_t pos, std::uint32_t frames) SUPPLE_RT {
     n.arrangementGain = nullptr;
     if (n.launch.switchPending) {  // this block starts at the switch
@@ -495,24 +518,30 @@ void launchAudio(Plan& p, Node& n, Stereo& into, std::int64_t pos, std::uint32_t
                                    ? p.timelines[n.live ? 1 : 0]->absolutePhase(n.launch.switchAt)
                                    : std::numeric_limits<double>::quiet_NaN();
         n.launch.switchPending = false;
+        LaunchState& L = n.launch.now;
+        L.comesIn = L.comesIn && underWay(n, L.fadeStart);
     }
     if (p.rateStretch) warmLaunch(p, n, frames);  // the next launch's converter
     const std::int64_t song0 = p.rateEnabled ? pos - n.timelineShift : songFrame(p, n, pos);
     const double clock0 = launchClock(p, n, pos);
     using Fade = LaunchState::Fade;
     LaunchState& L = n.launch.now;
+    n.launch.crossfades = false;
     if (L.fade == Fade::Retiring && L.fadeStart == kFadeAtNext)
         L.fadeStart = static_cast<std::int64_t>(std::floor(clock0));
     // A frozen node fades its print in after writing it (retiringIntoPrint).
     if (n.players.empty() && (L.fade != Fade::Retiring || n.frozenAudio)) return;
     const std::int64_t F = n.launchFadeFrames;
-    const bool fading = L.fade != Fade::None && clock0 < double(L.fadeStart + F);
+    const bool fading = (L.fade != Fade::None || L.comesIn) && clock0 < double(L.fadeStart + F);
     const bool arrangement = L.kind == LaunchState::Kind::Arrangement;
-    const bool leaving = L.fade == Fade::Player;
-    const Outgoing leaves =
-        leaving ? outgoing(n, L.fadePlayer, L.fadeAnchorSample, L.fadeUnanchored, L.fadeStart)
-                : Outgoing{};
-    const bool goingOut = leaving && clock0 < double(leaves.end);
+    const bool left = L.fade == Fade::Player;
+    const Outgoing leaves = left ? leaving(n) : Outgoing{};
+    const bool goingOut = left && clock0 < double(leaves.end);
+    if (fading || goingOut) {
+        const double next = launchClock(p, n, pos + frames - 1) + 1;
+        n.launch.crossfades =
+            next < double(std::max(fading ? L.fadeStart + F : 0, goingOut ? leaves.end : 0));
+    }
     // The arrangement as the commit cuts it, on the playrate path: after a
     // switch away its items read nothing past the crossfade's end, and after a
     // switch back, from a clip that they fade in over or from a stop, nothing
@@ -521,7 +550,7 @@ void launchAudio(Plan& p, Node& n, Stereo& into, std::int64_t pos, std::uint32_t
     if (p.rateEnabled && !arrangement && L.fade == Fade::Arrangement) gateUntil = L.fadeStart + F;
     const bool returned = L.fade == Fade::None && !L.unanchored && L.fadeStart > 0 &&
                           clock0 < double(L.fadeStart + F);
-    if (p.rateEnabled && arrangement && ((fading && leaving) || returned)) gateFrom = L.fadeStart;
+    if (p.rateEnabled && arrangement && ((fading && left) || returned)) gateFrom = L.fadeStart;
     for (Clip& c : n.clips) {
         c.gateFrom = gateFrom;
         c.gateUntil = gateUntil;
@@ -534,10 +563,12 @@ void launchAudio(Plan& p, Node& n, Stereo& into, std::int64_t pos, std::uint32_t
         const double clock = i == 0 ? clock0 : launchClock(p, n, pos + i);
         return std::clamp((clock - double(L.fadeStart)) / double(F), 0.0, 1.0);
     };
+    const bool comesIn = L.comesIn || L.fade == Fade::Retiring;
     for (std::uint32_t i = 0; i < frames; ++i) {
         const double in = x(i);
-        n.arrangementGains[i] = static_cast<float>(
-            (arrangement ? in : 0.0) + (fading && L.fade == Fade::Arrangement ? 1.0 - in : 0.0));
+        n.arrangementGains[i] =
+            static_cast<float>((arrangement ? (comesIn ? in : 1.0) : 0.0) +
+                               (fading && L.fade == Fade::Arrangement ? 1.0 - in : 0.0));
     }
     n.arrangementGain = n.arrangementGains.data();
     // A player's block: by song sample, or on a playrate plan through one of
@@ -550,7 +581,7 @@ void launchAudio(Plan& p, Node& n, Stereo& into, std::int64_t pos, std::uint32_t
         if (p.rateEnabled)
             playerRate(p, n, n.launchReaders[reader], pl, anchor, unanchored, pos, 0, frames,
                        weight, {into}, false,
-                       reader == 1 ? (leaving ? leaves.end : L.fadeStart + F) : INT64_MAX, hold,
+                       reader == 1 ? (left ? leaves.end : L.fadeStart + F) : INT64_MAX, hold,
                        reader == 0 ? n.launch.switchAt : INT64_MIN,
                        switchCycle(n, *p.timelines[n.live ? 1 : 0]));
         else

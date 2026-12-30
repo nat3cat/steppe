@@ -333,7 +333,9 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
         if (!tc.clipChain) continue;
         tc.player = playerOf(n, tc.item);
         if (tc.player < 0) continue;
-        n.players[static_cast<std::size_t>(tc.player)].chain = static_cast<int>(k);
+        ClipPlayer& pl = n.players[static_cast<std::size_t>(tc.player)];
+        pl.chain = static_cast<int>(k);
+        if (!pl.midi) tc.inputSteps.resize(chainChannels(pl));
         const model::Clip& clip = *s.clips.find(tc.item);
         const model::Take& take = *s.takes.find(tc.take);
         // Its fades are the player's (clipChainFade).
@@ -486,45 +488,70 @@ void addRetiring(Plan& to, const Plan& from) {
     }
 }
 
-void applyLaunch(Node& n, const LaunchAction& a, bool* warmSwapped) SUPPLE_RT {
-    if (a.kind == LaunchState::Kind::Stopped && n.launch.now.kind == a.kind) {
-        // Nothing changes, and what still goes out isn't cut off.
-        n.launch.warm.taken(a);
-        n.launch.next.taken(a);
-        return;
-    }
+namespace {
+
+// What the items and the clips of `n` add to its track goes on from where it is, over 3 ms: the
+// next frame does not follow on the last one. (Every other switch is a crossfade.)
+void glideItems(Node& n) SUPPLE_RT {
+    for (RestartTail& tail : n.itemSteps)
+        tail.restart(double(n.launchFadeFrames) / kLaunchFadeSeconds, true);
+}
+
+// Whether `player` plays through a take chain with another level where it begins again: it has the
+// one chain for both, whose input alone goes from one place to the other (TakeChain::inputSteps).
+bool restartsLevel(const Node& n, const LaunchAction& a) SUPPLE_RT {
+    const LaunchState& L = n.launch.now;
+    if (a.kind != LaunchState::Kind::Clip || a.player < 0 || !L.plays(a.player)) return false;
+    const ClipPlayer& pl = n.players[static_cast<std::size_t>(a.player)];
+    if (pl.midi || pl.chain < 0) return false;
+    const TakeChain& tc = n.takeChains[static_cast<std::size_t>(pl.chain)];
+    return clipFades(pl) || tc.volume.active() || tc.pan.active() || tc.mute.active();
+}
+
+}  // namespace
+
+void applyLaunch(Node& n, const LaunchAction& a, LaunchUndo* undo) SUPPLE_RT {
+    using Kind = LaunchState::Kind;
+    using Fade = LaunchState::Fade;
+    LaunchState& L = n.launch.now;
+    // Its early halves are done; a later launch's may already be waiting,
+    // launches closer together than the lead.
+    n.launch.taken(a);
+    // Nothing changes, and what still goes out or comes in isn't cut off.
+    if (a.kind != Kind::Clip && L.kind == a.kind) return;
+    // In the place of one at the same sample, of which nothing was heard: what that one left goes
+    // out for this one. (What was carried there plays on from before.)
+    const bool instead = n.launch.switchPending && !L.unanchored && L.fadeStart == a.anchorSample;
+    if (!instead && (n.launch.crossfades || restartsLevel(n, a))) glideItems(n);
     // Its readers rotate: what played goes out on reader 1, and a launch warmed
     // up on reader 2 comes in on reader 0 with its converter's history; else
     // reader 0 takes the one that was going out (a tape reader keeps no
     // history, so this changes nothing there).
     auto& r = n.launchReaders;
-    std::swap(r[0], r[1]);
+    if (!instead) std::swap(r[0], r[1]);
+    if (undo) undo->rotated = !instead;
     if (a.kind == LaunchState::Kind::Clip && a.player >= 0 && r[2].state &&
         r[2].player == &n.players[static_cast<std::size_t>(a.player)] &&
         r[2].anchor == a.anchorSample && r[2].startQuantum != INT64_MIN) {
         std::swap(r[0], r[2]);
-        if (warmSwapped) *warmSwapped = true;
+        if (undo) undo->warmSwapped = true;
         // What went out before is over (switches are a warm-up apart): reader 2
         // starts the next warm-up with no previous reading.
         r[2].previousLive = false;
     } else {
         r[0].previousLive = false;  // a reading of its own from here
     }
-    // Its early halves are done; a later launch's may already be waiting,
-    // launches closer together than the lead.
-    n.launch.warm.taken(a);
-    n.launch.next.taken(a);
-    LaunchState& L = n.launch.now;
-    using Kind = LaunchState::Kind;
-    using Fade = LaunchState::Fade;
-    L.fade = L.kind == Kind::Arrangement ? Fade::Arrangement
-             : L.kind == Kind::Clip      ? Fade::Player
-                                         : Fade::None;
-    L.fadePlayer = L.player;
-    L.fadeAnchorSample = L.anchorSample;
-    L.fadeAnchorBeat = L.anchorBeat;
-    L.fadeUnanchored = L.unanchored;
-    L.fadeStart = a.anchorSample;
+    if (!instead) {
+        L.fade = L.kind == Kind::Arrangement ? Fade::Arrangement
+                 : L.kind == Kind::Clip      ? Fade::Player
+                                             : Fade::None;
+        L.fadePlayer = L.player;
+        L.fadeAnchorSample = L.anchorSample;
+        L.fadeAnchorBeat = L.anchorBeat;
+        L.fadeUnanchored = L.unanchored;
+        L.fadeStart = a.anchorSample;
+    }
+    L.comesIn = a.kind == Kind::Arrangement;
     L.kind = a.kind;
     L.player = a.kind == Kind::Clip ? a.player : -1;
     L.anchorSample = a.anchorSample;
@@ -588,8 +615,8 @@ void remapPending(const From& from, const To& to, PendingSwitch& s) SUPPLE_RT {
 
 template <class From, class To>
 void remapPending(const From& from, const To& to, NodeLaunch& launch) SUPPLE_RT {
-    remapPending(from, to, launch.next);
-    remapPending(from, to, launch.warm);
+    launch.eachEarly([&](PendingSwitch& s) SUPPLE_RT { remapPending(from, to, s); });
+    launch.closeUp();
 }
 
 // The records of `old` carried to `n` (carryLaunch): a feed's by its module.
@@ -646,12 +673,13 @@ void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
                     L.fadeStart = kFadeAtNext;
                     L.fadeAnchorSample = was.anchorSample;
                     L.fadeUnanchored = was.unanchored;
+                    n.launch.crossfades = true;
                 }
     }
     // The launches on their way to it, while the new plan still takes them
     // early.
-    n.launch.next.on &= !n.players.empty();
-    n.launch.warm.on &= n.launchWarm > 0 && !n.players.empty();
+    n.launch.eachEarly([&](PendingSwitch& s) SUPPLE_RT { s.on &= !n.players.empty(); });
+    n.launch.warm.on &= n.launchWarm > 0;
     remapPending(old, n, n.launch);
     carryLaunchUndos(old, n);
     // A rack's Notes feeds, by module and clip: one whose clip the new plan lacks follows the
@@ -682,8 +710,9 @@ void followSong(Node& n, const Plan& p, std::uint64_t epoch) SUPPLE_RT {
     };
     // A launch on its way switches at the sample it was placed at. (In another epoch it isn't.)
     if (retimes.back()->before && n.launch.now.tempo.retimes < retimes.size())
-        for (PendingSwitch* next : {&n.launch.next, &n.launch.warm})
-            next->action.anchorBeat = retimes.back()->beatOf(next->action.anchorSample);
+        n.launch.eachEarly([&](PendingSwitch& s) SUPPLE_RT {
+            s.action.anchorBeat = retimes.back()->beatOf(s.action.anchorSample);
+        });
     follow(n.launch.now, n.players);
     if (n.launchUndos)
         for (std::size_t i = 0; i < n.launchUndos->count; ++i) {
@@ -719,6 +748,9 @@ void launchWrapped(Node& n) SUPPLE_RT {
         n.players[static_cast<std::size_t>(L.player)].once) {
         L.kind = LaunchState::Kind::Held;
         L.player = -1;
+        glideItems(n);
+    } else if (n.launch.crossfades) {
+        glideItems(n);
     }
     if (n.rack)
         for (NotesFeed& feed : n.rack->notes) {
@@ -737,6 +769,8 @@ void launchRelocated(Node& n) SUPPLE_RT {
     // where it began, is over.
     n.launch.now.unanchored = true;
     n.launch.now.fade = LaunchState::Fade::None;
+    n.launch.now.comesIn = false;
+    n.launch.crossfades = false;
     n.launch.fresh = false;
     if (n.rack)
         for (NotesFeed& feed : n.rack->notes) {
@@ -746,7 +780,7 @@ void launchRelocated(Node& n) SUPPLE_RT {
 }
 
 void prelaunch(Node& n, const LaunchAction& a, std::int64_t key) SUPPLE_RT {
-    n.launch.next = {a, key, true};
+    n.launch.reach(a, key);
 }
 
 void prewarm(Node& n, const LaunchAction& a, std::int64_t at, std::int64_t key) SUPPLE_RT {
@@ -800,6 +834,7 @@ bool takeBackLaunches(Node& n, std::uint64_t epoch, std::int64_t heardEnd,
             f.releaseHeld = u.releaseHeld;
         } else if (u.early) {
             L.next = u.before.next;
+            L.later = u.before.later;
             L.warm = u.before.warm;
             L.warmAt = u.before.warmAt;
         } else {
@@ -816,8 +851,8 @@ bool takeBackLaunches(Node& n, std::uint64_t epoch, std::int64_t heardEnd,
         // A launch that reached the node early and whose switch was heard is no
         // longer coming: its early half, restored with an older record, goes
         // (launches closer together than their lead).
-        for (PendingSwitch* s : {&L.next, &L.warm})
-            if (s->key < heardEnd) s->on = false;
+        L.eachEarly([&](PendingSwitch& s) SUPPLE_RT { s.on &= s.key >= heardEnd; });
+        L.closeUp();
         if (inexact && undos.lostEpoch == epoch && undos.lostKey >= heardEnd) *inexact = true;
         launchRelocated(n);
     }

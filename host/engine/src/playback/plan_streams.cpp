@@ -218,20 +218,20 @@ void launchedRuns(const Plan& p, const Node& n, const Window& w, Visit&& visit) 
         play(n.players[static_cast<std::size_t>(L.player)], L.anchorSample, L.unanchored,
              INT64_MAX);
     if (L.fade == LaunchState::Fade::Player && L.fadePlayer >= 0)
-        play(
-            n.players[static_cast<std::size_t>(L.fadePlayer)], L.fadeAnchorSample, L.fadeUnanchored,
-            L.fadeStart == kFadeAtNext
-                ? INT64_MAX
-                : outgoing(n, L.fadePlayer, L.fadeAnchorSample, L.fadeUnanchored, L.fadeStart).end);
+        play(n.players[static_cast<std::size_t>(L.fadePlayer)], L.fadeAnchorSample,
+             L.fadeUnanchored, L.fadeStart == kFadeAtNext ? INT64_MAX : leaving(n).end);
     if (L.fade == LaunchState::Fade::Retiring && L.fadePlayer >= 0 &&
         static_cast<std::size_t>(L.fadePlayer) < n.retiring.size())
         play(n.retiring[static_cast<std::size_t>(L.fadePlayer)], L.fadeAnchorSample,
              L.fadeUnanchored,
              L.fadeStart == kFadeAtNext ? INT64_MAX : L.fadeStart + n.launchFadeFrames);
-    for (const PendingSwitch* early : {&n.launch.next, &n.launch.warm})
-        if (early->on && early->action.kind == LaunchState::Kind::Clip && early->action.player >= 0)
-            play(n.players[static_cast<std::size_t>(early->action.player)],
-                 early->action.anchorSample, false, INT64_MAX);
+    const auto coming = [&](const PendingSwitch& early) SUPPLE_RT {
+        if (early.on && early.action.kind == LaunchState::Kind::Clip && early.action.player >= 0)
+            play(n.players[static_cast<std::size_t>(early.action.player)],
+                 early.action.anchorSample, false, INT64_MAX);
+    };
+    for (const PendingSwitch& early : n.launch.later) coming(early);
+    for (const PendingSwitch* early : {&n.launch.next, &n.launch.warm}) coming(*early);
 }
 
 // Whether a frozen node's print also holds what went into its effects.

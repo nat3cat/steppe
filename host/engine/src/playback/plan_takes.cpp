@@ -306,6 +306,7 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
         tc.delayAt = 0;
         tc.inputPlayer = -1;
         tc.inputAnchor = INT64_MIN;
+        std::fill(tc.inputSteps.begin(), tc.inputSteps.end(), RestartTail{});
     }
     const bool joins = takeJoins(tc, self) && !starting;
     if (joins) tc.chasing.restart();
@@ -315,7 +316,16 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
     const std::int64_t inputAnchor = in.on ? in.anchorSample : INT64_MIN;
     const bool switched = inputPlayer != tc.inputPlayer || inputAnchor != tc.inputAnchor;
     tc.audio().clear(n);
-    if (!pl.midi) clipChainAudio(p, node, tc, in, pos, lead, n);
+    if (!pl.midi) {
+        clipChainAudio(p, node, tc, in, pos, lead, n);
+        const bool glides = switched && in.again && tc.inputPlayer >= 0;
+        const int steps = std::min(static_cast<int>(tc.inputSteps.size()), tc.audio().channels());
+        for (int c = 0; c < steps; ++c) {
+            RestartTail& step = tc.inputSteps[static_cast<std::size_t>(c)];
+            if (glides) step.restart(p.rate, true);
+            step.run(tc.audio().channel(c), n);
+        }
+    }
     if (tc.noteTarget >= 0 && pl.midi) {
         Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
         if (!stageQuarantined(target)) {

@@ -21,6 +21,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <map>
 #include <mutex>
 #include <numbers>
 #include <optional>
@@ -661,13 +662,15 @@ std::vector<OfflineRender::Switch> OfflineRender::switches() const {
     // entry, at its running frame 0 and anchored off the start, is what was
     // carried there and plays as live relocated it: by its phase (a loop clip a
     // seek back carried before its anchor too), no crossfade. An entry anchored
-    // at the start is a launch there, and a later entry at frame 0 a switch: each
-    // crossfades from what came before. (By track, not node: a modulated clip
-    // chain's node holds only its own clip's entries.)
+    // at the start is a launch there, unless another one follows it at frame 0:
+    // that is the launch then, a switch from what was carried. (By track, not
+    // node: a modulated clip chain's node holds only its own clip's entries.)
+    std::map<Id, int> atStart;
+    for (const LaunchLogEntry& e : launches_) atStart[e.track] += e.runningFrame <= 0;
     std::set<Id> begun;
     for (const LaunchLogEntry& e : launches_) {
-        const bool carried =
-            begun.insert(e.track).second && e.runningFrame <= 0 && e.anchorSample != origin;
+        const bool carried = begun.insert(e.track).second && e.runningFrame <= 0 &&
+                             (e.anchorSample != origin || atStart[e.track] > 1);
         const auto kind = launchKind(e.action);
         for (std::size_t k = 0; k < plan_.nodes.size(); ++k) {
             const Node& node = plan_.nodes[k];
@@ -713,7 +716,7 @@ std::vector<OfflineRender::Switch> OfflineRender::switches() const {
 
 void OfflineRender::apply(const Switch& s) {
     Node& node = plan_.nodes[s.node];
-    const bool beforeAnchor = s.carried && s.action.anchorSample > 0;
+    const bool beforeAnchor = s.carried && s.action.anchorSample >= 0;
     if (s.feed >= 0) {
         auto& feed = node.rack->notes[static_cast<std::size_t>(s.feed)];
         detail::applyFeedLaunch(feed, s.action.kind, s.clip, s.action.anchorSample,
@@ -735,6 +738,7 @@ void OfflineRender::apply(const Switch& s) {
     if (!s.carried) return;
     if (beforeAnchor) node.launch.now.unanchored = true;
     node.launch.now.fade = LaunchState::Fade::None;
+    node.launch.now.comesIn = false;
     node.launch.fresh = false;
 }
 
