@@ -214,7 +214,7 @@ void restartTakeChain(TakeChain& tc, const void* self) SUPPLE_RT {
         st.levels.restart();
         clearStageDelays(st);
         st.modRunStart = true;
-        for (ParamLane& ln : st.lanes) ln.lastSent = std::numeric_limits<double>::quiet_NaN();
+        for (ParamLane& ln : st.lanes) ln.forget(false);
         if (!stageUnavailable(st, self)) st.instance->reset();
     }
     tc.held.fill(0);
