@@ -297,10 +297,8 @@ void primeStartSpare(const Plan& p, Node& n, Id clip, std::int64_t anchor, Start
     const bool launched =
         as == StartsAs::Launched && quantumAt(p, reads) - quantumAt(p, device) < kStretchCatchUp;
     const std::int64_t first = launched ? device : reads;
-    // The relocation loses its anchor, but what a launch ends is read by it
-    // again from there (launchAudio): at once, unless the shift comes before.
-    const bool unanchored =
-        as == StartsAs::Going || (as == StartsAs::Ending && n.timelineShift > 0);
+    // The relocation loses the anchor of what plays, also where a launch ends it (applyLaunch).
+    const bool unanchored = as != StartsAs::Launched;
     const PlayrateTimeline& timeline = *p.timelines[n.live ? 1 : 0];
     const std::int64_t q = quantumAt(p, first);
     if (!timeline.holds(first) || !timeline.holds(q)) return;

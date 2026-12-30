@@ -523,6 +523,7 @@ void applyLaunch(Node& n, const LaunchAction& a, bool* warmSwapped) SUPPLE_RT {
     L.fadePlayer = L.player;
     L.fadeAnchorSample = L.anchorSample;
     L.fadeAnchorBeat = L.anchorBeat;
+    L.fadeUnanchored = L.unanchored;
     L.fadeStart = a.anchorSample;
     L.kind = a.kind;
     L.player = a.kind == Kind::Clip ? a.player : -1;

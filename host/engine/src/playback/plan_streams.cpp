@@ -218,11 +218,11 @@ void launchedRuns(const Plan& p, const Node& n, const Window& w, Visit&& visit) 
         play(n.players[static_cast<std::size_t>(L.player)], L.anchorSample, L.unanchored,
              INT64_MAX);
     if (L.fade == LaunchState::Fade::Player && L.fadePlayer >= 0)
-        play(n.players[static_cast<std::size_t>(L.fadePlayer)], L.fadeAnchorSample,
-             L.fadeUnanchored,
-             L.fadeStart == kFadeAtNext
-                 ? INT64_MAX
-                 : outgoing(n, L.fadePlayer, L.fadeAnchorSample, L.fadeStart).end);
+        play(
+            n.players[static_cast<std::size_t>(L.fadePlayer)], L.fadeAnchorSample, L.fadeUnanchored,
+            L.fadeStart == kFadeAtNext
+                ? INT64_MAX
+                : outgoing(n, L.fadePlayer, L.fadeAnchorSample, L.fadeUnanchored, L.fadeStart).end);
     if (L.fade == LaunchState::Fade::Retiring && L.fadePlayer >= 0 &&
         static_cast<std::size_t>(L.fadePlayer) < n.retiring.size())
         play(n.retiring[static_cast<std::size_t>(L.fadePlayer)], L.fadeAnchorSample,

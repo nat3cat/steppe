@@ -52,14 +52,15 @@ bool incomingStandsIn(const Node& n) SUPPLE_RT {
 // - The rest of a clip that plays once, which the crossfade would outlast.
 // - What already hears the next period (ClipPlayer::playsOut): to go on otherwise than it said
 //   would be a step. It fades out in that period then.
-Outgoing outgoing(const Node& n, int player, std::int64_t anchor, std::int64_t start) SUPPLE_RT {
+Outgoing outgoing(const Node& n, int player, std::int64_t anchor, bool unanchored,
+                  std::int64_t start) SUPPLE_RT {
     const std::int64_t F = n.launchFadeFrames;
     const Outgoing crossfade{start + F, F};
     if (player < 0 || start == kFadeAtNext) return crossfade;
     const ClipPlayer& pl = n.players[static_cast<std::size_t>(player)];
     if (pl.midi || pl.periodFrames <= 0) return crossfade;
     const std::int64_t q = start - anchor;
-    if (q <= 0 || (pl.once && q >= pl.periodFrames)) return crossfade;
+    if ((q <= 0 && (pl.once || !unanchored)) || (pl.once && q >= pl.periodFrames)) return crossfade;
     const std::int64_t phase = q - passOf(pl, q) * pl.periodFrames;
     if (phase == 0) return crossfade;  // the next one has begun
     const std::int64_t end = start + (pl.periodFrames - phase), fadeOut = pl.audio.level.fadeOut;
@@ -509,7 +510,8 @@ void launchAudio(Plan& p, Node& n, Stereo& into, std::int64_t pos, std::uint32_t
     const bool arrangement = L.kind == LaunchState::Kind::Arrangement;
     const bool leaving = L.fade == Fade::Player;
     const Outgoing leaves =
-        leaving ? outgoing(n, L.fadePlayer, L.fadeAnchorSample, L.fadeStart) : Outgoing{};
+        leaving ? outgoing(n, L.fadePlayer, L.fadeAnchorSample, L.fadeUnanchored, L.fadeStart)
+                : Outgoing{};
     const bool goingOut = leaving && clock0 < double(leaves.end);
     // The arrangement as the commit cuts it, on the playrate path: after a
     // switch away its items read nothing past the crossfade's end, and after a
@@ -573,7 +575,8 @@ void launchAudio(Plan& p, Node& n, Stereo& into, std::int64_t pos, std::uint32_t
         const auto weight = [&](std::uint32_t i) {
             return leaves.weight(i == 0 ? clock0 : launchClock(p, n, pos + i));
         };
-        if (!pl.midi && pl.chain < 0) play(pl, 1, L.fadeAnchorSample, false, weight, L.fadeStart);
+        if (!pl.midi && pl.chain < 0)
+            play(pl, 1, L.fadeAnchorSample, L.fadeUnanchored, weight, L.fadeStart);
     }
     if (fading && L.fade == Fade::Retiring) {
         const ClipPlayer& pl = n.retiring[static_cast<std::size_t>(L.fadePlayer)];

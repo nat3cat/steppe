@@ -12,6 +12,7 @@
 #include <cmath>
 #include <filesystem>
 #include <numbers>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -96,6 +97,17 @@ struct Playing : AppRig {
     // overtook meanwhile gets another at the next tick.
     void launch(const std::string& clip) {
         run("launch.clip", R"({"clip": ")" + clip + "\"}");
+        place();
+    }
+    // The clip of a track stops as soon as it can.
+    void stopClip(const char* track) {
+        LaunchRequest stop;
+        stop.track = *model::Id::parse(track);
+        stop.action = LaunchLogEntry::Action::Stop;
+        REQUIRE(app->engine()->launch(std::span(&stop, 1), model::LaunchQuantize::None));
+        place();
+    }
+    void place() {
         const auto placing = [&] {
             const auto pending = app->engine()->launchState();
             return std::any_of(pending.begin(), pending.end(), [](const auto& track) {

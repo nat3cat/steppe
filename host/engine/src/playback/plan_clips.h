@@ -349,7 +349,7 @@ struct LaunchState {
     int fadePlayer = -1;  // Player: its Node::players entry; Retiring: Node::retiring's
     std::int64_t fadeStart = 0, fadeAnchorSample = 0;  // the outgoing player's anchor
     double fadeAnchorBeat = 0;
-    bool fadeUnanchored = false;  // Retiring: whether it played unanchored
+    bool fadeUnanchored = false;  // and whether it played unanchored
     bool plays(int p) const SUPPLE_RT { return kind == Kind::Clip && player == p; }
     bool fadesOut(int p) const SUPPLE_RT { return fade == Fade::Player && fadePlayer == p; }
 };

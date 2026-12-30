@@ -225,6 +225,47 @@ TEST_CASE("a clip's instrument keeps its pedal while it goes out, whatever is ed
     }
 }
 
+TEST_CASE("a clip that is stopped before where it was launched in the loop goes out smoothly" *
+          doctest::description("rt")) {
+    for (const EngineOptions& options : kExecutors)
+        for (const double rate : {1., 0.8})
+            for (const bool effect : {false, true}) {
+                INFO("rate " << rate << ", effect " << effect << ", anticipative "
+                             << options.anticipative << ", workers " << options.workers);
+                Playing f;
+                f.run("track.add", "{}");
+                f.run("scene.add", "{}");
+                auto clip = j(R"({"track": "tr_1", "scene": "sc_1"})");
+                clip["audio_file"] = f.file("constant.wav", [](double) { return 0.25; });
+                f.run("clip.add", clip);
+                f.run("clip.set", R"({"clip": "cl_1", "quantize": "none"})");
+                if (effect) f.run("fx.add", R"({"take": "tk_1", "plugin": "Test Gain"})");
+                f.run("transport.loop",
+                      R"({"start_seconds": 0, "end_seconds": 1, "enabled": true})");
+                if (rate != 1)
+                    f.run("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": false})");
+                f.play(options);
+                const auto song = [&](double seconds) {
+                    f.to(std::llround(seconds * kSecond / rate / kBlock) * kBlock);
+                };
+                song(0.4);
+                f.launch("cl_1");
+                song(1.1);
+                f.stopClip("tr_1");
+                song(1.9);
+                const auto out = f.stop();
+                const auto end = std::size_t(std::llround(1.9 * kSecond / rate / kBlock) * kBlock);
+                CHECK(std::fabs(out.at(end - 1)) < 1e-6f);
+                const auto from = std::size_t(kSecond / rate);
+                CHECK(std::fabs(out.at(from + 48) - out.at(from - 48)) < 1e-3f);
+                CHECK(std::fabs(out.at(from + 48)) > 0.05f);
+                float step = 0;
+                for (std::size_t i = from + 48; i < end; ++i)
+                    step = std::max(step, std::fabs(out[i] - out[i - 1]));
+                CHECK(step < 0.25 * 1.6 / 144);
+            }
+}
+
 TEST_CASE("a launched clip that plays once from now on, or goes round again, makes no step" *
           doctest::description("rt")) {
     // A second of a constant, which goes round before the edit.
