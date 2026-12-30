@@ -1650,6 +1650,7 @@ TEST_CASE("a launch that a seek takes back stays taken back on a track that is a
         Manual e(before, p.app->projectDir(), EngineOptions{.workers = 0}, 32, 48000 * 8);
         e.engine.play();
         e.run(100);
+        e.settle();  // all rendered that may be: the launch is as far ahead
         const std::int64_t unheard = e.place(request("tr_1", "cl_1"), model::LaunchQuantize::None);
         e.run(e.done + 100);
         e.settle();
@@ -1657,7 +1658,7 @@ TEST_CASE("a launch that a seek takes back stays taken back on a track that is a
         CHECK(e.node() == "clip cl_1");
         if (seekFirst) e.engine.seek(3);
         REQUIRE(e.engine.load(after, p.app->projectDir()));
-        e.settle();
+        REQUIRE(e.engine.awaitPlan());  // the renderer has taken it
         REQUIRE(tr1Live(e.engine));
         if (!seekFirst) {
             CHECK(e.node() == "clip cl_1");
