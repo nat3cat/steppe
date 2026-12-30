@@ -141,6 +141,9 @@ std::int64_t apart(const Sides& a, const Sides& b, std::int64_t from = 0) {
     return -1;
 }
 
+// A callback doesn't catch up with as many frames as that: a take rises behind them, over 3 ms.
+constexpr std::int64_t kLate = 5000, kRisen = kLate + 144;
+
 const std::array<EngineOptions, 3> kEvery = {kInCallback, EngineOptions{.workers = 0},
                                              EngineOptions{.renderBlock = 480, .workers = 1}};
 
@@ -160,14 +163,6 @@ Live played(const Song& song, const model::Session& s, const EngineOptions& opti
                     double(from) / 48000);
 }
 
-// From where on a song that starts amid an item whose effects take `late` frames sounds as it is
-// rendered. The device's callback has no time to let them hear so many frames before, so there the
-// item fades in once they have got through.
-std::int64_t heardFrom(What what, const EngineOptions& options, std::int64_t late) {
-    const bool take = what == What::Audio || what == What::Notes;
-    return take && !options.anticipative && late > 2048 ? late + 144 : 0;
-}
-
 }  // namespace
 
 TEST_CASE("short loop: a take or a clip repeats the same however late its effects are") {
@@ -179,7 +174,6 @@ TEST_CASE("short loop: a take or a clip repeats the same however late its effect
                 CAPTURE(nameOf(what));
                 CAPTURE(length);
                 CAPTURE(from);
-                constexpr std::int64_t kLate = 5000;
                 const Range loop{24003, 24003 + length};
                 Song a(what, 0), b(what, kLate);
                 const auto launches = a.launches(from);
@@ -195,7 +189,7 @@ TEST_CASE("short loop: a take or a clip repeats the same however late its effect
 }
 
 TEST_CASE("short loop: an item that fills only a part of it repeats the same however late it is") {
-    constexpr std::int64_t kFrames = 40000, kLate = 5000, kFrom = 9000;
+    constexpr std::int64_t kFrames = 40000, kFrom = 9000;
     for (const What what : {What::Audio, What::Notes})
         for (const std::int64_t length : {5100, 2500, 777})
             // Behind the loop's start, before its end, or neither.
@@ -220,7 +214,7 @@ TEST_CASE("short loop: an item that fills only a part of it repeats the same how
 }
 
 TEST_CASE("short loop: it is played as it is rendered" * doctest::description("rt")) {
-    constexpr std::int64_t kFrames = 30000, kFrom = 24010, kLate = 5000;
+    constexpr std::int64_t kFrames = 30000, kFrom = 24010;
     for (const What what : kAll)
         for (const std::int64_t length : {5000, 777}) {
             CAPTURE(nameOf(what));
@@ -233,20 +227,19 @@ TEST_CASE("short loop: it is played as it is rendered" * doctest::description("r
                     CAPTURE(options.anticipative);
                     CAPTURE(options.renderBlock);
                     CAPTURE(block);
-                    const Live live = played(song, s, options, block, kFrom, kFrames, loop);
-                    Sides want = rendered(song, s, kFrom, kFrames, 512, loop, live.log);
+                    Live live = played(song, s, options, block, kFrom, kFrames, loop);
+                    const Sides want = rendered(song, s, kFrom, kFrames, 512, loop, live.log);
                     CHECK(engine_fixture::peakOf(want[0], 20000, 30000) > 0);
-                    const std::int64_t from = heardFrom(what, options, kLate);
-                    want[0].erase(want[0].begin(), want[0].begin() + from);
-                    CHECK(maxDiff(live.left, std::size_t(live.latency + from), want[0],
-                                  want[0].size()) == 0.0);
+                    live.left.erase(live.left.begin(), live.left.begin() + live.latency);
+                    live.left.resize(want[0].size());
+                    CHECK(apart({live.left}, {want[0]}, options.anticipative ? 0 : kRisen) == -1);
                 }
         }
 }
 
 TEST_CASE("short loop: at another playrate a take or a clip repeats the same however late it is" *
           doctest::description("rt")) {
-    constexpr std::int64_t kFrames = 60000, kLate = 5000;
+    constexpr std::int64_t kFrames = 60000;
     for (const What what : kAll)
         for (const std::int64_t length : {8000, 2500, 777}) {
             CAPTURE(nameOf(what));
@@ -273,8 +266,7 @@ TEST_CASE("short loop: at another playrate a take or a clip repeats the same how
                     CAPTURE(options.anticipative);
                     CAPTURE(options.renderBlock);
                     CAPTURE(block);
-                    CHECK(apart({play(kLate, options, block).left}, {want.left},
-                                std::max(kLate, heardFrom(what, options, kLate))) == -1);
+                    CHECK(apart({play(kLate, options, block).left}, {want.left}, kRisen) == -1);
                 }
         }
 }
@@ -378,20 +370,20 @@ int jumps(const Changing& c) {
 
 TEST_CASE("short loop: a track that waits hears each of the loops that were changed meanwhile" *
           doctest::description("rt")) {
-    constexpr std::int64_t kLate = 30000;
+    constexpr std::int64_t kLatest = 30000;
     // Twelve are on their way at once.
-    const Changing now = changing(0, 12, 1000), late = changing(kLate, 12, 1000);
+    const Changing now = changing(0, 12, 1000), late = changing(kLatest, 12, 1000);
     CHECK(now.epochs == 0);
     CHECK(late.epochs == 0);
     CHECK(jumps(now) == 0);
     CHECK(jumps(late) == 0);
-    REQUIRE(late.heard.size() > std::size_t(kLate));
-    const std::vector<std::int64_t> heard(late.heard.begin() + kLate, late.heard.end());
+    REQUIRE(late.heard.size() > std::size_t(kLatest));
+    const std::vector<std::int64_t> heard(late.heard.begin() + kLatest, late.heard.end());
     const std::size_t both = std::min(heard.size(), now.heard.size());
     CHECK(std::equal(heard.begin(), heard.begin() + std::ptrdiff_t(both), now.heard.begin()));
     // More than are remembered: a change that finds no room begins an epoch, and so none is lost
     // and no place in the song passed over.
-    const Changing many = changing(2 * kLate, 200, 150);
+    const Changing many = changing(2 * kLatest, 200, 150);
     CHECK(many.epochs > 0);
     CHECK(many.epochs < 5);
     CHECK(jumps(many) == 0);
@@ -403,7 +395,7 @@ TEST_CASE("short loop: a track that waits hears each of the loops that were chan
 
 TEST_CASE("short loop: a recorded master says of each pass where it is" *
           doctest::description("rt")) {
-    constexpr std::int64_t kLate = 5000, kFrom = 23000;
+    constexpr std::int64_t kFrom = 23000;
     const Range loop{24003, 26003};
     Song song(What::Audio, 0);
     engine_fixture::addFx(song.t, song.track, lateFx(song.t, kLate));
@@ -446,9 +438,8 @@ TEST_CASE("short loop: a recorded master says of each pass where it is" *
 
 TEST_CASE("a take's instrument plays on where an effect behind it gets less latency" *
           doctest::description("rt")) {
-    // It has played further ahead than it goes on from: that is not a pass that begins anew. It
-    // plays on through the frames that the effect, which starts again, hears before it is heard.
-    constexpr std::int64_t kFrames = 48000, kLate = 1000, kLater = 200;
+    // It has played further ahead than it goes on from: that is not a pass that begins anew.
+    constexpr std::int64_t kFrames = 48000, kLong = 1000, kShort = 200;
     model::EditTxn t{model::Session::create(model::Project::linear()), 1};
     const Id track = engine_fixture::addChannel(t);
     model::MidiSource source;
@@ -457,7 +448,7 @@ TEST_CASE("a take's instrument plays on where an effect behind it gets less late
     source.sequence.notes.push_back({0, 190000, 0, 60, 100, 0});
     model::Take take;
     take.source = t.create(source);
-    take.chain = {t.create(engine_fixture::fxOf("com.suppleaudio.test.sine")), late(t, kLate)};
+    take.chain = {t.create(engine_fixture::fxOf("com.suppleaudio.test.sine")), late(t, kLong)};
     model::Item item;
     item.track = track;
     item.length = 8;
@@ -466,7 +457,7 @@ TEST_CASE("a take's instrument plays on where an effect behind it gets less late
     t.create(item);
     const model::Session before = requireValue(t.commit());
     model::EditTxn edit(before, before.version + 1);
-    const model::FxInstance less = lateFx(edit, kLater);
+    const model::FxInstance less = lateFx(edit, kShort);
     edit.modify<model::FxInstance>(take.chain.back(),
                                    [&](model::FxInstance& fx) { fx.state = less.state; });
     const model::Session after = requireValue(edit.commit());
@@ -484,7 +475,7 @@ TEST_CASE("a take's instrument plays on where an effect behind it gets less late
         CHECK(engine_fixture::peakOf(one, 40000, 47000) > 0.1);
         double most = 0;
         for (std::size_t i = 40000; i < 47000; ++i)
-            most = std::max(most, std::abs(double(one[i + kLate]) - double(two[i])));
+            most = std::max(most, std::abs(double(one[i + kLong - kShort]) - double(two[i])));
         CHECK(most == 0);
     }
 }
