@@ -94,9 +94,13 @@ std::string mixName(const model::Session& s, const Plan& plan) {
 
 // The session as the mix hears it: a fresh neutral buss under the main master
 // is every source channel's parent; no mute switch or solo anywhere (VCA ones
-// included); only the selected items exist. Its pre-FX tap is the decoded sum.
-Result<std::pair<model::Session, Id>> mixView(const model::Session& s, const Plan& plan,
-                                              const std::set<Id>& selected) {
+// included); only the selected items are heard. Its pre-FX tap is the decoded sum.
+struct View {
+    model::Session session;
+    Id buss;
+    std::set<Id> leftOut;  // of its items (OfflineSettings)
+};
+Result<View> mixView(const model::Session& s, const Plan& plan, const std::set<Id>& selected) {
     model::EditTxn view(s, s.version);
     model::Track buss;
     buss.type = model::StripType::Buss;
@@ -132,8 +136,7 @@ Result<std::pair<model::Session, Id>> mixView(const model::Session& s, const Pla
     std::set<Id> others;
     for (const auto& e : snapshot->items)
         if (!selected.contains(e.id)) others.insert(e.id);
-    leaveOutItems(*snapshot, others);
-    return std::pair{std::move(*snapshot), bussId};
+    return View{std::move(*snapshot), bussId, std::move(others)};
 }
 
 // What the result was made from: the selected items, and everything the render
@@ -145,7 +148,7 @@ std::string bakeFingerprint(const model::Session& s, const std::vector<Id>& item
     if (!plan) return out + ";" + plan.error().code;
     auto view = mixView(s, *plan, std::set<Id>(items.begin(), items.end()));
     if (!view) return out + ";" + view.error().code;
-    return out + ";" + upstreamFingerprint(view->first, view->second);
+    return out + ";" + upstreamFingerprint(view->session, view->buss, view->leftOut);
 }
 
 // Where the new channel goes: after the last source in arrange order, under
@@ -223,18 +226,19 @@ Result<json::Value> itemMixToTrack(const Args& a, cmd::Context& ctx) {
     if (!plan) return plan.error();
     auto view = mixView(s, *plan, std::set<Id>(a.items.begin(), a.items.end()));
     if (!view) return view.error();
-    auto host = RenderHost::of(app, !view->first.fx.empty());
+    auto host = RenderHost::of(app, !view->session.fx.empty());
     if (!host) return host.error();
     OfflineSettings settings;
     settings.applyMasterPlayrate = false;  // the result plays under the master rate itself
-    settings.track = view->second;
+    settings.track = view->buss;
+    settings.leftOut = std::move(view->leftOut);
     settings.tap = model::Tap::PreFx;
     settings.startSeconds = plan->start;
     settings.endSeconds = plan->end;
     MadeFrom from(
         s, [items = a.items](const model::Session& read) { return bakeFingerprint(read, items); });
     Commit commit{a.items, {}, plan->start, plan->end, {}};
-    auto work = [host = std::move(*host), snapshot = std::move(view->first), settings,
+    auto work = [host = std::move(*host), snapshot = std::move(view->session), settings,
                  name = mixName(s, *plan),
                  media = NewMedia(app)](const JobRun& run) mutable -> Result<NewMedia> {
         run.follow(settings, "Mixing items");

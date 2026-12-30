@@ -610,6 +610,7 @@ set(_engine_test_sources
   tests/render/test_offline.cpp
   tests/render/test_offline_bridge.cpp
   tests/render/test_plugin_quality.cpp
+  tests/render/test_print_row.cpp
   tests/render/test_render.cpp
   tests/render/test_render_audition.cpp
   tests/render/test_render_commands.cpp

@@ -26,6 +26,10 @@ delete its line.
 ## Editing
 
 - Audio warp needs matching takes and straight slopes.
+- Of copies of a loop that lie edge to edge, consolidate all at once or none, and the
+  same with **Render with FX…**. The print of a single one sounds as it did, but the
+  ones beside it no longer go on into the loop: they end as the file does, over the last
+  millisecond, or are stretched in another phase if they keep their pitch.
 - Take FX have no sidechain from another track.
 - There are no FX containers. Use parallel FX or a rack.
 - A take's `pitch` envelope, which only a file can bring, is not played.

@@ -7,6 +7,7 @@
 #include <tuple>
 
 #include "supple/engine/media_cache.h"
+#include "supple/json/json.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/clip_window.h"
 #include "supple/time/timeline.h"
@@ -182,6 +183,32 @@ SplicedTakes::Joins SplicedTakes::goesOver(model::Id take) const {
     return out;
 }
 
+std::set<model::Id> SplicedTakes::rowsOf(const std::set<model::Id>& takes) const {
+    std::set<model::Id> out;
+    for (const model::Id take : takes) {
+        if (!out.insert(take).second) continue;
+        for (auto at = joins(take).before; at && out.insert(*at).second;) at = joins(*at).before;
+        for (auto at = joins(take).after; at && out.insert(*at).second;) at = joins(*at).after;
+    }
+    return out;
+}
+
+std::string SplicedTakes::heardOfOthers(model::Id id) const {
+    const auto& [before, after] = joins(id);
+    if (!before && !after) return {};
+    if (const auto from = goesRound(id))
+        return (loops(id) ? "loop " : "round ") + json::formatDouble(*from);
+    const model::Take& take = *s_.takes.find(id);
+    const auto* media = resampledFile(s_, take, rate_);
+    if (!media) return {};
+    const double step = media->sampleRate / (rate_ / variantOf(take).speed());
+    const Meetings meetings = of(id, framesOf(*media, take, rate_), step);
+    std::string out;
+    for (const Meeting& meeting : {meetings.start, meetings.end})
+        out += meeting ? meeting.name() + ";" : ";";
+    return out == ";;" ? std::string() : out;
+}
+
 std::int64_t SplicedTakes::Played::pieces() const {
     if (length <= 0) return 0;
     if (loop.count <= 0) return 1;
@@ -232,7 +259,7 @@ SplicedTakes::Played SplicedTakes::played(model::Id id, const Piece& whole, doub
     out.lasts = (span.endSec - span.startSec) * speed * rate;
     if (!item.loop) return out;
     out.loop = whole;
-    if (const auto after = joins(id).after) {
+    if (const auto after = goesOver(id).after) {
         const double next = s_.takes.find(*after)->startOffset;
         out.goesOn = modulo(time::samplesAt(next, rate_ / speed) - out.offset - out.length,
                             whole.count) == 0;

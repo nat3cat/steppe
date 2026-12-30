@@ -145,6 +145,8 @@ converted once at the plan's sample rate (`MediaCache`), in memory or [on the di
     nothing of what was there. If a pass doesn't last whole frames, one stretcher goes round for as long as the longest
     of them, and a clip that repeats has [a buffer of one period](launcher.md#what-a-track-plays).
   - At the speed and sample rate of the file, the file's own frames are played.
+  - A print of one item in a row sounds as the item did there: the ones beside it aren't rendered, but still have their say
+    (`OfflineSettings::leftOut`). They themselves meet other audio from then on.
 - A loop's pass lasts whole frames of the song, rounded. A seam knows by how much and hears the file at its true place.
 - A take that would last more than 2^34 frames is refused with `media.budget` by the edit, or with
   `engine.media_too_long` when it is prepared.

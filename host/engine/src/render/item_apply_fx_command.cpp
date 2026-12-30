@@ -69,14 +69,36 @@ std::string nameOf(const model::Session& s, const Part& part, const char* otherw
     return name.empty() ? otherwise : name;
 }
 
-// The item alone, as its take and FX shape it: other items on the track silent,
-// its own fades and gain left for playback.
-Result<model::Session> alone(const model::Session& s, const Part& part) {
+struct Alone {
+    model::Session session;
+    std::set<Id> leftOut;  // of its items (OfflineSettings)
+};
+// The item alone, as its take and FX shape it: other items on the track not
+// heard, its own fades and gain left for playback.
+Result<Alone> alone(const model::Session& s, const Part& part) {
     model::EditTxn view(s, s.version);
-    const Id track = s.items.find(part.item)->track;
-    for (const auto& e : s.items)
-        if (e.value->track == track && e.id != part.item)
-            view.modify<model::Item>(e.id, [](model::Item& x) { x.mute = true; });
+    const model::Item& own = *s.items.find(part.item);
+    std::set<Id> others;
+    const auto frames = [&](const model::Item& item) {
+        const model::ItemSpan span = model::itemSpan(s, item);
+        const double rate = s.project->sampleRate;
+        return std::pair{time::samplesAt(span.startSec, rate), time::samplesAt(span.endSec, rate)};
+    };
+    const auto [start, end] = frames(own);
+    for (const auto& e : s.items) {
+        if (e.value->track != own.track || e.id == part.item) continue;
+        others.insert(e.id);
+        // An item that fades where it meets another isn't heard to go on there, and neither is the
+        // print, which has no fades: these are given to the other one.
+        const auto [from, to] = frames(*e.value);
+        const bool before = to == start && own.fadeIn.length > 0;
+        const bool after = from == end && own.fadeOut.length > 0;
+        if (before || after)
+            view.modify<model::Item>(e.id, [&](model::Item& x) {
+                if (before) x.fadeOut = own.fadeIn;
+                if (after) x.fadeIn = own.fadeOut;
+            });
+    }
     view.modify<model::Item>(part.item, [&](model::Item& x) {
         x.activeTake = part.take;
         x.mute = false;
@@ -84,7 +106,9 @@ Result<model::Session> alone(const model::Session& s, const Part& part) {
         x.fadeIn.length = 0;
         x.fadeOut.length = 0;
     });
-    return view.commit();
+    auto session = view.commit();
+    if (!session) return std::move(session).error();
+    return Alone{std::move(*session), std::move(others)};
 }
 
 // Passes a render on to its file and hears whether there is any sound in it.
@@ -118,8 +142,9 @@ template <class Render>
 Result<std::vector<Warned>> print(const model::Session& s, const Part& part, NewMedia& media,
                                   Render render, OfflineSettings settings = {},
                                   const std::function<bool()>& cancelled = {}) {
-    auto snapshot = alone(s, part);
-    if (!snapshot) return std::move(snapshot).error();
+    auto view = alone(s, part);
+    if (!view) return std::move(view).error();
+    settings.leftOut = std::move(view->leftOut);
     const model::Item& it = *s.items.find(part.item);
     const model::ItemSpan span = model::itemSpan(s, it);
     settings.applyMasterPlayrate = false;
@@ -133,7 +158,7 @@ Result<std::vector<Warned>> print(const model::Session& s, const Part& part, New
         [&](FrameSink& to) -> Status {
             HeardSink sink(to);
             settings.sink = &sink;
-            auto rendered = render(*snapshot, settings);
+            auto rendered = render(view->session, settings);
             if (!rendered) return std::move(rendered).error();
             for (auto& w : rendered->warnings) warnings.push_back({"render.warning", std::move(w)});
             if (!sink.heard())
@@ -226,7 +251,7 @@ Result<std::vector<Part>> partsOf(const model::Session& s, const RenderFxArgs& a
 }
 
 // What the renders were made from, so an edit to any of it makes them stale. The
-// other items on a part's track are silent in its render: they may change.
+// other items on a part's track may change, but for what the part goes on from or to.
 std::string fingerprint(const model::Session& s, const std::vector<Part>& parts,
                         const RenderFxArgs& a) {
     std::string out = model::itemEditFingerprint(s, a.items);
@@ -234,11 +259,7 @@ std::string fingerprint(const model::Session& s, const std::vector<Part>& parts,
         auto view = alone(s, part);
         if (!view) return out + ";" + view.error().code;
         const Id track = s.items.find(part.item)->track;
-        std::set<Id> others;
-        for (const auto& e : view->items)
-            if (e.value->track == track && e.id != part.item) others.insert(e.id);
-        leaveOutItems(*view, others);
-        out += ";" + printFingerprint(std::move(*view), track);
+        out += ";" + printFingerprint(std::move(view->session), track, view->leftOut);
     }
     return out;
 }

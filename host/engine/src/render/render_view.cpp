@@ -7,6 +7,7 @@
 #include <set>
 #include <utility>
 
+#include "project/spliced_takes.h"
 #include "supple/base/sha256.h"
 #include "supple/model/freeze.h"
 #include "supple/model/schemas.h"
@@ -100,6 +101,45 @@ Upstream upstreamOf(const Session& source, Id target, bool auditionNotes, bool m
     return {std::move(keep), std::move(midiSources)};
 }
 
+// Takes items out of a private view, and nothing of what they own. One whose take is stretched with
+// those that are left (model::StretchedTogether) stays there, silent. What is told: how those meet
+// the ones that are gone.
+std::string leaveOutItems(Session& view, const std::set<Id>& leaving) {
+    std::string met;
+    {
+        const model::TakeOwners owners(view);
+        const detail::SplicedTakes spliced(view, owners, view.project->sampleRate);
+        const auto gone = [&](const std::optional<Id>& take) {
+            return take && leaving.contains(*owners.of(*take));
+        };
+        for (const auto& e : view.items) {
+            if (!e.value->activeTake || leaving.contains(e.id)) continue;
+            const auto joins = spliced.joins(*e.value->activeTake);
+            if (gone(joins.before) || gone(joins.after))
+                met += spliced.heardOfOthers(*e.value->activeTake) + "\n";
+        }
+    }
+    std::set<Id> heard;
+    for (const auto& e : view.items)
+        if (e.value->activeTake && !leaving.contains(e.id)) heard.insert(*e.value->activeTake);
+    heard = model::StretchedTogether(view).with(heard);
+    model::IdMap<model::Item>::Builder items(view.items);
+    for (const Id id : leaving) {
+        const auto* entry = view.items.entry(id);
+        if (!entry) continue;
+        const auto& takes = entry->value->takes;
+        if (std::none_of(takes.begin(), takes.end(), [&](Id t) { return heard.contains(t); })) {
+            items.erase(id);
+            continue;
+        }
+        auto silent = std::make_shared<model::Item>(*entry->value);
+        silent->activeTake.reset();
+        items.put(id, entry->rev, std::move(silent));
+    }
+    view.items = items.build();
+    return met;
+}
+
 }  // namespace
 
 std::set<Id> tracksInto(const Session& source, Id target) {
@@ -175,7 +215,12 @@ Session upstreamSession(const Session& source, Id target, bool auditionNotes) {
     return s;
 }
 
-std::string upstreamFingerprint(const Session& source, Id target) {
+std::string upstreamFingerprint(const Session& source, Id target, const std::set<Id>& leftOut) {
+    if (!leftOut.empty()) {
+        Session view = source;
+        const std::string met = leaveOutItems(view, leftOut);
+        return upstreamFingerprint(view, target) + (met.empty() ? "" : "," + sha256Hex(met));
+    }
     const Session s = upstreamSession(source, target);
     std::set<Id> ids;
     for (const auto& e : s.tracks) {
@@ -292,28 +337,7 @@ std::string upstreamFingerprint(const Session& source, Id target) {
     return "sha256:" + sha256Hex(json::writeCompact(value));
 }
 
-void leaveOutItems(Session& view, const std::set<Id>& leaving) {
-    std::set<Id> heard;
-    for (const auto& e : view.items)
-        if (e.value->activeTake && !leaving.contains(e.id)) heard.insert(*e.value->activeTake);
-    heard = model::StretchedTogether(view).with(heard);
-    model::IdMap<model::Item>::Builder items(view.items);
-    for (const Id id : leaving) {
-        const auto* entry = view.items.entry(id);
-        if (!entry) continue;
-        const auto& takes = entry->value->takes;
-        if (std::none_of(takes.begin(), takes.end(), [&](Id t) { return heard.contains(t); })) {
-            items.erase(id);
-            continue;
-        }
-        auto silent = std::make_shared<model::Item>(*entry->value);
-        silent->activeTake.reset();
-        items.put(id, entry->rev, std::move(silent));
-    }
-    view.items = items.build();
-}
-
-std::string printFingerprint(Session session, Id target) {
+std::string printFingerprint(Session session, Id target, const std::set<Id>& leftOut) {
     if (const auto* entry = session.tracks.entry(target)) {
         model::IdMap<model::Track>::Builder tracks(session.tracks);
         tracks.put(target, entry->rev,
@@ -329,7 +353,7 @@ std::string printFingerprint(Session session, Id target) {
     };
     leaveOut(session.envelopes);
     leaveOut(session.modulations);
-    return upstreamFingerprint(session, target);
+    return upstreamFingerprint(session, target, leftOut);
 }
 
 }  // namespace supple::engine

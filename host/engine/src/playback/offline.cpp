@@ -6,6 +6,7 @@
 #include "playback/plan_compile.h"
 #include "playback/plan_process.h"
 #include "playrate/rate_sources.h"
+#include "project/spliced_takes.h"
 #include "rack/rack_pool.h"
 #include "rack/rack_process.h"
 
@@ -189,7 +190,7 @@ class OfflineRender {
     // --- What to render ---
     Status checkRange() const;
     Result<Session> view() const;  // the tracks and items heard
-    // `view` with every selected take's warp peers, whose items it may leave out.
+    // `view` with the items it leaves out that have a say in how its takes sound.
     Session sources(const Session& view) const;
     Status prepare(const Session& view);
     Status selectOutput();
@@ -369,6 +370,11 @@ Result<Session> OfflineRender::view() const {
                 items.erase(entry.id);
         view.items = items.build();
     }
+    if (!opt_.leftOut.empty()) {
+        model::IdMap<model::Item>::Builder items(view.items);
+        for (const Id id : opt_.leftOut) items.erase(id);
+        view.items = items.build();
+    }
     return view;
 }
 
@@ -379,10 +385,16 @@ Session OfflineRender::sources(const Session& view) const {
     std::set<Id> takes;
     for (const auto& entry : view.items)
         if (entry.value->activeTake) takes.insert(*entry.value->activeTake);
+    std::set<Id> met;  // from item to item: only what is left out by name lies beside what is heard
+    if (!opt_.leftOut.empty()) {
+        const model::TakeOwners owners(session_);
+        met = detail::SplicedTakes(session_, owners, session_.project->sampleRate).rowsOf(takes);
+    }
     takes = model::StretchedTogether(session_).with(takes);
     model::IdMap<model::Item>::Builder items(session_.items);
     for (const auto& entry : session_.items) {
         if (view.items.contains(entry.id)) continue;
+        if (entry.value->activeTake && met.contains(*entry.value->activeTake)) continue;
         if (std::none_of(entry.value->takes.begin(), entry.value->takes.end(),
                          [&](Id take) { return takes.contains(take); })) {
             items.erase(entry.id);

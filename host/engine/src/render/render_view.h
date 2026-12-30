@@ -21,11 +21,6 @@ model::Session upstreamSession(const model::Session& source, model::Id target,
 // included. What only modulates it is not among them.
 std::set<model::Id> tracksInto(const model::Session& session, model::Id target);
 
-// Takes items out of a private view, and nothing of what they own. One whose take has
-// a say in how the takes that are left sound (model::StretchedTogether) stays there,
-// silent.
-void leaveOutItems(model::Session& view, const std::set<model::Id>& items);
-
 // What a render of `track` (renderOffline with OfflineSettings::track)
 // reads from `session`, hashed: the closure the renderer keeps (the tracks
 // that feed it, the racks whose routes modulate any of them with their home
@@ -36,10 +31,13 @@ void leaveOutItems(model::Session& view, const std::set<model::Id>& items);
 // and harmonic context. A track outside the closure is not read. The closure's objects are
 // numbered in their order and not named, since a private view's own, and those of a branch that
 // is merged, are called otherwise at another time. A background bake compares it at its start
-// and at its commit.
-std::string upstreamFingerprint(const model::Session& session, model::Id track);
+// and at its commit. Of the items `leftOut` (OfflineSettings) it holds only what is heard of them
+// in others.
+std::string upstreamFingerprint(const model::Session& session, model::Id track,
+                                const std::set<model::Id>& leftOut = {});
 // The same for a print of `track`, taken before its fader: what acts behind that, or is only
 // looked at, may change meanwhile (model::printedTrack).
-std::string printFingerprint(model::Session session, model::Id track);
+std::string printFingerprint(model::Session session, model::Id track,
+                             const std::set<model::Id>& leftOut = {});
 
 }  // namespace supple::engine

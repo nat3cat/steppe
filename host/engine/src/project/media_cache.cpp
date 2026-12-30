@@ -745,10 +745,9 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         key.push_back(span.endSec - span.startSec);
         key.push_back(it->loop);
         // What it meets, whose entries say the rest, and where in frames.
-        const auto joins = spliced.joins(e.id), over = spliced.goesOver(e.id);
-        if (spliced.resampled(e.id) && (joins.before || joins.after)) {
-            for (const auto& other : {joins.before, joins.after, over.before, over.after})
-                key.push_back(other ? other->str() : "");
+        const auto [before, after] = spliced.goesOver(e.id);
+        if (spliced.resampled(e.id) && (before || after)) {
+            for (const auto& other : {before, after}) key.push_back(other ? other->str() : "");
             key.push_back(time::samplesAt(span.endSec, rate) -
                           time::samplesAt(span.startSec, rate));
         }

@@ -22,6 +22,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -87,6 +88,9 @@ struct OfflineSettings {
     // tail its plug-ins report is over, within 600 s, or where that has no end, until nothing came
     // for ten seconds; what still sounds two minutes after the end never stops by itself.
     bool freezeTail = false;
+    // Items that aren't heard. They still have their say in how others sound: what is stretched
+    // with those, and what those go on from and to where they meet (docs/specs/playrate.md).
+    std::set<model::Id> leftOut;
     // Render through the master with this track as the exclusive solo source.
     std::optional<model::Id> throughMaster;
     model::Tap tap = model::Tap::PostFader;

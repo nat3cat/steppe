@@ -61,11 +61,14 @@ std::set<Id> playedTakes(const model::Session& s, const std::vector<model::ItemE
     return takes;
 }
 
+struct View {
+    model::Session session;
+    std::set<Id> leftOut;  // of its items (OfflineSettings)
+};
 // What a group's render hears: its track's take processing alone (the
 // pre-fader tap becomes a source-only capture: no track chain, input chain,
 // external input, mute or solo) and only the selected items on that track.
-Result<model::Session> captureView(const model::Session& source,
-                                   const model::ItemEditGroup& group) {
+Result<View> captureView(const model::Session& source, const model::ItemEditGroup& group) {
     model::EditTxn capture(source, source.version);
     const std::set<Id> selected(group.items.begin(), group.items.end());
     // The ordinary pre-fader tap becomes a source-only capture: all take
@@ -88,8 +91,7 @@ Result<model::Session> captureView(const model::Session& source,
     for (const auto& entry : snapshot->items)
         if (entry.value->track == group.track && !selected.contains(entry.id))
             others.insert(entry.id);
-    leaveOutItems(*snapshot, others);
-    return std::move(*snapshot);
+    return View{std::move(*snapshot), std::move(others)};
 }
 // What the result was made from: the selected items, and everything each audio
 // group's render reads, so an edit to a route's source, or to what feeds it, makes
@@ -102,7 +104,7 @@ std::string bakeFingerprint(const model::Session& s, const std::vector<Id>& item
         if (!group.audio) continue;
         auto view = captureView(s, group);
         if (!view) return out + ";" + view.error().code;
-        out += ";" + printFingerprint(std::move(*view), group.track);
+        out += ";" + printFingerprint(std::move(view->session), group.track, view->leftOut);
     }
     return out;
 }
@@ -122,9 +124,10 @@ Result<Made> render(const RenderHost& host, const model::Session& s,
         std::ranges::count_if(groups, [](const auto& group) { return group.audio; }));
     for (const auto& group : groups) {
         if (!group.audio) continue;
-        auto snapshot = captureView(s, group);
-        if (!snapshot) return snapshot.error();
+        auto view = captureView(s, group);
+        if (!view) return view.error();
         OfflineSettings settings;
+        settings.leftOut = std::move(view->leftOut);
         settings.applyMasterPlayrate = false;
         settings.track = group.track;
         settings.tap = model::Tap::PreFader;
@@ -132,7 +135,7 @@ Result<Made> render(const RenderHost& host, const model::Session& s,
         settings.endSeconds = group.end;
         settings.threads = 1;
         run.follow(settings, "Consolidating items", part++, parts);
-        auto rendered = host.render(*snapshot, settings, media,
+        auto rendered = host.render(view->session, settings, media,
                                     model::trackLabel(s, group.track) + " consolidated");
         if (!rendered) return rendered.error();
         if (const auto lack = warningOfLack(rendered->warnings))

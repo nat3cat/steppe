@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <string>
 
 #include "playrate/seams.h"
 #include "supple/model/session.h"
@@ -33,6 +34,11 @@ class SplicedTakes {
     Joins joins(model::Id take) const;
     // Those of them that a resampled take is heard to go on from and to: what fades isn't.
     Joins goesOver(model::Id take) const;
+    // `takes` with all in the rows of items that they are in.
+    std::set<model::Id> rowsOf(const std::set<model::Id>& takes) const;
+    // What an item's take has of the ones it meets, in words that are the same for the same. Empty
+    // if they don't matter.
+    std::string heardOfOthers(model::Id take) const;
     // Of an item whose audio is stretched and goes round, by itself or from one item to the next,
     // or that plays the loop below: how far on from the audio's start it begins, in seconds of it,
     // all passes counted.
