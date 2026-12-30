@@ -399,8 +399,8 @@ void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
     [[maybe_unused]] const auto& [item, take, level, start, end, latency, clip, events, inputNext,
                                   chase, chasing, past, noteTarget, held, chain, volume, pan, mute,
                                   buf, more, active, ends, asks, refused, clipChain, player, delay,
-                                  delayAt, inputPlayer, inputAnchor, inputSteps, clipReader,
-                                  clipWarm] = tc;
+                                  delayAt, inputPlayer, inputAnchor, inputUnanchored, inputSteps,
+                                  clipReader, clipWarm] = tc;
     d.put(a, "item", tc.item);
     d.put(a, "take", tc.take);
     d.put(a, "span", std::array{tc.start, tc.end});

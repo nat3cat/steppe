@@ -938,6 +938,7 @@ void carryTake(const Node& n, TakeChain& tc, const Node& old, TakeChain& otc,
     // switch while that keeps its length.
     tc.inputPlayer = otc.inputPlayer >= 0 ? tc.player : -1;
     tc.inputAnchor = tc.inputPlayer >= 0 ? otc.inputAnchor : INT64_MIN;
+    tc.inputUnanchored = tc.inputPlayer >= 0 && otc.inputUnanchored;
     if (tc.delay.l.size() == otc.delay.l.size()) {
         tc.delay.copyFrom(otc.delay, static_cast<std::uint32_t>(otc.delay.l.size()));
         tc.delayAt = otc.delayAt;

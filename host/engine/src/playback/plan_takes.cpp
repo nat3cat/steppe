@@ -326,16 +326,19 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
             step.run(tc.audio().channel(c), n);
         }
     }
+    // (Launched again in a later pass of the loop, a clip may have the anchor it had. Its audio
+    // goes on there, but of its notes none is held over a launch.)
+    const bool launched = switched || (tc.inputUnanchored && in.on && !in.unanchored);
     if (tc.noteTarget >= 0 && pl.midi) {
         Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
         if (!stageQuarantined(target)) {
             // What it held ends where its input switched (heard at the switch).
-            if (switched && tc.inputPlayer >= 0) {
+            if (launched && tc.inputPlayer >= 0) {
                 releaseVoices(target, true);
                 tc.held.fill(0);
             }
             // On a playrate plan its first frame reaches back to a new anchor.
-            const ClipWindow from = switched            ? ClipWindow::Anchor
+            const ClipWindow from = launched            ? ClipWindow::Anchor
                                     : starting || joins ? ClipWindow::Here
                                                         : ClipWindow::After;
             // (One that only fades out has no input to be told by.)
@@ -345,6 +348,7 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
     }
     tc.inputPlayer = inputPlayer;
     tc.inputAnchor = inputAnchor;
+    tc.inputUnanchored = in.on && in.unanchored;
     // Its plug-ins' envelopes, in clip time, on each stage's input side, then
     // their modulation on the node's grid.
     const SongClock clock = p.songAt(pos, true, node.live);

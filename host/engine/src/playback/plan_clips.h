@@ -588,6 +588,7 @@ struct TakeChain {
     std::size_t delayAt = 0;  // its next write
     int inputPlayer = -1;     // the player and anchor its input last read
     std::int64_t inputAnchor = INT64_MIN;
+    bool inputUnanchored = false;  // and whether the song had gone back since that launch
     // Launched again while it plays, its input goes from one place of the clip to another.
     std::vector<RestartTail> inputSteps;  // by channel
     PlayerReader clipReader;              // its audio input on the playrate path

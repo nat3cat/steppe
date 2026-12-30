@@ -1320,6 +1320,57 @@ TEST_CASE("a clip through its take's chain keeps its phase when the song wraps b
     }
 }
 
+TEST_CASE(
+    "a clip launched again on the same beat of a later pass lets go what its instrument held" *
+    doctest::description("rt")) {
+    // The clip's one note lasts until its end, which is where the launch in the second pass comes:
+    // on the beat of the first one.
+    Project p;
+    p.run("clip.add", R"({"track": "tr_1", "scene": "sc_1", "notation": "voice bass; 1: C3:w"})");
+    auto fx = j(R"({"plugin": "com.suppleaudio.test.midi-state"})");
+    fx["take"] = takeOf(p, "cl_1");
+    p.runArgs("fx.add", fx);
+    for (const double rate : {1.0, 1.25})
+        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+            INFO("rate " << rate << ", anticipative " << options.anticipative);
+            auto playrate = j(R"({"preserve_pitch": false})");
+            playrate["rate"] = rate;
+            p.runArgs("transport.playrate.set", playrate);
+            InstancePool pool = makePool();
+            MediaCache media;
+            DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000 * 8});
+            Engine engine(pool, media, options);
+            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+            REQUIRE(engine.load(p.app->head(), p.app->projectDir()));
+            engine.setLoop(0.0, 4.0, true);  // bars 1 and 2
+            engine.play();
+            const auto runTo = [&](double song) {
+                const std::int64_t cycles =
+                    std::int64_t(song / rate * 48000 / 128) - backend.cycles();
+                if (options.anticipative)
+                    runAheadOnState(engine, backend, cycles, 128);
+                else
+                    backend.run(cycles);
+            };
+            const LaunchRequest r = request("tr_1", "cl_1");
+            for (const double before : {1.0, 5.0}) {  // bar 2
+                runTo(before);
+                REQUIRE(engine.launch(std::span(&r, 1), model::LaunchQuantize::Bar));
+            }
+            runTo(7.5);
+            const std::uint32_t latency = engine.outputLatency();
+            engine.stop();
+            const std::vector<float>& out = backend.capture().channels[0];
+            const auto at = [&](double song) {
+                return out[std::size_t(song / rate * 48000) + latency];
+            };
+            CHECK(at(1.5) == 0.0f);
+            CHECK(at(2.5) != 0.0f);
+            CHECK(at(5.5) == at(2.5));
+            CHECK(at(6.5) == at(2.5));
+        }
+}
+
 TEST_CASE("a launch onto a track with a clip chain waits the chain's latency longer") {
     // The input side takes the launch the lead early, so the floor is that
     // much later.
