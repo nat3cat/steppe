@@ -19,6 +19,7 @@
 #include "playback/plan.h"
 #include "playback/plan_internal.h"
 #include "playback/plan_takes.h"
+#include "project/spliced_takes.h"
 #include "rack/rack_process.h"
 #include "supple/model/active_take.h"
 #include "supple/model/clip_window.h"
@@ -285,13 +286,15 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
                                  ? found->second.error->message
                                  : "its audio is not ready"));
                 } else {
-                    const MediaVariant variant = variantOf(*take);
                     Clip& c = pl.audio;
                     c.item = id;
                     c.take = *clip.activeTake;
                     c.data = found->second.data;
                     c.seams = found->second.seams;
-                    c.offset = time::samplesAt(take->startOffset, p.rate / variant.speed());
+                    c.offset = detail::firstFrame(*take, 0, p.rate);
+                    // (What is left of a stretched loop goes round in its item, whether the clip
+                    // is told to or not.)
+                    if (SplicedTakes::loops(s, clip, p.rate)) pl.loopOn = pl.loopsWhole = true;
                     if (pl.loopsWhole) pl.loopFrames = c.data->frames();
                     if (found->second.itemLocal) {  // a period as it plays, its loops in it
                         c.offset = found->second.first;
@@ -306,8 +309,8 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
                     }
                     c.mode = take->channelMode;
                     c.level = levelOf(clip.gainDb, *take, clip.fadeIn, clip.fadeOut, p.rate);
-                    pl.loopGoesOn = pl.loopsWhole && pl.loopFrames > 0 && !clipFades(pl) &&
-                                    pl.periodFrames % pl.loopFrames == 0;
+                    pl.loopGoesOn = !pl.once && pl.loopsWhole && pl.loopFrames > 0 &&
+                                    !clipFades(pl) && pl.periodFrames % pl.loopFrames == 0;
                     if (pl.loopGoesOn) pl.periodItems = false;
                 }
             }

@@ -107,7 +107,7 @@ TEST_CASE("items that meet are heard as they are prepared anew, wherever they ar
 TEST_CASE("items that meet are heard as they are prepared anew when one of them changes") {
     for (const auto& [command, args] : std::vector<std::pair<std::string, std::string>>{
              {"item.set", R"({"item": "it_2", "fade_in": 0.1})"},
-             {"item.set", R"({"item": "it_1", "fade_out": 0.1})"},
+             {"item.set", R"({"item": "it_1", "fade_out": 0.2})"},
              {"item.set", R"({"item": "it_1", "mute": true})"},
              {"take.set", R"({"take": "tk_2", "playrate": 1.1, "preserve_pitch": false})"},
              {"take.set", R"({"take": "tk_1", "start_offset": 0.1})"},

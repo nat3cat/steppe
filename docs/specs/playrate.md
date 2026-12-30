@@ -136,18 +136,25 @@ converted once at the plan's sample rate (`MediaCache`), in memory or [on the di
 - Preparing is deterministic, so offline and real time read the same buffer.
 - **Where what plays goes on from another place of the audio, it has no seam that the audio itself doesn't have there**:
   where a loop goes round, between two periods of a clip, and between items of the same audio and speed that meet. So an
-  item sounds the same before and after a split. Where one of the two fades there, each ends as it would alone.
+  item sounds the same before and after a split, wherever that is: an item starts on the frame that its time rounds to,
+  and its audio with it (`firstFrame`). Where one of the two fades there, each ends as it would alone.
   - *Resampled*, a frame hears 32 frames of the file to either side, and more if it plays faster. Near such a place
     these are the ones that are played there, across as many short passes as it takes. The frames that differ from the
     variant's own are computed from the file and held beside it, and are read instead of them.
   - *Stretched*, all that go round play one buffer that is a loop, whichever pass they are in, if a pass lasts a whole
     number of frames. An item that loops plays it even if it ends before the first turn, so lengthening it changes
     nothing of what was there. If a pass doesn't last whole frames, one stretcher goes round for as long as the longest
-    of them, and a clip that repeats has [a buffer of one period](launcher.md#what-a-track-plays).
+    of them, for one that loops again however short it is. A clip that repeats has [a buffer of one
+    period](launcher.md#what-a-track-plays). An item that doesn't loop is silent from the end of its audio on, though the
+    stretcher may go on there (`PreparedSource::end`).
   - At the speed and sample rate of the file, the file's own frames are played.
   - A print of one item in a row sounds as the item did there: the ones beside it aren't rendered, but still have their say
     (`OfflineSettings::leftOut`). They themselves meet other audio from then on.
-- A loop's pass lasts whole frames of the song, rounded. A seam knows by how much and hears the file at its true place.
+- A loop's pass lasts whole frames of the song, rounded. A seam knows by how much and hears the file at its true place:
+  the last 512 frames before it come gradually closer to that, and all of a pass that is shorter than about 1100.
+- `host/engine/tests/playback/test_random_rows.cpp` renders random rows of items and launched clips, plays them, splits,
+  prints and commits them, and compares. `SUPPLE_RANDOM_ROWS=<first>:<count>` tries others, and what differs is made as
+  simple as it still does.
 - A take that would last more than 2^34 frames is refused with `media.budget` by the edit, or with
   `engine.media_too_long` when it is prepared.
 

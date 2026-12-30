@@ -370,9 +370,16 @@ Result<Session> OfflineRender::view() const {
                 items.erase(entry.id);
         view.items = items.build();
     }
-    if (!opt_.leftOut.empty()) {
+    if (!opt_.leftOut.empty() || !opt_.unfaded.empty()) {
         model::IdMap<model::Item>::Builder items(view.items);
         for (const Id id : opt_.leftOut) items.erase(id);
+        for (const Id id : opt_.unfaded) {
+            const auto* entry = view.items.entry(id);
+            if (!entry) continue;
+            auto item = std::make_shared<model::Item>(*entry->value);
+            item->fadeIn.length = item->fadeOut.length = 0;
+            items.put(id, entry->rev, std::move(item));
+        }
         view.items = items.build();
     }
     return view;

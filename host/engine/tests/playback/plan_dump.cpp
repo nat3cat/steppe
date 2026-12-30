@@ -426,7 +426,7 @@ void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
 void dumpClip(Dump& d, std::string_view a, const Clip& c) {
     // The launcher's gates are block state (launchAudio sets them), not the plan's.
     [[maybe_unused]] const auto& [item, take, level, rateState, data, start, length, deviceShift,
-                                  offset, loop, gateFrom, gateUntil, mode, takeChain, recorded,
+                                  offset, end, loop, gateFrom, gateUntil, mode, takeChain, recorded,
                                   before, after, reader, tookOver, handedOn, seams] = c;
     d.put(a, "item", c.item);
     d.put(a, "take", c.take);
@@ -439,6 +439,7 @@ void dumpClip(Dump& d, std::string_view a, const Clip& c) {
     d.put(a, "length", c.length);
     d.put(a, "deviceShift", c.deviceShift);
     d.put(a, "offset", c.offset);
+    d.put(a, "end", c.end);
     d.put(a, "loop", c.loop);
     d.put(a, "mode", c.mode);
     dumpLevel(d, a, c.level);
@@ -456,6 +457,7 @@ void dumpClip(Dump& d, std::string_view a, const Clip& c) {
     d.put(a, "end seam", width(c.seams->end));
     d.put(a, "first period's seam", width(c.seams->first));
     d.put(a, "pass seam", width(c.seams->pass));
+    d.put(a, "fades out", c.seams->fadesOut);
 }
 
 void dumpRack(Dump& d, std::string_view a, const RackNode& r) {

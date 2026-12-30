@@ -512,11 +512,14 @@ void launchAudio(Plan& p, Node& n, Stereo& into, std::int64_t pos, std::uint32_t
         leaving ? outgoing(n, L.fadePlayer, L.fadeAnchorSample, L.fadeStart) : Outgoing{};
     const bool goingOut = leaving && clock0 < double(leaves.end);
     // The arrangement as the commit cuts it, on the playrate path: after a
-    // switch away its items read nothing past the crossfade's end, and while
-    // a switch back from a clip fades them in, nothing before it.
+    // switch away its items read nothing past the crossfade's end, and after a
+    // switch back, from a clip that they fade in over or from a stop, nothing
+    // before it. (Without a fade `fadeStart` is where that was, if it was.)
     std::int64_t gateFrom = INT64_MIN, gateUntil = INT64_MAX;
     if (p.rateEnabled && !arrangement && L.fade == Fade::Arrangement) gateUntil = L.fadeStart + F;
-    if (p.rateEnabled && arrangement && fading && leaving) gateFrom = L.fadeStart;
+    const bool returned = L.fade == Fade::None && !L.unanchored && L.fadeStart > 0 &&
+                          clock0 < double(L.fadeStart + F);
+    if (p.rateEnabled && arrangement && ((fading && leaving) || returned)) gateFrom = L.fadeStart;
     for (Clip& c : n.clips) {
         c.gateFrom = gateFrom;
         c.gateUntil = gateUntil;

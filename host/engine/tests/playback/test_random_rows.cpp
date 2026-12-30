@@ -1,0 +1,838 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Random rows of audio items and launched audio clips: files of any rate at any speed, looped,
+// split, faded, under a tempo that changes and a master playrate. However they come to be heard,
+// played live, rendered whole or from the middle, from audio that was prepared before an edit,
+// committed from a performance or printed, it is the same. What fails is made as simple as it can
+// be and written out.
+//
+// SUPPLE_RANDOM_ROWS=<seed>:<count> runs these, and SUPPLE_RANDOM_ROWS=<seed> one.
+#include <supple/base/files.h>
+#include <supple/test/result.h>
+
+#include <cstdlib>
+#include <functional>
+#include <random>
+#include <set>
+
+#include "disk/slow_disk.h"
+#include "launcher/clip_player_support.h"
+
+using namespace supple;
+using namespace supple::engine;
+using namespace clip_player_test;
+
+namespace {
+
+constexpr double kRate = 48000;
+
+struct File {
+    double rate, seconds;
+};
+const std::vector<File> kFiles = {{48000, .25},  {44100, .25}, {96000, .2},    {22050, .3},
+                                  {44100, .013}, {48000, .02}, {44100, .5001}, {48000, .4}};
+
+struct Sound {
+    int file = 0;
+    double speed = 1;
+    bool keep = false, loop = false;
+    double offset = 0;  // seconds of the file
+    double fadeIn = 0, fadeOut = 0;
+    double pass() const { return kFiles[std::size_t(file)].seconds / speed; }
+};
+struct Row {
+    Sound sound{};
+    double gap = 0;     // after the one before, in beats
+    double length = 1;  // beats
+    bool mute = false;
+    std::vector<double> splits{};  // parts of the length
+};
+struct Launched {
+    Sound sound{};
+    double length = .25;                // seconds
+    double loopFrom = 0, loopFor = .1;  // the same
+    bool once = false;
+};
+struct Launch {
+    std::int64_t after = 24000;  // frames of the song, from the one before
+    int what = 0;                // a clip, or -1: stop, -2: the arrangement
+};
+struct Song {
+    std::vector<Row> rows{};
+    std::vector<Launched> clips{};
+    std::vector<Launch> launches{};
+    double bpm = 120, then = 0, thenAt = 1;  // `then`: from beat `thenAt` on, or 0
+    double master = 1;
+    bool keep = false;  // the master playrate's pitch
+    std::uint32_t block = 128;
+    bool ahead = false;  // which executor
+    int chosen = 0, way = 0;
+    double part = .3;
+};
+
+std::string written(const Song& s) {
+    std::ostringstream out;
+    out.precision(17);
+    const auto sound = [&](const Sound& x) {
+        const File& f = kFiles[std::size_t(x.file)];
+        out << "file " << x.file << " (" << f.rate << " Hz, " << f.seconds << " s) speed "
+            << x.speed << (x.keep ? " keeps the pitch" : "") << (x.loop ? " loops" : "")
+            << " offset " << x.offset << " fades " << x.fadeIn << "/" << x.fadeOut;
+    };
+    out << "bpm " << s.bpm;
+    if (s.then > 0) out << ", " << s.then << " from beat " << s.thenAt;
+    out << "; master " << s.master << (s.keep ? " keeps the pitch" : "") << "; block " << s.block
+        << (s.ahead ? " ahead" : " in the callback") << "; chosen " << s.chosen << " way " << s.way
+        << " part " << s.part;
+    for (const Row& r : s.rows) {
+        out << "\n  item: gap " << r.gap << " length " << r.length << (r.mute ? " muted " : " ");
+        sound(r.sound);
+        for (const double at : r.splits) out << " split " << at;
+    }
+    for (const Launched& c : s.clips) {
+        out << "\n  clip: length " << c.length << (c.once ? " once" : "") << " window "
+            << c.loopFrom << "+" << c.loopFor << " ";
+        sound(c.sound);
+    }
+    for (const Launch& l : s.launches) out << "\n  after " << l.after << ": " << l.what;
+    return out.str();
+}
+
+// ---- What is random ----
+
+struct Dice {
+    std::mt19937_64 engine;
+    double real(double from, double to) {
+        return from + (to - from) * (double(engine() >> 11) / double(1ULL << 53));
+    }
+    int below(int n) { return int(engine() % std::uint64_t(n)); }
+    bool one(int in) { return below(in) == 0; }
+    template <class T>
+    T of(std::initializer_list<T> list) {
+        return std::data(list)[below(int(list.size()))];
+    }
+};
+
+Sound soundOf(Dice& d, bool fades) {
+    Sound s;
+    s.file = d.below(int(kFiles.size()));
+    s.speed = d.of({1., 1., 1., .8, 1.25, .5, 2., 1.37, .7, 1.6, .918, 1.0002});
+    s.keep = d.one(3);
+    s.loop = d.one(2);
+    const double all = kFiles[std::size_t(s.file)].seconds;
+    s.offset = d.one(2) ? 0 : d.one(3) ? all / 2 : d.real(0, all * .9);
+    if (fades && d.one(3)) s.fadeIn = d.of({.001, .01, .03});
+    if (fades && d.one(3)) s.fadeOut = d.of({.001, .01, .03});
+    return s;
+}
+
+Song songOf(std::uint64_t seed) {
+    Dice d{std::mt19937_64(seed)};
+    Song s;
+    s.bpm = d.of({120., 120., 97., 93.5, 133.7});
+    if (d.one(4)) {
+        s.then = d.of({60., 90., 151.3});
+        s.thenAt = d.of({1., 1.5, .77});
+    }
+    s.master = d.of({1., 1., 1., .75, 1.25, 1.3});
+    s.keep = d.one(3);
+    s.block = d.of({64U, 128U, 480U, 512U});
+    s.ahead = d.one(2);
+    s.chosen = d.below(100);
+    s.way = d.below(100);
+    s.part = d.real(.05, .9);
+    const int rows = d.below(5);
+    for (int i = 0; i < rows; ++i) {
+        Row r;
+        // Often it goes on with the audio of the last one.
+        r.sound = i > 0 && !d.one(3) ? s.rows.back().sound : soundOf(d, true);
+        if (i > 0 && d.one(3)) r.sound.fadeIn = r.sound.fadeOut = 0;
+        r.gap = i > 0 && !d.one(4) ? 0 : d.of({0., .25, .1});
+        const double beats = r.sound.pass() * s.bpm / 60;
+        r.length = d.one(2)   ? beats * d.of({1, 1, 2, 3})
+                   : d.one(2) ? d.of({.25, .5, 1., 1.5})
+                              : d.real(.02, 1.6);
+        r.length = std::clamp(r.length, .02, 2.);
+        r.mute = d.one(12);
+        while (d.one(3)) r.splits.push_back(d.real(.02, .98));
+        s.rows.push_back(r);
+    }
+    const int clips = rows == 0 ? 1 + d.below(2) : d.below(3);
+    for (int i = 0; i < clips; ++i) {
+        Launched c;
+        c.sound = soundOf(d, true);
+        c.length = d.one(2) ? c.sound.pass() * d.of({1., 1., 2., 1.5}) : d.real(.02, .5);
+        c.length = std::clamp(c.length, .02, .6);
+        c.once = d.one(4);
+        if (!d.one(4)) {
+            c.loopFor = c.sound.pass();
+        } else {
+            c.loopFrom = d.real(0, c.sound.pass() * .5);
+            c.loopFor = d.real(.005, c.sound.pass() * .5);
+        }
+        s.clips.push_back(c);
+    }
+    std::int64_t at = 0;
+    while (clips > 0 && s.launches.size() < 5 && (s.launches.empty() || !d.one(4))) {
+        Launch l;
+        l.what = d.one(3) ? d.of({-1, -2}) : d.below(clips);
+        const int last = s.launches.empty() ? -1 : s.launches.back().what;
+        if (last >= 0 && !d.one(3)) {  // near the end of one of its periods
+            const auto period = time::samplesAt(s.clips[std::size_t(last)].length, kRate);
+            l.after = period * (1 + d.below(3)) + (d.one(3) ? 0 : d.below(1400) - 900);
+        } else {
+            l.after = d.one(2) ? 12000 : d.below(24000);
+        }
+        l.after = std::max<std::int64_t>(l.after, s.launches.empty() ? kFade : 1);
+        at += l.after;
+        if (at > 90000) break;
+        s.launches.push_back(l);
+    }
+    return s;
+}
+
+// ---- What is heard of it ----
+
+const fs::path& files() {
+    static const struct Folder {
+        fs::path path = supple::test::uniqueTempDir("supple-rows-");
+        Folder() {
+            fs::create_directories(path);
+            for (std::size_t i = 0; i < kFiles.size(); ++i)
+                REQUIRE(audio::writeWav(
+                    path / (std::to_string(i) + ".wav"),
+                    disk_audio::noise(kFiles[i].seconds, 1, std::uint32_t(i) + 1, kFiles[i].rate),
+                    {.format = audio::SampleFormat::Float32}));
+        }
+        ~Folder() { fs::remove_all(path); }
+    } folder;
+    return folder.path;
+}
+
+model::Id takeOf(model::EditTxn& t, const Sound& s, std::vector<model::Id>& media) {
+    model::Id& source = media[std::size_t(s.file)];
+    if (source == model::Id{}) {
+        const File& f = kFiles[std::size_t(s.file)];
+        source = t.create(model::MediaSource{
+            pathToUtf8(files() / (std::to_string(s.file) + ".wav")), "", "wav", f.rate, 1,
+            std::int64_t(disk_audio::noise(f.seconds, 1, 1, f.rate).frames())});
+    }
+    model::Take take;
+    take.source = source;
+    take.startOffset = s.offset;
+    take.playrate = s.speed;
+    take.preservePitch = s.keep;
+    return t.create(take);
+}
+
+void lay(Project& p, const Song& s) {
+    json::Value points = json::Value::array();
+    points.push_back(json::Value::object({{"beat", 0}, {"bpm", s.bpm}}));
+    if (s.then > 0) points.push_back(json::Value::object({{"beat", s.thenAt}, {"bpm", s.then}}));
+    p.runArgs("tempo.set", json::Value::object({{"points", points}}));
+    auto txn = requireValue(p.app->beginTransaction(kOrigin, "Rows"));
+    model::EditTxn& t = p.app->txn();
+    std::vector<model::Id> media(kFiles.size());
+    double at = 0;
+    std::vector<std::pair<std::string, double>> splits;
+    for (const Row& r : s.rows) {
+        model::Item item;
+        item.track = id("tr_1");
+        item.position = at + r.gap;
+        item.length = r.length;
+        item.loop = r.sound.loop;
+        item.mute = r.mute;
+        item.fadeIn.length = r.sound.fadeIn;
+        item.fadeOut.length = r.sound.fadeOut;
+        item.takes = {takeOf(t, r.sound, media)};
+        item.activeTake = item.takes.front();
+        at = item.position + item.length;
+        const std::string name = t.create(item).str();
+        std::vector<double> places = r.splits;
+        std::sort(places.rbegin(), places.rend());
+        for (const double part : places) splits.emplace_back(name, item.position + part * r.length);
+    }
+    for (const Launched& c : s.clips) {
+        model::Clip clip;
+        clip.track = id("tr_1");
+        clip.scene = t.create(model::Scene{"", "", 10 + int(&c - s.clips.data())});
+        clip.kind = model::ClipKind::Audio;
+        clip.length = c.length;
+        clip.mode = c.once ? model::ClipMode::Once : model::ClipMode::Loop;
+        clip.loop.on = c.sound.loop;
+        clip.loop.start = c.loopFrom;
+        clip.loop.length = c.loopFor;
+        clip.fadeIn.length = c.sound.fadeIn;
+        clip.fadeOut.length = c.sound.fadeOut;
+        clip.takes = {takeOf(t, c.sound, media)};
+        clip.activeTake = clip.takes.front();
+        t.create(clip);
+    }
+    REQUIRE(p.app->commitTransaction(txn));
+    for (const auto& [item, beat] : splits)
+        (void)p.bus->execute(  // (Two may fall on one place.)
+            {"item.split", json::Value::object({{"item", item}, {"at", beat}}), kOrigin});
+    if (s.master != 1)
+        p.runArgs("transport.playrate.set",
+                  json::Value::object({{"rate", s.master}, {"preserve_pitch", s.keep}}));
+}
+
+struct Heard {
+    std::vector<float> audio;
+    std::string error;
+};
+Heard heard(Project& p, double from, double to, std::vector<LaunchLogEntry> log = {},
+            MediaCache* media = nullptr, std::uint32_t block = 512, bool inSong = false) {
+    InstancePool pool = makePool();
+    OfflineSettings settings;
+    settings.startSeconds = from;
+    settings.endSeconds = to;
+    settings.blockSize = block;
+    settings.projectDir = p.app->projectDir();
+    settings.track = id("tr_1");
+    settings.tap = model::Tap::PreFader;
+    settings.launches = std::move(log);
+    settings.launchesInSong = inSong;
+    settings.media = media;
+    auto r = renderOffline(p.app->head(), pool, settings);
+    if (!r) return {{}, r.error().message};
+    return {std::move(r->audio.channels[0]), {}};
+}
+
+double lasts(const Song& s) {  // in seconds of the song
+    double beats = 0;
+    for (const Row& r : s.rows) beats += r.gap + r.length;
+    std::int64_t frames = 0;
+    for (const Launch& l : s.launches) frames += l.after;
+    return std::min(3., std::max(beats, double(frames) / 24000) * 60 / std::min(s.bpm, 90.) + .2);
+}
+
+// The first frame of [from, to) further apart than `most`, told in words.
+std::string apart(const std::vector<float>& a, const std::vector<float>& b, std::int64_t from,
+                  std::int64_t to, double most, std::int64_t shift = 0) {
+    std::int64_t first = -1, last = -1, count = 0;
+    double worst = 0;
+    for (std::int64_t k = std::max<std::int64_t>(from, 0); k < to; ++k) {
+        if (k >= std::ssize(b) || k + shift >= std::ssize(a)) break;
+        const double d = std::abs(double(a[std::size_t(k + shift)]) - double(b[std::size_t(k)]));
+        if (d <= most) continue;
+        if (first < 0) first = k;
+        last = k;
+        ++count;
+        worst = std::max(worst, d);
+    }
+    if (first < 0) return {};
+    return std::to_string(count) + " frames from " + std::to_string(first) + " to " +
+           std::to_string(last) + " are apart, by " + std::to_string(worst) + " at most";
+}
+
+std::vector<LaunchLogEntry> logOf(const Song& s, const model::Session& session) {
+    std::vector<LaunchLogEntry> log;
+    std::int64_t at = 0;
+    for (const Launch& l : s.launches) {
+        at += l.after;
+        if (l.what >= int(s.clips.size())) continue;
+        LaunchLogEntry e;
+        e.track = id("tr_1");
+        e.action = l.what == -1   ? LaunchLogEntry::Action::Stop
+                   : l.what == -2 ? LaunchLogEntry::Action::Arrangement
+                                  : LaunchLogEntry::Action::Clip;
+        if (l.what >= 0) e.clip = id(("cl_" + std::to_string(l.what + 1)).c_str());
+        e.runningFrame = e.anchorSample = at;
+        e.anchorBeat = session.timeMap->beatAt(double(at) / kRate);
+        log.push_back(e);
+    }
+    return log;
+}
+
+// ---- What has to hold ----
+
+using Check = std::function<std::string(const Song&)>;  // what is wrong, or nothing
+
+std::string rendersAnew(const Song& s) {
+    // In other blocks, from audio prepared before an edit, and from the middle on.
+    Project p;
+    Song was = s;
+    Dice d{std::mt19937_64(std::uint64_t(s.way) * 7919 + 1)};
+    if (!was.rows.empty()) {
+        Row& r = was.rows[std::size_t(s.chosen) % was.rows.size()];
+        switch (s.way % 6) {
+            case 0:
+                was.rows.front().gap += d.of({.25, .5, .1});
+                break;
+            case 1:
+                r.length *= d.of({.5, 1.1});
+                break;
+            case 2:
+                r.mute = !r.mute;
+                break;
+            case 3:
+                r.sound.fadeIn = r.sound.fadeIn > 0 ? 0 : .02;
+                break;
+            case 4:
+                r.sound.loop = !r.sound.loop;
+                break;
+            default:
+                was.bpm = was.bpm == 97 ? 97.3 : 97;
+                break;
+        }
+    }
+    if (!was.clips.empty()) {
+        Launched& c = was.clips[std::size_t(s.chosen) % was.clips.size()];
+        switch (s.way % 5) {
+            case 0:
+                c.length *= 1.1;
+                break;
+            case 1:
+                c.once = !c.once;
+                break;
+            case 2:
+                c.sound.fadeOut = c.sound.fadeOut > 0 ? 0 : .01;
+                break;
+            case 3:
+                was.master = was.master == 1 ? 1 / c.sound.speed : 1;
+                break;
+            default:
+                c.sound.loop = !c.sound.loop;
+                break;
+        }
+        was.master = std::clamp(was.master, .5, 2.);
+    }
+    MediaCache kept;
+    const double end = lasts(s);
+    {
+        Project q;
+        lay(q, was);
+        (void)heard(q, 0, end, logOf(was, q.app->head()), &kept);
+    }
+    lay(p, s);
+    const auto log = logOf(s, p.app->head());
+    const Heard want = heard(p, 0, end, log);
+    if (!want.error.empty()) return "rendering: " + want.error;
+    const auto to = std::int64_t(want.audio.size());
+    if (auto e = apart(heard(p, 0, end, log, &kept).audio, want.audio, 0, to, 0); !e.empty())
+        return "from kept audio: " + e;
+    if (auto e = apart(heard(p, 0, end, log, nullptr, s.block).audio, want.audio, 0, to, 0);
+        !e.empty())
+        return "in other blocks: " + e;
+    if (s.master != 1) return {};
+    const auto from = std::int64_t(s.part * double(to));
+    const Heard plain = heard(p, 0, end), later = heard(p, double(from) / kRate, end);
+    if (auto e = apart(later.audio, plain.audio, from, to, 0, -from); !e.empty())
+        return "from the middle: " + e;
+    return {};
+}
+
+std::string playsAsRendered(const Song& s) {
+    Project p;
+    lay(p, s);
+    std::vector<Step> steps;
+    std::int64_t at = 0;
+    for (const Launch& l : s.launches) {
+        at += l.after;
+        if (l.what >= int(s.clips.size())) continue;
+        LaunchRequest r;
+        r.track = id("tr_1");
+        if (l.what >= 0)
+            r.clip = id(("cl_" + std::to_string(l.what + 1)).c_str());
+        else
+            r.action =
+                l.what == -1 ? LaunchLogEntry::Action::Stop : LaunchLogEntry::Action::Arrangement;
+        steps.push_back({std::int64_t(double(at) / s.master) / s.block,
+                         {r},
+                         s.way % 3 ? model::LaunchQuantize::None : model::LaunchQuantize::Beat});
+    }
+    const double seconds = lasts(s);
+    const auto frames = std::int64_t(seconds * kRate / s.master) / s.block * s.block;
+    const auto options = engine::test::patient(
+        withoutDeviceFades(s.ahead ? EngineOptions{.workers = 0} : kInCallback));
+    const Live live = playLive(p.app->head(), p.app->projectDir(), options, s.block, frames,
+                               serviced(steps, 0, frames, s.block));
+    const auto want = replay(p, seconds, live.log);
+    return apart(live.left, want, 0,
+                 std::min<std::int64_t>(frames - live.latency, std::ssize(want)), 0, live.latency);
+}
+
+// Whether `row` is stretched and longer than its audio.
+bool fallsSilent(const Song& s, const Row& row) {
+    const double lasts = row.length * 60 / std::min(s.bpm, s.then > 0 ? s.then : s.bpm);
+    const Sound& x = row.sound;
+    return x.keep && !x.loop && lasts > x.pass() - x.offset / x.speed + .001;
+}
+
+// As long after a switch what is left may still be heard.
+constexpr std::int64_t kSwitched = 1400;
+// How far from where two items meet they hear it.
+constexpr std::int64_t kHears = 600;
+
+std::string commitsAsHeard(const Song& s) {
+    if (s.keep && s.master != 1) return {};
+    Project p;
+    lay(p, s);
+    const auto log = logOf(s, p.app->head());
+    if (log.empty()) return {};
+    for (std::size_t i = 1; i < s.launches.size(); ++i) {
+        // One within the crossfade of another isn't laid as it is heard, and neither is, under a
+        // playrate, a clip that begins again just as it has ended, which its item then hears.
+        const Launch &a = s.launches[i - 1], &b = s.launches[i];
+        if (b.after < kFade) return {};
+        // (A clip that hears its next period may go on that long before it goes out.)
+        if (i > 1 && s.launches[i - 2].what >= 0 && !(a.what == -1 && b.what == -1) &&
+            b.after < kSwitched)
+            return {};
+        const Launched* c = a.what >= 0 ? &s.clips[std::size_t(a.what)] : nullptr;
+        if (c && c->once && b.what == a.what && (s.master != 1 || c->sound.keep) &&
+            std::abs(b.after - time::samplesAt(c->length, kRate)) < 3)
+            return {};
+    }
+    // What is left of one that was heard as a part of a row, and that no loop can say.
+    if (std::ranges::any_of(s.rows, [&](const Row& r) { return fallsSilent(s, r); })) return {};
+    for (const Launched& c : s.clips) {
+        // An item whose speed the playrate undoes plays its own audio, and a clip doesn't.
+        if (std::abs(c.sound.speed * s.master - 1) < 1e-3 && s.master != 1) return {};
+        // One with fades all over leaves none for a switch.
+        if (c.sound.fadeIn + c.sound.fadeOut > c.length - .005) return {};
+    }
+    std::vector<std::pair<double, double>> edges;  // of the items, with their fades
+    for (const auto& e : p.app->head().items) {
+        const auto span = model::itemSpan(p.app->head(), *e.value);
+        edges.emplace_back(span.startSec, span.startSec + e.value->fadeIn.length);
+        edges.emplace_back(span.endSec - e.value->fadeOut.length, span.endSec);
+    }
+    const std::int64_t frames = log.back().runningFrame + 40000;
+    const double end = double(frames) / kRate;
+    const Heard played = heard(p, 0, end + .1, log, nullptr, 512, true);
+    if (!played.error.empty()) return "rendering: " + played.error;
+    json::Value perf = json::Value::object({{"sample_rate", 48000},
+                                            {"start", 0},
+                                            {"frames", frames},
+                                            {"launches", json::Value::array()}});
+    for (const LaunchLogEntry& e : log) {
+        json::Value one = json::Value::object(
+            {{"frame", e.runningFrame},
+             {"track", "tr_1"},
+             {"action", e.action == LaunchLogEntry::Action::Stop          ? "stop"
+                        : e.action == LaunchLogEntry::Action::Arrangement ? "arrangement"
+                                                                          : "clip"},
+             {"anchor", e.anchorSample},
+             {"anchor_beat", e.anchorBeat}});
+        if (e.action == LaunchLogEntry::Action::Clip) one["clip"] = e.clip.str();
+        perf["launches"].push_back(std::move(one));
+    }
+    const auto done =
+        p.bus->execute({"launch.commit", json::Value::object({{"performance", perf}}), kOrigin});
+    if (!done) {
+        // (What no item can say is refused.)
+        if (done.error().code == "launch.commit.fade" || done.error().code == "clip.unsupported")
+            return {};
+        return "commit: " + done.error().message;
+    }
+    if (done->find("stretched")) return {};
+    const Heard laid = heard(p, 0, end + .1);
+    if (!laid.error.empty()) return "rendering the commit: " + laid.error;
+    const bool rated = s.master != 1;
+    const auto last = std::int64_t(double(frames - kSwitched) / s.master);
+    // Away from the switches to the bit, and else to rounding. (An item of the arrangement that
+    // begins, ends or fades within a crossfade has no fade that is a part of that, and one that is
+    // cut near another doesn't hear it any more.)
+    const auto beside = [&](std::int64_t at) {
+        return std::ranges::any_of(edges, [&](const auto& edge) {
+            return edge.second * kRate > double(at - kHears) &&
+                   edge.first * kRate < double(at + kFade + kHears);
+        });
+    };
+    std::int64_t from = 0;
+    const double loose = rated ? 3e-3 : 1e-3, close = rated ? 5e-4 : 0;
+    for (const LaunchLogEntry& e : log) {
+        const auto at = std::int64_t(double(e.runningFrame) / s.master);
+        if (!beside(e.runningFrame))
+            if (auto w = apart(laid.audio, played.audio, at - 2,
+                               std::min(at + std::int64_t(kSwitched / s.master), last), loose);
+                !w.empty())
+                return "at a switch: " + w;
+        // (A converter reads on into what the clip's item is laid over, and into its fade.)
+        auto until = double(rated ? at - std::int64_t(200 / s.master) : at - 2);
+        for (const auto& edge : edges)
+            if (edge.second * kRate > double(e.runningFrame))
+                until = std::min(until, (edge.first * kRate - kHears) / s.master);
+        if (auto w =
+                apart(laid.audio, played.audio, from, std::min(std::int64_t(until), last), close);
+            !w.empty())
+            return "away from the switches: " + w;
+        from = at + std::int64_t(kSwitched / s.master);
+    }
+    if (auto w = apart(laid.audio, played.audio, from, last, close); !w.empty())
+        return "after the switches: " + w;
+    return {};
+}
+
+std::string printsAsHeard(const Song& song) {
+    Song s = song;
+    s.master = 1;
+    s.launches.clear();
+    Project p;
+    lay(p, s);
+    const auto session = p.app->head();
+    std::vector<model::Id> items;
+    for (const auto& e : session.items)
+        if (!e.value->mute) items.push_back(e.id);
+    if (items.empty()) return {};
+    const model::Id chosen = items[std::size_t(s.chosen) % items.size()];
+    const auto span = model::itemSpan(session, *session.items.find(chosen));
+    const double end = lasts(s);
+    const Heard before = heard(p, 0, end);
+    if (!before.error.empty()) return "rendering: " + before.error;
+    const std::string item = "\"" + chosen.str() + "\"";
+    const int way = s.way % 3;
+    if (way == 0) {
+        const auto r = p.bus->execute({"item.apply-fx", j("{\"item\": " + item + "}"), kOrigin});
+        if (!r && r.error().message.find("shorter than the stretcher") != std::string::npos)
+            return {};
+        if (!r) return "printing: " + r.error().message;
+    } else {
+        const auto r = p.bus->execute({way == 1 ? "item.render-fx" : "item.consolidate",
+                                       j("{\"items\": [" + item + "]}"), kOrigin});
+        if (!r) return "printing: " + r.error().message;
+        for (;;) {
+            p.bus->flushJobEvents();
+            const auto status = requireValue(p.bus->jobs().status(r->find("job")->asString()));
+            const std::string& now = status.find("status")->asString();
+            if (now == "done") break;
+            // (A stretcher makes nothing of a file this short.)
+            if (json::writeCompact(status).find("shorter than the stretcher") != std::string::npos)
+                return {};
+            if (now != "queued" && now != "running")
+                return "printing: " + json::writeCompact(status);
+            std::this_thread::yield();
+        }
+    }
+    return apart(heard(p, 0, end).audio, before.audio, time::samplesAt(span.startSec, kRate),
+                 time::samplesAt(span.endSec, kRate), 1e-6);
+}
+
+std::string splitsAsHeard(const Song& song) {
+    // What was split at places of the song's choice, one time more.
+    Song s = song;
+    s.launches.clear();
+    if (s.rows.empty()) return {};
+    Project p, q;
+    lay(p, s);
+    const auto before = heard(p, 0, lasts(s));
+    if (!before.error.empty()) return "rendering: " + before.error;
+    Row& row = s.rows[std::size_t(s.chosen) % s.rows.size()];
+    // (A split in a fade makes that shorter.)
+    const double seconds = row.length * 60 / std::max(s.bpm, s.then);
+    if (s.part * seconds < row.sound.fadeIn || (1 - s.part) * seconds < row.sound.fadeOut)
+        return {};
+    // (A converter reads on from one that is silent by its end into what comes then, if both play
+    // the same, as they may not do before the split.)
+    if (s.master != 1 && fallsSilent(s, row)) return {};
+    row.splits.push_back(s.part);
+    lay(q, s);
+    return apart(heard(q, 0, lasts(s)).audio, before.audio, 0, std::ssize(before.audio),
+                 s.master == 1 ? 0 : 1e-6);
+}
+
+const std::vector<std::pair<std::string, Check>> kChecks = {{"renders anew", rendersAnew},
+                                                            {"plays as rendered", playsAsRendered},
+                                                            {"commits as heard", commitsAsHeard},
+                                                            {"prints as heard", printsAsHeard},
+                                                            {"splits as heard", splitsAsHeard}};
+
+// ---- Making it simpler ----
+
+std::vector<Song> simpler(const Song& s) {
+    std::vector<Song> out;
+    const auto with = [&](const auto& change) {
+        Song x = s;
+        change(x);
+        if (written(x) != written(s)) out.push_back(std::move(x));
+    };
+    for (std::size_t i = 0; i < s.rows.size(); ++i)
+        with([&](Song& x) { x.rows.erase(x.rows.begin() + std::ptrdiff_t(i)); });
+    for (std::size_t i = 0; i < s.launches.size(); ++i)
+        with([&](Song& x) { x.launches.erase(x.launches.begin() + std::ptrdiff_t(i)); });
+    for (std::size_t i = 0; i < s.clips.size(); ++i)
+        if (s.clips.size() > 1 || s.launches.empty())
+            with([&](Song& x) {
+                x.clips.erase(x.clips.begin() + std::ptrdiff_t(i));
+                std::erase_if(x.launches, [&](const Launch& l) { return l.what == int(i); });
+                for (Launch& l : x.launches) l.what -= l.what > int(i);
+            });
+    with([](Song& x) { x.master = 1; });
+    with([](Song& x) { x.keep = false; });
+    with([](Song& x) { x.then = 0; });
+    with([](Song& x) { x.bpm = 120; });
+    with([](Song& x) { x.ahead = false; });
+    with([](Song& x) { x.block = 128; });
+    with([](Song& x) { x.chosen = 0; });
+    with([](Song& x) { x.part = .5; });
+    const auto sound = [&](const auto& of) {
+        with([&](Song& x) { of(x).fadeIn = 0; });
+        with([&](Song& x) { of(x).fadeOut = 0; });
+        with([&](Song& x) { of(x).offset = 0; });
+        with([&](Song& x) { of(x).speed = 1; });
+        with([&](Song& x) { of(x).speed = .8; });
+        with([&](Song& x) { of(x).keep = false; });
+        with([&](Song& x) { of(x).loop = false; });
+        with([&](Song& x) { of(x).file = 0; });
+        if (of(s).file > 1) with([&](Song& x) { of(x).file = 1; });
+        with([&](Song& x) { of(x).offset = std::round(of(x).offset * 100) / 100; });
+    };
+    for (std::size_t i = 0; i < s.rows.size(); ++i) {
+        sound([i](auto& x) -> auto& { return x.rows[i].sound; });
+        with([&](Song& x) { x.rows[i].gap = 0; });
+        with([&](Song& x) { x.rows[i].mute = false; });
+        with([&](Song& x) { x.rows[i].length = 1; });
+        with([&](Song& x) { x.rows[i].length = std::round(x.rows[i].length * 8) / 8 + .125; });
+        for (std::size_t k = 0; k < s.rows[i].splits.size(); ++k) {
+            with([&](Song& x) {
+                x.rows[i].splits.erase(x.rows[i].splits.begin() + std::ptrdiff_t(k));
+            });
+            with([&](Song& x) { x.rows[i].splits[k] = .5; });
+        }
+    }
+    for (std::size_t i = 0; i < s.clips.size(); ++i) {
+        sound([i](auto& x) -> auto& { return x.clips[i].sound; });
+        with([&](Song& x) { x.clips[i].once = false; });
+        with([&](Song& x) { x.clips[i].loopFrom = 0; });
+        with([&](Song& x) { x.clips[i].loopFor = x.clips[i].sound.pass(); });
+        with([&](Song& x) { x.clips[i].length = .125; });
+        with([&](Song& x) { x.clips[i].length = std::ceil(x.clips[i].length * 100) / 100; });
+    }
+    for (std::size_t i = 0; i < s.launches.size(); ++i) {
+        with([&](Song& x) { x.launches[i].after = 12000; });
+        with([&](Song& x) { x.launches[i].after = (x.launches[i].after + 999) / 1000 * 1000; });
+        with([&](Song& x) { x.launches[i].what = -1; });
+    }
+    return out;
+}
+
+void run(std::uint64_t seed) {
+    const Song song = songOf(seed);
+    const char* only = std::getenv("SUPPLE_RANDOM_ROWS_CHECK");
+    for (const auto& [name, check] : kChecks) {
+        if (only && name.find(only) == std::string::npos) continue;
+        Song now = song;
+        std::string wrong = check(now);
+        if (wrong.empty()) continue;
+        std::set<std::string> tried{written(now)};
+        for (bool better = !std::getenv("SUPPLE_RANDOM_ROWS_AS_IT_IS"); better;) {
+            better = false;
+            for (const Song& x : simpler(now))
+                if (!tried.insert(written(x)).second) {
+                    continue;
+                } else if (tried.size() > 400) {
+                    break;
+                } else if (const std::string w = check(x); !w.empty()) {
+                    now = x;
+                    wrong = w;
+                    better = true;
+                    break;
+                }
+        }
+        FAIL_CHECK("seed " << seed << ", " << name << ": " << wrong << "\n" << written(now));
+    }
+}
+
+}  // namespace
+
+TEST_CASE("audio sounds the same however it comes to be heard") {
+    // The simplest of what such rows told apart.
+    struct Known {
+        std::string check;
+        Song song;
+    };
+    const auto row = [](double length, Sound sound, double gap = 0) {
+        return Row{.sound = sound, .gap = gap, .length = length};
+    };
+    const std::vector<Known> known = {
+        // Split off the grid of frames, .4 of one before the next, as the item begins .2 before it.
+        {"splits", {.rows = {row(2, {.file = 7}, .13)}, .bpm = 97, .part = .300002819}},
+        // Parts of short loops, and of what follows on them.
+        {"splits", {.rows = {row(.039, {.file = 4, .speed = .8, .loop = true})}, .part = .5}},
+        {"splits",
+         {.rows = {row(.60140051241873627,
+                       {.file = 4, .loop = true, .offset = .011002028862895715})},
+          .bpm = 93.5,
+          .part = .40939966192057115}},
+        {"splits",
+         {.rows = {row(.125, {.file = 5, .speed = .7, .loop = true, .offset = .014318138125})},
+          .part = .0713920596}},
+        {"splits",
+         {.rows = {row(.03068126520681265, {.file = 4, .speed = 1.37, .loop = true}),
+                   row(4, {.file = 4, .speed = 1.37})},
+          .bpm = 97,
+          .part = .5}},
+        {"splits",
+         {.rows = {row(.057142857142857148, {.file = 5, .speed = .7, .loop = true})},
+          .part = .69222353159517913}},
+        // Beyond the end of the audio.
+        {"splits",
+         {.rows = {row(5.875, {.file = 5, .speed = 1.37}), row(.0584, {.file = 5, .speed = 1.37})},
+          .chosen = 1,
+          .part = .5}},
+        {"splits",
+         {.rows = {row(.24933333333333335, {.file = 2, .speed = 1.25, .keep = true}),
+                   row(.375, {.file = 2, .speed = 1.25, .keep = true})},
+          .bpm = 93.5,
+          .chosen = 1,
+          .part = .5}},
+        // Faded out by the end of a loop.
+        {"prints",
+         {.rows = {row(1.94, {.file = 3, .loop = true, .fadeOut = .03})}, .bpm = 97, .way = 55}},
+        {"prints",
+         {.rows = {row(.505309375, {.file = 6, .speed = 1.6, .loop = true, .fadeOut = .03})},
+          .bpm = 97,
+          .way = 39}},
+        // Launched clips: all of a short file, near its end, again near that, and over a row of
+        // copies.
+        {"commits",
+         {.clips = {{.sound = {.file = 5, .speed = .918},
+                     .length = .02178649237472767,
+                     .loopFor = .02178649237472767}},
+          .launches = {{12000, 0}}}},
+        {"commits",
+         {.clips = {{.sound = {.file = 5, .speed = 1.0002}, .length = .02}},
+          .launches = {{12000, 0}}}},
+        {"commits",
+         {.clips = {{.sound = {.file = 2, .speed = 1.0002, .loop = true, .fadeIn = .03},
+                     .length = .19996000799840033,
+                     .loopFor = .19996000799840033}},
+          .launches = {{12000, 0}, {9272, -1}}}},
+        {"commits",
+         {.clips = {{.sound = {.speed = 2, .keep = true, .fadeIn = .03}, .length = .125}},
+          .launches = {{12000, 0}, {5764, -1}}}},
+        {"commits",
+         {.rows = {row(.28436739659367394,
+                       {.speed = 1.37, .keep = true, .loop = true, .offset = .09376443652627324}),
+                   row(3.125,
+                       {.speed = 1.37, .keep = true, .loop = true, .offset = .09376443652627324})},
+          .clips = {{.sound = {.file = 5}, .length = .48}},
+          .launches = {{12000, -1}, {305, -2}},
+          .bpm = 93.5}},
+        {"commits",
+         {.rows = {row(8.25, {.file = 5, .speed = .8})},
+          .clips = {{.sound = {.file = 5, .speed = .7, .loop = true, .offset = .010017409248629532},
+                     .length = .042857142857142858,
+                     .loopFor = .028571428571428574}},
+          .launches = {{5458, 0}, {6171, -2}}}},
+    };
+    for (const auto& [name, song] : known)
+        for (const auto& [check, of] : kChecks) {
+            if (check.find(name) == std::string::npos) continue;
+            CAPTURE(written(song));
+            CHECK(of(song) == "");
+        }
+}
+
+TEST_CASE("random rows of audio sound the same however they come to be heard" *
+          doctest::description("rt")) {
+    std::uint64_t seed = 1, count = fullSet() ? 300 : 12;
+    if (const char* asked = std::getenv("SUPPLE_RANDOM_ROWS")) {
+        char* end = nullptr;
+        seed = std::strtoull(asked, &end, 10);
+        count = *end == ':' ? std::strtoull(end + 1, nullptr, 10) : 1;
+    }
+    for (std::uint64_t i = 0; i < count; ++i) run(seed + i);
+}

@@ -79,32 +79,12 @@ Result<Alone> alone(const model::Session& s, const Part& part) {
     model::EditTxn view(s, s.version);
     const model::Item& own = *s.items.find(part.item);
     std::set<Id> others;
-    const auto frames = [&](const model::Item& item) {
-        const model::ItemSpan span = model::itemSpan(s, item);
-        const double rate = s.project->sampleRate;
-        return std::pair{time::samplesAt(span.startSec, rate), time::samplesAt(span.endSec, rate)};
-    };
-    const auto [start, end] = frames(own);
-    for (const auto& e : s.items) {
-        if (e.value->track != own.track || e.id == part.item) continue;
-        others.insert(e.id);
-        // An item that fades where it meets another isn't heard to go on there, and neither is the
-        // print, which has no fades: these are given to the other one.
-        const auto [from, to] = frames(*e.value);
-        const bool before = to == start && own.fadeIn.length > 0;
-        const bool after = from == end && own.fadeOut.length > 0;
-        if (before || after)
-            view.modify<model::Item>(e.id, [&](model::Item& x) {
-                if (before) x.fadeOut = own.fadeIn;
-                if (after) x.fadeIn = own.fadeOut;
-            });
-    }
+    for (const auto& e : s.items)
+        if (e.value->track == own.track && e.id != part.item) others.insert(e.id);
     view.modify<model::Item>(part.item, [&](model::Item& x) {
         x.activeTake = part.take;
         x.mute = false;
         x.gainDb = 0;
-        x.fadeIn.length = 0;
-        x.fadeOut.length = 0;
     });
     auto session = view.commit();
     if (!session) return std::move(session).error();
@@ -145,6 +125,7 @@ Result<std::vector<Warned>> print(const model::Session& s, const Part& part, New
     auto view = alone(s, part);
     if (!view) return std::move(view).error();
     settings.leftOut = std::move(view->leftOut);
+    settings.unfaded = {part.item};
     const model::Item& it = *s.items.find(part.item);
     const model::ItemSpan span = model::itemSpan(s, it);
     settings.applyMasterPlayrate = false;

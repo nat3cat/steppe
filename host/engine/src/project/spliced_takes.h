@@ -18,6 +18,11 @@
 
 namespace supple::engine::detail {
 
+// The frame of its audio, at the speed it is played at, with which a take begins in an item that
+// starts at `startSec`. An item's start is moved to a frame of the song, and its audio with it: so
+// the parts of an item that was split go on from each other to the frame, wherever it lies.
+std::int64_t firstFrame(const model::Take& take, double startSec, double rate);
+
 class SplicedTakes {
   public:
     SplicedTakes(const model::Session& session, const model::TakeOwners& owners, double rate);
@@ -62,6 +67,7 @@ class SplicedTakes {
 
     struct Meetings {
         Meeting start, end, first, pass;  // Seams'
+        bool fadesOut = false;
     };
     // `frames` of the resampled audio are all of the file, `step` of the file's for one of them.
     Meetings of(model::Id take, std::int64_t frames, double step) const;
@@ -72,15 +78,27 @@ class SplicedTakes {
         std::int64_t offset = 0, length = 0;  // frames of the audio
         double start = 0, lasts = 0;          // the same in frames of the file
         Piece loop{};                         // no frames: it doesn't
+        double all = 0;                       // where the file ends
         double step = 1;
-        bool goesOn = false;  // the next item begins at the very frame that comes after it
+        double drift = 0;  // Piece's
+        // The next item begins at the very frame that comes after it, or none does and its last
+        // pass goes on like those before it.
+        bool goesOn = false;
+        bool fadesOut = false;
 
         std::int64_t pieces() const;
         Piece at(std::int64_t n) const;
+        // What the first and the last pass of its loop hear where no item is: before it (n < 0), or
+        // after it. Only those of a short one hear anything on both sides, for whole passes do;
+        // else it is silent before the first one, and after one that comes to its end.
+        std::optional<Piece> beyond(std::int64_t n) const;
         double begins() const;  // `start` as a place in the loop
     };
     // By an item's take, that is.
     Played played(model::Id take, const Piece& whole, double step) const;
+    // Whether each of a clip's periods is all of the audio, as a pass of the item that loops it.
+    static bool playsAll(const model::Session& session, const model::Clip& clip,
+                         const model::Take& take);
     // The same of one period of a clip.
     static Played playedOnce(const model::Session& session, const model::Clip& clip,
                              const model::Take& take, const Piece& whole, double step, double rate);

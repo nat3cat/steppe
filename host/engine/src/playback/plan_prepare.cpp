@@ -19,6 +19,7 @@
 #include "commands/param_ref.h"
 #include "midi/track_midi.h"
 #include "project/media_files.h"
+#include "project/spliced_takes.h"
 #include "rack/rack_latency.h"
 #include "supple/clap/semantic_params.h"
 #include "supple/engine/plugin_layout.h"
@@ -917,18 +918,21 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
             // The item's source offset is in source seconds; the variant is
             // read one frame per timeline sample, so `speed()` source seconds
             // pass per timeline second.
-            c.offset = data.itemLocal
-                           ? data.first
-                           : time::samplesAt(take->startOffset, p.rate / variant.speed());
+            c.offset =
+                data.itemLocal ? data.first : detail::firstFrame(*take, span.startSec, p.rate);
             c.loop = it.loop && !data.itemLocal;  // else the passes are in it
             c.seams = data.seams;
+            c.end = data.end;
             if (const auto speed = recordedSpeed(s, *take)) {
                 p.recordedSpeeds.push_back(*speed);
                 if (p.rateEnabled && !p.rateGlides && !p.syncRate && !p.rateEnvelope.active() &&
                     undone(*speed, p.masterPlayrate.rate)) {
                     p.readsRecorded = true;
-                    c.recorded = {data.recorded, take->startOffset * p.rate,
-                                  1 / p.masterPlayrate.rate};
+                    const double once = 1 / p.masterPlayrate.rate;
+                    const double late =
+                        static_cast<double>(time::samplesAt(span.startSec, p.rate)) -
+                        span.startSec * p.rate;  // as detail::firstFrame
+                    c.recorded = {data.recorded, take->startOffset * p.rate + late * once, once};
                 }
             }
             c.mode = take->channelMode;

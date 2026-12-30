@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "disk/source_audio.h"
+#include "project/spliced_takes.h"
 #include "supple/engine/app.h"
 #include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
@@ -70,13 +71,13 @@ bool stillCurrent(const PreparedSources& prepared, const model::Session& s, cons
 class HeardAudio {
   public:
     HeardAudio(const detail::SourceAudio& audio, const model::Take& take, bool loop,
-               std::int64_t offset)
+               std::int64_t offset, std::int64_t end)
         : audio_(audio),
           reading_(audio.stream() ? audio.stream()->reader().get() : nullptr),
           mode_(take.channelMode),
           loop_(loop),
           offset_(offset),
-          frames_(audio.frames()) {}
+          frames_(std::min(audio.frames(), end)) {}
 
     float at(std::int64_t frame, std::size_t channel) const {
         auto place = offset_ + frame;
@@ -154,13 +155,12 @@ Result<double> priorZeroCrossing(EngineApp& app, const model::Session& s, const 
     if (source.data->empty()) return cursor;
 
     const double rate = prepared->sampleRate;
-    const MediaVariant variant = variantOf(*take);
     const auto start = time::samplesAt(span.startSec, rate);
     const auto end = time::samplesAt(span.endSec, rate);
-    const auto offset = source.itemLocal
-                            ? source.first
-                            : time::samplesAt(take->startOffset, rate / variant.speed());
-    const HeardAudio heard(*source.data, *take, item.loop && !source.itemLocal, offset - start);
+    const auto offset =
+        source.itemLocal ? source.first : detail::firstFrame(*take, span.startSec, rate);
+    const HeardAudio heard(*source.data, *take, item.loop && !source.itemLocal, offset - start,
+                           source.end);
     const auto first =
         std::max(start + 1, static_cast<std::int64_t>(std::ceil((cursor - .1) * rate)));
     const auto last = std::min(end - 1, static_cast<std::int64_t>(std::floor(cursor * rate)));

@@ -14,6 +14,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <utility>
@@ -713,7 +714,13 @@ class ClipLayer {
         auto p = piece(now, position);
         if (!p) return std::move(p).error();
         const double startSec = double(clock_.start() + from) / rate;
-        model::placeItemSeconds(now, p->item, startSec, double(clock_.start() + end) / rate);
+        double endSec = double(clock_.start() + end) / rate;
+        if (phase + (end - from) == samples_.period) {
+            // By less than a frame, where the period really ends: from there its audio goes back.
+            const double period = startSec + clip_.length - double(phase) / rate;
+            if (time::samplesAt(period, rate) == clock_.start() + end) endSec = period;
+        }
+        model::placeItemSeconds(now, p->item, startSec, endSec);
         p->phase = double(phase) / rate;
         p->span = double(end - from) / rate;
         p->envelopePos = [map = clock_.map(), startSec, position, at = p->phase](double seconds) {
@@ -889,7 +896,9 @@ class TrackLayer {
         done_.tracks.push_back(in_.track.str());
         ControlTrail trail(app_, in_);
         TakeControls own;
+        const auto rounds = roundsOf(app_.view());
         SUPPLE_TRY(clearArrangement());
+        keepRounds(rounds);
         trail.cleared();
         bool laidAudio = false;
         for (std::size_t i = 0; i < stretches_.size(); ++i) {
@@ -943,6 +952,61 @@ class TrackLayer {
             return x.to;
         const std::int64_t phase = positiveMod(played, samples.period);
         return samples.fadingOut(phase) ? x.to + (samples.period - phase) : x.to;
+    }
+
+    // An item of the track that is stretched as a part of a round (SplicedTakes::goesRound): where
+    // it lies, and where in the round it begins.
+    struct Round {
+        model::ItemSpan span;
+        model::Take take;
+        double from = 0;
+        bool whole = false;  // each pass of it is the same (SplicedTakes::loops)
+    };
+    std::map<Id, Round> roundsOf(const model::Session& s) const {
+        std::map<Id, Round> out;
+        std::optional<model::TakeOwners> owners;
+        std::optional<detail::SplicedTakes> spliced;
+        for (const auto& e : s.items) {
+            if (e.value->track != in_.track || !e.value->activeTake) continue;
+            const Id take = *e.value->activeTake;
+            if (!spliced) spliced.emplace(s, owners.emplace(s), in_.clock.rate());
+            if (const auto from = spliced->goesRound(take))
+                out[e.id] = {model::itemSpan(s, *e.value), *s.takes.find(take), *from,
+                             spliced->loops(take)};
+        }
+        return out;
+    }
+    // Copies of a loop, one after the other, are stretched as one that goes round. What is left of
+    // such a row goes on doing so by itself, from where in it it was: it sounds as before.
+    void keepRounds(const std::map<Id, Round>& before) {
+        if (before.empty()) return;
+        const model::Session s = app_.view();
+        const auto now = roundsOf(s);
+        for (const auto& e : s.items) {
+            if (e.value->track != in_.track || !e.value->activeTake) continue;
+            const model::Take& take = *s.takes.find(*e.value->activeTake);
+            const auto is = now.find(e.id);
+            if (is != now.end() && is->second.from != take.startOffset) continue;  // by a row
+            const model::ItemSpan at = model::itemSpan(s, *e.value);
+            const auto was = std::ranges::find_if(before, [&](const auto& entry) {
+                const Round& round = entry.second;
+                return round.take.source == take.source && model::sameSpeed(round.take, take) &&
+                       at.startSec > round.span.startSec - 1e-6 &&
+                       at.endSec < round.span.endSec + 1e-6;
+            });
+            if (was == before.end()) continue;
+            const Round& round = was->second;
+            const double loop = model::sourceSeconds(s, take), own = take.startOffset,
+                         ends = own + (at.endSec - at.startSec) * take.playrate,
+                         from = round.from + (at.startSec - round.span.startSec) * take.playrate;
+            const bool moved = !round.whole && std::abs(from - own) > 1e-9;
+            if (is != now.end() && !moved) continue;
+            if (!e.value->loop && ends > loop + 1e-6) continue;  // silent where its audio is over
+            app_.txn().modify<model::Item>(e.id, [](model::Item& x) { x.loop = true; });
+            if (moved)
+                app_.txn().modify<model::Take>(*e.value->activeTake,
+                                               [&](model::Take& x) { x.startOffset = from; });
+        }
     }
 
     // Each run of stretches away from the arrangement clears it, under a

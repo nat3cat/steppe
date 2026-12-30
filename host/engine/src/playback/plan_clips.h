@@ -189,7 +189,8 @@ struct Clip {
     std::shared_ptr<const SourceAudio> data;
     std::int64_t start = 0, length = 0;  // samples on the track's timeline (PDC-shifted)
     std::int64_t deviceShift = 0;
-    std::int64_t offset = 0;  // source frame at the item start
+    std::int64_t offset = 0;       // source frame at the item start
+    std::int64_t end = INT64_MAX;  // from which source frame on it is silent (PreparedSource)
     bool loop = false;
     // The clip launcher's cut of the arrangement on the playrate path, song
     // samples, set by launchAudio each block: a switch away's crossfade end,
@@ -214,6 +215,10 @@ struct Clip {
             frame = (frame % frames + frames) % frames;
             until = k + frames - frame;
         }
+        if (end != INT64_MAX) {
+            if (frame >= end) return {nullptr, frames, INT64_MAX};
+            until = std::min(until, end - offset);
+        }
         if (!seams) return {nullptr, frame, until};
         if (const auto edge = heardAtEdge(seams->start.get(), seams->end.get(), length, k))
             return *edge;
@@ -222,7 +227,7 @@ struct Clip {
             // It ends in the file's end there, unless it is heard no more by then or has ended
             // before, where it doesn't matter how it would have gone on.
             const bool first = k <= frame;
-            const bool last = k - frame + frames == length && level.fadeOut == 0;
+            const bool last = k - frame + frames == length && !seams->fadesOut;
             if (auto pass = heardInPass(*seams, frames, frame, k, first, last)) {
                 if (seams->end) pass->until = std::min(pass->until, until);
                 return *pass;
@@ -285,8 +290,7 @@ struct ClipPlayer {
         if (!loopOn) return plain;
         const std::int64_t in = loopsWhole ? plain.frame : phase % loopFrames;
         const bool first = phase <= in && !(loopGoesOn && began);
-        const bool last =
-            phase - in + loopFrames == periodFrames && !loopGoesOn && audio.level.fadeOut == 0;
+        const bool last = phase - in + loopFrames == periodFrames && !loopGoesOn && !seams.fadesOut;
         return heardInPass(seams, loopFrames, in, phase, first, last).value_or(plain);
     }
     // launch.commit lays it one item per period (clipLaysAsOneItem false): going out at a switch

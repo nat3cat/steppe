@@ -36,6 +36,9 @@ struct Seams {
     std::shared_ptr<const Seam> first;
     // Of its loop. One that is all of a pass is played in the first and the last one as well.
     std::shared_ptr<const Seam> pass;
+    // It is silent by its end. A last pass that ends there then goes on like the ones before it, as
+    // that of a clip did which was left there.
+    bool fadesOut = false;
 };
 
 // Where a frame is, and up to where the ones after it come after it there too.
@@ -57,7 +60,15 @@ std::optional<Heard> heardInPass(const Seams& seams, std::int64_t length, std::i
 struct Piece {
     std::int64_t from = 0, count = 0;
     double start = 0, end = 0;
+    // A pass of a short loop comes closer to its end with each frame (driftOf), and so does a part
+    // of one, which may begin somewhere in it: `lead` frames of the file ahead of its own.
+    double lead = 0, drift = 0;
+    // How many frames of its pass are before it. That one came closer to its end over all of it.
+    std::int64_t in = 0;
 };
+// By how much of the file's frames each of a loop's comes closer or further, if it is so short that
+// a pass of it is made as a whole. Else none does but the last ones.
+double driftOf(const Piece& loop, double step);
 // The piece `n` places after the seam (0: the first after it, -1: the last before it), or nothing.
 using Pieces = std::function<std::optional<Piece>(std::int64_t n)>;
 
@@ -69,8 +80,10 @@ struct Meeting {
     std::size_t last = 0, next = 0;
     std::int64_t end = 0, start = 0;
 
+    bool parts = false;  // it says how one piece sounds, too
+
     // Whether anything is heard otherwise there.
-    explicit operator bool() const { return pieces.size() > 1; }
+    explicit operator bool() const { return pieces.size() > (parts ? 0 : 1); }
     std::string name() const;  // the same for the same
 };
 // How many frames at the end of a piece of `count` may sound otherwise for what comes after it.

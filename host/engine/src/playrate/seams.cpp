@@ -25,11 +25,39 @@ std::int64_t reachOf(double step) {
 
 // How much of a piece may sound otherwise at one of its ends.
 std::int64_t mostOf(double step) { return reachOf(step) + kSettle; }
-// A shorter one is made as a whole and makes up for its rest all over.
+// A shorter one is made as a whole, and if it is a pass of a loop makes up for its rest all over.
 bool isShort(const Piece& piece, double step) { return piece.count < 2 * mostOf(step); }
 
-bool goesOn(const Piece& a, const Piece& b) { return a.from + a.count == b.from; }
-Piece joined(const Piece& a, const Piece& b) { return {a.from, a.count + b.count, a.start, b.end}; }
+// How far its frames have come closer by its end.
+double driftedBy(const Piece& piece) {
+    return piece.lead + piece.drift * static_cast<double>(piece.count);
+}
+bool goesOn(const Piece& a, const Piece& b) {
+    return a.from + a.count == b.from && a.drift == b.drift &&
+           std::abs(driftedBy(a) - b.lead) < 1e-9;
+}
+Piece joined(const Piece& a, const Piece& b) {
+    return {a.from, a.count + b.count, a.start, b.end, a.lead, a.drift, a.in};
+}
+
+// From the end of `a` to the start of `b`, in whole frames of the file.
+std::int64_t backFrom(const Piece& a, const Piece& b, double step) {
+    // Where the audio of one ends and that of the other begins, if their frames do about there: the
+    // ones of a long row of passes are further away the longer it is.
+    const auto about = [&](double audio, double frames) {
+        return std::abs(audio - frames) <= kMostRest * step ? audio : frames;
+    };
+    const double end = about(a.end, static_cast<double>(a.from + a.count) * step + driftedBy(a));
+    const double start = about(b.start, static_cast<double>(b.from) * step + b.lead);
+    // (One half way between two frames, as a period of 44.1 kHz audio often ends, goes the
+    // same way whether an item says it or a clip, which differ on the last digits.)
+    return static_cast<std::int64_t>(std::floor(end - start + .5 + 1e-4));
+}
+// How far `a` still is from there with its last frame.
+double offAt(const Piece& a, const Piece& b, std::int64_t back, double step) {
+    return static_cast<double>(back) + static_cast<double>(b.from - a.from - a.count) * step +
+           b.lead - driftedBy(a);
+}
 
 // The file as the pieces play it.
 class Spliced {
@@ -48,16 +76,12 @@ class Spliced {
         for (std::size_t i = 0; i < parts.size(); ++i) {
             Part& part = parts[i];
             part.first = static_cast<std::int64_t>(
-                std::ceil(static_cast<double>(part.piece.from) * step_ - 1e-6));
+                std::ceil(static_cast<double>(part.piece.from) * step_ + part.piece.lead - 1e-6));
             if (i + 1 == parts.size()) break;
             const Piece &a = part.piece, &b = parts[i + 1].piece;
             if (goesOn(a, b)) continue;
-            // (Where its frames end, and where its audio does.)
-            const double there = static_cast<double>(a.from + a.count) * step_;
-            const double end = std::abs(a.end - there) <= kMostRest * step_ ? a.end : there;
-            part.back = std::llround(end - b.start);
-            part.off = static_cast<double>(part.back) +
-                       static_cast<double>(b.from - a.from - a.count) * step_;
+            part.back = backFrom(a, b, step_);
+            part.off = offAt(a, b, part.back, step_);
         }
     }
     // `count` frames of the file from `first` on, as heard in part `at`: into scratch().
@@ -69,7 +93,7 @@ class Spliced {
             std::int64_t s = first + done;
             while (part > 0 && s < parts[part].first) s += parts[--part].back;
             const auto end = [&](std::size_t p) {
-                return p + 1 < parts.size() ? parts[p + 1].first + parts[p].back : INT64_MAX;
+                return p + 1 < parts.size() ? parts[p + 1].first + parts[p].back : INT64_MAX / 2;
             };
             while (s >= end(part)) s -= parts[part++].back;
             const auto run = static_cast<int>(std::min<std::int64_t>(count - done, end(part) - s));
@@ -124,12 +148,21 @@ std::int64_t heardOtherwise(std::int64_t count, double step) {
     return isShort({0, count, 0, 0}, step) ? count : mostOf(step);
 }
 
+double driftOf(const Piece& loop, double step) {
+    if (loop.count <= 0 || !isShort(loop, step)) return 0;
+    return offAt(loop, loop, backFrom(loop, loop, step), step) / static_cast<double>(loop.count);
+}
+
 std::string Meeting::name() const {
     std::string out = "seam-" + std::to_string(last) + "+" + std::to_string(end) + "-" +
                       std::to_string(next) + "+" + std::to_string(start);
     for (const Piece& piece : pieces)
         out += "|" + std::to_string(piece.from) + "+" + std::to_string(piece.count) + "@" +
-               json::formatDouble(piece.start) + "-" + json::formatDouble(piece.end);
+               json::formatDouble(piece.start) + "-" + json::formatDouble(piece.end) +
+               (piece.drift != 0
+                    ? "~" + json::formatDouble(piece.lead) + "+" + json::formatDouble(piece.drift)
+                    : "") +
+               (piece.in != 0 ? "/" + std::to_string(piece.in) : "");
     return out;
 }
 
@@ -194,14 +227,15 @@ Result<Seam> seamOf(const FrameInput& file, const dsp::WindowedResampler& resamp
                           std::int64_t to) -> Status {
         const Spliced::Part& p = spliced.parts[part];
         for (std::int64_t k = from; k < from + count; ++k) {
-            double position = resampler.position(p.piece.from + k);
-            if (isShort(p.piece, step)) {
-                position += p.off * static_cast<double>(k) / static_cast<double>(p.piece.count);
-            } else {
-                const double x = std::max(0., static_cast<double>(k - p.piece.count + kSettle) /
-                                                  static_cast<double>(kSettle));
-                position += p.off * x * x * (3 - 2 * x);
-            }
+            double position = resampler.position(p.piece.from + k) + p.piece.lead +
+                              p.piece.drift * static_cast<double>(k);
+            const std::int64_t settle = std::min(kSettle, p.piece.in + p.piece.count);
+            const double x = std::max(
+                0., static_cast<double>(k - p.piece.count + settle) / static_cast<double>(settle));
+            position += p.off * x * x * (3 - 2 * x);
+            // (What rings on around the file's own ends isn't heard elsewhere either.)
+            if (position < -1e-6 || position + step / 2 > static_cast<double>(file.frames) + 1e-6)
+                continue;
             SUPPLE_TRY(spliced.read(part, resampler.firstTap(position), resampler.taps()));
             for (std::size_t c = 0; c < file.channels; ++c)
                 seam.audio.channels[c][static_cast<std::size_t>(to + k - from)] =

@@ -397,7 +397,8 @@ the capture's start plus *f*, whatever the loop did.
   isn't copied.
 - **A clip becomes copies of its takes** at the phase in which it was heard: one looped item where the clip's
   period is its whole content, no note lasts past its end and it has no fades, and one item per period otherwise.
-  It is split where the loop wrapped. Items of a clip that is stretched as a loop loop as well, however short they are.
+  It is split where the loop wrapped. Items of a clip that is stretched as a loop loop as well, however short they are,
+  and so does what is left of [a row of copies](playrate.md#stretch) in the arrangement, which then sounds as before.
 - **Crossfades become fades**: a piece fades in over 5 ms, and the piece before it runs 5 ms on and fades out. A clip
   that [fades out in its next period](#what-a-track-plays) gets a piece of that.
   What a take's own instrument plays isn't heard past the end of its item, so there the piece before fades out
@@ -419,6 +420,15 @@ crossfades. These are the exceptions:
   period goes over into the next.
 - Under a playrate, the converter hears a clip's next period under the end of its fade-out. If a stop follows, no item
   is there: a difference of less than -80 dB.
+- Two switches within 5 ms of each other, or while what the first one left still goes out.
+- A crossfade in which an item of the arrangement begins, ends or fades: the switch's fade takes the place of its own.
+  One that is cut within 13 ms of another item of the same audio no longer hears that.
+- What is left of a stretched item without a loop that was longer than its audio, if it lay behind a copy of itself:
+  it is stretched in another phase.
+- A clip that plays once and is launched again just as it ends, if it is stretched or read by a playrate: its items meet
+  there, and it had not known that it would go on.
+- A clip whose speed the playrate undoes. Its item [plays the audio as it was
+  recorded](playrate.md#as-it-was-recorded).
 - A MIDI note already sounding when the capture began is struck again at its start.
 - Controllers are written to the tick. A value follows its parameter number, and a bank for a later program the program
   before it, on the ticks after it, because a sequence keeps what falls on one tick in an order of its own.
@@ -432,6 +442,7 @@ with its own instrument) an item without notes named "Controllers" holds them. O
 item of its own where only that pass needs them, and a pooled piece that needs them gets a copy of its MIDI. Where
 nothing changes nothing is written. A program that is already set, for example, isn't sent again.
 
-`host/engine/tests/launcher/test_clip_launcher.cpp` covers the layout, `test_launch_commit_controls.cpp` the
+`host/engine/tests/launcher/test_clip_launcher.cpp` covers the layout, `playback/test_random_rows.cpp` compares random
+clips and arrangements with what is laid of them, `test_launch_commit_controls.cpp` the
 controllers, `test_clip_player_rate_commit.cpp` and `test_clip_player_rate_fades.cpp` the equality with what was
 played.

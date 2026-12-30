@@ -591,7 +591,7 @@ void MediaCache::addSeams(PreparedSources& to, const detail::SplicedTakes& splic
         }
         const auto meetings = spliced.of(id, take.data->frames(), make->step());
         detail::Seams seams{(*make)(meetings.start), (*make)(meetings.end), (*make)(meetings.first),
-                            (*make)(meetings.pass)};
+                            (*make)(meetings.pass), meetings.fadesOut};
         if (make->failed()) return;
         if (seams.start || seams.end || seams.pass)
             take.seams = std::make_shared<const detail::Seams>(std::move(seams));
@@ -744,6 +744,8 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         const auto span = model::itemSpan(s, *it);
         key.push_back(span.endSec - span.startSec);
         key.push_back(it->loop);
+        if (it->loop && spliced.resampled(e.id))
+            key.push_back(time::samplesAt(it->fadeOut.length, rate) > 0);
         // What it meets, whose entries say the rest, and where in frames.
         const auto [before, after] = spliced.goesOver(e.id);
         if (spliced.resampled(e.id) && (before || after)) {
@@ -792,6 +794,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
             entry.push_back(clip.loop.start);
             entry.push_back(clip.loop.length);
             entry.push_back(detail::SplicedTakes::fadesAnywhere(clip, rate));
+            entry.push_back(time::samplesAt(clip.fadeOut.length, rate) > 0);
         }
         key.push_back(std::move(entry));
     }
@@ -1037,7 +1040,8 @@ Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, doubl
         SeamMaker make(*this, of.file, {}, rate, of.frames, of.sampleRate,
                        part.audio->held() != nullptr, cancelled);
         if (loops) {
-            const detail::Piece all{0, round, 0, static_cast<double>(of.frames)};
+            detail::Piece all{0, round, 0, static_cast<double>(of.frames)};
+            all.drift = detail::driftOf(all, make.step());
             part.seams.pass = make(
                 detail::meetingOf([&](std::int64_t) { return std::optional(all); }, make.step()));
             continue;
@@ -1605,6 +1609,14 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         for (const model::Id id : v.recorded)
             if (audio) out->takes[id].recorded = *audio;
     }
+    const auto endOf = [&](const Bundle::Play& play) -> std::int64_t {
+        const auto* item = ownerOf(s, owners, play.take);
+        if (!item || item->loop || !roundOf(play.take)) return INT64_MAX;
+        const model::Take& take = *s.takes.find(play.take);
+        const double from = model::itemSpan(s, *item).startSec,
+                     lasts = (model::sourceSeconds(s, take) - take.startOffset) / take.playrate;
+        return play.first + time::samplesAt(from + lasts, rate) - time::samplesAt(from, rate);
+    };
     for (std::size_t i = 0; i < bundles.size(); ++i) {
         if (stopped()) return preparationCancelled();
         Bundle& bundle = bundles[i];
@@ -1617,7 +1629,8 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
                         play.first,
                         bundle.inputs[play.input].error,
                         std::move(take.recorded),
-                        nullptr};
+                        nullptr,
+                        endOf(play)};
             else
                 take.error = audio.error();
         }

@@ -91,6 +91,8 @@ struct OfflineSettings {
     // Items that aren't heard. They still have their say in how others sound: what is stretched
     // with those, and what those go on from and to where they meet (docs/specs/playrate.md).
     std::set<model::Id> leftOut;
+    // Items whose fades aren't heard, though they sound as what fades does where they meet others.
+    std::set<model::Id> unfaded;
     // Render through the master with this track as the exclusive solo source.
     std::optional<model::Id> throughMaster;
     model::Tap tap = model::Tap::PostFader;

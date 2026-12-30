@@ -77,6 +77,9 @@ struct PreparedSource {
     std::shared_ptr<const detail::SourceAudio> recorded;
     // What is heard where `data` is resampled and goes on from another place of it; null: nothing.
     std::shared_ptr<const detail::Seams> seams;
+    // From this frame of `data` on nothing is heard of it: an item that doesn't loop has come to
+    // the end of its audio, which goes on there for the ones beside it.
+    std::int64_t end = INT64_MAX;
 };
 // Complete immutable source snapshot. Preparation never owns plug-in instances.
 struct PreparedSources {
