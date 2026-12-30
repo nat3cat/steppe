@@ -84,6 +84,12 @@ void convertTakeEnvelopes(model::EditTxn& t, const model::Session& s, model::Id 
 // clip cuts and the item plays on. Otherwise it lays one item per period, and the
 // launched player on a playrate plan reads each period as that item does.
 bool clipLaysAsOneItem(const model::Session& s, const model::Clip& clip, const model::Take& take);
+// Of an audio clip: a switch less than this many frames of the song before the end of a period lets
+// it play to that end first, at full weight. So it does what plays once and would end inside the
+// crossfade, and what hears the next period there: resampled audio, and all under a playrate. It
+// goes out in that period then, and a commit lays both. 0: it goes out at any switch.
+std::int64_t playsOutBefore(const model::Session& s, const model::Clip& clip,
+                            const model::Take& take, double rate);
 
 // The clip an item makes (clip.add {item}, scene.capture): its kind, length,
 // loop, takes (copied; a MIDI source with them unless `pooled`), gain, mute,

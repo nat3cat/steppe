@@ -31,6 +31,9 @@ struct Seam {
 struct Seams {
     // With the item before it and the one after it; a clip's with its own period. Null: none.
     std::shared_ptr<const Seam> start, end;
+    // What a clip has at the end of its first period instead, where that is so short that the
+    // frames before its end are all of it: nothing was heard before those.
+    std::shared_ptr<const Seam> first;
     // Of its loop. One that is all of a pass is played in the first and the last one as well.
     std::shared_ptr<const Seam> pass;
 };
@@ -70,6 +73,8 @@ struct Meeting {
     explicit operator bool() const { return pieces.size() > 1; }
     std::string name() const;  // the same for the same
 };
+// How many frames at the end of a piece of `count` may sound otherwise for what comes after it.
+std::int64_t heardOtherwise(std::int64_t count, double step);
 // `step`: frames of the file for one of the resampled audio.
 Meeting meetingOf(const Pieces& pieces, double step);
 // `file` is what `resampler` reads.

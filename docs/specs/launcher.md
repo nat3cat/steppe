@@ -115,7 +115,10 @@ own fades out in the same way, and begins at full weight: nothing sounded there 
 first attack. Going back to the arrangement starts [in the middle of it](midi.md#starting-in-the-middle): with the
 notes that began earlier and haven't ended, and with its controllers. A clip's own fade takes the place of the
 switch's fade: a clip with a fade-in starts at full weight under it, and a clip left just before its fade-out plays
-on to the end of its pass under that.
+on to the end of its pass under that. Where a clip is resampled, or a playrate that moves the pitch reads it, the last
+frames of a period [hear the next one](playrate.md#stretch). Left so close to a period's end that its crossfade would
+reach them, it plays on to that end and fades out over the first 5 ms of the next period. A clip that plays once and is
+left in its last 5 ms plays them (`outgoing`, `playsOutBefore`).
 
 **A plan that lacks the clip a track plays** (it was removed, its track frozen, or its audio no longer fits)
 puts the track back on the arrangement as it is adopted. Audio still fades out, from a copy of the player that
@@ -394,7 +397,8 @@ the capture's start plus *f*, whatever the loop did.
 - **A clip becomes copies of its takes** at the phase in which it was heard: one looped item where the clip's
   period is its whole content, no note lasts past its end and it has no fades, and one item per period otherwise.
   It is split where the loop wrapped. Items of a clip that is stretched as a loop loop as well, however short they are.
-- **Crossfades become fades**: a piece fades in over 5 ms, and the piece before it runs 5 ms on and fades out.
+- **Crossfades become fades**: a piece fades in over 5 ms, and the piece before it runs 5 ms on and fades out. A clip
+  that [fades out in its next period](#what-a-track-plays) gets a piece of that.
   What a take's own instrument plays isn't heard past the end of its item, so there the piece before fades out
   ahead of the switch, and the next begins without a fade. A clip's own fades take their place as they did while
   playing. A cut that falls inside a clip's own fade can't be written as an item's fade and is refused with
@@ -410,7 +414,10 @@ crossfades. These are the exceptions:
   The commit warns with `launch.commit.stretched` and names the tracks, as it does for [a stretched clip whose loop no
   item has](#what-a-track-plays). Rendering the capture itself is exact.
 - Under a playrate, audio within 128 song samples of the capture's two ends differs, because the converter
-  there read past the end.
+  there read past the end. So do the last or first frames of a resampled clip if the capture ends or begins where one
+  period goes over into the next.
+- Under a playrate, the converter hears a clip's next period under the end of its fade-out. If a stop follows, no item
+  is there: a difference of less than -80 dB.
 - A MIDI note already sounding when the capture began is struck again at its start.
 - Controllers are written to the tick. A value follows its parameter number, and a bank for a later program the program
   before it, on the ticks after it, because a sequence keeps what falls on one tick in an order of its own.

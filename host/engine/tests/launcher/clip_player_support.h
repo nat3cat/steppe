@@ -96,9 +96,9 @@ struct Project {
     }
     // A mono file whose frame k holds (k + 1) / 2^20: each frame says where
     // in the source it is.
-    fs::path ramp(const char* name, std::size_t frames) {
+    fs::path ramp(const char* name, std::size_t frames, double rate = 48000) {
         audio::AudioData a;
-        a.sampleRate = 48000;
+        a.sampleRate = rate;
         a.channels.assign(1, std::vector<float>(frames));
         for (std::size_t k = 0; k < frames; ++k) a.channels[0][k] = float(k + 1) / float(1 << 20);
         const auto path = root / name;

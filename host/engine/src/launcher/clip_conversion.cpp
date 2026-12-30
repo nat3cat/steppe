@@ -8,6 +8,10 @@
 #include "commands/command_validation.h"
 #include "launcher/clip_context.h"
 #include "launcher/clip_controls.h"
+#include "launcher/clip_launch.h"
+#include "playrate/playrate_dsp.h"
+#include "project/spliced_takes.h"
+#include "supple/engine/media_cache.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/clip_window.h"
 #include "supple/model/context.h"
@@ -80,6 +84,27 @@ bool clipLaysAsOneItem(const model::Session& s, const model::Clip& clip, const m
            std::abs(P - content) <= 1e-9 * std::max(1.0, P) &&
            (!clip.loop.on || model::clipWindow(s, clip, take).begins) &&
            periodsMeetCleanly(s, clip, take);
+}
+
+std::int64_t playsOutBefore(const model::Session& s, const model::Clip& clip,
+                            const model::Take& take, double rate) {
+    const std::int64_t fade =
+        std::max<std::int64_t>(1, time::samplesAt(detail::kLaunchFadeSeconds, rate));
+    const auto fades = [&](const model::Fade& f) { return time::samplesAt(f.length, rate) > 0; };
+    if (fades(clip.fadeOut)) return 0;  // which ends it
+    if (clip.mode == model::ClipMode::Once) return fade;
+    // One laid as one item goes on by itself, and so does what is stretched for the clip.
+    if (clipLaysAsOneItem(s, clip, take) || model::activeWarp(take) ||
+        (variantOf(take).stretch() && !detail::SplicedTakes::loops(s, clip, rate)))
+        return 0;
+    const auto hears = detail::SplicedTakes::hearsNextPeriod(s, clip, rate);
+    const bool rated = s.project->playrate.rate != 1 || model::activePlayrateEnvelope(s);
+    if (!hears &&
+        (!rated || (!fades(clip.fadeIn) && detail::SplicedTakes::goesOnByItsLoop(s, clip, rate))))
+        return 0;
+    // (One that would have faded out just on the end goes on as well: an item of it would hear its
+    // loop there.)
+    return fade + std::max<std::int64_t>(1, hears.value_or(0)) + (rated ? detail::kTapeReach : 0);
 }
 
 FxEnvelopeMap fxEnvelopesToClip(const model::Session& s, model::ClipKind kind, double startBeat,

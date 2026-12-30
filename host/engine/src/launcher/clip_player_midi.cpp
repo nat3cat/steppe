@@ -568,7 +568,7 @@ ClipChainInput clipChainInput(const Node& n, int player) SUPPLE_RT {
         // on through the switch's crossfade, as launchAudio's does, and on
         // the playrate path nothing past its end.
         if (pl.midi) return in;
-        until = current ? outgoingEnd(n, player, L.anchorSample, a.anchorSample)
+        until = current ? outgoing(n, player, L.anchorSample, a.anchorSample).end
                         : a.anchorSample + n.launchFadeFrames;
         hold = a.anchorSample;
     }
@@ -578,7 +578,7 @@ ClipChainInput clipChainInput(const Node& n, int player) SUPPLE_RT {
                 L.fadeAnchorSample,
                 L.fadeAnchorBeat,
                 false,
-                outgoingEnd(n, player, L.fadeAnchorSample, L.fadeStart),
+                outgoing(n, player, L.fadeAnchorSample, L.fadeStart).end,
                 L.fadeStart};
     return in;
 }
@@ -588,7 +588,7 @@ bool clipChainHeard(const Node& n, int player, double clock) SUPPLE_RT {
     if (player < 0) return false;
     if (L.plays(player)) return true;
     return L.fadesOut(player) &&
-           clock < double(outgoingEnd(n, player, L.fadeAnchorSample, L.fadeStart));
+           clock < double(outgoing(n, player, L.fadeAnchorSample, L.fadeStart).end);
 }
 
 double launchWeight(const Node& n, int player, double clock) SUPPLE_RT {
@@ -602,13 +602,7 @@ double launchWeight(const Node& n, int player, double clock) SUPPLE_RT {
     // Coming in with a fade-in, or going out inside its fade-out, the clip's
     // own fade stands in for the switch's.
     if (L.plays(player)) w += incomingStandsIn(n) ? 1.0 : x;
-    if (L.fadesOut(player)) {
-        const std::int64_t end = outgoingEnd(n, player, L.fadeAnchorSample, L.fadeStart);
-        if (end != L.fadeStart + F)
-            w += clock < double(end) ? 1.0 : 0.0;
-        else if (fading)
-            w += 1.0 - x;
-    }
+    if (L.fadesOut(player)) w += outgoing(n, player, L.fadeAnchorSample, L.fadeStart).weight(clock);
     return w;
 }
 

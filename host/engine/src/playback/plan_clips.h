@@ -219,7 +219,10 @@ struct Clip {
             return *edge;
         if (seams->end) until = std::min(until, length - seams->end->before);
         if (loop && seams->pass) {
-            const bool first = k <= frame, last = k - frame + frames >= length;
+            // It ends in the file's end there, unless it is heard no more by then or has ended
+            // before, where it doesn't matter how it would have gone on.
+            const bool first = k <= frame;
+            const bool last = k - frame + frames == length && level.fadeOut == 0;
             if (auto pass = heardInPass(*seams, frames, frame, k, first, last)) {
                 if (seams->end) pass->until = std::min(pass->until, until);
                 return *pass;
@@ -270,29 +273,30 @@ struct ClipPlayer {
         return frame < 0 ? frame + loopFrames : frame;
     }
     // The same as Clip::heardAt tells it, a frame at a time. `began`: the clip was played before
-    // this period, whose start then has a seam. `ends`: nothing comes after the period, and it may
-    // be played beyond its end.
-    Heard heardAt(std::int64_t phase, bool began, bool ends = false) const SUPPLE_RT {
+    // this period, whose start then has a seam.
+    Heard heardAt(std::int64_t phase, bool began) const SUPPLE_RT {
         const Heard plain{nullptr, frameAt(phase), phase + 1};
         if (!audio.seams) return plain;
-        ends = ends || once;
         const Seams& seams = *audio.seams;
-        // (A period that is a short loop is the same each time.)
-        const bool starts = !once && (began || (seams.start && seams.start->after == periodFrames));
-        if (const auto edge = heardAtEdge(starts ? seams.start.get() : nullptr,
-                                          ends ? nullptr : seams.end.get(), periodFrames, phase))
+        const auto& end = !began && seams.first ? seams.first : seams.end;
+        if (const auto edge =
+                heardAtEdge(began ? seams.start.get() : nullptr, end.get(), periodFrames, phase))
             return *edge;
         if (!loopOn) return plain;
-        // A loop that the period holds a number of times goes on into the next one.
         const std::int64_t in = loopsWhole ? plain.frame : phase % loopFrames;
-        const bool on = !ends && !seams.end;
-        const bool first = phase <= in && !(on && began);
-        const bool last = phase - in + loopFrames >= periodFrames && !on;
+        const bool first = phase <= in && !(loopGoesOn && began);
+        const bool last =
+            phase - in + loopFrames == periodFrames && !loopGoesOn && audio.level.fadeOut == 0;
         return heardInPass(seams, loopFrames, in, phase, first, last).value_or(plain);
     }
     // launch.commit lays it one item per period (clipLaysAsOneItem false): going out at a switch
     // it plays on in the period it was in, as the last of them does.
     bool periodItems = false;
+    // Its period holds the loop a number of times, and the loop goes on into the next one.
+    bool loopGoesOn = false;
+    // A switch less than this many frames before the end of a period lets it play to that end, and
+    // go out from there on (outgoing). 0: it goes out at the switch.
+    std::int64_t playsOut = 0;
     // MIDI: the period in beats and its events, sorted by beat (offs first at
     // a beat), every pass of the loop window already laid out.
     double periodBeats = 0;

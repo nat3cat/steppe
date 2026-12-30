@@ -590,7 +590,8 @@ void MediaCache::addSeams(PreparedSources& to, const detail::SplicedTakes& splic
                          take.data->held() != nullptr, cancelled);
         }
         const auto meetings = spliced.of(id, take.data->frames(), make->step());
-        detail::Seams seams{(*make)(meetings.start), (*make)(meetings.end), (*make)(meetings.pass)};
+        detail::Seams seams{(*make)(meetings.start), (*make)(meetings.end), (*make)(meetings.first),
+                            (*make)(meetings.pass)};
         if (make->failed()) return;
         if (seams.start || seams.end || seams.pass)
             take.seams = std::make_shared<const detail::Seams>(std::move(seams));

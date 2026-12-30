@@ -454,6 +454,7 @@ void dumpClip(Dump& d, std::string_view a, const Clip& c) {
     };
     d.put(a, "start seam", width(c.seams->start));
     d.put(a, "end seam", width(c.seams->end));
+    d.put(a, "first period's seam", width(c.seams->first));
     d.put(a, "pass seam", width(c.seams->pass));
 }
 

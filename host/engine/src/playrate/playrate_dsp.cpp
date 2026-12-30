@@ -88,7 +88,7 @@ std::size_t PlayrateClock::crossing(std::span<const double> boundaries, double t
 }
 
 namespace {
-constexpr int kTaps = 256, kPhases = 1024, kBanks = 13;
+constexpr int kTaps = 2 * kTapeReach, kPhases = 1024, kBanks = 13;
 constexpr int kLeft = kTaps / 2 - 1;
 constexpr std::size_t kWindow = kTaps + kRateQuantum * 4;
 // Under a frame a quantum: reads stay within kWindow and 257 stretch frames.

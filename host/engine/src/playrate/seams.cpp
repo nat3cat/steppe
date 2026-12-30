@@ -120,6 +120,10 @@ class Spliced {
 
 }  // namespace
 
+std::int64_t heardOtherwise(std::int64_t count, double step) {
+    return isShort({0, count, 0, 0}, step) ? count : mostOf(step);
+}
+
 std::string Meeting::name() const {
     std::string out = "seam-" + std::to_string(last) + "+" + std::to_string(end) + "-" +
                       std::to_string(next) + "+" + std::to_string(start);
@@ -178,7 +182,7 @@ Result<Seam> seamOf(const FrameInput& file, const dsp::WindowedResampler& resamp
     spliced.meet();
 
     const auto much = [&](std::size_t part, std::int64_t frames) {
-        return isShort(meeting.pieces[part], step) ? frames : std::min(frames, mostOf(step));
+        return std::min(frames, heardOtherwise(meeting.pieces[part].count, step));
     };
     Seam seam;
     seam.before = much(meeting.last, meeting.end);

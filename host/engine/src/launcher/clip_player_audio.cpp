@@ -23,7 +23,7 @@ namespace {
 // not jump to the period's start, as its committed piece reads on past the
 // period's end.
 std::int64_t heldPass(const ClipPlayer& pl, std::int64_t anchor, std::int64_t hold) SUPPLE_RT {
-    if (!pl.periodItems || hold == INT64_MAX) return INT64_MIN;
+    if (!pl.periodItems || pl.playsOut > 0 || hold == INT64_MAX) return INT64_MIN;
     // A clip with fades switched exactly on a pass's end has begun its next
     // pass: its committed piece is that pass's, the crossfade long, with its
     // own fade-in and the switch's fade-out.
@@ -43,27 +43,29 @@ bool incomingStandsIn(const Node& n) SUPPLE_RT {
     return !pl.midi && pl.audio.level.fadeIn > 0;
 }
 
-// The song sample where `player`, anchored at `anchor`, going out
-// at a switch on song sample `start`, ends. Where the switch's crossfade
-// would reach that pass's fade-out (P - Lout - F < phase < P, phase not 0: on
-// a pass's end it has begun the next pass) it plays on at weight 1, under its
-// own fade-out, to the pass's end and reads nothing after it; else the
-// switch's crossfade ends it. The region reaches F before the fade-out: a
-// switch quantized to the fade-out's start lands a sample either side of it
-// as the tempo rounds, and it must play its fade out either way, which no 5
-// ms fade on top of it could be committed as.
-std::int64_t outgoingEnd(const Node& n, int player, std::int64_t anchor,
-                         std::int64_t start) SUPPLE_RT {
-    const std::int64_t crossfade = start + n.launchFadeFrames;
+// It crossfades with what comes in, from the switch on, but for these, which it plays at full
+// weight to the end of its period:
+// - Its own fade-out, where the crossfade would reach it (P - Lout - F < phase < P). The region
+//   begins F before the fade-out: a switch quantized to the fade-out's start lands a sample either
+//   side of it as the tempo rounds, and it must play its fade out either way, which no 5 ms fade on
+//   top of it could be committed as.
+// - The rest of a clip that plays once, which the crossfade would outlast.
+// - What already hears the next period (ClipPlayer::playsOut): to go on otherwise than it said
+//   would be a step. It fades out in that period then.
+Outgoing outgoing(const Node& n, int player, std::int64_t anchor, std::int64_t start) SUPPLE_RT {
+    const std::int64_t F = n.launchFadeFrames;
+    const Outgoing crossfade{start + F, F};
     if (player < 0 || start == kFadeAtNext) return crossfade;
     const ClipPlayer& pl = n.players[static_cast<std::size_t>(player)];
-    if (pl.midi || pl.audio.level.fadeOut <= 0 || pl.periodFrames <= 0) return crossfade;
+    if (pl.midi || pl.periodFrames <= 0) return crossfade;
     const std::int64_t q = start - anchor;
-    if (q <= 0) return crossfade;
+    if (q <= 0 || (pl.once && q >= pl.periodFrames)) return crossfade;
     const std::int64_t phase = q - passOf(pl, q) * pl.periodFrames;
-    if (phase == 0 || phase + n.launchFadeFrames <= pl.periodFrames - pl.audio.level.fadeOut)
-        return crossfade;
-    return start + (pl.periodFrames - phase);
+    if (phase == 0) return crossfade;  // the next one has begun
+    const std::int64_t end = start + (pl.periodFrames - phase), fadeOut = pl.audio.level.fadeOut;
+    if (fadeOut > 0) return phase + F > pl.periodFrames - fadeOut ? Outgoing{end, 0} : crossfade;
+    if (end - start >= pl.playsOut) return crossfade;
+    return pl.once ? Outgoing{end, 0} : Outgoing{end + F, F};
 }
 
 namespace {
@@ -94,7 +96,7 @@ void playerFrame(const ClipPlayer& pl, std::int64_t anchor, bool unanchored, std
     const std::int64_t phase = held != INT64_MIN
                                    ? q - held * pl.periodFrames
                                    : (q % pl.periodFrames + pl.periodFrames) % pl.periodFrames;
-    const Heard heard = pl.heardAt(phase, q > phase || unanchored, held != INT64_MIN);
+    const Heard heard = pl.heardAt(phase, q > phase || unanchored);
     if (c.data->empty() || !sounds(c, heard)) return;
     float l = sampleOf(c, 0, heard, miss);
     float r = c.data->channels() > 1 ? sampleOf(c, 1, heard, miss) : l;
@@ -137,10 +139,9 @@ struct PlayerSource {
         const std::int64_t q = s - anchor;
         if ((q < 0 && (pl.once || !anywhere)) || (pl.once && q >= pl.periodFrames)) return 0;
         if (s >= until) return 0;
-        const bool ends = held != INT64_MIN && s >= hold;
-        const std::int64_t k = ends ? held : passOf(pl, q);
+        const std::int64_t k = held != INT64_MIN && s >= hold ? held : passOf(pl, q);
         const std::int64_t phase = q - k * pl.periodFrames;
-        const Heard heard = pl.heardAt(phase, k > 0 || anywhere, ends);
+        const Heard heard = pl.heardAt(phase, k > 0 || anywhere);
         if (!sounds(pl.audio, heard)) return 0;
         return sampleOf(pl.audio, std::min(channel, pl.audio.data->channels() - 1), heard, miss);
     }
@@ -441,6 +442,11 @@ void playerRate(const Plan& p, const Node& n, PlayerReader& reader, const ClipPl
         double w = weight(i);
         if (w == 0.0) continue;
         const std::int64_t device = pos + i + ahead - n.timelineShift;
+        // What the converter still hears of a clip that plays once is cut with it, as its item is.
+        if (!raw && pl.once &&
+            timeline.absolutePosition(device) - timeline.origin() >=
+                double(anchor + pl.periodFrames))
+            continue;
         if (fades) {
             // Its own fades at the frame's song position in its pass, as a
             // committed item's (rate_sources.cpp, playRateClip) from the
@@ -501,13 +507,10 @@ void launchAudio(Plan& p, Node& n, Stereo& into, std::int64_t pos, std::uint32_t
     const std::int64_t F = n.launchFadeFrames;
     const bool fading = L.fade != Fade::None && clock0 < double(L.fadeStart + F);
     const bool arrangement = L.kind == LaunchState::Kind::Arrangement;
-    // What goes out ends at the crossfade's end, or at its pass's end where
-    // its own fade-out stands in for the switch's.
     const bool leaving = L.fade == Fade::Player;
-    const std::int64_t outEnd =
-        leaving ? outgoingEnd(n, L.fadePlayer, L.fadeAnchorSample, L.fadeStart) : L.fadeStart + F;
-    const bool standsOut = leaving && outEnd != L.fadeStart + F;
-    const bool goingOut = leaving && clock0 < double(outEnd);
+    const Outgoing leaves =
+        leaving ? outgoing(n, L.fadePlayer, L.fadeAnchorSample, L.fadeStart) : Outgoing{};
+    const bool goingOut = leaving && clock0 < double(leaves.end);
     // The arrangement as the commit cuts it, on the playrate path: after a
     // switch away its items read nothing past the crossfade's end, and while
     // a switch back from a clip fades them in, nothing before it.
@@ -541,7 +544,8 @@ void launchAudio(Plan& p, Node& n, Stereo& into, std::int64_t pos, std::uint32_t
                           bool unanchored, auto&& weight, std::int64_t hold) SUPPLE_RT {
         if (p.rateEnabled)
             playerRate(p, n, n.launchReaders[reader], pl, anchor, unanchored, pos, 0, frames,
-                       weight, {into}, false, reader == 1 ? outEnd : INT64_MAX, hold,
+                       weight, {into}, false,
+                       reader == 1 ? (leaving ? leaves.end : L.fadeStart + F) : INT64_MAX, hold,
                        reader == 0 ? n.launch.switchAt : INT64_MIN,
                        switchCycle(n, *p.timelines[n.live ? 1 : 0]));
         else
@@ -561,23 +565,16 @@ void launchAudio(Plan& p, Node& n, Stereo& into, std::int64_t pos, std::uint32_t
                 play(pl, 0, L.anchorSample, L.unanchored, x, INT64_MAX);
         }
     }
-    const auto out = [&](std::uint32_t i) { return 1.0 - x(i); };
     if (goingOut) {
         const ClipPlayer& pl = n.players[static_cast<std::size_t>(L.fadePlayer)];
-        // Standing in: whole until its pass's end, nothing after.
-        const auto stand = [&](std::uint32_t i) {
-            const double clock = i == 0 ? clock0 : launchClock(p, n, pos + i);
-            return clock < double(outEnd) ? 1.0 : 0.0;
+        const auto weight = [&](std::uint32_t i) {
+            return leaves.weight(i == 0 ? clock0 : launchClock(p, n, pos + i));
         };
-        if (!pl.midi && pl.chain < 0) {
-            if (standsOut)
-                play(pl, 1, L.fadeAnchorSample, false, stand, L.fadeStart);
-            else
-                play(pl, 1, L.fadeAnchorSample, false, out, L.fadeStart);
-        }
+        if (!pl.midi && pl.chain < 0) play(pl, 1, L.fadeAnchorSample, false, weight, L.fadeStart);
     }
     if (fading && L.fade == Fade::Retiring) {
         const ClipPlayer& pl = n.retiring[static_cast<std::size_t>(L.fadePlayer)];
+        const auto out = [&](std::uint32_t i) { return 1.0 - x(i); };
         play(pl, 1, L.fadeAnchorSample, L.fadeUnanchored, out, INT64_MAX);
     }
 }

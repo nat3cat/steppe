@@ -36,10 +36,18 @@ inline bool foldInput(const LoopFold& fold, std::int64_t output, std::int64_t le
 // Whether the clip coming in starts on its own fade-in, which stands in for
 // the switch's.
 bool incomingStandsIn(const Node& n) SUPPLE_RT;
-// The song sample where `player`, anchored at `anchor`, going out at a
-// switch on song sample `start`, ends.
-std::int64_t outgoingEnd(const Node& n, int player, std::int64_t anchor,
-                         std::int64_t start) SUPPLE_RT;
+// How a player goes out at a switch: up to the song sample `end`, fading over the last `fade`
+// before it. Without a fade it plays its period to the end.
+struct Outgoing {
+    std::int64_t end = 0, fade = 0;
+    // Its share of the output at the song position `clock`.
+    double weight(double clock) const SUPPLE_RT {
+        if (fade <= 0) return clock < double(end) ? 1.0 : 0.0;
+        return 1.0 - std::clamp((clock - double(end - fade)) / double(fade), 0.0, 1.0);
+    }
+};
+// `player`, anchored at `anchor`, at a switch on song sample `start`.
+Outgoing outgoing(const Node& n, int player, std::int64_t anchor, std::int64_t start) SUPPLE_RT;
 
 // How many frames of quanta a stretched reading runs to reach the block that
 // reads it; from further behind it starts again there.

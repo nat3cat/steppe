@@ -272,6 +272,7 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
             pl.loopStartFrames = time::samplesAt(clip.loop.start, p.rate);
             pl.loopFrames = time::samplesAt(clip.loop.length, p.rate);
             pl.loopsWhole = take && model::clipWindow(s, clip, *take).begins;
+            if (take) pl.playsOut = playsOutBefore(s, clip, *take, p.rate);
             const auto found = prepared && clip.activeTake
                                    ? prepared->takes.find(*clip.activeTake)
                                    : std::map<Id, PreparedSource>::const_iterator{};
@@ -295,13 +296,19 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
                     if (found->second.itemLocal) {  // a period as it plays, its loops in it
                         c.offset = found->second.first;
                         pl.loopOn = pl.loopsWhole = false;
-                        if (!pl.once) pl.periodItems = false;  // it goes round without a seam
+                        if (!pl.once) {  // it goes round without a seam
+                            pl.periodItems = false;
+                            pl.playsOut = 0;
+                        }
                     } else if (!take->stretchMarkers.empty()) {
                         p.warnings.push_back(
                             id.str() + ": unsupported or invalid warp; scalar playback is active");
                     }
                     c.mode = take->channelMode;
                     c.level = levelOf(clip.gainDb, *take, clip.fadeIn, clip.fadeOut, p.rate);
+                    pl.loopGoesOn = pl.loopsWhole && pl.loopFrames > 0 && !clipFades(pl) &&
+                                    pl.periodFrames % pl.loopFrames == 0;
+                    if (pl.loopGoesOn) pl.periodItems = false;
                 }
             }
             if (pl.loopOn && pl.loopFrames <= 0) pl.loopOn = false;
@@ -455,11 +462,13 @@ void addRetiring(Plan& to, const Plan& from) {
             r.audio.offset = pl.audio.offset;
             r.audio.mode = pl.audio.mode;
             r.audio.level = pl.audio.level;
+            r.audio.seams = pl.audio.seams;
             r.periodFrames = pl.periodFrames;
             r.loopStartFrames = pl.loopStartFrames;
             r.loopFrames = pl.loopFrames;
             r.loopOn = pl.loopOn;
             r.loopsWhole = pl.loopsWhole;
+            r.loopGoesOn = pl.loopGoesOn;
             n.retiring.push_back(std::move(r));
         }
         // A node left without players has no launch buffers of its own.

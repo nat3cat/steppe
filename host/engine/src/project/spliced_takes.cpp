@@ -28,6 +28,24 @@ std::int64_t wholePass(const model::Session& s, const model::Take& take, double 
     return frames >= .5 && std::abs(frames - std::round(frames)) < 1e-4 ? std::llround(frames) : 0;
 }
 
+// The file of a take that is played at another speed than its own, and not stretched.
+const model::MediaSource* resampledFile(const model::Session& s, const model::Take& take,
+                                        double rate) {
+    const auto* media = take.source ? s.media.find(*take.source) : nullptr;
+    if (!media || !(media->sampleRate > 0) || model::activeWarp(take)) return nullptr;
+    const MediaVariant variant = variantOf(take);
+    return !variant.stretch() && rate / variant.speed() != media->sampleRate ? media : nullptr;
+}
+
+// How many there are of it as `take`, which isn't stretched, plays it.
+std::int64_t framesOf(const model::MediaSource& media, const model::Take& take, double rate) {
+    return std::llround(static_cast<double>(media.frames) *
+                        (rate / variantOf(take).speed() / media.sampleRate));
+}
+
+// Whether what fades has faded there for at least a frame.
+bool fades(const model::Fade& fade, double rate) { return time::samplesAt(fade.length, rate) > 0; }
+
 }  // namespace
 
 SplicedTakes::SplicedTakes(const model::Session& session, const model::TakeOwners& owners,
@@ -132,10 +150,7 @@ void SplicedTakes::findRounds() {
 
 bool SplicedTakes::resampled(model::Id id) const {
     const auto* take = s_.takes.find(id);
-    const auto* media = take && take->source ? s_.media.find(*take->source) : nullptr;
-    if (!media || !(media->sampleRate > 0) || model::activeWarp(*take)) return false;
-    const MediaVariant variant = variantOf(*take);
-    return !variant.stretch() && rate_ / variant.speed() != media->sampleRate;
+    return take && resampledFile(s_, *take, rate_);
 }
 
 bool SplicedTakes::stretched(model::Id id) const {
@@ -152,6 +167,19 @@ std::optional<double> SplicedTakes::goesRound(model::Id take) const {
 SplicedTakes::Joins SplicedTakes::joins(model::Id take) const {
     const auto found = joins_.find(take);
     return found == joins_.end() ? Joins{} : found->second;
+}
+
+SplicedTakes::Joins SplicedTakes::goesOver(model::Id take) const {
+    Joins out = joins(take);
+    const auto itemOf = [&](model::Id id) -> const model::Item& {
+        return *s_.items.find(*owners_.of(id));
+    };
+    const auto fade = [&](model::Id from, model::Id to) {
+        return fades(itemOf(from).fadeOut, rate_) || fades(itemOf(to).fadeIn, rate_);
+    };
+    if (out.before && fade(*out.before, take)) out.before.reset();
+    if (out.after && fade(take, *out.after)) out.after.reset();
+    return out;
 }
 
 std::int64_t SplicedTakes::Played::pieces() const {
@@ -212,6 +240,52 @@ SplicedTakes::Played SplicedTakes::played(model::Id id, const Piece& whole, doub
     return out;
 }
 
+SplicedTakes::Played SplicedTakes::playedOnce(const model::Session& s, const model::Clip& clip,
+                                              const model::Take& take, const Piece& whole,
+                                              double step, double rate) {
+    const double speed = variantOf(take).speed(), file = rate / speed * step;  // its frames
+    const model::ClipWindow window = model::clipWindow(s, clip, take);
+    Played plays;
+    plays.step = step;
+    plays.offset = time::samplesAt(take.startOffset, rate / speed);
+    plays.length = time::samplesAt(clip.length, rate);
+    plays.start = take.startOffset * file;
+    plays.lasts = clip.length * speed * file;
+    if (window.begins) {
+        plays.loop = whole;
+    } else if (window.looping) {
+        plays.offset += time::samplesAt(window.from, rate);
+        plays.start += window.from * speed * file;
+        plays.loop = {plays.offset, time::samplesAt(window.length, rate), plays.start,
+                      plays.start + window.length * speed * file};
+    }
+    return plays;
+}
+
+bool SplicedTakes::goesOnByItsLoop(const model::Session& s, const model::Clip& clip, double rate) {
+    const model::Take* take = clip.activeTake ? s.takes.find(*clip.activeTake) : nullptr;
+    const auto* media = take && take->source ? s.media.find(*take->source) : nullptr;
+    if (!media || !(media->sampleRate > 0) || !model::clipWindow(s, clip, *take).begins)
+        return false;
+    const std::int64_t pass =
+        variantOf(*take).stretch() ? wholePass(s, *take, rate) : framesOf(*media, *take, rate);
+    return pass > 0 && time::samplesAt(clip.length, rate) % pass == 0;
+}
+
+std::optional<std::int64_t> SplicedTakes::hearsNextPeriod(const model::Session& s,
+                                                          const model::Clip& clip, double rate) {
+    const model::Take* take = clip.activeTake ? s.takes.find(*clip.activeTake) : nullptr;
+    const auto* media = take ? resampledFile(s, *take, rate) : nullptr;
+    if (!media || clip.mode == model::ClipMode::Once || !(clip.length > 0)) return std::nullopt;
+    const Piece whole{0, framesOf(*media, *take, rate), 0, static_cast<double>(media->frames)};
+    const double step = 1 / (rate / variantOf(*take).speed() / media->sampleRate);
+    const Played plays = playedOnce(s, clip, *take, whole, step, rate);
+    if (whole.count <= 0 || plays.length <= 0) return std::nullopt;
+    if (fades(clip.fadeIn, rate) || fades(clip.fadeOut, rate)) return 0;
+    if (goesOnByItsLoop(s, clip, rate)) return std::nullopt;
+    return heardOtherwise(plays.at(plays.pieces() - 1).count, step);
+}
+
 SplicedTakes::Meetings SplicedTakes::of(model::Id id, std::int64_t frames, double step) const {
     Meetings out;
     const auto owner = owners_.of(id);
@@ -223,22 +297,21 @@ SplicedTakes::Meetings SplicedTakes::of(model::Id id, std::int64_t frames, doubl
         return meetingOf([&](std::int64_t) { return std::optional(piece); }, step);
     };
     if (const auto* item = s_.items.find(*owner)) {
-        const Played plays = played(id, whole, step);
-        if (item->loop && plays.pieces() > 1) out.pass = always(whole);
-        const auto& [before, after] = joins(id);
+        if (item->loop) out.pass = always(whole);
+        const auto& [before, after] = goesOver(id);
         // The pieces of the items that lie side by side, from the end of one of them on.
         const auto meet = [&](model::Id from) {
             const auto pieces = [&](std::int64_t n) -> std::optional<Piece> {
                 std::optional<model::Id> at = from;
                 if (n < 0) {
-                    for (; at; at = joins(*at).before) {
+                    for (; at; at = goesOver(*at).before) {
                         const Played part = played(*at, whole, step);
                         if (-n <= part.pieces()) return part.at(part.pieces() + n);
                         n += part.pieces();
                     }
                     return std::nullopt;
                 }
-                for (at = joins(from).after; at; at = joins(*at).after) {
+                for (at = goesOver(from).after; at; at = goesOver(*at).after) {
                     const Played part = played(*at, whole, step);
                     if (n < part.pieces()) return part.at(n);
                     n -= part.pieces();
@@ -253,31 +326,21 @@ SplicedTakes::Meetings SplicedTakes::of(model::Id id, std::int64_t frames, doubl
     }
     const auto* clip = s_.clips.find(*owner);
     if (!clip || !(clip->length > 0)) return out;
-    const double speed = variantOf(take).speed(), rate = rate_ / speed * step;
-    const model::ClipWindow window = model::clipWindow(s_, *clip, take);
-    Played plays;
-    plays.step = step;
-    plays.offset = time::samplesAt(take.startOffset, rate_ / speed);
-    plays.length = time::samplesAt(clip->length, rate_);
-    plays.start = take.startOffset * rate;
-    plays.lasts = clip->length * speed * rate;
-    if (window.begins) {
-        plays.loop = whole;
-    } else if (window.looping) {
-        plays.offset += time::samplesAt(window.from, rate_);
-        plays.start += window.from * speed * rate;
-        plays.loop = {plays.offset, time::samplesAt(window.length, rate_), plays.start,
-                      plays.start + window.length * speed * rate};
-        if (plays.loop.count <= 0) return out;
-    }
+    const Played plays = playedOnce(s_, *clip, take, whole, step, rate_);
+    if (clip->loop.on && plays.loop.count > 0) out.pass = always(plays.loop);
     const std::int64_t count = plays.pieces();
-    if (window.looping) out.pass = always(plays.loop);
-    if (clip->mode == model::ClipMode::Once || count <= 0) return out;
-    // (A loop that is played whole each time goes on into the next period.)
-    if (window.begins && plays.length % frames == 0) return out;
+    // (A loop that is played whole each time goes on into the next period, and what fades does
+    // not.)
+    if (clip->mode == model::ClipMode::Once || count <= 0 || fades(clip->fadeIn, rate_) ||
+        fades(clip->fadeOut, rate_) || goesOnByItsLoop(s_, *clip, rate_))
+        return out;
     out.end =
         meetingOf([&](std::int64_t n) { return std::optional(plays.at(modulo(n, count))); }, step);
     out.start = out.end;
+    if (count == 1 && heardOtherwise(plays.length, step) == plays.length)
+        out.first = meetingOf(
+            [&](std::int64_t n) { return n < -1 ? std::nullopt : std::optional(plays.at(0)); },
+            step);
     return out;
 }
 

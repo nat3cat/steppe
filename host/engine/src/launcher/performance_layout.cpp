@@ -309,6 +309,7 @@ class ClipLayer {
         single_ = clipLaysAsOneItem(s_, clip_, take_);
         content_ = model::contentLength(s_, take_);
         loopsContent_ = model::clipWindow(s_, clip_, take_).begins.has_value();
+        if (!midi_) playsOut_ = playsOutBefore(s_, clip_, take_, clock_.rate());
         if (midi_) follow_ = followed();
         if (!events_.empty()) {
             const midi::Sequence& written = s_.midi.find(*take_.source)->sequence;
@@ -561,13 +562,17 @@ class ClipLayer {
             return layAudio(from, to, phase, true, from == stretch().from, to == stretch().to);
         for (std::int64_t f = from; f < to; phase = 0) {
             const std::int64_t end = std::min(to, f + (samples_.period - phase));
-            const bool last = end == stretch().to;
-            SUPPLE_TRY(layAudio(f, end, phase, loopsContent_, f == stretch().from, last));
-            // Switched on its pass's end, a clip with fades has begun its next
-            // pass: the crossfade long, from its fade-in.
-            if (samples_.fades() && !once_ && edges_.fadeOut && last &&
-                phase + (end - f) == samples_.period)
-                SUPPLE_TRY(layAudio(end, end, 0, loopsContent_, false, true));
+            const bool switched = end == stretch().to && edges_.fadeOut;
+            // Switched just before its pass's end it plays on to it (playsOutBefore), and then, as
+            // one with fades that is switched on that end, it has begun its next pass: the
+            // crossfade long, from its fade-in.
+            const std::int64_t left = samples_.period - (phase + (end - f));
+            const bool plays = switched && left < playsOut_;
+            const std::int64_t until = plays ? end + left : end;
+            SUPPLE_TRY(layAudio(f, until, phase, loopsContent_, f == stretch().from,
+                                end == stretch().to && !plays));
+            if (!once_ && (plays || (switched && left == 0 && samples_.fades())))
+                SUPPLE_TRY(layAudio(until, until, 0, loopsContent_, false, true));
             f = end;
             if (once_) break;
         }
@@ -856,6 +861,7 @@ class ClipLayer {
     const std::string path_;
     static constexpr double kBeatSlack = 1e-9;
     bool single_ = false, loopsContent_ = false, mismatchGiven_ = false;
+    std::int64_t playsOut_ = 0;              // playsOutBefore
     double content_ = 0;                     // contentLength
     midi::Sequence controls_;                // of its take, without the notes
     std::vector<detail::ClipEvent> events_;  // of its period; none for a muted clip or audio

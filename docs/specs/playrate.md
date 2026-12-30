@@ -136,7 +136,7 @@ converted once at the plan's sample rate (`MediaCache`), in memory or [on the di
 - Preparing is deterministic, so offline and real time read the same buffer.
 - **Where what plays goes on from another place of the audio, it has no seam that the audio itself doesn't have there**:
   where a loop goes round, between two periods of a clip, and between items of the same audio and speed that meet. So an
-  item sounds the same before and after a split.
+  item sounds the same before and after a split. Where one of the two fades there, each ends as it would alone.
   - *Resampled*, a frame hears 32 frames of the file to either side, and more if it plays faster. Near such a place
     these are the ones that are played there, across as many short passes as it takes. The frames that differ from the
     variant's own are computed from the file and held beside it, and are read instead of them.

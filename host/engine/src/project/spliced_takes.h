@@ -40,9 +40,18 @@ class SplicedTakes {
     // Whether a clip that repeats does. An item that loops and is laid for some of it then sounds
     // as it.
     static bool loops(const model::Session& session, const model::Clip& clip, double rate);
+    // Whether a clip's period is all of its audio a whole number of times, by a loop that then goes
+    // on into the next one.
+    static bool goesOnByItsLoop(const model::Session& session, const model::Clip& clip,
+                                double rate);
+    // Of a clip that repeats and is resampled for it: how many frames before the end of its period
+    // the next one is heard. None: there it only hears what the file has there, or a loop of it
+    // that goes on.
+    static std::optional<std::int64_t> hearsNextPeriod(const model::Session& session,
+                                                       const model::Clip& clip, double rate);
 
     struct Meetings {
-        Meeting start, end, pass;  // Seams'
+        Meeting start, end, first, pass;  // Seams'
     };
     // `frames` of the resampled audio are all of the file, `step` of the file's for one of them.
     Meetings of(model::Id take, std::int64_t frames, double step) const;
@@ -62,6 +71,12 @@ class SplicedTakes {
     };
     // By an item's take, that is.
     Played played(model::Id take, const Piece& whole, double step) const;
+    // The same of one period of a clip.
+    static Played playedOnce(const model::Session& session, const model::Clip& clip,
+                             const model::Take& take, const Piece& whole, double step, double rate);
+
+    // joins(), but for those that fade there: what fades is not heard to go on.
+    Joins goesOver(model::Id take) const;
 
     void findRounds();
     void findLoops();

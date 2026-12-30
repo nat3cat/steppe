@@ -13,6 +13,8 @@
 namespace supple::engine::detail {
 
 inline constexpr int kRateQuantum = 64;
+// How far from the place it plays a TapeReader hears its source, in frames of it.
+inline constexpr int kTapeReach = 128;
 // Rounding allowed past [.25, 4] on each frame's source increment: 1/16 of a
 // tape coefficient phase. A clock step rounds by half an ulp of the timeline,
 // and a source position taken from an absolute project position (minus a clip
