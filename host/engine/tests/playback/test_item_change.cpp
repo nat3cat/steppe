@@ -303,6 +303,53 @@ TEST_CASE("a launched clip that plays once from now on, or goes round again, mak
             }
 }
 
+TEST_CASE("an item that is made longer or shorter just before its end plays on at its pitch" *
+          doctest::description("rt")) {
+    // What keeps the pitch has heard the audio some way ahead, so that it knows the old end when
+    // the edit comes.
+    const auto tone = [](double at) { return 0.25 * std::sin(400 * std::numbers::pi * at); };
+    struct Edit {
+        const char* name;
+        double length;  // before it, in beats
+        const char* args;
+    };
+    const Edit edits[] = {
+        {"longer, 0.4 s before its end", 2.24, R"({"item": "it_1", "length": 8})"},
+        {"longer, 0.3 s before its end", 2.08, R"({"item": "it_1", "length": 8})"},
+        {"longer, 0.25 s before its end", 2, R"({"item": "it_1", "length": 8})"},
+        {"shorter, and it ends after what is looked at", 8, R"({"item": "it_1", "length": 3})"},
+        {"its beginning", 8, R"({"item": "it_1", "position": 0.5, "length": 7.5})"},
+    };
+    for (const EngineOptions& options : kExecutors)
+        for (const Edit& edit : edits) {
+            INFO(std::string(edit.name)
+                 << ", anticipative " << options.anticipative << ", workers " << options.workers);
+            Playing f;
+            f.run("track.add", "{}");
+            f.add("tr_1", 0, tone, "tone.wav");
+            f.run("item.set", json::Value::object({{"item", "it_1"}, {"length", edit.length}}));
+            f.run("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": true})");
+            f.play(options);
+            f.to(kSecond);
+            f.run("item.set", edit.args);
+            f.settle();
+            f.to(kSecond * 7 / 4);
+            const auto out = f.stop();
+            double least = 1, step = 0;
+            for (std::int64_t from = kSecond / 2; from + 480 <= kSecond * 7 / 4; from += 120) {
+                double sum = 0;  // of two of its waves
+                for (std::int64_t i = from; i < from + 480; ++i) {
+                    sum += double(out[std::size_t(i)]) * double(out[std::size_t(i)]);
+                    step = std::max(
+                        step, double(std::fabs(out[std::size_t(i)] - out[std::size_t(i - 1)])));
+                }
+                least = std::min(least, std::sqrt(sum / 480));
+            }
+            CHECK(least > 0.15);  // (it is .177 where nothing is edited)
+            CHECK(step < 0.25 * 400 * std::numbers::pi / double(kSecond) + 0.25 * 2 * 1.6 / 144);
+        }
+}
+
 TEST_CASE("an edit that leaves the audio under the playhead alone is not heard" *
           doctest::description("rt")) {
     for (const bool plugins : {false, true})

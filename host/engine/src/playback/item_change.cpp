@@ -184,7 +184,7 @@ void smoothItemChanges(Plan& from, Plan& to, NodeClass toClass, NodeClass fromCl
             (!old || (old->clips.empty() && old->takeChains.empty() && old->players.empty() &&
                       old->retiring.empty())))
             continue;
-        bool changes = old && launchedChanges(*old, n);
+        bool changes = old && (n.readsAnew || launchedChanges(*old, n));
         if (!changes && arranged(n)) {
             const bool live = old                           ? old->live
                               : fromClass == NodeClass::All ? n.live

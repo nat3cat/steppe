@@ -474,6 +474,7 @@ struct Node {
     // Where a new plan plays other audio at the playhead, the step this leaves in what the items
     // and the launched clip add is taken off here (smoothItemChanges).
     std::array<RestartTail, 2> itemSteps{};
+    bool readsAnew = false;              // or plays it through another converter (carryRateSources)
     std::vector<SoundingItem> sounding;  // room for each of them, there
     int noteTarget = -1;                 // chain index receiving note events
     double volumeDb = 0.0, pan = 0.0;

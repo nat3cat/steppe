@@ -670,6 +670,30 @@ bool goesOnWith(const Clip& clip, const Clip& old) SUPPLE_RT {
            old.start - old.deviceShift == clip.start - clip.deviceShift && old.loop == clip.loop;
 }
 
+// Where in the song the audio of `clip` is over, with what lies against it of the same.
+std::int64_t audioUntil(const Clip& clip) SUPPLE_RT {
+    const Clip* last = &clip;
+    while (last->after && sameAudio(last->after->data, clip.data)) last = last->after;
+    return last->start - last->deviceShift + last->length;
+}
+
+// Whether `clip` ends elsewhere than `old`, whose converter has already read on from there, where
+// the song is at `now`: it has heard silence that `clip` fills, or what is silent now. (The
+// converter's place, too, counts on through the passes of a loop.)
+bool readTooFar(const Clip& clip, const Clip& old, const PlayrateTimeline& clock,
+                double now) SUPPLE_RT {
+    const RateClipState& state = *old.reader->rateState;
+    if (!state.preserve || !state.primed) return false;  // (tape reads nothing ahead)
+    const auto [first, last] = std::minmax({audioUntil(clip), audioUntil(old)});
+    if (first == last || (clock.looping() && double(first) >= clock.loopEnd())) return false;
+    const double read = state.stretch->inputPosition();
+    for (auto pass = clock.cycle(now); pass <= clock.cycle(read); ++pass) {
+        const double begun = double(pass) * clock.cycleLength();
+        if (begun + double(first) < read && begun + double(last) > now) return true;
+    }
+    return false;
+}
+
 // The converter of `old` plays on for `clip`, both the readers of their rows. `old`'s plan gets the
 // one that was made for `clip`: these swaps never destroy a converter on an audio executor.
 void handOver(Clip& old, Clip& clip, bool changed) SUPPLE_RT {
@@ -703,10 +727,12 @@ void carryRateSources(Plan& from, Plan& to, NodeClass cls, const LoopRange* loop
         // An edit may part a row of items that share a converter, or join two. The one that is
         // heard goes on with the item that plays.
         const PlayrateTimeline& clock = *from.timelines[oldNode.live ? 1 : 0];
+        const auto into = [&](const Clip& clip) SUPPLE_RT {
+            return clock.absolutePosition(pos + node.leadOf(clip)) - clock.origin() -
+                   double(clip.start - clip.deviceShift);
+        };
         const auto plays = [&](const Clip& clip) SUPPLE_RT {
-            if (pos == INT64_MIN) return false;
-            const double k = clock.absolutePosition(pos + node.leadOf(clip)) - clock.origin() -
-                             double(clip.start - clip.deviceShift);
+            const double k = pos == INT64_MIN ? -1 : into(clip);
             return k >= 0 && k < double(clip.length);
         };
         for (const bool heard : {true, false})
@@ -718,11 +744,18 @@ void carryRateSources(Plan& from, Plan& to, NodeClass cls, const LoopRange* loop
                     if (!to.rateControlsChanged && old.recorded != clip.recorded) continue;
                     if (oldNode.leadOf(old) != node.leadOf(clip)) continue;
                     if (to.rateControlsChanged && !reader.rateState->previous) continue;
+                    if (pos != INT64_MIN &&
+                        readTooFar(clip, old, clock, clock.phase(pos + node.leadOf(clip))))
+                        continue;
                     handOver(*old.reader, reader, to.rateControlsChanged);
                     reader.tookOver = old.reader->handedOn = true;
                     break;
                 }
             }
+        // Another converter is elsewhere in its waves, though it plays the same.
+        for (const Clip& clip : node.clips)
+            node.readsAnew |= clip.reader->rateState && clip.reader->rateState->preserve &&
+                              !clip.reader->tookOver && plays(clip) && into(clip) >= 1;
     }
 }
 
