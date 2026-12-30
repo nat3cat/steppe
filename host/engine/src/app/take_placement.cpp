@@ -677,8 +677,8 @@ Result<std::vector<RecordedInfo>> overdubMidi(model::EditTxn& t, const model::Se
     };
     // An older step left what was played in a loop's repeats behind the loop's end.
     const std::int64_t loop = whole && it.loop ? seq.length : 0;
-    const auto from = static_cast<std::int64_t>(std::llround(span.startSec * rate));
-    const auto to = static_cast<std::int64_t>(std::llround(span.endSec * rate));
+    const auto from = time::samplesAt(span.startSec, rate);
+    const auto to = time::samplesAt(span.endSec, rate);
     for (const Pass& pass : passes)
         for (Stretch heard : pass.heard) {
             if (!whole) heard = {std::max(from, heard.from), std::min(to, heard.to)};
@@ -917,8 +917,8 @@ std::vector<Stretch> outside(Stretch whole, const std::vector<Stretch>& taken) {
 // sound, so of two loops that overlap the later one has the common part, with the passes of both.
 std::vector<ItemPlan> itemsOf(const RecordedTake& r, const std::vector<Run>& runs,
                               const TransportRange& punch, double rate) {
-    const auto punchFrom = static_cast<std::int64_t>(std::llround(punch.start * rate));
-    const auto punchTo = static_cast<std::int64_t>(std::llround(punch.end * rate));
+    const auto punchFrom = time::samplesAt(punch.start, rate);
+    const auto punchTo = time::samplesAt(punch.end, rate);
     const auto clip = [&](ItemPlan& ip) {
         if (punch.enabled) {
             ip.start = std::max(ip.start, punchFrom);

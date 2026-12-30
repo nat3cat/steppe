@@ -108,8 +108,9 @@ class TimeMap {
 };
 
 // Seconds -> samples at `rate`, rounding half to even (the spec's rule for
-// compiling render plans). Saturates to [INT64_MIN, INT64_MAX], including
-// infinite products; a NaN product returns 0.
+// compiling render plans). What is half way but for the rounding of a double counts as half way,
+// so that where one item ends and the next begins is one sample. Saturates to [INT64_MIN,
+// INT64_MAX], including infinite products; a NaN product returns 0.
 std::int64_t samplesAt(double seconds, double rate);
 
 }  // namespace supple::time

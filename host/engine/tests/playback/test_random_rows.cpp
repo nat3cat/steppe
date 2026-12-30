@@ -945,6 +945,10 @@ void run(std::uint64_t seed) {
     }
 }
 
+Row row(double length, Sound sound, double gap = 0) {
+    return Row{.sound = sound, .gap = gap, .length = length};
+}
+
 }  // namespace
 
 TEST_CASE("audio sounds the same however it comes to be heard") {
@@ -952,9 +956,6 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
     struct Known {
         std::string check;
         Song song;
-    };
-    const auto row = [](double length, Sound sound, double gap = 0) {
-        return Row{.sound = sound, .gap = gap, .length = length};
     };
     const std::vector<Known> known = {
         // Split off the grid of frames, .4 of one before the next, as the item begins .2 before it.
@@ -1034,6 +1035,28 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
             CAPTURE(written(song));
             CHECK(of(song) == "");
         }
+}
+
+TEST_CASE("an item split half way between two frames has neither a gap nor a frame twice") {
+    // The end of one part and the start of the next are computed each in its own way.
+    for (const double bpm : {120., 97., 133.7}) {
+        CAPTURE(bpm);
+        Song s;
+        s.bpm = bpm;
+        s.rows = {row(.7, {.file = 7}, 1. / 3)};
+        Project whole, split;
+        lay(whole, s);
+        lay(split, s);
+        const double from = std::floor(20 / bpm * kRate);
+        for (int i = 180; i > 0; --i)
+            split.runArgs("item.split",
+                          json::Value::object(
+                              {{"item", "it_1"}, {"at", (from + i * 73 + .5) / kRate * bpm / 60}}));
+        const auto want = heard(whole, 0, .6), is = heard(split, 0, .6);
+        REQUIRE(want.error == "");
+        REQUIRE(is.error == "");
+        CHECK(apart(is.audio, want.audio, 0, std::ssize(want.audio), 0) == "");
+    }
 }
 
 TEST_CASE("random rows of audio sound the same however they come to be heard" *

@@ -178,6 +178,24 @@ TEST_CASE("samples round half to even") {
     CHECK(samplesAt(1.25, 2.0) == 2);  // 2.5
     CHECK(samplesAt(-0.75, 2.0) == -2);
     CHECK(samplesAt(1.0, 48000.0) == 48000);
+    CHECK(samplesAt(0.2499, 2.0) == 0);
+    CHECK(samplesAt(0.2501, 2.0) == 1);
+}
+
+TEST_CASE("a time half way between two samples falls on one of them however it was computed") {
+    for (const double rate : {44100.0, 48000.0, 96000.0})
+        for (const double begins : {.1, 1 / 3., 7.7, 1234.56789})
+            for (std::int64_t n = 0; n < 4000; n += 7) {
+                const double half = (double(n) + 88200000 + .5) / rate;
+                const std::int64_t want = n % 2 ? n + 88200001 : n + 88200000;
+                // As the end of what begins elsewhere, and by a tempo.
+                const double length = half - begins, beats = half * 97 / 60;
+                CAPTURE(n);
+                CAPTURE(rate);
+                CHECK(samplesAt(half, rate) == want);
+                CHECK(samplesAt(begins + length, rate) == want);
+                CHECK(samplesAt(beats * 60 / 97, rate) == want);
+            }
 }
 
 TEST_CASE("pickup positions do not overflow integer subtraction") {

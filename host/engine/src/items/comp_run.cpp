@@ -102,9 +102,7 @@ class RunComper {
 
   private:
     bool keepsSeams() const { return !edit_.crossfade && !edit_.shape; }
-    std::int64_t samples(double seconds) const {
-        return static_cast<std::int64_t>(std::llround(seconds * rate_));
-    }
+    std::int64_t samples(double seconds) const { return time::samplesAt(seconds, rate_); }
 
     // The take the sample plays when done.
     std::size_t indexAt(std::int64_t n) const {

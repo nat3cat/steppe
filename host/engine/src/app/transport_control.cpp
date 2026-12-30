@@ -23,8 +23,9 @@ Result<RecordedPunch> punchFrames(const TransportRange& punch, double rate) {
         end >= static_cast<long double>(detail::kRecordingClockLimit) + .5L)
         return Error("record.punch", "the punch is outside the recording clock range", "/punch",
                      "clear the punch or use a nonnegative range within 2^48 recording frames");
-    RecordedPunch frames{punch.enabled, static_cast<std::int64_t>(std::llround(start)),
-                         static_cast<std::int64_t>(std::llround(end))};
+    // As an item that ends or begins there has it.
+    RecordedPunch frames{punch.enabled, time::samplesAt(punch.start, rate),
+                         time::samplesAt(punch.end, rate)};
     SUPPLE_TRY(detail::validateRecordingPunch(frames));
     return frames;
 }
@@ -254,7 +255,7 @@ ReplacedItems TransportControl::replacedItems(const model::Session& s) {
     ReplacedItems out;
     if (punch_.enabled) out = {{}, false, punch_.start, punch_.end};
     const double rate = engine_->config().sampleRate;
-    const auto frames = [rate](double seconds) { return std::llround(seconds * rate); };
+    const auto frames = [rate](double seconds) { return time::samplesAt(seconds, rate); };
     auto runs = engine_->recordedRuns();
     replacedRuns_ = runs.size();
     replacedStacks_ = client_.stacksTakes();

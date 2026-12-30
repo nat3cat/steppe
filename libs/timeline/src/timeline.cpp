@@ -214,7 +214,12 @@ double TimeMap::beatOf(const BarBeat& p) const {
 }
 
 std::int64_t samplesAt(double seconds, double rate) {
-    const double samples = std::nearbyint(seconds * rate);  // default mode: half to even
+    const double at = seconds * rate, below = std::floor(at);
+    double samples = std::nearbyint(at);
+    // One place comes from several sums and tempos, which round its last digits each in their own
+    // way: what is half way but for those has to fall on the same sample.
+    const double noise = std::clamp(std::abs(at) * 0x1p-49, 1e-6, 1e-3);
+    if (std::abs(at - below - 0.5) <= noise) samples = std::fmod(below, 2) == 0 ? below : below + 1;
     if (std::isnan(samples)) return 0;
     if (samples >= static_cast<double>(std::numeric_limits<std::int64_t>::max()))
         return std::numeric_limits<std::int64_t>::max();
