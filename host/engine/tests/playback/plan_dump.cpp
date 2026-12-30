@@ -227,23 +227,23 @@ void dumpEvents(Dump& d, std::string_view a, const std::vector<TimedEvent>& even
 
 void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     [[maybe_unused]] const auto& [rackMidiBase, busPart, busMerge, busLive, dryThrough, told,
-                                  toldResets, reached, joins, hears, busBase, busHeld,
-                                  busControllers, instance, fx, lanes, returns, laneModRoutes,
-                                  laneSlot, mods, modRoutes, modEvents, modHeard, modEpoch,
-                                  modRunStart, modArrives, bypass, instrument, autoBypassOnSilence,
-                                  sleeping, processed, toldSong, songNext, slept, faultCleared,
-                                  badInput, inputLatency, rateLive, wet, stageLevels,
-                                  preserveDryOnLocate, takenOut, latency, reported, activation, dry,
-                                  out, keyed, keyChannels, key, keyMore, keyGone, keyPtr, inPin,
-                                  outPin, inPins, outPins, unpinnedHint, inMore, inPtr, keyPins,
-                                  pinned, chanDelay, pinBuf, auxOutPin, wetOuts, auxOut, auxOutPtr,
-                                  auxWritten, blockEvents, voices, pendingVoices, noteSources,
-                                  noteSourceIndex, turns, sourceIds, nextNoteId, ownNoteIds,
-                                  releases, voiceDropped, modDeferred, outStorage, outEvents,
-                                  blocks, openGesture, openGestures, pdcIgnore, parallel, group,
-                                  groupEnd, before, branch, groupChannels, steps, arrives, enters,
-                                  lacks, letsGo, leaves, groupIn, groupOut, os, osPad, osIn, osKey,
-                                  osOut, osInPtr, osKeyPtr, osOutPtr] = st;
+                                  toldResets, toldActivations, reached, joins, hears, busBase,
+                                  busHeld, busControllers, instance, fx, lanes, returns,
+                                  laneModRoutes, laneSlot, mods, modRoutes, modEvents, modHeard,
+                                  modEpoch, modRunStart, modArrives, bypass, instrument,
+                                  autoBypassOnSilence, sleeping, processed, toldSong, songNext,
+                                  slept, faultCleared, badInput, inputLatency, rateLive, wet,
+                                  stageLevels, preserveDryOnLocate, takenOut, latency, reported,
+                                  activation, dry, out, keyed, keyChannels, key, keyMore, keyGone,
+                                  keyPtr, inPin, outPin, inPins, outPins, unpinnedHint, inMore,
+                                  inPtr, keyPins, pinned, chanDelay, pinBuf, auxOutPin, wetOuts,
+                                  auxOut, auxOutPtr, auxWritten, blockEvents, voices, pendingVoices,
+                                  noteSources, noteSourceIndex, turns, sourceIds, nextNoteId,
+                                  ownNoteIds, releases, voiceDropped, modDeferred, outStorage,
+                                  outEvents, blocks, openGesture, openGestures, pdcIgnore, parallel,
+                                  group, groupEnd, before, branch, groupChannels, steps, arrives,
+                                  enters, lacks, letsGo, leaves, groupIn, groupOut, os, osPad, osIn,
+                                  osKey, osOut, osInPtr, osKeyPtr, osOutPtr] = st;
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);

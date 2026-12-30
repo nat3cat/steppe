@@ -247,6 +247,73 @@ TEST_CASE("an instrument on a clip whose notes go to another one lets go of them
     becomes(both, alone, 2, &launched);
 }
 
+TEST_CASE("an instrument that is made ready anew on its way to the callback has what it held") {
+    // Armed, and at once set to run faster: the renderer has let go of the plug-in and the callback
+    // hasn't taken it, so that it is activated at its new rate and not replaced by another.
+    constexpr std::int64_t kAt = 48000;
+    for (const bool racked : {false, true}) {
+        CAPTURE(racked);
+        Song made = joinedSong(racked ? Where::Sent : Where::Track);
+        // (A rack's notes begin with the bend that is there, and end without the pedal.)
+        if (racked) made.controls.clear();
+        auto song = songSession(made);
+        const Id track = song.items.begin()->value->track, synth = fxNamed(song, kState);
+        if (racked) {  // in a rack of the track that it sends its notes to
+            const Id channel = song.routes.begin()->value->to.track.value();
+            model::EditTxn t(song, song.version + 1);
+            t.modify<model::Track>(channel, [](model::Track& x) { x.chain.clear(); });
+            const Id rack = t.create(model::Rack{channel, ""});
+            const auto module = [&](std::string_view type, std::optional<Id> fx = {}) {
+                model::RackModule m;
+                m.rack = rack;
+                m.type = std::string(type);
+                m.version = "1.0.0";
+                m.fx = fx;
+                return t.create(m);
+            };
+            const Id notes = module(model::kNotesModule),
+                     plugin = module(model::kPluginModule, synth),
+                     out = module("com.suppleaudio.rack.out");
+            for (const char* port : {"pitch", "gate", "velocity"})
+                t.create(model::Cable{{notes, port}, {plugin, port}, std::nullopt, ""});
+            t.create(model::Cable{{plugin, "out_l"}, {out, "l"}, std::nullopt, ""});
+            model::Route heard;
+            heard.from.module = out;
+            heard.to.track = channel;
+            const Id listens = t.create(heard);
+            t.modify<model::Track>(channel, [&](model::Track& x) { x.record.input = listens; });
+            song = requireValue(t.commit());
+        }
+        model::EditTxn arm(song, song.version + 1);
+        model::Route keyboard;
+        keyboard.from.midiDevice = "Keyboard";
+        keyboard.to.track = track;
+        keyboard.midi = model::MidiRouting{};
+        const Id input = arm.create(keyboard);
+        arm.modify<model::Track>(track, [&](model::Track& x) {
+            x.record.armed = true;
+            x.record.monitor = model::Monitor::On;
+            x.record.input = x.record.midiInput = input;
+        });
+        const auto armed = requireValue(arm.commit());
+        model::EditTxn run(armed, armed.version + 1);
+        run.modify<model::FxInstance>(synth, [](model::FxInstance& fx) { fx.oversampling = 2; });
+        const auto faster = requireValue(run.commit());
+        Playing live(song, EngineOptions{.renderBlock = 64, .workers = 0}, 64, 4 * kAt);
+        live.engine.play();
+        live.run(kAt);
+        engine_fixture::settle(live.engine);
+        live.load(armed);
+        engine_fixture::settle(live.engine);
+        live.load(faster);
+        live.run(2 * kAt);
+        const auto offline = rendered(faster, 0, 4);
+        const std::int64_t from = 2 * kAt;
+        CHECK(offline.audio.channels[0][std::size_t(from)] != 0);
+        live.heard(live.engine.outputLatency() + from, offline, kAt / 2, from);
+    }
+}
+
 TEST_CASE("an instrument that joins while a launched clip plays has the clip's notes") {
     // A clip of two beats, launched at bar 2 over the song, whose controllers stay as they were
     // there. One of the clip's notes and its bend last across its repeats.

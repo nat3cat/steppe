@@ -68,12 +68,15 @@ bool midiBusReaches(const Node& node, int part, std::size_t at) SUPPLE_RT {
 }
 
 bool beginsToHear(Stage& st) SUPPLE_RT {
-    if (st.told == st.instance && st.toldResets == st.instance->resets()) return false;
+    if (st.told == st.instance && st.toldResets == st.instance->resets() &&
+        st.toldActivations == st.instance->activations())
+        return false;
     // From another chain it would keep that one's notes for good.
     if (st.told != st.instance && st.instance->mayHoldNotes()) st.instance->reset();
     st.instance->sendsNotes();
     st.told = st.instance;
     st.toldResets = st.instance->resets();
+    st.toldActivations = st.instance->activations();
     st.voices.clear();
     st.sleeping = false;
     return true;

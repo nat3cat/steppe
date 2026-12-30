@@ -865,6 +865,7 @@ void carryStages(std::vector<Stage>& chain, std::vector<Stage>& oldChain) SUPPLE
         st.nextNoteId = os->nextNoteId;
         st.told = os->told;
         st.toldResets = os->toldResets;
+        st.toldActivations = os->toldActivations;
         st.reached = os->reached;
         st.busLive = os->busLive;
         st.sleeping = os->sleeping;

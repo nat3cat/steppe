@@ -113,7 +113,7 @@ are not brought to an item's start. `host/engine/tests/playback/test_item_edges.
 **A plug-in that begins to hear a stream that plays on is told what the stream holds there**, so it sounds as a render from
 there would. The others have heard it and aren't told again. This is:
 
-- one that replaces another, or that failed and was restarted;
+- one that replaces another, that failed and was restarted, or that was activated anew at another rate;
 - one that is put on a running track, comes from another track (it is reset first, so the notes it held there end) or is on a
   strip that leaves its freeze;
 - one that the track's own notes reach again, since the plug-in that made other notes of them is bypassed or gone.

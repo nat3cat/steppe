@@ -223,10 +223,10 @@ class PluginModule final : public rack::HostModule {
     bool modulated_ = false;       // this block: the binding's cables can be played
     std::atomic<const ModTargets*> held_{nullptr};  // memory_'s, for the main thread
     std::shared_ptr<const ModTargets> targets_;     // main thread: the last given
-    // The plug-in that heard the notes and modulation above, and its reset()
-    // count: a replaced or reset plug-in has forgotten them.
+    // The plug-in that heard the notes and modulation above, and how often it
+    // had been reset and activated: one that was since has forgotten them.
     const host::Instance* heard_ = nullptr;
-    std::uint32_t heardResets_ = 0;
+    std::uint32_t heardResets_ = 0, heardActivations_ = 0;
 };
 
 }  // namespace supple::engine::detail

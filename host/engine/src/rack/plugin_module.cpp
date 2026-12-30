@@ -187,7 +187,8 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
         writeAudio(b);
         return;
     }
-    const bool fresh = b.stage.instance != heard_ || b.stage.instance->resets() != heardResets_;
+    const bool fresh = b.stage.instance != heard_ || b.stage.instance->resets() != heardResets_ ||
+                       b.stage.instance->activations() != heardActivations_;
     if (fresh) startOver(b);
     if (b.onGrid) adoptAddressing(b);
     playGates(b);
@@ -266,13 +267,14 @@ void PluginModule::watchGates(const Block& b) SUPPLE_RT {
     }
 }
 
-// A plug-in replaced or reset (a seek) has forgotten our notes and modulation:
+// A plug-in replaced, activated anew or reset (a seek) has forgotten our notes and modulation:
 // held gates play again and modulation is sent again. (A bypassed stage still
 // takes its events.) It holds nothing of ours, so any addressing is safe.
 void PluginModule::startOver(const Block& b) SUPPLE_RT {
     forget();
     heard_ = b.stage.instance;
     heardResets_ = heard_->resets();
+    heardActivations_ = heard_->activations();
     perVoice_ = b.ctx.instance->param(kPerVoiceParam) >= 0.5;
 }
 
