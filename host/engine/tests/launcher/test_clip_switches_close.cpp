@@ -183,3 +183,88 @@ TEST_CASE("switches close together play live as offline, over the song's loop to
             }
     }
 }
+
+namespace {
+
+json::Value commit(Project& p, const std::vector<LaunchLogEntry>& log) {
+    json::Value perf = j(R"({"sample_rate": 48000, "start": 0, "frames": 120000,
+        "launches": [{"track": "tr_1", "action": "clip", "clip": "cl_1"},
+                     {"track": "tr_1", "action": "arrangement"}]})");
+    for (std::size_t k = 0; k < 2; ++k) {
+        auto& l = perf["launches"].asArray()[k];
+        l["frame"] = l["anchor"] = log[k].runningFrame;
+        l["anchor_beat"] = log[k].anchorBeat;
+    }
+    return p.runArgs("launch.commit", json::Value::object({{"performance", perf}}));
+}
+
+}  // namespace
+
+TEST_CASE("a commit keeps an item's own fades beside those of the switches") {
+    // (Frames.) Where the item begins and ends, how it fades, and where a clip plays instead.
+    struct Case {
+        std::int64_t from, to, in, out, launched, returned;
+    };
+    const std::vector<Case> cases{
+        {0, 96000, 4800, 0, 3000, 20000},      // left while it fades in
+        {0, 96000, 0, 9600, 20000, 90000},     // given back while it fades out
+        {0, 20120, 0, 4800, 20000, 40000},     // it ends in the crossfade
+        {40100, 96000, 480, 0, 20000, 40000},  // begins in one: nothing is under way
+        {0, 96000, 9600, 60000, 5000, 50000},  // both
+        {0, 96000, 9600, 60000, 5000, 5100},   // given back before it is gone
+    };
+    for (const bool envelope : {false, true})
+        for (const Case& c : cases) {
+            CAPTURE(envelope);
+            CAPTURE(c.from);
+            CAPTURE(c.launched);
+            CAPTURE(c.returned);
+            Project p;
+            lay(p, kKinds[0]);
+            const auto seconds = [](std::int64_t k) { return double(k) / 48000; };
+            p.runArgs("item.set", json::Value::object({{"item", "it_1"},
+                                                       {"position", double(c.from) / kBeat},
+                                                       {"length", double(c.to - c.from) / kBeat},
+                                                       {"fade_in", seconds(c.in)},
+                                                       {"fade_out", seconds(c.out)}}));
+            if (envelope)
+                p.run("env.add", R"({"take": "tk_1", "param": "volume",
+                                     "points": [{"beat": 0, "value": -3}, {"beat": 1.1, "value": 0},
+                                                {"beat": 4, "value": -9}]})");
+            const std::vector<LaunchLogEntry> log{
+                launch(c.launched, "cl_1"), back(c.returned, LaunchLogEntry::Action::Arrangement)};
+            const auto heard = p.render(2.5, log);
+            const auto done = commit(p, log);
+            CHECK_FALSE(done.find("warnings"));
+            const auto laid = p.render(2.5, {});
+            // (Where a switch cuts another one off the launcher takes a step off, and items fade.)
+            const std::int64_t cut = c.returned < c.launched + kFade ? c.returned : 120000;
+            for (const auto& [a, b] : {std::pair<std::int64_t, std::int64_t>{0, cut},
+                                       {std::min<std::int64_t>(cut + kFade, 120000), 120000}}) {
+                const auto [worst, first] = compare(heard, 0, laid, a, b, 3e-4);
+                CHECK_MESSAGE(first < 0, "from frame " << first << ", at most " << worst);
+            }
+        }
+}
+
+TEST_CASE("a commit names the item of which one of two fades is missing") {
+    // Its volume is an envelope that is turned off, which can't take the fade.
+    Project p;
+    lay(p, kKinds[0]);
+    p.run("item.set", R"({"item": "it_1", "fade_in": 0.2})");
+    p.run("env.add",
+          R"({"take": "tk_1", "param": "volume", "points": [{"beat": 0, "value": -3}]})");
+    p.run("env.set", R"({"env": "en_1", "active": false})");
+    const auto done =
+        commit(p, {launch(3000, "cl_1"), back(5000, LaunchLogEntry::Action::Arrangement)});
+    REQUIRE(done.find("warnings"));
+    const json::Value& warning = done.find("warnings")->at(0);
+    CHECK(warning.find("code")->asString() == "launch.commit.fade");
+    const std::string message = warning.find("message")->asString();
+    const std::string item = message.substr(0, message.find(" on tr_1"));
+    const auto named = model::Id::parse(item);
+    REQUIRE_MESSAGE(named, message);
+    REQUIRE(p.app->head().items.find(*named));
+    CHECK(model::itemSpan(p.app->head(), *p.app->head().items.find(*named)).startSec ==
+          doctest::Approx(5000. / 48000));
+}

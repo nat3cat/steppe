@@ -24,6 +24,7 @@
 #include "launcher/clip_conversion.h"
 #include "launcher/clip_player.h"
 #include "launcher/follow_tables.h"
+#include "launcher/laid_fades.h"
 #include "launcher/performance_controls.h"
 #include "playback/plan.h"
 #include "project/spliced_takes.h"
@@ -100,32 +101,56 @@ std::vector<Stretch> stretchesOf(const PerformanceTrack& in) {
 // zero for MIDI, which has no fades.
 struct ClipSamples {
     std::int64_t period = 0, fadeIn = 0, fadeOut = 0;
+    model::Fade in, out;
     ClipSamples(const model::Clip& clip, double rate) {
         if (clip.kind == model::ClipKind::Midi) return;
         period = time::samplesAt(clip.length, rate);
         fadeIn = time::samplesAt(clip.fadeIn.length, rate);
         fadeOut = time::samplesAt(clip.fadeOut.length, rate);
+        in = clip.fadeIn;
+        out = clip.fadeOut;
     }
     bool fades() const { return period > 0 && (fadeIn > 0 || fadeOut > 0); }
     // Inside the pass's fade-out, its start and end excluded.
     bool fadingOut(std::int64_t phase) const {
         return fadeOut > 0 && phase > period - fadeOut && phase < period;
     }
+    // Those of the pass that begins at timeline sample `start`.
+    std::vector<LaidFade> of(double start) const {
+        std::vector<LaidFade> all;
+        if (fadeIn > 0) all.push_back({start, start + double(fadeIn), in, false});
+        if (fadeOut > 0) {
+            const double end = start + double(period);
+            all.push_back({end - double(fadeOut), end, out, true});
+        }
+        return all;
+    }
 };
 
 // Takes items, or their parts, off a track where its launcher played instead.
 class ArrangementCutter {
   public:
-    ArrangementCutter(EngineApp& app, const PerformanceTrack& in) : app_(app), in_(in) {}
+    ArrangementCutter(Context& ctx, const PerformanceTrack& in)
+        : ctx_(ctx), app_(app(ctx)), in_(in) {}
 
     // Clears [from, to) in running frames. Audio plays on for the switch
-    // crossfade where the arrangement was left (fadeOut), and comes back over one
-    // (fadeIn); MIDI is cut at the edges, where a take's own instrument has
+    // crossfade where the arrangement was left (fadeOut), and comes back over one;
+    // MIDI is cut at the edges, where a take's own instrument has
     // faded out by then (ClipLayer::layMidi).
-    Status clear(std::int64_t from, std::int64_t to, bool fadeOut, bool fadeIn) {
+    Status clear(std::int64_t from, std::int64_t to, bool fadeOut) {
+        const model::Session s = app_.view();
         std::vector<Id> items;
-        for (const auto& e : app_.view().items)
+        for (const auto& e : s.items)
             if (e.value->track == in_.track) items.push_back(e.id);
+        // (What begins where it comes back begins as it is.)
+        const std::int64_t back = in_.clock.start() + to;
+        const bool fadeIn = std::ranges::any_of(items, [&](Id id) {
+            const model::Item& item = *s.items.find(id);
+            if (item.mute || !playsAudio(s, item)) return false;
+            const model::ItemSpan span = model::itemSpan(s, item);
+            return time::samplesAt(span.startSec, in_.clock.rate()) < back &&
+                   time::samplesAt(span.endSec, in_.clock.rate()) > back;
+        });
         for (const Id id : items) SUPPLE_TRY(clearItem(id, from, to, fadeOut, fadeIn));
         return {};
     }
@@ -134,37 +159,85 @@ class ArrangementCutter {
     bool cutAudio() const { return cutAudio_; }
 
   private:
+    static bool playsAudio(const model::Session& s, const model::Item& item) {
+        const model::Take* take = model::activeTake(s, &item);
+        return take && take->source && take->source->kind == model::Kind::Media;
+    }
+
     Status clearItem(Id id, std::int64_t from, std::int64_t to, bool fadeOut, bool fadeIn) {
         const PerformanceClock& clock = in_.clock;
         const model::Session s = app_.view();
         const model::Item& item = *s.items.find(id);
         const model::Take* take = model::activeTake(s, &item);
-        const bool audio = take && take->source && take->source->kind == model::Kind::Media;
+        const bool audio = playsAudio(s, item);
         const bool rings = take && !audio && hasInstrument(app_, s, *take);
         const double cut0 =
             double(clock.start() + from + (audio && fadeOut ? clock.switchFade() : 0));
         const double cut1 = double(clock.start() + to);
-        if (!(cut1 > cut0)) return {};
         const model::ItemSpan span = model::itemSpan(s, item);
         const double start = span.startSec * clock.rate(), end = span.endSec * clock.rate();
         const double reach = double(in_.converterReach);
         cutAudio_ |= audio && (clock.looping() || (end > cut0 - reach && start < cut1 + reach));
+        // What is left keeps its own fades beside those of the switches.
+        std::vector<LaidFade> own, left, back;
+        const double leaves = double(clock.start() + from), F = double(clock.switchFade());
+        if (audio) {
+            own = left = back = fadesOf(s, item, clock.rate());
+            if (fadeOut) left.push_back({leaves, leaves + F, {}, true});
+            if (fadeIn) back.push_back({cut1, cut1 + F, {}, false});
+        }
+        const auto fadeLeft = [&]() -> Status {
+            if (audio) return fade(id, left, own);
+            if (rings && fadeOut)
+                app_.txn().modify<model::Item>(
+                    id, [&](model::Item& x) { x.fadeOut = {F / clock.rate(), {}, 0.0}; });
+            return {};
+        };
         constexpr double kHalf = 0.5;
-        if (end <= cut0 + kHalf || start >= cut1 - kHalf) return {};
-        const bool before = start<cut0 - kHalf, after = end> cut1 + kHalf;
-        Id middle = id;
+        const bool before = start<std::min(cut0, cut1) - kHalf, after = end> cut1 + kHalf;
+        if (!before && !after) return remove(id);
+        if (!before) {
+            if (start >= cut1 - kHalf)
+                return fadeIn && start < cut1 + F - kHalf ? fade(id, back, own) : Status{};
+            auto parts = split(id, cut1);
+            if (!parts) return std::move(parts).error();
+            SUPPLE_TRY(remove(id));
+            return audio ? fade(parts->second, back, own) : Status{};
+        }
         if (after) {
             auto parts = split(id, cut1);
             if (!parts) return std::move(parts).error();
-            if (audio && fadeIn) fade(parts->second, &model::Item::fadeIn);
+            if (audio) SUPPLE_TRY(fade(parts->second, back, own));
         }
-        if (before) {
+        if (after && cut0 > cut1 + kHalf) {
+            // Given back before it was gone: the two lie over each other, as they were heard.
+            const double until = std::min(cut0, end) / clock.rate();
+            const model::Session now = app_.view();
+            app_.txn().modify<model::Item>(
+                id, [&](model::Item& x) { model::placeItemSeconds(now, x, span.startSec, until); });
+        } else if (std::min(end, cut1) > cut0 + kHalf) {
             auto parts = split(id, cut0);
             if (!parts) return std::move(parts).error();
-            if ((audio || rings) && fadeOut) fade(id, &model::Item::fadeOut);
-            middle = parts->second;
+            SUPPLE_TRY(remove(parts->second));
+        } else if (!after && end <= leaves + kHalf) {
+            return {};
         }
-        return remove(middle);
+        return fadeLeft();
+    }
+
+    // `own`: those of the item it was a part of.
+    Status fade(Id item, const std::vector<LaidFade>& fades, const std::vector<LaidFade>& own) {
+        SUPPLE_TRY(checkUnlocked(app_.view(), item));
+        if (layFades(app_.txn(), item, fades, in_.clock.rate())) return {};
+        ctx_.warn("launch.commit.fade",
+                  item.str() + " on " + in_.track.str() +
+                      " fades where the launcher took over or gave back the track, and the volume "
+                      "of its take is an envelope with automation items or one that is turned off: "
+                      "so it has only " +
+                      (own.empty() ? "a part of the switch's fade" : "one of the two fades") +
+                      " there",
+                  "/performance");
+        return {};
     }
 
     Result<std::pair<Id, Id>> split(Id item, double sample) {
@@ -178,13 +251,7 @@ class ArrangementCutter {
         model::removeItem(app_.txn(), item);
         return {};
     }
-    void fade(Id item, model::Fade model::Item::* edge) {
-        app_.txn().modify<model::Item>(item, [&](model::Item& x) {
-            x.*edge = model::Fade{double(in_.clock.switchFade()) / in_.clock.rate(),
-                                  model::FadeShape::Linear, 0.0};
-        });
-    }
-
+    Context& ctx_;
     EngineApp& app_;
     const PerformanceTrack& in_;
     bool cutAudio_ = false;
@@ -554,24 +621,29 @@ class ClipLayer {
 
     Status laySpanAudio(std::int64_t from, std::int64_t to) {
         const std::int64_t played = clock_.song(from) - stretch().launch->anchor;
+        // A one-shot falls silent where a loop wraps, by the same fade as at a switch.
+        const std::int64_t wrap = clock_.nextWrap(from);
+        const bool silenced = once_ && to == wrap && wrap < in_.perf.frames;
         if (once_) {
             if (played < 0 || played >= samples_.period) return {};
             to = std::min(to, from + (samples_.period - played));
         }
+        const auto leaves = [&](std::int64_t end) {
+            return (end == stretch().to && edges_.fadeOut) || (silenced && end == wrap);
+        };
         std::int64_t phase = positiveMod(played, samples_.period);
-        if (single_)
-            return layAudio(from, to, phase, true, from == stretch().from, to == stretch().to);
+        if (single_) return layAudio(from, to, phase, true, from == stretch().from, leaves(to));
         for (std::int64_t f = from; f < to; phase = 0) {
             const std::int64_t end = std::min(to, f + (samples_.period - phase));
-            const bool switched = end == stretch().to && edges_.fadeOut;
+            const bool switched = leaves(end);
             // Switched just before its pass's end it plays on to it (playsOutBefore), and then, as
             // one with fades that is switched on that end, it has begun its next pass: the
             // crossfade long, from its fade-in.
             const std::int64_t left = samples_.period - (phase + (end - f));
             const bool plays = switched && left < playsOut_;
             const std::int64_t until = plays ? end + left : end;
-            SUPPLE_TRY(layAudio(f, until, phase, loopsContent_, f == stretch().from,
-                                end == stretch().to && !plays));
+            SUPPLE_TRY(
+                layAudio(f, until, phase, loopsContent_, f == stretch().from, switched && !plays));
             if (!once_ && (plays || (switched && left == 0 && samples_.fades())))
                 SUPPLE_TRY(layAudio(until, until, 0, loopsContent_, false, true));
             f = end;
@@ -696,20 +768,34 @@ class ClipLayer {
         });
     }
 
-    // Running frames [from, to), its content starting `phase` samples in.
+    // Running frames [from, to), its content starting `phase` samples in. `first`: the stretch
+    // begins with it. `switched`: a switch ends it.
     Status layAudio(std::int64_t from, std::int64_t to, std::int64_t phase, bool loop, bool first,
-                    bool last) {
-        const std::int64_t endPhase = phase + (to - from);
-        const bool switched = last && edges_.fadeOut;
-        const Ending ending = endingOf(to, endPhase, switched, last);
-        if (samples_.fades()) SUPPLE_TRY(checkFades(from, to, phase, ending, switched));
+                    bool switched) {
+        const std::int64_t endPhase = phase + (to - from), start = clock_.start();
+        const Ending ending = endingOf(to, endPhase, switched);
+        std::int64_t end = to;
+        std::vector<LaidFade> fades = samples_.of(double(start + from - phase));
+        const auto fadesOut = [&](std::int64_t at) {
+            fades.push_back({double(start + at), double(start + at + fade()), {}, true});
+            end = at + fade();
+        };
+        if (ending == Ending::ClipFade) end = from + (samples_.period - phase);
+        // What fades out by itself after a switch does so until another one, or a wrap.
+        if (const std::int64_t gone = goneAfter(to);
+            ending == Ending::ClipFade && switched && gone < end - fade())
+            fadesOut(gone);
+        if (ending == Ending::Crossfade) fadesOut(to);
+        // On a pass's start its own fade-in stands in for the switch's.
+        if (first && edges_.fadeIn && !(phase == 0 && samples_.fadeIn > 0))
+            fades.push_back({double(start + from), double(start + from + fade()), {}, false});
+        return layPiece(from, end, phase, loop, fades);
+    }
 
+    Status layPiece(std::int64_t from, std::int64_t end, std::int64_t phase, bool loop,
+                    const std::vector<LaidFade>& fades) {
         const double rate = clock_.rate();
         const double position = clock_.beatOfFrame(from);
-        std::int64_t end = to;
-        if (ending == Ending::ClipFade) end = from + (samples_.period - phase);
-        if (ending == Ending::Crossfade) end += fade();
-
         const model::Session now = app_.view();
         auto p = piece(now, position);
         if (!p) return std::move(p).error();
@@ -726,18 +812,17 @@ class ClipLayer {
         p->envelopePos = [map = clock_.map(), startSec, position, at = p->phase](double seconds) {
             return map->beatAt(startSec + seconds - at) - position;
         };
-        // On a pass's start its own fade-in stands in for the switch's.
-        if (phase == 0 && samples_.fadeIn > 0)
-            p->item.fadeIn = clip_.fadeIn;
-        else if (first && edges_.fadeIn)
-            p->item.fadeIn = crossfade();
-        if (ending == Ending::Crossfade)
-            p->item.fadeOut = crossfade();
-        else if (samples_.fadeOut > 0 &&
-                 (ending == Ending::ClipFade || endPhase == samples_.period))
-            p->item.fadeOut = clip_.fadeOut;
         p->item.loop |= loop;
-        return lay(now, *p, double(samples_.period) / rate);
+        SUPPLE_TRY(lay(now, *p, double(samples_.period) / rate));
+        if (!layFades(app_.txn(), *Id::parse(done_.items.back()), fades, rate) &&
+            !std::exchange(fadeGiven_, true))
+            ctx_.warn("launch.commit.fade",
+                      clipId_.str() + " on " + in_.track.str() +
+                          " fades in more ways than an item can at a switch, and the volume "
+                          "envelope of its take is turned off: so its items have only a part of "
+                          "those fades",
+                      path_);
+        return {};
     }
 
     std::int64_t fade() const { return clock_.switchFade(); }
@@ -745,54 +830,36 @@ class ClipLayer {
         return {double(fade()) / clock_.rate(), model::FadeShape::Linear, 0.0};
     }
 
+    // Where what still goes out after running frame `at` is over at the latest: at the next wrap,
+    // or at the next switch that changes something.
+    std::int64_t goneAfter(std::int64_t at) const {
+        std::int64_t gone = clock_.nextWrap(at);
+        const auto rests = [](const Stretch& x) { return !x.playsClip(); };
+        for (std::size_t i = index_ + 1; i < stretches_.size(); ++i) {
+            const Stretch &before = stretches_[i - 1], &x = stretches_[i];
+            if (x.from <= at || (rests(before) && rests(x) && !before.launch == !x.launch))
+                continue;
+            gone = std::min(gone, x.from);
+            break;
+        }
+        return gone < in_.perf.frames ? gone : std::numeric_limits<std::int64_t>::max();
+    }
+
     enum class Ending { Cut, Crossfade, ClipFade };
     // A switch whose crossfade would reach the pass's fade-out lets that fade
     // stand in, to the pass's end; one on a pass's end goes out in the next pass,
     // laid by the caller; else it crossfades. The capture's end inside the
     // fade-out plays it out.
-    Ending endingOf(std::int64_t to, std::int64_t endPhase, bool switched, bool last) const {
+    Ending endingOf(std::int64_t to, std::int64_t endPhase, bool switched) const {
         if (!samples_.fades()) return switched ? Ending::Crossfade : Ending::Cut;
         if (!switched)
-            return last && to == in_.perf.frames && samples_.fadingOut(endPhase) ? Ending::ClipFade
-                                                                                 : Ending::Cut;
+            return to == stretch().to && to == in_.perf.frames && samples_.fadingOut(endPhase)
+                       ? Ending::ClipFade
+                       : Ending::Cut;
         if (samples_.fadeOut > 0 && endPhase > 0 && endPhase < samples_.period &&
             endPhase + fade() > samples_.period - samples_.fadeOut)
             return Ending::ClipFade;
         return endPhase == samples_.period ? Ending::Cut : Ending::Crossfade;
-    }
-
-    // What an item's fades, each running from its own edge, cannot write.
-    Status checkFades(std::int64_t from, std::int64_t to, std::int64_t phase, Ending ending,
-                      bool switched) const {
-        const std::int64_t endPhase = phase + (to - from);
-        if (phase > 0 && phase < samples_.fadeIn)
-            return refuseFade(from, "would start inside its fade-in");
-        if (ending == Ending::Cut && samples_.fadingOut(endPhase)) {
-            const std::int64_t into = endPhase - (samples_.period - samples_.fadeOut);
-            const double ms = std::round(double(into) * 100000.0 / clock_.rate()) / 100.0;
-            return refuseFade(to, "would end inside its fade-out at a loop wrap, " +
-                                      std::to_string(into) +
-                                      (into == 1 ? " sample (" : " samples (") +
-                                      json::formatDouble(ms) + " ms) into it,");
-        }
-        if (ending != Ending::ClipFade || !switched) return {};
-        const std::int64_t passEnd = from + (samples_.period - phase);
-        if (next() && next()->to < passEnd && next()->to < in_.perf.frames)
-            return refuseFade(next()->to, "would be cut while its fade-out stands in");
-        if (clock_.nextWrap(to) < passEnd)
-            return refuseFade(clock_.nextWrap(to), "would wrap while its fade-out stands in");
-        return {};
-    }
-    Error refuseFade(std::int64_t frame, const std::string& what) const {
-        return Error("launch.commit.fade",
-                     clipId_.str() + " on " + in_.track.str() + " " + what + " at beat " +
-                         json::formatDouble(clock_.beatOfFrame(frame)) +
-                         ", which an item's fades, each running from its own edge, cannot write",
-                     path_,
-                     "start the capture outside the clip's fade-in, keep the transport loop's wrap "
-                     "off its fades (end the loop on a pass's end of the clip), or keep a switch "
-                     "from cutting a fade-out that is playing out, or set the clip's fades to 0 "
-                     "(clip.set) first; the performance is kept");
     }
 
     // The item's takes with their envelopes. On an item a take's envelopes run
@@ -875,6 +942,7 @@ class ClipLayer {
     bool ownPlugins_ = false;                // they go to an instrument of its take
     std::int64_t playedTo_ = 0;              // the running frame its last span ends on
     bool ended_ = false;                     // a one-shot's pass came to its end there
+    bool fadeGiven_ = false;                 // it was said that a fade is missing
     model::ClipFollow follow_ = model::ClipFollow::None;
     std::set<std::string> fitGiven_;  // one note per kind of change the take's grid made
 };
@@ -887,7 +955,7 @@ class TrackLayer {
           in_(in),
           done_(done),
           stretches_(stretchesOf(in)),
-          cutter_(app_, in) {}
+          cutter_(ctx, in) {}
 
     Result<bool> run() {
         if (std::none_of(stretches_.begin(), stretches_.end(),
@@ -1004,14 +1072,13 @@ class TrackLayer {
             if (is != now.end() && !moved) continue;
             const bool ends = !e.value->loop && to > loop + 1e-6;  // its audio, before it does
             const double silent = at.startSec + (loop - own) / take.playrate;
-            if (ends && (own > loop - 1e-6 || at.endSec - e.value->fadeOut.length < silent))
-                continue;
+            if (ends && own > loop - 1e-6) continue;
             app_.txn().modify<model::Item>(e.id, [&](model::Item& x) {
                 x.loop = true;
-                if (!ends) return;
-                model::placeItemSeconds(s, x, at.startSec, silent);
-                x.fadeOut = {};
+                if (ends) model::placeItemSeconds(s, x, at.startSec, silent);
             });
+            if (const auto fades = fadesOf(s, *e.value, in_.clock.rate()); ends && !fades.empty())
+                layFades(app_.txn(), e.id, fades, in_.clock.rate());
             if (moved)
                 app_.txn().modify<model::Take>(*e.value->activeTake,
                                                [&](model::Take& x) { x.startOffset = from; });
@@ -1030,10 +1097,8 @@ class TrackLayer {
             it = std::find_if(it, stretches_.end(), [](const Stretch& x) { return !x.launch; });
             const Stretch& last = *(it - 1);
             const std::int64_t to = playsOutTo(last);
-            const bool fadeIn = to > last.to || (last.to < in_.perf.frames && last.playsClip() &&
-                                                 !heldAt(last, last.to));
             // An item in the way names the launch that left the arrangement there.
-            if (Status cleared = cutter_.clear(first.from, to, first.from > 0, fadeIn); !cleared) {
+            if (Status cleared = cutter_.clear(first.from, to, first.from > 0); !cleared) {
                 Error error = std::move(cleared).error();
                 error.path = launchPath(in_.perf, *first.launch);
                 return error;

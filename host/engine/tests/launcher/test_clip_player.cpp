@@ -1919,10 +1919,9 @@ TEST_CASE("a played-out tail clears the arrangement under it, undone byte for by
     CHECK(model::serializeProject(p.app->head()) == locked);
 }
 
-TEST_CASE("launch.commit refuses what an item's fades cannot write of a clip's fades") {
+TEST_CASE("launch.commit lays a clip's fades as they were heard, wherever they are cut") {
     // On performances given outright: cl_1 (fades, 14400-frame passes from
-    // bar 2, its fade-out from phase 8640) and cl_2. Each refusal names the
-    // clip, the track and the beat, and leaves the project as it was.
+    // bar 2, its fade-out from phase 8640) and cl_2.
     Project p;
     fadingClips(p);
     const auto commit = [&](const char* launches, std::int64_t frames, std::int64_t start = 0,
@@ -1937,22 +1936,6 @@ TEST_CASE("launch.commit refuses what an item's fades cannot write of a clip's f
         }
         auto args = json::Value::object({{"performance", perf}});
         return p.bus->execute({"launch.commit", args, kOrigin});
-    };
-    // The project just before the refused commit, against it after.
-    const auto refused = [&](auto&& run, const char* what) {
-        const std::string before = model::serializeProject(p.app->head());
-        const Result<json::Value> r = run();
-        REQUIRE_FALSE(r);
-        CHECK(r.error().code == "launch.commit.fade");
-        // The launch whose stretch it is, by index: a launch of cl_1.
-        const std::string prefix = "/args/performance/launches/";
-        REQUIRE(r.error().path.rfind(prefix, 0) == 0);
-        const std::string index = r.error().path.substr(prefix.size());
-        REQUIRE_FALSE(index.empty());
-        CHECK(index.find_first_not_of("0123456789") == std::string::npos);
-        CHECK(r.error().message.find("cl_1 on tr_1 " + std::string(what)) == 0);
-        CHECK(r.error().message.find(" at beat ") != std::string::npos);
-        CHECK(model::serializeProject(p.app->head()) == before);
     };
     // cl_1's last piece: where it ends (song sample) and its fade-out.
     const auto lastPiece = [&]() {
@@ -1999,42 +1982,57 @@ TEST_CASE("launch.commit refuses what an item's fades cannot write of a clip's f
         CHECK(standIn);
         p.run("history.undo", "{}");
     }
+    // What is laid is what the performance played, from `begins` on: to the bit but where a switch
+    // or a cut fades, and there to rounding of the envelopes that take two fades.
+    const auto same = [&](std::vector<LaunchLogEntry> log, std::int64_t begins, std::int64_t frames,
+                          std::int64_t loopEnd, std::int64_t cut = -1) {
+        InstancePool pool = makePool();
+        OfflineSettings settings;
+        settings.startSeconds = double(begins) / 48000;
+        settings.endSeconds = settings.startSeconds + double(frames) / 48000;
+        settings.projectDir = p.app->projectDir();
+        settings.launches = log;
+        if (loopEnd > 0) settings.loop = std::pair{0., double(loopEnd) / 48000};
+        const auto played = renderOffline(p.app->head(), pool, settings);
+        REQUIRE(played);
+        json::Array launches;
+        for (const LaunchLogEntry& e : log) {
+            json::Value l = j(R"({"track": "tr_1"})");
+            l["frame"] = e.runningFrame;
+            l["action"] = e.action == LaunchLogEntry::Action::Clip ? "clip" : "arrangement";
+            if (e.action == LaunchLogEntry::Action::Clip) l["clip"] = e.clip.str();
+            l["anchor"] = e.anchorSample;
+            l["anchor_beat"] = e.anchorBeat;
+            launches.push_back(std::move(l));
+        }
+        const std::string text = json::writeCompact(json::Value(launches));
+        REQUIRE(commit(text.c_str(), frames, begins, loopEnd));
+        const auto laid = arrangement(p, settings.endSeconds);
+        p.run("history.undo", "{}");
+        const auto& heard = played->audio.channels[0];
+        double worst = 0, loud = 0;
+        for (std::int64_t k = 0; k < frames; ++k) {
+            loud = std::max(loud, std::abs(double(heard[std::size_t(k)])));
+            if (cut >= 0 && k >= cut && k < cut + kFade) continue;
+            worst = std::max(worst, std::abs(double(heard[std::size_t(k)]) -
+                                             double(laid[std::size_t(begins + k)])));
+        }
+        CHECK(loud > .005);
+        CHECK(worst < 3e-4 * loud);
+    };
+    const auto cl1 = launch(96000, "cl_1");
     // Begun inside a fade-in: the capture began 2000 into a pass.
-    refused(
-        [&] {
-            return commit(R"([{"frame": 0, "track": "tr_1", "action": "clip", "clip": "cl_1",
-                        "anchor": 96000, "anchor_beat": 4}])",
-                          96000, 98000);
-        },
-        "would start inside its fade-in");
-    // A loop wrap inside a fade-out: the loop ends 10000 into the fourth pass.
-    // It says how far in: 1360 samples, or a rounding case of one.
-    refused([&] { return commit(kCl1, 192000, 0, 96000 + 3 * 14400 + 10000); },
-            "would end inside its fade-out at a loop wrap, 1360 samples (28.33 ms) into it,");
-    refused([&] { return commit(kCl1, 192000, 0, 96000 + 3 * 14400 + 8641); },
-            "would end inside its fade-out at a loop wrap, 1 sample (0.02 ms) into it,");
-    // A stand-in cut: cl_2 at 9600 into a pass, the arrangement 2000 later.
-    refused(
-        [&] {
-            return commit(R"([{"frame": 96000, "track": "tr_1", "action": "clip", "clip": "cl_1",
-                        "anchor": 96000, "anchor_beat": 4},
-                       {"frame": 105600, "track": "tr_1", "action": "clip", "clip": "cl_2",
-                        "anchor": 105600, "anchor_beat": 4.4},
-                       {"frame": 107600, "track": "tr_1", "action": "arrangement",
-                        "anchor": 107600, "anchor_beat": 4.483333333333333}])",
-                          192000);
-        },
-        "would be cut while its fade-out stands in");
-    // Uncut, the stand-in commits.
-    REQUIRE(commit(R"([{"frame": 96000, "track": "tr_1", "action": "clip", "clip": "cl_1",
-                        "anchor": 96000, "anchor_beat": 4},
-                       {"frame": 105600, "track": "tr_1", "action": "clip", "clip": "cl_2",
-                        "anchor": 105600, "anchor_beat": 4.4}])",
-                   192000));
-    p.run("history.undo", "{}");
-    // With the fades off, every one of them commits.
-    p.run("clip.set", R"({"clip": "cl_1", "fade_in": 0, "fade_out": 0})");
-    REQUIRE(commit(kCl1, 192000, 0, 96000 + 3 * 14400 + 10000));
+    auto carried = cl1;
+    carried.runningFrame = 0;
+    same({carried}, 98000, 96000, 0);
+    // A loop wrap inside a fade-out, 1360 frames into it and one.
+    same({cl1}, 0, 192000, 96000 + 3 * 14400 + 10000);
+    same({cl1}, 0, 192000, 96000 + 3 * 14400 + 8641);
+    // A fade-out that plays on after a switch, uncut, and cut by another one, where the launcher
+    // takes the step off and the item fades.
+    same({cl1, launch(105600, "cl_2")}, 0, 192000, 0);
+    same({cl1, launch(105600, "cl_2"), back(107600, LaunchLogEntry::Action::Arrangement)}, 0,
+         192000, 0, 107600);
 }
 
 TEST_CASE("a clip take's FX envelope commits as it was heard, pass after pass" *

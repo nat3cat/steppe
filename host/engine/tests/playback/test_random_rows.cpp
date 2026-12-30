@@ -177,7 +177,9 @@ Song songOf(std::uint64_t seed) {
         Launch l;
         l.what = d.one(3) ? d.of({-1, -2}) : d.below(clips);
         const int last = s.launches.empty() ? -1 : s.launches.back().what;
-        if (last >= 0 && !d.one(3)) {  // near the end of one of its periods
+        if (!s.launches.empty() && d.one(4)) {  // before the last one is over
+            l.after = 1 + d.below(400);
+        } else if (last >= 0 && !d.one(3)) {  // near the end of one of its periods
             const auto period = time::samplesAt(s.clips[std::size_t(last)].length, kRate);
             l.after = period * (1 + d.below(3)) + (d.one(3) ? 0 : d.below(1400) - 900);
         } else {
@@ -471,26 +473,24 @@ std::string commitsAsHeard(const Song& s) {
     lay(p, s);
     const auto log = logOf(s, p.app->head());
     if (log.empty()) return {};
+    // Where a switch cuts off what the one before it left, the step is taken off, and the items
+    // fade there.
+    std::vector<bool> cuts(s.launches.size());
     for (std::size_t i = 1; i < s.launches.size(); ++i) {
-        // One within the crossfade of another isn't laid as it is heard, and neither is, under a
-        // playrate, a clip that begins again just as it has ended, which its item then hears.
         const Launch &a = s.launches[i - 1], &b = s.launches[i];
-        if (b.after < kFade) return {};
         // (A clip that hears its next period may go on that long before it goes out.)
-        if (i > 1 && s.launches[i - 2].what >= 0 && !(a.what == -1 && b.what == -1) &&
-            b.after < kSwitched)
-            return {};
+        const bool clip = i > 1 && s.launches[i - 2].what >= 0;
+        cuts[i] = b.after < (clip ? kSwitched : kFade);
+        // Under a playrate, a clip that begins again just as it has ended isn't laid as it is
+        // heard: its item then hears the other.
         const Launched* c = a.what >= 0 ? &s.clips[std::size_t(a.what)] : nullptr;
         if (c && c->once && b.what == a.what && (s.master != 1 || c->sound.keep) &&
             std::abs(b.after - time::samplesAt(c->length, kRate)) < 3)
             return {};
     }
-    for (const Launched& c : s.clips) {
+    for (const Launched& c : s.clips)
         // An item whose speed the playrate undoes plays its own audio, and a clip doesn't.
         if (std::abs(c.sound.speed * s.master - 1) < 1e-3 && s.master != 1) return {};
-        // One with fades all over leaves none for a switch.
-        if (c.sound.fadeIn + c.sound.fadeOut > c.length - .005) return {};
-    }
     std::vector<std::pair<double, double>> edges;  // of the items, with their fades
     for (const auto& e : p.app->head().items) {
         const auto span = model::itemSpan(p.app->head(), *e.value);
@@ -519,39 +519,42 @@ std::string commitsAsHeard(const Song& s) {
     }
     const auto done =
         p.bus->execute({"launch.commit", json::Value::object({{"performance", perf}}), kOrigin});
-    if (!done) {
-        // (What no item can say is refused.)
-        if (done.error().code == "launch.commit.fade" || done.error().code == "clip.unsupported")
-            return {};
-        return "commit: " + done.error().message;
-    }
+    if (!done) return "commit: " + done.error().message;
     if (done->find("stretched")) return {};
     const Heard laid = heard(p, 0, end + .1);
     if (!laid.error.empty()) return "rendering the commit: " + laid.error;
     const bool rated = s.master != 1;
     const auto last = std::int64_t(double(frames - kSwitched) / s.master);
-    // Away from the switches to the bit, and else to rounding. (An item of the arrangement that
-    // begins, ends or fades within a crossfade has no fade that is a part of that, and one that is
-    // cut near another doesn't hear it any more.)
-    const auto beside = [&](std::int64_t at) {
-        return std::ranges::any_of(edges, [&](const auto& edge) {
-            return edge.second * kRate > double(at - kHears) &&
-                   edge.first * kRate < double(at + kFade + kHears);
+    // Away from the switches to the bit, and else to rounding. (What is resampled and cut near
+    // another doesn't hear it any more.)
+    const bool converts =
+        rated || std::ranges::any_of(s.rows, [](const Row& r) {
+            return r.sound.speed != 1 || kFiles[std::size_t(r.sound.file)].rate != kRate;
         });
+    const auto beside = [&](std::int64_t at) {
+        return converts && std::ranges::any_of(edges, [&](const auto& edge) {
+                   return edge.second * kRate > double(at - kHears) &&
+                          edge.first * kRate < double(at + kFade + kHears);
+               });
     };
     std::int64_t from = 0;
     const double loose = rated ? 3e-3 : 1e-3, close = rated ? 5e-4 : 0;
-    for (const LaunchLogEntry& e : log) {
+    for (std::size_t i = 0; i < log.size(); ++i) {
+        const LaunchLogEntry& e = log[i];
         const auto at = std::int64_t(double(e.runningFrame) / s.master);
-        if (!beside(e.runningFrame))
-            if (auto w = apart(laid.audio, played.audio, at - 2,
-                               std::min(at + std::int64_t(kSwitched / s.master), last), loose);
+        const std::int64_t next = i + 1 < log.size()
+                                      ? std::int64_t(double(log[i + 1].runningFrame) / s.master) - 2
+                                      : last;
+        if (!cuts[i] && !beside(e.runningFrame))
+            if (auto w =
+                    apart(laid.audio, played.audio, at - 2,
+                          std::min({at + std::int64_t(kSwitched / s.master), next, last}), loose);
                 !w.empty())
                 return "at a switch: " + w;
         // (A converter reads on into what the clip's item is laid over, and into its fade.)
         auto until = double(rated ? at - std::int64_t(200 / s.master) : at - 2);
         for (const auto& edge : edges)
-            if (edge.second * kRate > double(e.runningFrame))
+            if (converts && edge.second * kRate > double(e.runningFrame))
                 until = std::min(until, (edge.first * kRate - kHears) / s.master);
         if (auto w =
                 apart(laid.audio, played.audio, from, std::min(std::int64_t(until), last), close);

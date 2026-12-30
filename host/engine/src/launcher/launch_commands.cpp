@@ -586,7 +586,10 @@ void addLaunchCommit(cmd::Registry& registry) {
         "(its items are split, trimmed or removed); each clip becomes copies of its takes "
         "at the phase it was heard, its MIDI copied unless pooled, and the 5 ms switch "
         "crossfades become item fades; an audio clip's own fades go on its pieces' pass "
-        "edges, standing in for a switch's as they did live; a clip still fading out at the "
+        "edges, standing in for a switch's as they did live; where an item needs more than "
+        "one fade at an edge, or a part of one, the volume envelope of its take gets it "
+        "(launch.commit.fade warns, naming the item, where that envelope is turned off or has "
+        "automation items); a clip still fading out at the "
         "capture's end is laid to its pass's end, the track's items under that tail removed "
         "and the next one split with a 5 ms fade-in, and to says where it ends. Tracks that "
         "followed the "
@@ -601,7 +604,7 @@ void addLaunchCommit(cmd::Registry& registry) {
         "as a launched clip does (take.bake writes the sounding pitches). A clip played as "
         "written warns context.mismatch once, when its key (or, in the same "
         "key, chord) is not the project's under it, however many periods it is laid as. "
-        "item.locked, clip.unsupported and launch.commit.fade name the launch whose stretch "
+        "item.locked and clip.unsupported name the launch whose stretch "
         "met them (path /performance/launches/N). Under a master playrate that kept the "
         "pitch (the capture's, else the project's now), launched audio and arrangement audio "
         "a switch cut were read through stretch converters live, which the items do not "
@@ -655,10 +658,7 @@ void addLaunchCommit(cmd::Registry& registry) {
          "undo the change, or capture the performance again"},
         {"item.locked", "a locked item is in the way", "unlock it with item.set first"},
         {"clip.unsupported", "a clip's loop window has no item equivalent",
-         "set its loop to the whole content, or off"},
-        {"launch.commit.fade", "a piece would start or end inside a clip's own fade",
-         "capture again with the switches and loop wraps outside the clip's fades, or set "
-         "its fades to 0 (clip.set); the performance is kept"}};
+         "set its loop to the whole content, or off"}};
     c.examples = {
         {"A captured bar of cl_1",
          j(R"({"performance": {"sample_rate": 48000, "start": 0, "frames": 96000,

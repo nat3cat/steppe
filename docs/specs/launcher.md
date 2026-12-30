@@ -408,8 +408,10 @@ the capture's start plus *f*, whatever the loop did.
   that [fades out in its next period](#what-a-track-plays) gets a piece of that.
   What a take's own instrument plays isn't heard past the end of its item, so there the piece before fades out
   ahead of the switch, and the next begins without a fade. A clip's own fades take their place as they did while
-  playing. A cut that falls inside a clip's own fade can't be written as an item's fade and is refused with
-  `launch.commit.fade`; the capture is kept.
+  playing. An item has one fade at each edge. Where more was heard, because a switch falls into a fade of the clip or
+  into one of an item of the arrangement, the others are multiplied into the volume envelope of its take
+  (`layFades`). An envelope that is turned off or has automation items can't take them: `launch.commit.fade` then
+  warns and names the item.
 - **A scene launched whole becomes a section** with its name and colour, from its frame to the next launch on
   any of its tracks. Clips launched one by one make none.
 - Errors point at `/performance/launches/N`, so that a client can show the place.
@@ -425,9 +427,10 @@ crossfades. These are the exceptions:
   period goes over into the next.
 - Under a playrate, the converter hears a clip's next period under the end of its fade-out. If a stop follows, no item
   is there: a difference of less than -80 dB.
-- Two switches within 5 ms of each other, or while what the first one left still goes out.
-- A crossfade in which an item of the arrangement begins, ends or fades: the switch's fade takes the place of its own.
-  One that is cut within 13 ms of another item of the same audio no longer hears that.
+- For 5 ms, a switch or a wrap that ends what another switch left: the step that is taken off while playing is a fade
+  of that length in the items.
+- An item of the arrangement that is resampled and cut within 13 ms of another one of the same audio no longer hears
+  that.
 - A clip that plays once and is launched again just as it ends, if it is stretched or read by a playrate: its items meet
   there, and it had not known that it would go on.
 - A clip whose speed the playrate undoes. Its item [plays the audio as it was
