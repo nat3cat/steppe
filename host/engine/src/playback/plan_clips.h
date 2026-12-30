@@ -36,6 +36,7 @@ namespace supple::engine::detail {
 struct RecordedReading {
     std::shared_ptr<const SourceAudio> audio;  // null: it is not
     double offset = 0, speed = 1;
+    bool endsWithin = false;  // the item, less than a frame after the audio at the latest
     friend bool operator==(const RecordedReading&, const RecordedReading&) = default;
 };
 
@@ -212,6 +213,8 @@ struct Clip {
     // Whether its file begins and ends with it, and whether it fades there (joinItems).
     bool fromStart = false, toEnd = false, fadesIn = false, fadesOut = false;
     double gainDb = 0;  // the item's and the take's
+    // Whether something lies directly before it and behind it, with no fade there.
+    bool follows = false, followed = false;
     // What is played `k` samples into the item: a frame of `data`, or of what is heard where that
     // goes on from another place. Outside of `data` it is silent.
     Heard heardAt(std::int64_t k) const SUPPLE_RT {

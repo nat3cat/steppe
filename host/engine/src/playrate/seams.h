@@ -97,6 +97,10 @@ struct Meeting {
     std::int64_t end = 0, start = 0;
 
     bool parts = false;  // it says how one piece sounds, too
+    // The first file plays as it is, but is a frame short of the piece before the seam, whose
+    // length is rounded. Only that frame is made: it lies half way from the file's last one to the
+    // next piece's first.
+    bool fills = false;
 
     // Whether anything is heard otherwise there.
     explicit operator bool() const { return pieces.size() > (parts ? 0 : 1); }

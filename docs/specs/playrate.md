@@ -87,7 +87,8 @@ work changes no sample.
 [recorded at half speed](recording.md#placing-a-take) plays twice as fast, and at one half it gives back what came in.
 Resampled twice it would have lost the upper half of its frequencies, and stretched twice its attacks. `MediaCache`
 prepares that audio beside the take's variant (`recordedSpeed`, `Clip::recorded`), and each device frame plays the
-nearest frame of it, so all of it is at most half a frame from its place.
+nearest frame of it, so all of it is at most half a frame from its place. Where two items meet, the last frame of the
+one is held, or the first of the other, until the song has come to that place.
 
 This holds in the arrangement, for a take without a warp or a pitch shift that keeps its pitch if the project does, and
 while the rate rests there: not on its way, not with an envelope and not behind a sync master. Moving on from there makes
@@ -156,7 +157,8 @@ converted once at the plan's sample rate (`MediaCache`), in memory or [on the di
     begins in the first. A clip that repeats has [a buffer of one
     period](launcher.md#what-a-track-plays). An item that doesn't loop is silent from the end of its audio on, though the
     stretcher may go on there (`PreparedSource::end`).
-  - At the speed and sample rate of the file, the file's own frames are played.
+  - At the speed and sample rate of the file, the file's own frames are played, but for one that it may lack at
+    its end (below).
   - A print of one item in a row sounds as the item did there: the ones beside it aren't rendered, but still have their say
     (`OfflineSettings::leftOut`). And they sound as before, because the file says what it is a print of
     (`MediaSource::prints`): what lies there for them is the audio that was printed, cut where the print is cut, and with
@@ -166,14 +168,21 @@ converted once at the plan's sample rate (`MediaCache`), in memory or [on the di
   of the file, would be low or silent: a recording that is cut into files plays on without a gap at any rate. This needs
   the same track, the same frame of the song, and no fade on either side. If its own last frame lies between two of the
   song's, the last 512 frames come gradually closer to that, by at most about half a frame of the file.
-  - Nothing else changes how a file ends. With a gap behind it, however short, it ends as if it were alone, without a tail
-    or a frame that is held. An item that ends before its file does hears the rest of the file.
+  - With a gap behind it, however short, a file ends as if it were alone, without a tail or a frame that is
+    held. An item that ends before its file does hears the rest of the file.
   - The other file is read at its own rate and speed, between its frames on a cubic curve. If it is stretched or warped,
     the first one's last frame (or its first) is held instead, and also if it is played more than 6 dB more quietly: gains
     come later, and a quiet file that is turned up would play the start of a loud one far too loud. The stretched one still
     hears silence there.
-  - Of a print, what it is a print of is heard. An item that is longer than its file by less than a frame of it, as a print
-    may be, ends with it.
+  - Of a print, what it is a print of is heard.
+- **An item that is longer than its file by less than a frame isn't silent at its end where something follows
+  directly.** A beat at 130 bpm that is printed to a file, and repeated along the grid, lasts a frame more in some places
+  than the file does, as its ends are rounded. A silent frame there would be a click.
+  - What is resampled ends with its file, and the frames before the seam come closer to that.
+  - What plays its file's own frames keeps them all. The one that is missing lies half way from the last one to the first
+    of what follows, on a cubic curve (`Meeting::fills`).
+  - The same is true of a clip that repeats, whether its period, its loop or both are longer than its file.
+  - What is a frame longer or more is silent there, and so is one with a gap or a fade behind it.
 - A loop's pass lasts whole frames of the song, rounded. A seam knows by how much and hears the file at its true place:
   the last 512 frames before it come gradually closer to that, and all of a pass that is shorter than about 1100.
 - `host/engine/tests/playback/test_random_rows.cpp` renders random rows of items and launched clips, plays them, splits,

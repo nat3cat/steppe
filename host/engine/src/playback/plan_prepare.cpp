@@ -933,7 +933,12 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
                     const double late =
                         static_cast<double>(time::samplesAt(span.startSec, p.rate)) -
                         span.startSec * p.rate;  // as detail::firstFrame
-                    c.recorded = {data.recorded, take->startOffset * p.rate + late * once, once};
+                    const double ends =
+                        (take->startOffset + (span.endSec - span.startSec) * once) * p.rate;
+                    c.recorded = {
+                        data.recorded, take->startOffset * p.rate + late * once, once,
+                        !it.loop && data.recorded &&
+                            ends < static_cast<double>(data.recorded->frames()) + 1 - 1e-6};
                 }
             }
             c.mode = take->channelMode;

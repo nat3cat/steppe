@@ -25,7 +25,8 @@ struct Part {
     bool keep = false;
     double level = .5;
     std::size_t channels = 1;
-    double gain = 0;  // dB of its item, for which the file is quieter
+    double gain = 0;    // dB of its item, for which the file is quieter
+    double longer = 0;  // frames of its file that its item is longer
 };
 
 struct Song : Project {
@@ -60,7 +61,7 @@ struct Song : Project {
             runArgs("take.set", json::Value::object({{"take", "tk_" + number},
                                                      {"playrate", part.speed},
                                                      {"preserve_pitch", part.keep}}));
-        const double lasts = double(heard) / part.rate / part.speed * part.passes;
+        const double lasts = (double(heard) + part.longer) / part.rate / part.speed * part.passes;
         runArgs("item.set", json::Value::object({{"item", "it_" + number},
                                                  {"loop", part.passes > 1},
                                                  {"length", lasts * 2},
@@ -184,6 +185,131 @@ TEST_CASE("items go on into each other though the file before them is missing") 
                    [](auto) { return .5; }) < 2e-3);
 }
 
+// A beat at 130 bpm in a file: as long as the beat, but for less than a frame.
+const Part kGridBeat{.seconds = 22153 / 48000., .longer = 11. / 13};
+
+TEST_CASE("an item that is longer than its file by less than a frame doesn't end in silence") {
+    // Laid again and again, two of three beats last one frame more than the file does.
+    for (const auto& [name, last] : std::vector<std::pair<std::string, std::optional<Part>>>{
+             {"beats alone", {}},
+             {"before a file of another rate", Part{.rate = 44100}},
+             {"before one that is stretched", Part{.seconds = .26, .speed = .8, .keep = true}}})
+        for (const double playrate : {1., .75, 1.25})
+            for (const double rate : {48000., 44100., 96000.}) {
+                CAPTURE(name);
+                CAPTURE(playrate);
+                CAPTURE(rate);
+                if (last && last->keep && playrate != 1) continue;  // (that begins as it does)
+                std::vector<Part> parts;
+                for (int i = 0; i < 6; ++i) {
+                    parts.push_back(kGridBeat);
+                    parts.back().level += i * 1e-6;  // (No two are the same.)
+                }
+                if (last) parts.push_back(*last);
+                Song p(parts);
+                p.setRate(rate);
+                if (playrate != 1) p.playrate(playrate, false);
+                const auto y = p.render(p.ends + .1, {});
+                const bool plain = rate == 48000 && playrate == 1;
+                CHECK(furthest(y, p.frameAt(kBegins / playrate) + 100,
+                               p.frameAt(p.begins.back() / playrate) + (plain && !last ? 22153 : 0),
+                               [](auto) { return .5; }) < (plain ? 1e-5 : 2e-3));
+                if (plain && !last) CHECK(y[std::size_t(p.frameAt(p.ends))] == 0);
+            }
+}
+
+TEST_CASE("what a file lacks lies between its last frame and the next one") {
+    const auto of = [](Part next) {
+        Part first = kGridBeat;
+        first.seconds += 1. / 48000;  // (This one begins on a frame.)
+        first.longer = -2. / 13;
+        Song p({first, kGridBeat, next}, 220);
+        const auto y = p.render(p.ends + .1, {});
+        const auto end = std::size_t(p.frameAt(p.begins[2]));
+        return std::vector<float>(y.begin() + std::ptrdiff_t(end) - 3,
+                                  y.begin() + std::ptrdiff_t(end) + 1);
+    };
+    // One that goes on with it, or fades in, or begins later.
+    const auto on = of({.level = .25});
+    CHECK(on[2] == doctest::Approx((9 * (on[1] + on[3]) - on[0] - on[3]) / 16).epsilon(.05));
+    CHECK(of({.fadeIn = .01})[2] == 0);
+    CHECK(of({.gap = .001})[2] == 0);
+    // Another whole frame is silence that someone wanted.
+    Part longer = kGridBeat;
+    longer.longer = 1;
+    Song p({longer, {}});
+    CHECK(p.render(p.ends, {})[std::size_t(p.frameAt(p.begins[1])) - 1] == 0);
+}
+
+TEST_CASE("a beat that is printed and repeated on the grid has no silent frame") {
+    Song p({{.seconds = 1.9}});
+    p.run("tempo.set", R"({"points": [{"beat": 0, "bpm": 130}]})");
+    p.run("item.set", R"({"item": "it_1", "position": 3, "length": 1})");
+    const auto print = [&](const std::string& item) {
+        const auto job = p.run("item.consolidate", R"({"items": [")" + item + R"("]})");
+        for (;;) {
+            p.bus->flushJobEvents();
+            const auto status = requireValue(p.bus->jobs().status(job.find("job")->asString()));
+            const std::string now = status.find("status")->asString();
+            if (now == "done") return;
+            REQUIRE((now == "queued" || now == "running"));
+            std::this_thread::yield();
+        }
+    };
+    print("it_1");
+    for (int i = 1; i < 8; ++i)
+        p.runArgs("item.duplicate", json::Value::object({{"item", "it_1"}, {"to", 3 + i}}));
+    const auto now = p.app->head();
+    REQUIRE(now.items.size() == 8);
+    REQUIRE(
+        now.media.find(*now.takes.find(*now.items.begin()->value->activeTake)->source)->frames ==
+        22153);
+    const auto y = p.render(6, {});
+    const std::int64_t from = p.frameAt(3 * 60 / 130.), to = p.frameAt(11 * 60 / 130.);
+    CHECK(furthest(y, from, to - 1, [](auto) { return .5; }) < 1e-5);
+    // And neither has a print of one of these, or what is beside it.
+    std::vector<std::string> items;
+    for (const auto& e : now.items) items.push_back(e.id.str());
+    for (const std::string& item : items) {
+        print(item);
+        CHECK(furthest(p.render(6, {}), 0, std::ssize(y),
+                       [&](auto k) { return double(y[std::size_t(k)]); }) == 0);
+    }
+}
+
+TEST_CASE("a clip that is longer than its file by less than a frame repeats without a silent one") {
+    for (const auto& [loop, rate] : std::vector<std::pair<bool, double>>{
+             {false, 48000}, {true, 48000}, {false, 44100}, {true, 44100}, {true, 96000}}) {
+        CAPTURE(loop);
+        CAPTURE(rate);
+        Song p({kGridBeat});
+        p.setRate(rate);
+        p.run("item.remove", R"({"item": "it_1"})");
+        p.runArgs("clip.add", json::Value::object({{"track", "tr_1"},
+                                                   {"scene", "sc_1"},
+                                                   {"audio_file", (p.root / "1.wav").string()}}));
+        const double beat = 60 / 130.;
+        json::Value set =
+            json::Value::object({{"clip", "cl_1"}, {"length", loop ? 2.5 * beat : beat}});
+        if (loop) set["loop"] = json::Value::object({{"on", true}, {"start", 0}, {"length", beat}});
+        p.runArgs("clip.set", set);
+        const auto y = p.render(4, {launch(12000, "cl_1")});
+        CHECK(furthest(y, 12000 + 480, p.frameAt(4), [](auto) { return .5; }) <
+              (rate == 48000 ? 1e-5 : 2e-3));
+        if (rate != 48000) continue;
+        for (const bool ahead : {false, true}) {
+            const Live live = playLive(
+                p.app->head(), p.app->projectDir(),
+                engine::test::patient(
+                    withoutDeviceFades(ahead ? EngineOptions{.workers = 0} : kInCallback)),
+                256, 256 * 700, {{0, {request("tr_1", "cl_1")}, model::LaunchQuantize::None}});
+            const auto want = p.render(4, live.log);
+            CHECK(differences(live.left, live.latency, want, 256 * 700 - live.latency) ==
+                  "no frame differs");
+        }
+    }
+}
+
 TEST_CASE("a file ends as it would alone unless another one lies against it") {
     struct Case {
         std::string name;
@@ -269,4 +395,28 @@ TEST_CASE("a stretched hit isn't heard before its item, in one that ends within 
     const std::int64_t join = p.frameAt(p.begins[1] / 1.25);
     CHECK(furthest(y, 0, join, [](auto) { return 0.; }) == 0);
     CHECK(furthest(y, join, join + 4800, [](auto) { return 0.; }) > .3);
+}
+
+TEST_CASE("takes that are given back as they were recorded have no silent frame between them") {
+    for (const bool keep : {false, true})
+        for (const double speed : {.5, .8, 1.25, 2.})
+            for (const double longer : {0., .3, .8}) {
+                CAPTURE(keep);
+                CAPTURE(speed);
+                CAPTURE(longer);
+                // (A level of its own makes each a file of its own.)
+                std::vector<Part> parts;
+                for (int i = 0; i < 8; ++i)
+                    parts.push_back({.seconds = (22153. + i) / 48000,
+                                     .speed = speed,
+                                     .keep = keep,
+                                     .level = .5 + i * 1e-6,
+                                     .longer = longer});
+                Song p(parts);
+                p.playrate(1 / speed, keep);
+                const auto y = p.render(p.ends + .1, {});
+                CHECK(furthest(y, p.frameAt(kBegins * speed) + 100,
+                               p.frameAt(p.begins.back() * speed) + 4800,
+                               [](auto) { return .5; }) < 1e-3);
+            }
 }

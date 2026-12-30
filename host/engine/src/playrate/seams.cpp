@@ -217,8 +217,9 @@ double driftOf(const Piece& loop, double step) {
 }
 
 std::string Meeting::name() const {
-    std::string out = "seam-" + std::to_string(last) + "+" + std::to_string(end) + "-" +
-                      std::to_string(next) + "+" + std::to_string(start);
+    std::string out = (fills ? "fill-" : "seam-") + std::to_string(last) + "+" +
+                      std::to_string(end) + "-" + std::to_string(next) + "+" +
+                      std::to_string(start);
     for (const Piece& piece : pieces)
         out += "|" + std::to_string(piece.from) + "+" + std::to_string(piece.count) + "@" +
                json::formatDouble(piece.start) + "-" + json::formatDouble(piece.end) +
@@ -278,6 +279,16 @@ Result<Seam> seamOf(const FrameInput& file, std::span<const FrameInput> others,
                     const dsp::WindowedResampler& resampler, const Meeting& meeting) {
     const double step = resampler.position(1);
     Spliced spliced(file, others, meeting, step);
+    if (meeting.fills) {
+        Seam seam;
+        seam.before = 1;
+        seam.audio.sampleRate = file.sampleRate;
+        SUPPLE_TRY(spliced.read(meeting.last, file.frames - 2, 4));
+        for (const auto& y : spliced.scratch())
+            seam.audio.channels.push_back({static_cast<float>(
+                (9 * (double(y[1]) + double(y[2])) - double(y[0]) - double(y[3])) / 16)});
+        return seam;
+    }
 
     const auto much = [&](std::size_t part, std::int64_t frames) {
         return std::min(frames, heardOtherwise(meeting.pieces[part].count, step));

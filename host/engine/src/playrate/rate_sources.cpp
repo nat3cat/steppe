@@ -39,8 +39,13 @@ struct Source {
         const double pass = clip.loop ? double(clip.data->frames()) : 0;
         const double before = pass > 0 ? std::floor((double(clip.offset) + k) / pass) * pass : 0;
         frame += std::llround((song - project - before) * recorded->speed);
-        return pass > 0 ? std::clamp<std::int64_t>(frame, 0, recorded->audio->frames() - 1)
-                        : std::max<std::int64_t>(frame, -1);
+        const std::int64_t last = recorded->audio->frames() - 1;
+        if (pass > 0) return std::clamp<std::int64_t>(frame, 0, last);
+        // Items meet on a frame of the song, which may lie beside where their audio ends and
+        // begins. Up to there the last one is held, or the first one.
+        if (recorded->endsWithin && clip.followed) frame = std::min(frame, last);
+        if (clip.follows) frame = std::max<std::int64_t>(frame, 0);
+        return std::max<std::int64_t>(frame, -1);
     }
     // What is played at frame `frame` of the clip, or of the items that lie against it, `k` samples
     // into one of them. Null: silence. Outside their span the converter reads nothing, for what was
@@ -252,6 +257,7 @@ void joinOthers(const std::vector<Clip*>& all, bool preserve, std::map<Clip*, Cl
         if (next == begins.end()) continue;
         const Edge end = standsFor(there), begin = standsFor(next->second);
         if (!end.clip || !begin.clip || end.fades || begin.fades) continue;
+        end.clip->followed = begin.clip->follows = true;
         if (preserve && !(end.file && begin.file)) continue;
         if (!hearsAt(end.clip->gainDb, begin.clip->gainDb) ||
             !hearsAt(begin.clip->gainDb, end.clip->gainDb))
@@ -278,6 +284,7 @@ void joinItems(Node& node, bool preserve) {
     std::map<std::tuple<const SourceAudio*, Id, std::int64_t>, Clip*> begins;
     for (Clip* clip : all) {
         clip->before = clip->after = nullptr;
+        clip->follows = clip->followed = false;
         clip->reader = clip;
         if (clip->length > 0) begins.try_emplace(placeAt(*clip, startOf(*clip)), clip);
     }

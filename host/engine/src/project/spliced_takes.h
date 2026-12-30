@@ -46,6 +46,10 @@ class SplicedTakes {
     bool resampled(model::Id take) const;
     // Whether it goes through a stretcher as it is, without markers.
     bool stretched(model::Id take) const;
+    // Whether the take plays its file frame for frame and something follows on it directly, but its
+    // item, or a pass or period of its clip, lasts one frame more than its file does. By less than
+    // a frame, that is: the item's length is rounded. That frame isn't silent (Meeting::fills).
+    bool fillsLast(model::Id take) const;
     // Of an item: the takes that are played up to its start and from its end on, if they are of the
     // same audio at the same speed, or one of the two is resampled and its file ends there or
     // begins.
@@ -76,6 +80,7 @@ class SplicedTakes {
         // Whether its audio is made for all that it goes on from and to, however often it goes
         // round.
         bool unrolled = false;
+        bool lacks = false;  // fillsLast()
         std::size_t at = 0;  // for of()
     };
     std::vector<Printed> printedIn(model::Id take) const;
@@ -137,6 +142,7 @@ class SplicedTakes {
         std::optional<std::size_t> before, after;   // those it meets of the same audio
         std::optional<std::size_t> previous, next;  // of other audio, if there are none of that
         bool plain = false;  // plays its file frame for frame: not for itself
+        bool lacks = false;  // and has one frame less than its item, whose length is rounded
     };
     // What an item or a clip plays, one piece after the other.
     struct Played {
@@ -178,6 +184,13 @@ class SplicedTakes {
 
     // What lies in the item, its own take first; whether anything beside it matters or not.
     std::vector<Laid> lay(const model::Item& item) const;
+    bool lacks(const Laid& laid) const;
+    // Which last frames of a clip its file is short of, as fillsLast() has it.
+    struct Short {
+        bool period = false, pass = false;  // of its loop
+    };
+    static Short shortOf(const model::Session& session, const model::Clip& clip,
+                         const model::Take& take, double rate);
     void layPrinted(const model::Item& item, const Laid& own, std::vector<Laid>& to) const;
     const model::Take& takeOf(const Laid& laid) const;
     const Laid* laidOf(model::Id take) const;
@@ -214,6 +227,7 @@ class SplicedTakes {
     double rate_;
     std::vector<Laid> laid_;
     std::map<model::Id, std::size_t> begins_;  // the first of a take in laid_, itself or a part
+    std::map<model::Id, std::size_t> fills_;   // the takes of items that fillsLast()
     std::map<std::size_t, double> rounds_;     // of laid_
     std::map<model::Id, double> clipRounds_;   // of the takes of clips
     std::set<model::Id> loops_;

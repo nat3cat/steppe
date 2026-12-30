@@ -699,7 +699,8 @@ void MediaCache::addSeams(PreparedSources& to, const detail::SplicedTakes& splic
                           const std::function<bool()>& cancelled) {
     std::optional<SeamMaker> make;
     for (const model::Id id : playing) {
-        if (id.kind != model::Kind::Take || !spliced.resampled(id)) continue;
+        if (id.kind != model::Kind::Take || !(spliced.resampled(id) || spliced.fillsLast(id)))
+            continue;
         if (cancelled && cancelled()) return;  // and nothing is kept
         PreparedSource& take = to.takes[id];
         if (!take.data) continue;
@@ -909,6 +910,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
             if (auto heard = spliced.heardOfFiles(e.id); !heard.empty())
                 key.push_back(std::move(heard));
         }
+        if (spliced.fillsLast(e.id)) key.push_back(spliced.heardOfFiles(e.id));
         if (auto printed = spliced.printedBeside(e.id); !printed.empty()) {
             prints.insert(*t.source);
             key.push_back(std::move(printed));
@@ -957,7 +959,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         entry.push_back(model::toJson(soundOf(*t)));
         addFiles(entry, *t);
         if (model::activeWarp(*t) || spliced.resampled(*clip.activeTake) ||
-            spliced.stretched(*clip.activeTake)) {
+            spliced.stretched(*clip.activeTake) || spliced.fillsLast(*clip.activeTake)) {
             entry.push_back(clip.scene.str());  // made for the clip's period
             entry.push_back(clip.mode == model::ClipMode::Once);
             entry.push_back(clip.length);
@@ -1881,7 +1883,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
                     if (!warped && !part.loop)
                         to.end = to.first + audioEnds(s, part.take, part.startSec, rate);
                 }
-                if (spliced.resampled(as->second)) {
+                if (spliced.resampled(as->second) || part.lacks) {
                     const model::MediaSource& of = *s.media.find(*part.take.source);
                     const File file = fileOf(of);
                     SeamMaker make(*this, file, variantOf(part.take), rate, of.frames,

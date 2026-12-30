@@ -198,6 +198,22 @@ Song songOf(std::uint64_t seed) {
         if (at > 90000) break;
         s.launches.push_back(l);
     }
+    // Often one is as long as what is left of its file and a part of a frame, as a file is that was
+    // cut to the grid.
+    const auto lasting = [&](const Sound& x) {
+        const File& f = kFiles[std::size_t(x.file)];
+        return (f.seconds - x.offset + d.real(-1.2, 1.2) / f.rate) / x.speed;
+    };
+    if (d.one(3)) {
+        for (Row& r : s.rows)
+            if (!d.one(3)) r.length = std::clamp(lasting(r.sound) * s.bpm / 60, .02, 2.);
+        for (Launched& c : s.clips) {
+            if (d.one(3)) continue;
+            c.loopFor = lasting(c.sound);
+            c.length = std::clamp(c.loopFor * (d.one(3) ? 2 : 1), .02, .6);
+        }
+        if (!d.one(3)) s.rate = s.device = d.of({48000., 44100., 96000.});
+    }
     return s;
 }
 
