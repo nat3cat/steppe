@@ -160,6 +160,14 @@ Live played(const Song& song, const model::Session& s, const EngineOptions& opti
                     double(from) / 48000);
 }
 
+// From where on a song that starts amid an item whose effects take `late` frames sounds as it is
+// rendered. The device's callback has no time to let them hear so many frames before, so there the
+// item fades in once they have got through.
+std::int64_t heardFrom(What what, const EngineOptions& options, std::int64_t late) {
+    const bool take = what == What::Audio || what == What::Notes;
+    return take && !options.anticipative && late > 2048 ? late + 144 : 0;
+}
+
 }  // namespace
 
 TEST_CASE("short loop: a take or a clip repeats the same however late its effects are") {
@@ -212,13 +220,13 @@ TEST_CASE("short loop: an item that fills only a part of it repeats the same how
 }
 
 TEST_CASE("short loop: it is played as it is rendered" * doctest::description("rt")) {
-    constexpr std::int64_t kFrames = 30000, kFrom = 24010;
+    constexpr std::int64_t kFrames = 30000, kFrom = 24010, kLate = 5000;
     for (const What what : kAll)
         for (const std::int64_t length : {5000, 777}) {
             CAPTURE(nameOf(what));
             CAPTURE(length);
             const Range loop{24003, 24003 + length};
-            Song song(what, 5000);
+            Song song(what, kLate);
             const model::Session s = song.done();
             for (const EngineOptions& options : kEvery)
                 for (const std::uint32_t block : {128u, 1024u}) {
@@ -226,9 +234,12 @@ TEST_CASE("short loop: it is played as it is rendered" * doctest::description("r
                     CAPTURE(options.renderBlock);
                     CAPTURE(block);
                     const Live live = played(song, s, options, block, kFrom, kFrames, loop);
-                    const Sides want = rendered(song, s, kFrom, kFrames, 512, loop, live.log);
+                    Sides want = rendered(song, s, kFrom, kFrames, 512, loop, live.log);
                     CHECK(engine_fixture::peakOf(want[0], 20000, 30000) > 0);
-                    CHECK(maxDiff(live.left, live.latency, want[0], want[0].size()) == 0.0);
+                    const std::int64_t from = heardFrom(what, options, kLate);
+                    want[0].erase(want[0].begin(), want[0].begin() + from);
+                    CHECK(maxDiff(live.left, std::size_t(live.latency + from), want[0],
+                                  want[0].size()) == 0.0);
                 }
         }
 }
@@ -262,7 +273,8 @@ TEST_CASE("short loop: at another playrate a take or a clip repeats the same how
                     CAPTURE(options.anticipative);
                     CAPTURE(options.renderBlock);
                     CAPTURE(block);
-                    CHECK(apart({play(kLate, options, block).left}, {want.left}, kLate) == -1);
+                    CHECK(apart({play(kLate, options, block).left}, {want.left},
+                                std::max(kLate, heardFrom(what, options, kLate))) == -1);
                 }
         }
 }
@@ -434,7 +446,8 @@ TEST_CASE("short loop: a recorded master says of each pass where it is" *
 
 TEST_CASE("a take's instrument plays on where an effect behind it gets less latency" *
           doctest::description("rt")) {
-    // It has played further ahead than it goes on from: that is not a pass that begins anew.
+    // It has played further ahead than it goes on from: that is not a pass that begins anew. It
+    // plays on through the frames that the effect, which starts again, hears before it is heard.
     constexpr std::int64_t kFrames = 48000, kLate = 1000, kLater = 200;
     model::EditTxn t{model::Session::create(model::Project::linear()), 1};
     const Id track = engine_fixture::addChannel(t);
@@ -471,7 +484,7 @@ TEST_CASE("a take's instrument plays on where an effect behind it gets less late
         CHECK(engine_fixture::peakOf(one, 40000, 47000) > 0.1);
         double most = 0;
         for (std::size_t i = 40000; i < 47000; ++i)
-            most = std::max(most, std::abs(double(one[i + kLate - kLater]) - double(two[i])));
+            most = std::max(most, std::abs(double(one[i + kLate]) - double(two[i])));
         CHECK(most == 0);
     }
 }
