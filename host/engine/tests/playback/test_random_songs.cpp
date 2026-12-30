@@ -496,6 +496,13 @@ Failure Player::loops() const {
         if (!other) return {"render", "in a loop: " + other.error().message};
         if (auto why = differs(other->audio.channels, 0, one->audio.channels, 72000); !why.empty())
             return {"loop-blocks", why};
+        // Entered behind what it repeats.
+        auto end = in;
+        end.song = std::max(in.song, action.to - 0.02);
+        const auto last = render(session, end, 72000, 512), again = render(session, end, 72000, 37);
+        if (!last || !again) return {"render", "at the end of a loop"};
+        if (auto why = differs(again->audio.channels, 0, last->audio.channels, 72000); !why.empty())
+            return {"loop-end-blocks", why};
         // A track that waits for others begins as much earlier in the song, and so does what an
         // effect of it still rings with, or the filters of one that runs faster.
         // What modulates is read at every 32nd frame, which are others then, and may jump there.
@@ -655,7 +662,12 @@ Failure Player::steps(const How& how, const Heard& heard) const {
     std::int64_t near = 400;  // by how much a latency may move what is heard
     for (const Stretch& played : heard.songs) near = std::max(near, played.late + 400);
     // The song glides to another playrate, and until it is there no render is at the same place.
-    const auto rate = [](const auto& head) { return head.project->playrate.rate; };
+    const auto rate = [](const model::Session& head) {
+        std::vector<const void*> drawn;
+        for (const auto& e : head.envelopes)
+            if (e.value->target.param == "playrate") drawn.push_back(e.value.get());
+        return std::pair{head.project->playrate.rate, drawn};
+    };
     if (std::ranges::any_of(song.heads,
                             [&](const auto& h) { return rate(h) != rate(song.heads[0]); }))
         near += 12000;
@@ -723,6 +735,8 @@ Failure Player::steps(const How& how, const Heard& heard) const {
             // The filters of an effect that runs faster ring at a sound's first frame.
             allow(peak, from.from, kFade + (runsFaster(song.heads[from.head]) ? 0.01 : 0));
             if (turned) allow(peak, from.from, 1);
+            // The wrap of a loop ends the crossfade of a launch (launcher.md).
+            if (played == &launched && played->loop.active()) allow(peak, from.from, 1);
         }
     }
     for (std::size_t c = 0; c < heard.out.size(); ++c)
