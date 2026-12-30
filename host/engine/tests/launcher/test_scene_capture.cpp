@@ -283,3 +283,29 @@ TEST_CASE("a captured item that follows the chords and starts later sounds as be
     checkLaunched(p, 2, 10, p.render(5, {}));
     CHECK(clip(p, "cl_2").follow == model::ClipFollow::Chords);
 }
+
+TEST_CASE("a sweep of a plug-in with a scale of its own begins where the section cuts it") {
+    Project p(std::vector<fs::path>{FIXTURE_VST3_PATH});
+    p.run("item.add", R"({"track": "tr_1", "position": 0,
+                          "notation": "voice bass; 1: C3:w | D3:w"})");
+    p.run("fx.add", R"({"take": "tk_1", "plugin": "Test VST3 Stepped Echo"})");
+    p.run("env.add", R"({"fx": "fx_1", "param": "Drive", "points": [{"beat": 0, "value": -24},
+                                                                    {"beat": 8, "value": 24}]})");
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    REQUIRE(p.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256}, {}));
+    p.run("region.add", R"({"start": 2, "end": 8})");
+    p.run("scene.capture", R"({"region": "rg_1"})");
+    const model::Session s = p.app->head();
+    p.app->stopEngine();
+    const model::Id fx = s.takes.find(clip(p).takes.front())->chain.front();
+    const auto lane = std::ranges::find_if(
+        s.envelopes, [&](const auto& e) { return e.value->target.object == fx; });
+    REQUIRE(lane != s.envelopes.end());
+    const auto& points = (*lane).value->points;
+    REQUIRE(points.size() == 2);
+    // A quarter of the way up, of which the plug-in makes the cube.
+    CHECK(points[0].pos == 0);
+    CHECK(points[0].value == doctest::Approx(-24 + 48 * .25 * .25 * .25));
+    CHECK(points[1].pos == doctest::Approx(6));
+    CHECK(points[1].value == doctest::Approx(24));
+}

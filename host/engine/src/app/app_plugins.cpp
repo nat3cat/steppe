@@ -41,12 +41,24 @@ model::EvenScale EngineApp::evenScale(const model::Session& s, const model::EnvT
                 },
                 [spec](double v) { return params::fromNormalized(spec->spec, v); }};
     }
-    const host::Instance* running = pool_->find(target.object);
+    // A VST3's own scale, asked of the instance: it lives as long as the pass that asks. A copy
+    // that this edit made has none yet, and the plug-in it is of has the same scale.
+    const auto runs = [this](model::Id fx) {
+        const host::Instance* in = pool_->find(fx);
+        return in && !in->failed();
+    };
+    model::Id asks = target.object;
+    if (pool_->size() > 0 && !runs(asks))
+        for (const auto& e : s.fx)
+            if (e.value->plugin.id == s.fx.find(target.object)->plugin.id && runs(e.id)) {
+                asks = e.id;
+                break;
+            }
+    const host::Instance* running = pool_->find(asks);
     if (!running || !running->paramsNormalized() || !domain->paramId) return {};
-    // A VST3's own scale, asked of the instance: it lives as long as the pass that asks.
-    const auto asked = [this, fx = target.object](auto ask) {
-        return [this, fx, ask](double v) {
-            const host::Instance* in = pool_->find(fx);
+    const auto asked = [this, asks](auto ask) {
+        return [this, asks, ask](double v) {
+            const host::Instance* in = pool_->find(asks);
             const auto answer = in ? ask(*in, v) : Result<double>(v);
             return answer ? *answer : v;
         };

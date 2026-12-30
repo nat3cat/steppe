@@ -192,6 +192,21 @@ class TestView final : public CPluginView, public IPlugViewContentScaleSupport {
 
 #endif
 
+// The one parameter whose plain value is not its normalized one, and doesn't move evenly with it.
+// It does nothing.
+class Drive final : public RangeParameter {
+  public:
+    Drive() : RangeParameter(STR16("Drive"), 4, STR16("dB"), -24, 24) {
+        setNormalized(info.defaultNormalizedValue = Drive::toNormalized(6));
+    }
+    ParamValue toPlain(ParamValue value) const override {
+        return RangeParameter::toPlain(value * value * value);
+    }
+    ParamValue toNormalized(ParamValue plain) const override {
+        return std::cbrt(RangeParameter::toNormalized(plain));
+    }
+};
+
 class Fixture final : public SingleComponentEffect {
   public:
     // MultiOut: an instrument with a main output (0.125) and an auxiliary "Kick"
@@ -259,8 +274,7 @@ class Fixture final : public SingleComponentEffect {
             parameters.addParameter(STR16("Edit"), nullptr, 0, 0, ParameterInfo::kCanAutomate, 2);
             parameters.addParameter(STR16("Level"), nullptr, 0, 0.5, ParameterInfo::kCanAutomate,
                                     3);
-            // The one parameter whose plain value is not its normalized one. It does nothing.
-            parameters.addParameter(new RangeParameter(STR16("Drive"), 4, STR16("dB"), -24, 24, 6));
+            parameters.addParameter(new Drive);
             return kResultOk;
         }
         if (kind_ == Programs || kind_ == Bank) {
