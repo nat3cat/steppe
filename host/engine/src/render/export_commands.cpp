@@ -75,6 +75,7 @@ struct AudioExport {
     fs::path source, path;
     double rate = 0;
     std::int64_t channels = 0, first = 0, frames = 0;  // of the source, at its own rate
+    std::int64_t pass = 0;  // after so many of them it is back at the first (0: never)
     bool loop = false;
     audio::WavOptions options;
 };
@@ -99,11 +100,16 @@ class Covered final : public FrameSource {
         const std::int64_t available = source_.frames();
         std::vector<float*> to(out, out + channels());
         auto left = static_cast<std::int64_t>(count);
-        std::int64_t at = plan_.first + first - from_;
+        std::int64_t in = plan_.pass > 0 ? first % plan_.pass : first;
+        std::int64_t at = plan_.first + in - from_;
         if (plan_.loop && available > 0) at = ((at % available) + available) % available;
         while (left > 0) {
             const bool inside = at >= 0 && at < available;
-            const std::int64_t run = std::min(left, inside ? available - at : at < 0 ? -at : left);
+            const std::int64_t run = std::min({left,
+                                               inside   ? available - at
+                                               : at < 0 ? -at
+                                                        : left,
+                                               plan_.pass > 0 ? plan_.pass - in : left});
             if (!inside)
                 for (float* channel : to) std::fill_n(channel, run, 0.f);
             else if (auto got = source_.read(at, static_cast<std::size_t>(run), to.data()); !got)
@@ -111,6 +117,11 @@ class Covered final : public FrameSource {
             for (float*& channel : to) channel += run;
             left -= run;
             at += run;
+            in += run;
+            if (in == plan_.pass) {
+                in = 0;
+                at = plan_.first - from_;
+            }
             if (plan_.loop && available > 0 && at == available) at = 0;
         }
         return {};
@@ -147,8 +158,11 @@ class Window final : public FrameSink {
     std::int64_t first_, end_, at_ = 0;
 };
 
+// `passes`: those of a clip that repeats a part of its content, which `take` begins with; `it` is
+// as long as all of them.
 Result<AudioExport> planAudio(const EngineApp& app, const model::Session& s, const model::Item& it,
-                              const model::Take& take, const std::string& file) {
+                              const model::Take& take, const std::string& file,
+                              const std::vector<ClipPass>& passes = {}) {
     const model::MediaSource* md = s.media.find(*take.source);
     if (!md)
         return Error("item.export_source", "the take's media is missing from the project", "/item",
@@ -167,21 +181,25 @@ Result<AudioExport> planAudio(const EngineApp& app, const model::Session& s, con
     // pitch and warp themselves are not applied.
     const model::ItemSpan span = model::itemSpan(s, it);
     const double length = span.endSec - span.startSec;
-    double from = take.startOffset, to = 0;
-    if (model::activeWarp(take)) {
-        const model::AudioWarpMap map(take, model::loopSeconds(s, it, take));
-        from = map.sourceAt(0);
-        to = map.sourceAt(length);
-    } else {
-        const MediaVariant variant = variantOf(take);
-        to = from + length * variant.speed();
-    }
     plan.rate = info->sampleRate;
-    plan.first = time::samplesAt(from, plan.rate);
-    plan.frames = time::samplesAt(to, plan.rate) - plan.first;
+    const auto frameAt = [&](double seconds) {
+        const double at =
+            model::activeWarp(take)
+                ? model::AudioWarpMap(take, model::loopSeconds(s, it, take)).sourceAt(seconds)
+                : take.startOffset + seconds * variantOf(take).speed();
+        return time::samplesAt(at, plan.rate);
+    };
+    plan.first = frameAt(0);
+    if (passes.size() > 1) {
+        plan.pass = frameAt(passes.front().length) - plan.first;
+        plan.frames = static_cast<std::int64_t>(passes.size() - 1) * plan.pass +
+                      frameAt(passes.back().length) - plan.first;
+    } else {
+        plan.frames = frameAt(length) - plan.first;
+    }
     plan.channels = static_cast<std::int64_t>(info->channels);
     plan.loop = it.loop;
-    if (plan.frames <= 0 || plan.channels == 0)
+    if (plan.frames <= 0 || plan.channels == 0 || (passes.size() > 1 && plan.pass <= 0))
         return Error("item.export_empty", "the item covers no source audio", "/item",
                      "lengthen the item or move its source offset onto the audio");
     // A 16- or 24-bit PCM WAV stays so (exact: no dither); anything else is float.
@@ -221,7 +239,8 @@ Result<ExportResult> writeAudio(const AudioExport& plan, const JobRun& run) {
         source = file.get();
     } else {
         from = std::max<std::int64_t>(0, plan.first);
-        Window window(decoded, from, std::max(from, plan.first + plan.frames));
+        const std::int64_t covers = plan.pass > 0 ? plan.pass : plan.frames;
+        Window window(decoded, from, std::max(from, plan.first + covers));
         auto made =
             audio::decodeTo(window, plan.source, [&] { return window.full() || cancelled(); });
         if (!made && !(window.full() && !cancelled())) return unreadable(plan.source, made.error());
@@ -254,7 +273,8 @@ Result<ExportResult> writeAudio(const AudioExport& plan, const JobRun& run) {
 Result<ExportResult> exportMidi(const EngineApp& app, const model::Session& s,
                                 const model::Item& it, const model::Take& take,
                                 const std::string& file,
-                                std::optional<model::Id> itemId = std::nullopt) {
+                                std::optional<model::Id> itemId = std::nullopt,
+                                const std::vector<ClipPass>& passes = {}) {
     const model::MidiSource* src = s.midi.find(*take.source);
     if (!src)
         return Error("item.export_source", "the take's MIDI is missing from the project", "/item",
@@ -264,7 +284,17 @@ Result<ExportResult> exportMidi(const EngineApp& app, const model::Session& s,
     const midi::Sequence& seq = src->sequence;
     midi::Sequence out;
     out.ppq = seq.ppq > 0 ? seq.ppq : 960;
-    detail::heardMidi(s, it, take, seq, 0, out);
+    if (passes.size() > 1) {
+        std::vector<detail::PlayedControl> controls;
+        for (const ClipPass& pass : passes) {
+            model::Item part = it;
+            model::placeItem(s, part, 0, pass.length);
+            detail::heardMidi(s, part, take, seq, pass.at, out, nullptr, &controls);
+        }
+        detail::writeControls(std::move(controls), out);
+    } else {
+        detail::heardMidi(s, it, take, seq, 0, out);
+    }
     const model::ItemSpan span = model::itemSpan(s, it);
     // What a following take sounds as, not the pitches it stores (ADR-0098): the heard notes of
     // `soundingNotes`, each at its place, so the file plays as the item does.
@@ -336,9 +366,9 @@ Result<ExportResult> itemExport(const ExportArgs& a, cmd::Context& ctx) {
     auto& app = ctx.service<EngineApp>();
     const model::Session s = app.view();
     const auto id = Id::parse(a.item);
-    const auto audio = [&](const model::Item& item,
-                           const model::Take& take) -> Result<ExportResult> {
-        auto plan = planAudio(app, s, item, take, a.path);
+    const auto audio = [&](const model::Item& item, const model::Take& take,
+                           const std::vector<ClipPass>& passes = {}) -> Result<ExportResult> {
+        auto plan = planAudio(app, s, item, take, a.path, passes);
         if (!plan) return std::move(plan).error();
         return exported(ctx, a.job, [plan = std::move(*plan)](const JobRun& run) {
             return writeAudio(plan, run);
@@ -346,15 +376,16 @@ Result<ExportResult> itemExport(const ExportArgs& a, cmd::Context& ctx) {
     };
     // MIDI is written at once: its job has only the answer to give.
     const auto midi = [&](const model::Item& item, const model::Take& take,
-                          std::optional<Id> itemId = {}) -> Result<ExportResult> {
-        auto made = exportMidi(app, s, item, take, a.path, itemId);
+                          std::optional<Id> itemId = {},
+                          const std::vector<ClipPass>& passes = {}) -> Result<ExportResult> {
+        auto made = exportMidi(app, s, item, take, a.path, itemId, passes);
         if (!made) return made;
         return exported(ctx, a.job, [made = std::move(*made)](const JobRun&) {
             return Result<ExportResult>(made);
         });
     };
-    // A clip exports as the item it would make at the project's start:
-    // one period, its loop as an item loops (ADR-0097).
+    // A clip exports as the items it would make at the project's start: one period, its loop as an
+    // item loops or pass by pass.
     if (const model::Clip* clip =
             id && id->kind == model::Kind::Clip ? s.clips.find(*id) : nullptr) {
         const model::Take* take = model::activeTake(s, clip);
@@ -363,8 +394,14 @@ Result<ExportResult> itemExport(const ExportArgs& a, cmd::Context& ctx) {
                          "pick a take with material (take.activate) or write into the clip");
         auto shaped = itemFromClip(s, *clip, *take, clip->track, 0, "/item");
         if (!shaped) return std::move(shaped).error();
-        return take->source->kind == model::Kind::Midi ? midi(shaped->item, *take)
-                                                       : audio(shaped->item, *take);
+        const auto passes = clipPasses(model::clipWindow(s, *clip, *take));
+        const double lasts = passes.back().at + passes.back().length;
+        if (lasts < clip->length - 1e-9 * std::max(1.0, clip->length))
+            return tooManyPasses(a.item, "/item");
+        model::Take played = *take;
+        playFrom(played, passes.front().from);
+        return take->source->kind == model::Kind::Midi ? midi(shaped->item, played, {}, passes)
+                                                       : audio(shaped->item, played, passes);
     }
     if (auto item = existing<model::Item>(s, a.item, "/item"); !item)
         return std::move(item).error();
@@ -391,8 +428,9 @@ void registerExportCommands(cmd::Registry& registry) {
         "float. MIDI: what the item plays (loops unrolled, notes ending by its end) from 0, at "
         "the source PPQ, with the tempo and meter at the item's start. Relative paths resolve "
         "against the work directory; a missing extension is added; existing files are replaced, "
-        "the project's media never. A clip exports as the item it would make at the start: one "
-        "period, looped as an item loops. With job:true a long file is written in the "
+        "the project's media never. A clip exports as the items it would make at the start: one "
+        "period, with its loop as often as it repeats in that. With job:true a long file is "
+        "written in the "
         "background: the answer is {job, status}, and job.get returns the rest.";
     c.tags = {"item", "export"};
     c.args = schema::object<ExportArgs>("item_export_args")
@@ -408,6 +446,8 @@ void registerExportCommands(cmd::Registry& registry) {
         {"item.export_empty", "an empty take, or no source audio under the item",
          "pick a take with material (take.activate) or move the item onto its audio"},
         {"item.export_source", "the source file cannot be read", "restore or relink the source"},
+        {"clip.passes", "a clip repeats a part of its content more often than there may be items",
+         "give it a longer loop, or a shorter length, with clip.set"},
         {"item.export_path", "no path, or it names the project's media", "choose another file"},
         {"item.export_extension", "the extension does not match the item's kind",
          "use .wav for audio items and .mid for MIDI items"},

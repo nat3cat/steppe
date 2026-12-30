@@ -9,6 +9,7 @@
 #include "launcher/clip_context.h"
 #include "launcher/clip_controls.h"
 #include "launcher/clip_launch.h"
+#include "launcher/laid_fades.h"
 #include "playrate/playrate_dsp.h"
 #include "project/spliced_takes.h"
 #include "supple/engine/media_cache.h"
@@ -260,17 +261,7 @@ Result<ClipItem> itemFromClip(const model::Session& s, const model::Clip& clip,
     // One period from its start: the clip's fades at its edges.
     item.fadeIn = clip.fadeIn;
     item.fadeOut = clip.fadeOut;
-    if (clip.loop.on) {
-        if (!model::clipWindow(s, clip, take).begins)
-            return Error("clip.unsupported",
-                         "the clip's loop window has no item equivalent: an item loops its whole "
-                         "content",
-                         path,
-                         "set the clip's loop off, or to start 0 and length " +
-                             json::formatDouble(model::contentLength(s, take)) +
-                             " (clip.set), first");
-        item.loop = true;
-    }
+    item.loop = model::clipWindow(s, clip, take).begins.has_value();
     const auto map = s.timeMap;
     const double startSec = map->secondsAt(pos);
     if (clip.kind == model::ClipKind::Audio) {
@@ -287,6 +278,46 @@ Result<ClipItem> itemFromClip(const model::Session& s, const model::Clip& clip,
     }
     out.fxEnvelope = fxEnvelopesFromClip(s, clip.kind, pos);
     return out;
+}
+
+std::vector<ClipPass> clipPasses(const model::ClipWindow& w) {
+    if (!w.looping || w.begins) return {{0, w.period, 0}};
+    std::vector<ClipPass> out;
+    const double tolerance = 1e-9 * std::max(1.0, w.period);
+    for (int k = 0; k <= kMaxLaidPasses && k * w.length < w.period - tolerance; ++k) {
+        const double at = k * w.length, rest = w.period - at;
+        out.push_back({at, rest < w.length + tolerance ? rest : w.length, w.from});
+    }
+    return out;
+}
+
+std::optional<std::vector<std::string>> furtherItems(const std::vector<ItemOfClip>& laid) {
+    if (laid.size() < 2) return {};
+    std::vector<std::string> out;
+    for (const ItemOfClip& item : laid) out.push_back(item.item.str());
+    return out;
+}
+
+schema::Schema<std::vector<std::string>> furtherItemsSchema() {
+    return schema::arrayOf(schema::string())
+        .doc(
+            "From a clip whose loop repeats a part of the content more than once: all the "
+            "items it made, in order.");
+}
+
+void playFrom(model::Take& take, double from) {
+    if (from == 0) return;
+    if (model::activeWarp(take))
+        model::rebaseAudioTake(take, from);
+    else
+        take.startOffset += from * (take.playrate > 0 ? take.playrate : 1.0);
+}
+
+Error tooManyPasses(const std::string& name, const std::string& path) {
+    return Error("clip.passes",
+                 name + " repeats its loop more than " + std::to_string(kMaxLaidPasses) +
+                     " times there, each time as an item of its own",
+                 path, "give a shorter span, or a longer loop (clip.set)");
 }
 
 void convertTakeEnvelopes(model::EditTxn& t, const model::Session& s, Id take,
@@ -375,12 +406,11 @@ void nameItemFromClip(model::EditTxn& t, const model::Clip& clip, const model::I
 
 namespace {
 
-constexpr int kMaxLaidPasses = 16384;
-
 // Whether one looped item plays `clip` period after period: it has no fade, its
 // period is its content, or whole repeats of it when its loop is on, and it cuts no note.
 bool repeatsAsOneItem(const model::Session& s, const model::Clip& clip, const model::Take& take) {
     if (clip.fadeIn.length > 0 || clip.fadeOut.length > 0) return false;
+    if (clip.loop.on && !model::clipWindow(s, clip, take).begins) return false;
     const double content = model::contentLength(s, take);
     const double times = content > 0 ? clip.length / content : 0;
     const bool whole = clip.loop.on
@@ -389,81 +419,178 @@ bool repeatsAsOneItem(const model::Session& s, const model::Clip& clip, const mo
     return whole && periodsMeetCleanly(s, clip, take);
 }
 
+// Lays periods of `clip`, or parts of them, on `track`: a span that begins at `startBeat`.
+class PeriodLayer {
+  public:
+    // `span`: how long the whole is. With `moved` only this take of the clip, which goes into the
+    // first item itself; the others get copies.
+    PeriodLayer(model::EditTxn& t, const model::Session& s, Id clipId, const model::Take& active,
+                Id track, double startBeat, double span, bool pooled, std::optional<Id> moved,
+                const std::string& path)
+        : t_(t),
+          s_(s),
+          clipId_(clipId),
+          clip_(*s.clips.find(clipId)),
+          active_(active),
+          track_(track),
+          startBeat_(startBeat),
+          startSec_(s.timeMap->secondsAt(startBeat)),
+          tolerance_(1e-9 * std::max(1.0, span)),
+          pooled_(pooled),
+          moved_(moved),
+          path_(path),
+          passes_(clipPasses(model::clipWindow(s, clip_, active))) {}
+
+    // `length` of one period from `offset` into the span, in the clip's unit: an item for each pass
+    // of its loop that repeats a part of its content, and else one.
+    Status period(double offset, double length) {
+        for (const ClipPass& pass : passes_) {
+            if (pass.at >= length - tolerance_) break;
+            if (laid_.size() >= static_cast<std::size_t>(kMaxLaidPasses))
+                return tooManyPasses(name(), path_);
+            SUPPLE_TRY(lay(offset + pass.at, std::min(pass.length, length - pass.at), pass));
+        }
+        return {};
+    }
+    // Several periods as one item that loops.
+    Status looped(double length) { return lay(0, length, passes_.front()); }
+
+    std::string name() const { return "a clip of " + s_.tracks.find(clip_.track)->name; }
+    std::vector<ItemOfClip> take() { return std::move(laid_); }
+
+  private:
+    Status lay(double offset, double length, const ClipPass& pass) {
+        const auto& map = s_.timeMap;
+        const bool audio = clip_.kind == model::ClipKind::Audio;
+        const double beat = audio ? map->beatAt(startSec_ + offset) : startBeat_ + offset;
+        auto shaped = itemFromClip(s_, clip_, active_, track_, beat, path_);
+        if (!shaped) return std::move(shaped).error();
+        model::Item item = std::move(shaped->item);
+        const bool loops = length > clip_.length + tolerance_;
+        item.loop |= loops;
+        if (std::abs(length - clip_.length) > tolerance_) {
+            // Cut short by the span before its fade-out: it ends at the cut.
+            if (!loops) item.fadeOut = {};
+            if (audio) {
+                const double from = startSec_ + offset;
+                SUPPLE_TRY(model::checkedBeat(s_, map->beatAt(from + length), path_));
+                model::placeItemSeconds(s_, item, from, from + length);
+            } else {
+                SUPPLE_TRY(model::checkedBeat(s_, beat + length, path_));
+                model::placeItem(s_, item, beat, length);
+            }
+        }
+        const bool moves = moved_ && laid_.empty();
+        const std::vector<Id> takes = moved_ ? std::vector<Id>{*moved_} : clip_.takes;
+        if (moves) {
+            if (shaped->envelopePos) convertTakeEnvelopes(t_, s_, *moved_, shaped->envelopePos);
+            convertTakeFxEnvelopes(t_, s_, *moved_, shaped->fxEnvelope);
+            item.takes = takes;
+        } else {
+            // Over more than one period, or inside of one, the take's envelopes are where the clip
+            // has them, as its FX's are.
+            const bool part = loops || pass.at > 0;
+            auto copied = copyTakesFor(
+                t_, s_, takes, pooled_, shaped->envelopePos, path_,
+                fxEnvelopesFromClip(s_, clip_.kind, beat, pass.at, clip_.length, length),
+                part ? takeEnvelopesFromClip(s_, clip_.kind, beat, pass.at, clip_.length, length)
+                     : FxEnvelopeMap{});
+            if (!copied) return std::move(copied).error();
+            item.takes = std::move(*copied);
+        }
+        for (const Id take : item.takes)
+            t_.modify<model::Take>(take, [&](model::Take& k) { playFrom(k, pass.from); });
+        for (std::size_t k = 0; k < takes.size(); ++k)
+            if (moved_ || clip_.activeTake == takes[k]) item.activeTake = item.takes[k];
+        if (!moved_) nameItemFromClip(t_, clip_, item);
+        const Id id = t_.create(std::move(item), clipId_);
+        laid_.push_back({id, pass.at});
+        return audio && passes_.size() > 1 ? fade(id, offset - pass.at, pass.at + length)
+                                           : Status{};
+    }
+
+    // The fades of the period from `offset` go over all of its passes; `end`: of the item `id`, in
+    // the period.
+    Status fade(Id id, double offset, double end) {
+        const double rate = s_.project->sampleRate, from = (startSec_ + offset) * rate;
+        const double out = clip_.length - clip_.fadeOut.length;
+        std::vector<LaidFade> fades;
+        if (clip_.fadeIn.length > 0)
+            fades.push_back({from, from + clip_.fadeIn.length * rate, clip_.fadeIn, false});
+        if (clip_.fadeOut.length > 0 && end > out + tolerance_)
+            fades.push_back({from + out * rate, from + clip_.length * rate, clip_.fadeOut, true});
+        if (layFades(t_, id, fades, rate)) return {};
+        return Error("clip.unsupported",
+                     name() +
+                         " fades over more than one pass of its loop, and the volume envelope "
+                         "of its take is turned off",
+                     path_, "turn the envelope on or remove it, or set the clip's fades to 0");
+    }
+
+    model::EditTxn& t_;
+    const model::Session& s_;
+    const Id clipId_;
+    const model::Clip& clip_;
+    const model::Take& active_;
+    const Id track_;
+    const double startBeat_, startSec_, tolerance_;
+    const bool pooled_;
+    const std::optional<Id> moved_;
+    const std::string& path_;
+    const std::vector<ClipPass> passes_;
+    std::vector<ItemOfClip> laid_;
+};
+
 }  // namespace
 
-Result<std::vector<Id>> layClipOnTimeline(model::EditTxn& t, const model::Session& s, Id clipId,
-                                          double startBeat, double endBeat, bool pooled,
-                                          const std::string& path) {
+Result<std::vector<ItemOfClip>> moveTakeToTimeline(model::EditTxn& t, const model::Session& s,
+                                                   Id clipId, Id take, Id track, double startBeat,
+                                                   const std::string& path) {
+    const double length = s.clips.find(clipId)->length;
+    PeriodLayer layer(t, s, clipId, *s.takes.find(take), track, startBeat, length, false, take,
+                      path);
+    SUPPLE_TRY(layer.period(0, length));
+    return layer.take();
+}
+
+Result<std::vector<ItemOfClip>> layClipOnTimeline(model::EditTxn& t, const model::Session& s,
+                                                  Id clipId, Id track, double startBeat,
+                                                  double endBeat, bool pooled,
+                                                  const std::string& path) {
     const model::Clip& clip = *s.clips.find(clipId);
     const std::string name = "a clip of " + s.tracks.find(clip.track)->name;
     if (clip.takes.empty() || !clip.activeTake)
         return Error("item.source", name + " has no take to lay on the timeline", path,
                      "give the clip a take first (take.add), or remove it");
-    SUPPLE_TRY(checkItemTrack(s, clip.track, clip.takes, path));
+    SUPPLE_TRY(checkItemTrack(s, track, clip.takes, path));
     const model::Take* active = s.takes.find(*clip.activeTake);
     if (!active)
         return Error("item.take", clip.activeTake->str() + " is missing", path,
                      "use a current take id from take.list");
     const auto map = s.timeMap;
-    const double startSec = map->secondsAt(startBeat);
     const bool audio = clip.kind == model::ClipKind::Audio;
-    const double span = audio ? map->secondsAt(endBeat) - startSec : endBeat - startBeat;
+    const double span =
+        audio ? map->secondsAt(endBeat) - map->secondsAt(startBeat) : endBeat - startBeat;
     const double tolerance = 1e-9 * std::max(1.0, span);
     // A pass the span's end cuts inside its fade-out plays that fade-out to the
     // pass's end, past the span's end, as launch.commit lays a clip still playing
     // at a capture's end; cut before its fade-out it ends at the cut, keeping its
     // fade-in. Never a hard cut through a fade.
-    const auto playsOut = [&](double length) {
-        return audio && length < clip.length - tolerance && clip.fadeOut.length > 0 &&
-               length > clip.length - clip.fadeOut.length + tolerance;
+    const auto played = [&](double length) {
+        const bool playsOut = audio && length < clip.length - tolerance &&
+                              clip.fadeOut.length > 0 &&
+                              length > clip.length - clip.fadeOut.length + tolerance;
+        return playsOut ? clip.length : length;
     };
 
-    // One item from `offset` into the span, in the clip's unit, `length` long;
-    // one longer than the clip loops.
-    std::vector<Id> laid;
-    const auto lay = [&](double offset, double length) -> Status {
-        const double beat = audio ? map->beatAt(startSec + offset) : startBeat + offset;
-        auto shaped = itemFromClip(s, clip, *active, clip.track, beat, path);
-        if (!shaped) return std::move(shaped).error();
-        model::Item item = std::move(shaped->item);
-        const bool passes = length > clip.length + tolerance;
-        item.loop |= passes;
-        if (std::abs(length - clip.length) > tolerance) {
-            // Cut short by the span before its fade-out: it ends at the cut.
-            if (!passes) item.fadeOut = {};
-            if (audio) {
-                const double from = startSec + offset;
-                SUPPLE_TRY(model::checkedBeat(s, map->beatAt(from + length), path));
-                model::placeItemSeconds(s, item, from, from + length);
-            } else {
-                SUPPLE_TRY(model::checkedBeat(s, beat + length, path));
-                model::placeItem(s, item, beat, length);
-            }
-        }
-        // Over more than one period, the take's envelopes repeat as its FX's do.
-        auto copied =
-            copyTakesFor(t, s, clip.takes, pooled, shaped->envelopePos, path,
-                         fxEnvelopesFromClip(s, clip.kind, beat, 0, clip.length, length),
-                         passes ? takeEnvelopesFromClip(s, clip.kind, beat, 0, clip.length, length)
-                                : FxEnvelopeMap{});
-        if (!copied) return std::move(copied).error();
-        item.takes = *copied;
-        for (std::size_t k = 0; k < clip.takes.size(); ++k)
-            if (clip.activeTake == clip.takes[k]) item.activeTake = item.takes[k];
-        nameItemFromClip(t, clip, item);
-        laid.push_back(t.create(std::move(item), clipId));
-        return {};
-    };
-
-    const bool repeats = clip.mode == model::ClipMode::Loop && clip.length < span - tolerance;
-    if (!repeats) {
-        const double length = std::min(clip.length, span);
-        SUPPLE_TRY(lay(0, playsOut(length) ? clip.length : length));
-        return laid;
+    PeriodLayer layer(t, s, clipId, *active, track, startBeat, span, pooled, {}, path);
+    if (clip.mode != model::ClipMode::Loop || clip.length >= span - tolerance) {
+        SUPPLE_TRY(layer.period(0, played(std::min(clip.length, span))));
+        return layer.take();
     }
     if (repeatsAsOneItem(s, clip, *active)) {
-        SUPPLE_TRY(lay(0, span));
-        return laid;
+        SUPPLE_TRY(layer.looped(span));
+        return layer.take();
     }
     if (span / clip.length > kMaxLaidPasses)
         return Error("scene.bars",
@@ -472,10 +599,9 @@ Result<std::vector<Id>> layClipOnTimeline(model::EditTxn& t, const model::Sessio
                      path, "give fewer bars, or a longer clip");
     for (std::int64_t k = 0; double(k) * clip.length < span - tolerance; ++k) {
         const double offset = double(k) * clip.length;
-        const double length = std::min(clip.length, span - offset);
-        SUPPLE_TRY(lay(offset, playsOut(length) ? clip.length : length));
+        SUPPLE_TRY(layer.period(offset, played(std::min(clip.length, span - offset))));
     }
-    return laid;
+    return layer.take();
 }
 
 }  // namespace supple::engine

@@ -28,6 +28,7 @@
 #include "launcher/performance_controls.h"
 #include "playback/plan.h"
 #include "project/spliced_takes.h"
+#include "supple/engine/media_cache.h"
 #include "supple/midi/parameter_order.h"
 #include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
@@ -376,7 +377,9 @@ class ClipLayer {
         if (!(clip_.length > 0) || (!midi_ && samples_.period <= 0)) return {};
         single_ = clipLaysAsOneItem(s_, clip_, take_);
         content_ = model::contentLength(s_, take_);
-        loopsContent_ = model::clipWindow(s_, clip_, take_).begins.has_value();
+        window_ = model::clipWindow(s_, clip_, take_);
+        loopsContent_ = window_.begins.has_value();
+        if (passes()) SUPPLE_TRY(checkPasses());
         if (!midi_) playsOut_ = playsOutBefore(s_, clip_, take_, clock_.rate());
         if (midi_) follow_ = followed();
         if (!events_.empty()) {
@@ -404,6 +407,19 @@ class ClipLayer {
     const Stretch& stretch() const { return stretches_[index_]; }
     const Stretch* next() const {
         return index_ + 1 < stretches_.size() ? &stretches_[index_ + 1] : nullptr;
+    }
+
+    // Whether its loop repeats a part of its content, which an item can't: each pass is one.
+    bool passes() const { return window_.looping && !window_.begins; }
+    Status checkPasses() const {
+        const std::int64_t frames = stretch().to - stretch().from;
+        const double lasts =
+            midi_ ? clock_.beatOfFrame(stretch().to) - clock_.beatOfFrame(stretch().from)
+                  : double(frames) / clock_.rate();
+        if (lasts / window_.length <= kMaxLaidPasses &&
+            (midi_ || time::samplesAt(window_.length, clock_.rate()) > 0))
+            return {};
+        return tooManyPasses(clipId_.str(), path_);
     }
 
     // How the plan played this clip, after its budget (follow_tables.h): what
@@ -468,8 +484,8 @@ class ClipLayer {
             const double until = std::min(end, beat + (clip_.length - phase));
             const double at = landed + (beat - start);
             const bool last = once_ || until >= end - kBeatSlack;
-            SUPPLE_TRY(layPart({at, at + (until - beat), phase, loopsContent_},
-                               last ? std::optional(to) : std::nullopt));
+            SUPPLE_TRY(layPeriod({at, at + (until - beat), phase, loopsContent_},
+                                 last ? std::optional(to) : std::nullopt));
             beat = until;
             if (last) break;
             endPeriod(held);
@@ -487,6 +503,28 @@ class ClipLayer {
         bool switched = false;
         double span() const { return to - from; }
     };
+
+    // Lays `part`, which is of one period: as one item, or as one for each pass in it.
+    Status layPeriod(Part part, std::optional<std::int64_t> end) {
+        const double length = window_.length;
+        for (const Part all = part; passes() && part.from < all.to - kBeatSlack;) {
+            const double next = (std::floor((part.phase + kBeatSlack) / length) + 1) * length;
+            part.to = part.from + (next - part.phase);
+            if (part.to >= all.to - kBeatSlack) {
+                part.to = all.to;
+                break;
+            }
+            SUPPLE_TRY(layPart(part));
+            part = {part.to, all.to, next, false};
+        }
+        return layPart(part, end);
+    }
+    // Where in the content, from where its take begins, the clip is at `phase` of its period.
+    double contentAt(double phase) const {
+        if (!passes()) return phase;
+        const double pass = std::floor((phase + kBeatSlack) / window_.length);
+        return window_.from + std::max(0., phase - pass * window_.length);
+    }
 
     // Lays `part`, and what has to change at its end where that is the stretch's or a one-shot's at
     // running frame `end`. An item that repeats would play those controllers in every pass: its
@@ -660,13 +698,14 @@ class ClipLayer {
         double phase = 0;     // into the clip's period at its start
         double span = 0;
         std::function<double(double)> envelopePos;
-        const Part* part = nullptr;  // MIDI: what it is laid for
+        const Part* part = nullptr;              // MIDI: what it is laid for
+        std::optional<std::int64_t> frame = {};  // layPiece's
     };
 
     Result<Piece> piece(const model::Session& now, double position) const {
         auto shaped = itemFromClip(now, clip_, take_, in_.track, position, path_);
         if (!shaped) return std::move(shaped).error();
-        Piece p{std::move(shaped->item), position, 0, 0, {}, nullptr};
+        Piece p{std::move(shaped->item), position, 0, 0, {}, nullptr, {}};
         p.item.fadeIn = p.item.fadeOut = {};  // each piece has its own
         // It was heard stretched as a loop, which only an item that loops is by itself.
         p.item.loop |= detail::SplicedTakes::loops(now, clip_, in_.perf.sampleRate);
@@ -697,7 +736,7 @@ class ClipLayer {
         double offset;  // source beats
     };
     Written written(const Part& part) const {
-        Written w{controls_, take_.startOffset + part.phase * playrate()};
+        Written w{controls_, take_.startOffset + contentAt(part.phase) * playrate()};
         if (part.starts.empty() && part.leaves.empty()) return w;
         midi::Sequence& seq = w.controls;
         // The ticks it plays: from the first at its start or after it to the last before its end.
@@ -789,10 +828,23 @@ class ClipLayer {
         // On a pass's start its own fade-in stands in for the switch's.
         if (first && edges_.fadeIn && !(phase == 0 && samples_.fadeIn > 0))
             fades.push_back({double(start + from), double(start + from + fade()), {}, false});
-        return layPiece(from, end, phase, loop, fades);
+        if (!passes()) return layPiece(from, end, phase, {}, loop, fades);
+        const std::int64_t pass = time::samplesAt(window_.length, clock_.rate());
+        const std::int64_t begins = detail::firstFrame(take_, 0, clock_.rate()) +
+                                    time::samplesAt(window_.from, clock_.rate());
+        while (from < end) {
+            const std::int64_t in = phase % pass, next = std::min(end, from + (pass - in));
+            SUPPLE_TRY(layPiece(from, next, phase, begins + in, false, fades));
+            phase += next - from;
+            from = next;
+        }
+        return {};
     }
 
-    Status layPiece(std::int64_t from, std::int64_t end, std::int64_t phase, bool loop,
+    // `frame`: the one of its audio, as it is played, that it begins with, if its period doesn't
+    // tell.
+    Status layPiece(std::int64_t from, std::int64_t end, std::int64_t phase,
+                    std::optional<std::int64_t> frame, bool loop,
                     const std::vector<LaidFade>& fades) {
         const double rate = clock_.rate();
         const double position = clock_.beatOfFrame(from);
@@ -813,6 +865,7 @@ class ClipLayer {
             return map->beatAt(startSec + seconds - at) - position;
         };
         p->item.loop |= loop;
+        p->frame = frame;
         SUPPLE_TRY(lay(now, *p, double(samples_.period) / rate));
         if (!layFades(app_.txn(), *Id::parse(done_.items.back()), fades, rate) &&
             !std::exchange(fadeGiven_, true))
@@ -875,14 +928,24 @@ class ClipLayer {
             passes ? takeEnvelopesFromClip(now, clip_.kind, p.position, p.phase, period, p.span)
                    : FxEnvelopeMap{});
         if (!copied) return std::move(copied).error();
-        const double shift = p.phase * (take_.playrate > 0 ? take_.playrate : 1.0);
+        // (Of passes in seconds, as those of the player are, each a whole number of frames long.)
+        double content = midi_ ? contentAt(p.phase) : p.phase;
+        if (p.frame)
+            content = window_.from + double(*p.frame - detail::firstFrame(take_, 0, clock_.rate()) -
+                                            time::samplesAt(window_.from, clock_.rate())) /
+                                         clock_.rate();
+        const double shift = content * playrate();
         const double audio = model::loopSeconds(now, clip_, take_);
         for (const Id id : *copied)
             app_.txn().modify<model::Take>(id, [&](model::Take& take) {
                 if (model::activeWarp(take))
-                    model::rebaseAudioTake(take, p.phase, audio);
+                    model::rebaseAudioTake(take, content, audio);
                 else
                     take.startOffset += shift;
+                // The frame is rounded as the player rounds it, its two parts for themselves.
+                if (p.frame && !model::activeWarp(take) &&
+                    detail::firstFrame(take, 0, clock_.rate()) != *p.frame)
+                    take.startOffset = double(*p.frame) * variantOf(take).speed() / clock_.rate();
                 // The notes are laid as written; the take carries the clip's context
                 // and the follow the plan used, so the timeline sounds as the
                 // performance did.
@@ -934,6 +997,7 @@ class ClipLayer {
     const ClipSamples samples_;
     const std::string path_;
     static constexpr double kBeatSlack = 1e-9;
+    model::ClipWindow window_;
     bool single_ = false, loopsContent_ = false, mismatchGiven_ = false;
     std::int64_t playsOut_ = 0;              // playsOutBefore
     double content_ = 0;                     // contentLength

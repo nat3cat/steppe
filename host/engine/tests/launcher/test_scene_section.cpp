@@ -237,11 +237,17 @@ TEST_CASE("scene.insert takes a clip as long as the span, a clip that repeats, a
         CHECK(e.code == "scene.bars");
         CHECK(e.path == "/args/scene");
     }
-    SUBCASE("a loop window an item cannot express is refused as item.add {clip} refuses it") {
+    SUBCASE("a loop that repeats a part of the content is an item for each pass") {
         l.run("clip.set",
               R"({"clip": "cl_1", "length": 8, "loop": {"on": true, "start": 1, "length": 2}})");
-        CHECK(l.fails("scene.insert", R"({"scene": "sc_1", "bar": 3, "bars": 2})").code ==
-              "clip.unsupported");
+        auto r = l.run("scene.insert", R"({"scene": "sc_1", "bar": 3, "bars": 2})");
+        REQUIRE(r["items"].size() == 4);
+        for (std::size_t k = 0; k < 4; ++k) {
+            const model::Id item = id(at(r["items"], k)["item"].asString().c_str());
+            CHECK(lengthBeats(l, item) == 2.0);
+            CHECK(model::itemSpan(l.head(), *l.head().items.find(item)).startBeat ==
+                  8.0 + 2.0 * double(k));
+        }
     }
 }
 

@@ -515,11 +515,20 @@ TEST_CASE("item.add {clip} lays a copy of a MIDI clip on the timeline") {
     CHECK(model::takeOwner(l.head(), item.takes[0]) == it);
     CHECK(l.fails("item.add", R"({"track": "tr_1", "bar": 9, "clip": "cl_1", "length": 2})").code ==
           "item.source");
-    // A loop window an item cannot express is refused; the whole content converts.
+    // An item for each pass of a loop over a part of the content; one that loops over the whole.
     l.run("clip.set",
           R"({"clip": "cl_1", "length": 8, "loop": {"on": true, "start": 1, "length": 2}})");
-    CHECK(l.fails("item.add", R"({"track": "tr_1", "bar": 9, "clip": "cl_1"})").code ==
-          "clip.unsupported");
+    auto passes = l.run("item.add", R"({"track": "tr_1", "bar": 20, "clip": "cl_1"})");
+    REQUIRE(passes["items"].size() == 4);
+    CHECK(passes["items"].at(0) == passes["item"]);
+    CHECK(passes["length"].asDouble() == 8);
+    for (std::size_t k = 0; k < 4; ++k) {
+        const model::Item& pass =
+            *l.head().items.find(id(passes["items"].at(k).asString().c_str()));
+        CHECK(model::itemSpan(l.head(), pass).startBeat == 76.0 + 2.0 * double(k));
+        CHECK(model::itemLengthBeats(l.head(), pass) == 2.0);
+        CHECK_FALSE(pass.loop);
+    }
     l.run("clip.set", R"({"clip": "cl_1", "loop": {"on": true, "start": 0, "length": 4}})");
     auto looped = l.run("item.add", R"({"track": "tr_1", "bar": 9, "clip": "cl_1"})");
     const model::Item& li = *l.head().items.find(id(looped["item"].asString().c_str()));

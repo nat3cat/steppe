@@ -508,8 +508,8 @@ TEST_CASE("launcher: a kept take's refusal is worded from its code and path") {
 
 TEST_CASE("launcher: a refused take's words name the launch its refusal met") {
     // The refusal's /performance/launches/N names the launch's track (only its
-    // locked items count) and, for a clip's loop window, the launch's clip on
-    // its track.
+    // locked items count) and, for a clip that can't be laid, the launch's clip
+    // on its track.
     LauncherFixture f;
     f.song();
     gui::CaptureControl capture(*f.app, *f.dispatcher);
@@ -568,13 +568,14 @@ TEST_CASE("launcher: a refused take's words name the launch its refusal met") {
         CHECK(line.find("Its commit was refused: the item at bar 1 on Drums is locked.") !=
               std::string::npos);
     }
-    SUBCASE("a clip's loop window names the clip on its track") {
+    SUBCASE("a clip whose loop is too short to lay names the clip on its track") {
         captureKitA(f, capture);
-        f.exec("clip.set", R"({"clip":"cl_1","length":8,"loop":{"on":true,"start":1,"length":2}})");
-        refuse("clip.unsupported");
+        f.exec("clip.set",
+               R"({"clip":"cl_1","length":8,"loop":{"on":true,"start":1,"length":0.00001}})");
+        refuse("clip.passes");
         INFO(line);
-        CHECK(line.find("Its commit was refused: Kit A on Drums loops only part of its content, "
-                        "which an item cannot.") != std::string::npos);
+        CHECK(line.find("Its commit was refused: Kit A on Drums repeats its loop too often to lay "
+                        "each pass as an item.") != std::string::npos);
     }
     CHECK(f.errors.empty());
 }

@@ -119,23 +119,21 @@ std::string CaptureControl::refusalWords(const Error& e) {
             return "a locked item on " + views::objectName(s, at->track) + " is in the way";
         return count > 1 ? "locked items are in the way" : "a locked item is in the way";
     }
-    // A clip's fade or loop window: the launch that laid it names the clip
-    // and its track.
+    // What of a clip an item can't have: the launch that laid it names the clip and its track.
     const auto clipOn = [&]() -> std::string {
         const engine::LaunchLogEntry* at = launchAt();
         if (!at || !s.clips.find(at->clip) || !s.tracks.find(at->track)) return {};
         return views::objectName(s, at->clip) + " on " + views::objectName(s, at->track);
     };
-    if (e.code == "launch.commit.fade") {
+    if (e.code == "clip.passes") {
         const std::string where = clipOn();
-        return where.empty() ? "a piece of it would start or end inside a clip's own fade"
-                             : "a piece of " + where + " would start or end inside its own fade";
+        return (where.empty() ? "a clip it played" : where) +
+               " repeats its loop too often to lay each pass as an item";
     }
     if (e.code == "clip.unsupported") {
         const std::string where = clipOn();
-        return where.empty()
-                   ? "a clip it played loops only part of its content, which an item cannot"
-                   : where + " loops only part of its content, which an item cannot";
+        return "an envelope of " + (where.empty() ? "a clip it played" : where) +
+               " holds automation items, which an item's cannot";
     }
     if (e.code == "launch.commit") {
         // The performance's launches are the capture's, in order.

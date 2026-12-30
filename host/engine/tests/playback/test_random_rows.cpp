@@ -17,6 +17,7 @@
 
 #include "disk/slow_disk.h"
 #include "launcher/clip_player_support.h"
+#include "supple/model/clip_window.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -309,14 +310,34 @@ double lasts(const Song& s) {  // in seconds of the song
     return std::min(3., std::max(beats, double(frames) / 24000) * 60 / std::min(s.bpm, 90.) + .2);
 }
 
+// Spans of frames in which something may be a few frames early or late: what a clip makes up for at
+// most (seams.cpp).
+using Spans = std::vector<std::pair<std::int64_t, std::int64_t>>;
+
+constexpr std::int64_t kMadeUp = 5;
+
+// How far `x` is from frame k of `b`, if it may be early or late there.
+double besides(double x, const std::vector<float>& b, std::int64_t k) {
+    const auto from = b.begin() + std::max<std::int64_t>(k - kMadeUp, 0);
+    const auto to = b.begin() + std::min<std::int64_t>(k + kMadeUp + 1, std::ssize(b));
+    const auto [low, high] = std::minmax_element(from, to);
+    // (Between two frames it may be further out than both.)
+    const double over = double(*high) - double(*low);
+    return std::max({0., double(*low) - over - x, x - double(*high) - over});
+}
+
 // The first frame of [from, to) further apart than `most`, told in words.
 std::string apart(const std::vector<float>& a, const std::vector<float>& b, std::int64_t from,
-                  std::int64_t to, double most, std::int64_t shift = 0) {
+                  std::int64_t to, double most, std::int64_t shift = 0, const Spans& about = {}) {
     std::int64_t first = -1, last = -1, count = 0;
     double worst = 0;
     for (std::int64_t k = std::max<std::int64_t>(from, 0); k < to; ++k) {
         if (k >= std::ssize(b) || k + shift >= std::ssize(a)) break;
-        const double d = std::abs(double(a[std::size_t(k + shift)]) - double(b[std::size_t(k)]));
+        const double x = double(a[std::size_t(k + shift)]);
+        double d = std::abs(x - double(b[std::size_t(k)]));
+        if (d <= most) continue;
+        if (std::ranges::any_of(about, [&](const auto& s) { return k >= s.first && k < s.second; }))
+            d = besides(x, b, k);
         if (d <= most) continue;
         if (first < 0) first = k;
         last = k;
@@ -466,6 +487,39 @@ bool fallsSilent(const Song& s, const Row& row) {
 constexpr std::int64_t kSwitched = 1400;
 // How far from where two items meet they hear it.
 constexpr std::int64_t kHears = 600;
+// And how far behind it, where nothing makes up for a rest.
+constexpr std::int64_t kNearEnd = 80;
+
+// Where the loop of a resampled clip goes back to a place inside its audio. A pass lasts whole
+// frames, and by its end the clip makes up for what the loop is longer or shorter. The items of the
+// passes don't know of it.
+Spans loopEnds(const Song& s, const model::Session& session, const std::vector<LaunchLogEntry>& log,
+               std::int64_t frames) {
+    Spans out;
+    for (std::size_t i = 0; i < log.size(); ++i) {
+        if (log[i].action != LaunchLogEntry::Action::Clip) continue;
+        const Launched& c = s.clips[std::size_t(log[i].clip.n - 1)];
+        const model::Clip& clip = *session.clips.find(log[i].clip);
+        const auto window = model::clipWindow(session, clip, *session.takes.find(*clip.activeTake));
+        const bool part = window.looping && !window.begins;
+        if (!part || (c.sound.speed == 1 && kFiles[std::size_t(c.sound.file)].rate == kRate))
+            continue;
+        const auto period = time::samplesAt(c.length, kRate),
+                   pass = time::samplesAt(c.loopFor, kRate);
+        // (A short pass makes up for it all over.)
+        const std::int64_t before = pass < 2 * kHears ? 2 * kHears : kHears;
+        const std::int64_t after = s.master == 1 ? kNearEnd : kHears;  // (a converter hears it)
+        const std::int64_t to =
+            (i + 1 < log.size() ? log[i + 1].runningFrame + kSwitched : frames) + kHears;
+        for (std::int64_t at = log[i].runningFrame; at < to; at += period)
+            for (std::int64_t in = pass; in < period + pass; in += pass) {
+                const std::int64_t end = at + std::min(in, period);
+                out.emplace_back(std::int64_t(double(end - before) / s.master),
+                                 std::int64_t(double(end + after) / s.master));
+            }
+    }
+    return out;
+}
 
 std::string commitsAsHeard(const Song& s) {
     if (s.keep && s.master != 1) return {};
@@ -538,7 +592,11 @@ std::string commitsAsHeard(const Song& s) {
                });
     };
     std::int64_t from = 0;
-    const double loose = rated ? 3e-3 : 1e-3, close = rated ? 5e-4 : 0;
+    // (The fades that an item has no place for are in the volume envelope of its take.)
+    const auto fades = [](const auto& x) { return x.sound.fadeIn + x.sound.fadeOut > 0; };
+    const bool drawn = std::ranges::any_of(s.clips, fades) || std::ranges::any_of(s.rows, fades);
+    const double loose = rated ? 3e-3 : 1e-3, close = rated ? 5e-4 : drawn ? 3e-4 : 0;
+    const Spans about = loopEnds(s, p.app->head(), log, frames);
     for (std::size_t i = 0; i < log.size(); ++i) {
         const LaunchLogEntry& e = log[i];
         const auto at = std::int64_t(double(e.runningFrame) / s.master);
@@ -546,9 +604,9 @@ std::string commitsAsHeard(const Song& s) {
                                       ? std::int64_t(double(log[i + 1].runningFrame) / s.master) - 2
                                       : last;
         if (!cuts[i] && !beside(e.runningFrame))
-            if (auto w =
-                    apart(laid.audio, played.audio, at - 2,
-                          std::min({at + std::int64_t(kSwitched / s.master), next, last}), loose);
+            if (auto w = apart(laid.audio, played.audio, at - 2,
+                               std::min({at + std::int64_t(kSwitched / s.master), next, last}),
+                               loose, 0, about);
                 !w.empty())
                 return "at a switch: " + w;
         // (A converter reads on into what the clip's item is laid over, and into its fade.)
@@ -556,13 +614,13 @@ std::string commitsAsHeard(const Song& s) {
         for (const auto& edge : edges)
             if (converts && edge.second * kRate > double(e.runningFrame))
                 until = std::min(until, (edge.first * kRate - kHears) / s.master);
-        if (auto w =
-                apart(laid.audio, played.audio, from, std::min(std::int64_t(until), last), close);
+        if (auto w = apart(laid.audio, played.audio, from, std::min(std::int64_t(until), last),
+                           close, 0, about);
             !w.empty())
             return "away from the switches: " + w;
         from = at + std::int64_t(kSwitched / s.master);
     }
-    if (auto w = apart(laid.audio, played.audio, from, last, close); !w.empty())
+    if (auto w = apart(laid.audio, played.audio, from, last, close, 0, about); !w.empty())
         return "after the switches: " + w;
     return {};
 }

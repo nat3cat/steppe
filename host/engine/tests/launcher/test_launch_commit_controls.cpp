@@ -68,6 +68,7 @@ struct Clip {
     double offset = 0;
     model::ClipMode mode = model::ClipMode::Loop;
     bool ownInstrument = false;
+    std::optional<std::pair<double, double>> window = {};  // from where and how long it loops
 };
 
 struct Stage {
@@ -107,6 +108,7 @@ struct Stage {
             clip.scene = id(clips++ ? "sc_2" : "sc_1");
             clip.length = c.length;
             if (c.looped) clip.loop = {true, 0, double(c.notes.length) / 960};
+            if (c.window) clip.loop = {true, c.window->first, c.window->second};
             clip.mode = c.mode;
             clip.takes = {t.create(made)};
             clip.activeTake = clip.takes.front();
@@ -128,7 +130,7 @@ struct Performance {
     std::vector<Move> moves;
     bool pooled = false;
     double heardFrom = 0;   // compared from here on
-    std::int64_t fade = 0;  // frames around a stop, whose fades aren't compared
+    std::int64_t fade = 0;  // frames around a stop or a return, whose fades aren't compared
 };
 
 double songBeat(const Performance& perf, double at) {
@@ -196,11 +198,13 @@ json::Value committed(Stage& stage, const Performance& perf) {
     };
     std::vector<Edge> edges = {{std::llround(perf.length * kBeat)}};
     for (const LaunchLogEntry& e : log)
-        edges.push_back({e.runningFrame, e.action == LaunchLogEntry::Action::Stop ? perf.fade : 0});
+        edges.push_back({e.runningFrame, e.action != LaunchLogEntry::Action::Clip ? perf.fade : 0});
     // A wrap that silences a one-shot is such an edge too.
     const model::Session s = p.app->view();
     if (perf.loop && s.clips.find(id("cl_1"))->mode == model::ClipMode::Once)
-        edges.push_back({std::llround((perf.loop->second - perf.start) * kBeat)});
+        for (double at = perf.loop->second - perf.start; at < perf.length;
+             at += perf.loop->second - perf.loop->first)
+            edges.push_back({std::llround(at * kBeat)});
     for (const std::size_t side : {0u, 1u}) {
         std::int64_t first = -1;
         for (std::int64_t t = std::llround(perf.heardFrom * kBeat);
@@ -281,6 +285,38 @@ TEST_CASE("a clip's performance across a loop's wraps commits with its controlle
                                   .pooled = pooled});
             }
         }
+    }
+}
+
+TEST_CASE("a clip that repeats a part of its content commits as it was heard") {
+    // An item for each pass of the part, with the notes and controllers that the pass had.
+    const Clip clips[] = {
+        {.window = std::pair{1., 2.}},
+        {.length = 3, .window = std::pair{.5, 1.25}},
+        {.length = 5, .window = std::pair{0., 1.}},
+        {.offset = 1.25, .window = std::pair{.25, 1.5}},
+        {.length = 6, .mode = model::ClipMode::Once, .window = std::pair{2.25, .75}},
+        {.length = 2, .window = std::pair{1., 3.}},
+        {.length = 3, .ownInstrument = true, .window = std::pair{.5, 1.25}}};
+    for (const Clip& clip : clips) {
+        CAPTURE(clip.length);
+        CAPTURE(clip.window->first);
+        CAPTURE(clip.window->second);
+        for (const auto& loop : {std::optional<std::pair<double, double>>{}, {{1.0, 6.5}}})
+            for (const bool pooled : {false, true}) {
+                CAPTURE(loop.has_value());
+                CAPTURE(pooled);
+                Stage stage;
+                stage.clip(clip);
+                committed(stage, {.length = 14,
+                                  .loop = loop,
+                                  .moves = {{1, "cl_1"},
+                                            {7.3, loop ? "stop" : "arrangement"},
+                                            {9, "cl_1"},
+                                            {13, "stop"}},
+                                  .pooled = pooled,
+                                  .fade = clip.ownInstrument ? 2 * kFade : 0});
+            }
     }
 }
 

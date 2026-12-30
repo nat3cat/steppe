@@ -12,6 +12,7 @@
 #include "launcher/performance_layout.h"
 #include "project/spliced_takes.h"
 #include "supple/model/audio_warp.h"
+#include "supple/model/clip_window.h"
 
 namespace supple::engine {
 
@@ -211,7 +212,10 @@ bool repeatsStretched(const model::Session& s, const std::vector<const CapturedL
         if (launch->action != "clip") return false;
         const model::Clip& clip = *s.clips.find(*Id::parse(*launch->clip));
         const model::Take& take = *s.takes.find(*clip.activeTake);
-        return clip.kind == model::ClipKind::Audio && clip.mode == model::ClipMode::Loop &&
+        const auto window = model::clipWindow(s, clip, take);
+        const bool repeats =
+            clip.mode == model::ClipMode::Loop || (window.looping && !window.begins);
+        return clip.kind == model::ClipKind::Audio && repeats &&
                (model::activeWarp(take) || variantOf(take).stretch()) &&
                !detail::SplicedTakes::loops(s, clip, rate);
     });

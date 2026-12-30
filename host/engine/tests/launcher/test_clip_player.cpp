@@ -2178,11 +2178,11 @@ TEST_CASE("launch.commit: history, undo, pooling and refusals") {
     CHECK(p.app->head().items.size() == before);
     lock["locked"] = false;
     p.runArgs("item.set", lock);
-    // A loop window an item cannot express: refused, naming the launch.
+    // A loop that repeats more often than there may be items: refused, naming the launch.
     p.run("clip.set",
-          R"({"clip": "cl_1", "length": 8, "loop": {"on": true, "start": 1, "length": 2}})");
+          R"({"clip": "cl_1", "length": 8, "loop": {"on": true, "start": 1, "length": 0.0001}})");
     const Error window = fails("launch.commit", args);
-    CHECK(window.code == "clip.unsupported");
+    CHECK(window.code == "clip.passes");
     CHECK(window.path == "/args/performance/launches/0");
     CHECK(p.app->head().items.size() == before);
     p.run("history.undo", "{}");

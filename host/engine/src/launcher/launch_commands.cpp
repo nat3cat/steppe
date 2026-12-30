@@ -604,7 +604,7 @@ void addLaunchCommit(cmd::Registry& registry) {
         "as a launched clip does (take.bake writes the sounding pitches). A clip played as "
         "written warns context.mismatch once, when its key (or, in the same "
         "key, chord) is not the project's under it, however many periods it is laid as. "
-        "item.locked and clip.unsupported name the launch whose stretch "
+        "item.locked, clip.passes and clip.unsupported name the launch whose stretch "
         "met them (path /performance/launches/N). Under a master playrate that kept the "
         "pitch (the capture's, else the project's now), launched audio and arrangement audio "
         "a switch cut were read through stretch converters live, which the items do not "
@@ -657,8 +657,10 @@ void addLaunchCommit(cmd::Registry& registry) {
         {"launch.commit", "a captured track or clip is gone",
          "undo the change, or capture the performance again"},
         {"item.locked", "a locked item is in the way", "unlock it with item.set first"},
-        {"clip.unsupported", "a clip's loop window has no item equivalent",
-         "set its loop to the whole content, or off"}};
+        {"clip.passes", "a clip repeats a part of its content more often than there may be items",
+         "give it a longer loop with clip.set"},
+        {"clip.unsupported", "a take's or its effect's envelope has automation items",
+         "remove its automation items (autoitem.remove) first"}};
     c.examples = {
         {"A captured bar of cl_1",
          j(R"({"performance": {"sample_rate": 48000, "start": 0, "frames": 96000,

@@ -431,6 +431,7 @@ set(_engine_test_sources
   tests/launcher/test_clip_player_window.cpp
   tests/launcher/test_clip_switch_seam.cpp
   tests/launcher/test_clip_switches_close.cpp
+  tests/launcher/test_clip_windows.cpp
   tests/launcher/test_launch_access.cpp
   tests/launcher/test_launch_capture_kept.cpp
   tests/launcher/test_launch_capture_stretch.cpp

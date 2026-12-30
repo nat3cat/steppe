@@ -242,17 +242,18 @@ class SceneLayer {
     Status layClip(const Placement& p, Id id, Segment& out) {
         const std::string path = p.path + "/scene";
         const model::Clip& clip = *s_.clips.find(id);
-        auto items = layClipOnTimeline(txn_, s_, id, out.start, out.end, pooled_, path);
+        auto items = layClipOnTimeline(txn_, s_, id, clip.track, out.start, out.end, pooled_, path);
         if (!items) return std::move(items).error();
         std::set<std::string> given;  // one note of a kind, however many items the passes are
-        for (Id item : *items) {
+        for (const ItemOfClip& item : *items) {
             std::vector<detail::ClipNote> notes;
             auto followed =
                 detail::followPlacedItem(s_, txn_, id, clip, item, follow_, path, notes);
             if (!followed) return std::move(followed).error();
             for (const auto& n : notes)
                 if (given.insert(n.code).second) ctx_.warn(n.code, n.message, n.path);
-            out.items.push_back({id.str(), item.str(), clip.track.str(), std::move(*followed)});
+            out.items.push_back(
+                {id.str(), item.item.str(), clip.track.str(), std::move(*followed)});
         }
         return {};
     }
@@ -288,7 +289,9 @@ void addSceneInsert(cmd::Registry& registry) {
         "the span. One that repeats within it is one looping item when its period is its whole "
         "content (loop off with its length, as clip.add makes it, or loop on over the "
         "whole content with a length of whole repeats) and it has no fades and no note that "
-        "lasts past its period, and one item per pass otherwise, each faded as its pass; a pass "
+        "lasts past its period, and one item per pass otherwise, each faded as its pass, or one "
+        "for each repeat of a loop "
+        "over a part of the content; a pass "
         "the span's end cuts inside its fade-out plays it out past the end. Takes "
         "are copied, MIDI with them unless pooled; an item takes its clip's name (its active "
         "take's) when the clip has one. follow (none, key or chords; default: each clip's own) "
@@ -337,7 +340,9 @@ void addSceneInsert(cmd::Registry& registry) {
          "give a whole number of bars from 1, or fewer of them"},
         {"scene.empty", "the scene has no clips", "add clips with clip.add"},
         {"scene.insert.occupied", "an item is already in the span on a track that gets a clip",
-         "move or remove it, or choose another bar"}};
+         "move or remove it, or choose another bar"},
+        {"clip.passes", "a clip repeats a part of its content more often than there may be items",
+         "give it a longer loop with clip.set, or insert fewer bars"}};
     c.examples = {{"A verse at bar 5", j(R"({"scene": "sc_1", "bar": 5, "bars": 4})"),
                    j(R"({"items": "<any>", "region": "<any>", "start": 16.0, "end": 32.0})"),
                    "song_with_clip"}};
@@ -409,11 +414,14 @@ void addArrangementBuild(cmd::Registry& registry) {
     c.result = schema::object<BuildResult>("arrangement_build")
                    .field("segments", &BuildResult::segments, schema::arrayOf(segment))
                    .build();
-    c.errors = {{"scene.sequence", "the sequence is empty or longer than 256 entries",
-                 "give 1 to 256 entries of {scene, bars}"},
-                {"scene.empty", "a scene in the sequence has no clips", "add clips with clip.add"},
-                {"scene.insert.occupied", "items are already in an entry's span",
-                 "move or remove them, or start at another bar"}};
+    c.errors = {
+        {"scene.sequence", "the sequence is empty or longer than 256 entries",
+         "give 1 to 256 entries of {scene, bars}"},
+        {"scene.empty", "a scene in the sequence has no clips", "add clips with clip.add"},
+        {"scene.insert.occupied", "items are already in an entry's span",
+         "move or remove them, or start at another bar"},
+        {"clip.passes", "a clip repeats a part of its content more often than there may be items",
+         "give it a longer loop with clip.set, or fewer bars"}};
     c.examples = {{"A verse for four bars from bar 5",
                    j(R"({"sequence": [{"scene": "sc_1", "bars": 4}], "bar": 5})"),
                    j(R"({"segments": "<any>"})"), "song_with_clip"}};

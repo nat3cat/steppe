@@ -50,11 +50,14 @@ the clip plays.
 Material that moves between the launcher and the timeline is copied, with its FX, envelopes and routes. The tempo map at
 the item's place converts the units, point by point, and there and back at one place changes nothing.
 
-- **Only what both can say converts.** An item's loop repeats the whole content, so a clip whose window is a part of
-  it is refused (`clip.unsupported`), as is an FX envelope with automation items.
+- **Only what both can say converts.** An envelope with automation items is refused (`clip.unsupported`) where its
+  points would move.
 - A clip that repeats is one looped item where that plays the same: it has no fades, its period is its whole content,
   and none of its notes lasts past the period, where the clip would cut it. Otherwise it is one item for each pass. A
   pass that is cut inside its fade-out plays on to its end.
+- An item's loop repeats the whole content. A clip whose loop is a part of it becomes an item for each time that part
+  plays, and fades that last longer than one of them go into the volume envelopes of the takes. The commands name the
+  further ones in `items`. More than 16,384 for one clip are refused (`clip.passes`).
 - A clip's name goes to the item's take, since an item has no name of its own.
 
 ### Sections
@@ -400,7 +403,8 @@ the capture's start plus *f*, whatever the loop did.
   stopped replace what was there. Items are split, trimmed or removed. The arrangement that a loop repeated
   isn't copied.
 - **A clip becomes copies of its takes** at the phase in which it was heard: one looped item where the clip's
-  period is its whole content, no note lasts past its end and it has no fades, and one item per period otherwise.
+  period is its whole content, no note lasts past its end and it has no fades, and otherwise one item per period, or for
+  each time that a loop over a part of the content plays.
   It is split where the loop wrapped. Items of a clip that is stretched as a loop loop as well, however short they are,
   and so does what is left of [a row of copies](playrate.md#stretch) in the arrangement, which then sounds as before;
   an item longer than its audio is cut to it there.
@@ -429,6 +433,9 @@ crossfades. These are the exceptions:
   is there: a difference of less than -80 dB.
 - For 5 ms, a switch or a wrap that ends what another switch left: the step that is taken off while playing is a fade
   of that length in the items.
+- A clip that repeats a part of its content, if it is resampled: in the last 13 ms before its loop starts over it makes
+  up for the rounding of the loop to whole frames, which its items don't, so there it was heard up to four frames early
+  or late. A pass shorter than 25 ms does that all along.
 - An item of the arrangement that is resampled and cut within 13 ms of another one of the same audio no longer hears
   that.
 - A clip that plays once and is launched again just as it ends, if it is stretched or read by a playrate: its items meet

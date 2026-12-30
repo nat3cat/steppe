@@ -27,6 +27,9 @@ void heardMidi(const model::Session& s, const model::Item& it, const model::Take
                const midi::Sequence& seq, double shift, midi::Sequence& out,
                HeardControlsOnly* controlsOnly = nullptr,
                std::vector<PlayedControl>* played = nullptr);
+// Joins the controllers of several items (heardMidi's `played`) and adds them to `out`.
+void writeControls(std::vector<PlayedControl> played, midi::Sequence& out);
+
 // item.consolidate's MIDI step, in `txn`: several MIDI items on one track
 // become one item from the first start to the last end, with what each item's
 // heard take plays (gaps empty, overlaps layered); one item's MIDI takes layer

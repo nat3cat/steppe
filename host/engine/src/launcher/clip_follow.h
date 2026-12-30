@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "launcher/clip_context.h"
+#include "launcher/clip_conversion.h"
 #include "supple/base/result.h"
 #include "supple/model/session.h"
 #include "supple/schema/schema.h"
@@ -63,7 +64,7 @@ schema::Schema<model::ClipFollow> followArgSchema();
 FollowedInfo followedBlock(const model::Session& now, model::Id itemId, const std::string& path,
                            std::vector<ClipNote>& notes);
 
-// Lays the clip's context on every MIDI take of `itemId` (just laid from `clip`, its takes
+// Lays the clip's context on every MIDI take of `laid` (just laid from `clip`, its takes
 // copied): each take gets the clip's context in its own beats, its period and phase, and the
 // `follow` that `requested` (else the clip's own) says, or none when the clip cannot follow
 // (the notes stay as written and are mapped when they sound). Returns the answer's block,
@@ -74,8 +75,11 @@ FollowedInfo followedBlock(const model::Session& now, model::Id itemId, const st
 // Placement never refuses: a pooled item may follow, since the mapping belongs to each take.
 // `path` is where warnings point.
 Result<FollowedInfo> followPlacedItem(const model::Session& s, model::EditTxn& t, model::Id clipId,
-                                      const model::Clip& clip, model::Id itemId,
+                                      const model::Clip& clip, const ItemOfClip& laid,
                                       std::optional<model::ClipFollow> requested,
                                       const std::string& path, std::vector<ClipNote>& notes);
+
+// Adds what the next item of the same clip said: its regions, and its folded notes.
+void addFollowed(FollowedInfo& all, FollowedInfo next);
 
 }  // namespace supple::engine::detail

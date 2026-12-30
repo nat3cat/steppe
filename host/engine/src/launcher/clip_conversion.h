@@ -8,7 +8,9 @@
 #include <vector>
 
 #include "supple/base/result.h"
+#include "supple/model/clip_window.h"
 #include "supple/model/session.h"
+#include "supple/schema/schema.h"
 
 namespace supple::engine {
 
@@ -64,8 +66,8 @@ Result<std::vector<model::Id>> copyTakesFor(model::EditTxn& t, const model::Sess
 
 // The item a clip's `take` makes at `pos` on `track`: its length, loop,
 // gain, mute and colour, with no takes yet. `envelopePos` is set to the
-// take envelope conversion (null for a MIDI clip, whose beats stay). A
-// loop window an item cannot express is clip.unsupported.
+// take envelope conversion (null for a MIDI clip, whose beats stay). Of a
+// clip that repeats a part of its content it is one of clipPasses.
 struct ClipItem {
     model::Item item;
     std::function<double(double)> envelopePos;
@@ -74,9 +76,30 @@ struct ClipItem {
 Result<ClipItem> itemFromClip(const model::Session& s, const model::Clip& clip,
                               const model::Take& take, model::Id track, double pos,
                               const std::string& path);
+// What a clip plays in one of its periods, from `at` on, is its content from `from` on, counted
+// from where its take begins; all in the clip's unit. It is one pass, unless the clip repeats a
+// part of its content: as an item repeats only all of it, each pass is an item then.
+struct ClipPass {
+    double at = 0, length = 0, from = 0;
+};
+std::vector<ClipPass> clipPasses(const model::ClipWindow& window);
+// `take` begins `from` later in its content, in the unit of a clip or an item.
+void playFrom(model::Take& take, double from);
+// So many items one clip may become at once.
+inline constexpr int kMaxLaidPasses = 16384;
+Error tooManyPasses(const std::string& name, const std::string& path);
 // Rewrites the points of the envelopes on `take` itself through `pos`.
 void convertTakeEnvelopes(model::EditTxn& t, const model::Session& s, model::Id take,
                           const std::function<double(double)>& pos);
+
+// An item that a clip became, and where in the clip's period it begins.
+struct ItemOfClip {
+    model::Id item;
+    double phase = 0;
+};
+// The `items` of an answer that names the first one by itself: all of them, if there are more.
+std::optional<std::vector<std::string>> furtherItems(const std::vector<ItemOfClip>& laid);
+schema::Schema<std::vector<std::string>> furtherItemsSchema();
 
 // Whether launch.commit lays a stretch of `clip` (its active take `take`) as
 // one looped item: its period is its content's pass, from the start, with no
@@ -109,14 +132,19 @@ Result<model::Clip> clipFromItem(model::EditTxn& t, const model::Session& s, mod
 // copied take's own.
 void nameItemFromClip(model::EditTxn& t, const model::Clip& clip, const model::Item& item);
 
-// A clip laid on the timeline over [startBeat, endBeat) on the clip's own track
-// (scene.insert): a `once` clip lasts its length or the span if shorter; a
-// `loop` clip fills the span, as one looping item when that plays the same
-// (its period is its content, or whole repeats of a loop over it, and it has
-// no fade), else as one item per pass, the last cut at the span's end. Takes are
+// A clip laid on `track` over [startBeat, endBeat) of the timeline (scene.insert): a `once` clip
+// lasts its length or the span if shorter; a `loop` clip fills the span, as one looping item when
+// that plays the same (its period is its content, or whole repeats of a loop over it, and it has
+// no fade), else as one item per pass (clipPasses), the last cut at the span's end. Takes are
 // copied as for item.add {clip}. The items laid, in order.
-Result<std::vector<model::Id>> layClipOnTimeline(model::EditTxn& t, const model::Session& s,
-                                                 model::Id clip, double startBeat, double endBeat,
-                                                 bool pooled, const std::string& path);
+Result<std::vector<ItemOfClip>> layClipOnTimeline(model::EditTxn& t, const model::Session& s,
+                                                  model::Id clip, model::Id track, double startBeat,
+                                                  double endBeat, bool pooled,
+                                                  const std::string& path);
+// One period of the clip on `track` from `startBeat`, with only its `take` (take.extract): that
+// itself goes into the first item, or the only one, and copies of it into those behind.
+Result<std::vector<ItemOfClip>> moveTakeToTimeline(model::EditTxn& t, const model::Session& s,
+                                                   model::Id clip, model::Id take, model::Id track,
+                                                   double startBeat, const std::string& path);
 
 }  // namespace supple::engine

@@ -17,7 +17,6 @@
 
 namespace supple::engine::detail {
 
-namespace {
 void writeControls(std::vector<PlayedControl> played, midi::Sequence& out) {
     joinEdges(played);
     for (const PlayedControl& p : played) {
@@ -26,7 +25,6 @@ void writeControls(std::vector<PlayedControl> played, midi::Sequence& out) {
     }
     midi::spreadParameters(out.controls);
 }
-}  // namespace
 
 void heardMidi(const model::Session& s, const model::Item& it, const model::Take& take,
                const midi::Sequence& seq, double shift, midi::Sequence& out,

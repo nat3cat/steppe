@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // item.add, remove, move, set, duplicate and split.
 #include <limits>
+#include <set>
 
 #include "commands/command_helpers.h"
 #include "commands/owner_args.h"
@@ -39,6 +40,7 @@ struct ItemAddResult {
     double position = 0, length = 0;
     std::optional<std::vector<std::string>> warnings;
     std::optional<detail::FollowedInfo> followed;  // a clip's copy: what following did
+    std::optional<std::vector<std::string>> items;
 };
 
 struct ItemRef {
@@ -106,34 +108,37 @@ Result<ItemAddResult> addItemFromClip(Context& ctx, const model::Session& s, mod
     if (!active)
         return Error("item.take", clip.activeTake->str() + " is missing", "/clip",
                      "use a current take id from take.list");
-    auto shaped = itemFromClip(s, clip, *active, track, pos, "/clip");
-    if (!shaped) return std::move(shaped).error();
-    model::Item item = std::move(shaped->item);
-    auto copied =
-        copyTakesFor(t, s, clip.takes, false, shaped->envelopePos, "/clip", shaped->fxEnvelope);
-    if (!copied) return std::move(copied).error();
-    item.takes = *copied;
-    for (std::size_t k = 0; k < clip.takes.size(); ++k)
-        if (clip.activeTake == clip.takes[k]) item.activeTake = item.takes[k];
-    nameItemFromClip(t, clip, item);
-    const double length = model::itemLengthBeats(s, item);
-    const Id it = t.create(std::move(item));
+    const double end = clip.kind == model::ClipKind::Audio
+                           ? s.timeMap->beatAt(s.timeMap->secondsAt(pos) + clip.length)
+                           : pos + clip.length;
+    auto laid = layClipOnTimeline(t, s, *id, track, pos, end, false, "/clip");
+    if (!laid) return std::move(laid).error();
     // The laid takes carry the clip's context and follow: the notes sound as the key (or chords)
     // under the item says when asked to; otherwise as written, and context.mismatch says when the
     // clip's key is not the project's.
-    std::vector<detail::ClipNote> notes;
-    auto followed = detail::followPlacedItem(s, t, *id, clip, it, follow, "/clip", notes);
-    if (!followed) return std::move(followed).error();
-    for (const auto& n : notes) ctx.warn(n.code, n.message, n.path);
     ItemAddResult r;
-    r.followed = std::move(*followed);
-    r.item = it.str();
-    r.take = t.preview().items.find(it)->activeTake->str();
-    if (const model::Take* tk = t.preview().takes.find(*t.preview().items.find(it)->activeTake);
-        tk && tk->source)
+    std::set<std::string> given;  // one note of a kind, however many items it makes
+    for (const ItemOfClip& item : *laid) {
+        std::vector<detail::ClipNote> notes;
+        auto followed = detail::followPlacedItem(s, t, *id, clip, item, follow, "/clip", notes);
+        if (!followed) return std::move(followed).error();
+        for (const auto& n : notes)
+            if (given.insert(n.code).second) ctx.warn(n.code, n.message, n.path);
+        if (r.followed)
+            detail::addFollowed(*r.followed, std::move(*followed));
+        else
+            r.followed = std::move(*followed);
+    }
+    const model::Session now = t.preview();
+    const model::Item& first = *now.items.find(laid->front().item);
+    r.item = laid->front().item.str();
+    r.take = first.activeTake->str();
+    if (const model::Take* tk = now.takes.find(*first.activeTake); tk && tk->source)
         r.source = tk->source->str();
     r.position = pos;
-    r.length = length;
+    r.length = laid->size() > 1 ? model::itemEndBeat(now, *now.items.find(laid->back().item)) - pos
+                                : model::itemLengthBeats(now, first);
+    r.items = furtherItems(*laid);
     return r;
 }
 
@@ -154,7 +159,8 @@ schema::Schema<ItemAddArgs> itemAddArgsSchema() {
         .field("clip", &ItemAddArgs::clip,
                schema::string()
                    .pattern("^cl_[0-9]+$", "clip id")
-                   .doc("Lay a copy of this clip's takes here."))
+                   .doc("Lay a copy of this clip's takes here, as long as the clip: one item, or "
+                        "one for each pass of a loop that repeats a part of the content."))
         .field("follow", &ItemAddArgs::follow, detail::followArgSchema())
         .field("name", &ItemAddArgs::name)
         .field("media", &ItemAddArgs::media, importedMediaArg())
@@ -287,6 +293,7 @@ void addItemAdd(cmd::Registry& registry) {
                    .field("length", &ItemAddResult::length)
                    .field("warnings", &ItemAddResult::warnings)
                    .field("followed", &ItemAddResult::followed, detail::followedSchema())
+                   .field("items", &ItemAddResult::items, furtherItemsSchema())
                    .build();
     c.errors = withImportErrors(
         {{"notation.*", "the notation does not compile", "line:col and a hint in the error"},
@@ -297,6 +304,8 @@ void addItemAdd(cmd::Registry& registry) {
           "leave them out, to import what is there"},
          {"item.follow", "follow with a source other than clip",
           "follow applies to a clip's copy: give clip, or leave follow out"},
+         {"clip.passes", "a clip repeats a part of its content more often than there may be items",
+          "give it a longer loop, or a shorter length, with clip.set"},
          {"track.unknown", "no such track", "see track.list"},
          {"track.strip_type", "the track is a buss, or MIDI goes to a master",
           "name a channel; a master takes audio only"}});

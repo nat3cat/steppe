@@ -41,6 +41,7 @@ struct TakeExtractArgs {
 
 struct ItemResult {
     std::string item;
+    std::optional<std::vector<std::string>> items;
 };
 
 struct ExplodeArgs {
@@ -547,26 +548,26 @@ Result<ItemResult> extractFromClip(EngineApp& app, const model::Session& s,
     auto track = itemTrack(s, a.track.value_or(clip.track.str()), "/track", {take});
     if (!track) return std::move(track).error();
     SUPPLE_TRY(model::checkedBeat(s, *a.position, "/position"));
-    auto shaped = itemFromClip(s, clip, *s.takes.find(take), *track, *a.position, "/take");
-    if (!shaped) return std::move(shaped).error();
     model::EditTxn& t = app.txn();
-    if (shaped->envelopePos) convertTakeEnvelopes(t, s, take, shaped->envelopePos);
-    convertTakeFxEnvelopes(t, s, take, shaped->fxEnvelope);
-    shaped->item.takes = {take};
-    shaped->item.activeTake = take;
+    auto laid = moveTakeToTimeline(t, s, clipId, take, *track, *a.position, "/take");
+    if (!laid) return std::move(laid).error();
     // The take gets the clip's context in its own beats and the clip's follow, as when a clip
     // is laid; a clip with none leaves the take's as they are.
     if (clip.kind == model::ClipKind::Midi && !clip.context.empty())
-        t.modify<model::Take>(take, [&](model::Take& k) {
-            for (const auto& n : model::takeContextFromClip(k, clip, 0.0, clip.follow))
-                ctx.warn(n.code, n.message, "/take");
-        });
+        for (const ItemOfClip& item : *laid) {
+            const Id played = *t.preview().items.find(item.item)->activeTake;
+            t.modify<model::Take>(played, [&](model::Take& k) {
+                const auto notes = model::takeContextFromClip(k, clip, item.phase, clip.follow);
+                if (item.phase > 0) return;  // what was said of the first
+                for (const auto& n : notes) ctx.warn(n.code, n.message, "/take");
+            });
+        }
     if (clip.takes.size() == 1)
         t.remove<model::Clip>(clipId);
     else
         t.modify<model::Clip>(clipId,
                               [&](model::Clip& c) { dropTake(c.takes, c.activeTake, take); });
-    return ItemResult{t.create(std::move(shaped->item)).str()};
+    return ItemResult{laid->front().item.str(), furtherItems(*laid)};
 }
 
 Result<ItemResult> takeExtract(const TakeExtractArgs& a, Context& ctx) {
@@ -598,7 +599,7 @@ Result<ItemResult> takeExtract(const TakeExtractArgs& a, Context& ctx) {
             it.group.reset();
             model::moveItem(s, it, *track, at);
         });
-        return ItemResult{item->str()};
+        return ItemResult{item->str(), {}};
     }
     const Id made = t.create(itemWith(s, from, *take, *track, at));
     if (from.takes.size() == 1)
@@ -606,7 +607,7 @@ Result<ItemResult> takeExtract(const TakeExtractArgs& a, Context& ctx) {
     else
         t.modify<model::Item>(*item,
                               [&](model::Item& it) { dropTake(it.takes, it.activeTake, *take); });
-    return ItemResult{made.str()};
+    return ItemResult{made.str(), {}};
 }
 
 void addTakeExtract(cmd::Registry& registry) {
@@ -618,7 +619,8 @@ void addTakeExtract(cmd::Registry& registry) {
         "envelopes. The only take of an item moves the item itself. From a clip, position "
         "is required (a clip has no place in time), track defaults to the clip's, the item "
         "is as long as the clip, and its loop and take envelopes convert at the tempo where "
-        "it lands; the clip goes with its last take.";
+        "it lands. A loop that repeats a part of the content becomes an item for each pass, "
+        "with copies of the take behind the first. The clip goes with its last take.";
     c.tags = {"take", "item"};
     c.args =
         schema::object<TakeExtractArgs>("take_extract_args")
@@ -627,8 +629,13 @@ void addTakeExtract(cmd::Registry& registry) {
                    idArg("tr", "Track").doc("Default: the item's or clip's track."))
             .field("position", &TakeExtractArgs::position, schema::number().min(0).doc("Beats."))
             .build();
-    c.result =
-        schema::object<ItemResult>("take_extract_result").field("item", &ItemResult::item).build();
+    c.result = schema::object<ItemResult>("take_extract_result")
+                   .field("item", &ItemResult::item)
+                   .field("items", &ItemResult::items, furtherItemsSchema())
+                   .build();
+    c.errors = {{"clip.passes",
+                 "a clip repeats a part of its content more often than there may be items",
+                 "give it a longer loop, or a shorter length, with clip.set"}};
     c.examples = {{"Move take 2 to beat 8", j(R"({"take":"tk_2","track":"tr_1","position":8})"),
                    j(R"({"item":"it_2"})"), "song_with_takes"}};
     c.run = takeExtract;

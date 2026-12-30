@@ -198,9 +198,10 @@ FollowedInfo followedBlock(const model::Session& now, model::Id itemId, const st
 }
 
 Result<FollowedInfo> followPlacedItem(const model::Session& s, model::EditTxn& t, model::Id clipId,
-                                      const model::Clip& clip, model::Id itemId,
+                                      const model::Clip& clip, const ItemOfClip& laid,
                                       std::optional<model::ClipFollow> requested,
                                       const std::string& path, std::vector<ClipNote>& notes) {
+    const model::Id itemId = laid.item;
     model::Session now = t.preview();
     const model::Item* itemPtr = now.items.find(itemId);
     FollowedInfo info;
@@ -240,7 +241,7 @@ Result<FollowedInfo> followPlacedItem(const model::Session& s, model::EditTxn& t
         if (!take || !model::takeIsMidi(*take)) continue;
         std::vector<model::ClipContextNote> fitted;
         t.modify<model::Take>(takeId, [&](model::Take& k) {
-            fitted = model::takeContextFromClip(k, clip, 0.0, outcome);
+            fitted = model::takeContextFromClip(k, clip, laid.phase, outcome);
         });
         // What the take's grid did to the clip's points (one rounded onto the period is dropped)
         // is said, once, with the item.
@@ -255,7 +256,8 @@ Result<FollowedInfo> followPlacedItem(const model::Session& s, model::EditTxn& t
         info.mode = "none";
         if (copiedBecause) info.copied = copiedBecause;
         ContextMismatch what;
-        if (auto note = mismatchNote(s, clipId, clip, itemStart, itemBeats, 0.0, path, &what)) {
+        if (auto note =
+                mismatchNote(s, clipId, clip, itemStart, itemBeats, laid.phase, path, &what)) {
             notes.push_back(std::move(*note));
             if (!what.kind.empty()) info.mismatch = std::move(what);
         }
@@ -266,6 +268,25 @@ Result<FollowedInfo> followPlacedItem(const model::Session& s, model::EditTxn& t
     // What it sounds as, from the one helper every reader uses.
     now = t.preview();
     return followedBlock(now, itemId, path, notes);
+}
+
+void addFollowed(FollowedInfo& all, FollowedInfo next) {
+    if (next.regions && !all.regions) all.regions.emplace();
+    if (next.regions)
+        for (FollowRegion& region : *next.regions) {
+            const auto same = std::find_if(
+                all.regions->begin(), all.regions->end(), [&](const FollowRegion& have) {
+                    return have.fromKey == region.fromKey && have.toKey == region.toKey &&
+                           have.by == region.by && have.interval == region.interval &&
+                           region.fromBar <= have.toBar + 1 && region.toBar >= have.fromBar;
+                });
+            if (same == all.regions->end())
+                all.regions->push_back(std::move(region));
+            else
+                same->toBar = std::max(same->toBar, region.toBar);
+        }
+    if (next.folded) all.folded = all.folded.value_or(0) + *next.folded;
+    if (!all.mismatch) all.mismatch = std::move(next.mismatch);
 }
 
 }  // namespace supple::engine::detail
