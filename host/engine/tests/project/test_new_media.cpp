@@ -67,6 +67,21 @@ TEST_CASE("new media takes the first free number and describes its files") {
     CHECK(requireError(checkedMedia(*f.app, sources[0])).code == "media.missing");
 }
 
+TEST_CASE("new media of one name takes the free numbers between those that are taken") {
+    Rig f;
+    fs::create_directories(f.app->mediaDir());
+    for (const char* taken : {"Lead.wav", "Lead-3.wav", "Lead-4.wav"})
+        REQUIRE(audio::writeWav(f.app->mediaDir() / taken, sound(0.3f)));
+    NewMedia media(*f.app);
+    for (const char* name : {"Lead", "Bass", "Lead", "Bass", "Lead"})
+        REQUIRE(media.add(sound(0.1f), name));
+    const auto sources =
+        requireValue(media.attach(*f.app, [](Sources made) -> Result<Sources> { return made; }));
+    Names names;
+    for (const auto& source : sources) names.push_back(fs::path(source.path).filename().string());
+    CHECK(names == Names{"Lead-2.wav", "Bass.wav", "Lead-5.wav", "Bass-2.wav", "Lead-6.wav"});
+}
+
 TEST_CASE("new media that is made a run at a time is the file it would be at once") {
     Rig f;
     auto audio = sound(0.1f, 40000);

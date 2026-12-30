@@ -273,6 +273,7 @@ Result<std::vector<model::MediaSource>> NewMedia::publish(EngineApp& app) {
     files_->seen.clear();
     std::vector<model::MediaSource> sources;
     std::set<std::string> imported;
+    std::map<std::string, int> next;  // of a name: those before it are taken
     for (Files::File& file : files_->files) {
         if (file.import && (!imported.insert(file.source.hash).second ||
                             model::mediaSourceWithHash(app.view(), file.source.hash)))
@@ -287,7 +288,10 @@ Result<std::vector<model::MediaSource>> NewMedia::publish(EngineApp& app) {
             if (FileStamp::of(target) != file.stamp) return changed();
             app.knownHashes().remember(target, file.stamp, file.source.hash);
         }
-        for (int n = 1; !file.pending.empty(); ++n) {
+        // An import looks at all of them, for one that has its bytes.
+        int first = 1;
+        int& n = file.import ? first : next.try_emplace(file.name, 1).first->second;
+        for (; !file.pending.empty(); ++n) {
             const std::string name = detail::numberedName(file.name, file.fixed ? 1 : n);
             target = files_->mediaDir / name;
             auto moved = moveFileNew(file.pending, target);
