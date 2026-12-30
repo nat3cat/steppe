@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "playback/executors.h"
@@ -94,7 +95,7 @@ std::uint32_t untilPasses(Plan& p, const LoopRange& loop, std::int64_t pos, std:
 // something behind or ahead of it.
 std::uint32_t inOnePass(const Plan& p, std::int64_t pos, std::uint32_t frames, bool live) SUPPLE_RT;
 // passOn for the stages of `chain`, which have heard the frames [from, to).
-void beginPasses(const Plan& p, std::vector<Stage>& chain, std::int64_t from, std::int64_t to,
+void beginPasses(const Plan& p, std::span<Stage> chain, std::int64_t from, std::int64_t to,
                  bool live) SUPPLE_RT;
 // The transport goes on from `pos` in `loop`: the passes of `cls` know what comes (LoopFold).
 void loopWithin(Plan& p, const LoopRange& loop, std::int64_t pos, NodeClass cls) SUPPLE_RT;

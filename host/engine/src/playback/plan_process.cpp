@@ -489,19 +489,6 @@ void fillMixMods(Plan& p, Node& node, std::int64_t grid, std::uint32_t n,
                                                                        std::memory_order_relaxed);
 }
 
-void smoothSteps(std::vector<ChainStep>& steps, const ChainAudio& audio,
-                 std::uint32_t n) SUPPLE_RT {
-    for (std::size_t c = 0; c < steps.size(); ++c)
-        steps[c].run(audio.channel(static_cast<int>(c)), n);
-}
-
-// Where the audio comes to a stage, or to the parallel group it is the first of.
-void smoothBefore(const std::vector<Stage>& chain, Stage& st, const ChainAudio& audio,
-                  std::uint32_t n) SUPPLE_RT {
-    if (st.group < 0 || &chain[static_cast<std::size_t>(st.group)] == &st)
-        smoothSteps(st.steps, audio, n);
-}
-
 // Behind a stage, or a parallel group, that is new in a chain that plays on: what it changes at its
 // first frame is a step for what comes next.
 void smoothBehind(const Plan& p, std::vector<Stage>& chain, std::vector<ChainStep>& end, Stage& st,

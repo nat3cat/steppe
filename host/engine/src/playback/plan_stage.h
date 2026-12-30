@@ -4,6 +4,7 @@
 // blocks.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -262,6 +263,15 @@ struct Stage {
     // frame is the step to take off behind it.
     std::vector<ChainStep> steps;
     bool arrives = false;
+    // In a take's chain that a new plan has changed: the frames of its input that it still has to
+    // hear before the next block, to be where that block has it (catchUp), how it comes to them,
+    // and what it has said meanwhile.
+    enum class Enters : std::uint8_t {
+        GoesOn,  // they follow what it heard last
+        Again,   // it has heard them, or others from about there
+        First,   // it has heard nothing yet
+    } enters = Enters::GoesOn;
+    std::int64_t lacks = 0;
     std::vector<std::vector<float>> groupIn, groupOut;
     // Oversampling (fx.oversampling): the plug-in runs at `os` times the plan
     // rate behind half-band resamplers, one for each channel it is given: its
@@ -277,5 +287,24 @@ struct Stage {
 
 // The latency a stage adds to its chain's compensation.
 inline std::int64_t compLatency(const Stage& st) { return st.pdcIgnore ? 0 : st.latency; }
+
+// The stages of a chain that take what comes to `first` at once, up to the one returned: a parallel
+// group, or one alone. And the first of those that end before `end`.
+inline std::size_t unitEnd(const std::vector<Stage>& chain, std::size_t first) SUPPLE_RT {
+    std::size_t end = first + 1;
+    if (chain[first].group < 0) return end;
+    while (end < chain.size() && chain[end].group == chain[first].group) ++end;
+    return end;
+}
+inline std::size_t unitStart(const std::vector<Stage>& chain, std::size_t end) SUPPLE_RT {
+    const int group = chain[end - 1].group;
+    return group < 0 ? end - 1 : static_cast<std::size_t>(group);
+}
+inline std::int64_t unitLatency(const std::vector<Stage>& chain, std::size_t first,
+                                std::size_t end) SUPPLE_RT {
+    std::int64_t most = 0;
+    for (std::size_t k = first; k < end; ++k) most = std::max(most, chain[k].latency);
+    return most;
+}
 
 }  // namespace supple::engine::detail

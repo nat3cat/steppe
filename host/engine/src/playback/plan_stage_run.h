@@ -36,6 +36,11 @@ void enterGroup(std::vector<Stage>& chain, Stage& st, const ChainAudio& audio,
 bool runChainStage(Plan& p, std::vector<Stage>& chain, Stage& st, const ChainAudio& audio,
                    std::uint32_t n, const host::Transport& transport, SongClock song,
                    const void* self) SUPPLE_RT;
+// The steps that a new plan makes in the audio that comes to a stage, or to the parallel group it
+// is the first of.
+void smoothSteps(std::vector<ChainStep>& steps, const ChainAudio& audio, std::uint32_t n) SUPPLE_RT;
+void smoothBefore(const std::vector<Stage>& chain, Stage& st, const ChainAudio& audio,
+                  std::uint32_t n) SUPPLE_RT;
 // While it lives, a run of `st` is a part of its block: it sees what the plug-in says in it alone.
 // What the main thread takes of that goes behind what it said in the parts before, which start
 // `offset` frames earlier. (Notes and MIDI stay on the audio path, and were for their part.)

@@ -253,14 +253,6 @@ void joinInEdges(Plan& to, Node& n, Plan& from) SUPPLE_RT {
 
 namespace {
 
-// The stages of a chain that take what comes to `first` at once: a parallel group, or one alone.
-std::size_t unitEnd(const std::vector<Stage>& chain, std::size_t first) SUPPLE_RT {
-    std::size_t end = first + 1;
-    if (chain[first].group < 0) return end;
-    while (end < chain.size() && chain[end].group == chain[first].group) ++end;
-    return end;
-}
-
 // The unit of `was` that runs plug-ins of the one of `chain` in [first, end), by its first stage.
 std::size_t unitLike(const std::vector<Stage>& chain, std::size_t first, std::size_t end,
                      const std::vector<Stage>& was) SUPPLE_RT {
@@ -269,13 +261,6 @@ std::size_t unitLike(const std::vector<Stage>& chain, std::size_t first, std::si
             if (was[old].fx == chain[k].fx)
                 return was[old].group < 0 ? old : static_cast<std::size_t>(was[old].group);
     return kNone;
-}
-
-std::int64_t unitLatency(const std::vector<Stage>& chain, std::size_t first,
-                         std::size_t end) SUPPLE_RT {
-    std::int64_t most = 0;
-    for (std::size_t k = first; k < end; ++k) most = std::max(most, chain[k].latency);
-    return most;
 }
 
 // Whether the last key of a stage is gone while it was heard: it hears itself from now on, or
@@ -373,6 +358,107 @@ void carryChainSteps(Plan& to, Node& n, const Plan& from, const Node& old) SUPPL
     if (!n.inputChain.empty() && !old.inputChain.empty())
         carryChain({n.inputChain, n.inputEnd}, {old.inputChain, old.inputEnd}, to.rate, from,
                    nullptr);
+}
+
+namespace {
+
+// Whether the plug-in of `was` plays on in `st`. (One that was taken out starts anew.)
+bool playsOn(const Stage& st, const Stage& was) SUPPLE_RT {
+    return st.fx == was.fx && st.instance == was.instance && !(was.takenOut && !st.takenOut);
+}
+
+// The first stage of the unit of `was` in which one of those of `chain` in [first, end) played.
+std::size_t playedIn(const std::vector<Stage>& chain, std::size_t first, std::size_t end,
+                     const std::vector<Stage>& was) SUPPLE_RT {
+    for (std::size_t k = first; k < end; ++k)
+        for (std::size_t old = 0; old < was.size(); ++old)
+            if (playsOn(chain[k], was[old])) return unitStart(was, old + 1);
+    return kNone;
+}
+
+// Whether a unit is the same as before, and has what it hears as long.
+bool sameUnit(const std::vector<Stage>& chain, std::size_t first, std::size_t end,
+              const std::vector<Stage>& was, std::size_t at) SUPPLE_RT {
+    if (unitEnd(was, at) - at != end - first) return false;
+    for (std::size_t k = first; k < end; ++k) {
+        const Stage &st = chain[k], &os = was[at + (k - first)];
+        if (!playsOn(st, os) || st.latency != os.latency || st.os != os.os || st.osPad != os.osPad)
+            return false;
+    }
+    return true;
+}
+
+// Whether one that plays on was on the other side of that unit: what it holds of the other's work,
+// or without it, would be worked on twice, or not at all.
+bool passes(const std::vector<Stage>& chain, std::size_t first, std::size_t end,
+            const std::vector<Stage>& was, std::size_t at) SUPPLE_RT {
+    for (std::size_t k = 0; k < chain.size(); ++k) {
+        if (k >= first && k < end) continue;
+        for (std::size_t old = 0; old < was.size(); ++old)
+            if (playsOn(chain[k], was[old]) && (k < first) != (old < at)) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+void carryTakeChain(TakeChain& tc, const TakeChain& otc, bool moved, double rate) SUPPLE_RT {
+    using Enters = Stage::Enters;
+    auto& chain = tc.chain;
+    const auto& was = otc.chain;
+    // From the last one on. What comes behind it needs `needed` frames of what it plays before the
+    // next block, which take it as many more as it holds back.
+    std::int64_t needed = 0, behind = tc.latency;
+    for (std::size_t end = chain.size(); end > 0;) {
+        const std::size_t first = unitStart(chain, end), at = playedIn(chain, first, end, was);
+        const std::int64_t most = needed + behind - chain[first].before;
+        std::int64_t lacks = most;
+        bool goesOn = false;
+        if (!moved && at != kNone && sameUnit(chain, first, end, was, at) &&
+            (was[at].lacks == 0 || was[at].enters == Enters::GoesOn) &&
+            !passes(chain, first, end, was, at)) {
+            const std::int64_t next =
+                was[at].lacks + was[at].inputLatency - chain[first].inputLatency;
+            goesOn = next >= needed && next <= most;
+            if (goesOn) lacks = next;
+        }
+        for (std::size_t k = first; k < end; ++k) {
+            const auto played =
+                std::find_if(was.begin(), was.end(), [&](const Stage& os) SUPPLE_RT {
+                    return playsOn(chain[k], os) && (os.lacks == 0 || os.enters != Enters::First);
+                });
+            chain[k].lacks = lacks;
+            chain[k].enters = goesOn                ? Enters::GoesOn
+                              : played != was.end() ? Enters::Again
+                                                    : Enters::First;
+        }
+        needed = lacks;
+        behind = chain[first].before;
+        end = first;
+    }
+    // Where something else comes to one that plays on than would have come, there is a step. What
+    // is new has nothing to step from.
+    std::size_t fed = 0;     // the place that had what comes to `first` now
+    bool otherwise = false;  // it is another sound
+    for (std::size_t first = 0, end = 0; first < chain.size(); first = end) {
+        end = unitEnd(chain, first);
+        const std::size_t at = playedIn(chain, first, end, was);
+        if (at == kNone) {
+            otherwise = true;
+            continue;
+        }
+        const bool goesOn = chain[first].enters == Enters::GoesOn;
+        carrySteps(chain[first].steps, was[at].steps);
+        if (otherwise || at != fed || !goesOn)
+            for (ChainStep& step : chain[first].steps) step.tail.restart(rate, true);
+        fed = unitEnd(was, at);
+        otherwise = !goesOn;
+        for (std::size_t k = first; k < end && !otherwise; ++k)
+            otherwise = !playsAlike(chain[k], was[at + (k - first)]);
+    }
+    tc.ends = otc.ends;
+    if (otherwise || fed != was.size())
+        for (RestartTail& tail : tc.ends) tail.restart(rate, true);
 }
 
 void carryOutputs(Plan& to, const Plan& from, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {

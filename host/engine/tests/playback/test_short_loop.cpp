@@ -473,9 +473,12 @@ TEST_CASE("a take's instrument plays on where an effect behind it gets less late
         const std::vector<float> one = play({}),
                                  two = play({{.cycle = 100, .requests = {}, .load = &after}});
         CHECK(engine_fixture::peakOf(one, 40000, 47000) > 0.1);
+        // It plays on from there, for as long as the effect holds back before it is heard again.
+        for (std::size_t i = 100 * 128 - 1000; i < 30000; i += 100)
+            CHECK(engine_fixture::peakOf(two, i, i + 200) > 0.05);
         double most = 0;
-        for (std::size_t i = 40000; i < 47000; ++i)
-            most = std::max(most, std::abs(double(one[i + kLong - kShort]) - double(two[i])));
+        for (std::size_t i = 40000; i < 47000 - kLong; ++i)
+            most = std::max(most, std::abs(double(one[i + kLong]) - double(two[i])));
         CHECK(most == 0);
     }
 }

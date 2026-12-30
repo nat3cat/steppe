@@ -80,7 +80,161 @@ struct TakeRig : Playing {
     }
 };
 
+struct Heard {
+    float step = 0;     // the largest between two frames
+    double beside = 0;  // the furthest from what is to be heard
+};
+Heard heard(const std::vector<float>& out, std::int64_t from, std::int64_t to,
+            const std::function<double(std::int64_t)>& low,
+            const std::function<double(std::int64_t)>& high) {
+    Heard all;
+    REQUIRE(out.size() >= std::size_t(to));
+    for (std::int64_t i = from; i < to; ++i) {
+        const double x = double(out[std::size_t(i)]), a = low(i), b = high(i);
+        all.step = std::max(all.step, std::fabs(out[std::size_t(i)] - out[std::size_t(i - 1)]));
+        all.beside = std::max({all.beside, std::min(a, b) - x, x - std::max(a, b)});
+    }
+    return all;
+}
+
+// Where the wave is steepest, so that what comes late or early is far from it.
+constexpr std::int64_t kEdit = kSecond * 7 / 5, kEnd = kSecond * 21 / 10;
+
 }  // namespace
+
+TEST_CASE("a take goes on through its late effects as one of them comes, goes or starts again" *
+          doctest::description("rt")) {
+    using Steps = std::vector<std::function<void(TakeRig&)>>;
+    const auto now = [](const char* letters) {
+        return [letters](TakeRig& f) { f.chain(letters); };
+    };
+    const auto again = [](char letter) {
+        return [letter](TakeRig& f) {
+            f.run("fx.restart", json::Value::object({{"fx", f.effects.at(letter).str()}}));
+        };
+    };
+    const auto offline = [](char letter, bool off) {
+        return [letter, off](TakeRig& f) {
+            f.edit([&](model::EditTxn& t) {
+                t.modify<model::FxInstance>(f.effects.at(letter),
+                                            [&](auto& fx) { fx.offline = off; });
+            });
+        };
+    };
+    // Another latency, for which it starts again.
+    const auto later = [](char letter, int frames) {
+        return [letter, frames](TakeRig& f) {
+            f.edit([&](model::EditTxn& t) {
+                const std::vector<std::uint8_t> state{49, std::uint8_t(frames & 0xff),
+                                                      std::uint8_t(frames >> 8), 0};
+                const auto hash = "sha256:" + sha256Hex(state);
+                t.putBlob(hash, std::make_shared<const model::Blob>(model::Blob{state}));
+                t.modify<model::FxInstance>(f.effects.at(letter),
+                                            [&](auto& fx) { fx.state = hash; });
+            });
+        };
+    };
+    struct Edit {
+        const char* name;
+        const char* before;
+        Steps edit;
+        double from = 1, to = 1;  // times the wave
+        double within = 1e-3;     // of what is to be heard
+    };
+    const Edit edits[] = {
+        {"one in front", "A", {now("BA")}},
+        {"one behind", "A", {now("AB")}},
+        {"one between two", "AC", {now("ABC")}},
+        {"the first removed", "BA", {now("A")}},
+        {"the last removed", "AB", {now("A")}},
+        {"the middle one removed", "ABC", {now("AC")}},
+        {"two that change places", "AB", {now("BA")}},
+        {"three that turn", "ABC", {now("CAB")}},
+        {"one for another at the end", "AB", {now("AC")}},
+        {"one for another at the start", "BA", {now("CA")}},
+        {"the first again", "BA", {again('B')}},
+        {"the last again", "AB", {again('B')}},
+        {"the middle one again", "ABC", {again('B')}},
+        {"the first later", "BA", {later('B', 700)}},
+        {"the last later", "AB", {later('B', 700)}},
+        {"the first sooner", "BA", {later('B', 40)}},
+        {"the last sooner", "AB", {later('B', 40)}},
+        {"the first off", "BA", {offline('B', true)}},
+        {"the last off", "AB", {offline('B', true)}},
+        {"two edits at once", "A", {now("AB"), now("CAB")}},
+        // (At another playrate each has a plan, the second amid the 3 ms in which the first one's
+        // step fades.)
+        {"there and back at once", "AB", {now("A"), now("AB")}, 1, 1, 5e-3},
+        {"a gain in front", "AB", {now("GAB")}, 1, .5},
+        {"a gain between", "AB", {now("AGB")}, 1, .5},
+        {"a gain behind", "AB", {now("ABG")}, 1, .5},
+        {"a gain in front removed", "GAB", {now("AB")}, .5, 1},
+        {"a gain between removed", "AGB", {now("AB")}, .5, 1},
+        {"a gain that goes to the end", "GAB", {now("ABG")}, .5, .5},
+        {"a gain that goes to the start", "ABG", {now("GAB")}, .5, .5},
+        {"a gain and a late one in front", "A", {now("GBA")}, 1, .5},
+        {"a gain and a late one behind", "A", {now("AGB")}, 1, .5},
+    };
+    double rate = 1;
+    SUBCASE("at the project's tempo") {}
+    SUBCASE("at another playrate") { rate = .8; }
+    const double half = std::pow(10, -6 / 20.);
+    for (const EngineOptions& options : kExecutors)
+        for (const Edit& edit : edits) {
+            INFO(std::string(edit.name)
+                 << ", anticipative " << options.anticipative << ", workers " << options.workers);
+            TakeRig f;
+            f.run("track.add", "{}");
+            f.add("tr_1", 0);
+            f.chain(edit.before);
+            if (rate != 1)
+                f.run("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": false})");
+            f.play(options);
+            f.to(kEdit);
+            for (const auto& step : edit.edit) step(f);
+            f.take();
+            f.to(kEnd);
+            const auto out = f.stop();
+            const auto times = [&](double level) {
+                const double by = level == 1 ? 1 : half;
+                return [&, by](std::int64_t i) { return by * wave(double(i) / kSecond * rate); };
+            };
+            const Heard way = heard(out, kSecond, kEnd, times(edit.from), times(edit.to));
+            CHECK(way.step < 0.5 * 1.6 / 144);  // 3 ms
+            CHECK(way.beside < edit.within);
+            const Heard then = heard(out, kEnd - 100, kEnd, times(edit.to), times(edit.to));
+            CHECK(then.beside < 1e-3);
+        }
+}
+
+TEST_CASE("an effect of a take hears each frame once where one in front of it comes or goes" *
+          doctest::description("rt")) {
+    // What it has going on, a tail or a cycle, stays as it is.
+    const std::pair<const char*, const char*> edits[] = {
+        {"AO", "BAO"}, {"BAO", "AO"}, {"O", "BO"}, {"BO", "O"}, {"O", "OB"}, {"AO", "AOB"}};
+    for (const EngineOptions& options : kExecutors)
+        for (const auto& [before, after] : edits) {
+            INFO(std::string(before) << " to " << std::string(after) << ", anticipative "
+                                     << options.anticipative << ", workers " << options.workers);
+            std::vector<float> plays[2];
+            for (const bool edited : {false, true}) {
+                TakeRig f;
+                f.run("track.add", "{}");
+                f.add("tr_1", 0);
+                f.chain(before);
+                f.play(options);
+                f.to(kEdit);
+                if (edited) f.chain(after);
+                f.take();
+                f.to(kEnd);
+                plays[edited] = f.stop();
+            }
+            double off = 0;
+            for (std::size_t i = kSecond; i < std::size_t(kEnd); ++i)
+                off = std::max(off, std::fabs(double(plays[0].at(i)) - double(plays[1].at(i))));
+            CHECK(off < 1e-4);
+        }
+}
 
 TEST_CASE("an item that an edit puts behind the playhead begins with its envelopes' values" *
           doctest::description("rt")) {

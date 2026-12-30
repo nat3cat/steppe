@@ -241,8 +241,8 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
                                   ownNoteIds, releases, voiceDropped, modDeferred, outStorage,
                                   outEvents, blocks, openGesture, openGestures, pdcIgnore, parallel,
                                   group, groupEnd, before, branch, groupChannels, steps, arrives,
-                                  groupIn, groupOut, os, osPad, osIn, osKey, osOut, osInPtr,
-                                  osKeyPtr, osOutPtr] = st;
+                                  enters, lacks, groupIn, groupOut, os, osPad, osIn, osKey, osOut,
+                                  osInPtr, osKeyPtr, osOutPtr] = st;
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);
@@ -395,7 +395,7 @@ void dumpLevel(Dump& d, std::string_view a, const ItemLevel& level) {
 void dumpTakeChain(Dump& d, std::string_view a, const TakeChain& tc) {
     [[maybe_unused]] const auto& [item, take, level, start, end, latency, clip, events, inputNext,
                                   chase, chasing, past, noteTarget, held, chain, volume, pan, mute,
-                                  buf, more, active, lacks, clipChain, player, delay, delayAt,
+                                  buf, more, active, ends, clipChain, player, delay, delayAt,
                                   inputPlayer, inputAnchor, clipReader, clipWarm] = tc;
     d.put(a, "item", tc.item);
     d.put(a, "take", tc.take);

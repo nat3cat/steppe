@@ -468,9 +468,9 @@ struct TakeChain {
     std::vector<std::vector<float>> more;
     ChainAudio audio() SUPPLE_RT { return {buf, more}; }
     bool active = false;  // processed in the last block: the chain is fresh at each entry
-    // The frames of its input that a new plan makes it hear besides, to be where it plays them: its
-    // latency has grown, or its item is at another place.
-    std::int64_t lacks = 0;
+    // Its pair as it leaves the chain: a new plan's step there, or the end of the silence of one
+    // that could not catch up, is taken off.
+    std::array<RestartTail, 2> ends{};
     // A clip launcher clip's chain: `item` is the clip, `player` its
     // Node::players entry (-1: none, it never plays). Its input runs the
     // node's launch lead ahead (Node::launchLead), its output is delayed by

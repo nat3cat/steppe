@@ -22,6 +22,12 @@ void carryRackOuts(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_
 void joinInEdges(Plan& to, Node& n, Plan& from) SUPPLE_RT;
 // Each place in a node's chain and its input chain, by what plays into it now and before.
 void carryChainSteps(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_RT;
+// How the plug-ins of a take that plays on come to what they hear in `tc` (Stage::lacks), and the
+// steps on the way. One goes on where it was wherever that is right, whatever becomes of the
+// others: a frame heard twice is heard in its tail. It has to go back where one behind it needs
+// what it has played already, and keeps its state then. `moved`: the item plays something else
+// there.
+void carryTakeChain(TakeChain& tc, const TakeChain& otc, bool moved, double rate) SUPPLE_RT;
 // The masters at the device's channels, for the executor that writes them.
 void carryOutputs(Plan& to, const Plan& from, NodeClass toClass, NodeClass fromClass) SUPPLE_RT;
 

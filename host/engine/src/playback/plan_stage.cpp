@@ -1024,6 +1024,18 @@ ReportsOfPart::~ReportsOfPart() SUPPLE_RT {
     out_.lost = out_.lost || before_.lost;
 }
 
+void smoothSteps(std::vector<ChainStep>& steps, const ChainAudio& audio,
+                 std::uint32_t n) SUPPLE_RT {
+    for (std::size_t c = 0; c < steps.size(); ++c)
+        steps[c].run(audio.channel(static_cast<int>(c)), n);
+}
+
+void smoothBefore(const std::vector<Stage>& chain, Stage& st, const ChainAudio& audio,
+                  std::uint32_t n) SUPPLE_RT {
+    if (st.group < 0 || &chain[static_cast<std::size_t>(st.group)] == &st)
+        smoothSteps(st.steps, audio, n);
+}
+
 void clearKey(Stage& st, std::uint32_t n) SUPPLE_RT {
     st.key.clear(n);
     for (auto& channel : st.keyMore) std::fill_n(channel.begin(), n, 0.0f);

@@ -443,7 +443,7 @@ std::uint32_t inOnePass(const Plan& p, std::int64_t pos, std::uint32_t frames,
     return frames;
 }
 
-void beginPasses(const Plan& p, std::vector<Stage>& chain, std::int64_t from, std::int64_t to,
+void beginPasses(const Plan& p, std::span<Stage> chain, std::int64_t from, std::int64_t to,
                  bool live) SUPPLE_RT {
     for (Stage& st : chain)
         if (p.rateEnabled ? rateWrapped(p, from - st.inputLatency, to - st.inputLatency, live)
@@ -863,21 +863,18 @@ bool moved(const Node& n, const TakeChain& tc, const Node& old, const TakeChain&
 }
 
 // A take chain playing on keeps playing (no reset at the swap).
-void carryTake(const Node& n, TakeChain& tc, const Node& old, TakeChain& otc) SUPPLE_RT {
+void carryTake(const Node& n, TakeChain& tc, const Node& old, TakeChain& otc,
+               double rate) SUPPLE_RT {
     tc.active = otc.active;
-    // Those that start with this plan have heard nothing yet.
-    std::int64_t fresh = 0;
-    for (const Stage& st : tc.chain)
-        if (const Stage* os = samePlugin(otc.chain, st); !os || (os->takenOut && !st.takenOut))
-            fresh += st.latency;
-    if (otc.active && !tc.clipChain)
-        tc.lacks = moved(n, tc, old, otc)
-                       ? tc.latency
-                       : std::max(fresh, otc.lacks + old.inputShift(otc) - n.inputShift(tc));
+    if (otc.active && !tc.clipChain) carryTakeChain(tc, otc, moved(n, tc, old, otc), rate);
     tc.held = otc.held;
-    // With other latencies its input goes on elsewhere, which is not another pass.
-    if (otc.inputNext != INT64_MIN)
-        tc.inputNext = otc.inputNext + old.notesShift(otc) - n.notesShift(tc);
+    // An instrument that goes back hears its notes from elsewhere on, which is not another pass.
+    if (otc.inputNext != INT64_MIN && tc.noteTarget >= 0 && otc.noteTarget >= 0) {
+        const Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
+        tc.inputNext = otc.inputNext;
+        if (target.enters != Stage::Enters::GoesOn)
+            tc.inputNext += old.notesShift(otc) - n.notesShift(tc);
+    }
     tc.chasing.carry(otc.chasing);
     // A clip chain: what its input last read, and its delay back to the
     // switch while that keeps its length.
@@ -898,10 +895,10 @@ auto* chainOf(Of& node, const TakeChain& tc) SUPPLE_RT {
     return it == node.takeChains.end() ? nullptr : &*it;
 }
 
-void carryTakes(Node& n, Plan& from, Node& old, NodeClass fromClass) SUPPLE_RT {
+void carryTakes(Node& n, Plan& from, Node& old, NodeClass fromClass, double rate) SUPPLE_RT {
     for (TakeChain& tc : n.takeChains) {
         if (TakeChain* otc = chainOf(old, tc)) {
-            carryTake(n, tc, old, *otc);
+            carryTake(n, tc, old, *otc, rate);
             continue;
         }
         // Moved here from another track. Only modulated chains look, so the
@@ -975,7 +972,7 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         carryChainSteps(to, n, from, old);
         carryMoved(n.inputChain, old.chain);
         carryMoved(n.chain, old.inputChain);
-        carryTakes(n, from, old, fromClass);
+        carryTakes(n, from, old, fromClass, to.rate);
     }
     carryRackMidi(to, from, toClass, fromClass);
     carryOutputs(to, from, toClass, fromClass);

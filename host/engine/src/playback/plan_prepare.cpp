@@ -378,6 +378,8 @@ Status prepareTakeChains(Plan& p, Node& n) {
         auto latency = prepareSideChain(p, tc.chain, tc.more);
         if (!latency) return std::move(latency).error();
         tc.latency = *latency;
+        if (!tc.clipChain)
+            for (Stage& st : tc.chain) st.steps.assign(2 + tc.more.size(), {});
         tc.noteTarget = -1;
         for (std::size_t k = 0; k < tc.chain.size() && tc.noteTarget < 0; ++k)
             if (tc.chain[k].instance && tc.chain[k].instance->acceptsNotes())
