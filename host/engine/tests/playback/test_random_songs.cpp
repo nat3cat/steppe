@@ -146,6 +146,27 @@ std::int64_t glides(const model::Session& session) {
     return live(session) && moved ? 32 : 0;
 }
 
+// The frames behind a start in which effects of takes may still fade in: the device's callback
+// plays only so many ahead of all of them together.
+std::int64_t fadesIn(const model::Session& session) {
+    std::int64_t all = 0, longest = 0;
+    for (const auto& take : session.takes) {
+        std::int64_t late = 0;
+        for (const Id& id : take.value->chain) {
+            const auto* fx = session.fx.find(id);
+            if (!fx) continue;
+            if (fx->patch) late += 64;
+            const auto blob = fx->state ? session.blobs.find(*fx->state) : session.blobs.end();
+            if (blob == session.blobs.end() || blob->second->data.size() < 3) continue;
+            const auto& state = blob->second->data;
+            if (state[0] == 49) late += state[1] + 256 * std::int64_t(state[2]);
+        }
+        all += late;
+        longest = std::max(longest, late);
+    }
+    return all > engine::detail::Plan::kCallbackCatchesUp ? longest + 240 : 0;
+}
+
 // The song's own clock runs beside the device's.
 bool rated(const model::Session& session) {
     return session.project->playrate.rate != 1 ||
@@ -668,8 +689,11 @@ Failure Player::check() const {
                     continue;
                 const auto want = render(song.heads[stretch.head], stretch, frames, 512);
                 if (!want) return {"render", want.error().message};
+                const auto& head = song.heads[stretch.head];
                 const std::int64_t from =
-                    stretch.warm ? stretch.warm : glides(song.heads[stretch.head]);
+                    stretch.warm
+                        ? stretch.warm
+                        : std::max(glides(head), how.ahead && !live(head) ? 0 : fadesIn(head));
                 if (auto why = differs(heard.back().out, stretch.from, want->audio.channels, frames,
                                        from, stretch.warm ? rounding(want->audio.channels) : 0);
                     !why.empty())
