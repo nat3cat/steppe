@@ -617,8 +617,12 @@ void Writer::rack() {
         cable("in.l", "gain.in_l");
         cable("in.r", "gain.in_r");
         cable("gain.out_l", "echo.in_l");
-        cable("gain.out_l", rack + ".out:l");
-        cable(r.one(2) ? "in.r" : "echo.out_l", rack + ".out:r");
+        // One side comes later than the other.
+        modules["align"] = json::Value::object({{"type", "align"}});
+        cable("gain.out_l", "align.in_1");
+        cable(r.one(2) ? "in.r" : "echo.out_l", "align.in_2");
+        cable("align.out_1", rack + ".out:l");
+        cable("align.out_2", rack + ".out:r");
     }
     const bool moved = r.one(2);
     if (moved) {
