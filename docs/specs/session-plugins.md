@@ -164,8 +164,8 @@ stops: it does until the next rescan or load.
 
 **A parameter is back at its own value once nothing automates it**: its envelope or the cable into it was deleted,
 switched off or undone. A plug-in itself keeps the last value it was sent, so the pool remembers the own one: where the
-plug-in stood before the first envelope came, or what a hand moved it to since. Giving it back is nobody's edit and
-makes no step, so redo is still there.
+plug-in stood before the first envelope came, or what a hand moved it to since. The first plan without the envelope sends
+it at its first frame. Giving it back is nobody's edit and makes no step, so redo is still there.
 
 A state that is read meanwhile has the envelope's value in it, and only the plug-in could change that. So the project
 keeps the own values beside it: `params` has them, and `displaced` says for which parameters the state is wrong. Whoever

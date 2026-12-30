@@ -126,6 +126,9 @@ struct Stage {
     host::Instance* instance = nullptr;  // null: placeholder (pass-through)
     Id fx;
     std::vector<ParamLane> lanes;
+    // The own values of parameters that an earlier plan automated and this one doesn't, by CLAP id:
+    // sent in its first block, then none.
+    std::vector<std::pair<std::uint32_t, double>> returns;
     std::vector<std::uint32_t> laneModRoutes;  // Plan::modEdges indices, by lane
     std::uint32_t laneSlot = 0;  // its first lane's MixSlots::lanes entry (forEachStage order)
     // Modulation (ADR-0096): a slot per parameter any plan has modulated on

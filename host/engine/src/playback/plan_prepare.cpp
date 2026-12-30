@@ -579,6 +579,12 @@ void prepareLanes(Plan& p, const Session& s) {
                 resolved->lane.latches = env.mode != model::EnvMode::Touch;
                 st.lanes.push_back(std::move(resolved->lane));
             }
+            if (const auto* fx = s.fx.find(st.fx))
+                for (const auto& own : p.pool->returning(st.fx, *fx))
+                    if (std::ranges::none_of(st.lanes, [&](const ParamLane& lane) {
+                            return lane.clapId == own.first;
+                        }))
+                        st.returns.push_back(own);
         });
     bindModulation(p, schemas);
 }

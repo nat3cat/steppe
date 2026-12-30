@@ -8,6 +8,7 @@
 #include <supple/test/result.h>
 
 #include "../../../clap-host/tests/gain_control.h"
+#include "playback/playing_rig.h"
 #include "plugins/bridge_patience.h"
 #include "plugins/fx_presets.h"
 #include "project/saved_song.h"
@@ -155,6 +156,35 @@ TEST_CASE("a parameter is back at its own value when its envelope goes" *
                     CHECK(rig.rendered() == own);
                     CHECK(rig.app->instances().automatedKeys(kFx).empty());
                 }
+}
+
+TEST_CASE("the plan without an envelope sends the parameter's own value at its first frame" *
+          doctest::description("rt")) {
+    for (const auto& options : playing_rig::kExecutors) {
+        CAPTURE(options.anticipative);
+        CAPTURE(options.workers);
+        playing_rig::Playing rig;
+        rig.run("track.add");
+        rig.add("tr_1", 0);
+        rig.run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.gain"})");
+        rig.run("env.add", R"({"fx": "fx_1", "param": "gain",
+            "points": [{"beat": 0, "value": -20}, {"beat": 1, "value": -20}]})");
+        rig.play(options);
+        const std::int64_t second = playing_rig::kSecond;
+        rig.to(second);
+        rig.run("env.remove", R"({"env": "en_1"})");
+        rig.settle();
+        // The song is rendered ahead from here at once, before the main thread is there again.
+        rig.run("transport.seek", R"({"seconds": 0.25})");
+        rig.to(second + 6000);
+        const auto heard = rig.stop();
+        double most = 0;
+        for (std::int64_t i = 1500; i < 6000; ++i)  // behind the seek's fade
+            most = std::max(most, std::fabs(double(heard[std::size_t(second + i)]) -
+                                            playing_rig::wave(0.25 + double(i) / 48000)));
+        CHECK(std::fabs(heard[std::size_t(second - 1)]) < 0.05f);
+        CHECK(most < 1e-3);
+    }
 }
 
 TEST_CASE("a parameter is back at its own value though its state was saved at another" *

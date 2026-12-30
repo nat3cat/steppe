@@ -228,21 +228,21 @@ void dumpEvents(Dump& d, std::string_view a, const std::vector<TimedEvent>& even
 void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     [[maybe_unused]] const auto& [rackMidiBase, busPart, busMerge, busLive, dryThrough, told,
                                   toldResets, reached, joins, hears, busBase, busHeld,
-                                  busControllers, instance, fx, lanes, laneModRoutes, laneSlot,
-                                  mods, modRoutes, modEvents, modHeard, modEpoch, modRunStart,
-                                  bypass, instrument, autoBypassOnSilence, sleeping, processed,
-                                  toldSong, songNext, slept, faultCleared, badInput, inputLatency,
-                                  rateLive, wet, stageLevels, preserveDryOnLocate, takenOut,
-                                  latency, dry, out, keyed, keyChannels, key, keyMore, keyGone,
-                                  keyPtr, inPin, outPin, inPins, outPins, unpinnedHint, inMore,
-                                  inPtr, keyPins, pinned, chanDelay, pinBuf, auxOutPin, wetOuts,
-                                  auxOut, auxOutPtr, auxWritten, blockEvents, voices, pendingVoices,
-                                  noteSources, noteSourceIndex, turns, sourceIds, nextNoteId,
-                                  ownNoteIds, releases, voiceDropped, modDeferred, outStorage,
-                                  outEvents, blocks, openGesture, openGestures, pdcIgnore, parallel,
-                                  group, groupEnd, before, branch, groupChannels, steps, arrives,
-                                  enters, lacks, groupIn, groupOut, os, osPad, osIn, osKey, osOut,
-                                  osInPtr, osKeyPtr, osOutPtr] = st;
+                                  busControllers, instance, fx, lanes, returns, laneModRoutes,
+                                  laneSlot, mods, modRoutes, modEvents, modHeard, modEpoch,
+                                  modRunStart, bypass, instrument, autoBypassOnSilence, sleeping,
+                                  processed, toldSong, songNext, slept, faultCleared, badInput,
+                                  inputLatency, rateLive, wet, stageLevels, preserveDryOnLocate,
+                                  takenOut, latency, dry, out, keyed, keyChannels, key, keyMore,
+                                  keyGone, keyPtr, inPin, outPin, inPins, outPins, unpinnedHint,
+                                  inMore, inPtr, keyPins, pinned, chanDelay, pinBuf, auxOutPin,
+                                  wetOuts, auxOut, auxOutPtr, auxWritten, blockEvents, voices,
+                                  pendingVoices, noteSources, noteSourceIndex, turns, sourceIds,
+                                  nextNoteId, ownNoteIds, releases, voiceDropped, modDeferred,
+                                  outStorage, outEvents, blocks, openGesture, openGestures,
+                                  pdcIgnore, parallel, group, groupEnd, before, branch,
+                                  groupChannels, steps, arrives, enters, lacks, groupIn, groupOut,
+                                  os, osPad, osIn, osKey, osOut, osInPtr, osKeyPtr, osOutPtr] = st;
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);
@@ -254,6 +254,7 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     d.put(a, "hears", st.hears);
     d.put(a, "busBase", st.busBase);
     d.size(a, "busHeld", st.busHeld);
+    d.put(a, "returns", static_cast<std::uint64_t>(st.returns.size()));
     d.put(a, "lanes", static_cast<std::uint64_t>(st.lanes.size()));
     for (std::size_t i = 0; i < st.lanes.size(); ++i) {
         const ParamLane& lane = st.lanes[i];

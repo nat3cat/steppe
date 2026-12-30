@@ -199,6 +199,11 @@ class InstancePool {
     // An opaque plug-in's `params` as they stand apart from automation, and which of them a state
     // it saves now has elsewhere.
     void putOwnParams(model::Id id, model::FxInstance& fx) const;
+    // The parameters that a plan has automated and that weren't given back yet, by CLAP id, with
+    // their own values. A plan sends those that it doesn't automate, so they are back at its first
+    // frame, however far ahead it is rendered.
+    std::vector<std::pair<std::uint32_t, double>> returning(model::Id id,
+                                                            const model::FxInstance& fx) const;
     // Gives every parameter back its own value that no envelope of `session` moves any more. Once
     // no plan that automated it can send.
     void returnAutomated(const model::Session& session);
@@ -275,6 +280,9 @@ class InstancePool {
     // Loads a state and gives the plug-in its own values that the state has elsewhere.
     static Status load(Entry& entry, const model::Blob& state,
                        const std::map<std::uint32_t, double>& own);
+    // Its own value for `param`, if it has one to go back to.
+    static std::optional<double> valueBack(const Entry& entry, const model::FxInstance& fx,
+                                           std::uint32_t param);
     static void giveBack(Entry& entry, const model::FxInstance& fx, std::uint32_t param);
     model::Isolation resolveIsolation(const model::FxInstance& fx, const host::PluginInfo& info,
                                       bool* fallback) const;

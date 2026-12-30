@@ -462,6 +462,7 @@ TEST_CASE("an edit that gives another take an instrument moves none of a track's
             for (const auto& e : before) x.add(e, false);
         });
         std::vector<host::Event> sent;
+        sent.reserve(16);  // what hears it is a real-time function
         const auto hear = [&](const host::Event& e) {
             sent.push_back(e);
             stream.hear(e);

@@ -82,9 +82,18 @@ void clearStageFault(Stage& st) SUPPLE_RT {
 // order (the lane's cursor only moves forward), merged into the block's sorted events.
 void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t origin, const Plan* p,
                    const ClipLaneSource* clip, std::vector<host::Event>* sortScratch) SUPPLE_RT {
-    if (st.lanes.empty() || stageQuarantined(st)) return;
+    if ((st.lanes.empty() && st.returns.empty()) || stageQuarantined(st)) return;
     const std::int64_t pos = song.pos;
     const std::size_t before = st.blockEvents.size();
+    for (const auto& [param, value] : st.returns) {
+        if (st.blockEvents.size() == st.blockEvents.capacity()) break;
+        host::Event event;
+        event.kind = host::Event::Kind::Param;
+        event.paramId = param;
+        event.value = value;
+        st.blockEvents.push_back(event);
+    }
+    st.returns.clear();
     // The value a lane sends at a frame of the block: its curve's, plus the
     // sum of the routes it carries, clamped to the parameter's range. While a
     // source rack's modules are owned elsewhere, the last sum holds (as

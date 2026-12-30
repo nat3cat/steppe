@@ -880,24 +880,40 @@ void InstancePool::putOwnParams(Id id, model::FxInstance& fx) const {
     }
 }
 
-void InstancePool::giveBack(Entry& e, const model::FxInstance& fx, std::uint32_t param) {
-    const auto own = e.own.find(param);
-    std::optional<double> value;
-    if (own != e.own.end()) value = own->second;
+std::optional<double> InstancePool::valueBack(const Entry& e, const model::FxInstance& fx,
+                                              std::uint32_t param) {
     // One whose automation the plug-in stopped means something else to it by now.
-    const bool stopped = std::find(e.clearedAutomation.begin(), e.clearedAutomation.end(), param) !=
-                         e.clearedAutomation.end();
+    if (std::ranges::find(e.clearedAutomation, param) != e.clearedAutomation.end())
+        return std::nullopt;
     const auto params = e.instance->params();
-    const auto info =
-        std::find_if(params.begin(), params.end(), [&](const auto& p) { return p.id == param; });
-    if (stopped || info == params.end() || (info->flags & CLAP_PARAM_IS_READONLY)) {
-        if (own != e.own.end()) e.own.erase(own);
-        return;
-    }
+    const auto info = std::ranges::find(params, param, [](const auto& p) { return p.id; });
+    if (info == params.end() || (info->flags & CLAP_PARAM_IS_READONLY)) return std::nullopt;
     if (e.instance->info().semantic)
         if (const auto described = describedParam(*e.instance, param))
-            value = params::toClap(described->spec, patchValue(described->spec, fx.patch));
-    if (!value || !e.instance->setParam(param, *value)) return;
+            return params::toClap(described->spec, patchValue(described->spec, fx.patch));
+    const auto own = e.own.find(param);
+    return own == e.own.end() ? std::nullopt : std::optional(own->second);
+}
+
+std::vector<std::pair<std::uint32_t, double>> InstancePool::returning(
+    Id id, const model::FxInstance& fx) const {
+    std::vector<std::pair<std::uint32_t, double>> out;
+    const auto it = instances_.find(id);
+    if (it == instances_.end() || !it->second.instance || it->second.instance->failed() ||
+        it->second.failure)
+        return out;
+    for (const auto& [param, key] : it->second.automated)
+        if (const auto value = valueBack(it->second, fx, param)) out.emplace_back(param, *value);
+    return out;
+}
+
+void InstancePool::giveBack(Entry& e, const model::FxInstance& fx, std::uint32_t param) {
+    const auto value = valueBack(e, fx, param);
+    if (!value) {
+        e.own.erase(param);
+        return;
+    }
+    if (!e.instance->setParam(param, *value)) return;
     ++e.returns;
     e.returning = 2;
 }
