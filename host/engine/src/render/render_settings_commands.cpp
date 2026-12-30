@@ -202,8 +202,8 @@ const schema::Schema<PresetLoadArgs>& presetLoadSchema() {
             .field("default", &PresetLoadArgs::isDefault)
             .defaultValue(false)
             .field("settings", &PresetLoadArgs::settings,
-                   rs::settingsSchema().doc("Recorded in history: what the preset held, which a "
-                                            "merge takes instead of the preset."))
+                   rs::settingsSchema().recorded("what the preset held, which a "
+                                                 "merge takes instead of the preset."))
             .build();
     return value;
 }

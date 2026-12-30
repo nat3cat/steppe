@@ -512,7 +512,7 @@ TEST_CASE("group files summarize a large result and link every field from <group
 }
 TEST_CASE("the reference is the agent's: public commands, pattern labels and typed results") {
     struct Guard {
-        std::optional<std::string> hash, side;
+        std::optional<std::string> hash, side, seen;
         std::optional<double> gain;
     };
     struct Report {
@@ -532,6 +532,7 @@ TEST_CASE("the reference is the agent's: public commands, pattern labels and typ
             .field("side", &Guard::side,
                    schema::string().pattern("^(main|input)$", "main or input"))
             .field("gain", &Guard::gain, schema::number().unit(schema::Unit::dB))
+            .field("seen", &Guard::seen, schema::string().recorded("what was there."))
             .build();
     peek.result = schema::object<Report>("report")
                       .field("peak", &Report::peak, schema::integerOf<int>().doc("Highest count."))
@@ -603,6 +604,10 @@ TEST_CASE("the reference is the agent's: public commands, pattern labels and typ
               "Quantity strings are range-checked by the server. (dB)");
         CHECK(gain.find("x-unit")->asString() == "dB");
         CHECK_FALSE(gain.find("x-unit-strings"));
+        // What only a recorded step gives is described, but not offered.
+        CHECK_FALSE(input.find("seen"));
+        CHECK(info->argsSchema.find("properties")->find("seen")->find("description")->asString() ==
+              "Recorded in history: what was there.");
     }
     CHECK(listed);
 }

@@ -598,10 +598,10 @@ const schema::Schema<PresetArgs>& presetLoadSchema() {
             .field("state", &PresetArgs::state,
                    schema::string()
                        .pattern("^sha256:[0-9a-f]{64}$", "a state hash")
-                       .doc("Recorded in history: the state that the preset gave, which a merge "
-                            "takes instead of the preset."))
+                       .recorded("the state that the preset gave, which a merge "
+                                 "takes instead of the preset."))
             .field("patch", &PresetArgs::patch,
-                   schema::any().doc("Recorded in history: the same for a semantic plugin."))
+                   schema::any().recorded("the same for a semantic plugin."))
             .build();
     return value;
 }

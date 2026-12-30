@@ -255,8 +255,8 @@ Status checkRoom(const model::Session& s, Id rack, const std::string& type) {
 }
 
 schema::Schema<json::Value> presetParamsSchema() {
-    return schema::any().doc(
-        "Recorded in history: the knobs that the preset set, which a merge takes instead of the "
+    return schema::any().recorded(
+        "the knobs that the preset set, which a merge takes instead of the "
         "preset.");
 }
 

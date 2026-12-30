@@ -163,16 +163,16 @@ Status MediaImport::remember(EngineApp& app) const {
 }
 
 schema::Schema<model::MediaSource> importedMediaArg() {
-    return model::schemaOf<model::MediaSource>().doc(
-        "Recorded in history: the audio file as it was imported, which a merge takes instead of "
+    return model::schemaOf<model::MediaSource>().recorded(
+        "the audio file as it was imported, which a merge takes instead of "
         "what is at the path then.");
 }
 
 schema::Schema<std::string> importedMidiArg() {
     return schema::string()
         .pattern("^sha256:[0-9a-f]{64}$", "sha256 hash")
-        .doc(
-            "Recorded in history: the hash of the MIDI file, whose bytes the project keeps for a "
+        .recorded(
+            "the hash of the MIDI file, whose bytes the project keeps for a "
             "merge.");
 }
 

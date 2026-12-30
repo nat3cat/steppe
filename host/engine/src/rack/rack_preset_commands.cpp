@@ -133,8 +133,8 @@ const schema::Schema<LoadArgs>& presetLoadSchema() {
             .field("y", &LoadArgs::y, rackCoordinate())
             .field("io", &LoadArgs::io, schema::string().pattern("^(join|add)$", "join or add"))
             .field("preset", &LoadArgs::preset,
-                   schema::any().doc("Recorded in history: the preset as it was, which a merge "
-                                     "adds instead of the one of that name."))
+                   schema::any().recorded("the preset as it was, which a merge "
+                                          "adds instead of the one of that name."))
             .build();
     return value;
 }

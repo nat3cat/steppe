@@ -164,8 +164,8 @@ const schema::Schema<LoadArgs>& loadSchema() {
             .defaultValue(std::string("append"))
             .field("effects", &LoadArgs::effects,
                    schema::arrayOf(schema::any())
-                       .doc("Recorded in history: what the preset held, which a merge adds "
-                            "instead of the preset."))
+                       .recorded("what the preset held, which a merge adds "
+                                 "instead of the preset."))
             .build();
     return value;
 }

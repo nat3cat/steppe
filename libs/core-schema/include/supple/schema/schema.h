@@ -188,6 +188,13 @@ class Schema {
         s->setDoc(std::move(text));
         return s;
     }
+    // An argument that only the recorded step has: whoever gives the command leaves it out, so
+    // what offers a command (the MCP tools) doesn't show it.
+    Schema recorded(const std::string& text) const {
+        auto s = doc("Recorded in history: " + text).copy();
+        s->export_["x-recorded"] = true;
+        return s;
+    }
     Schema example(T value) const {
         auto s = copy();
         s->example_ = encode(value);

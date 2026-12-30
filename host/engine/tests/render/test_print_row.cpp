@@ -226,9 +226,9 @@ TEST_CASE("what is beside a print goes on into it wherever that is") {
         const auto before = p.all();
         const auto [from, to] = p.frames("it_3");
         const auto check = [&](const std::vector<float>& now) {
-            const Apart far = apart(now, before, from, to);
-            CHECK(far.in < 1e-6);
-            CHECK(far.beside == 0);
+            const Apart printed = apart(now, before, from, to);
+            CHECK(printed.in < 1e-6);
+            CHECK(printed.beside == 0);
         };
         const auto stateOf = [&](const char* command) {
             return p.run(command, "{}").find("versions")->at(0).find("version")->asInt();

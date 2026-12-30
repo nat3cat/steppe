@@ -271,8 +271,13 @@ json::Value mcpTool(const CommandMetadata& info, json::Value input) {
     std::string text = info.summary;
     if (!usage.empty() && usage != text) text += " " + usage;
     tool["description"] = std::move(text);
-    if (auto* properties = input.find("properties"); properties && properties->isObject())
-        for (auto& field : input["properties"].asObject()) {
+    if (const auto* properties = input.find("properties"); properties && properties->isObject()) {
+        auto& fields = input["properties"].asObject();
+        std::vector<std::string> recorded;
+        for (const auto& field : fields)
+            if (field.value.find("x-recorded")) recorded.push_back(field.key);
+        for (const auto& key : recorded) fields.erase(key);
+        for (auto& field : fields) {
             auto* unit = field.value.find("x-unit");
             if (!unit || !unit->isString()) continue;
             auto* description = field.value.find("description");
@@ -287,6 +292,7 @@ json::Value mcpTool(const CommandMetadata& info, json::Value input) {
             field.value["description"] = std::move(updated);
             if (said) field.value.asObject().erase("x-unit-strings");
         }
+    }
     // The schema's own name only repeats the tool's, in a list every client reads whole.
     if (input.isObject()) input.asObject().erase("title");
     tool["inputSchema"] = std::move(input);

@@ -159,8 +159,8 @@ const schema::Schema<TemplateLoadArgs>& templateLoadSchema() {
             .field("parent", &TemplateLoadArgs::parent,
                    schema::string().pattern("^tr_[0-9]+$", "track id"))
             .field("template", &TemplateLoadArgs::document,
-                   templateSchema().doc("Recorded in history: the template as it was, which a "
-                                        "merge adds instead of the file."))
+                   templateSchema().recorded("the template as it was, which a "
+                                             "merge adds instead of the file."))
             .build();
     return value;
 }
