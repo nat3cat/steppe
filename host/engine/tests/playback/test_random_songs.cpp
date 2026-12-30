@@ -261,16 +261,23 @@ Heard Player::play(const How& how) const {
         // the action makes fade, and after it. With a playrate every plan is prepared for a place
         // further on, and the next edit waits until then.
         const std::int64_t mid = (until - here) / 2;
-        std::int64_t next = 2 * block;  // after `here`
+        // A loop that an executor refuses is taken once the engine has been told so, before the end
+        // of the one that plays (realtime.md).
+        const bool looped = i && song.actions[i - 1].what == Action::Do::Loop;
+        const std::int64_t early = looped ? block : 2 * block;
+        std::int64_t next = early;  // after `here`
         bool halfway = false;
         const auto playTo = [&](std::int64_t frame) -> Status {
-            for (; here + next < frame; next = next < 480    ? 480
-                                               : next < 1200 ? 1200
-                                                             : next + 2400) {
+            // (The main thread is there at once for a plug-in that starts again.)
+            const auto after = [&](std::int64_t at) {
+                if (!pool.restartingInstances().empty()) return at + block;
+                return at < 480 ? 480 : at < 1200 ? 1200 : at + 2400;
+            };
+            for (; here + next < frame; next = after(next)) {
                 runTo(here + next);
                 if (!settle()) return Error("test", "the renderer took no plan");
                 const bool half = next >= mid && !std::exchange(halfway, halfway || next >= mid);
-                if (!how.reloaded || (next != 2 * block && !half)) continue;
+                if (!how.reloaded || (next != early && !half)) continue;
                 if (clocked &&
                     (next < kAhead + kSettles || until - here - next < kAhead + kSettles))
                     continue;
@@ -713,6 +720,9 @@ Failure Player::steps(const How& how, const Heard& heard) const {
                 allowed[std::size_t(frame)] += factor * values[std::size_t(largest[head])];
         }
     };
+    // A stretch converter's window doesn't begin at nothing, which waves as slow as these show: one
+    // of 120 ms begins every 30 ms, with what it hears further on.
+    constexpr double kWindow = 0.016;
     const std::int64_t lead = (how.ahead ? kAhead : 0) + kSettles;
     bool first = true, clocked = false;
     // Where a gain turns: at an edit, and where its curves or what moves it are elsewhere at once.
@@ -760,6 +770,9 @@ Failure Player::steps(const How& how, const Heard& heard) const {
             allow(step, from.from, clocked ? 2 : 1);
             // The filters of an effect that runs faster ring at a sound's first frame.
             allow(peak, from.from, kFade + (runsFaster(song.heads[from.head]) ? 0.01 : 0));
+            if (clocked && song.heads[from.head].project->playrate.preservePitch)
+                allow(std::vector<double>(peak.size(), *std::ranges::max_element(peak)), from.from,
+                      kWindow);
             // The test's gain turns at once, as no plug-in should, from what it played before to
             // what it does now.
             std::vector<double> turning(std::size_t(count), 0.0);
