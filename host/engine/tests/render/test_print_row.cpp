@@ -155,6 +155,32 @@ TEST_CASE("a row sounds as before once one of its items is printed") {
     }
 }
 
+TEST_CASE("a row sounds as before a print under a playrate") {
+    for (const Row& row : kRows) {
+        // (A fade that is in the file goes through the converter with it.)
+        if (row.fadeIn > 0 || row.fadeOut > 0) continue;
+        CAPTURE(row.name);
+        for (const bool keep : {false, true}) {
+            CAPTURE(keep);
+            constexpr double kRate = .9;
+            Printer p(row);
+            p.runArgs("transport.playrate.set",
+                      json::Value::object({{"rate", kRate}, {"preserve_pitch", keep}}));
+            const auto before = p.all();
+            const auto [first, end] = p.frames("it_3");
+            const auto from = std::int64_t(std::ceil(double(first) / kRate)),
+                       to = std::int64_t(std::ceil(double(end) / kRate));
+            p.finish("item.render-fx", R"(["it_3"])");
+            const auto after = p.all();
+            const Apart now = apart(after, before, from, to);
+            CHECK(now.in < 2e-6);
+            CHECK(now.beside == 0);
+            const auto live = p.live();
+            CHECK(furthest(live, after, 0, std::int64_t(std::min(live.size(), after.size()))) == 0);
+        }
+    }
+}
+
 TEST_CASE("an item in a row is mixed to another track as it sounds") {
     for (const Row& row : kRows) {
         CAPTURE(row.name);

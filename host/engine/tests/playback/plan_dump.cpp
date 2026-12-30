@@ -427,7 +427,7 @@ void dumpClip(Dump& d, std::string_view a, const Clip& c) {
     // The launcher's gates are block state (launchAudio sets them), not the plan's.
     [[maybe_unused]] const auto& [item, take, level, rateState, data, start, length, deviceShift,
                                   offset, end, loop, gateFrom, gateUntil, mode, takeChain, recorded,
-                                  before, after, reader, tookOver, handedOn, seams] = c;
+                                  before, after, reader, tookOver, handedOn, seams, printed] = c;
     d.put(a, "item", c.item);
     d.put(a, "take", c.take);
     d.put(a, "rateState", c.rateState != nullptr);
@@ -449,6 +449,7 @@ void dumpClip(Dump& d, std::string_view a, const Clip& c) {
     for (const auto& [name, other] : {std::pair{"before", c.before}, std::pair{"after", c.after},
                                       std::pair{"reader", c.reader}})
         if (other) d.put(a, name, other->item);
+    d.put(a, "printed", c.printed);
     if (!c.seams) return;
     const auto width = [](const std::shared_ptr<const Seam>& seam) {
         return seam ? std::array{seam->before, seam->after} : std::array<std::int64_t, 2>{};
@@ -582,20 +583,21 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   inputMoreDelay, latIn, latChain, timelineShift, sum, preFx,
                                   preFader, post, postKey, preFxMore, rackInput, events, nextEvent,
                                   chase, chasing, held, releaseHeld, releaseLive, releaseSong,
-                                  controls, ownControls, clips, takeChains, players, retiring,
-                                  launch, launchUndos, launchLead, launchReturned, skipLive,
-                                  launchFadeFrames, arrangementGain, arrangementGains, launchBuf,
-                                  launchReaders, launchSpares, launchWarm, clipVoices, clipWindow,
-                                  postItems, itemShift, items, mix, silent, dropItems, heard,
-                                  chainEnd, inputEnd, printSteps, cutsItems, itemTails, itemSteps,
-                                  sounding, noteTarget, volumeDb, pan, staticGain, panSettings,
-                                  panCache, type, mute, master, decodeInput, phaseInvert, mono,
-                                  utility, soloSilenced, postKeyed, postLinked, stageSlot, decoder,
-                                  encoder, fader, keyEncoder, keyFader, monitorInputs, tapeAuto,
-                                  midiIn, liveHeld, live, autoVolume, autoPan, autoMute, autoWidth,
-                                  autoPanLeft, autoPanRight, autoPanBoost, holdWidth, holdPanLeft,
-                                  holdPanRight, holdPanBoost, holdVolume, holdPan, vcas, postLink,
-                                  played, meterSlot, meterGeneration, meterPeak, meterSumSq] = n;
+                                  controls, ownControls, clips, beside, takeChains, players,
+                                  retiring, launch, launchUndos, launchLead, launchReturned,
+                                  skipLive, launchFadeFrames, arrangementGain, arrangementGains,
+                                  launchBuf, launchReaders, launchSpares, launchWarm, clipVoices,
+                                  clipWindow, postItems, itemShift, items, mix, silent, dropItems,
+                                  heard, chainEnd, inputEnd, printSteps, cutsItems, itemTails,
+                                  itemSteps, sounding, noteTarget, volumeDb, pan, staticGain,
+                                  panSettings, panCache, type, mute, master, decodeInput,
+                                  phaseInvert, mono, utility, soloSilenced, postKeyed, postLinked,
+                                  stageSlot, decoder, encoder, fader, keyEncoder, keyFader,
+                                  monitorInputs, tapeAuto, midiIn, liveHeld, live, autoVolume,
+                                  autoPan, autoMute, autoWidth, autoPanLeft, autoPanRight,
+                                  autoPanBoost, holdWidth, holdPanLeft, holdPanRight, holdPanBoost,
+                                  holdVolume, holdPan, vcas, postLink, played, meterSlot,
+                                  meterGeneration, meterPeak, meterSumSq] = n;
     d.put(a, "id", n.id);
     d.put(a, "type", n.type);
     d.put(a, "master", n.master);
@@ -698,6 +700,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
     dumpEvents(d, a, n.events);
     d.put(a, "chase", static_cast<std::uint64_t>(n.chase.most()));
     for (std::size_t i = 0; i < n.clips.size(); ++i) dumpClip(d, at(a, "clip", i), n.clips[i]);
+    for (std::size_t i = 0; i < n.beside.size(); ++i) dumpClip(d, at(a, "beside", i), n.beside[i]);
     for (std::size_t i = 0; i < n.takeChains.size(); ++i)
         dumpTakeChain(d, at(a, "take", i), n.takeChains[i]);
     d.put(a, "postItems", n.postItems);

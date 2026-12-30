@@ -312,6 +312,8 @@ void prepareStreams(Plan& p) {
         const Node& n = p.nodes[i];
         for (const Clip& clip : n.clips)
             if (add(itemAudio(clip))) streams.items.push_back({i, &clip});
+        for (const Clip& clip : n.beside)
+            if (add(clip.data)) streams.items.push_back({i, &clip});
         bool launched = false;
         for (const std::vector<ClipPlayer>* players : {&n.players, &n.retiring})
             for (const ClipPlayer& pl : *players)

@@ -713,14 +713,39 @@ std::string printsUnderPlayrate(const Song& song) {
     if (items.empty()) return {};
     const model::Id chosen = items[std::size_t(s.chosen) % items.size()];
     const auto now = p.app->head();
-    auto span = model::itemSpan(now, *now.items.find(chosen));
+    const model::Item item = *now.items.find(chosen);
+    const double speed = now.takes.find(*item.activeTake)->playrate;
+    auto span = model::itemSpan(now, item);
     const double end = lasts(s);
-    const Heard before = heard(p, 0, end);
+    Heard before = heard(p, 0, end);
     if (!before.error.empty()) return "rendering: " + before.error;
     if (const Printing done = print(p, chosen, s.way % 3); !done.done) return done.wrong;
-    span.startSec = span.startSec / s.master - 1 / kRate;
-    span.endSec = span.endSec / s.master + 1 / kRate;
-    return sameRow(heard(p, 0, end).audio, before.audio, {span});
+    const Heard after = heard(p, 0, end);
+    if (!after.error.empty()) return "rendering the print: " + after.error;
+    // (On the frame where an item ends it is heard or not by the last digit of the clock.)
+    const auto frameAt = [&](double sec, double rounds) {
+        return std::int64_t(std::ceil(double(time::samplesAt(sec, kRate)) / s.master + rounds));
+    };
+    const std::int64_t from = frameAt(span.startSec, -1e-6), to = frameAt(span.endSec, 1e-6);
+    const auto leaveOut = [&](std::int64_t at, std::int64_t until) {
+        until = std::min({until, to, std::int64_t(std::ssize(after.audio))});
+        for (at = std::max(at, from); at < until; ++at)
+            before.audio[std::size_t(at)] = after.audio[std::size_t(at)];
+    };
+    if (std::abs(speed * s.master - 1) < 1e-9) {
+        leaveOut(from, to);  // it was read as it was recorded, which no print is
+    } else if (s.way % 3 == 2) {
+        // Its fades are in the file, and go through the converter with it.
+        const auto reach = [&](const model::Fade& fade) {
+            return std::int64_t((fade.length * kRate + kHears) / s.master);
+        };
+        const bool all = s.keep;  // a stretcher finds other places for all that follows
+        if (item.fadeIn.length > 0) leaveOut(from, all ? to : from + reach(item.fadeIn));
+        if (item.fadeOut.length > 0) leaveOut(all ? from : to - reach(item.fadeOut), to);
+    }
+    span.startSec = double(from) / kRate;
+    span.endSec = double(to) / kRate;
+    return sameRow(after.audio, before.audio, {span});
 }
 
 // What is beside a print hears of an edit what it would have heard had nothing been printed.

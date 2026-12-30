@@ -69,7 +69,8 @@ the callback each advance their own; nodes only read. The promises:
 - **An item is silent outside its span**, also to the converter. What a trimmed item sounds like doesn't
   depend on the audio that was trimmed off.
 - **Items of the same audio that lie edge to edge go through one converter**, so an item that was split sounds as it
-  did. Those that are read ahead by different amounts have one each, which reads on into the others.
+  did. Those that are read ahead by different amounts have one each, which reads on into the others. So have a print and
+  the items beside it: the print reads on into them, and they into what it is a print of (`Node::beside`).
 
 `host/engine/tests/playback/test_playrate_dsp.cpp` proves the clock, the converters' alignment, and that spreading the
 work changes no sample.

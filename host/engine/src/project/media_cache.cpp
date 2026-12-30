@@ -543,6 +543,12 @@ class MediaCache::SeamMaker {
     }
     double step() const { return 1 / (target_ / sampleRate_); }
     bool failed() const { return failed_; }
+    std::shared_ptr<const detail::Seams> all(const detail::SplicedTakes::Meetings& meetings) {
+        detail::Seams seams{(*this)(meetings.start), (*this)(meetings.end), (*this)(meetings.first),
+                            (*this)(meetings.pass), meetings.fadesOut};
+        if (failed_ || !(seams.start || seams.end || seams.pass)) return nullptr;
+        return std::make_shared<const detail::Seams>(std::move(seams));
+    }
     std::shared_ptr<const detail::Seam> operator()(const detail::Meeting& meeting) {
         if (failed_ || !meeting) return nullptr;
         std::weak_ptr<const detail::Seam>& known = cache_.seams_[name_ + "|" + meeting.name()];
@@ -589,12 +595,8 @@ void MediaCache::addSeams(PreparedSources& to, const detail::SplicedTakes& splic
             make.emplace(*this, file, variant, to.sampleRate, media.frames, media.sampleRate,
                          take.data->held() != nullptr, cancelled);
         }
-        const auto meetings = spliced.of(id, take.data->frames(), make->step());
-        detail::Seams seams{(*make)(meetings.start), (*make)(meetings.end), (*make)(meetings.first),
-                            (*make)(meetings.pass), meetings.fadesOut};
+        take.seams = make->all(spliced.of(id, take.data->frames(), make->step()));
         if (make->failed()) return;
-        if (seams.start || seams.end || seams.pass)
-            take.seams = std::make_shared<const detail::Seams>(std::move(seams));
     }
 }
 
@@ -678,6 +680,13 @@ model::Take marked(const model::Take& take, double seconds, double from) {
                           {seconds, (seconds - from) / take.playrate, 0}};
     return out;
 }
+// The same of a stretched part of what is printed.
+WarpedSpan printedSpan(const model::Session& s, const detail::SplicedTakes::Printed& part,
+                       double rate) {
+    const double end = part.startSec + static_cast<double>(part.length) / rate;
+    return warpedSpan({0, part.startSec, end},
+                      marked(part.take, model::sourceSeconds(s, part.take), *part.round), rate);
+}
 // Passes of a loop that an item plays, rounded up so that one which is pulled longer needn't be
 // stretched anew each time: by a quarter of them at most.
 double passesFor(double passes) {
@@ -753,8 +762,12 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
             key.push_back(time::samplesAt(span.endSec, rate) -
                           time::samplesAt(span.startSec, rate));
         }
-        if (auto printed = spliced.printedBeside(e.id); !printed.empty())
+        if (auto printed = spliced.printedBeside(e.id); !printed.empty()) {
             key.push_back(std::move(printed));
+            for (const auto& part : spliced.printedIn(e.id))
+                if (part.meets && part.round && !part.loops)
+                    key.push_back(printedSpan(s, part, rate).first);
+        }
         const auto pushSpan = [&](const model::Take& take) {
             const WarpedSpan frames = warpedSpan(span, take, rate);
             key.push_back(frames.first);
@@ -1407,6 +1420,11 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         shape.round = true;
         addBundles(run, shape, std::vector<std::int64_t>(run.takes.size()));
     };
+    // The stretched parts of prints that something goes on from or to, which reads on into them.
+    std::vector<detail::SplicedTakes::Printed> readInto;
+    for (const model::Id id : needed)
+        for (auto& part : spliced.printedIn(id))
+            if (part.meets && part.round && !part.loops) readInto.push_back(std::move(part));
     const auto addRun = [&](model::Id id, double loop) {
         // As the first of its takes sees it: so it is the same run in every render.
         model::StretchedRun run = together.of(together.with(id).front());
@@ -1425,6 +1443,14 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
             spans[i] = warpedSpan(spanOf(take), read(take), rate);
             all = {std::min(all.first, spans[i].first), std::max(all.end, spans[i].end)};
         }
+        for (const auto& part : readInto)
+            if (round && std::ranges::any_of(run.takes, [&](const auto& play) {
+                    const model::Take& take = *s.takes.find(play.take);
+                    return take.source == part.take.source && model::sameSpeed(take, part.take);
+                })) {
+                const WarpedSpan span = printedSpan(s, part, rate);
+                all = {std::min(all.first, span.first), std::max(all.end, span.end)};
+            }
         const model::Take map = runMap(asked, run, all.first, rate);
         double frames = static_cast<double>(all.end - all.first);
         double samples = 0, end = 0;  // of all the files; seconds
@@ -1611,13 +1637,15 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         for (const model::Id id : v.recorded)
             if (audio) out->takes[id].recorded = *audio;
     }
+    // How many frames after its start at `from` an item is silent that plays `take` once.
+    const auto endAfter = [&](const model::Take& take, double from) {
+        const double lasts = (model::sourceSeconds(s, take) - take.startOffset) / take.playrate;
+        return time::samplesAt(from + lasts, rate) - time::samplesAt(from, rate);
+    };
     const auto endOf = [&](const Bundle::Play& play) -> std::int64_t {
         const auto* item = ownerOf(s, owners, play.take);
         if (!item || item->loop || !roundOf(play.take)) return INT64_MAX;
-        const model::Take& take = *s.takes.find(play.take);
-        const double from = model::itemSpan(s, *item).startSec,
-                     lasts = (model::sourceSeconds(s, take) - take.startOffset) / take.playrate;
-        return play.first + time::samplesAt(from + lasts, rate) - time::samplesAt(from, rate);
+        return play.first + endAfter(*s.takes.find(play.take), model::itemSpan(s, *item).startSec);
     };
     for (std::size_t i = 0; i < bundles.size(); ++i) {
         if (stopped()) return preparationCancelled();
@@ -1632,13 +1660,58 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
                         bundle.inputs[play.input].error,
                         std::move(take.recorded),
                         nullptr,
-                        endOf(play)};
+                        endOf(play),
+                        {}};
             else
                 take.error = audio.error();
         }
         for (const Bundle::Input& input : bundle.inputs)
             if (audio && input.error && !input.played)
                 out->unheard.try_emplace(input.source, *input.error);
+    }
+    // What is printed is the audio of a take that plays it as well.
+    std::multimap<model::Id, model::Id> playedBy;  // each source
+    const auto playsPrinted = [&](const detail::SplicedTakes::Printed& part, model::Id id) {
+        const model::Take& take = *s.takes.find(id);
+        const auto audio = out->takes.find(id);
+        const auto sound = [&](const model::Take& t) { return variantName(rate, variantOf(t)); };
+        return (model::sameSpeed(take, part.take) || sound(take) == sound(part.take)) &&
+               !model::activeWarp(take) && ownerOf(s, owners, id) && audio != out->takes.end() &&
+               audio->second.data && loops(id) == part.loops &&
+               roundOf(id).has_value() == (part.round && !part.loops);
+    };
+    for (const model::Id id : needed) {
+        const auto* t = s.takes.find(id);
+        const auto* md = t && t->source ? s.media.find(*t->source) : nullptr;
+        if (!md || md->prints.empty()) continue;
+        if (playedBy.empty())
+            for (const model::Id other : needed)
+                if (const auto* take = s.takes.find(other); take && take->source)
+                    playedBy.emplace(*take->source, other);
+        for (const auto& part : spliced.printedIn(id)) {
+            PreparedSource::Printed to{*part.take.source, part.begin, part.length, part.first,
+                                       INT64_MAX,         part.loop,  nullptr,     nullptr};
+            const auto [first, last] = playedBy.equal_range(*part.take.source);
+            const auto as = std::find_if(
+                first, last, [&](const auto& e) { return playsPrinted(part, e.second); });
+            if (as != last) {
+                if (stopped()) return preparationCancelled();
+                to.data = out->takes[as->second].data;
+                if (part.round && !part.loops) {  // as addRun has it
+                    to.first = printedSpan(s, part, rate).first;
+                    to.loop = false;
+                    if (!part.loop) to.end = to.first + endAfter(part.take, part.startSec);
+                }
+                if (spliced.resampled(as->second)) {
+                    const model::MediaSource& of = *s.media.find(*part.take.source);
+                    const File file = fileOf(of);
+                    SeamMaker make(*this, file, variantOf(part.take), rate, of.frames,
+                                   of.sampleRate, to.data->held() != nullptr, cancelled);
+                    to.seams = make.all(spliced.of(part, to.data->frames(), make.step()));
+                }
+            }
+            out->takes[id].printed.push_back(std::move(to));
+        }
     }
     // Asked for during the last source: nothing is kept.
     if (stopped()) return preparationCancelled();

@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <limits>
 #include <map>
@@ -382,6 +383,10 @@ struct Node {
     PlayerControls controls;
     OwnControllers ownControls;
     std::vector<Clip> clips;
+    // On a playrate plan, what is read only to go on into: what the items that play a print are
+    // prints of, for those beside them, and those beside them once more, for the prints
+    // (joinItems).
+    std::deque<Clip> beside;
     std::vector<TakeChain> takeChains;
     // How far ahead of the song `clip` is read: through its take chain's
     // latency, less its own shift.

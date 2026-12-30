@@ -51,7 +51,20 @@ class SplicedTakes {
     // What an item's take has of the ones it meets, in words that are the same for the same. Empty
     // if they don't matter.
     std::string heardOfOthers(model::Id take) const;
-    // The same of a take that plays a print, of what was printed: how those beside it go on there.
+    // A part of what a take plays a print of, where it lies in the take's item.
+    struct Printed {
+        model::Take take;                    // as it was printed, from there on
+        std::int64_t begin = 0, length = 0;  // frames, from the item's start
+        std::int64_t first = 0;              // of its audio
+        bool loop = false;
+        double startSec = 0;          // where it truly begins, in the song
+        std::optional<double> round;  // goesRound()
+        bool loops = false;           // loops()
+        bool meets = false;           // something it goes on from or to
+        std::size_t at = 0;           // for of()
+    };
+    std::vector<Printed> printedIn(model::Id take) const;
+    // The same in words, with what meets it: how those beside the take go on there.
     std::string printedBeside(model::Id take) const;
     // What a file is a print of that has these takes, which their items play, as they sound from
     // `startSec` on. Without `faded` it has none of the items' fades.
@@ -84,6 +97,7 @@ class SplicedTakes {
     };
     // `frames` of the resampled audio are all of the file, `step` of the file's for one of them.
     Meetings of(model::Id take, std::int64_t frames, double step) const;
+    Meetings of(const Printed& part, std::int64_t frames, double step) const;
 
   private:
     // What lies in an item: its take, or a part of what that is a print of.
@@ -138,6 +152,10 @@ class SplicedTakes {
     Beside beside(const Laid& laid) const;
     Beside goesOver(const Laid& laid) const;
     static Joins takesOf(const Beside& beside);
+    Meetings of(const Laid& laid, std::int64_t frames, double step) const;
+    // Visits the parts of what a take plays a print of, by their place in laid_.
+    template <class Visit>
+    void eachPrinted(model::Id take, Visit&& visit) const;
 
     void findRounds();
     void findLoops();

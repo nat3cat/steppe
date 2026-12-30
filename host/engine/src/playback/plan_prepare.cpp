@@ -945,6 +945,21 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
                 c.level = {};
                 n.takeChains[k].clip = static_cast<int>(n.clips.size());
             }
+            for (const PreparedSource::Printed& part : data.printed) {
+                if (!p.rateEnabled) break;
+                Clip& was = n.beside.emplace_back();
+                was.printed = true;
+                was.item = id;
+                was.take = part.source;
+                was.deviceShift = c.deviceShift;
+                was.data = part.data;
+                was.start = c.start + part.begin;
+                was.length = part.length;
+                was.offset = part.first;
+                was.end = part.end;
+                was.loop = part.loop;
+                was.seams = part.seams;
+            }
             n.clips.push_back(std::move(c));
         }
     }

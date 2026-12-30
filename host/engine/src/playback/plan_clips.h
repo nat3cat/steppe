@@ -206,6 +206,9 @@ struct Clip {
     Clip *before = nullptr, *after = nullptr, *reader = nullptr;
     bool tookOver = false, handedOn = false;  // the converter: the last plan's, to the next one's
     std::shared_ptr<const Seams> seams;       // null: nothing is heard but `data`
+    // One that is never heard (Node::beside) and that a converter alone reads: `item` plays a print
+    // of it. If no take has its audio, `data` is null, and `take` the file that it was.
+    bool printed = false;
     // What is played `k` samples into the item: a frame of `data`, or of what is heard where that
     // goes on from another place. Outside of `data` it is silent.
     Heard heardAt(std::int64_t k) const SUPPLE_RT {

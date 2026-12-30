@@ -55,6 +55,12 @@ std::int64_t framesOf(const model::MediaSource& media, const model::Take& take, 
 // Whether what fades has faded there for at least a frame.
 bool fades(const model::Fade& fade, double rate) { return time::samplesAt(fade.length, rate) > 0; }
 
+// `piece` again and again.
+Meeting always(Piece piece, double step) {
+    piece.drift = driftOf(piece, step);
+    return meetingOf([&](std::int64_t) { return std::optional(piece); }, step);
+}
+
 }  // namespace
 
 std::int64_t firstFrame(const model::Take& take, double startSec, double rate) {
@@ -86,7 +92,7 @@ SplicedTakes::SplicedTakes(const model::Session& session, const model::TakeOwner
         if (!media || (media->prints.empty() && !matters(own))) continue;
         for (Laid& laid : lay(*e.value)) {
             const model::Take& take = takeOf(laid);
-            if (!matters(take)) continue;
+            if (!laid.part && !matters(take)) continue;
             begins_.emplace(laid.take, laid_.size());
             begins.insert({{e.value->track, *take.source, laid.begin}, laid_.size()});
             laid_.push_back(std::move(laid));
@@ -377,17 +383,49 @@ std::set<model::Id> SplicedTakes::rowsOf(const std::set<model::Id>& takes) const
     return out;
 }
 
+template <class Visit>
+void SplicedTakes::eachPrinted(model::Id take, Visit&& visit) const {
+    const auto from = begins_.find(take);
+    if (from == begins_.end()) return;
+    for (std::size_t i = from->second; i < laid_.size() && laid_[i].take == take; ++i)
+        if (laid_[i].part) visit(i);
+}
+
+std::vector<SplicedTakes::Printed> SplicedTakes::printedIn(model::Id take) const {
+    std::vector<Printed> out;
+    const auto owner = owners_.of(take);
+    const auto* item = owner ? s_.items.find(*owner) : nullptr;
+    if (!item) return out;
+    const std::int64_t start = time::samplesAt(model::itemSpan(s_, *item).startSec, rate_);
+    eachPrinted(take, [&](std::size_t i) {
+        const Laid& laid = laid_[i];
+        Printed part;
+        part.take = *laid.part;
+        part.begin = laid.begin - start;
+        part.length = laid.end - laid.begin;
+        part.first = laid.first;
+        part.loop = laid.loop;
+        part.startSec = (static_cast<double>(laid.begin) - laid.late) / rate_;
+        if (const auto round = rounds_.find(i); round != rounds_.end()) {
+            part.round = round->second;
+            part.loops = wholePass(s_, *laid.part, rate_) > 0;
+        }
+        part.meets = laid.before || laid.after;
+        part.at = i;
+        out.push_back(std::move(part));
+    });
+    return out;
+}
+
 std::string SplicedTakes::printedBeside(model::Id take) const {
     std::string out;
-    const auto from = begins_.find(take);
-    for (std::size_t i = from == begins_.end() ? laid_.size() : from->second;
-         i < laid_.size() && laid_[i].take == take; ++i) {
-        const Laid& laid = laid_[i];
-        if (!laid.part || !(laid.before || laid.after)) continue;
+    for (const Printed& part : printedIn(take)) {
+        const Laid& laid = laid_[part.at];
         for (const Laid* other : {beside(laid).first, beside(laid).second})
             out += (other ? other->take.str() : "") + ",";
-        out += std::to_string(laid.first) + "+" + std::to_string(laid.end - laid.begin) +
-               (laid.fadesIn ? "<" : "") + (laid.fadesOut ? ">" : "") + ";";
+        out += std::to_string(part.begin) + "+" + std::to_string(part.length) + "@" +
+               std::to_string(part.first) + (laid.fadesIn ? "<" : "") + (laid.fadesOut ? ">" : "") +
+               (part.round ? "~" + json::formatDouble(*part.round) : "") + ";";
     }
     return out;
 }
@@ -557,6 +595,48 @@ std::optional<std::int64_t> SplicedTakes::hearsNextPeriod(const model::Session& 
     return heardOtherwise(plays.at(plays.pieces() - 1).count, step);
 }
 
+SplicedTakes::Meetings SplicedTakes::of(const Printed& part, std::int64_t frames,
+                                        double step) const {
+    return of(laid_[part.at], frames, step);
+}
+
+SplicedTakes::Meetings SplicedTakes::of(const Laid& laid, std::int64_t frames, double step) const {
+    Meetings out;
+    if (frames <= 0) return out;
+    const Piece whole{0, frames, 0,
+                      static_cast<double>(s_.media.find(*takeOf(laid).source)->frames)};
+    if (laid.loop) out.pass = always(whole, step);
+    out.fadesOut = laid.fadesOut;
+    const auto [before, after] = goesOver(laid);
+    // The pieces of the items that lie side by side, from the end of one of them on.
+    const auto meet = [&](const Laid* from) {
+        const auto pieces = [&](std::int64_t n) -> std::optional<Piece> {
+            Played part;
+            if (n < 0) {
+                for (const Laid* at = from; at; at = goesOver(*at).first) {
+                    part = played(*at, whole, step);
+                    if (-n <= part.pieces()) return part.at(part.pieces() + n);
+                    n += part.pieces();
+                }
+                return part.beyond(n);
+            }
+            for (const Laid* at = goesOver(*from).second; at; at = goesOver(*at).second) {
+                part = played(*at, whole, step);
+                if (n < part.pieces()) return part.at(n);
+                n -= part.pieces();
+            }
+            return part.beyond(n);
+        };
+        return meetingOf(pieces, step);
+    };
+    if (before) out.start = meet(before);
+    if (after) out.end = meet(&laid);
+    // (Where a pass that was split comes to its end, its parts aren't those of one that goes
+    // on.)
+    out.start.parts = out.end.parts = laid.loop;
+    return out;
+}
+
 SplicedTakes::Meetings SplicedTakes::of(model::Id id, std::int64_t frames, double step) const {
     Meetings out;
     const auto owner = owners_.of(id);
@@ -564,48 +644,16 @@ SplicedTakes::Meetings SplicedTakes::of(model::Id id, std::int64_t frames, doubl
     const model::Take& take = *s_.takes.find(id);
     const auto& media = *s_.media.find(*take.source);
     const Piece whole{0, frames, 0, static_cast<double>(media.frames)};
-    const auto always = [&](Piece piece) {
-        piece.drift = driftOf(piece, step);
-        return meetingOf([&](std::int64_t) { return std::optional(piece); }, step);
-    };
     if (const auto* item = s_.items.find(*owner)) {
-        if (item->loop) out.pass = always(whole);
+        if (const Laid* const laid = laidOf(id)) return of(*laid, frames, step);
+        if (item->loop) out.pass = always(whole, step);  // one that is muted
         out.fadesOut = fades(item->fadeOut, rate_);
-        const Laid* const own = laidOf(id);
-        if (!own) return out;
-        const auto [before, after] = goesOver(*own);
-        // The pieces of the items that lie side by side, from the end of one of them on.
-        const auto meet = [&](const Laid* from) {
-            const auto pieces = [&](std::int64_t n) -> std::optional<Piece> {
-                Played part;
-                if (n < 0) {
-                    for (const Laid* at = from; at; at = goesOver(*at).first) {
-                        part = played(*at, whole, step);
-                        if (-n <= part.pieces()) return part.at(part.pieces() + n);
-                        n += part.pieces();
-                    }
-                    return part.beyond(n);
-                }
-                for (const Laid* at = goesOver(*from).second; at; at = goesOver(*at).second) {
-                    part = played(*at, whole, step);
-                    if (n < part.pieces()) return part.at(n);
-                    n -= part.pieces();
-                }
-                return part.beyond(n);
-            };
-            return meetingOf(pieces, step);
-        };
-        if (before) out.start = meet(before);
-        if (after) out.end = meet(own);
-        // (Where a pass that was split comes to its end, its parts aren't those of one that goes
-        // on.)
-        out.start.parts = out.end.parts = item->loop;
         return out;
     }
     const auto* clip = s_.clips.find(*owner);
     if (!clip || !(clip->length > 0)) return out;
     const Played plays = playedOnce(s_, *clip, take, whole, step, rate_);
-    if (clip->loop.on && plays.loop.count > 0) out.pass = always(plays.loop);
+    if (clip->loop.on && plays.loop.count > 0) out.pass = always(plays.loop, step);
     out.fadesOut = fades(clip->fadeOut, rate_);
     const std::int64_t count = plays.pieces();
     // (A loop that is played whole each time goes on into the next period, and what fades does

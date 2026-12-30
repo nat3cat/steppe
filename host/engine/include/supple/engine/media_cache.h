@@ -80,6 +80,18 @@ struct PreparedSource {
     // From this frame of `data` on nothing is heard of it: an item that doesn't loop has come to
     // the end of its audio, which goes on there for the ones beside it.
     std::int64_t end = INT64_MAX;
+    // What the take plays a print of (model::MediaSource::prints). It isn't heard: a playrate's
+    // converter reads on into it from beside the take, if a take there has that audio.
+    struct Printed {
+        model::Id source;
+        std::int64_t begin = 0, length = 0;  // frames, from the item's start
+        std::int64_t first = 0;              // of `data`
+        std::int64_t end = INT64_MAX;
+        bool loop = false;
+        std::shared_ptr<const detail::SourceAudio> data;  // null: no other take plays it
+        std::shared_ptr<const detail::Seams> seams;
+    };
+    std::vector<Printed> printed;
 };
 // Complete immutable source snapshot. Preparation never owns plug-in instances.
 struct PreparedSources {
