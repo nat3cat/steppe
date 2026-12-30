@@ -118,7 +118,8 @@ switch's fade: a clip with a fade-in starts at full weight under it, and a clip 
 on to the end of its pass under that. Where a clip is resampled, or a playrate that moves the pitch reads it, the last
 frames of a period [hear the next one](playrate.md#stretch). Left so close to a period's end that its crossfade would
 reach them, it plays on to that end and fades out over the first 5 ms of the next period. A clip that plays once and is
-left in its last 5 ms plays them (`outgoing`, `playsOutBefore`).
+left in its last 5 ms plays them (`outgoing`, `playsOutBefore`). What goes out isn't cut off by another stop. A clip
+launched before it is over does cut it off.
 
 **A plan that lacks the clip a track plays** (it was removed, its track frozen, or its audio no longer fits)
 puts the track back on the arrangement as it is adopted. Audio still fades out, from a copy of the player that

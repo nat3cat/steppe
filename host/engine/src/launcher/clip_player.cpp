@@ -484,6 +484,12 @@ void addRetiring(Plan& to, const Plan& from) {
 }
 
 void applyLaunch(Node& n, const LaunchAction& a, bool* warmSwapped) SUPPLE_RT {
+    if (a.kind == LaunchState::Kind::Stopped && n.launch.now.kind == a.kind) {
+        // Nothing changes, and what still goes out isn't cut off.
+        n.launch.warm.taken(a);
+        n.launch.next.taken(a);
+        return;
+    }
     // Its readers rotate: what played goes out on reader 1, and a launch warmed
     // up on reader 2 comes in on reader 0 with its converter's history; else
     // reader 0 takes the one that was going out (a tape reader keeps no

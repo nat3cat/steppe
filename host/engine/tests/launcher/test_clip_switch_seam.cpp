@@ -179,6 +179,25 @@ TEST_CASE("a clip switched off near the end of a period is committed as it was h
     }
 }
 
+TEST_CASE("a clip that goes out isn't cut off by another stop") {
+    for (const Clip& c : kClips) {
+        CAPTURE(c.name);
+        const std::int64_t period = std::llround(c.seconds * 48000);
+        if (period < 2 * kFade) continue;
+        Project p;
+        addClip(p, c);
+        for (const std::int64_t at : {period / 2, period - 100}) {
+            auto log = stoppedAfter(c, period + at);
+            const double end = double(log[1].runningFrame + 4000) / 48000;
+            const auto once = p.render(end, log);
+            log.push_back(log[1]);
+            log[2].runningFrame += 60;
+            log[2].anchorSample += static_cast<std::int64_t>(60 * c.master);
+            CHECK((p.render(end, log) == once));
+        }
+    }
+}
+
 TEST_CASE("a clip switched off near the end of a period goes out without a step") {
     // It sounds as if it had played on, but for the 5 ms over which it goes out. What is played at
     // the file's own speed may go on behind the period's end.
