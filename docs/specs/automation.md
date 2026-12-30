@@ -260,7 +260,9 @@ level. From that follow:
 
 A plug-in may keep an offset across a reset, so the plan remembers what it sent for each parameter.
 
-- **The first block of a run sends every modulated parameter**, on the grid or not. A run begins where an
+- **The first block of a run sends every modulated parameter**, on the grid or not, and once more where the run's
+  first value arrives behind the latency on its way. A Mod Out takes that value at the run's first frame, wherever
+  the grid lies, and faders and sends begin with it. A run begins where an
   offline render would begin: at a play start, a seek or a pause ([an epoch](realtime.md#what-the-callback-adds)). Racks
   restart there and delays are empty, so what follows is what a render from there gives, except in a strip
   someone [is heard through](realtime.md#cuts-and-monitoring). A loop's wrap is no such place: racks and delays

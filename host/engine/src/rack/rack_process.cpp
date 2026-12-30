@@ -101,7 +101,8 @@ void processUnowned(Plan& p, Node& n, std::uint32_t frames) SUPPLE_RT {
 }
 
 // What locateRack asked for, now that the modules are this executor's.
-void restartRack(RackNode& r) SUPPLE_RT {
+void restartRack(Node& n) SUPPLE_RT {
+    RackNode& r = *n.rack;
     if (r.resetModules) {
         // As the plug-ins' reset (ADR-0062): what follows is the offline
         // render's, whatever the modules played. The feedback cables' last
@@ -109,6 +110,10 @@ void restartRack(RackNode& r) SUPPLE_RT {
         for (rack::Instance* in : r.instances) in->restart();
         for (AlignBinding& b : r.aligns) b.state.clear();
         if (r.schedule) r.schedule->restart();
+        for (std::size_t k = 0; k < r.modOuts.size(); ++k)
+            for (int i = 0; i < rack::host::kModOutInputs; ++i)
+                r.modOuts[k]->await(
+                    i, n.timelineShift + r.modOutInputLatencies[k][static_cast<std::size_t>(i)]);
         r.resetModules = false;
     }
     if (r.resetNotes)
@@ -461,7 +466,7 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
     }
     if (std::exchange(r.wrapped, false)) wrapRack(p, n);
     const bool cut = std::exchange(r.cut, false) && !r.resetModules;
-    restartRack(r);
+    restartRack(n);
     if (cut) {
         endSongNotes(p, n);
         r.schedule->rewind();

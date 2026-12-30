@@ -327,7 +327,8 @@ std::size_t laneEventRoom(const Plan& p, const ParamLane& lane, std::size_t fram
             most = std::max(most, b - a);
         }
     }
-    return frames / kAutomationStep + 2 + std::min(most, frames);
+    // Its grid, a run's first frame, and where that run's modulation arrives.
+    return frames / kAutomationStep + 3 + std::min(most, frames);
 }
 
 std::size_t reserveStarts(ChaseState& chasing, const ChaseIndex& timeline,

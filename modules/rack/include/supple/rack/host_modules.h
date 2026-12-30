@@ -227,7 +227,8 @@ class Notes final : public HostModule {
 };
 
 // Mod Out: each input's first channel, clamped to -1..1, taken at each
-// point of the rack's grid and held until the next. The host binds, per
+// point of the rack's grid and held until the next, and at the first frame
+// of a run wherever that lies on the grid. The host binds, per
 // block, a buffer per input it routes (null: unrouted) and reads each
 // frame's held value; a host that cannot run the module this block keeps
 // what `held()` last gave.
@@ -236,12 +237,17 @@ class ModOut final : public HostModule {
     using Buffers = std::array<double*, kModOutInputs>;
     void bind(const Buffers& values) SUPPLE_RT { values_ = values; }
     double held(int input) const SUPPLE_RT { return held_[static_cast<std::size_t>(input)]; }
+    // The song reaches `input` this many frames after a restart.
+    void await(int input, std::int64_t frames) SUPPLE_RT {
+        waits_[static_cast<std::size_t>(input)] = std::max<std::int64_t>(frames, 0);
+    }
     void restart(Instance& instance) SUPPLE_RT override;
     void process(const HostContext& ctx) SUPPLE_RT override;
 
   private:
     Buffers values_{};
     std::array<double, kModOutInputs> held_{};
+    std::array<std::int64_t, kModOutInputs> waits_{};  // until a run's first value (< 0: it came)
 };
 
 // Align: four independent paired lanes (in_1..4 -> out_1..4). The host

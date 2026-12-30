@@ -242,7 +242,7 @@ void ModulationBinder::layParams() {
     std::stable_sort(params_.begin(), params_.end(), [](const Bound& a, const Bound& b) {
         return std::tie(a.stage, a.clapId) < std::tie(b.stage, b.clapId);
     });
-    const std::size_t perParam = p_.block / kAutomationStep + 2;
+    const std::size_t perParam = p_.block / kAutomationStep + 3;
     for (Stage* st : stages_) {
         st->mods.clear();
         st->modRoutes.clear();
@@ -262,8 +262,8 @@ void ModulationBinder::layParams() {
             m.count = static_cast<std::uint32_t>(st->modRoutes.size()) - m.first;
             st->mods.push_back(m);
         }
-        // A routed parameter's grid and a run's first frame, and one 0 for
-        // each of the others.
+        // A routed parameter's grid, a run's first frame and its first value, and one 0
+        // for each of the others.
         st->modEvents = perParam * now.size() + (all.size() - now.size());
     }
 }

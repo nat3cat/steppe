@@ -203,8 +203,34 @@ void locateRackStages(Node& n, Relocation how) SUPPLE_RT {
 }
 }  // namespace
 
+namespace {
+// The frames from where a run starts to the first value of the song that a route brings.
+std::int64_t arrival(const Plan& p, const ModEdge& me) SUPPLE_RT {
+    return std::max<std::int64_t>(p.nodes[me.from].timelineShift + me.tap + me.delay.length, 0);
+}
+
+// A run starts with the delay of a route into `n` empty: its plug-in waits for what comes first.
+void awaitRoute(const Plan& p, Node& n, const ModEdge& me) SUPPLE_RT {
+    const auto at = [](auto& of, int k) SUPPLE_RT { return &of[static_cast<std::size_t>(k)]; };
+    Stage* const st = me.stage >= 0        ? at(n.chain, me.stage)
+                      : me.inputStage >= 0 ? at(n.inputChain, me.inputStage)
+                      : me.takeChain >= 0  ? at(at(n.takeChains, me.takeChain)->chain, me.takeStage)
+                                           : nullptr;
+    if (st) st->modArrives = arrival(p, me);
+}
+
+void awaitRoutes(const Plan& p, Node::MixMod& mm) SUPPLE_RT {
+    for (const std::uint32_t mi : mm.routes)
+        mm.arrives = std::max(mm.arrives, arrival(p, p.modEdges[mi]));
+}
+}  // namespace
+
 void startModulationRun(Plan& p) SUPPLE_RT {
-    for (Node& n : p.nodes) restartModulation(n);
+    for (Node& n : p.nodes) {
+        restartModulation(n);
+        for (const std::size_t mi : n.modIn) awaitRoute(p, n, p.modEdges[mi]);
+        for (Node::MixMod& mm : n.mixMods) awaitRoutes(p, mm);
+    }
 }
 
 namespace {
@@ -322,15 +348,22 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
     resendLanes(n.chain, jumps);
     // Modulation delays, as an edge's: fresh unless a swap just carried them,
     // and the mixer targets' interpolation with them (a mixer target kept
-    // across a seek played from the value before it up to the first grid
-    // point, where the offline render from there starts from 0).
+    // across a seek would play from the value before it up to the first grid
+    // point).
     for (std::size_t mi : n.modIn) {
         ModEdge& me = p.modEdges[mi];
-        if (empties(me.from, me.preserveDelayOnLocate)) me.delay.clear();
+        if (empties(me.from, me.preserveDelayOnLocate)) {
+            me.delay.clear();
+            if (jumps) awaitRoute(p, n, me);
+        }
         me.preserveDelayOnLocate = false;
     }
     for (Node::MixMod& mm : n.mixMods) {
-        if (afresh || (!jumps && !mm.preserveOnLocate)) mm.prev = mm.next = 0.0;
+        if (afresh || (!jumps && !mm.preserveOnLocate)) {
+            mm.prev = mm.next = 0.0;
+            mm.arrives = -1;
+            if (jumps) awaitRoutes(p, mm);
+        }
         mm.preserveOnLocate = false;
     }
     for (std::size_t ei : n.in) {
@@ -677,6 +710,7 @@ void carryModulation(Plan& to, Node& n, Plan& from, Node& old) SUPPLE_RT {
             if (was.object == mm.object && was.param == mm.param) {
                 mm.prev = was.prev;
                 mm.next = was.next;
+                mm.arrives = was.arrives;
                 mm.preserveOnLocate = true;
                 break;
             }
@@ -740,6 +774,7 @@ void carrySent(Stage& st, const Stage& os) SUPPLE_RT {
     st.modHeard = os.modHeard;
     st.modEpoch = os.modEpoch;
     st.modRunStart = os.modRunStart;
+    st.modArrives = os.modArrives;
     for (ModParam& m : st.mods)
         for (const ModParam& om : os.mods)
             if (om.clapId == m.clapId) {

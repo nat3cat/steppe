@@ -151,6 +151,9 @@ struct Stage {
     const host::Instance* modHeard = nullptr;
     std::uint32_t modEpoch = 0;
     bool modRunStart = false;
+    // The frames until the first value of a run comes out of its routes' delays, which began empty:
+    // the plug-in is sent it there, on the grid or not. -1: it has come.
+    std::int64_t modArrives = -1;
     bool bypass = false, instrument = false;
     bool autoBypassOnSilence = false, sleeping = false, processed = false;
     // With autoBypassOnSilence, what a plug-in that sleeps may be waiting for though no event says

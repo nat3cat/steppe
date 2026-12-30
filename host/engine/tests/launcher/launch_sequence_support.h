@@ -780,9 +780,9 @@ inline bool tr3Held(const std::vector<LaunchLogEntry>& log, std::uint64_t epoch,
            noteHeld(tr3->clip, tr3->anchorSample, start);
 }
 // A known limit, "C": the replay of a capture switched on while playing
-// restarts the rack's Mod Outs at 0 and holds that to the first grid point,
-// as an offline render from there does, where live keeps their history (the
-// capture says began_mid_run); with cl_3's modulated take chain sounding, or
+// restarts the rack's Mod Outs with their value there and holds that to the
+// first grid point, as an offline render from there does, where live holds
+// the one of the grid point before (the capture says began_mid_run); with cl_3's modulated take chain sounding, or
 // fading out under a switch at or before the start, the frames up to the next
 // grid point differ. The frames it covers.
 inline std::int64_t cFrames(const std::vector<LaunchLogEntry>& log, std::uint64_t epoch,

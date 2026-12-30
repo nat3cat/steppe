@@ -1324,6 +1324,33 @@ TEST_CASE("rack: Mod Out holds each input's value from grid point to grid point"
     }
 }
 
+TEST_CASE("rack: Mod Out has its value from the first frame of a run, which may come late" *
+          doctest::description("rt")) {
+    ModRig rig;
+    auto* m = static_cast<host::ModOut*>(rig.mod->host());
+    FixedClock clock;
+    clock.t.playing = true;
+    clock.t.tempo = 97;
+    clock.origin = 1000;
+    const auto at = [&](std::int64_t first, int block) {
+        rig.mod->restart();
+        rig.schedule->restart();
+        if (first > 0) m->await(2, first);
+        return rig.render(200, block, clock, 1005);
+    };
+    const auto once = at(0, 200);
+    CHECK(once[0] > 0.0);
+    CHECK(once[18] == once[0]);  // 1023 is before the grid's next point
+    CHECK(once[19] > once[0]);
+    CHECK(at(0, 7) == once);
+    const auto late = at(30, 200);
+    CHECK(late[29] == once[19]);
+    CHECK(late[30] > late[29]);
+    CHECK(late[50] == late[30]);
+    CHECK(late[51] == once[51]);
+    CHECK(at(30, 7) == late);
+}
+
 TEST_CASE("rack: Mod Out clamps to -1..1, reads NaN as 0 and restarts at 0" *
           doctest::description("rt")) {
     Constant* value = nullptr;

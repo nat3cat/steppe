@@ -469,7 +469,8 @@ void fillMixMods(Plan& p, Node& node, std::int64_t grid, std::uint32_t n,
         }
         for (std::uint32_t i = 0; i < n; ++i) {
             const std::uint32_t k = (phase + i) % kAutomationStep;
-            if (k == 0) {
+            const bool arrives = mm.arrives >= 0 && mm.arrives-- == 0;
+            if (k == 0 || arrives) {
                 bool held = false;
                 double sum = 0.0;
                 for (const std::uint32_t mi : mm.routes) {
@@ -477,8 +478,9 @@ void fillMixMods(Plan& p, Node& node, std::int64_t grid, std::uint32_t n,
                     held = held || p.nodes[me.from].rack->modStale;
                     if (me.enabled) sum += me.values[i] * me.depth;
                 }
-                mm.prev = mm.next;
+                if (k == 0) mm.prev = mm.next;
                 if (!held) mm.next = sum;
+                if (arrives) mm.prev = mm.next;
             }
             mm.offsets[i] = mm.prev + (mm.next - mm.prev) * double(k) / double(kAutomationStep);
         }

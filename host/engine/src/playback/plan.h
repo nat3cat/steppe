@@ -329,7 +329,9 @@ struct Node {
         // delivers each value one interval early (`before` less 32), so the
         // end is known when the interval plays.
         double prev = 0, next = 0;
-        LevelMark set;                  // its routes and their depths
+        LevelMark set;  // its routes and their depths
+        // The frames until the first value of a run comes, which is where both begin. -1: it has.
+        std::int64_t arrives = -1;
         bool preserveOnLocate = false;  // a swap just carried it
         std::vector<double> offsets;    // this block's, per frame
         int telemetry = -1;             // its Plan::modOffsets slot

@@ -75,6 +75,11 @@ void clearStageFault(Stage& st) SUPPLE_RT {
     st.faultCleared = true;
 }
 
+// The frame of the block at which the first value of a run comes to a stage's routes; `n`: none.
+std::uint32_t modArrival(const Stage& st, std::uint32_t n) SUPPLE_RT {
+    return st.modArrives >= 0 && st.modArrives < n ? static_cast<std::uint32_t>(st.modArrives) : n;
+}
+
 }  // namespace
 
 // Plugin parameter automation: an initial value (ParamLane::resend after a
@@ -136,6 +141,7 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
                         kAutomationStep) %
                        kAutomationStep;
     const auto firstGrid = static_cast<std::uint32_t>((kAutomationStep - phase) % kAutomationStep);
+    const std::uint32_t modulates = modArrival(st, n);
     for (ParamLane& ln : st.lanes) {
         // Held by a write pass: the plug-in keeps the hand's value. Released, the
         // lane sends its value at once.
@@ -190,7 +196,7 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
                 if (wrapped) point = after(at);
                 while (point != pts.end() && place(*point) <= at) ++point;
                 if (std::isnan(ln.lastSent) || wrapped || crossed ||
-                    (pos + i + origin) % kAutomationStep == 0)
+                    (ln.modCount && i == modulates) || (pos + i + origin) % kAutomationStep == 0)
                     send(ln, valueAt(ln, i), i);
                 previous = at;
             }
@@ -204,15 +210,17 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
             pts.begin());
         std::uint32_t grid = firstGrid;
         bool initial = std::isnan(ln.lastSent);
+        std::uint32_t arrives = ln.modCount ? modulates : n;
         for (;;) {
             const std::uint32_t atPoint = pi < pts.size() && pts[pi].sample < from + n
                                               ? static_cast<std::uint32_t>(pts[pi].sample - from)
                                               : n;
-            const std::uint32_t at = std::min({initial ? 0u : n, grid, atPoint});
+            const std::uint32_t at = std::min({initial ? 0u : n, grid, atPoint, arrives});
             if (at >= n) break;
             send(ln, valueAt(ln, at), at);
             if (at == grid) grid += kAutomationStep;
             if (at == atPoint) ++pi;
+            if (at == arrives) arrives = n;
             initial = false;
         }
     }
@@ -238,6 +246,8 @@ void modulateStage(Plan& p, Stage& st, const SongClock& song, std::uint32_t n, s
     // that does not run leaves it too (skipModulation).
     const bool runStart = st.modRunStart;
     st.modRunStart = false;
+    const std::uint32_t arrives = modArrival(st, n);
+    if (st.modArrives >= 0) st.modArrives = st.modArrives < n ? -1 : st.modArrives - n;
     if (st.mods.empty()) return;
     const host::Instance* in = st.instance;
     if (in != st.modHeard || (in && in->modulationEpoch() != st.modEpoch)) {
@@ -262,8 +272,13 @@ void modulateStage(Plan& p, Stage& st, const SongClock& song, std::uint32_t n, s
     const auto grid = static_cast<std::uint32_t>((kAutomationStep - phase) % kAutomationStep);
     // A run's first frame, then the grid: the plug-in does not keep what it
     // was sent before the locate up to the first grid point (n > 0).
-    const std::uint32_t first = runStart ? 0 : grid;
-    for (std::uint32_t g = first; g < n; g = g < grid ? grid : g + kAutomationStep)
+    const auto after = [&](std::uint32_t g) SUPPLE_RT {
+        const std::uint32_t next =
+            g < grid ? grid : g + kAutomationStep - (g - grid) % kAutomationStep;
+        return g < arrives ? std::min(next, arrives) : next;
+    };
+    const std::uint32_t first = runStart ? 0 : std::min(grid, arrives);
+    for (std::uint32_t g = first; g < n; g = after(g))
         for (ModParam& m : st.mods) {
             if (!m.count && (!m.listed || (!m.stale && m.sent == 0.0))) {
                 m.listed = false;  // nothing owed
@@ -304,7 +319,10 @@ void modulateStage(Plan& p, Stage& st, const SongClock& song, std::uint32_t n, s
 // consumes a run's start as modulateStage does, so when it first runs, in
 // a plan an adoption brings (an arm while playing), it keeps to the grid.
 void skipModulation(std::vector<Stage>& chain) SUPPLE_RT {
-    for (Stage& st : chain) st.modRunStart = false;
+    for (Stage& st : chain) {
+        st.modRunStart = false;
+        st.modArrives = -1;
+    }
 }
 
 namespace {

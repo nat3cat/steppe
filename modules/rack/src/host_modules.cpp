@@ -391,7 +391,10 @@ void Out::process(const HostContext& ctx) SUPPLE_RT {
 
 // --- Mod Out -------------------------------------------------------------------------
 
-void ModOut::restart(Instance&) SUPPLE_RT { held_.fill(0.0); }
+void ModOut::restart(Instance&) SUPPLE_RT {
+    held_.fill(0.0);
+    waits_.fill(0);
+}
 
 void ModOut::process(const HostContext& ctx) SUPPLE_RT {
     Instance& in = *ctx.instance;
@@ -400,9 +403,22 @@ void ModOut::process(const HostContext& ctx) SUPPLE_RT {
     const bool onGrid = ((ctx.position % kGrid) + kGrid) % kGrid == 0;
     for (int k = 0; k < kModOutInputs; ++k) {
         double& held = held_[static_cast<std::size_t>(k)];
-        if (onGrid) held = std::clamp(in.inputMember(k)[0][0], -1.0, 1.0);
-        if (double* out = values_[static_cast<std::size_t>(k)])
-            std::fill_n(out + ctx.offset, ctx.frames, held);
+        std::int64_t& waits = waits_[static_cast<std::size_t>(k)];
+        double* const out = values_[static_cast<std::size_t>(k)];
+        const auto take = [&](int frame) SUPPLE_RT {
+            held = std::clamp(in.inputMember(k)[0][frame], -1.0, 1.0);
+        };
+        if (onGrid) take(0);
+        int first = 0;
+        if (waits >= 0 && waits < ctx.frames) {
+            first = static_cast<int>(waits);
+            if (out) std::fill_n(out + ctx.offset, first, held);
+            take(first);
+            waits = -1;
+        } else if (waits >= 0) {
+            waits -= ctx.frames;
+        }
+        if (out) std::fill_n(out + ctx.offset + first, ctx.frames - first, held);
     }
 }
 

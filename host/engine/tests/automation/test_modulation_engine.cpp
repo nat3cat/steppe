@@ -450,7 +450,7 @@ TEST_CASE("modulation: binding gives each stage its slots and their events") {
     CHECK(plain.mods[0].range == 1.0);
     CHECK(plain.mods[0].count == 2);
     CHECK(plain.modRoutes.size() == 2);
-    const std::size_t perParam = p.plan.block / d::kAutomationStep + 2;
+    const std::size_t perParam = p.plan.block / d::kAutomationStep + 3;
     CHECK(plain.modEvents == perParam);
     CHECK(plain.blockEvents.capacity() >= plain.modEvents);
     CHECK(b.chain[0].mods.empty());  // the latent gain is not modulated
@@ -1220,6 +1220,35 @@ TEST_CASE("modulation: a track's volume moves by signal x depth in dB, clamped t
                                   }),
                             0.5);
     CHECK(off.left == plain.left);
+}
+
+TEST_CASE("modulation: a run that starts off the grid is modulated from its first frame" *
+          doctest::description("rt")) {
+    // The route into the fader reads one step ahead, for which the track waits, and so does the
+    // route into its plug-in.
+    const auto from = [](const model::Session& s, std::int64_t frame) {
+        auto pool = makePool();
+        const double start = double(frame) / 48000.0;
+        return renderOffline(s, pool, {.startSeconds = start, .endSeconds = start + 0.02})
+            .value()
+            .audio.channels[0];
+    };
+    for (const std::int64_t frame : {12000, 12005, 12031}) {
+        INFO("from " << frame);
+        for (const bool plugin : {false, true}) {
+            INFO("into a plug-in too: " << plugin);
+            const Emit emit("playing", plugin ? std::optional(-0.25) : std::nullopt);
+            const auto out = from(
+                mixed(emit,
+                      [&](model::EditTxn& t) { modulate(t, emit.modOut, emit.b, "volume", -6.0); }),
+                frame);
+            CHECK(out[500] != 0);
+            for (std::size_t i = 0; i < 100; ++i) {
+                INFO("frame " << i);
+                CHECK(double(out[i]) == doctest::Approx(double(out[500])).epsilon(1e-5));
+            }
+        }
+    }
 }
 
 TEST_CASE("modulation: pan and width move by signal x depth in percent" *
