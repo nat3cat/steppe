@@ -43,11 +43,12 @@ std::string upstreamFingerprint(const model::Session& session, model::Id track,
 struct PrintedItem {
     model::Id item, take;
 };
-// The same for prints of tracks that are made at once, before their faders: what acts behind these,
-// or is only looked at, may change meanwhile (model::printedTrack). It is equal while all is that
-// any of them reads. Of a track whose items are printed the others may change, but for how those
-// that are printed meet them: `spliced` tells that of each. `setUp` puts a track as its print has
-// it, where that is without its effects, say; a track that another print reads is read as it is.
+// The same for prints that are made at once, each of one or more items of a track, before its
+// fader: one string for all, worked out in one pass, which changes when anything changes that one
+// of them reads. What acts behind the fader, or is only looked at, may change
+// (model::printedTrack), and so may the other items of a printed track, but for how the printed
+// ones meet them: `spliced` tells that of each. `setUp` puts a track as its print has it, without
+// its effects, say. A track that another of the prints reads is read as it is.
 using Spliced = std::function<const detail::SplicedTakes&(const PrintedItem&)>;
 using SetUp = std::function<void(model::EditTxn&, model::Id track)>;
 std::string printsFingerprint(const model::Session& session, const std::vector<PrintedItem>& prints,
