@@ -215,12 +215,12 @@ inline std::string differences(const std::vector<float>& a, std::size_t aFrom,
 }
 inline Live playLive(const model::Session& s, const fs::path& dir, const EngineOptions& options,
                      std::uint32_t block, std::int64_t frames, const std::vector<Step>& steps,
-                     const Loop& loop = {}, double start = 0.0) {
+                     const Loop& loop = {}, double start = 0.0, double rate = 48000) {
     InstancePool pool = makePool();
     MediaCache media;
     DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = frames});
     Engine engine(pool, media, options);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = block}));
+    REQUIRE(engine.start(backend, {.sampleRate = rate, .blockSize = block}));
     REQUIRE(engine.load(s, dir));
     if (loop) engine.setLoop(loop->first, loop->second, true);
     if (start > 0.0) engine.seek(start);
@@ -243,7 +243,7 @@ inline Live playLive(const model::Session& s, const fs::path& dir, const EngineO
             continue;
         }
         if (step.loop) {
-            engine.setLoop(double(step.loop->start) / 48000, double(step.loop->end) / 48000,
+            engine.setLoop(double(step.loop->start) / rate, double(step.loop->end) / rate,
                            step.loop->on);
             continue;
         }

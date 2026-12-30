@@ -180,6 +180,15 @@ TEST_CASE("samples round half to even") {
     CHECK(samplesAt(1.0, 48000.0) == 48000);
     CHECK(samplesAt(0.2499, 2.0) == 0);
     CHECK(samplesAt(0.2501, 2.0) == 1);
+    // Also those that aren't quite a half after the arithmetic.
+    for (const double off : {-1e-8, 1e-8}) {
+        CHECK(samplesAt(12600.5 + off, 1) == 12600);
+        CHECK(samplesAt(12601.5 + off, 1) == 12602);
+        CHECK(samplesAt(-12600.5 + off, 1) == -12600);
+        CHECK(samplesAt(-12601.5 + off, 1) == -12602);
+    }
+    CHECK(samplesAt(12600.50001, 1) == 12601);
+    CHECK(samplesAt(12601.49999, 1) == 12601);
 }
 
 TEST_CASE("a time half way between two samples falls on one of them however it was computed") {

@@ -695,6 +695,7 @@ class ClipLayer {
     struct Piece {
         model::Item item;
         double position = 0;  // on the timeline, in beats
+        double startSec = 0;  // the same
         double phase = 0;     // into the clip's period at its start
         double span = 0;
         std::function<double(double)> envelopePos;
@@ -705,7 +706,14 @@ class ClipLayer {
     Result<Piece> piece(const model::Session& now, double position) const {
         auto shaped = itemFromClip(now, clip_, take_, in_.track, position, path_);
         if (!shaped) return std::move(shaped).error();
-        Piece p{std::move(shaped->item), position, 0, 0, {}, nullptr, {}};
+        Piece p{std::move(shaped->item),
+                position,
+                now.timeMap->secondsAt(position),
+                0,
+                0,
+                {},
+                nullptr,
+                {}};
         p.item.fadeIn = p.item.fadeOut = {};  // each piece has its own
         // It was heard stretched as a loop, which only an item that loops is by itself.
         p.item.loop |= detail::SplicedTakes::loops(now, clip_, in_.perf.sampleRate);
@@ -830,8 +838,7 @@ class ClipLayer {
             fades.push_back({double(start + from), double(start + from + fade()), {}, false});
         if (!passes()) return layPiece(from, end, phase, {}, loop, fades);
         const std::int64_t pass = time::samplesAt(window_.length, clock_.rate());
-        const std::int64_t begins = detail::firstFrame(take_, 0, clock_.rate()) +
-                                    time::samplesAt(window_.from, clock_.rate());
+        const std::int64_t begins = time::samplesAt(window_.from, clock_.rate());
         while (from < end) {
             const std::int64_t in = phase % pass, next = std::min(end, from + (pass - in));
             SUPPLE_TRY(layPiece(from, next, phase, begins + in, false, fades));
@@ -841,7 +848,7 @@ class ClipLayer {
         return {};
     }
 
-    // `frame`: the one of its audio, as it is played, that it begins with, if its period doesn't
+    // `frame`: how many frames into its audio, as it is played, it begins, if its period doesn't
     // tell.
     Status layPiece(std::int64_t from, std::int64_t end, std::int64_t phase,
                     std::optional<std::int64_t> frame, bool loop,
@@ -859,6 +866,7 @@ class ClipLayer {
             if (time::samplesAt(period, rate) == clock_.start() + end) endSec = period;
         }
         model::placeItemSeconds(now, p->item, startSec, endSec);
+        p->startSec = startSec;
         p->phase = double(phase) / rate;
         p->span = double(end - from) / rate;
         p->envelopePos = [map = clock_.map(), startSec, position, at = p->phase](double seconds) {
@@ -931,21 +939,16 @@ class ClipLayer {
         // (Of passes in seconds, as those of the player are, each a whole number of frames long.)
         double content = midi_ ? contentAt(p.phase) : p.phase;
         if (p.frame)
-            content = window_.from + double(*p.frame - detail::firstFrame(take_, 0, clock_.rate()) -
-                                            time::samplesAt(window_.from, clock_.rate())) /
-                                         clock_.rate();
-        const double shift = content * playrate();
+            content =
+                window_.from +
+                double(*p.frame - time::samplesAt(window_.from, clock_.rate())) / clock_.rate();
         const double audio = model::loopSeconds(now, clip_, take_);
         for (const Id id : *copied)
             app_.txn().modify<model::Take>(id, [&](model::Take& take) {
                 if (model::activeWarp(take))
                     model::rebaseAudioTake(take, content, audio);
                 else
-                    take.startOffset += shift;
-                // The frame is rounded as the player rounds it, its two parts for themselves.
-                if (p.frame && !model::activeWarp(take) &&
-                    detail::firstFrame(take, 0, clock_.rate()) != *p.frame)
-                    take.startOffset = double(*p.frame) * variantOf(take).speed() / clock_.rate();
+                    moveInto(take, p, content);
                 // The notes are laid as written; the take carries the clip's context
                 // and the follow the plan used, so the timeline sounds as the
                 // performance did.
@@ -962,6 +965,22 @@ class ClipLayer {
         nameItemFromClip(app_.txn(), clip_, p.item);
         done_.items.push_back(app_.txn().create(std::move(p.item), clipId_).str());
         return {};
+    }
+
+    // Moves a take to where the piece starts in it, `content` on. An item hears the frame before a
+    // half or the one after by where it lies, and the player rounds where the take begins and how
+    // far into it the piece does each for itself: this one hears the frame that the clip did.
+    void moveInto(model::Take& take, const Piece& p, double content) const {
+        const double rate = clock_.rate(), frame = variantOf(take).speed() / rate;
+        const auto heard =
+            detail::firstFrame(take, 0, rate) + (p.frame ? *p.frame : std::llround(p.phase * rate));
+        take.startOffset += content * (take.playrate > 0 ? take.playrate : 1.0);
+        if (midi_) return;
+        const auto off = [&] { return heard - detail::firstFrame(take, p.startSec, rate); };
+        const std::int64_t by = off();
+        if (by == 0) return;
+        take.startOffset += double(by) * 1e-5 * frame;
+        if (off() != 0) take.startOffset = double(heard) * frame;
     }
 
     // A clip played as written says when its key is not the project's under the

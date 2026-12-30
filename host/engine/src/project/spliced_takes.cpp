@@ -64,8 +64,9 @@ Meeting always(Piece piece, double step) {
 }  // namespace
 
 std::int64_t firstFrame(const model::Take& take, double startSec, double rate) {
-    return firstFrameBehind(
-        take, static_cast<double>(time::samplesAt(startSec, rate)) - startSec * rate, rate);
+    // Where the audio itself begins, which is as an item of all of it would be placed.
+    const double begins = startSec * rate - take.startOffset * (rate / variantOf(take).speed());
+    return time::samplesAt(startSec, rate) - time::samplesAt(begins, 1);
 }
 
 std::int64_t firstFrameBehind(const model::Take& take, double late, double rate) {
@@ -210,7 +211,13 @@ std::vector<model::PrintedAudio> SplicedTakes::printsOf(const std::vector<model:
             model::PrintedAudio part;
             part.start = static_cast<double>(laid.begin - start) / rate_;
             part.end = static_cast<double>(laid.end - start) / rate_;
-            part.from = part.start - laid.late / rate_;
+            // (Which way a half was rounded is told by where the item lay, which the print may
+            // leave.)
+            double late = laid.late;
+            if (!model::activeWarp(take))
+                late +=
+                    1e-5 * static_cast<double>(laid.first - firstFrameBehind(take, late, rate_));
+            part.from = part.start - late / rate_;
             part.to = part.from + laid.seconds;
             part.source = *take.source;
             part.startOffset = take.startOffset;

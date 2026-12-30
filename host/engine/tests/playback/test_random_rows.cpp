@@ -25,8 +25,6 @@ using namespace clip_player_test;
 
 namespace {
 
-constexpr double kRate = 48000;
-
 struct File {
     double rate, seconds;
 };
@@ -69,6 +67,7 @@ struct Song {
     bool ahead = false;  // which executor
     int chosen = 0, way = 0;
     double part = .3;
+    double rate = 48000;  // the project's
 };
 
 std::string written(const Song& s) {
@@ -80,7 +79,7 @@ std::string written(const Song& s) {
             << x.speed << (x.keep ? " keeps the pitch" : "") << (x.loop ? " loops" : "")
             << " offset " << x.offset << " fades " << x.fadeIn << "/" << x.fadeOut;
     };
-    out << "bpm " << s.bpm;
+    out << s.rate << " Hz, bpm " << s.bpm;
     if (s.then > 0) out << ", " << s.then << " from beat " << s.thenAt;
     out << "; master " << s.master << (s.keep ? " keeps the pitch" : "") << "; block " << s.block
         << (s.ahead ? " ahead" : " in the callback") << "; chosen " << s.chosen << " way " << s.way
@@ -181,7 +180,7 @@ Song songOf(std::uint64_t seed) {
         if (!s.launches.empty() && d.one(4)) {  // before the last one is over
             l.after = 1 + d.below(400);
         } else if (last >= 0 && !d.one(3)) {  // near the end of one of its periods
-            const auto period = time::samplesAt(s.clips[std::size_t(last)].length, kRate);
+            const auto period = time::samplesAt(s.clips[std::size_t(last)].length, s.rate);
             l.after = period * (1 + d.below(3)) + (d.one(3) ? 0 : d.below(1400) - 900);
         } else {
             l.after = d.one(2) ? 12000 : d.below(24000);
@@ -191,6 +190,7 @@ Song songOf(std::uint64_t seed) {
         if (at > 90000) break;
         s.launches.push_back(l);
     }
+    s.rate = d.of({48000., 44100.});
     return s;
 }
 
@@ -235,6 +235,9 @@ void lay(Project& p, const Song& s) {
     p.runArgs("tempo.set", json::Value::object({{"points", points}}));
     auto txn = requireValue(p.app->beginTransaction(kOrigin, "Rows"));
     model::EditTxn& t = p.app->txn();
+    model::Project project = t.project();
+    project.sampleRate = s.rate;
+    t.setProject(std::move(project));
     std::vector<model::Id> media(kFiles.size());
     double at = 0;
     std::vector<std::pair<std::string, double>> splits;
@@ -363,7 +366,7 @@ std::vector<LaunchLogEntry> logOf(const Song& s, const model::Session& session) 
                                   : LaunchLogEntry::Action::Clip;
         if (l.what >= 0) e.clip = id(("cl_" + std::to_string(l.what + 1)).c_str());
         e.runningFrame = e.anchorSample = at;
-        e.anchorBeat = session.timeMap->beatAt(double(at) / kRate);
+        e.anchorBeat = session.timeMap->beatAt(double(at) / s.rate);
         log.push_back(e);
     }
     return log;
@@ -441,7 +444,7 @@ std::string rendersAnew(const Song& s) {
         return "in other blocks: " + e;
     if (s.master != 1) return {};
     const auto from = std::int64_t(s.part * double(to));
-    const Heard plain = heard(p, 0, end), later = heard(p, double(from) / kRate, end);
+    const Heard plain = heard(p, 0, end), later = heard(p, double(from) / s.rate, end);
     if (auto e = apart(later.audio, plain.audio, from, to, 0, -from); !e.empty())
         return "from the middle: " + e;
     return {};
@@ -467,11 +470,11 @@ std::string playsAsRendered(const Song& s) {
                          s.way % 3 ? model::LaunchQuantize::None : model::LaunchQuantize::Beat});
     }
     const double seconds = lasts(s);
-    const auto frames = std::int64_t(seconds * kRate / s.master) / s.block * s.block;
+    const auto frames = std::int64_t(seconds * s.rate / s.master) / s.block * s.block;
     const auto options = engine::test::patient(
         withoutDeviceFades(s.ahead ? EngineOptions{.workers = 0} : kInCallback));
     const Live live = playLive(p.app->head(), p.app->projectDir(), options, s.block, frames,
-                               serviced(steps, 0, frames, s.block));
+                               serviced(steps, 0, frames, s.block), {}, 0, s.rate);
     const auto want = replay(p, seconds, live.log);
     return apart(live.left, want, 0,
                  std::min<std::int64_t>(frames - live.latency, std::ssize(want)), 0, live.latency);
@@ -507,10 +510,10 @@ Spans loopEnds(const Song& s, const model::Session& session, const std::vector<L
         // goes on by its loop.)
         const bool ends = clip.mode == model::ClipMode::Once && window.begins;
         if (!(part || ends) ||
-            (c.sound.speed == 1 && kFiles[std::size_t(c.sound.file)].rate == kRate))
+            (c.sound.speed == 1 && kFiles[std::size_t(c.sound.file)].rate == s.rate))
             continue;
-        const auto period = time::samplesAt(c.length, kRate),
-                   pass = time::samplesAt(c.loopFor, kRate);
+        const auto period = time::samplesAt(c.length, s.rate),
+                   pass = time::samplesAt(c.loopFor, s.rate);
         // (A short pass makes up for it all over.)
         const std::int64_t before = pass < 2 * kHears ? 2 * kHears : kHears;
         const std::int64_t after = s.master == 1 ? kNearEnd : kHears;  // (a converter hears it)
@@ -554,7 +557,7 @@ std::string commitsAsHeard(const Song& s) {
         // heard: its item then hears the other.
         const Launched* c = a.what >= 0 ? &s.clips[std::size_t(a.what)] : nullptr;
         if (c && c->once && b.what == a.what && (s.master != 1 || c->sound.keep) &&
-            std::abs(b.after - time::samplesAt(c->length, kRate)) < 3)
+            std::abs(b.after - time::samplesAt(c->length, s.rate)) < 3)
             return {};
     }
     for (const Launched& c : s.clips)
@@ -567,10 +570,10 @@ std::string commitsAsHeard(const Song& s) {
         edges.emplace_back(span.endSec - e.value->fadeOut.length, span.endSec);
     }
     const std::int64_t frames = log.back().runningFrame + 40000;
-    const double end = double(frames) / kRate;
+    const double end = double(frames) / s.rate;
     const Heard played = heard(p, 0, end + .1, log, nullptr, 512, true);
     if (!played.error.empty()) return "rendering: " + played.error;
-    json::Value perf = json::Value::object({{"sample_rate", 48000},
+    json::Value perf = json::Value::object({{"sample_rate", s.rate},
                                             {"start", 0},
                                             {"frames", frames},
                                             {"launches", json::Value::array()}});
@@ -597,13 +600,13 @@ std::string commitsAsHeard(const Song& s) {
     // Away from the switches to the bit, and else to rounding. (What is resampled and cut near
     // another doesn't hear it any more.)
     const bool converts =
-        rated || std::ranges::any_of(s.rows, [](const Row& r) {
-            return r.sound.speed != 1 || kFiles[std::size_t(r.sound.file)].rate != kRate;
+        rated || std::ranges::any_of(s.rows, [&](const Row& r) {
+            return r.sound.speed != 1 || kFiles[std::size_t(r.sound.file)].rate != s.rate;
         });
     const auto beside = [&](std::int64_t at) {
         return converts && std::ranges::any_of(edges, [&](const auto& edge) {
-                   return edge.second * kRate > double(at - kHears) &&
-                          edge.first * kRate < double(at + kFade + kHears);
+                   return edge.second * s.rate > double(at - kHears) &&
+                          edge.first * s.rate < double(at + kFade + kHears);
                });
     };
     std::int64_t from = 0;
@@ -631,8 +634,8 @@ std::string commitsAsHeard(const Song& s) {
         // (A converter reads on into what the clip's item is laid over, and into its fade.)
         auto until = double(rated ? at - std::int64_t(200 / s.master) : at - 2);
         for (const auto& edge : edges)
-            if (converts && edge.second * kRate > double(e.runningFrame))
-                until = std::min(until, (edge.first * kRate - kHears) / s.master);
+            if (converts && edge.second * s.rate > double(e.runningFrame))
+                until = std::min(until, (edge.first * s.rate - kHears) / s.master);
         if (auto w = apart(laid.audio, played.audio, from, std::min(std::int64_t(until), last),
                            close, 0, about);
             !w.empty())
@@ -683,12 +686,12 @@ std::vector<model::Id> heardItems(const model::Session& s) {
 
 // `now` is `before`, and to rounding where `prints` play it.
 std::string sameRow(const std::vector<float>& now, const std::vector<float>& before,
-                    std::vector<model::ItemSpan> prints) {
+                    std::vector<model::ItemSpan> prints, double rate) {
     std::ranges::sort(prints, {}, &model::ItemSpan::startSec);
     std::int64_t at = 0;
     for (const auto& span : prints) {
-        const auto from = time::samplesAt(span.startSec, kRate),
-                   to = time::samplesAt(span.endSec, kRate);
+        const auto from = time::samplesAt(span.startSec, rate),
+                   to = time::samplesAt(span.endSec, rate);
         if (auto e = apart(now, before, at, from, 0); !e.empty()) return "beside it: " + e;
         if (auto e = apart(now, before, from, to, 1e-6); !e.empty()) return e;
         at = to;
@@ -717,7 +720,8 @@ std::string printsAsHeard(const Song& song) {
     const Heard before = heard(p, 0, end);
     if (!before.error.empty()) return "rendering: " + before.error;
     if (const Printing done = print(p, chosen, s.way % 3); !done.done) return done.wrong;
-    if (auto e = sameRow(heard(p, 0, end).audio, before.audio, prints); !e.empty()) return e;
+    if (auto e = sameRow(heard(p, 0, end).audio, before.audio, prints, s.rate); !e.empty())
+        return e;
 
     // And whatever then changes nothing of what is heard.
     std::string then;
@@ -750,7 +754,7 @@ std::string printsAsHeard(const Song& song) {
         case 3:
             then = "undone and done again: ";
             p.run("history.undo", "{}");
-            if (auto e = sameRow(heard(p, 0, end).audio, before.audio, {}); !e.empty())
+            if (auto e = sameRow(heard(p, 0, end).audio, before.audio, {}, s.rate); !e.empty())
                 return "undone: " + e;
             p.run("history.redo", "{}");
             break;
@@ -776,7 +780,8 @@ std::string printsAsHeard(const Song& song) {
             if (const Printing done = print(p, chosen, 2); !done.done) return done.wrong;
             break;
     }
-    if (auto e = sameRow(heard(p, 0, end).audio, before.audio, prints); !e.empty()) return then + e;
+    if (auto e = sameRow(heard(p, 0, end).audio, before.audio, prints, s.rate); !e.empty())
+        return then + e;
     return {};
 }
 
@@ -802,7 +807,7 @@ std::string printsUnderPlayrate(const Song& song) {
     if (!after.error.empty()) return "rendering the print: " + after.error;
     // (On the frame where an item ends it is heard or not by the last digit of the clock.)
     const auto frameAt = [&](double sec, double rounds) {
-        return std::int64_t(std::ceil(double(time::samplesAt(sec, kRate)) / s.master + rounds));
+        return std::int64_t(std::ceil(double(time::samplesAt(sec, s.rate)) / s.master + rounds));
     };
     const std::int64_t from = frameAt(span.startSec, -1e-6), to = frameAt(span.endSec, 1e-6);
     const auto leaveOut = [&](std::int64_t at, std::int64_t until) {
@@ -815,15 +820,15 @@ std::string printsUnderPlayrate(const Song& song) {
     } else if (s.way % 3 == 2) {
         // Its fades are in the file, and go through the converter with it.
         const auto reach = [&](const model::Fade& fade) {
-            return std::int64_t((fade.length * kRate + kHears) / s.master);
+            return std::int64_t((fade.length * s.rate + kHears) / s.master);
         };
         const bool all = s.keep;  // a stretcher finds other places for all that follows
         if (item.fadeIn.length > 0) leaveOut(from, all ? to : from + reach(item.fadeIn));
         if (item.fadeOut.length > 0) leaveOut(all ? from : to - reach(item.fadeOut), to);
     }
-    span.startSec = double(from) / kRate;
-    span.endSec = double(to) / kRate;
-    return sameRow(after.audio, before.audio, {span});
+    span.startSec = double(from) / s.rate;
+    span.endSec = double(to) / s.rate;
+    return sameRow(after.audio, before.audio, {span}, s.rate);
 }
 
 // What is beside a print hears of an edit what it would have heard had nothing been printed.
@@ -888,11 +893,11 @@ std::string editsBesidePrints(const Song& song) {
     const Heard want = heard(plain, 0, end), got = heard(printed, 0, end);
     if (!want.error.empty() || !got.error.empty()) return "rendering: " + want.error + got.error;
     const auto span = model::itemSpan(session, was);
-    if (auto e = apart(got.audio, want.audio, 0, time::samplesAt(span.startSec, kRate), 0);
+    if (auto e = apart(got.audio, want.audio, 0, time::samplesAt(span.startSec, s.rate), 0);
         !e.empty())
         return "before it: " + e;
-    return apart(got.audio, want.audio, time::samplesAt(span.endSec, kRate), std::ssize(want.audio),
-                 0);
+    return apart(got.audio, want.audio, time::samplesAt(span.endSec, s.rate),
+                 std::ssize(want.audio), 0);
 }
 
 std::string splitsAsHeard(const Song& song) {
@@ -951,6 +956,7 @@ std::vector<Song> simpler(const Song& s) {
     with([](Song& x) { x.keep = false; });
     with([](Song& x) { x.then = 0; });
     with([](Song& x) { x.bpm = 120; });
+    with([](Song& x) { x.rate = 48000; });
     with([](Song& x) { x.ahead = false; });
     with([](Song& x) { x.block = 128; });
     with([](Song& x) { x.chosen = 0; });
@@ -1038,6 +1044,9 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
     const std::vector<Known> known = {
         // Split off the grid of frames, .4 of one before the next, as the item begins .2 before it.
         {"splits", {.rows = {row(2, {.file = 7}, .13)}, .bpm = 97, .part = .300002819}},
+        // Beginning and split half a frame off, to the digit and nearly.
+        {"splits", {.rows = {row(1, {.file = 6}, .25)}, .part = .5, .rate = 44100}},
+        {"splits", {.rows = {row(1, {.file = 6}, 2.125)}, .bpm = 100, .part = .5, .rate = 44100}},
         // Parts of short loops, and of what follows on them.
         {"splits", {.rows = {row(.039, {.file = 4, .speed = .8, .loop = true})}, .part = .5}},
         {"splits",
@@ -1111,6 +1120,11 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
          {.rows = {row(.4, {.speed = 1.25, .keep = true}), row(1.5, {.speed = 1.25, .keep = true})},
           .clips = {{}},
           .launches = {{12000, -1}, {2400, -2}}}},
+        // From half a frame into its file.
+        {"commits",
+         {.clips = {{.sound = {.file = 6, .offset = .125}, .length = .25}},
+          .launches = {{12001, 0}, {5001, -1}},
+          .rate = 44100}},
     };
     for (const auto& [name, song] : known)
         for (const auto& [check, of] : kChecks) {
@@ -1130,11 +1144,11 @@ TEST_CASE("an item split half way between two frames has neither a gap nor a fra
         Project whole, split;
         lay(whole, s);
         lay(split, s);
-        const double from = std::floor(20 / bpm * kRate);
+        const double from = std::floor(20 / bpm * s.rate);
         for (int i = 180; i > 0; --i)
             split.runArgs("item.split",
-                          json::Value::object(
-                              {{"item", "it_1"}, {"at", (from + i * 73 + .5) / kRate * bpm / 60}}));
+                          json::Value::object({{"item", "it_1"},
+                                               {"at", (from + i * 73 + .5) / s.rate * bpm / 60}}));
         const auto want = heard(whole, 0, .6), is = heard(split, 0, .6);
         REQUIRE(want.error == "");
         REQUIRE(is.error == "");
