@@ -503,6 +503,60 @@ TEST_CASE("an effect with latency comes and goes without a step" * doctest::desc
             }
 }
 
+TEST_CASE("effects of different latency come beside each other without a step" *
+          doctest::description("rt")) {
+    // What each had before waits, or no longer does, as long as it is quicker than the slowest.
+    struct Group {
+        bool first, second;  // fx_2 is beside fx_1, before the edit and from it on
+        bool third[2];       // and fx_3 beside those
+        double from, to;
+    };
+    for (const EngineOptions& options : kExecutors)
+        for (const bool slowFirst : {true, false})
+            for (const Group& group : {Group{false, true, {false, false}, kHalf, 1 + kHalf},
+                                       Group{true, false, {false, false}, 1 + kHalf, kHalf},
+                                       Group{true, true, {false, true}, 1 + kHalf, 2 + kHalf},
+                                       Group{true, true, {true, false}, 2 + kHalf, 1 + kHalf}}) {
+                INFO("anticipative " << options.anticipative << ", workers " << options.workers
+                                     << ", the first is the slowest " << slowFirst << ", from "
+                                     << group.from << " to " << group.to);
+                Playing f;
+                f.run("track.add", "{}");
+                f.add("tr_1", 0);
+                const char* const latency[] = {"short", "short", "none"};
+                for (int i = 0; i < 3; ++i)
+                    f.run("fx.add", std::string(R"({"track": "tr_1", "plugin": "Test Gain",
+                                          "patch": {"params": {"gain": )") +
+                                        (i == 0 ? "-6" : "0") + R"(, "latency": ")" + latency[i] +
+                                        "\"}}}");
+                f.run("fx.set", slowFirst ? R"({"fx": "fx_1", "oversampling": 2})"
+                                          : R"({"fx": "fx_2", "oversampling": 2})");
+                const auto beside = [&](const char* fx, bool is) {
+                    f.run("fx.set", std::string(R"({"fx": ")") + fx + R"(", "parallel": )" +
+                                        (is ? "true}" : "false}"));
+                };
+                if (group.first) beside("fx_2", true);
+                if (group.third[0]) beside("fx_3", true);
+                f.play(options);
+                f.to(kSecond);
+                if (group.first != group.second) beside("fx_2", group.second);
+                if (group.third[0] != group.third[1]) beside("fx_3", group.third[1]);
+                f.settle();
+                f.to(kSecond * 3 / 2);
+                const auto out = f.stop();
+                const auto off = [&](std::int64_t i, double times) {
+                    return std::fabs(double(out.at(std::size_t(i))) -
+                                     times * wave(double(i) / kSecond));
+                };
+                CHECK(off(kSecond - 1, group.from) < 1e-2);  // (the latency is heard later)
+                CHECK(off(kSecond * 3 / 2 - 1, group.to) < 1e-2);
+                float step = 0;
+                for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                    step = std::max(step, std::fabs(out[i] - out[i - 1]));
+                CHECK(step < 0.5 * 1.6 / 144);
+            }
+}
+
 TEST_CASE("an effect that starts again with another latency makes no step" *
           doctest::description("rt")) {
     // It is taken out for that, and what it hears passes by it meanwhile. tr_2 has to stay in time.

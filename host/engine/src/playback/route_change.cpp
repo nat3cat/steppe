@@ -293,14 +293,28 @@ auto& placeAt(Part& part, std::size_t k) SUPPLE_RT {
     return k < part.stages.size() ? part.stages[k].steps : part.end;
 }
 
+// Where one of the unit [first, end) of `chain` waits longer for the others than in `was`, or no
+// longer, what it held when the plan came begins, or ends, by itself: `step` starts again there.
+void waitForUnit(ChainStep& step, const std::vector<Stage>& chain, std::size_t first,
+                 std::size_t end, const std::vector<Stage>& was) SUPPLE_RT {
+    const auto waits = [](const Stage& st) SUPPLE_RT {
+        return st.branch.empty() ? 0 : st.branch.front().align.length;
+    };
+    for (std::size_t k = first; k < end; ++k)
+        for (const Stage& before : was)
+            if (before.fx == chain[k].fx && waits(before) != waits(chain[k]))
+                step.tail.restartIn(waits(chain[k]));
+}
+
 // The step at a place of `to` is what came to the plug-in behind it last, less what now comes there
 // last was: nothing where nothing between them has changed. What a new plug-in changes is only
 // known at its first frame (Stage::arrives).
 void carryChain(ChainPart to, OldChainPart from, double rate, const Plan& plan,
                 const Node* keys) SUPPLE_RT {
-    std::size_t fed = 0;      // the place in `from` that had what comes to `k` now
-    std::int64_t silent = 0;  // the latency that has to fill before it comes
-    bool otherwise = false;   // it plays in another way than before
+    std::size_t fed = 0;       // the place in `from` that had what comes to `k` now
+    std::int64_t silent = 0;   // the latency that has to fill before it comes
+    bool otherwise = false;    // it plays in another way than before
+    std::size_t unit = kNone;  // the last that does
     for (std::size_t k = 0;; k = unitEnd(to.stages, k)) {
         const bool ends = k == to.stages.size();
         const std::size_t end = ends ? k : unitEnd(to.stages, k);
@@ -316,14 +330,16 @@ void carryChain(ChainPart to, OldChainPart from, double rate, const Plan& plan,
             tail.fade.set(tail.last - comes[c].raw, FadingStep::framesAt(rate));
         }
         for (ChainStep& step : now) {
-            if (otherwise)
+            if (otherwise) {
                 step.tail.restart(rate, true, silent);
-            else if (silent > 0) {
+                if (unit != kNone) waitForUnit(step, to.stages, unit, k, from.stages);
+            } else if (silent > 0) {
                 step.tail.length = FadingStep::framesAt(rate);
                 step.tail.restartIn(silent);
             }
         }
         if (ends) return;
+        unit = kNone;
         if (at != kNone) {
             silent = 0;
             otherwise = false;
@@ -341,6 +357,7 @@ void carryChain(ChainPart to, OldChainPart from, double rate, const Plan& plan,
                     !losesKey(to.stages[k + i], from.stages[at + i], plan, keys, at + i);
         if (alike) continue;
         otherwise = true;
+        unit = k;
         silent = unitLatency(to.stages, k, end);
     }
 }
