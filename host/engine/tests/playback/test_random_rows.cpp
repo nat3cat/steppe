@@ -485,8 +485,6 @@ std::string commitsAsHeard(const Song& s) {
             std::abs(b.after - time::samplesAt(c->length, kRate)) < 3)
             return {};
     }
-    // What is left of one that was heard as a part of a row, and that no loop can say.
-    if (std::ranges::any_of(s.rows, [&](const Row& r) { return fallsSilent(s, r); })) return {};
     for (const Launched& c : s.clips) {
         // An item whose speed the playrate undoes plays its own audio, and a clip doesn't.
         if (std::abs(c.sound.speed * s.master - 1) < 1e-3 && s.master != 1) return {};
@@ -1028,6 +1026,11 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
                      .length = .042857142857142858,
                      .loopFor = .028571428571428574}},
           .launches = {{5458, 0}, {6171, -2}}}},
+        // Longer than its audio, after a copy of itself.
+        {"commits",
+         {.rows = {row(.4, {.speed = 1.25, .keep = true}), row(1.5, {.speed = 1.25, .keep = true})},
+          .clips = {{}},
+          .launches = {{12000, -1}, {2400, -2}}}},
     };
     for (const auto& [name, song] : known)
         for (const auto& [check, of] : kChecks) {

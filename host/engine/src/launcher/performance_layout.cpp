@@ -977,7 +977,8 @@ class TrackLayer {
         return out;
     }
     // Copies of a loop, one after the other, are stretched as one that goes round. What is left of
-    // such a row goes on doing so by itself, from where in it it was: it sounds as before.
+    // such a row goes on doing so by itself, from where in it it was: it sounds as before. One that
+    // is longer than its audio ends with that, for as a loop it would begin again there.
     void keepRounds(const std::map<Id, Round>& before) {
         if (before.empty()) return;
         const model::Session s = app_.view();
@@ -997,12 +998,20 @@ class TrackLayer {
             if (was == before.end()) continue;
             const Round& round = was->second;
             const double loop = model::sourceSeconds(s, take), own = take.startOffset,
-                         ends = own + (at.endSec - at.startSec) * take.playrate,
+                         to = own + (at.endSec - at.startSec) * take.playrate,
                          from = round.from + (at.startSec - round.span.startSec) * take.playrate;
             const bool moved = !round.whole && std::abs(from - own) > 1e-9;
             if (is != now.end() && !moved) continue;
-            if (!e.value->loop && ends > loop + 1e-6) continue;  // silent where its audio is over
-            app_.txn().modify<model::Item>(e.id, [](model::Item& x) { x.loop = true; });
+            const bool ends = !e.value->loop && to > loop + 1e-6;  // its audio, before it does
+            const double silent = at.startSec + (loop - own) / take.playrate;
+            if (ends && (own > loop - 1e-6 || at.endSec - e.value->fadeOut.length < silent))
+                continue;
+            app_.txn().modify<model::Item>(e.id, [&](model::Item& x) {
+                x.loop = true;
+                if (!ends) return;
+                model::placeItemSeconds(s, x, at.startSec, silent);
+                x.fadeOut = {};
+            });
             if (moved)
                 app_.txn().modify<model::Take>(*e.value->activeTake,
                                                [&](model::Take& x) { x.startOffset = from; });
