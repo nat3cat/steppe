@@ -16,6 +16,7 @@
 #include "supple/model/audio_warp.h"
 #include "supple/model/clip_window.h"
 #include "supple/model/context.h"
+#include "supple/model/env_curve.h"
 #include "supple/model/env_shape.h"
 #include "supple/model/follow.h"
 #include "supple/model/launcher.h"
@@ -127,49 +128,56 @@ FxEnvelopeMap fxEnvelopesToClip(const model::Session& s, model::ClipKind kind, d
     };
 }
 
+namespace {
+// What the curve of a clip plays from one place to another. Between two points it moves evenly in
+// the clip's own unit.
+std::vector<model::EnvPoint> pieceOf(const std::vector<model::EnvPoint>& points,
+                                     const time::TimeMap& map, double from, double to) {
+    return model::EnvCurve(points, map, model::Timebase::Time).piece(from, to);
+}
+
+// Points from 0 on, as model::startAtZero makes them, but a segment that 0 cuts keeps its course.
+void cutAtZero(std::vector<model::EnvPoint>& points, const time::TimeMap& map) {
+    const auto after =
+        std::ranges::find_if(points, [](const model::EnvPoint& p) { return p.pos > 0; });
+    if (after == points.end() || after == points.begin()) return model::startAtZero(points);
+    std::vector<model::EnvPoint> out = pieceOf(points, map, 0, after->pos);
+    out.pop_back();
+    out.insert(out.end(), after, points.end());
+    points = std::move(out);
+}
+
+// The points of the passes up to `reach`, in clip time from the first one's start. A span that ends
+// on a boundary takes the next pass's start too: its FX hears what follows within its latency, as
+// the clip did.
+void repeatPasses(std::vector<model::EnvPoint>& points, const time::TimeMap& map, double period,
+                  double reach) {
+    const double tolerance = 1e-9 * std::max(1.0, period);
+    if (period <= 0 || points.empty() || reach < period - tolerance) return;
+    cutAtZero(points, map);
+    // Before the first point there is its value, which only a later pass has to go back to.
+    const bool waits = points.front().pos > 0;
+    const std::vector<model::EnvPoint> whole = pieceOf(points, map, 0, period);
+    if (waits) points.insert(points.begin(), {0, points.front().value});
+    std::vector<model::EnvPoint> out;
+    for (int k = 0; k * period <= reach + tolerance; ++k) {
+        const bool last = (k + 1) * period > reach + tolerance;
+        for (model::EnvPoint p : last ? points : whole) {
+            p.pos += k * period;
+            out.push_back(p);
+        }
+    }
+    if (waits) out.erase(out.begin());
+    points = std::move(out);
+}
+}  // namespace
+
 FxEnvelopeMap fxEnvelopesFromClip(const model::Session& s, model::ClipKind kind, double pos,
                                   double phase, double period, double length) {
     const auto map = s.timeMap;
     const double startSec = map->secondsAt(pos);
     return [map, kind, pos, phase, period, length, startSec](model::Envelope& env) {
-        // A span that ends on a boundary takes the next pass's start too:
-        // its FX hears what follows within its latency, as the clip did.
-        const double reach = phase + length;
-        const double tolerance = 1e-9 * std::max(1.0, period);
-        if (period > 0 && !env.points.empty() && reach >= period - tolerance) {
-            // The passes the item spans, in clip time from the first pass's start.
-            std::vector<model::EnvPoint> one = env.points;
-            model::startAtZero(one);
-            // The curve's value at the period, approached from before it.
-            double atEnd = one.back().value;
-            for (std::size_t k = 0; k + 1 < one.size(); ++k)
-                if (one[k].pos < period && one[k + 1].pos >= period) {
-                    const double t = (period - one[k].pos) / (one[k + 1].pos - one[k].pos);
-                    atEnd = one[k].value + (one[k + 1].value - one[k].value) *
-                                               model::shapeCurve(one[k].shape, one[k].tension, t);
-                }
-            std::vector<model::EnvPoint> out;
-            for (int k = 0; k * period <= reach + tolerance; ++k) {
-                const double base = k * period;
-                const bool last = (k + 1) * period > reach + tolerance;
-                if (k > 0 && one.front().pos > 0) {
-                    model::EnvPoint first = one.front();
-                    first.pos = base;
-                    out.push_back(first);
-                }
-                for (const auto& p : one) {
-                    if (!last && p.pos >= period) break;
-                    model::EnvPoint q = p;
-                    q.pos += base;
-                    out.push_back(q);
-                }
-                if (!last) {
-                    model::EnvPoint held{base + period, atEnd, model::PointShape::Linear, 0.0};
-                    out.push_back(held);
-                }
-            }
-            env.points = std::move(out);
-        }
+        repeatPasses(env.points, *map, period, phase + length);
         for (auto& p : env.points)
             p.pos = kind == model::ClipKind::Midi ? pos + p.pos - phase
                                                   : map->beatAt(startSec + p.pos - phase);
@@ -180,13 +188,14 @@ FxEnvelopeMap fxEnvelopesFromClip(const model::Session& s, model::ClipKind kind,
 
 FxEnvelopeMap takeEnvelopesFromClip(const model::Session& s, model::ClipKind kind, double pos,
                                     double phase, double period, double length) {
-    FxEnvelopeMap timeline = fxEnvelopesFromClip(s, kind, pos, phase, period, length);
-    return [timeline, pos](model::Envelope& env) {
-        const model::Timebase kept = env.timebase;
-        timeline(env);  // timeline beats, pass after pass
-        for (auto& p : env.points) p.pos -= pos;
-        model::startAtZero(env.points);  // from the item's start
-        env.timebase = kept;
+    const auto map = s.timeMap;
+    const double startSec = map->secondsAt(pos);
+    return [map, kind, pos, phase, period, length, startSec](model::Envelope& env) {
+        repeatPasses(env.points, *map, period, phase + length);
+        for (auto& p : env.points) p.pos -= phase;
+        cutAtZero(env.points, *map);  // before the tempo map bends the unit
+        if (kind == model::ClipKind::Audio)
+            for (auto& p : env.points) p.pos = map->beatAt(startSec + p.pos) - pos;
     };
 }
 

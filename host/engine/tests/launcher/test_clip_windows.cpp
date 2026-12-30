@@ -136,6 +136,34 @@ TEST_CASE("an item for each pass keeps a clip's envelopes where they were") {
     CHECK_MESSAGE(first < 0, "from frame " << first << ", at most " << worst);
 }
 
+TEST_CASE("a pass that begins or ends inside a segment of an envelope plays its part of it") {
+    // The curve goes on past the clip's end, and a tempo that changes on the way doesn't bend it.
+    for (const std::string shape : {"linear", "slow", "fast_start", "fast_end"})
+        for (const bool scene : {false, true}) {
+            CAPTURE(shape);
+            CAPTURE(scene);
+            Windowed w;
+            auto env = j(R"({"param": "volume", "points": [{"seconds": 0, "value": 0, "shape": ")" +
+                         shape + R"("}, {"seconds": 0.5, "value": -20}]})");
+            env["take"] = w.take;
+            w.p.runArgs("env.add", env);
+            w.p.run("tempo.set",
+                    R"({"points": [{"beat": 0, "bpm": 120}, {"beat": 4.25, "bpm": 60}]})");
+            const std::int64_t end = scene ? 96000 + 48000 : kEnd;
+            const auto played = w.p.render(
+                4, {launch(96000, "cl_1"), back(end, LaunchLogEntry::Action::Arrangement)});
+            if (scene)
+                w.p.run("scene.insert", R"({"scene": "sc_1", "bar": 2, "bars": 1})");
+            else
+                w.p.runArgs("item.add",
+                            w.atBeat4(json::Value::object({{"track", "tr_1"}, {"clip", w.clip}})));
+            // (A cut S-shape is within a thousandth of its segment.)
+            const auto [worst, first] =
+                compare(played, 0, w.p.render(4, {}), kFrom, end, shape == "slow" ? 3e-4 : 1e-6);
+            CHECK_MESSAGE(first < 0, "from frame " << first << ", at most " << worst);
+        }
+}
+
 TEST_CASE("a loop that would make more items than there may be is refused") {
     Windowed w;
     w.p.runArgs("clip.set",
