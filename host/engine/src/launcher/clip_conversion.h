@@ -8,8 +8,10 @@
 #include <vector>
 
 #include "supple/base/result.h"
+#include "supple/model/automation_move.h"
 #include "supple/model/clip_window.h"
 #include "supple/model/session.h"
+#include "supple/model/take_copy.h"
 #include "supple/schema/schema.h"
 
 namespace supple::engine {
@@ -21,11 +23,14 @@ double firstBarBeats(const model::Session& s);
 // position, and a clip, where it is in clip time from the clip's start:
 // rewrites its points and timebase. Points before 0 go, with the curve's
 // value at 0 kept as a point there.
-using FxEnvelopeMap = std::function<void(model::Envelope&)>;
+// `target`: what the envelope was of before it was copied. `scaleOf` tells
+// where each parameter moves evenly, so that a segment that is cut keeps its
+// course.
+using FxEnvelopeMap = model::EnvelopeConversion;
 // Into a clip of `kind` from an item starting at `startBeat` (`startSec`):
 // beats from its start on a MIDI clip, seconds on an audio clip.
-FxEnvelopeMap fxEnvelopesToClip(const model::Session& s, model::ClipKind kind, double startBeat,
-                                double startSec);
+FxEnvelopeMap fxEnvelopesToClip(const model::Session& s, const model::ScaleOf& scaleOf,
+                                model::ClipKind kind, double startBeat, double startSec);
 // Out of a clip of `kind` onto an item at `pos` (beats), the clip's content
 // `phase` in (beats on a MIDI clip, seconds on an audio clip) at its start.
 // With a `period` (the clip's, in its unit), the curve repeats each period
@@ -33,8 +38,9 @@ FxEnvelopeMap fxEnvelopesToClip(const model::Session& s, model::ClipKind kind, d
 // pass's points up to the period, its value there held to the boundary, and
 // the next pass from its first value at the boundary; a span ending on a
 // boundary takes the next pass's start, which its FX hears within its latency.
-FxEnvelopeMap fxEnvelopesFromClip(const model::Session& s, model::ClipKind kind, double pos,
-                                  double phase = 0, double period = 0, double length = 0);
+FxEnvelopeMap fxEnvelopesFromClip(const model::Session& s, const model::ScaleOf& scaleOf,
+                                  model::ClipKind kind, double pos, double phase = 0,
+                                  double period = 0, double length = 0);
 // A clip take's own envelopes (volume, pan, mute) onto a looped item at `pos`
 // that spans more than one of the clip's periods: repeated pass after pass, as
 // fxEnvelopesFromClip repeats its FX's, in item-relative beats (a take
@@ -75,7 +81,7 @@ struct ClipItem {
 };
 Result<ClipItem> itemFromClip(const model::Session& s, const model::Clip& clip,
                               const model::Take& take, model::Id track, double pos,
-                              const std::string& path);
+                              const std::string& path, const model::ScaleOf& scaleOf);
 // What a clip plays in one of its periods, from `at` on, is its content from `from` on, counted
 // from where its take begins; all in the clip's unit. It is one pass, unless the clip repeats a
 // part of its content: as an item repeats only all of it, each pass is an item then.
@@ -125,7 +131,8 @@ std::int64_t playsOutBefore(const model::Session& s, const model::Clip& clip,
 // (more points than the limit, or too many repeats to walk): the clip's context is then a
 // shortened one, and the caller says so (`clip.context_dropped`).
 Result<model::Clip> clipFromItem(model::EditTxn& t, const model::Session& s, model::Id item,
-                                 bool pooled, const std::string& path, bool* truncated = nullptr);
+                                 bool pooled, const std::string& path,
+                                 const model::ScaleOf& scaleOf, bool* truncated = nullptr);
 
 // An item made from `clip` (its takes already copied and set on `item`) is
 // named as the clip is: an item's name is its active take's, so the clip's
@@ -141,11 +148,13 @@ void nameItemFromClip(model::EditTxn& t, const model::Clip& clip, const model::I
 Result<std::vector<ItemOfClip>> layClipOnTimeline(model::EditTxn& t, const model::Session& s,
                                                   model::Id clip, model::Id track, double startBeat,
                                                   double endBeat, bool pooled,
-                                                  const std::string& path);
+                                                  const std::string& path,
+                                                  const model::ScaleOf& scaleOf);
 // One period of the clip on `track` from `startBeat`, with only its `take` (take.extract): that
 // itself goes into the first item, or the only one, and copies of it into those behind.
 Result<std::vector<ItemOfClip>> moveTakeToTimeline(model::EditTxn& t, const model::Session& s,
                                                    model::Id clip, model::Id take, model::Id track,
-                                                   double startBeat, const std::string& path);
+                                                   double startBeat, const std::string& path,
+                                                   const model::ScaleOf& scaleOf);
 
 }  // namespace supple::engine

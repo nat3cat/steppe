@@ -242,7 +242,8 @@ class SceneLayer {
     Status layClip(const Placement& p, Id id, Segment& out) {
         const std::string path = p.path + "/scene";
         const model::Clip& clip = *s_.clips.find(id);
-        auto items = layClipOnTimeline(txn_, s_, id, clip.track, out.start, out.end, pooled_, path);
+        auto items = layClipOnTimeline(txn_, s_, id, clip.track, out.start, out.end, pooled_, path,
+                                       scalesOf(app(ctx_), s_));
         if (!items) return std::move(items).error();
         std::set<std::string> given;  // one note of a kind, however many items the passes are
         for (const ItemOfClip& item : *items) {

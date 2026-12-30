@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // Clips whose loop repeats a part of their content, on the timeline: an item for each pass, with
 // which they sound as they did when they were launched.
+#include <supple/host/app_paths.h>
 #include <supple/test/result.h>
 
 #include "launcher/clip_player_support.h"
@@ -162,6 +163,58 @@ TEST_CASE("a pass that begins or ends inside a segment of an envelope plays its 
                 compare(played, 0, w.p.render(4, {}), kFrom, end, shape == "slow" ? 3e-4 : 1e-6);
             CHECK_MESSAGE(first < 0, "from frame " << first << ", at most " << worst);
         }
+}
+
+TEST_CASE("a sweep of an effect that is cut keeps its course between an item and a clip") {
+    const auto stock = host::stockPluginDir();
+    if (!stock || !fs::exists(*stock / "Silt.clap")) {
+        MESSAGE("partial build without Silt.clap");
+        return;
+    }
+    // Two decades in four bars, even in octaves as the pivot is.
+    const auto sweep = [](double beat) { return 50 * std::pow(100., beat / 16); };
+    Project p(std::vector<fs::path>{*stock});
+    p.run("item.add", R"({"track": "tr_1", "position": 4,
+                          "notation": "voice bass; 1: C3:w | D3:w"})");
+    const auto lane = [&](const std::string& take) {
+        const model::Session& s = p.app->head();
+        const auto& chain = s.takes.find(id(take.c_str()))->chain;
+        std::vector<model::EnvPoint> points;
+        for (const auto& e : s.envelopes)
+            if (!chain.empty() && e.value->target.object == chain.front()) points = e.value->points;
+        return points;
+    };
+    const std::string fx =
+        p.run("fx.add", R"({"take": "tk_1", "plugin": "com.suppleaudio.silt"})")["fx"].asString();
+    auto env = j(R"({"param": "pivot", "points": [{"beat": 0, "value": 50},
+                                                  {"beat": 16, "value": 5000}]})");
+    env["fx"] = fx;
+    p.runArgs("env.add", env);
+
+    // The item begins a bar into the sweep.
+    const auto clip =
+        p.run("clip.add", R"({"track": "tr_1", "scene": "sc_1", "item": "it_1"})")["clip"]
+            .asString();
+    const auto cut = lane(takeOf(p, clip.c_str()));
+    REQUIRE(cut.size() == 2);
+    CHECK(cut[0].pos == 0);
+    CHECK(cut[0].value == doctest::Approx(sweep(4)));
+    CHECK(cut[1].pos == doctest::Approx(12));
+    CHECK(cut[1].value == doctest::Approx(5000));
+
+    // The clip ends two bars before the sweep does.
+    p.runArgs("clip.set", json::Value::object({{"clip", clip}, {"length", 4}}));
+    p.runArgs("item.add",
+              json::Value::object({{"track", "tr_1"}, {"clip", clip}, {"position", 32}}));
+    const model::Session& s = p.app->head();
+    const auto last = std::ranges::max_element(
+        s.items, {}, [&](const auto& item) { return model::itemSpan(s, *item.value).startSec; });
+    const auto laid = lane((*last).value->activeTake->str());
+    REQUIRE(laid.size() >= 2);
+    CHECK(laid[0].pos == doctest::Approx(32));
+    CHECK(laid[0].value == doctest::Approx(sweep(4)));
+    CHECK(laid[1].pos == doctest::Approx(36));
+    CHECK(laid[1].value == doctest::Approx(sweep(8)));
 }
 
 TEST_CASE("a loop that would make more items than there may be is refused") {

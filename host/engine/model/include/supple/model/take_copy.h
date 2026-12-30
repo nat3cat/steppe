@@ -4,6 +4,7 @@
 // copying a take with what it owns: its FX, and the envelopes and routes of both.
 #pragma once
 
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -19,7 +20,10 @@ namespace supple::model {
 // after the envelopes, in the originals' id order, and noted on the
 // transaction (EditTxn::copiedRoute) for settleCopiedRoutes. The copy has no
 // warp peers yet (EditTxn::copiedPeer).
-Result<Id> copyTake(const Session& source, EditTxn& txn, Id original, Take copy, double shift = 0);
+// `convert`, when given, rewrites the copy of each envelope; it is told what the original is of.
+using EnvelopeConversion = std::function<void(const EnvTarget& original, Envelope& copy)>;
+Result<Id> copyTake(const Session& source, EditTxn& txn, Id original, Take copy, double shift = 0,
+                    const EnvelopeConversion& convert = {});
 // Copies the envelopes of `source` on the objects that are keys of `copies`, each with its
 // automation items, onto the object's copy, the value. For objects whose positions are the song's.
 void copyEnvelopesInto(const Session& source, EditTxn& txn, const std::map<Id, Id>& copies);

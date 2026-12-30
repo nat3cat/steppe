@@ -70,12 +70,12 @@ struct Project {
     engine_fixture::EngineRegistry registry;
     std::unique_ptr<cmd::Dispatcher> bus;
 
-    Project() {
+    explicit Project(std::vector<fs::path> plugins = {FIXTURE_CLAP_PATH}) {
         fs::remove_all(root);
         fs::create_directories(root);
         AppOptions options;
         options.workdir = root;
-        options.pluginPath = {FIXTURE_CLAP_PATH};
+        options.pluginPath = std::move(plugins);
         app = engine_fixture::createApp(options, model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
         run("track.add", R"({"name": "Bass"})");

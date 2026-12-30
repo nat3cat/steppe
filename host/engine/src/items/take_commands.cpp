@@ -549,7 +549,8 @@ Result<ItemResult> extractFromClip(EngineApp& app, const model::Session& s,
     if (!track) return std::move(track).error();
     SUPPLE_TRY(model::checkedBeat(s, *a.position, "/position"));
     model::EditTxn& t = app.txn();
-    auto laid = moveTakeToTimeline(t, s, clipId, take, *track, *a.position, "/take");
+    auto laid =
+        moveTakeToTimeline(t, s, clipId, take, *track, *a.position, "/take", scalesOf(app, s));
     if (!laid) return std::move(laid).error();
     // The take gets the clip's context in its own beats and the clip's follow, as when a clip
     // is laid; a clip with none leaves the take's as they are.

@@ -113,51 +113,49 @@ std::int64_t playsOutBefore(const model::Session& s, const model::Clip& clip,
     return fade + std::max<std::int64_t>(1, hears.value_or(0)) + (rated ? detail::kTapeReach : 0);
 }
 
-FxEnvelopeMap fxEnvelopesToClip(const model::Session& s, model::ClipKind kind, double startBeat,
-                                double startSec) {
-    const auto map = s.timeMap;
-    return [map, kind, startBeat, startSec](model::Envelope& env) {
-        const bool time = env.timebase == model::Timebase::Time;
-        for (auto& p : env.points)
-            p.pos = kind == model::ClipKind::Midi
-                        ? (time ? map->beatAt(p.pos) : p.pos) - startBeat
-                        : (time ? p.pos : map->secondsAt(p.pos)) - startSec;
-        env.timebase =
-            kind == model::ClipKind::Midi ? model::Timebase::Beats : model::Timebase::Time;
-        model::startAtZero(env.points);
-    };
-}
-
 namespace {
 // What the curve of a clip plays from one place to another. Between two points it moves evenly in
 // the clip's own unit.
 std::vector<model::EnvPoint> pieceOf(const std::vector<model::EnvPoint>& points,
-                                     const time::TimeMap& map, double from, double to) {
-    return model::EnvCurve(points, map, model::Timebase::Time).piece(from, to);
+                                     const time::TimeMap& map, const model::EvenScale& scale,
+                                     double from, double to) {
+    return model::EnvCurve(points, map, model::Timebase::Time, scale).piece(from, to);
 }
 
-// Points from 0 on, as model::startAtZero makes them, but a segment that 0 cuts keeps its course.
-void cutAtZero(std::vector<model::EnvPoint>& points, const time::TimeMap& map) {
+// Points from `from` on, as model::startAtZero makes them, but a segment that it cuts keeps its
+// course.
+void cutFrom(std::vector<model::EnvPoint>& points, const time::TimeMap& map,
+             model::Timebase timebase, const model::EvenScale& scale, double from) {
     const auto after =
-        std::ranges::find_if(points, [](const model::EnvPoint& p) { return p.pos > 0; });
-    if (after == points.end() || after == points.begin()) return model::startAtZero(points);
-    std::vector<model::EnvPoint> out = pieceOf(points, map, 0, after->pos);
-    out.pop_back();
-    out.insert(out.end(), after, points.end());
+        std::ranges::find_if(points, [&](const model::EnvPoint& p) { return p.pos > from; });
+    if (after == points.begin()) return;
+    std::vector<model::EnvPoint> out;
+    if (after == points.end()) {
+        out = {points.back()};
+        out.front().pos = from;
+    } else {
+        out = model::EnvCurve(points, map, timebase, scale).piece(from, after->pos);
+        out.pop_back();
+        out.insert(out.end(), after, points.end());
+    }
     points = std::move(out);
+}
+
+model::EvenScale scaleFor(const model::ScaleOf& scaleOf, const model::EnvTarget& target) {
+    return scaleOf ? scaleOf(target) : model::EvenScale{};
 }
 
 // The points of the passes up to `reach`, in clip time from the first one's start. A span that ends
 // on a boundary takes the next pass's start too: its FX hears what follows within its latency, as
 // the clip did.
-void repeatPasses(std::vector<model::EnvPoint>& points, const time::TimeMap& map, double period,
-                  double reach) {
+void repeatPasses(std::vector<model::EnvPoint>& points, const time::TimeMap& map,
+                  const model::EvenScale& scale, double period, double reach) {
     const double tolerance = 1e-9 * std::max(1.0, period);
     if (period <= 0 || points.empty() || reach < period - tolerance) return;
-    cutAtZero(points, map);
+    cutFrom(points, map, model::Timebase::Time, scale, 0);
     // Before the first point there is its value, which only a later pass has to go back to.
     const bool waits = points.front().pos > 0;
-    const std::vector<model::EnvPoint> whole = pieceOf(points, map, 0, period);
+    const std::vector<model::EnvPoint> whole = pieceOf(points, map, scale, 0, period);
     if (waits) points.insert(points.begin(), {0, points.front().value});
     std::vector<model::EnvPoint> out;
     for (int k = 0; k * period <= reach + tolerance; ++k) {
@@ -172,12 +170,36 @@ void repeatPasses(std::vector<model::EnvPoint>& points, const time::TimeMap& map
 }
 }  // namespace
 
-FxEnvelopeMap fxEnvelopesFromClip(const model::Session& s, model::ClipKind kind, double pos,
-                                  double phase, double period, double length) {
+FxEnvelopeMap fxEnvelopesToClip(const model::Session& s, const model::ScaleOf& scaleOf,
+                                model::ClipKind kind, double startBeat, double startSec) {
+    const auto map = s.timeMap;
+    return [map, scaleOf, kind, startBeat, startSec](const model::EnvTarget& target,
+                                                     model::Envelope& env) {
+        const bool time = env.timebase == model::Timebase::Time;
+        cutFrom(env.points, *map, env.timebase, scaleFor(scaleOf, target),
+                time ? startSec : startBeat);
+        for (auto& p : env.points)
+            p.pos = kind == model::ClipKind::Midi
+                        ? (time ? map->beatAt(p.pos) : p.pos) - startBeat
+                        : (time ? p.pos : map->secondsAt(p.pos)) - startSec;
+        env.timebase =
+            kind == model::ClipKind::Midi ? model::Timebase::Beats : model::Timebase::Time;
+        model::startAtZero(env.points);  // (what was rounded)
+    };
+}
+
+FxEnvelopeMap fxEnvelopesFromClip(const model::Session& s, const model::ScaleOf& scaleOf,
+                                  model::ClipKind kind, double pos, double phase, double period,
+                                  double length) {
     const auto map = s.timeMap;
     const double startSec = map->secondsAt(pos);
-    return [map, kind, pos, phase, period, length, startSec](model::Envelope& env) {
-        repeatPasses(env.points, *map, period, phase + length);
+    return [map, scaleOf, kind, pos, phase, period, length, startSec](
+               const model::EnvTarget& target, model::Envelope& env) {
+        const model::EvenScale scale = scaleFor(scaleOf, target);
+        repeatPasses(env.points, *map, scale, period, phase + length);
+        // Nothing is before the song's start.
+        const double begins = phase - (kind == model::ClipKind::Midi ? pos : startSec);
+        cutFrom(env.points, *map, model::Timebase::Time, scale, begins);
         for (auto& p : env.points)
             p.pos = kind == model::ClipKind::Midi ? pos + p.pos - phase
                                                   : map->beatAt(startSec + p.pos - phase);
@@ -190,10 +212,12 @@ FxEnvelopeMap takeEnvelopesFromClip(const model::Session& s, model::ClipKind kin
                                     double phase, double period, double length) {
     const auto map = s.timeMap;
     const double startSec = map->secondsAt(pos);
-    return [map, kind, pos, phase, period, length, startSec](model::Envelope& env) {
-        repeatPasses(env.points, *map, period, phase + length);
+    return [map, kind, pos, phase, period, length, startSec](const model::EnvTarget&,
+                                                             model::Envelope& env) {
+        repeatPasses(env.points, *map, {}, period, phase + length);
         for (auto& p : env.points) p.pos -= phase;
-        cutAtZero(env.points, *map);  // before the tempo map bends the unit
+        // Before the tempo map bends the unit.
+        cutFrom(env.points, *map, model::Timebase::Time, {}, 0);
         if (kind == model::ClipKind::Audio)
             for (auto& p : env.points) p.pos = map->beatAt(startSec + p.pos) - pos;
     };
@@ -206,7 +230,8 @@ void convertTakeFxEnvelopes(model::EditTxn& t, const model::Session& s, Id take,
     for (const auto& e : s.envelopes)
         if (std::find(tk->chain.begin(), tk->chain.end(), e.value->target.object) !=
             tk->chain.end())
-            t.modify<model::Envelope>(e.id, [&](model::Envelope& env) { map(env); });
+            t.modify<model::Envelope>(e.id,
+                                      [&](model::Envelope& env) { map(e.value->target, env); });
 }
 
 Result<std::vector<Id>> copyTakesFor(model::EditTxn& t, const model::Session& s,
@@ -245,18 +270,17 @@ Result<std::vector<Id>> copyTakesFor(model::EditTxn& t, const model::Session& s,
         } else {
             unpoolCopiedSource(copy, s, t);
         }
-        auto fresh = copyTake(s, t, old, std::move(copy));
+        auto fresh = copyTake(s, t, old, std::move(copy), 0,
+                              [&](const model::EnvTarget& target, model::Envelope& env) {
+                                  if (target.object != old) {
+                                      if (fxEnvelope) fxEnvelope(target, env);
+                                  } else if (takeEnvelope) {
+                                      takeEnvelope(target, env);
+                                  } else if (envelopePos) {
+                                      for (auto& p : env.points) p.pos = envelopePos(p.pos);
+                                  }
+                              });
         if (!fresh) return std::move(fresh).error();
-        if (takeEnvelope) {
-            const model::Session now = t.preview();
-            for (const auto& e : now.envelopes)
-                if (e.value->target.object == *fresh)
-                    t.modify<model::Envelope>(e.id,
-                                              [&](model::Envelope& env) { takeEnvelope(env); });
-        } else if (envelopePos) {
-            convertTakeEnvelopes(t, t.preview(), *fresh, envelopePos);
-        }
-        if (fxEnvelope) convertTakeFxEnvelopes(t, t.preview(), *fresh, fxEnvelope);
         out.push_back(*fresh);
     }
     return out;
@@ -264,7 +288,7 @@ Result<std::vector<Id>> copyTakesFor(model::EditTxn& t, const model::Session& s,
 
 Result<ClipItem> itemFromClip(const model::Session& s, const model::Clip& clip,
                               const model::Take& take, Id track, double pos,
-                              const std::string& path) {
+                              const std::string& path, const model::ScaleOf& scaleOf) {
     ClipItem out;
     model::Item& item = out.item;
     item.track = track;
@@ -289,7 +313,7 @@ Result<ClipItem> itemFromClip(const model::Session& s, const model::Clip& clip,
         SUPPLE_TRY(model::checkedBeat(s, pos + clip.length, path));
         model::placeItem(s, item, pos, clip.length);  // in the track's timebase
     }
-    out.fxEnvelope = fxEnvelopesFromClip(s, clip.kind, pos);
+    out.fxEnvelope = fxEnvelopesFromClip(s, scaleOf, clip.kind, pos);
     return out;
 }
 
@@ -343,7 +367,8 @@ void convertTakeEnvelopes(model::EditTxn& t, const model::Session& s, Id take,
 }
 
 Result<model::Clip> clipFromItem(model::EditTxn& t, const model::Session& s, Id itemId, bool pooled,
-                                 const std::string& path, bool* truncated) {
+                                 const std::string& path, const model::ScaleOf& scaleOf,
+                                 bool* truncated) {
     const model::Item& it = *s.items.find(itemId);
     model::Clip clip;
     std::optional<model::ClipKind> kind;
@@ -368,8 +393,9 @@ Result<model::Clip> clipFromItem(model::EditTxn& t, const model::Session& s, Id 
             return map->secondsAt(span.startBeat + beats) - span.startSec;
         };
     }
-    auto copied = copyTakesFor(t, s, it.takes, pooled, envelopePos, path,
-                               fxEnvelopesToClip(s, clip.kind, span.startBeat, span.startSec));
+    auto copied =
+        copyTakesFor(t, s, it.takes, pooled, envelopePos, path,
+                     fxEnvelopesToClip(s, scaleOf, clip.kind, span.startBeat, span.startSec));
     if (!copied) return std::move(copied).error();
     clip.takes = *copied;
     // A clip's takes hold none of the four context members: the clip's context and follow are the
@@ -439,7 +465,7 @@ class PeriodLayer {
     // first item itself; the others get copies.
     PeriodLayer(model::EditTxn& t, const model::Session& s, Id clipId, const model::Take& active,
                 Id track, double startBeat, double span, bool pooled, std::optional<Id> moved,
-                const std::string& path)
+                const std::string& path, const model::ScaleOf& scaleOf)
         : t_(t),
           s_(s),
           clipId_(clipId),
@@ -452,6 +478,7 @@ class PeriodLayer {
           pooled_(pooled),
           moved_(moved),
           path_(path),
+          scaleOf_(scaleOf),
           passes_(clipPasses(model::clipWindow(s, clip_, active))) {}
 
     // `length` of one period from `offset` into the span, in the clip's unit: an item for each pass
@@ -476,7 +503,7 @@ class PeriodLayer {
         const auto& map = s_.timeMap;
         const bool audio = clip_.kind == model::ClipKind::Audio;
         const double beat = audio ? map->beatAt(startSec_ + offset) : startBeat_ + offset;
-        auto shaped = itemFromClip(s_, clip_, active_, track_, beat, path_);
+        auto shaped = itemFromClip(s_, clip_, active_, track_, beat, path_, scaleOf_);
         if (!shaped) return std::move(shaped).error();
         model::Item item = std::move(shaped->item);
         const bool loops = length > clip_.length + tolerance_;
@@ -505,7 +532,7 @@ class PeriodLayer {
             const bool part = loops || pass.at > 0;
             auto copied = copyTakesFor(
                 t_, s_, takes, pooled_, shaped->envelopePos, path_,
-                fxEnvelopesFromClip(s_, clip_.kind, beat, pass.at, clip_.length, length),
+                fxEnvelopesFromClip(s_, scaleOf_, clip_.kind, beat, pass.at, clip_.length, length),
                 part ? takeEnvelopesFromClip(s_, clip_.kind, beat, pass.at, clip_.length, length)
                      : FxEnvelopeMap{});
             if (!copied) return std::move(copied).error();
@@ -550,6 +577,7 @@ class PeriodLayer {
     const bool pooled_;
     const std::optional<Id> moved_;
     const std::string& path_;
+    const model::ScaleOf& scaleOf_;
     const std::vector<ClipPass> passes_;
     std::vector<ItemOfClip> laid_;
 };
@@ -558,10 +586,11 @@ class PeriodLayer {
 
 Result<std::vector<ItemOfClip>> moveTakeToTimeline(model::EditTxn& t, const model::Session& s,
                                                    Id clipId, Id take, Id track, double startBeat,
-                                                   const std::string& path) {
+                                                   const std::string& path,
+                                                   const model::ScaleOf& scaleOf) {
     const double length = s.clips.find(clipId)->length;
     PeriodLayer layer(t, s, clipId, *s.takes.find(take), track, startBeat, length, false, take,
-                      path);
+                      path, scaleOf);
     SUPPLE_TRY(layer.period(0, length));
     return layer.take();
 }
@@ -569,7 +598,8 @@ Result<std::vector<ItemOfClip>> moveTakeToTimeline(model::EditTxn& t, const mode
 Result<std::vector<ItemOfClip>> layClipOnTimeline(model::EditTxn& t, const model::Session& s,
                                                   Id clipId, Id track, double startBeat,
                                                   double endBeat, bool pooled,
-                                                  const std::string& path) {
+                                                  const std::string& path,
+                                                  const model::ScaleOf& scaleOf) {
     const model::Clip& clip = *s.clips.find(clipId);
     const std::string name = "a clip of " + s.tracks.find(clip.track)->name;
     if (clip.takes.empty() || !clip.activeTake)
@@ -596,7 +626,7 @@ Result<std::vector<ItemOfClip>> layClipOnTimeline(model::EditTxn& t, const model
         return playsOut ? clip.length : length;
     };
 
-    PeriodLayer layer(t, s, clipId, *active, track, startBeat, span, pooled, {}, path);
+    PeriodLayer layer(t, s, clipId, *active, track, startBeat, span, pooled, {}, path, scaleOf);
     if (clip.mode != model::ClipMode::Loop || clip.length >= span - tolerance) {
         SUPPLE_TRY(layer.period(0, played(std::min(clip.length, span))));
         return layer.take();

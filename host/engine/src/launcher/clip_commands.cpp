@@ -317,7 +317,8 @@ class ClipAdder {
         auto id = existing<model::Item>(s_, *args_.item, "/item");
         if (!id) return std::move(id).error();
         bool truncated = false;
-        auto made = clipFromItem(txn_, s_, *id, args_.pooled, "/item", &truncated);
+        auto made =
+            clipFromItem(txn_, s_, *id, args_.pooled, "/item", scalesOf(app_, s_), &truncated);
         if (!made) return std::move(made).error();
         if (truncated)
             ctx_.warn("clip.context_dropped",

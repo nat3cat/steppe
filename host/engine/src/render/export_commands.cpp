@@ -392,7 +392,7 @@ Result<ExportResult> itemExport(const ExportArgs& a, cmd::Context& ctx) {
         if (!take || !take->source)
             return Error("item.export_empty", a.item + " has no material to export", "/item",
                          "pick a take with material (take.activate) or write into the clip");
-        auto shaped = itemFromClip(s, *clip, *take, clip->track, 0, "/item");
+        auto shaped = itemFromClip(s, *clip, *take, clip->track, 0, "/item", {});
         if (!shaped) return std::move(shaped).error();
         const auto passes = clipPasses(model::clipWindow(s, *clip, *take));
         const double lasts = passes.back().at + passes.back().length;

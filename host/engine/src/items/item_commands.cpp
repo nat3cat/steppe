@@ -113,7 +113,8 @@ Result<ItemAddResult> addItemFromClip(Context& ctx, const model::Session& s, mod
     const double end = clip.kind == model::ClipKind::Audio
                            ? s.timeMap->beatAt(s.timeMap->secondsAt(pos) + clip.length)
                            : pos + clip.length;
-    auto laid = layClipOnTimeline(t, s, *id, track, pos, end, false, "/clip");
+    auto laid =
+        layClipOnTimeline(t, s, *id, track, pos, end, false, "/clip", scalesOf(app(ctx), s));
     if (!laid) return std::move(laid).error();
     // The laid takes carry the clip's context and follow: the notes sound as the key (or chords)
     // under the item says when asked to; otherwise as written, and context.mismatch says when the

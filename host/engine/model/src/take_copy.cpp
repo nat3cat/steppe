@@ -37,7 +37,8 @@ void unpoolCopiedSource(Take& take, const Session& s, EditTxn& txn) {
     if (source && !source->pooled) take.source = txn.create(*source, copyOf(s, txn, *take.source));
 }
 
-Result<Id> copyTake(const Session& source, EditTxn& txn, Id original, Take copy, double shift) {
+Result<Id> copyTake(const Session& source, EditTxn& txn, Id original, Take copy, double shift,
+                    const EnvelopeConversion& convert) {
     std::map<Id, Id> ids;
     copy.chain.clear();
     copy.warpPeers.clear();
@@ -72,6 +73,7 @@ Result<Id> copyTake(const Session& source, EditTxn& txn, Id original, Take copy,
         const bool relative = to->first == original;
         if (relative)
             for (EnvPoint& point : env.points) point.pos -= shift;
+        if (convert) convert(e.value->target, env);
         const auto lane = txn.create(std::move(env), copyOf(source, txn, e.id));
         for (const auto& ai : source.autoItems)
             if (ai.value->envelope == e.id) {

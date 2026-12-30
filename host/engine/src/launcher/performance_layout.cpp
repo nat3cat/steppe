@@ -704,7 +704,8 @@ class ClipLayer {
     };
 
     Result<Piece> piece(const model::Session& now, double position) const {
-        auto shaped = itemFromClip(now, clip_, take_, in_.track, position, path_);
+        auto shaped =
+            itemFromClip(now, clip_, take_, in_.track, position, path_, scalesOf(app_, now));
         if (!shaped) return std::move(shaped).error();
         Piece p{std::move(shaped->item),
                 position,
@@ -937,7 +938,8 @@ class ClipLayer {
             (p.item.loop && p.phase + p.span > period + tolerance) || p.phase > tolerance;
         auto copied = copyTakesFor(
             app_.txn(), now, clip_.takes, in_.pooled, p.envelopePos, path_,
-            fxEnvelopesFromClip(now, clip_.kind, p.position, p.phase, period, p.span),
+            fxEnvelopesFromClip(now, scalesOf(app_, now), clip_.kind, p.position, p.phase, period,
+                                p.span),
             passes ? takeEnvelopesFromClip(now, clip_.kind, p.position, p.phase, period, p.span)
                    : FxEnvelopeMap{});
         if (!copied) return std::move(copied).error();

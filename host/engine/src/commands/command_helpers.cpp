@@ -373,8 +373,11 @@ void carryTakeLanes(EngineApp& app, const model::Session& from, const model::Ite
                            ? model::Timebase::Beats
                            : model::Timebase::Time;
     model::moveTakeLanes(app.txn(), s, takes, model::itemSpan(from, item).startBeat, to, keeps,
-                         *from.timeMap,
-                         [&](const model::EnvTarget& target) { return app.evenScale(s, target); });
+                         *from.timeMap, scalesOf(app, s));
+}
+
+model::ScaleOf scalesOf(EngineApp& app, const model::Session& s) {
+    return [&app, &s](const model::EnvTarget& target) { return app.evenScale(s, target); };
 }
 
 model::Track newStrip(EngineApp& app, model::StripType type) {

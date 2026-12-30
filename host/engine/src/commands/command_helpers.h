@@ -10,6 +10,7 @@
 
 #include "commands/command_validation.h"
 #include "supple/engine/app.h"
+#include "supple/model/automation_move.h"
 #include "supple/model/session_edits.h"
 #include "supple/notation/notation.h"
 
@@ -157,6 +158,9 @@ void carryTakeLanes(EngineApp& app, const model::Session& from, const model::Ite
 // a channel with the user's default monitoring, a channel or buss in the palette
 // colour the fewest tracks have. model::addTrack adds it, and names it if need be.
 model::Track newStrip(EngineApp& app, model::StripType type = model::StripType::Channel);
+
+// Where the parameters of the plug-ins in `s` move evenly.
+model::ScaleOf scalesOf(EngineApp& app, const model::Session& s);
 
 struct IdResult {
     std::string id;

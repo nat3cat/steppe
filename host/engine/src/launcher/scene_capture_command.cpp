@@ -43,8 +43,8 @@ Result<model::Clip> captureItem(Context& ctx, const SectionItems& section, const
                                 bool pooled) {
     const model::Session& s = section.pieces();
     bool cut = false;
-    auto clip =
-        clipFromItem(app(ctx).txn(), s, piece.item, pooled && !piece.written, "/region", &cut);
+    auto clip = clipFromItem(app(ctx).txn(), s, piece.item, pooled && !piece.written, "/region",
+                             scalesOf(app(ctx), s), &cut);
     if (!clip) return clip;
     if (cut)
         ctx.warn("clip.context_dropped",

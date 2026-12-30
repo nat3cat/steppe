@@ -132,10 +132,6 @@ schema::Schema<EnvPieces> piecesSchema() {
         .build();
 }
 
-model::ScaleOf scalesOf(EngineApp& app, const model::Session& s) {
-    return [&app, &s](const model::EnvTarget& target) { return app.evenScale(s, target); };
-}
-
 model::AutomationMove moveIn(EngineApp& app, const model::Session& s) {
     return {s, scalesOf(app, s),
             [&app, &s](const model::EnvTarget& target) { return app.controlValue(s, target); }};
