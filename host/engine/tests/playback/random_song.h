@@ -91,6 +91,7 @@ struct Song {
     std::map<std::string, std::string> refused;  // a command and why, for the generator's sake
     std::size_t done = 0;                        // rows
     bool rings = false;  // an effect's own memory: its last bits are of all it heard
+    bool runs = false;   // an effect that keeps time by itself: it knows how long it has played
     bool noise = false;  // a file in which every frame is another
 };
 

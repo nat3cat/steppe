@@ -506,7 +506,8 @@ Failure Player::loops() const {
         // A track that waits for others begins as much earlier in the song, and so does what an
         // effect of it still rings with, or the filters of one that runs faster.
         // What modulates is read at every 32nd frame, which are others then, and may jump there.
-        if (song.rings || otherwise(session) || !session.modulations.empty()) return {};
+        if (song.rings || song.runs || otherwise(session) || !session.modulations.empty())
+            return {};
         const bool faster = runsFaster(session);
         const auto early = render(punctual(session), in, 72000, 512);
         if (!early) return {"render", "in a loop: " + early.error().message};
@@ -538,7 +539,7 @@ Failure Player::check() const {
                                       std::to_string(size) + ": " + why};
         }
         // What was struck before is over a while after a start in the middle; a rack begins there.
-        if (song.heads[head].racks.empty() && !rated(song.heads[head])) {
+        if (song.heads[head].racks.empty() && !rated(song.heads[head]) && !song.runs) {
             const Stretch middle{.song = 0.75};
             const std::int64_t from = 36000, warm = kSettles + kLatency;
             const auto part = render(song.heads[head], middle, 96000 - from, 512);
@@ -589,7 +590,7 @@ Failure Player::check() const {
                    << ", after action " << stretch.action << ", head " << stretch.head
                    << ", song at " << stretch.song * kRate;
                 if (played(stretch.from - kLatency, stretch.to)) continue;
-                if (!startsAlike(stretch)) continue;
+                if (!startsAlike(stretch) || (stretch.warm && song.runs)) continue;
                 if (stretch.silent) {
                     double peak = 0;
                     for (const auto& c : heard.back().out)
@@ -658,7 +659,7 @@ std::vector<std::pair<const void*, double>> gains(const model::Session& session)
 // What an edit changes fades: a step is one that the song itself has there, before the edit or
 // after it, or a fade's. The files are slow waves, and a fade is no shorter than 3 ms.
 Failure Player::steps(const How& how, const Heard& heard) const {
-    if (song.noise || song.rings) return {};
+    if (song.noise || song.rings || song.runs) return {};
     std::int64_t near = 400;  // by how much a latency may move what is heard
     for (const Stretch& played : heard.songs) near = std::max(near, played.late + 400);
     // The song glides to another playrate, and until it is there no render is at the same place.

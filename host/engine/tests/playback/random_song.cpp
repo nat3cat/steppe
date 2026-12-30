@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "playback/random_song.h"
 
+#include <clap/clap.h>
 #include <supple/audio/audio_file.h>
 
 #include <algorithm>
@@ -264,6 +265,7 @@ Song Stage::build(const Rows& rows) {
             ++song.done;
             const auto text = json::writeCompact(row.args);
             song.rings |= row.name == "edge" && text.find("[21,") != text.npos;
+            song.runs |= row.name == "edge" && text.find("[26,") != text.npos;
             song.noise |= text.find("@wave3") != text.npos;
             if (!begun || app_->head().version == before) continue;
             song.heads.push_back(app_->head());
@@ -414,7 +416,7 @@ void Writer::audioItem(const std::string& track) {
 
 void Writer::effect(const char* on, const std::string& owner) {
     auto args = json::Value::object({{on, owner}});
-    const auto kind = r.pick(style.resting ? 6 : 4);
+    const auto kind = r.pick(style.resting ? 7 : 4);
     if (kind == 3 && style.keyed && on == std::string_view("track")) {
         args["plugin"] = "com.suppleaudio.test.keymix";
         const auto fx = add("f", "fx.add", args) + ".fx";
@@ -443,6 +445,8 @@ void Writer::effect(const char* on, const std::string& owner) {
     if (kind <= 3) {
         const auto latency = r.one(2) ? r.from(1, 40) : r.from(1, 1500);
         state.asArray() = {49, latency % 256, latency / 256, 0};
+    } else if (kind == 6) {
+        state.asArray() = {26, CLAP_PROCESS_CONTINUE, 0, 0};
     } else {
         // What it plays while it rests is what it would play if it didn't.
         state.asArray() = {21, r.from(0, 255), r.from(0, 3), 0};
