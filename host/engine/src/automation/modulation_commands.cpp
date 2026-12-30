@@ -489,10 +489,11 @@ Result<ModList> modulationList(const ModListArgs& a, Context& ctx) {
     }
     InertTargets inert(app, s);
     ModList out;
+    model::ModulationNodes nodes(s);
     for (const auto& e : s.modulations) {
         const model::Modulation& m = *e.value;
         const model::RackModule* module = s.modules.find(m.source.module);
-        if (track && model::modulationTargetNode(s, m.target) != track) continue;
+        if (track && nodes.of(m.target) != track) continue;
         if (fx && m.target.object != *fx) continue;
         if (rack && (!module || module->rack != *rack)) continue;
         ModEntry row;
@@ -597,9 +598,10 @@ Result<ModTelemetry> modulationTelemetry(const ModTelemetryArgs& a, Context& ctx
     }
     const auto live = app.modulationOffsets();
     ModTelemetry out;
+    model::ModulationNodes nodes(s);
     for (const auto& e : s.modulations) {
         const model::Modulation& m = *e.value;
-        if (track && model::modulationTargetNode(s, m.target) != track) continue;
+        if (track && nodes.of(m.target) != track) continue;
         ModReading row;
         row.modulation = e.id.str();
         if (const auto it = live.find(e.id); it != live.end()) row.offset = it->second;

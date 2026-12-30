@@ -70,9 +70,10 @@ Result<std::vector<Id>> topoOrder(const Session& s) {
                 link(*from, s.modules.find(module)->rack);
     }
     // Modulation routes (ADR-0096): the source rack before the target's node.
+    model::ModulationNodes nodes(s);
     for (const auto& e : s.modulations) {
         const model::RackModule* m = s.modules.find(e.value->source.module);
-        const auto to = model::modulationTargetNode(s, e.value->target);
+        const auto to = nodes.of(e.value->target);
         if (m && to) link(m->rack, *to);
     }
     std::set<Id> ready;
@@ -556,10 +557,11 @@ void compileEdges(Plan& p, const Session& s, const std::map<Id, std::size_t>& in
 // Modulation routes, in route id order. Every route is an edge, enabled or
 // not.
 void compileModulations(Plan& p, const Session& s, const std::map<Id, std::size_t>& index) {
+    model::ModulationNodes nodes(s);
     for (const auto& e : s.modulations) {
         const model::Modulation& m = *e.value;
         const model::RackModule* module = s.modules.find(m.source.module);
-        const auto target = model::modulationTargetNode(s, m.target);
+        const auto target = nodes.of(m.target);
         if (!module || !target || !index.count(module->rack) || !index.count(*target)) continue;
         ModEdge me;
         me.route = e.id;

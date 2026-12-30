@@ -233,7 +233,7 @@ class SessionText {
         std::string out;
         for (const auto& e : s_.modulations) {
             const model::Modulation& m = *e.value;
-            if (model::modulationTargetNode(s_, m.target) != track) continue;
+            if (nodes_.of(m.target) != track) continue;
             out += " " + e.id.str() + " " + m.source.module.str() + "." + m.source.input + "→" +
                    m.target.object.str() + " " + m.target.param + text(" %+g", m.depth) +
                    (m.enabled ? "" : " (off)");
@@ -397,6 +397,7 @@ class SessionText {
     }
 
     const model::Session& s_;
+    mutable model::ModulationNodes nodes_{s_};
     std::string out_;
 };
 
