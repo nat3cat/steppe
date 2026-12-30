@@ -243,6 +243,7 @@ class Engine::Impl::RenderLoop {
     }
     bool awaitRoom();
     bool heldForLaunch();
+    bool heldByLive();
     void render();
     // What the plan has played, `n` frames, into the chunks of this block from frame `at` on, and
     // then those chunks to the callback.
@@ -276,6 +277,7 @@ class Engine::Impl::RenderLoop {
     Clock::time_point idleNext_ = Clock::now();
     Clock::time_point idleLast_ = idleNext_ - std::chrono::milliseconds(1);
     bool idleWork_ = false;
+    std::optional<Clock::time_point> liveUntil_;  // heldByLive's patience
 };
 
 void Engine::Impl::rendererLoop(std::uint64_t firstEpoch) { RenderLoop(*this, firstEpoch).run(); }
@@ -335,7 +337,7 @@ void Engine::Impl::RenderLoop::pass() {
     if (held) rendered.holdSeen_.store(true, std::memory_order_release);
     idleWork_ = !rx_.playing_ && rx_.plan_ && !held && !rx_.plan_->rendererNodes.empty();
     if (idleWork_) runStopped();
-    if (!awaitRoom() || heldForLaunch()) return;
+    if (!awaitRoom() || heldForLaunch() || heldByLive()) return;
     if (const auto& hook = e_.shared_.testHooks.rendererUnheld; hook.call) hook.call(hook.context);
     render();
 }
@@ -577,6 +579,30 @@ bool Engine::Impl::RenderLoop::heldForLaunch() {
     }
     (void)launch.heldForAgain(*rx_.plan_, seen_, end, true);
     return false;
+}
+
+// An edit beside a start gives the renderer what the live region has yet to let go of, in its next
+// cycle. The epoch waits for that: up to the horizon would be rendered without it meanwhile. (A
+// device that has stopped calling plays nothing, whatever is rendered. A manual one calls when its
+// owner says.)
+bool Engine::Impl::RenderLoop::heldByLive() {
+    auto& held = e_.shared_.rendered.rendererOwnerHeld_;
+    const void* const live = &e_.exec_[std::size_t(Executor::Live)].processing_;
+    const auto lives = [live](const auto* in) { return in->owner() == live; };
+    const auto cycles =
+        static_cast<std::int64_t>(e_.shared_.played.cycles_.load(std::memory_order_acquire));
+    const detail::Plan& p = *rx_.plan_;
+    const bool holds = rx_.stream_ == 0 && (std::ranges::any_of(p.rendererInstances, lives) ||
+                                            std::ranges::any_of(p.rendererModules, lives));
+    const auto now = Clock::now();
+    if (!holds)
+        liveUntil_.reset();
+    else if (!liveUntil_)
+        liveUntil_ = now + e_.rendererSafetyTimeout();
+    const bool waits = holds && (now < *liveUntil_ || !e_.start_.midiSource_->ownsThread());
+    held.store(waits ? cycles : -1, std::memory_order_release);
+    if (waits) await(std::chrono::milliseconds(1));
+    return waits;
 }
 
 void Engine::Impl::RenderLoop::render() {

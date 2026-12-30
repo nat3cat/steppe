@@ -852,6 +852,10 @@ struct Engine::Impl {
             // hold waits for, so the hold is no longer known until the
             // renderer looks again.
             std::atomic<std::uint64_t> rendererHeldEntered_{0};
+            // It begins an epoch, and the live region has still to let go of what it plays there:
+            // the device's cycles as it found that, -1 where it doesn't wait. (awaitRendered: as
+            // full, as long as there was none since.)
+            std::atomic<std::int64_t> rendererOwnerHeld_{-1};
             // Holding so (awaitRendered: as full), and the holds given up
             // because the callback had played all it had rendered.
             std::atomic<bool> rendererAgainHeld_{false};

@@ -374,6 +374,9 @@ bool Engine::Impl::awaitRendered(std::int64_t frames, double timeoutSeconds) {
             if (shared_.rendered.renderedStream_.load(std::memory_order_acquire) - played >= goal ||
                 ((armed || againHeld) && shared_.rendered.rendererHeldAtEvent_.load() ==
                                              shared_.rendered.rendererEvent_.load()) ||
+                shared_.rendered.rendererOwnerHeld_.load(std::memory_order_acquire) ==
+                    static_cast<std::int64_t>(
+                        shared_.played.cycles_.load(std::memory_order_acquire)) ||
                 (shared_.rendered.rendererLaunchHeld_.load(std::memory_order_acquire) &&
                  shared_.rendered.rendererHeldEntered_.load(std::memory_order_acquire) ==
                      shared_.launch.entered()))

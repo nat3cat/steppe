@@ -195,10 +195,11 @@ Heard Player::play(const How& how) const {
     const bool someoneLive = std::ranges::any_of(song.heads, live);
     // The renderer is as far ahead as it goes, so that every run takes a plan at the same frame of
     // both executors; and what the plug-ins ask for is done.
-    bool clocked = rated(song.heads[0]);  // then a plan waits for its place in the song
+    bool clocked = rated(song.heads[0]);  // then a plan waits for its place in the song that plays
+    bool playing = false;
     const auto settle = [&]() -> bool {
         for (int pass = 0; pass < 12; ++pass) {
-            if (!clocked && !engine.awaitPlan(60)) return false;
+            if ((!clocked || !playing) && !engine.awaitPlan(60)) return false;
             engine_fixture::settle(engine);
             const auto generation = engine.planGeneration();
             engine.service();
@@ -244,7 +245,7 @@ Heard Player::play(const How& how) const {
     if (auto loaded = engine.load(song.heads[0], song.dir); !loaded)
         return fail("load: " + loaded.error().message);
     if (!settle()) return fail("the renderer took no plan");
-    bool playing = false, untouched = false;
+    bool untouched = false;
     std::int64_t edited = -1;  // the cycle of the last edit
     double began = 0;          // where the epoch did, in seconds
     for (std::size_t i = 0; i <= song.actions.size(); ++i) {

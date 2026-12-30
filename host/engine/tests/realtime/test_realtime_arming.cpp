@@ -122,6 +122,44 @@ TEST_CASE("arming or monitoring mid-song keeps an instrument's held timeline not
 // inside the effect's delay line at the handoff, is heard as offline. Alone
 // the strip opens the live region; beside an armed track (`pads`) it joins
 // the region that exists (the live region's continuing adoption, adopt()).
+// The live region lets go of an instrument in its next cycle. The renderer, which could be far
+// ahead by then, waits for it where the song starts.
+TEST_CASE("a track that is disarmed just before a start is heard from the first frame" *
+          doctest::description("rt")) {
+    constexpr std::int64_t kFrames = 24000;
+    const auto session = [](bool armed) {
+        return heldNoteSession(armed, model::Monitor::On, "com.suppleaudio.test.sine");
+    };
+    auto pool = makePool();
+    const auto want =
+        renderOffline(session(false), pool, {.startSeconds = 0, .endSeconds = 0.5}).value();
+    for (const EngineOptions& options : kBothExecutors) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        auto rtPool = makePool();
+        MediaCache media;
+        DummyBackend backend(keyboard({}, kFrames + 4096));
+        Engine engine(rtPool, media, options);
+        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 256, .midiInputs = true})
+                    .ok());
+        REQUIRE(engine.load(session(true)));
+        REQUIRE(engine.awaitPlan());
+        backend.run(4);
+        REQUIRE(engine.load(session(false)));
+        REQUIRE(engine.awaitPlan());
+        engine.play();
+        while (engine.playedStream(engine.meterClock().epoch) == 0) {
+            REQUIRE(engine.awaitRendered(4096));
+            backend.run(1);
+        }
+        const auto from = static_cast<std::size_t>(backend.cycles() * 256 - 256);
+        runFrames(engine, backend, options, kFrames - 512, 256);
+        CHECK(engine.processErrors() == 0);
+        engine.stop();
+        CHECK(maxDiff(backend.capture().channels[0], from, want.audio.channels[0], kFrames - 512) ==
+              0.0);
+    }
+}
+
 TEST_CASE("arming or monitoring mid-song keeps an effect's tail" * doctest::description("rt")) {
     constexpr std::int64_t kEdit = 12800, kFrames = 64000;
     struct Change {

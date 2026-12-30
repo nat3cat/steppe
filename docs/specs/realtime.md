@@ -57,7 +57,8 @@ live part sums them where the node would have been.
 **One thread at a time owns a node and its plug-ins.** A plug-in's instance and a rack's modules carry a tag
 of their owner. An executor claims those that are free as it adopts a plan and releases those the new plan
 doesn't have. It never waits for one: a stage whose plug-in another executor still holds passes its input
-through, and a rack plays silence, until the next block's attempt.
+through, and a rack plays silence, until the next block's attempt. Only where the song starts does the renderer wait
+for the live region's next cycle to let go of what an edit has just given it: it would be 200 ms ahead by then.
 
 ### State has one owner
 
