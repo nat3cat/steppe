@@ -88,7 +88,9 @@ work changes no sample.
 Resampled twice it would have lost the upper half of its frequencies, and stretched twice its attacks. `MediaCache`
 prepares that audio beside the take's variant (`recordedSpeed`, `Clip::recorded`), and each device frame plays the
 nearest frame of it, so all of it is at most half a frame from its place. Where two items meet, the last frame of the
-one is held, or the first of the other, until the song has come to that place.
+one is held, or the first of the other, until the song has come to that place. If the file has another rate than the
+project, that audio is resampled, and has [seams](#stretch) of its own where a loop goes round and where it meets another
+item (`RecordedReading::seams`).
 
 This holds in the arrangement, for a take without a warp or a pitch shift that keeps its pitch if the project does, and
 while the rate rests there: not on its way, not with an envelope and not behind a sync master. Moving on from there makes

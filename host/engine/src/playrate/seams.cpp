@@ -280,6 +280,40 @@ Meeting meetingOf(const Pieces& pieces, double step) {
     return out;
 }
 
+Meeting resampledTo(const Meeting& meeting, double step, double to, std::int64_t frames) {
+    Meeting out;
+    if (!meeting || to == 1) return out;
+    out = meeting;
+    out.fills = false;
+    // Each begins and ends on the frame next to where its audio does.
+    const auto frameAt = [&](const Piece& piece, std::int64_t in, double audio) {
+        const double lies = static_cast<double>(piece.from + in) * step + piece.lead +
+                            piece.drift * static_cast<double>(in);
+        const auto frame = static_cast<std::int64_t>(
+            std::llround((std::abs(audio - lies) <= kMostRest * step ? audio : lies) / to));
+        return piece.other ? frame : std::clamp<std::int64_t>(frame, 0, frames);
+    };
+    for (std::size_t i = 0; i < out.pieces.size(); ++i) {
+        const Piece& was = meeting.pieces[i];
+        Piece& piece = out.pieces[i];
+        piece.from = frameAt(was, 0, was.start);
+        piece.count = frameAt(was, was.count, was.end) - piece.from;
+        if (piece.count <= 0) return {};
+        piece.lead = 0;
+        piece.drift = 0;
+        piece.in = std::llround(static_cast<double>(was.in) * step / to);
+        const auto within = [&](std::int64_t at) {
+            if (at == 0 || at == was.count) return at == 0 ? 0 : piece.count;
+            return std::clamp<std::int64_t>(
+                std::llround(static_cast<double>(was.from + at) * step / to) - piece.from, 0,
+                piece.count);
+        };
+        if (i == meeting.last) out.end = within(meeting.end);
+        if (i == meeting.next) out.start = within(meeting.start);
+    }
+    return out;
+}
+
 Result<Seam> seamOf(const FrameInput& file, std::span<const FrameInput> others,
                     const dsp::WindowedResampler& resampler, const Meeting& meeting) {
     const double step = resampler.position(1);

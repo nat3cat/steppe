@@ -621,3 +621,67 @@ TEST_CASE("stretched items that meet are given back as they were recorded") {
               return .5 * Song::wave(220.3, double(k) / p.rate + kBegins * (1 - 1 / 1.25));
           }) < 2e-3);
 }
+
+TEST_CASE("a file that is given back as it was recorded goes on into the one beside it") {
+    // At 1.25 the playrate undoes a speed of .8. The files' rates aren't the project's, so what is
+    // recorded is resampled, and hears what the item beside it plays.
+    const Part slow{.rate = 44100, .seconds = .25, .speed = .8};
+    const auto with = [&](auto&& change) {
+        Part out = slow;
+        change(out);
+        return out;
+    };
+    struct Case {
+        std::string name;
+        std::vector<Part> parts;
+        bool sine = true;
+    };
+    const std::vector<Case> cases = {
+        {"both", {slow, with([](Part& p) { p.seconds = .26; })}},
+        {"the first", {slow, {.rate = 44100, .seconds = .26, .speed = 1.1}}},
+        {"the second", {{.rate = 96000, .seconds = .26, .speed = 1.1}, slow}},
+        {"behind a loop", {with([](Part& p) { p.passes = 2, p.seconds = .26; }), slow}, false},
+        {"before a loop", {slow, with([](Part& p) { p.passes = 2, p.seconds = .26; })}, false},
+        {"three, one of which is short",
+         {slow, with([](Part& p) { p.seconds = .0004; }), with([](Part& p) { p.seconds = .26; })},
+         false},
+    };
+    for (const auto& [name, parts, sine] : cases)
+        for (const double hz : {0., 440.})
+            for (const bool keep : {false, true}) {
+                if (hz > 0 && !sine) continue;
+                if (keep && parts.size() > 2) continue;  // (a stretcher makes nothing of so little)
+                CAPTURE(name);
+                CAPTURE(hz);
+                CAPTURE(keep);
+                std::vector<Part> all = parts;
+                for (Part& part : all) part.keep = keep && part.speed == .8;
+                if (keep && hz > 0) continue;  // (what is stretched beside it has its own phase)
+                Song p(all, hz);
+                p.playrate(1.25, keep);
+                const auto y = p.render(p.ends + .1, {});
+                const auto join = std::int64_t(double(p.frameAt(p.begins[1])) / 1.25);
+                // (Each of its frames is up to half a one from its place. What isn't given back
+                // goes through a stretcher if the pitch is kept, which begins and ends otherwise.)
+                const auto from = keep && parts[0].speed != .8 ? join + 1 : join - 3000,
+                           to = keep && parts[1].speed != .8 ? join - 1 : join + 3000;
+                CHECK(furthest(y, from, to, [&](auto k) {
+                          return .5 * (hz > 0 ? Song::wave(hz, double(k) / p.rate * 1.25) : 1);
+                      }) < (hz > 0 ? .02 : 2e-3));
+            }
+}
+
+TEST_CASE("a loop that is given back as it was recorded goes round without a dip") {
+    for (const bool keep : {false, true})
+        for (const double seconds : {.25, .2501, .008}) {
+            if (keep && seconds < .01) continue;  // (a stretcher makes nothing of so little)
+            CAPTURE(keep);
+            CAPTURE(seconds);
+            Song p({{.rate = 44100, .seconds = seconds, .speed = .8, .passes = 4, .keep = keep}});
+            p.playrate(1.25, keep);
+            const auto y = p.render(p.ends + .1, {});
+            CHECK(furthest(y, std::int64_t(double(p.frameAt(kBegins)) / 1.25) + 100,
+                           std::int64_t(double(p.frameAt(p.ends)) / 1.25) - 100,
+                           [](auto) { return .5; }) < 2e-3);
+        }
+}

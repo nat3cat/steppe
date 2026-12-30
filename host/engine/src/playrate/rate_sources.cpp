@@ -27,13 +27,17 @@ struct Source {
     const RecordedReading* recorded = nullptr;  // read instead of the clip's audio
     // The same for one read as it was recorded, by `frame` of its own audio. The converter reads
     // its frames alone, none between them, and a frame may be half a one off (recordedFrame).
-    std::int64_t recordedAt(std::int64_t frame) const SUPPLE_RT {
+    struct RecordedPlace {
+        std::int64_t frame = -1;         // silence
+        bool first = true, last = true;  // whether that is in the first pass, and in the last
+    };
+    RecordedPlace recordedAt(std::int64_t frame) const SUPPLE_RT {
         const double project = (double(frame) - recorded->offset) / recorded->speed +
                                double(clip.start - clip.deviceShift);
         const double song = timeline.wrapped(project);
-        if (song < double(gateFrom) || song >= double(gateUntil)) return -1;
+        if (song < double(gateFrom) || song >= double(gateUntil)) return {};
         const double k = song - double(clip.start - clip.deviceShift);
-        if (k <= -1 || k >= double(clip.length) + 1) return -1;
+        if (k <= -1 || k >= double(clip.length) + 1) return {};
         // A pass is as long as in the audio that is read at any other rate, whose frames are the
         // song's: to a frame its own length.
         const double pass = clip.loop ? double(clip.data->frames()) : 0;
@@ -41,13 +45,27 @@ struct Source {
         const double before =
             pass > 0 ? std::floor((double(clip.offset) + k + 1e-4) / pass) * pass : 0;
         frame += std::llround((song - project - before) * recorded->speed);
-        const std::int64_t last = recorded->audio->frames() - 1;
-        if (pass > 0) return std::clamp<std::int64_t>(frame, 0, last);
+        RecordedPlace out;
+        if (pass > 0) {
+            out.first = before <= double(clip.offset);
+            out.last = before + pass >= double(clip.offset + clip.length);
+        }
+        const Seams* const seams = recorded->seams.get();
+        const std::int64_t begin = seams && seams->start && out.first ? recorded->from : 0,
+                           last = (seams && seams->end && out.last ? recorded->to
+                                                                   : recorded->audio->frames()) -
+                                  1;
+        out.frame = frame;
+        if (pass > 0) {
+            out.frame = std::clamp(frame, std::min(begin, last), last);
+            return out;
+        }
         // Items meet on a frame of the song, which may lie beside where their audio ends and
         // begins. Up to there the last one is held, or the first one.
-        if (recorded->endsWithin && clip.followed) frame = std::min(frame, last);
-        if (clip.follows) frame = std::max<std::int64_t>(frame, 0);
-        return std::max<std::int64_t>(frame, -1);
+        if (recorded->endsWithin && clip.followed) out.frame = std::min(out.frame, last);
+        if (clip.follows) out.frame = std::max(out.frame, begin);
+        out.frame = std::max<std::int64_t>(out.frame, -1);
+        return out;
     }
     // What is played at frame `frame` of the clip, or of the items that lie against it, `k` samples
     // into one of them. Null: silence. Outside their span the converter reads nothing, for what was
@@ -96,14 +114,22 @@ struct Source {
         if (recorded) {
             const SourceAudio& data = *recorded->audio;
             const auto begin = recordedAt(first), last = recordedAt(first + count - 1);
-            if (begin >= 0 && last < data.frames() && last == begin + count - 1) {
-                const auto run = data.run(channel, begin, miss);
-                if (run.data && last < run.to) return run.data + (begin - run.from);
+            if (begin.frame >= 0 && last.frame < data.frames() &&
+                last.frame == begin.frame + count - 1 && begin.first == last.first &&
+                begin.last == last.last &&
+                recorded->plain(begin.frame, last.frame + 1, begin.first, begin.last)) {
+                const auto run = data.run(channel, begin.frame, miss);
+                if (run.data && last.frame < run.to) return run.data + (begin.frame - run.from);
             }
             for (std::int64_t i = 0; i < count; ++i) {
-                const auto frame = recordedAt(first + i);
-                scratch[static_cast<std::size_t>(i)] =
-                    frame >= 0 && frame < data.frames() ? data.sample(channel, frame, miss) : 0;
+                const RecordedPlace place = recordedAt(first + i);
+                float& out = scratch[static_cast<std::size_t>(i)];
+                out = 0;
+                if (place.frame < 0 || place.frame >= data.frames()) continue;
+                const Heard heard = recorded->heardAt(place.frame, place.first, place.last);
+                out = heard.seam
+                          ? heard.seam->channels[channel][static_cast<std::size_t>(heard.frame)]
+                          : data.sample(channel, place.frame, miss);
             }
             return scratch.data();
         }

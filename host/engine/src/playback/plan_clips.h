@@ -37,7 +37,41 @@ struct RecordedReading {
     std::shared_ptr<const SourceAudio> audio;  // null: it is not
     double offset = 0, speed = 1;
     bool endsWithin = false;  // the item, less than a frame after the audio at the latest
-    friend bool operator==(const RecordedReading&, const RecordedReading&) = default;
+    // What is heard of it where its loop goes round, and where the item begins and ends, and at
+    // which of its frames that is; null: nothing else.
+    std::shared_ptr<const Seams> seams = {};
+    std::int64_t from = 0, to = 0;
+    friend bool operator==(const RecordedReading& a, const RecordedReading& b) {
+        const auto same = [](const std::shared_ptr<const Seams>& x,
+                             const std::shared_ptr<const Seams>& y) {
+            return x == y || (x && y && x->start == y->start && x->end == y->end &&
+                              x->pass == y->pass && x->fadesOut == y->fadesOut);
+        };
+        return a.audio == b.audio && a.offset == b.offset && a.speed == b.speed &&
+               a.endsWithin == b.endsWithin && a.from == b.from && a.to == b.to &&
+               same(a.seams, b.seams);
+    }
+    // Frame `at` of it, in the first pass of the item's loop or in the last one, as the item plays
+    // it.
+    Heard heardAt(std::int64_t at, bool first, bool last) const SUPPLE_RT {
+        if (seams) {
+            const Seam *const start = first ? seams->start.get() : nullptr,
+                              *const end = last ? seams->end.get() : nullptr;
+            if (const auto edge = heardAtEdge(start, nullptr, INT64_MAX, at - from)) return *edge;
+            if (const auto edge = heardAtEdge(nullptr, end, to, at)) return *edge;
+            if (const auto turn =
+                    heardInPass(*seams, audio->frames(), at, at, first, last && !seams->fadesOut))
+                return *turn;
+        }
+        return {nullptr, at, at + 1};
+    }
+    // Whether [begin, until) has only frames of `audio`.
+    bool plain(std::int64_t begin, std::int64_t until, bool first, bool last) const SUPPLE_RT {
+        return !seams || !((first && seams->start && begin < from + seams->start->after) ||
+                           (last && seams->end && until > to - seams->end->before) ||
+                           (seams->pass && (begin < seams->pass->after ||
+                                            until > audio->frames() - seams->pass->before)));
+    }
 };
 
 struct RateClipState {

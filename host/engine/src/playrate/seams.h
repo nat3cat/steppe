@@ -120,6 +120,9 @@ std::int64_t heardBehind(std::int64_t count, double step);
 inline bool hearsAt(double gainDb, double otherDb) { return gainDb - otherDb < 6.1; }
 // `step`: frames of the file for one of the resampled audio.
 Meeting meetingOf(const Pieces& pieces, double step);
+// The same meeting where the first file is resampled to `to` frames for one instead of `step`. It
+// then has `frames`. Nothing if it plays its own frames there, which hear nothing.
+Meeting resampledTo(const Meeting& meeting, double step, double to, std::int64_t frames);
 // `file` is what `resampler` reads, and `others` the meeting's. Nothing is made of what these are
 // heard to play, which has seams of its own.
 Result<Seam> seamOf(const FrameInput& file, std::span<const FrameInput> others,

@@ -936,9 +936,14 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
                     const double ends =
                         (take->startOffset + (span.endSec - span.startSec) * once) * p.rate;
                     c.recorded = {
-                        data.recorded, take->startOffset * p.rate + late * once, once,
+                        data.recorded,
+                        take->startOffset * p.rate + late * once,
+                        once,
                         !it.loop && data.recorded &&
-                            ends < static_cast<double>(data.recorded->frames()) + 1 - 1e-6};
+                            ends < static_cast<double>(data.recorded->frames()) + 1 - 1e-6,
+                        data.recordedSeams,
+                        data.recordedFrom,
+                        data.recordedTo};
                 }
             }
             c.mode = take->channelMode;

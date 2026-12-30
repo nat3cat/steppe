@@ -258,6 +258,45 @@ bool playsRecorded(const model::Session& s, const model::Take& take) {
     const auto speed = recordedSpeed(s, take);
     return speed && undone(*speed, s.project->playrate.rate) && !model::activePlayrateEnvelope(s);
 }
+// `s` with every take, and all that is printed, whose speed the playrate undoes as one that is
+// resampled for it: so they meet others as what is played of them does. Nothing if there is none.
+std::optional<model::Session> asRecorded(const model::Session& s) {
+    std::optional<model::Session> out;
+    if (!s.project->playrate.preservePitch) {
+        if (std::ranges::any_of(s.takes, [&](const auto& e) { return playsRecorded(s, *e.value); }))
+            out = s;
+        return out;
+    }
+    model::IdMap<model::Take>::Builder takes(s.takes);
+    for (const auto& e : s.takes) {
+        if (!playsRecorded(s, *e.value)) continue;
+        if (!out) out = s;
+        auto take = std::make_shared<model::Take>(*e.value);
+        take->preservePitch = false;
+        takes.put(e.id, e.rev, std::move(take));
+    }
+    if (!out) return out;
+    out->takes = takes.build();
+    model::IdMap<model::MediaSource>::Builder media(s.media);
+    for (const auto& e : s.media) {
+        if (e.value->prints.empty()) continue;
+        auto file = std::make_shared<model::MediaSource>(*e.value);
+        for (model::PrintedAudio& print : file->prints) {
+            model::Take take;
+            take.source = print.source;
+            take.playrate = print.playrate;
+            take.preservePitch = print.preservePitch;
+            take.pitch = print.pitch;
+            take.pitchMode = print.pitchMode;
+            take.stretchMarkers = print.stretchMarkers;
+            if (playsRecorded(s, take)) print.preservePitch = false;
+        }
+        media.put(e.id, e.rev, std::move(file));
+    }
+    out->media = media.build();
+    return out;
+}
+
 }  // namespace
 
 Status MediaCache::supply(std::string hash, std::shared_ptr<const audio::AudioData> data) {
@@ -890,6 +929,9 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
     };
     const model::TakeOwners owners(s);
     const detail::SplicedTakes spliced(s, owners, rate);
+    const std::optional<model::Session> undone = asRecorded(s);
+    std::optional<detail::SplicedTakes> undoneSpliced;
+    if (undone) undoneSpliced.emplace(*undone, owners, rate);
     std::set<model::Id> prints;  // that are played
     for (const auto& e : s.takes) {
         const auto& t = *e.value;
@@ -899,6 +941,17 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         key.push_back(e.id.str());
         key.push_back(it->activeTake == e.id);
         key.push_back(it->activeTake == e.id && playsRecorded(s, t));
+        if (it->activeTake == e.id && playsRecorded(s, t)) {  // what that meets
+            const auto [before, after] = undoneSpliced->goesOver(e.id);
+            for (const auto& other : {before, after}) key.push_back(other ? other->str() : "");
+            key.push_back(undoneSpliced->heardOfFiles(e.id));
+            if (before || after) {
+                const auto at = model::itemSpan(s, *it);
+                key.push_back(time::samplesAt(at.endSec, rate) -
+                              time::samplesAt(at.startSec, rate));
+                key.push_back(detail::firstFrame(t, at.startSec, rate));
+            }
+        }
         key.push_back(model::toJson(soundOf(t)));
         const auto span = model::itemSpan(s, *it);
         key.push_back(span.endSec - span.startSec);
@@ -2463,6 +2516,8 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
                                   samplesOf(md, 1) <= static_cast<double>(options_.streamAbove)};
     };
     HeardFiles heard(*this, heardOf, cancelled);
+    std::optional<model::Session> undoneSession;
+    std::optional<detail::SplicedTakes> undoneSpliced;  // of that
     for (std::size_t i = 0; i < variants.size(); ++i) {
         if (stopped()) return preparationCancelled();
         const Variant& v = variants[i];
@@ -2482,7 +2537,31 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         if (audio) addSeams(*out, spliced, v.file, v.variant, v.takes, heard, cancelled);
         // One that can't be read is an error of what plays without it, or none.
         for (const model::Id id : v.recorded)
-            if (audio) out->takes[id].recorded = *audio;
+            if (audio) {
+                PreparedSource& to = out->takes[id];
+                to.recorded = *audio;
+                const model::MediaSource& md = *s.media.find(*s.takes.find(id)->source);
+                if (md.sampleRate == rate) continue;  // it plays its own frames
+                if (!undoneSpliced) {
+                    undoneSession = asRecorded(s);
+                    undoneSpliced.emplace(*undoneSession, owners, rate);
+                }
+                SeamMaker make(*this, v.file, v.variant, rate, md.frames, md.sampleRate,
+                               (*audio)->held() != nullptr, cancelled, &heard);
+                const double speed = variantOf(*s.takes.find(id)).speed(),
+                             step = make.step() * speed;
+                const std::int64_t frames =
+                    dsp::WindowedResampler(md.frames, md.sampleRate, rate / speed).frames();
+                auto meetings = undoneSpliced->of(id, frames, step);
+                for (auto* meeting : {&meetings.start, &meetings.end, &meetings.pass})
+                    *meeting = detail::resampledTo(*meeting, step, make.step(), (*audio)->frames());
+                meetings.first = {};
+                to.recordedSeams = make.all(meetings);
+                if (const auto& start = meetings.start)
+                    to.recordedFrom = start.pieces[start.next].from + start.start;
+                if (const auto& end = meetings.end)
+                    to.recordedTo = end.pieces[end.last].from + end.end;
+            }
     }
     const auto endOf = [&](const Bundle::Play& play) -> std::int64_t {
         const auto* item = ownerOf(s, owners, play.take);
@@ -2502,6 +2581,9 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
                         play.first,
                         bundle.inputs[play.input].error,
                         std::move(take.recorded),
+                        std::move(take.recordedSeams),
+                        take.recordedFrom,
+                        take.recordedTo,
                         nullptr,
                         endOf(play),
                         {}};

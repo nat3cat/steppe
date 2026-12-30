@@ -76,6 +76,9 @@ struct PreparedSource {
     std::optional<Error> error;
     // Its own audio, if the project's playrate undoes its speed (recordedSpeed).
     std::shared_ptr<const detail::SourceAudio> recorded;
+    // What is heard of that where the item meets others, from and up to these frames of it.
+    std::shared_ptr<const detail::Seams> recordedSeams;
+    std::int64_t recordedFrom = 0, recordedTo = 0;
     // What is heard where `data` is resampled and goes on from another place of it; null: nothing.
     std::shared_ptr<const detail::Seams> seams;
     // From this frame of `data` on nothing is heard of it: an item that doesn't loop has come to
