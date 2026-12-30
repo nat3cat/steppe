@@ -287,8 +287,12 @@ Heard Player::play(const How& how) const {
             if (!taken()) return false;
             engine_fixture::settle(engine);
             const auto generation = engine.planGeneration();
+            const auto ahead = engine.renderedAhead();
             engine.service();
-            if (engine.planGeneration() == generation) return true;
+            // (It may have waited for a launch that a jump took back to be placed again, here.)
+            engine_fixture::settle(engine);
+            if (engine.planGeneration() == generation && engine.renderedAhead() == ahead)
+                return true;
         }
         return true;
     };
