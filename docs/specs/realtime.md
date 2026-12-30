@@ -28,7 +28,7 @@ through [changes of the loop](#a-loop-changed-while-the-song-plays), until somet
 doesn't have: live input, a missed deadline, an edit, or a plug-in whose output depends on its block size. It is
 not promised for a render that asks its plug-ins for [their quality for files](render.md#the-pass).
 `host/engine/tests/realtime/test_realtime_mix.cpp` proves it, and `engine-plan-soak.tests` goes on proving it
-while seeded edits run.
+while seeded edits run, on [random songs](../../tests/fuzz/README.md#random-songs) too.
 
 **The audio path never waits and never touches what it doesn't own.** Its entry points are `SUPPLE_RT` and the
 tests run them under RealtimeSanitizer. Two system calls are sanctioned: waking a sleeping thread, and the
@@ -172,7 +172,7 @@ from its last sample to silence in 3 ms, and what comes next fades in, from wher
 frames after the start as the way there has latency. A loop's wrap and a new plan are not cuts. The input
 someone plays is never shaped, because they would hear it. So on a channel that carries monitored input as
 well, playback fades where it joins the input: every edge into a strip that input reaches, and that strip's
-own items and clips.
+own items and clips. A plan that no longer plays that input waits for such a fade to end, at most those 3 ms.
 
 **What someone is heard through plays on.** A cut doesn't reset a strip or a rack that monitored input reaches
 (`Node::heard`), because a reset would take the player's notes and the tails of their effects with it. There

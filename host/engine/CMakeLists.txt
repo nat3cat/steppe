@@ -735,7 +735,8 @@ engine_test_program(engine-portaudio FIXTURES SOURCES
 target_include_directories(engine-portaudio.tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/portaudio-19.7.0/include)
 
 # Long seeded runs, and one test per journal in the corpus (tests/fuzz/README.md).
-engine_test_program(engine-plan-soak FIXTURES SOURCES tests/playback/test_plan_soak.cpp tests/playback/plan_dump.cpp)
+engine_test_program(engine-plan-soak FIXTURES SOURCES tests/playback/test_plan_soak.cpp tests/playback/plan_dump.cpp
+  tests/playback/test_random_songs.cpp tests/playback/random_song.cpp)
 set(_soak_environment "RTSAN_OPTIONS=halt_on_error=1;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
 set_tests_properties(engine-plan-soak.tests PROPERTIES LABELS "engine;rt;gcc-skip" TIMEOUT 1200 COST 90
   ENVIRONMENT "${_soak_environment}")

@@ -1159,7 +1159,7 @@ bool CLAP_ABI edgeStateLoad(const clap_plugin_t* pl, const clap_istream_t* is) {
         timer->register_timer(E(pl)->host, 0, &E(pl)->timers[0]);
         timer->register_timer(E(pl)->host, 0, &E(pl)->timers[1]);
     }
-    if (buf[0] == 5 || buf[0] == 49) E(pl)->host->request_restart(E(pl)->host);
+    if (buf[0] == 5 || buf[0] == 49 || oldMode == 49) E(pl)->host->request_restart(E(pl)->host);
     const auto* hp = static_cast<const clap_host_params_t*>(
         E(pl)->host->get_extension(E(pl)->host, CLAP_EXT_PARAMS));
     if (hp && (oldMode == 53 || buf[0] == 53)) hp->rescan(E(pl)->host, CLAP_PARAM_RESCAN_ALL);
@@ -1393,10 +1393,8 @@ const void* CLAP_ABI edgeExt(const clap_plugin_t* pl, const char* id) {
 }
 bool CLAP_ABI edgeActivate(const clap_plugin_t* pl, double rate, uint32_t, uint32_t) {
     E(pl)->sampleRate = rate;
-    if (E(pl)->config[0] == 49) {
-        E(pl)->delay.assign(edgeLatency(pl), {});
-        E(pl)->delayPos = 0;
-    }
+    E(pl)->delay.assign(E(pl)->config[0] == 49 ? edgeLatency(pl) : 0, {});
+    E(pl)->delayPos = 0;
     E(pl)->ring = {};
     if (E(pl)->config[0] == 22) {
         E(pl)->delay.assign(edgeTail(pl), {});
@@ -3088,8 +3086,8 @@ const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const 
         const_cast<clap_plugin_t*>(p)->reset = [](const clap_plugin_t* pl) {
             std::fill(E(pl)->delay.begin(), E(pl)->delay.end(), std::array<float, 2>{});
             E(pl)->delayPos = 0;
+            E(pl)->ring = {};
             if (edgeRestMode(E(pl)->config[0])) {
-                E(pl)->ring = {};
                 E(pl)->played = E(pl)->unheard = 0;
                 E(pl)->heldKey = -1;
             }

@@ -1,8 +1,8 @@
 # Fuzzing and soak tests
 
-Three things live here: libFuzzer targets for the parsers and the command
-catalogue, the shared generator behind the command-input tests, and the replay
-files of the engine's plan-swap soak.
+Here are libFuzzer targets for the parsers and the command catalogue, the shared
+generator behind the command-input tests, and the replay files of the engine's
+plan-swap soak. The random songs are in `host/engine/tests/playback/`.
 
 ## Fuzz targets
 
@@ -64,3 +64,36 @@ own, `engine-plan-soak.replay.<name>`:
   of the final state alone would miss.
 - `rack-level` and `rack-level-ahead` change a rack knob: modules restart at a
   locate, as plug-ins do.
+
+## Random songs
+
+The other case of `engine-plan-soak.tests` writes a song from a seed
+(`random_song.cpp`): tracks with audio, MIDI, clips, racks, sends, late and resting
+effects, curves, modulation, a frozen track, a playrate. It then plays the song and,
+at frames drawn from the seed too, edits, undoes, seeks, stops, loops, launches and
+presses keys. The device is driven block by block, so a seed always does the same.
+What must be equal is compared bit for bit:
+
+- renders in blocks of different sizes, also in a loop, and with every plug-in's
+  latency taken away
+- the callback, and the renderer with one and with two workers
+- the same run with plans between the edits that change nothing
+- what plays from a start, or once an edit has settled, and a render from there
+- after a stop, silence
+
+With the fades on, no two frames may be further apart than the song before or
+after the edit, and a fade of its level, make them.
+
+| variable | meaning |
+|---|---|
+| `SUPPLE_SONGS_SEED`, `SUPPLE_SONGS_COUNT` | the first seed, and how many (default: 1 and 4) |
+| `SUPPLE_SONGS_CONTINUE=1` | print failures and go on |
+| `SUPPLE_SONGS_SHRINK=1` | leave out all that a failure doesn't need, and print what remains |
+| `SUPPLE_SONGS_REPLAY` | play such a list again from a file: its first line has the block sizes, each other one a row |
+| `SUPPLE_SONGS_HEAR=<from>-<to>/<step>` | print these frames of every run |
+| `SUPPLE_SONGS_REFUSED=1` | count the commands that were refused, by reason |
+
+```sh
+SUPPLE_SONGS_SEED=1000 SUPPLE_SONGS_COUNT=500 SUPPLE_SONGS_CONTINUE=1 \
+  build/dev/host/engine/engine-plan-soak.tests -tc="random songs*"
+```
