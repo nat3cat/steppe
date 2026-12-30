@@ -312,7 +312,7 @@ inline std::size_t unitStart(const std::vector<Stage>& chain, std::size_t end) S
 // next one is on its way.
 inline std::int64_t latencyNow(const Stage& st) SUPPLE_RT {
     if (!st.instance || st.takenOut) return st.latency;
-    const std::int64_t more = std::int64_t{st.instance->knownLatency()} - st.reported;
+    const std::int64_t more = std::int64_t{st.instance->activeLatency()} - st.reported;
     return std::max<std::int64_t>(st.latency + more / st.os, 0);
 }
 inline std::int64_t unitLatency(const std::vector<Stage>& chain, std::size_t first,

@@ -313,9 +313,10 @@ class Instance {
     std::uint32_t activations() const SUPPLE_RT {
         return activations_.load(std::memory_order_acquire);
     }
-    // latency() as the main thread last read it: the plan it plays in may not know it yet.
-    std::uint32_t knownLatency() const SUPPLE_RT {
-        return knownLatency_.load(std::memory_order_acquire);
+    // The latency it was activated with: the plan it plays in may not know it yet, and latency()
+    // may already say what it will have once it has restarted.
+    std::uint32_t activeLatency() const SUPPLE_RT {
+        return activeLatency_.load(std::memory_order_acquire);
     }
     // Main thread: keeps executors from starting it for as long as this lives, for what a plug-in
     // allows only while nobody processes it (a state, a restart). An executor that comes meanwhile
@@ -533,8 +534,7 @@ class Instance {
     std::atomic<bool> editsQueued_{false};  // setParam() asks to process
     std::atomic<const void*> owner_{nullptr};
     std::atomic<bool> leaving_{false};
-    mutable std::atomic<std::uint32_t> knownLatency_{0};
-    std::atomic<std::uint32_t> returns_{0}, activations_{0};
+    std::atomic<std::uint32_t> returns_{0}, activations_{0}, activeLatency_{0};
     std::atomic<std::uint32_t> resets_{0}, modulationEpoch_{0};
     std::optional<Error> restartError_;
     IdleOutputs settled_;
