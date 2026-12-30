@@ -363,17 +363,15 @@ Result<Session> OfflineRender::view() const {
     // A stem of a channel or buss (isolated or through the master) and a
     // freeze capture leave the masters' own items out: they belong to no
     // channel (ADR-0056). A master's mix keeps them.
-    if (opt_.track || opt_.throughMaster || opt_.freezeTrack) {
-        model::IdMap<model::Item>::Builder items(view.items);
-        for (const auto& entry : view.items)
-            if (const model::Track* owner = view.tracks.find(entry.value->track);
-                owner && owner->type == model::StripType::Master)
-                items.erase(entry.id);
-        view.items = items.build();
-    }
+    if (opt_.track || opt_.throughMaster || opt_.freezeTrack)
+        view.items = view.items.where([&](const auto& entry) {
+            const model::Track* owner = view.tracks.find(entry.value->track);
+            return !owner || owner->type != model::StripType::Master;
+        });
     if (!opt_.leftOut.empty() || !opt_.unfaded.empty()) {
+        view.items =
+            view.items.where([&](const auto& entry) { return !opt_.leftOut.contains(entry.id); });
         model::IdMap<model::Item>::Builder items(view.items);
-        for (const Id id : opt_.leftOut) items.erase(id);
         for (const Id id : opt_.unfaded) {
             const auto* entry = view.items.entry(id);
             if (!entry) continue;
@@ -399,18 +397,21 @@ Session OfflineRender::sources(const Session& view) const {
         met = detail::SplicedTakes(session_, owners, session_.project->sampleRate).rowsOf(takes);
     }
     takes = model::StretchedTogether(session_).with(takes);
-    model::IdMap<model::Item>::Builder items(session_.items);
-    for (const auto& entry : session_.items) {
-        if (view.items.contains(entry.id)) continue;
-        if (entry.value->activeTake && met.contains(*entry.value->activeTake)) continue;
-        if (std::none_of(entry.value->takes.begin(), entry.value->takes.end(),
-                         [&](Id take) { return takes.contains(take); })) {
-            items.erase(entry.id);
-        } else {  // it only has a say in how they are stretched
-            auto item = std::make_shared<model::Item>(*entry.value);
-            item->activeTake.reset();
-            items.put(entry.id, entry.rev, std::move(item));
-        }
+    const auto plays = [&](const auto& entry) {
+        return view.items.contains(entry.id) ||
+               (entry.value->activeTake && met.contains(*entry.value->activeTake));
+    };
+    out.items = session_.items.where([&](const auto& entry) {
+        return plays(entry) || std::ranges::any_of(entry.value->takes,
+                                                   [&](Id take) { return takes.contains(take); });
+    });
+    model::IdMap<model::Item>::Builder items(out.items);
+    for (const auto& entry : out.items) {
+        if (plays(entry)) continue;
+        // It only has a say in how they are stretched.
+        auto item = std::make_shared<model::Item>(*entry.value);
+        item->activeTake.reset();
+        items.put(entry.id, entry.rev, std::move(item));
     }
     out.items = items.build();
     if (!plan_.clipPlayers) out.clips = {};
