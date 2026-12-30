@@ -14,6 +14,7 @@
 #include "app_rig.h"
 #include "engine_test_access.h"
 #include "recording/recorder.h"
+#include "supple/model/project_file.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -200,7 +201,11 @@ TEST_CASE("recording commits before hashing and completes without an undo step")
         auto reopened = makeApp(root.path);
         cmd::Dispatcher reader(registry, *reopened);
         REQUIRE(reader.execute({"project.open", j(R"({"path":"saved/project.supple"})"), kTest}));
-        CHECK(reopened->head().media.find(source)->hash.empty());
+        CHECK(reopened->head().media.find(source));
+        // (Once it is open the hash is on its way.)
+        const auto saved = requireValue(
+            model::parseProjectFile(*readTextFile(root.path / "saved/project.supple")));
+        CHECK(saved.store.head()->media.find(source)->hash.empty());
     }
     SUBCASE("a replaced project drops the old completion") {
         release.store(true);
