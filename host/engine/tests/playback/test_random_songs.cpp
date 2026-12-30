@@ -823,6 +823,8 @@ Failure Player::steps(const How& how, const Heard& heard) const {
         const auto done = song.actions[from.action].what;
         const double ahead = double(from.late) / kRate;
         const double begins = from.loop.active() ? double(from.loop.start) / kRate : 0;
+        // (Behind a loop's end the song goes on, where a render from before it would turn back.)
+        if (from.loop.active() && from.song * kRate >= double(from.loop.end)) from.loop = {};
         if ((done == Action::Do::Load || done == Action::Do::Loop) &&
             !rated(song.heads[from.head]) && from.launches.empty() && from.later.empty() &&
             from.song - ahead >= begins) {
@@ -869,7 +871,9 @@ Failure Player::steps(const How& how, const Heard& heard) const {
             for (std::size_t t = 0; t < turns.size(); ++t) {
                 if (!turns[t]) continue;
                 const std::int64_t at = heard.songs[t].from - from.from;
-                const std::int64_t end = std::min(count, at + (how.ahead ? kAhead : 0) + kTurns);
+                // (Under a playrate the next plan waits as long.)
+                const std::int64_t end =
+                    std::min(count, at + (how.ahead || clocked ? kAhead : 0) + kTurns);
                 for (auto k = std::max<std::int64_t>(at - near, 0); k < end; ++k)
                     turning[std::size_t(k)] = peak[std::size_t(k)];
             }
