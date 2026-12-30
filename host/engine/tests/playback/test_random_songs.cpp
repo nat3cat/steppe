@@ -73,6 +73,7 @@ struct Player {
     double rounding(const std::vector<std::vector<float>>& audio) const;
     bool played(std::int64_t from, std::int64_t to) const;  // a key is held between them
     bool goesBack() const;
+    bool hurries() const;
     Failure check() const;
     Failure loops() const;
     Failure steps(const How& how, const Heard& heard) const;
@@ -111,7 +112,9 @@ bool runsFaster(const model::Session& session) {
 double Player::rounding(const std::vector<std::vector<float>>& audio) const {
     double peak = 1;
     for (const auto& c : audio) peak = std::max(peak, engine_fixture::peakOf(c, 0, c.size()));
-    return song.rings ? 1e-5 * peak : std::ranges::any_of(song.heads, runsFaster) ? 1e-7 * peak : 0;
+    if (song.rings) return 1e-5 * peak;
+    // (What goes round a rack's cable back dies away below what a sum can hold.)
+    return std::ranges::any_of(song.heads, runsFaster) ? 1e-7 * peak : 1e-18;
 }
 
 bool Player::played(std::int64_t from, std::int64_t to) const {
@@ -125,6 +128,10 @@ bool Player::played(std::int64_t from, std::int64_t to) const {
         if (up == song.actions.end() || up->at + kLatency > from) return true;
     }
     return false;
+}
+
+bool live(const model::Session& session) {
+    return std::ranges::any_of(session.tracks, [](const auto& t) { return t.value->record.armed; });
 }
 
 // The song's own clock runs beside the device's.
@@ -185,10 +192,7 @@ Heard Player::play(const How& how) const {
         !began)
         return fail("start: " + began.error().message);
     std::int64_t cycle = 0;
-    const bool live = std::ranges::any_of(song.heads, [](const auto& head) {
-        return std::ranges::any_of(head.tracks,
-                                   [](const auto& t) { return t.value->record.armed; });
-    });
+    const bool someoneLive = std::ranges::any_of(song.heads, live);
     // The renderer is as far ahead as it goes, so that every run takes a plan at the same frame of
     // both executors; and what the plug-ins ask for is done.
     bool clocked = rated(song.heads[0]);  // then a plan waits for its place in the song
@@ -270,7 +274,7 @@ Heard Player::play(const How& how) const {
                     (next < kAhead + kSettles || until - here - next < kAhead + kSettles))
                     continue;
                 // An edit of what is heard at once waits for the renderer to have taken this one.
-                if (how.ahead && live && until - here - next < kAhead + 4 * block) continue;
+                if (how.ahead && someoneLive && until - here - next < kAhead + 4 * block) continue;
                 if (auto loaded = engine.load(song.heads[head], song.dir); !loaded)
                     return Error("test", "reload: " + loaded.error().message);
                 if (!settle()) return Error("test", "the renderer took no plan");
@@ -570,7 +574,7 @@ Failure Player::check() const {
             if (auto failure = steps(how, heard.back())) return failure;
             continue;
         }
-        if (how.reloaded && goesBack()) continue;
+        if (how.reloaded && (goesBack() || (how.ahead && hurries()))) continue;
         if (heard.size() == 3 || heard.size() == 5) {
             const auto& as = heard[1];
             if (auto why = differs(heard.back().out, 0, as.out, std::int64_t(as.out[0].size()), 0,
@@ -640,6 +644,17 @@ bool Player::goesBack() const {
     return false;
 }
 
+// A level that is moved right after another edit is heard with that one, once the renderer has
+// taken it, and at once where there was none: where a track is live a frame of its own.
+bool Player::hurries() const {
+    if (std::ranges::none_of(song.heads, live)) return false;
+    std::int64_t last = -2 * block;
+    return std::ranges::any_of(song.actions, [&](const Action& action) {
+        return action.what == Action::Do::Load &&
+               std::exchange(last, action.at) > action.at - 2 * block;
+    });
+}
+
 // All that a gain in a song may be set by: its knob, what draws it and what moves it.
 std::vector<std::pair<const void*, double>> gains(const model::Session& session) {
     std::vector<std::pair<const void*, double>> out;
@@ -672,7 +687,8 @@ Failure Player::steps(const How& how, const Heard& heard) const {
     if (std::ranges::any_of(song.heads,
                             [&](const auto& h) { return rate(h) != rate(song.heads[0]); }))
         near += 12000;
-    constexpr double kFade = 1.7 / 144;  // the steepest frame of a fade
+    constexpr double kFade = 1.7 / 144;    // the steepest frame of a fade
+    constexpr std::int64_t kTurns = 4800;  // an edit is heard by then
     auto total = std::int64_t(heard.out[0].size());
     if (!heard.songs.empty() && !heard.songs.back().silent)
         total = std::min(total, heard.songs.back().from + 20000);  // the device stops there
@@ -698,7 +714,18 @@ Failure Player::steps(const How& how, const Heard& heard) const {
     };
     const std::int64_t lead = (how.ahead ? kAhead : 0) + kSettles;
     bool first = true, clocked = false;
+    // Where a gain turns: at an edit, and where its curves or what moves it are elsewhere at once.
+    std::vector<char> turns;
     auto set = gains(song.heads.front());
+    for (const Stretch& played : heard.songs) {
+        const auto now = gains(song.heads[played.head]);
+        const auto action = song.actions[played.action].what;
+        turns.push_back(now != set || ((action == Action::Do::Play || action == Action::Do::Stop ||
+                                        action == Action::Do::Seek) &&
+                                       std::ranges::any_of(
+                                           now, [](const auto& g) { return g.first != nullptr; })));
+        set = now;
+    }
     for (std::size_t i = 0; i < heard.songs.size(); ++i) {
         const Stretch& from = heard.songs[i];
         clocked |= rated(song.heads[from.head]);
@@ -706,18 +733,6 @@ Failure Player::steps(const How& how, const Heard& heard) const {
         const auto until = i + 1 < heard.songs.size() ? heard.songs[i + 1].from : total;
         const auto frames = std::min(until + lead, total) - from.from;
         if (frames <= 0) continue;
-        // The test's gain turns at once, as no plug-in should: at an edit, and where its curves or
-        // what moves it are elsewhere at once.
-        const auto turns = [&](const Stretch& at) {
-            const auto now = gains(song.heads[at.head]);
-            const auto action = song.actions[at.action].what;
-            return now != set || ((action == Action::Do::Play || action == Action::Do::Stop ||
-                                   action == Action::Do::Seek) &&
-                                  std::ranges::any_of(now, [](const auto& g) { return g.first; }));
-        };
-        const bool turned = turns(from);
-        set = gains(song.heads[from.head]);
-        const bool turning = turned || (i + 1 < heard.songs.size() && turns(heard.songs[i + 1]));
         // A launch comes at a beat of its own, before the next action or behind it.
         auto launched = from;
         launched.launches = from.later;
@@ -744,7 +759,17 @@ Failure Player::steps(const How& how, const Heard& heard) const {
             allow(step, from.from, clocked ? 2 : 1);
             // The filters of an effect that runs faster ring at a sound's first frame.
             allow(peak, from.from, kFade + (runsFaster(song.heads[from.head]) ? 0.01 : 0));
-            if (turning) allow(peak, from.from, 1);
+            // The test's gain turns at once, as no plug-in should, from what it played before to
+            // what it does now.
+            std::vector<double> turning(std::size_t(count), 0.0);
+            for (std::size_t t = 0; t < turns.size(); ++t) {
+                if (!turns[t]) continue;
+                const std::int64_t at = heard.songs[t].from - from.from;
+                const std::int64_t end = std::min(count, at + (how.ahead ? kAhead : 0) + kTurns);
+                for (auto k = std::max<std::int64_t>(at - near, 0); k < end; ++k)
+                    turning[std::size_t(k)] = peak[std::size_t(k)];
+            }
+            allow(turning, from.from, 1);
             // The wrap of a loop ends the crossfade of a launch (launcher.md).
             if (played == &launched && played->loop.active()) allow(peak, from.from, 1);
         }
