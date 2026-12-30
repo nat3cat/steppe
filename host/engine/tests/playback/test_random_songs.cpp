@@ -576,6 +576,31 @@ model::Session punctual(const model::Session& session) {
     return std::move(*made);
 }
 
+// `session` with the strips as `before` has them, from where an edit has them glide; null where
+// they stay. (A send glides with its strip, and by itself as little as it is heard.)
+std::optional<model::Session> mixedAs(const model::Session& session, const model::Session& before) {
+    model::EditTxn edit(session, session.version + 1);
+    bool moves = false;
+    for (const auto& entry : session.tracks) {
+        const model::Track& now = *entry.value;
+        const model::Track* was = before.tracks.find(entry.id);
+        if (!was || (was->volumeDb == now.volumeDb && was->pan == now.pan &&
+                     was->width == now.width && was->mute == now.mute))
+            continue;
+        moves = true;
+        edit.modify<model::Track>(entry.id, [&](model::Track& t) {
+            t.volumeDb = was->volumeDb;
+            t.pan = was->pan;
+            t.width = was->width;
+            t.mute = was->mute;
+        });
+    }
+    if (!moves) return {};
+    auto made = edit.commit();
+    REQUIRE_MESSAGE(made, (made ? "" : made.error().toString()));
+    return std::move(*made);
+}
+
 // Whether something of a late plug-in is early, or comes later than elsewhere: what it plays comes
 // back to it only behind its latency, and the test's gain turns what it lets out, not what it
 // takes in, so its curves come before the sound they are for, and notes don't wait for an effect
@@ -934,6 +959,20 @@ Failure Player::steps(const How& how, const Heard& heard) const {
             if (std::exchange(first, false)) step[0] = 1;
             // (Where a file ends, a converter rings, otherwise between other frames.)
             allow(step, from.from, clocked ? 2 : 1);
+            // What an edit begins or ends is heard as loud as the strip was before an edit that the
+            // renderer takes with it, until the strip has glided to its new level.
+            for (std::size_t e = i; e > 0 && from.from - heard.songs[e].from <= kAhead; --e) {
+                const auto gliding =
+                    mixedAs(song.heads[from.head], song.heads[heard.songs[e - 1].head]);
+                if (!gliding) continue;
+                const auto louder = render(*gliding, *played, std::min(count, lead + near), 512);
+                if (!louder) return {"render", louder.error().message};
+                std::vector<double> steps(std::size_t(count), 0.0);
+                for (const auto& c : louder->audio.channels)
+                    for (std::size_t k = 1; k < std::min(c.size(), steps.size()); ++k)
+                        steps[k] = std::max(steps[k], std::fabs(double(c[k]) - double(c[k - 1])));
+                allow(steps, from.from, clocked ? 2 : 1);
+            }
             // The filters of an effect that runs faster ring at a sound's first frame.
             allow(peak, from.from, kFade + (runsFaster(song.heads[from.head]) ? 0.01 : 0));
             if (clocked && song.heads[from.head].project->playrate.preservePitch)
