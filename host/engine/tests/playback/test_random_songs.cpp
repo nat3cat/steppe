@@ -356,7 +356,8 @@ Heard Player::play(const How& how) const {
         return fail("load: " + loaded.error().message);
     if (!settle()) return fail("the renderer took no plan");
     bool untouched = false;
-    double began = 0;  // where the epoch did, in seconds
+    double began = 0;             // where the epoch did, in seconds
+    std::uint64_t startedAs = 0;  // the plan it began with
     for (std::size_t i = 0; i <= song.actions.size(); ++i) {
         given = i;
         const bool over = i == song.actions.size();
@@ -424,8 +425,10 @@ Heard Player::play(const How& how) const {
             stretch.from += engine.outputLatency();
             stretch.warm = fresh || !playing ? 0 : kWarm;
             // (One that is launched at a beat may begin only now, though the renderer had it
-            // before.)
-            if (fresh || (!waits && launches(false) == stretch.launches))
+            // before. And what a plug-in says of its latency only once it has got an edit makes
+            // another plan, which comes later.)
+            if (fresh ? engine.planGeneration() == startedAs
+                      : !waits && launches(false) == stretch.launches)
                 heard.stretches.push_back(std::move(stretch));
         } else {
             if (auto ok = playTo(until); !ok) return fail(ok.error().message);
@@ -477,6 +480,7 @@ Heard Player::play(const How& how) const {
         }
         given = i + 1;
         if (!settle()) return fail("the renderer took no plan");
+        startedAs = engine.planGeneration();
         if (how.smooth && action.what != Action::Do::Key) {
             const auto now = engine.transport();
             heard.songs.push_back({.from = cycle * block + engine.outputLatency(),
