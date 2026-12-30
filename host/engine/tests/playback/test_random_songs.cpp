@@ -166,11 +166,12 @@ bool live(const model::Session& session) {
 
 // The frames behind a start in which a strip that someone is heard through may still glide: what
 // moves it can know whether the song plays, and the strip plays on through a stop, so that it goes
-// there by the next step of the modulation.
+// there from one step of the modulation to the next, of 32 frames each. The first lies up to one
+// behind the start.
 std::int64_t glides(const model::Session& session) {
     const bool moved =
         std::ranges::any_of(session.modulations, [](const auto& m) { return m.value->enabled; });
-    return live(session) && moved ? 32 : 0;
+    return live(session) && moved ? 64 : 0;
 }
 
 // The frames behind a start in which effects of takes may still fade in: the device's callback
