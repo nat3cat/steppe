@@ -410,6 +410,28 @@ void ModOut::process(const HostContext& ctx) SUPPLE_RT {
 
 void Align::restart(Instance&) SUPPLE_RT { owned_.clear(); }
 
+void Align::Lane::glide(script::Output& out, int width, int frame) SUPPLE_RT {
+    const auto now = [&](std::size_t c) SUPPLE_RT {
+        return static_cast<int>(c) < width ? out[static_cast<int>(c)][frame] : 0.0;
+    };
+    if (std::exchange(breaks, false)) {
+        for (std::size_t c = 0; c < last.size(); ++c) step[c] = last[c] - now(c);
+        gliding = glideFrames;
+    }
+    const double left = gliding > 0 ? static_cast<double>(--gliding) / glideFrames : 0.0;
+    for (std::size_t c = 0; c < last.size(); ++c) {
+        last[c] = now(c) + step[c] * left;
+        if (static_cast<int>(c) < width) out[static_cast<int>(c)][frame] = last[c];
+    }
+    if (gliding == 0 && priming == 0) glideFrames = 0;
+}
+
+void Align::Lane::played(const script::Output& out, int width, int frames) SUPPLE_RT {
+    if (frames <= 0) return;
+    for (std::size_t c = 0; c < last.size(); ++c)
+        last[c] = static_cast<int>(c) < width ? out[static_cast<int>(c)][frames - 1] : 0.0;
+}
+
 void Align::process(const HostContext& ctx) SUPPLE_RT {
     Instance& inst = *ctx.instance;
     State& st = state_ ? *state_ : owned_;
@@ -427,6 +449,8 @@ void Align::process(const HostContext& ctx) SUPPLE_RT {
                 const script::InputChannel src = in[c];
                 for (int i = 0; i < ctx.frames; ++i) dst[i] = src[i];
             }
+            for (int i = 0; lane.glideFrames > 0 && i < ctx.frames; ++i) lane.glide(out, inCh, i);
+            if (lane.glideFrames == 0) lane.played(out, inCh, ctx.frames);
             continue;
         }
         // A port has one width for a whole call. Choose it for the song grid,
@@ -452,9 +476,11 @@ void Align::process(const HostContext& ctx) SUPPLE_RT {
                 out[c][i] = width == 1 ? slot[0] : c < width ? slot[c] : 0.0;
             for (int c = 0; c < inCh; ++c) slot[c] = in[c][i];
             lane.widths[pos] = static_cast<std::uint8_t>(inCh);
-            if (lane.priming) --lane.priming;
+            if (lane.glideFrames > 0) lane.glide(out, lane.gridWidth, i);
+            if (lane.priming && --lane.priming == 0) lane.breaks = lane.glideFrames > 0;
             lane.write = pos + 1 == delay ? 0 : pos + 1;
         }
+        if (lane.glideFrames == 0) lane.played(out, lane.gridWidth, ctx.frames);
     }
 }
 

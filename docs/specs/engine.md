@@ -203,8 +203,8 @@ So an edit elsewhere in the project is not heard at all. A new instrument is tol
 come and go while they play. Each edge, each place in a chain and each master keeps the last sample it had. What
 the new plan lacks fades out from there, over 3 ms, where it was mixed in; what it adds or makes different has the
 step to its first sample taken off, over the same time (`carryInEdges`, `carryChainSteps`, `carryOutputs`,
-`carryRackOuts`). Nothing
-of the old plan runs on for it. A signal that is as it was stays so to the bit: a silent track, or an effect that
+`carryRackOuts`). Inside a rack a plug-in that starts again has that at its own outputs, and so has a lane of an Align
+module that waits longer or shorter from then on. Nothing of the old plan runs on for it. A signal that is as it was stays so to the bit: a silent track, or an effect that
 changes nothing, comes and goes unheard. A start, a seek and an offline render have none of this.
 
 **A level that someone sets glides there in 10 ms**, also while an envelope or a modulation plays on the same strip or

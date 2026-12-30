@@ -213,6 +213,11 @@ void PluginModule::readAudio(const Block& b) SUPPLE_RT {
 }
 
 void PluginModule::writeAudio(const Block& b) SUPPLE_RT {
+    const auto frames = static_cast<std::uint32_t>(b.ctx.frames);
+    for (std::size_t c = 0; c < binding->steps.size(); ++c)
+        binding->steps[c].run(
+            c < 2 ? (c == 0 ? binding->io.l : binding->io.r).data() : binding->more[c - 2].data(),
+            frames);
     script::Output& l = b.ctx.instance->outputMember(0);
     script::Output& r = b.ctx.instance->outputMember(1);
     script::Output& more = b.ctx.instance->outputMember(kMoreOutput);

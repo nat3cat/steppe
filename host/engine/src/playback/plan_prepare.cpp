@@ -340,6 +340,7 @@ Status prepareRackStages(Plan& p, Node& n) {
         if (out && st.instance && st.auxOutPin.empty()) unheard("outputs", "out_more");
         b.more.resize(std::max(st.inMore.size(), st.auxOutPin.size()));
         for (auto& buffer : b.more) zeroed(buffer, p.block);
+        b.steps.assign(2 + b.more.size(), {});
         preparePins(st, 2 + static_cast<int>(b.more.size()), p.block);
     }
     return {};

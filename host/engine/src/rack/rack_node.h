@@ -118,7 +118,6 @@ struct RackNode {
     std::vector<Id> outIds;
     // For each, what it plays from: the modules and cables ahead of it, as one number.
     std::vector<std::uint64_t> outPatches;
-    std::vector<std::vector<int>> outStages;  // the plug-ins among them, in Node::rackStages
     std::vector<std::int64_t> outLatencies;
     // The step where a new plan makes another patch of it is taken off here (carryRackOuts).
     std::vector<std::array<RestartTail, 2>> outSteps;
@@ -144,6 +143,12 @@ struct RackNode {
     std::vector<NotesOutBinding> notesOut;
     std::vector<AlignBinding> aligns;
     std::vector<PluginBinding> plugins;
+    void eachStep(auto&& visit) SUPPLE_RT {
+        for (auto& steps : outSteps)
+            for (RestartTail& tail : steps) visit(tail);
+        for (PluginBinding& b : plugins)
+            for (RestartTail& tail : b.steps) visit(tail);
+    }
     std::vector<std::unique_ptr<RackCurve>> curves;
     RackClock clock;
     std::int64_t origin = 0;  // the absolute timeline sample of plan sample 0

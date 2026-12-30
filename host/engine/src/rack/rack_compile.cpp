@@ -44,14 +44,8 @@ class RackCompiler {
         for (const auto& e : s_.cables) addCable(e.id, *e.value);
         pinPlugins();
         for (const auto& e : s_.envelopes) addEnvelope(e.id, *e.value);
-        for (const Id out : r_->outIds) {
-            const std::vector<bool> heard = heardBy(modules_.at(out));
-            r_->outPatches.push_back(patchOf(heard));
-            std::vector<int>& stages = r_->outStages.emplace_back();
-            for (const auto& [fx, plugin] : pluginOfFx_)
-                if (heard[static_cast<std::size_t>(plugin.module)])
-                    stages.push_back(r_->plugins[plugin.binding].stage);
-        }
+        for (const Id out : r_->outIds)
+            r_->outPatches.push_back(patchOf(heardBy(modules_.at(out))));
         std::string error;
         r_->schedule = rack::Schedule::build(std::move(patch_), &error);
         if (!r_->schedule)

@@ -667,6 +667,62 @@ TEST_CASE("a patch that is edited while its rack plays makes no step" *
             }
 }
 
+TEST_CASE("a rack's plug-in that starts again, and what waits for it, make no step" *
+          doctest::description("rt")) {
+    // The one before it is late too, so it is heard again before all that the rack takes has gone
+    // by. Beside it the same goes through an Align module, whose lane waits longer from then on.
+    for (const EngineOptions& options : kExecutors)
+        for (const bool aligned : {false, true})
+            for (const bool later : {true, false}) {
+                INFO((aligned ? "aligned" : "itself")
+                     << (later ? ", later" : ", no longer") << ", anticipative "
+                     << options.anticipative << ", workers " << options.workers);
+                Playing f;
+                for (int i = 0; i < 2; ++i) f.run("track.add", "{}");
+                f.add("tr_1", 0);
+                const char* const late =
+                    R"({"fx": "fx_1", "patch": {"params": {"latency": "short"}}})";
+                const char* const other =
+                    R"({"fx": "fx_2", "patch": {"params": {"latency": "short"}}})";
+                for (const auto& [name, args] :
+                     Steps{{"rack.add", R"({"track": "tr_2"})"},
+                           {"module.add", R"({"rack": "rk_1", "type": "in"})"},
+                           {"module.add", R"({"rack": "rk_1", "plugin": "Test Gain"})"},
+                           {"module.add", R"({"rack": "rk_1", "plugin": "Test Gain"})"},
+                           {"module.add", R"({"rack": "rk_1", "type": "align"})"},
+                           {"fx.patch.merge", late},
+                           {"route.add", R"({"from": "tr_1", "to": {"module": "mo_2"}})"},
+                           {"track.set", R"({"track": "tr_1", "parent_send": false})"},
+                           {"cable.add", R"({"from": "mo_2.l", "to": "mo_3.in_l"})"},
+                           {"cable.add", R"({"from": "mo_3.out_l", "to": "mo_4.in_l"})"},
+                           {"cable.add", R"({"from": "mo_4.out_l", "to": "mo_5.in_1"})"},
+                           {"cable.add", R"({"from": "mo_3.out_l", "to": "mo_5.in_2"})"}})
+                    f.run(name, args);
+                f.run("cable.add", aligned ? R"({"from": "mo_5.out_2", "to": "mo_1.l"})"
+                                           : R"({"from": "mo_5.out_1", "to": "mo_1.l"})");
+                if (!later) f.run("fx.patch.merge", other);
+                f.play(options);
+                f.to(kSecond / 4);
+                f.run(
+                    "fx.patch.merge",
+                    later ? other : R"({"fx": "fx_2", "patch": {"params": {"latency": "none"}}})");
+                for (int i = 0; i < 4; ++i) {
+                    f.app->tick();
+                    f.settle();
+                    f.to((f.backend.cycles() + 4) * kBlock);
+                }
+                f.to(kSecond * 3 / 4);
+                const auto out = f.stop();
+                for (const std::int64_t i : {kSecond / 4 - 1, kSecond * 3 / 4 - 1})
+                    CHECK(std::fabs(double(out.at(std::size_t(i))) - wave(double(i) / kSecond)) <
+                          5e-3);
+                float step = 0;
+                for (std::size_t i = kSecond / 8; i < kSecond * 3 / 4; ++i)
+                    step = std::max(step, std::fabs(out[i] - out[i - 1]));
+                CHECK(step < 0.25 * 1.7 / 144);
+            }
+}
+
 TEST_CASE("a send to another place in the same rack makes no step" * doctest::description("rt")) {
     // Each In has an output channel of its own, so that the one that goes does not hide behind the
     // one that comes.

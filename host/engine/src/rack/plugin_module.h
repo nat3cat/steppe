@@ -138,6 +138,9 @@ struct PluginBinding {
     // What in_more brings and out_more takes, as many as the plug-in has and a cable is there for.
     std::vector<std::vector<float>> more;
     ChainAudio audio() SUPPLE_RT { return {io, more}; }
+    // Where a new plan has the plug-in start again, or has another in its place, the step that this
+    // leaves in each of its channels is taken off here (carryRackOuts).
+    std::vector<RestartTail> steps;
     std::vector<PluginMod> mods;  // at most kPluginCables
     std::vector<int> order;       // the targets of those without an envelope, each once
     std::size_t perNote = 0;      // how many of `order` a voice can have its own amount of

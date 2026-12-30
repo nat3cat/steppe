@@ -456,7 +456,7 @@ void dumpClip(Dump& d, std::string_view a, const Clip& c) {
 
 void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
     [[maybe_unused]] const auto& [rack, modules, instances, schedule, outs, outIds, outPatches,
-                                  outStages, outLatencies, outSteps, ins, inIds, modOuts, modOutIds,
+                                  outLatencies, outSteps, ins, inIds, modOuts, modOutIds,
                                   modOutLatencies, modOutInputLatencies, modValues, modHeld,
                                   latencyInfo, captureTail, modStale, notes, notesOut, aligns,
                                   plugins, curves, clock, origin, midiEpoch, playing, started, own,
@@ -468,8 +468,6 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
     d.put(a, "schedule", r.schedule != nullptr);
     d.put(a, "outs", r.outIds);
     d.size(a, "outPatches", r.outPatches);  // each is of instances, by address
-    for (std::size_t i = 0; i < r.outStages.size(); ++i)
-        d.put(at(a, "outStages", i), "stages", r.outStages[i]);
     d.put(a, "outLatencies", r.outLatencies);
     d.put(a, "captureTail", r.captureTail);
     for (std::size_t i = 0; i < r.aligns.size(); ++i) {
@@ -532,12 +530,13 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
     }
     for (std::size_t i = 0; i < r.plugins.size(); ++i) {
         const PluginBinding& b = r.plugins[i];
-        [[maybe_unused]] const auto& [module, stage, io, more, mods, order, perNote, targets,
+        [[maybe_unused]] const auto& [module, stage, io, more, steps, mods, order, perNote, targets,
                                       memory, cables] = b;
         const auto ba = at(a, "plugin", i);
         d.put(ba, "stage", b.stage);
         d.size(ba, "io", b.io.l);
         d.put(ba, "more", static_cast<int>(b.more.size()));
+        d.size(ba, "steps", b.steps);
         d.put(ba, "mods", static_cast<int>(b.mods.size()));
         for (std::size_t k = 0; k < b.order.size(); ++k)
             d.put(at(ba, "order", k), "at", b.order[k]);

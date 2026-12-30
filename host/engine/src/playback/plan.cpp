@@ -216,9 +216,7 @@ void dropSteps(Plan& p, Node& n) SUPPLE_RT {
     for (ChainStep& step : n.chainEnd) step.tail.settle();
     for (ChainStep& step : n.inputEnd) step.tail.settle();
     for (RestartTail& tail : n.printSteps) tail.settle();
-    if (n.rack)
-        for (auto& steps : n.rack->outSteps)
-            for (RestartTail& tail : steps) tail.settle();
+    if (n.rack) n.rack->eachStep([](RestartTail& tail) SUPPLE_RT { tail.settle(); });
     for (auto* chain : {&n.inputChain, &n.chain})
         for (Stage& st : *chain) {
             st.arrives = false;
@@ -238,8 +236,7 @@ void forgetPlayed(Plan& p, Node& n) SUPPLE_RT {
         for (auto& tail : tails) tail.last = 0;
     };
     for (ChainStep& step : n.chainEnd) step.tail.last = 0;
-    if (n.rack)
-        for (auto& steps : n.rack->outSteps) forget(steps);
+    if (n.rack) n.rack->eachStep([](RestartTail& tail) SUPPLE_RT { tail.last = 0; });
     forget(n.itemTails);
     for (const std::size_t ei : n.in) {
         forget(p.edges[ei].restartTails);
@@ -640,7 +637,7 @@ auto* samePlugin(Chain& from, const Stage& st) SUPPLE_RT {
 // A locate may still be waiting for pooled module ownership: that reset stays
 // through another plan adoption by this executor. And what its Mod Outs last
 // held, by module and input: a handover holds it.
-void carryRack(RackNode& now, RackNode& was) SUPPLE_RT {
+void carryRack(RackNode& now, RackNode& was, double rate) SUPPLE_RT {
     now.resetNotes |= was.resetNotes;
     now.resetOutputs |= was.resetOutputs;
     now.resetModules |= was.resetModules;
@@ -656,11 +653,9 @@ void carryRack(RackNode& now, RackNode& was) SUPPLE_RT {
     for (AlignBinding& cur : now.aligns)
         for (AlignBinding& prev : was.aligns)
             if (prev.id == cur.id) {
-                for (int k = 0; k < rack::host::kAlignLanes; ++k) {
-                    auto& to = cur.state.lanes[static_cast<std::size_t>(k)];
-                    auto& from = prev.state.lanes[static_cast<std::size_t>(k)];
-                    if (to.delay == from.delay && to.delay > 0) std::swap(to, from);
-                }
+                for (std::size_t k = 0; k < cur.state.lanes.size(); ++k)
+                    cur.state.lanes[k].carry(prev.state.lanes[k],
+                                             static_cast<int>(FadingStep::framesAt(rate)));
                 break;
             }
 }
@@ -960,7 +955,7 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         if (from.rateEnabled != to.rateEnabled && n.launch.now.fadeStart != kFadeAtNext)
             n.launch.now.fade = LaunchState::Fade::None;
         if (n.rack && old.rack) {
-            carryRack(*n.rack, *old.rack);
+            carryRack(*n.rack, *old.rack, to.rate);
             carryRackOuts(to, n, from, old);
         }
         carryModulation(to, n, from, old);

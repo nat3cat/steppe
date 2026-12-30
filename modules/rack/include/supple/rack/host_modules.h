@@ -16,6 +16,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "supple/base/rt.h"
@@ -255,6 +256,11 @@ class Align final : public HostModule {
         int gridWidth = 0;
         std::vector<double> samples;  // one frame of up to kChannels per slot
         std::vector<std::uint8_t> widths;
+        // Where a new delay takes it to another place, the step from what it played `last` goes off
+        // over `glideFrames`: from the next frame on, and again from where the line has filled.
+        std::array<double, kChannels> last{}, step{};
+        int glideFrames = 0, gliding = 0;
+        bool breaks = false;
 
         void init(std::int64_t d) {
             delay = std::clamp<std::int64_t>(d, 0, kMaxAlignDelay);
@@ -267,7 +273,24 @@ class Align final : public HostModule {
             write = 0;
             priming = static_cast<std::size_t>(delay);
             gridWidth = 0;
+            last = step = {};
+            glideFrames = gliding = 0;
+            breaks = false;
         }
+        // Goes on for `from`: with its line, or from what it played last over `frames` frames.
+        void carry(Lane& from, int frames) SUPPLE_RT {
+            if (delay == from.delay) {
+                std::swap(*this, from);
+                return;
+            }
+            last = from.last;
+            glideFrames = frames;
+            breaks = true;
+        }
+        // One frame of `width` channels on its way there.
+        void glide(script::Output& out, int width, int frame) SUPPLE_RT;
+        // After a call, where nothing glides.
+        void played(const script::Output& out, int width, int frames) SUPPLE_RT;
     };
     struct State {
         std::array<Lane, kAlignLanes> lanes{};

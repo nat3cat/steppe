@@ -220,18 +220,23 @@ void carryRackOuts(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_
         for (std::size_t k = 0; k < was.outIds.size(); ++k) {
             if (now.outIds[i] != was.outIds[k]) continue;
             now.outSteps[i] = was.outSteps[k];
-            const auto &stages = now.outStages[i], &before = was.outStages[k];
-            const bool alike =
-                now.outPatches[i] == was.outPatches[k] &&
-                std::equal(stages.begin(), stages.end(), before.begin(), before.end(),
-                           [&](int a, int b) SUPPLE_RT {
-                               return playsAlike(n.rackStages[static_cast<std::size_t>(a)],
-                                                 old.rackStages[static_cast<std::size_t>(b)]);
-                           });
-            // (What comes through a plug-in that is late, or later, arrives after its latency.)
-            if (ran && !alike)
+            // (What comes through a plug-in that is late arrives after its latency.)
+            if (ran && now.outPatches[i] != was.outPatches[k])
                 for (RestartTail& tail : now.outSteps[i])
                     tail.restart(to.rate, true, now.outLatencies[i]);
+            break;
+        }
+    // A plug-in that starts again is heard behind its latency, and what follows it in the patch
+    // when that gets there.
+    for (PluginBinding& b : now.plugins)
+        for (const PluginBinding& before : was.plugins) {
+            if (b.stage < 0 || before.stage < 0) continue;
+            const Stage& st = n.rackStages[static_cast<std::size_t>(b.stage)];
+            const Stage& other = old.rackStages[static_cast<std::size_t>(before.stage)];
+            if (st.fx != other.fx) continue;
+            carrySteps(b.steps, before.steps);
+            if (ran && !playsAlike(st, other))
+                for (RestartTail& tail : b.steps) tail.restart(to.rate, true, st.latency);
             break;
         }
 }
