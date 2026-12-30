@@ -337,6 +337,10 @@ Heard Player::play(const How& how) const {
             stretch.loop = now.loop;
             stretch.from = cycle * block;
             if (!fresh) stretch.launches = launches(false);
+            const auto epoch = engine.meterClock().epoch;
+            const bool waits = std::ranges::any_of(engine.launchLog(), [&](const auto& entry) {
+                return entry.epoch == epoch && entry.runningFrame > engine.playedStream(epoch);
+            });
             if (auto ok = playTo(until); !ok) return fail(ok.error().message);
             stretch.to = cycle * block;
             if (fresh) {
@@ -346,8 +350,9 @@ Heard Player::play(const How& how) const {
             }
             stretch.from += engine.outputLatency();
             stretch.warm = fresh || !playing ? 0 : kWarm;
-            // (One that is launched at a beat may begin only now.)
-            if (fresh || launches(false) == stretch.launches)
+            // (One that is launched at a beat may begin only now, though the renderer had it
+            // before.)
+            if (fresh || (!waits && launches(false) == stretch.launches))
                 heard.stretches.push_back(std::move(stretch));
         } else {
             if (auto ok = playTo(until); !ok) return fail(ok.error().message);
