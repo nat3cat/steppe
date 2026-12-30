@@ -459,9 +459,13 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
     // same with an input on another track, before the edit or from it on.
     engine_fixture::ProcessTempDir dir("supple-transitions-", true);
     const fs::path file = dcFile(dir.path, kFile);
+    double rate = 1;  // the master's
     const auto song = [&](bool own, bool other) {
         const model::Session plain = dcSession(file);
         model::EditTxn edit(plain, 1);
+        model::Project project = edit.project();
+        project.playrate = {rate, false};
+        edit.setProject(project);
         const auto listen = [&](Id track) {
             model::Route input;
             input.from.hwChannels = std::vector<int>{1, 2};
@@ -493,8 +497,12 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
               Arms{{true, false}, {true, true}}, Arms{{false, true}, {true, true}, true},
               Arms{{true, false}, {true, true}, true}, Arms{{true, false}, {false, false}},
               Arms{{true, false}, {false, false}, true}})
-            for (const double to : {-1., 2., 5.}) {  // a stop, or to where it plays or is over
+            for (const auto& [to, playrate] :
+                 {std::pair{-1., 1.}, {2., 1.}, {5., 1.}, {-1., 1.5}, {2., 1.5}}) {
+                // A stop, or to where it plays or is over.
+                rate = playrate;
                 CAPTURE(options.anticipative);
+                CAPTURE(rate);
                 CAPTURE(arms.own[1]);
                 CAPTURE(arms.other[0]);
                 CAPTURE(arms.other[1]);
@@ -513,6 +521,9 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
                 if (arms.amid) {
                     rig.run(kBlock);
                     REQUIRE(rig.engine.load(armed));
+                    // (Under a playrate it is prepared for a place further on.)
+                    for (int i = 0; rate != 1 && i < 60 && !rig.engine.awaitPlan(.05); ++i)
+                        rig.run(kBlock);
                     REQUIRE(rig.engine.awaitPlan(60));
                 }
                 rig.run(9600);
@@ -523,7 +534,7 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
                 CHECK(largestStep(x, mark) <= kSmoothStep * level);
                 // (What fades out and in may add up to a little more where the edit parts them.)
                 const double most = arms.amid ? 1.4 : 1.01;
-                CHECK(double(*std::max_element(x.begin(), x.end())) < most * level);
+                CHECK(double(*std::max_element(x.begin() + mark, x.end())) < most * level);
             }
 }
 

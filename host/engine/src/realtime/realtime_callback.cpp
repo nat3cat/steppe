@@ -465,6 +465,7 @@ detail::Plan* Engine::Impl::nextPlan(std::uint32_t& frames) SUPPLE_RT {
         if (candidate->rateEnabled && shared_.xport.loop_.request.load(std::memory_order_relaxed) !=
                                           callback().xport_.loopSeq)
             break;
+        if (immediate && fadesFirst(plan, *candidate, epoch != callback().rtEpoch_)) break;
         // Each trajectory is prepared against the preceding queued plan; never
         // skip a ready plan and its source transition.
         shared_.handoff.planHandoffs_.consume();
