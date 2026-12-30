@@ -121,6 +121,10 @@ that compile then fails, the project keeps the edit, the engine goes on playing 
 `engine.error` says so. What a plug-in asks for meanwhile, such as a new latency, waits as well and is done once, by
 that compile or after it failed.
 
+**An item that plays on keeps its converter** from plan to plan, with what that has heard. A converter that
+keeps the pitch reads ahead, so where an edit moves the end of the item and the old one has read past the earlier
+of the two ends, the new plan's own takes over, and the step between them fades in 3 ms.
+
 **When a plan comes too late**, needs a stretch of the timeline that is no longer kept, or was still waiting
 when a pause ended the [epoch](realtime.md#transport) it was made for, the main thread prepares an ordinary seek to
 where the listener is. This is audible while the song plays, needs nothing from the user, and is the only answer
