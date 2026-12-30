@@ -433,6 +433,8 @@ crossfades. These are the exceptions:
   is there: a difference of less than -80 dB, and of up to -35 dB where the fade-out lasts 10 ms or less.
 - For 5 ms, a switch or a wrap that ends what another switch left: the step that is taken off while playing is a fade
   of that length in the items.
+- For 5 ms, a clip with take FX or a moving envelope that is launched again while it plays: its items cross over, and
+  while playing [only what its chain reads does](#what-a-track-plays).
 - A clip that repeats a part of its content, if it is resampled: in the last 13 ms before its loop starts over it makes
   up for the rounding of the loop to whole frames, which its items don't, so there it was heard up to four frames early
   or late. A pass shorter than 25 ms does that all along.
