@@ -88,13 +88,18 @@ RackCosts rackCosts(EngineApp& e, const model::Session& s, Id rack, ColdPlugins 
     return out;
 }
 
-std::set<Id> absentPlugins(EngineApp& e, const model::Session& s, Id rack) {
+std::set<Id> absentPlugins(const EngineApp& e, const model::Session& s, Id rack) {
     std::set<Id> absent;
     const auto known = e.plugins().known();
+    // What the running plan has no instance of could not be loaded.
+    const bool prepared =
+        e.engine() && e.engine()->rackLatencies(rack, e.head().version).has_value();
     for (const auto& module : s.modules) {
         if (module.value->rack != rack || !module.value->fx) continue;
         const auto* fx = s.fx.find(*module.value->fx);
         if (!fx || fx->offline ||
+            (prepared && e.head().fx.contains(*module.value->fx) &&
+             !e.instanceOf(*module.value->fx)) ||
             (!known.empty() && (!host::findPlugin(known, fx->plugin.id) ||
                                 e.plugins().modeOf(fx->plugin) == LoadMode::Disable)))
             absent.insert(*module.value->fx);

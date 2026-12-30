@@ -92,9 +92,10 @@ whatever call a frame falls in. `rack-stock.tests` holds every stock module to t
 **The order** is that of the cables, and the lowest id first where they leave a choice. Inside a group modules run by
 id, and a cable against that order carries the previous frame. `cable.add` and `rack.get` say which ones do. Only an
 Align module leaves that order: it runs right behind what leads to it, before what it leads to (`rack::runOrder`), so
-putting one into a cable of a loop delays nothing by a frame. It has one place for all its lanes: a cable forward and one
-back in the same loop need an Align module each. A cable that carries nothing, at a module that isn't installed or into
-the parameters of a plug-in that isn't there, closes no loop (`carries` in `rack_latency.cpp`).
+putting one into a cable of a loop delays nothing by a frame. It has one place for all its lanes: a cable forward and
+one back in the same loop need an Align module each. A cable that carries nothing, at a module that isn't installed,
+at a port its module no longer has or into the parameters of a plug-in that isn't there, closes no loop (`carries` in
+`rack_latency.cpp`).
 
 **A sample that isn't finite becomes 0** as its module finishes, so that no module has to guard against another. A
 module that runs past its budget of steps is silent until it is reset.

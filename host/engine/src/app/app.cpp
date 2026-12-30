@@ -15,6 +15,7 @@
 #include "app/save_job.h"
 #include "app/scratch_session.h"
 #include "rack/module_library.h"
+#include "rack/rack_align.h"
 #include "rack/rack_latency.h"
 #include "rack/rack_modules.h"
 #include "rack/rack_pool.h"
@@ -158,6 +159,7 @@ EngineApp::RackLatencySnapshot EngineApp::rackLatencies(model::Id rack) const {
         if (auto prepared = eng->rackLatencies(rack, s.version))
             return {std::move(*prepared), true};
     detail::RackModuleLatencies costs;
+    costs.absent = absentPlugins(*this, s, rack);
     bool known = true;
     for (const auto& module : s.modules) {
         if (module.value->rack != rack) continue;
@@ -175,10 +177,7 @@ EngineApp::RackLatencySnapshot EngineApp::rackLatencies(model::Id rack) const {
             continue;
         }
         const auto* fx = s.fx.find(*module.value->fx);
-        if (!fx || fx->offline) {
-            costs.absent.insert(*module.value->fx);
-            continue;
-        }
+        if (!fx || fx->offline) continue;
         if (auto* instance = instanceOf(*module.value->fx); instance && instance->active()) {
             const auto remembered = pool_->rememberedLatency(*module.value->fx);
             if (remembered > 0) costs.raw[module.id] = remembered;

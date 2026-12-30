@@ -34,7 +34,7 @@ RackCosts rackCosts(const model::Session& s, model::Id rack, const rack::Catalog
                     const InstancePool& pool, double rate, const AskLatency& ask);
 RackCosts rackCosts(EngineApp& app, const model::Session& s, model::Id rack, ColdPlugins cold);
 // The rack's plug-ins that aren't there, as far as is known without a search for them.
-std::set<model::Id> absentPlugins(EngineApp& app, const model::Session& s, model::Id rack);
+std::set<model::Id> absentPlugins(const EngineApp& app, const model::Session& s, model::Id rack);
 RackLatencyInfo rackLatencies(EngineApp& app, const model::Session& s, model::Id rack,
                               const RackCosts& costs);
 

@@ -255,9 +255,16 @@ bool carries(const model::Session& session, const model::Cable& cable, const rac
         const auto* entry = m ? catalog.find(m->type) : nullptr;
         return entry ? entry->type.get() : nullptr;
     };
-    if (!type(cable.from.object)) return false;
+    const rack::ModuleType* const from = type(cable.from.object);
+    if (!from || from->output(cable.from.key) < 0) return false;
     if (cable.to.object.kind == model::Kind::Fx) return !absent.contains(cable.to.object);
-    return type(cable.to.object) != nullptr;
+    const rack::ModuleType* const to = type(cable.to.object);
+    if (!to) return false;
+    if (to->input(cable.to.key) >= 0) return true;
+    const int param = to->param(cable.to.key);
+    if (param < 0) return false;
+    const rack::sd::ParamModel& knob = to->params()[static_cast<std::size_t>(param)];
+    return knob.kind != rack::sd::ParamModel::Kind::Toggle && !knob.output;
 }
 
 RackLatencies rackLatencies(const model::Session& session, Id rack,

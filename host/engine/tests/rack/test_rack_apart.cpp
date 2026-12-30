@@ -215,6 +215,45 @@ TEST_CASE("racks: a cable that carries nothing closes no loop") {
     }
 }
 
+TEST_CASE("racks: a cable at a port that its module lost closes no loop") {
+    LateRack r;
+    const auto write = [&](bool ports) {
+        const std::string source = std::string(R"(#include <supple/script.h>
+struct Way : Module {
+    static constexpr ModuleInfo info = {.name = "Way", .id = "com.example.way", .vendor = "Example", .description = "Hands on what comes."};
+    Input in = audioIn("In");
+)") + (ports ? "    Input back = audioIn(\"Back\");\n" : "") +
+                                   R"(    Output out = audioOut("Out");
+    void process(int frames) {
+        for (int i = 0; i < frames; ++i) out[0][i] = in[0][i];
+    }
+};
+)";
+        auto made = requireValue(
+            r.call("module.write", json::Value::object({{"name", "way"}, {"source", source}})));
+        INFO(json::writeCompact(made));
+        REQUIRE(made["ok"] == true);
+    };
+    write(true);
+    r.run("module.add", R"({"rack": "rk_1", "type": "com.example.way"})");  // mo_5
+    r.run("module.add", R"({"rack": "rk_1", "type": "vca"})");
+    r.connect("mo_2.l", "mo_3.in_l");
+    r.connect("mo_3.out_l", "mo_6.in");
+    r.connect("mo_2.l", "mo_5.in");
+    r.connect("mo_5.out", "mo_6.in");
+    r.connect("mo_6.out", "mo_1.l");
+    const auto feedback = [&] {
+        return json::writeCompact(
+            r.run("rack.get", R"({"rack": "rk_1", "detail": "graph"})")["feedback"]);
+    };
+    CHECK(feedback() == "[]");
+    r.connect("mo_6.out", "mo_5.back");
+    CHECK(feedback() != "[]");
+    write(false);
+    CHECK(feedback() == "[]");
+    CHECK(r.apart().find("mo_6") != std::string::npos);
+}
+
 TEST_CASE("racks: plug-ins that don't run are asked when both ways lead through one") {
     LateRack r;
     r.run("fx.patch.merge", R"({"fx": "fx_2", "patch": {"params": {"latency": "none"}}})");

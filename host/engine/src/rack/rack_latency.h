@@ -31,7 +31,8 @@ struct RackModuleLatencies {
 
 // Whether a cable carries something, in a rack whose modules are of the types in `catalog`: what
 // leads through one that doesn't is no loop. One at a module of a type that isn't installed
-// doesn't, nor one into a plug-in in `absent`.
+// doesn't, nor one at a port or a knob its module hasn't (its source was written again), nor one
+// into a plug-in in `absent`.
 bool carries(const model::Session& session, const model::Cable& cable, const rack::Catalog& catalog,
              const std::set<model::Id>& absent);
 
