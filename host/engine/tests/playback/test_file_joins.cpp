@@ -174,6 +174,16 @@ TEST_CASE("a quiet file that is turned up doesn't play the start of a loud one b
         }
 }
 
+TEST_CASE("items go on into each other though the file before them is missing") {
+    Song p({{.seconds = .2}, {}, {.seconds = .26}});
+    p.setRate(44100);
+    REQUIRE(std::filesystem::remove(p.root / "1.wav"));
+    const auto y = p.render(p.ends + .1, {});
+    CHECK(furthest(y, 0, p.frameAt(p.begins[1]) - 100, [](auto) { return 0.; }) < 1e-3);
+    CHECK(furthest(y, p.frameAt(p.begins[1]) + 100, p.frameAt(p.ends) - 100,
+                   [](auto) { return .5; }) < 2e-3);
+}
+
 TEST_CASE("a file ends as it would alone unless another one lies against it") {
     struct Case {
         std::string name;

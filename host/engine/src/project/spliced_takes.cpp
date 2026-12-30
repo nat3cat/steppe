@@ -901,7 +901,14 @@ SplicedTakes::Meetings SplicedTakes::of(const Laid& laid, std::int64_t frames, d
             return row.piece(row.plays.beyond(n));
         };
         Meeting out = meetingOf(pieces, step);
-        out.others = others;
+        // Only what is heard: a file further away that is missing would take the seam with it.
+        for (Piece& piece : out.pieces) {
+            if (piece.other == 0) continue;
+            const Meeting::Other& other = others[piece.other - 1];
+            const auto at = std::ranges::find(out.others, other);
+            piece.other = static_cast<std::size_t>(at - out.others.begin()) + 1;
+            if (at == out.others.end()) out.others.push_back(other);
+        }
         return out;
     };
     if (before) out.start = meet(before, &laid);
