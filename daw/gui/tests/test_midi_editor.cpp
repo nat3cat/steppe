@@ -1434,8 +1434,13 @@ TEST_CASE("MIDI editor: a looped item's roll wraps start_offset: a split loop an
         CHECK(s.outsideItem(0, s.notes[0]));  // before the start, as heard
         CHECK_FALSE(s.outsideItem(1, s.notes[1]));
     }
-    // Not looped, nothing wraps: one loop and a beat in is past every note.
+    // It no longer loops, and stays a beat into its notes.
     f.exec("item.set", R"({"item":")" + f.item + R"(","loop":false})");
+    f.frame();
+    CHECK(s.frameShift == 0);
+    CHECK(s.notes[3].start == doctest::Approx(2));
+    // Not looped, nothing wraps: one loop and a beat in is past every note.
+    f.exec("take.set", R"({"take":")" + take + R"(","start_offset":5})");
     f.frame();
     CHECK(s.frameShift == 0);
     CHECK(s.notes[3].start == doctest::Approx(-2));
