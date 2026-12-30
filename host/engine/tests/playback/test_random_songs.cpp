@@ -259,7 +259,7 @@ Heard Player::play(const How& how) const {
             backend, {.sampleRate = kRate, .blockSize = block, .midiInputs = !keys.empty()});
         !began)
         return fail("start: " + began.error().message);
-    std::int64_t cycle = 0;
+    std::int64_t cycle = 0, edited = -1;  // the next, and that of the last edit
     const bool someoneLive = std::ranges::any_of(song.heads, live);
     // The renderer is as far ahead as it goes, so that every run takes a plan at the same frame of
     // both executors; and what the plug-ins ask for is done.
@@ -310,7 +310,12 @@ Heard Player::play(const How& how) const {
                 backend.run(1);
                 engine.holdRenderer(false);
             } else {
-                n = std::min(left, std::max<std::int64_t>(1, ahead / block));
+                // (A plug-in that an edit takes from a track that is live to one that isn't is the
+                // renderer's as soon as the callback has let go of it: one cycle at a time, or it
+                // is wherever the renderer is by then.)
+                const bool passesOn = someoneLive && edited >= 0 &&
+                                      cycle * block < edited * block + kAhead + 2 * block;
+                n = passesOn ? 1 : std::min(left, std::max<std::int64_t>(1, ahead / block));
                 backend.run(n);
             }
             cycle += n;
@@ -349,8 +354,7 @@ Heard Player::play(const How& how) const {
         return fail("load: " + loaded.error().message);
     if (!settle()) return fail("the renderer took no plan");
     bool untouched = false;
-    std::int64_t edited = -1;  // the cycle of the last edit
-    double began = 0;          // where the epoch did, in seconds
+    double began = 0;  // where the epoch did, in seconds
     for (std::size_t i = 0; i <= song.actions.size(); ++i) {
         const bool over = i == song.actions.size();
         const std::int64_t until = over ? total : song.actions[i].at;
