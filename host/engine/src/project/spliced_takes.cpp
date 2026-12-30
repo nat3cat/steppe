@@ -206,7 +206,10 @@ std::vector<model::PrintedAudio> SplicedTakes::printsOf(const std::vector<model:
         const auto owner = owners_.of(id);
         const auto* item = owner ? s_.items.find(*owner) : nullptr;
         if (!item || item->mute || item->activeTake != id) continue;
-        for (const Laid& laid : lay(*item)) {
+        // (The fades that are in the audio of a print already stay in it.)
+        model::Item heard = *item;
+        if (!faded) heard.fadeIn.length = heard.fadeOut.length = 0;
+        for (const Laid& laid : lay(heard)) {
             const model::Take& take = takeOf(laid);
             model::PrintedAudio part;
             part.start = static_cast<double>(laid.begin - start) / rate_;
@@ -227,8 +230,8 @@ std::vector<model::PrintedAudio> SplicedTakes::printsOf(const std::vector<model:
             part.pitchMode = take.pitchMode;
             part.loop = laid.loop;
             if (model::activeWarp(take)) part.stretchMarkers = take.stretchMarkers;
-            part.fadesIn = faded && laid.fadesIn;
-            part.fadesOut = faded && laid.fadesOut;
+            part.fadesIn = laid.fadesIn;
+            part.fadesOut = laid.fadesOut;
             const auto from = begins_.find(id);
             for (std::size_t i = from == begins_.end() ? laid_.size() : from->second;
                  i < laid_.size() && laid_[i].take == id; ++i)

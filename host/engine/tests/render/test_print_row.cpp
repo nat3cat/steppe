@@ -374,3 +374,18 @@ TEST_CASE("a warped row sounds as before one of its items is printed") {
             CHECK(now.beside == 0);
         }
 }
+
+TEST_CASE("a print of a print still ends as it faded") {
+    for (const Row& row : {Row{.name = "out", .fadeOut = .01}, Row{.name = "in", .fadeIn = .01}}) {
+        CAPTURE(row.name);
+        Printer p(row);
+        const auto before = p.all();
+        const auto [from, to] = p.frames("it_3");
+        // The fade is in the file from here on, and no longer the item's.
+        p.finish("item.consolidate", R"(["it_3"])");
+        p.finish("item.render-fx", R"(["it_3"])");
+        const Apart now = apart(p.all(), before, from, to);
+        CHECK(now.in < 1e-6);
+        CHECK(now.beside == 0);
+    }
+}
