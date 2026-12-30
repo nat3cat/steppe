@@ -285,6 +285,11 @@ struct EngineTestAccess {
     static bool leavePending(const Engine& e) {
         return e.impl_->shared_.launch.testHooks.leavePending.load(std::memory_order_acquire);
     }
+    // `e`, an entry of the launch log, as it plays in the epoch now: a clip that was launched
+    // beside the song's bars is on them again once the song has jumped (launcher.md).
+    static LaunchLogEntry playedNow(const Engine& engine, const LaunchLogEntry& e) {
+        return engine.impl_->launcher_.playedIn(engine.meterClock().epoch, e);
+    }
     // The launch slots a new launch could not take: waiting, or applied and
     // not yet known heard.
     static std::size_t slotsHeld(const Engine& e) {

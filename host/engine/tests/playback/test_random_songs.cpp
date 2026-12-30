@@ -339,7 +339,10 @@ Heard Player::play(const How& how) const {
     const auto launches = [&](bool course) {
         engine.service();
         std::vector<LaunchLogEntry> out;
-        for (auto entry : engine.launchLog()) {
+        for (const auto& logged : engine.launchLog()) {
+            auto entry = logged;
+            if (entry.epoch != engine.meterClock().epoch)
+                entry = EngineTestAccess::playedNow(engine, logged);
             if (entry.epoch == left.first && entry.runningFrame >= left.second) continue;
             const bool starts = entry.action == LaunchLogEntry::Action::Arrangement &&
                                 entry.runningFrame <= 0 && !sentBack(entry.track);
