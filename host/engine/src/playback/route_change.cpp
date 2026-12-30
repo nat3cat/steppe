@@ -361,7 +361,7 @@ void carryChainSteps(Plan& to, Node& n, const Plan& from, const Node& old) SUPPL
     if (n.rack || !from.ran[old.live ? 1 : 0]) return;
     carrySteps(n.printSteps, old.printSteps);
     if (!n.frozenAudio != !old.frozenAudio)
-        for (RestartTail& tail : n.printSteps)
+        for (RestartTail& tail : std::span(n.printSteps).first(n.printSteps.size() / 2))
             tail.restart(to.rate, true, n.frozenAudio ? 0 : n.latChain);
     if (!n.frozenAudio && !old.frozenAudio)
         carryChain({n.chain, n.chainEnd}, {old.chain, old.chainEnd}, to.rate, from, &old);

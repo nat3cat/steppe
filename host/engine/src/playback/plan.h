@@ -449,7 +449,7 @@ struct Node {
     // Each channel where its chain ends (Stage::steps, for what comes after it), where its input
     // chain does, and of what it plays in the end, its chain's sound or its print.
     std::vector<ChainStep> chainEnd, inputEnd;
-    std::vector<RestartTail> printSteps;
+    std::vector<RestartTail> printSteps;  // then as many for what a print has from before them
     // Then a cut fades its own items and launched clips before they join
     // (Edge::cutsHere).
     bool cutsItems = false;
@@ -693,6 +693,12 @@ struct Plan {
     // (A playrate plan's clock is the device's.)
     std::int64_t clockAt(std::int64_t pos, std::int64_t shift, bool live) const SUPPLE_RT {
         return rateEnabled ? pos : fold(live).behind(pos - shift) + shift;
+    }
+    // The frame that a frozen track's print, heard `behind` the transport, plays at `pos`.
+    double printFrame(std::int64_t pos, std::int64_t behind, bool live) const SUPPLE_RT {
+        if (rateEnabled) return timelines[live ? 1 : 0]->absolutePosition(pos - behind);
+        return static_cast<double>(time::samplesAt(startSeconds, rate) +
+                                   clockAt(pos, behind, live) - behind);
     }
     LoopFold& fold(bool live) SUPPLE_RT { return (*folds)[live ? 1 : 0]; }
     // Whether an executor whose transport is at `pos` can go on in another loop (LoopFold::takes).

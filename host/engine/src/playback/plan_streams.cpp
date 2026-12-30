@@ -65,9 +65,8 @@ Windows folded(std::int64_t from, std::int64_t to, std::int64_t here,
 // What the playhead and the loop are for a block of the plan.
 struct Place {
     // On a playrate plan, for every reader.
-    Windows near, far;          // what the block may read, and what comes after it
-    Windows prints, printsFar;  // a frozen track's, which has a clock of its own
-    double perMs = 48;          // song samples per millisecond
+    Windows near, far;  // what the block may read, and what comes after it
+    double perMs = 48;  // song samples per millisecond
     // On a unity plan, from which the windows of a reader follow (windowsOf).
     std::int64_t pos = 0;
     std::uint32_t frames = 0;
@@ -77,9 +76,8 @@ struct Place {
 struct Reach {
     Windows near, far;
 };
-Reach windowsOf(const Plan& p, const Place& at, std::int64_t shift, bool print,
-                bool live) SUPPLE_RT {
-    if (p.rateEnabled) return print ? Reach{at.prints, at.printsFar} : Reach{at.near, at.far};
+Reach windowsOf(const Plan& p, const Place& at, std::int64_t shift, bool live) SUPPLE_RT {
+    if (p.rateEnabled) return {at.near, at.far};
     const std::int64_t here = at.pos - shift, near = at.frames + p.streams.after;
     const auto windows = [&](std::int64_t from, std::int64_t n) SUPPLE_RT {
         Windows out;
@@ -100,7 +98,6 @@ Reach windowsOf(const Plan& p, const Place& at, std::int64_t shift, bool print,
 Place placeOf(Plan& p, std::int64_t pos, std::uint32_t n, NodeClass cls,
               const LoopRange* loop) SUPPLE_RT {
     const PlanStreams& streams = p.streams;
-    const LoopRange none;
     const std::int64_t end = pos + n;
     const auto seconds = static_cast<std::int64_t>(kAheadSeconds * p.rate);
     Place at;
@@ -125,8 +122,6 @@ Place placeOf(Plan& p, std::int64_t pos, std::uint32_t n, NodeClass cls,
     const auto beyond = last + static_cast<std::int64_t>(static_cast<double>(seconds) * rate);
     at.near = folded(first - streams.before, last, first, over);
     at.far = folded(last, beyond, first, over);
-    at.prints = folded(pos, end, pos, none);
-    at.printsFar = folded(end, end + seconds, pos, none);
     return at;
 }
 
@@ -252,7 +247,7 @@ void eachRun(const Plan& p, NodeClass cls, const Place& at, Windows Reach::* par
     for (const PlanStreams::Item& item : streams.items) {
         const bool live = p.nodes[item.node].live;
         if (!inClass(cls, live)) continue;
-        const Reach reach = windowsOf(p, at, item.clip->deviceShift, false, live);
+        const Reach reach = windowsOf(p, at, item.clip->deviceShift, live);
         for (const Window& w : reach.*part)
             itemRuns(*item.clip, w,
                      [&](std::int64_t first, std::int64_t count, std::int64_t ahead) SUPPLE_RT {
@@ -262,7 +257,7 @@ void eachRun(const Plan& p, NodeClass cls, const Place& at, Windows Reach::* par
     for (const std::size_t i : streams.launched) {
         const Node& n = p.nodes[i];
         if (!inClass(cls, n.live)) continue;
-        const Reach reach = windowsOf(p, at, n.timelineShift, false, n.live);
+        const Reach reach = windowsOf(p, at, n.timelineShift, n.live);
         for (const Window& w : reach.*part) launchedRuns(p, n, w, visit);
     }
     const std::int64_t origin = time::samplesAt(p.startSeconds, p.rate);
@@ -270,11 +265,9 @@ void eachRun(const Plan& p, NodeClass cls, const Place& at, Windows Reach::* par
         const Node& n = p.nodes[i];
         if (!inClass(cls, n.live)) continue;
         const auto print = [&](std::int64_t shift) SUPPLE_RT {
-            // (A playrate plan's windows for prints are the device's.)
-            const Reach reach = windowsOf(p, at, shift, true, n.live);
+            const Reach reach = windowsOf(p, at, shift, n.live);
             for (const Window& w : reach.*part)
-                visit(*n.frozenAudio->stream(), origin + w.from - (p.rateEnabled ? shift : 0),
-                      w.to - w.from, w.ahead);
+                visit(*n.frozenAudio->stream(), origin + w.from, w.to - w.from, w.ahead);
         };
         print(n.timelineShift + n.latChain);
         if (n.latChain > 0 && printsBeforeFx(n)) print(n.timelineShift);

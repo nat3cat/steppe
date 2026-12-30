@@ -445,7 +445,7 @@ void sizeSteps(Node& n) {
     }
     const std::size_t channels = 2 + n.aux.size();
     n.gone.assign(channels, {});
-    n.printSteps.assign(channels, {});
+    n.printSteps.assign(2 * channels, {});
     chain(n.chain, n.chainEnd, channels);
     chain(n.inputChain, n.inputEnd,
           n.inputChain.empty() ? 0 : 2 + (n.inputMoreDelay.empty() ? n.inputMore.size() : 0));

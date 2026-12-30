@@ -991,24 +991,40 @@ bool NodeBlock::runChain() SUPPLE_RT {
 // print's channels, where something takes it.
 void NodeBlock::playPrint() SUPPLE_RT {
     const SourceAudio& print = *node.frozenAudio;
-    const std::int64_t origin = time::samplesAt(p.startSeconds, p.rate);
     const std::size_t channels = 2 + static_cast<std::size_t>(node.auxCount);
     for (std::size_t c = 0; c < print.channels(); ++c) {
         const bool tapped = c >= channels;
         const std::int64_t behind = node.timelineShift + (tapped ? 0 : node.latChain);
-        const std::int64_t first = origin + p.clockAt(pos, behind, node.live) - behind;
         float* const out = tapped ? node.beforeFx(c - channels) : node.channel(static_cast<int>(c));
         if (!out) continue;
         std::fill_n(out, n, 0.f);
         if (!transport.playing) continue;
-        const std::int64_t end = std::min(first + n, print.frames());
-        for (std::int64_t frame = std::max<std::int64_t>(first, 0); frame < end;) {
-            const auto run = print.run(c, frame, p.diskMiss);
-            const std::int64_t to = std::min(end, run.to);
-            if (run.data)
-                std::copy(run.data + (frame - run.from), run.data + (to - run.from),
-                          out + (frame - first));
-            frame = to;
+        const auto copy = [&](std::int64_t first, std::uint32_t at, std::uint32_t count) SUPPLE_RT {
+            const std::int64_t end = std::min(first + count, print.frames());
+            for (std::int64_t frame = std::max<std::int64_t>(first, 0); frame < end;) {
+                const auto run = print.run(c, frame, p.diskMiss);
+                const std::int64_t to = std::min(end, run.to);
+                if (run.data)
+                    std::copy(run.data + (frame - run.from), run.data + (to - run.from),
+                              out + at + (frame - first));
+                frame = to;
+            }
+        };
+        const auto place = [&](std::uint32_t i) SUPPLE_RT {
+            return std::llround(p.printFrame(pos + i, behind, node.live));
+        };
+        if (!p.rateEnabled) {
+            copy(place(0), 0, n);
+            continue;
+        }
+        // A track is frozen at a playrate of 1. A glide to it may still be under way, and leaves
+        // the song between two samples: each frame plays the nearest one.
+        for (std::uint32_t from = 0; from < n;) {
+            const std::int64_t first = place(from);
+            std::uint32_t to = from + 1;
+            while (to < n && place(to) == first + (to - from)) ++to;
+            copy(first, from, to - from);
+            from = to;
         }
     }
     if (transport.playing) retiringIntoPrint(p, node, pos, n);  // after a freeze
@@ -1061,8 +1077,12 @@ bool NodeBlock::run() SUPPLE_RT {
         if (!node.utility.transparent())
             node.utility.process(node.sum.l.data(), node.sum.r.data(), n);
     }
-    for (std::size_t c = 0; c < node.printSteps.size(); ++c)
+    const std::size_t channels = node.printSteps.size() / 2;
+    for (std::size_t c = 0; c < channels; ++c) {
         node.printSteps[c].run(node.channel(static_cast<int>(c)), n);
+        if (float* const tap = node.frozenAudio ? node.beforeFx(c) : nullptr)
+            node.printSteps[channels + c].run(tap, n);
+    }
     node.preFader.copyFrom(node.sum, n);
     stripFader(node, song, n, p.smoothFrames, postItems);
     if (node.master && n > 0) node.played = {node.post.l[n - 1], node.post.r[n - 1]};

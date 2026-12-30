@@ -60,10 +60,13 @@ struct Playing : AppRig {
         args["audio_file"] = file(name, sound);
         run("item.add", args);
     }
-    void play(const EngineOptions& options, std::uint32_t inputs = 0) {
+    void start(const EngineOptions& options, std::uint32_t inputs = 0) {
         ahead = options.anticipative;
         REQUIRE(app->startEngine(
             backend, {.sampleRate = 48000, .blockSize = kBlock, .inputs = inputs}, options));
+    }
+    void play(const EngineOptions& options, std::uint32_t inputs = 0) {
+        start(options, inputs);
         run("transport.play");
     }
     void to(std::int64_t frame) {

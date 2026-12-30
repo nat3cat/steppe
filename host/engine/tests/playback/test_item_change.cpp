@@ -464,6 +464,74 @@ TEST_CASE("a freeze under the playhead, an edit of it and its end make no step" 
             }
 }
 
+TEST_CASE("a frozen track that the others have to wait for makes no step" *
+          doctest::description("rt")) {
+    // Another track's latency has the print read from an earlier place. What a send takes from
+    // before the effects is in the print's other channels.
+    for (const EngineOptions& options : kExecutors)
+        for (const bool sent : {false, true})
+            for (const bool added : {true, false}) {
+                INFO((sent ? "sent" : "itself")
+                     << (added ? ", added" : ", removed") << ", anticipative "
+                     << options.anticipative << ", workers " << options.workers);
+                Playing f;
+                f.run("track.add", "{}");
+                f.run("track.add", R"({"type": "buss"})");
+                f.add("tr_1", 0);
+                if (sent) {
+                    f.run("route.add", R"({"from": "tr_1", "to": "tr_2", "tap": "pre_fx"})");
+                    f.run("track.set", R"({"track": "tr_1", "volume_db": -120})");
+                }
+                f.run("track.freeze", R"({"track": "tr_1"})");
+                f.run("track.add", "{}");
+                const char* const late =
+                    R"({"track": "tr_3", "plugin": "Test Gain",
+                        "patch": {"params": {"latency": "short"}}})";
+                if (!added) f.run("fx.add", late);
+                f.play(options);
+                f.to(kSecond / 2);
+                // In the steepest part of the wave.
+                if (added)
+                    f.run("fx.add", late);
+                else
+                    f.run("fx.remove", R"({"fx": "fx_1"})");
+                f.settle();
+                f.to(kSecond);
+                const auto out = f.stop();
+                CHECK(std::fabs(double(out.at(kSecond - 1)) - wave(1)) < 1e-3);
+                float step = 0;
+                for (std::size_t i = kSecond / 4; i < kSecond; ++i)
+                    step = std::max(step, std::fabs(out[i] - out[i - 1]));
+                CHECK(step < 1e-4);  // (The wave itself has 2e-5, the 64 frames 1e-3.)
+            }
+}
+
+TEST_CASE("a frozen track goes round a loop once a playrate was set") {
+    // A plan with a playrate counts the device's frames, which go on through a loop.
+    for (const EngineOptions& options : kExecutors) {
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        Playing f;
+        f.run("track.add", "{}");
+        f.add("tr_1", 0);
+        f.run("transport.loop", R"({"start_seconds": 0.5, "end_seconds": 1, "enabled": true})");
+        f.start(options);
+        f.run("transport.playrate.set", R"({"rate": 0.8})");
+        f.run("transport.playrate.set", R"({"rate": 1})");
+        f.run("track.freeze", R"({"track": "tr_1"})");
+        f.settle();
+        f.run("transport.play");
+        f.to(3 * kSecond);
+        const auto out = f.stop();
+        double off = 0;
+        for (std::int64_t i = 0; i < 3 * kSecond; ++i) {
+            const auto song = i < kSecond ? i : kSecond / 2 + i % (kSecond / 2);
+            off = std::max(off,
+                           std::fabs(double(out[std::size_t(i)]) - wave(double(song) / kSecond)));
+        }
+        CHECK(off < 1e-3);
+    }
+}
+
 TEST_CASE("an edit makes no step where the end of a loop's pass is still to be heard" *
           doctest::description("rt")) {
     // The song goes back after a second. The track is heard that much later than the transport for

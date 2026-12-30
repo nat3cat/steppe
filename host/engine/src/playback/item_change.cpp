@@ -140,6 +140,20 @@ bool arranged(const Node& n) SUPPLE_RT {
     return now.kind == LaunchState::Kind::Arrangement || now.fade == LaunchState::Fade::Arrangement;
 }
 
+// Whether a frozen track plays another print from here on, or its print from another place: when
+// the song waits for another latency.
+bool printMoves(const Node& old, const Plan& from, std::int64_t pos, const Node& n, const Plan& to,
+                std::int64_t at) SUPPLE_RT {
+    const auto moves = [&](std::int64_t before, std::int64_t behind) SUPPLE_RT {
+        // (Nearer than a frame it plays the same one, or the next.)
+        return std::fabs(from.printFrame(pos, before, old.live) -
+                         to.printFrame(at, behind, old.live)) > 1.5;
+    };
+    return !sameAudio(old.frozenAudio, n.frozenAudio) ||
+           moves(old.timelineShift, n.timelineShift) ||
+           moves(old.timelineShift + old.latChain, n.timelineShift + n.latChain);
+}
+
 }  // namespace
 
 void smoothItemChanges(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass,
@@ -153,8 +167,15 @@ void smoothItemChanges(Plan& from, Plan& to, NodeClass toClass, NodeClass fromCl
     // its own.
     const bool begins = to.rateEnabled && !from.rateEnabled;
     for (Node& n : to.nodes) {
-        if (!inClass(toClass, n.live) || n.rack || n.frozenAudio) continue;
+        if (!inClass(toClass, n.live) || n.rack) continue;
         Node* const old = findNode(from, n.id);
+        if (n.frozenAudio) {
+            if (old && inClass(fromClass, old->live) && old->frozenAudio &&
+                printMoves(*old, from, pos, n, begins ? to : from,
+                           begins ? to.rateHandDevice : pos))
+                for (RestartTail& tail : n.printSteps) tail.restart(to.rate, true);
+            continue;
+        }
         // A print ends where its track's items begin, and has them in it.
         if (old && (!inClass(fromClass, old->live) || old->frozenAudio)) continue;
         if (n.clips.empty() && n.takeChains.empty() &&
