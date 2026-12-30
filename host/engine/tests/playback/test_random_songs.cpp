@@ -322,10 +322,14 @@ Heard Player::play(const How& how) const {
                    a.launch.action == LaunchLogEntry::Action::Arrangement;
         });
     };
+    // One that an executor had made ahead of what was `left` with a jump is placed again: nobody
+    // heard it.
+    std::pair<std::uint64_t, std::int64_t> left{UINT64_MAX, 0};  // an epoch, and how far it came
     const auto launches = [&](bool course) {
         engine.service();
         std::vector<LaunchLogEntry> out;
         for (auto entry : engine.launchLog()) {
+            if (entry.epoch == left.first && entry.runningFrame >= left.second) continue;
             const bool starts = entry.action == LaunchLogEntry::Action::Arrangement &&
                                 entry.runningFrame == 0 && !sentBack(entry.track);
             if (!course || starts || entry.epoch != engine.meterClock().epoch) {
@@ -418,6 +422,10 @@ Heard Player::play(const How& how) const {
         if (!heard.songs.empty()) heard.songs.back().later = launches(false);
         if (over) break;
         const Action& action = song.actions[i];
+        if (playing && (action.what == Action::Do::Stop || action.what == Action::Do::Seek)) {
+            const auto epoch = engine.meterClock().epoch;
+            left = {epoch, engine.playedStream(epoch)};
+        }
         switch (action.what) {
             case Action::Do::Load:
                 head = action.head;
