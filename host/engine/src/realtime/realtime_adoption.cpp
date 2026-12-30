@@ -225,28 +225,10 @@ Engine::Impl::Cut Engine::Impl::cutFor(const detail::Plan* p, bool want) const S
     return Cut::RingOn;
 }
 
-void Engine::Impl::relocateOwn(ExecutorState& x, NodeClass cls, Cut cut) SUPPLE_RT {
-    detail::Plan& p = *x.plan_;
-    detail::forgetPasses(p, cls);
-    for (const bool live : {false, true})
-        if (inClass(cls, live)) p.ran[live ? 1 : 0] = false;
-    for (detail::Node& n : p.nodes) {
-        if (!inClass(cls, n.live)) continue;
-        const bool ringsOn = cut == Cut::RingOn && n.heard;
-        detail::locateNode(p, n, x.pos_,
-                           ringsOn ? detail::Relocation::RingOn : detail::Relocation::Afresh);
-        if (cut == Cut::Afresh) detail::smoothRestart(p, n);
-    }
-    resetOwned(x, NodeClass::All, cut);
-    x.rangOn_ = cut == Cut::RingOn;
-}
-
-// --- the live region ----------------------------------------------------------------------
-
 namespace {
-// A node that joined the running live region without a continuous handoff:
-// its voices, held notes, delays, console and rack restart at `pos`, and the
-// plug-ins `owner` (the callback) runs are reset.
+// A node that joined the running live region without a continuous handoff, or that somebody is
+// heard through only since a cut: its voices, held notes, delays, console and rack restart at
+// `pos`, and the plug-ins `owner` (the callback) runs are reset.
 void restartJoined(detail::Plan& plan, detail::Node& n, std::int64_t pos,
                    const void* owner) SUPPLE_RT {
     detail::forEachStage(n, [&](detail::Stage& st) {
@@ -264,6 +246,33 @@ void restartJoined(detail::Plan& plan, detail::Node& n, std::int64_t pos,
 }
 
 }  // namespace
+
+void Engine::Impl::relocateOwn(ExecutorState& x, NodeClass cls, Cut cut) SUPPLE_RT {
+    detail::Plan& p = *x.plan_;
+    detail::forgetPasses(p, cls);
+    for (const bool live : {false, true})
+        if (inClass(cls, live)) p.ran[live ? 1 : 0] = false;
+    if (cut == Cut::Hard)  // nothing fades in
+        for (detail::OutputTap& o : p.outputs) o.waits = false;
+    for (detail::Node& n : p.nodes) {
+        if (!inClass(cls, n.live)) continue;
+        const bool ringsOn = cut == Cut::RingOn && n.ringsOn();
+        if (cut == Cut::RingOn && n.heard && !ringsOn) {
+            // The device's own fade ends what was heard of it, and nothing it holds may be heard
+            // beside that.
+            detail::forgetPlayed(p, n);
+            restartJoined(p, n, x.pos_, &x.processing_);
+            continue;
+        }
+        detail::locateNode(p, n, x.pos_,
+                           ringsOn ? detail::Relocation::RingOn : detail::Relocation::Afresh);
+        if (cut == Cut::Afresh) detail::smoothRestart(p, n);
+    }
+    resetOwned(x, NodeClass::All, cut);
+    x.rangOn_ = cut == Cut::RingOn;
+}
+
+// --- the live region ----------------------------------------------------------------------
 
 void Engine::Impl::adopt(ExecutorState& x, detail::Plan* next, const AdoptArgs& args) SUPPLE_RT {
     detail::Plan* const previous = adoptSwap(x, next, args);
@@ -367,7 +376,9 @@ void Engine::Impl::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Pla
             if (!n.live || args.continuous) return false;
             const detail::Node* const old =
                 previous && previous->split ? detail::findNode(*previous, n.id) : nullptr;
-            return !old || !old->live;
+            // (One that somebody is heard through only from here on has nothing of theirs to go on
+            // with over a cut.)
+            return !old || !old->live || (!x.ready_ && n.heard && !n.wasHeard);
         };
         for (detail::Node& n : next.nodes)
             if (joined(n)) detail::forgetPlayed(next, n);
@@ -383,8 +394,13 @@ void Engine::Impl::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Pla
             // start afresh.
             x.entered_ = args.continuous;
             if (!args.continuous) {
-                for (detail::Node& n : next.nodes)  // (not continuous: carry no dry signal)
-                    if (n.live)
+                next.ran[1] = false;
+                // (Until the region has its place they are heard already, and what the renderer had
+                // them play is not.)
+                for (detail::Node& n : next.nodes)
+                    if (joined(n))
+                        restartJoined(next, n, x.pos_, &x.processing_);
+                    else if (n.live)
                         detail::forEachStage(
                             n, [](detail::Stage& st) { st.preserveDryOnLocate = false; });
                 // Let liveRender monitor at the old position while placement

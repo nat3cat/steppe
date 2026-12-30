@@ -1067,3 +1067,47 @@ TEST_CASE("edges sum through their delay; static key sends match per-frame contr
         CHECK(std::any_of(b.l.begin(), b.l.end(), [](float v) { return v != 0; }));
     }
 }
+
+TEST_CASE("beside a renderer only what the callback runs fades as the callback says") {
+    // The window is the callback's own and changes as it runs, so that a strip the renderer runs
+    // may not even look at it: also not one whose fades a plan has just moved elsewhere.
+    static const FadeCurve kSilent{};
+    const std::vector<float> down(8, 0.0f);
+    const CutWindow window{.down = down.data(),
+                           .curve = &kSilent,
+                           .risen = 8,
+                           .length = 144,
+                           .valid = 8,
+                           .split = 8,
+                           .first = 2,
+                           .second = 2,
+                           .continues = true,
+                           .fades = true};
+    Plan p;
+    p.nodes.resize(2);
+    p.nodes[0].post.init(8);
+    std::ranges::fill(p.nodes[0].post.l, 1.0f);
+    const auto heard = [&](bool split, bool live, bool frontier) {
+        p.split = split;
+        p.nodes[1].live = live;
+        Edge e;
+        e.to = 1;
+        e.frontier = frontier;
+        e.frontierBuf = p.nodes[0].post;
+        for (CutTail& tail : e.tails) tail.move();
+        Stereo sum;
+        sum.init(8);
+        addEdge(p, e, sum, 0, 8);
+        return sum.l[7];
+    };
+    p.cut = &window;
+    CHECK(heard(false, false, false) == 0);
+    CHECK(heard(true, true, false) == 0);
+    CHECK(heard(true, true, true) == 1);
+    CHECK(heard(true, false, false) == 1);
+    p.cut = nullptr;
+    p.cutAhead = &window;
+    CHECK(heard(true, true, true) == 0);
+    CHECK(heard(true, true, false) == 1);
+    CHECK(heard(true, false, false) == 1);
+}

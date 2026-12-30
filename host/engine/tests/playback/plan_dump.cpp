@@ -595,16 +595,16 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   skipLive, launchFadeFrames, arrangementGain, arrangementGains,
                                   launchBuf, launchReaders, launchSpares, launchWarm, clipVoices,
                                   clipWindow, postItems, itemShift, items, mix, silent, dropItems,
-                                  heard, chainEnd, inputEnd, printSteps, cutsItems, itemTails,
-                                  itemSteps, sounding, noteTarget, volumeDb, pan, staticGain,
-                                  panSettings, panCache, type, mute, master, decodeInput,
-                                  phaseInvert, mono, utility, soloSilenced, postKeyed, postLinked,
-                                  stageSlot, decoder, encoder, fader, keyEncoder, keyFader,
-                                  monitorInputs, tapeAuto, midiIn, liveHeld, live, autoVolume,
-                                  autoPan, autoMute, autoWidth, autoPanLeft, autoPanRight,
-                                  autoPanBoost, holdWidth, holdPanLeft, holdPanRight, holdPanBoost,
-                                  holdVolume, holdPan, vcas, postLink, played, meterSlot,
-                                  meterGeneration, meterPeak, meterSumSq] = n;
+                                  heard, wasHeard, chainEnd, inputEnd, printSteps, cutsItems,
+                                  itemTails, itemSteps, sounding, noteTarget, volumeDb, pan,
+                                  staticGain, panSettings, panCache, type, mute, master,
+                                  decodeInput, phaseInvert, mono, utility, soloSilenced, postKeyed,
+                                  postLinked, stageSlot, decoder, encoder, fader, keyEncoder,
+                                  keyFader, monitorInputs, tapeAuto, midiIn, liveHeld, live,
+                                  autoVolume, autoPan, autoMute, autoWidth, autoPanLeft,
+                                  autoPanRight, autoPanBoost, holdWidth, holdPanLeft, holdPanRight,
+                                  holdPanBoost, holdVolume, holdPan, vcas, postLink, played,
+                                  meterSlot, meterGeneration, meterPeak, meterSumSq] = n;
     d.put(a, "id", n.id);
     d.put(a, "type", n.type);
     d.put(a, "master", n.master);

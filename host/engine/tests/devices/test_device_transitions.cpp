@@ -19,11 +19,16 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <semaphore>
+#include <thread>
+#include <tuple>
 #include <vector>
 
 #include "engine_fixture.h"
@@ -143,6 +148,10 @@ struct Rig {
     DummyBackend backend;
     Engine engine;
     bool anticipative, playing = false;
+    using Step = EngineTestAccess::PassStep;
+    std::atomic<std::uint64_t> passes{0};  // that the renderer has begun
+    std::atomic<std::optional<Step>> holdsAt{};
+    std::binary_semaphore held{0}, goOn{0};
 
     using Mic = float (*)(std::int64_t frame, std::uint32_t channel);
     Rig(
@@ -158,6 +167,8 @@ struct Rig {
                        }}),
           engine(pool, media, options),
           anticipative(options.anticipative) {
+        EngineTestAccess::whileItMoves(
+            engine, [](void* self, Step at) { static_cast<Rig*>(self)->step(at); }, nullptr, this);
         REQUIRE(engine.start(
             backend, {.sampleRate = 48000, .blockSize = kBlock, .inputs = 2, .outputs = 4}));
         REQUIRE(engine.load(session));
@@ -173,6 +184,50 @@ struct Rig {
             runAheadOnState(engine, backend, cycles, kBlock);
         else
             backend.run(cycles);
+    }
+    void step(Step at) {
+        if (at == Step::Begins) passes.fetch_add(1);
+        if (holdsAt.load() != at) return;
+        holdsAt = std::nullopt;
+        held.release();
+        goOn.acquire();
+    }
+    // The renderer goes on until it is there, and waits.
+    void holdAt(Step at, bool waits = true) {
+        holdsAt = at;
+        if (waits) goOn.release();
+        EngineTestAccess::wakeRenderer(engine);
+        held.acquire();
+    }
+    // The renderer takes the plan that `edit` makes before it knows of the jump, and hands it over
+    // where it has not placed that yet.
+    template <class Edit, class Jump>
+    void meet(Edit&& edit, Jump&& jump) {
+        holdAt(Step::Begins, false);
+        edit();
+        holdAt(Step::Picked);
+        jump();
+        backend.run(1);
+        holdAt(Step::Placing);
+        backend.run(1);
+        goOn.release();
+    }
+    // Until the renderer has taken all it was given, and done all it can for it.
+    void rendererRests() {
+        if (!anticipative) return;
+        if (playing) engine_fixture::settle(engine);
+        for (const auto from = passes.load(); passes.load() < from + 2; std::this_thread::yield())
+            EngineTestAccess::wakeRenderer(engine);
+    }
+    // The same frames whenever its thread runs.
+    void runInStep(std::int64_t frames) {
+        for (; frames > 0; frames -= kBlock) {
+            rendererRests();
+            if (playing)
+                run(kBlock);
+            else
+                backend.run(1);
+        }
     }
     void play() {
         engine.play();
@@ -495,15 +550,18 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
           doctest::description("rt")) {
     // The renderer still plays the track when the callback cuts, and its playback goes on in the
     // callback, joined to an input there: neither may start or end at once, nor sound twice. The
-    // same with an input on another track, before the edit or from it on.
+    // same with an input on another track, before the edit or from it on, and where a plug-in on
+    // the track or behind it still holds what played.
     engine_fixture::ProcessTempDir dir("supple-transitions-", true);
     const fs::path file = dcFile(dir.path, kFile);
     double rate = 1;  // the master's
+    bool keepsPitch = false;
+    auto late = Layout::Late::None;
     const auto song = [&](bool own, bool other) {
-        const model::Session plain = dcSession(file);
+        const model::Session plain = dcSession(file, {.late = late});
         model::EditTxn edit(plain, 1);
         model::Project project = edit.project();
-        project.playrate = {rate, false};
+        project.playrate = {rate, keepsPitch};
         edit.setProject(project);
         const auto listen = [&](Id track) {
             model::Route input;
@@ -527,49 +585,111 @@ TEST_CASE("a jump just before or after the track that plays is armed fades as an
     struct Arms {
         bool own[2], other[2];  // before, and in the edit
         bool amid = false;      // the edit comes while what the jump ends still fades
+        bool late = false;      // the device plays on before the renderer has either
+        bool taken = false;     // the renderer has the edit before the jump
+        bool meets = false;     // it takes the edit as the jump comes
     };
     const auto silence = [](std::int64_t, std::uint32_t) { return 0.0f; };
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
-        for (const Arms& arms :
-             {Arms{{false, true}, {false, false}}, Arms{{false, true}, {true, true}},
-              Arms{{false, false}, {false, true}}, Arms{{false, true}, {false, true}},
-              Arms{{true, false}, {true, true}}, Arms{{false, true}, {true, true}, true},
-              Arms{{true, false}, {true, true}, true}, Arms{{true, false}, {false, false}},
-              Arms{{true, false}, {false, false}, true}})
-            for (const auto& [to, playrate] :
-                 {std::pair{-1., 1.}, {2., 1.}, {5., 1.}, {-1., 1.5}, {2., 1.5}}) {
+        for (const Arms& arms : {Arms{{false, true}, {false, false}},
+                                 Arms{{false, true}, {true, true}},
+                                 Arms{{false, false}, {false, true}},
+                                 Arms{{false, true}, {false, true}},
+                                 Arms{{true, false}, {true, true}},
+                                 Arms{{false, true}, {true, true}, true},
+                                 Arms{{true, false}, {true, true}, true},
+                                 Arms{{true, false}, {false, false}},
+                                 Arms{{true, false}, {false, false}, true},
+                                 Arms{{false, true}, {false, false}, false, true},
+                                 Arms{{false, true}, {true, true}, false, true},
+                                 Arms{{true, false}, {true, true}, false, true},
+                                 Arms{{true, false}, {false, false}, false, true},
+                                 Arms{{false, true}, {false, false}, false, false, true},
+                                 Arms{{false, true}, {true, true}, false, false, true},
+                                 Arms{{false, false}, {false, true}, false, false, true},
+                                 Arms{{true, false}, {true, true}, false, false, true},
+                                 Arms{{true, false}, {false, false}, false, false, true},
+                                 Arms{{false, true}, {false, false}, false, true, true},
+                                 Arms{{false, true}, {true, true}, false, true, true},
+                                 Arms{{false, false}, {false, true}, false, true, true},
+                                 Arms{{true, false}, {true, true}, false, true, true},
+                                 Arms{{true, false}, {false, false}, false, true, true},
+                                 Arms{{false, true}, {false, false}, false, false, false, true},
+                                 Arms{{false, true}, {true, true}, false, false, false, true},
+                                 Arms{{false, false}, {false, true}, false, false, false, true},
+                                 Arms{{true, false}, {true, true}, false, false, false, true},
+                                 Arms{{true, false}, {false, false}, false, false, false, true}})
+            for (const auto& [to, playrate, pitch, holds] :
+                 {std::tuple{-1., 1., false, Layout::Late::None},
+                  {2., 1., false, Layout::Late::None},
+                  {5., 1., false, Layout::Late::None},
+                  {-1., 1.5, false, Layout::Late::None},
+                  {2., 1.5, false, Layout::Late::None},
+                  {-1., 1., false, Layout::Late::Track},
+                  {2., 1., false, Layout::Late::Track},
+                  {5., 1., false, Layout::Late::Track},
+                  {2., 1.5, false, Layout::Late::Track},
+                  {-1., 1., false, Layout::Late::Master},
+                  {2., 1., false, Layout::Late::Master}}) {
                 // A stop, or to where it plays or is over.
                 rate = playrate;
+                keepsPitch = pitch;
+                late = holds;
                 CAPTURE(options.anticipative);
                 CAPTURE(rate);
+                CAPTURE(keepsPitch);
+                CAPTURE(int(late));
                 CAPTURE(arms.own[1]);
                 CAPTURE(arms.other[0]);
                 CAPTURE(arms.other[1]);
                 CAPTURE(arms.amid);
+                CAPTURE(arms.late);
+                CAPTURE(arms.taken);
+                CAPTURE(arms.meets);
                 CAPTURE(to);
                 const model::Session armed = song(arms.own[1], arms.other[1]);
                 Rig rig(smoothing(options, true), song(arms.own[0], arms.other[0]), silence);
                 rig.play();
                 rig.run(9600);
                 const std::int64_t mark = rig.frame();
-                if (!arms.amid) REQUIRE(rig.engine.load(armed));
-                if (to < 0)
-                    rig.pause();
-                else
-                    rig.engine.seek(to);
+                const auto arm = [&] { REQUIRE(rig.engine.load(armed)); };
+                const auto jump = [&] {
+                    if (to < 0)
+                        rig.pause();
+                    else
+                        rig.engine.seek(to);
+                };
+                if (arms.meets && options.anticipative && rate == 1) {
+                    rig.meet(arm, jump);
+                } else {
+                    const bool waits = arms.late && options.anticipative;
+                    if (waits && !arms.taken) rig.holdAt(Rig::Step::Begins, false);
+                    if (!arms.amid) arm();
+                    if (arms.taken) rig.rendererRests();
+                    if (waits && arms.taken) rig.holdAt(Rig::Step::Begins, false);
+                    jump();
+                    if (waits) {
+                        rig.backend.run(1);
+                        rig.goOn.release();
+                    }
+                }
                 if (arms.amid) {
-                    rig.run(kBlock);
-                    REQUIRE(rig.engine.load(armed));
+                    rig.runInStep(kBlock);
+                    arm();
                     // (Under a playrate it is prepared for a place further on.)
                     for (int i = 0; rate != 1 && i < 60 && !rig.engine.awaitPlan(.05); ++i)
                         rig.run(kBlock);
                     REQUIRE(rig.engine.awaitPlan(60));
                 }
-                rig.run(9600);
+                rig.runInStep(4800);
+                rig.run(4800);
+                CHECK(rig.engine.processErrors() == 0);
                 const auto x = rig.out(0);
                 const double level = double(x[std::size_t(mark - 1)]);
                 CHECK(level > 0.1);
-                CHECK(double(x.back()) == doctest::Approx(to == 2 ? level : 0));
+                // (What keeps the pitch keeps a level only nearly.)
+                CHECK(double(x.back()) ==
+                      doctest::Approx(to == 2 ? level : 0).epsilon(keepsPitch ? .01 : 1e-5));
                 CHECK(largestStep(x, mark) <= kSmoothStep * level);
                 // (What fades out and in may add up to a little more where the edit parts them.)
                 const double most = arms.amid ? 1.4 : 1.01;

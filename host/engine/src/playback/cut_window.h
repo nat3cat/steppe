@@ -47,6 +47,8 @@ struct CutWindow {
         return curve->at(static_cast<float>(at + 1) *
                          (static_cast<float>(FadeCurve::kSegments) / static_cast<float>(length)));
     }
+    // Whether it has begun to, before the part.
+    bool rises() const noexcept SUPPLE_RT { return curve && risen > 0; }
     // Up to two fades meet in a part: `first` in the frames before `split`,
     // `second` from there. Each has a number of its own.
     std::uint32_t split = 0;
@@ -94,30 +96,41 @@ struct FadingStep {
     static constexpr double kSeconds = 0.003;
 };
 
-// One channel of a signal that fades at cuts: its last sample, and the one the
+// One channel of a signal that fades at cuts, where it fades: its last sample, and the one the
 // fade under way decays from.
 struct CutTail {
     float last = 0, held = 0;
-    float ending = 0;        // the share in `last` of what it played before the cut
-    bool joined = false;     // it has played, but its fades begin here (join)
-    std::uint64_t fade = 0;  // the fade `held` belongs to
-    FadingStep departing;    // what was ending by another clock (changeClock)
+    float ending = 0;         // the share in `last` of what it played before the cut
+    bool moved = false;       // the plan has changed whether it fades here (move)
+    bool known = false;       // to here, and `last` is the last of it (moveHere)
+    bool alone = false;       // and nothing goes on fading where it did (staysHere)
+    std::uint64_t fade = 0;   // the fade `held` belongs to
+    std::uint64_t other = 0;  // the one whose rise is where the plan before had it
+    FadingStep departing;     // what was ending by another clock (changeClock)
 
     // Frame `i` of the part, `x` as it plays, `late` as CutWindow::up has it. Frames come in order
-    // from 0.
-    float at(const CutWindow& cut, std::uint32_t i, float x, std::int64_t late) noexcept SUPPLE_RT {
-        const float y = decay(cut, i) + x * cut.up(i, late);
-        if (i == 0 && joined) {
-            joined = false;
-            if (!cut.firstStarts) departing.set(last - y, departing.length);
-        }
-        return last = y;
+    // from 0. `here`: whether the plan has it fade here. What it played before a cut ends where it
+    // was heard then, and what has begun to rise goes on where it began: a plug-in's delay may
+    // still hold what has not risen, or what has already.
+    float at(const CutWindow& cut, std::uint32_t i, float x, std::int64_t late,
+             bool here = true) noexcept SUPPLE_RT {
+        const bool begins = i == 0 && std::exchange(moved, false);
+        if (begins)
+            other =
+                !std::exchange(alone, false) && cut.rises() && other != cut.first ? cut.first : 0;
+        const bool rises =
+            here != (other != 0 && other == (i < cut.split ? cut.first : cut.second));
+        const float y = decay(cut, i) + (rises ? x * cut.up(i, late) : x);
+        if (begins && known && !cut.firstStarts) departing.add(last - y, departing.length);
+        last = here ? y : 0;
+        return y;
     }
-    // A part in which nothing fades, `x` the last frame of it.
+    // A part in which nothing fades, `x` the last frame of what fades here.
     void passed(float x) noexcept SUPPLE_RT {
         last = x;
         ending = 0;
-        joined = false;
+        moved = false;
+        other = 0;
     }
     // What is left of what it played before the cut.
     float decay(const CutWindow& cut, std::uint32_t i) noexcept SUPPLE_RT {
@@ -132,11 +145,20 @@ struct CutTail {
         departing.add(std::exchange(ending, 0.0f), frames);
         fade = 0;
     }
-    // Until now what comes here was shaped before it came, and `x` was the last of it. In the
-    // middle of a fade it goes on from there.
-    void join(float x, std::uint32_t frames) noexcept SUPPLE_RT {
-        *this = {.last = x, .joined = true, .departing = {.length = frames}};
+    // A plan has it fade elsewhere from now on, where it faded here, or the other way round.
+    void move() noexcept SUPPLE_RT {
+        moved = true;
+        known = false;
     }
+    // Here, where `x` was the last of it: a step from there is taken off over `frames`.
+    void moveHere(float x, std::uint32_t frames) noexcept SUPPLE_RT {
+        move();
+        last = x;
+        known = true;
+        if (!departing.running()) departing.length = frames;
+    }
+    // But what has begun to rise does so here too: nobody does it elsewhere any more.
+    void staysHere() noexcept SUPPLE_RT { alone = true; }
 
   private:
     // A signal that did not run when a fade started has nothing to decay from.
@@ -166,6 +188,12 @@ struct RestartTail {
         restarts = true;
         midway = playedOn;
         restartIn(silent);
+    }
+    // It has been left out until now, and comes in with the next frame.
+    void beginAgain(double rate) noexcept SUPPLE_RT {
+        settle();
+        last = 0;
+        restart(rate, true);
     }
     // Beside those that are still to come; one too many takes the place of the last.
     void restartIn(std::int64_t frames) noexcept SUPPLE_RT {

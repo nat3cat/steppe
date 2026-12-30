@@ -173,8 +173,10 @@ from its last sample to silence in 3 ms, and what comes next fades in, from wher
 frames after the start as the way there has latency. A loop's wrap and a new plan are not cuts. The input
 someone plays is never shaped, because they would hear it. So on a channel that carries monitored input as
 well, playback fades where it joins the input: every edge into a strip that input reaches, and that strip's
-own items and clips. A plan that no longer plays that input waits for what ends there, at most those 3 ms, and
-what is still fading in goes on doing so at the output.
+own items and clips. A plan that no longer plays that input waits for what ends there, those 3 ms and, where the song
+stopped, the latency of the way to the output. What has begun to fade in when a
+plan changes where that happens goes on where it began (`CutTail::move`), because a plug-in in between still
+holds what has not risen yet.
 
 **What someone is heard through plays on.** A cut doesn't reset a strip or a rack that monitored input reaches
 (`Node::heard`), because a reset would take the player's notes and the tails of their effects with it. There
@@ -183,13 +185,15 @@ has them (`PlayerControls`), and effects and delays ring on, with what the song 
 still had on its way there in a delayed send doesn't arrive. Faders, pans, wet levels and bypasses glide to where
 their envelopes have them at the new position. Such a strip therefore doesn't equal the render from the new
 position until its tails have ended (`host/engine/tests/realtime/test_realtime_played.cpp` and
-`test_realtime_played_racks.cpp`). Three rules more:
+`test_realtime_played_racks.cpp`). Four rules more:
 
 - **What keeps time with the song in such a rack begins again with it:** its clocks and sequencers, but not what
   was played into them ([a module's state](rack.md#a-modules-state)).
 - **What nobody is heard through begins again only where the song goes on.** The renderer needs a while to get there. What
   such a strip in the callback plays by itself until then reaches no other strip and no device (`Plan::placing`), or it
   would be heard twice.
+- **What somebody is heard through only from the cut on begins afresh** (`Node::ringsOn`): a track that is armed as the
+  song jumps holds nothing yet but the song, and that has faded at the output.
 - **What is recorded equals the render.** While a master or a rack's Out is being recorded, every strip and rack
   starts afresh and nothing fades. If a strip rang on before such a recording, it is reset once as the song starts.
 

@@ -333,9 +333,11 @@ struct Engine::Impl {
     // Where the callback plays only what was rendered.
     void smoothOwn(const detail::Plan* p, std::uint32_t k, std::uint32_t valid) SUPPLE_RT;
     void smoothCut() SUPPLE_RT;
-    // Whether `next` waits, 3 ms at the most, for what the song played beside an input to fade out
-    // (`cut`: from now on). Only the plan that this was heard by can tell it from the input.
-    bool fadesFirst(const detail::Plan* now, const detail::Plan& next, bool cut) const SUPPLE_RT;
+    // Whether `next` waits for what the song played beside an input to fade out (`cut`: from now
+    // on), `late` frames behind where it does. Only the plan that this was heard by can tell it
+    // from the input.
+    bool fadesFirst(const detail::Plan* now, const detail::Plan& next, bool cut,
+                    std::int64_t late = 0) const SUPPLE_RT;
     void smoothDrop() SUPPLE_RT;
     // `out` advanced by `by` frames, every device channel.
     std::array<float*, model::kMaxDeviceOutputs> advanced(float* const* out,

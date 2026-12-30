@@ -279,7 +279,7 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
     // A delay line of what comes from `from` empties: what waited in it is the
     // song's, unless a swap just carried it or someone is heard through both.
     const auto empties = [&](std::size_t from, bool preserve) SUPPLE_RT {
-        return afresh || (jumps ? !p.nodes[from].heard : !preserve);
+        return afresh || (jumps ? !p.nodes[from].ringsOn() : !preserve);
     };
     locateTakes(n, !jumps);  // adoption keeps takes playing
     const std::int64_t at = p.clockAt(pos, n.timelineShift, n.live);
@@ -315,6 +315,7 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
         n.decoder.reset();
         n.fader.reset();
         n.utility.reset();
+        n.itemTails = {};
         dropSteps(p, n);
     } else if (jumps) {
         n.fader.catchUp = n.keyFader.catchUp = p.smoothFrames;
@@ -409,7 +410,7 @@ void locate(Plan& p, std::int64_t pos, bool restartConsole) SUPPLE_RT {
 
 void endSong(Plan& p, NodeClass cls) SUPPLE_RT {
     for (Node& n : p.nodes) {
-        if (!inClass(cls, n.live) || !n.heard) continue;
+        if (!inClass(cls, n.live) || !n.ringsOn()) continue;
         (n.rack ? n.rack->cut : n.releaseSong) = true;
     }
 }
@@ -631,8 +632,20 @@ void writeOutputs(Plan& p, float* const* out, std::uint32_t width, std::uint32_t
             for (std::uint32_t i = 0; i < k; ++i) to[i] += from[i];
         }
     };
-    for (const OutputTap& o : p.outputs) {
+    for (OutputTap& o : p.outputs) {
         const Stereo& post = p.nodes[o.node].post;
+        const bool waited = std::exchange(o.waits, p.waitsForPlace(p.nodes[o.node]));
+        if (o.waits) continue;
+        if (waited && k > 0) {  // it comes in from silence
+            const float l = post.l[0], r = post.r[0];
+            const std::uint32_t frames = FadingStep::framesAt(p.rate);
+            const auto from = [&](int c, float x) SUPPLE_RT {
+                if (c >= 0 && static_cast<std::size_t>(c) < p.outputSteps.size())
+                    p.outputSteps[static_cast<std::size_t>(c)].add(-x, frames);
+            };
+            from(o.left, o.right < 0 ? 0.5f * (l + r) : l);
+            from(o.right, r);
+        }
         if (o.right < 0) {
             put(o.left, post.l.data(), true, post.r.data());
         } else {
@@ -991,6 +1004,7 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
             continue;
         }
         Node& old = *counterpart;
+        n.wasHeard = old.wasHeard;
         n.chasing.carry(old.chasing);
         n.postReached = old.postReached;
         carryLaunch(old, n);  // what the channel plays, by clip (ADR-0097)
@@ -1007,6 +1021,11 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         carryModulation(to, n, from, old);
         carryInEdges(to, n, from, &old, fromClass);
         n.itemTails = old.itemTails;
+        if (n.cutsItems != old.cutsItems)
+            for (CutTail& tail : n.itemTails) {
+                tail.move();
+                tail.last = 0;  // a cut from now on ends what was heard of them further on
+            }
         n.itemSteps = old.itemSteps;
         carryStrip(to, n, from, old);
         carryHeldNotes(n, old);

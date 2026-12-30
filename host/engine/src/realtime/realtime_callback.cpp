@@ -730,7 +730,7 @@ void Engine::Impl::smoothDevice(const detail::Plan* p, float* const* out, std::u
     const std::int64_t late = p ? p->outputLatency : 0;
     if (cut)
         callback().smoother_->apply(out, start_.deviceOutputs_, offset, k, monitored, late, *cut);
-    else
+    else  // (nothing of the plan runs here that could go on with a fade)
         callback().smoother_->apply(out, start_.deviceOutputs_, offset, k, valid, monitored, late,
                                     start_.deviceRate_.load(std::memory_order_relaxed));
 }
@@ -746,10 +746,10 @@ void Engine::Impl::smoothCut() SUPPLE_RT {
     callback().ownFade_->cut();
 }
 
-bool Engine::Impl::fadesFirst(const detail::Plan* now, const detail::Plan& next,
-                              bool cut) const SUPPLE_RT {
+bool Engine::Impl::fadesFirst(const detail::Plan* now, const detail::Plan& next, bool cut,
+                              std::int64_t late) const SUPPLE_RT {
     return now && (now->monitoredOutputs & ~next.monitoredOutputs) != 0 &&
-           callback().smoother_->ending(cut);
+           callback().smoother_->ending(cut, late);
 }
 
 void Engine::Impl::smoothDrop() SUPPLE_RT {
@@ -971,9 +971,11 @@ std::uint32_t Engine::Impl::takeHandoffs(std::uint32_t k) SUPPLE_RT {
             continue;
         }
         if (hand->handEpoch > e) break;
-        // (A new epoch that is not placed yet waits with it, liveRender.)
+        // (A new epoch that is not placed yet waits with it, liveRender.) What a plug-in still has
+        // on its way goes with the plan, where the renderer runs the strip from then on.
         callback().fadesFirst_ =
-            (!playing || (!lx.ready_ && !lx.entered_)) && fadesFirst(lx.plan_, *hand, false);
+            (!playing || (!lx.ready_ && !lx.entered_)) &&
+            fadesFirst(lx.plan_, *hand, false, playing || !lx.plan_ ? 0 : lx.plan_->latest);
         if (callback().fadesFirst_) break;
         const auto here = lx.plan_ && lx.plan_->split && lx.ready_ ? lx.stream_ : playedStream(e);
         if (!oldEpoch && playing && here < hand->handAt)

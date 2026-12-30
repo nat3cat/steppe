@@ -459,6 +459,10 @@ struct Node {
     // someone playing: a transport cut leaves its plug-ins or modules, notes and
     // delays alone (locateNode).
     bool heard = false;
+    // It has run that way: what it holds is what somebody has been heard through. Until then it is
+    // the song's alone, which a cut ends as it does elsewhere (ringsOn).
+    bool wasHeard = false;
+    bool ringsOn() const SUPPLE_RT { return heard && wasHeard; }
     // Each channel where its chain ends (Stage::steps, for what comes after it), where its input
     // chain does, and of what it plays in the end, its chain's sound or its print.
     std::vector<ChainStep> chainEnd, inputEnd;
@@ -560,6 +564,7 @@ struct RecordTap {
 struct OutputTap {
     std::size_t node = 0;
     int left = 0, right = 1;
+    bool waits = false;  // it was left out of the block before (Plan::waitsForPlace)
 };
 
 struct Plan {
@@ -835,6 +840,14 @@ struct Plan {
     // always).
     const CutWindow* cutAhead = nullptr;
     const CutWindow* cut = nullptr;
+    // What fades at `n` in this part. (Beside a renderer they are the callback's alone, and stand
+    // only while it runs a part.)
+    const CutWindow* cutAt(const Node& n) const SUPPLE_RT {
+        return split && !n.live ? nullptr : cut;
+    }
+    const CutWindow* cutAt(const Edge& e) const SUPPLE_RT {
+        return split && e.frontier ? cutAhead : cutAt(nodes[e.to]);
+    }
     // A take records what plays (a master, or a rack's Out): it equals the
     // render, so nothing fades while it does.
     bool recordsPlayback = false;

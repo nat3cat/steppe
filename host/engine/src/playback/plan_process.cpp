@@ -121,13 +121,6 @@ void streamEdge(Plan& p, Edge& e, SongClock song, std::uint32_t n, Out&& out) SU
     });
 }
 
-// Where playback joined what someone is heard through until the plan that comes with the cut: it
-// still ends there. What comes now is live, and doesn't wait.
-void endPlayback(CutTail& tail, const CutWindow& cut, float* to, std::uint32_t n) SUPPLE_RT {
-    for (std::uint32_t i = 0; i < n; ++i) to[i] += tail.decay(cut, i);
-    tail.last = 0;
-}
-
 }  // namespace
 
 // Audio edges carry only the encoded signal and PDC; key controls are conventional.
@@ -149,15 +142,16 @@ void addEdge(Plan& p, Edge& e, Stereo& into, SongClock song, std::uint32_t n) SU
             for (Edge::AuxLink& link : e.auxLinks) glide(link.restart);  // (addLink comes next)
         }
     }
+    // What it plays until its strip begins again would be heard beside what still ends of it.
+    const bool waits = p.waitsForPlace(p.nodes[e.from]);
     const bool steps = stepL.running() || stepR.running();
-    const CutWindow* const window = p.split && e.frontier ? p.cutAhead : p.cut;
-    const CutWindow* cut = e.cutsHere ? window : nullptr;
-    if (steps || cut) {
+    const CutWindow* const cut = p.cutAt(e);
+    if (steps || cut || waits) {
         streamEdge(p, e, song, n, [&](std::uint32_t i, float l, float r) SUPPLE_RT {
-            l = stepL.at(l);
-            r = stepR.at(r);
-            outL[i] += cut ? e.tails[0].at(*cut, i, l, e.late) : l;
-            outR[i] += cut ? e.tails[1].at(*cut, i, r, e.late) : r;
+            l = waits ? 0 : stepL.at(l);
+            r = waits ? 0 : stepR.at(r);
+            outL[i] += cut ? e.tails[0].at(*cut, i, l, e.late, e.cutsHere) : l;
+            outR[i] += cut ? e.tails[1].at(*cut, i, r, e.late, e.cutsHere) : r;
         });
     } else {
         float lastL = 0, lastR = 0;
@@ -168,14 +162,11 @@ void addEdge(Plan& p, Edge& e, Stereo& into, SongClock song, std::uint32_t n) SU
         stepL.last = lastL;
         stepR.last = lastR;
     }
+    if (waits)
+        for (RestartTail& tail : e.restartTails) tail.beginAgain(p.rate);
     e.tails[0].departing.run(outL, n);
     e.tails[1].departing.run(outR, n);
     if (cut) return;
-    if (!e.cutsHere && window) {
-        endPlayback(e.tails[0], *window, outL, n);
-        endPlayback(e.tails[1], *window, outR, n);
-        return;
-    }
     e.tails[0].passed(e.cutsHere ? stepL.last : 0.0f);
     e.tails[1].passed(e.cutsHere ? stepR.last : 0.0f);
 }
@@ -200,18 +191,20 @@ void addLink(Plan& p, Edge& e, Edge::AuxLink& link, float* to, std::uint32_t n) 
     if (e.stage < 0) level();
     link.delay.process(x.data(), n);
     if (e.stage >= 0) level();
-    link.restart.run(x.data(), n);
-    if (e.cutsHere && p.cut) {
-        for (std::uint32_t i = 0; i < n; ++i) to[i] += link.tail.at(*p.cut, i, x[i], e.late);
-        link.tail.departing.run(to, n);
-        return;
+    if (p.waitsForPlace(src)) {
+        std::fill_n(x.begin(), n, 0.0f);
+        link.restart.beginAgain(p.rate);
+    } else {
+        link.restart.run(x.data(), n);
     }
-    link.tail.departing.run(to, n);
-    for (std::uint32_t i = 0; i < n; ++i) to[i] += x[i];
-    if (!e.cutsHere && p.cut)
-        endPlayback(link.tail, *p.cut, to, n);
+    const CutWindow* const cut = p.cutAt(p.nodes[e.to]);
+    if (cut)
+        for (std::uint32_t i = 0; i < n; ++i)
+            to[i] += link.tail.at(*cut, i, x[i], e.late, e.cutsHere);
     else
-        link.tail.passed(e.cutsHere ? x[n - 1] : 0.0f);
+        for (std::uint32_t i = 0; i < n; ++i) to[i] += x[i];
+    link.tail.departing.run(to, n);
+    if (!cut) link.tail.passed(e.cutsHere ? x[n - 1] : 0.0f);
 }
 
 namespace {
@@ -710,7 +703,9 @@ void NodeBlock::silencePunch() SUPPLE_RT {
 // Where monitored input is heard with them, the items fade at a cut on their
 // own: a master's in their buffer, a channel's as what they added to the sum.
 void NodeBlock::cutItems() SUPPLE_RT {
-    if (!node.cutsItems) {
+    const bool here = node.cutsItems;
+    const CutWindow* const cut = p.cutAt(node);
+    if (!here && !cut) {
         node.itemTails = {};
         return;
     }
@@ -719,11 +714,12 @@ void NodeBlock::cutItems() SUPPLE_RT {
                           CutTail& tail) SUPPLE_RT {
         const auto below = [under](std::uint32_t i)
                                SUPPLE_RT { return under ? (*under)[i] : 0.0f; };
-        if (p.cut)
+        if (cut)
             for (std::uint32_t i = 0; i < n; ++i)
-                x[i] = below(i) + tail.at(*p.cut, i, x[i] - below(i), node.itemShift);
+                x[i] = below(i) + tail.at(*cut, i, x[i] - below(i), node.itemShift, here);
         else
             tail.passed(x[n - 1] - below(n - 1));
+        tail.departing.run(x.data(), n);
     };
     Stereo& into = postItems ? node.items : node.sum;
     fade(into.l, postItems ? nullptr : &node.preFx.l, node.itemTails[0]);
@@ -1097,6 +1093,7 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
     // thread's own MXCSR is back when the node returns.
     dsp::DenormalGuard denormals;
     Node& node = p.nodes[index];
+    node.wasHeard = node.heard;
     NodeBlock block(p, node, pos, n, transport, self);
     block.modulationIn();
     if (node.rack) return processRack(p, node, pos, n, transport, self);
