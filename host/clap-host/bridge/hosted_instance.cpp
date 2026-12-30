@@ -37,6 +37,7 @@ Result<PluginPorts> HostedInstance::activate(const msg::Activate& how, Resource 
     (void)instance_->setSidechainActive((*audio)->keyActive());
     SUPPLE_TRY(instance_->setRenderMode(how.mode));
     SUPPLE_TRY(instance_->activate(how.sampleRate, how.minFrames, how.maxFrames));
+    news_.delays = delays();  // no news: the host asks for them next
     audio_ = std::move(*audio);
     audio_->start(*instance_, lifecycle_, wake_);
     return ports();
