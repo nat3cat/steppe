@@ -414,16 +414,16 @@ TEST_CASE("a loop that begins days into its passes is stretched for what is hear
         for (const Id take : takes) out.push_back(sources->takes.at(take));
         return out;
     };
-    const auto near = prepared(0), far = prepared(kFar), back = prepared(-kFar);
-    for (std::size_t i = 0; i < near.size(); ++i) {
+    const auto begun = prepared(0), later = prepared(kFar), earlier = prepared(-kFar);
+    for (std::size_t i = 0; i < begun.size(); ++i) {
         CAPTURE(i);
-        for (const auto* one : {&far[i], &back[i]}) {
+        for (const auto* one : {&later[i], &earlier[i]}) {
             REQUIRE(one->data);
-            CHECK(one->data->frames() <= near[i].data->frames());
+            CHECK(one->data->frames() <= begun[i].data->frames());
             CHECK(one->first < one->data->frames());
         }
-        CHECK(far[i].data->content() == near[i].data->content());  // the same samples
-        CHECK(far[i].first == near[i].first);
+        CHECK(later[i].data->content() == begun[i].data->content());  // the same samples
+        CHECK(later[i].first == begun[i].first);
     }
 }
 

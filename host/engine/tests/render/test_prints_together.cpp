@@ -180,9 +180,9 @@ Song song() {
     const auto takeIn = [&](Id id) { return *t.get<model::Item>(id)->activeTake; };
     modulate(out, effect(takeIn(movedItem)), "gain");
     // And one that moves a fader, which no print of that track hears.
-    const Id far = t.create(model::Rack{track("Far"), ""});
-    modulate(module(far, model::kModOutModule), rows, "volume");
-    modulate(module(far, model::kModOutModule), effect(takeIn(beside)), "gain");
+    const Id distant = t.create(model::Rack{track("Far"), ""});
+    modulate(module(distant, model::kModOutModule), rows, "volume");
+    modulate(module(distant, model::kModOutModule), effect(takeIn(beside)), "gain");
 
     envelope(rows, "volume");
     envelope(bus, "volume");
