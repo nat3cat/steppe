@@ -360,7 +360,9 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
         me.preserveDelayOnLocate = false;
     }
     for (Node::MixMod& mm : n.mixMods) {
-        if (afresh || (!jumps && !mm.preserveOnLocate)) {
+        // (A new plan goes to the start of a run twice, where the song jumps to it: the second time
+        // carries on with a run whose first value is still to come.)
+        if (afresh || (!jumps && !mm.preserveOnLocate && mm.arrives < 0)) {
             mm.prev = mm.next = 0.0;
             mm.arrives = -1;
             if (jumps) awaitRoutes(p, mm);

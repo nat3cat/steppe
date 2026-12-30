@@ -1251,6 +1251,53 @@ TEST_CASE("modulation: a run that starts off the grid is modulated from its firs
     }
 }
 
+TEST_CASE("modulation: a jump beside an edit is modulated from its first frame" *
+          doctest::description("rt")) {
+    // The new plan goes to the jump's place too, once it takes over.
+    const Emit emit("playing", std::nullopt);
+    const auto song = [&](double rate, const char* name) {
+        return mixed(emit, [&](model::EditTxn& t) {
+            modulate(t, emit.modOut, emit.b, "volume", -6.0);
+            t.modify<model::Track>(emit.a, [&](model::Track& tr) { tr.name = name; });
+            auto project = t.project();
+            project.playrate.rate = rate;
+            t.setProject(project);
+        });
+    };
+    constexpr std::uint32_t kBlock = 128;
+    for (const bool ahead : {false, true})
+        for (const double rate : {1.0, 1.48})
+            for (const bool editFirst : {false, true}) {
+                INFO("ahead " << ahead << ", rate " << rate << ", the edit first " << editFirst);
+                auto [pool, media, backend, engine] =
+                    ManualRig({.anticipative = ahead, .workers = 0, .smoothTransport = false},
+                              {.sampleRate = 48000, .blockSize = kBlock}, {.captureFrames = 96000});
+                REQUIRE(engine.load(song(rate, "before")));
+                REQUIRE(engine.awaitPlan());
+                engine.play();
+                const auto run = [&] {
+                    if (ahead)
+                        runAheadOnState(engine, backend, 200, kBlock);
+                    else
+                        backend.run(200);
+                };
+                run();
+                if (editFirst) REQUIRE(engine.load(song(rate, "after")));
+                engine.seek(12005 / 48000.0);
+                if (!editFirst) REQUIRE(engine.load(song(rate, "after")));
+                run();
+                engine.stop();
+                CHECK(engine.processErrors() == 0);
+                const auto& out = backend.capture().channels[0];
+                const std::size_t first = 200 * kBlock, last = 400 * kBlock - 1;
+                CHECK(out[last] != 0);
+                std::size_t off = 0;  // the frames at another level, but for those of a pre-roll
+                for (std::size_t i = first - 1000; i < last; ++i)
+                    off += out[i] != 0 && std::abs(out[i] / out[last] - 1) > 1e-5F;
+                CHECK(off == 0);
+            }
+}
+
 TEST_CASE("modulation: pan and width move by signal x depth in percent" *
           doctest::description("rt")) {
     const Emit emit("playing", std::nullopt);
