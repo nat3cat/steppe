@@ -436,6 +436,8 @@ crossfades. These are the exceptions:
 - A clip that repeats a part of its content, if it is resampled: in the last 13 ms before its loop starts over it makes
   up for the rounding of the loop to whole frames, which its items don't, so there it was heard up to four frames early
   or late. A pass shorter than 25 ms does that all along.
+- A clip that plays its loop once, if it is resampled and left in the last 13 ms: its item goes on by the loop there,
+  up to a frame early or late, and the clip knew that it would end.
 - An item of the arrangement that is resampled and cut within 13 ms of another one of the same audio no longer hears
   that.
 - A clip that plays once and is launched again just as it ends, if it is stretched or read by a playrate: its items meet

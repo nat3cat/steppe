@@ -503,7 +503,11 @@ Spans loopEnds(const Song& s, const model::Session& session, const std::vector<L
         const model::Clip& clip = *session.clips.find(log[i].clip);
         const auto window = model::clipWindow(session, clip, *session.takes.find(*clip.activeTake));
         const bool part = window.looping && !window.begins;
-        if (!part || (c.sound.speed == 1 && kFiles[std::size_t(c.sound.file)].rate == kRate))
+        // (The last pass of one that plays once knows that it ends, and its item cut before that
+        // goes on by its loop.)
+        const bool ends = clip.mode == model::ClipMode::Once && window.begins;
+        if (!(part || ends) ||
+            (c.sound.speed == 1 && kFiles[std::size_t(c.sound.file)].rate == kRate))
             continue;
         const auto period = time::samplesAt(c.length, kRate),
                    pass = time::samplesAt(c.loopFor, kRate);
@@ -512,6 +516,12 @@ Spans loopEnds(const Song& s, const model::Session& session, const std::vector<L
         const std::int64_t after = s.master == 1 ? kNearEnd : kHears;  // (a converter hears it)
         const std::int64_t to =
             (i + 1 < log.size() ? log[i + 1].runningFrame + kSwitched : frames) + kHears;
+        if (ends) {
+            const std::int64_t end = log[i].runningFrame + period;
+            out.emplace_back(std::int64_t(double(end - before) / s.master),
+                             std::int64_t(double(end + after) / s.master));
+            continue;
+        }
         for (std::int64_t at = log[i].runningFrame; at < to; at += period)
             for (std::int64_t in = pass; in < period + pass; in += pass) {
                 const std::int64_t end = at + std::min(in, period);
