@@ -430,32 +430,38 @@ TEST_CASE("a freeze under the playhead, an edit of it and its end make no step" 
         {"thawed by an undo", {{"track.freeze", track}}, {{"history.undo", "{}"}}, 1, 1},
         {"removed", {{"track.freeze", track}}, {{"track.remove", track}}, 1, 0},
     };
+    // What a thawed track plays through a late effect is there only once that has filled.
     for (const EngineOptions& options : kExecutors)
-        for (const Edit& edit : edits) {
-            INFO(std::string(edit.name)
-                 << ", anticipative " << options.anticipative << ", workers " << options.workers);
-            Playing f;
-            f.run("track.add", "{}");
-            f.add("tr_1", 0);
-            f.run("fx.add", R"({"track": "tr_1", "plugin": "Test Gain"})");
-            for (const auto& [name, args] : edit.before) f.run(name, args);
-            f.play(options);
-            f.to(kSecond);
-            for (const auto& [name, args] : edit.edit) f.run(name, args);
-            f.settle();
-            f.to(kSecond * 3 / 2);
-            const auto out = f.stop();
-            const auto off = [&](std::int64_t i, double times) {
-                return std::fabs(double(out.at(std::size_t(i))) -
-                                 times * wave(double(i) / kSecond));
-            };
-            CHECK(off(kSecond - 1, edit.from) < 1e-3);
-            CHECK(off(kSecond * 3 / 2 - 1, edit.to) < 1e-3);
-            float step = 0;
-            for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
-                step = std::max(step, std::fabs(out[i] - out[i - 1]));
-            CHECK(step < 0.5 * 1.6 / 144);
-        }
+        for (const Edit& edit : edits)
+            for (const int late : {0, 64}) {
+                INFO(std::string(edit.name)
+                     << ", anticipative " << options.anticipative << ", workers " << options.workers
+                     << ", late " << late);
+                Playing f;
+                f.run("track.add", "{}");
+                f.add("tr_1", 0);
+                f.run("fx.add", R"({"track": "tr_1", "plugin": "Test Gain"})");
+                if (late)
+                    f.run("fx.patch.merge",
+                          R"({"fx": "fx_1", "patch": {"params": {"latency": "short"}}})");
+                for (const auto& [name, args] : edit.before) f.run(name, args);
+                f.play(options);
+                f.to(kSecond);
+                for (const auto& [name, args] : edit.edit) f.run(name, args);
+                f.settle();
+                f.to(kSecond * 3 / 2);
+                const auto out = f.stop();
+                const auto off = [&](std::int64_t i, double times) {
+                    return std::fabs(double(out.at(std::size_t(i))) -
+                                     times * wave(double(i - late) / kSecond));
+                };
+                CHECK(off(kSecond - 1, edit.from) < 1e-3);
+                CHECK(off(kSecond * 3 / 2 - 1, edit.to) < 1e-3);
+                float step = 0;
+                for (std::size_t i = kSecond / 2; i < kSecond * 3 / 2; ++i)
+                    step = std::max(step, std::fabs(out[i] - out[i - 1]));
+                CHECK(step < 0.5 * 1.6 / 144);
+            }
 }
 
 TEST_CASE("an edit makes no step where the end of a loop's pass is still to be heard" *
