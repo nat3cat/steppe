@@ -254,6 +254,7 @@ class MediaCache {
     Result<std::vector<Audio>> stretch(Bundle& bundle, double rate, bool streamed,
                                        const std::function<bool()>& cancelled);
 
+    class HeardFiles;
     class SeamMaker;
     // The file as it is, to read some of it: `whole` if that is what it takes and fits.
     Result<FrameInput> original(const File& file, bool whole,
@@ -262,8 +263,7 @@ class MediaCache {
     // it. One that the file can't be read for any more does without.
     void addSeams(PreparedSources& to, const detail::SplicedTakes& spliced, const File& file,
                   const MediaVariant& variant, const std::vector<model::Id>& playing,
-                  const std::function<File(model::Id)>& fileOf,
-                  const std::function<bool()>& cancelled);
+                  HeardFiles& heard, const std::function<bool()>& cancelled);
 
     MediaCacheOptions options_;
     bool ofJob_ = false;

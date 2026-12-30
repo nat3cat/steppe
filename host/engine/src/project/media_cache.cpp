@@ -522,21 +522,95 @@ Result<FrameInput> MediaCache::original(const File& file, bool whole,
     return inputOf(std::make_shared<const SourceAudio>(std::move(data)));
 }
 
+// The files that seams of others hear, while sources are prepared. Many seams hear the same one,
+// and one that is decoded from end to end for the first stays for the next.
+class MediaCache::HeardFiles {
+  public:
+    // One of the media sources, and whether it may be held if it can't be read in parts.
+    struct Source {
+        File file;
+        bool whole = false;
+    };
+    HeardFiles(MediaCache& cache, std::function<Source(model::Id)> sourceOf,
+               const std::function<bool()>& cancelled)
+        : cache_(cache), sourceOf_(std::move(sourceOf)), cancelled_(cancelled) {}
+
+    // What is in it (mediaIdentity). Null: it isn't there.
+    const std::string* identity(model::Id id) {
+        const std::optional<std::string>& known = find(id).identity;
+        return known ? &*known : nullptr;
+    }
+    // Null if it can't be read. Good until the next one is asked for.
+    const FrameInput* open(model::Id id) {
+        Known& known = find(id);
+        const auto at = std::ranges::find(opened_, id, &Opened::id);
+        if (at != opened_.end()) {
+            std::rotate(at, at + 1, opened_.end());
+        } else if (known.identity && !known.failed) {
+            auto input = cache_.original(known.source.file, known.source.whole, cancelled_);
+            known.failed = !input || input->frames <= 0;
+            if (!known.failed) add(id, std::move(*input), *known.identity);
+        }
+        return known.failed || !known.identity ? nullptr : &opened_.back().input;
+    }
+
+  private:
+    struct Known {
+        Source source;
+        std::optional<std::string> identity;
+        bool failed = false;
+    };
+    struct Opened {
+        model::Id id;
+        FrameInput input;
+        std::int64_t held = 0;  // samples
+    };
+    Known& find(model::Id id) {
+        const auto [at, fresh] = known_.try_emplace(id);
+        if (fresh) {
+            at->second.source = sourceOf_(id);
+            if (auto is = mediaIdentity(at->second.source.file.path, at->second.source.file.hash))
+                at->second.identity = std::move(*is);
+        }
+        return at->second;
+    }
+    void add(model::Id id, FrameInput input, const std::string& identity) {
+        const auto decoded = cache_.decoded_.find(identity);
+        const bool held = decoded != cache_.decoded_.end() && !decoded->second.expired();
+        const std::int64_t samples =
+            held ? input.frames * static_cast<std::int64_t>(input.channels) : 0;
+        opened_.push_back({id, std::move(input), samples});
+        std::int64_t all = 0;
+        for (const Opened& each : opened_) all += each.held;
+        // The one that was asked for longest ago goes first.
+        while (opened_.size() > kMostOpen ||
+               (all > cache_.options_.streamAbove && opened_.size() > 1)) {
+            all -= opened_.front().held;
+            opened_.erase(opened_.begin());
+        }
+    }
+
+    static constexpr std::size_t kMostOpen = 32;
+    MediaCache& cache_;
+    std::function<Source(model::Id)> sourceOf_;
+    const std::function<bool()>& cancelled_;
+    std::map<model::Id, Known> known_;
+    std::vector<Opened> opened_;
+};
+
 // Makes seams of one file as one variant plays it, each once in the cache. If the file can't be
 // read for that, or isn't what it was said to be, there are none.
 class MediaCache::SeamMaker {
   public:
-    // Finds the file of a media source.
-    using FileOf = std::function<File(model::Id)>;
     // `frames` and `sampleRate` are the file's. `whole`: one that can't be read in parts may be
-    // held. `fileOf`: for what is heard of other files.
+    // held. `heard`: for what is heard of other files.
     SeamMaker(MediaCache& cache, const File& file, const MediaVariant& variant, double rate,
               std::int64_t frames, double sampleRate, bool whole,
-              const std::function<bool()>& cancelled, const FileOf& fileOf = {})
+              const std::function<bool()>& cancelled, HeardFiles* heard = nullptr)
         : cache_(cache),
           file_(file),
           cancelled_(cancelled),
-          fileOf_(fileOf),
+          heard_(heard),
           frames_(frames),
           sampleRate_(sampleRate),
           target_(rate / variant.speed()),
@@ -556,11 +630,9 @@ class MediaCache::SeamMaker {
     std::shared_ptr<const detail::Seam> operator()(const detail::Meeting& meeting) {
         if (failed_ || !meeting) return nullptr;
         std::string name = name_ + "|" + meeting.name();
-        std::vector<File> files(meeting.others.size());
-        for (std::size_t i = 0; i < files.size(); ++i) {
-            if (meeting.others[i].holds) continue;
-            files[i] = fileOf_(meeting.others[i].source);
-            const auto identity = mediaIdentity(files[i].path, files[i].hash);
+        for (const auto& other : meeting.others) {
+            if (other.holds) continue;
+            const std::string* const identity = heard_->identity(other.source);
             if (!identity) return nullptr;  // it isn't heard either
             name += "|" + *identity;
         }
@@ -575,11 +647,16 @@ class MediaCache::SeamMaker {
             resampler_.emplace(input_->frames, input_->sampleRate, target_);
         }
         std::vector<FrameInput> others;
-        for (std::size_t i = 0; i < files.size(); ++i) {
-            auto other = meeting.others[i].holds ? held(*meeting.others[i].holds)
-                                                 : cache_.original(files[i], whole_, cancelled_);
-            if (!other) return nullptr;
-            others.push_back(std::move(*other));
+        for (const auto& other : meeting.others) {
+            if (other.holds) {
+                auto last = held(*other.holds);
+                if (!last) return nullptr;
+                others.push_back(std::move(*last));
+            } else if (const FrameInput* const input = heard_->open(other.source)) {
+                others.push_back(*input);
+            } else {
+                return nullptr;
+            }
         }
         auto made = seamOf(*input_, others, *resampler_, meeting);
         failed_ = !made;
@@ -607,7 +684,7 @@ class MediaCache::SeamMaker {
     MediaCache& cache_;
     const File& file_;
     const std::function<bool()>& cancelled_;
-    FileOf fileOf_;
+    HeardFiles* heard_;
     std::int64_t frames_;
     double sampleRate_, target_;
     bool whole_, failed_ = false;
@@ -618,18 +695,18 @@ class MediaCache::SeamMaker {
 
 void MediaCache::addSeams(PreparedSources& to, const detail::SplicedTakes& spliced,
                           const File& file, const MediaVariant& variant,
-                          const std::vector<model::Id>& playing,
-                          const std::function<File(model::Id)>& fileOf,
+                          const std::vector<model::Id>& playing, HeardFiles& heard,
                           const std::function<bool()>& cancelled) {
     std::optional<SeamMaker> make;
     for (const model::Id id : playing) {
         if (id.kind != model::Kind::Take || !spliced.resampled(id)) continue;
+        if (cancelled && cancelled()) return;  // and nothing is kept
         PreparedSource& take = to.takes[id];
         if (!take.data) continue;
         if (!make) {
             const auto& media = *to.session.media.find(*to.session.takes.find(id)->source);
             make.emplace(*this, file, variant, to.sampleRate, media.frames, media.sampleRate,
-                         take.data->held() != nullptr, cancelled, fileOf);
+                         take.data->held() != nullptr, cancelled, &heard);
         }
         take.seams = make->all(spliced.of(id, take.data->frames(), make->step()));
         if (make->failed()) return;
@@ -1695,6 +1772,12 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         held -= sizes[i].samples;
     }
 
+    const auto heardOf = [&](model::Id id) {
+        const model::MediaSource& md = *s.media.find(id);
+        return HeardFiles::Source{fileOf(md),
+                                  samplesOf(md, 1) <= static_cast<double>(options_.streamAbove)};
+    };
+    HeardFiles heard(*this, heardOf, cancelled);
     for (std::size_t i = 0; i < variants.size(); ++i) {
         if (stopped()) return preparationCancelled();
         const Variant& v = variants[i];
@@ -1711,10 +1794,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
             else
                 to.data = *audio;
         }
-        if (audio)
-            addSeams(
-                *out, spliced, v.file, v.variant, v.takes,
-                [&](model::Id source) { return fileOf(*s.media.find(source)); }, cancelled);
+        if (audio) addSeams(*out, spliced, v.file, v.variant, v.takes, heard, cancelled);
         // One that can't be read is an error of what plays without it, or none.
         for (const model::Id id : v.recorded)
             if (audio) out->takes[id].recorded = *audio;
@@ -1805,8 +1885,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
                     const model::MediaSource& of = *s.media.find(*part.take.source);
                     const File file = fileOf(of);
                     SeamMaker make(*this, file, variantOf(part.take), rate, of.frames,
-                                   of.sampleRate, to.data->held() != nullptr, cancelled,
-                                   [&](model::Id source) { return fileOf(*s.media.find(source)); });
+                                   of.sampleRate, to.data->held() != nullptr, cancelled, &heard);
                     to.seams = make.all(spliced.of(part, to.data->frames(), make.step()));
                 }
             }

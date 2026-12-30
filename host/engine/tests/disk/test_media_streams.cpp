@@ -4,7 +4,10 @@
 // sample for sample, and which of the two it does.
 #include <algorithm>
 #include <fstream>
+#include <memory>
+#include <set>
 
+#include "disk/disk_audio.h"
 #include "disk/page_sources.h"
 #include "disk/slow_disk.h"
 #include "disk/source_audio.h"
@@ -74,7 +77,7 @@ struct Session {
                                            static_cast<std::int64_t>(seconds * 48000)});
     }
     Id take(Id source, const std::function<void(model::Take&)>& change = {}, bool loop = false,
-            double at = 0) {
+            double at = 0, double length = 2) {
         model::Take take;
         take.source = source;
         if (change) change(take);
@@ -82,7 +85,7 @@ struct Session {
         model::Item item;
         item.track = track;
         item.position = at;
-        item.length = 2;
+        item.length = length;
         item.loop = loop;
         item.takes = {id};
         item.activeTake = id;
@@ -422,4 +425,35 @@ TEST_CASE("a loop that begins days into its passes is stretched for what is hear
         CHECK(far[i].data->content() == near[i].data->content());  // the same samples
         CHECK(far[i].first == near[i].first);
     }
+}
+
+TEST_CASE("a file that many others go on into is decoded once for all of them") {
+    // An MP3 is decoded from end to end wherever it is read. Its items begin inside it, each behind
+    // a file that ends there.
+    const SlowDisk disk("supple-media-heard-");
+    REQUIRE(audio::writeWav(disk.folder.path / "media" / "short.wav", noise(.1, 1, 1)));
+    fs::copy_file(kSine / "sine440.mp3", disk.folder.path / "media" / "long.mp3");
+    const auto info = requireValue(audio::inspect(kSine / "sine440.mp3"));
+    Session s;
+    const Id wav = s.media("short.wav", .1);
+    const Id mp3 = s.t.create(
+        model::MediaSource{"long.mp3", "", "mp3", info.sampleRate, info.channels, info.frames});
+    constexpr int kTimes = 6;
+    std::vector<Id> ends;
+    for (int i = 0; i < kTimes; ++i) {
+        ends.push_back(s.take(wav, {}, false, i, .2));
+        s.take(mp3, [&](model::Take& t) { t.startOffset = .01 * (i + 1); }, false, i + .2);
+    }
+    MediaCache cache(SlowDisk::held());
+    std::set<std::weak_ptr<const audio::AudioData>, std::owner_less<>> decoded;
+    int times = 0;
+    const auto sources = requireValue(cache.prepareSources(s.done(), disk.folder.path, 96000, [&] {
+        const auto now = MediaCacheTestAccess::allDecoded(cache);
+        times += !now.empty();
+        decoded.insert(now.begin(), now.end());
+        return false;
+    }));
+    for (const Id take : ends) CHECK(sources->takes.at(take).seams);
+    CHECK(times >= kTimes - 1);
+    CHECK(decoded.size() == 1);
 }

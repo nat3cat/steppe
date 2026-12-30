@@ -20,6 +20,13 @@ struct MediaCacheTestAccess {
         REQUIRE(cache.decoded_.size() == 1);
         return cache.decoded_.begin()->second;
     }
+    // Those that something still has.
+    static std::vector<std::weak_ptr<const audio::AudioData>> allDecoded(const MediaCache& cache) {
+        std::vector<std::weak_ptr<const audio::AudioData>> out;
+        for (const auto& entry : cache.decoded_)
+            if (!entry.second.expired()) out.push_back(entry.second);
+        return out;
+    }
     static std::size_t decodedEntries(const MediaCache& cache) { return cache.decoded_.size(); }
 };
 
