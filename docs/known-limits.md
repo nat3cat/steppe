@@ -24,9 +24,8 @@ delete its line.
   exact sound. A capture during which a plug-in failed cannot promise that.
 
 - Where a stretched item meets one of another file, a held note breaks off with a
-  click if one of them is warped with markers, loops, was recorded together with
-  other files or is shorter than half a second (three quarters behind an item that
-  isn't stretched). A crossfade hides it.
+  click if one of them is warped with markers, loops or is shorter than half a
+  second (three quarters behind an item that isn't stretched). A crossfade hides it.
 - A resampled take whose speed the playrate undoes dips for a few frames where it
   meets an item of another file.
 

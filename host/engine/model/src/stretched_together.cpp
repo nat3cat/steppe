@@ -264,6 +264,15 @@ std::vector<Id> StretchedTogether::with(Id take) const {
     return out;
 }
 
+std::vector<StretchedFile> StretchedTogether::recordedWith(Id media) const {
+    const auto* source = session_.media.find(media);
+    const auto found = source ? recordings_.find(source->recording) : recordings_.end();
+    std::vector<StretchedFile> out;
+    if (found == recordings_.end()) return {{media}};
+    for (const Id file : found->second.files) out.push_back({file});
+    return out;
+}
+
 std::set<Id> StretchedTogether::with(const std::set<Id>& takes) const {
     std::set<Id> out;
     for (const Id take : takes)

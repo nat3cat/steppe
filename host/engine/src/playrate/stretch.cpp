@@ -379,8 +379,9 @@ Result<audio::AudioData> stretchOn(const StretchOn& in, std::int64_t frames) {
     };
     const auto rawAt = [&](std::int64_t pos) {
         const double off = static_cast<double>(pos + stretch.outputLatency()) - in.meets;
-        const double speed = off < 0 ? in.before.speed : in.after.speed;
-        return static_cast<std::int64_t>(std::floor(in.join + off * speed)) +
+        const StretchOn::Side& side = off < 0 ? in.before : in.after;
+        return static_cast<std::int64_t>(
+                   std::floor(in.join + (side.map ? side.map(off) : off * side.speed))) +
                stretch.inputLatency();
     };
     InputRuns knownRuns(known), rawRuns(raw);
@@ -410,7 +411,10 @@ Result<audio::AudioData> stretchOn(const StretchOn& in, std::int64_t frames) {
             if (!turned) {
                 turned = true;
                 cursor = rawAt(pos);
-                SUPPLE_TRY(seek(rawRuns, side.speed));
+                const double speed =
+                    side.map ? static_cast<double>(rawAt(pos + quantum) - cursor) / quantum
+                             : side.speed;
+                SUPPLE_TRY(seek(rawRuns, speed));
             }
         }
         const std::int64_t end = turned ? rawAt(pos + quantum) : knownAt(pos + quantum);

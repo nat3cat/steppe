@@ -526,7 +526,7 @@ TEST_CASE("only what is near where stretched items meet is another sound than al
         {"a hit", with([](Part& p) { p.level = .02; }), slow},
         {"no room", with([](Part& p) { p.seconds = .2; }), slow},
         {"a loop", slow, with([](Part& p) { p.passes = 2; })},
-        {"with others", slow, slow, false, true},
+        {"with others", slow, slow, true, true},
     };
     for (const auto& [name, first, second, joined, together] : cases) {
         CAPTURE(name);

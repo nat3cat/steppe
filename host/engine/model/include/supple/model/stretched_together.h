@@ -47,6 +47,9 @@ class StretchedTogether {
     StretchedRun of(Id take) const;
     // The takes of that run, in id order.
     std::vector<Id> with(Id take) const;
+    // The files that a take of this one would be stretched with if it had no markers, itself among
+    // them.
+    std::vector<StretchedFile> recordedWith(Id media) const;
     // Every take that has a say in how `takes` sound, they included.
     std::set<Id> with(const std::set<Id>& takes) const;
     // The same for the files, with those the takes play.

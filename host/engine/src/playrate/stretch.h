@@ -45,6 +45,9 @@ Status stretchLong(const FrameInput& in, double playrate, double pitchSemitones,
 struct StretchOn {
     struct Side {
         double speed = 1, pitch = 0;
+        // Where that is, in frames of `raw` from `join`, at an output frame from `meets`. Nothing:
+        // at that speed all along.
+        std::function<double(double)> map = {};
     };
     const audio::AudioData& known;
     const audio::AudioData& raw;  // of as many channels

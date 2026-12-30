@@ -112,6 +112,8 @@ struct PreparedSources {
     // made of. It isn't made again as long as these are there, nor is it found out again where
     // nothing had to be.
     std::map<std::string, std::shared_ptr<const detail::Joined>> joins;
+    // What they were made of that no take plays.
+    std::vector<std::shared_ptr<const detail::SourceAudio>> heardOnly;
     // More of them are being made. A plan with these stands still until they have come.
     bool pending = false;
     // False once reading one of them from the disk has failed.
@@ -255,10 +257,10 @@ class MediaCache {
     // Held, or streamed where `streamed` asks for it and the cache folder allows.
     Result<Audio> source(const File& file, double rate, const MediaVariant& variant, bool streamed,
                          double samples, const std::function<bool()>& cancelled);
-    // One for each of its inputs; null for one that isn't played, or that can't be read,
-    // which is noted in the bundle.
-    Result<std::vector<Audio>> stretch(Bundle& bundle, double rate, bool streamed,
-                                       const std::function<bool()>& cancelled);
+    // Gives each of its inputs that is played its audio, or says why it has none: it can't be read.
+    // Of the others only what is asked for (Bundle::Input::near).
+    Status stretch(Bundle& bundle, double rate, bool streamed,
+                   const std::function<bool()>& cancelled);
 
     class HeardFiles;
     class SeamMaker;
@@ -270,12 +272,13 @@ class MediaCache {
     void addSeams(PreparedSources& to, const detail::SplicedTakes& spliced, const File& file,
                   const MediaVariant& variant, const std::vector<model::Id>& playing,
                   HeardFiles& heard, const std::function<bool()>& cancelled);
-    // The same where an item that is stretched meets one of another file. By what each lies in: a
+    // The same where items that are stretched meet those of other files. By what each lies in: a
     // take, or the part of a print (SplicedTakes::Printed::at), which `to` gets no place for.
     using PartSeams = std::map<std::size_t, detail::Seams>;
     Result<PartSeams> addJoins(PreparedSources& to, const detail::SplicedTakes& spliced,
-                               const std::set<model::Id>& needed, HeardFiles& heard,
-                               const std::function<bool()>& cancelled);
+                               const std::set<model::Id>& needed, std::vector<Bundle>& bundles,
+                               HeardFiles& heard, const std::function<bool()>& cancelled);
+    class JoinMaker;
 
     MediaCacheOptions options_;
     bool ofJob_ = false;

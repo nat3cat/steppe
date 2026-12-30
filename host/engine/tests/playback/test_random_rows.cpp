@@ -32,6 +32,11 @@ const std::vector<File> kFiles = {{48000, .25},  {44100, .25}, {96000, .2},    {
                                   {44100, .013}, {48000, .02}, {44100, .5001}, {48000, .4},
                                   {48000, .8},   {44100, .75}, {96000, .7}};
 constexpr int kLongFiles = 3;  // the last ones, which are long enough to be stretched as one
+constexpr int kMostMics = 3;   // each of the files is what one microphone heard of its recording
+double rateOf(int file, int mic) { return mic == 2 ? 44100 : kFiles[std::size_t(file)].rate; }
+double secondsOf(int file, int mic) {  // (one goes on for longer than its recording's others)
+    return kFiles[std::size_t(file)].seconds + (mic == 1 && file == 9 ? .05 : 0);
+}
 
 struct Sound {
     int file = 0;
@@ -46,7 +51,8 @@ struct Row {
     double gap = 0;     // after the one before, in beats
     double length = 1;  // beats
     bool mute = false;
-    std::vector<double> splits{};  // parts of the length
+    std::vector<double> splits{};  // parts of the length, on one track after the other
+    int missing = 0;               // the microphones, as bits, that nothing is left of here
 };
 struct Launched {
     Sound sound{};
@@ -71,6 +77,8 @@ struct Song {
     double part = .3;
     double rate = 48000;    // the project's
     double device = 48000;  // and that of what plays it
+    int mics = 1;           // each on a track of its own
+    int hears = 0;          // and which of them is listened to
 };
 
 std::string written(const Song& s) {
@@ -87,10 +95,12 @@ std::string written(const Song& s) {
     out << "; master " << s.master << (s.keep ? " keeps the pitch" : "") << "; block " << s.block
         << (s.ahead ? " ahead" : " in the callback") << "; chosen " << s.chosen << " way " << s.way
         << " part " << s.part;
+    if (s.mics > 1) out << "; " << s.mics << " microphones, heard " << s.hears;
     for (const Row& r : s.rows) {
         out << "\n  item: gap " << r.gap << " length " << r.length << (r.mute ? " muted " : " ");
         sound(r.sound);
         for (const double at : r.splits) out << " split " << at;
+        if (r.missing) out << " missing " << r.missing;
     }
     for (const Launched& c : s.clips) {
         out << "\n  clip: length " << c.length << (c.once ? " once" : "") << " window "
@@ -233,35 +243,59 @@ Song songOf(std::uint64_t seed) {
             if (d.one(4)) r.splits.push_back(d.real(.02, .98));
             s.rows.push_back(r);
         }
+        if (!d.one(3)) {
+            s.mics = 2 + d.below(kMostMics - 1);
+            s.hears = d.below(s.mics);
+            for (Row& r : s.rows)
+                if (d.one(4)) r.missing = 1 << d.below(s.mics);
+        }
     }
     return s;
 }
 
 // ---- What is heard of it ----
 
+std::string nameOf(int file, int mic) {
+    return std::to_string(file) + (mic ? "-" + std::to_string(mic) : "") + ".wav";
+}
+
 const fs::path& files() {
     static const struct Folder {
         fs::path path = supple::test::uniqueTempDir("supple-rows-");
         Folder() {
             fs::create_directories(path);
-            for (std::size_t i = 0; i < kFiles.size(); ++i)
-                REQUIRE(audio::writeWav(
-                    path / (std::to_string(i) + ".wav"),
-                    disk_audio::noise(kFiles[i].seconds, 1, std::uint32_t(i) + 1, kFiles[i].rate),
-                    {.format = audio::SampleFormat::Float32}));
+            for (int i = 0; i < int(kFiles.size()); ++i)
+                for (int mic = 0; mic < kMostMics; ++mic)
+                    REQUIRE(audio::writeWav(
+                        path / nameOf(i, mic),
+                        disk_audio::noise(secondsOf(i, mic), 1, std::uint32_t(i + 100 * mic) + 1,
+                                          rateOf(i, mic)),
+                        {.format = audio::SampleFormat::Float32}));
         }
         ~Folder() { fs::remove_all(path); }
     } folder;
     return folder.path;
 }
 
-model::Id takeOf(model::EditTxn& t, const Sound& s, std::vector<model::Id>& media) {
-    model::Id& source = media[std::size_t(s.file)];
+// A project with one of its tracks listened to.
+struct Rows : Project {
+    model::Id track = id("tr_1");
+};
+
+model::Id takeOf(model::EditTxn& t, const Sound& s, std::vector<model::Id>& media, int mic = 0,
+                 bool together = false) {
+    model::Id& source = media[std::size_t(s.file) + std::size_t(mic) * kFiles.size()];
     if (source == model::Id{}) {
-        const File& f = kFiles[std::size_t(s.file)];
-        source = t.create(model::MediaSource{
-            pathToUtf8(files() / (std::to_string(s.file) + ".wav")), "", "wav", f.rate, 1,
-            std::int64_t(disk_audio::noise(f.seconds, 1, 1, f.rate).frames())});
+        const double rate = rateOf(s.file, mic);
+        model::MediaSource file{
+            pathToUtf8(files() / nameOf(s.file, mic)),
+            "",
+            "wav",
+            rate,
+            1,
+            std::int64_t(disk_audio::noise(secondsOf(s.file, mic), 1, 1, rate).frames())};
+        if (together) file.recording = "rec-" + std::to_string(s.file);
+        source = t.create(std::move(file));
     }
     model::Take take;
     take.source = source;
@@ -271,7 +305,9 @@ model::Id takeOf(model::EditTxn& t, const Sound& s, std::vector<model::Id>& medi
     return t.create(take);
 }
 
-void lay(Project& p, const Song& s) {
+void lay(Rows& p, const Song& s) {
+    for (int mic = 1; mic < s.mics; ++mic) p.run("track.add", R"({"name": "More"})");
+    p.track = id(("tr_" + std::to_string(s.hears + 1)).c_str());
     json::Value points = json::Value::array();
     points.push_back(json::Value::object({{"beat", 0}, {"bpm", s.bpm}}));
     if (s.then > 0) points.push_back(json::Value::object({{"beat", s.thenAt}, {"bpm", s.then}}));
@@ -281,25 +317,31 @@ void lay(Project& p, const Song& s) {
     model::Project project = t.project();
     project.sampleRate = s.rate;
     t.setProject(std::move(project));
-    std::vector<model::Id> media(kFiles.size());
+    std::vector<model::Id> media(kFiles.size() * kMostMics);
     double at = 0;
     std::vector<std::pair<std::string, double>> splits;
     for (const Row& r : s.rows) {
-        model::Item item;
-        item.track = id("tr_1");
-        item.position = at + r.gap;
-        item.length = r.length;
-        item.loop = r.sound.loop;
-        item.mute = r.mute;
-        item.fadeIn.length = r.sound.fadeIn;
-        item.fadeOut.length = r.sound.fadeOut;
-        item.takes = {takeOf(t, r.sound, media)};
-        item.activeTake = item.takes.front();
-        at = item.position + item.length;
-        const std::string name = t.create(item).str();
-        std::vector<double> places = r.splits;
-        std::sort(places.rbegin(), places.rend());
-        for (const double part : places) splits.emplace_back(name, item.position + part * r.length);
+        for (int mic = 0; mic < s.mics; ++mic) {
+            if (r.missing >> mic & 1) continue;
+            model::Item item;
+            item.track = id(("tr_" + std::to_string(mic + 1)).c_str());
+            item.position = at + r.gap;
+            item.length = r.length;
+            item.loop = r.sound.loop;
+            item.mute = r.mute;
+            item.fadeIn.length = r.sound.fadeIn;
+            item.fadeOut.length = r.sound.fadeOut;
+            item.takes = {takeOf(t, r.sound, media, mic, s.mics > 1)};
+            item.activeTake = item.takes.front();
+            const std::string name = t.create(item).str();
+            std::vector<double> places;
+            for (std::size_t k = std::size_t(mic); k < r.splits.size(); k += std::size_t(s.mics))
+                places.push_back(r.splits[k]);
+            std::sort(places.rbegin(), places.rend());
+            for (const double part : places)
+                splits.emplace_back(name, item.position + part * r.length);
+        }
+        at += r.gap + r.length;
     }
     for (const Launched& c : s.clips) {
         model::Clip clip;
@@ -339,7 +381,7 @@ struct Heard {
     std::vector<float> audio;
     std::string error;
 };
-Heard heard(Project& p, double from, double to, std::vector<LaunchLogEntry> log = {},
+Heard heard(Rows& p, double from, double to, std::vector<LaunchLogEntry> log = {},
             MediaCache* media = nullptr, std::uint32_t block = 512, bool inSong = false) {
     InstancePool pool = makePool();
     OfflineSettings settings;
@@ -347,7 +389,7 @@ Heard heard(Project& p, double from, double to, std::vector<LaunchLogEntry> log 
     settings.endSeconds = to;
     settings.blockSize = block;
     settings.projectDir = p.app->projectDir();
-    settings.track = id("tr_1");
+    settings.track = p.track;
     settings.tap = model::Tap::PreFader;
     settings.launches = std::move(log);
     settings.launchesInSong = inSong;
@@ -431,7 +473,7 @@ using Check = std::function<std::string(const Song&)>;  // what is wrong, or not
 
 std::string rendersAnew(const Song& s) {
     // In other blocks, from audio prepared before an edit, and from the middle on.
-    Project p;
+    Rows p;
     Song was = s;
     Dice d{std::mt19937_64(std::uint64_t(s.way) * 7919 + 1)};
     if (!was.rows.empty()) {
@@ -481,7 +523,7 @@ std::string rendersAnew(const Song& s) {
     MediaCache kept;
     const double end = lasts(s);
     {
-        Project q;
+        Rows q;
         lay(q, was);
         (void)heard(q, 0, end, logOf(was, q.app->head()), &kept);
     }
@@ -504,7 +546,7 @@ std::string rendersAnew(const Song& s) {
 }
 
 std::string playsAsRendered(const Song& song) {
-    Project p;
+    Rows p;
     lay(p, song);
     Song s = song;
     s.rate = s.device;
@@ -627,7 +669,7 @@ Spans coveredJoins(const Song& s, const model::Session& session,
 
 std::string commitsAsHeard(const Song& s) {
     if (s.keep && s.master != 1) return {};
-    Project p;
+    Rows p;
     lay(p, s);
     const auto log = logOf(s, p.app->head());
     if (log.empty()) return {};
@@ -798,7 +840,7 @@ std::string printsAsHeard(const Song& song) {
     Song s = song;
     s.master = 1;
     s.launches.clear();
-    Project p;
+    Rows p;
     lay(p, s);
     const auto items = heardItems(p.app->head());
     if (items.empty()) return {};
@@ -807,8 +849,14 @@ std::string printsAsHeard(const Song& song) {
         const auto now = p.app->head();
         return model::itemSpan(now, *now.items.find(item));
     };
+    // (What is printed on another track changes nothing at all.)
+    const auto isHeard = [&](model::Id item) {
+        const auto now = p.app->head();
+        return now.items.find(item)->track == p.track;
+    };
     const model::Id chosen = pick(0);
-    std::vector<model::ItemSpan> prints{spanOf(chosen)};
+    std::vector<model::ItemSpan> prints;
+    if (isHeard(chosen)) prints.push_back(spanOf(chosen));
     const double end = lasts(s);
     const Heard before = heard(p, 0, end);
     if (!before.error.empty()) return "rendering: " + before.error;
@@ -839,9 +887,10 @@ std::string printsAsHeard(const Song& song) {
         case 2: {
             then = "with another printed: ";
             const auto span = spanOf(pick(1));
+            const bool counts = pick(1) != chosen && isHeard(pick(1));
             const Printing done = print(p, pick(1), s.way / 21 % 3);
             if (!done.done) return done.wrong;
-            if (pick(1) != chosen) prints.push_back(span);
+            if (counts) prints.push_back(span);
             break;
         }
         case 3:
@@ -862,7 +911,7 @@ std::string printsAsHeard(const Song& song) {
             then = "all printed: ";
             prints.clear();
             for (const model::Id item : items) {
-                prints.push_back(spanOf(item));
+                if (isHeard(item)) prints.push_back(spanOf(item));
                 if (item == chosen) continue;
                 const Printing done = print(p, item, s.way % 2 + 1);
                 if (!done.done) return done.wrong;
@@ -892,7 +941,7 @@ std::string printsForOtherRates(const Song& song) {
             (x.loop || std::any_of(s.rows.begin() + std::ptrdiff_t(i) + 1, s.rows.end(), again)))
             return {};
     }
-    Project p;
+    Rows p;
     lay(p, s);
     const auto items = heardItems(p.app->head());
     if (items.empty()) return {};
@@ -928,7 +977,7 @@ std::string printsUnderPlayrate(const Song& song) {
     if (song.master == 1) return {};
     Song s = song;
     s.launches.clear();
-    Project p;
+    Rows p;
     lay(p, s);
     const auto items = heardItems(p.app->head());
     if (items.empty()) return {};
@@ -988,7 +1037,7 @@ std::string editsBesidePrints(const Song& song) {
     // (Where a stretch is in another phase in each pass, those beside a print keep the one that it
     // was printed with.)
     if (std::ranges::any_of(s.rows, [](const Row& r) { return r.sound.keep; })) return {};
-    Project printed, plain;
+    Rows printed, plain;
     lay(printed, s);
     lay(plain, s);
     const auto items = heardItems(plain.app->head());
@@ -999,7 +1048,7 @@ std::string editsBesidePrints(const Song& song) {
     const auto session = plain.app->head();
     const model::Item was = *session.items.find(chosen);
     const double part = std::round(s.part * 100) / 100;
-    for (Project* p : {&printed, &plain}) {
+    for (Rows* p : {&printed, &plain}) {
         const auto run = [&](const char* command, const json::Value& args) {
             return bool(p->bus->execute({command, args, kOrigin}));
         };
@@ -1054,7 +1103,7 @@ std::string splitsAsHeard(const Song& song) {
     Song s = song;
     s.launches.clear();
     if (s.rows.empty()) return {};
-    Project p, q;
+    Rows p, q;
     lay(p, s);
     const auto before = heard(p, 0, lasts(s));
     if (!before.error.empty()) return "rendering: " + before.error;
@@ -1112,6 +1161,9 @@ std::vector<Song> simpler(const Song& s) {
     with([](Song& x) { x.block = 128; });
     with([](Song& x) { x.chosen = 0; });
     with([](Song& x) { x.part = .5; });
+    with([](Song& x) { x.mics = 1, x.hears = 0; });
+    if (s.mics > 2 && s.hears < 2) with([](Song& x) { x.mics = 2; });
+    with([](Song& x) { x.hears = 0; });
     const auto sound = [&](const auto& of) {
         with([&](Song& x) { of(x).fadeIn = 0; });
         with([&](Song& x) { of(x).fadeOut = 0; });
@@ -1128,6 +1180,7 @@ std::vector<Song> simpler(const Song& s) {
         sound([i](auto& x) -> auto& { return x.rows[i].sound; });
         with([&](Song& x) { x.rows[i].gap = 0; });
         with([&](Song& x) { x.rows[i].mute = false; });
+        with([&](Song& x) { x.rows[i].missing = 0; });
         with([&](Song& x) { x.rows[i].length = 1; });
         with([&](Song& x) { x.rows[i].length = std::round(x.rows[i].length * 8) / 8 + .125; });
         for (std::size_t k = 0; k < s.rows[i].splits.size(); ++k) {
@@ -1439,7 +1492,7 @@ TEST_CASE("an item split half way between two frames has neither a gap nor a fra
         Song s;
         s.bpm = bpm;
         s.rows = {row(.7, {.file = 7}, 1. / 3)};
-        Project whole, split;
+        Rows whole, split;
         lay(whole, s);
         lay(split, s);
         const double from = std::floor(20 / bpm * s.rate);

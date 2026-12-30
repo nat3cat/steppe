@@ -181,14 +181,19 @@ converted once at the plan's sample rate (`MediaCache`), in memory or [on the di
   speed and pitch, and goes on from the audio of one side in the phase that it has. The other side's audio is turned to
   that phase over up to .3 s, each frequency by its own angle, and so none is lower on the way.
   - It changes at most the last .42 s before the join and the first .2 s after it, and nothing of an item that isn't
-    stretched. These frames are held beside the variant, which stays as it is, and are made again only if one of the two
+    stretched. These frames are held beside the variant, which stays as it is, and are made again only if one of the
     files, its speed or its pitch is another. A cut elsewhere in the item leaves them as they are. If the other item goes, or
     something is launched or laid over the join, the item sounds as it does alone.
   - Where a hit begins with the second file (its first 10 ms are ten times as loud as the 20 ms before it) each keeps its
     own sound. Alone the hit is sharper, and it covers what breaks off. So does each if one is played more than 6 dB
     louder than the other.
-  - There is no such join for what loops or goes round, is warped with markers, was recorded together with other files,
-    or lasts less than half a second, or three quarters of one if it follows on an item that isn't stretched.
+  - Files that were [recorded together](#stretched-together) turn as one. Where the microphones of one recording meet
+    those of the next, on whatever tracks, one stretch reads them all side by side, and each frequency turns by one angle
+    for all of them: they stay in phase with each other over the join as they are elsewhere. The files of both recordings
+    that don't meet there have their say as well, so nothing changes for the others if one of them is muted, deleted,
+    printed or frozen. A microphone that breaks off there, or begins, turns with the others and has no say.
+  - There is no such join for what loops or goes round, is warped with markers, or lasts less than half a second, or
+    three quarters of one if it follows on an item that isn't stretched.
 - **An item that is longer than its file by less than a frame isn't silent at its end where something follows
   directly.** A beat at 130 bpm that is printed to a file, and repeated along the grid, lasts a frame more in some places
   than the file does, as its ends are rounded. A silent frame there would be a click.
@@ -258,6 +263,8 @@ of more files, the rest go through another. Takes belong together in three ways:
   2^24 samples goes on to the end of the files, so that a long recording is stretched once for every later trim.
 - A take that is slipped keeps its place against the others up to 100 ms, which puts two microphones in phase. One that
   is slipped further has a buffer of its own, in which the other files are read as it is.
+- Of a file that no take plays only the ends are kept, which the others hear [where recordings meet](#stretch)
+  (`Bundle::Input::near`).
 - A file that can't be read is left out, and the others play. The plan warns of one that no take plays, since the others
   sound different without it.
 - A project from before 2.32 doesn't know which files these are, and sounds as it did. There each take with markers was

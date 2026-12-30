@@ -120,9 +120,14 @@ class SplicedTakes {
     static std::optional<std::int64_t> hearsNextPeriod(const model::Session& session,
                                                        const model::Clip& clip, double rate);
 
-    // Two items that meet of which one is stretched as it is, without markers, and comes to the end
-    // of its file there or begins with it, as the other does with its own, which isn't warped and
-    // goes round neither. A stretcher then has to hear them both (joinStretched).
+    // Items that meet of which one is stretched as it is, without markers, and comes to the end of
+    // its file there or begins with it, as the other does with its own, which isn't warped and goes
+    // round neither. A stretcher then has to hear them both (joinStretched).
+    //
+    // What went through one stretcher is in phase, and stays so if all of it is joined as one: so
+    // these are all the items that meet there and play files of one recording before it, or behind
+    // it. One of those that doesn't go on into another there, or doesn't come from one, begins or
+    // ends beside them.
     struct StretchedMeeting {
         struct Side {
             // All that plays this audio at its place there: the item, and what else is left of it
@@ -136,7 +141,15 @@ class SplicedTakes {
             const model::Take* plays = nullptr;  // of that
             std::int64_t join = 0;               // the frame of its audio where they meet
         };
-        Side before, after;
+        struct Lane {
+            std::optional<Side> before, after;
+            // Of the side that turns to the other: what is stretched together has one number.
+            std::size_t turns = 0;
+        };
+        std::vector<Lane> lanes;  // the first has both
+        // Whether they go on from the audio behind the join, backwards, or from what is before it.
+        bool back = true;
+        std::set<model::Id> takes;  // all that decide what of it is joined with what
     };
     const std::vector<StretchedMeeting>& stretchedMeetings() const { return stretchedMeetings_; }
 
@@ -220,6 +233,7 @@ class SplicedTakes {
     // last frame, which may lie half way behind the last one of the file, is low or silent.
     void meetFiles();
     void meetStretched();
+    class StretchedMeetings;                           // finds them
     bool playsOn(const Laid& a, const Laid& b) const;  // the same audio at one speed, or could
     // Whether `laid` is resampled, and its first or last frames hear what is beside its file.
     bool hearsBefore(const Laid& laid) const;
@@ -239,6 +253,7 @@ class SplicedTakes {
     // The same, if other audio is heard there: they say all that decides how.
     std::string heardOfFiles(const Laid& laid) const;
     std::string heardOfStretched(model::Id take) const;  // of stretchedMeetings()
+    static std::string nameOf(const StretchedMeeting::Side& side, const model::Session& session);
     // Visits the parts of what a take plays a print of, by their place in laid_.
     template <class Visit>
     void eachPrinted(model::Id take, Visit&& visit) const;

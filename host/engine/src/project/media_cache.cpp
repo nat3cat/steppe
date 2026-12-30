@@ -372,6 +372,8 @@ void MediaCache::reuse(const PreparedSources& known) {
             for (const auto& audio : {source.data, source.recorded})
                 if (audio && audio->content() != 0)
                     known_.insert_or_assign(audio->content(), audio);
+    for (const auto& audio : known.heardOnly)
+        if (audio->content() != 0) known_.insert_or_assign(audio->content(), audio);
     for (const auto& [name, joined] : known.joins) joins_.insert_or_assign(name, joined);
 }
 
@@ -717,169 +719,6 @@ void MediaCache::addSeams(PreparedSources& to, const detail::SplicedTakes& splic
     }
 }
 
-Result<MediaCache::PartSeams> MediaCache::addJoins(PreparedSources& to,
-                                                   const detail::SplicedTakes& spliced,
-                                                   const std::set<model::Id>& needed,
-                                                   HeardFiles& files,
-                                                   const std::function<bool()>& cancelled) {
-    using Side = detail::SplicedTakes::StretchedMeeting::Side;
-    const double rate = to.sampleRate;
-    PartSeams parts;
-    // Files that were recorded with others are stretched with them, which a join of one alone
-    // would take apart.
-    const auto alone = [&](const model::MediaSource& md) {
-        return md.recording.empty() || md.recording == model::kRecordingUnknown ||
-               std::ranges::none_of(to.session.media, [&](const auto& e) {
-                   return e.value->recording == md.recording && e.value->path != md.path &&
-                          (md.hash.empty() || e.value->hash != md.hash);
-               });
-    };
-    // What a side plays, and of one that isn't stretched what its last or its first frames are.
-    struct Sound {
-        Audio audio;
-        std::shared_ptr<const detail::Seams> seams;
-    };
-    std::map<std::pair<model::Id, std::string>, Audio> beside;  // that nothing here plays
-    const auto soundOf = [&](const Side& side, const Side::Part& at) -> Sound {
-        if (const auto found = to.takes.find(at.take);
-            !at.print && found != to.takes.end() && !found->second.itemLocal)
-            return {found->second.data, found->second.seams};
-        const model::MediaSource& md = *to.session.media.find(*side.plays->source);
-        const File file = files.file(*side.plays->source);
-        const MediaVariant variant = variantOf(*side.plays);
-        Sound out;
-        Audio& audio = beside[{*side.plays->source, variantName(rate, variant)}];
-        if (!audio) {
-            const double samples = static_cast<double>(md.frames) * md.channels * rate /
-                                   md.sampleRate / variant.speed();
-            if (auto made =
-                    source(file, rate, variant, samples > static_cast<double>(options_.streamAbove),
-                           samples, cancelled))
-                audio = std::move(*made);
-        }
-        out.audio = audio;
-        if (!audio || !at.print || variant.stretch()) return out;
-        for (const auto& part : spliced.printedIn(at.take))
-            if (part.at == *at.print) {
-                SeamMaker make(*this, file, variant, rate, md.frames, md.sampleRate,
-                               audio->held() != nullptr, cancelled, &files);
-                out.seams = make.all(spliced.of(part, audio->frames(), make.step()));
-            }
-        return out;
-    };
-    for (const auto& [before, after] : spliced.stretchedMeetings()) {
-        if (cancelled && cancelled()) return preparationCancelled();
-        const auto isNeeded = [&](const Side& side) {
-            return std::ranges::any_of(
-                side.parts, [&](const Side::Part& part) { return needed.contains(part.take); });
-        };
-        if (!isNeeded(before) && !isNeeded(after)) continue;
-        if (!alone(*to.session.media.find(*before.plays->source)) ||
-            !alone(*to.session.media.find(*after.plays->source)))
-            continue;
-        const Sound a = soundOf(before, before.parts.front()),
-                    b = soundOf(after, after.parts.front());
-        if (!a.audio || !b.audio || a.audio->empty() || b.audio->empty()) continue;
-        const std::string name =
-            "join-1|" + std::to_string(a.audio->content()) + "@" + std::to_string(before.join) +
-            "|" + std::to_string(b.audio->content()) + "@" + std::to_string(after.join);
-        const bool named = a.audio->content() != 0 && b.audio->content() != 0;
-        std::shared_ptr<const detail::Joined> joined;
-        if (named) joined = joins_[name].lock();
-        const auto stretched = [](const Side& side) { return variantOf(*side.plays).stretch(); };
-        // (One that isn't stretched has a frame for it by now.)
-        const bool lacks = stretched(before) && before.join == a.audio->frames() + 1;
-        if (!joined) {
-            // Frame n from the join on, as an item that isn't stretched has it with its own seams.
-            const auto heard = [&](const Side& side, const Sound& sound, bool ends) {
-                const auto* seams = stretched(side) ? nullptr : sound.seams.get();
-                return FrameInput{
-                    rate, sound.audio->channels(), side.parts.front().length,
-                    [&side, &sound, length = side.parts.front().length,
-                     start = seams && !ends ? seams->start.get() : nullptr,
-                     end = seams && ends ? seams->end.get() : nullptr](
-                        std::int64_t at, std::size_t count, float* const* out) -> Status {
-                        SUPPLE_TRY(sound.audio->read(side.join + at, count, out));
-                        for (std::size_t n = 0; n < count; ++n)
-                            if (const auto there = detail::heardAtEdge(
-                                    start, end, length,
-                                    (end ? length : 0) + at + static_cast<std::int64_t>(n)))
-                                for (std::size_t c = 0; c < sound.audio->channels(); ++c)
-                                    out[c][n] =
-                                        there->seam
-                                            ->channels[c][static_cast<std::size_t>(there->frame)];
-                        return okStatus();
-                    }};
-            };
-            // Of a file that meets others at both of its ends each has a part of it. How much of it
-            // its item plays doesn't matter: what is cut elsewhere sounds as before here.
-            const auto sideOf = [&](const Side& side, const Sound& sound,
-                                    bool ends) -> Result<detail::JoinSide> {
-                const auto variant = variantOf(*side.plays);
-                detail::JoinSide out{heard(side, sound, ends), std::nullopt, variant.playrate,
-                                     variant.pitch, sound.audio->frames() * (ends ? 6 : 4) / 10};
-                if (!stretched(side)) {
-                    out.speed = 1;
-                    out.pitch = 0;
-                    out.room = sound.audio->frames();
-                    return out;
-                }
-                const FrameInput* const file = files.open(*side.plays->source);
-                if (!file) return Error("engine.stretch", "its file can't be read", {}, {});
-                out.file = *file;
-                return out;
-            };
-            auto x = sideOf(before, a, true), y = sideOf(after, b, false);
-            // (A file that can't be read for that does without.)
-            if (!x || !y) continue;
-            auto made = detail::joinStretched(*x, *y, rate);
-            if (!made) continue;
-            if (!made->end && !made->start && lacks) {
-                auto filled = detail::fillLast(x->heard, y->heard);
-                if (!filled) continue;
-                made->end = std::move(*filled);
-            }
-            joined = std::make_shared<const detail::Joined>(std::move(*made));
-            if (named) joins_[name] = joined;
-        }
-        if (named) to.joins.emplace(name, joined);
-        // Each part has its frames of it.
-        const auto put = [&](const Side& side, bool ends, const std::optional<detail::Seam>& seam) {
-            if (!seam) return;
-            const std::int64_t all = ends ? seam->before : seam->after, from = ends ? -all : 0;
-            for (const Side::Part& part : side.parts) {
-                const std::int64_t first = std::max(from, part.begin),
-                                   last = std::min(from + all, part.begin + part.length);
-                if (first >= last) continue;
-                std::shared_ptr<const detail::Seam> own(joined, &*seam);
-                if (last - first < all) {
-                    detail::Seam cut;
-                    (ends ? cut.before : cut.after) = last - first;
-                    cut.audio.sampleRate = rate;
-                    for (const auto& channel : seam->audio.channels)
-                        cut.audio.channels.emplace_back(channel.begin() + (first - from),
-                                                        channel.begin() + (last - from));
-                    own = std::make_shared<const detail::Seam>(std::move(cut));
-                }
-                const auto set = [&](detail::Seams& seams) {
-                    (ends ? seams.end : seams.start) = own;
-                };
-                if (part.print) {
-                    set(parts[*part.print]);
-                } else if (const auto found = to.takes.find(part.take); found != to.takes.end()) {
-                    detail::Seams seams =
-                        found->second.seams ? *found->second.seams : detail::Seams{};
-                    set(seams);
-                    found->second.seams = std::make_shared<const detail::Seams>(std::move(seams));
-                }
-            }
-        };
-        put(before, true, joined->end);
-        put(after, false, joined->start);
-    }
-    return parts;
-}
-
 Result<MediaCache::Audio> MediaCache::open(const std::filesystem::path& path, double rate,
                                            const MediaVariant& variant,
                                            std::string_view contentHash) {
@@ -1103,14 +942,20 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         if (md->recording != model::kRecordingUnknown && model::activeWarp(t)) pushSpan(t);
         addFiles(key, t);
     }
-    for (const auto& [before, after] : spliced.stretchedMeetings())
-        for (const auto* side : {&before, &after}) {
-            key.push_back(side->join);
-            for (const auto& part : side->parts)
-                key.push_back(part.take.str() +
-                              (part.print ? "|" + std::to_string(*part.print) : "") + "@" +
-                              std::to_string(part.begin) + "+" + std::to_string(part.length));
+    for (const auto& meeting : spliced.stretchedMeetings()) {
+        key.push_back(meeting.back);
+        for (const auto& lane : meeting.lanes) {
+            key.push_back(static_cast<double>(lane.turns));
+            for (const auto* side : {&lane.before, &lane.after}) {
+                key.push_back(*side ? (*side)->join : -1);
+                if (!*side) continue;
+                for (const auto& part : (*side)->parts)
+                    key.push_back(part.take.str() +
+                                  (part.print ? "|" + std::to_string(*part.print) : "") + "@" +
+                                  std::to_string(part.begin) + "+" + std::to_string(part.length));
+            }
         }
+    }
     for (const model::Id id : prints) {
         key.push_back(id.str());
         key.push_back(std::move(model::toJson(*s.media.find(id))["prints"]));
@@ -1230,6 +1075,22 @@ class MediaCache::Bundle {
         bool played = true;          // by one of the takes; else it only has a say,
         bool later = false;          // or another render of the job may play it
         std::optional<Error> error;  // it can't be read, and the others go without it
+        Audio audio{};               // what it gives, if it is played
+        std::uint64_t content = 0;   // names all of what it gives, played or not
+        // Else what is heard of it where others of them meet another file (addJoins).
+        struct Near {
+            std::int64_t first = 0, count = 0;  // frames
+            Audio audio{};
+        };
+        std::vector<Near> near{};
+        // Which of them has what a join at frame `join` of it hears; none: it isn't there.
+        const Near* nearTo(std::int64_t join, bool first, std::int64_t reach) const {
+            const auto found = std::ranges::find_if(near, [&](const Near& n) {
+                return n.first <= std::max<std::int64_t>(first ? join - reach : join, 0) &&
+                       n.first + n.count >= (first ? join : join + reach);
+            });
+            return found == near.end() ? nullptr : &*found;
+        }
     };
     struct Play {
         model::Id take;
@@ -1245,11 +1106,21 @@ class MediaCache::Bundle {
     double loop = 0;                           // model::loopSeconds
     double duration = 0, frames = 0;           // of the map that is rendered
     double samples = 0;                        // of what they give
+
+    // Which of its inputs is this file; none if it is none of them.
+    std::optional<std::size_t> inputOf(const File& file) const {
+        for (std::size_t i = 0; i < inputs.size(); ++i)
+            if (file.hash.empty() ? inputs[i].file.path == file.path
+                                  : inputs[i].file.hash == file.hash)
+                return i;
+        return std::nullopt;
+    }
+    // Whether it plays files from end to end as `take` does.
+    bool playsAs(const model::Take& take) const { return whole && model::sameSpeed(map, take); }
 };
 
-Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, double rate,
-                                                           bool streamed,
-                                                           const std::function<bool()>& cancelled) {
+Status MediaCache::stretch(Bundle& bundle, double rate, bool streamed,
+                           const std::function<bool()>& cancelled) {
     // The stretch of the source that is read; a loop reads all of it, round and round.
     const bool loops = bundle.loop > 0;
     const double from = loops || bundle.whole || bundle.repeats
@@ -1308,24 +1179,57 @@ Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, doubl
         parts.push_back({&input, first, {}});
     }
     const auto output = [&](std::size_t p) { return name + "#" + std::to_string(p); };
-    std::vector<Audio> out(bundle.inputs.size());
-    const auto give = [&](std::size_t p, Audio audio) {
-        out[static_cast<std::size_t>(parts[p].input - bundle.inputs.data())] = std::move(audio);
+    for (std::size_t p = 0; p < parts.size(); ++p)
+        parts[p].input->content = detail::contentId(output(p));
+    using Near = Bundle::Input::Near;
+    const auto nearOf = [](const Near& near) {
+        return "~" + std::to_string(near.first) + "+" + std::to_string(near.count);
+    };
+    const auto found = [&](std::size_t p, const std::string& what) {
+        auto audio = live(output(p) + what);
+        // Recordings get their hashes once they are written, while they already play.
+        if (!audio) audio = live(unhashed + "#" + std::to_string(p) + what);
+        if (!audio) audio = known(output(p) + what);
+        const auto kept = entries_.find(output(p) + what);
+        if (!audio && kept != entries_.end())
+            audio = std::make_shared<const SourceAudio>(kept->second,
+                                                        detail::contentId(output(p) + what));
+        return audio;
+    };
+    // What a later render plays is on the disk by then, and its ends are read there: so the next
+    // one finds the same files.
+    const auto isWhole = [&](const Bundle::Input& input) {
+        return input.played || (streamed && input.later);
     };
     bool complete = true;
     for (std::size_t p = 0; p < parts.size(); ++p) {
-        if (!parts[p].input->played) continue;
-        auto audio = live(output(p));
-        // Recordings get their hashes once they are written, while they already play.
-        if (!audio) audio = live(unhashed + "#" + std::to_string(p));
-        if (!audio) audio = known(output(p));
-        if (const auto kept = entries_.find(output(p)); !audio && kept != entries_.end())
-            audio = std::make_shared<const SourceAudio>(kept->second, detail::contentId(output(p)));
-        if (audio) live_.insert_or_assign(output(p), audio);
-        complete = complete && audio;
-        give(p, std::move(audio));
+        Bundle::Input& of = *parts[p].input;
+        if (isWhole(of)) {
+            of.audio = found(p, "");
+            if (of.audio) live_.insert_or_assign(output(p), of.audio);
+            complete = complete && of.audio;
+            continue;
+        }
+        for (Near& near : of.near) {
+            near.audio = found(p, nearOf(near));
+            if (!near.audio)
+                if (const auto all = found(p, "")) {  // it was played until now
+                    auto data = std::make_shared<audio::AudioData>();
+                    data->sampleRate = rate;
+                    data->channels.assign(all->channels(),
+                                          std::vector<float>(static_cast<std::size_t>(near.count)));
+                    std::vector<float*> to;
+                    for (auto& channel : data->channels) to.push_back(channel.data());
+                    SUPPLE_TRY(
+                        all->read(near.first, static_cast<std::size_t>(near.count), to.data()));
+                    near.audio = std::make_shared<const SourceAudio>(
+                        std::move(data), detail::contentId(output(p) + nearOf(near)));
+                }
+            if (near.audio) live_.insert_or_assign(output(p) + nearOf(near), near.audio);
+            complete = complete && near.audio;
+        }
     }
-    if (complete) return out;
+    if (complete) return okStatus();
 
     std::size_t channels = 0;
     bool unreadable = false;
@@ -1426,35 +1330,50 @@ Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, doubl
     const auto speed = map.playrate;
     if (bundle.whole && !(static_cast<double>(longest) / speed <= kMostStreamedFrames))
         return tooLong();
-    // What is played now, then what is later.
-    std::vector<std::size_t> made;
-    std::size_t played = 0;
-    double samples = 0, needed = 0;  // of all of them, and of what is played now
+    // What is played now, what others hear of the rest, and then what is later.
+    struct Made {
+        std::size_t part = 0;
+        std::int64_t first = 0, count = 0;  // frames of what that gives
+        Near* near = nullptr;
+    };
+    std::vector<Made> made;
+    double samples = 0;  // of all of them
+    const auto add = [&](Made one) {
+        samples +=
+            static_cast<double>(one.count) * static_cast<double>(parts[one.part].audio->channels());
+        made.push_back(one);
+    };
     for (std::size_t p = 0; p < parts.size(); ++p) {
-        Part& part = parts[p];
-        part.frames = bundle.whole ? stretchedFrames(part.audio->frames(), speed)
-                                   : static_cast<std::int64_t>(bundle.frames);
-        if (!part.input->played && !part.input->later) continue;
-        made.insert(
-            part.input->played ? made.begin() + static_cast<std::ptrdiff_t>(played++) : made.end(),
-            p);
-        const double gives =
-            static_cast<double>(part.frames) * static_cast<double>(part.audio->channels());
-        samples += gives;
-        if (part.input->played) needed += gives;
+        parts[p].frames = bundle.whole ? stretchedFrames(parts[p].audio->frames(), speed)
+                                       : static_cast<std::int64_t>(bundle.frames);
+        if (isWhole(*parts[p].input)) add({p, 0, parts[p].frames});
     }
-    std::size_t making = made.size();  // of them, from the first on
-    // Hands each part its channels, as far as it goes.
+    for (std::size_t p = 0; p < parts.size(); ++p)
+        if (!isWhole(*parts[p].input))
+            for (Near& near : parts[p].input->near) add({p, near.first, near.count, &near});
+    const std::size_t asked = made.size();
+    for (std::size_t p = 0; p < parts.size(); ++p)
+        if (!isWhole(*parts[p].input) && parts[p].input->later) add({p, 0, parts[p].frames});
+    const auto most = static_cast<double>(options_.holdAtMost);
+    std::size_t making = streamed || samples <= most ? made.size() : asked;  // from the first on
+    // Hands each its channels, as far as it goes.
     const auto render = [&](const auto& write) -> Status {
         std::int64_t done = 0;
         const FrameOutput each = [&](const float* const* run, std::size_t count) -> Status {
+            const std::int64_t end = done + static_cast<std::int64_t>(count);
+            std::vector<const float*> from;
             for (std::size_t k = 0; k < making; ++k) {
-                const Part& part = parts[made[k]];
-                const auto left = std::max<std::int64_t>(0, part.frames - done);
-                const std::size_t here = std::min(count, static_cast<std::size_t>(left));
-                if (here > 0) SUPPLE_TRY(write(k, part, run + part.firstChannel, here));
+                const auto& [p, first, length, near] = made[k];
+                const Part& part = parts[p];
+                const std::int64_t begin = std::max(first, done),
+                                   until = std::min({first + length, part.frames, end});
+                if (begin >= until) continue;
+                from.assign(run + part.firstChannel,
+                            run + part.firstChannel + part.audio->channels());
+                for (const float*& channel : from) channel += begin - done;
+                SUPPLE_TRY(write(k, from.data(), static_cast<std::size_t>(until - begin)));
             }
-            done += static_cast<std::int64_t>(count);
+            done = end;
             return okStatus();
         };
         if (pass)
@@ -1464,67 +1383,595 @@ Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, doubl
                             : warpFrames(input, map, static_cast<std::int64_t>(bundle.frames), each,
                                          cancelled);
     };
-    const auto keep = [&](std::size_t p, std::shared_ptr<const SourceAudio> audio) {
-        live_.insert_or_assign(output(p), audio);
-        give(p, std::move(audio));
+    const auto nameOf = [&](const Made& one) {
+        return "#" + std::to_string(one.part) + (one.near ? nearOf(*one.near) : "");
     };
-    const auto content = [&](std::size_t p) { return detail::contentId(output(p)); };
-    const auto truncated = [&](const Part& part) {
-        return bundle.whole && part.audio->truncated();
+    const auto keep = [&](const Made& one, std::shared_ptr<const SourceAudio> audio) {
+        live_.insert_or_assign(name + nameOf(one), audio);
+        (one.near ? one.near->audio : parts[one.part].input->audio) = std::move(audio);
+    };
+    const auto content = [&](const Made& one) { return detail::contentId(name + nameOf(one)); };
+    const auto truncated = [&](const Made& one) {
+        return bundle.whole && parts[one.part].audio->truncated();
     };
     if (streamed) {
         std::vector<std::string> names;
-        for (const std::size_t p : made) names.push_back(lasting + "#" + std::to_string(p));
+        for (const Made& one : made) names.push_back(lasting + nameOf(one));
         auto files = converted(
             options_.folder, names, samples * sizeof(float),
             [&](std::span<detail::AudioFiles::Output> outputs) -> Status {
                 making = outputs.size();
                 for (std::size_t k = 0; k < making; ++k)
-                    SUPPLE_TRY(outputs[k].open(rate, parts[made[k]].audio->channels()));
+                    SUPPLE_TRY(outputs[k].open(rate, parts[made[k].part].audio->channels()));
                 std::vector<float> scratch;
-                return render([&](std::size_t k, const Part& part, const float* const* run,
-                                  std::size_t count) {
-                    return append(outputs[k].writer, run, 0, part.audio->channels(), count,
-                                  scratch);
+                return render([&](std::size_t k, const float* const* run, std::size_t count) {
+                    return append(outputs[k].writer, run, 0, parts[made[k].part].audio->channels(),
+                                  count, scratch);
                 });
             },
-            played);
+            asked);
         if (files) {
-            for (std::size_t k = 0; k < played; ++k) {
+            for (std::size_t k = 0; k < asked; ++k) {
                 OpenedFile& file = (*files)[k];
-                const std::size_t p = made[k];
-                keep(p, std::make_shared<const SourceAudio>(
-                            std::make_shared<DiskStream>(reader(), std::move(file.pages),
-                                                         file.channels, file.frames),
-                            rate, truncated(parts[p]), content(p)));
+                keep(made[k], std::make_shared<const SourceAudio>(
+                                  std::make_shared<DiskStream>(reader(), std::move(file.pages),
+                                                               file.channels, file.frames),
+                                  rate, truncated(made[k]), content(made[k])));
             }
-            return out;
+            return okStatus();
         }
-        const auto most = static_cast<double>(options_.holdAtMost);
-        if (files.error().code != "media.cache" || needed > most) return std::move(files).error();
-        making = samples > most ? played : made.size();
+        double played = 0;
+        for (const Made& one : std::span(made).first(asked))
+            if (one.near || parts[one.part].input->played)
+                played += static_cast<double>(one.count) *
+                          static_cast<double>(parts[one.part].audio->channels());
+        if (files.error().code != "media.cache" || played > most) return std::move(files).error();
+        return stretch(bundle, rate, false, cancelled);
     }
     std::vector<std::shared_ptr<audio::AudioData>> held;
-    for (const std::size_t p : std::span(made).first(making)) {
+    for (const Made& one : std::span(made).first(making)) {
         auto data = std::make_shared<audio::AudioData>();
         data->sampleRate = rate;
-        data->truncated = truncated(parts[p]);
-        data->channels.resize(parts[p].audio->channels());
-        for (auto& channel : data->channels)
-            channel.reserve(static_cast<std::size_t>(parts[p].frames));
+        data->truncated = truncated(one);
+        data->channels.resize(parts[one.part].audio->channels());
+        for (auto& channel : data->channels) channel.reserve(static_cast<std::size_t>(one.count));
         held.push_back(std::move(data));
     }
-    SUPPLE_TRY(render([&](std::size_t k, const Part&, const float* const* run, std::size_t count) {
+    SUPPLE_TRY(render([&](std::size_t k, const float* const* run, std::size_t count) {
         for (std::size_t c = 0; c < held[k]->channels.size(); ++c)
             held[k]->channels[c].insert(held[k]->channels[c].end(), run[c], run[c] + count);
         return okStatus();
     }));
     for (std::size_t k = 0; k < making; ++k) {
         const std::shared_ptr<const audio::AudioData> data = std::move(held[k]);
-        if (ofJob_) entries_.insert_or_assign(output(made[k]), data);
-        if (k < played) keep(made[k], std::make_shared<const SourceAudio>(data, content(made[k])));
+        if (ofJob_) entries_.insert_or_assign(name + nameOf(made[k]), data);
+        if (k < asked) keep(made[k], std::make_shared<const SourceAudio>(data, content(made[k])));
     }
-    return out;
+    return okStatus();
+}
+
+// Makes the joins of one meeting.
+class MediaCache::JoinMaker {
+  public:
+    using Meeting = detail::SplicedTakes::StretchedMeeting;
+    using Side = Meeting::Side;
+    JoinMaker(MediaCache& cache, PreparedSources& to, const detail::SplicedTakes& spliced,
+              std::vector<Bundle>& bundles, HeardFiles& files, PartSeams& parts,
+              const std::function<bool()>& cancelled)
+        : cache_(cache),
+          to_(to),
+          spliced_(spliced),
+          bundles_(bundles),
+          files_(files),
+          parts_(parts),
+          cancelled_(cancelled),
+          rate_(to.sampleRate),
+          together_(to.session) {}
+
+    Status operator()(const Meeting& meeting) {
+        std::vector<Lane> all;
+        for (const Meeting::Lane& lane : meeting.lanes) {
+            Lane made;
+            made.of = &lane;
+            made.back = meeting.back;
+            if (lane.before) made.before = voiceOf(*lane.before, true);
+            if (lane.after) made.after = voiceOf(*lane.after, false);
+            if (made.before || made.after) all.push_back(std::move(made));
+        }
+        // Where a recording has more channels than go through one stretcher, each part of them that
+        // did has a join of its own.
+        std::map<std::size_t, std::vector<Lane>> joins;
+        std::map<std::size_t, std::size_t> of;  // what turns, by what it turned to
+        for (const Lane& lane : all)
+            if (lane.stays() && lane.turns())
+                of.try_emplace(lane.turns()->from, lane.stays()->from);
+        for (Lane& lane : all) {
+            if (lane.stays()) {
+                joins[lane.stays()->from].push_back(std::move(lane));
+            } else if (const auto to = of.find(lane.turns()->from); to != of.end()) {
+                joins[to->second].push_back(std::move(lane));
+            }
+        }
+        for (auto& [from, lanes] : joins) SUPPLE_TRY(make(std::move(lanes), meeting.back));
+        return okStatus();
+    }
+
+  private:
+    // What is heard on one side, and of what is stretched the file.
+    struct Voice {
+        detail::JoinSide side{};
+        std::string name;   // the same for the same
+        bool named = true;  // whether it has one
+        model::Id source{};
+        std::size_t from = 0;  // what went through one stretcher: a bundle, or one more each
+        std::int64_t join = 0, frames = 0;
+        double speed = 1, pitch = 0;
+        bool stretched = false;
+    };
+    struct Lane {
+        const Meeting::Lane* of = nullptr;
+        bool back = true;
+        std::optional<Voice> before, after;
+        const std::optional<Voice>& stays() const { return back ? after : before; }
+        const std::optional<Voice>& turns() const { return back ? before : after; }
+    };
+    static constexpr std::size_t kPlain = SIZE_MAX;  // what isn't stretched
+
+    // What an item plays that isn't stretched together with others, and of one that isn't stretched
+    // at all what its last or its first frames are.
+    struct Sound {
+        Audio audio;
+        std::shared_ptr<const detail::Seams> seams;
+    };
+    Sound soundOf(const Side& side, const Side::Part& at) {
+        if (const auto found = to_.takes.find(at.take);
+            !at.print && found != to_.takes.end() && !found->second.itemLocal)
+            return {found->second.data, found->second.seams};
+        const model::MediaSource& md = *to_.session.media.find(*side.plays->source);
+        const File file = files_.file(*side.plays->source);
+        const MediaVariant variant = variantOf(*side.plays);
+        Sound out;
+        Audio& audio = beside_[{*side.plays->source, variantName(rate_, variant)}];
+        if (!audio) {
+            const double samples = static_cast<double>(md.frames) * md.channels * rate_ /
+                                   md.sampleRate / variant.speed();
+            if (auto made =
+                    cache_.source(file, rate_, variant,
+                                  samples > static_cast<double>(cache_.options_.streamAbove),
+                                  samples, cancelled_))
+                audio = std::move(*made);
+        }
+        out.audio = audio;
+        if (!audio || !at.print || variant.stretch()) return out;
+        for (const auto& part : spliced_.printedIn(at.take))
+            if (part.at == *at.print) {
+                SeamMaker make(cache_, file, variant, rate_, md.frames, md.sampleRate,
+                               audio->held() != nullptr, cancelled_, &files_);
+                out.seams = make.all(spliced_.of(part, audio->frames(), make.step()));
+            }
+        return out;
+    }
+
+    // Nothing if it can't be read: the other one ends or begins as if it was alone then.
+    std::optional<Voice> voiceOf(const Side& side, bool first) {
+        const MediaVariant variant = variantOf(*side.plays);
+        if (variant.stretch() && together_.recordedWith(*side.plays->source).size() > 1) {
+            const File file = files_.file(*side.plays->source);
+            for (std::size_t b = 0; b < bundles_.size(); ++b)
+                if (const auto input =
+                        bundles_[b].playsAs(*side.plays) ? bundles_[b].inputOf(file) : std::nullopt)
+                    return voiceIn(b, *input, side.join, first);
+            return std::nullopt;
+        }
+        const Sound sound = soundOf(side, side.parts.front());
+        if (!sound.audio || sound.audio->empty()) return std::nullopt;
+        Voice out;
+        out.name = std::to_string(sound.audio->content());
+        out.named = sound.audio->content() != 0;
+        out.source = *side.plays->source;
+        out.join = side.join;
+        out.frames = sound.audio->frames();
+        out.from = kPlain;
+        const std::int64_t length = side.parts.front().length;
+        if (!variant.stretch()) {
+            // Frame n from the join on, as the item has it with its own seams.
+            out.side.heard = {
+                rate_, sound.audio->channels(), length,
+                [sound, length, first, join = side.join](std::int64_t at, std::size_t count,
+                                                         float* const* to) -> Status {
+                    SUPPLE_TRY(sound.audio->read(join + at, count, to));
+                    if (!sound.seams) return okStatus();
+                    for (std::size_t n = 0; n < count; ++n)
+                        if (const auto there = detail::heardAtEdge(
+                                first ? nullptr : sound.seams->start.get(),
+                                first ? sound.seams->end.get() : nullptr, length,
+                                (first ? length : 0) + at + static_cast<std::int64_t>(n)))
+                            for (std::size_t c = 0; c < sound.audio->channels(); ++c)
+                                to[c][n] =
+                                    there->seam
+                                        ->channels[c][static_cast<std::size_t>(there->frame)];
+                    return okStatus();
+                }};
+            return out;
+        }
+        out.from = bundles_.size() + ++alone_;
+        out.stretched = true;
+        out.speed = variant.playrate;
+        out.pitch = variant.pitch;
+        out.side.heard = {rate_, sound.audio->channels(), length,
+                          [audio = sound.audio, join = side.join](
+                              std::int64_t at, std::size_t count, float* const* to) {
+                              return audio->read(join + at, count, to);
+                          }};
+        const FrameInput* const file = files_.open(out.source);
+        if (!file) return std::nullopt;
+        out.side.file = *file;
+        out.side.at = first ? static_cast<double>(file->frames) : 0;
+        return out;
+    }
+
+    // One that is stretched together with the others of its bundle, whether anything plays it or
+    // not.
+    std::optional<Voice> voiceIn(std::size_t b, std::size_t input, std::int64_t join, bool first) {
+        const Bundle::Input& of = bundles_[b].inputs[input];
+        const Bundle::Input::Near* const near =
+            of.audio ? nullptr : of.nearTo(join, first, reach());
+        const Audio audio = near ? near->audio : of.audio;
+        const FrameInput* const file = audio && !of.error ? files_.open(of.source) : nullptr;
+        if (!file) return std::nullopt;
+        Voice out;
+        out.source = of.source;
+        out.from = b;
+        out.join = join;
+        out.stretched = true;
+        out.speed = variantOf(bundles_[b].map).playrate;
+        out.pitch = bundles_[b].map.pitch;
+        out.frames = near ? std::max(join, near->first + audio->frames()) : audio->frames();
+        out.name = std::to_string(of.content);  // the same for all of it and what is near
+        const std::int64_t base = near ? near->first : 0;
+        out.side.heard = {
+            rate_, audio->channels(), audio->frames(),
+            [audio, from = join - base](std::int64_t at, std::size_t count, float* const* to) {
+                return audio->read(from + at, count, to);
+            }};
+        out.side.file = *file;
+        return out;
+    }
+
+    // What else was recorded with `known`, which isn't stretched, as it would play.
+    void addRest(const Voice& known, const Side& side, std::vector<Voice>& to) {
+        for (const auto& [id, offset] : together_.recordedWith(known.source)) {
+            const auto is = [&](const Voice& voice) { return sameFile(voice.source, id); };
+            if (is(known) || std::ranges::any_of(to, is)) continue;
+            const std::string* const identity = files_.identity(id);
+            const FrameInput* const input = identity ? files_.open(id) : nullptr;
+            if (!input) continue;
+            const double target = rate_ / variantOf(*side.plays).speed();
+            Voice voice;
+            voice.name = *identity + variantName(rate_, variantOf(*side.plays));
+            voice.source = id;
+            voice.from = kPlain;
+            voice.join = side.join;
+            voice.frames = known.frames;
+            voice.side.heard = {
+                rate_, input->channels, known.side.heard.frames,
+                [in = *input, target, join = side.join](std::int64_t at, std::size_t count,
+                                                        float* const* out) -> Status {
+                    const dsp::WindowedResampler resampler(in.frames, in.sampleRate, target);
+                    const bool same = in.sampleRate == target;
+                    const std::int64_t begin =
+                                           same ? join + at
+                                                : resampler.firstTap(resampler.position(join + at)),
+                                       end = same ? begin + static_cast<std::int64_t>(count)
+                                                  : resampler.firstTap(resampler.position(
+                                                        join + at +
+                                                        static_cast<std::int64_t>(count))) +
+                                                        resampler.taps();
+                    const std::int64_t from = std::clamp<std::int64_t>(begin, 0, in.frames),
+                                       until = std::clamp<std::int64_t>(end, from, in.frames);
+                    std::vector<std::vector<float>> all(
+                        in.channels, std::vector<float>(static_cast<std::size_t>(end - begin)));
+                    std::vector<float*> into;
+                    for (auto& channel : all) into.push_back(channel.data() + (from - begin));
+                    if (from < until)
+                        SUPPLE_TRY(
+                            in.read(from, static_cast<std::size_t>(until - from), into.data()));
+                    for (std::size_t c = 0; c < all.size(); ++c)
+                        for (std::size_t n = 0; n < count; ++n) {
+                            if (same) {
+                                out[c][n] = all[c][n];
+                                continue;
+                            }
+                            const double position =
+                                resampler.position(join + at + static_cast<std::int64_t>(n));
+                            const std::span<const float> taps(
+                                all[c].data() + (resampler.firstTap(position) - begin),
+                                static_cast<std::size_t>(resampler.taps()));
+                            out[c][n] = resampler.at(position, taps);
+                        }
+                    return okStatus();
+                }};
+            to.push_back(std::move(voice));
+        }
+    }
+
+    // One channel, or more, of a join, and those of the meeting's lanes that play what it gives.
+    struct Heard {
+        std::optional<Voice> before, after;
+        std::vector<const Meeting::Lane*> of{};
+        bool meets = false;  // on a track
+        bool tells = true;
+    };
+    static std::string nameOf(const std::optional<Voice>& voice) {
+        return voice ? voice->name + "@" + std::to_string(voice->join) : "";
+    }
+
+    Status make(std::vector<Lane> lanes, bool back) {
+        std::vector<Heard> all;
+        std::map<std::string, std::size_t> known;
+        const auto add = [&](std::optional<Voice> before, std::optional<Voice> after,
+                             const Meeting::Lane* of) {
+            const auto [at, fresh] =
+                known.try_emplace(nameOf(before) + "|" + nameOf(after), all.size());
+            if (fresh) all.push_back({std::move(before), std::move(after)});
+            if (of) all[at->second].of.push_back(of);
+        };
+        // What meets on a track, first.
+        for (Lane& lane : lanes)
+            if (lane.before && lane.after) add(lane.before, lane.after, lane.of);
+        if (all.empty()) return okStatus();
+        const std::size_t meets = all.size();
+        for (Heard& each : all) each.meets = true;
+        // Of each stretcher the files begin together, and so one tells where they all are.
+        std::map<std::size_t, const Voice*> first;
+        std::map<std::size_t, const Side*> sides;
+        for (const Lane& lane : lanes)
+            if (lane.before && lane.after)
+                for (const bool before : {true, false}) {
+                    const Voice& voice = before ? *lane.before : *lane.after;
+                    first.try_emplace(voice.from, &voice);
+                    sides.try_emplace(voice.from, before ? &*lane.of->before : &*lane.of->after);
+                }
+        // The rest of both recordings, whether anything plays it or not: so it doesn't matter to
+        // the others whether it does.
+        std::array<std::vector<Voice>, 2> rest;
+        for (const auto& [from, voice] : first) {
+            const bool before = std::ranges::any_of(all, [&](const Heard& each) {
+                return each.before->from == from && each.before->name == voice->name;
+            });
+            auto& to = rest[before ? 0 : 1];
+            const auto meetsToo = [&](const Voice& other) {
+                return std::ranges::any_of(std::span(all).first(meets), [&](const Heard& each) {
+                    const Voice& known = before ? *each.before : *each.after;
+                    return known.from == other.from &&
+                           (known.name == other.name || sameFile(known.source, other.source));
+                });
+            };
+            std::vector<Voice> found;
+            if (from == kPlain) {
+                addRest(*voice, *sides.at(from), found);
+            } else if (from < bundles_.size()) {
+                for (std::size_t i = 0; i < bundles_[from].inputs.size(); ++i)
+                    if (auto other = voiceIn(from, i, voice->join, before))
+                        found.push_back(std::move(*other));
+            }
+            for (Voice& other : found)
+                if (!meetsToo(other)) to.push_back(std::move(other));
+        }
+        for (std::size_t i = 0; i < std::min(rest[0].size(), rest[1].size()); ++i)
+            add(rest[0][i], rest[1][i], nullptr);
+        // In an order that doesn't depend on the tracks.
+        std::ranges::sort(all, {}, [](const Heard& each) {
+            const auto key = [](const std::optional<Voice>& voice) {
+                return voice ? std::tuple(0, voice->source, voice->name)
+                             : std::tuple(1, model::Id{}, std::string());
+            };
+            return std::tuple(key(each.before), key(each.after));
+        });
+        // What ends or begins alone follows them, and they don't hear that it does: so they are the
+        // same whether one of them goes on.
+        std::vector<Heard> with = all;
+        for (Heard& each : with) each.of.clear();
+        all.swap(with);
+        known.clear();
+        for (std::size_t i = 0; i < all.size(); ++i)
+            known.emplace(nameOf(all[i].before) + "|" + nameOf(all[i].after), i);
+        for (Lane& lane : lanes)
+            if (!(lane.before && lane.after)) add(lane.before, lane.after, lane.of);
+        all.swap(with);
+        SUPPLE_TRY(joinApart(std::move(all), first, back));
+        const bool any =
+            std::ranges::any_of(with, [](const Heard& each) { return !each.of.empty(); });
+        return any ? joinApart(std::move(with), first, back) : okStatus();
+    }
+
+    // More than one stretcher takes are left without what nobody plays, or made apart.
+    Status joinApart(std::vector<Heard> all, const std::map<std::size_t, const Voice*>& first,
+                     bool back) {
+        const auto channelsOf = [](const Heard& each) {
+            return std::max(each.before ? each.before->side.heard.channels : 1,
+                            each.after ? each.after->side.heard.channels : 1);
+        };
+        constexpr auto kMost = static_cast<std::size_t>(kMostTogether);
+        std::size_t channels = 0;
+        for (const Heard& each : all) channels += channelsOf(each);
+        if (channels > kMost)
+            std::erase_if(all, [](const Heard& each) { return each.of.empty() && !each.meets; });
+        for (std::size_t begin = 0; begin < all.size();) {
+            std::size_t end = begin;
+            channels = 0;
+            while (end < all.size() && (end == begin || channels + channelsOf(all[end]) <= kMost))
+                channels += channelsOf(all[end++]);
+            SUPPLE_TRY(join(std::span(all).subspan(begin, end - begin), first, back));
+            begin = end;
+        }
+        return okStatus();
+    }
+
+    Status join(std::span<Heard> all, const std::map<std::size_t, const Voice*>& first, bool back) {
+        if (cancelled_ && cancelled_()) return preparationCancelled();
+        const auto both = [](const Heard& each) { return each.before && each.after; };
+        const auto meets = std::ranges::find_if(all, both);
+        if (meets == all.end()) return okStatus();
+        // The files of one stretcher are read from one place in time on, whatever their rates are.
+        const auto place = [&](Voice& voice, bool before) {
+            const auto found = first.find(voice.from);
+            if (!voice.side.file || voice.from >= bundles_.size() || found == first.end()) return;
+            const Voice& from = *found->second;
+            const double seconds =
+                (before ? static_cast<double>(from.side.file->frames) / from.side.file->sampleRate
+                        : 0) +
+                static_cast<double>(voice.join - from.join) * voice.speed / rate_;
+            voice.side.at = seconds * voice.side.file->sampleRate;
+        };
+        // (One by itself keeps the name that it has had.)
+        const auto alone = [&](const Voice& voice) { return voice.from >= bundles_.size(); };
+        const bool one = all.size() == 1 && alone(*meets->before) && alone(*meets->after);
+        std::string name = one ? "join-1" : back ? "join-2|back" : "join-2|on";
+        bool named = true;
+        std::map<std::size_t, std::size_t> turns;
+        std::set<std::string> told;
+        detail::Join asked;
+        asked.back = back;
+        asked.first.room = asked.second.room = INT64_MAX;
+        for (Heard& each : all) {
+            if (each.before) place(*each.before, true);
+            if (each.after) place(*each.after, false);
+            // (A file has its say once in how loud the second begins.)
+            const bool a = told.insert("<" + nameOf(each.before)).second,
+                       b = told.insert(">" + nameOf(each.after)).second;
+            each.tells = both(each) && (a || b);
+            const auto& turning = back ? each.before : each.after;
+            const std::size_t as =
+                turning ? turns.try_emplace(turning->from, turns.size()).first->second : 0;
+            name += "|" + nameOf(each.before) + "|" + nameOf(each.after);
+            if (!one) {
+                name += "|" + std::to_string(as) + (each.tells ? "" : "-");
+                // (Of files that aren't as long as each other it matters which of them meet.)
+                for (const auto* voice : {&each.before, &each.after})
+                    if (*voice) name += "@" + json::formatDouble((*voice)->side.at);
+            }
+            detail::JoinLane lane;
+            lane.turns = as;
+            lane.tells = each.tells;
+            lane.follows = !both(each);
+            for (const auto* voice : {&each.before, &each.after}) {
+                if (!*voice) continue;
+                named = named && (*voice)->named;
+                (voice == &each.before ? lane.first : lane.second) = (*voice)->side;
+                detail::JoinRead& read = voice == &each.before ? asked.first : asked.second;
+                read.speed = (*voice)->speed;
+                read.pitch = (*voice)->pitch;
+                // Of a file that meets others at both of its ends each has a part of it. How much
+                // of it its item plays doesn't matter: what is cut elsewhere sounds as before here.
+                if (each.meets)
+                    read.room = std::min(
+                        read.room, (*voice)->stretched
+                                       ? (*voice)->frames * (voice == &each.before ? 6 : 4) / 10
+                                       : (*voice)->frames);
+            }
+            asked.lanes.push_back(std::move(lane));
+        }
+        if (one) name = "join-1|" + nameOf(meets->before) + "|" + nameOf(meets->after);
+        std::shared_ptr<const detail::Joined> joined;
+        if (named) joined = cache_.joins_[name].lock();
+        if (!joined) {
+            auto made = detail::joinStretched(asked, rate_);
+            if (!made) return okStatus();  // (a file that can't be read for that does without)
+            if (made->lanes.empty())
+                for (std::size_t i = 0; i < all.size(); ++i) {
+                    // (One that isn't stretched has a frame for it by now.)
+                    const Heard& each = all[i];
+                    if (!both(each) || !each.before->stretched ||
+                        each.before->join != each.before->frames + 1)
+                        continue;
+                    auto filled = detail::fillLast(each.before->side.heard, each.after->side.heard);
+                    if (!filled) continue;
+                    made->lanes.resize(all.size());
+                    made->lanes[i].end = std::move(*filled);
+                }
+            joined = std::make_shared<const detail::Joined>(std::move(*made));
+            if (named) cache_.joins_[name] = joined;
+        }
+        if (named) to_.joins.emplace(name, joined);
+        for (std::size_t i = 0; i < joined->lanes.size(); ++i)
+            for (const Meeting::Lane* lane : all[i].of) {
+                if (lane->before) put(*lane->before, true, joined, joined->lanes[i].end);
+                if (lane->after) put(*lane->after, false, joined, joined->lanes[i].start);
+            }
+        return okStatus();
+    }
+
+    // Each part of what plays there has its frames of it.
+    void put(const Side& side, bool ends, const std::shared_ptr<const detail::Joined>& joined,
+             const std::optional<detail::Seam>& seam) {
+        if (!seam) return;
+        const std::int64_t all = ends ? seam->before : seam->after, from = ends ? -all : 0;
+        for (const Side::Part& part : side.parts) {
+            const std::int64_t first = std::max(from, part.begin),
+                               last = std::min(from + all, part.begin + part.length);
+            if (first >= last) continue;
+            std::shared_ptr<const detail::Seam> own(joined, &*seam);
+            if (last - first < all) {
+                detail::Seam cut;
+                (ends ? cut.before : cut.after) = last - first;
+                cut.audio.sampleRate = rate_;
+                for (const auto& channel : seam->audio.channels)
+                    cut.audio.channels.emplace_back(channel.begin() + (first - from),
+                                                    channel.begin() + (last - from));
+                own = std::make_shared<const detail::Seam>(std::move(cut));
+            }
+            const auto set = [&](detail::Seams& seams) { (ends ? seams.end : seams.start) = own; };
+            if (part.print) {
+                set(parts_[*part.print]);
+            } else if (const auto found = to_.takes.find(part.take); found != to_.takes.end()) {
+                detail::Seams seams = found->second.seams ? *found->second.seams : detail::Seams{};
+                set(seams);
+                found->second.seams = std::make_shared<const detail::Seams>(std::move(seams));
+            }
+        }
+    }
+
+    std::int64_t reach() const { return detail::joinReach(rate_); }
+    bool sameFile(model::Id a, model::Id b) {
+        return a == b || (files_.identity(a) && files_.identity(b) &&
+                          *files_.identity(a) == *files_.identity(b));
+    }
+
+    MediaCache& cache_;
+    PreparedSources& to_;
+    const detail::SplicedTakes& spliced_;
+    std::vector<Bundle>& bundles_;
+    HeardFiles& files_;
+    PartSeams& parts_;
+    const std::function<bool()>& cancelled_;
+    const double rate_;
+    const model::StretchedTogether together_;
+    std::map<std::pair<model::Id, std::string>, Audio> beside_;  // that nothing here plays
+    std::size_t alone_ = 0;
+};
+
+Result<MediaCache::PartSeams> MediaCache::addJoins(PreparedSources& to,
+                                                   const detail::SplicedTakes& spliced,
+                                                   const std::set<model::Id>& needed,
+                                                   std::vector<Bundle>& bundles, HeardFiles& files,
+                                                   const std::function<bool()>& cancelled) {
+    PartSeams parts;
+    if (spliced.stretchedMeetings().empty()) return parts;
+    JoinMaker make(*this, to, spliced, bundles, files, parts, cancelled);
+    for (const auto& meeting : spliced.stretchedMeetings()) {
+        if (cancelled && cancelled()) return preparationCancelled();
+        const auto isNeeded = [&](const auto& side) {
+            return side && std::ranges::any_of(side->parts, [&](const auto& part) {
+                       return needed.contains(part.take);
+                   });
+        };
+        if (std::ranges::any_of(meeting.lanes, [&](const auto& lane) {
+                return isNeeded(lane.before) || isNeeded(lane.after);
+            }))
+            SUPPLE_TRY(make(meeting));
+    }
+    return parts;
 }
 
 namespace {
@@ -1634,7 +2081,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     // The bundles of a run, each made as `shape` is, whose map reads the first file. The takes
     // begin at the frames `begins` of them.
     const auto addBundles = [&](const model::StretchedRun& run, const Bundle& shape,
-                                const std::vector<std::int64_t>& begins) {
+                                const std::vector<std::int64_t>& begins, bool unplayed = false) {
         std::vector<Bundle> made;
         std::vector<std::size_t> in, at;  // the bundle and the input of each file
         int channels = 0;
@@ -1673,7 +2120,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
                                           : shape.frames * md.channels;
         }
         for (Bundle& bundle : made)
-            if (!bundle.plays.empty()) bundles.push_back(std::move(bundle));
+            if (!bundle.plays.empty() || unplayed) bundles.push_back(std::move(bundle));
     };
 
     // Files of a recording go through one stretcher, whichever of them are played
@@ -1928,6 +2375,67 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     for (const auto& e : s.tracks)
         if (const auto& freeze = e.value->freeze)
             if (const auto* md = s.media.find(freeze->source)) add(freeze->source, {}, *md);
+    // What a print stands for where stretched items meet is stretched with its recording, though
+    // none of that is played any more.
+    const auto withFile = [&](const model::Take& take) {
+        const File file = fileOf(*s.media.find(*take.source));
+        return std::ranges::find_if(bundles, [&](const Bundle& bundle) {
+            return bundle.playsAs(take) && bundle.inputOf(file);
+        });
+    };
+    for (const auto& meeting : spliced.stretchedMeetings())
+        for (const auto& lane : meeting.lanes)
+            for (const auto* side : {&lane.before, &lane.after}) {
+                if (!*side || !variantOf(*(*side)->plays).stretch()) continue;
+                const model::Take& take = *(*side)->plays;
+                const auto files = together.recordedWith(*take.source);
+                if (files.size() < 2) continue;
+                if (withFile(take) == bundles.end()) {
+                    model::StretchedRun run;
+                    run.recording = true;
+                    run.files = files;
+                    Bundle shape;
+                    shape.map = runMap(take, run, 0, rate);
+                    shape.whole = true;
+                    addBundles(run, shape, {}, true);
+                }
+            }
+    // Of a file that nothing plays the others hear the ends, where files meet: they are kept
+    // whether one does or not, for else all of it was stretched again once one comes to.
+    const std::int64_t reach = detail::joinReach(rate),
+                       slip = std::llround(model::kMostSlip * rate) + 2;
+    for (Bundle& bundle : bundles)
+        for (Bundle::Input& input : bundle.inputs) {
+            if (!bundle.whole || input.played || !(input.sampleRate > 0)) continue;
+            const std::int64_t plain =
+                input.sampleRate == rate
+                    ? input.frames
+                    : dsp::WindowedResampler(input.frames, input.sampleRate, rate).frames();
+            const std::int64_t end = stretchedFrames(plain, variantOf(bundle.map).playrate);
+            input.near.push_back({0, reach + slip, nullptr});
+            const std::int64_t last = std::max<std::int64_t>(end - reach - slip, 0);
+            input.near.push_back({last, end + slip - last, nullptr});
+        }
+    // One that is longer than the others is heard elsewhere.
+    for (const auto& meeting : spliced.stretchedMeetings())
+        for (const auto& lane : meeting.lanes)
+            for (const auto* side : {&lane.before, &lane.after}) {
+                if (!*side || !variantOf(*(*side)->plays).stretch()) continue;
+                const bool first = side == &lane.before;
+                const std::int64_t at = (*side)->join;
+                for (Bundle& bundle : bundles) {
+                    if (!bundle.playsAs(*(*side)->plays) ||
+                        !bundle.inputOf(fileOf(*s.media.find(*(*side)->plays->source))))
+                        continue;
+                    for (Bundle::Input& input : bundle.inputs)
+                        if (!input.played && !input.nearTo(at, first, reach)) {
+                            const std::int64_t begin =
+                                std::max<std::int64_t>(first ? at - reach : at, 0);
+                            input.near.push_back(
+                                {begin, (first ? at : at + reach) - begin, nullptr});
+                        }
+                }
+            }
     for (const Bundle& bundle : bundles) sizes.push_back({bundle.samples});
 
     // The long ones are read from the disk, and of the rest the longest while
@@ -1989,7 +2497,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         for (const Bundle::Play& play : bundle.plays) {
             PreparedSource& take = out->takes[play.take];
             if (audio)
-                take = {(*audio)[play.input],
+                take = {bundle.inputs[play.input].audio,
                         !bundle.whole && !bundle.round,
                         play.first,
                         bundle.inputs[play.input].error,
@@ -2000,11 +2508,14 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
             else
                 take.error = audio.error();
         }
-        for (const Bundle::Input& input : bundle.inputs)
+        for (const Bundle::Input& input : bundle.inputs) {
             if (audio && input.error && !input.played)
                 out->unheard.try_emplace(input.source, *input.error);
+            for (const auto& near : input.near)
+                if (near.audio) out->heardOnly.push_back(near.audio);
+        }
     }
-    auto partSeams = addJoins(*out, spliced, needed, heard, cancelled);
+    auto partSeams = addJoins(*out, spliced, needed, bundles, heard, cancelled);
     if (!partSeams) return std::move(partSeams).error();
     // What is printed is the audio of a take that plays it as well.
     std::multimap<model::Id, model::Id> playedBy;  // each source

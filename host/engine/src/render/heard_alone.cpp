@@ -38,7 +38,14 @@ HeardAlone::HeardAlone(const model::Session& s, std::span<const PrintedItem> pri
     }
     if (others.empty()) return;
     // Items meet only within a stretch of their track that has no gap. So one of each such stretch
-    // goes into a view, with the rest of the stretch around it.
+    // goes into a view, with the rest of the stretch around it. Those that were recorded with
+    // others meet what they do together with them, whatever track they are on: these have a view
+    // of all items.
+    const auto recorded = [&](const model::Item& item) {
+        const auto* take = item.activeTake ? s.takes.find(*item.activeTake) : nullptr;
+        const auto* media = take && take->source ? s.media.find(*take->source) : nullptr;
+        return media && (!media->recording.empty() || !media->prints.empty());
+    };
     struct Place {
         Id track;
         std::int64_t begin, end;
@@ -57,11 +64,25 @@ HeardAlone::HeardAlone(const model::Session& s, std::span<const PrintedItem> pri
     });
     std::vector<std::vector<Place>> around;  // of each view
     std::vector<std::vector<PrintedItem>> heard;
+    std::vector<PrintedItem> among;
     for (auto from = places.begin(); from != places.end();) {
         auto to = from;
         for (std::int64_t end = from->end;
              to != places.end() && to->track == from->track && to->begin <= end; ++to)
             end = std::max(end, to->end);
+        const auto plays = [&](const Place& place) {
+            const auto other = others.find(place.entry->id);
+            if (other == others.end()) return recorded(*place.entry->value);
+            model::Item item = *place.entry->value;
+            item.activeTake = other->second;
+            return recorded(item);
+        };
+        if (std::any_of(from, to, plays)) {
+            for (; from != to; ++from)
+                if (const auto other = others.find(from->entry->id); other != others.end())
+                    among.push_back({other->first, other->second});
+            continue;
+        }
         std::size_t view = 0;
         for (auto at = from; at != to; ++at) {
             const auto other = others.find(at->entry->id);
@@ -84,6 +105,14 @@ HeardAlone::HeardAlone(const model::Session& s, std::span<const PrintedItem> pri
         part.items = s.items.where([&](const auto& e) { return near.contains(e.id); });
         model::EditTxn txn(part, s.version);
         for (const PrintedItem& print : heard[view]) hearAlone(txn, print);
+        views_.emplace_back(txn.preview(), owners_);
+    }
+    for (const PrintedItem& print : among) {
+        in_.emplace(print.item, views_.size());
+        model::Session all = s;
+        all.clips = {};
+        model::EditTxn txn(all, s.version);
+        hearAlone(txn, print);
         views_.emplace_back(txn.preview(), owners_);
     }
 }
