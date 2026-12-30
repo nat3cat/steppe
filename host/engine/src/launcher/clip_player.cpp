@@ -452,29 +452,50 @@ int playerOf(const NotesFeed& feed, Id clip) SUPPLE_RT {
     return -1;
 }
 
+namespace {
+// What is needed of an audio player that only fades out.
+ClipPlayer kept(const ClipPlayer& pl) {
+    ClipPlayer r;
+    r.clip = pl.clip;
+    r.midi = false;
+    r.once = pl.once;
+    r.muted = pl.muted;
+    r.audio.data = pl.audio.data;
+    r.audio.offset = pl.audio.offset;
+    r.audio.mode = pl.audio.mode;
+    r.audio.level = pl.audio.level;
+    r.audio.seams = pl.audio.seams;
+    r.periodFrames = pl.periodFrames;
+    r.loopStartFrames = pl.loopStartFrames;
+    r.loopFrames = pl.loopFrames;
+    r.loopOn = pl.loopOn;
+    r.loopsWhole = pl.loopsWhole;
+    r.loopGoesOn = pl.loopGoesOn;
+    return r;
+}
+int retiringOf(const Node& n, Id clip) SUPPLE_RT {
+    for (std::size_t i = 0; i < n.retiring.size(); ++i)
+        if (n.retiring[i].clip == clip) return static_cast<int>(i);
+    return -1;
+}
+}  // namespace
+
 void addRetiring(Plan& to, const Plan& from) {
+    // Through how many plans one goes on. No plan knows whether it still plays: it is over within
+    // the fade's 5 ms once an executor is there, by when fewer have come.
+    constexpr int kPlans = 64;
     for (Node& n : to.nodes) {
         const Node* old = findNode(from, n.id);
         if (!old) continue;
         for (const ClipPlayer& pl : old->players) {
             if (pl.midi || pl.chain >= 0 || !pl.audio.data || playerOf(n, pl.clip) >= 0) continue;
-            ClipPlayer r;
-            r.clip = pl.clip;
-            r.midi = false;
-            r.once = pl.once;
-            r.muted = pl.muted;
-            r.audio.data = pl.audio.data;
-            r.audio.offset = pl.audio.offset;
-            r.audio.mode = pl.audio.mode;
-            r.audio.level = pl.audio.level;
-            r.audio.seams = pl.audio.seams;
-            r.periodFrames = pl.periodFrames;
-            r.loopStartFrames = pl.loopStartFrames;
-            r.loopFrames = pl.loopFrames;
-            r.loopOn = pl.loopOn;
-            r.loopsWhole = pl.loopsWhole;
-            r.loopGoesOn = pl.loopGoesOn;
-            n.retiring.push_back(std::move(r));
+            n.retiring.push_back(kept(pl));
+        }
+        for (const ClipPlayer& pl : old->retiring) {
+            if (pl.retired >= kPlans || playerOf(n, pl.clip) >= 0 || retiringOf(n, pl.clip) >= 0)
+                continue;
+            n.retiring.push_back(kept(pl));
+            n.retiring.back().retired = pl.retired + 1;
         }
         // A node left without players has no launch buffers of its own.
         if (!n.retiring.empty() && n.players.empty()) {
@@ -587,7 +608,7 @@ int remapPlayer(const From& from, const To& to, int player) SUPPLE_RT {
 
 // What a node or a feed plays, as the new plan has it, by clip. Whether the
 // plan lacks the clip it plays, or has no clips there at all: then it is the
-// arrangement. A retiring player belongs to the plan that kept it.
+// arrangement. A retiring player belongs to the plan that kept it (carryLaunch).
 template <class From, class To>
 bool remapState(const From& from, const To& to, LaunchState& L) SUPPLE_RT {
     const bool plays = L.kind == LaunchState::Kind::Clip && L.player >= 0;
@@ -660,21 +681,31 @@ void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
     n.launch = old.launch;
     LaunchState& L = n.launch.now;
     n.launchReturned = remapState(old, n, L);
+    const LaunchState& before = old.launch.now;
     if (n.launchReturned) {
         n.releaseHeld = n.chasing.due = true;  // the clip's notes end, the arrangement's start
         // The playing audio clip, if the new plan keeps it only to fade out,
         // crossfades into the arrangement.
-        const LaunchState& was = old.launch.now;
-        if (was.kind == LaunchState::Kind::Clip && was.player >= 0)
-            for (std::size_t k = 0; k < n.retiring.size(); ++k)
-                if (n.retiring[k].clip == old.players[static_cast<std::size_t>(was.player)].clip) {
-                    L.fade = LaunchState::Fade::Retiring;
-                    L.fadePlayer = static_cast<int>(k);
-                    L.fadeStart = kFadeAtNext;
-                    L.fadeAnchorSample = was.anchorSample;
-                    L.fadeUnanchored = was.unanchored;
-                    n.launch.crossfades = true;
-                }
+        const int left =
+            before.kind == LaunchState::Kind::Clip && before.player >= 0
+                ? retiringOf(n, old.players[static_cast<std::size_t>(before.player)].clip)
+                : -1;
+        if (left >= 0) {
+            L.fade = LaunchState::Fade::Retiring;
+            L.fadePlayer = left;
+            L.fadeStart = kFadeAtNext;
+            L.fadeAnchorSample = before.anchorSample;
+            L.fadeUnanchored = before.unanchored;
+            n.launch.crossfades = true;
+        }
+    } else if (before.fade == LaunchState::Fade::Retiring) {
+        // One that a plan before this one took away goes on fading out.
+        const int left =
+            retiringOf(n, old.retiring[static_cast<std::size_t>(before.fadePlayer)].clip);
+        if (left >= 0) {
+            L.fade = before.fade;
+            L.fadePlayer = left;
+        }
     }
     // The launches on their way to it, while the new plan still takes them
     // early.

@@ -181,7 +181,8 @@ void smoothItemChanges(Plan& from, Plan& to, NodeClass toClass, NodeClass fromCl
         // A print ends where its track's items begin, and has them in it.
         if (old && (!inClass(fromClass, old->live) || old->frozenAudio)) continue;
         if (n.clips.empty() && n.takeChains.empty() &&
-            (!old || (old->clips.empty() && old->takeChains.empty() && old->players.empty())))
+            (!old || (old->clips.empty() && old->takeChains.empty() && old->players.empty() &&
+                      old->retiring.empty())))
             continue;
         bool changes = old && launchedChanges(*old, n);
         if (!changes && arranged(n)) {

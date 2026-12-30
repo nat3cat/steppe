@@ -322,6 +322,7 @@ struct ClipPlayer {
     // track only the sends hear them: as hard as `sentGain` makes them.
     bool ownInstrument = false;
     double sentGain = 1;
+    int retired = 0;  // in Node::retiring: the plans it has gone on through (addRetiring)
 };
 // An audio clip's own fades at `phase` song samples into a pass of its
 // period, as an item one period long fades. 0 past the period's end where it

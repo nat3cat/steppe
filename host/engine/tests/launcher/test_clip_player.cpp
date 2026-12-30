@@ -434,10 +434,17 @@ TEST_CASE("removing the playing clip, or freezing its track, crossfades to the a
           doctest::description("rt")) {
     // A ramp clip on a track whose arrangement is silent: from the block the
     // edit is adopted, the clip fades out over the 5 ms switch fade, by the
-    // fade weight, instead of stopping dead.
+    // fade weight, instead of stopping dead, also when another edit comes
+    // while it does.
     for (const char* edit : {"clip.remove", "track.freeze"})
-        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
-            INFO(std::string(edit) << ", anticipative " << options.anticipative);
+        for (const auto& [options, more] :
+             std::vector<std::pair<EngineOptions, int>>{{kInCallback, 0},
+                                                        {kInCallback, 1},
+                                                        {kInCallback, 2},
+                                                        {{.workers = 0}, 0},
+                                                        {{.workers = 0}, 1}}) {
+            INFO(std::string(edit) << ", anticipative " << options.anticipative << ", with " << more
+                                   << " more edits");
             Project p;
             // An item far past the test, so the track can freeze.
             auto item = j(R"({"track": "tr_1", "bar": 20})");
@@ -451,10 +458,14 @@ TEST_CASE("removing the playing clip, or freezing its track, crossfades to the a
             p.run(edit, std::string(edit) == "clip.remove" ? R"({"clip": "cl_1"})"
                                                            : R"({"track": "tr_1"})");
             const model::Session edited = p.app->head();
+            p.run("track.add", R"({"name": "Other"})");
+            const model::Session other = p.app->head();
             const std::int64_t frames = 48000 * 4;
             const std::int64_t at = (96000 + 20000) / 128;  // the edit's cycle
-            const Live live = playLive(s, p.app->projectDir(), options, 128, frames,
-                                       {{20, {request("tr_1", "cl_1")}}, {at, {}, {}, &edited}});
+            std::vector<Step> steps{{20, {request("tr_1", "cl_1")}}, {at, {}, {}, &edited}};
+            if (more == 1) steps.push_back({at + 1, {}, {}, &other});
+            if (more == 2) steps.push_back({at, {}, {}, &other});  // before it is taken
+            const Live live = playLive(s, p.app->projectDir(), options, 128, frames, steps);
             const auto out = [&](std::int64_t t) {
                 return double(live.left[std::size_t(t + std::int64_t(live.latency))]);
             };
