@@ -156,7 +156,7 @@ TEST_CASE("an edit of a launched clip that plays makes no step" * doctest::descr
                 f.run("fx.add", R"({"take": "tk_1", "plugin": "com.suppleaudio.test.gain"})");
             f.play(options);
             f.run("transport.seek", R"({"beat": 0})");
-            f.run("launch.clip", R"({"clip": "cl_1"})");
+            f.launch("cl_1");
             f.to(kSecond);
             f.run(edit.command, edit.args);
             f.settle();
@@ -199,7 +199,7 @@ TEST_CASE("a launched clip that plays once from now on, or goes round again, mak
                 if (rate != 1)
                     f.run("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": false})");
                 f.play(options);
-                f.run("launch.clip", R"({"clip": "cl_1"})");
+                f.launch("cl_1");
                 f.to(kSecond * 3 / 2);
                 f.run("clip.set", ends ? once : loop);
                 f.settle();

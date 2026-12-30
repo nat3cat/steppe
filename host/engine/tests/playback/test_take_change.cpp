@@ -341,7 +341,7 @@ TEST_CASE("a take's instrument behind a late effect plays its notes in time" *
         if (rate != 1) f.run("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": false})");
         f.play(options);
         if (clip) f.to(kSecond / 5);
-        if (clip) f.run("launch.clip", R"({"clip": "cl_1"})");
+        if (clip) f.launch("cl_1");
         f.to(kSecond * 3 / 2);
         const auto out = f.stop();
         const auto first = std::ranges::find_if(out, [](float x) { return x != 0; });

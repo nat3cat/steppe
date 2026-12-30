@@ -743,13 +743,18 @@ Failure Player::steps(const How& how, const Heard& heard) const {
     // Where a gain turns: at an edit, and where its curves or what moves it are elsewhere at once.
     std::vector<char> turns;
     auto set = gains(song.heads.front());
+    std::size_t before = 0;
     for (const Stretch& played : heard.songs) {
         const auto now = gains(song.heads[played.head]);
         const auto action = song.actions[played.action].what;
-        turns.push_back(now != set || ((action == Action::Do::Play || action == Action::Do::Stop ||
-                                        action == Action::Do::Seek) &&
-                                       std::ranges::any_of(
-                                           now, [](const auto& g) { return g.first != nullptr; })));
+        // (At a new tempo the beat stays, which is at another time then.)
+        const bool elsewhere = action == Action::Do::Play || action == Action::Do::Stop ||
+                               action == Action::Do::Seek ||
+                               !song.heads[played.head].tempo.sameStorage(song.heads[before].tempo);
+        before = played.head;
+        turns.push_back(now != set || (elsewhere && std::ranges::any_of(now, [](const auto& g) {
+                                           return g.first != nullptr;
+                                       })));
         set = now;
     }
     for (std::size_t i = 0; i < heard.songs.size(); ++i) {

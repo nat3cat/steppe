@@ -92,6 +92,18 @@ struct Playing : AppRig {
             to((backend.cycles() + 1) * kBlock);
         REQUIRE(app->engine()->awaitPlan());
     }
+    // A launch of a clip, which has its place when this returns: one that the executors
+    // overtook meanwhile gets another at the next tick.
+    void launch(const std::string& clip) {
+        run("launch.clip", R"({"clip": ")" + clip + "\"}");
+        const auto placing = [&] {
+            const auto pending = app->engine()->launchState();
+            return std::any_of(pending.begin(), pending.end(), [](const auto& track) {
+                return track.queued && track.queued->placed.placing;
+            });
+        };
+        while (placing()) app->tick();
+    }
     std::vector<float> stop() {
         CHECK(app->engine()->processErrors() == 0);
         app->stopEngine();
