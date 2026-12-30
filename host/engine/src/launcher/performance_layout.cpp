@@ -167,7 +167,8 @@ class ArrangementCutter {
 
     Status clearItem(Id id, std::int64_t from, std::int64_t to, bool fadeOut, bool fadeIn) {
         const PerformanceClock& clock = in_.clock;
-        const model::Session s = app_.view();
+        std::optional<model::Session> view = app_.view();
+        const model::Session& s = *view;
         const model::Item& item = *s.items.find(id);
         const model::Take* take = model::activeTake(s, &item);
         const bool audio = playsAudio(s, item);
@@ -187,6 +188,8 @@ class ArrangementCutter {
             if (fadeOut) left.push_back({leaves, leaves + F, {}, true});
             if (fadeIn) back.push_back({cut1, cut1 + F, {}, false});
         }
+        // (While it is held, a change copies all items of the project.)
+        view.reset();
         const auto fadeLeft = [&]() -> Status {
             if (audio) return fade(id, left, own);
             if (rings && fadeOut)
@@ -246,9 +249,11 @@ class ArrangementCutter {
         return model::splitItem(app_.txn(), item, in_.clock.beatAt(sample));
     }
     Status remove(Id item) {
-        const model::Session s = app_.view();
-        SUPPLE_TRY(checkUnlocked(s, item));
-        SUPPLE_TRY(checkTakesLeave(s, s.items.find(item)->takes, "/take"));
+        {
+            const model::Session s = app_.view();
+            SUPPLE_TRY(checkUnlocked(s, item));
+            SUPPLE_TRY(checkTakesLeave(s, s.items.find(item)->takes, "/take"));
+        }
         model::removeItem(app_.txn(), item);
         return {};
     }
