@@ -152,6 +152,11 @@ TEST_CASE("a row sounds as before once one of its items is printed") {
         const Apart now = apart(p.all(), before, from, to);
         CHECK(now.in < 1e-6);
         CHECK(now.beside == 0);
+        Printer q(row);  // and at once, each by itself
+        q.finish("item.render-fx", R"(["it_3", "it_2"])");
+        const Apart each = apart(q.all(), before, from, to);
+        CHECK(each.in < 1e-6);
+        CHECK(each.beside == 0);
     }
 }
 

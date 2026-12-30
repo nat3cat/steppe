@@ -153,24 +153,34 @@ Result<std::vector<Warned>> print(const model::Session& s, const Part& part, New
     return warnings;
 }
 
-// What the part's render is a print of.
-Result<std::vector<model::PrintedAudio>> printsOf(const model::Session& s, const Part& part) {
-    auto view = alone(s, part);
-    if (!view) return std::move(view).error();
-    const model::Session& heard = view->session;
-    const model::TakeOwners owners(heard);
-    const double start = model::itemSpan(heard, *heard.items.find(part.item)).startSec;
-    return detail::SplicedTakes(heard, owners, heard.project->sampleRate)
-        .printsOf({part.take}, start, false);
-}
+// What renders of a session's items are prints of. It is worked out for all of them at once.
+class PrintedOf {
+  public:
+    explicit PrintedOf(const model::Session& s)
+        : session_(s), owners_(session_), spliced_(session_, owners_, s.project->sampleRate) {}
+
+    Result<std::vector<model::PrintedAudio>> operator()(const Part& part) const {
+        const model::Item& item = *session_.items.find(part.item);
+        if (item.activeTake == part.take && !item.mute)
+            return spliced_.printsOf({part.take}, model::itemSpan(session_, item).startSec, false);
+        auto view = alone(session_, part);  // in which it is heard
+        if (!view) return std::move(view).error();
+        return PrintedOf(view->session)(part);
+    }
+
+  private:
+    const model::Session session_;
+    const model::TakeOwners owners_;
+    const detail::SplicedTakes spliced_;
+};
 
 // The rendered file as the item's new take, heard.
 Result<ApplyFxResult> putTake(EngineApp& engine, const Part& part, bool replace,
-                              model::MediaSource file) {
+                              model::MediaSource file, const PrintedOf& printed) {
     const model::Session s = engine.view();
     model::EditTxn& t = engine.txn();
     const std::string path = detail::mediaFile(s, file, engine.projectDir()).string();
-    auto prints = printsOf(s, part);
+    auto prints = printed(part);
     if (!prints) return std::move(prints).error();
     file.prints = std::move(*prints);
     const Id source = t.create(std::move(file));
@@ -209,7 +219,7 @@ Result<ApplyFxResult> itemApplyFx(const ApplyFxArgs& a, Context& ctx) {
     if (!warnings) return std::move(warnings).error();
     for (auto& w : *warnings) ctx.warn(w.code, w.message);
     return media.attach(engine, [&](std::vector<model::MediaSource> files) {
-        return putTake(engine, *part, a.mode == "replace", std::move(files.front()));
+        return putTake(engine, *part, a.mode == "replace", std::move(files.front()), PrintedOf(s));
     });
 }
 
@@ -339,13 +349,14 @@ Result<json::Value> itemRenderFxCommit(const RenderFxCommit& a, Context& ctx) {
     if (!stillAsRendered(engine, a.expected, named, described)) return stale();
     auto out = json::Value::object({{"items", json::Value::array()}});
     std::set<Id> tracks;
+    const PrintedOf printed(s);
     for (const Part& part : *parts) {
         const auto print = std::ranges::find(a.prints, part.item, &Print::item);
         if (print == a.prints.end())
             return Error("item.render_fx_media", "no render of " + part.item.str(), "/prints",
                          "run item.render-fx again");
         SUPPLE_TRY(checkedMedia(engine, print->source));
-        auto made = putTake(engine, part, a.asked.mode == "replace", print->source);
+        auto made = putTake(engine, part, a.asked.mode == "replace", print->source, printed);
         if (!made) return std::move(made).error();
         out["items"].push_back(json::Value::object({{"item", part.item.str()},
                                                     {"take", made->take},
