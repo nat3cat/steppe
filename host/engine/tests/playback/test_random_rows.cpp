@@ -67,7 +67,8 @@ struct Song {
     bool ahead = false;  // which executor
     int chosen = 0, way = 0;
     double part = .3;
-    double rate = 48000;  // the project's
+    double rate = 48000;    // the project's
+    double device = 48000;  // and that of what plays it
 };
 
 std::string written(const Song& s) {
@@ -79,7 +80,7 @@ std::string written(const Song& s) {
             << x.speed << (x.keep ? " keeps the pitch" : "") << (x.loop ? " loops" : "")
             << " offset " << x.offset << " fades " << x.fadeIn << "/" << x.fadeOut;
     };
-    out << s.rate << " Hz, bpm " << s.bpm;
+    out << s.rate << " Hz, played at " << s.device << " Hz, bpm " << s.bpm;
     if (s.then > 0) out << ", " << s.then << " from beat " << s.thenAt;
     out << "; master " << s.master << (s.keep ? " keeps the pitch" : "") << "; block " << s.block
         << (s.ahead ? " ahead" : " in the callback") << "; chosen " << s.chosen << " way " << s.way
@@ -112,6 +113,11 @@ struct Dice {
         return std::data(list)[below(int(list.size()))];
     }
 };
+
+// How long a switch from one clip to another fades, in frames.
+std::int64_t fadeAt(double rate) {
+    return time::samplesAt(engine::detail::kLaunchFadeSeconds, rate);
+}
 
 Sound soundOf(Dice& d, bool fades) {
     Sound s;
@@ -172,6 +178,8 @@ Song songOf(std::uint64_t seed) {
         }
         s.clips.push_back(c);
     }
+    s.rate = d.of({48000., 44100., 96000., 88200., 32000.});
+    s.device = d.one(2) ? s.rate : d.of({48000., 44100., 96000., 32000.});
     std::int64_t at = 0;
     while (clips > 0 && s.launches.size() < 5 && (s.launches.empty() || !d.one(4))) {
         Launch l;
@@ -185,12 +193,11 @@ Song songOf(std::uint64_t seed) {
         } else {
             l.after = d.one(2) ? 12000 : d.below(24000);
         }
-        l.after = std::max<std::int64_t>(l.after, s.launches.empty() ? kFade : 1);
+        l.after = std::max<std::int64_t>(l.after, s.launches.empty() ? fadeAt(s.rate) : 1);
         at += l.after;
         if (at > 90000) break;
         s.launches.push_back(l);
     }
-    s.rate = d.of({48000., 44100.});
     return s;
 }
 
@@ -283,6 +290,15 @@ void lay(Project& p, const Song& s) {
                   json::Value::object({{"rate", s.master}, {"preserve_pitch", s.keep}}));
 }
 
+// Gives the project another sample rate, which nothing in it was made at.
+void setRate(Project& p, double rate) {
+    auto txn = requireValue(p.app->beginTransaction(kOrigin, "Rate"));
+    model::Project project = p.app->txn().project();
+    project.sampleRate = rate;
+    p.app->txn().setProject(std::move(project));
+    REQUIRE(p.app->commitTransaction(txn));
+}
+
 struct Heard {
     std::vector<float> audio;
     std::string error;
@@ -310,7 +326,8 @@ double lasts(const Song& s) {  // in seconds of the song
     for (const Row& r : s.rows) beats += r.gap + r.length;
     std::int64_t frames = 0;
     for (const Launch& l : s.launches) frames += l.after;
-    return std::min(3., std::max(beats, double(frames) / 24000) * 60 / std::min(s.bpm, 90.) + .2);
+    return std::min(3.,
+                    std::max(beats, 2 * double(frames) / s.rate) * 60 / std::min(s.bpm, 90.) + .2);
 }
 
 // Spans of frames in which something may be a few frames early or late: what a clip makes up for at
@@ -450,9 +467,11 @@ std::string rendersAnew(const Song& s) {
     return {};
 }
 
-std::string playsAsRendered(const Song& s) {
+std::string playsAsRendered(const Song& song) {
     Project p;
-    lay(p, s);
+    lay(p, song);
+    Song s = song;
+    s.rate = s.device;
     std::vector<Step> steps;
     std::int64_t at = 0;
     for (const Launch& l : s.launches) {
@@ -475,6 +494,7 @@ std::string playsAsRendered(const Song& s) {
         withoutDeviceFades(s.ahead ? EngineOptions{.workers = 0} : kInCallback));
     const Live live = playLive(p.app->head(), p.app->projectDir(), options, s.block, frames,
                                serviced(steps, 0, frames, s.block), {}, 0, s.rate);
+    if (s.rate != song.rate) setRate(p, s.rate);  // as whose own it renders
     const auto want = replay(p, seconds, live.log);
     return apart(live.left, want, 0,
                  std::min<std::int64_t>(frames - live.latency, std::ssize(want)), 0, live.latency);
@@ -487,12 +507,18 @@ bool fallsSilent(const Song& s, const Row& row) {
     return x.keep && !x.loop && lasts > x.pass() - x.offset / x.speed + .001;
 }
 
+// More frames of a faster rate last as long as `frames` at 48 kHz.
+std::int64_t asLong(std::int64_t frames, double rate) {
+    return std::int64_t(std::ceil(double(frames) * std::max(1., rate / 48000)));
+}
+// Over as many frames before a seam a file's own come closer to it, at any rate (seams.cpp).
+constexpr std::int64_t kSettles = 512;
 // As long after a switch what is left may still be heard.
-constexpr std::int64_t kSwitched = 1400;
+std::int64_t switchedBy(double rate) { return kSettles + asLong(888, rate); }
 // How far from where two items meet they hear it.
-constexpr std::int64_t kHears = 600;
+std::int64_t hears(double rate) { return kSettles + asLong(88, rate); }
 // And how far behind it, where nothing makes up for a rest.
-constexpr std::int64_t kNearEnd = 80;
+std::int64_t nearEnd(double rate) { return asLong(80, rate); }
 
 // Where the loop of a resampled clip goes back to a place inside its audio. A pass lasts whole
 // frames, and by its end the clip makes up for what the loop is longer or shorter. The items of the
@@ -515,10 +541,12 @@ Spans loopEnds(const Song& s, const model::Session& session, const std::vector<L
         const auto period = time::samplesAt(c.length, s.rate),
                    pass = time::samplesAt(c.loopFor, s.rate);
         // (A short pass makes up for it all over.)
-        const std::int64_t before = pass < 2 * kHears ? 2 * kHears : kHears;
-        const std::int64_t after = s.master == 1 ? kNearEnd : kHears;  // (a converter hears it)
+        const std::int64_t before = pass < 2 * hears(s.rate) ? 2 * hears(s.rate) : hears(s.rate);
+        const std::int64_t after =
+            s.master == 1 ? nearEnd(s.rate) : hears(s.rate);  // (a converter hears it)
         const std::int64_t to =
-            (i + 1 < log.size() ? log[i + 1].runningFrame + kSwitched : frames) + kHears;
+            (i + 1 < log.size() ? log[i + 1].runningFrame + switchedBy(s.rate) : frames) +
+            hears(s.rate);
         if (ends) {
             const std::int64_t end = log[i].runningFrame + period;
             out.emplace_back(std::int64_t(double(end - before) / s.master),
@@ -546,10 +574,10 @@ std::string commitsAsHeard(const Song& s) {
     std::vector<bool> cuts(s.launches.size());
     for (std::size_t i = 1; i < s.launches.size(); ++i) {
         const Launch &a = s.launches[i - 1], &b = s.launches[i];
-        cuts[i] = b.after < kFade;
+        cuts[i] = b.after < fadeAt(s.rate);
         // (A clip that hears its next period may go on that long before it goes out.)
         std::int64_t since = b.after;
-        for (std::size_t left = i - 1; left > 0 && since < kSwitched; --left) {
+        for (std::size_t left = i - 1; left > 0 && since < switchedBy(s.rate); --left) {
             cuts[i] = cuts[i] || s.launches[left - 1].what >= 0;
             since += s.launches[left].after;
         }
@@ -596,7 +624,7 @@ std::string commitsAsHeard(const Song& s) {
     const Heard laid = heard(p, 0, end + .1);
     if (!laid.error.empty()) return "rendering the commit: " + laid.error;
     const bool rated = s.master != 1;
-    const auto last = std::int64_t(double(frames - kSwitched) / s.master);
+    const auto last = std::int64_t(double(frames - switchedBy(s.rate)) / s.master);
     // Away from the switches to the bit, and else to rounding. (What is resampled and cut near
     // another doesn't hear it any more.)
     const bool converts =
@@ -605,8 +633,8 @@ std::string commitsAsHeard(const Song& s) {
         });
     const auto beside = [&](std::int64_t at) {
         return converts && std::ranges::any_of(edges, [&](const auto& edge) {
-                   return edge.second * s.rate > double(at - kHears) &&
-                          edge.first * s.rate < double(at + kFade + kHears);
+                   return edge.second * s.rate > double(at - hears(s.rate)) &&
+                          edge.first * s.rate < double(at + fadeAt(s.rate) + hears(s.rate));
                });
     };
     std::int64_t from = 0;
@@ -626,21 +654,22 @@ std::string commitsAsHeard(const Song& s) {
                                       ? std::int64_t(double(log[i + 1].runningFrame) / s.master) - 2
                                       : last;
         if (!cuts[i] && !beside(e.runningFrame))
-            if (auto w = apart(laid.audio, played.audio, at - 2,
-                               std::min({at + std::int64_t(kSwitched / s.master), next, last}),
-                               loose, 0, about);
+            if (auto w =
+                    apart(laid.audio, played.audio, at - 2,
+                          std::min({at + std::int64_t(switchedBy(s.rate) / s.master), next, last}),
+                          loose, 0, about);
                 !w.empty())
                 return "at a switch: " + w;
         // (A converter reads on into what the clip's item is laid over, and into its fade.)
         auto until = double(rated ? at - std::int64_t(200 / s.master) : at - 2);
         for (const auto& edge : edges)
             if (converts && edge.second * s.rate > double(e.runningFrame))
-                until = std::min(until, (edge.first * s.rate - kHears) / s.master);
+                until = std::min(until, (edge.first * s.rate - hears(s.rate)) / s.master);
         if (auto w = apart(laid.audio, played.audio, from, std::min(std::int64_t(until), last),
                            close, 0, about);
             !w.empty())
             return "away from the switches: " + w;
-        from = at + std::int64_t(kSwitched / s.master);
+        from = at + std::int64_t(switchedBy(s.rate) / s.master);
     }
     if (auto w = apart(laid.audio, played.audio, from, last, close, 0, about); !w.empty())
         return "after the switches: " + w;
@@ -820,7 +849,7 @@ std::string printsUnderPlayrate(const Song& song) {
     } else if (s.way % 3 == 2) {
         // Its fades are in the file, and go through the converter with it.
         const auto reach = [&](const model::Fade& fade) {
-            return std::int64_t((fade.length * s.rate + kHears) / s.master);
+            return std::int64_t((fade.length * s.rate + hears(s.rate)) / s.master);
         };
         const bool all = s.keep;  // a stretcher finds other places for all that follows
         if (item.fadeIn.length > 0) leaveOut(from, all ? to : from + reach(item.fadeIn));
@@ -956,7 +985,8 @@ std::vector<Song> simpler(const Song& s) {
     with([](Song& x) { x.keep = false; });
     with([](Song& x) { x.then = 0; });
     with([](Song& x) { x.bpm = 120; });
-    with([](Song& x) { x.rate = 48000; });
+    with([](Song& x) { x.rate = x.device = 48000; });
+    with([](Song& x) { x.device = x.rate; });
     with([](Song& x) { x.ahead = false; });
     with([](Song& x) { x.block = 128; });
     with([](Song& x) { x.chosen = 0; });
@@ -1161,6 +1191,18 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
         // Periods that begin on an odd frame and end half a frame after one.
         {"commits",
          {.clips = {{.length = .125, .loopFor = .25}}, .launches = {{15423, 0}}, .rate = 44100}},
+        // A clip that is switched away from while it fades in, at a rate at which that takes
+        // longer.
+        {"commits",
+         {.clips = {{.length = .125, .loopFor = .25}},
+          .launches = {{12000, 0}, {362, -1}},
+          .rate = 96000}},
+        {"commits",
+         {.clips = {{.sound = {.file = 3, .loop = true},
+                     .length = .125,
+                     .loopFor = .054895223875072154}},
+          .launches = {{12000, 0}},
+          .rate = 88200}},
         // From half a frame into its file.
         {"commits",
          {.clips = {{.sound = {.file = 6, .offset = .125}, .length = .25}},
