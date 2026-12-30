@@ -593,7 +593,7 @@ bool NodeBlock::runInputFx() SUPPLE_RT {
     const bool rackFx = node.recordRack && !node.inputChain.empty();
     inputFx = rackFx || (!node.recordInputs.empty() && p.deviceIn);
     if (!inputFx) {
-        skipModulation(node.inputChain);
+        skipModulation(node.inputChain, n);
         return true;
     }
     const ChainAudio all{node.inputBuf, node.inputMore};

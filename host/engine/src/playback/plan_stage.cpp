@@ -76,8 +76,13 @@ void clearStageFault(Stage& st) SUPPLE_RT {
 }
 
 // The frame of the block at which the first value of a run comes to a stage's routes; `n`: none.
-std::uint32_t modArrival(const Stage& st, std::uint32_t n) SUPPLE_RT {
-    return st.modArrives >= 0 && st.modArrives < n ? static_cast<std::uint32_t>(st.modArrives) : n;
+std::uint32_t modArrival(const Stage& st, const SongClock& song, std::uint32_t n) SUPPLE_RT {
+    return !song.before && st.modArrives >= 0 && st.modArrives < n
+               ? static_cast<std::uint32_t>(st.modArrives)
+               : n;
+}
+void passModArrival(Stage& st, std::uint32_t n) SUPPLE_RT {
+    if (st.modArrives >= 0) st.modArrives = st.modArrives < n ? -1 : st.modArrives - n;
 }
 
 }  // namespace
@@ -141,7 +146,7 @@ void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t orig
                         kAutomationStep) %
                        kAutomationStep;
     const auto firstGrid = static_cast<std::uint32_t>((kAutomationStep - phase) % kAutomationStep);
-    const std::uint32_t modulates = modArrival(st, n);
+    const std::uint32_t modulates = modArrival(st, song, n);
     for (ParamLane& ln : st.lanes) {
         // Held by a write pass: the plug-in keeps the hand's value. Released, the
         // lane sends its value at once.
@@ -246,8 +251,8 @@ void modulateStage(Plan& p, Stage& st, const SongClock& song, std::uint32_t n, s
     // that does not run leaves it too (skipModulation).
     const bool runStart = st.modRunStart;
     st.modRunStart = false;
-    const std::uint32_t arrives = modArrival(st, n);
-    if (st.modArrives >= 0) st.modArrives = st.modArrives < n ? -1 : st.modArrives - n;
+    const std::uint32_t arrives = modArrival(st, song, n);
+    if (!song.before) passModArrival(st, n);
     if (st.mods.empty()) return;
     const host::Instance* in = st.instance;
     if (in != st.modHeard || (in && in->modulationEpoch() != st.modEpoch)) {
@@ -318,10 +323,12 @@ void modulateStage(Plan& p, Stage& st, const SongClock& song, std::uint32_t n, s
 // not armed with an input, a take's chain while its clip is not playing)
 // consumes a run's start as modulateStage does, so when it first runs, in
 // a plan an adoption brings (an arm while playing), it keeps to the grid.
-void skipModulation(std::vector<Stage>& chain) SUPPLE_RT {
+// The run's first value is on its way for these `n` frames too: one that runs
+// before it has come waits for it.
+void skipModulation(std::vector<Stage>& chain, std::uint32_t n) SUPPLE_RT {
     for (Stage& st : chain) {
         st.modRunStart = false;
-        st.modArrives = -1;
+        passModArrival(st, n);
     }
 }
 

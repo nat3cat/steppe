@@ -2302,6 +2302,62 @@ TEST_CASE("modulation: a take FX route played from an off-grid locate equals off
     }
 }
 
+TEST_CASE("modulation: a run that starts amid an item with a late effect has it from its start" *
+          doctest::description("rt")) {
+    // The rack's signal comes 64 frames into the run, through a late plug-in: by then the take's
+    // chain has caught up with as much of its item, or has just begun.
+    ConstantFile file;
+    const auto song = [&](std::int64_t item) {
+        const TakeRoute r(file, "playing", -0.25);
+        model::EditTxn t(r.s, 2);
+        const auto late = [&] {
+            model::FxInstance fx;
+            fx.plugin.id = kGain;
+            fx.patch =
+                json::parse(
+                    R"({"schema":"supple.test-gain-patch/1.0","params":{"latency":"short"}})")
+                    .value();
+            return t.create(fx);
+        };
+        const Id behind = late();
+        t.modify<model::Take>(r.take, [&](model::Take& x) { x.chain.push_back(behind); });
+        model::RackModule plugin;
+        plugin.rack = r.rack;
+        plugin.type = std::string(model::kPluginModule);
+        plugin.version = "1.0.0";
+        plugin.fx = late();
+        const Id effect = t.create(plugin);
+        const Id transport = addModule(t, r.rack, "com.suppleaudio.rack.transport");
+        cable(t, transport, "playing", effect, "in_l");
+        cable(t, effect, "out_l", r.modOut, "in_2");
+        t.modify<model::Modulation>(r.route,
+                                    [&](model::Modulation& m) { m.source = {r.modOut, "in_2"}; });
+        t.modify<model::Item>(r.item, [&](model::Item& x) { x.position = double(item) / 24000.0; });
+        return commit(t);
+    };
+    constexpr std::int64_t kStart = 36005;  // off the grid
+    for (const std::int64_t item : {12240, 35980}) {
+        INFO("an item from " << item);
+        const model::Session s = song(item);
+        auto pool = makePool();
+        const auto offline = renderOffline(s, pool,
+                                           {.startSeconds = double(kStart) / 48000.0,
+                                            .endSeconds = double(kStart + 2000) / 48000.0})
+                                 .value()
+                                 .audio.channels[0];
+        for (std::size_t i = 0; i < 100; ++i) {
+            INFO("frame " << i);
+            CHECK(double(offline[i]) == doctest::Approx(0.5 * gainAt(-0.25)).epsilon(1e-4));
+        }
+        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+            for (const std::uint32_t block : {128u, 512u}) {
+                INFO("block " << block << ", anticipative " << options.anticipative);
+                const Played got = played(s, options, block, 2000, double(kStart) / 48000.0);
+                CHECK(maxDiff(got.left, got.latency, offline, 2000) == 0.0);
+            }
+    }
+}
+
 TEST_CASE("modulation: a latent take chain's route across a loop's early wrap" *
           doctest::description("rt")) {
     // The loop starts 16 frames before the item's onset (12240) and ends

@@ -65,6 +65,6 @@ void finishKey(Stage& st, std::uint32_t n) SUPPLE_RT;
 void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t origin,
                    const Plan* p = nullptr, const ClipLaneSource* clip = nullptr,
                    std::vector<host::Event>* sortScratch = nullptr) SUPPLE_RT;
-void skipModulation(std::vector<Stage>& chain) SUPPLE_RT;
+void skipModulation(std::vector<Stage>& chain, std::uint32_t n) SUPPLE_RT;
 
 }  // namespace supple::engine::detail

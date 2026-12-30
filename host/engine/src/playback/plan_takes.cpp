@@ -293,7 +293,7 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
     const ClipChainInput in =
         transport.playing ? clipChainInput(node, tc.player) : ClipChainInput{};
     if (!transport.playing || (!in.on && !clipChainHeard(node, tc.player, clock0))) {
-        skipModulation(tc.chain);
+        skipModulation(tc.chain, n);
         tc.active = false;
         tc.inputPlayer = -1;
         tc.inputAnchor = INT64_MIN;
@@ -388,8 +388,9 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
     return true;
 }
 
-void restTakeChain(TakeChain& tc) SUPPLE_RT {
-    skipModulation(tc.chain);
+// It doesn't run, for `n` frames of the block that are not heard otherwise.
+void restTakeChain(TakeChain& tc, std::uint32_t n) SUPPLE_RT {
+    skipModulation(tc.chain, n);
     tc.active = false;
 }
 
@@ -473,7 +474,7 @@ bool TakeBlock::hear(std::int64_t pos, std::uint32_t n, std::size_t count,
                       &node.midiSortScratch);
     }
     if (!runTakeChain(p, tc, count, song, n, transport, self)) return false;
-    if (!run.at(pos + n - 1)) restTakeChain(tc);
+    if (!run.at(pos + n - 1)) restTakeChain(tc, 0);
     return true;
 }
 
@@ -524,7 +525,7 @@ bool catchUp(TakeBlock block, std::int64_t pos, std::int64_t lacks) SUPPLE_RT {
                                      static_cast<std::uint64_t>(at - p.rateOrigin) & 63));
         k = untilLeft(block.run, at, inOnePass(p, at, k, live));
         const std::uint32_t from = block.run.begins(at, k);
-        if (from > 0) restTakeChain(tc);
+        if (from > 0) restTakeChain(tc, 0);  // (before the block)
         if (from < k) {
             if (!tc.active && at + from > pos - lacks) {  // its item begins there: all of it starts
                 for (Stage& st : tc.chain) st.lacks = lacks;
@@ -609,7 +610,7 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
     }
     const ItemRun run(p, node, tc);
     const std::uint32_t from = transport.playing ? run.begins(pos, n) : n;
-    if (from > 0) restTakeChain(tc);
+    if (from > 0) restTakeChain(tc, from);
     if (!transport.playing) tc.chasing.due = true;
     const TakeBlock block{p, node, tc, run, transport, self};
     const bool refused = std::exchange(tc.refused, false);
