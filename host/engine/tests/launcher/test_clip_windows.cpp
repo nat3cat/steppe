@@ -96,13 +96,21 @@ TEST_CASE("each pass of a clip's loop begins where it did, however its audio is 
                                     {{"take", w.take}, {"preserve_pitch", false}, {"pitch", 12}}));
         const auto played = w.launched();
         const auto path = w.p.root / "out.wav";
-        w.p.runArgs(command,
-                    command == "item.add"
-                        ? w.atBeat4(json::Value::object({{"track", "tr_1"}, {"clip", w.clip}}))
-                    : command == "take.extract" ? w.atBeat4(json::Value::object({{"take", w.take}}))
-                    : command == "scene.insert"
-                        ? json::Value::object({{"scene", "sc_1"}, {"bar", 2}, {"bars", 1}})
-                        : json::Value::object({{"item", w.clip}, {"path", path.string()}}));
+        json::Value args = json::Value::object();
+        if (command == "scene.insert") {
+            args = j(R"({"scene": "sc_1", "bar": 2, "bars": 1})");
+        } else if (command == "item.export") {
+            args["item"] = w.clip;
+            args["path"] = path.string();
+        } else if (command == "item.add") {
+            args["track"] = "tr_1";
+            args["clip"] = w.clip;
+            args = w.atBeat4(args);
+        } else {
+            args["take"] = w.take;
+            args = w.atBeat4(args);
+        }
+        w.p.runArgs(command, args);
         if (command == "item.export") {
             CHECK(requireValue(audio::readAudio(path)).channels[0][0] == rampAt(4800));
             continue;
