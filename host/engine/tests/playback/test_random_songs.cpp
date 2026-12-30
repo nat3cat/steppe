@@ -806,7 +806,8 @@ Failure Player::steps(const How& how, const Heard& heard) const {
     // A rack's cables that feed back more than they are fed grow without end, each time otherwise.
     for (const auto& channel : heard.out)
         if (std::ranges::any_of(channel, [](float x) { return std::fabs(x) > 4; })) return {};
-    std::int64_t near = 400;  // by how much a latency may move what is heard
+    // By how much a latency may move what is heard, or the block a start waits for the renderer.
+    std::int64_t near = std::max<std::int64_t>(400, block + 1);
     for (const Stretch& played : heard.songs) near = std::max(near, played.late + 400);
     // The song glides to another playrate, and until it is there no render is at the same place.
     const auto rate = [](const model::Session& head) {
