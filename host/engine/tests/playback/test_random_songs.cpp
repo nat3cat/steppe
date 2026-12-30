@@ -137,6 +137,15 @@ bool live(const model::Session& session) {
     return std::ranges::any_of(session.tracks, [](const auto& t) { return t.value->record.armed; });
 }
 
+// The frames behind a start in which a strip that someone is heard through may still glide: what
+// moves it can know whether the song plays, and the strip plays on through a stop, so that it goes
+// there by the next step of the modulation.
+std::int64_t glides(const model::Session& session) {
+    const bool moved =
+        std::ranges::any_of(session.modulations, [](const auto& m) { return m.value->enabled; });
+    return live(session) && moved ? 32 : 0;
+}
+
 // The song's own clock runs beside the device's.
 bool rated(const model::Session& session) {
     return session.project->playrate.rate != 1 ||
@@ -654,9 +663,10 @@ Failure Player::check() const {
                     continue;
                 const auto want = render(song.heads[stretch.head], stretch, frames, 512);
                 if (!want) return {"render", want.error().message};
-                if (auto why =
-                        differs(heard.back().out, stretch.from, want->audio.channels, frames,
-                                stretch.warm, stretch.warm ? rounding(want->audio.channels) : 0);
+                const std::int64_t from =
+                    stretch.warm ? stretch.warm : glides(song.heads[stretch.head]);
+                if (auto why = differs(heard.back().out, stretch.from, want->audio.channels, frames,
+                                       from, stretch.warm ? rounding(want->audio.channels) : 0);
                     !why.empty())
                     return {how.name + std::string(stretch.warm ? "-settled" : "-start"),
                             at.str() + ": " + why};
