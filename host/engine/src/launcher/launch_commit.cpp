@@ -204,14 +204,14 @@ std::vector<CommittedSection> writeSections(model::EditTxn& t, const CapturedPer
     return sections;
 }
 
-// Whether a track launched a clip that repeats what is stretched for its period.
+// Whether a track launched a clip that repeats audio stretched for its period.
 bool repeatsStretched(const model::Session& s, const std::vector<const CapturedLaunch*>& launches,
                       double rate) {
     return std::ranges::any_of(launches, [&](const CapturedLaunch* launch) {
         if (launch->action != "clip") return false;
         const model::Clip& clip = *s.clips.find(*Id::parse(*launch->clip));
         const model::Take& take = *s.takes.find(*clip.activeTake);
-        return clip.mode == model::ClipMode::Loop &&
+        return clip.kind == model::ClipKind::Audio && clip.mode == model::ClipMode::Loop &&
                (model::activeWarp(take) || variantOf(take).stretch()) &&
                !detail::SplicedTakes::loops(s, clip, rate);
     });

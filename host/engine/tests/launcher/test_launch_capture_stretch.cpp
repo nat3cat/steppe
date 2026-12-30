@@ -202,3 +202,19 @@ TEST_CASE("a performance given to launch.commit warns by the project's playrate"
         CHECK(bool(done.find("stretched")) == pitch);
     }
 }
+
+TEST_CASE("notes that are played faster or higher are laid as they are, without a warning") {
+    for (const char* set : {R"("playrate": 2)", R"("pitch": 5)"}) {
+        CAPTURE(set);
+        Project p;
+        twoTracks(p);
+        p.run("take.set", R"({"take": ")" + takeOf(p, "cl_1") + "\", " + set + "}");
+        const json::Value done = p.run("launch.commit", R"({"performance":
+            {"sample_rate": 48000, "start": 0, "frames": 288000, "launches": [
+                {"frame": 96000, "track": "tr_1", "action": "clip", "clip": "cl_1",
+                 "anchor": 96000, "anchor_beat": 4}]}})");
+        CHECK(done.find("items")->size() > 0);
+        CHECK_FALSE(has(codes(done), "launch.commit.stretched"));
+        CHECK_FALSE(done.find("stretched"));
+    }
+}
