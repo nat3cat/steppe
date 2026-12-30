@@ -424,6 +424,86 @@ TEST_CASE("read-ahead PDC: a take behind a late effect of its own sounds from th
             }
 }
 
+TEST_CASE("read-ahead PDC: a split take behind a late effect begins amid its second half" *
+          doctest::description("rt")) {
+    // At another playrate the halves are read by one converter, the first one's. They sound as the
+    // whole does, wherever the song starts, also where the pitch is kept and nothing can be caught
+    // up with.
+    AudioFile file;
+    constexpr std::int64_t kFrames = 16384, kSplit = 6000;
+    const auto song = [&](bool split, bool pitch, unsigned late) {
+        model::EditTxn edit(model::Session::create(model::Project::linear()), 1);
+        const Id owner = track(edit);
+        const Id media =
+            edit.create(model::MediaSource{file.path.string(), "", "wav", 48000, 2, kFrames});
+        const auto add = [&](std::int64_t from, std::int64_t to) {
+            model::Take take;
+            take.source = media;
+            take.startOffset = double(from) / 48000;
+            const Id fx = delay(edit, kMaster, late);
+            edit.modify<model::Track>(kMaster, [&](auto& value) { value.chain.clear(); });
+            take.chain = {fx};
+            const Id taken = edit.create(take);
+            model::Item item;
+            item.track = owner;
+            item.position = double(from) / 24000;
+            item.length = double(to - from) / 24000;
+            item.takes = {taken};
+            item.activeTake = taken;
+            edit.create(item);
+        };
+        if (split) {
+            add(0, kSplit);
+            add(kSplit, kFrames);
+        } else {
+            add(0, kFrames);
+        }
+        auto project = edit.project();
+        project.playrate.rate = .8;
+        project.playrate.preservePitch = pitch;
+        edit.setProject(project);
+        return commit(edit);
+    };
+    for (const bool pitch : {false, true})
+        for (const unsigned late : {256u, 3000u})
+            for (const double from : {.05, .2}) {
+                CAPTURE(pitch);
+                CAPTURE(late);
+                CAPTURE(from);
+                const auto rendered = [&](bool split) {
+                    auto pool = makePool();
+                    return requireValue(
+                        renderOffline(song(split, pitch, late), pool,
+                                      {.startSeconds = from, .endSeconds = from + .1}));
+                };
+                const auto whole = rendered(false), halves = rendered(true);
+                REQUIRE(whole.audio.frames() == halves.audio.frames());
+                CHECK(engine_fixture::peakOf(whole.audio.channels[0], 0, 4800) > .05);
+                CHECK(engine_fixture::maxDiff(whole.audio.channels[0], 0, halves.audio.channels[0],
+                                              whole.audio.frames()) < 1e-6);
+                for (const bool ahead : {false, true}) {
+                    CAPTURE(ahead);
+                    const auto played = [&](bool split) {
+                        auto [pool, media, backend, engine] =
+                            ManualRig({.anticipative = ahead, .workers = 0},
+                                      {.sampleRate = 48000, .blockSize = 128, .outputs = 2},
+                                      {.mode = DummyBackend::Mode::Manual, .captureFrames = 8192});
+                        REQUIRE(engine.load(song(split, pitch, late)));
+                        engine.seek(from);
+                        engine.play();
+                        run(engine, backend, ahead, 64);
+                        CHECK(engine.processErrors() == 0);
+                        engine.stop();
+                        return backend.capture().channels[0];
+                    };
+                    const auto one = played(false), two = played(true);
+                    REQUIRE(one.size() == two.size());
+                    CHECK(engine_fixture::peakOf(one, 4000, 8192) > .05);
+                    CHECK(engine_fixture::maxDiff(one, 0, two, one.size()) < 1e-6);
+                }
+            }
+}
+
 TEST_CASE("read-ahead PDC: unity plugin transport follows its stage input" *
           doctest::description("rt")) {
     model::EditTxn edit(model::Session::create(model::Project::linear()), 1);

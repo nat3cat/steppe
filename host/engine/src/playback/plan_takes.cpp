@@ -464,7 +464,8 @@ bool TakeBlock::hear(std::int64_t pos, std::uint32_t n, std::uint32_t from) cons
 bool catchesUp(const Plan& p, const Node& node, const TakeChain& tc, std::int64_t lacks) SUPPLE_RT {
     if (lacks > p.catchesUp[node.live ? 1 : 0]) return false;
     if (!p.rateEnabled || tc.clip < 0) return true;
-    const RateClipState& s = *node.clips[static_cast<std::size_t>(tc.clip)].rateState;
+    // (Clips that lie against each other share a reader, and its state.)
+    const RateClipState& s = *node.clips[static_cast<std::size_t>(tc.clip)].reader->rateState;
     return !s.preserve && !(s.previous && s.previous->preserve);
 }
 
