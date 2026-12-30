@@ -607,8 +607,9 @@ TEST_CASE("a version whose branch is deleted keeps the branch's name, and one ca
         REQUIRE(items.size() == 3);
         REQUIRE(items[2].label == "Branch from this version");
         CHECK(items[2].enabled);
+        const auto branchFrom = items[2].run;  // the rows go with the menu
         f.root->closePopup();
-        items[2].run();
+        branchFrom();
         CHECK(f.render->refusal().empty());
         CHECK(f.app->versions().branch() == "from-v" + std::to_string(last));
         CHECK(f.head() == last);
