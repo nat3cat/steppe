@@ -378,6 +378,8 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
                 if (static_cast<int>(k) == tc.noteTarget)
                     need += std::min<std::size_t>(tc.events.size(), 4 * block) +
                             st.voices.capacity() + reserveStarts(tc.chasing, tc.chase);
+                else if (st.instance && st.instance->acceptsNotes())
+                    need += 256;  // what it lets go of, should it have been the one (letGo)
                 for (const ParamLane& ln : st.lanes) need += laneEventRoom(p, ln, block);
                 need += st.modEvents;  // its modulation (ADR-0096)
                 st.blockEvents.reserve(need);

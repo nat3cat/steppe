@@ -203,6 +203,36 @@ void mendTake(const Plan& p, const Node& node, TakeChain& tc, std::int64_t pos) 
         [&](const host::Event& e) SUPPLE_RT { held.add(e); });
 }
 
+// What a plug-in still holds of the notes that another hears now ends, and its controllers go back
+// to rest: as many as the block has room for, the others in the next.
+void letGo(Stage& st, const void* self) SUPPLE_RT {
+    if (!st.letsGo || stageUnavailable(st, self)) return;
+    const auto room = [&]() SUPPLE_RT { return st.blockEvents.size() < st.blockEvents.capacity(); };
+    for (; !st.voices.empty() && room(); st.voices.pop_back()) {
+        const HeldVoice& voice = st.voices.back();
+        host::Event off;
+        off.kind = host::Event::Kind::NoteOff;
+        off.port = voice.port;
+        off.channel = voice.channel;
+        off.key = voice.key;
+        off.noteId = voice.noteId;
+        st.blockEvents.push_back(off);
+    }
+    st.releases = st.blockEvents.size();
+    st.letsGo = !st.voices.empty();
+    for (std::size_t at = 0; at < Resting::kPlaces; ++at) {
+        std::uint16_t& moved = st.leaves[at / Resting::kKinds];
+        const auto bit = static_cast<std::uint16_t>(1u << (at % Resting::kKinds));
+        if (!(moved & bit)) continue;
+        if (!room()) {
+            st.letsGo = true;
+            return;
+        }
+        moved = static_cast<std::uint16_t>(moved & ~bit);
+        st.blockEvents.push_back(Resting::event(at));
+    }
+}
+
 // A take chain entered (again): its stages start fresh, as if they had never run, and are sent
 // what their envelopes and their modulation have there.
 void restartTakeChain(TakeChain& tc, const void* self) SUPPLE_RT {
@@ -210,7 +240,7 @@ void restartTakeChain(TakeChain& tc, const void* self) SUPPLE_RT {
     tc.past.edited = false;
     for (Stage& st : tc.chain) {
         st.voices.clear();
-        st.sleeping = false;
+        st.sleeping = st.letsGo = false;
         st.songNext = std::numeric_limits<double>::quiet_NaN();
         st.levels.restart();
         clearStageDelays(st);
@@ -308,6 +338,7 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
         tc.inputAnchor = INT64_MIN;
         std::fill(tc.inputSteps.begin(), tc.inputSteps.end(), RestartTail{});
     }
+    for (Stage& st : tc.chain) letGo(st, self);
     const bool joins = takeJoins(tc, self) && !starting;
     if (joins) tc.chasing.restart();
     const ClipPlayer& pl = node.players[static_cast<std::size_t>(tc.player)];
@@ -459,6 +490,7 @@ bool TakeBlock::hear(std::int64_t pos, std::uint32_t n, std::size_t count,
                      std::uint32_t from) const SUPPLE_RT {
     const bool starting = !tc.active;
     if (starting) restartTakeChain(tc, self);
+    for (Stage& st : std::span(tc.chain).first(count)) letGo(st, self);
     if (tc.noteTarget >= 0 && static_cast<std::size_t>(tc.noteTarget) < count) {
         if (takeJoins(tc, self) && !starting) {
             tc.chasing.joins = !tc.chasing.due;

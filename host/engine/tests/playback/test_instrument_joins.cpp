@@ -184,6 +184,69 @@ TEST_CASE("an instrument behind a plug-in that makes its notes joins with those 
     SUBCASE("the maker is new: it is told the track's notes") { becomes(song, made, 1); }
 }
 
+TEST_CASE("an instrument on a take whose notes go to another one lets go of them") {
+    // One is put in front of it while it holds two notes, a wheel, a bend and a pedal: of a take's
+    // chain the first alone hears them. It is taken away again and comes back, each time while the
+    // song plays.
+    constexpr std::int64_t kAt = 48000;
+    for (const double rate : {1.0, 1.25}) {
+        CAPTURE(rate);
+        const auto alone = songSession(joinedSong(Where::Take, rate));
+        model::EditTxn t(alone, alone.version + 1);
+        const Id front = t.create(engine_fixture::fxOf(kState));
+        const Id take = alone.takes.begin()->id;
+        t.modify<model::Take>(take,
+                              [&](model::Take& x) { x.chain.insert(x.chain.begin(), front); });
+        const auto both = requireValue(t.commit());
+        becomes(alone, both);
+        becomes(both, alone);
+        if (rate != 1.0) continue;
+        for (const auto& options : {kInCallback, EngineOptions{.renderBlock = 64, .workers = 0}}) {
+            INFO(std::string(nameOf(options)));
+            Playing live(alone, options, 64, 4 * kAt + 9600);
+            live.engine.play();
+            live.run(kAt / 2);
+            for (const auto* session : {&both, &alone, &both, &alone}) {
+                live.load(*session);
+                live.run(session == &both ? kAt / 4 : kAt / 8);
+            }
+            live.run(4 * kAt - live.asked);
+            const auto offline = rendered(alone, 0, 5);
+            const std::int64_t from = 2 * kAt;
+            live.heard(live.engine.outputLatency() + from, offline, kAt, from);
+        }
+    }
+}
+
+TEST_CASE("an instrument on a clip whose notes go to another one lets go of them") {
+    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
+    const Id track = engine_fixture::addChannel(t);
+    model::MidiSource source;
+    source.sequence.ppq = 960;
+    source.sequence.length = 12 * 960;
+    source.sequence.notes = joinedSong(Where::Take).notes;
+    source.sequence.controls = joinedSong(Where::Take).controls;
+    model::Take take;
+    take.source = t.create(source);
+    take.chain = {t.create(engine_fixture::fxOf(kState))};
+    model::Clip clip;
+    clip.track = track;
+    clip.scene = t.create(model::Scene{"A", "", 0});
+    clip.length = 12;
+    const Id played = t.create(take);
+    clip.takes = {played};
+    clip.activeTake = played;
+    const LaunchRequest launched{.track = track, .clip = t.create(clip)};
+    const auto alone = requireValue(t.commit());
+    model::EditTxn more(alone, alone.version + 1);
+    const Id front = more.create(engine_fixture::fxOf(kState));
+    more.modify<model::Take>(played,
+                             [&](model::Take& x) { x.chain.insert(x.chain.begin(), front); });
+    const auto both = requireValue(more.commit());
+    becomes(alone, both, 2, &launched);
+    becomes(both, alone, 2, &launched);
+}
+
 TEST_CASE("an instrument that joins while a launched clip plays has the clip's notes") {
     // A clip of two beats, launched at bar 2 over the song, whose controllers stay as they were
     // there. One of the clip's notes and its bend last across its repeats.

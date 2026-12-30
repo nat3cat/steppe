@@ -947,6 +947,20 @@ void carryTake(const Node& n, TakeChain& tc, const Node& old, TakeChain& otc,
     std::copy_n(otc.inputSteps.begin(), std::min(tc.inputSteps.size(), otc.inputSteps.size()),
                 tc.inputSteps.begin());
     carryStages(tc.chain, otc.chain);
+    // The plug-in that heard its notes, if another does now. (It is told anew should they come
+    // back.)
+    const auto hears = [](const TakeChain& chain) SUPPLE_RT {
+        return chain.noteTarget < 0 ? nullptr
+                                    : &chain.chain[static_cast<std::size_t>(chain.noteTarget)];
+    };
+    for (Stage& st : tc.chain) {
+        const Stage* const was = samePlugin(otc.chain, st);
+        if (!was || &st == hears(tc)) continue;
+        const bool left = was == hears(otc);
+        st.letsGo = left || was->letsGo;
+        st.leaves = left ? otc.chasing.moved : was->leaves;
+        if (left) st.told = nullptr;
+    }
 }
 
 // The take chain of `node` that runs the take of `tc`; null: none.

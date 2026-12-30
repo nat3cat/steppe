@@ -242,8 +242,8 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
                                   releases, voiceDropped, modDeferred, outStorage, outEvents,
                                   blocks, openGesture, openGestures, pdcIgnore, parallel, group,
                                   groupEnd, before, branch, groupChannels, steps, arrives, enters,
-                                  lacks, groupIn, groupOut, os, osPad, osIn, osKey, osOut, osInPtr,
-                                  osKeyPtr, osOutPtr] = st;
+                                  lacks, letsGo, leaves, groupIn, groupOut, os, osPad, osIn, osKey,
+                                  osOut, osInPtr, osKeyPtr, osOutPtr] = st;
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);

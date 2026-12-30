@@ -122,6 +122,11 @@ It is told the controllers and the notes of the song or of the launched clip as 
 launch, also the volume, the program and whatever else has no rest that the arrangement had set there), what the tracks
 that send to it hold, and the notes that a note-making plug-in ahead of it holds. Of what a rack's Note Out plays, it is
 told the notes and the pressure on them, and of a keyboard being played nothing.
+
+**One on a take that another now stands in front of** no longer hears the take's notes, since the first instrument of
+such a chain alone does. What it holds ends as at a release, and its controllers go back to rest (`letGo`). Should the
+notes come back to it, it joins as above.
+
 `host/engine/tests/playback/test_instrument_joins.cpp` compares it with the render.
 
 Before 2.33 an item played only the controllers that lie in it. Opening such a file names the items that begin with a

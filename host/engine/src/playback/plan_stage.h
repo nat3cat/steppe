@@ -12,6 +12,7 @@
 #include <memory>
 #include <vector>
 
+#include "playback/chase.h"
 #include "playback/cut_window.h"
 #include "playback/plan_automation.h"
 #include "playback/plan_notes.h"
@@ -283,6 +284,10 @@ struct Stage {
         First,   // it has heard nothing yet
     } enters = Enters::GoesOn;
     std::int64_t lacks = 0;
+    // It heard the notes of a take's chain, and since a new plan another does: it is to let go of
+    // its voices, and of the controllers that stand away from rest (`leaves`).
+    bool letsGo = false;
+    ChaseState::Moved leaves{};
     std::vector<std::vector<float>> groupIn, groupOut;
     // Oversampling (fx.oversampling): the plug-in runs at `os` times the plan
     // rate behind half-band resamplers, one for each channel it is given: its
