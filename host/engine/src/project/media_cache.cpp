@@ -660,12 +660,18 @@ const model::Item* ownerOf(const model::Session& s, const model::TakeOwners& own
 struct WarpedSpan {
     std::int64_t first, end;
 };
-WarpedSpan warpedSpan(const model::ItemSpan& item, const model::Take& take, double rate) {
+// (`loop`: what an item that loops goes round, which may begin in a later pass.)
+WarpedSpan warpedSpan(const model::ItemSpan& item, const model::Take& take, double rate,
+                      double loop = 0) {
     // Items of takes recorded together reach the marker from different places. Its frame
     // is the same for all, also when it is half way between two, and that of an item which begins
     // with it.
-    const std::int64_t marker =
-        time::samplesAt(item.startSec + take.stretchMarkers.front().itemPos, rate);
+    double begins = take.stretchMarkers.front().itemPos;
+    if (loop > 0) {
+        const double pass = model::AudioWarpMap(take, loop).passSeconds();
+        begins += detail::secondsLeftOut(-begins, pass, 1, rate);
+    }
+    const std::int64_t marker = time::samplesAt(item.startSec + begins, rate);
     return {time::samplesAt(item.startSec, rate) - marker,
             time::samplesAt(item.endSec, rate) - marker};
 }
@@ -694,7 +700,7 @@ WarpedSpan printedSpan(const model::Session& s, const detail::SplicedTakes::Prin
     return warpedSpan(
         {0, part.startSec, end},
         part.round ? marked(part.take, model::sourceSeconds(s, part.take), *part.round) : part.take,
-        rate);
+        rate, part.loop ? model::sourceSeconds(s, part.take) : 0);
 }
 // Whether that is what `take`, which `item` plays, has another part of.
 bool isPartOf(const model::Item& item, const model::Take& take,
@@ -1474,7 +1480,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         WarpedSpan all{0, 0};  // from the first marker on, wherever the items begin
         for (std::size_t i = 0; warped && i < run.takes.size(); ++i) {
             const model::Id take = run.takes[i].take;
-            spans[i] = warpedSpan(spanOf(take), read(take), rate);
+            spans[i] = warpedSpan(spanOf(take), read(take), rate, loop);
             all = {std::min(all.first, spans[i].first), std::max(all.end, spans[i].end)};
         }
         for (const auto& part : readInto)
@@ -1741,7 +1747,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
                                    warped ? take
                                           : marked(take, model::sourceSeconds(s, take),
                                                    *roundOf(as->second)),
-                                   rate)
+                                   rate, part.loop ? model::sourceSeconds(s, take) : 0)
                             .first;
                     to.first =
                         printedSpan(s, part, rate).first + out->takes[as->second].first - own;

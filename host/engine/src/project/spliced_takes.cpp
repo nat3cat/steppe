@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <tuple>
+#include <utility>
 
 #include "supple/engine/media_cache.h"
 #include "supple/json/json.h"
@@ -17,6 +18,8 @@ namespace {
 
 // As many frames can be left over by a loop whose passes are rounded.
 constexpr std::int64_t kMostRest = 4;
+// The most frames that are stretched before what is heard, an hour and a half at 48 kHz.
+constexpr double kMostBefore = static_cast<double>(std::int64_t{1} << 28);
 // Further than anything hears across the end of an item (meetingOf).
 constexpr std::int64_t kHeardOfPasses = 8192;
 
@@ -73,6 +76,12 @@ std::int64_t firstFrameBehind(const model::Take& take, double late, double rate)
     if (take.startOffset == 0) return 0;  // also where rounding decides which frame is the first
     const double at = take.startOffset * (rate / variantOf(take).speed()) + late;
     return static_cast<std::int64_t>(std::ceil(at - .5 - 1e-6));
+}
+
+double secondsLeftOut(double from, double loop, double playrate, double rate) {
+    return loop > 0 && std::abs(from) / playrate * rate > kMostBefore
+               ? std::floor(from / loop) * loop
+               : 0;
 }
 
 SplicedTakes::SplicedTakes(const model::Session& session, const model::TakeOwners& owners,
@@ -309,10 +318,19 @@ void SplicedTakes::findRounds() {
             row, [&](const Part& part) { return laid_[part.at].round.has_value(); });
         if (first != row.end()) moved = *laid_[first->at].round - first->from;
         if (!row.empty() && row.front().from + moved < 0) moved = 0;  // it began later than that
+        const double loop =
+            row.empty() ? 0 : model::sourceSeconds(s_, takeOf(laid_[row.front().at]));
+        const auto leftOut = [&](const Part& part) {
+            return secondsLeftOut(part.from + moved, loop, takeOf(laid_[part.at]).playrate, rate_);
+        };
+        double left = row.empty() ? 0 : leftOut(row.front());
         for (const Part& part : row) {
-            if (const auto& round = laid_[part.at].round) moved = *round - part.from;
+            if (const auto& round = laid_[part.at].round) {
+                const double was = std::exchange(moved, *round - part.from);
+                if (std::abs(moved - was) > loop) left = leftOut(part);  // it says otherwise
+            }
             if (std::abs(moved) < 1e-9) moved = 0;
-            if (goes) rounds_.emplace(part.at, part.from + moved);
+            if (goes) rounds_.emplace(part.at, part.from + moved - left);
         }
         row.clear();
         goes = false;
@@ -348,7 +366,10 @@ void SplicedTakes::findRounds() {
             continue;
         const model::Take& take = *s_.takes.find(*clip.activeTake);
         if (model::clipWindow(s_, clip, take).begins)  // as its item
-            clipRounds_.emplace(*clip.activeTake, take.startOffset);
+            clipRounds_.emplace(
+                *clip.activeTake,
+                take.startOffset - secondsLeftOut(take.startOffset, model::sourceSeconds(s_, take),
+                                                  take.playrate, rate_));
     }
 }
 

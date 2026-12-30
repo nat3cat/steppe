@@ -145,7 +145,9 @@ converted once at the plan's sample rate (`MediaCache`), in memory or [on the di
   - *Stretched*, all that go round play one buffer that is a loop, whichever pass they are in, if a pass lasts a whole
     number of frames. An item that loops plays it even if it ends before the first turn, so lengthening it changes
     nothing of what was there. If a pass doesn't last whole frames, one stretcher goes round for as long as the longest
-    of them, for one that loops again however short it is. A clip that repeats has [a buffer of one
+    of them, for one that loops again however short it is. It goes through the passes before an item begins as well, which
+    the later part of a split has behind it. If they were more than 2^28 frames, as only a damaged project says, the item
+    begins in the first. A clip that repeats has [a buffer of one
     period](launcher.md#what-a-track-plays). An item that doesn't loop is silent from the end of its audio on, though the
     stretcher may go on there (`PreparedSource::end`).
   - At the speed and sample rate of the file, the file's own frames are played.

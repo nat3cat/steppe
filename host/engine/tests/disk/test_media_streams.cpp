@@ -73,14 +73,17 @@ struct Session {
         return t.create(model::MediaSource{file, "", "wav", 48000, channels,
                                            static_cast<std::int64_t>(seconds * 48000)});
     }
-    Id take(Id source, const std::function<void(model::Take&)>& change = {}) {
+    Id take(Id source, const std::function<void(model::Take&)>& change = {}, bool loop = false,
+            double at = 0) {
         model::Take take;
         take.source = source;
         if (change) change(take);
         const Id id = t.create(take);
         model::Item item;
         item.track = track;
+        item.position = at;
         item.length = 2;
+        item.loop = loop;
         item.takes = {id};
         item.activeTake = id;
         t.create(item);
@@ -346,4 +349,77 @@ TEST_CASE("media that would last too long is refused") {
         cache.open(disk.folder.path / "slow.wav", 48000, {.playrate = .01, .preservePitch = false});
     REQUIRE_FALSE(refused);
     CHECK(refused.error().code == "engine.media_too_long");
+}
+
+TEST_CASE("a loop that begins days into its passes is stretched for what is heard of it") {
+    // Only a damaged project says so. All the passes before it would take 20 GB for each take.
+    const SlowDisk disk("supple-media-offset-");
+    REQUIRE(audio::writeWav(disk.folder.path / "media" / "loop.wav", noise(.7, 1, 1)));
+    constexpr double kLoop = .7, kPasses = 150000, kFar = kPasses * kLoop;
+    const auto prepared = [&](double begins) {
+        Session s;
+        const Id source = s.media("loop.wav", kLoop);
+        // (A pass of neither lasts whole frames.)
+        const auto stretched = [&](model::Take& t) {
+            t.playrate = .81;
+            t.startOffset = begins + .2;
+        };
+        const auto warped = [&](model::Take& t) {
+            const double pass = .4 + .3 / .9;
+            t.stretchMarkers = {{0, 0}, {.4, .4}, {.7, pass}};
+            for (auto& m : t.stretchMarkers) m.itemPos -= begins / kLoop * pass + .2;
+            t.startOffset = begins + .2;
+        };
+        std::vector<Id> takes = {s.take(source, stretched, true), s.take(source, warped, true)};
+        model::Take once;
+        once.source = source;
+        once.playrate = .83;
+        once.startOffset = begins + .1;
+        model::Clip clip;
+        clip.track = s.track;
+        clip.scene = s.t.create(model::Scene{});
+        clip.kind = model::ClipKind::Audio;
+        clip.mode = model::ClipMode::Once;
+        clip.length = 1;
+        clip.loop.on = true;
+        clip.loop.length = kLoop / .83;
+        clip.takes = {s.t.create(once)};
+        clip.activeTake = clip.takes.front();
+        s.t.create(clip);
+        takes.push_back(clip.takes.front());
+        // What goes on from a print does so in the phase that this was printed in.
+        model::MediaSource print{"loop.wav", "", "wav", 48000, 1, 48000};
+        model::PrintedAudio part;
+        part.source = source;
+        part.end = part.to = 1;
+        part.startOffset = .3;
+        part.playrate = .87;
+        part.loop = true;
+        part.round = begins + .3;
+        print.prints = {part};
+        s.take(s.t.create(print), {}, false, 10);
+        const auto behind = [](model::Take& t) {
+            t.playrate = .87;
+            t.startOffset = .3 + .87;
+        };
+        takes.push_back(s.take(source, behind, true, 12));
+        int asked = 0;  // (It gives up rather than fill the disk.)
+        MediaCache cache(disk.streamed());
+        const auto sources = requireValue(cache.prepareSources(s.done(), disk.folder.path, 48000,
+                                                               [&] { return ++asked > 100000; }));
+        std::vector<PreparedSource> out;
+        for (const Id take : takes) out.push_back(sources->takes.at(take));
+        return out;
+    };
+    const auto near = prepared(0), far = prepared(kFar), back = prepared(-kFar);
+    for (std::size_t i = 0; i < near.size(); ++i) {
+        CAPTURE(i);
+        for (const auto* one : {&far[i], &back[i]}) {
+            REQUIRE(one->data);
+            CHECK(one->data->frames() <= near[i].data->frames());
+            CHECK(one->first < one->data->frames());
+        }
+        CHECK(far[i].data->content() == near[i].data->content());  // the same samples
+        CHECK(far[i].first == near[i].first);
+    }
 }

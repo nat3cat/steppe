@@ -30,6 +30,13 @@ std::int64_t firstFrame(const model::Take& take, double startSec, double rate);
 // The same where that frame is `late` frames behind the item's start.
 std::int64_t firstFrameBehind(const model::Take& take, double late, double rate);
 
+// What a loop of `loop` seconds that begins `from` seconds into its passes, all of them counted,
+// needn't be stretched for: whole passes, in seconds of its audio. The later part of one that was
+// split keeps the phase that its stretch had there, so the passes before it are stretched as well,
+// though not heard. Only a damaged project says that they are hours, and the first pass does as
+// well.
+double secondsLeftOut(double from, double loop, double playrate, double rate);
+
 class SplicedTakes {
   public:
     SplicedTakes(const model::Session& session, const model::TakeOwners& owners, double rate);
