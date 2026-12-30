@@ -865,6 +865,73 @@ TEST_CASE("an edit that a jump follows at once doesn't let what ends sound twice
                     }
 }
 
+TEST_CASE("a frozen track fades at a jump though a track that is played feeds it" *
+          doctest::description("rt")) {
+    // It plays its print, in which nobody is heard: the notes of a track that is played go through
+    // it at most.
+    engine_fixture::ProcessTempDir dir("supple-transitions-", true);
+    const fs::path file = dcFile(dir.path, kFile);
+    const auto silence = [](std::int64_t, std::uint32_t) { return 0.0f; };
+    for (const bool muted : {true, false})
+        for (const auto late : {Layout::Late::None, Layout::Late::Track, Layout::Late::Master}) {
+            const model::Session session = [&] {
+                const model::Session plain =
+                    dcSession(file, {.monitor = true, .own = true, .empty = true, .late = late});
+                model::EditTxn edit(plain, 1);
+                const auto& tracks = plain.tracks.find(kMaster)->children;
+                const Id print = edit.create(model::MediaSource{
+                    file.string(), sha256File(file).value(), "wav", 48000, 2, kFile});
+                edit.modify<model::Track>(tracks.front(), [&](model::Track& x) {
+                    x.freeze = model::TrackFreeze{print, kFile, 0, 0, "made here"};
+                });
+                if (late == Layout::Late::Track) {  // what goes by it waits for it
+                    model::Track buss;
+                    buss.type = model::StripType::Buss;
+                    buss.parent = kMaster;
+                    edit.modify<model::Track>(
+                        tracks.back(), [&](model::Track& x) { std::swap(x.chain, buss.chain); });
+                    model::Route by;
+                    by.from.track = tracks.front();
+                    by.to.track = edit.create(buss);
+                    edit.modify<model::Track>(
+                        kMaster, [&](model::Track& x) { x.children.push_back(*by.to.track); });
+                    edit.create(by);
+                }
+                model::Route send;
+                send.from.track = tracks.back();
+                send.to.track = tracks.front();
+                send.mute = muted;
+                send.midi.emplace();
+                edit.create(send);
+                auto made = edit.commit();
+                REQUIRE_MESSAGE(made, (made ? "" : made.error().toString()));
+                return *made;
+            }();
+            for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+                for (const double to : {-1., 2., 5.}) {  // a stop, where it plays, or is over
+                    CAPTURE(muted);
+                    CAPTURE(int(late));
+                    CAPTURE(options.anticipative);
+                    CAPTURE(to);
+                    Rig rig(smoothing(options, true), session, silence);
+                    rig.play();
+                    rig.run(9600);
+                    const std::int64_t mark = rig.frame();
+                    if (to < 0)
+                        rig.pause();
+                    else
+                        rig.engine.seek(to);
+                    rig.run(9600);
+                    const auto x = rig.out(0);
+                    const double level = double(x[std::size_t(mark - 1)]);
+                    CHECK(level > 0.1);
+                    CHECK(double(x.back()) == doctest::Approx(to == 2 ? level : 0));
+                    CHECK(largestStep(x, mark) <= kSmoothStep * level);
+                    CHECK(peak(x, mark) <= 1.01 * level);
+                }
+        }
+}
+
 TEST_CASE("a new tempo that comes as the track that plays is disarmed plays from its own place" *
           doctest::description("rt")) {
     // What is heard of the track fades before the plan without its input comes, and until then the

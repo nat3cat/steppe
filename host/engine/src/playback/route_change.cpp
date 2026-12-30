@@ -258,7 +258,7 @@ void joinInEdges(Plan& to, Node& n, Plan& from) SUPPLE_RT {
 
 void hearRingingIns(Plan& p, Node& n) SUPPLE_RT {
     for (const std::size_t ei : n.in)
-        if (Edge& edge = p.edges[ei]; !edge.midi && p.nodes[edge.from].ringsOn())
+        if (Edge& edge = p.edges[ei]; !edge.midi && !edge.cutsHere && p.nodes[edge.from].ringsOn())
             begin(p, edge, nullptr);
 }
 

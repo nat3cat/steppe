@@ -137,8 +137,8 @@ struct Edge {
     Stereo encoded;
     Delay delay;
     bool preserveDelayOnLocate = false;
-    // An audio edge from what no monitored input reaches into what one does
-    // (compileLiveRegion): a transport cut fades what plays here, where it can
+    // An audio edge that brings nothing of a monitored input into what one
+    // reaches (compileLiveRegion): a transport cut fades what plays here, where it can
     // still be told from the input.
     bool cutsHere = false;
     std::array<CutTail, 2> tails{};
@@ -746,6 +746,10 @@ struct Plan {
     bool placing = false;
     bool waitsForPlace(const Node& source) const SUPPLE_RT {
         return source.live && !source.heard && placing;
+    }
+    // The same for what an audio edge brings: a frozen strip that notes go through plays the song.
+    bool waitsForPlace(const Edge& e) const SUPPLE_RT {
+        return waitsForPlace(nodes[e.from]) || (placing && nodes[e.from].live && e.cutsHere);
     }
     // Where the song is in a block of an executor's nodes.
     SongClock songAt(std::int64_t pos, bool playing, bool live) const SUPPLE_RT {

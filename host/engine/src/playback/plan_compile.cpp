@@ -812,9 +812,17 @@ void compileLiveRegion(Plan& p, const Session& s, const std::vector<model::Id>* 
     // Node::heard: `own`, the node's own device input, MIDI or notes, and what
     // that feeds through edges and modulation. An input that is only recorded,
     // or a node that is live for another reason, isn't.
+    // A frozen track passes its notes on, but plays its print and nothing of what comes in: only a
+    // send from before the effects that the print lacks has that.
+    const auto brings = [&](const Edge& e) {
+        const Node& from = p.nodes[e.from];
+        return from.heard &&
+               (e.midi || !from.freeze ||
+                (e.tap == model::Tap::PreFx && !model::printsBeforeFx(s, *s.tracks.find(from.id))));
+    };
     const auto reach = [&](Node& n, bool own) {
         n.heard = own;
-        for (std::size_t e : n.in) n.heard = n.heard || p.nodes[p.edges[e].from].heard;
+        for (std::size_t e : n.in) n.heard = n.heard || brings(p.edges[e]);
         for (std::size_t me : n.modIn) n.heard = n.heard || p.nodes[p.modEdges[me].from].heard;
     };
     for (Node& n : p.nodes) {
@@ -880,7 +888,7 @@ void compileLiveRegion(Plan& p, const Session& s, const std::vector<model::Id>* 
     // Playback in them fades at a cut where it joins what monitoring reaches.
     for (Edge& e : p.edges) {
         const Node &from = p.nodes[e.from], &to = p.nodes[e.to];
-        e.cutsHere = !e.midi && !from.heard && to.heard;
+        e.cutsHere = !e.midi && !brings(e) && to.heard;
         e.restartsHere = !e.midi && from.heard && from.rack;
     }
     for (Node& n : p.nodes) {

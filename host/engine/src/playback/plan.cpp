@@ -369,7 +369,7 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
     }
     for (std::size_t ei : n.in) {
         Edge& e = p.edges[ei];
-        locateEdge(e, empties(e.from, true), !jumps);
+        locateEdge(e, empties(e.from, true) || (jumps && e.cutsHere), !jumps);
         // A rack send's controls belong to the rack's executor, which resets
         // them through its `out` edges (ADR-0062).
         if (!e.encode && !e.rackSend) e.eachCurve(restart);

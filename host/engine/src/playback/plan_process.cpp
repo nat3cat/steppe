@@ -143,7 +143,7 @@ void addEdge(Plan& p, Edge& e, Stereo& into, SongClock song, std::uint32_t n) SU
         }
     }
     // What it plays until its strip begins again would be heard beside what still ends of it.
-    const bool waits = p.waitsForPlace(p.nodes[e.from]);
+    const bool waits = p.waitsForPlace(e);
     const bool steps = stepL.running() || stepR.running();
     const CutWindow* const cut = p.cutAt(e);
     if (steps || cut || waits) {
@@ -197,7 +197,7 @@ void addLink(Plan& p, Edge& e, Edge::AuxLink& link, float* to, std::uint32_t n) 
     link.delay.process(x.data(), n);
     if (e.stage >= 0) level();
     const CutWindow* const cut = p.cutAt(p.nodes[e.to]);
-    if (p.waitsForPlace(src)) {
+    if (p.waitsForPlace(e)) {
         std::fill_n(x.begin(), n, 0.0f);
         link.restart.beginAgain(p.rate);
     } else if (cut && e.cutsHere) {
