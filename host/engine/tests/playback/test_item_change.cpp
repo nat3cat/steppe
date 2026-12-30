@@ -177,6 +177,54 @@ TEST_CASE("an edit of a launched clip that plays makes no step" * doctest::descr
         }
 }
 
+TEST_CASE("a clip's instrument keeps its pedal while it goes out, whatever is edited then" *
+          doctest::description("rt")) {
+    // Blocks much shorter than the 5 ms the clip goes out over, so an edit comes at each point.
+    constexpr int block = 48;
+    for (EngineOptions options : kExecutors) {
+        options.renderBlock = 64;
+        INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+        for (int edited = 0; edited < 8; ++edited) {
+            INFO("edited " << edited << " blocks later");
+            Playing f;
+            f.run("track.add", "{}");
+            for (int i = 0; i < 2; ++i) f.run("scene.add", "{}");
+            f.run("clip.add", R"({"track": "tr_1", "scene": "sc_1",
+                                  "notation": "1: C4:w\nlane cc sustain\n1.1 127"})");
+            f.run("clip.add", R"({"track": "tr_1", "scene": "sc_2", "notation": "1: r:w"})");
+            for (const char* clip : {"cl_1", "cl_2"})
+                f.run("clip.set", R"({"quantize": "none", "clip": ")" + std::string(clip) + "\"}");
+            f.run("fx.add", R"({"take": "tk_1", "plugin": "Test MIDI State"})");
+            f.ahead = options.anticipative;
+            REQUIRE(f.app->startEngine(
+                f.backend, {.sampleRate = 48000, .blockSize = block, .inputs = 0}, options));
+            f.run("transport.play");
+            const auto play = [&](std::int64_t blocks) {
+                for (; blocks > 0; --blocks) {
+                    if (f.ahead) REQUIRE(f.app->engine()->awaitRendered(block));
+                    f.backend.run(1);
+                }
+            };
+            f.launch("cl_1");
+            play(300);
+            f.launch("cl_2");
+            play(edited);
+            f.run("track.add", "{}");
+            f.settle();
+            play(300);
+            f.stop();
+            const auto controllers = f.backend.capture().channels[1];
+            const float down = controllers[300 * block - 1];
+            CHECK(down != 0);
+            CHECK(controllers.back() == 0);
+            float step = 0;
+            for (std::size_t i = 300 * block; i < controllers.size(); ++i)
+                step = std::max(step, std::fabs(controllers[i] - controllers[i - 1]));
+            CHECK(step < down * 1.6f / 240);
+        }
+    }
+}
+
 TEST_CASE("a launched clip that plays once from now on, or goes round again, makes no step" *
           doctest::description("rt")) {
     // A second of a constant, which goes round before the edit.

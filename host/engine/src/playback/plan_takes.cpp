@@ -328,7 +328,8 @@ bool processClipChain(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std:
             const ClipWindow from = switched            ? ClipWindow::Anchor
                                     : starting || joins ? ClipWindow::Here
                                                         : ClipWindow::After;
-            if (from == ClipWindow::After) mendTake(p, node, tc, pos);
+            // (One that only fades out has no input to be told by.)
+            if (from == ClipWindow::After && in.on) mendTake(p, node, tc, pos);
             clipChainMidi(p, node, tc, in, pos, lead - target.before, n, target, from);
         }
     }
