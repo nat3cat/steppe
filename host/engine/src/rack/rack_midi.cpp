@@ -17,6 +17,9 @@
 namespace supple::engine::detail {
 namespace {
 constexpr std::size_t kMaxMidiEvents = 1 << 20;
+// The most that waits in a send's delay. Nothing real comes near it, and what doesn't fit counts as
+// dropped: no latency is a reason not to play.
+constexpr std::uint64_t kMaxMidiDelayed = 1 << 18;
 constexpr std::int32_t kLiveKeys = 16 * 128;
 // Item notes held at once beyond the compiled overlap: releases that land
 // late at a loop wrap or on a compressed playrate frame.
@@ -237,7 +240,8 @@ struct MidiRoom {
     std::size_t pool = 0;      // voices that can sound at once
     std::size_t inputs = 0;    // what they come from: item notes, live keys, sends' voices
     std::size_t capacity = 0;  // events in a block
-    std::size_t rate = 0;      // events in a frame
+    std::size_t rate = 0;      // the song's events in a frame
+    std::size_t burst = 0;     // events that come a block at a time
     std::size_t routedVoices = 0;
     std::size_t past = 0;  // events that tell what the stream holds (StreamPast)
 };
@@ -263,7 +267,8 @@ Result<MidiRoom> ownRoom(const Plan& p, Node& node) {
     room.capacity = mostEventsWithin(node.events, static_cast<std::int64_t>(p.block) * rateFrames) +
                     node.clipWindow + room.pool + 1 + live +
                     reserveStarts(node.chasing, node.chase, node.players);
-    room.rate = mostEventsWithin(node.events, rateFrames) + live;
+    room.rate = mostEventsWithin(node.events, rateFrames);
+    room.burst = live;
     for (const ClipPlayer& pl : node.players) room.past = std::max(room.past, pl.chase.most());
     room.past = node.chase.most() + 2 * room.past;
     return room;
@@ -288,15 +293,14 @@ Status prepareSend(const Plan& p, Node& node, Edge& edge, MidiRoom& room) {
                                      ? static_cast<std::size_t>(rack::kChannels) * (p.block + 2)
                                  : post ? source.midiPostWindow
                                         : source.midiWindow;
-    const std::size_t perFrame = notesOut ? rack::kChannels
-                                 : post   ? source.midiPostRate
-                                          : source.midiEventRate;
+    const std::size_t perFrame = notesOut ? rack::kChannels : source.midiEventRate;
+    const std::size_t burst = notesOut ? 0 : post ? source.midiPostBurst : source.midiBurst;
     // To tell what is held: the notes, and the pressure on a Note Out's.
     const std::size_t held = notesOut ? 2 * voices : voices;
-    const std::uint64_t queued =
-        2 * static_cast<std::uint64_t>(perBlock) +
-        static_cast<std::uint64_t>(edge.delay.length + (post ? source.latChain : 0)) * perFrame +
-        held + source.pastRoom;
+    const auto waits = static_cast<std::uint64_t>(edge.delay.length + (post ? source.latChain : 0));
+    const std::uint64_t delayed = waits * perFrame + (waits + p.block - 1) / p.block * burst;
+    const std::uint64_t queued = 2 * static_cast<std::uint64_t>(perBlock) +
+                                 std::min(delayed, kMaxMidiDelayed) + held + source.pastRoom;
     room.past += source.pastRoom;
     const auto path = "/routes/" + edge.route->str();
     SUPPLE_TRY(withinBudget(static_cast<std::size_t>(queued), path));
@@ -331,12 +335,13 @@ Status prepareSend(const Plan& p, Node& node, Edge& edge, MidiRoom& room) {
     }
     turns = std::min<std::size_t>(turns, p.block);
     // Each ends or restarts at most every voice, and puts the controllers to rest or tells what the
-    // source holds. (In the rate only the voices are counted: it is a bound for every single frame,
-    // which leaves more than enough room for that.)
-    const std::size_t told = notesOut ? 0 : source.pastRoom + std::min(perFrame, kRestingPlaces);
+    // source holds.
+    const std::size_t told =
+        notesOut ? 0 : source.pastRoom + std::min(perFrame + burst, kRestingPlaces);
     room.capacity +=
         (notesOut ? 2 : 1) * perBlock + (turns + 2) * held + turns * told + source.pastRoom;
-    room.rate += (notesOut ? 2 : 1) * perFrame + (curves ? held : 0);
+    room.rate += (notesOut ? 2 : 1) * perFrame;
+    room.burst += burst + (curves ? turns * held : 0);
     return withinBudget(room.capacity, path);
 }
 
@@ -403,7 +408,7 @@ Status reserveBus(Node& node, const MidiRoom& room) {
     // `block` frames may hold two blocks of their output, and the releases of
     // what no longer reaches the end.
     node.midiPostWindow = node.midiWindow + (parts ? 2 * parts * kBusStageEvents + busVoices : 0);
-    node.midiPostRate = node.midiEventRate + (parts ? parts * kBusStageEvents + busVoices : 0);
+    node.midiPostBurst = node.midiBurst + parts * kBusStageEvents;
     std::size_t ahead = 0;  // note-output stages before this one
     for (std::size_t k = 0; k < node.chain.size(); ++k) {
         auto& stage = node.chain[k];
@@ -440,6 +445,7 @@ Status prepareRackMidi(Plan& p) {
         node.pastRoom = room->past;
         node.past.reserve(room->past);
         node.midiEventRate = room->rate;
+        node.midiBurst = room->burst;
         // A window of `block` frames may straddle two blocks of live input;
         // releases come once, at the block start it holds.
         node.midiWindow = room->capacity + (node.midiIn ? kMaxMidiInputEvents : 0);

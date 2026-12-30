@@ -149,10 +149,11 @@ after the effects, filters one channel, moves it to another, and arrives as late
   ([realtime](realtime.md#executors)).
 - Sends can form chains but not circles.
 
-A send's queue has room for two blocks of its source and what its delay holds. A chain of tracks therefore grows by each
-one's own notes and doesn't double at each step. Past the total budget the plan is refused (`engine.midi_budget`). The
-delay counts the frames that were played and not the song's position, so what waits in it still arrives after a loop
-goes round.
+A send's queue has room for two blocks of its source and what its delay holds: the song's notes at their densest, and
+for each block what may be played or made by plug-ins in one, up to 262,144 events. A chain of tracks therefore grows by
+each one's own notes and doesn't double at each step. Past the total budget of a block the plan is refused
+(`engine.midi_budget`), but for no latency. The delay counts the frames that were played and not the song's position, so
+what waits in it still arrives after a loop goes round.
 
 ## The effects' MIDI bus
 

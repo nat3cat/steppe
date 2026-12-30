@@ -564,10 +564,10 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   midiPreTimeline, midiPostTimeline, midiInstrument, midiChain,
                                   midiBus, midiBusNext, midiBusGen, midiBusStages, midiBusOn,
                                   midiBusVoices, midiPostHeld, midiPostBefore, midiBusRemap,
-                                  midiOldPool, midiPostRate, midiPostWindow, midiOrder, midiHeld,
+                                  midiOldPool, midiPostBurst, midiPostWindow, midiOrder, midiHeld,
                                   midiBefore, midiFree, midiInput, midiRouted, midiRemap,
                                   midiLiveBase, midiRoutedBase, midiLeft, midiTakeSources,
-                                  midiEpoch, midiDropped, midiEventRate, midiWindow,
+                                  midiEpoch, midiDropped, midiEventRate, midiBurst, midiWindow,
                                   midiReleaseTimeline, midiSends, hardwareMidiSource, past,
                                   pastRoom, postReached, postJoins, id, gone, goneEncoded, goneIn,
                                   recordedAs, inBySource, rack, rackOuts, rackIns, rackStages,
@@ -601,7 +601,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
     d.put(a, "midiBusOn", n.midiBusOn);
     d.put(a, "midiBusVoices", n.midiBusVoices);
     d.size(a, "midiPostHeld", n.midiPostHeld);
-    d.put(a, "midiPost", std::array<std::uint64_t, 2>{n.midiPostRate, n.midiPostWindow});
+    d.put(a, "midiPost", std::array<std::uint64_t, 2>{n.midiPostBurst, n.midiPostWindow});
     d.size(a, "midiHeld", n.midiHeld);
     d.size(a, "midiInput", n.midiInput);
     d.size(a, "midiRouted", n.midiRouted);
@@ -637,7 +637,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
           std::array<std::uint64_t, 3>{static_cast<std::uint64_t>(n.launchFadeFrames), n.clipVoices,
                                        n.clipWindow});
     d.put(a, "midiTakeSources", n.midiTakeSources);
-    d.put(a, "midiRate", std::array<std::uint64_t, 2>{n.midiEventRate, n.midiWindow});
+    d.put(a, "midiRate", std::array<std::uint64_t, 3>{n.midiEventRate, n.midiBurst, n.midiWindow});
     d.put(a, "pastRoom", static_cast<std::uint64_t>(n.pastRoom));
     d.put(a, "midiSends", n.midiSends);
     d.put(a, "hardwareMidiSource", n.hardwareMidiSource);

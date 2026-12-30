@@ -905,3 +905,24 @@ TEST_CASE("played: a key held just before its send is muted sounds once while th
                 p.engine.stop();
             }
 }
+
+TEST_CASE("played: a send behind a long latency brings every key" * doctest::description("rt")) {
+    // Room for the most a device can send, at every frame of the delay, would be more than any plan
+    // may have.
+    model::Session session = sentOn(keyboardSession());
+    for (int i = 0; i < 40; ++i) session = latent(session, "Keys");
+    std::vector<std::array<int, 4>> keys;
+    for (int key = 0; key < 60; ++key) {
+        keys.push_back({200 + 8 * key, 0x90, 30 + key, 100});
+        keys.push_back({204 + 8 * key, 0x80, 30 + key, 0});
+    }
+    for (const EngineOptions& options : kExecutors) {
+        INFO("anticipative " << options.anticipative);
+        Player p{12000, options, keys};
+        p.load(session);
+        CHECK(leftBy(p, 40 * 64).onsets == 0);
+        CHECK(leftBy(p, 6000).onsets == 60);
+        CHECK(p.engine.processErrors() == 0);
+        p.engine.stop();
+    }
+}

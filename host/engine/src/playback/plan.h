@@ -258,8 +258,8 @@ struct Node {
     std::vector<PostVoice> midiPostHeld, midiPostBefore;
     // Adoption: old -> new busBase of the note-output stages that go on.
     std::vector<std::pair<std::int32_t, std::int32_t>> midiBusRemap;
-    std::int32_t midiOldPool = 0;                      // adoption: the old plan's pre-FX pool
-    std::size_t midiPostRate = 0, midiPostWindow = 0;  // midiEventRate/Window, post-FX
+    std::int32_t midiOldPool = 0;                       // adoption: the old plan's pre-FX pool
+    std::size_t midiPostBurst = 0, midiPostWindow = 0;  // midiBurst/Window, post-FX
     MidiOrder midiOrder;
     std::vector<MidiSlot> midiHeld, midiBefore;  // the pool; its state at the block's start
     std::vector<std::int32_t> midiFree;          // free slots, a stack
@@ -271,9 +271,10 @@ struct Node {
     std::vector<bool> midiTakeSources;
     std::uint64_t midiEpoch = 1;
     std::uint64_t midiDropped = 0;  // notes or events past a prepared capacity
-    // Bounds on its MIDI stream for the sends that read it: events at one
-    // frame, and events in any `block` consecutive frames (not block-aligned).
-    std::size_t midiEventRate = 0, midiWindow = 0;
+    // Bounds on its MIDI stream for the sends that read it: the song's events
+    // at one frame, those that come a block at a time (someone plays them, or a
+    // plug-in), and events in any `block` consecutive frames (not block-aligned).
+    std::size_t midiEventRate = 0, midiBurst = 0, midiWindow = 0;
     bool midiReleaseTimeline = false, midiSends = false, hardwareMidiSource = false;
     // For one that begins to hear it, or a stream that it sends to, while it plays on
     // (Stage::joins; the same of what follows the chain): what it holds there, and the most that
