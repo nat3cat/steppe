@@ -929,6 +929,9 @@ void carryTake(const Node& n, TakeChain& tc, const Node& old, TakeChain& otc,
         tc.delay.copyFrom(otc.delay, static_cast<std::uint32_t>(otc.delay.l.size()));
         tc.delayAt = otc.delayAt;
     }
+    // And where a relaunch glides to its start from.
+    std::copy_n(otc.inputSteps.begin(), std::min(tc.inputSteps.size(), otc.inputSteps.size()),
+                tc.inputSteps.begin());
     carryStages(tc.chain, otc.chain);
 }
 

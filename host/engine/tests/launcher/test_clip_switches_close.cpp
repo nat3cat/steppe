@@ -200,6 +200,30 @@ TEST_CASE("switches close together play live as offline, over the song's loop to
     }
 }
 
+TEST_CASE("an edit as a clip with effects is launched again doesn't click" *
+          doctest::description("rt")) {
+    Project p;
+    lay(p, {.name = "", .fx = true});
+    const model::Session before = p.app->head();
+    p.run("track.add", R"({"name": "Other"})");
+    const model::Session after = p.app->head();
+    constexpr std::uint32_t kBlock = 64;
+    const std::int64_t again = 24000 / kBlock;
+    const std::vector<LaunchRequest> clip{request("tr_1", "cl_1")};
+    for (const std::int64_t edited : {again - 2, again, again + 1}) {
+        CAPTURE(edited - again);
+        const Live live =
+            playLive(before, p.app->projectDir(), engine::test::patient(kInCallback), kBlock, 40000,
+                     {{9000 / kBlock, clip, model::LaunchQuantize::None},
+                      {again - 4, clip, model::LaunchQuantize::Beat},
+                      {edited, {}, model::LaunchQuantize::None, &after}});
+        REQUIRE(live.log.size() == 2);
+        REQUIRE(live.log[1].runningFrame == 24000);
+        const auto offline = replay(p, 1, live.log);
+        CHECK(compare(live.left, live.latency, offline, 0, 38000).first == 0);
+    }
+}
+
 namespace {
 
 json::Value commit(Project& p, const std::vector<LaunchLogEntry>& log) {
