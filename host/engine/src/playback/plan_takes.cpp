@@ -515,7 +515,7 @@ bool catchUp(TakeBlock block, std::int64_t pos, std::int64_t lacks) SUPPLE_RT {
         const std::uint32_t from = block.run.begins(at, k);
         if (from > 0) restTakeChain(tc);
         if (from < k) {
-            if (!tc.active) {  // all of it starts there
+            if (!tc.active && at + from > pos - lacks) {  // its item begins there: all of it starts
                 for (Stage& st : tc.chain) st.lacks = lacks;
                 count = tc.chain.size();
             }
@@ -608,7 +608,7 @@ bool processTake(Plan& p, Node& node, TakeChain& tc, std::int64_t pos, std::uint
             tc.ends = {};
             for (Stage& st : tc.chain) {
                 st.enters = Stage::Enters::First;
-                st.lacks = lacks;
+                st.lacks = std::max<std::int64_t>(0, lacks - st.before);
             }
         }
         if (lacks > 0) {

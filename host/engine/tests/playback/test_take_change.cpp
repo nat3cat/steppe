@@ -355,3 +355,174 @@ TEST_CASE("a take's instrument behind a late effect plays its notes in time" *
     // Launched before the second beat, where it begins. (A launch comes behind what is rendered.)
     CHECK(std::llabs(onset(true, true, kExecutors[0]) - 2 * at) <= 1);
 }
+
+TEST_CASE("an item with late effects sounds as it does without them however it is entered" *
+          doctest::description("rt")) {
+    using Step = std::function<void(TakeRig&)>;
+    const auto does = [](const char* command, const char* args) {
+        return [=](TakeRig& f) { f.run(command, args); };
+    };
+    struct Kind {
+        const char* name;
+        Step make;
+        bool notes = false;
+    };
+    const Step wave1 = [](TakeRig& f) { f.add("tr_1", 1); };
+    const Kind kinds[] = {
+        {"audio", wave1},
+        {"split",
+         [&](TakeRig& f) { wave1(f), f.run("item.split", R"({"item": "it_1", "at": 2.3})"); }},
+        {"faster",
+         [&](TakeRig& f) {
+             wave1(f),
+                 f.run("take.set", R"({"take": "tk_1", "playrate": 1.5, "preserve_pitch": false})");
+         }},
+        {"stretched",
+         [&](TakeRig& f) { wave1(f), f.run("take.set", R"({"take": "tk_1", "playrate": 0.75})"); }},
+        {"short, looped",
+         [&](TakeRig& f) {
+             wave1(f), f.run("item.set", R"({"item": "it_1", "length": 2.5})");
+             f.edit([](model::EditTxn& t) {
+                 t.modify<model::Item>({model::Kind::Item, 1},
+                                       [](auto& item) { item.loop = true; });
+                 t.modify<model::Take>({model::Kind::Take, 1},
+                                       [](auto& take) { take.startOffset = 7; });
+             });
+         }},
+        {"notes",
+         [](TakeRig& f) {
+             f.run("item.add", R"({"track": "tr_1", "position": 1, "length": 6,
+                                   "notation": "1: C4:q E4:h G4:q | C5:h+q E3:q"})");
+         },
+         true},
+    };
+    const Step play = does("transport.play", "{}"), stop = does("transport.stop", "{}");
+    const auto to = [](double seconds) {
+        return [=](TakeRig& f) {
+            f.settle(), f.to(std::int64_t(seconds * kSecond));
+            // As far as it goes, so that an edit comes in at the same frame each time.
+            if (f.ahead) REQUIRE(f.app->engine()->awaitRendered(1 << 20));
+        };
+    };
+    const Step heal = [](TakeRig& f) {
+        if (f.app->head().media.empty()) return;  // notes stay split
+        json::Value items = json::Value::array();
+        for (const auto& item : f.app->head().items) items.push_back(item.id.str());
+        f.run("item.heal", json::Value::object({{"items", items}}));
+    };
+    struct Way {
+        const char* name;
+        std::vector<Step> steps;
+        // Whether each frame is the same. (A change of the playrate comes in where each has it
+        // ready, and an instrument plays a held note on through a move, wherever it is in it.)
+        bool audio = true, notes = true;
+    };
+    const Way ways[] = {
+        {"from the start", {}},
+        {"from amid it", {stop, does("transport.seek", R"({"beat": 2.7})"), play}},
+        {"a seek", {to(.8), does("transport.seek", R"({"beat": 3.1})")}},
+        {"a loop in it",
+         {does("transport.loop",
+               R"({"start_seconds": 0.8, "end_seconds": 1.3, "enabled": true})")}},
+        {"a loop around its start",
+         {does("transport.loop",
+               R"({"start_seconds": 0.3, "end_seconds": 0.9, "enabled": true})")}},
+        {"a loop left",
+         {does("transport.loop", R"({"start_seconds": 0.8, "end_seconds": 1.1, "enabled": true})"),
+          to(1.5), does("transport.loop", R"({"enabled": false})")}},
+        {"louder amid it", {to(1.1), does("item.set", R"({"item": "it_1", "gain_db": -6})")}},
+        {"moved amid it",
+         {to(1.1), does("item.move", R"({"item": "it_1", "position": 0.5})")},
+         true,
+         false},
+        {"shorter amid it", {to(1.1), does("item.set", R"({"item": "it_1", "length": 1.6})")}},
+        {"at another playrate",
+         {stop, does("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": false})"), play}},
+        {"at another playrate from amid it",
+         {stop, does("transport.playrate.set", R"({"rate": 1.3, "preserve_pitch": false})"),
+          does("transport.seek", R"({"beat": 2.7})"), play}},
+        {"another playrate amid it",
+         {to(1.1), does("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": false})")},
+         false,
+         false},
+        {"in a loop at another playrate",
+         {stop, does("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": false})"),
+          does("transport.loop", R"({"start_seconds": 0.8, "end_seconds": 1.3, "enabled": true})"),
+          play}},
+        {"healed amid it", {does("item.split", R"({"item": "it_1", "at": 1.6})"), to(1.1), heal}},
+        {"split amid it", {to(1.1), does("item.split", R"({"item": "it_1", "at": 1.6})")}},
+    };
+    for (const EngineOptions& options : {kExecutors[0], kExecutors[2]})
+        for (const Kind& kind : kinds)
+            for (const Way& way : ways) {
+                INFO(std::string(kind.name)
+                     << ", " << std::string(way.name) << ", anticipative " << options.anticipative
+                     << ", workers " << options.workers);
+                std::vector<float> plays[3], part[3];
+                for (const int late : {0, 1, 2}) {
+                    if (late == 2 && !kind.notes) continue;
+                    TakeRig f;
+                    f.run("track.add", "{}");
+                    kind.make(f);
+                    f.edit([&](model::EditTxn& t) {
+                        for (const auto& entry : f.app->head().takes) {
+                            std::vector<Id> chain;
+                            if (late == 2) {
+                                model::FxInstance gain;
+                                gain.plugin.id = "com.suppleaudio.test.gain";
+                                gain.patch = j(R"({"schema": "supple.test-gain-patch/1.0",
+                                                   "params": {"latency": "short"}})");
+                                chain.push_back(t.create(gain));
+                            }
+                            if (kind.notes) {
+                                model::FxInstance sine;
+                                sine.plugin.id = "com.suppleaudio.test.sine";
+                                chain.push_back(t.create(sine));
+                            }
+                            if (late == 1) chain.push_back(t.create(TakeRig::made(t, 'A')));
+                            if (late) chain.push_back(t.create(TakeRig::made(t, 'B')));
+                            t.modify<model::Take>(entry.id,
+                                                  [&](auto& take) { take.chain = chain; });
+                        }
+                    });
+                    if (&way == &ways[0]) {
+                        OfflineSettings amid;
+                        amid.startSeconds = 1.13, amid.endSeconds = 2;
+                        part[late] = requireValue(f.app->renderSession(f.app->head(), amid))
+                                         .audio.channels[0];
+                    }
+                    f.play(options);
+                    for (const Step& step : way.steps) step(f);
+                    f.take();
+                    f.to(kSecond * 5 / 2);
+                    plays[late] = f.stop();
+                }
+                for (const int late : {1, 2}) {
+                    if (plays[late].empty()) continue;
+                    double off = 0, loud = 0, steps[2] = {0, 0};
+                    std::int64_t first = -1, last = -1;
+                    for (std::size_t i = 0; i < std::size_t(kSecond * 5 / 2); ++i) {
+                        const double d =
+                            std::fabs(double(plays[0].at(i)) - double(plays[late].at(i)));
+                        loud = std::max(loud, std::fabs(double(plays[0].at(i))));
+                        off = std::max(off, d);
+                        for (const int k : {0, late})
+                            if (i)
+                                steps[k != 0] = std::max(
+                                    steps[k != 0],
+                                    std::fabs(double(plays[k].at(i)) - double(plays[k].at(i - 1))));
+                        if (d > 1e-4) last = std::int64_t(i), first = first < 0 ? last : first;
+                    }
+                    REQUIRE(part[late].size() == part[0].size());
+                    double apart = 0;
+                    for (std::size_t i = 0; i < part[0].size(); ++i)
+                        apart =
+                            std::max(apart, std::fabs(double(part[0][i]) - double(part[late][i])));
+                    CHECK(apart < 1e-3);
+                    CHECK(loud > .05);
+                    INFO("late " << late << " from " << first << " to " << last);
+                    if (kind.notes ? way.notes : way.audio) CHECK(off < 1e-3);
+                    CHECK(steps[1] < steps[0] + .5 * 1.6 / 144);
+                }
+            }
+}
