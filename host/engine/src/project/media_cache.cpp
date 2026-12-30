@@ -662,9 +662,10 @@ struct WarpedSpan {
 };
 WarpedSpan warpedSpan(const model::ItemSpan& item, const model::Take& take, double rate) {
     // Items of takes recorded together reach the marker from different places. Its frame
-    // is the same for all, also when it is half way between two.
-    const double at = (item.startSec + take.stretchMarkers.front().itemPos) * rate;
-    const auto marker = static_cast<std::int64_t>(std::floor(at + .5 + 1e-4));
+    // is the same for all, also when it is half way between two, and that of an item which begins
+    // with it.
+    const std::int64_t marker =
+        time::samplesAt(item.startSec + take.stretchMarkers.front().itemPos, rate);
     return {time::samplesAt(item.startSec, rate) - marker,
             time::samplesAt(item.endSec, rate) - marker};
 }
@@ -1720,12 +1721,19 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
                 const model::Take& take = *s.takes.find(as->second);
                 const bool warped = model::activeWarp(take);
                 if (warped || (part.round && !part.loops)) {  // as addRun has it
-                    to.first = printedSpan(s, part, rate).first;
-                    if (warped)
-                        to.first += out->takes[as->second].first -
-                                    warpedSpan(model::itemSpan(s, *ownerOf(s, owners, as->second)),
-                                               take, rate)
-                                        .first;
+                    // (All that one audio is made for is read later in it where something of that
+                    // begins before its own first frame.)
+                    const model::ItemSpan span =
+                        model::itemSpan(s, *ownerOf(s, owners, as->second));
+                    const std::int64_t own =
+                        warpedSpan(span,
+                                   warped ? take
+                                          : marked(take, model::sourceSeconds(s, take),
+                                                   *roundOf(as->second)),
+                                   rate)
+                            .first;
+                    to.first =
+                        printedSpan(s, part, rate).first + out->takes[as->second].first - own;
                     to.loop = false;
                     if (!warped && !part.loop)
                         to.end = to.first + audioEnds(s, part.take, part.startSec, rate);

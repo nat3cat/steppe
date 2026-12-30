@@ -862,8 +862,13 @@ class ClipLayer {
         double endSec = double(clock_.start() + end) / rate;
         if (phase + (end - from) == samples_.period) {
             // By less than a frame, where the period really ends: from there its audio goes back.
+            // (Half way between two it ends just on the side that the clip did.)
             const double period = startSec + clip_.length - double(phase) / rate;
-            if (time::samplesAt(period, rate) == clock_.start() + end) endSec = period;
+            for (const double by : {0., -1e-5, 1e-5})
+                if (time::samplesAt(period + by / rate, rate) == clock_.start() + end) {
+                    endSec = period + by / rate;
+                    break;
+                }
         }
         model::placeItemSeconds(now, p->item, startSec, endSec);
         p->startSec = startSec;
