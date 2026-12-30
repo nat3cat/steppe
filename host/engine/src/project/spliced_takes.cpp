@@ -961,7 +961,7 @@ SplicedTakes::Played SplicedTakes::playedOnce(const model::Session& s, const mod
                      over =
                          std::min(end, plays.start + static_cast<double>(pass) * step) - whole.end;
         // (Longer than the file by less than a frame it ends with that, as at() has it. An item of
-        // a pass lasts its frames.)
+        // a pass lasts no more than its frames.)
         plays.loop = {plays.offset, pass, plays.start,
                       over > 0 && over < 1 - 1e-6 ? whole.end : end};
     }

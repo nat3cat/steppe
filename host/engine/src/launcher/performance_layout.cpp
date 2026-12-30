@@ -846,7 +846,8 @@ class ClipLayer {
         const std::int64_t begins = time::samplesAt(window_.from, clock_.rate());
         while (from < end) {
             const std::int64_t in = phase % pass, next = std::min(end, from + (pass - in));
-            SUPPLE_TRY(layPiece(from, next, phase, begins + in, false, fades));
+            SUPPLE_TRY(layPiece(from, next, phase, begins + in, false, fades,
+                                next == from + (pass - in) ? window_.length : 0));
             phase += next - from;
             from = next;
         }
@@ -854,20 +855,24 @@ class ClipLayer {
     }
 
     // `frame`: how many frames into its audio, as it is played, it begins, if its period doesn't
-    // tell.
+    // tell. `pass`: how long the pass of the clip's loop lasts that ends with it, if one does.
     Status layPiece(std::int64_t from, std::int64_t end, std::int64_t phase,
                     std::optional<std::int64_t> frame, bool loop,
-                    const std::vector<LaidFade>& fades) {
+                    const std::vector<LaidFade>& fades, double pass = 0) {
         const double rate = clock_.rate();
         const double position = clock_.beatOfFrame(from);
         auto p = piece(position);
         if (!p) return std::move(p).error();
         const double startSec = double(clock_.start() + from) / rate;
         double endSec = double(clock_.start() + end) / rate;
-        if (phase + (end - from) == samples_.period) {
-            // By less than a frame, where the period really ends: from there its audio goes back.
-            // (Half way between two it ends just on the side that the clip did.)
-            const double period = startSec + clip_.length - double(phase) / rate;
+        const bool ends = phase + (end - from) == samples_.period;
+        if (ends || pass > 0) {
+            // By less than a frame, where the period or the pass really ends: from there its audio
+            // goes back. (Half way between two it ends just on the side that the clip did. A pass
+            // is no longer than its frames, as SplicedTakes::playedOnce has it.)
+            const double period =
+                ends ? startSec + clip_.length - double(phase) / rate
+                     : endSec + std::min(0., pass - double(time::samplesAt(pass, rate)) / rate);
             for (const double by : {0., -1e-5, 1e-5})
                 if (time::samplesAt(period + by / rate, rate) == clock_.start() + end) {
                     endSec = period + by / rate;

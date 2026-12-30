@@ -1410,6 +1410,13 @@ TEST_CASE("audio sounds the same however it comes to be heard") {
                    row(1.625, {.file = 0, .speed = .8})},
           .clips = {{.sound = {.file = 5}, .length = .02, .loopFor = .0085729004090239706}},
           .launches = {{11996, -1}, {12000, -2}}}},
+        // A pass within the period of a clip, a part of a frame longer than what is left of the
+        // file.
+        {"commits",
+         {.clips = {{.sound = {.file = 0, .loop = true, .offset = .125},
+                     .length = .26,
+                     .loopFor = .12501215192878765}},
+          .launches = {{12000, 0}}}},
     };
     for (const auto& [name, song] : known)
         for (const auto& [check, of] : kChecks) {
