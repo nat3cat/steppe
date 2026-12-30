@@ -12,6 +12,13 @@
 namespace supple::model {
 // The track without what is only looked at or set up.
 Track soundingTrack(Track track);
+// `media` as a print of those files alone that are among `ids` (a set or a map of them): only to
+// what plays one of these does it matter.
+template <class Ids>
+MediaSource soundingMedia(MediaSource media, const Ids& ids) {
+    std::erase_if(media.prints, [&](const auto& part) { return !ids.contains(part.source); });
+    return media;
+}
 // The track without what acts behind its pre-fader print (fader, pan, mute, where it goes) and what
 // is only looked at or set up: a print stays good when any of that changes.
 Track printedTrack(Track track);

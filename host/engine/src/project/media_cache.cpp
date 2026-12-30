@@ -753,6 +753,8 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
             key.push_back(time::samplesAt(span.endSec, rate) -
                           time::samplesAt(span.startSec, rate));
         }
+        if (auto printed = spliced.printedBeside(e.id); !printed.empty())
+            key.push_back(std::move(printed));
         const auto pushSpan = [&](const model::Take& take) {
             const WarpedSpan frames = warpedSpan(span, take, rate);
             key.push_back(frames.first);

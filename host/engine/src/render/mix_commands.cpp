@@ -10,6 +10,7 @@
 #include "commands/command_helpers.h"
 #include "commands/owner_args.h"
 #include "project/new_media.h"
+#include "project/spliced_takes.h"
 #include "render/made_from.h"
 #include "render/render_view.h"
 #include "supple/model/active_take.h"
@@ -186,7 +187,7 @@ Result<json::Value> itemMixToTrackCommit(const Commit& a, cmd::Context& ctx) {
     auto plan = planMix(s, a.items);
     if (!plan) return plan.error();
     if (!stillAsRendered(app, a.expected, a.items, bakeFingerprint)) return stale();
-    const auto& media = a.media;
+    model::MediaSource media = a.media;
     const auto frames = time::samplesAt(a.end, s.project->sampleRate) -
                         time::samplesAt(a.start, s.project->sampleRate);
     if (media.sampleRate != s.project->sampleRate || media.channels != 2 || media.frames != frames)
@@ -194,6 +195,13 @@ Result<json::Value> itemMixToTrackCommit(const Commit& a, cmd::Context& ctx) {
                      "run item.mix-to-track again");
     auto path = checkedMedia(app, media);
     if (!path) return path.error();
+    // Back in one of their rows it is one of these items for the ones beside it.
+    std::vector<Id> takes;
+    for (const Id id : a.items)
+        if (const auto& take = s.items.find(id)->activeTake) takes.push_back(*take);
+    const model::TakeOwners owners(s);
+    media.prints =
+        detail::SplicedTakes(s, owners, s.project->sampleRate).printsOf(takes, a.start, true);
     const std::string name = mixName(s, *plan);
     const auto [parent, index] = placement(s, plan->tracks);
     model::Track channel = newStrip(app);
@@ -205,7 +213,7 @@ Result<json::Value> itemMixToTrackCommit(const Commit& a, cmd::Context& ctx) {
     const auto now = app.view();
     model::Take take;
     take.name = name;
-    take.source = app.txn().create(media);
+    take.source = app.txn().create(std::move(media));
     const Id fresh = app.txn().create(std::move(take));
     model::Item item;
     item.track = track;

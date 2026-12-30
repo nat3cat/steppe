@@ -4,13 +4,18 @@
 // repeat, and items that meet. Where the audio is resampled for them they get seams there
 // (playrate/seams.h). Where it is stretched, and a pass of it lasts whole frames, all that go round
 // play one loop of it; else one stretcher goes round for all of them.
+//
+// An item that plays a print (model::MediaSource::prints) lies there for what was printed too: so
+// the ones beside it go on into the same audio as before, whatever the print itself sounds like.
 #pragma once
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "playrate/seams.h"
 #include "supple/model/session.h"
@@ -22,6 +27,8 @@ namespace supple::engine::detail {
 // starts at `startSec`. An item's start is moved to a frame of the song, and its audio with it: so
 // the parts of an item that was split go on from each other to the frame, wherever it lies.
 std::int64_t firstFrame(const model::Take& take, double startSec, double rate);
+// The same where that frame is `late` frames behind the item's start.
+std::int64_t firstFrameBehind(const model::Take& take, double late, double rate);
 
 class SplicedTakes {
   public:
@@ -44,6 +51,12 @@ class SplicedTakes {
     // What an item's take has of the ones it meets, in words that are the same for the same. Empty
     // if they don't matter.
     std::string heardOfOthers(model::Id take) const;
+    // The same of a take that plays a print, of what was printed: how those beside it go on there.
+    std::string printedBeside(model::Id take) const;
+    // What a file is a print of that has these takes, which their items play, as they sound from
+    // `startSec` on. Without `faded` it has none of the items' fades.
+    std::vector<model::PrintedAudio> printsOf(const std::vector<model::Id>& takes, double startSec,
+                                              bool faded) const;
     // Of an item whose audio is stretched and goes round, by itself or from one item to the next,
     // or that plays the loop below: how far on from the audio's start it begins, in seconds of it,
     // all passes counted.
@@ -73,6 +86,18 @@ class SplicedTakes {
     Meetings of(model::Id take, std::int64_t frames, double step) const;
 
   private:
+    // What lies in an item: its take, or a part of what that is a print of.
+    struct Laid {
+        model::Id take;                           // the item's
+        std::shared_ptr<const model::Take> part;  // what was printed, from there on
+        bool loop = false, fadesIn = false, fadesOut = false;
+        std::int64_t begin = 0, end = 0;  // frames of the song
+        std::int64_t first = 0;           // the frame of its audio at `begin`
+        double late = 0;                  // how many frames `begin` is behind where it truly begins
+        double seconds = 0;               // how long it truly lasts
+        std::optional<double> round;      // PrintedAudio's
+        std::optional<std::size_t> before, after;  // those it meets
+    };
     // What an item or a clip plays, one piece after the other.
     struct Played {
         std::int64_t offset = 0, length = 0;  // frames of the audio
@@ -94,8 +119,8 @@ class SplicedTakes {
         std::optional<Piece> beyond(std::int64_t n) const;
         double begins() const;  // `start` as a place in the loop
     };
-    // By an item's take, that is.
-    Played played(model::Id take, const Piece& whole, double step) const;
+    // By what lies in an item, that is.
+    Played played(const Laid& laid, const Piece& whole, double step) const;
     // Whether each of a clip's periods is all of the audio, as a pass of the item that loops it.
     static bool playsAll(const model::Session& session, const model::Clip& clip,
                          const model::Take& take);
@@ -103,14 +128,27 @@ class SplicedTakes {
     static Played playedOnce(const model::Session& session, const model::Clip& clip,
                              const model::Take& take, const Piece& whole, double step, double rate);
 
+    // What lies in the item, its own take first; whether anything beside it matters or not.
+    std::vector<Laid> lay(const model::Item& item) const;
+    void layPrinted(const model::Item& item, const Laid& own, std::vector<Laid>& to) const;
+    const model::Take& takeOf(const Laid& laid) const;
+    const Laid* laidOf(model::Id take) const;
+    // Those it meets, or is heard to go on from and to.
+    using Beside = std::pair<const Laid*, const Laid*>;
+    Beside beside(const Laid& laid) const;
+    Beside goesOver(const Laid& laid) const;
+    static Joins takesOf(const Beside& beside);
+
     void findRounds();
     void findLoops();
 
     const model::Session& s_;
     const model::TakeOwners& owners_;
     double rate_;
-    std::map<model::Id, Joins> joins_;
-    std::map<model::Id, double> rounds_;
+    std::vector<Laid> laid_;
+    std::map<model::Id, std::size_t> begins_;  // the first of a take in laid_, itself or a part
+    std::map<std::size_t, double> rounds_;     // of laid_
+    std::map<model::Id, double> clipRounds_;   // of the takes of clips
     std::set<model::Id> loops_;
 };
 

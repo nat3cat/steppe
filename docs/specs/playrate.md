@@ -149,7 +149,9 @@ converted once at the plan's sample rate (`MediaCache`), in memory or [on the di
     stretcher may go on there (`PreparedSource::end`).
   - At the speed and sample rate of the file, the file's own frames are played.
   - A print of one item in a row sounds as the item did there: the ones beside it aren't rendered, but still have their say
-    (`OfflineSettings::leftOut`). They themselves meet other audio from then on.
+    (`OfflineSettings::leftOut`). And they sound as before, because the file says what it is a print of
+    (`MediaSource::prints`): what lies there for them is the audio that was printed, cut where the print is cut, and with
+    the phase that it was stretched in. That ends when the print gets another speed, a pitch or a warp.
 - A loop's pass lasts whole frames of the song, rounded. A seam knows by how much and hears the file at its true place:
   the last 512 frames before it come gradually closer to that, and all of a pass that is shorter than about 1100.
 - `host/engine/tests/playback/test_random_rows.cpp` renders random rows of items and launched clips, plays them, splits,

@@ -87,6 +87,10 @@ std::uint64_t objectBytes(const T& v) {
             bytes += v.transients->positions.size() * sizeof(double) +
                      v.transients->sourceHash.size() + v.transients->algorithm.size();
     }
+    if constexpr (requires { v.prints; }) {
+        bytes += v.prints.size() * sizeof(PrintedAudio);
+        for (const auto& part : v.prints) bytes += part.pitchMode.size();
+    }
     if constexpr (requires { v.music; })
         if (v.music) {
             bytes += v.music->language.size() + v.music->source.size() + v.music->outputHash.size();

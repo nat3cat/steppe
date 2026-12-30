@@ -17,6 +17,8 @@ namespace {
 
 // As many frames can be left over by a loop whose passes are rounded.
 constexpr std::int64_t kMostRest = 4;
+// Further than anything hears across the end of an item (meetingOf).
+constexpr std::int64_t kHeardOfPasses = 8192;
 
 std::int64_t modulo(std::int64_t x, std::int64_t length) {
     const std::int64_t rest = x % length;
@@ -38,6 +40,12 @@ const model::MediaSource* resampledFile(const model::Session& s, const model::Ta
     return !variant.stretch() && rate / variant.speed() != media->sampleRate ? media : nullptr;
 }
 
+// Whether a take goes through a stretcher as it is, without markers.
+bool stretches(const model::Session& s, const model::Take& take) {
+    return model::sourceSeconds(s, take) > 0 && !model::activeWarp(take) &&
+           variantOf(take).stretch();
+}
+
 // How many there are of it as `take`, which isn't stretched, plays it.
 std::int64_t framesOf(const model::MediaSource& media, const model::Take& take, double rate) {
     return std::llround(static_cast<double>(media.frames) *
@@ -50,8 +58,12 @@ bool fades(const model::Fade& fade, double rate) { return time::samplesAt(fade.l
 }  // namespace
 
 std::int64_t firstFrame(const model::Take& take, double startSec, double rate) {
+    return firstFrameBehind(
+        take, static_cast<double>(time::samplesAt(startSec, rate)) - startSec * rate, rate);
+}
+
+std::int64_t firstFrameBehind(const model::Take& take, double late, double rate) {
     if (take.startOffset == 0) return 0;  // also where rounding decides which frame is the first
-    const double late = static_cast<double>(time::samplesAt(startSec, rate)) - startSec * rate;
     const double at = take.startOffset * (rate / variantOf(take).speed()) + late;
     return static_cast<std::int64_t>(std::ceil(at - .5 - 1e-6));
 }
@@ -59,35 +71,165 @@ std::int64_t firstFrame(const model::Take& take, double startSec, double rate) {
 SplicedTakes::SplicedTakes(const model::Session& session, const model::TakeOwners& owners,
                            double rate)
     : s_(session), owners_(owners), rate_(rate) {
-    std::multimap<std::tuple<model::Id, model::Id, std::int64_t>, model::Id>
+    std::multimap<std::tuple<model::Id, model::Id, std::int64_t>, std::size_t>
         begins;  // track, source
-    const auto each = [&](const auto& visit) {
-        for (const auto& e : s_.items) {
-            const model::Item& item = *e.value;
-            if (item.mute || !item.activeTake ||
-                !(resampled(*item.activeTake) || stretched(*item.activeTake)))
-                continue;
-            const model::ItemSpan span = model::itemSpan(s_, item);
-            visit(item, *s_.takes.find(*item.activeTake), time::samplesAt(span.startSec, rate_),
-                  time::samplesAt(span.endSec, rate_));
-        }
+    const auto trackOf = [&](const Laid& laid) {
+        return s_.items.find(*owners_.of(laid.take))->track;
     };
-    each([&](const model::Item& item, const model::Take& take, std::int64_t start,
-             std::int64_t end) {
-        if (end > start) begins.insert({{item.track, *take.source, start}, *item.activeTake});
-    });
-    each([&](const model::Item& item, const model::Take& take, std::int64_t start,
-             std::int64_t end) {
-        if (end <= start) return;
-        auto [next, over] = begins.equal_range({item.track, *take.source, end});
+    for (const auto& e : s_.items) {
+        if (e.value->mute || !e.value->activeTake) continue;
+        const auto matters = [&](const model::Take& take) {
+            return resampledFile(s_, take, rate_) || stretches(s_, take);
+        };
+        const model::Take& own = *s_.takes.find(*e.value->activeTake);
+        const auto* media = own.source ? s_.media.find(*own.source) : nullptr;
+        if (!media || (media->prints.empty() && !matters(own))) continue;
+        for (Laid& laid : lay(*e.value)) {
+            const model::Take& take = takeOf(laid);
+            if (!matters(take)) continue;
+            begins_.emplace(laid.take, laid_.size());
+            begins.insert({{e.value->track, *take.source, laid.begin}, laid_.size()});
+            laid_.push_back(std::move(laid));
+        }
+    }
+    for (std::size_t i = 0; i < laid_.size(); ++i) {
+        const model::Take& take = takeOf(laid_[i]);
+        auto [next, over] = begins.equal_range({trackOf(laid_[i]), *take.source, laid_[i].end});
         // (One at another speed may lie under it.)
-        while (next != over && !model::sameSpeed(*s_.takes.find(next->second), take)) ++next;
-        if (next == over) return;
-        joins_[*item.activeTake].after = next->second;
-        joins_[next->second].before = *item.activeTake;
-    });
+        while (next != over && !model::sameSpeed(takeOf(laid_[next->second]), take)) ++next;
+        if (next == over) continue;
+        laid_[i].after = next->second;
+        laid_[next->second].before = i;
+    }
     findRounds();
     findLoops();
+}
+
+std::vector<SplicedTakes::Laid> SplicedTakes::lay(const model::Item& item) const {
+    std::vector<Laid> out;
+    const model::Take& take = *s_.takes.find(*item.activeTake);
+    const auto* media = take.source ? s_.media.find(*take.source) : nullptr;
+    if (!media || !(media->sampleRate > 0) || model::activeWarp(take)) return out;
+    const model::ItemSpan span = model::itemSpan(s_, item);
+    Laid own;
+    own.take = *item.activeTake;
+    own.begin = time::samplesAt(span.startSec, rate_);
+    own.end = time::samplesAt(span.endSec, rate_);
+    if (own.end <= own.begin) return out;
+    own.loop = item.loop;
+    own.fadesIn = fades(item.fadeIn, rate_);
+    own.fadesOut = fades(item.fadeOut, rate_);
+    own.first = firstFrame(take, span.startSec, rate_);
+    own.late = static_cast<double>(own.begin) - span.startSec * rate_;
+    own.seconds = span.endSec - span.startSec;
+    out.push_back(own);
+    // At another speed it is no longer what the others went on into.
+    if (!media->prints.empty() && !variantOf(take).stretch() && variantOf(take).speed() == 1)
+        layPrinted(item, own, out);
+    return out;
+}
+
+void SplicedTakes::layPrinted(const model::Item& item, const Laid& own,
+                              std::vector<Laid>& to) const {
+    const auto& media = *s_.media.find(*s_.takes.find(own.take)->source);
+    const std::int64_t frames = framesOf(media, *s_.takes.find(own.take), rate_);
+    if (frames <= 0) return;
+    // Of an item that loops only the passes near its ends: what is beside it hears no further.
+    const std::int64_t near = std::max(2 * frames, kHeardOfPasses);
+    std::vector<std::int64_t> passes;  // the frame of the song each begins at
+    std::int64_t pass = own.begin - own.first;
+    if (item.loop) pass = own.begin - modulo(own.first, frames);
+    for (; pass < own.end && (passes.empty() || item.loop); pass += frames) {
+        if (pass > own.begin + near && pass < own.end - near)
+            pass += (own.end - near - pass) / frames * frames;
+        passes.push_back(pass);
+    }
+    for (const model::PrintedAudio& printed : media.prints) {
+        model::Take take;
+        take.source = printed.source;
+        take.startOffset = printed.startOffset;
+        take.playrate = printed.playrate;
+        take.preservePitch = printed.preservePitch;
+        take.pitch = printed.pitch;
+        take.pitchMode = printed.pitchMode;
+        const auto whole = std::make_shared<const model::Take>(take);
+        const std::int64_t starts = std::llround(printed.start * rate_),
+                           ends = std::llround(printed.end * rate_);
+        const double late = (printed.start - printed.from) * rate_;
+        for (const std::int64_t at : passes) {
+            Laid laid;
+            laid.take = own.take;
+            laid.begin = std::max(at + starts, own.begin);
+            laid.end = std::min(at + ends, own.end);
+            if (laid.end <= laid.begin) continue;
+            // Cut there as an item is that was split.
+            const std::int64_t in = laid.begin - at - starts;
+            const double after = in > 0 ? (static_cast<double>(in) + late) / rate_ : 0;
+            laid.part = whole;
+            if (in > 0) {
+                take.startOffset = printed.startOffset + after * take.playrate;
+                laid.part = std::make_shared<const model::Take>(take);
+            }
+            laid.first = firstFrameBehind(*whole, late, rate_) + in;
+            laid.late = in > 0 ? 0 : late;
+            laid.seconds = printed.to - printed.from - after;
+            if (const std::int64_t left = at + ends - laid.end; left > 0)
+                laid.seconds = (static_cast<double>(laid.end - laid.begin) + laid.late) / rate_;
+            laid.loop = printed.loop;
+            laid.fadesIn = (in == 0 && printed.fadesIn) || (laid.begin == own.begin && own.fadesIn);
+            laid.fadesOut = (laid.end == at + ends && printed.fadesOut) ||
+                            (laid.end == own.end && own.fadesOut);
+            if (printed.round) laid.round = *printed.round + after * take.playrate;
+            to.push_back(std::move(laid));
+        }
+    }
+}
+
+std::vector<model::PrintedAudio> SplicedTakes::printsOf(const std::vector<model::Id>& takes,
+                                                        double startSec, bool faded) const {
+    std::vector<model::PrintedAudio> out;
+    const std::int64_t start = time::samplesAt(startSec, rate_);
+    for (const model::Id id : takes) {
+        const auto owner = owners_.of(id);
+        const auto* item = owner ? s_.items.find(*owner) : nullptr;
+        if (!item || item->mute || item->activeTake != id) continue;
+        for (const Laid& laid : lay(*item)) {
+            const model::Take& take = takeOf(laid);
+            model::PrintedAudio part;
+            part.start = static_cast<double>(laid.begin - start) / rate_;
+            part.end = static_cast<double>(laid.end - start) / rate_;
+            part.from = part.start - laid.late / rate_;
+            part.to = part.from + laid.seconds;
+            part.source = *take.source;
+            part.startOffset = take.startOffset;
+            part.playrate = take.playrate;
+            part.preservePitch = take.preservePitch;
+            part.pitch = take.pitch;
+            part.pitchMode = take.pitchMode;
+            part.loop = laid.loop;
+            part.fadesIn = faded && laid.fadesIn;
+            part.fadesOut = faded && laid.fadesOut;
+            const auto from = begins_.find(id);
+            for (std::size_t i = from == begins_.end() ? laid_.size() : from->second;
+                 i < laid_.size() && laid_[i].take == id; ++i)
+                if (laid_[i].begin == laid.begin && laid_[i].end == laid.end &&
+                    takeOf(laid_[i]).source == take.source)
+                    if (const auto round = rounds_.find(i); round != rounds_.end())
+                        part.round = round->second;
+            out.push_back(std::move(part));
+        }
+    }
+    std::ranges::stable_sort(out, {}, &model::PrintedAudio::start);
+    return out;
+}
+
+const model::Take& SplicedTakes::takeOf(const Laid& laid) const {
+    return laid.part ? *laid.part : *s_.takes.find(laid.take);
+}
+
+const SplicedTakes::Laid* SplicedTakes::laidOf(model::Id take) const {
+    const auto found = begins_.find(take);
+    return found == begins_.end() || laid_[found->second].part ? nullptr : &laid_[found->second];
 }
 
 bool SplicedTakes::loops(const model::Session& s, const model::Clip& clip, double rate) {
@@ -102,48 +244,63 @@ bool SplicedTakes::loops(const model::Session& s, const model::Clip& clip, doubl
 }
 
 void SplicedTakes::findLoops() {
-    for (const auto& [take, from] : rounds_)
+    const auto add = [&](model::Id take) {
         if (wholePass(s_, *s_.takes.find(take), rate_) > 0) loops_.insert(take);
+    };
+    for (const auto& [at, from] : rounds_)
+        if (!laid_[at].part) add(laid_[at].take);
+    for (const auto& [take, from] : clipRounds_) add(take);
     for (const auto& e : s_.clips)
         if (loops(s_, *e.value, rate_)) loops_.insert(*e.value->activeTake);
 }
 
 void SplicedTakes::findRounds() {
     const double frame = 1 / rate_;
-    const auto loopOf = [&](model::Id id) { return model::sourceSeconds(s_, *s_.takes.find(id)); };
     const auto passes = [&](double from, double to, double loop) {
         return std::floor((from + frame) / loop) != std::floor((to - frame) / loop);
     };
-    for (const auto& e : s_.items) {
-        if (!e.value->activeTake || !stretched(*e.value->activeTake)) continue;
-        if (joins(*e.value->activeTake).before) continue;
-        std::vector<std::pair<model::Id, double>> row;
+    struct Part {
+        std::size_t at;
+        double from;
+    };
+    std::vector<Part> row;
+    bool goes = false;
+    // What was printed has the phase that it had. Those beside it go on from there and up to it.
+    const auto finish = [&] {
+        double moved = 0;
+        const auto first = std::ranges::find_if(
+            row, [&](const Part& part) { return laid_[part.at].round.has_value(); });
+        if (first != row.end()) moved = *laid_[first->at].round - first->from;
+        if (!row.empty() && row.front().from + moved < 0) moved = 0;  // it began later than that
+        for (const Part& part : row) {
+            if (const auto& round = laid_[part.at].round) moved = *round - part.from;
+            if (std::abs(moved) < 1e-9) moved = 0;
+            if (goes) rounds_.emplace(part.at, part.from + moved);
+        }
+        row.clear();
+        goes = false;
+    };
+    for (std::size_t head = 0; head < laid_.size(); ++head) {
+        if (laid_[head].before || !stretches(s_, takeOf(laid_[head]))) continue;
         double end = 0;
-        bool goes = false;
-        const auto finish = [&] {
-            if (goes) rounds_.insert(row.begin(), row.end());
-            row.clear();
-            goes = false;
-        };
-        for (std::optional<model::Id> id = *e.value->activeTake; id; id = joins(*id).after) {
-            const model::Take& take = *s_.takes.find(*id);
-            const model::Item& item = *s_.items.find(*owners_.of(*id));
-            const double loop = loopOf(*id), own = take.startOffset, speed = take.playrate;
-            const model::ItemSpan span = model::itemSpan(s_, item);
+        for (std::optional<std::size_t> at = head; at; at = laid_[*at].after) {
+            const Laid& laid = laid_[*at];
+            const model::Take& take = takeOf(laid);
+            const double loop = model::sourceSeconds(s_, take), own = take.startOffset;
             // Without a loop it is silent where it has no audio.
-            const bool plays = item.loop || (own > -frame && own < loop - frame);
-            double lasts = (span.endSec - span.startSec) * speed;
-            const bool ends = !item.loop && own + lasts > loop + frame;
+            const bool plays = laid.loop || (own > -frame && own < loop - frame);
+            double lasts = laid.seconds * take.playrate;
+            const bool ends = !laid.loop && own + lasts > loop + frame;
             if (ends) lasts = loop - own;
             const bool on = !row.empty() && std::abs(std::remainder(own - end, loop)) < frame;
             if (!plays || !on) finish();
             if (!plays) continue;
             const double from = row.empty() ? own : end;
-            row.emplace_back(*id, from);
+            row.push_back({*at, from});
             end = from + lasts;
             // One that loops goes round however short it is, so that its length changes nothing of
             // what was there, and what is laid of a clip sounds as the clip.
-            goes = goes || item.loop || passes(row.front().second, end, loop);
+            goes = goes || laid.loop || laid.round || passes(row.front().from, end, loop);
             if (ends) finish();
         }
         finish();
@@ -154,7 +311,7 @@ void SplicedTakes::findRounds() {
             continue;
         const model::Take& take = *s_.takes.find(*clip.activeTake);
         if (model::clipWindow(s_, clip, take).begins)  // as its item
-            rounds_.emplace(*clip.activeTake, take.startOffset);
+            clipRounds_.emplace(*clip.activeTake, take.startOffset);
     }
 }
 
@@ -165,45 +322,78 @@ bool SplicedTakes::resampled(model::Id id) const {
 
 bool SplicedTakes::stretched(model::Id id) const {
     const auto* take = s_.takes.find(id);
-    return take && model::sourceSeconds(s_, *take) > 0 && !model::activeWarp(*take) &&
-           variantOf(*take).stretch();
+    return take && stretches(s_, *take);
 }
 
 std::optional<double> SplicedTakes::goesRound(model::Id take) const {
-    const auto found = rounds_.find(take);
+    if (const auto clip = clipRounds_.find(take); clip != clipRounds_.end()) return clip->second;
+    const Laid* const own = laidOf(take);
+    if (!own) return std::nullopt;
+    const auto found = rounds_.find(static_cast<std::size_t>(own - laid_.data()));
     return found == rounds_.end() ? std::nullopt : std::optional(found->second);
 }
 
+SplicedTakes::Beside SplicedTakes::beside(const Laid& laid) const {
+    return {laid.before ? &laid_[*laid.before] : nullptr,
+            laid.after ? &laid_[*laid.after] : nullptr};
+}
+
+SplicedTakes::Beside SplicedTakes::goesOver(const Laid& laid) const {
+    auto [before, after] = beside(laid);
+    if (before && (before->fadesOut || laid.fadesIn)) before = nullptr;
+    if (after && (laid.fadesOut || after->fadesIn)) after = nullptr;
+    return {before, after};
+}
+
+SplicedTakes::Joins SplicedTakes::takesOf(const Beside& beside) {
+    Joins out;
+    if (beside.first) out.before = beside.first->take;
+    if (beside.second) out.after = beside.second->take;
+    return out;
+}
+
 SplicedTakes::Joins SplicedTakes::joins(model::Id take) const {
-    const auto found = joins_.find(take);
-    return found == joins_.end() ? Joins{} : found->second;
+    const Laid* laid = laidOf(take);
+    return laid ? takesOf(beside(*laid)) : Joins{};
 }
 
 SplicedTakes::Joins SplicedTakes::goesOver(model::Id take) const {
-    Joins out = joins(take);
-    const auto itemOf = [&](model::Id id) -> const model::Item& {
-        return *s_.items.find(*owners_.of(id));
-    };
-    const auto fade = [&](model::Id from, model::Id to) {
-        return fades(itemOf(from).fadeOut, rate_) || fades(itemOf(to).fadeIn, rate_);
-    };
-    if (out.before && fade(*out.before, take)) out.before.reset();
-    if (out.after && fade(take, *out.after)) out.after.reset();
-    return out;
+    const Laid* laid = laidOf(take);
+    return laid ? takesOf(goesOver(*laid)) : Joins{};
 }
 
 std::set<model::Id> SplicedTakes::rowsOf(const std::set<model::Id>& takes) const {
     std::set<model::Id> out;
+    std::set<const Laid*> done;
     for (const model::Id take : takes) {
-        if (!out.insert(take).second) continue;
-        for (auto at = joins(take).before; at && out.insert(*at).second;) at = joins(*at).before;
-        for (auto at = joins(take).after; at && out.insert(*at).second;) at = joins(*at).after;
+        out.insert(take);
+        const Laid* const from = laidOf(take);
+        if (!from || !done.insert(from).second) continue;
+        for (auto at = beside(*from).first; at && done.insert(at).second; at = beside(*at).first)
+            out.insert(at->take);
+        for (auto at = beside(*from).second; at && done.insert(at).second; at = beside(*at).second)
+            out.insert(at->take);
+    }
+    return out;
+}
+
+std::string SplicedTakes::printedBeside(model::Id take) const {
+    std::string out;
+    const auto from = begins_.find(take);
+    for (std::size_t i = from == begins_.end() ? laid_.size() : from->second;
+         i < laid_.size() && laid_[i].take == take; ++i) {
+        const Laid& laid = laid_[i];
+        if (!laid.part || !(laid.before || laid.after)) continue;
+        for (const Laid* other : {beside(laid).first, beside(laid).second})
+            out += (other ? other->take.str() : "") + ",";
+        out += std::to_string(laid.first) + "+" + std::to_string(laid.end - laid.begin) +
+               (laid.fadesIn ? "<" : "") + (laid.fadesOut ? ">" : "") + ";";
     }
     return out;
 }
 
 std::string SplicedTakes::heardOfOthers(model::Id id) const {
-    const auto& [before, after] = joins(id);
+    const auto [before, after] = joins(id);
     if (!before && !after) return {};
     if (const auto from = goesRound(id))
         return (loops(id) ? "loop " : "round ") + json::formatDouble(*from);
@@ -280,28 +470,23 @@ std::optional<Piece> SplicedTakes::Played::beyond(std::int64_t n) const {
         drift};
 }
 
-SplicedTakes::Played SplicedTakes::played(model::Id id, const Piece& whole, double step) const {
-    const model::Take& take = *s_.takes.find(id);
-    const model::Item& item = *s_.items.find(*owners_.of(id));
-    const model::ItemSpan span = model::itemSpan(s_, item);
+SplicedTakes::Played SplicedTakes::played(const Laid& laid, const Piece& whole, double step) const {
+    const model::Take& take = takeOf(laid);
     const double speed = variantOf(take).speed(), rate = rate_ / speed * step;  // the file's
     Played out;
     out.step = step;
-    out.offset = firstFrame(take, span.startSec, rate_);
+    out.offset = laid.first;
     out.all = whole.end;
-    out.length = time::samplesAt(span.endSec, rate_) - time::samplesAt(span.startSec, rate_);
+    out.length = laid.end - laid.begin;
     out.start = take.startOffset * rate;
-    out.lasts = (span.endSec - span.startSec) * speed * rate;
-    if (!item.loop) return out;
+    out.lasts = laid.seconds * speed * rate;
+    if (!laid.loop) return out;
     out.loop = whole;
     out.drift = driftOf(whole, step);
-    out.fadesOut = fades(item.fadeOut, rate_);
-    if (const auto after = goesOver(id).after) {
-        const std::int64_t next = firstFrame(*s_.takes.find(*after), span.endSec, rate_);
-        out.goesOn = modulo(next - out.offset - out.length, whole.count) == 0;
-    } else {
-        out.goesOn = true;  // as heardInPass has it where nothing meets
-    }
+    out.fadesOut = laid.fadesOut;
+    // (Where nothing meets, as heardInPass has it.)
+    const Laid* after = goesOver(laid).second;
+    out.goesOn = !after || modulo(after->first - out.offset - out.length, whole.count) == 0;
     return out;
 }
 
@@ -386,20 +571,22 @@ SplicedTakes::Meetings SplicedTakes::of(model::Id id, std::int64_t frames, doubl
     if (const auto* item = s_.items.find(*owner)) {
         if (item->loop) out.pass = always(whole);
         out.fadesOut = fades(item->fadeOut, rate_);
-        const auto& [before, after] = goesOver(id);
+        const Laid* const own = laidOf(id);
+        if (!own) return out;
+        const auto [before, after] = goesOver(*own);
         // The pieces of the items that lie side by side, from the end of one of them on.
-        const auto meet = [&](model::Id from) {
+        const auto meet = [&](const Laid* from) {
             const auto pieces = [&](std::int64_t n) -> std::optional<Piece> {
                 Played part;
                 if (n < 0) {
-                    for (std::optional<model::Id> at = from; at; at = goesOver(*at).before) {
+                    for (const Laid* at = from; at; at = goesOver(*at).first) {
                         part = played(*at, whole, step);
                         if (-n <= part.pieces()) return part.at(part.pieces() + n);
                         n += part.pieces();
                     }
                     return part.beyond(n);
                 }
-                for (auto at = goesOver(from).after; at; at = goesOver(*at).after) {
+                for (const Laid* at = goesOver(*from).second; at; at = goesOver(*at).second) {
                     part = played(*at, whole, step);
                     if (n < part.pieces()) return part.at(n);
                     n -= part.pieces();
@@ -408,8 +595,8 @@ SplicedTakes::Meetings SplicedTakes::of(model::Id id, std::int64_t frames, doubl
             };
             return meetingOf(pieces, step);
         };
-        if (before) out.start = meet(*before);
-        if (after) out.end = meet(id);
+        if (before) out.start = meet(before);
+        if (after) out.end = meet(own);
         // (Where a pass that was split comes to its end, its parts aren't those of one that goes
         // on.)
         out.start.parts = out.end.parts = item->loop;

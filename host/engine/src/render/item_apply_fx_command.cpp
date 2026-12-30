@@ -11,6 +11,7 @@
 #include "commands/owner_args.h"
 #include "project/media_files.h"
 #include "project/new_media.h"
+#include "project/spliced_takes.h"
 #include "render/made_from.h"
 #include "render/render_view.h"
 #include "supple/model/active_take.h"
@@ -152,12 +153,26 @@ Result<std::vector<Warned>> print(const model::Session& s, const Part& part, New
     return warnings;
 }
 
+// What the part's render is a print of.
+Result<std::vector<model::PrintedAudio>> printsOf(const model::Session& s, const Part& part) {
+    auto view = alone(s, part);
+    if (!view) return std::move(view).error();
+    const model::Session& heard = view->session;
+    const model::TakeOwners owners(heard);
+    const double start = model::itemSpan(heard, *heard.items.find(part.item)).startSec;
+    return detail::SplicedTakes(heard, owners, heard.project->sampleRate)
+        .printsOf({part.take}, start, false);
+}
+
 // The rendered file as the item's new take, heard.
 Result<ApplyFxResult> putTake(EngineApp& engine, const Part& part, bool replace,
                               model::MediaSource file) {
     const model::Session s = engine.view();
     model::EditTxn& t = engine.txn();
     const std::string path = detail::mediaFile(s, file, engine.projectDir()).string();
+    auto prints = printsOf(s, part);
+    if (!prints) return std::move(prints).error();
+    file.prints = std::move(*prints);
     const Id source = t.create(std::move(file));
     model::Take take;
     take.source = source;

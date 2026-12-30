@@ -489,6 +489,24 @@ struct Take {
 inline constexpr std::int64_t kMaxMediaFrames = std::int64_t{1} << 34;
 // The events that the repeats of looping MIDI items may add to one track.
 inline constexpr std::size_t kMaxRepeatedMidiEvents = 4'000'000;
+// The audio of an item that a file has as it sounded. In seconds.
+struct PrintedAudio {
+    double start = 0, end = 0;  // where it is in the file, on its frames
+    double from = 0, to = 0;    // and where the item began and ended, which may be between two
+    Id source;
+    // As the take had it (Take), and the item.
+    double startOffset = 0, playrate = 1;
+    bool preservePitch = true;
+    double pitch = 0;
+    std::string pitchMode = "signalsmith";
+    bool loop = false;
+    bool fadesIn = false, fadesOut = false;  // and so does the print
+    // Of audio that is stretched and goes round: how far on from its start it began, all passes
+    // counted. The stretch has that phase there.
+    std::optional<double> round;
+    bool operator==(const PrintedAudio&) const = default;
+};
+
 struct MediaSource {
     std::string path;    // relative to the project's media_dir when inside it
     std::string hash;    // "sha256:<hex>" of the file bytes; empty in older projects
@@ -501,6 +519,9 @@ struct MediaSource {
     // (stretched_together.h). Empty for a file that is a recording of its own, or
     // kRecordingUnknown. recordings.h names them.
     std::string recording = {};
+    // What it is a print of (schema 2.35), by where it begins: the items beside an item that plays
+    // it go on into that, as they went on into what was printed (docs/specs/playrate.md#stretch).
+    std::vector<PrintedAudio> prints = {};
 };
 // Of a file of an older project, whose takes with stretch markers sound as they did there
 // only if each is stretched from where its item begins (migration.cpp).

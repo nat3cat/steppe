@@ -468,7 +468,7 @@ lacks (`host/engine/tests/edits/test_taken_steps.cpp`, `host/engine/tests/projec
 
 ## The project file
 
-The file is one JSON document, `supple.project/2.34`. Equal sessions give equal bytes. Fields at their default are left
+The file is one JSON document, `supple.project/2.35`. Equal sessions give equal bytes. Fields at their default are left
 out. Sound, plug-in states and text are inside; audio files are beside it. A save that would write more than
 `kMaxProjectBytes` (8 GiB) is refused, so that whatever was saved opens again.
 
@@ -574,6 +574,10 @@ again.
 - **Files that were recorded together** have the same `recording`, which decides
   [how they are stretched](playrate.md#stretched-together), also by those that no take plays any more. It means nothing
   else, and a file without one is a recording of its own.
+- **A print says what it was made of** (`prints`, from 2.35): which part of which file each item played, at what speed,
+  looped or not, with a fade or not, and in which phase it was stretched. Only
+  [the items beside it](playrate.md#stretch) use that. It belongs to the file, so every copy and every part of the print
+  has it, and a file that replaces it hasn't.
 - **An import finds them by their sound** (`host/engine/src/project/same_sound.cpp`). Files that are as long as each
   other are more often the parts of a song than microphones, and linking those is heard: the loudest file of a recording
   leads the phase of all, so a quiet chord beside loud drums gets rough. So files of one sample rate that are as long to

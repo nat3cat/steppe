@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Printing one item of a row whose items go on into each other: it is heard as before.
+// Printing one item of a row whose items go on into each other: all of it is heard as before.
 #include <supple/test/result.h>
 
 #include <atomic>
@@ -94,6 +94,15 @@ struct Printer : Project {
         return {time::samplesAt(span.startSec, 48000), time::samplesAt(span.endSec, 48000)};
     }
     std::vector<float> all() { return render(kItems * length + .1, {}); }
+    // The same as the engine plays it.
+    std::vector<float> live() {
+        constexpr std::uint32_t kBlock = 256;
+        const auto frames = std::int64_t((kItems * length + .1) * 48000) / kBlock * kBlock;
+        const Live played =
+            playLive(app->head(), app->projectDir(),
+                     engine::test::patient(withoutDeviceFades(kInCallback)), kBlock, frames, {});
+        return {played.left.begin() + played.latency, played.left.end()};
+    }
 };
 
 double furthest(const std::vector<float>& a, const std::vector<float>& b, std::int64_t from,
@@ -104,10 +113,20 @@ double furthest(const std::vector<float>& a, const std::vector<float>& b, std::i
             most, std::abs(double(a.at(std::size_t(k - shift))) - double(b.at(std::size_t(k)))));
     return most;
 }
+// How far `now` is from `before`, in and beside the print that is at [from, to).
+struct Apart {
+    double in, beside;
+};
+Apart apart(const std::vector<float>& now, const std::vector<float>& before, std::int64_t from,
+            std::int64_t to) {
+    const auto all = std::int64_t(std::min(now.size(), before.size()));
+    return {furthest(now, before, from, to),
+            std::max(furthest(now, before, 0, from), furthest(now, before, to, all))};
+}
 
 }  // namespace
 
-TEST_CASE("an item in a row sounds as before once it is printed") {
+TEST_CASE("a row sounds as before once one of its items is printed") {
     for (const Row& row : kRows) {
         CAPTURE(row.name);
         for (const std::string command : {"item.consolidate", "item.render-fx", "item.apply-fx"}) {
@@ -119,13 +138,20 @@ TEST_CASE("an item in a row sounds as before once it is printed") {
                 p.run(command, R"({"item": "it_3"})");
             else
                 p.finish(command, R"(["it_3"])");
-            CHECK(furthest(p.all(), before, from, to) < 1e-6);
+            const Apart now = apart(p.all(), before, from, to);
+            CHECK(now.in < 1e-6);
+            CHECK(now.beside == 0);
+            const Apart live = apart(p.live(), before, from, to);
+            CHECK(live.in < 1e-6);
+            CHECK(live.beside == 0);
         }
         Printer p(row);  // two of them as one
         const auto before = p.all();
         const auto from = p.frames("it_2").first, to = p.frames("it_3").second;
         p.finish("item.consolidate", R"(["it_2", "it_3"])");
-        CHECK(furthest(p.all(), before, from, to) < 1e-6);
+        const Apart now = apart(p.all(), before, from, to);
+        CHECK(now.in < 1e-6);
+        CHECK(now.beside == 0);
     }
 }
 
@@ -162,4 +188,106 @@ TEST_CASE("a print is stale if a neighbour that is heard in it has changed") {
     CHECK(fails(R"(["it_3"])", "item.move", R"({"item": "it_4", "position": 40})"));
     CHECK_FALSE(fails(R"(["it_3"])", "item.set", R"({"item": "it_2", "gain_db": -3})"));
     CHECK_FALSE(fails(R"(["it_2"])", "item.move", R"({"item": "it_4", "position": 44})"));
+}
+
+TEST_CASE("what is beside a print goes on into it wherever that is") {
+    for (const Row& row : {Row{.name = "44100"}, Row{.name = "a stretch in another phase each time",
+                                                     .take = .7,
+                                                     .keep = true,
+                                                     .split = true}}) {
+        CAPTURE(row.name);
+        Printer p(row);
+        const auto before = p.all();
+        const auto [from, to] = p.frames("it_3");
+        const auto check = [&](const std::vector<float>& now) {
+            const Apart far = apart(now, before, from, to);
+            CHECK(far.in < 1e-6);
+            CHECK(far.beside == 0);
+        };
+        const auto stateOf = [&](const char* command) {
+            return p.run(command, "{}").find("versions")->at(0).find("version")->asInt();
+        };
+        // Printed on a branch, which is merged into one that went on.
+        p.run("branch.create", R"({"name": "idea"})");
+        p.run("branch.switch", R"({"name": "idea"})");
+        p.finish("item.render-fx", R"(["it_3"])");
+        const auto printed = stateOf("history.list");
+        const auto items = [&](double beats) {  // as they are there, so much later
+            json::Value list = json::Value::array();
+            for (const auto& e : p.app->head().items)
+                list.push_back(json::Value::object({{"item", e.id.str()},
+                                                    {"track", "tr_1"},
+                                                    {"position", e.value->position + beats}}));
+            return json::Value::object({{"version", printed}, {"items", list}});
+        };
+        const json::Value paste = items(40);
+        p.run("branch.switch", R"({"name": "main"})");
+        p.run("track.add", R"({"name": "Keys"})");
+        // What was copied there and is pasted here brings the print's file along.
+        p.runArgs("item.paste", paste);
+        const auto pasted = p.render(20 + kItems * p.length + .1, {});
+        check({pasted.begin() + 20 * 48000, pasted.end()});
+        p.run("history.undo", "{}");
+        p.run("branch.merge", R"({"from": "idea"})");
+        check(p.all());
+        // Beside the copy of a print.
+        p.run("item.remove", R"({"item": "it_3"})");
+        json::Value one = json::Value::array();
+        one.push_back(
+            json::Value::object({{"item", "it_3"},
+                                 {"track", "tr_1"},
+                                 {"position", 2 * 2 * p.length + (row.split ? .003 : 0)}}));
+        p.runArgs("item.paste", json::Value::object({{"version", printed}, {"items", one}}));
+        check(p.all());
+    }
+}
+
+TEST_CASE("an item that was mixed to another track goes back into its row") {
+    Printer p({.name = "", .fileRate = 44100});
+    const auto before = p.all();
+    const auto [from, to] = p.frames("it_3");
+    const auto done = p.finish("item.mix-to-track", R"(["it_3"])");
+    p.run("item.remove", R"({"item": "it_3"})");
+    p.runArgs("item.move", json::Value::object({{"item", *done.find("item")}, {"track", "tr_1"}}));
+    CHECK(apart(p.all(), before, from, to).beside == 0);
+}
+
+TEST_CASE("what is beside a print is heard as it should be once the print is changed") {
+    const Row row{.name = "", .fileRate = 44100};
+    // The same edit of the item itself and of its print.
+    for (const auto& [command, args] : std::vector<std::pair<std::string, std::string>>{
+             {"item.move", R"({"item": "it_3", "position": 40})"},
+             {"item.set", R"({"item": "it_3", "length": 0.4})"},
+             {"item.set", R"({"item": "it_3", "fade_in": 0.01, "fade_out": 0.01})"},
+             {"item.remove", R"({"item": "it_3"})"},
+             {"take.set", R"({"take": "active", "start_offset": 0.1})"},
+             {"take.set", R"({"take": "active", "playrate": 0.5})"},
+             {"take.set", R"({"take": "active", "pitch": 3})"}}) {
+        CAPTURE(command);
+        CAPTURE(args);
+        std::vector<float> heard[2];
+        std::pair<std::int64_t, std::int64_t> frames;
+        for (const bool print : {false, true}) {
+            Printer p(row);
+            frames = p.frames("it_3");
+            if (print) p.finish("item.render-fx", R"(["it_3"])");
+            const auto now = p.app->head();
+            json::Value with = j(args);
+            if (with.find("take")) with["take"] = now.items.find(id("it_3"))->activeTake->str();
+            p.runArgs(command, with);
+            heard[print] = p.all();
+        }
+        CHECK(apart(heard[1], heard[0], frames.first, frames.second).beside == 0);
+    }
+}
+
+TEST_CASE("a stretch keeps the phase it was printed in") {
+    // A pass of this one doesn't last whole frames, so each has another.
+    Printer p({.name = "", .take = .7, .keep = true, .split = true});
+    const auto before = p.all();
+    p.finish("item.render-fx", R"(["it_3"])");
+    // Without the print the rest would begin anew from what is now the first.
+    p.run("item.remove", R"({"item": "it_1"})");
+    const auto from = p.frames("it_2").first;
+    CHECK(apart(p.all(), before, 0, from).beside == 0);
 }

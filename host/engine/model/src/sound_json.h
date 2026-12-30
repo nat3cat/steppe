@@ -7,6 +7,7 @@
 #include <set>
 #include <type_traits>
 
+#include "supple/model/freeze.h"
 #include "supple/model/schemas.h"
 #include "supple/model/session.h"
 
@@ -27,7 +28,12 @@ inline std::map<Id, Id> renumbered(const std::set<Id>& ids) {
 // outside a print) stays as it is.
 template <class T>
 json::Value soundJson(const T& object, const std::map<Id, Id>& numbers) {
-    auto value = toJson(object);
+    auto value = [&] {
+        if constexpr (std::is_same_v<T, MediaSource>)
+            return toJson(soundingMedia(object, numbers));
+        else
+            return toJson(object);
+    }();
     auto& fields = value.asObject();
     if constexpr (std::is_same_v<T, MediaSource>) {
         if (!object.hash.empty()) fields.erase("path");

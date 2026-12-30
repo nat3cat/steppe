@@ -277,7 +277,9 @@ std::string upstreamFingerprint(const Session& source, Id target, const std::set
         for (const auto& e : map)
             if (ids.count(e.id)) {
                 json::Value one;
-                if constexpr (!std::is_same_v<T, model::Track>) {
+                if constexpr (std::is_same_v<T, model::MediaSource>) {
+                    one = model::toJson(model::soundingMedia(*e.value, ids));
+                } else if constexpr (!std::is_same_v<T, model::Track>) {
                     one = model::toJson(*e.value);
                     one.asObject().erase("warped_with");  // told by `stretched` below
                 } else {
@@ -329,7 +331,7 @@ std::string upstreamFingerprint(const Session& source, Id target, const std::set
         for (const auto& file : run.files) {
             one.push_back(file.offset);
             if (const auto* media = source.media.find(file.source))
-                one.push_back(model::toJson(*media));
+                one.push_back(model::toJson(model::soundingMedia(*media, std::set<Id>())));
         }
         runs.push_back(std::move(one));
     }

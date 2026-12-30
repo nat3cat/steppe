@@ -116,7 +116,32 @@ struct Clipboard {
         if (!target && !replay && !md->hash.empty())
             target = model::mediaSourceWithHash(now, md->hash);
         if (target) return bindings[id] = *target;
-        return restored[id] = txn.create(*md);
+        model::MediaSource fresh = *md;
+        fresh.prints.clear();  // until bindPrints knows the files
+        return restored[id] = txn.create(std::move(fresh));
+    }
+
+    // Tells the files that were brought back what they are prints of, as far as this history has
+    // it: what else was printed nothing here goes on into.
+    void bindPrints() {
+        const auto brought = restored;
+        for (const auto& [id, fresh] : brought) {
+            auto prints = source.media.find(id)->prints;
+            std::erase_if(prints, [&](model::PrintedAudio& part) {
+                if (const auto found = restored.find(part.source); found != restored.end()) {
+                    part.source = found->second;
+                    return false;
+                }
+                const auto bound = bindings.find(part.source);
+                const auto here = bound == bindings.end() ? origin(part.source) : bound->second;
+                if (!here || !now.media.contains(*here)) return true;
+                part.source = *here;
+                return false;
+            });
+            if (!prints.empty())
+                txn.modify<model::MediaSource>(
+                    fresh, [&](model::MediaSource& md) { md.prints = std::move(prints); });
+        }
     }
 
     Result<Id> notes(Id id) {
@@ -342,6 +367,7 @@ Result<ItemPasteResult> paste(const ItemPasteArgs& a, Context& ctx, bool receipt
         if (!item) return std::move(item).error();
         out.items.push_back(item->str());
     }
+    if (clipboard) clipboard->bindPrints();
     if (clipboard && !receipt) {
         auto recorded = a;
         for (const auto& [id, use] : clipboard->bindings)

@@ -702,6 +702,18 @@ Status validateNumbers(const Session& s) {
         SUPPLE_TRY(checkedSamples(
             static_cast<long double>(md.frames) / static_cast<long double>(md.sampleRate),
             s.project->sampleRate, p + "/frames"));
+        for (std::size_t i = 0; i < md.prints.size(); ++i) {
+            const PrintedAudio& part = md.prints[i];
+            const std::string at = p + "/prints/" + std::to_string(i);
+            for (const double x : {part.start, part.end, part.from, part.to, part.startOffset,
+                                   part.playrate, part.pitch, part.round.value_or(0)})
+                if (!std::isfinite(x) || std::abs(x) > 1e12) return numericError(at);
+            if (!(part.end > part.start))
+                return Error("audio.source", "a print of no length", at, "leave it out");
+            if (!s.media.contains(part.source))
+                return Error("audio.source", "a print of a file that isn't here", at + "/source",
+                             "leave it out");
+        }
     }
     const auto checkSequence = [](const midi::Sequence& seq, const std::string& p) -> Status {
         constexpr auto limit = std::numeric_limits<std::int64_t>::max() / 4;

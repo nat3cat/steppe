@@ -31,6 +31,7 @@
 //                                                there, a take's curve begins
 //                                                before its item
 //                                           2.34 a rack has no align            *
+//                                           2.35 what a file is a print of
 //
 // * migrated here.
 #pragma once
@@ -41,7 +42,7 @@
 #include "supple/schema/schema.h"
 
 namespace supple::model {
-inline constexpr int kProjectMajor = 2, kProjectMinor = 34;  // kProjectSchema's
+inline constexpr int kProjectMajor = 2, kProjectMinor = 35;  // kProjectSchema's
 
 // Before the sections are read. Malformed members are left for the reader to refuse.
 Status migrateDocument(json::Value& doc, int minor, std::vector<schema::Warning>* warnings);

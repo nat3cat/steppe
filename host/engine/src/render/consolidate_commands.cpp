@@ -8,6 +8,7 @@
 #include "commands/owner_args.h"
 #include "midi/heard_midi.h"
 #include "project/new_media.h"
+#include "project/spliced_takes.h"
 #include "render/made_from.h"
 #include "render/render_view.h"
 #include "supple/model/item_edits.h"
@@ -59,6 +60,16 @@ std::set<Id> playedTakes(const model::Session& s, const std::vector<model::ItemE
         for (Id id : group.items) takes.insert(*s.items.find(id)->activeTake);
     }
     return takes;
+}
+
+// What the file of a group is a print of.
+std::vector<model::PrintedAudio> printsOf(const model::Session& s,
+                                          const model::ItemEditGroup& group) {
+    std::vector<Id> takes;
+    for (const Id id : group.items) takes.push_back(*s.items.find(id)->activeTake);
+    const model::TakeOwners owners(s);
+    return detail::SplicedTakes(s, owners, s.project->sampleRate)
+        .printsOf(takes, group.start, true);
 }
 
 struct View {
@@ -166,7 +177,7 @@ Result<json::Value> itemConsolidateCommit(const Commit& a, cmd::Context& ctx) {
         if (found == a.media.end())
             return Error("item.consolidate_media", "missing consolidated media", "/media",
                          "run item.consolidate again");
-        const auto& media = found->source;
+        model::MediaSource media = found->source;
         const auto frames = time::samplesAt(group.end, s.project->sampleRate) -
                             time::samplesAt(group.start, s.project->sampleRate);
         if (media.sampleRate != s.project->sampleRate || media.channels != 2 ||
@@ -175,6 +186,7 @@ Result<json::Value> itemConsolidateCommit(const Commit& a, cmd::Context& ctx) {
                          "/media", "run item.consolidate again");
         auto path = checkedMedia(app, media);
         if (!path) return path.error();
+        media.prints = printsOf(s, group);
         auto item = *s.items.find(base);
         for (Id id : group.items) {
             const auto now = app.view();
@@ -186,7 +198,7 @@ Result<json::Value> itemConsolidateCommit(const Commit& a, cmd::Context& ctx) {
                 model::removeItem(app.txn(), id);
         }
         model::Take take;
-        take.source = app.txn().create(media);
+        take.source = app.txn().create(std::move(media));
         const Id fresh = app.txn().create(std::move(take));
         item.takes = {fresh};
         item.activeTake = fresh;

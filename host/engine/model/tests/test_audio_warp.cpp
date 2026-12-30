@@ -202,7 +202,7 @@ TEST_CASE("audio warp schema 2.2 round trip keeps object markers hits and typed 
     tx.create(item);
     auto session = requireValue(tx.commit());
     const auto saved = serializeProject(session);
-    CHECK(saved.find("supple.project/2.34") != std::string::npos);
+    CHECK(saved.find("supple.project/2.35") != std::string::npos);
     CHECK(saved.find("source_pos") != std::string::npos);
     auto reopened = requireValue(parseProject(saved));
     CHECK(serializeProject(reopened) == saved);

@@ -3,8 +3,8 @@
 // Random rows of audio items and launched audio clips: files of any rate at any speed, looped,
 // split, faded, under a tempo that changes and a master playrate. However they come to be heard,
 // played live, rendered whole or from the middle, from audio that was prepared before an edit,
-// committed from a performance or printed, it is the same. What fails is made as simple as it can
-// be and written out.
+// committed from a performance or printed, it is the same, and so is all beside what is printed.
+// What fails is made as simple as it can be and written out.
 //
 // SUPPLE_RANDOM_ROWS=<seed>:<count> runs these, and SUPPLE_RANDOM_ROWS=<seed> one.
 #include <supple/base/files.h>
@@ -566,48 +566,230 @@ std::string commitsAsHeard(const Song& s) {
     return {};
 }
 
+// Prints an item in one of three ways. Nothing is said if a stretcher makes nothing of its file.
+struct Printing {
+    bool done = true;
+    std::string wrong;
+};
+Printing print(Project& p, model::Id chosen, int way) {
+    const std::string item = "\"" + chosen.str() + "\"";
+    const auto isShort = [](const std::string& what) {
+        return what.find("shorter than the stretcher") != std::string::npos;
+    };
+    if (way == 0) {
+        const auto r = p.bus->execute({"item.apply-fx", j("{\"item\": " + item + "}"), kOrigin});
+        if (r) return {};
+        return {false, isShort(r.error().message) ? "" : "printing: " + r.error().message};
+    }
+    const auto r = p.bus->execute({way == 1 ? "item.render-fx" : "item.consolidate",
+                                   j("{\"items\": [" + item + "]}"), kOrigin});
+    if (!r) return {false, "printing: " + r.error().message};
+    for (;;) {
+        p.bus->flushJobEvents();
+        const auto status = requireValue(p.bus->jobs().status(r->find("job")->asString()));
+        const std::string& now = status.find("status")->asString();
+        if (now == "done") return {};
+        const std::string all = json::writeCompact(status);
+        if (isShort(all)) return {false, ""};
+        if (now != "queued" && now != "running") return {false, "printing: " + all};
+        std::this_thread::yield();
+    }
+}
+
+std::vector<model::Id> heardItems(const model::Session& s) {
+    std::vector<model::Id> items;
+    for (const auto& e : s.items)
+        if (!e.value->mute) items.push_back(e.id);
+    return items;
+}
+
+// `now` is `before`, and to rounding where `prints` play it.
+std::string sameRow(const std::vector<float>& now, const std::vector<float>& before,
+                    std::vector<model::ItemSpan> prints) {
+    std::ranges::sort(prints, {}, &model::ItemSpan::startSec);
+    std::int64_t at = 0;
+    for (const auto& span : prints) {
+        const auto from = time::samplesAt(span.startSec, kRate),
+                   to = time::samplesAt(span.endSec, kRate);
+        if (auto e = apart(now, before, at, from, 0); !e.empty()) return "beside it: " + e;
+        if (auto e = apart(now, before, from, to, 1e-6); !e.empty()) return e;
+        at = to;
+    }
+    if (auto e = apart(now, before, at, std::ssize(before), 0); !e.empty())
+        return "beside it: " + e;
+    return {};
+}
+
 std::string printsAsHeard(const Song& song) {
     Song s = song;
     s.master = 1;
     s.launches.clear();
     Project p;
     lay(p, s);
-    const auto session = p.app->head();
-    std::vector<model::Id> items;
-    for (const auto& e : session.items)
-        if (!e.value->mute) items.push_back(e.id);
+    const auto items = heardItems(p.app->head());
     if (items.empty()) return {};
-    const model::Id chosen = items[std::size_t(s.chosen) % items.size()];
-    const auto span = model::itemSpan(session, *session.items.find(chosen));
+    const auto pick = [&](int by) { return items[std::size_t(s.chosen + by) % items.size()]; };
+    const auto spanOf = [&](model::Id item) {
+        const auto now = p.app->head();
+        return model::itemSpan(now, *now.items.find(item));
+    };
+    const model::Id chosen = pick(0);
+    std::vector<model::ItemSpan> prints{spanOf(chosen)};
     const double end = lasts(s);
     const Heard before = heard(p, 0, end);
     if (!before.error.empty()) return "rendering: " + before.error;
-    const std::string item = "\"" + chosen.str() + "\"";
-    const int way = s.way % 3;
-    if (way == 0) {
-        const auto r = p.bus->execute({"item.apply-fx", j("{\"item\": " + item + "}"), kOrigin});
-        if (!r && r.error().message.find("shorter than the stretcher") != std::string::npos)
-            return {};
-        if (!r) return "printing: " + r.error().message;
-    } else {
-        const auto r = p.bus->execute({way == 1 ? "item.render-fx" : "item.consolidate",
-                                       j("{\"items\": [" + item + "]}"), kOrigin});
-        if (!r) return "printing: " + r.error().message;
-        for (;;) {
-            p.bus->flushJobEvents();
-            const auto status = requireValue(p.bus->jobs().status(r->find("job")->asString()));
-            const std::string& now = status.find("status")->asString();
-            if (now == "done") break;
-            // (A stretcher makes nothing of a file this short.)
-            if (json::writeCompact(status).find("shorter than the stretcher") != std::string::npos)
-                return {};
-            if (now != "queued" && now != "running")
-                return "printing: " + json::writeCompact(status);
-            std::this_thread::yield();
+    if (const Printing done = print(p, chosen, s.way % 3); !done.done) return done.wrong;
+    if (auto e = sameRow(heard(p, 0, end).audio, before.audio, prints); !e.empty()) return e;
+
+    // And whatever then changes nothing of what is heard.
+    std::string then;
+    const auto split = [&](model::Id item) {
+        const auto now = p.app->head();
+        const model::Item& it = *now.items.find(item);
+        if (it.fadeIn.length > 0 || it.fadeOut.length > 0) return;  // (these get shorter)
+        (void)p.bus->execute(                                       // (Too near an end is refused.)
+            {"item.split",
+             json::Value::object({{"item", item.str()}, {"at", it.position + s.part * it.length}}),
+             kOrigin});
+    };
+    switch (s.way / 3 % 7) {
+        case 0:
+            then = "split: ";
+            split(chosen);
+            break;
+        case 1:
+            then = "with another split: ";
+            split(pick(1));
+            break;
+        case 2: {
+            then = "with another printed: ";
+            const auto span = spanOf(pick(1));
+            const Printing done = print(p, pick(1), s.way / 21 % 3);
+            if (!done.done) return done.wrong;
+            if (pick(1) != chosen) prints.push_back(span);
+            break;
+        }
+        case 3:
+            then = "undone and done again: ";
+            p.run("history.undo", "{}");
+            if (auto e = sameRow(heard(p, 0, end).audio, before.audio, {}); !e.empty())
+                return "undone: " + e;
+            p.run("history.redo", "{}");
+            break;
+        case 4: {
+            then = "saved and opened: ";
+            const auto file = p.root / "song.json";
+            REQUIRE(p.app->save(file));
+            REQUIRE(p.app->open(file));
+            break;
+        }
+        case 5:
+            then = "all printed: ";
+            prints.clear();
+            for (const model::Id item : items) {
+                prints.push_back(spanOf(item));
+                if (item == chosen) continue;
+                const Printing done = print(p, item, s.way % 2 + 1);
+                if (!done.done) return done.wrong;
+            }
+            break;
+        default:
+            then = "printed again: ";
+            if (const Printing done = print(p, chosen, 2); !done.done) return done.wrong;
+            break;
+    }
+    if (auto e = sameRow(heard(p, 0, end).audio, before.audio, prints); !e.empty()) return then + e;
+    return {};
+}
+
+// Under a playrate, whose converters read on from one item into the next.
+std::string printsUnderPlayrate(const Song& song) {
+    if (song.master == 1) return {};
+    Song s = song;
+    s.launches.clear();
+    Project p;
+    lay(p, s);
+    const auto items = heardItems(p.app->head());
+    if (items.empty()) return {};
+    const model::Id chosen = items[std::size_t(s.chosen) % items.size()];
+    const auto now = p.app->head();
+    auto span = model::itemSpan(now, *now.items.find(chosen));
+    const double end = lasts(s);
+    const Heard before = heard(p, 0, end);
+    if (!before.error.empty()) return "rendering: " + before.error;
+    if (const Printing done = print(p, chosen, s.way % 3); !done.done) return done.wrong;
+    span.startSec = span.startSec / s.master - 1 / kRate;
+    span.endSec = span.endSec / s.master + 1 / kRate;
+    return sameRow(heard(p, 0, end).audio, before.audio, {span});
+}
+
+// What is beside a print hears of an edit what it would have heard had nothing been printed.
+std::string editsBesidePrints(const Song& song) {
+    Song s = song;
+    s.master = 1;
+    s.launches.clear();
+    // (Where a stretch is in another phase in each pass, those beside a print keep the one that it
+    // was printed with.)
+    if (std::ranges::any_of(s.rows, [](const Row& r) { return r.sound.keep; })) return {};
+    Project printed, plain;
+    lay(printed, s);
+    lay(plain, s);
+    const auto items = heardItems(plain.app->head());
+    if (items.empty()) return {};
+    const model::Id chosen = items[std::size_t(s.chosen) % items.size()],
+                    other = items[std::size_t(s.chosen + 1) % items.size()];
+    if (const Printing done = print(printed, chosen, 1); !done.done) return done.wrong;
+    const auto session = plain.app->head();
+    const model::Item was = *session.items.find(chosen);
+    const double part = std::round(s.part * 100) / 100;
+    for (Project* p : {&printed, &plain}) {
+        const auto run = [&](const char* command, const json::Value& args) {
+            return bool(p->bus->execute({command, args, kOrigin}));
+        };
+        const auto cut = [&](bool left) {
+            const auto now = p->app->head();
+            const std::uint32_t last = std::prev(now.items.end())->id.n;
+            if (run("item.split", json::Value::object({{"item", chosen.str()},
+                                                       {"at", was.position + part * was.length}})))
+                run("item.remove",
+                    json::Value::object(
+                        {{"item",
+                          left ? chosen.str() : model::Id{model::Kind::Item, last + 1}.str()}}));
+        };
+        switch (s.way / 3 % 6) {
+            case 0:
+                cut(true);
+                break;
+            case 1:
+                cut(false);
+                break;
+            case 2:
+                run("item.move",
+                    json::Value::object({{"item", chosen.str()}, {"position", was.position + 40}}));
+                break;
+            case 3:
+                run("item.remove", json::Value::object({{"item", other.str()}}));
+                break;
+            case 4:
+                run("item.set",
+                    json::Value::object({{"item", chosen.str()},
+                                         {"fade_in", was.fadeIn.length > 0 ? 0 : .01},
+                                         {"fade_out", was.fadeOut.length > 0 ? 0 : .01}}));
+                break;
+            default:
+                run("item.set", json::Value::object({{"item", chosen.str()}, {"mute", true}}));
+                break;
         }
     }
-    return apart(heard(p, 0, end).audio, before.audio, time::samplesAt(span.startSec, kRate),
-                 time::samplesAt(span.endSec, kRate), 1e-6);
+    const double end = lasts(s);
+    const Heard want = heard(plain, 0, end), got = heard(printed, 0, end);
+    if (!want.error.empty() || !got.error.empty()) return "rendering: " + want.error + got.error;
+    const auto span = model::itemSpan(session, was);
+    if (auto e = apart(got.audio, want.audio, 0, time::samplesAt(span.startSec, kRate), 0);
+        !e.empty())
+        return "before it: " + e;
+    return apart(got.audio, want.audio, time::samplesAt(span.endSec, kRate), std::ssize(want.audio),
+                 0);
 }
 
 std::string splitsAsHeard(const Song& song) {
@@ -633,11 +815,14 @@ std::string splitsAsHeard(const Song& song) {
                  s.master == 1 ? 0 : 1e-6);
 }
 
-const std::vector<std::pair<std::string, Check>> kChecks = {{"renders anew", rendersAnew},
-                                                            {"plays as rendered", playsAsRendered},
-                                                            {"commits as heard", commitsAsHeard},
-                                                            {"prints as heard", printsAsHeard},
-                                                            {"splits as heard", splitsAsHeard}};
+const std::vector<std::pair<std::string, Check>> kChecks = {
+    {"renders anew", rendersAnew},
+    {"plays as rendered", playsAsRendered},
+    {"commits as heard", commitsAsHeard},
+    {"prints as heard", printsAsHeard},
+    {"prints under a playrate", printsUnderPlayrate},
+    {"edits beside prints", editsBesidePrints},
+    {"splits as heard", splitsAsHeard}};
 
 // ---- Making it simpler ----
 
