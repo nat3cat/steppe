@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "playback/playback_fixture.h"
 #include "playback/playing_rig.h"
 
 using namespace playing_rig;
@@ -944,8 +945,11 @@ TEST_CASE("a track that becomes live, or is no longer, goes on without a step" *
             f.play(options, 1);
             f.to(kSecond);
             for (const auto& [name, args] : edit.edit) {
+                // Each is taken before the next comes, and at the same frame: the renderer goes no
+                // further meanwhile.
+                engine_fixture::settle(*f.app->engine());
                 f.run(name, args);
-                f.settle();  // it is taken before the next comes, at the same frame
+                f.settle();
             }
             f.to(kSecond * 3 / 2);
             const auto out = f.stop();
