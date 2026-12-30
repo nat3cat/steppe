@@ -501,6 +501,7 @@ struct PrintedAudio {
     std::string pitchMode = "signalsmith";
     bool loop = false;
     bool fadesIn = false, fadesOut = false;  // and so does the print
+    double gainDb = 0;                       // that is in the print, of the take and the item
     // Of audio that is stretched and goes round: how far on from its start it began, all passes
     // counted. The stretch has that phase there.
     std::optional<double> round;

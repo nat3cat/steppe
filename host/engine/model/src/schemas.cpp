@@ -819,6 +819,8 @@ const Schema<MediaSource>& schemaOf<MediaSource>() {
         dflt(p, d.fadesIn);
         p.field("fades_out", &PrintedAudio::fadesOut, boolean());
         dflt(p, d.fadesOut);
+        p.field("gain_db", &PrintedAudio::gainDb, num());
+        dflt(p, d.gainDb);
         p.field("round", &PrintedAudio::round, num());
         p.field("stretch_markers", &PrintedAudio::stretchMarkers,
                 schema::arrayOf(stretchMarkerSchema()).maxItems(kMaxAudioMarkers));

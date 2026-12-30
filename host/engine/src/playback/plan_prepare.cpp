@@ -977,7 +977,7 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
                 was.toEnd = part.toEnd;
                 was.fadesIn = part.fadesIn;
                 was.fadesOut = part.fadesOut;
-                was.gainDb = it.gainDb + take->gainDb;
+                was.gainDb = it.gainDb + take->gainDb + part.gainDb;
             }
             n.clips.push_back(std::move(c));
         }

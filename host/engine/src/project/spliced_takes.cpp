@@ -474,7 +474,7 @@ void SplicedTakes::layPrinted(const model::Item& item, const Laid& own,
             laid.seconds = printed.to - printed.from - after;
             if (stops > laid.end)
                 laid.seconds = (static_cast<double>(laid.end - laid.begin) + laid.late) / rate_;
-            laid.gainDb = own.gainDb;
+            laid.gainDb = own.gainDb + printed.gainDb;
             laid.loop = printed.loop;
             laid.fadesIn = (in == 0 && printed.fadesIn) || (laid.begin == own.begin && own.fadesIn);
             laid.fadesOut =
@@ -520,6 +520,7 @@ std::vector<model::PrintedAudio> SplicedTakes::printsOf(const std::vector<model:
             if (model::activeWarp(take)) part.stretchMarkers = take.stretchMarkers;
             part.fadesIn = laid.fadesIn;
             part.fadesOut = laid.fadesOut;
+            part.gainDb = laid.gainDb - (faded ? 0 : item->gainDb);
             const auto from = begins_.find(id);
             for (std::size_t i = from == begins_.end() ? laid_.size() : from->second;
                  i < laid_.size() && laid_[i].take == id; ++i)
@@ -753,6 +754,7 @@ std::vector<SplicedTakes::Printed> SplicedTakes::printedIn(model::Id take) const
         part.loop = laid.loop;
         part.fadesIn = laid.fadesIn;
         part.fadesOut = laid.fadesOut;
+        part.gainDb = laid.gainDb - item->gainDb - s_.takes.find(take)->gainDb;
         part.startSec = (static_cast<double>(laid.begin) - laid.late) / rate_;
         if (const auto round = rounds_.find(i); round != rounds_.end()) {
             part.round = round->second;

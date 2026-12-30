@@ -2034,6 +2034,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
                 s, part.take, part.loop, part.first, part.length, rate);
             to.fadesIn = part.fadesIn;
             to.fadesOut = part.fadesOut;
+            to.gainDb = part.gainDb;
             const auto [first, last] = playedBy.equal_range(*part.take.source);
             const auto as = std::find_if(
                 first, last, [&](const auto& e) { return playsPrinted(part, e.second); });

@@ -77,6 +77,7 @@ class SplicedTakes {
         std::optional<double> round;  // goesRound()
         bool loops = false;           // loops()
         bool fadesIn = false, fadesOut = false;
+        double gainDb = 0;  // that is in the print
         // Whether its audio is made for all that it goes on from and to, however often it goes
         // round.
         bool unrolled = false;
@@ -157,7 +158,7 @@ class SplicedTakes {
         std::int64_t first = 0;           // the frame of its audio at `begin`
         double late = 0;                  // how many frames `begin` is behind where it truly begins
         double seconds = 0;               // how long it truly lasts
-        double gainDb = 0;                // the item's and the take's
+        double gainDb = 0;                // the item's and the take's, and what is in a print
         std::optional<double> round;      // PrintedAudio's
         std::optional<std::size_t> before, after;   // those it meets of the same audio
         std::optional<std::size_t> previous, next;  // of other audio, if there are none of that

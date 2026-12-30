@@ -447,3 +447,33 @@ TEST_CASE("what is beside a print goes on into it at another rate than it was ma
     REQUIRE(at(3) - at(2) == 13782);
     CHECK(apart(heard[1], heard[0], at(2), at(3)).beside == 0);
 }
+
+TEST_CASE("a print says how loud it was played, for the quiet file beside it") {
+    // It doesn't hear a loud file that is turned down far, nor what the print of that one is of.
+    for (const std::string command : {"item.consolidate", "item.render-fx"})
+        for (const double playrate : {1., 1.25}) {
+            CAPTURE(command);
+            CAPTURE(playrate);
+            Printer p({.name = "", .seconds = 1});
+            auto quiet = disk_audio::noise(1, 1, 4, 44100);
+            for (float& y : quiet.channels[0]) y *= .05f;
+            const auto path = p.root / "quiet.wav";
+            REQUIRE(audio::writeWav(path, quiet, {.format = audio::SampleFormat::Float32}));
+            p.run("item.remove", R"({"item": "it_3"})");
+            p.runArgs("item.add", json::Value::object({{"track", "tr_1"},
+                                                       {"audio_file", path.string()},
+                                                       {"position", 4},
+                                                       {"length", 2}}));
+            p.run("item.set", R"({"item": "it_2", "gain_db": -14})");
+            p.run("take.set", R"({"take": "tk_2", "gain_db": -6})");
+            p.runArgs("transport.playrate.set",
+                      json::Value::object({{"rate", playrate}, {"preserve_pitch", false}}));
+            const auto before = p.all();
+            const auto [from, to] = p.frames("it_2");
+            p.finish(command, R"(["it_2"])");
+            const auto at = [&](std::int64_t frame) {
+                return std::int64_t(std::llround(double(frame) / playrate));
+            };
+            CHECK(apart(p.all(), before, at(from), at(to)).beside == 0);
+        }
+}

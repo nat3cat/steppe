@@ -62,6 +62,7 @@ TEST_CASE("a print is saved with what it was made of") {
     second.pitch = -2;
     second.pitchMode = "";
     second.loop = second.fadesIn = second.fadesOut = true;
+    second.gainDb = -7.5;
     second.round = 1.375;
     second.stretchMarkers = {{0, .1, 0}, {.5, .75, .2}};
     const Session s = song({first, second});

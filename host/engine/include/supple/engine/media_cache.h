@@ -93,6 +93,7 @@ struct PreparedSource {
         std::shared_ptr<const detail::Seams> seams;
         // Whether its file begins and ends with it, and whether it fades there.
         bool fromStart = false, toEnd = false, fadesIn = false, fadesOut = false;
+        double gainDb = 0;  // that is in the print
     };
     std::vector<Printed> printed;
 };
